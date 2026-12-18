@@ -122,7 +122,24 @@ setWalkerMoving(() => st.anchor !== null && st.lastReal !== null && performance.
 /** How the crossings went, for the headless recording and tests: plain counters. */
 export const fluidCounts = { moved: 0, held: 0, wait: 0 }
 
-const key = (axis: AxisName, dir: number): string => `${axis}${dir > 0 ? '+' : '-'}`
+/** Each face's key, made once: a frame asks for them often, and a string built each time is a string allocated. */
+const KEYS: Readonly<Record<AxisName, readonly [string, string]>> = { x: ['x-', 'x+'], y: ['y-', 'y+'], z: ['z-', 'z+'] }
+const key = (axis: AxisName, dir: number): string => KEYS[axis][dir > 0 ? 1 : 0]
+/** The wells' substep's numbers (wellSubstep): its length (s), the time (ms), gibsons a step, and what is left of the frame. */
+const subIo = new Float64Array(4)
+const SUB_DT_I = 0
+const SUB_NOW = 1
+const SUB_K = 2
+const SUB_LEFT = 3
+/** A probe that found the next gibson not loaded yet, by face: asked again after AIR_RECHECK_MS, not every substep. */
+const probeWait = new Map<string, number>()
+
+/** Each face as a direction, made once (the wells' substep asks with these: wellSubstep). Never changed. */
+const FACES: Readonly<Record<AxisName, readonly [AxisDirection, AxisDirection]>> = {
+  x: [Object.freeze({ axis: 'x', dir: -1 }), Object.freeze({ axis: 'x', dir: 1 })],
+  y: [Object.freeze({ axis: 'y', dir: -1 }), Object.freeze({ axis: 'y', dir: 1 })],
+  z: [Object.freeze({ axis: 'z', dir: -1 }), Object.freeze({ axis: 'z', dir: 1 })],
+}
 
 /**
  * Fluid WALK's movement, the stable surface for features built on it (a
@@ -1203,6 +1220,7 @@ function decay(dt: number): void {
 function clearAsked(): void {
   st.held.clear()
   st.open.clear()
+  probeWait.clear()
   eyeKept.clear()
 }
 
@@ -1300,7 +1318,15 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   env.airAccel = FLUID_AIR_ACCEL * k
   env.airDecel = FLUID_AIR_DECEL * k
   wellWishNow(now, capFor(st.run) * factor * k)
-  for (let left = dt; left > 1e-9 && fluidOn() && wellHold.active; left -= SUB_DT) wellSubstep(Math.min(SUB_DT, left), now, length, k, plane)
+  // The substep's numbers go in subIo, not as arguments: a double handed to a call is a number boxed on the heap.
+  subIo[SUB_NOW] = now
+  subIo[SUB_K] = k
+  bodyFromWalk(k)
+  for (subIo[SUB_LEFT] = dt; subIo[SUB_LEFT] > 1e-9 && fluidOn() && wellHold.active; subIo[SUB_LEFT] -= SUB_DT) {
+    subIo[SUB_DT_I] = Math.min(SUB_DT, subIo[SUB_LEFT])
+    wellSubstep(length, plane)
+  }
+  walkFromBody(k)
   // The up, once a frame, toward -G (§8.12.7).
   wellEase.dt = dt
   wellEase.tau = UP_TAU_S
@@ -1331,59 +1357,120 @@ function wellWishNow(now: number, speed: number): void {
   wishAcross(w, wellEnv.wish)
 }
 
-/** One step under the wells, `dt` seconds: their step, then the blocks' faces and the crossings, as with gravity off. */
-function wellSubstep(dt: number, now: number, length: bigint, k: number, plane: number): void {
+/**
+ * The walker's smooth position and speed between the walk's own (st.frac, st.v: steps) and the wells' body (gibsons).
+ * The substeps work on the body's arrays alone and the walk's are written once a frame, or when a crossing or a new
+ * hold needs them: a number written into st.frac is boxed on the heap every time (its shape is every Position's).
+ */
+function bodyFromWalk(k: number): void {
   const b = wellWalker
-  if (st.anchor) wellField.setAnchor(st.anchor)
   b.p[0] = st.frac.x * k; b.p[1] = st.frac.y * k; b.p[2] = st.frac.z * k
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
+}
+function walkFromBody(k: number): void {
+  const b = wellWalker
+  st.frac.x = b.p[0] / k; st.frac.y = b.p[1] / k; st.frac.z = b.p[2] / k
+  st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
+}
+
+/**
+ * One step under the wells (subIo: its length, the time, gibsons a step): their step, then the blocks' faces and the
+ * crossings, as with gravity off. The walker is the body's arrays here (bodyFromWalk before the frame's substeps,
+ * walkFromBody after). Nothing is allocated in a step that crosses nothing and asks nothing new: the faces and their
+ * keys are made once (FACES, KEYS), a face known to hold is kept on the arrays, and a probe answered "not loaded" is
+ * asked again later, not every substep. Only a crossing, or a first look at a face, asks the walk (fluidCross).
+ */
+function wellSubstep(length: bigint, plane: number): void {
+  const dt = subIo[SUB_DT_I]
+  const now = subIo[SUB_NOW]
+  const k = subIo[SUB_K]
+  const b = wellWalker
+  if (st.anchor) wellField.setAnchor(st.anchor)
   wellEnv.dt = dt
   wellEnv.plane = plane
   wellStep(b, wellEnv)
-  st.frac.x = b.p[0] / k; st.frac.y = b.p[1] / k; st.frac.z = b.p[2] / k
-  st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
-  // Heading out of the middle: is the next gibson that way open? (as substep, with no edge safety: no ledges here)
-  for (const a of AXES) {
-    if (Math.abs(st.frac[a]) < PROBE_FROM || st.frac[a] * st.v[a] <= 0) continue
-    const dir: 1 | -1 = st.frac[a] > 0 ? 1 : -1
-    const kk = key(a, dir)
-    if (st.held.has(kk) || st.open.has(kk)) continue
-    const res = fluidCross({ axis: a, dir }, null, false, true)
-    if (res.kind === 'moved' && whole(res, a, length)) st.open.add(kk)
-    else if (res.kind === 'moved' || (res.kind === 'held' && res.by)) holdAt({ axis: a, dir }, wallLimit({ axis: a, dir }, length), now, false)
-  }
   // Faces known to hold: kept inside, the speed into them stopped.
-  for (const a of AXES) {
-    if (st.frac[a] === 0) continue
-    const dir: 1 | -1 = st.frac[a] > 0 ? 1 : -1
-    const h = st.held.get(key(a, dir))
-    if (!h || Math.abs(st.frac[a]) <= h.limit) continue
-    st.frac[a] = dir * h.limit
-    if (st.v[a] * dir > 0) st.v[a] = 0
+  for (let i = 0; i < 3; i++) {
+    const a = AXES[i]
+    const j = AX_I[a]
+    const at = b.p[j] / k
+    if (at === 0) continue
+    const side = at > 0 ? 1 : 0
+    const h = st.held.get(KEYS[a][side])
+    if (!h || Math.abs(at) <= h.limit) continue
+    const dir = side === 1 ? 1 : -1
+    b.p[j] = dir * h.limit * k
+    if (b.v[j] * dir > 0) b.v[j] = 0
   }
-  // The crossings due.
-  for (let n = 0; n < 4; n++) {
-    const due = dueCrossing(st.frac, st.v, AXES)
-    if (!due) break
-    if (!fluidOn()) break
-    const { main, side } = due
-    const known = st.held.get(key(main.axis, main.dir))
-    if (known && now - known.at < RECHECK_MS) { holdAt(main, known.limit, known.at, false); continue }
-    const res = fluidCross(main, side, false)
-    fluidCounts[res.kind]++
-    if (res.kind === 'moved') { moved(res, main, side, length, null); continue }
-    if (res.kind === 'wait') { holdEdges(); break }
-    holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, false)
+  // Heading out of the middle: is the next gibson that way open? (as substep, with no edge safety: no ledges here)
+  for (let i = 0; i < 3; i++) {
+    const a = AXES[i]
+    const j = AX_I[a]
+    const at = b.p[j] / k
+    if (Math.abs(at) < PROBE_FROM || at * b.v[j] <= 0) continue
+    const side = at > 0 ? 1 : 0
+    const kk = KEYS[a][side]
+    if (st.held.has(kk) || st.open.has(kk)) continue
+    const waitUntil = probeWait.get(kk)
+    if (waitUntil !== undefined && now < waitUntil) continue
+    const face = FACES[a][side]
+    const res = fluidCross(face, null, false, true)
+    if (res.kind === 'wait') { probeWait.set(kk, now + AIR_RECHECK_MS); continue }
+    probeWait.delete(kk)
+    if (res.kind === 'moved' && whole(res, a, length)) { st.open.add(kk); continue }
+    // As the walk's own probe (substep): a wall, or a step that is not whole, held at the wall; an edge at the edge.
+    const edge = res.kind === 'held' && !res.by
+    walkFromBody(k)
+    holdAt(face, edge ? FLUID_EDGE_REACH : wallLimit(face, length), now, edge)
+    bodyFromWalk(k)
+  }
+  // The crossings due: only past a half step on some axis is one due at all (dueCrossing).
+  if (Math.abs(b.p[0]) > 0.5 * k || Math.abs(b.p[1]) > 0.5 * k || Math.abs(b.p[2]) > 0.5 * k) {
+    walkFromBody(k)
+    const frac = st.frac
+    const v = st.v
+    for (let n = 0; n < 4; n++) {
+      const due = dueCrossing(frac, v, AXES)
+      if (!due) break
+      if (!fluidOn()) break
+      const { main, side } = due
+      const known = st.held.get(key(main.axis, main.dir))
+      if (known && now - known.at < RECHECK_MS) { holdAt(main, known.limit, known.at, false); continue }
+      const res = fluidCross(main, side, false)
+      fluidCounts[res.kind]++
+      if (res.kind === 'moved') { moved(res, main, side, length, null); continue }
+      if (res.kind === 'wait') { holdEdges(); break }
+      holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, false)
+    }
+    bodyFromWalk(k)
   }
   // A face G presses the walker against is stood on: it can walk and jump from it as from a core.
   const G = wellScratch.G
-  for (const a of AXES) {
-    const gd = G[AX_I[a]]
+  for (let i = 0; i < 3; i++) {
+    const a = AXES[i]
+    const j = AX_I[a]
+    const gd = G[j]
     if (Math.abs(gd) < 1e-9) continue
-    const dir: 1 | -1 = gd > 0 ? 1 : -1
-    const h = st.held.get(key(a, dir))
-    if (h && st.frac[a] * dir >= h.limit - 1e-6) b.grounded = true
+    const dir = gd > 0 ? 1 : -1
+    const h = st.held.get(KEYS[a][dir > 0 ? 1 : 0])
+    if (h && (b.p[j] / k) * dir >= h.limit - 1e-6) b.grounded = true
   }
+}
+
+/** For tests: `n` substeps under the wells of `dtMs` each, from `now`, as tickFluid runs them while they hold the walker. */
+export function wellSubstepsForTest(n: number, dtMs: number, now: number): void {
+  const cs = useCyberspace.getState()
+  const length = stepFor(cs.scaleExp)
+  const plane = cs.plane
+  subIo[SUB_K] = Number(length)
+  subIo[SUB_DT_I] = dtMs / 1000
+  subIo[SUB_NOW] = now
+  bodyFromWalk(subIo[SUB_K])
+  for (let i = 0; i < n; i++) {
+    subIo[SUB_NOW] += dtMs
+    wellSubstep(length, plane)
+  }
+  walkFromBody(subIo[SUB_K])
 }
 
 /** A jump pressed while the wells hold the walker: along its up, from what it stands on (store/useWalk.ts press). */

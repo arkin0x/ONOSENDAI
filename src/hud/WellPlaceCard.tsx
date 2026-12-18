@@ -38,6 +38,12 @@ export function WellPlaceCard(): JSX.Element | null {
     setRefusal(null)
   }, [open, placing?.at.x, placing?.at.y, placing?.at.z])
   useEffect(() => { wellPlaceChoice.cores = cores; wellPlaceChoice.strength = strength }, [cores, strength])
+  // On screen: the touch pad steps aside for it (App.tsx), and only while it is drawn.
+  useEffect(() => {
+    if (!open) return
+    useGravityWells.setState({ cardShown: true })
+    return () => { useGravityWells.setState({ cardShown: false }) }
+  }, [open])
   useEscape('chip', open, cancelWellPlacing)
   if (!placing) return null
   const chosen = steps.includes(cores) ? cores : most

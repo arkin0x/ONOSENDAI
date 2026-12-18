@@ -80,7 +80,7 @@ import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareIt
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
-import { beginWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay } from './useGravityWells'
+import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
 import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
@@ -733,6 +733,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     // All at once, before anything waits: the pad is out of TERRAIN and WALK the moment this is called (store/padMode.ts toHop).
     set({ active: false, loading: false, sheet: false, message: null, surveying: [] })
+    // The well's card and its ghost go with TERRAIN (the subscription below says the same for every change of hand).
+    cancelWellPlacing()
     // Left by any way but BACK (the mode button, the ring), a blueprint recording ends too: the next visit is an
     // ordinary one, with no RECORD strip, and T and Esc leave as ever (terrain/TerrainView.tsx leaveOrBack).
     if (useBlueprintTool.getState().capturing) useBlueprintTool.getState().set({ capturing: false })
@@ -852,7 +854,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     if (isCompiler(id) || isPod(id)) {
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && (inv.counts[h] ?? 0) > 0)
+      // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1227,6 +1230,13 @@ setWellCores({
     saveInventory({ ...inv, counts })
   },
   back: (n) => useTerrain.getState().carry(CORE_BLOCK, n),
+})
+// The well's card shuts when TERRAIN does, by any way out (BACK, the mode button, VIEW), and when the hand changes: another
+// hotbar slot, or no Singularity cores in it. Nothing is placed (hud/WellPlaceCard.tsx).
+useTerrain.subscribe((s, p) => {
+  if (!useGravityWells.getState().placing) return
+  const inv = s.inventory
+  if (!s.active || inv.slot !== p.inventory.slot || inv.hotbar[inv.slot] !== CORE_BLOCK) cancelWellPlacing()
 })
 
 /** The zoom back as it was before TERRAIN. */

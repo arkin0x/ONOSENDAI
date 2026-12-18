@@ -43,7 +43,7 @@ import {
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
-import { ownWellRooms, ownWellsIn, setOwnWells, keepRelayWells, onOwnWells, type OwnWells } from './wellOwn'
+import { goneWith, ownWellRooms, ownWellsIn, setOwnWells, keepRelayWells, onOwnWells, type OwnWells } from './wellOwn'
 import { wellField } from './wellHold'
 
 /** One owner's wells in the room, as applied. */
@@ -63,13 +63,15 @@ interface WellsState {
   off: ReadonlySet<string>
   /** The placing card's aim, or null when it is shut. */
   placing: WellPlacing | null
+  /** Whether the placing card is on screen now (hud/WellPlaceCard.tsx says so): the touch pad steps aside only then. */
+  cardShown: boolean
   /** Whether more wells stand in the room than a reader checks (§8.12.8): the rest pull nothing here. */
   capped: boolean
   /** Bumped on every change, your own entries' included. */
   version: number
 }
 
-export const useGravityWells = create<WellsState>(() => ({ room: null, owners: [], off: new Set(), placing: null, capped: false, version: 0 }))
+export const useGravityWells = create<WellsState>(() => ({ room: null, owners: [], off: new Set(), placing: null, cardShown: false, capped: false, version: 0 }))
 
 /** Placing is near where you stand: 16 gibsons on each axis (as the Aurora, §8.8.3). */
 export const PLACE_NEAR = 16n
@@ -286,12 +288,23 @@ let writing = false
 /** Whether a write of yours is under way. */
 export function wellBusy(): boolean { return writing }
 
+/** A writer changes a well no more than once every 60 seconds (§8.12.6): the least time between two bag writes of a room. */
+export const WRITE_GAP_MS = 60_000
+
+/** A room's bag write held back for its minute: written when it is up, with your wells as they stand then. */
+interface HeldWrite { owner: string; key: Uint8Array; place: { at: Position; plane: Plane }; due: number; timer: ReturnType<typeof setTimeout> }
+const heldWrites = new Map<string, HeldWrite>()
+
 /**
  * Your wells in room `lookupId` with `next` written: signed, put in place of `replace` (an entry id) or added, kept
- * here, then written into your bag. `cores`: how many cores leave what you hold when it is signed (a placing), or
- * come back (a pick-up, negative). A write that fails puts everything back as it was.
+ * here and shown at once. `cores`: how many cores leave what you hold when it is signed (a placing), or come back (a
+ * pick-up, negative). `reuse`: `replace` is a picked-up entry re-used for a new placement (§8.12.9).
+ *
+ * The bag is written at once when this room's was last written a minute ago or more; else the write waits for the
+ * minute, and every change meanwhile goes in that one write, as they stand then (§8.12.6). A write at once that fails
+ * puts everything back as it was; one that waited keeps what you did here, to go with the next write.
  */
-async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number): Promise<boolean> {
+async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, reuse = false): Promise<boolean> {
   const me = deps.me()
   const prev = ownWellsIn(me, lookupId)
   writing = true
@@ -301,15 +314,16 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
     if (entry.pubkey !== me || deps.me() !== me) return false
     const entries = prev ? prev.entries.filter((e) => e.id !== replace) : []
     entries.push(entry)
-    const changedAt = { ...(prev?.changedAt ?? {}), [entry.id]: deps.now() }
-    setOwnWells(me, lookupId, { entries, keyHex: bytesToHex(key), published: prev?.published ?? false, changedAt })
+    const gone = reuse && replace ? goneWith(prev?.gone ?? [], replace) : prev?.gone ?? []
+    setOwnWells(me, lookupId, { entries, keyHex: bytesToHex(key), published: prev?.published ?? false, writtenAt: prev?.writtenAt ?? 0, gone })
     if (cores > 0) deps.cores.spend(cores)
     else if (cores < 0) deps.cores.back(-cores)
     if (room?.lookupId === lookupId) deps.readAgain()
+    const place = { at: next.at, plane: next.plane }
+    const due = (prev?.writtenAt ?? 0) + WRITE_GAP_MS
+    if (heldWrites.has(lookupId) || deps.now() < due) { holdWrite(me, lookupId, key, place, due); return true }
     try {
-      const r = await deps.write(key, lookupId, { at: next.at, plane: next.plane })
-      if (r.published) { const now = ownWellsIn(me, lookupId); if (now) setOwnWells(me, lookupId, { ...now, published: true }) }
-      else if (r.reason) sayHook(r.reason)
+      await writeBag(me, lookupId, key, place)
       return true
     } catch (err) {
       setOwnWells(me, lookupId, prev)
@@ -322,6 +336,36 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
   } finally {
     writing = false
   }
+}
+
+/** Write `owner`'s bag of room `lookupId` with their wells as they stand (useShards writeWells), the time noted. */
+async function writeBag(owner: string, lookupId: string, key: Uint8Array, place: { at: Position; plane: Plane }): Promise<void> {
+  const row = ownWellsIn(owner, lookupId)
+  if (row) setOwnWells(owner, lookupId, { ...row, writtenAt: deps.now() })
+  const r = await deps.write(key, lookupId, place)
+  const now = ownWellsIn(owner, lookupId)
+  if (r.published && now) setOwnWells(owner, lookupId, { ...now, published: true })
+  else if (!r.published && r.reason) sayHook(r.reason)
+}
+
+/** Hold room `lookupId`'s write until `due` (the minute since its last): one write then, whatever changed meanwhile. */
+function holdWrite(owner: string, lookupId: string, key: Uint8Array, place: { at: Position; plane: Plane }, due: number): void {
+  const had = heldWrites.get(lookupId)
+  if (had) { had.key = key; had.place = place; return }
+  const at = Math.max(due, deps.now())
+  const timer = setTimeout(() => { void runHeld(lookupId) }, Math.max(0, at - deps.now()))
+  heldWrites.set(lookupId, { owner, key, place, due: at, timer })
+}
+
+/** A held write, its minute up: written with your wells as they stand now. Kept as it is here if it fails. */
+async function runHeld(lookupId: string): Promise<void> {
+  const h = heldWrites.get(lookupId)
+  if (!h) return
+  heldWrites.delete(lookupId)
+  clearTimeout(h.timer)
+  // Another identity since: its own wells are not these.
+  if (deps.me() !== h.owner || !ownWellsIn(h.owner, lookupId)) return
+  try { await writeBag(h.owner, lookupId, h.key, h.place) } catch (err) { sayHook(err instanceof Error ? err.message : 'It could not be placed.') }
 }
 
 /** Open the placing card at the cell `at` (in `plane`), from PLACE with cores in hand: null when it opened, else why not. */
@@ -369,7 +413,7 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     writing = false
     const was = ownWellsIn(me, rk.lookupId)
     const out = was?.entries.filter((e) => fieldsOf(e)?.out).sort((a, b) => a.created_at - b.created_at)[0] ?? null
-    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, cores)
+    await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, cores, true)
   })()
   return null
 }
@@ -462,12 +506,19 @@ export function resetGravityWellsForTest(): void {
   writing = false
   firstApply = true
   heldByRoom.clear()
+  for (const h of heldWrites.values()) clearTimeout(h.timer)
+  heldWrites.clear()
   readSeq = 0
   gate.clear()
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
   wellField.clear()
-  useGravityWells.setState({ room: null, owners: [], off: new Set(), placing: null, capped: false, version: 0 })
+  useGravityWells.setState({ room: null, owners: [], off: new Set(), placing: null, cardShown: false, capped: false, version: 0 })
+}
+
+/** For tests: the bag writes held for their minute run, when it is up by the store's clock. */
+export async function runHeldWritesForTest(): Promise<void> {
+  for (const [lookupId, h] of [...heldWrites]) if (h.due <= deps.now()) await runHeld(lookupId)
 }
 
 /** For tests: the gate's waiting changes applied as if their minute were up. */

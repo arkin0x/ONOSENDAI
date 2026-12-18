@@ -187,7 +187,7 @@ export class WellField {
    * another gibson than the last; the same gibson costs three comparisons.
    */
   setAnchor(at: Position): void {
-    if (this.anchor && at.x === this.ax && at.y === this.ay && at.z === this.az) return
+    if (at === this.anchor || (this.anchor && at.x === this.ax && at.y === this.ay && at.z === this.az)) return
     this.anchor = at
     this.ax = at.x; this.ay = at.y; this.az = at.z
     this.roomX = at.x >> 12n; this.roomY = at.y >> 12n; this.roomZ = at.z >> 12n

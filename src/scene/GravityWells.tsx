@@ -62,8 +62,10 @@ varying vec3 vN;
 varying vec3 vV;
 void main() {
   float edge = 1.0 - clamp(dot(normalize(vN), normalize(vV)), 0.0, 1.0);
-  float rim = pow(edge, 7.0) * 0.1 * uRim;
-  vec3 c = vec3(0.004, 0.005, 0.008) + vec3(0.72, 0.78, 0.86) * rim;
+  float rim = pow(edge, 14.0) * 0.12 * uRim;
+  // Black: no light of its own at all, so it is never lighter than the sky behind it (the output's sRGB encoding lifts
+  // even 0.004 above the dark sky). Only a thin pale rim at its very edge.
+  vec3 c = vec3(0.72, 0.78, 0.86) * rim;
   gl_FragColor = vec4(c, uFade);
 }`
 const RING_VERTEX = `
@@ -162,13 +164,6 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   )
 }
 
-/** How near the drawn anchor a well is drawn at all, gibsons on each axis: the largest well seen from twice its range. */
-const DRAWN_NEAR = BigInt(SEEN_FROM_R * radiusOf(32) + 64)
-const near = (a: Position, b: Position): boolean => {
-  const d = (x: bigint, y: bigint): bigint => (x > y ? x - y : y - x)
-  return d(a.x, b.x) < DRAWN_NEAR && d(a.y, b.y) < DRAWN_NEAR && d(a.z, b.z) < DRAWN_NEAR
-}
-
 /** The wells pulling here, in this plane, and the placing card's ghost. */
 export function GravityWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const owners = useGravityWells((s) => s.owners)
@@ -177,8 +172,9 @@ export function GravityWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const plane = useCyberspace((s) => s.anchorPlane)
   const tutorial = useTutorial((s) => s.active)
   if (tutorial) return null
-  const anchor = drawnAnchor()
-  const shown: Well[] = owners.flatMap((o) => (off.has(o.owner) ? [] : o.wells.filter((w) => w.plane === plane && near(w.at, anchor))))
+  // Every well of the room in this plane: each one hides itself, frame by frame, from where you are now (WellLook: from
+  // twice its range), so a well pulling you is always drawn, however far you have come since this rendered.
+  const shown: Well[] = owners.flatMap((o) => (off.has(o.owner) ? [] : o.wells.filter((w) => w.plane === plane)))
   if (shown.length === 0 && !placing) return null
   return (
     <>

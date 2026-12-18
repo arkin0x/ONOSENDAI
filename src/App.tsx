@@ -466,8 +466,9 @@ export default function App(): JSX.Element {
   // body, so a hidden pad still shows it; the pad's open state is kept, so
   // it is back the moment the last modal closes.
   const modalUp = useModalUp()
-  // The gravity well's placing card (hud/WellPlaceCard.tsx) sits where the pad's JUMP and stick are on a phone: the pad waits.
-  const wellPlacing = useGravityWells((s) => s.placing !== null)
+  // The gravity well's placing card (hud/WellPlaceCard.tsx) sits where the pad's JUMP and stick are on a phone: the pad
+  // waits while the card is on screen, and only then.
+  const wellPlacing = useGravityWells((s) => s.cardShown)
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()

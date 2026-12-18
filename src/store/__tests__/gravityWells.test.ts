@@ -9,18 +9,18 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import type { NostrEvent } from '../../lib/events'
+import { bytesToHex, type NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
 import { roomBaseOf } from '../../lib/aurora/auroraEntry'
 import { auroraMuteKey } from '../../lib/muteList'
-import { WELL_KIND, placementKey, wellTemplate, type Strength } from '../../lib/gravityWell/wellRules'
+import { WELL_KIND, fieldsOf, placementKey, wellTemplate, type Strength } from '../../lib/gravityWell/wellRules'
 import { RAMP_MS } from '../../lib/gravityWell/wellField'
 import type { RoomBags } from '../useAuroras'
-import { ownWellEntries, resetOwnWellsForTest, withOwnWells } from '../wellOwn'
+import { keepRelayWells, ownWellEntries, ownWellsIn, resetOwnWellsForTest, withOwnWells } from '../wellOwn'
 import { wellField } from '../wellHold'
 import {
   NO_CORES, TOO_FAR, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, setWellDeps,
-  setWellStrength, takeRoom, tickWellGateForTest, toggleWells, useGravityWells, wellsActive,
+  runHeldWritesForTest, setWellStrength, takeRoom, tickWellGateForTest, toggleWells, useGravityWells, wellsActive,
 } from '../useGravityWells'
 
 const MY_SK = generateSecretKey()
@@ -218,7 +218,68 @@ describe('strength and pick-up (§8.12.9)', () => {
     const merged = withOwnWells([other, stale], ME, local)
     expect(merged).toHaveLength(3)
     expect(merged).toContain(other)
-    expect(merged.filter((e) => e.kind === WELL_KIND)).toEqual(local)
+    const ids = (es: readonly { id: string }[]): string[] => es.map((e) => e.id).sort()
+    expect(ids(merged.filter((e) => e.kind === WELL_KIND))).toEqual(ids(local))
+  })
+
+  it('another device\'s wells are merged in, never dropped: each well\'s newest version, from whichever side has it', async () => {
+    // This device: one well, its strength changed since.
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    const [mine] = ownWellEntries(ME, LOOKUP)
+    // The relay: an older version of that well, and a well another device of yours placed, newer than anything here.
+    const older = finalizeEvent(wellTemplate({ ...fieldsOf(mine)!, strength: '2', createdAt: mine.created_at - 50 }), MY_SK) as NostrEvent
+    const otherDevice = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 3n }, plane: 0, cores: 4, strength: '0.5', placed: mine.created_at + 100, createdAt: mine.created_at + 100 }), MY_SK) as NostrEvent
+    const merged = withOwnWells([older, otherDevice], ME, ownWellEntries(ME, LOOKUP)) as NostrEvent[]
+    expect(merged.map((e) => e.id).sort()).toEqual([mine.id, otherDevice.id].sort())
+    // Read from the room: this device now knows the other device's well too, and its own newer version is kept.
+    expect(keepRelayWells(ME, LOOKUP, [older, otherDevice], bytesToHex(KEY))).toBe(true)
+    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id).sort()).toEqual([mine.id, otherDevice.id].sort())
+    // An entry this device re-used for a new placement never comes back from an older copy.
+    expect(withOwnWells([older], ME, [otherDevice], [mine.id, older.id]).map((e) => (e as NostrEvent).id)).toEqual([otherDevice.id])
+  })
+})
+
+describe('your writes, once a minute (§8.12.6: a writer SHOULD NOT change one well more often)', () => {
+  it('shown at once, written at once the first time; changes within the minute wait, and go as one write of the last', async () => {
+    await read()
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    const [e] = ownWellEntries(ME, LOOKUP)
+    now += 5_000
+    expect(setWellStrength(LOOKUP, e.id, '2')).toBeNull()
+    await flush()
+    // Here at once: the store and the walk's field.
+    expect(wellsOf(ME).map((w) => w.strength)).toEqual(['2'])
+    expect(write).toHaveBeenCalledTimes(1)
+    now += 5_000
+    expect(setWellStrength(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id, '0.5')).toBeNull()
+    await flush()
+    expect(wellsOf(ME).map((w) => w.strength)).toEqual(['0.5'])
+    expect(write).toHaveBeenCalledTimes(1)
+    // Not yet: 50 s past the first write.
+    now += 40_000
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(1)
+    // The minute up: one write, of the last value.
+    now += 10_000
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(ownWellEntries(ME, LOOKUP).map((x) => tag(x, 'strength'))).toEqual(['0.5'])
+    expect(ownWellsIn(ME, LOOKUP)?.writtenAt).toBe(now)
+    // And the next change waits its own minute from that write.
+    now += 1_000
+    expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(cores).toBe(2)
+    now += 59_000
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(3)
   })
 })
 

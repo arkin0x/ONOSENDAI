@@ -43,7 +43,7 @@ import { fallState, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
-import { fluidState, resetFluid, tickFluid } from '../walkFluid'
+import { fluidState, resetFluid, tickFluid, wellSubstepsForTest } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
@@ -187,6 +187,7 @@ function walk(gravity = false): void {
 
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
+import inspector from 'node:inspector'
 
 /** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
 function wellAbove(dy: number, cores = 1): Position {
@@ -279,5 +280,50 @@ describe('gravity off escapes (§8.12.7)', () => {
     expect(wellHold.active).toBe(false)
     expect(rel(start)[1]).toBe(0)
     expect(rel(start)[2]).toBeLessThan(-2)
+  })
+})
+
+describe('no allocation in the walk\'s substep under the wells', () => {
+  const post = <T>(sess: inspector.Session, method: string, params?: object): Promise<T> =>
+    new Promise((resolve, reject) => { sess.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
+  interface SampledNode { selfSize: number; children: SampledNode[] }
+  /** What `fn` allocated in KB, by V8's sampling heap profiler, collected or not (as lib/gravityWell wellPhysics.test.ts). */
+  async function allocatedKb(fn: () => void): Promise<number> {
+    const sess = new inspector.Session()
+    sess.connect()
+    try {
+      await post(sess, 'HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
+      fn()
+      const { profile } = await post<{ profile: { head: SampledNode } }>(sess, 'HeapProfiler.stopSampling')
+      const sum = (n: SampledNode): number => n.selfSize + n.children.reduce((t, c) => t + sum(c), 0)
+      return sum(profile.head) / 1024
+    } finally { sess.disconnect() }
+  }
+  /** Ten thousand substeps, the glue round the wells' step included (walkFluid.ts wellSubstep), after a warm-up. */
+  async function substepsKb(): Promise<number> {
+    wellSubstepsForTest(20_000, 4, clock)
+    return allocatedKb(() => wellSubstepsForTest(10_000, 4, clock + 80_000))
+  }
+
+  it('standing on a core: ten thousand substeps allocate next to nothing', async () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.grounded).toBe(true)
+    expect(await substepsKb()).toBeLessThan(64)
+    expect(wellWalker.grounded).toBe(true)
+  })
+
+  it('pressed onto a held face (a well under the floor): the faces kept and the crossing known, allocating next to nothing', async () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(-6)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.grounded).toBe(true)
+    expect(await substepsKb()).toBeLessThan(64)
+    expect(rel(start)).toEqual([0, 0, 0])
   })
 })

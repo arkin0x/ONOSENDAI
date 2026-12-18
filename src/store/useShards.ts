@@ -37,7 +37,7 @@ import { readPortalTag, withPortalTag, type PortalTo } from '../lib/portal'
 import { findCashuToken } from '../lib/cashu'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { ownAuroraEntry, ownAuroraIn } from './auroraOwn'
-import { ownWellEntries, ownWellsIn, withOwnWells } from './wellOwn'
+import { mergeOwnWells, ownWellEntries, ownWellsIn, setOwnWells, withOwnWells } from './wellOwn'
 import { WELL_HEIGHT, WELL_KIND } from '../lib/gravityWell/wellRules'
 import { AURORA_HEIGHT, AURORA_KIND, oneAuroraEntry } from '../lib/aurora/auroraEntry'
 
@@ -3415,9 +3415,9 @@ export const useShards = create<ShardsState>((set, get) => {
     // the newest written winning over an older copy (a relay's, before your latest change reached it).
     const aurora = ownAuroraEntry(owner, lookupId)
     // Your gravity wells' entries here (DECK-0010 §8.12.4, store/wellOwn.ts): every one carried, none ever removed, this
-    // device's set winning over a relay's older one.
-    const wells = ownWellEntries(owner, lookupId)
-    const withAurora = (es: BagEntry[]): BagEntry[] => withOwnWells(oneAuroraEntry(aurora ? mergeEntries(es, [aurora]) : es, owner), owner, wells)
+    // device's merged with the relay's (each well's newest version), so none another device of yours wrote is dropped.
+    const wellRow = ownWellsIn(owner, lookupId)
+    const withAurora = (es: BagEntry[]): BagEntry[] => withOwnWells(oneAuroraEntry(aurora ? mergeEntries(es, [aurora]) : es, owner), owner, wellRow?.entries ?? [], wellRow?.gone ?? [])
     // A row gone from its bag is never written back into it (goneFrom).
     const local = withAurora(items.filter(inItsBag).map(entryOf))
     const localSettings = items.length > 0 ? items.reduce((a, b) => (b.createdAt > a.createdAt ? b : a)).bag ?? DEFAULT_BAG_SETTINGS : null
@@ -4943,12 +4943,17 @@ export const useShards = create<ShardsState>((set, get) => {
       const wells = ownWellEntries(owner, lookupId)
       if (wells.length === 0 || wells.some((e) => e.kind !== WELL_KIND || e.pubkey !== owner)) throw new Error('That gravity well is not yours.')
       const live = cs.live
+      // Every entry carried forward, your wells this device's merged with the relay's newest (gatherInners,
+      // store/wellOwn.ts withOwnWells): a well another device of yours placed or changed is never dropped (§8.12.9).
       const was = await gatherInners(lookupId, key, live, WELL_HEIGHT, owner)
-      // Every other entry carried forward; your well entries this device's (§8.12.9: re-used, never removed).
-      const entries = [...was.entries.filter((e) => isReference(e) || !(e.kind === WELL_KIND && e.pubkey === owner)), ...wells]
+      const entries = was.entries
       // A well adds no public tag (§8.12.4): the bag's own settings as they stand, a new bag the plain default.
       const settings = was.settings ?? DEFAULT_BAG_SETTINGS
       const { event, published } = await publishBag(entries, key, lookupId, WELL_HEIGHT, live, settings, place, undefined, was.entries, owner)
+      // This device knows what it wrote: every well of yours in the bag, the other devices' included.
+      const row = ownWellsIn(owner, lookupId)
+      const mine = entries.filter((e): e is NostrEvent => !isReference(e) && e.kind === WELL_KIND && e.pubkey === owner)
+      if (row) setOwnWells(owner, lookupId, { ...row, entries: mergeOwnWells(row.entries, mine, row.gone) })
       if (published) {
         const rows = rowsOf(owner)
         if (rows.some((m) => m.lookupId === lookupId && inItsBag(m))) await commitRows(owner, rows.map((m) => (m.lookupId === lookupId && inItsBag(m) ? { ...m, bagId: event.id, bagAt: event.created_at, published: true, bag: settings } : m)))

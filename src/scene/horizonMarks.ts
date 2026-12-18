@@ -21,10 +21,16 @@
 import { useMemo } from 'react'
 import { AlwaysDepth, type DepthModes, type Material, type Vector3 } from 'three'
 import { GRID_RADIUS, type Position, type ViewAxes } from '../lib/space'
-import { EARTH_HORIZON_MIN_SCALE, horizonOn, horizonRadii, pastHorizonXYZ } from '../lib/earthSurface'
+import { EARTH_HORIZON_MIN_SCALE, horizonClearanceXYZ, horizonOn, horizonRadii } from '../lib/earthSurface'
 import { useCyberspace } from '../store/useCyberspace'
 import { earthInRender } from './Earth'
 import { useDrawReach } from './buildZoom'
+
+/**
+ * The dead band round the limb, in the solid's squared unit radius: about 0.05% of the radius either way, a few
+ * kilometres on Earth, a few hundredths of a cell at 2^50. Inside it a marker keeps the side it had.
+ */
+export const HORIZON_DEAD_BAND = 1e-3
 
 /** Where EarthHorizon draws its solid: centre and semi-axes along the render axes. */
 export interface HorizonSolid {
@@ -70,14 +76,19 @@ export class HorizonTest {
     this.on = horizonOn(this.scaleExp, this.ex * this.ex + this.ey * this.ey + this.ez * this.ez)
   }
 
-  /** Whether a point in the world is on the near side while the solid is drawn: in front of it, nothing to hide it. */
-  nearSide(p: Vector3): boolean {
+  /**
+   * Whether a point in the world is on the near side while the solid is drawn: in front of it, nothing to hide it.
+   * `wasNear` is the answer the marker had last frame: within HORIZON_DEAD_BAND of the limb it keeps it, so a marker
+   * on the limb does not flip every frame as the camera drifts.
+   */
+  nearSide(p: Vector3, wasNear = false): boolean {
     const s = this.solid
     if (!this.on || !s) return false
-    return !pastHorizonXYZ(
+    const clearance = horizonClearanceXYZ(
       this.ex, this.ey, this.ez,
       (p.x - s.centre[0]) / s.scale[0], (p.y - s.centre[1]) / s.scale[1], (p.z - s.centre[2]) / s.scale[2],
     )
+    return wasNear ? clearance >= 1 - HORIZON_DEAD_BAND : clearance >= 1 + HORIZON_DEAD_BAND
   }
 }
 
@@ -120,11 +131,19 @@ interface Drawn {
 export function drawOverHorizon(o: Drawn, near: boolean, order = UNDER_SELECTED): void {
   if (o.userData.horizonOrder === undefined) o.userData.horizonOrder = o.renderOrder
   o.renderOrder = near ? order : (o.userData.horizonOrder as number)
-  const list = Array.isArray(o.material) ? o.material : [o.material]
-  for (const m of list) {
-    if (m.userData.horizonDepthFunc === undefined) m.userData.horizonDepthFunc = m.depthFunc
-    m.depthFunc = near ? AlwaysDepth : (m.userData.horizonDepthFunc as DepthModes)
-  }
+  o.userData.horizonNear = near
+  if (Array.isArray(o.material)) for (const m of o.material) depthOverHorizon(m, near)
+  else depthOverHorizon(o.material, near)
+}
+
+/** Whether the marker was drawn over the solid last frame (drawOverHorizon), for nearSide's dead band. */
+export function wasNear(o: { userData: Record<string, unknown> }): boolean {
+  return o.userData.horizonNear === true
+}
+
+function depthOverHorizon(m: Material, near: boolean): void {
+  if (m.userData.horizonDepthFunc === undefined) m.userData.horizonDepthFunc = m.depthFunc
+  m.depthFunc = near ? AlwaysDepth : (m.userData.horizonDepthFunc as DepthModes)
 }
 
 /**

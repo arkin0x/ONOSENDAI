@@ -369,15 +369,23 @@ export function pastHorizon(eye: readonly [number, number, number], point: reado
 
 /** pastHorizon on loose numbers, so a test made every frame allocates nothing. */
 export function pastHorizonXYZ(ex: number, ey: number, ez: number, px: number, py: number, pz: number): boolean {
+  return horizonClearanceXYZ(ex, ey, ez, px, py, pz) < 1
+}
+
+/**
+ * How close the segment from the eye to the point comes to the centre, squared, in the solid's unit frame: under 1 it
+ * passes through the solid (pastHorizon). Allocation-free.
+ */
+export function horizonClearanceXYZ(ex: number, ey: number, ez: number, px: number, py: number, pz: number): number {
   const dx = px - ex
   const dy = py - ey
   const dz = pz - ez
   const dd = dx * dx + dy * dy + dz * dz
-  if (!(dd > 0)) return ex * ex + ey * ey + ez * ez < 1
+  if (!(dd > 0)) return ex * ex + ey * ey + ez * ez
   // The segment's point nearest the centre.
   const t = Math.max(0, Math.min(1, -(ex * dx + ey * dy + ez * dz) / dd))
   const x = ex + t * dx
   const y = ey + t * dy
   const z = ez + t * dz
-  return x * x + y * y + z * z < 1
+  return x * x + y * y + z * z
 }

@@ -29,7 +29,7 @@ import { selectStopInScene, viewStop } from '../../hud/HyperspacePanel'
 import { HORIZON_SINK, horizonRadii } from '../../lib/earthSurface'
 import { StopCubes } from '../StopCubes'
 import { earthInRender } from '../Earth'
-import { HorizonTest, SELECTED, UNDER_SELECTED, drawOverHorizon, horizonSolid, selectedOverHorizon } from '../horizonMarks'
+import { HORIZON_DEAD_BAND, HorizonTest, SELECTED, UNDER_SELECTED, drawOverHorizon, horizonSolid, selectedOverHorizon, wasNear } from '../horizonMarks'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
 const LAND = 700031
@@ -55,6 +55,32 @@ describe('HorizonTest: which side of the horizon a marker centre is on', () => {
     test.look(new Vector3(0, 0, 3 * R))
     expect(test.nearSide(new Vector3(0, 0, -R))).toBe(false)
     expect(test.nearSide(new Vector3(R, 0, -0.2 * R).normalize().multiplyScalar(R))).toBe(false)
+  })
+
+  it('a marker within the dead band of the limb keeps the side it had, so it never flips frame to frame', () => {
+    test.look(new Vector3(0, 0, 3 * R))
+    const rs = R * (1 - HORIZON_SINK)
+    // Points facing the camera at a squared unit radius of k: the segment comes no nearer the centre than the point.
+    const at = (k: number): Vector3 => new Vector3(0, 0, rs * Math.sqrt(k))
+    const inBand = at(1 + HORIZON_DEAD_BAND / 2)
+    expect(test.nearSide(inBand, true)).toBe(true)
+    expect(test.nearSide(inBand, false)).toBe(false)
+    const justUnder = at(1 - HORIZON_DEAD_BAND / 2)
+    expect(test.nearSide(justUnder, true)).toBe(true)
+    expect(test.nearSide(justUnder, false)).toBe(false)
+    // Out of the band the side is the side, whatever it was.
+    for (const was of [true, false]) {
+      expect(test.nearSide(at(1 + 2 * HORIZON_DEAD_BAND), was)).toBe(true)
+      expect(test.nearSide(at(1 - 2 * HORIZON_DEAD_BAND), was)).toBe(false)
+    }
+    // drawOverHorizon records the side for the next frame.
+    const o = new Mesh(new BoxGeometry(), new MeshBasicMaterial())
+    drawOverHorizon(o, test.nearSide(at(1.01), wasNear(o)))
+    expect(wasNear(o)).toBe(true)
+    expect(test.nearSide(inBand, wasNear(o))).toBe(true)
+    drawOverHorizon(o, test.nearSide(at(0.99), wasNear(o)))
+    expect(wasNear(o)).toBe(false)
+    expect(test.nearSide(inBand, wasNear(o))).toBe(false)
   })
 
   it('inside the planet, below 2^40 or with no solid, nothing is on the near side: markers drawn as always', () => {

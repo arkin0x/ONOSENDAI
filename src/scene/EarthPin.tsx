@@ -51,7 +51,7 @@ import { useStarred } from '../store/useStarred'
 import { STAR_REACH, starKey, useStarsShown } from './StarredMarks'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
-import { drawOverHorizon, useHorizonTest } from './horizonMarks'
+import { drawOverHorizon, useHorizonTest, wasNear } from './horizonMarks'
 
 /** Beyond this many cells from the anchor the pin is off the grid and not drawn. */
 const PIN_REACH = GRID_RADIUS * 8
@@ -144,7 +144,7 @@ export function EarthPin({ axes }: { axes: ViewAxes }): JSX.Element | null {
   useFrame(({ camera }) => {
     if (!built) return
     horizon.look(camera.position)
-    const near = horizon.nearSide(pinAt.set(built.at[0], built.at[1], built.at[2]))
+    const near = horizon.nearSide(pinAt.set(built.at[0], built.at[1], built.at[2]), dot.current ? wasNear(dot.current) : false)
     if (dot.current) drawOverHorizon(dot.current, near)
     if (arms.current) drawOverHorizon(arms.current, near)
   })

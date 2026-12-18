@@ -71,7 +71,7 @@ import { stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
-import { drawOverHorizon, useHorizonTest } from './horizonMarks'
+import { drawOverHorizon, useHorizonTest, wasNear } from './horizonMarks'
 
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
@@ -361,7 +361,7 @@ function NearestCube({ at, gibson, axes, px = () => FLEET_CUBE_PX }: { at: [numb
     const depth = camera.position.distanceTo(m.getWorldPosition(scratch))
     m.scale.setScalar(markerSide(gibson * 0.5, px(), depth, projScale))
     horizon.look(camera.position)
-    drawOverHorizon(m, horizon.nearSide(scratch))
+    drawOverHorizon(m, horizon.nearSide(scratch, wasNear(m)))
   })
   return (
     <mesh ref={mesh} position={at} raycast={() => null}>
@@ -869,7 +869,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
     const markPos = markDot?.geometry.getAttribute('position')
     if (markDot && markPos && markPos.count > 0) {
       horizon.look(camera.position)
-      drawOverHorizon(markDot, horizon.nearSide(markDotAt.fromBufferAttribute(markPos, 0).applyMatrix4(markDot.matrixWorld)))
+      drawOverHorizon(markDot, horizon.nearSide(markDotAt.fromBufferAttribute(markPos, 0).applyMatrix4(markDot.matrixWorld), wasNear(markDot)))
     }
     const m = onScreen.current
     const cam = camera as PerspectiveCamera

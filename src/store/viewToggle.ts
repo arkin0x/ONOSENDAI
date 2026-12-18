@@ -30,7 +30,7 @@ import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { lookingBack, useTerrain } from './useTerrain'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useScan } from './useScan'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow, ownStand } from './useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow, ownStand, shownPlan, shownProof } from './useCyberspace'
 import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -104,8 +104,7 @@ export function mainReachable(): boolean {
 export function viewSlotStops(): boolean {
   const cs = useCyberspace.getState()
   // THE DRAIN's move (quietProof) never makes it STOP: it is not yours to stop, and nothing of it is on screen.
-  if (cs.quietProof !== null) return cs.cloud.status !== 'idle'
-  return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
+  return shownProof(cs).status === 'computing' || shownPlan(cs) !== null || cs.cloud.status !== 'idle'
 }
 
 /**

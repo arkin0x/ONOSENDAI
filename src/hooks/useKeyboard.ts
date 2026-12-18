@@ -48,7 +48,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseInUse, mouseLocked } from './useMouseLock'
-import { hopLinedUp, useCyberspace, shownProof, ownStand, samePosition } from '../store/useCyberspace'
+import { hopLinedUp, useCyberspace, shownProof, ownStand, samePosition, shownPlan } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -579,7 +579,7 @@ export function useKeyboard(): void {
         if (building) buildToScan()
         // From HOP only where the mode button stands: nothing lined up, placing or proving.
         else if (store.viewing()) toggleScanVisor()
-        else if ((store.atHead() && (store.plan === null || store.quietProof !== null) && shownProof(store).status !== 'computing'
+        else if ((store.atHead() && shownPlan(store) === null && shownProof(store).status !== 'computing'
           && !useShards.getState().pending && samePosition(store.cursor, ownStand(store)))) useScan.getState().enter()
         return
       }
@@ -859,7 +859,7 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        const idle = shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && (store.plan === null || store.quietProof !== null)
+        const idle = shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
         else store.cancel()

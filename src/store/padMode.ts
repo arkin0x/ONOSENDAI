@@ -45,7 +45,7 @@
  * SCAN for HOP. RECALL (or X) brings it home on demand.
  */
 
-import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from './useCyberspace'
+import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof, shownPlan } from './useCyberspace'
 import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
@@ -448,7 +448,7 @@ export function hotkeyMode(to: ModeId): boolean {
   // and the cursor on your avatar. HOP itself is always the way back.
   if (to !== 'hop') {
     if (useShards.getState().pending || shownProof(cs).status === 'computing') return false
-    if (cur === 'hop' && !(cs.atHead() && (cs.plan === null || cs.quietProof !== null) && samePosition(cs.cursor, ownStand(cs)))) return false
+    if (cur === 'hop' && !(cs.atHead() && shownPlan(cs) === null && samePosition(cs.cursor, ownStand(cs)))) return false
   }
   if (to === 'walk') enterWalk()
   else switchMode(to)
@@ -571,7 +571,7 @@ export function recall(): void {
   const region = useRegion.getState()
   // A SCAN's HOSAKA purchase is not a move: RECALL leaves it to finish (store/useScan.ts).
   const cloudBusy = cs.cloud.status !== 'idle' && !scanBuying()
-  if (shownProof(cs).status === 'computing' || cloudBusy || (cs.plan !== null && cs.quietProof === null)) { cs.cancel(); return }
+  if (shownProof(cs).status === 'computing' || cloudBusy || shownPlan(cs) !== null) { cs.cancel(); return }
   if (region.active && !regionAtOriginalSize(region)) { region.resetSize(); return }
   if (useBuilder.getState().active) { useBuilder.getState().toAvatar(); return }
   if (cs.viewing()) {

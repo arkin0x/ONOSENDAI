@@ -4,7 +4,7 @@
  * there (arkinox, 2026-10-12).
  */
 import { describe, expect, it } from 'vitest'
-import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, WALK_GLIDE_MAX_SPEED, glideMsFor, lerpRemaining, type Vec3 } from '../avatarLerp'
+import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, WALK_GLIDE_MAX_SPEED, glideMsFor, lerpRemaining, stepOf, walkStepsBetween, type Vec3 } from '../avatarLerp'
 
 /** Where the avatar is drawn: its true place plus the glide's offset. */
 const drawnAt = (lerp: AvatarLerp, at: Vec3, now: number): Vec3 => {
@@ -229,6 +229,18 @@ describe('a walk seen from outside (movement anchoring, 2026-12-18)', () => {
     expect(glideMsFor(5_000, 10, 'hyperjump')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(5_000, 10, 'spawn')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(5_000, Number.POSITIVE_INFINITY, 'hop')).toBe(AVATAR_LERP_MS)
+  })
+
+  it('a walker zoomed out still glides: the speed is in its own steps, read off the move (walkStepsBetween)', () => {
+    // Zoom 0: gibsons.
+    expect(stepOf(95n, 0n, 3n)).toBe(1)
+    expect(walkStepsBetween(95n, 0n, 0n)).toBe(95)
+    // Zoomed out to steps of 2^6 gibsons: 95 steps in 10 s is 6,080 gibsons, a walk all the same.
+    expect(stepOf(95n * 64n, 0n, -3n * 64n)).toBe(64)
+    expect(walkStepsBetween(95n * 64n, 0n, 0n)).toBe(95)
+    expect(glideMsFor(10_000, walkStepsBetween(95n * 64n, 0n, 0n), 'hop')).toBe(10_000)
+    // A lone HOP of an odd length, as far, 3 s after: a HOP.
+    expect(glideMsFor(3_000, walkStepsBetween(6_081n, 0n, 0n), 'hop')).toBe(AVATAR_LERP_MS)
   })
 
   it('a long glide goes at an even pace and arrives as the next move would come, never a dash and a wait', () => {

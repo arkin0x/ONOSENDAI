@@ -22,6 +22,7 @@
 
 import { ANCHOR_EVERY_MS } from './walkAnchor'
 import { FLUID_RUN_SPEED } from './fluidWalk'
+import { MAX_SCALE_EXP } from './space'
 
 /**
  * How long one avatar move takes to draw, in milliseconds. The knob to turn.
@@ -75,21 +76,46 @@ export const AVATAR_GLIDE_MAX_MS = ANCHOR_EVERY_MS + 1_000
  * a hop after a while standing still or the first move seen, is the usual
  * AVATAR_LERP_MS glide.
  */
-export function glideMsFor(sinceMs: number | null, gibsons: number | null = null, kind: string | null = null): number {
+export function glideMsFor(sinceMs: number | null, steps: number | null = null, kind: string | null = null): number {
   if (sinceMs === null || !Number.isFinite(sinceMs) || sinceMs <= AVATAR_LERP_MS || sinceMs > AVATAR_GLIDE_MAX_MS) return AVATAR_LERP_MS
   // Only a move that looks like a walk's: a hop or a sidestep (what WALK publishes), no faster than a walk goes. Two
   // quick long HOPs are placed as they always were, not crawled across the screen.
   if (kind !== null && !WALK_KINDS.has(kind)) return AVATAR_LERP_MS
-  if (gibsons !== null && !(gibsons / (sinceMs / 1000) <= WALK_GLIDE_MAX_SPEED)) return AVATAR_LERP_MS
+  if (steps !== null && !(steps / (sinceMs / 1000) <= WALK_GLIDE_MAX_SPEED)) return AVATAR_LERP_MS
   return sinceMs
+}
+
+/**
+ * How long a move is, in the walker's own steps (null past what a float holds
+ * well: never a walk). A walker zoomed out steps 2^scaleExp gibsons at a time
+ * (store/walkFluid.ts stepGibsons), so every move it makes is a whole number
+ * of those on each axis: the step is read off the move as the largest power
+ * of two dividing all of it (stepOf), and a walk zoomed out glides as one at
+ * zoom 0 does (glideMsFor's speed is in steps a second).
+ */
+export function walkStepsBetween(dx: bigint, dy: bigint, dz: bigint): number | null {
+  const d = Math.hypot(Number(dx), Number(dy), Number(dz))
+  if (!Number.isFinite(d)) return null
+  return d / stepOf(dx, dy, dz)
+}
+
+/** The largest power of two dividing every component (up to 2^MAX_SCALE_EXP, WALK's farthest zoom): the walker's step, gibsons. */
+export function stepOf(dx: bigint, dy: bigint, dz: bigint): number {
+  let k = 0
+  while (k < MAX_SCALE_EXP) {
+    const m = 1n << BigInt(k + 1)
+    if (dx % m !== 0n || dy % m !== 0n || dz % m !== 0n) break
+    k++
+  }
+  return 2 ** k
 }
 
 /** The action types a walk publishes (store/useWalk.ts): only these glide at a walk's pace. */
 const WALK_KINDS: ReadonlySet<string> = new Set(['hop', 'sidestep'])
 
 /**
- * The fastest a move may go and still glide at a walk's pace, gibsons a
- * second: twice the run (lib/fluidWalk.ts FLUID_RUN_SPEED), room for a
+ * The fastest a move may go and still glide at a walk's pace, in the
+ * walker's own steps a second (walkStepsBetween; gibsons at zoom 0): twice the run (lib/fluidWalk.ts FLUID_RUN_SPEED), room for a
  * running jump or a fall closing a segment early. Anything faster is a HOP.
  */
 export const WALK_GLIDE_MAX_SPEED = 2 * FLUID_RUN_SPEED

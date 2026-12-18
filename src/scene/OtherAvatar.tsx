@@ -49,7 +49,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Quaternion, type Group, type Vector3 } from 'three'
-import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, type Vec3 } from '../lib/avatarLerp'
+import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
@@ -120,11 +120,6 @@ interface Props {
   rise?: { apply: (p: Vector3) => void }
 }
 
-/** How far apart two positions are, gibsons (null past what a float holds well: never a walk). */
-function gibsonsBetween(a: Position, b: Position): number | null {
-  const d = Math.hypot(Number(b.x - a.x), Number(b.y - a.y), Number(b.z - a.z))
-  return Number.isFinite(d) ? d : null
-}
 
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
@@ -177,7 +172,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     const since = movedAt !== null && lastAt.current !== null ? (movedAt - lastAt.current) * 1000 : null
     lastAt.current = movedAt
     // Only a walk-like move (a hop or sidestep, at a walk's speed or under) glides that slowly (glideMsFor).
-    const glide = glideMsFor(since, gibsonsBetween(old, position), movedKind)
+    const glide = glideMsFor(since, walkStepsBetween(position.x - old.x, position.y - old.y, position.z - old.z), movedKind)
     const now = performance.now()
     lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], now, now, glideCapMs !== undefined ? Math.min(glide, Math.max(AVATAR_LERP_MS, glideCapMs)) : glide)
     // The height it leaves with, blended onto the new one as the glide goes (apply).

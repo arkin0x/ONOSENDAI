@@ -106,7 +106,7 @@ import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle }
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
-import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof } from '../store/useCyberspace'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof, shownPlan } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -396,7 +396,7 @@ export function TouchControls(): JSX.Element {
   const viewing = useCyberspace((s) => s.viewing())
   const walking = useCyberspace((s) => s.walking) || mainBack
   // No move planned or under way, and no cloud job: with the cursor home, RECALL's slot is WALK.
-  const resting = useCyberspace((s) => s.plan === null && !moveUnderWay(s) && s.cloud.status === 'idle')
+  const resting = useCyberspace((s) => shownPlan(s) === null && !moveUnderWay(s) && s.cloud.status === 'idle')
   // Your own head is there to walk from once VIEW or BUILD's view lets go of it (padMode enterWalk).
   const ownHead = useCyberspace((s) => s.spectate === null && s.exploreIndex === null && s.transit === null)
   // BUILD's build cursor on your avatar (useBuilder onAvatar): the slot is WALK there.

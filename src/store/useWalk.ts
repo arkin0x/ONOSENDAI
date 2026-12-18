@@ -165,6 +165,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
+import { capSignerAsks, drainShouldYield, drainYieldOver, lastSigningFailure, signerRequests, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -3472,10 +3473,8 @@ function drainOver(restore = true): void {
   for (const w of [...drainWatchers]) w()
 }
 
-/** How long a drain step waits for a move of the store's to finish (a cancel settling) before leaving it to the tail, ms. */
+/** How long a drain step waits for a move of the store's to finish (a cancel settling) before it looks again, ms. */
 const DRAIN_IDLE_WAIT_MS = 5_000
-/** How long a drain step's own proof, signature and landing may take before the drain leaves it to the tail, ms. */
-const DRAIN_STEP_MS = 10 * 60 * 1000
 
 // Held where you stood while the drain lands (store standing): what brings the scene home to your head (a landing,
 // RETURN out of a VIEW or BUILD, history left) brings it to where you stand instead, before anything is drawn.
@@ -3511,12 +3510,12 @@ function drainMayGo(owed: Owed): boolean {
     cs.headPlane === owed.plane && cs.plane === owed.plane && cs.atHead() && cs.spectate === null && cs.exploreIndex === null
 }
 
-/** Resolves true once nothing of the store's is working on a move, false after `ms` or once `alive` goes false. */
-function moveIdle(ms: number, alive: () => boolean): Promise<boolean> {
+/** Resolves true once nothing of the store's is working on a move, false after `ms` (null: no limit) or once `alive` goes false. */
+function moveIdle(ms: number | null, alive: () => boolean): Promise<boolean> {
   if (!moveBusy()) return Promise.resolve(true)
   return new Promise((resolve) => {
-    const finish = (v: boolean): void => { clearTimeout(timer); off(); resolve(v) }
-    const timer = setTimeout(() => finish(false), ms)
+    const finish = (v: boolean): void => { if (timer !== null) clearTimeout(timer); off(); resolve(v) }
+    const timer = ms === null ? null : setTimeout(() => finish(false), ms)
     const off = useCyberspace.subscribe(() => {
       if (!alive()) finish(false)
       else if (!moveBusy()) finish(true)
@@ -3532,13 +3531,13 @@ function drainOwed(owed: Owed): void {
   void runDrain(owed, my).finally(() => { if (my === drainEpoch) drainOver() })
 }
 
-/** Resolves true once `ready`, false after `ms` or once `gone`. */
-function storeUntil(ready: () => boolean, gone: () => boolean, ms: number): Promise<boolean> {
+/** Resolves true once `ready`, false once `gone` (or after `ms`, when given). */
+function storeUntil(ready: () => boolean, gone: () => boolean, ms: number | null = null): Promise<boolean> {
   if (gone()) return Promise.resolve(false)
   if (ready()) return Promise.resolve(true)
   return new Promise((resolve) => {
-    const finish = (v: boolean): void => { clearTimeout(timer); off(); resolve(v) }
-    const timer = setTimeout(() => finish(false), ms)
+    const finish = (v: boolean): void => { if (timer !== null) clearTimeout(timer); off(); resolve(v) }
+    const timer = ms === null ? null : setTimeout(() => finish(false), ms)
     const off = useCyberspace.subscribe(() => {
       if (gone()) finish(false)
       else if (ready()) finish(true)
@@ -3548,7 +3547,11 @@ function storeUntil(ready: () => boolean, gone: () => boolean, ms: number): Prom
 
 async function runDrain(start: Owed, my: number): Promise<void> {
   let owed = start
+  // This step's tries: passing failures, signer failures, and the remote signer's asks (DRAIN_STEP_ASKS at most).
   let retry = 0
+  let signerRetry = 0
+  let asksAt = signerRequests()
+  const nextStep = (): void => { retry = 0; signerRetry = 0; asksAt = signerRequests() }
   const alive = (): boolean => my === drainEpoch && drainMayGo(owed)
   // Another key, another chain, or WALK again: the drain is over, and the tail keeps what is left.
   const over = (): boolean => {
@@ -3556,53 +3559,65 @@ async function runDrain(start: Owed, my: number): Promise<void> {
     return my !== drainEpoch || cs.walking || cs.identity.pubkey !== owed.pubkey || cs.genesisId !== owed.genesisId
   }
   for (;;) {
-    // Away from your head (a VIEW, BUILD, a spectation, history) or in the other plane: it waits until you are back.
-    if (!(await storeUntil(alive, over, DRAIN_STEP_MS))) return
+    // Away from your head (a VIEW, BUILD, a spectation, history) or in the other plane: it waits until you are back,
+    // however long that is, and you stand where you stood all the while. Only the drain being over ends the wait.
+    if (!(await storeUntil(alive, over))) return
     let cs = useCyberspace.getState()
-    // A step of the lanes' that was on its way when WALK was left may have landed after all: the drain goes on after it.
+    // Your head moved on: a step of the lanes' that was on its way when WALK was left landed after all, and the drain
+    // goes on after it. Or a move of your own went ahead of it (afterDrainStep) to somewhere the walk does not pass:
+    // the rest of the walk, from a head that is gone, is let go (never signed on top of your move, never a fork),
+    // and you are drawn where your move landed (drainOver).
     if (cs.prevEventId !== owed.head) {
       const at = owed.targets.findIndex((p) => samePosition(p, cs.position))
       if (at < 0) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
       owed = { ...owed, head: cs.prevEventId!, targets: owed.targets.slice(at + 1) }
       writeTail(owed)
+      nextStep()
     }
     const target = owed.targets[0]
     if (!target) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
-    if (!(await moveIdle(DRAIN_IDLE_WAIT_MS, alive))) { if (over() || alive()) return; continue }
+    if (!(await moveIdle(DRAIN_IDLE_WAIT_MS, alive))) { if (over()) return; continue }
     if (!alive()) continue
+    // A move of yours waiting on it or going ahead of it (afterDrainStep): it goes first, and the drain after.
+    if (drainShouldYield()) { await drainYieldOver(); continue }
+    // Waited: what it waited on may have moved your head (a move of yours landed). Looked at again from the top.
+    if (useCyberspace.getState().prevEventId !== owed.head) continue
     // Another tab of this key took the tail over (this one was taken for closed): it lands it, and this tab stops.
     if (!tailMine(owed)) return
+    // Never quiet over a move already under way: that one is yours, and shows.
+    if (moveBusy()) continue
     cs = useCyberspace.getState()
     const from = cs.position
     const before = cs.prevEventId
-    // Quiet (store quietProof): what the HUD and the pad show stays what it was, so nothing dims, no STOP stands in
-    // VIEW's slot, and no word of the drain's proof is said. Put back as it was once the move is over.
+    // Quiet (store quietProof, quietPlan): what the HUD and the pad show stays what it was, so nothing dims, no STOP
+    // stands in VIEW's slot, and no word of the drain's proof is said. Put back as it was once the move is over.
     const shown = cs.proof
-    useCyberspace.setState({ quietProof: shown })
+    const shownRoute = cs.plan
+    useCyberspace.setState({ quietProof: shown, quietPlan: shownRoute })
     quietBy = my
-    let said: string | null = null
+    const step = watchStep()
+    capSignerAsks(Math.max(0, DRAIN_STEP_ASKS - (signerRequests() - asksAt)))
     try {
       await cs.walkTo(target, alive)
       // walkTo is back once the proof is under way: its landing (proof, signature, relays) is waited for here.
-      await moveIdle(DRAIN_STEP_MS, () => my === drainEpoch)
-      said = useCyberspace.getState().proof.message
+      await moveIdle(null, () => my === drainEpoch)
     } finally {
-      endQuiet(my, shown)
+      capSignerAsks(null)
+      step.off()
+      endQuiet(my, shown, shownRoute)
     }
     const now = useCyberspace.getState()
     if (now.prevEventId === before || !samePosition(now.position, target)) {
       if (over()) return
-      // Left your head while it was checked (a VIEW, BUILD): tried again once you are back.
+      // Left your head while it was checked (a VIEW, BUILD, a plane switch): tried again once you are back.
       if (!alive()) { retry = 0; continue }
-      // The relays could not say, the chain was being read, the signer did not answer in time: tried again, after a
-      // while that doubles each time, and you stand where you stood meanwhile. A refusal or a declined signature is
-      // the end of it: the tail keeps it, and your own screen goes back to where the chain has you.
-      if (!passing(said) || retry >= DRAIN_RETRY_LIMIT) return
+      if (!drainTriesAgain(step.said(), signerRetry, signerRequests() - asksAt, retry)) return
+      if (isSignerWord(step.said())) signerRetry++
       await pause(Math.min(DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS * 2 ** retry), over)
       retry++
       continue
     }
-    retry = 0
+    nextStep()
     if (my !== drainEpoch) return
     // The cursor left at your head (stop) follows you on, so HOP aims from where you stand; one aimed meanwhile stays.
     if (samePosition(now.cursor, from)) useCyberspace.setState({ cursor: { ...now.position } })
@@ -3612,16 +3627,70 @@ async function runDrain(start: Owed, my: number): Promise<void> {
   }
 }
 
+/**
+ * What one drain step came to, as the step itself said it: the signing
+ * failure it met (lastSigningFailure), else the words its proof or its route
+ * ended with, else null (cancelled, or nothing said). Undefined when it never
+ * got going (walkTo turned it away before a proof: another move under way,
+ * not at your head, the chain in doubt): that is "later", not a refusal.
+ * Never a leftover from before the step.
+ */
+function watchStep(): { said: () => string | null | undefined; off: () => void } {
+  const signedAt = lastSigningFailure().seq
+  let started = false
+  let ended = false
+  let words: string | null = null
+  const off = useCyberspace.subscribe((s, prev) => {
+    if (ended || (s.proof === prev.proof && s.plan === prev.plan)) return
+    if (s.proof.status === 'computing') { started = true; return }
+    if (!started) return
+    ended = true
+    const route = s.plan !== null && s.plan.status !== 'running' ? s.plan.message : null
+    words = s.proof.message ?? route
+  })
+  return {
+    said: () => {
+      const failed = lastSigningFailure()
+      if (failed.seq !== signedAt) return failed.message
+      return started ? words : undefined
+    },
+    off,
+  }
+}
+
+/** The signer's own failures, tried again once at most (SIGNER_STUCK_MESSAGE never: a stuck bunker only asks to pair again). */
+function isSignerWord(said: string | null | undefined): boolean {
+  return said === SIGNER_GONE_MESSAGE || said === HEAD_UNCONFIRMED_SIGNER_MESSAGE
+}
+
+/** How many remote signature requests one drain step may make, all its tries together: an Amber or bunker user is asked twice at most. */
+export const DRAIN_STEP_ASKS = 2
+
+/**
+ * Whether a drain step that did not land is tried again: a passing failure
+ * (`passing`), or one that never got going, while it has tries left
+ * (DRAIN_RETRY_LIMIT); the signer's own failures once (isSignerWord); never a
+ * stuck signer, a refusal or a declined signature, and never a third ask of
+ * the signer for one step (DRAIN_STEP_ASKS).
+ */
+export function drainTriesAgain(said: string | null | undefined, signerRetries: number, asks: number, retries: number): boolean {
+  if (retries >= DRAIN_RETRY_LIMIT) return false
+  if (said === SIGNER_STUCK_MESSAGE) return false
+  if (isSignerWord(said) && signerRetries >= 1) return false
+  if (asks >= DRAIN_STEP_ASKS) return false
+  return said === undefined || passing(said)
+}
+
 /** Which drain made the store quiet (quietProof), so only it ends that. */
 let quietBy = -1
 
 /** The drain's move is over: what the HUD and the pad show is what they showed before it, and nothing of it is said. */
-function endQuiet(my: number, shown: ProofState): void {
+function endQuiet(my: number, shown: ProofState, route: MovePlan | null): void {
   if (quietBy !== my) return
   quietBy = -1
   const cs = useCyberspace.getState()
   if (cs.quietProof === null) return
-  useCyberspace.setState({ quietProof: null, ...(moveBusy() ? {} : { proof: shown, pendingTarget: null }) })
+  useCyberspace.setState({ quietProof: null, quietPlan: null, ...(moveBusy() ? {} : { proof: shown, plan: route, pendingTarget: null }) })
 }
 
 /** The first wait before a drain step that failed for a passing reason is tried again, ms; it doubles each time up to DRAIN_RETRY_MAX_MS. */
@@ -3634,8 +3703,9 @@ export const DRAIN_RETRY_LIMIT = 12
  * Whether a drain step failed for a reason that passes (the store's words for
  * it, or none): the relays could not confirm the head, the chain was being
  * read or caught up, another tab was saving, the signer did not answer in
- * time. Anything else (a declined signature, a refusal, a proof that did not
- * check) is not tried again.
+ * time (SIGNER_GONE_MESSAGE, once: drainTriesAgain). Anything else (a stuck
+ * bunker, a declined signature, a refusal, a proof that did not check) is not
+ * tried again.
  */
 export function passing(message: string | null): boolean {
   return message === null || PASSING_WORDS.has(message)
@@ -3643,7 +3713,7 @@ export function passing(message: string | null): boolean {
 const PASSING_WORDS: ReadonlySet<string> = new Set([
   HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE,
   ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, OTHER_TAB_SAVING_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, WAITING_SIGNER_MESSAGE,
-  SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE,
+  SIGNER_GONE_MESSAGE,
 ])
 
 /** Resolves after `ms`, or as soon as `gone` (looked at on every store change). */
@@ -3660,7 +3730,7 @@ function abortDrain(): boolean {
   const was = draining
   drainEpoch++
   // Quiet no more: what comes next (WALK) shows its own steps.
-  if (quietBy !== -1) { quietBy = -1; useCyberspace.setState({ quietProof: null }) }
+  if (quietBy !== -1) { quietBy = -1; useCyberspace.setState({ quietProof: null, quietPlan: null }) }
   if (was) drainOver(false)
   return was
 }
@@ -3702,9 +3772,12 @@ export function tailKey(pubkey: string, genesisId: string): string {
   return `${TAIL_PREFIX}${pubkey}:${genesisId}`
 }
 /**
- * How old a tail may be and still land when WALK is entered, ms. Older, it is
- * let go and the chain head stands: no move walked long ago comes back to be
- * signed out of the blue. It is on this device by being in localStorage.
+ * How long a tail outlives the tab that held it and still lands when WALK
+ * is entered, ms, counted from the last time that tab stamped it (it does so
+ * while alive, every TAB_BEAT_MS, and when it closes). Older, it is let go and
+ * the chain head stands: no move walked long ago comes back to be signed out
+ * of the blue. A tail this tab holds never ages out. It is on this device by
+ * being in localStorage.
  */
 export const TAIL_RESUME_MS = 10 * 60 * 1000
 
@@ -3740,7 +3813,29 @@ function beat(): void {
     beatTimer = setInterval(() => {
       if (written.size === 0 && !draining) { quietBeat(); return }
       try { tailStorage()?.setItem(TAB_BEAT_PREFIX + TAB_ID, String(Date.now())) } catch { /* as above */ }
+      touchTails()
     }, TAB_BEAT_MS)
+  }
+}
+
+/**
+ * This tab's tails are still this tab's, now: each is stamped with the time
+ * again, so a tail's age is from the last time the tab holding it was alive
+ * (a page that closes or dies stops stamping), never from when it was walked.
+ * A drain that waits an hour in VIEW never ages out from under its tab.
+ */
+function touchTails(): void {
+  const store = tailStorage()
+  if (!store) return
+  for (const key of written) {
+    try {
+      const raw = store.getItem(key)
+      if (raw === null) continue
+      const tail = JSON.parse(raw) as Tail
+      if (tail.tab !== TAB_ID) continue
+      tail.t = Date.now()
+      store.setItem(key, JSON.stringify(tail))
+    } catch { /* kept as it was */ }
   }
 }
 
@@ -3799,14 +3894,25 @@ function dropTail(key: string): void {
 /** Tails no tab is landing and too old to land (TAIL_RESUME_MS), of any key: let go, so none piles up on this device. */
 function pruneTails(store: Storage): void {
   const keys: string[] = []
-  try { for (let n = 0; n < store.length; n++) { const k = store.key(n); if (k !== null && k.startsWith(TAIL_PREFIX)) keys.push(k) } } catch { return }
+  const beats: string[] = []
+  try {
+    for (let n = 0; n < store.length; n++) {
+      const k = store.key(n)
+      if (k === null) continue
+      if (k.startsWith(TAIL_PREFIX)) keys.push(k)
+      else if (k.startsWith(TAB_BEAT_PREFIX) && k !== TAB_BEAT_PREFIX + TAB_ID) beats.push(k)
+    }
+  } catch { return }
   for (const k of keys) {
     let tail: Tail | null = null
     try { tail = JSON.parse(store.getItem(k) ?? 'null') as Tail | null } catch { tail = null }
+    // A tab alive holds its own (this one included): never aged out from under it.
+    if (tail !== null && typeof tail.tab === 'string' && tabAlive(tail.tab)) continue
     if (tail !== null && typeof tail.t === 'number' && Date.now() - tail.t <= TAIL_RESUME_MS) continue
-    if (tail !== null && typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) continue
     dropTail(k)
   }
+  // A tab that died without saying so (no pagehide) leaves its heartbeat: let go once it is past TAB_ALIVE_MS.
+  for (const k of beats) if (!tabAlive(k.slice(TAB_BEAT_PREFIX.length))) { try { store.removeItem(k) } catch { /* left */ } }
 }
 
 /**
@@ -3832,8 +3938,9 @@ function resumeTail(): void {
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
   dropTail(key)
-  // Walked long ago: the chain head stands, and no move comes back to be signed out of the blue.
-  if (Date.now() - tail.t > TAIL_RESUME_MS) return
+  // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
+  // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
+  if (tail.tab !== TAB_ID && Date.now() - tail.t > TAIL_RESUME_MS) return
   if (tail.pubkey !== cs.identity.pubkey || tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
   let targets: Position[]
   try { targets = tail.targets.map(([x, y, z]) => ({ x: BigInt(x), y: BigInt(y), z: BigInt(z) })) } catch { return }
@@ -3865,6 +3972,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   // Closing: this tab says it is gone, so another tab of the key may land what it kept. Back from the cache: alive again.
   window.addEventListener('pagehide', () => {
     flushOnHide()
+    // Its tails stamped now, the last time this tab was alive: they age from here.
+    touchTails()
     try { tailStorage()?.removeItem(TAB_BEAT_PREFIX + TAB_ID) } catch { /* nothing to remove */ }
   })
   window.addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted && (written.size > 0 || draining)) beat() })

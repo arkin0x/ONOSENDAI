@@ -34,7 +34,7 @@
  */
 
 import { create } from 'zustand'
-import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace, shownProof } from './useCyberspace'
+import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace, shownProof, shownPlan } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
 import { bringCursorDown, bringCursorUp, bringingCursor } from '../lib/viewFly'
@@ -121,7 +121,7 @@ export const HOP_REFUSED_MS = 5000
 /** Why a hop from here cannot go now, or null when it can (read from the stores). */
 export function hopRefusal(): HopRefusal | null {
   const s = useCyberspace.getState()
-  if (s.quietProof === null && (s.proof.status === 'computing' || s.plan !== null)) return 'busy'
+  if (shownProof(s).status === 'computing' || shownPlan(s) !== null) return 'busy'
   if (!hopHome(s)) return 'none'
   if (!hopLinedUp(s)) return 'home'
   const next = nextAction()
@@ -206,7 +206,7 @@ export function commitHopHoldNow(): boolean {
 export function pressHopHold(now: number = Date.now(), via: HopVia = 'pointer'): boolean {
   // A move being proved, or a route stepping: the press says so (startHopHold) and the cursor stays where it is.
   const cs = useCyberspace.getState()
-  if (shownProof(cs).status !== 'computing' && (cs.plan === null || cs.quietProof !== null)) bringCursorDown(via)
+  if (shownProof(cs).status !== 'computing' && shownPlan(cs) === null) bringCursorDown(via)
   return startHopHold(now, via)
 }
 

@@ -44,7 +44,7 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, markViewedStop, ownHyperspaceView, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
@@ -307,7 +307,8 @@ export async function startRide(): Promise<void> {
     useRideRun.setState({ error: rideIssue })
     return
   }
-  const planned = await planRide()
+  // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
+  const planned = await afterDrainStep(planRide)
   if (planned === null) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
   const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
@@ -387,7 +388,7 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
   useRideRun.setState({ hosaka: true, error: null })
   try {
-    const planned = await planRide()
+    const planned = await afterDrainStep(planRide)
     if (planned === null) return
     if (planned.fromHeight !== offer.fromHeight || planned.destination !== offer.toHeight) {
       useRideRun.setState({ error: `The ride changed since HOSAKA priced it (it now runs from block ${planned.fromHeight} to block ${planned.destination}). Check the new price and ride again.` })

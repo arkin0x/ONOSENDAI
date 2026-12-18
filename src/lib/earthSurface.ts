@@ -364,13 +364,20 @@ export function toHorizonUnit(
  * through the unit sphere. What the depth test against EarthHorizon's solid decides per pixel, written out.
  */
 export function pastHorizon(eye: readonly [number, number, number], point: readonly [number, number, number]): boolean {
-  const d = [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]]
-  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
-  if (!(dd > 0)) return eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2] < 1
+  return pastHorizonXYZ(eye[0], eye[1], eye[2], point[0], point[1], point[2])
+}
+
+/** pastHorizon on loose numbers, so a test made every frame allocates nothing. */
+export function pastHorizonXYZ(ex: number, ey: number, ez: number, px: number, py: number, pz: number): boolean {
+  const dx = px - ex
+  const dy = py - ey
+  const dz = pz - ez
+  const dd = dx * dx + dy * dy + dz * dz
+  if (!(dd > 0)) return ex * ex + ey * ey + ez * ez < 1
   // The segment's point nearest the centre.
-  const t = Math.max(0, Math.min(1, -(eye[0] * d[0] + eye[1] * d[1] + eye[2] * d[2]) / dd))
-  const x = eye[0] + t * d[0]
-  const y = eye[1] + t * d[1]
-  const z = eye[2] + t * d[2]
+  const t = Math.max(0, Math.min(1, -(ex * dx + ey * dy + ez * dz) / dd))
+  const x = ex + t * dx
+  const y = ey + t * dy
+  const z = ez + t * dz
   return x * x + y * y + z * z < 1
 }

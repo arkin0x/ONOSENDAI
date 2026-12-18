@@ -24,9 +24,9 @@ import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { FrontSide, SphereGeometry, Vector3, type Mesh } from 'three'
 import { GRID_RADIUS, type ViewAxes } from '../lib/space'
-import { EARTH_HORIZON_MIN_SCALE, horizonOn, horizonRadii } from '../lib/earthSurface'
+import { horizonOn } from '../lib/earthSurface'
 import { useCyberspace } from '../store/useCyberspace'
-import { earthInRender } from './Earth'
+import { horizonSolid } from './horizonMarks'
 import { useDrawReach } from './buildZoom'
 
 /** Drawn before anything it hides, as the ground patch is (EarthPatch renderOrder -2). */
@@ -48,19 +48,8 @@ export function EarthHorizon({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // The reach every culled layer shares (buildZoom.ts), never less than the least, as Earth.tsx reads it.
   const drawReach = useDrawReach((s) => Math.max(GRID_RADIUS * 8, s.reach))
 
-  const solid = useMemo(() => {
-    if (scaleExp < EARTH_HORIZON_MIN_SCALE) return null
-    // Ideaspace has no planet (§9.1).
-    const at = earthInRender(anchor, scaleExp, plane, axes)
-    if (!at) return null
-    // Smaller than a cell, as Earth.tsx stops drawing the globe; or nowhere near anything drawn.
-    if (at.radius * 2 < 1) return null
-    if (Math.hypot(...at.centre) > drawReach + at.radius) return null
-    const r = horizonRadii(scaleExp)
-    // The poles are on Y_cs (§9.4): whichever screen axis shows it takes the polar semi-axis.
-    const scale = [axes.right, axes.up, axes.out].map((a) => (a.axis === 'y' ? r.polar : r.equatorial)) as [number, number, number]
-    return { centre: at.centre, scale }
-  }, [anchor, scaleExp, plane, axes, drawReach])
+  // The same solid the markers over the ground test against (horizonMarks.ts).
+  const solid = useMemo(() => horizonSolid(anchor, scaleExp, plane, axes, drawReach), [anchor, scaleExp, plane, axes, drawReach])
 
   const mesh = useRef<Mesh>(null)
   const eye = useMemo(() => new Vector3(), [])

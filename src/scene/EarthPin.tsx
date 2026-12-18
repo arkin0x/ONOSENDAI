@@ -38,10 +38,10 @@
  * label there.
  */
 
-import { useEffect, useMemo } from 'react'
-import { type ThreeEvent } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame, type ThreeEvent } from '@react-three/fiber'
 import type { Plane } from 'cyberspace-core'
-import { BufferGeometry, Float32BufferAttribute } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Vector3, type LineSegments, type Points } from 'three'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { WARN } from '../lib/palette'
 import { GRID_RADIUS, itemCentre, type Position, type ViewAxes } from '../lib/space'
@@ -51,6 +51,7 @@ import { useStarred } from '../store/useStarred'
 import { STAR_REACH, starKey, useStarsShown } from './StarredMarks'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
+import { drawOverHorizon, useHorizonTest } from './horizonMarks'
 
 /** Beyond this many cells from the anchor the pin is off the grid and not drawn. */
 const PIN_REACH = GRID_RADIUS * 8
@@ -63,6 +64,9 @@ const GAP = 0.3
 
 /** The dot's size in CSS pixels, held constant at any camera distance. */
 const DOT_PX = 13
+
+/** The pin in the world, for its horizon test each frame. */
+const pinAt = new Vector3()
 
 /** Same tap-vs-drag slop as every other clickable thing in the scene. */
 const TAP_SLOP = 8
@@ -132,6 +136,19 @@ export function EarthPin({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // GPU buffers are not garbage collected; release each pin when replaced.
   useEffect(() => () => { built?.dot.dispose(); built?.arms.dispose() }, [built])
 
+  // A pin on a landfall is wider than the horizon solid is deep: drawn whole on the near side, hidden past it
+  // (horizonMarks.ts).
+  const horizon = useHorizonTest(axes)
+  const dot = useRef<Points>(null)
+  const arms = useRef<LineSegments>(null)
+  useFrame(({ camera }) => {
+    if (!built) return
+    horizon.look(camera.position)
+    const near = horizon.nearSide(pinAt.set(built.at[0], built.at[1], built.at[2]))
+    if (dot.current) drawOverHorizon(dot.current, near)
+    if (arms.current) drawOverHorizon(arms.current, near)
+  })
+
   if (!built || !pin) return null
 
   const pick = (e: ThreeEvent<MouseEvent>): void => {
@@ -143,10 +160,10 @@ export function EarthPin({ axes }: { axes: ViewAxes }): JSX.Element | null {
 
   return (
     <group>
-      <points geometry={built.dot} onClick={pick}>
+      <points ref={dot} geometry={built.dot} onClick={pick}>
         <pointsMaterial color={WARN} size={DOT_PX} sizeAttenuation={false} toneMapped={false} transparent={false} />
       </points>
-      <lineSegments geometry={built.arms} frustumCulled={false}>
+      <lineSegments ref={arms} geometry={built.arms} frustumCulled={false}>
         <lineBasicMaterial color={WARN} toneMapped={false} transparent opacity={0.95} fog={false} />
       </lineSegments>
       {!built.named && <WorldLabel text={pin.label} color={WARN} at={built.labelAt} px={12} opacity={1} align="center" />}

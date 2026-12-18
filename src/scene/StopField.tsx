@@ -71,6 +71,7 @@ import { stopCoordExact, stopsDrawn } from '../lib/hyperspace/stops'
 import { coordToXyz } from 'cyberspace-core'
 import { fingerInput } from '../hooks/useFingerInput'
 import { earthInRender } from './Earth'
+import { drawOverHorizon, useHorizonTest } from './horizonMarks'
 
 
 /** Same reach as WorldMessages and the sector cage: beyond this a stop is off-grid at this scale. */
@@ -208,6 +209,8 @@ function earthNow(): Globe | null {
 }
 
 const dotAt = new Vector3()
+/** The destination's dot in the world, for its horizon test each frame. */
+const markDotAt = new Vector3()
 const claimAt = new Vector3()
 
 /**
@@ -346,15 +349,19 @@ function usePointGeometry(at: [number, number, number] | null): BufferGeometry |
  * (earthDots.ts markCubePx; owner, 2026-12-10). No click handler: the dot
  * beneath is the stop, and clicking it selects it like any other.
  */
-function NearestCube({ at, gibson, px = () => FLEET_CUBE_PX }: { at: [number, number, number]; gibson: number; px?: () => number }): JSX.Element {
+function NearestCube({ at, gibson, axes, px = () => FLEET_CUBE_PX }: { at: [number, number, number]; gibson: number; axes: ViewAxes; px?: () => number }): JSX.Element {
   const mesh = useRef<Mesh>(null)
   const scratch = useMemo(() => new Vector3(), [])
+  // Wider than the horizon solid is deep: drawn whole on the near side, hidden past it (horizonMarks.ts).
+  const horizon = useHorizonTest(axes)
   useFrame(({ camera, size }) => {
     const m = mesh.current
     if (!m) return
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
     const depth = camera.position.distanceTo(m.getWorldPosition(scratch))
     m.scale.setScalar(markerSide(gibson * 0.5, px(), depth, projScale))
+    horizon.look(camera.position)
+    drawOverHorizon(m, horizon.nearSide(scratch))
   })
   return (
     <mesh ref={mesh} position={at} raycast={() => null}>
@@ -848,11 +855,22 @@ export function StopField({ axes }: Props): JSX.Element | null {
   const fieldPoints = useRef<Points>(null)
   const fieldMaterial = useRef<PointsMaterial>(null)
   const markMaterial = useRef<PointsMaterial>(null)
+  const markPoints = useRef<Points>(null)
+  // The destination's dot is wider than the horizon solid is deep, and a dot is drawn at its centre's depth: at the
+  // limb the solid cut it. Drawn whole on the near side, hidden past it (horizonMarks.ts).
+  const horizon = useHorizonTest(axes)
   const openGlobe = anchorPlane === 0 && sphere === null
   // Sized on screen every frame (owner item 13, 2026-12-10): a dot on the open globe is 1/60 of the planet's radius
   // there, 1 px to 3 px, and a tiny planet draws only its first dots by identity priority (the build's order), so they
   // cover at most a quarter of its disc; the destination's dot is never wider than the planet's radius.
   useFrame(({ camera, size }) => {
+    // First, so a dot left drawn over the solid gets its depth test back wherever the solid is not drawn.
+    const markDot = markPoints.current
+    const markPos = markDot?.geometry.getAttribute('position')
+    if (markDot && markPos && markPos.count > 0) {
+      horizon.look(camera.position)
+      drawOverHorizon(markDot, horizon.nearSide(markDotAt.fromBufferAttribute(markPos, 0).applyMatrix4(markDot.matrixWorld)))
+    }
     const m = onScreen.current
     const cam = camera as PerspectiveCamera
     if (!globe || !cam.isPerspectiveCamera) {
@@ -1000,7 +1018,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
         />
       </points>
       {highlightGeometry && (
-        <points geometry={highlightGeometry} frustumCulled={false}>
+        <points ref={markPoints} geometry={highlightGeometry} frustumCulled={false}>
           {/* No click handler: a click on the marker should fall through to
               the dot beneath it rather than re-picking by a foreign index.
               Never wider than the planet's radius on screen (set every frame). */}
@@ -1022,7 +1040,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
       )}
       {nearestAt && built.nearest && (
         <>
-          <NearestCube at={nearestAt} gibson={2 ** -scaleExp} px={nearestCubePx} />
+          <NearestCube at={nearestAt} gibson={2 ** -scaleExp} axes={axes} px={nearestCubePx} />
           <WorldLabel
             text={`NEAREST · BLOCK ${built.nearest.height} · ${formatDistance(built.nearest.distance)}`}
             color={ACCENT}
@@ -1049,7 +1067,7 @@ export function StopField({ axes }: Props): JSX.Element | null {
             <pointsMaterial color={ACCENT} size={9 * dpr} sizeAttenuation={false} transparent opacity={0.9} depthWrite={false} toneMapped={false} fog={false} />
           </points>
         )}
-        <NearestCube at={portNearAt} gibson={2 ** -scaleExp} />
+        <NearestCube at={portNearAt} gibson={2 ** -scaleExp} axes={axes} />
         <WorldLabel
           text={`NEAREST · BLOCK ${portNear.stop.height} · ${formatDistance(portNear.distance)}`}
           color={ACCENT}

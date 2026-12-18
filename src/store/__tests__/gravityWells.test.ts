@@ -15,8 +15,10 @@ import { roomBaseOf } from '../../lib/aurora/auroraEntry'
 import { auroraMuteKey } from '../../lib/muteList'
 import { WELL_KIND, fieldsOf, placementKey, wellTemplate, type Strength } from '../../lib/gravityWell/wellRules'
 import { RAMP_MS } from '../../lib/gravityWell/wellField'
+import { TOUR_BUILDS_NOTHING } from '../tourBuilds'
+import { BAG_NOT_READ } from '../useShards'
 import type { RoomBags } from '../useAuroras'
-import { keepRelayWells, ownWellEntries, ownWellsIn, reloadOwnWellsForTest, resetOwnWellsForTest, wellLine, withOwnWells } from '../wellOwn'
+import { keepRelayWells, mergeOwnWells, ownWellEntries, ownWellsIn, reloadOwnWellsForTest, resetOwnWellsForTest, wellLine, withOwnWells } from '../wellOwn'
 import { wellField } from '../wellHold'
 import {
   NO_CORES, TOO_FAR, WRITE_GAP_MS, beginWellPlacing, flushPendingWells, heldWritesForTest, ownWellStandingAt, pickUpWell,
@@ -198,6 +200,8 @@ describe('strength and pick-up (§8.12.9)', () => {
     const [first] = ownWellEntries(ME, LOOKUP)
     await pickUpWell(LOOKUP, first.id)
     now += 60_000
+    // The pick-up is written when its minute is up; only then is its entry re-used (one still held is not).
+    await runHeldWritesForTest()
     beginWellPlacing({ ...HEAD, x: HEAD.x + 4n }, 0, HEAD)
     placeWell(2, '2', HEAD)
     await flush()
@@ -222,7 +226,7 @@ describe('strength and pick-up (§8.12.9)', () => {
     // A rewrite from an older relay copy: this device's set, every other entry kept as it was.
     const other = { kind: 3343, pubkey: ME, id: 'x', created_at: 1, tags: [], content: '', sig: '' }
     const stale = { ...local[1], created_at: 1, id: 'stale' }
-    const merged = withOwnWells([other, stale], ME, ownWellsIn(ME, LOOKUP), 1)
+    const merged = withOwnWells([other, stale], ME, ownWellsIn(ME, LOOKUP))
     expect(merged).toHaveLength(3)
     expect(merged).toContain(other)
     const ids = (es: readonly { id: string }[]): string[] => es.map((e) => e.id).sort()
@@ -239,14 +243,14 @@ describe('strength and pick-up (§8.12.9)', () => {
     // The relay: an older version of that well, and a well another device of yours placed, newer than anything here.
     const older = finalizeEvent(wellTemplate({ ...fieldsOf(mine)!, strength: '2', createdAt: mine.created_at - 50 }), MY_SK) as NostrEvent
     const otherDevice = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 3n }, plane: 0, cores: 4, strength: '0.5', placed: mine.created_at + 100, createdAt: mine.created_at + 100 }), MY_SK) as NostrEvent
-    const merged = withOwnWells([older, otherDevice], ME, ownWellsIn(ME, LOOKUP), otherDevice.created_at) as NostrEvent[]
+    const merged = withOwnWells([older, otherDevice], ME, ownWellsIn(ME, LOOKUP)) as NostrEvent[]
     expect(merged.map((e) => e.id).sort()).toEqual([mine.id, otherDevice.id].sort())
     // Read from the room: this device now knows the other device's well too, and its own newer version is kept.
-    expect(keepRelayWells(ME, LOOKUP, [older, otherDevice], bytesToHex(KEY), otherDevice.created_at)).toBe(true)
+    expect(keepRelayWells(ME, LOOKUP, [older, otherDevice], bytesToHex(KEY))).toBe(true)
     expect(ownWellEntries(ME, LOOKUP).map((e) => e.id).sort()).toEqual([mine.id, otherDevice.id].sort())
     // A well this device re-used for a new placement (its whole line) never comes back from an older copy.
-    const row = { entries: [otherDevice], gone: [wellLine(mine)], pending: [otherDevice.id], writtenAt: 0 }
-    expect(withOwnWells([older], ME, row, older.created_at).map((e) => (e as NostrEvent).id)).toEqual([otherDevice.id])
+    const row = { entries: [otherDevice], gone: [wellLine(mine)] }
+    expect(withOwnWells([older], ME, row).map((e) => (e as NostrEvent).id)).toEqual([otherDevice.id])
   })
 })
 
@@ -279,7 +283,7 @@ describe('your writes, once a minute (§8.12.6: a writer SHOULD NOT change one w
     await runHeldWritesForTest()
     expect(write).toHaveBeenCalledTimes(2)
     expect(ownWellEntries(ME, LOOKUP).map((x) => tag(x, 'strength'))).toEqual(['0.5'])
-    expect(ownWellsIn(ME, LOOKUP)?.writtenAt).toBe(now)
+    expect(ownWellsIn(ME, LOOKUP)?.writtenAt).toBe(nowS())
     // And the next change waits its own minute from that write.
     now += 1_000
     expect(await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)).toBe(true)
@@ -309,7 +313,34 @@ describe('a held write is never lost (review of #1345)', () => {
     return changed
   }
 
-  it('picked up and placed again within the minute: the old well\'s whole line is gone, so the relay\'s standing copy never comes back', async () => {
+  it('placed again once the pick-up is out: the re-used line is retired here, so no copy of it stands again', async () => {
+    await read()
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    const [standing] = ownWellEntries(ME, LOOKUP)
+    now += 5_000
+    await pickUpWell(LOOKUP, standing.id)
+    const [out] = ownWellEntries(ME, LOOKUP)
+    now = T0 + WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(ownWellsIn(ME, LOOKUP)?.pending).toEqual([])
+    now += 5_000
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '2', HEAD)
+    await flush()
+    const [again] = ownWellEntries(ME, LOOKUP)
+    expect(ownWellEntries(ME, LOOKUP)).toHaveLength(1)
+    expect(ownWellsIn(ME, LOOKUP)?.gone).toEqual([wellLine(standing)])
+    // A rewrite from a relay copy still holding that well, standing or picked up: only the new one is carried.
+    expect((withOwnWells([standing, out], ME, ownWellsIn(ME, LOOKUP)) as NostrEvent[]).map((e) => e.id)).toEqual([again.id])
+    keepRelayWells(ME, LOOKUP, [standing], bytesToHex(KEY))
+    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id)).toEqual([again.id])
+    expect(cores).toBe(0)
+  })
+
+  it('picked up and placed again within one held minute: the pick-up is not re-used, so a standing copy elsewhere is overtaken by it', async () => {
     await read()
     cores = 2
     beginWellPlacing(HEAD, 0, HEAD)
@@ -322,39 +353,43 @@ describe('a held write is never lost (review of #1345)', () => {
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '2', HEAD)
     await flush()
-    const [again] = ownWellEntries(ME, LOOKUP)
-    expect(again.id).not.toBe(standing.id)
-    expect(ownWellsIn(ME, LOOKUP)?.gone).toEqual([wellLine(standing)])
-    // The held write's rewrite, from the relay's copy that still holds the standing well: only the new one is carried.
-    const merged = withOwnWells([standing], ME, ownWellsIn(ME, LOOKUP), standing.created_at) as NostrEvent[]
-    expect(merged.map((e) => e.id)).toEqual([again.id])
-    // And a read of that copy does not stand it again here.
-    keepRelayWells(ME, LOOKUP, [standing], bytesToHex(KEY), standing.created_at)
-    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id)).toEqual([again.id])
+    const entries = ownWellEntries(ME, LOOKUP)
+    expect(entries).toHaveLength(2)
+    expect(entries.filter((e) => tag(e, 'status') === 'out')).toHaveLength(1)
+    expect(ownWellsIn(ME, LOOKUP)?.gone).toEqual([])
+    // Another device knowing the well only standing: the picked-up version this write carries is newer, so it wins.
+    const merged = mergeOwnWells([standing], entries)
+    expect(merged.filter((e) => !tag(e, 'status')).map((e) => e.id)).toEqual([entries.find((e) => !tag(e, 'status'))!.id])
     expect(cores).toBe(0)
   })
 
-  it('a second device that last saw a well standing lets it go when your newer bag no longer holds it', async () => {
+  it('a picked-up entry only the relays hold is re-used too, so the bag holds no more entries than ever stood at once', async () => {
+    await read()
+    const outThere = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 2n }, plane: 0, cores: 1, strength: '1', placed: nowS() - 500, createdAt: nowS() - 400, out: true }), MY_SK) as NostrEvent
+    setWellDeps({ now: () => now, clock: () => clock, me: () => me, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, relayWells: async () => [outThere], regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => takeRoom(room()), verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    const entries = ownWellEntries(ME, LOOKUP)
+    expect(entries).toHaveLength(1)
+    expect(tag(entries[0], 'cores')).toBe('2')
+    expect(ownWellsIn(ME, LOOKUP)?.gone).toEqual([wellLine(outThere)])
+  })
+
+  it('a bag from another device that never saw your well leaves it standing, its cores still in it', async () => {
     await read()
     cores = 2
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '1', HEAD)
     await flush()
     const [standing] = ownWellEntries(ME, LOOKUP)
-    // This device's write is done; another device re-used that well since, in a newer bag holding only its new one.
+    // The other device's newer bag holds only its own well: it had not seen this one (a race, a lagging relay).
     const other = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 2n }, plane: 0, cores: 4, strength: '1', placed: standing.created_at + 120, createdAt: standing.created_at + 120 }), MY_SK) as NostrEvent
-    expect(keepRelayWells(ME, LOOKUP, [other], bytesToHex(KEY), other.created_at)).toBe(true)
-    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id)).toEqual([other.id])
-    // A relay copy older than this device's last write leaves this device's wells as they are (it has not caught up).
-    resetOwnWellsForTest([ME])
-    resetGravityWellsForTest()
-    await read()
-    cores = 2
-    beginWellPlacing(HEAD, 0, HEAD)
-    placeWell(2, '1', HEAD)
-    await flush()
-    const [mine] = ownWellEntries(ME, LOOKUP)
-    expect(withOwnWells([other], ME, ownWellsIn(ME, LOOKUP), nowS() - 30).map((e) => (e as NostrEvent).id).sort()).toEqual([mine.id, other.id].sort())
+    keepRelayWells(ME, LOOKUP, [other], bytesToHex(KEY))
+    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id).sort()).toEqual([standing.id, other.id].sort())
+    expect((withOwnWells([other], ME, ownWellsIn(ME, LOOKUP)) as NostrEvent[]).map((e) => e.id).sort()).toEqual([standing.id, other.id].sort())
+    expect(ownWellStandingAt(HEAD, 0)).not.toBeNull()
   })
 
   it('a reload or a closed tab: the held change is stored, and written at the next load when its minute is up', async () => {
@@ -471,19 +506,120 @@ describe('a held write is never lost (review of #1345)', () => {
     expect(ownWellsIn(ME, LOOKUP)?.pending).toEqual([])
   })
 
-  it('a write at once that fails says what failed: a pick-up is not "could not be placed"', async () => {
+  it('a write at once that fails says what failed and why: a pick-up is not "could not be placed", the tour says so', async () => {
     await read()
     cores = 2
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '1', HEAD)
     await flush()
     const [standing] = ownWellEntries(ME, LOOKUP)
-    write.mockImplementation(async () => { throw new Error('boom') })
+    write.mockImplementation(async () => { throw new Error(TOUR_BUILDS_NOTHING) })
     now += WRITE_GAP_MS
     expect(await pickUpWell(LOOKUP, standing.id)).toBe(false)
-    expect(said).toEqual(['It could not be picked up.'])
+    expect(said).toEqual([`It could not be picked up. ${TOUR_BUILDS_NOTHING}`])
     expect(ownWellEntries(ME, LOOKUP).map((e) => e.id)).toEqual([standing.id])
     expect(cores).toBe(0)
+    write.mockImplementation(async () => { throw new Error(BAG_NOT_READ) })
+    setWellStrength(LOOKUP, standing.id, '2')
+    await flush()
+    expect(said[1]).toBe(`Its strength could not be changed. ${BAG_NOT_READ}`)
+  })
+
+  it('the room\'s minute runs from the signed bag\'s own created_at, and a write that failed does not restart it', async () => {
+    await read()
+    write.mockImplementation(async () => ({ published: true, at: nowS() - 3 }))
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    expect(ownWellsIn(ME, LOOKUP)?.writtenAt).toBe(nowS() - 3)
+    write.mockImplementation(async () => ({ published: false, reason: 'No relay took the bag. Try again when one is reachable.' }))
+    now += WRITE_GAP_MS
+    setWellStrength(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id, '2')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(ownWellsIn(ME, LOOKUP)?.writtenAt).toBe(nowS() - 63)
+  })
+
+  it('a held write is never started beside one under way, and a failure carries its count of tries', async () => {
+    await placeThenChange()
+    let finish: (r: { published: boolean; reason?: string }) => void = () => {}
+    write.mockImplementationOnce(() => new Promise((res) => { finish = res }))
+    now = T0 + WRITE_GAP_MS
+    const running = runHeldWritesForTest()
+    await flush()
+    expect(write).toHaveBeenCalledTimes(2)
+    // A change, and its minute up, while the slow write is still out: held again, not a second write.
+    setWellStrength(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id, '0.5')
+    await flush()
+    now += WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(heldWritesForTest()).toHaveLength(1)
+    // The slow write fails: said once, and the wait after it is the first retry's, not a fresh minute at try zero.
+    finish({ published: false, reason: 'No relay took the bag. Try again when one is reachable.' })
+    await running
+    expect(said).toEqual(['Your well\'s new strength is not on the relays yet. Trying again.'])
+    expect(heldWritesForTest()).toEqual([{ owner: ME, lookupId: LOOKUP, due: now + WRITE_GAP_MS, tries: 1 }])
+  })
+
+  it('a held write the signer refused: said once, kept, and not tried on a timer; your next change or the next load tries it', async () => {
+    const changed = await placeThenChange()
+    write.mockImplementation(async () => { throw new Error('Your signer refused.') })
+    now = T0 + WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(said).toEqual(['Your well\'s new strength is kept here, not on the relays yet: it goes with your next change. Your signer refused.'])
+    expect(heldWritesForTest()).toEqual([])
+    expect(ownWellsIn(ME, LOOKUP)?.pending).toEqual([changed.id])
+    flushPendingWells(ME)
+    expect(heldWritesForTest()).toEqual([])
+    now += 10 * WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(2)
+    // Your next change tries again, carrying the one kept.
+    write.mockImplementation(async () => ({ published: true }))
+    setWellStrength(LOOKUP, changed.id, '0.5')
+    await flush()
+    expect(write).toHaveBeenCalledTimes(3)
+    expect(ownWellsIn(ME, LOOKUP)?.pending).toEqual([])
+    // The next load would have too: a refused write is this tab's own pause.
+    write.mockImplementation(async () => { throw new Error('Your signer refused.') })
+    now += 1_000
+    setWellStrength(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id, '1')
+    await flush()
+    now += WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(write).toHaveBeenCalledTimes(4)
+    flushPendingWells(ME)
+    expect(heldWritesForTest()).toEqual([])
+    resetGravityWellsForTest()
+    flushPendingWells(ME)
+    expect(heldWritesForTest()).toHaveLength(1)
+  })
+
+  it('two tabs: a save merges what the other tab stored since, so neither erases the other\'s pending or gone', async () => {
+    const mem = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) } })
+    const changed = await placeThenChange()
+    // The other tab, since: a well of its own still to write, and a line it retired.
+    const key = `onosendai:well-own:${ME}`
+    const theirs = JSON.parse(mem.get(key)!)
+    const tabWell = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 5n }, plane: 0, cores: 1, strength: '1', placed: nowS(), createdAt: nowS() }), MY_SK) as NostrEvent
+    theirs[LOOKUP].entries.push(tabWell)
+    theirs[LOOKUP].pending.push(tabWell.id)
+    theirs[LOOKUP].gone.push('their-retired-line')
+    mem.set(key, JSON.stringify(theirs))
+    // This tab saves a change of its own over it.
+    now += 1_000
+    setWellStrength(LOOKUP, changed.id, '0.5')
+    await flush()
+    const stored = JSON.parse(mem.get(key)!)[LOOKUP]
+    const mine = ownWellEntries(ME, LOOKUP).find((e) => e.id !== tabWell.id)!
+    expect(stored.pending.sort()).toEqual([mine.id, tabWell.id].sort())
+    expect(stored.gone).toEqual(['their-retired-line'])
+    expect(stored.entries.map((e: NostrEvent) => e.id).sort()).toEqual([mine.id, tabWell.id].sort())
+    vi.unstubAllGlobals()
   })
 })
 

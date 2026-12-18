@@ -292,7 +292,12 @@ describe('no allocation in the walk\'s substep under the wells', () => {
    * wellPhysics.test.ts): only what was allocated under wellSubstepsForTest. The profiler also samples its own
    * answer (some 32 KB) and whatever else the process runs meanwhile (the chain's checks), which made the whole
    * count swing from about 35 KB to over 100 KB between runs with the substeps' own share at nothing.
+   *
+   * So that it can never pass on a frame it did not find: the call ends with a marker (wellMarker) allocating a large
+   * array inside that frame, which must be seen there, and whose own share is left out of the count.
    */
+  let marker: number[] = []
+  function wellMarker(): void { marker = new Array<number>(16_384).fill(0) }
   async function allocatedKb(fn: () => void): Promise<number> {
     const sess = new inspector.Session()
     sess.connect()
@@ -300,17 +305,24 @@ describe('no allocation in the walk\'s substep under the wells', () => {
       await post(sess, 'HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
       fn()
       const { profile } = await post<{ profile: { head: SampledNode } }>(sess, 'HeapProfiler.stopSampling')
+      let seen = 0
+      const total = (n: SampledNode): number => n.selfSize + n.children.reduce((t, c) => t + total(c), 0)
       const under = (n: SampledNode, inside: boolean): number => {
+        if (inside && n.callFrame.functionName === 'wellMarker') { seen += total(n); return 0 }
         const here = inside || n.callFrame.functionName === 'wellSubstepsForTest'
         return (here ? n.selfSize : 0) + n.children.reduce((t, c) => t + under(c, here), 0)
       }
-      return under(profile.head, false) / 1024
+      const kb = under(profile.head, false) / 1024
+      // The marker's array (16,384 slots, some 128 KB) was found inside wellSubstepsForTest: the frame was seen.
+      expect(seen / 1024).toBeGreaterThan(64)
+      expect(marker).toHaveLength(16_384)
+      return kb
     } finally { sess.disconnect() }
   }
   /** Ten thousand substeps, the glue round the wells' step included (walkFluid.ts wellSubstep), after a warm-up. */
   async function substepsKb(): Promise<number> {
     wellSubstepsForTest(20_000, 4, clock)
-    return allocatedKb(() => wellSubstepsForTest(10_000, 4, clock + 80_000))
+    return allocatedKb(() => wellSubstepsForTest(10_000, 4, clock + 80_000, wellMarker))
   }
 
   it('standing on a core: ten thousand substeps allocate next to nothing', async () => {

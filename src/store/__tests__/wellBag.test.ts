@@ -106,23 +106,52 @@ describe('a well picked up and placed again never stands again (§8.12.9)', () =
     // Picked up (held, not written), then placed again with 4 cores re-using that entry: its whole line is gone.
     const out = await C().signEvent(wellTemplate({ at: { x: BASE.x + 10n, y: BASE.y + 10n, z: BASE.z + 10n }, plane: 0, cores: 2, strength: '1', placed: T, createdAt: T + 10, out: true }))
     const again = await wellAt(0n, 4, T + 20)
-    setOwnWells(me(), LOOKUP, { entries: [again], keyHex: KEY_HEX, published: true, writtenAt: firstAt * 1000, gone: [wellLine(out)], pending: [again.id] })
+    setOwnWells(me(), LOOKUP, { entries: [again], keyHex: KEY_HEX, published: true, writtenAt: firstAt, gone: [wellLine(out)], pending: [again.id] })
     // The held write, its minute up.
     await S().writeWells(KEY, LOOKUP, place)
     expect(await wellIdsIn(bagNow())).toEqual([again.id])
     expect(ownWellEntries(me(), LOOKUP).map((e) => e.id)).toEqual([again.id])
   })
 
-  it('a second device that last saw the well standing: the relay\'s newer bag holds only the new one, and so does its rewrite', async () => {
-    const standing = await wellAt(0n, 2, T)
-    const again = await wellAt(0n, 4, T + 20)
-    keepHere([again])
+  it('a second device that read the pick-up: once the picked-up entry is re-used, the old well never stands again', async () => {
+    // Device one placed a well and picked it up; the pick-up went out, and device two read it.
+    const out = await C().signEvent(wellTemplate({ at: { x: BASE.x + 10n, y: BASE.y + 10n, z: BASE.z + 10n }, plane: 0, cores: 2, strength: '1', placed: T, createdAt: T + 10, out: true }))
+    keepHere([out])
     await S().writeWells(KEY, LOOKUP, place)
-    // The second device: it read the room when the well stood (nothing of its own to write), and writes now.
+    // Device one places again, re-using that entry: its line retired there.
     resetOwnWellsForTest([me()])
-    keepHere([standing], [])
+    const again = await wellAt(0n, 4, T + 90)
+    setOwnWells(me(), LOOKUP, { entries: [again], keyHex: KEY_HEX, published: true, writtenAt: 0, gone: [wellLine(out)], pending: [again.id] })
     await S().writeWells(KEY, LOOKUP, place)
-    expect(await wellIdsIn(bagNow())).toEqual([again.id])
-    expect(ownWellEntries(me(), LOOKUP).map((e) => e.id)).toEqual([again.id])
+    // Device two, holding the picked-up copy, writes: at most that picked-up entry comes back, pulling nothing.
+    resetOwnWellsForTest([me()])
+    keepHere([out], [])
+    await S().writeWells(KEY, LOOKUP, place)
+    const standing = (await bagEntries(bagNow(), KEY)).filter((e) => (e as NostrEvent).kind === WELL_KIND && !(e as NostrEvent).tags.some((t) => t[0] === 'status'))
+    expect(standing.map((e) => (e as NostrEvent).id)).toEqual([again.id])
+  })
+})
+
+describe('a well is never lost to a bag that did not know it', () => {
+  it('device two writes a bag without having seen device one\'s well (a relay that lags): the well survives', async () => {
+    const one = await wellAt(0n, 2, T)
+    keepHere([one])
+    await S().writeWells(KEY, LOOKUP, place)
+    const deviceOne = { entries: [one], keyHex: KEY_HEX, published: true, writtenAt: bagNow().created_at, gone: [], pending: [] }
+    // Device two: the relays it reads have not got device one's bag yet; it writes a newer bag with its own well only.
+    const held = relay.events
+    relay.events = []
+    resetOwnWellsForTest([me()])
+    const two = await wellAt(5n, 4, T + 100)
+    keepHere([two])
+    await S().writeWells(KEY, LOOKUP, place)
+    expect(await wellIdsIn(bagNow())).toEqual([two.id])
+    relay.events = [...held.filter((e) => e.kind !== HIDDEN_KIND), bagNow()]
+    // Device one's next write: its well, absent from that newer bag, is kept, and device two's is carried too.
+    resetOwnWellsForTest([me()])
+    setOwnWells(me(), LOOKUP, deviceOne)
+    await S().writeWells(KEY, LOOKUP, place)
+    expect(await wellIdsIn(bagNow())).toEqual([one.id, two.id].sort())
+    expect(ownWellEntries(me(), LOOKUP).map((e) => e.id).sort()).toEqual([one.id, two.id].sort())
   })
 })

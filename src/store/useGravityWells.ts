@@ -28,7 +28,10 @@ import { create } from 'zustand'
 import type { Plane } from 'cyberspace-core'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { useMutes } from './useMutes'
-import { CARDS_LOCAL_NOTE, useShards } from './useShards'
+import { BAG_NOT_READ, CARDS_LOCAL_NOTE, useShards } from './useShards'
+import { TOUR_BUILDS_NOTHING } from './tourBuilds'
+import { queryEach } from '../lib/relay'
+import { HIDDEN_KIND, bagEntries } from '../lib/hidden'
 import { onRoomBags, readRoomAgain, roomNow, type RoomBags } from './useAuroras'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { verifyOnce } from '../lib/verifiedSigs'
@@ -94,7 +97,10 @@ export interface WellDeps {
   clock: () => number
   me: () => string
   sign: (t: EventTemplate) => Promise<NostrEvent>
-  write: (key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
+  /** Write your bag of the room: `at`, the created_at of the bag signed, when it went out. */
+  write: (key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string; at?: number }>
+  /** Your well entries in the relays' newest copy of your bag of the room, or null when none was read. */
+  relayWells: (key: Uint8Array, lookupId: string) => Promise<NostrEvent[] | null>
   regionKey: (at: Position) => Promise<{ key: Uint8Array; lookupId: string }>
   room: () => { lookupId: string; key: Uint8Array; base: Position } | null
   readAgain: () => void
@@ -114,6 +120,14 @@ const APP_DEPS: WellDeps = {
   me: () => useCyberspace.getState().identity.pubkey,
   sign: (t) => useCyberspace.getState().signEvent(t),
   write: (key, lookupId, place) => useShards.getState().writeWells(key, lookupId, place),
+  relayWells: async (key, lookupId) => {
+    const me = useCyberspace.getState().identity.pubkey
+    if (!me) return null
+    const answers = await queryEach({ kinds: [HIDDEN_KIND], authors: [me], '#d': [lookupId] }, undefined, { written: true })
+    const newest = answers.flatMap((a) => a.events).sort((a, b) => b.created_at - a.created_at)[0]
+    if (!newest) return answers.some((a) => a.outcome === 'answered') ? [] : null
+    return (await bagEntries(newest, key)).filter((e): e is NostrEvent => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === WELL_KIND && (e as NostrEvent).pubkey === me)
+  },
   regionKey: (at) => regionKeyOffThread(at, WELL_HEIGHT, MAX_COMPUTE_HEIGHT),
   room: () => roomNow(),
   readAgain: () => readRoomAgain(),
@@ -123,7 +137,7 @@ const APP_DEPS: WellDeps = {
 }
 let deps: WellDeps = APP_DEPS
 /** For tests: replace what the store reaches (null for the app's own). */
-export function setWellDeps(next: Partial<WellDeps> | null): void { deps = next ? { ...APP_DEPS, ...next } : APP_DEPS }
+export function setWellDeps(next: Partial<WellDeps> | null): void { deps = next ? { ...APP_DEPS, relayWells: async () => null, ...next } : APP_DEPS }
 
 // ---- the room you stand in ----
 
@@ -213,7 +227,7 @@ async function readWells(r: RoomBags): Promise<void> {
     if (relayBag) {
       const entries = await r.open(relayBag)
       if (room !== r || seq !== readSeq) return
-      keepRelayWells(me, r.lookupId, entries.filter((e): e is NostrEvent => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === WELL_KIND), bytesToHex(r.key), relayBag.created_at)
+      keepRelayWells(me, r.lookupId, entries.filter((e): e is NostrEvent => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === WELL_KIND), bytesToHex(r.key))
     }
     const own = ownStandingIn(me, r.lookupId, r.base)
     if (own.length > 0 || read.owners.has(me) || ownWellsIn(me, r.lookupId)) read.owners.set(me, own)
@@ -296,19 +310,35 @@ const RETRY_MAX_MS = 10 * 60_000
 
 /** What a change of your wells was: the words when it could not be written say which. */
 export type WellAct = 'place' | 'strength' | 'pickup'
-/** A write that failed at once: what you did is put back. */
+/** A write that failed at once: what you did is put back (the reason, when there is one, follows). */
 const FAILED_NOW: Record<WellAct, string> = {
   place: 'It could not be placed.',
   strength: 'Its strength could not be changed.',
   pickup: 'It could not be picked up.',
 }
-/** A held write that failed: what you did is kept here and tried again. */
+/** A held write no relay took: what you did is kept here and tried again. */
 const NOT_YET: Record<WellAct | 'some', string> = {
   place: 'Your new well is not on the relays yet. Trying again.',
   strength: 'Your well\'s new strength is not on the relays yet. Trying again.',
   pickup: 'Your well\'s pick-up is not on the relays yet. Trying again.',
   some: 'Your well changes are not on the relays yet. Trying again.',
 }
+/** A held write refused (the signer, the tour, a bag too big): kept here, and tried again with your next change. */
+const KEPT: Record<WellAct | 'some', string> = {
+  place: 'Your new well is kept here, not on the relays yet: it goes with your next change.',
+  strength: 'Your well\'s new strength is kept here, not on the relays yet: it goes with your next change.',
+  pickup: 'Your well\'s pick-up is kept here, not on the relays yet: it goes with your next change.',
+  some: 'Your well changes are kept here, not on the relays yet: they go with your next change.',
+}
+const reasonOf = (err: unknown): string => (err instanceof Error && err.message ? err.message : '')
+/** The words for a write that failed at once: what failed, and why when the bag code said (the tour, a bag not read). */
+const failedNow = (act: WellAct, err: unknown): string => [FAILED_NOW[act], reasonOf(err)].filter(Boolean).join(' ')
+/** The words for a held write refused: what is kept, and why. */
+const keptWords = (act: WellAct | 'some', err: unknown): string => {
+  const why = reasonOf(err)
+  return why === TOUR_BUILDS_NOTHING ? `${why} ${KEPT[act]}` : [KEPT[act], why].filter(Boolean).join(' ')
+}
+const oneAct = (acts: ReadonlySet<WellAct>): WellAct | 'some' => (acts.size === 1 ? [...acts][0] : 'some')
 
 /**
  * A room's bag write held back, by owner and room (heldKey): for its minute (§8.12.6), or to be tried again after a
@@ -319,19 +349,32 @@ const NOT_YET: Record<WellAct | 'some', string> = {
 interface HeldWrite { owner: string; lookupId: string; acts: Set<WellAct>; due: number; timer: ReturnType<typeof setTimeout>; tries: number }
 const heldWrites = new Map<string, HeldWrite>()
 const heldKey = (owner: string, lookupId: string): string => `${owner}|${lookupId}`
-/** The rooms (heldKey) whose bag write is under way: a change meanwhile waits its minute from that write. */
+/** The rooms (heldKey) whose bag write is under way: never a second beside it; a change meanwhile waits its minute. */
 const inFlight = new Set<string>()
+/**
+ * The rooms (heldKey) whose held write was refused (the signer, the tour): no timer tries them again. Your next change
+ * there does, or the next load (this set is this tab's only).
+ */
+const paused = new Set<string>()
+
+/**
+ * How a write failed: `retry` when no relay took it or none answered (tried again on a timer), `pause` when it was
+ * refused (the signer, the tour, a bag too big), which no timer mends.
+ */
+function failureOf(err: unknown): 'retry' | 'pause' {
+  return reasonOf(err) === BAG_NOT_READ ? 'retry' : 'pause'
+}
 
 /**
  * Your wells in room `lookupId` with `next` written: signed, put in place of `replace` (an entry id) or added, kept
  * here (marked pending until a bag carrying it is on the relays) and shown at once. `cores`: how many cores leave what
  * you hold when it is signed (a placing), or come back (a pick-up, negative). `reuse`: `replace` is a picked-up entry
- * re-used for a new placement (§8.12.9), so its whole line is gone: no copy of it, this device's or a relay's, stands
- * again.
+ * re-used for a new placement (§8.12.9), so its whole line is retired here (`gone`): no copy of it, this device's or a
+ * relay's, stands again.
  *
  * The bag is written at once when this room's was last written a minute ago or more; else the write waits for the
  * minute, and every change meanwhile goes in that one write, as they stand then (§8.12.6). A write at once that fails
- * puts everything back as it was; one that waited keeps what you did here and is tried again.
+ * puts everything back as it was, saying what failed and why; one that waited keeps what you did here.
  */
 async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct, reuse = false): Promise<boolean> {
   const me = deps.me()
@@ -350,18 +393,22 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
     if (cores > 0) deps.cores.spend(cores)
     else if (cores < 0) deps.cores.back(-cores)
     if (room?.lookupId === lookupId) deps.readAgain()
-    const due = (prev?.writtenAt ?? 0) + WRITE_GAP_MS
     const k = heldKey(me, lookupId)
+    // Your change: a write refused before is tried again with it.
+    paused.delete(k)
+    const due = (prev?.writtenAt ?? 0) * 1000 + WRITE_GAP_MS
     if (heldWrites.has(k) || inFlight.has(k) || deps.now() < due) { holdWrite(me, lookupId, act, inFlight.has(k) ? deps.now() + WRITE_GAP_MS : due); return true }
     let ok: boolean
     try {
       ok = await writeBag(me, lookupId)
-    } catch {
-      setOwnWells(me, lookupId, prev)
+    } catch (err) {
+      // Put back as it was. A new placement's line is retired too, so another tab's copy of it never stands again.
+      const back = prev ?? (act === 'place' ? { entries: [], keyHex: bytesToHex(key), published: false, writtenAt: 0, gone: [], pending: [] } : null)
+      setOwnWells(me, lookupId, back && act === 'place' ? { ...back, gone: goneWith(back.gone, wellLine(entry)) } : back)
       if (cores > 0) deps.cores.back(cores)
       else if (cores < 0) deps.cores.spend(-cores)
       if (room?.lookupId === lookupId) deps.readAgain()
-      sayHook(FAILED_NOW[act])
+      sayHook(failedNow(act, err))
       return false
     }
     // Signed and kept, but no relay took it: kept here, pending, said once, and tried again.
@@ -381,8 +428,9 @@ function placeOf(row: OwnWells): { at: Position; plane: Plane } | null {
 
 /**
  * Write `owner`'s bag of room `lookupId` with their wells as they stand (useShards writeWells). True when it is done:
- * a relay took it, or nothing is written to relays (LOCAL), and what was pending then is pending no more. False when
- * no relay took it: what is pending stays pending, to be tried again. Throws when it could not be written at all.
+ * a relay took it, or nothing is written to relays (LOCAL), and what was pending then is pending no more, the room's
+ * minute counted from the bag's own created_at. False when no relay took it: what is pending stays pending, and the
+ * minute is not restarted. Throws when it could not be written at all. Never two at once for one room (inFlight).
  */
 async function writeBag(owner: string, lookupId: string): Promise<boolean> {
   const row = ownWellsIn(owner, lookupId)
@@ -391,24 +439,34 @@ async function writeBag(owner: string, lookupId: string): Promise<boolean> {
   const sent = new Set(row.pending)
   const k = heldKey(owner, lookupId)
   inFlight.add(k)
-  let r: { published: boolean; reason?: string }
+  let r: { published: boolean; reason?: string; at?: number }
   try { r = await deps.write(hexToBytes(row.keyHex), lookupId, place) } finally { inFlight.delete(k) }
-  const now = ownWellsIn(owner, lookupId)
-  // The minute runs from this write (§8.12.6), set only now: while it ran, the last write was the one before, which
-  // tells a relay copy this device has not caught up with from one another device made since (wellOwn.ts merge).
   const done = r.published || !r.reason || r.reason === CARDS_LOCAL_NOTE
-  if (now) setOwnWells(owner, lookupId, { ...now, writtenAt: deps.now(), published: r.published || now.published, pending: done ? now.pending.filter((id) => !sent.has(id)) : now.pending })
   if (!done) return false
+  const now = ownWellsIn(owner, lookupId)
+  if (now) setOwnWells(owner, lookupId, { ...now, writtenAt: r.at ?? Math.floor(deps.now() / 1000), published: r.published || now.published, pending: now.pending.filter((id) => !sent.has(id)) })
   if (!r.published && r.reason) sayHook(r.reason)
   return true
 }
 
-/** Hold `owner`'s write of room `lookupId` until `due`: one write then, whatever changed meanwhile. */
+/**
+ * Hold `owner`'s write of room `lookupId` until `due`: one write then, whatever changed meanwhile. Joined with one held
+ * already: the later time and the higher count of tries kept.
+ */
 function holdWrite(owner: string, lookupId: string, act: WellAct | null, due: number, tries = 0): void {
   const k = heldKey(owner, lookupId)
   const had = heldWrites.get(k)
-  if (had) { if (act) had.acts.add(act); return }
-  const at = Math.max(due, deps.now())
+  const at = Math.max(due, deps.now(), had?.due ?? 0)
+  if (had) {
+    if (act) had.acts.add(act)
+    had.tries = Math.max(had.tries, tries)
+    if (at > had.due) {
+      clearTimeout(had.timer)
+      had.due = at
+      had.timer = setTimeout(() => { void runHeld(k) }, Math.max(0, at - deps.now()))
+    }
+    return
+  }
   const timer = setTimeout(() => { void runHeld(k) }, Math.max(0, at - deps.now()))
   heldWrites.set(k, { owner, lookupId, acts: new Set(act ? [act] : []), due: at, timer, tries })
 }
@@ -416,7 +474,9 @@ function holdWrite(owner: string, lookupId: string, act: WellAct | null, due: nu
 /**
  * A held write, its time up: written with the owner's wells as they stand now. While another identity is signed in it
  * waits (the bag is signed by its owner): its changes stay pending in the owner's row, written when that owner is back
- * (flushPendingWells). One the relays did not take is said once and tried again, each wait twice the last.
+ * (flushPendingWells). While a write of the room is under way it waits a minute more, never a second beside it. One
+ * no relay took is said once and tried again, each wait twice the last; one refused is said once and left for your
+ * next change or the next load.
  */
 async function runHeld(k: string): Promise<void> {
   const h = heldWrites.get(k)
@@ -424,26 +484,41 @@ async function runHeld(k: string): Promise<void> {
   heldWrites.delete(k)
   clearTimeout(h.timer)
   if (deps.me() !== h.owner || !ownWellsIn(h.owner, h.lookupId)?.pending.length) return
+  if (inFlight.has(k)) {
+    holdWrite(h.owner, h.lookupId, null, deps.now() + WRITE_GAP_MS, h.tries)
+    for (const a of h.acts) heldWrites.get(k)?.acts.add(a)
+    return
+  }
   let ok = false
-  try { ok = await writeBag(h.owner, h.lookupId) } catch { ok = false }
+  let failed: unknown = null
+  try { ok = await writeBag(h.owner, h.lookupId) } catch (err) { failed = err ?? new Error('') }
   if (ok) return
-  const acts = [...h.acts]
-  if (h.tries === 0) sayHook(NOT_YET[acts.length === 1 ? acts[0] : 'some'])
+  // Whatever was held meanwhile (a change while this write was out) goes with what this one carried.
+  const meanwhile = heldWrites.get(k)
+  const acts = new Set([...h.acts, ...(meanwhile?.acts ?? [])])
+  if (failed !== null && failureOf(failed) === 'pause') {
+    if (meanwhile) { clearTimeout(meanwhile.timer); heldWrites.delete(k) }
+    paused.add(k)
+    sayHook(keptWords(oneAct(acts), failed))
+    return
+  }
+  if (h.tries === 0) sayHook(NOT_YET[oneAct(acts)])
   const wait = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** h.tries)
   holdWrite(h.owner, h.lookupId, null, deps.now() + wait, h.tries + 1)
-  const again = heldWrites.get(k)
-  if (again) for (const a of acts) again.acts.add(a)
+  for (const a of acts) heldWrites.get(k)?.acts.add(a)
 }
 
 /**
  * Every room of `owner`'s (the identity signed in) with changes not yet written, held for its next chance: the end of
- * its minute, or now. On start (a reload or a closed tab left them pending) and when an identity signs in again.
+ * its minute, or now. On start (a reload or a closed tab left them pending) and when an identity signs in again. A
+ * room whose write was refused in this tab waits for your next change there.
  */
 export function flushPendingWells(owner = deps.me()): void {
   if (!owner) return
   for (const lookupId of pendingWellRooms(owner)) {
-    if (heldWrites.has(heldKey(owner, lookupId))) continue
-    holdWrite(owner, lookupId, null, (ownWellsIn(owner, lookupId)?.writtenAt ?? 0) + WRITE_GAP_MS)
+    const k = heldKey(owner, lookupId)
+    if (heldWrites.has(k) || paused.has(k)) continue
+    holdWrite(owner, lookupId, null, (ownWellsIn(owner, lookupId)?.writtenAt ?? 0) * 1000 + WRITE_GAP_MS)
   }
 }
 
@@ -499,10 +574,19 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     let rk: { key: Uint8Array; lookupId: string }
     try {
       rk = here && inRoom(here.base, base) ? { key: here.key, lookupId: here.lookupId } : await deps.regionKey(aim.at)
-    } catch { writing = false; sayHook(FAILED_NOW.place); return }
+    } catch (err) { writing = false; sayHook(failedNow('place', err)); return }
+    // The relays' copy of your bag first: a picked-up entry it holds is re-used too, not only one this device knows.
+    try {
+      const relayOwn = await deps.relayWells(rk.key, rk.lookupId)
+      if (relayOwn && deps.me() === me) keepRelayWells(me, rk.lookupId, relayOwn, bytesToHex(rk.key))
+    } catch { /* not read: this device's copy only */ }
     writing = false
     const was = ownWellsIn(me, rk.lookupId)
-    const out = was?.entries.filter((e) => fieldsOf(e)?.out).sort((a, b) => a.created_at - b.created_at)[0] ?? null
+    // Only a picked-up entry already written out is re-used. A pick-up still held for its minute (pending) never
+    // reached the relays, so another device may still know that well only standing; re-using it would take its line
+    // out of the bag, and that device would carry the standing copy back (a bag cannot say which line a re-use
+    // retired: §8.12.4 allows no tag for it). It is re-used by the next placing, once its pick-up is out.
+    const out = was?.entries.filter((e) => fieldsOf(e)?.out && !was.pending.includes(e.id)).sort((a, b) => a.created_at - b.created_at)[0] ?? null
     await writeOwn(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), out?.id ?? null, cores, 'place', true)
   })()
   return null
@@ -617,6 +701,7 @@ export function resetGravityWellsForTest(): void {
   for (const h of heldWrites.values()) clearTimeout(h.timer)
   heldWrites.clear()
   inFlight.clear()
+  paused.clear()
   readSeq = 0
   gate.clear()
   if (gateTimer !== null) clearTimeout(gateTimer)

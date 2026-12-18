@@ -1459,8 +1459,11 @@ function wellSubstep(length: bigint, plane: number): void {
   }
 }
 
-/** For tests: `n` substeps under the wells of `dtMs` each, from `now`, as tickFluid runs them while they hold the walker. */
-export function wellSubstepsForTest(n: number, dtMs: number, now: number): void {
+/**
+ * For tests: `n` substeps under the wells of `dtMs` each, from `now`, as tickFluid runs them while they hold the walker.
+ * `after`, when given, runs inside this call once they are done (an allocation test's marker that this frame was seen).
+ */
+export function wellSubstepsForTest(n: number, dtMs: number, now: number, after?: () => void): void {
   const cs = useCyberspace.getState()
   const length = stepFor(cs.scaleExp)
   const plane = cs.plane
@@ -1473,6 +1476,7 @@ export function wellSubstepsForTest(n: number, dtMs: number, now: number): void 
     wellSubstep(length, plane)
   }
   walkFromBody(subIo[SUB_K])
+  after?.()
 }
 
 /** A jump pressed while the wells hold the walker: along its up, from what it stands on (store/useWalk.ts press). */

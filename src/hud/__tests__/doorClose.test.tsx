@@ -179,6 +179,20 @@ beforeEach(() => {
   useShards.setState({ mine: [], discovered: {}, deleted: {}, selectedSecret: null, curated: null })
 })
 
+describe('someone else\u2019s room, as before (review of #1335: only your own rooms start shut)', () => {
+  it('found shut, nothing behind it; OPEN shows its room; a reload opens it again as it was', async () => {
+    const n = await nested()
+    useShards.setState({ discovered: { [n.outer.eventId]: n.outer } })
+    expect(worldTexts()).toEqual(['Outer Door'])
+    await press(n.outer.eventId, /^OPEN$/)
+    await vi.waitFor(() => expect(worldTexts()).toEqual(['Inner Door', 'Outer Door', 'in the outer room']))
+    reload()
+    S().addDiscovered([n.outer])
+    await vi.waitFor(() => expect(worldTexts()).toEqual(['Inner Door', 'Outer Door', 'in the outer room']))
+    expect(openedByHand(me(), n.outer.eventId, n.outer.chest!.lockPubkey)).toBe(true)
+  })
+})
+
 describe('CLOSE on an opened door', () => {
   it('an open door offers CLOSE, not OPEN; a door never opened offers OPEN, not CLOSE', async () => {
     const n = await nested()

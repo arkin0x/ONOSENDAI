@@ -348,7 +348,7 @@ export interface GroundFacts {
   meanK: number
   /**
    * Whether the chunk's revision reads hardness folded (DECK-0009 §3.9,
-   * revision 4): |K - 8| of its most extreme cube, 0 to 8, in place of K.
+   * revisions 4 and 5): |K - 8| of its most extreme cube, 0 to 8, in place of K.
    * Absent for revisions 2 and 3.
    */
   folded?: { maxHardness: number; meanHardness: number }
@@ -359,7 +359,7 @@ export interface GroundFacts {
 /** The highest terrain K: the hardness bar's full length (revisions 2 and 3). */
 export const HARDNESS_MAX = 16
 
-/** The highest folded hardness, |K - 8| (revision 4): the bar's full length there. */
+/** The highest folded hardness, |K - 8| (revisions 4 and 5): the bar's full length there. */
 export const FOLDED_HARDNESS_MAX = 8
 
 /**
@@ -370,13 +370,13 @@ export const FOLDED_HARDNESS_MAX = 8
 export const AVERAGE_HARDNESS = Math.round(MAXK_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
 
 /**
- * The average folded hardness of a chunk (revision 4: |K - 8| of its most
+ * The average folded hardness of a chunk (revisions 4 and 5: |K - 8| of its most
  * extreme cube), over every chunk: the sum of HARDNESS_AT_LEAST's exact
  * shares, rounded. 3.
  */
 export const AVERAGE_FOLDED_HARDNESS = Math.round(HARDNESS_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
 
-/** A hardness bar's full length and its average, for K (revisions 2 and 3) or folded hardness (revision 4). */
+/** A hardness bar's full length and its average, for K (revisions 2 and 3) or folded hardness (revisions 4 and 5). */
 export function hardnessScale(folded: boolean | undefined): { max: number; average: number } {
   return folded ? { max: FOLDED_HARDNESS_MAX, average: AVERAGE_FOLDED_HARDNESS } : { max: HARDNESS_MAX, average: AVERAGE_HARDNESS }
 }
@@ -384,7 +384,7 @@ export function hardnessScale(folded: boolean | undefined): { max: number; avera
 /**
  * The line under the hardness bar (owner, 2026-11-28: "Richer than the
  * average hardness of 10"): richer, about the same, or leaner than the
- * average chunk, on the scale the card shows (folded for revision 4: 3).
+ * average chunk, on the scale the card shows (folded for revisions 4 and 5: 3).
  */
 export function hardnessLine(max: number, folded = false): string {
   const { average } = hardnessScale(folded)

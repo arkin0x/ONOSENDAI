@@ -36,7 +36,7 @@ import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
 import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
-import { wellJump, wellScratch, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
+import { wellDoubleJump, wellJump, wellScratch, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
@@ -47,7 +47,7 @@ import { walkInputOpen } from './walkInput'
 import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround, groundUnder, restDrop, steepGround, wallItemsAt, motionKeyAt, type WallItem } from './walkWalls'
 import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
-import { JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
+import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -170,6 +170,11 @@ export function walkLookDirection(): { valid: boolean; forward: Vec; right: Vec 
 /** Fluid WALK's state, for tests and the DEV handle: read only. */
 export function fluidState(): Readonly<typeof st> {
   return st
+}
+
+/** Whether fluid WALK's feet are falling onto ground that dropped away under GRAVITY (dropTo): in the air, not walking. */
+export function fluidFeetFalling(): boolean {
+  return foot.dropping
 }
 
 /** Forget everything: the next frame starts at the anchor's middle, at rest. */
@@ -1275,6 +1280,8 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     st.anchor = { ...cs.cursor }
     b.grounded = false
     b.onCore = false
+    b.core = -1
+    wellAir.spent = false
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
@@ -1327,6 +1334,8 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
     wellSubstep(length, plane)
   }
   walkFromBody(k)
+  // Standing again: the double jump is back.
+  if (b.grounded) wellAir.spent = false
   // The up, once a frame, toward -G (§8.12.7).
   wellEase.dt = dt
   wellEase.tau = UP_TAU_S
@@ -1489,6 +1498,28 @@ function wellJumpNow(): void {
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
 }
 wellHold.jump = wellJumpNow
+
+/** The double jump in the wells is spent: once per time in the air, back as soon as the walker stands (wellWalk). */
+const wellAir = { spent: false }
+
+/**
+ * A fresh JUMP press in the air while the wells hold the walker (owner, 2026-12-18: "double jump doesnt work in a
+ * gravity well with gravity on"): the walk's double jump (store/useWalk.ts (F)) along the walker's up, away from the
+ * pull, at DOUBLE_JUMP_SPEED, never lowering a faster rise; once until it stands again. False on the ground (the press
+ * is the jump there), spent, or not held.
+ */
+function wellDoubleJumpNow(): boolean {
+  if (!wellHold.active || !useWalk.getState().gravity || wellAir.spent) return false
+  const k = 2 ** st.scaleExp
+  const b = wellWalker
+  if (b.grounded) return false
+  b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
+  if (!wellDoubleJump(b, DOUBLE_JUMP_SPEED)) return false
+  st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
+  wellAir.spent = true
+  return true
+}
+wellHold.doubleJump = wellDoubleJumpNow
 
 /** Whether the room's wells reach the walker where it stands now (fluid WALK only): store/wellHold.ts `reaches`. */
 const reachP = vec3()

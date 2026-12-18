@@ -283,6 +283,119 @@ describe('gravity off escapes (§8.12.7)', () => {
   })
 })
 
+import { footstepDue, readFootstepFrame, resetFootsteps } from '../footsteps'
+import { DOUBLE_JUMP_SPEED } from '../walkGravity'
+
+/** The walker's speed along its own up (away from the pull), gibsons a second at zoom 0. */
+function upSpeed(): number {
+  const v = fluidState().v
+  const u = wellWalker.up
+  return v.x * u[0] + v.y * u[1] + v.z * u[2]
+}
+function tapJump(): void { down('Space'); up('Space') }
+
+describe('jumping in a well with gravity on (owner, 2026-12-18: "double jump doesnt work in a gravity well")', () => {
+  it('JUMP from the core, then JUMP in the air: a double jump along up, away from the pull, once until standing again', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    frames(3000)
+    expect(wellWalker.grounded).toBe(true)
+    tapJump()
+    frame(16)
+    expect(wellWalker.grounded).toBe(false)
+    // Past the jump's top, falling back toward the core.
+    frames(400)
+    expect(wellWalker.grounded).toBe(false)
+    expect(upSpeed()).toBeLessThan(DOUBLE_JUMP_SPEED)
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(DOUBLE_JUMP_SPEED, 6)
+    // Spent: a third press in the air does nothing.
+    frames(48)
+    const after = upSpeed()
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(after, 9)
+    // Standing again, it is back.
+    frames(4000)
+    expect(wellWalker.grounded).toBe(true)
+    tapJump()
+    frames(400)
+    expect(wellWalker.grounded).toBe(false)
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(DOUBLE_JUMP_SPEED, 6)
+  })
+
+  it('a double jump never lowers a faster rise', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    frames(3000)
+    tapJump()
+    frame(16)
+    const rising = upSpeed()
+    expect(rising).toBeGreaterThan(DOUBLE_JUMP_SPEED)
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(rising, 9)
+  })
+})
+
+describe('footsteps in a well (owner, 2026-12-18: "footsteps play while moving in the air")', () => {
+  beforeEach(() => { resetFootsteps() })
+  it('walking on the core is on foot; floating in the field, or in a jump\'s air, is not', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    // Taken off the floor and carried up to the core: floating, never on foot.
+    let floated = 0
+    for (let t = 0; t < 3000; t += 16) {
+      frame(16)
+      if (wellHold.active && !wellWalker.grounded) { floated++; expect(readFootstepFrame(clock).onFoot).toBe(false) }
+    }
+    expect(floated).toBeGreaterThan(0)
+    expect(wellWalker.grounded).toBe(true)
+    // Walking on the core: on foot, moving.
+    down('KeyW')
+    frames(600)
+    const walking = readFootstepFrame(clock)
+    expect(walking.onFoot).toBe(true)
+    expect(walking.moving).toBe(true)
+    // Jumped, still walking: in the air, no footsteps.
+    tapJump()
+    frame(16)
+    expect(wellWalker.grounded).toBe(false)
+    expect(readFootstepFrame(clock).onFoot).toBe(false)
+    up('KeyW')
+  })
+
+  it('a plain fall with no input, in a well\'s pull or under the world\'s gravity, never sounds a footstep', () => {
+    // Under the world's gravity: dropped from 12 gibsons over a floor, nothing pressed, all the way down.
+    world(start, [boxes('Floor', 'all', [[[-40, -13, -40], [40, -12, 40]]]), [0, 0, 0]])
+    walk(true)
+    let due = 0
+    let fell = 0
+    const st = { walked: 5, movedAt: -Infinity }
+    for (let t = 0; t < 3000; t += 16) {
+      frame(16)
+      if (useWalk.getState().falling) fell++
+      if (footstepDue(st, readFootstepFrame(clock), clock)) due++
+    }
+    expect(fell).toBeGreaterThan(0)
+    expect(rel(start)[1]).toBeLessThan(-5)
+    expect(due).toBe(0)
+    // Into a well's pull from there, off to one side, still nothing pressed: carried across and onto the core in silence.
+    const at = { x: start.x + 6n, y: start.y - 6n, z: start.z + 2n }
+    wellField.set([{ key: 'w', at, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
+    let held = 0
+    for (let t = 0; t < 3000; t += 16) {
+      frame(16)
+      if (wellHold.active) held++
+      if (footstepDue(st, readFootstepFrame(clock), clock)) due++
+    }
+    expect(held).toBeGreaterThan(0)
+    expect(due).toBe(0)
+  })
+})
+
 describe('no allocation in the walk\'s substep under the wells', () => {
   const post = <T>(sess: inspector.Session, method: string, params?: object): Promise<T> =>
     new Promise((resolve, reject) => { sess.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })

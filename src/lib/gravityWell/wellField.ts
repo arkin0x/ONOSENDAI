@@ -245,6 +245,38 @@ export class WellField {
     this.io[W_OUT] = W
   }
 
+  /** The slot of the last core holdOutOfCores held the point on (-1: none), for the walker's lock (wellWalk). */
+  heldCore = -1
+
+  /**
+   * The pull of well `i` alone at the point `p`, in g, written into `out`: its s x f toward its centre, the falloff law
+   * unchanged, no other well and none of the world's gravity (§8.12.7: a walker standing on a core is held by that
+   * core alone). W, its factor, is left in io[W_OUT]. False, `out` untouched, when the slot is not that well's any
+   * more (gone, ramped out, another room or plane) or the point is out of its reach. Nothing allocated.
+   */
+  pullOf(i: number, p: V3, plane: number, out: V3): boolean {
+    if (i < 0 || i >= this.n || this.near[i] === 0 || this.plane[i] !== plane) return false
+    let t = (this.io[NOW] - this.t0[i]) / RAMP_MS
+    if (t > 1) t = 1
+    else if (t < 0) t = 0
+    const k = this.from[i] + (this.to[i] - this.from[i]) * t
+    if (k <= 0) return false
+    const vx = p[0] - this.cx[i]
+    const vy = p[1] - this.cy[i]
+    const vz = p[2] - this.cz[i]
+    const d = Math.sqrt(vx * vx + vy * vy + vz * vz)
+    const R = this.R[i]
+    if (d >= R || d < 1e-9) return false
+    const rc = this.rc[i]
+    const f = (d <= rc ? 1 : (R - d) / (R - rc)) * k
+    const a = (this.s[i] * f) / d
+    out[0] = -vx * a
+    out[1] = -vy * a
+    out[2] = -vz * a
+    this.io[W_OUT] = f > 1 ? 1 : f
+    return true
+  }
+
   /**
    * The solid cores hold the walker's point (§8.12.7): a point closer than a core's radius plus STAND to its centre is
    * put back on that sphere along the line from the centre (straight along `up0`, the world's up, when exactly at the
@@ -253,6 +285,7 @@ export class WellField {
    */
   holdOutOfCores(p: V3, plane: number, up0: V3, normal: V3): number {
     let held = 0
+    this.heldCore = -1
     for (let i = 0; i < this.n; i++) {
       if (this.near[i] === 0 || this.plane[i] !== plane || this.to[i] !== 1) continue
       const vx = p[0] - this.cx[i]
@@ -267,6 +300,7 @@ export class WellField {
       p[0] = this.cx[i] + normal[0] * min
       p[1] = this.cy[i] + normal[1] * min
       p[2] = this.cz[i] + normal[2] * min
+      this.heldCore = i
       held++
     }
     return held
@@ -312,6 +346,41 @@ export class WellField {
       if (vx * vx + vy * vy + vz * vz <= r * r) return true
     }
     return false
+  }
+
+  /**
+   * The way from the point `p` (gibsons from the middle of the anchor gibson) to the centre of the well whose field
+   * pulls it hardest there, in `plane` at io[NOW], as a unit vector written into `out` (the 3D compass's silver ball):
+   * false, `out` untouched, when no well's field reaches it. Nothing allocated.
+   */
+  strongestToward(p: V3, plane: number, out: V3): boolean {
+    const now = this.io[NOW]
+    let best = -1
+    let most = 0
+    let bx = 0, by = 0, bz = 0, bd = 1
+    for (let i = 0; i < this.n; i++) {
+      if (this.near[i] === 0 || this.plane[i] !== plane) continue
+      let t = (now - this.t0[i]) / RAMP_MS
+      if (t > 1) t = 1
+      else if (t < 0) t = 0
+      const k = this.from[i] + (this.to[i] - this.from[i]) * t
+      if (k <= 0) continue
+      const vx = this.cx[i] - p[0]
+      const vy = this.cy[i] - p[1]
+      const vz = this.cz[i] - p[2]
+      const d = Math.sqrt(vx * vx + vy * vy + vz * vz)
+      const R = this.R[i]
+      if (d >= R || d < 1e-9) continue
+      const rc = this.rc[i]
+      const pull = this.s[i] * (d <= rc ? 1 : (R - d) / (R - rc)) * k
+      if (pull <= most) continue
+      most = pull
+      best = i
+      bx = vx; by = vy; bz = vz; bd = d
+    }
+    if (best < 0) return false
+    out[0] = bx / bd; out[1] = by / bd; out[2] = bz / bd
+    return true
   }
 
   /** Whether any well's field reaches the point `p` in `plane` at io[NOW] (its factor above 0): the walk is under the wells. */

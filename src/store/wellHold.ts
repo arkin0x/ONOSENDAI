@@ -23,6 +23,11 @@ export const wellHold = {
   /** A jump pressed while the wells hold the walker: fluid WALK's (walkFluid.ts wellJumpNow). Null until it is set. */
   jump: null as (() => void) | null,
   /**
+   * A fresh JUMP press in the air while the wells hold the walker: the double jump, once until the walker stands again
+   * (walkFluid.ts wellDoubleJumpNow; store/walkHold.ts holdStart). True when it jumped. Null until it is set.
+   */
+  doubleJump: null as (() => boolean) | null,
+  /**
    * Whether the wells reach the walker where it is now (fluid WALK's, walkFluid.ts wellsReachNow): the walk's gravity
    * then never turns itself off over the void (useWalk.ts gravityOffOverVoid), since the wells have a core to fall
    * onto. Null until it is set.
@@ -49,6 +54,7 @@ export function resetWellHold(): void {
   b.up[0] = 0; b.up[1] = 1; b.up[2] = 0
   b.grounded = false
   b.onCore = false
+  b.core = -1
   wellView.turned = false
   wellView.up[0] = 0; wellView.up[1] = 1; wellView.up[2] = 0
 }

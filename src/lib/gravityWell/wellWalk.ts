@@ -27,10 +27,16 @@ export interface WellBody {
   grounded: boolean
   /** Whether what it stood on was a core: only then is it kept to the core's curving surface as it walks on. */
   onCore: boolean
+  /**
+   * The field slot of the core it stands on, -1 off every core (§8.12.7, owner's play test of 2026-12-18): while it
+   * stands on a core, that core alone pulls it; jumping, walking or falling off, the wells' sum again; landing on any
+   * core, that core.
+   */
+  core: number
 }
 
 /** A new body at rest, up along +Y. Not for a frame: made once and kept. */
-export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false })
+export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false, core: -1 })
 
 /** What one step reads besides the body. Numbers are read, never written, so none is boxed. */
 export interface WellStepEnv {
@@ -52,7 +58,7 @@ export interface WellStepEnv {
 }
 
 /** Scratch, written by each step: the gravity there (g), the normal of the core that held the point, the world's up. */
-export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0) }
+export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0), pull: vec3(0, -1, 0) }
 
 /**
  * One step of `env.dt` seconds at the field's io[NOW]: G pulls (wellField gravityAt, into `wellScratch.G`; W in the
@@ -64,7 +70,12 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   const p = b.p
   const v = b.v
   const dt = env.dt
-  env.field.gravityAt(p, env.plane, env.down, G)
+  // Standing on a core: that core alone pulls (§8.12.7), every other well and the world's faded gravity left out, until
+  // the walker leaves it. Off every core: the sum, as the field gives it.
+  if (!(b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G))) {
+    if (b.onCore) b.core = -1
+    env.field.gravityAt(p, env.plane, env.down, G)
+  }
   // Gravity: the whole of G, whichever way it points.
   const gk = env.g * dt
   v[0] += G[0] * gk
@@ -105,23 +116,33 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   if (env.field.holdOutOfCores(p, env.plane, up0, n) > 0) {
     const into = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
     if (into < 0) { v[0] -= into * n[0]; v[1] -= into * n[1]; v[2] -= into * n[2] }
-    b.grounded = G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0
+    // Landing on a core, or standing on it: that core holds the walker. Its own pull always presses it there, so any
+    // core it comes down on is stood on, whatever the others pull (§8.12.7). A core that cannot pull it (ramping out)
+    // holds it only while the sum presses it there, as before.
+    const held = env.field.heldCore
+    const own = env.field.pullOf(held, p, env.plane, wellScratch.pull)
+    const g = own ? wellScratch.pull : G
+    b.grounded = g[0] * n[0] + g[1] * n[1] + g[2] * n[2] < 0
     b.onCore = b.grounded
+    b.core = b.grounded && own ? held : -1
     return
   }
   // Walking on, the surface curving away under the feet: kept to it, as the walk steps down a stair, unless the
   // walker is leaving it on purpose (a jump) or G no longer presses it there. Its speed turns with the surface.
   if (b.onCore) {
     const out = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
-    if (out < LEAVE_SPEED && env.field.snapToCore(p, env.plane, n) >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
+    const at = out < LEAVE_SPEED ? env.field.snapToCore(p, env.plane, n) : -1
+    if (at >= 0 && G[0] * n[0] + G[1] * n[1] + G[2] * n[2] < 0) {
       const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
       v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]
       b.grounded = true
+      if (b.core >= 0) b.core = at
       return
     }
   }
   b.grounded = false
   b.onCore = false
+  b.core = -1
 }
 
 /** Leaving a core faster than this, gibsons a second, is leaving it (a jump): it is not drawn back to the surface. */
@@ -139,6 +160,24 @@ export function wellJump(b: WellBody, speed: number): boolean {
   v[2] += up[2] * add
   b.grounded = false
   b.onCore = false
+  b.core = -1
+  return true
+}
+
+/**
+ * A fresh JUMP press in the air while the wells hold the walker: the double jump (store/useWalk.ts (F)), along its up
+ * (away from the pull), its speed up set to `speed` (DOUBLE_JUMP_SPEED), never lowered: rising faster already, it is
+ * kept. On the ground it is no double jump (wellJump is the jump there): false.
+ */
+export function wellDoubleJump(b: WellBody, speed: number): boolean {
+  if (b.grounded) return false
+  const v = b.v
+  const up = b.up
+  const vn = v[0] * up[0] + v[1] * up[1] + v[2] * up[2]
+  const add = Math.max(0, speed - vn)
+  v[0] += up[0] * add
+  v[1] += up[1] * add
+  v[2] += up[2] * add
   return true
 }
 

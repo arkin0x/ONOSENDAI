@@ -192,6 +192,94 @@ describe('the walker (§8.12.7)', () => {
   })
 })
 
+describe('the core you stand on holds you alone (§8.12.7; owner\'s play test of 2026-12-18)', () => {
+  // Three wells of 4 cores at 1x in a row within one chunk (x 1984 to 2015), the anchor at the first's centre: cores of
+  // radius 4, 12 gibsons apart, so on A's side facing them B and C together pull harder than A (about 0.84 g away).
+  const three = (): WellField => fieldOf([
+    well('a', at(1988, 1000, 2000), 4, 1), well('b', at(2000, 1000, 2000), 4, 1), well('c', at(2012, 1000, 2000), 4, 1),
+  ])
+  const R = 4 + STAND
+  const near = (b: WellBody, cx: number, cy: number): number => Math.hypot(b.p[0] - cx, b.p[1] - cy, b.p[2])
+
+  it('standing on one core: it stays put, walking right round it, however the others pull', () => {
+    const f = three()
+    // Set down on A's side facing B and C, where their sum used to pull it off.
+    const b = body(R * 0.95, 0, 0)
+    const sum = vec3()
+    f.gravityAt(vec3(R, 0, 0), 0, DOWN, sum)
+    expect(sum[0]).toBeGreaterThan(0.5)
+    run(b, env(f), 1)
+    expect(b.grounded).toBe(true)
+    const onA = b.core
+    expect(onA).toBeGreaterThanOrEqual(0)
+    const e = env(f)
+    const fwd = vec3()
+    const right = vec3(0, 0, 1)
+    for (let t = 0; t < 20; t += 1 / 60) {
+      fwd[0] = b.up[1]; fwd[1] = -b.up[0]; fwd[2] = 0
+      wishAcross({ forward: fwd, right, up: b.up, fwd: 1, strafe: 0, speed: 9.5 }, e.wish)
+      wellStep(b, e)
+      easeUp(b.up, wellScratch.G, EASE)
+      expect(b.grounded).toBe(true)
+      expect(near(b, 0, 0)).toBeCloseTo(R, 3)
+    }
+    // Standing still there for a long while: still on it.
+    e.wish.fill(0)
+    run(b, e, 30)
+    expect(b.core).toBe(onA)
+    expect(near(b, 0, 0)).toBeCloseTo(R, 3)
+  })
+
+  it('a jump from it is caught by the wells\' sum, and landing on another core holds the walker there', () => {
+    const f = three()
+    const b = body(R * 0.95, 0, 0)
+    run(b, env(f), 1)
+    const onA = b.core
+    expect(onA).toBeGreaterThanOrEqual(0)
+    expect(near(b, 0, 0)).toBeCloseTo(R, 3)
+    // Up along +X, toward B: the jump leaves A and the sum takes over.
+    expect(wellJump(b, 4)).toBe(true)
+    expect(b.core).toBe(-1)
+    let landed = -1
+    for (let t = 0; t < 10 && landed < 0; t += 1 / 60) {
+      wellStep(b, env(f))
+      easeUp(b.up, wellScratch.G, EASE)
+      if (b.grounded) landed = b.core
+    }
+    expect(landed).toBeGreaterThanOrEqual(0)
+    expect(landed).not.toBe(onA)
+    expect(near(b, 12, 0)).toBeCloseTo(R, 3)
+    // Held there now, as on A.
+    run(b, env(f), 10)
+    expect(b.core).toBe(landed)
+    expect(near(b, 12, 0)).toBeCloseTo(R, 3)
+  })
+
+  it('walking off a core onto a face, or the core gone: the sum again', () => {
+    const f = three()
+    const b = body(R * 0.95, 0, 0)
+    run(b, env(f), 1)
+    expect(b.core).toBeGreaterThanOrEqual(0)
+    // A taken out of the field: the lock lets go and the sum pulls.
+    f.set([well('b', at(2000, 1000, 2000), 4, 1), well('c', at(2012, 1000, 2000), 4, 1)], 10_000, true)
+    f.setAnchor(at(1988, 1000, 2000))
+    run(b, env(f), 0.1)
+    expect(near(b, 0, 0)).toBeGreaterThan(R + 0.01)
+  })
+
+  it('one well alone: the same as before (its pull alone is the sum on its core)', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1)])
+    const b = body(0, 1 + STAND, 0)
+    run(b, env(f), 1)
+    expect(b.core).toBe(0)
+    expect(b.grounded).toBe(true)
+    const pulled = vec3()
+    f.gravityAt(b.p, 0, DOWN, pulled)
+    wellStep(b, env(f))
+    for (let i = 0; i < 3; i++) expect(wellScratch.G[i]).toBeCloseTo(pulled[i], 9)
+  })
+})
+
 describe('the up (§8.12.7)', () => {
   it('eases toward -G over about 0.4 s, along the shortest arc', () => {
     const up = vec3(0, 1, 0)

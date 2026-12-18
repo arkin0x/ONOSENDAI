@@ -10,9 +10,9 @@
  * |---|---|
  * | WALK is on, at your head, not spectating, not in transit | HOP, VIEW, BUILD and looking back never walk |
  * | GRAVITY is on | with it off you fly |
- * | no fall or jump is in the air | never during a jump, a fall or a bounce's arc |
+ * | no fall or jump is in the air | never during a jump, a fall or a bounce's arc; held by gravity wells, only standing (a core, or a face the pull presses you against), never floating in the field |
  * | not riding a moving object | the ride moves you while you stand |
- * | you move across gravity | standing still, or rising and falling, is silent |
+ * | you move across gravity, pushed (fluid WALK: a key, the pad, the stick or a tap's nudge) | standing still, rising and falling, or a fall's or a slide's drift with nothing pushed, is silent |
  * | lib/sfx.ts lets it out | Sound effects on, MUTE ALL off, not TV, a visible page |
  *
  * THE PACE: the distance walked across gravity (the up and down of a stair
@@ -32,7 +32,11 @@ import { type Position } from '../lib/space'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
 import { fallState, useWalk, walkDown } from './useWalk'
-import { fluidState } from './walkFluid'
+import { fluidFeetFalling, fluidState } from './walkFluid'
+import { wellHold, wellWalker } from './wellHold'
+import { levelPushed } from './walkHold'
+import { fluidNudge } from './fluidSwitch'
+import { walkNow } from '../lib/stallDt'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -116,6 +120,11 @@ function onFoot(moved: number, moving: boolean): FootstepFrame {
   return ON
 }
 
+/** Whether the walk is pushed across the ground now: something held level, or a tap's nudge still pushing. */
+function pushedNow(): boolean {
+  return levelPushed() || ((fluidNudge.fwd !== 0 || fluidNudge.strafe !== 0) && walkNow() < fluidNudge.until)
+}
+
 /** Read the walk for this frame. The answer is reused by the next frame: read it before then. */
 export function readFootstepFrame(now: number): FootstepFrame {
   const cs = useCyberspace.getState()
@@ -128,10 +137,25 @@ export function readFootstepFrame(now: number): FootstepFrame {
   lastZoom = cs.scaleExp
   // atHead: no history, no spectating, no free view of someone else's, no transit.
   if (!cs.walking || !cs.atHead() || !w.gravity || w.falling || w.riding || fallState() !== null) return OFF
+  // Held by gravity wells: on foot only standing (on a core, or a face the pull presses it against), never floating in
+  // the field; the walk measured across the walker's own up, away from the pull (owner, 2026-12-18: "footsteps play
+  // while moving in the air").
+  if (wellHold.active) {
+    if (!wellWalker.grounded || !pushedNow()) return OFF
+    const v = fluidState().v
+    const up = wellWalker.up
+    const along = v.x * up[0] + v.y * up[1] + v.z * up[2]
+    const speed = Math.hypot(v.x - along * up[0], v.y - along * up[1], v.z - along * up[2])
+    return onFoot(speed * dt, speed >= MIN_SPEED)
+  }
   const axis = walkDown().axis
   // Fluid WALK's own state, read in place (no copy): its anchor while it runs, its speed.
   const fluid = fluidState()
+  // The feet falling onto ground that dropped away (a ledge walked off, display only): in the air.
+  if (fluid.anchor && fluidFeetFalling()) return OFF
   if (fluid.anchor) {
+    // Fluid WALK sounds only while you walk (pushed, or a tap's nudge): never the drift of a fall's landing or a slide.
+    if (!pushedNow()) return onFoot(0, false)
     const speed = across(fluid.v, axis)
     return onFoot(speed * dt, speed >= MIN_SPEED)
   }

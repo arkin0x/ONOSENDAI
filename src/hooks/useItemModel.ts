@@ -12,14 +12,23 @@
  * does not parse), the item is drawn as the note's cube, as it always was.
  * A miss is not remembered: the next item to mount asks again, as fetchRef
  * does, since a relay that was slow a moment ago may answer now.
+ *
+ * An item that carries its own object in a `look` tag (DECK-0004 §2.5) is
+ * read as a chest's look is read (lib/looks.ts lookTagsOf): its table under
+ * the item's signer, and a sealed look fetched and opened with its bag's key,
+ * drawn again when it lands (sealedLooksVersion). It is then measured and
+ * drawn exactly as a fetched model: same shard, same extent, same box. A look
+ * that fails, or a sealed look that cannot be had, is the cube, never the
+ * item's `model` (the reader never asks for one beside a look).
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { flatten, fromPayload, type ShardModel } from 'sno-core/shards'
 import { parseAddress, placedBounds, resolveParts, type Placed } from 'sno-core/parts'
 import { keepOwnTable } from '../lib/carried'
 import { fetchOwnFirst, fetchRef } from '../lib/parts'
-import { extentOf, type ItemModelRef, type ModelExtent } from '../lib/itemModel'
+import { extentOf, isLookWear, ITEM_LOOK_TAG, type ItemLookRef, type ItemModelRef, type ItemWear, type ModelExtent } from '../lib/itemModel'
+import { lookTagsOf, onSealedLooks, sealedLookAddress, sealedLooksVersion } from '../lib/looks'
 
 /** A model, ready to draw: the shard and how far it reaches about its centre. */
 export interface LoadedModel {
@@ -86,11 +95,73 @@ export function forgetItemModel(address: string): void {
   loaded.delete(address)
 }
 
+/** A look's model measured, once per model: each read of one look is the same object (lib/looks.ts ownedLook). */
+const lookMeasured = new WeakMap<ShardModel, Promise<LoadedModel | null>>()
+const lookLoaded = new WeakMap<ShardModel, LoadedModel>()
+
+/**
+ * The model a look reads as now, or null: it fails, its sealed look is still
+ * on its way or cannot be had, or it is sealed and there is no key to open
+ * it (a wrapper naming a hidden object is never fetched as a public one).
+ */
+export function lookModel(ref: ItemLookRef): ShardModel | null {
+  const shard = lookTagsOf([[ITEM_LOOK_TAG, ref.look]], ref.author, ref.keyHex).closed
+  if (!shard || (!ref.keyHex && sealedLookAddress(shard, ref.author))) return null
+  return shard
+}
+
+/** Measure a look's model as a fetched model is measured, once. */
+export function loadLookModel(shard: ShardModel): Promise<LoadedModel | null> {
+  let held = lookMeasured.get(shard)
+  if (!held) {
+    held = measureModel(shard).then((extent) => {
+      const m = extent ? { shard, extent } : null
+      if (m) lookLoaded.set(shard, m)
+      return m
+    }).catch(() => null)
+    lookMeasured.set(shard, held)
+  }
+  return held
+}
+
 /**
  * The model an item wears, or null while it loads, when it failed, and when
- * the item wears none: in every one of those the caller draws the cube.
+ * the item wears none: in every one of those the caller draws the cube. What
+ * it wears is a model by address, or a look it carries (lib/itemModel.ts
+ * wearOf), never the one in place of the other.
  */
-export function useItemModel(ref: ItemModelRef | undefined | null): LoadedModel | null {
+export function useItemModel(ref: ItemWear | undefined | null): LoadedModel | null {
+  const look = ref && isLookWear(ref) ? ref : null
+  const byLook = useLookModel(look)
+  const byAddress = useAddressModel(look ? null : (ref as ItemModelRef | null | undefined))
+  return look ? byLook : byAddress
+}
+
+/** A look's model, measured: drawn again whenever a sealed look lands. */
+function useLookModel(ref: ItemLookRef | null): LoadedModel | null {
+  const version = useSyncExternalStore(onSealedLooks, sealedLooksVersion, sealedLooksVersion)
+  const look = ref?.look ?? null
+  const author = ref?.author ?? null
+  const keyHex = ref?.keyHex
+  const [shard, setShard] = useState<ShardModel | null>(null)
+  useEffect(() => {
+    setShard(look === null ? null : lookModel({ look, author, ...(keyHex ? { keyHex } : {}) }))
+  }, [look, author, keyHex, version])
+  const [model, setModel] = useState<LoadedModel | null>(null)
+  useEffect(() => {
+    if (!shard) { setModel(null); return }
+    const now = lookLoaded.get(shard)
+    if (now) { setModel(now); return }
+    setModel(null)
+    let live = true
+    void loadLookModel(shard).then((m) => { if (live) setModel(m) })
+    return () => { live = false }
+  }, [shard])
+  return model
+}
+
+/** A model by address, fetched once for the whole app. */
+function useAddressModel(ref: ItemModelRef | undefined | null): LoadedModel | null {
   const address = ref?.address ?? null
   const relay = ref?.relay
   const [model, setModel] = useState<LoadedModel | null>(() => (address ? loadedItemModel(address) : null))

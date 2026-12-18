@@ -33,7 +33,7 @@ import type { ShardModel } from 'sno-core/shards'
 import type { ChestEntry } from './chests'
 import type { LookKind } from './looks'
 import { modelPrint } from './inventory'
-import type { ItemModelRef } from './itemModel'
+import { wearOf, type ItemWear } from './itemModel'
 import type { NostrEvent } from './events'
 
 /** What a loot object is drawn as. */
@@ -48,8 +48,8 @@ export interface LootObject {
   ids: string[]
   /** For a shard: its model. */
   shard?: ShardModel
-  /** For an item that wears a model: the model, fetched as an item's is (hooks/useItemModel). */
-  model?: ItemModelRef
+  /** For an item that wears a model or a look: what it wears, read as an item's is (hooks/useItemModel). */
+  model?: ItemWear
   /** For a blueprint: its maker's record, whose shape the sheet draws (scene/BlueprintSheet). */
   record?: NostrEvent
 }
@@ -57,8 +57,12 @@ export interface LootObject {
 /** The order they come out in: words first, then blueprints, items, objects, chests. */
 const ORDER: Record<LootKind, number> = { scroll: 0, blueprint: 1, item: 2, shard: 3, chest: 4 }
 
-/** The loot objects for a chest's contents, leaving out what `held` says is already held. */
-export function lootOf(entries: readonly ChestEntry[], held: (e: ChestEntry) => boolean): LootObject[] {
+/**
+ * The loot objects for a chest's contents, leaving out what `held` says is
+ * already held. `keyHex`, the key of the bag that holds the chest, opens a
+ * key's sealed look (DECK-0004 §2.5).
+ */
+export function lootOf(entries: readonly ChestEntry[], held: (e: ChestEntry) => boolean, keyHex?: string): LootObject[] {
   const out: LootObject[] = []
   let scroll: LootObject | null = null
   const byModel = new Map<string, LootObject>()
@@ -76,7 +80,9 @@ export function lootOf(entries: readonly ChestEntry[], held: (e: ChestEntry) => 
       byModel.set(print, o)
       out.push(o)
     } else if (body.type === 'key' && body.key) {
-      out.push({ key: `item:${e.id}`, kind: 'item', ids: [e.id], ...(body.key.model ? { model: body.key.model } : {}) })
+      // Its look under its signer when that is a fact (DECK-0004 §2.5), else its model.
+      const wear = wearOf(body.key, e.verified ? e.event.pubkey : null, keyHex)
+      out.push({ key: `item:${e.id}`, kind: 'item', ids: [e.id], ...(wear ? { model: wear } : {}) })
     } else if (body.type === 'dna') {
       // A DNA (DECK-0008 §8.1) floats out as an item, with no model of its own.
       out.push({ key: `item:${e.id}`, kind: 'item', ids: [e.id] })
@@ -104,7 +110,9 @@ export function chestLoot(o: {
   entries: readonly ChestEntry[] | undefined
   held: (e: ChestEntry) => boolean
   itemsReady: boolean
+  /** The key of the bag that holds the chest. */
+  keyHex?: string
 }): LootObject[] {
   if (o.look !== 'chest' || !o.entries || !o.itemsReady) return []
-  return lootOf(o.entries, o.held)
+  return lootOf(o.entries, o.held, o.keyHex)
 }

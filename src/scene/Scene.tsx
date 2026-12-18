@@ -75,6 +75,7 @@ import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
 import { Earth } from './Earth'
 import { EarthPatch } from './EarthPatch'
+import { EarthHorizon } from './EarthHorizon'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
@@ -256,6 +257,7 @@ export function World(): JSX.Element {
         {boxesOn && <Rooms axes={axes} />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
+        <EarthHorizon axes={axes} />
         <CyberspaceLattice axes={axes} />
         <TvLayer axes={axes} />
         {/* Beacon flares burning where TV looks (Flares.tsx). */}
@@ -280,6 +282,8 @@ export function World(): JSX.Element {
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
       <Earth axes={axes} />
+      {/* Hides what is past Earth's horizon from outside the planet, from 2^40 up (EarthHorizon.tsx). */}
+      <EarthHorizon axes={axes} />
       <CyberspaceLattice axes={axes} />
       <EarthPatch axes={axes} />
       <SphereOfInterest axes={axes} />

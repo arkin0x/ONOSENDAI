@@ -35,6 +35,7 @@ vi.mock('../CoveringBox', async (real) => ({ ...(await real<object>()), Covering
 vi.mock('../CrossingFlash', async (real) => ({ ...(await real<object>()), CrossingFlash: stub('CrossingFlash') }))
 vi.mock('../Earth', async (real) => ({ ...(await real<object>()), Earth: stub('Earth') }))
 vi.mock('../EarthPatch', async (real) => ({ ...(await real<object>()), EarthPatch: stub('EarthPatch') }))
+vi.mock('../EarthHorizon', async (real) => ({ ...(await real<object>()), EarthHorizon: stub('EarthHorizon') }))
 vi.mock('../SphereOfInterest', async (real) => ({ ...(await real<object>()), SphereOfInterest: stub('SphereOfInterest') }))
 vi.mock('../EarthPin', async (real) => ({ ...(await real<object>()), EarthPin: stub('EarthPin') }))
 vi.mock('../Cursor', async (real) => ({ ...(await real<object>()), Cursor: stub('Cursor') }))

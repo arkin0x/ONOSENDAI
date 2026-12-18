@@ -304,3 +304,73 @@ export function earthOccluderOn(scaleExp: number): boolean {
   return scaleExp >= EARTH_OCCLUDER_MIN_SCALE
 }
 
+
+/**
+ * Earth's horizon, from outside the planet (arkinox, 2026-12-18: "I can still see through the earth and the blocks
+ * on the far side"). Anything whose line of sight from the eye passes through the planet is past the horizon and is
+ * not drawn: the far side's hyperjump dots and blocks, its coastlines and graticule, shards, avatars and labels.
+ *
+ * Done in the depth buffer by one solid that paints no colour (scene/EarthHorizon.tsx): the WGS84 ellipsoid sunk by
+ * HORIZON_SINK of its radii, front faces only. A pixel's depth there is where its ray first meets the sunk planet, so
+ * what fails the test is exactly what the horizon test below says is hidden. Front faces, not the globe body's back
+ * faces: the back face stood a quarter of a cell in front of the far side's dots at 2^50, which a portrait lens's
+ * depth let through (measured 2026-12-18), while a front face stands a whole planet in front of them.
+ *
+ * Sunk, so things on the ground stay: the surface is convex, so a point on it that faces the eye has a line of
+ * sight that never enters it, still less the sunk solid under it, out to the very limb. Ellipsoidal, not a sphere at
+ * the mean radius, because the poles lie 14 km under the mean sphere and the equator 7 km over it; a sphere sunk far
+ * enough for the poles would let a wider band of the far side show past the equator's limb.
+ *
+ * On only while the eye is outside the true surface and from 2^40 up (EARTH_OCCLUDER_MIN_SCALE). Inside the planet
+ * there is no horizon to hide past, and a solid there was #234's black screen; below 2^40 the horizon is at least 4,400
+ * cells off from 96 cells up, far past the fog, and a solid at street and room scale was #234's black floor.
+ */
+export const HORIZON_SINK = 0.003
+
+/** The finest zoom the horizon hides the far side at: the one Earth's solids already start at. */
+export const EARTH_HORIZON_MIN_SCALE = EARTH_OCCLUDER_MIN_SCALE
+
+/** The horizon solid's semi-axes in render cells at this scale: WGS84's, sunk by HORIZON_SINK. */
+export function horizonRadii(scaleExp: number): { equatorial: number; polar: number } {
+  const cellM = 2 ** (scaleExp - 33)
+  return { equatorial: (WGS84_A_M * (1 - HORIZON_SINK)) / cellM, polar: (WGS84_B_M * (1 - HORIZON_SINK)) / cellM }
+}
+
+/**
+ * Whether the horizon hides anything at all: from 2^40 up, with the eye outside the true surface. `eyeUnitSq` is the
+ * eye's squared distance from Earth's centre in the horizon solid's own frame, where the solid is the unit sphere
+ * (each render axis divided by its semi-axis), so the true surface is at 1 / (1 - HORIZON_SINK).
+ */
+export function horizonOn(scaleExp: number, eyeUnitSq: number): boolean {
+  if (scaleExp < EARTH_HORIZON_MIN_SCALE) return false
+  const surface = 1 / (1 - HORIZON_SINK)
+  return eyeUnitSq > surface * surface
+}
+
+/** A render-space point relative to Earth's centre, in the horizon solid's unit frame (polarAxis: the render axis on the poles). */
+export function toHorizonUnit(
+  p: readonly [number, number, number],
+  centre: readonly [number, number, number],
+  radii: { equatorial: number; polar: number },
+  polarAxis: 0 | 1 | 2,
+): [number, number, number] {
+  const out: [number, number, number] = [0, 0, 0]
+  for (let i = 0; i < 3; i++) out[i] = (p[i] - centre[i]) / (i === polarAxis ? radii.polar : radii.equatorial)
+  return out
+}
+
+/**
+ * Whether `point` is past the horizon from `eye`, both in the solid's unit frame: the segment between them passes
+ * through the unit sphere. What the depth test against EarthHorizon's solid decides per pixel, written out.
+ */
+export function pastHorizon(eye: readonly [number, number, number], point: readonly [number, number, number]): boolean {
+  const d = [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]]
+  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+  if (!(dd > 0)) return eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2] < 1
+  // The segment's point nearest the centre.
+  const t = Math.max(0, Math.min(1, -(eye[0] * d[0] + eye[1] * d[1] + eye[2] * d[2]) / dd))
+  const x = eye[0] + t * d[0]
+  const y = eye[1] + t * d[1]
+  const z = eye[2] + t * d[2]
+  return x * x + y * y + z * z < 1
+}

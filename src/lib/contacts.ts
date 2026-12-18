@@ -40,6 +40,17 @@ export async function fetchContacts(pubkey: string): Promise<Contact[]> {
 
 /** Each pubkey's follows, read once per session (WALK's walls, store/walkWalls.ts). */
 const followsRead = new Map<string, Promise<string[]>>()
+/** The follows each read above brought, once it landed: what heldFollows says without waiting. */
+const followsLanded = new Map<string, string[]>()
+
+/**
+ * The pubkeys `pubkey` follows as this session last read them (followsOf), or undefined when no read has landed.
+ * Only the pubkeys: never a list to rebuild a kind 3 from, which carries petnames, other tags and content. ACTIVATE
+ * (store/followAgent.ts) reads it only to know that a follow list exists somewhere when no relay it asked had one.
+ */
+export function heldFollows(pubkey: string): readonly string[] | undefined {
+  return followsLanded.get(pubkey)
+}
 
 /**
  * The pubkeys `pubkey` follows, from its newest kind 3, read once per session;
@@ -48,7 +59,12 @@ const followsRead = new Map<string, Promise<string[]>>()
 export function followsOf(pubkey: string): Promise<string[]> {
   let got = followsRead.get(pubkey)
   if (!got) {
-    got = fetchContacts(pubkey).then((list) => list.map((c) => c.pubkey))
+    const reading: Promise<string[]> = fetchContacts(pubkey).then((list) => {
+      const follows = list.map((c) => c.pubkey)
+      if (followsRead.get(pubkey) === reading) followsLanded.set(pubkey, follows)
+      return follows
+    })
+    got = reading
     followsRead.set(pubkey, got)
     void got.catch(() => { if (followsRead.get(pubkey) === got) followsRead.delete(pubkey) })
   }

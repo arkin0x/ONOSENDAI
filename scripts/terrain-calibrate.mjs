@@ -1,11 +1,11 @@
 // TERRAIN generator, revision 2, 3, 4 or 5 (REVISION=3, 4 or 5): measure what the tables make, against the owner's targets (2026-11-24,
 // and for the rare band of revisions 4 and 5 the doubling curve of 2026-12-06).
 // 1. MAXK_AT_LEAST: the share of chunks whose costliest cube reaches each K, over N_K random chunks (K only, cheap); and
-//    HARDNESS_AT_LEAST, the share whose most extreme cube reaches each hardness |K - 8| (revision 4), against its exact values.
+//    HARDNESS_AT_LEAST, the share whose most extreme cube reaches each hardness |K - 8| (revisions 4 and 5), against its exact values.
 // 2. Every block's rates over N_GEN random chunks with the full generator: share of solid cells per family,
 //    chance a chunk has any, amount when present. The rare band is measured analytically (eligible share x chance)
 //    and checked by a run with its chances raised.
-// 3. Revision 4: how open the most extreme cube is at each end of K (low K is more open by design, §3.8), and with RAISE=1
+// 3. Revisions 4 and 5: how open the most extreme cube is at each end of K (low K is more open by design, §3.8), and with RAISE=1
 //    whether a rare block placed there touches open space (a face on an empty cell in the chunk).
 // Usage: [SEED=n] [RAISE=1] [REVISION=2|3|4|5] node scripts/terrain-calibrate.mjs [N_K] [N_GEN]
 import { build } from 'esbuild'
@@ -44,7 +44,7 @@ const has = {}, amount = {}
 let chunks = 0
 const odds = process.env.RAISE ? { features: G.featuresOf(revision), rare: G.rareOddsOf(revision).map(([id, k]) => [id, k, 2 ** 32]) } : undefined
 const rareIds = new Set(G.RARE_ODDS.map(([id]) => id))
-// Revision 4: the most extreme cube's open share and its rare cells' exposure, by end of K (low: K under 8, high: over 8).
+// Revisions 4 and 5: the most extreme cube's open share and its rare cells' exposure, by end of K (low: K under 8, high: over 8).
 const ends = { low: { n: 0, open: 0, cells: 0, rare: 0, touching: 0 }, high: { n: 0, open: 0, cells: 0, rare: 0, touching: 0 } }
 const extremeOf = (kInt) => {
   let best = -1, bestK = -1, cube = 0
@@ -116,6 +116,6 @@ for (const [k, v] of Object.entries(conds)) console.log(`${k}: ${v.hit} of ${v.n
 // Per surveyed chunk: this sample's share of eligible chunks times the generator's chance given eligibility (placement never fails when eligible: RAISE=1 checks it).
 if (revision < 4) console.log('RARE per chunk:', G.RARE_ODDS.map(([id, k, p]) => `${name[id]} 1 in ${Math.round(4294967296 / (atLeast[k] * p))} (target 1 in ${Math.round(1 / G.RARE_TARGET[id])}, eligible ${(100 * atLeast[k]).toFixed(2)}% of chunks)`).join('; '))
 if (revision >= 4) {
-  console.log('RARE per chunk (revision 4):', G.RARE_ODDS_R4.map(([id, h, p]) => `${name[id]} 1 in ${Math.round(4294967296 / (atLeastH[h] * p))} (target 1 in ${G.rareOneInR4(id)}, eligible ${(100 * atLeastH[h]).toFixed(2)}% of chunks, hardness ${h}+)`).join('; '))
+  console.log(`RARE per chunk (revision ${revision}, revision 4's table):`, G.RARE_ODDS_R4.map(([id, h, p]) => `${name[id]} 1 in ${Math.round(4294967296 / (atLeastH[h] * p))} (target 1 in ${G.rareOneInR4(id)}, eligible ${(100 * atLeastH[h]).toFixed(2)}% of chunks, hardness ${h}+)`).join('; '))
   for (const [end, r] of Object.entries(ends)) console.log(`Most extreme cube at the ${end} end (hardness 3+): ${r.n} chunks, ${(100 * r.open / Math.max(1, r.cells)).toFixed(1)}% of its cells open` + (process.env.RAISE ? `, ${r.touching} of ${r.rare} rare blocks touch open space (${(100 * r.touching / Math.max(1, r.rare)).toFixed(1)}%)` : ''))
 }

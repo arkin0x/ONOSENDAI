@@ -6,7 +6,7 @@
  * device does not write back a door the first has replaced. The relay is a mock
  * that keeps what is published, can refuse, and can stay silent. No network.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
   ;(globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() } }
@@ -40,7 +40,7 @@ import { useInventory } from '../useInventory'
 import { useWorkshop } from '../useWorkshop'
 import { resetOpenedChests } from '../useOpenedChests'
 import { behindDoor, ownBagIn, positionOf, regionOf, useShards, type MyDeployment } from '../useShards'
-import { enterRoom, openRoom, doorAsFound, reopenRoom, resetReopens } from '../rooms'
+import { enterRoom, openRoom, doorAsFound, reopenRoom, reopensSettled, resetReopens } from '../rooms'
 import { query } from '../../lib/relay'
 import { BagUnreadable } from '../../lib/hidden'
 
@@ -92,6 +92,10 @@ function failSigningWhen(p: (t: { kind: number; tags?: string[][] }) => boolean)
   useCyberspace.setState({ signEvent: (async (t: { kind: number; tags?: string[][] }, ms?: number) => { if (p(t)) throw new Error('signer refused'); return (real as (a: unknown, b?: number) => Promise<NostrEvent>)(t, ms) }) as never })
   return () => useCyberspace.setState({ signEvent: real })
 }
+
+// A scan's reopening of a room opened before (store/rooms reopenRoom) is filed when the relay answers:
+// waited for here, so one a test started never lands in the next test's rows.
+afterEach(() => reopensSettled())
 
 beforeEach(() => {
   relay.events = []; relay.refuse = () => false; relay.blind = () => false; relay.silent = () => false; relay.partial = false

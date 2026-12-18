@@ -2849,6 +2849,16 @@ export function pendingEdited(): boolean {
   return editingPending
 }
 
+// Set when the store is made (quietBags); declared first, as the store sets it while it is made.
+let bagsQuietNow: () => Promise<void> = async () => {}
+
+/**
+ * Until no placement, SEAL or bag rewrite of this device is running (quietBags): what a
+ * room fetched in the background, a reopening after a scan too (store/rooms reopenRoom),
+ * waits for before it is filed, so it never lands in the middle of a write.
+ */
+export function bagsQuiet(): Promise<void> { return bagsQuietNow() }
+
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
 
@@ -3893,6 +3903,7 @@ export const useShards = create<ShardsState>((set, get) => {
       await (bagWork ?? new Promise((r) => setTimeout(r, 100))).catch(() => undefined)
     }
   }
+  bagsQuietNow = quietBags
 
   function retargetRoom(from: string, to: string, owner = cyber().identity.pubkey): void {
     const rows = rowsOf(owner)

@@ -72,7 +72,7 @@ import { mount, settled } from '../../test/elementRoot'
 import { SecretModal } from '../../hud/SecretModal'
 import { resetDoorSecrets } from '../doorSecrets'
 import { closedByMe, resetClosedDoors } from '../closedDoors'
-import { doorAsFound, resetReopens } from '../rooms'
+import { doorAsFound, reopensSettled, resetReopens } from '../rooms'
 import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
@@ -142,7 +142,7 @@ const worldTexts = (): string[] => S().worldItems().map((w) => w.text ?? w.chest
 const isOpen = (d: MyDeployment): boolean => openedByHand(me(), d.eventId, d.chest!.lockPubkey)
 
 // A room opened as your tap fetches its bag after (openRoomAsTap): let it land before the next test starts.
-afterEach(async () => { await settled(); await new Promise((r) => setTimeout(r, 50)) })
+afterEach(async () => { await settled(); await new Promise((r) => setTimeout(r, 50)); await reopensSettled() })
 
 beforeEach(() => {
   relay.events = []

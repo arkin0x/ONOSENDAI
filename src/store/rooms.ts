@@ -44,7 +44,7 @@ import { resolveReference } from '../lib/references'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { useInventory } from './useInventory'
-import { positionOf, useShards } from './useShards'
+import { bagsQuiet, positionOf, useShards } from './useShards'
 import { openedByHand, rememberOpened, shutInSession } from './useOpenedChests'
 import { belowPending, closeArriving, closedByMe, recordsOfRoom, refreshClosedDoors, roomShut, writeClosed, type ClosedRecord } from './closedDoors'
 import { doorSecret, doorSecretOnlySaid, keepDoorSecret } from './doorSecrets'
@@ -221,10 +221,10 @@ export async function fillRoom(door: Hidden, secretHex: string, mark?: (items: H
 }
 
 /** Both: the door open, then its room. `quiet`: a reload's reopening, which opens no door you closed. */
-export async function enterRoom(door: Hidden, secretHex: string, mark?: (items: Hidden[]) => void, how?: { quiet: true }): Promise<OpenedRoom | null> {
+export async function enterRoom(door: Hidden, secretHex: string, mark?: (items: Hidden[]) => void, how?: { quiet: true; before?: () => Promise<void> }): Promise<OpenedRoom | null> {
   if (door.chestId) throw new Error('A door found inside a chest does not open a room.')
-  openDoorNow(door, secretHex, how)
-  return fillRoom(door, secretHex, mark)
+  openDoorNow(door, secretHex, how ? { quiet: true } : undefined)
+  return fillRoom(door, secretHex, mark, how?.before ? { before: how.before } : undefined)
 }
 
 /** Whether this door, or any door of its room, is closed by this identity (§3.7.5: one room, one state). */
@@ -348,15 +348,31 @@ const REOPEN_FOUND_MS = 5 * 60_000
 const REOPEN_MISSING_MS = 30_000
 const lastReopen = new Map<string, { at: number; found: boolean }>()
 
+/** Reopenings on their way (reopenRoom), so a test can wait for each to be filed before the next starts. */
+const reopening = new Set<Promise<void>>()
+
 /** For tests: forget when each room was last asked for. */
 export function resetReopens(): void { lastReopen.clear() }
+
+/** For tests: until every reopening on its way is filed, or gave up. */
+export async function reopensSettled(): Promise<void> {
+  while (reopening.size > 0) await Promise.allSettled([...reopening])
+}
 
 /**
  * A door opened by hand before, after a reload or a later scan: its room opened
  * again with the secret kept here, quietly. A scan finds a bag again and again, so
  * a room that was found is not asked for again soon, and one that was not is.
  */
-export async function reopenRoom(door: Hidden): Promise<void> {
+export function reopenRoom(door: Hidden): Promise<void> {
+  const work = reopenNow(door)
+  reopening.add(work)
+  const done = (): void => { reopening.delete(work) }
+  work.then(done, done)
+  return work
+}
+
+async function reopenNow(door: Hidden): Promise<void> {
   const me = useCyberspace.getState().identity.pubkey
   // Closed with CLOSE, this door or any of its room: never opened again by a reload or a
   // scan (arkinox, 2026-10-26), only by OPEN. Asked of the store as it stands now, another
@@ -377,7 +393,9 @@ export async function reopenRoom(door: Hidden): Promise<void> {
   // Claimed before the wait: scans do not stack up behind a slow relay.
   lastReopen.set(key, { at: Date.now(), found: was?.found ?? false })
   try {
-    const opened = said ? await fillRoom(door, secret) : await enterRoom(door, secret, undefined, { quiet: true })
+    // Filed only between writes of this device (useShards bagsQuiet): a reopening answered
+    // late never lands in the middle of a placement, a SEAL or a bag rewrite.
+    const opened = said ? await fillRoom(door, secret, undefined, { before: bagsQuiet }) : await enterRoom(door, secret, undefined, { quiet: true, before: bagsQuiet })
     if (opened) lastReopen.set(key, { at: Date.now(), found: opened.found })
   } catch (err) {
     // A room bag found that does not open with its key is found: asked again as seldom

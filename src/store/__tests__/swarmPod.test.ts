@@ -65,7 +65,7 @@ import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../..
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
-import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, plusAround, seeded } from '../../lib/swarm/swarmRules'
+import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
@@ -275,9 +275,10 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     const counts = { ...T().inventory.counts }
     const mined = counter('mined'), quarried = counter('quarried')
     const before = pendingOps()
-    // A strike whose struck block does not come loose: every cell destroyed.
-    let plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(1))
-    for (let seed = 2; plan.cells.some((c) => c.loose) || plan.cells.length < 3; seed++) plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(seed))
+    // A strike with no salvage: every cell destroyed.
+    const plan = planStrike(g, read, solid, () => false, seeded(1), { salvage: 0 })
+    expect(plan.cells.length).toBeGreaterThanOrEqual(3)
+    expect(plan.cells.some((c) => c.loose)).toBe(false)
     const taken = T().strike(plan.cells)
     expect(taken.length).toBe(plan.cells.length)
     for (const c of plan.cells) expect(read(...c.at)).toBe(EMPTY)
@@ -290,30 +291,25 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     for (const c of plan.cells) expect(destroyed.has(s.world.locate(...c.at).cell)).toBe(true)
   })
 
-  it('the 3D plus at the field\'s edge: a cell where nothing may be written is skipped, the rest go; a locked chunk: nothing (rule C: the home test below)', async () => {
+  it('the 31-cell blast at the field\'s edge: a cell where nothing may be written is skipped, the rest go; a locked chunk: nothing (rule C: the home test below)', async () => {
     await openWithPod(10)
     const s = terrainSession!
     const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
-    const up: [number, number, number] = [0, 1, 0]
-    // A cell in the ground on the field's +X edge (the test field is one chunk, 32 across), struck from above, its
-    // back and side neighbours inside solid; the one over the edge in no chunk you may write.
+    // A cell in the ground on the field's +X edge (the test field is one chunk, 32 across), every cell of its blast
+    // inside the field solid; the 7 over the edge (x 32 to 34) in no chunk you may write.
     let hit: [number, number, number] | null = null
     for (let z = 4; z < 28 && !hit; z++) {
-      for (let y = 26; y >= 2 && !hit; y--) {
+      for (let y = 26; y >= 3 && !hit; y--) {
         const c: [number, number, number] = [31, y, z]
-        const around = plusAround(c, up)
-        if (read(...c) !== EMPTY && around.every((n) => n[0] === 32 || read(...n) !== EMPTY)) hit = c
+        const blast = BLAST_SHAPE.map((d) => [c[0] + d[0], c[1] + d[1], c[2] + d[2]] as [number, number, number])
+        if (blast.every((n) => n[0] >= 32 || read(...n) !== EMPTY)) hit = c
       }
     }
     expect(hit).not.toBeNull()
     const h = hit!
-    const six = (): number => 0.99
-    const plan = planStrike(h, up, read, solid, (c) => strikeResists(c, s), six)
-    expect(plan.roll).toBe(6)
-    // The cell in front (above) is never in it.
-    expect(plan.cells.some((c) => c.at[1] === h[1] + 1 && c.at[0] === h[0] && c.at[2] === h[2])).toBe(false)
+    const plan = planStrike(h, read, solid, (c) => strikeResists(c, s), () => 0.99)
     const mine = plan.cells.filter((c) => c.at[0] <= 31)
-    expect(mine).toHaveLength(5)
+    expect(mine).toHaveLength(24)
     // A chunk this release cannot write (its stored revision unknown: locked, DECK-0009 §3.10): the strike writes nothing there.
     const key = s.world.slotAtCs(...h)!.key
     s.unknown.add(key)
@@ -322,11 +318,11 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     for (const c of mine) expect(read(...c.at)).not.toBe(EMPTY)
     expect(pendingOps()).toBe(before)
     s.unknown.delete(key)
-    // Writable: the five inside go, in one batch; the one over the edge is passed over.
+    // Writable: the 24 inside go, in one batch; one over the edge is passed over.
     const taken = T().strike([...mine, { at: [32, h[1], h[2]], loose: false }])
-    expect(taken).toHaveLength(5)
+    expect(taken).toHaveLength(24)
     for (const c of mine) expect(read(...c.at)).toBe(EMPTY)
-    expect(pendingOps()).toBe(before + 5)
+    expect(pendingOps()).toBe(before + 24)
   })
 
   it('a loose block floats as a drop and is not kept as destroyed; the drop is a Quarry drop', async () => {
@@ -355,6 +351,31 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(counter('struck')).toBeGreaterThan(0)
     expect(counter('mined')).toBe(0)
     expect(T().inventory.missiles).toBe(6)
+  })
+
+  it('salvage rolls per block (owner, 2026-12-18): at salvage 1 on the preview, every block taken comes back, the drops added once a batch, never published', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    useSwarmTuning.getState().set({ salvage: 1, scatter: 0 })
+    aimDownAt(12, 12)
+    const realStrike = T().strike
+    const realAdd = useQuarry.getState().addLoose
+    let batches = 0, back = 0, adds = 0, made = 0
+    useTerrain.setState({ strike: (cells) => { batches++; const out = realStrike(cells); back += out.filter((t) => t.loose && t.carry > 0).length; return out } })
+    useQuarry.setState({ addLoose: (owner, drops) => { adds++; made += drops.length; realAdd(owner, drops) } })
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 4; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+      vi.useRealTimers()
+    } finally { useTerrain.setState({ strike: realStrike }); useQuarry.setState({ addLoose: realAdd }) }
+    // More than one drop a missile: each block of each blast rolled its own salvage.
+    expect(made).toBe(back)
+    expect(made).toBeGreaterThan(4)
+    expect(adds).toBeLessThanOrEqual(batches)
+    await settle(50)
+    expect(relay.published).toHaveLength(0)
   })
 
   it('at 20 a second, strikes are written in batches: one strike (one recordMany) per STRIKE_COALESCE_MS, never one a missile', async () => {

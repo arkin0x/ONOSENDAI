@@ -1456,7 +1456,7 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   return set
 }
 
-/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 27 cells). */
+/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 31 cells). */
 const homeAsked = new Map<string, { at: number; home: boolean }>()
 function homeHereCached(key: string, me: string, owner: string): boolean {
   const now = Date.now()

@@ -2,7 +2,8 @@
  * swarmTuning.ts - the swarm's numbers the preview's sliders change
  * (DESIGN-2026-12-16 §2.5: sweep length, side bias, the exponent, the flight
  * time, wobble; the owner's 12-16 additions: the scatter radius, 4 or 8, and
- * the trajectory's chaos; and the held panel's timeline, 2026-12-17: the
+ * the trajectory's chaos; the salvage chance per block, 2026-12-18; and the
+ * held panel's timeline, 2026-12-17: the
  * lid's flip, the toggle, the blink, lib/swarm/panelMotion.ts PanelTiming;
  * and the view's kick at each launch, lib/swarm/launchKick.ts).
  * Only while the preview's grant is on (lib/swarm/swarmGrant.ts): anywhere else, production always, the defaults
@@ -12,7 +13,7 @@
 
 import { create } from 'zustand'
 import { DEFAULT_TUNING, type FlightTuning } from './swarmFlight'
-import { MISSILE_SCATTER } from './swarmRules'
+import { MISSILE_SCATTER, SALVAGE_SHARE } from './swarmRules'
 import { PANEL_TIMING, type PanelTiming } from './panelMotion'
 import { KICK_TUNING, type KickTuning } from './launchKick'
 import { swarmGranted } from './swarmGrant'
@@ -20,13 +21,15 @@ import { swarmGranted } from './swarmGrant'
 export interface SwarmTuningState {
   tuning: FlightTuning
   scatter: number
+  /** The chance each block a strike takes comes back as a drop, 0 to 1. */
+  salvage: number
   /** The held panel's timeline. */
   panel: PanelTiming
   /** The view's kick at each launch. */
   kick: KickTuning
   /** The panel open. */
   open: boolean
-  set: (patch: Partial<FlightTuning> & Partial<PanelTiming> & Partial<KickTuning> & { scatter?: number }) => void
+  set: (patch: Partial<FlightTuning> & Partial<PanelTiming> & Partial<KickTuning> & { scatter?: number; salvage?: number }) => void
   reset: () => void
   setOpen: (open: boolean) => void
 }
@@ -34,16 +37,18 @@ export interface SwarmTuningState {
 export const useSwarmTuning = create<SwarmTuningState>((set) => ({
   tuning: { ...DEFAULT_TUNING },
   scatter: MISSILE_SCATTER,
+  salvage: SALVAGE_SHARE,
   panel: { ...PANEL_TIMING },
   kick: { ...KICK_TUNING },
   open: false,
-  set: ({ scatter, lidOpenMs, switchAtMs, blinkAtMs, blinkMs, kickDeg, kickDecayMs, ...rest }) => set((s) => ({
+  set: ({ scatter, salvage, lidOpenMs, switchAtMs, blinkAtMs, blinkMs, kickDeg, kickDecayMs, ...rest }) => set((s) => ({
     tuning: { ...s.tuning, ...rest },
     scatter: scatter ?? s.scatter,
+    salvage: salvage ?? s.salvage,
     panel: { lidOpenMs: lidOpenMs ?? s.panel.lidOpenMs, switchAtMs: switchAtMs ?? s.panel.switchAtMs, blinkAtMs: blinkAtMs ?? s.panel.blinkAtMs, blinkMs: blinkMs ?? s.panel.blinkMs },
     kick: { kickDeg: kickDeg ?? s.kick.kickDeg, kickDecayMs: kickDecayMs ?? s.kick.kickDecayMs },
   })),
-  reset: () => set({ tuning: { ...DEFAULT_TUNING }, scatter: MISSILE_SCATTER, panel: { ...PANEL_TIMING }, kick: { ...KICK_TUNING } }),
+  reset: () => set({ tuning: { ...DEFAULT_TUNING }, scatter: MISSILE_SCATTER, salvage: SALVAGE_SHARE, panel: { ...PANEL_TIMING }, kick: { ...KICK_TUNING } }),
   setOpen: (open) => set({ open }),
 }))
 
@@ -57,6 +62,11 @@ export function scatterNow(): number {
   return swarmGranted() ? useSwarmTuning.getState().scatter : MISSILE_SCATTER
 }
 
+/** The salvage chance per block in use. */
+export function salvageNow(): number {
+  return swarmGranted() ? useSwarmTuning.getState().salvage : SALVAGE_SHARE
+}
+
 /** The held panel's timeline in use. */
 export function panelTimingNow(): Readonly<PanelTiming> {
   return swarmGranted() ? useSwarmTuning.getState().panel : PANEL_TIMING
@@ -68,10 +78,11 @@ export function kickNow(): Readonly<KickTuning> {
 }
 
 /** One slider: its key, its words, its range and step. */
-export interface TuningSlider { key: keyof FlightTuning | keyof PanelTiming | keyof KickTuning | 'scatter'; label: string; min: number; max: number; step: number }
+export interface TuningSlider { key: keyof FlightTuning | keyof PanelTiming | keyof KickTuning | 'scatter' | 'salvage'; label: string; min: number; max: number; step: number }
 
 export const TUNING_SLIDERS: readonly TuningSlider[] = [
   { key: 'scatter', label: 'Scatter', min: 0, max: 8, step: 1 },
+  { key: 'salvage', label: 'Salvage per block', min: 0, max: 1, step: 0.05 },
   { key: 'lidOpenMs', label: 'Lid open ms', min: 100, max: 1500, step: 50 },
   { key: 'switchAtMs', label: 'Switch on at ms', min: 0, max: 2900, step: 50 },
   { key: 'blinkAtMs', label: 'Blink from ms', min: 0, max: 2950, step: 50 },

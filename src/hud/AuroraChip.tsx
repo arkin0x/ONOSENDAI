@@ -1,6 +1,12 @@
 /**
- * AuroraChip.tsx - the Auroras over the room you stand in, in the status row (DECK-0010 §8.8; owner's rulings of
- * 2026-12-15 and 2026-12-16), and the loop that keeps the room read (useAurorasLoop).
+ * AuroraChip.tsx - the Auroras over the room you stand in and its gravity wells, in the status row (DECK-0010 §8.8,
+ * §8.12; owner's rulings of 2026-12-15 and 2026-12-16), and the loop that keeps the room read (useAurorasLoop).
+ *
+ * Gravity wells share the chip (owner, 2026-12-16: one room chip): it glows while an Aurora or a well is active, and
+ * its list has a row per owner with wells here, under the Auroras': each well's cores and strength, and
+ *   - for someone else's: a switch (off sets their wells aside for this session) and a mute mark (MUTE their wells
+ *     in this room, private; BLOCK them);
+ *   - for yours: each well's strength (0.5x, 1x, 2x) and PICK UP.
  *
  * The chip: a lucide Sparkles in the colour of the Aurora you see, glowing slowly (still under reduced motion), +N
  * for the others standing. Drawn only while at least one is standing that you have not muted, and only where it fits
@@ -35,10 +41,14 @@ import {
   useAuroras, type RoomAurora,
 } from '../store/useAuroras'
 import { cappedZenith, linToHex } from '../lib/aurora/auroraSky'
+import {
+  muteWells, pickUpWell, setWellStrength, startGravityWells, toggleWells, useGravityWells, wellsActive, wellsMuted, type OwnerWells,
+} from '../store/useGravityWells'
+import { type Strength, type Well } from '../lib/gravityWell/wellRules'
 
 /** Keep the room you stand in read while the app is open. */
 export function useAurorasLoop(): void {
-  useEffect(() => { startAuroras() }, [])
+  useEffect(() => { startAuroras(); startGravityWells() }, [])
 }
 
 /** The house colours offered first: deep and cool, as a night sky takes them. */
@@ -190,6 +200,108 @@ function AuroraRow({ a, me, lookupId, onColor }: { a: RoomAurora; me: string; lo
   )
 }
 
+/** How a strength reads: 0.5X, 1X, 2X. */
+const strengthWord = (s: Strength): string => `${s}X`
+
+/** One of your wells: its cores, its strength (a choice of three), and PICK UP. */
+function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
+  const [refusal, setRefusal] = useState<string | null>(null)
+  return (
+    <span className="welllist__well">
+      <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <span className="welllist__strengths" role="radiogroup" aria-label="Strength">
+        {(['0.5', '1', '2'] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="radio"
+            aria-checked={w.strength === s}
+            className={`welllist__strength chamfered${w.strength === s ? ' is-on' : ''}`}
+            onClick={() => { if (w.strength === s) return; const why = setWellStrength(lookupId, w.id, s); setRefusal(why) }}
+          >{strengthWord(s)}</button>
+        ))}
+      </span>
+      <button type="button" className="auroralist__act" onClick={() => void pickUpWell(lookupId, w.id)} aria-label="Pick it up" title="Pick up"><ArrowDownToLine size={14} strokeWidth={2.25} aria-hidden /></button>
+      {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
+    </span>
+  )
+}
+
+/** One owner's wells in the open list. */
+function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: string }): JSX.Element {
+  const profile = useProfile(o.owner)
+  const name = profile?.name || shortNpub(o.owner)
+  const off = useGravityWells((s) => s.off.has(o.owner))
+  const muted = useMutes((s) => wellsMuted(o.owner, lookupId, s.muted))
+  const busy = useMutes((s) => s.busy)
+  const [asking, setAsking] = useState(false)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const mine = o.owner === me
+  const act = async (f: () => Promise<string | null>): Promise<void> => {
+    setRefusal(null)
+    const why = await f()
+    if (why) setRefusal(why)
+    else setAsking(false)
+  }
+  const result = (r: { ok: boolean; reason?: string } | { ok: true }): string | null => (r.ok ? null : (r as { reason: string }).reason)
+  return (
+    <li className={`presence__row auroralist__row welllist__row${muted ? ' is-muted' : ''}${off ? ' is-off' : ''}`}>
+      <ProfileTap pubkey={o.owner} title={name}><ProfilePic pubkey={o.owner} size={20} /></ProfileTap>
+      <span className="presence__name auroralist__name">{name}</span>
+      {mine ? null : (
+        <span className="auroralist__acts">
+          <Switch className="auroralist__switch" checked={!off} onCheckedChange={() => toggleWells(o.owner)} aria-label={off ? `Feel ${name}'s wells` : `Set ${name}'s wells aside for now`} />
+          <button type="button" className={`auroralist__act${asking ? ' is-on' : ''}`} onClick={() => setAsking(!asking)} aria-expanded={asking} aria-label={`Mute ${name}'s wells`} title="Mute"><EyeOff size={14} strokeWidth={2.25} aria-hidden /></button>
+        </span>
+      )}
+      <span className="welllist__wells">
+        {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : (
+          <span key={w.id} className="welllist__well">
+            <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+            <span className="welllist__strength-shown">{strengthWord(w.strength)}</span>
+          </span>
+        )))}
+      </span>
+      {asking && !mine && (
+        <span className="auroralist__ask">
+          <button type="button" className="auroralist__choice chamfered" disabled={busy} onClick={() => void act(() => muteWells(o.owner))} title="Their wells in this room, on your mute list (private)">
+            <EyeOff size={13} strokeWidth={2.25} aria-hidden />{busy ? 'SIGNING…' : 'MUTE'}
+          </button>
+          <button type="button" className="auroralist__choice auroralist__choice--danger chamfered" disabled={busy} onClick={() => void act(async () => result(await useMutes.getState().block(o.owner)))} title="Everything by them, on your mute list (private)">
+            <Ban size={13} strokeWidth={2.25} aria-hidden />{busy ? 'SIGNING…' : 'BLOCK'}
+          </button>
+        </span>
+      )}
+      {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
+    </li>
+  )
+}
+
+/** Wells of this room you muted: left out of the read before they count (§8.12.8), so only their owner and UNMUTE. */
+function MutedWellRow({ owner, lookupId }: { owner: string; lookupId: string }): JSX.Element {
+  const profile = useProfile(owner)
+  const name = profile?.name || shortNpub(owner)
+  const busy = useMutes((s) => s.busy)
+  const [refusal, setRefusal] = useState<string | null>(null)
+  const unmute = async (): Promise<void> => {
+    setRefusal(null)
+    const r = await useMutes.getState().unmuteWell(owner, lookupId)
+    if (!r.ok) setRefusal(r.reason)
+  }
+  return (
+    <li className="presence__row auroralist__row welllist__row is-muted">
+      <ProfileTap pubkey={owner} title={name}><ProfilePic pubkey={owner} size={20} /></ProfileTap>
+      <span className="presence__name auroralist__name">{name}</span>
+      <span className="auroralist__acts">
+        <button type="button" className="auroralist__act auroralist__act--word" disabled={busy} onClick={() => void unmute()} title="Remove their wells from your mute list">
+          <Undo2 size={13} strokeWidth={2.25} aria-hidden />{busy ? 'SIGNING…' : 'UNMUTE'}
+        </button>
+      </span>
+      {refusal && <span className="auroralist__refusal" role="status">{refusal}</span>}
+    </li>
+  )
+}
+
 /** An Aurora of this room you muted: left out of the read before it counts (§8.8.8), so only its owner and UNMUTE. */
 function MutedRow({ owner, lookupId }: { owner: string; lookupId: string }): JSX.Element {
   const profile = useProfile(owner)
@@ -225,6 +337,10 @@ export function AuroraChip(): JSX.Element | null {
   const muted = useMutes((s) => s.muted)
   const tutorial = useTutorial((s) => s.active)
   useAuroras((s) => s.version)
+  const wellOwners = useGravityWells((s) => s.owners)
+  const wellsOff = useGravityWells((s) => s.off)
+  const wellRoom = useGravityWells((s) => s.room?.lookupId ?? '')
+  useGravityWells((s) => s.version)
   const open = useStatusPanelOpen('auroras')
   const [picking, setPicking] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
@@ -236,7 +352,15 @@ export function AuroraChip(): JSX.Element | null {
     const [owner, lookup] = k.split(':')
     return lookup === lookupId && !muted.pubkeys.has(owner) ? [owner] : []
   })
-  const shown = !tutorial && active.length > 0
+  // Gravity wells: owners with wells standing here (muted ones are left out of the read), yours first.
+  const wellsListed = [...wellOwners].sort((a, b) => (a.owner === me ? -1 : b.owner === me ? 1 : (a.wells[0]?.placed ?? 0) - (b.wells[0]?.placed ?? 0)))
+  const wellsOn = wellsActive({ owners: wellOwners, off: wellsOff })
+  const wellCount = wellOwners.reduce((n, o) => n + o.wells.length, 0)
+  const wellsMutedHere = [...(muted.wells ?? [])].flatMap((k) => {
+    const [owner, lookup] = k.split(':')
+    return lookup === wellRoom && !muted.pubkeys.has(owner) && !wellOwners.some((o) => o.owner === owner) ? [owner] : []
+  })
+  const shown = !tutorial && (active.length > 0 || wellCount > 0)
   const own = ownHere()
   useEscape('chip', open && shown, () => { if (picking) setPicking(false); else setStatusPanel('auroras', false) })
   useEffect(() => { if (!shown && open) setStatusPanel('auroras', false) }, [shown, open])
@@ -253,11 +377,21 @@ export function AuroraChip(): JSX.Element | null {
     const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(check)
     mo?.observe(row, { childList: true })
     return () => { ro.disconnect(); mo?.disconnect() }
-  }, [shown, active.length])
+  }, [shown, active.length, wellCount])
   if (!shown) return null
-  const lead = active.find((a) => a.owner === seen) ?? active[0]
-  const more = active.length - 1
-  const tint = sky ?? lead.color
+  const lead = active.find((a) => a.owner === seen) ?? active[0] ?? null
+  const things = active.length + wellCount
+  const more = things - 1
+  // A well has no colour: the chip is white for wells alone, and dims while every well here is set aside.
+  const tint = sky ?? lead?.color ?? '#ffffff'
+  const glowing = active.length > 0 || wellsOn > 0
+  const auroraWord = active.length === 0 ? '' : active.length === 1 ? '1 AURORA' : `${active.length} AURORAS`
+  const wellWord = wellCount === 0 ? '' : wellCount === 1 ? '1 WELL' : `${wellCount} WELLS`
+  const label = [auroraWord, wellWord].filter(Boolean).join(' · ')
+  const said = [
+    active.length === 0 ? '' : active.length === 1 ? 'an Aurora' : `${active.length} Auroras`,
+    wellCount === 0 ? '' : wellCount === 1 ? 'a gravity well' : `${wellCount} gravity wells`,
+  ].filter(Boolean).join(' and ')
   return (
     <div ref={wrap} className={`statchip-wrap statchip-wrap--aurora${open ? ' is-open' : ''}`}>
       <button
@@ -266,16 +400,16 @@ export function AuroraChip(): JSX.Element | null {
         style={{ ['--aurora' as string]: tint }}
         onClick={() => setStatusPanel('auroras', !open)}
         aria-expanded={open}
-        aria-label={active.length === 1 ? 'An Aurora over this room. Show it.' : `${active.length} Auroras over this room. Show them.`}
-        title={active.length === 1 ? 'Aurora' : `${active.length} Auroras`}
+        aria-label={`${said[0].toUpperCase()}${said.slice(1)} in this room. Show ${things === 1 ? 'it' : 'them'}.`}
+        title={label}
       >
-        <span className="aurora-mark"><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>
+        <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>
         {more > 0 && <span className="statchip__plus">+{more}</span>}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">
           <div className="presence__droptop">
-            <span className="hyperbar__label">{picking ? 'COLOUR' : active.length === 1 ? '1 AURORA' : `${active.length} AURORAS`}</span>
+            <span className="hyperbar__label">{picking ? 'COLOUR' : label}</span>
             <span className="presence__dropacts"><ModalClose onClose={() => (picking ? setPicking(false) : setStatusPanel('auroras', false))} title="Close (Esc)" /></span>
           </div>
           {picking && own ? (
@@ -284,6 +418,8 @@ export function AuroraChip(): JSX.Element | null {
             <ul className="presence__list auroralist__list">
               {listed.map((a) => <AuroraRow key={a.owner} a={a} me={me} lookupId={lookupId} onColor={() => setPicking(true)} />)}
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
+              {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
+              {wellsMutedHere.map((o) => <MutedWellRow key={`well-muted:${o}`} owner={o} lookupId={wellRoom} />)}
             </ul>
           )}
         </div>

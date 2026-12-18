@@ -1,0 +1,261 @@
+/**
+ * wellPhysics.test.ts - the walker under the wells (DECK-0010 §8.12.6, §8.12.7): the pull's direction toward the
+ * centre from every side, the linear falloff and the world's gravity faded under it, wells adding up and cancelling,
+ * the plane and the room's wall, the ramps (in and out over 2 s, a strength change a cross-fade), the solid core held
+ * and stood on (walked round to its underside), a jump along up, the up eased and held under 1/16 g, and a frame of
+ * the field, the step, the up and the wish allocating nothing.
+ */
+
+import inspector from 'node:inspector'
+import { describe, expect, it } from 'vitest'
+import type { Position } from '../../space'
+import { NOW, RAMP_MS, STAND, W_OUT, WellField, easeUp, turnToward, vec3, type AppliedWell, type V3 } from '../wellField'
+import { wellBody, wellJump, wellScratch, wellStep, wishAcross, type WellBody, type WellStepEnv } from '../wellWalk'
+import { UP_HOLD } from '../wellRules'
+
+const BASE: Position = { x: 3n << 12n, y: 2n << 12n, z: 7n << 12n }
+const at = (dx: number, dy: number, dz: number): Position => ({ x: BASE.x + BigInt(dx), y: BASE.y + BigInt(dy), z: BASE.z + BigInt(dz) })
+const well = (key: string, p: Position, cores = 1, strength = 1, plane: 0 | 1 = 0): AppliedWell => ({ key, at: p, plane, cores, strength })
+const DOWN = vec3(0, -1, 0)
+const len = (v: V3): number => Math.hypot(v[0], v[1], v[2])
+const arr = (v: V3): number[] => [v[0], v[1], v[2]]
+
+/** A field holding `wells` at full strength, anchored at the first well's own gibson unless said. */
+function fieldOf(wells: AppliedWell[], anchor: Position = wells[0]?.at ?? at(0, 0, 0)): WellField {
+  const f = new WellField()
+  f.set(wells, 0, true)
+  f.setAnchor(anchor)
+  f.io[NOW] = 10_000
+  return f
+}
+const G = (f: WellField, p: V3, plane: 0 | 1 = 0, now = 10_000): { G: V3; W: number } => {
+  const out = vec3()
+  f.io[NOW] = now
+  f.gravityAt(p, plane, DOWN, out)
+  return { G: out, W: f.io[W_OUT] }
+}
+
+describe('the pull (§8.12.6)', () => {
+  it('points at the centre from every side, at 1 g on the core\'s surface at 1x', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000))])
+    for (const dir of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [0.6, 0.8, 0]] as const) {
+      const { G: g, W } = G(f, vec3(dir[0], dir[1], dir[2]))
+      expect(W).toBeCloseTo(1, 9)
+      expect(len(g)).toBeCloseTo(1, 9)
+      // Toward the centre: the opposite of where the point is.
+      expect(g[0] * dir[0] + g[1] * dir[1] + g[2] * dir[2]).toBeCloseTo(-1, 9)
+    }
+  })
+
+  it('falls off in a straight line from the core\'s surface to nothing at the radius, the world gravity faded in as it goes', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 4, 2)])
+    // Four cores: radius 128, core radius 4. Along +X, so the world's -Y is the only other part.
+    for (const d of [4, 35, 66, 97, 127.999]) {
+      const fall = (128 - d) / 124
+      const { G: g, W } = G(f, vec3(d, 0, 0))
+      expect(W).toBeCloseTo(Math.min(1, fall), 6)
+      expect(g[0]).toBeCloseTo(-2 * fall, 6)
+      expect(g[1]).toBeCloseTo(-(1 - Math.min(1, fall)), 6)
+    }
+    const edge = G(f, vec3(128, 0, 0))
+    expect(edge.W).toBe(0)
+    expect(arr(edge.G)).toEqual([0, -1, 0])
+  })
+
+  it('adds up where wells overlap, and cancels half way between two alike, weightless there', () => {
+    const f = fieldOf([well('a', at(1992, 1000, 2000)), well('b', at(2008, 1000, 2000))], at(2000, 1000, 2000))
+    const mid = G(f, vec3(0, 0, 0))
+    expect(mid.W).toBe(1)
+    expect(len(mid.G)).toBeLessThan(1e-9)
+    // Three gibsons toward the well at +8: the nearer one wins.
+    expect(G(f, vec3(3, 0, 0)).G[0]).toBeGreaterThan(0)
+  })
+
+  it('pulls in its own plane only, and never past the room\'s wall', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000))])
+    expect(arr(G(f, vec3(0, 10, 0), 1).G)).toEqual([0, -1, 0])
+    // A 32-core well 40 gibsons in from the room's low X wall; the walker in the next room 5 gibsons past it.
+    const wall = fieldOf([well('w', at(40, 1000, 2000), 32)], at(-5, 1000, 2000))
+    expect(G(wall, vec3(0, 0, 0)).W).toBe(0)
+    wall.setAnchor(at(0, 1000, 2000))
+    expect(G(wall, vec3(0, 0, 0)).W).toBeCloseTo(984 / 992, 9)
+  })
+
+  it('is measured in integers first, so a room far out in the lattice pulls as any', () => {
+    const far: Position = { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }
+    const f = fieldOf([well('a', { x: far.x + 2000n, y: far.y + 1000n, z: far.z + 2000n })], { x: far.x + 2000n, y: far.y + 1010n, z: far.z + 2000n })
+    const g = G(f, vec3(0, 0, 0))
+    expect(g.W).toBeCloseTo(22 / 31, 9)
+    expect(g.G[1]).toBeCloseTo(-1, 9)
+  })
+})
+
+describe('the ramps (§8.12.6)', () => {
+  it('brings a new well in over 2 s and takes one out over 2 s', () => {
+    const f = new WellField()
+    f.set([well('a', at(2000, 1000, 2000))], 0)
+    f.setAnchor(at(2000, 1000, 2000))
+    const p = vec3(1, 0, 0)
+    expect(G(f, p, 0, 0).W).toBe(0)
+    expect(G(f, p, 0, RAMP_MS / 2).W).toBeCloseTo(0.5, 9)
+    expect(G(f, p, 0, RAMP_MS).W).toBeCloseTo(1, 9)
+    f.set([], RAMP_MS)
+    expect(G(f, p, 0, RAMP_MS * 1.5).W).toBeCloseTo(0.5, 9)
+    expect(G(f, p, 0, RAMP_MS * 2).W).toBe(0)
+    // Gone once it is out: the next change lets it go.
+    f.set([], RAMP_MS * 2)
+    expect(f.n).toBe(0)
+  })
+
+  it('a strength change fades the old out while the new comes in: W stays whole on the core, the pull moves smoothly', () => {
+    const f = fieldOf([well('a1', at(2000, 1000, 2000), 1, 1)])
+    f.set([well('a2', at(2000, 1000, 2000), 1, 2)], 1000)
+    const p = vec3(1, 0, 0)
+    for (const t of [1000, 1500, 2000, 2500, 3000]) {
+      const { G: g, W } = G(f, p, 0, t)
+      expect(W).toBeCloseTo(1, 9)
+      expect(-g[0]).toBeCloseTo(1 + (t - 1000) / RAMP_MS, 9)
+    }
+  })
+
+  it('applies a well at once when the room\'s wells are already held (instant), and the walker\'s movement starts none', () => {
+    const f = new WellField()
+    f.set([well('a', at(2000, 1000, 2000))], 5000, true)
+    f.setAnchor(at(2000, 1000, 2000))
+    expect(G(f, vec3(1, 0, 0), 0, 5000).W).toBe(1)
+    f.setAnchor(at(2003, 1000, 2000))
+    expect(G(f, vec3(0, 0, 0), 0, 5000).W).toBeCloseTo(29 / 31, 9)
+  })
+})
+
+/** A body standing still at (x, y, z), its up world up. */
+const body = (x: number, y: number, z: number): WellBody => { const b = wellBody(); b.p[0] = x; b.p[1] = y; b.p[2] = z; return b }
+const env = (field: WellField, wish: V3 = vec3()): WellStepEnv => ({ field, plane: 0, dt: 1 / 60, down: DOWN, g: 66.67, wish, accel: 60, decel: 80, airAccel: 30, airDecel: 8 })
+const EASE = { dt: 1 / 60, tau: 0.1 }
+/** Steps of 1/60 s, the up eased as the walk eases it. */
+function run(b: WellBody, e: WellStepEnv, seconds: number): void {
+  for (let t = 0; t < seconds; t += 1 / 60) {
+    wellStep(b, e)
+    easeUp(b.up, wellScratch.G, EASE)
+  }
+}
+
+describe('the walker (§8.12.7)', () => {
+  it('falls onto the core and stands on its surface, wherever it starts: above, below, beside', () => {
+    for (const start of [[0, 8, 0], [0, -8, 0], [8, 0, 0], [-5, 5, 5]]) {
+      const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1)])
+      const b = body(start[0], start[1], start[2])
+      run(b, env(f), 8)
+      expect(len(b.p)).toBeCloseTo(1 + STAND, 6)
+      expect(b.grounded).toBe(true)
+      // Up points away from the centre: under the core it is world -Y.
+      const out = arr(b.p).map((c) => c / len(b.p))
+      expect(b.up[0] * out[0] + b.up[1] * out[1] + b.up[2] * out[2]).toBeGreaterThan(0.99)
+    }
+  })
+
+  it('walks right round a tiny planet, over its underside, never sinking in or flying off, even faster than it could orbit', () => {
+    // One core at 1x: a planet 2 gibsons across, round which a body orbits at about 8 gibsons a second.
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1)])
+    const b = body(0, 1 + STAND, 0)
+    b.grounded = true
+    const e = env(f)
+    const fwd = vec3(1, 0, 0)
+    const right = vec3(0, 0, 1)
+    let lowest = Infinity
+    for (let t = 0; t < 8; t += 1 / 60) {
+      // Forward is the way the walker goes round (up x the planet's axis, +Z), laid across up, 6 gibsons a second.
+      fwd[0] = b.up[1]; fwd[1] = -b.up[0]; fwd[2] = 0
+      wishAcross({ forward: fwd, right, up: b.up, fwd: 1, strafe: 0, speed: 9.5 }, e.wish)
+      wellStep(b, e)
+      easeUp(b.up, wellScratch.G, EASE)
+      lowest = Math.min(lowest, b.p[1])
+      expect(len(b.p)).toBeGreaterThan(1 + STAND - 1e-6)
+      expect(len(b.p)).toBeLessThan(1 + STAND + 0.05)
+      expect(b.grounded).toBe(true)
+    }
+    // It went under the core: its feet were below the centre, standing on the underside.
+    expect(lowest).toBeLessThan(-0.99)
+  })
+
+  it('jumps along up from the core, and only from the ground', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1)])
+    const b = body(1 + STAND, 0, 0)
+    b.up[0] = 1; b.up[1] = 0
+    run(b, env(f), 0.5)
+    expect(b.grounded).toBe(true)
+    expect(wellJump(b, 25.8)).toBe(true)
+    // Along up, which stands straight out from the core.
+    expect(b.v[0]).toBeGreaterThan(25)
+    expect(Math.abs(b.v[1]) + Math.abs(b.v[2])).toBeLessThan(1e-6)
+    expect(wellJump(b, 25.8)).toBe(false)
+  })
+})
+
+describe('the up (§8.12.7)', () => {
+  it('eases toward -G over about 0.4 s, along the shortest arc', () => {
+    const up = vec3(0, 1, 0)
+    const g = vec3(-1, 0, 0)
+    easeUp(up, g, { dt: 0.1, tau: 0.1 })
+    // About 63% of the way after one time constant: 90 degrees x 0.63.
+    expect(Math.acos(up[1])).toBeCloseTo((Math.PI / 2) * (1 - Math.exp(-1)), 6)
+    expect(up[2]).toBeCloseTo(0, 9)
+    for (let i = 0; i < 18; i++) easeUp(up, g, EASE)
+    expect(up[0]).toBeGreaterThan(0.99)
+  })
+
+  it('holds its last value under 1/16 g, as at a weightless point', () => {
+    const up = vec3(0, 0, 1)
+    expect(easeUp(up, vec3(UP_HOLD * 0.99, 0, 0), { dt: 1, tau: 0.1 })).toBe(true)
+    expect(arr(up)).toEqual([0, 0, 1])
+    expect(easeUp(up, vec3(-UP_HOLD * 1.01, 0, 0), { dt: 1, tau: 0.1 })).toBe(false)
+    expect(up[0]).toBeGreaterThan(0.99)
+  })
+
+  it('turns half way round without a jump, even from straight up to straight down', () => {
+    const up = vec3(0, 1, 0)
+    turnToward(up, Float64Array.of(0, -1, 0, 0.5))
+    expect(len(up)).toBeCloseTo(1, 9)
+    expect(up[1]).toBeCloseTo(0, 6)
+  })
+})
+
+describe('no allocation in a frame', () => {
+  const post = <T>(s: inspector.Session, method: string, params?: object): Promise<T> =>
+    new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
+  interface SampledNode { selfSize: number; children: SampledNode[] }
+  /** What `fn` allocated in KB, by V8's sampling heap profiler, collected or not (as scene/__tests__/frameAlloc.test.ts). */
+  async function allocatedKb(fn: () => void): Promise<number> {
+    const s = new inspector.Session()
+    s.connect()
+    try {
+      await post(s, 'HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
+      fn()
+      const { profile } = await post<{ profile: { head: SampledNode } }>(s, 'HeapProfiler.stopSampling')
+      const sum = (n: SampledNode): number => n.selfSize + n.children.reduce((t, c) => t + sum(c), 0)
+      return sum(profile.head) / 1024
+    } finally { s.disconnect() }
+  }
+
+  it('the field, the step, the up and the wish: ten thousand frames of 64 wells allocate next to nothing', async () => {
+    const wells = Array.from({ length: 64 }, (_, i) => well(String(i), at(1800 + (i % 8) * 50, 1000, 1800 + Math.floor(i / 8) * 50), 4, 1))
+    const f = fieldOf(wells, at(2000, 1000, 2000))
+    const b = body(0.5, 3.5, 0.5)
+    const e = env(f)
+    const ease = { dt: 1 / 120, tau: 0.1 }
+    const wish = { forward: vec3(1, 0, 0), right: vec3(0, 0, 1), up: b.up, fwd: 1, strafe: 0.5, speed: 6.5 }
+    const anchor = at(2000, 1000, 2000)
+    const frame = (i: number): void => {
+      f.setAnchor(anchor)
+      f.io[NOW] = 10_000 + i
+      wishAcross(wish, e.wish)
+      wellStep(b, e)
+      easeUp(b.up, wellScratch.G, ease)
+    }
+    // Warm up first, so the JIT's own work is not counted.
+    for (let i = 0; i < 50_000; i++) frame(i)
+    const kb = await allocatedKb(() => { for (let i = 0; i < 10_000; i++) frame(i) })
+    // A few KB of the profiler's own at most, against the megabytes a boxed number a call would make.
+    expect(kb).toBeLessThan(64)
+  })
+})

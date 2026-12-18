@@ -1,0 +1,283 @@
+/**
+ * walkWell.test.ts - fluid WALK under gravity wells (DECK-0010 §8.12.7; store/walkFluid.ts wellFrame, store/useWalk.ts
+ * wellsTakeHold): with gravity on, a well whose field reaches the walker takes it off the floor and onto its core,
+ * where it stands, its up turned to point away from the core; the crossings it makes on the way are whole-gibson
+ * steps, as every walk's; gravity off lets it go at once, and its up eases home; the walk with no well in reach is
+ * the walk as it was.
+ */
+import { provedFor } from '../fixtures/provedHop'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+})
+
+const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []
+vi.mock('../../lib/workers', () => ({
+  postProof: vi.fn((req: (typeof posted)[number]) => { posted.push(req) }),
+  cancelProof: vi.fn(),
+  setProofHandler: vi.fn(),
+}))
+const ceiling = vi.hoisted(() => ({ hopHeight: 40 }))
+vi.mock('../../lib/calibration', async (orig) => {
+  const mod = await orig<typeof import('../../lib/calibration')>()
+  return { ...mod, recommendedHopHeight: () => ceiling.hopHeight }
+})
+vi.mock('../../lib/relay', async (orig) => {
+  const mod = await orig<typeof import('../../lib/relay')>()
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+
+import { newShard, type ShardModel } from 'sno-core/shards'
+import { useCyberspace } from '../useCyberspace'
+import { fallState, tickFall, useWalk } from '../useWalk'
+import { useShards, type WorldItem } from '../useShards'
+import { useWorkshop } from '../useWorkshop'
+import { clearWalls } from '../walkWalls'
+import { fluidState, resetFluid, tickFluid } from '../walkFluid'
+import { useFluidWalk } from '../fluidSwitch'
+import { walkFacing } from '../../lib/walkEye'
+import { useCalibration } from '../../lib/calibration'
+import { withConstrain, type Constrain } from '../../lib/walkConstrain'
+import { resetWalkClock } from '../../lib/stallDt'
+import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
+import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+
+/** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. */
+const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
+
+const worldItemsOriginal = useShards.getState().worldItems
+
+type V3 = [number, number, number]
+
+/** Closed boxes from `lo` to `hi`, in gibsons from the shard's origin, at unit 0 (as walkStep.test.ts builds them). */
+function boxes(name: string, c: Constrain, list: Array<[V3, V3]>): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const faces: Array<[number, number, number]> = []
+  for (const [lo, hi] of list) {
+    const base = vertices.length
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const t = [x, y, z].map((v) => Math.round(v * 120))
+      const p = t.map((v) => Math.floor(v / 120)) as V3
+      const r = t.map((v, n) => v - p[n] * 120) as V3
+      vertices.push(r.some((v) => v !== 0) ? { p, t: r, c: [1, 1, 1] } : { p, c: [1, 1, 1] })
+    }
+    for (const [a, b, cc, d] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) {
+      faces.push([base + a, base + b, base + cc], [base + a, base + cc, base + d])
+    }
+  }
+  return withConstrain({ ...newShard(name), mode: 'solid', vertices, faces }, c)
+}
+
+/** The world holds exactly these shards, each with its origin `o` gibsons from `start`. */
+function world(start: Position, ...placed: Array<[ShardModel, V3]>): WorldItem[] {
+  const plane = useCyberspace.getState().plane as WorldItem['plane']
+  const items: WorldItem[] = placed.map(([shard, o], n) => ({
+    key: `w${n}-${shard.id}`, type: 'shard', at: { x: start.x + BigInt(o[0]), y: start.y + BigInt(o[1]), z: start.z + BigInt(o[2]) }, plane, height: 84, mine: false, shard,
+  }))
+  useShards.setState({ worldItems: () => items })
+  return items
+}
+
+const FLOOR: [V3, V3] = [[-40, -1, -40], [40, 0, 40]]
+
+function rel(start: Position, p: Position = useCyberspace.getState().cursor): V3 {
+  return [Number(p.x - start.x), Number(p.y - start.y), Number(p.z - start.z)]
+}
+
+function done(req: (typeof posted)[number]) {
+  return { type: 'done' as const, id: req.id, mode: req.mode as 'hop' | 'sidestep', elapsedMs: 5, ...provedFor(req), terrainK: 3, lca: { x: 1, y: 0, z: 0 }, totalOps: 4 }
+}
+
+/** Land every proof the walk asks for, in order, until it has none left. */
+async function landAll(): Promise<number> {
+  let landed = 0
+  for (let n = 0; n < 200; n++) {
+    vi.advanceTimersByTime(700)
+    const w = useWalk.getState()
+    if (w.queue.length === 0 && w.open === null && w.running === null) break
+    if (posted.length > landed) {
+      await useCyberspace.getState().applyProofMessage(done(posted[landed]))
+      landed++
+    }
+    await vi.waitFor(() => undefined)
+  }
+  return landed
+}
+
+let clock = 1_000_000
+/** One frame of `ms`: the hold's timers, fluid WALK, then the fall, as the rig runs them. */
+function frame(ms = 16): void {
+  clock += ms
+  vi.advanceTimersByTime(ms)
+  tickFluid(clock)
+  tickFall(clock)
+}
+function frames(ms: number, each = 16): void {
+  for (let t = 0; t < ms; t += each) frame(each)
+}
+
+/** Shift held, as the browser marks every key event while it is down. */
+let shiftHeld = false
+const isShift = (code: string): boolean => code === 'ShiftLeft' || code === 'ShiftRight'
+const key = (code: string) => ({ code, ctrlKey: false, shiftKey: shiftHeld || isShift(code), altKey: false, metaKey: false, preventDefault: () => {} })
+function down(code: string): void { if (isShift(code)) shiftHeld = true; walkKeyDown(key(code)) }
+function up(code: string): void { if (isShift(code)) shiftHeld = false; walkKeyUp(code, shiftHeld) }
+
+/** Facing `deg` degrees right of -Z, level. */
+function face(deg: number): void {
+  const r = (deg * Math.PI) / 180
+  walkFacing.forward = { x: Math.sin(r), y: 0, z: -Math.cos(r) }
+  walkFacing.right = { x: Math.cos(r), y: 0, z: Math.sin(r) }
+  walkFacing.valid = true
+}
+
+let start: Position
+
+beforeEach(async () => {
+  posted.length = 0
+  shiftHeld = false
+  vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  ceiling.hopHeight = 40
+  walkKeysReleased()
+  useWalk.getState().exit()
+  useWalk.getState().setGravity(false)
+  useFluidWalk.setState({ on: true, paused: false, resumedAt: 0 })
+  useShards.setState({ worldItems: worldItemsOriginal })
+  useWorkshop.setState({ open: false })
+  clearWalls()
+  useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion() })
+  await useCyberspace.getState().respawn()
+  useCyberspace.getState().cancel()
+  useCalibration.setState({ cantorMsByHeight: undefined })
+  start = { ...useCyberspace.getState().position }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  resetFluid()
+  resetWalkClock()
+  face(0)
+})
+
+afterEach(() => {
+  resetWalkClock()
+  walkKeysReleased()
+  useWalk.getState().exit()
+  useFluidWalk.setState({ on: false })
+  walkFacing.valid = false
+  resetFluid()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+function walk(gravity = false): void {
+  useWalk.getState().setGravity(gravity)
+  useWalk.getState().enter()
+  useCyberspace.setState({ screenAxes: AXES })
+  frame(16)
+}
+
+
+import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
+import { sameRoom } from '../../lib/gravityWell/wellRules'
+
+/** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
+function wellAbove(dy: number, cores = 1): Position {
+  const at = { x: start.x, y: start.y + BigInt(dy), z: start.z }
+  expect(sameRoom(at, start)).toBe(true)
+  wellField.set([{ key: 'w', at, plane: useCyberspace.getState().plane as 0 | 1, cores, strength: 1 }], clock, true)
+  return at
+}
+
+afterEach(() => { wellField.clear(); resetWellHold() })
+
+describe('a well takes hold (§8.12.7)', () => {
+  it('pulls the walker off the floor up onto its core, where it stands, up pointing away from the core', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    expect(wellHold.active).toBe(false)
+    const core = wellAbove(6)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    expect(fallState()).toBeNull()
+    // On the core's underside: the drawn point a core radius below its centre.
+    const cs = useCyberspace.getState()
+    const y = Number(cs.cursor.y - core.y) + fluidState().frac.y
+    expect(y).toBeCloseTo(-1, 1)
+    expect(wellWalker.grounded).toBe(true)
+    expect(wellView.turned).toBe(true)
+    expect(wellView.up[1]).toBeLessThan(-0.99)
+  })
+
+  it('every gibson crossed on the way is a whole step of the walk, as any crossing', async () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    frames(3000)
+    const moved = rel(start)
+    expect(moved[1]).toBeGreaterThan(2)
+    expect(moved[0]).toBe(0)
+    expect(moved[2]).toBe(0)
+    const landed = await landAll()
+    expect(landed).toBeGreaterThan(0)
+    expect(posted.every((p) => [p.to.x - p.from.x, p.to.y - p.from.y, p.to.z - p.from.z].every((d) => d === 0n || d === 1n || d === -1n) || p.mode !== 'sidestep')).toBe(true)
+  })
+})
+
+describe('gravity off escapes (§8.12.7)', () => {
+  it('turned off under a well, the wells let go at once: nothing pulls, and the up eases home', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellAbove(6)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    useWalk.getState().setGravity(false)
+    frame(16)
+    expect(wellHold.active).toBe(false)
+    const at = { ...useCyberspace.getState().cursor }
+    frames(2000)
+    // Floating where it was: no pull moves it.
+    expect(rel(at)).toEqual([0, 0, 0])
+    expect(wellView.turned).toBe(false)
+    expect(wellWalker.up[1]).toBe(1)
+  })
+
+  it('over the void, a well in reach keeps gravity on: its core is ground to fall onto', () => {
+    world(start)
+    wellAbove(6)
+    walk(true)
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.grounded).toBe(true)
+  })
+
+  it('over the void with no well in reach, gravity goes off as it always has', () => {
+    world(start)
+    wellAbove(40)
+    walk(true)
+    frames(600)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(wellHold.active).toBe(false)
+  })
+
+  it('with no well in reach, under gravity, the walk is the walk as it was', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    // A well whose field (radius 32) ends short of the walker.
+    wellAbove(40)
+    down('KeyW')
+    frames(600)
+    up('KeyW')
+    expect(wellHold.active).toBe(false)
+    expect(rel(start)[1]).toBe(0)
+    expect(rel(start)[2]).toBeLessThan(-2)
+  })
+})

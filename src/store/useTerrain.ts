@@ -80,6 +80,8 @@ import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareIt
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
+import { beginWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay } from './useGravityWells'
+import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -840,6 +842,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
         return false
       }
+      // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
+      const well = ownWellStandingAt(at, s.plane as Plane)
+      if (well) {
+        if ((pickUpHand(inv, id) || id === CORE_BLOCK) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
+        return false
+      }
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
@@ -875,6 +883,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (id === CORE_BLOCK) {
+      // Singularity cores are not set as a block: they pool into a gravity well, placed from the card that opens here
+      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3).
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = beginWellPlacing(at, s.plane as Plane, headNow())
       if (why) { get().say(why); return false }
       return true
     }
@@ -1197,6 +1214,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 setFlareSay((w) => useTerrain.getState().say(w))
 // An Aurora's words on the same line (store/useAuroras.ts).
 setAuroraSay((w) => useTerrain.getState().say(w))
+// A gravity well's too, and its cores: held, spent when one is placed, back when it is picked up (store/useGravityWells.ts).
+setWellSay((w) => useTerrain.getState().say(w))
+setWellCores({
+  held: () => useTerrain.getState().inventory.counts[CORE_BLOCK] ?? 0,
+  spend: (n) => {
+    const inv = useTerrain.getState().inventory
+    const left = (inv.counts[CORE_BLOCK] ?? 0) - n
+    const counts = { ...inv.counts }
+    if (left > 0) counts[CORE_BLOCK] = left
+    else delete counts[CORE_BLOCK]
+    saveInventory({ ...inv, counts })
+  },
+  back: (n) => useTerrain.getState().carry(CORE_BLOCK, n),
+})
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {

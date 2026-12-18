@@ -174,6 +174,54 @@ let evalTimer: ReturnType<typeof setTimeout> | null = null
 
 const baseKey = (b: Position): string => `${b.x}:${b.y}:${b.z}`
 
+/**
+ * The room you stand in, as read here, for the gravity wells (store/useGravityWells.ts): the same bags opened once
+ * for both (DECK-0010 §8.12.8 reads them as §8.8.7 does). Null when the room was left.
+ */
+export interface RoomBags {
+  lookupId: string
+  key: Uint8Array
+  base: Position
+  /** Each author's newest bag of the room, as kept. */
+  bags: readonly NostrEvent[]
+  /** A bag's entries, sealed ones opened, read once per bag. */
+  open: (bag: NostrEvent) => Promise<readonly unknown[]>
+  /** Whether you still stand in this room. */
+  alive: () => boolean
+}
+const roomListeners = new Set<(r: RoomBags | null) => void>()
+/** Hear every read of the room you stand in (null: it was left). Returns how to stop. */
+export function onRoomBags(fn: (r: RoomBags | null) => void): () => void {
+  roomListeners.add(fn)
+  return () => { roomListeners.delete(fn) }
+}
+/** The room you stand in now, once its key is known: its lookup id, key and base corner. */
+export function roomNow(): { lookupId: string; key: Uint8Array; base: Position } | null {
+  return current ? { lookupId: current.lookupId, key: current.key, base: current.base } : null
+}
+/** Read the room you stand in again now (your own wells changed, or their mutes). */
+export function readRoomAgain(): void {
+  if (current) void evaluate(current)
+}
+function tellRoom(c: Current | null): void {
+  if (roomListeners.size === 0) return
+  const r: RoomBags | null = c ? {
+    lookupId: c.lookupId,
+    key: c.key,
+    base: c.base,
+    bags: [...c.bags.values()],
+    open: async (bag) => {
+      const had = c.opened.get(bag.id)
+      if (had) return had
+      const entries = await deps.openBag(bag, c.key).catch(() => [] as unknown[])
+      c.opened.set(bag.id, entries)
+      return entries
+    },
+    alive: () => current === c,
+  } : null
+  for (const fn of [...roomListeners]) { try { fn(r) } catch { /* a listener's own trouble */ } }
+}
+
 function bump(patch: Partial<AurorasState>): void {
   useAuroras.setState((s) => ({ ...patch, version: s.version + 1 }))
 }
@@ -237,6 +285,7 @@ function readRoomBags(lookupId: string): Promise<NostrEvent[]> {
 function leaveRoom(): void {
   ownActed = false
   if (current?.stop) { try { current.stop() } catch { /* gone */ } }
+  if (current) tellRoom(null)
   current = null
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
@@ -330,6 +379,7 @@ async function evaluate(c: Current): Promise<void> {
     else gate.offer(owner, null, now)
   }
   publish(c, true)
+  tellRoom(c)
 }
 
 /**

@@ -20264,6 +20264,47 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .aurorapick__set:disabled { --border-c: var(--hudplate-line); color: var(--dim); cursor: default; }
 .aurorapick__wait { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; }
 
+/* Gravity wells in the room chip's list (AuroraChip.tsx WellRow; DECK-0010 §8.12). The chip holds still while nothing pulls. */
+.aurora-mark.is-still { animation: none; filter: none; opacity: 0.6; }
+.welllist__wells { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; padding: 0 0 4px 28px; }
+.welllist__well { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
+.welllist__size { flex: 1 1 auto; min-width: 0; font-size: 10.5px; letter-spacing: 0.08em; color: var(--fg); }
+.welllist__strength-shown { font-size: 10.5px; letter-spacing: 0.08em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.welllist__row.is-off .welllist__wells, .welllist__row.is-muted .welllist__wells { opacity: 0.45; }
+.welllist__strengths { display: inline-flex; gap: 4px; }
+.welllist__strength {
+  min-width: 38px; height: 24px; padding: 0 6px;
+  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  border: 0; color: var(--fg); font: inherit; font-size: 10px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
+
+/* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. */
+.wellplace {
+  position: fixed; z-index: 40;
+  left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--hotbar-bottom, 56px) + 64px);
+  width: min(280px, calc(100vw - 24px)); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px 10px;
+  color: var(--fg); font-size: 11px;
+}
+.wellplace__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wellplace__title { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 700; letter-spacing: 0.12em; font-size: 11px; }
+.wellplace__row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2px; }
+.wellplace__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.wellplace__kept { font-size: 9.5px; letter-spacing: 0.1em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wellplace__choices { display: flex; gap: 4px; height: 30px; }
+.wellplace__choices .dcard__btn { font-size: 11px; font-variant-numeric: tabular-nums; }
+.wellplace__place {
+  margin-top: 4px; height: 34px;
+  display: inline-flex; align-items: center; justify-content: center;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+}
+.wellplace__place:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.wellplace__refusal { font-size: 10.5px; color: #ffb547; }
+
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
 .statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }

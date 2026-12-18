@@ -55,6 +55,8 @@ import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { rollCamera, unrollCamera } from './wellRoll'
+import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -318,6 +320,8 @@ export function World(): JSX.Element {
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
       {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
       <AuroraStones axes={axes} />
+      {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
+      <GravityWells axes={axes} />
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -1040,6 +1044,8 @@ export function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // The camera as the rig left it, before a gravity well's turn of it (wellRoll.ts).
+    unrollCamera(state.camera)
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
     // to where you are go in over the next frames, not in one. The same tick
@@ -1605,6 +1611,8 @@ export function Rig(): JSX.Element {
     viewRig.pivot(c.object.position, c.target, smooth.current, !c.autoRotate)
     dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
+    // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
+    rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
   })
 
   return (

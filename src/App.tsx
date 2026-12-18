@@ -121,6 +121,7 @@ import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
+import { useGravityWells } from './store/useGravityWells'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -465,6 +466,8 @@ export default function App(): JSX.Element {
   // body, so a hidden pad still shows it; the pad's open state is kept, so
   // it is back the moment the last modal closes.
   const modalUp = useModalUp()
+  // The gravity well's placing card (hud/WellPlaceCard.tsx) sits where the pad's JUMP and stick are on a phone: the pad waits.
+  const wellPlacing = useGravityWells((s) => s.placing !== null)
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
@@ -727,7 +730,7 @@ export default function App(): JSX.Element {
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
       {/* Under No HUD unseen, and only the stick, JUMP and DOWN (GRAVITY) and VIEW's fly still take a finger (styles.css .hudpad). */}
-      <div className="hudpad" hidden={modalUp}>
+      <div className="hudpad" hidden={modalUp || wellPlacing}>
         {showPad && !offerUp && <TouchControls />}
         {/* Not while placing: the deploy bar docks in this same corner
             (arkinox, 2026-10-12), and placing moves no avatar, so there is

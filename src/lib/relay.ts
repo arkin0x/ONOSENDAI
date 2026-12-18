@@ -1407,10 +1407,14 @@ export const CARD_ALONE_REASON = 'a blueprint card goes only inside a bag'
 /** An Aurora entry (kind 3344, DECK-0010 §8.8.4) is the same: only ever inside its owner's bag of the room. */
 export const AURORA_KIND_NEVER_ALONE = 3344
 export const AURORA_ALONE_REASON = 'an Aurora goes only inside a bag'
+/** A gravity well entry (kind 3345, DECK-0010 §8.12.4) is the same: only ever inside its owner's bag of the room. */
+export const WELL_KIND_NEVER_ALONE = 3345
+export const WELL_ALONE_REASON = 'a gravity well goes only inside a bag'
 
 async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
+  if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
   // Protected events (the `-` tag) are only accepted from an authenticated
@@ -1585,7 +1589,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  * (store/useTvWatching) is the one caller. Whether it was sent.
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
-  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE) return false
+  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE) return false
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   await paceSends([url], event.kind)

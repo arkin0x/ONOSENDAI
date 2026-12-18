@@ -1,0 +1,305 @@
+/**
+ * gravityWells.test.ts - gravity wells in play (store/useGravityWells.ts), everything it reaches stubbed
+ * (setWellDeps): no relay, no signer but a test key, no bag code, the room's bags handed in as the Auroras' read
+ * hands them (takeRoom). Placing near where you stand from held cores, pooled into a step with the rest kept, the
+ * cores spent and given back; a picked-up entry re-used; a strength change keeping its placement; a pick-up marked
+ * out and never removed; your own changes at once and another owner's held to one a minute, the newest waiting
+ * applied; mutes and the switch leaving wells out; at most 64 others' wells; what pulls going into the walk's field.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import type { NostrEvent } from '../../lib/events'
+import type { Position } from '../../lib/space'
+import { roomBaseOf } from '../../lib/aurora/auroraEntry'
+import { auroraMuteKey } from '../../lib/muteList'
+import { WELL_KIND, placementKey, wellTemplate, type Strength } from '../../lib/gravityWell/wellRules'
+import { RAMP_MS } from '../../lib/gravityWell/wellField'
+import type { RoomBags } from '../useAuroras'
+import { ownWellEntries, resetOwnWellsForTest, withOwnWells } from '../wellOwn'
+import { wellField } from '../wellHold'
+import {
+  NO_CORES, TOO_FAR, beginWellPlacing, ownWellStandingAt, pickUpWell, placeWell, resetGravityWellsForTest, setWellDeps,
+  setWellStrength, takeRoom, tickWellGateForTest, toggleWells, useGravityWells, wellsActive,
+} from '../useGravityWells'
+
+const MY_SK = generateSecretKey()
+const ME = getPublicKey(MY_SK)
+const A_SK = generateSecretKey()
+const A = getPublicKey(A_SK)
+const B_SK = generateSecretKey()
+const B = getPublicKey(B_SK)
+const LOOKUP = '7'.repeat(64)
+const KEY = new Uint8Array(32).fill(9)
+const BASE: Position = roomBaseOf({ x: (1n << 70n) + 0x5000n, y: (1n << 60n) + 0x3000n, z: (1n << 72n) + 0x9000n })
+const HEAD: Position = { x: BASE.x + 100n, y: BASE.y + 100n, z: BASE.z + 100n }
+const T0 = 1_795_000_000_000
+
+let now = T0
+let clock = 50_000
+let cores = 0
+let mutes: { pubkeys: Set<string>; wells: Set<string> } = { pubkeys: new Set(), wells: new Set() }
+const opened = new Map<string, unknown[]>()
+let bags: NostrEvent[] = []
+const write = vi.fn(async (_k: Uint8Array, _l: string, _p: unknown) => ({ published: true }))
+const spend = vi.fn((n: number) => { cores -= n })
+const back = vi.fn((n: number) => { cores += n })
+
+const nowS = (): number => Math.floor(now / 1000)
+const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+const tag = (e: NostrEvent, n: string): string | undefined => e.tags.find((t) => t[0] === n)?.[1]
+
+function room(): RoomBags {
+  return { lookupId: LOOKUP, key: KEY, base: BASE, bags, open: async (bag) => opened.get(bag.id) ?? [], alive: () => true }
+}
+/** The room read again, as the Auroras' read hands it over. */
+async function read(): Promise<void> {
+  takeRoom(room())
+  await flush()
+}
+
+/** Someone's bag of this room holding their wells (each: an offset in the room, cores, strength, placed). */
+function bagOf(sk: Uint8Array, wells: Array<{ dx: bigint; cores: number; strength: Strength; placed: number; out?: boolean }>, createdAt: number): NostrEvent {
+  const entries = wells.map((w) => finalizeEvent(wellTemplate({ at: { x: BASE.x + 50n + w.dx, y: BASE.y + 60n, z: BASE.z + 70n }, plane: 0, cores: w.cores, strength: w.strength, placed: w.placed, createdAt: Math.max(w.placed, createdAt - 1), out: w.out }), sk) as NostrEvent)
+  const bag = finalizeEvent({ kind: 33330, created_at: createdAt, content: 'sealed', tags: [['d', LOOKUP]] }, sk) as NostrEvent
+  opened.set(bag.id, entries)
+  return bag
+}
+const ownersNow = (): string[] => useGravityWells.getState().owners.map((o) => o.owner)
+const wellsOf = (owner: string) => useGravityWells.getState().owners.find((o) => o.owner === owner)?.wells ?? []
+
+beforeEach(() => {
+  now = T0
+  clock = 50_000
+  cores = 0
+  mutes = { pubkeys: new Set(), wells: new Set() }
+  opened.clear()
+  bags = []
+  write.mockClear()
+  spend.mockClear()
+  back.mockClear()
+  resetGravityWellsForTest()
+  resetOwnWellsForTest([ME])
+  setWellDeps({
+    now: () => now,
+    clock: () => clock,
+    me: () => ME,
+    sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent,
+    write,
+    regionKey: async () => ({ key: KEY, lookupId: LOOKUP }),
+    room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }),
+    readAgain: () => takeRoom(room()),
+    verify: () => true,
+    mutes: () => mutes,
+    cores: { held: () => cores, spend, back },
+  })
+})
+
+afterEach(() => { resetGravityWellsForTest(); setWellDeps(null) })
+
+describe('placing yours (§8.12.3, §8.12.4)', () => {
+  it('only near where you stand (16 gibsons on each axis), and only with cores held', () => {
+    cores = 1
+    expect(beginWellPlacing({ ...HEAD, x: HEAD.x + 17n }, 0, HEAD)).toBe(TOO_FAR)
+    expect(beginWellPlacing({ ...HEAD, y: HEAD.y - 17n }, 0, HEAD)).toBe(TOO_FAR)
+    cores = 0
+    expect(beginWellPlacing({ ...HEAD, x: HEAD.x + 16n }, 0, HEAD)).toBe(NO_CORES)
+    cores = 3
+    expect(beginWellPlacing({ ...HEAD, x: HEAD.x + 16n }, 0, HEAD)).toBeNull()
+    expect(useGravityWells.getState().placing).not.toBeNull()
+  })
+
+  it('pools held cores into a step: one signed 3345 with exactly the spec tags, the step spent, the rest kept', async () => {
+    await read()
+    cores = 7
+    const at = { ...HEAD, z: HEAD.z + 3n }
+    beginWellPlacing(at, 1, HEAD)
+    // Seven held reach the step of four; asking for more than is held, or a number that is no step, is refused.
+    expect(placeWell(8, '1', HEAD)).toBe(NO_CORES)
+    expect(placeWell(3, '1', HEAD)).toBe(NO_CORES)
+    expect(placeWell(4, '2', HEAD)).toBeNull()
+    await flush()
+    expect(spend).toHaveBeenCalledWith(4)
+    expect(cores).toBe(3)
+    expect(write).toHaveBeenCalledTimes(1)
+    const [key, lookupId, place] = write.mock.calls[0]
+    expect(key).toBe(KEY)
+    expect(lookupId).toBe(LOOKUP)
+    expect(place).toEqual({ at, plane: 1 })
+    const [entry] = ownWellEntries(ME, LOOKUP)
+    expect(entry.kind).toBe(WELL_KIND)
+    expect(entry.content).toBe('')
+    expect(entry.tags.map((t) => t[0])).toEqual(['version', 'C', 'cores', 'strength', 'placed', '-'])
+    expect(tag(entry, 'cores')).toBe('4')
+    expect(tag(entry, 'strength')).toBe('2')
+    expect(tag(entry, 'placed')).toBe(String(nowS()))
+    expect(entry.created_at).toBe(nowS())
+    expect(ownWellStandingAt(at, 1)).not.toBeNull()
+    expect(useGravityWells.getState().placing).toBeNull()
+  })
+
+  it('a signer that refuses spends nothing, and a write that fails gives the cores back and the entries as they were', async () => {
+    cores = 2
+    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async () => { throw new Error('no') }, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    expect(spend).not.toHaveBeenCalled()
+    expect(cores).toBe(2)
+    const failing = vi.fn(async () => { throw new Error('No relay took it.') })
+    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write: failing, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    expect(cores).toBe(2)
+    expect(ownWellEntries(ME, LOOKUP)).toEqual([])
+  })
+})
+
+describe('strength and pick-up (§8.12.9)', () => {
+  it('a strength change keeps C, cores and placed; a pick-up is the entry marked out, kept, its cores back', async () => {
+    await read()
+    cores = 1
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    const [placedEntry] = ownWellEntries(ME, LOOKUP)
+    now += 5_000
+    expect(setWellStrength(LOOKUP, placedEntry.id, '0.5')).toBeNull()
+    await flush()
+    const [changed] = ownWellEntries(ME, LOOKUP)
+    expect(tag(changed, 'strength')).toBe('0.5')
+    for (const t of ['C', 'cores', 'placed']) expect(tag(changed, t)).toBe(tag(placedEntry, t))
+    expect(changed.created_at).toBe(nowS())
+    now += 5_000
+    expect(await pickUpWell(LOOKUP, changed.id)).toBe(true)
+    const entries = ownWellEntries(ME, LOOKUP)
+    expect(entries).toHaveLength(1)
+    expect(tag(entries[0], 'status')).toBe('out')
+    expect(tag(entries[0], 'placed')).toBe(tag(placedEntry, 'placed'))
+    expect(back).toHaveBeenCalledWith(1)
+    expect(cores).toBe(1)
+    expect(wellsOf(ME)).toEqual([])
+  })
+
+  it('placing again re-uses a picked-up entry, with a new placement time, rather than adding one', async () => {
+    await read()
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    const [first] = ownWellEntries(ME, LOOKUP)
+    await pickUpWell(LOOKUP, first.id)
+    now += 60_000
+    beginWellPlacing({ ...HEAD, x: HEAD.x + 4n }, 0, HEAD)
+    placeWell(2, '2', HEAD)
+    await flush()
+    const entries = ownWellEntries(ME, LOOKUP)
+    expect(entries).toHaveLength(1)
+    expect(tag(entries[0], 'status')).toBeUndefined()
+    expect(tag(entries[0], 'placed')).toBe(String(nowS()))
+  })
+
+  it('every rewrite of your bag carries all your well entries, picked-up ones too, never removed', async () => {
+    cores = 3
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    beginWellPlacing({ ...HEAD, y: HEAD.y + 2n }, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    const [a] = ownWellEntries(ME, LOOKUP)
+    await pickUpWell(LOOKUP, a.id)
+    const local = ownWellEntries(ME, LOOKUP)
+    expect(local).toHaveLength(2)
+    // A rewrite from an older relay copy: this device's set, every other entry kept as it was.
+    const other = { kind: 3343, pubkey: ME, id: 'x', created_at: 1, tags: [], content: '', sig: '' }
+    const stale = { ...local[1], created_at: 1, id: 'stale' }
+    const merged = withOwnWells([other, stale], ME, local)
+    expect(merged).toHaveLength(3)
+    expect(merged).toContain(other)
+    expect(merged.filter((e) => e.kind === WELL_KIND)).toEqual(local)
+  })
+})
+
+describe('the room (§8.12.6, §8.12.8)', () => {
+  it('another owner\'s wells apply at once when first read; a change of theirs waits its minute, the newest waiting applied', async () => {
+    bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: nowS() - 100 }], nowS() - 90)]
+    await read()
+    expect(wellsOf(A).map((w) => w.strength)).toEqual(['1'])
+    now += 10_000
+    bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '2', placed: nowS() - 110 }], nowS())]
+    await read()
+    expect(wellsOf(A).map((w) => w.strength)).toEqual(['1'])
+    now += 5_000
+    bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '0.5', placed: nowS() - 115 }], nowS())]
+    await read()
+    expect(wellsOf(A).map((w) => w.strength)).toEqual(['1'])
+    now += 60_000
+    tickWellGateForTest()
+    expect(wellsOf(A).map((w) => w.strength)).toEqual(['0.5'])
+  })
+
+  it('your own changes show at once, whatever the minute', async () => {
+    await read()
+    cores = 1
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    expect(wellsOf(ME)).toHaveLength(1)
+    const [e] = ownWellEntries(ME, LOOKUP)
+    now += 1_000
+    setWellStrength(LOOKUP, e.id, '2')
+    await flush()
+    expect(wellsOf(ME).map((w) => w.strength)).toEqual(['2'])
+    now += 1_000
+    await pickUpWell(LOOKUP, ownWellEntries(ME, LOOKUP)[0].id)
+    expect(wellsOf(ME)).toEqual([])
+  })
+
+  it('a muted owner, or their wells in this room, are left out; the chip\'s switch sets them aside for the session', async () => {
+    bags = [
+      bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: nowS() - 100 }], nowS() - 90),
+      bagOf(B_SK, [{ dx: 10n, cores: 2, strength: '1', placed: nowS() - 80 }], nowS() - 70),
+    ]
+    await read()
+    expect(ownersNow().sort()).toEqual([A, B].sort())
+    mutes = { pubkeys: new Set(), wells: new Set([auroraMuteKey(A, LOOKUP)]) }
+    await read()
+    expect(ownersNow()).toEqual([B])
+    mutes = { pubkeys: new Set([B]), wells: new Set() }
+    await read()
+    expect(ownersNow()).toEqual([A])
+    expect(wellsActive(useGravityWells.getState())).toBe(1)
+    toggleWells(A)
+    expect(wellsActive(useGravityWells.getState())).toBe(0)
+    // Set aside, it pulls nothing: out of the field.
+    clock += RAMP_MS
+    expect(wellField.any()).toBe(false)
+  })
+
+  it('at most 64 others\' wells, bags oldest first; your own never counted against them', async () => {
+    const many = Array.from({ length: 64 }, (_, i) => ({ dx: BigInt(i), cores: 1, strength: '1' as Strength, placed: nowS() - 1000 + i }))
+    bags = [bagOf(A_SK, many, nowS() - 500), bagOf(B_SK, [{ dx: 100n, cores: 1, strength: '1', placed: nowS() - 400 }], nowS() - 300)]
+    cores = 1
+    await read()
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(1, '1', HEAD)
+    await flush()
+    expect(wellsOf(A)).toHaveLength(64)
+    expect(wellsOf(B)).toHaveLength(0)
+    expect(wellsOf(ME)).toHaveLength(1)
+    expect(useGravityWells.getState().capped).toBe(true)
+  })
+
+  it('what pulls goes into the walk\'s field, easing in over 2 s', async () => {
+    bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: nowS() - 100 }], nowS() - 90)]
+    await read()
+    const [w] = wellsOf(A)
+    const key = `${placementKey(w)}|${w.strength}`
+    expect(wellField.n).toBe(1)
+    expect(wellField.rampOf(key, clock)).toBe(0)
+    expect(wellField.rampOf(key, clock + RAMP_MS / 2)).toBeCloseTo(0.5, 9)
+    expect(wellField.rampOf(key, clock + RAMP_MS)).toBe(1)
+  })
+})

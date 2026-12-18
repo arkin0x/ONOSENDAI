@@ -55,7 +55,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
-import { unbagRemembered } from '../lib/foundCache'
+import { heardDeletions, unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from '../lib/events'
@@ -6556,10 +6556,13 @@ export const useShards = create<ShardsState>((set, get) => {
     dropStale: (bags, deletions, refiled) => {
       const discovered = get().discovered
       const gone = staleFinds(discovered, bags, deletions, new Set(refiled.map((h) => h.eventId)))
-      if (gone.length === 0) return
-      const next = { ...discovered }
-      for (const id of gone) delete next[id]
-      set({ discovered: next })
+      if (gone.length > 0) {
+        const next = { ...discovered }
+        for (const id of gone) delete next[id]
+        set({ discovered: next })
+      }
+      // And out of storage (store/useFound.ts): a kept copy of a bag these confirm deleted would open again at the next load.
+      heardDeletions(deletions)
     },
 
     honorRetractions: (lookupIds, bags, deletions) => {

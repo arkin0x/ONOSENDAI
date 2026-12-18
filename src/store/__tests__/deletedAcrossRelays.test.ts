@@ -47,6 +47,7 @@ import { useCyberspace } from '../useCyberspace'
 import { ownBagIn, regionOf, useShards } from '../useShards'
 import { HIDDEN_KIND } from '../../lib/hidden'
 import { deployPoint } from '../../lib/space'
+import { setDeletionSink } from '../../lib/foundCache'
 
 const HEIGHT = 6
 const bags = (): Ev[] => sent.filter((e) => e.kind === HIDDEN_KIND)
@@ -214,9 +215,15 @@ describe('a bag its hider retracted, on a relay that dropped it', () => {
     relayHolds = [bag]
     await useShards.getState().rescan(row.lookupId, row.keyHex)
     expect(drawn()).toEqual(['only one'])
+    const heard: unknown[] = []
+    setDeletionSink((deletions) => { heard.push(...deletions) })
     relayHolds = [retraction]
-    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    try {
+      await useShards.getState().rescan(row.lookupId, row.keyHex)
+    } finally { setDeletionSink(null) }
     expect(drawn()).toEqual([])
+    // Told to the found cache too, which takes its kept copy out of storage (store/useFound.ts).
+    expect(heard).toContainEqual(retraction)
   })
 
   it('silence removes nothing: no bag and no deletion leaves the row and the find', async () => {

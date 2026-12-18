@@ -171,6 +171,22 @@ let sink: FoundSink | null = null
 export function setFoundSink(fn: FoundSink | null): void { sink = fn }
 
 /**
+ * Where deletions a scan was told of go: set by store/useFound.ts, which
+ * takes out of storage every kept bag they confirm deleted (deletedAmong), so
+ * a bag its author retracted is not opened again from storage and drawn for a
+ * moment after the next load. Nothing else leaves: silence removes nothing.
+ */
+export type DeletionSink = (deletions: readonly NostrEvent[]) => void
+let deletionSink: DeletionSink | null = null
+export function setDeletionSink(fn: DeletionSink | null): void { deletionSink = fn }
+
+/** Deletions (kind 5) a scan was told of, for the kept bags (setDeletionSink). */
+export function heardDeletions(deletions: readonly NostrEvent[]): void {
+  if (deletions.length === 0 || !deletionSink) return
+  try { deletionSink(deletions) } catch { /* a cache that fails never fails a scan */ }
+}
+
+/**
  * unbag, with the events its references resolved to recorded on the way
  * through, so the row can be opened again later without asking anyone for
  * them. Nothing is kept yet: rememberBag does that.

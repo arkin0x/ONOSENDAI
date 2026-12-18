@@ -46,7 +46,7 @@
  */
 
 import { rideUnderWay } from './rideRun'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof, shownPlan } from './useCyberspace'
 import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
 import { useWalk } from './useWalk'
@@ -207,7 +207,7 @@ function toHop(from: PadMode): boolean {
     case 'hop': return true
     case 'walk':
       leaves++
-      useWalk.getState().exit()
+      useWalk.getState().exit({ land: true })
       return !useCyberspace.getState().walking
     case 'build':
       if (buildHeld()) return false
@@ -448,8 +448,8 @@ export function hotkeyMode(to: ModeId): boolean {
   // nothing being placed, no proof computing, and from HOP nothing lined up
   // and the cursor on your avatar. HOP itself is always the way back.
   if (to !== 'hop') {
-    if (useShards.getState().pending || cs.proof.status === 'computing') return false
-    if (cur === 'hop' && !(cs.atHead() && cs.plan === null && samePosition(cs.cursor, cs.position))) return false
+    if (useShards.getState().pending || shownProof(cs).status === 'computing') return false
+    if (cur === 'hop' && !(cs.atHead() && shownPlan(cs) === null && samePosition(cs.cursor, ownStand(cs)))) return false
   }
   if (to === 'walk') enterWalk()
   else switchMode(to)
@@ -513,17 +513,18 @@ export const walkLeaves = (): number => leaves
 
 /**
  * Out of WALK, back to the mode it was entered from (backOf, the mode the
- * dim mode button names): the walk ends as leaving WALK always has (steps
- * not yet proved are dropped, what was signed stays), then VIEW, BUILD,
- * SCAN or TERRAIN comes back on at your avatar. TERRAIN keeps its own way
- * back from before the walk.
+ * dim mode button names), at once, every time: the walk ends, and its
+ * moves not yet on the chain land behind the switch (useWalk exit, THE
+ * DRAIN; movement anchoring, 2026-12-18), then VIEW, BUILD, SCAN or
+ * TERRAIN comes back on at your avatar. TERRAIN keeps its own way back
+ * from before the walk.
  */
 export function leaveWalk(): void {
   if (!rideOff()) return
   leaves++
   const back = backOf('walk')
   const terrainFrom = useTerrain.getState().from
-  useWalk.getState().exit()
+  useWalk.getState().exit({ land: true })
   if (useCyberspace.getState().walking) return
   if (back === 'terrain') openTerrain(terrainFrom === 'walk' || terrainFrom === 'terrain' ? 'hop' : terrainFrom)
   else if (back !== 'hop') fromHop(back)
@@ -551,7 +552,7 @@ export function viewToAvatar(): void {
   // farLook), home at the zoom you had before the look (owner, 2026-12-11: "recall from a far look like earth brings
   // you home at the zoom you had before the look, the way X does"). Otherwise at the zoom you are at, a hand zoom kept.
   const back = cs.farLook ?? undefined
-  cs.focusOn(cs.position, cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
+  cs.focusOn(ownStand(cs), cs.plane, VIEW_FOCUS_LABEL, back, true, false, { view: true })
   // Home: no far look any more (focusOn would have kept the one going on).
   useCyberspace.setState({ farLook: null })
 }
@@ -573,7 +574,7 @@ export function recall(): void {
   const cloudBusy = cs.cloud.status !== 'idle' && !scanBuying()
   // A ride's work is not RECALL's (nor X's) to stop: the ride's plate has its own CANCEL, two presses (hud/RideDock.tsx).
   const ride = rideUnderWay(cs)
-  if (!ride && (cs.proof.status === 'computing' || cloudBusy || cs.plan !== null)) { cs.cancel(); return }
+  if (!ride && (shownProof(cs).status === 'computing' || cloudBusy || shownPlan(cs) !== null)) { cs.cancel(); return }
   if (region.active && !regionAtOriginalSize(region)) { region.resetSize(); return }
   if (useBuilder.getState().active) { useBuilder.getState().toAvatar(); return }
   if (cs.viewing()) {

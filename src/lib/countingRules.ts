@@ -12,7 +12,9 @@
  * | Rule | Counts | Badge |
  * |---|---|---|
  * | chainLength | valid actions on the current chain, the spawn included; on the board, only up to where the relay's rules stop it (keyChains `relayList`) | the LONGEST CHAIN board and the ticker (not a badge) |
- * | bestChainLength | valid actions on the best (longest) of all the key's chains, the spawn included | CHAIN |
+ * | chainDistance | gibsons the current chain moved: the straight lengths of its valid hops and sidesteps, summed (keyChains `chainDistance`, with the same relay stop) | LONGEST CHAIN by distance (D2, see below) |
+ * | bestChainLength | valid actions on the best (longest) of all the key's chains, the spawn included | CHAIN, before 2026-12-18 (chainBadgeTier keeps what it earned) |
+ * | bestChainDistance | gibsons the best of all the key's chains moved | CHAIN (chainBadgeTier, CHAIN_BADGE_GIBSONS) |
  * | respawnCount | spawns after the first whose chain went on to a valid hop | PHOENIX |
  * | activeKeys | keys with a valid action in a window | REGULAR's "valid action" |
  * | bagsHidden | live sealed bags, distinct d, at most 5 a UTC day | STASH |
@@ -50,6 +52,7 @@
  * the tagged events as an option.
  */
 
+import type { Position } from './space'
 import { canonicalGeometryText } from 'sno-core/fingerprint'
 import { fromPayload } from 'sno-core/shards'
 import { countsThrough } from './chainStop'
@@ -219,6 +222,87 @@ export function bestChainLength(events: NostrEvent[], pubkey: string, t: number 
   return best
 }
 
+// ---------------------------------------------------------------------------
+// CHAIN BY DISTANCE (movement anchoring D2, arkinox, RULED 2026-12-18)
+//
+// A walk publishes a movement action when it stops, every 10 s while it keeps
+// moving and at walls (store/useWalk.ts, lib/walkAnchor.ts), where it
+// published one every 1.3 to 1.8 s before. Counted by actions, the same walk
+// would now be worth about a sixth of what it was, so the CHAIN badge and the
+// LONGEST CHAIN board count the DISTANCE a chain moved instead: the sum of
+// its hops' straight lengths, in gibsons, which a walk is worth however it is
+// published.
+//
+// | What | Counts | Not counted |
+// |---|---|---|
+// | a hop, a sidestep | the straight length from where the chain stood to its `C` (hopGibsons) | one past the valid prefix, or tagged no-broadcast (spec §8.13) |
+// | a spawn, an enter-hyperspace, a hyperjump, a virtual bracket | nothing: they move no one along the chain by walking | |
+// | a hop that changes plane | nothing (no straight line joins two planes) | |
+//
+// The CHAIN badge's tiers, converted once (CHAIN_BADGE_GIBSONS): the action
+// tiers of the badge catalog (10, 100, 1,000 actions) times the median hop,
+// 2 gibsons (movement-rate FINDINGS, 2026-12-18), so 20, 200 and 2,000
+// gibsons, and a chain earns a tier by either measure (chainBadgeTier), so a
+// level reached by actions before anchoring is never lost. No CHAIN badge has
+// been issued yet (badges are planned, not built), so nothing on record moves.
+//
+// Like every rule here, a distance is a number, never a place: no coordinate
+// is returned.
+
+/** The median hop of the walks counted before anchoring, gibsons (movement-rate FINDINGS, 2026-12-18): what one action was worth. */
+export const MEDIAN_HOP_GIBSONS = 2
+/** The CHAIN badge's tiers as the badge catalog had them, in valid actions on one chain. */
+export const CHAIN_BADGE_ACTIONS: readonly number[] = [10, 100, 1000]
+/** The CHAIN badge's tiers by distance, gibsons along one chain: each action tier times MEDIAN_HOP_GIBSONS. */
+export const CHAIN_BADGE_GIBSONS: readonly number[] = CHAIN_BADGE_ACTIONS.map((n) => n * MEDIAN_HOP_GIBSONS)
+
+/**
+ * The CHAIN tier a key has reached, 0 for none, 1 to 3: the highest reached
+ * by distance (`gibsons`, bestChainDistance) or by actions (`actions`,
+ * bestChainLength), so a tier earned by actions before anchoring stays.
+ */
+export function chainBadgeTier(gibsons: number, actions: number): number {
+  let tier = 0
+  for (let i = 0; i < CHAIN_BADGE_GIBSONS.length; i++) if (gibsons >= CHAIN_BADGE_GIBSONS[i] || actions >= CHAIN_BADGE_ACTIONS[i]) tier = i + 1
+  return tier
+}
+
+/** The straight length from `a` to `b`, gibsons. Exact differences first (coordinates are 85-bit), then a float length. */
+export function hopGibsons(a: Position, b: Position): number {
+  return Math.hypot(Number(b.x - a.x), Number(b.y - a.y), Number(b.z - a.z))
+}
+
+/** The gibsons a built chain moved in its first `upTo` entries, its tagged ones left out (the table above). */
+export function distanceOf(chain: ActionEvent[], upTo: number, tagged: ReadonlySet<string>): number {
+  let d = 0
+  for (let i = 1; i < upTo && i < chain.length; i++) {
+    const e = chain[i]
+    if (e.role !== 'base' || (e.type !== 'hop' && e.type !== 'sidestep') || tagged.has(e.id)) continue
+    const was = chain[i - 1]
+    if (was.plane !== e.plane) continue
+    d += hopGibsons(was.position, e.position)
+  }
+  return d
+}
+
+/** LONGEST CHAIN by distance: the gibsons `pubkey`'s CURRENT chain moved as of `t`, along its valid prefix (chainLength's chain). */
+export function chainDistance(events: NostrEvent[], pubkey: string, t: number = Infinity): number {
+  const own = asOf(events, t).filter(isV2Action)
+  const chain = buildChain(own, pubkey)
+  return distanceOf(chain, validPrefixLength(chain), taggedIds(own))
+}
+
+/** The CHAIN badge's distance: the gibsons the BEST of `pubkey`'s chains moved as of `t` (bestChainLength's chains). */
+export function bestChainDistance(events: NostrEvent[], pubkey: string, t: number = Infinity): number {
+  const tagged = taggedIds(events)
+  let best = 0
+  for (const s of spawnsOf(events, pubkey, t)) {
+    const chain = chainFrom(events, s, t)
+    best = Math.max(best, distanceOf(chain, validPrefixLength(chain), tagged))
+  }
+  return best
+}
+
 /**
  * Whether a chain goes on, within its first `valid` entries (its valid
  * prefix), to a valid hop after its spawn: what PHOENIX asks of a respawn. On
@@ -293,6 +377,8 @@ export interface KeyChains {
    * those up to where the relay's rules stop the chain too (keyChains).
    */
   chainLength: number
+  /** The gibsons the same stretch of the current chain moved (chainDistance; with `relayList`, to the same stop). */
+  chainDistance: number
   /** Respawns whose chain went on to a valid hop (respawnCount). */
   respawns: number
   /** A valid action in (`t` - WEEK_S, `t`]. */
@@ -326,16 +412,21 @@ export function keyChains(events: NostrEvent[], pubkey: string, t: number = Infi
   let respawns = 0
   let activeWeek = false
   let current = 0
+  let distance = 0
   spawns.forEach((s, i) => {
     const chain = buildChain([s, ...(under.get(s.id) ?? [])], pubkey)
     const valid = validPrefixLength(chain)
     if (i > 0 && goesOnToHop(chain, valid, tagged)) respawns++
     // The newest spawn, in NIP-01's order (lib/events newestSpawn), is the last of the oldest-first list.
     // Its untagged actions only (spec §8.13): the chain is judged whole, then counted.
-    if (i === spawns.length - 1) current = shownCount(chain, relayList === undefined ? valid : countsThrough(chain, relayList).end, tagged)
+    if (i === spawns.length - 1) {
+      const end = relayList === undefined ? valid : countsThrough(chain, relayList).end
+      current = shownCount(chain, end, tagged)
+      distance = distanceOf(chain, end, tagged)
+    }
     if (!activeWeek) for (let k = 0; k < valid; k++) if (chain[k].createdAt > t - WEEK_S && chain[k].createdAt <= t && !tagged.has(chain[k].id)) { activeWeek = true; break }
   })
-  return { chainLength: current, respawns, activeWeek }
+  return { chainLength: current, chainDistance: distance, respawns, activeWeek }
 }
 
 /**

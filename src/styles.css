@@ -20887,7 +20887,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    WALK) in 6 and 7, and the lit VIEW in 8 and 9, the very slot of MAIN's lit GO (owner, 2026-12-11), which goes back
    to MAIN, so switching between the two moves none of them. NUDGE stands
    over the row's left end, where MAIN's hotbar starts, and opens the pad above it, the left thumb's. 44px targets. */
-.app:has(.terraindock--view, .ridedock) {
+.app:has(.terraindock--view) {
   --dock-gap: 2px;
   --dock-slot: min(42px, calc((100vw - 28px) / 9));
   --dock-row: 44px;
@@ -20985,7 +20985,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * (the old rule hid NUDGE on a short landscape screen in SCAN, review of #1093), and NUDGE open steps the cursor in
  * SCAN (#1118). */
 /* MENU and CHAT onto the row's first two plates, as MAIN moves them. */
-.app:has(.terraindock--view, .ridedock) .hamburger-menu {
+.app:has(.terraindock--view) .hamburger-menu {
   left: calc(50% - var(--dock-w) / 2);
   bottom: var(--dock-bottom);
   width: var(--dock-slot);
@@ -20996,8 +20996,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   backdrop-filter: none;
   translate: var(--hud-skew) 0;
 }
-.app:has(.terraindock--view, .ridedock) .hamburger-icon { transform: scale(0.75); }
-.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+.app:has(.terraindock--view) .hamburger-icon { transform: scale(0.75); }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
   left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
   bottom: var(--dock-bottom);
   width: var(--dock-slot);
@@ -21010,9 +21010,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   box-shadow: none;
   translate: var(--hud-skew) 0;
 }
-.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
-.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
-.app:has(.terraindock--view, .ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.terraindock--view) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
 /* The star, while the cursor is off your avatar (VIEW only). CHAT keeps its plate; the star stands right of it on
    column 3's plate, as MAIN's star does (owner: the star sits right of CHAT). GOAL's place over the row is ROUTE's now
    (TouchControls.tsx routeButton; "VIEW's top bar", below). The group has no box of its own here, so each chip is
@@ -21420,7 +21420,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
    sat 10px off the row there, its PLACE HERE pushed toward HOP HERE). */
 @media (hover: hover) and (pointer: fine) {
-  .app:has(.terraindock--view, .ridedock) {
+  .app:has(.terraindock--view) {
     --dock-gap: 4px;
     /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
     --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
@@ -21469,7 +21469,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app > .hamburger-menu.chamfered:hover { --fill: rgba(4, 10, 16, 0.95); transform: none; }
 .app > .hamburger-menu.chamfered:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.app:not(.app--nohud):has(.terraindock--view, .ridedock) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+.app:not(.app--nohud):has(.terraindock--view) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
 
 /* The open menu's ✕ where the open menu covers the scene (hud/MenuButton.tsx --corner: under 1100 wide, App's
    menuCrowded): the menu button itself, its lines turned to a ✕, on its own plate in the screen's bottom-left corner,
@@ -21516,7 +21516,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .chip.chatdock__chip.chamfered :is(.chatdock__dot, .chatdock__at) { top: 4px; right: 4px; }
 .chip.chatdock__chip.chamfered :is(.starchip__flare, .starchip__scan) { border-radius: 0; }
 .chatdock__chip.goalgroup { bottom: calc(var(--menu-bottom) + (var(--menu-size) - 44px) / 2); }
-.app:has(.terrainview, .terraindock--view, .ridedock) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
+.app:has(.terrainview, .terraindock--view) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
 
 /* ---- The open chat on the HUD plate (owner, 2026-12-03: "the chat pop-up-overlay needs to be styled like the rest of
    the new elements") ----
@@ -21671,12 +21671,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app .touchops.touchops--viewdock > .touchops__commit.is-view { display: flex; align-items: center; justify-content: center; gap: 7px; }
 @media (hover: none), (pointer: coarse) {
-  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .ridedock, .scanorbs) .terrain-key--desktop { display: none; }
+  :is(.touchops--viewdock, .nudgebtn, .scanvisor, .routebtn, .viewstar, .terraindock--view, .scanorbs) .terrain-key--desktop { display: none; }
 }
 /* On the row the star and CHAT are their columns' width, as every slot there is (at 360 wide a 44px least width ran
    the star onto CHAT and HOP HERE). MAIN's row too: CHAT kept the chip's 44px there, 2px over its 42px column on a
    phone, its icon a little right of VIEW's (owner, 2026-12-05: "chat button inconsistency, slight shift needs fixing"). */
-.app:has(.terrainview, .terraindock--view, .ridedock) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+.app:has(.terrainview, .terraindock--view) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
 
 
 /* ---- VIEW's top bar (owner, 2026-12-07, items 18 to 20; shot screenshots-wednesday-2026-12-09/view-bar-route-button) ----
@@ -22476,12 +22476,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
    production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
-.swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
+.swarm-tune { position: fixed; left: 12px; top: 160px; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
 /* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
 .swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
 .swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }
 .swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
-/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useCardRoom; owner,
+/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useTuneRoom; owner,
    2026-12-17: the lower sliders ran off his foldable's screen). A finger dragged up or down anywhere scrolls; dragged
    across a slider, it moves it. WALL and RESET stay at the card's foot. */
 .swarm-tune__rows { display: grid; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: rgba(255, 154, 60, 0.6) transparent; padding-right: 4px; }
@@ -22492,8 +22492,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
 .swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
 .swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.swarm-tune__stats { display: grid; gap: 1px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.swarm-tune__stat { display: grid; grid-template-columns: 1fr 52px 52px; gap: 6px; font-variant-numeric: tabular-nums; }
+.swarm-tune__stat span + span { text-align: right; opacity: 0.85; }
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
+/* Whose numbers the sliders show: SCATTER or FOCUS, the profile in use (lib/swarm/swarmProfiles.ts). */
+.swarm-tune__profiles { flex: none; display: flex; gap: 6px; }
+.swarm-tune__profile { flex: 1; height: 26px; color: rgba(255, 255, 255, 0.7); background: transparent; border: 1px solid rgba(255, 255, 255, 0.25); font: inherit; font-weight: 700; letter-spacing: 0.12em; cursor: pointer; }
+.swarm-tune__profile.is-on { color: #fff; background: rgba(255, 154, 60, 0.16); border-color: rgba(255, 154, 60, 0.75); }
+/* SCATTER and FOCUS over the hotbar while LAUNCH is held (terrain/SwarmProfileChips.tsx): fixed to the page and
+   measured before they show, so nothing moves when they come and go; the one in use lit in the house cyan. */
+.swarm-profiles { position: fixed; left: 0; top: 0; z-index: 104; display: flex; gap: 6px; pointer-events: auto; }
+.swarm-profile {
+  height: 34px; padding: 0 8px; border: 0;
+  font-family: var(--mono); font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.72); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  --chamfer: 6px; --fill: rgba(4, 10, 16, 0.82); --border-c: rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px);
+}
+.swarm-profile.is-on { color: #fff; --fill: rgba(0, 40, 48, 0.9); --border-c: var(--accent, #00e5ff); }
+.swarm-profile:focus-visible { --border-c: #fff; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */
 /* The Swarm Pod's slot and tile: the Hex Hive launcher, a picture drawn once from the pod's own model
    (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */
@@ -22506,6 +22526,69 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terrain-kind--pod.is-out .terrain-kind__pod-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
+
+/* The ride screen's row on VIEW's row measures, MENU and CHAT moved onto its plates as VIEW's row has them (the same
+   rules as VIEW's, above, for .ridedock: kept apart so VIEW's own selectors stay as they are). */
+.app:has(.ridedock) {
+  --dock-gap: 2px;
+  --dock-slot: min(42px, calc((100vw - 28px) / 9));
+  --dock-row: 44px;
+  --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
+  /* Two columns of VIEW's top bar: NUDGE, PLACE HERE, SCAN and HOP HERE ("VIEW's top bar"). */
+  --bar-pair: calc(2 * var(--dock-slot) + var(--dock-gap));
+  --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
+  /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
+  --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
+  /* NUDGE and GOAL over the hotbar with the same gap the hotbar keeps over the row (owner, 2026-12-05: "why is there so
+     much space above the hotbar? that space should not be there. bring the nudge row of buttons down"; it was 26px,
+     room for VIEW's line, which now stands over NUDGE's row), whether the hotbar is shown or not (a placement, SCAN, a
+     VIEW not opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
+  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));
+}
+.app:has(.ridedock) .hamburger-menu {
+  left: calc(50% - var(--dock-w) / 2);
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.ridedock) .hamburger-icon { transform: scale(0.75); }
+.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
+  left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
+  bottom: var(--dock-bottom);
+  width: var(--dock-slot);
+  height: var(--dock-row);
+  padding: 0;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+  translate: var(--hud-skew) 0;
+}
+.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
+.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
+.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
+.app:not(.app--nohud):has(.ridedock) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
+.app:has(.ridedock) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
+.app:has(.ridedock) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .app:has(.ridedock) {
+    --dock-gap: 4px;
+    /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
+    --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
+    --dock-bottom: 16px;
+    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .ridedock .terrain-key--desktop { display: none; }
+}
 
 /* ---- The ride screen (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18) ----
    MAIN's shell mid-ride: the ride's plate in the hotbar's band, the row's nine columns wide, and MAIN's bottom row under

@@ -36,7 +36,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof, shownPlan } from './useCyberspace'
 import { buildHeld, currentPadMode, enterTerrainMode } from './padMode'
 import { customModesApply } from './modeOrder'
 import { arrivalModePending } from './arrivalMode'
@@ -97,7 +97,7 @@ export function hopInProgress(): boolean {
   if (cs.focus !== null || useHyperspace.getState().viewOwned) return true
   // A HOSAKA flow that failed is over: its words stay in its panel, and the player goes on to MAIN (a failed ride once
   // left the old HOP standing for good, its CONTROLS chip the only way on).
-  if (cs.plan !== null || cs.proof.status === 'computing' || (cs.cloud.status !== 'idle' && cs.cloud.status !== 'error') || moveUnderWay(cs)) return true
+  if (shownPlan(cs) !== null || shownProof(cs).status === 'computing' || (cs.cloud.status !== 'idle' && cs.cloud.status !== 'error') || moveUnderWay(cs)) return true
   // A ride proved here, chained from a stop too (no boarding then): the ride screen's until it lands (store/rideScreen.ts).
   if (rideUnderWay(cs)) return true
   const sh = useShards.getState()
@@ -249,7 +249,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
       if (s.identity.pubkey !== prev.identity.pubkey) { readyFor = null; waitUntil = 0; setRefused(false) }
       // The cursor alone moving in HOP is a press under way (a key, a tap), not an end: only the state's own changes.
       if (s.focus !== prev.focus || s.walking !== prev.walking || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex
-        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.cloud.status !== prev.cloud.status
+        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.quietProof !== prev.quietProof || s.quietPlan !== prev.quietPlan || s.cloud.status !== prev.cloud.status
         || s.identity.pubkey !== prev.identity.pubkey || !samePosition(s.position, prev.position)) schedule()
     }),
     useBuilder.subscribe((b, prev) => { if (b.active !== prev.active) schedule() }),

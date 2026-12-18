@@ -48,7 +48,7 @@
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
 import { rideUnderWay } from './rideRun'
-import { useCyberspace, type CyberspaceState } from './useCyberspace'
+import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { crossingIntoGo } from './placeCrossing'
@@ -387,7 +387,7 @@ export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefine
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
 export function headNow(): Position {
   const cs = useCyberspace.getState()
-  return cs.walking ? cs.cursor : cs.position
+  return ownStand(cs)
 }
 
 /** A position's cs offset from the field's origin. */
@@ -738,7 +738,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
-      if (useCyberspace.getState().walking) useWalk.getState().exit()
+      // Out of TERRAIN is a mode switch: what the walk owes lands behind it (useWalk THE DRAIN).
+      if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
       if (opts?.keepZoom) zoomBefore = null
       else restoreZoom()
     }
@@ -1090,19 +1091,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // test cells: a loose one floats as a test drop that carries nothing (`test`, its kind for the look).
     const grant = swarmGranted()
     const changes: Change[] = []
-    const head = offsetOf(s, headNow())
-    const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+    const gate = strikeGate(s)
     const gone = new Map<string, number[]>()
     // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
     const goneGrant = new Map<string, number[]>()
     for (const { at: c, loose } of cells) {
-      // Only the ring you publish from (DESIGN §1.4: the real range of a missile).
-      const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
-      if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) continue
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
+      // Only the ring you publish from (DESIGN §1.4: the real range of a missile), in a chunk you can build in.
+      if (gate(c)) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      // The gate asked this already; asked again here for its slot's type.
+      if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
@@ -1457,7 +1457,7 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   return set
 }
 
-/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 27 cells). */
+/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 31 cells). */
 const homeAsked = new Map<string, { at: number; home: boolean }>()
 function homeHereCached(key: string, me: string, owner: string): boolean {
   const now = Date.now()
@@ -1469,6 +1469,25 @@ function homeHereCached(key: string, me: string, owner: string): boolean {
   if (homeAsked.size > 256) homeAsked.clear()
   homeAsked.set(k, { at: now, home })
   return home
+}
+
+/**
+ * Why a missile may not write a cell holding a block (store/useSwarm.ts plans with it, and strike above skips by it),
+ * or null when it may: `range`, its chunk past the ring you publish from (DRAW_RING round you, DESIGN §1.4); `locked`,
+ * a chunk this release cannot write or one not surveyed; `other`, no field, or the tour (which writes nothing). Where
+ * you stand is read once, when the gate is made.
+ */
+export function strikeGate(s: TerrainSession | null = terrainSession): (c: readonly [number, number, number]) => 'range' | 'locked' | 'other' | null {
+  if (!s || tourBuildsNothing()) return () => 'other'
+  const head = offsetOf(s, headNow())
+  const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+  return (c) => {
+    const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+    if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) return 'range'
+    const at = s.world.locate(c[0], c[1], c[2])
+    if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) return 'locked'
+    return null
+  }
 }
 
 /**

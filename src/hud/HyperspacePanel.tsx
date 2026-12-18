@@ -48,11 +48,12 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
+import { flushWalk } from '../store/useWalk'
 import { setRideDestination } from '../store/destination'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
@@ -269,6 +270,8 @@ export async function boardFromAnywhere(): Promise<void> {
   returnToAvatarForRide()
   useRideRun.setState({ boarding: true, error: null })
   try {
+    // The walk's last anchor lands first, so the boarding is from where you stand (useWalk flushWalk; movement anchoring, 2026-12-18).
+    await flushWalk()
     const refusal = await useCyberspace.getState().boardHyperspace()
     if (refusal) useRideRun.setState({ error: refusal })
   } catch (err) {
@@ -292,8 +295,10 @@ export async function startRide(): Promise<void> {
     useRideRun.setState({ error: rideIssue })
     return
   }
-  const planned = await planRide()
-  if (planned === null) return
+  // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
+  const planned = await afterDrainStep(planRide)
+  // Another RIDE may have started while this one waited on THE DRAIN.
+  if (!planned || riding || useRideRun.getState().hosaka) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
   const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
   // Only a proof still to compute needs every block's hash.
@@ -367,8 +372,8 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
   useRideRun.setState({ hosaka: true, error: null })
   try {
-    const planned = await planRide()
-    if (planned === null) return
+    const planned = await afterDrainStep(planRide)
+    if (!planned || riding) return
     if (planned.fromHeight !== offer.fromHeight || planned.destination !== offer.toHeight) {
       useRideRun.setState({ error: `The ride changed since HOSAKA priced it (it now runs from block ${planned.fromHeight} to block ${planned.destination}). Check the new price and ride again.` })
       return

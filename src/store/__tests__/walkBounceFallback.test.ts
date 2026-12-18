@@ -160,7 +160,7 @@ function walk(gravity: boolean): void {
 }
 
 describe('the fallback', () => {
-  it('steering two ways in one arc: the direct hop is too dear, so the steer points go, chained from the launch', async () => {
+  it('steering two ways in one arc: the direct hop is too dear, so the way goes by the steer points, chained from the launch', async () => {
     world(start, [bouncy(boxes('Pad', 'all', [[[-20, -1, -20], [20, 0, 20]]]), 12), [0, -1, 0]])
     walk(true)
     useWalk.getState().press('up')
@@ -175,12 +175,13 @@ describe('the fallback', () => {
     expect(at(start, fallState()!.launch!)).toEqual([1, 0, -1])
     await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
     for (let i = 0; i < 6 && useWalk.getState().queue.length; i++) await land()
-    // The away point, the right point, then down to the landing: three hops, none both X and Z.
-    expect(posted).toHaveLength(3)
+    // Chained from the launch through the steer points, none both X and Z (the direct hop is too dear); movement
+    // anchoring takes each as far as one affordable, clear hop goes, so two hops here (three before).
+    expect(posted).toHaveLength(2)
     expect(posted[0].from).toEqual(start)
     for (let n = 1; n < posted.length; n++) expect(posted[n].from).toEqual(posted[n - 1].to)
     for (const h of posted) expect(h.from.x !== h.to.x && h.from.z !== h.to.z).toBe(false)
-    expect(at(start, posted[2].to as Position)).toEqual([1, 0, -1])
-    expect(useCyberspace.getState().position).toEqual(posted[2].to)
+    expect(at(start, posted[posted.length - 1].to as Position)).toEqual([1, 0, -1])
+    expect(useCyberspace.getState().position).toEqual(posted[posted.length - 1].to)
   })
 })

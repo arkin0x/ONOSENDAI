@@ -73,7 +73,7 @@ import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, useModalStack } from '../hud/modalStack'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import {
   expireUndo, nudgeStarred, renameChunk, setHudTarget, setWaypoint, undoRemove, unstarChunk, useStarredChunks, type ChunkGuide,
 } from '../store/starredChunks'
@@ -163,7 +163,7 @@ export function useFacing(on: boolean): Facing {
 
 /** Where your head is, and its plane: WALK's cursor while walking, else your chain's position. */
 function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number } {
-  const head = useCyberspace((s) => (s.walking ? s.cursor : s.position))
+  const head = useCyberspace(ownStand)
   const plane = useCyberspace((s) => s.headPlane)
   return { head, plane }
 }

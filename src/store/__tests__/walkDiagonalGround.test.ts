@@ -64,7 +64,7 @@ import { useCyberspace } from '../useCyberspace'
 import { fallState, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
-import { clearWalls } from '../walkWalls'
+import { clearWalls, sightLine, wallItemsAt } from '../walkWalls'
 import { useCalibration } from '../../lib/calibration'
 import { withConstrain, type Constrain } from '../../lib/walkConstrain'
 import { walkFacing } from '../../lib/walkEye'
@@ -349,13 +349,20 @@ describe('the corner rule', () => {
     expect(moved(start)).toEqual([1, 0, 0])
   })
 
-  it('beside a wall of cubes laid along the diagonal (the grid\'s own staircase), the walk goes diagonally, ONE hop, no zigzag', async () => {
+  it('beside a wall of cubes laid along the diagonal (the grid\'s own staircase), the walk goes diagonally, two hops, no zigzag', async () => {
     // A cube at (k+1, -k) for every k: each step has a cube on one side cell.
     world(start, wideFloor(), posts('Stair wall', Array.from({ length: 14 }, (_, k): [number, number] => [k + 1, -k])))
     walk(true)
     face(45)
     expectDiagonal(steps(10), 1, -1)
-    expect(await landAll()).toBe(1)
+    // The straight diagonal touches every cube's corner, and a corner is a crossing (DECK-0003 §1.12; movement
+    // anchoring D3): the first step goes round the first corner, and one hop from there clears them all.
+    expect(await landAll()).toBe(2)
+    expect(posted[0].to).toEqual({ ...start, z: start.z - 1n })
+    expect(posted[1].to).toEqual({ ...start, x: start.x + 10n, z: start.z - 10n })
+    const items = wallItemsAt(useCyberspace.getState().plane, start)
+    expect(sightLine(start, posted[1].to, items)).not.toBeNull()
+    for (const q of posted) expect(sightLine(q.from, q.to, items)).toBeNull()
   })
 
   it('under GRAVITY the diagonal cell a wall and no floor either side: nothing, never a step off the ledge', () => {

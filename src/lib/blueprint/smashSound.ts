@@ -373,7 +373,7 @@ let holds = 0
 
 /**
  * The hold begins: its sounds, for a hold of `ms`. While the browser holds the context back they wait for it (lib/audioWake),
- * laid out from the moment the hold began so they stay with the hammer, or are left out if it comes past the cap.
+ * laid out from the moment the hold began so they stay with the hammer, for as long as the hold lasts.
  */
 export function humStart(ms: number, bare = false): void {
   humStop()
@@ -385,7 +385,7 @@ export function humStart(ms: number, bare = false): void {
     whenRunning(ac, (c, t, late) => {
       if (late * 1000 >= ms) return
       try { charge = scheduleCharge(c, smashOut(c), t - late, ms, bare, t) } catch { charge = null }
-    }, { still: () => hold === holds && sfxAllowed() })
+    }, { lateMs: ms, still: () => hold === holds && sfxAllowed() })
   } catch { charge = null }
 }
 
@@ -465,8 +465,9 @@ export function fuseBeeps(times: readonly number[]): () => void {
   const oscs: OscillatorNode[] = []
   let stopped = false
   // While the browser holds the context back the beeps wait for it (lib/audioWake), still on the fuse's clock: those
-  // already past are skipped, so the last beep still comes with the blast; past the cap, none sound.
-  try { whenRunning(ac, (c, now, late) => { if (!stopped) layBeeps(c, now - late, now, times, oscs) }, { still: sfxAllowed }) } catch { /* silent */ }
+  // already past are skipped, so the last beep still comes with the blast; once even the last is past, none sound.
+  const lateMs = times.length ? Math.max(...times) : 0
+  try { whenRunning(ac, (c, now, late) => { if (!stopped) layBeeps(c, now - late, now, times, oscs) }, { lateMs, still: sfxAllowed }) } catch { /* silent */ }
   return () => {
     stopped = true
     for (const f of fuses) if (f.oscs === oscs) fuses.delete(f)

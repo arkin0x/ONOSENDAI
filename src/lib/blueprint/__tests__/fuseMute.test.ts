@@ -110,6 +110,26 @@ describe('a fuse lit while the browser holds sound back', () => {
     vi.restoreAllMocks()
   })
 
+  it('a slow wake (500 ms, iOS) still lets the beeps after it sound: a fuse waits up to its last beep', async () => {
+    const h = heldBack()
+    fuseBeeps([0, 100, 250, 600, 900])
+    h.clock.ms += 500
+    h.letOut()
+    await vi.waitFor(() => expect(h.voices.length).toBe(2))
+    expect(h.voices.map((v) => v.start! - 100)).toEqual([expect.closeTo(0.11, 5), expect.closeTo(0.41, 5)])
+    vi.restoreAllMocks()
+  })
+
+  it('woken after its last beep, a fuse sounds nothing', async () => {
+    const h = heldBack()
+    fuseBeeps([0, 100, 600])
+    h.clock.ms += 700
+    h.letOut()
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    expect(h.voices.length).toBe(0)
+    vi.restoreAllMocks()
+  })
+
   it('a fuse put out while it waited never beeps', async () => {
     const h = heldBack()
     const stop = fuseBeeps([0, 100, 600])

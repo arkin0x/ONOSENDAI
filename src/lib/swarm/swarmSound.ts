@@ -177,20 +177,29 @@ export function spinStart(ms: number, asideAtMs: number | null = null): void {
   if (!ac) return
   preloadSmashSounds()
   // While the browser holds the context back it waits for it (lib/audioWake), laid out from the moment the hold began
-  // so it climbs with the pod; past the cap it is left out. A spinStop meanwhile keeps it from starting.
+  // so it climbs with the pod, for as long as the hold lasts. A spinStop meanwhile keeps it from starting.
   const hold = spins
   try {
-    whenRunning(ac, (c, now, late) => { if (late * 1000 < ms) spinAt(c, now - late, ms, asideAtMs) }, { still: () => hold === spins && sfxAllowed() })
+    whenRunning(ac, (c, now, late) => { if (late * 1000 < ms) spinAt(c, now - late, ms, asideAtMs, now) }, { lateMs: ms, still: () => hold === spins && sfxAllowed() })
   } catch { spin = null }
 }
 
 /** Spin-ups begun or stopped: one waiting for the context starts only if it is still the latest. */
 let spins = 0
 
-function spinAt(ac: AudioContext, t: number, ms: number, asideAtMs: number | null): void {
+/** A spin-up starting this late, s, comes in over SPIN_LATE_FADE_S, not at once mid-climb. */
+export const SPIN_LATE_S = 0.3
+export const SPIN_LATE_FADE_S = 0.03
+
+/** The whine laid out from `t` (when the hold began), sounding from `now`. */
+function spinAt(ac: AudioContext, t: number, ms: number, asideAtMs: number | null, now: number = t): void {
   try {
     const end = t + ms / 1000
     const b = bus(ac, 0, 0.5)
+    if (now - t > SPIN_LATE_S) {
+      b.gain.setValueAtTime(0.0001, now)
+      b.gain.exponentialRampToValueAtTime(0.5, now + SPIN_LATE_FADE_S)
+    }
     const lp = ac.createBiquadFilter()
     lp.type = 'lowpass'
     lp.Q.setValueAtTime(1.2, t)

@@ -120,9 +120,9 @@ export function fuseFizz(): () => void {
   const srcs: AudioScheduledSourceNode[] = []
   let bus: GainNode | null = null
   let stopped = false
-  // While the browser holds the context back it waits for it (lib/audioWake); past the cap, or stopped meanwhile, it
-  // never starts, rather than fizzing a whole resume late.
-  try { whenRunning(ac, (c, t) => { if (!stopped) bus = fizzAt(c, t + 0.01, srcs) }, { still: sfxAllowed }) } catch { /* silent */ }
+  // While the browser holds the context back it waits for it (lib/audioWake), however long, until the fuse is stopped:
+  // stopped meanwhile, it never starts.
+  try { whenRunning(ac, (c, t) => { if (!stopped) bus = fizzAt(c, t + 0.01, srcs) }, { lateMs: Infinity, still: () => !stopped && sfxAllowed() }) } catch { /* silent */ }
   return () => {
     if (stopped) return
     stopped = true

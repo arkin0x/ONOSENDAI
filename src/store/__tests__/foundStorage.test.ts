@@ -24,7 +24,7 @@ let discovered: Record<string, Hidden> = {}
 const added: Hidden[][] = []
 /** How each addDiscovered was asked: watched (by Cyberspace TV) or played. */
 const addedHow: Array<{ watched?: boolean } | undefined> = []
-let relayAnswers: (filter: unknown) => NostrEvent[] = () => []
+let relayAnswers: (filter: unknown) => NostrEvent[] | Promise<NostrEvent[]> = () => []
 let held: Record<string, { id: string }> = {}
 let starred: Array<{ input: string; plane: number }> = []
 
@@ -154,6 +154,93 @@ describe('what is dropped', () => {
     await vi.waitFor(() => expect(b.found.loadedRows()).toHaveLength(0))
     await b.found.flushFound()
     expect(texts()).toEqual([])
+    relayAnswers = () => []
+    discovered = {}
+    await boot()
+    expect(texts()).toEqual([])
+  })
+})
+
+describe('deletions asked about on load, in pieces', () => {
+  it('2,600 kept bags go out as 11 requests of at most 250 addresses, never more than 3 at once', async () => {
+    const b = await boot()
+    const list = Array.from({ length: 2_600 }, (_, i) => {
+      const pubkey = (i % 7).toString(16).padStart(2, '0').repeat(32)
+      const d = i.toString(16).padStart(64, '0')
+      return { rowKey: `${ME}:${pubkey}:${d}`, outer: { id: `e${i.toString(16).padStart(63, '0')}`, pubkey, kind: 33330, created_at: 100, tags: [['d', d]], content: '', sig: '' } } as never
+    })
+    const byAddress: string[][] = []
+    const byId: string[][] = []
+    let out = 0
+    let most = 0
+    relayAnswers = async (f) => {
+      const filter = f as { '#a'?: string[]; '#e'?: string[] }
+      if (filter['#a']) byAddress.push(filter['#a'])
+      if (filter['#e']) byId.push(filter['#e'])
+      out++
+      most = Math.max(most, out)
+      await new Promise((r) => setTimeout(r, 2))
+      out--
+      return []
+    }
+    await b.found.pruneDeletionsForTests(ME, list)
+    expect(byAddress).toHaveLength(11)
+    expect(byId).toHaveLength(11)
+    expect(Math.max(...byAddress.map((a) => a.length))).toBeLessThanOrEqual(250)
+    expect(Math.max(...byId.map((a) => a.length))).toBeLessThanOrEqual(250)
+    expect(new Set(byAddress.flat()).size).toBe(2_600)
+    expect(new Set(byId.flat()).size).toBe(2_600)
+    expect(most).toBeGreaterThan(1)
+    expect(most).toBeLessThanOrEqual(3)
+  })
+
+  /**
+   * A kept bag the relays deleted, behind 500 bags of another author whose
+   * requests fail: those go out first (sorted by author) and drop nothing,
+   * and the batch holding the deleted bag still prunes it.
+   */
+  async function failedBatches(fail: (filter: { authors: string[] }) => NostrEvent[]): Promise<number> {
+    const a = await boot()
+    const outer = await bagOf('deleted elsewhere')
+    await find(a.cache, a.found, outer)
+    const deletion = finalizeEvent({ kind: 5, created_at: 300, tags: [['e', outer.id]], content: '' }, hider)
+    const fake = Array.from({ length: 500 }, (_, i) => ({ rowKey: `x${i}`, outer: { id: i.toString(16).padStart(64, 'a'), pubkey: '00'.repeat(32), kind: 33330, created_at: 1, tags: [['d', String(i)]], content: '', sig: '' } }) as never)
+    relayAnswers = (f) => {
+      const filter = f as { authors: string[]; '#e'?: string[] }
+      if (filter.authors.includes('00'.repeat(32))) return fail(filter)
+      return filter['#e']?.includes(outer.id) ? [deletion] : []
+    }
+    await a.found.pruneDeletionsForTests(ME, [...a.found.loadedRows(), ...fake])
+    return a.found.loadedRows().length
+  }
+
+  it('a request no relay answers (an empty answer, as lib/relay query gives) drops nothing of its own, and the others still prune', async () => {
+    expect(await failedBatches(() => [])).toBe(0)
+  })
+
+  it('so does a request that throws', async () => {
+    expect(await failedBatches(() => { throw new Error('could not query events') })).toBe(0)
+  })
+})
+
+describe('a deletion a scan was told of', () => {
+  it('takes the kept copy out of storage, so it does not open again on the next load', async () => {
+    const a = await boot()
+    const outer = await bagOf('retracted, relay dropped it')
+    await find(a.cache, a.found, outer)
+    const address = `33330:${outer.pubkey}:${outer.tags.find((t) => t[0] === 'd')![1]}`
+    // Someone else's deletion is not the author's: nothing leaves.
+    a.cache.heardDeletions([finalizeEvent({ kind: 5, created_at: 300, tags: [['a', address]], content: '' }, generateSecretKey())])
+    await a.found.flushFound()
+    expect(a.found.loadedRows()).toHaveLength(1)
+    a.cache.heardDeletions([finalizeEvent({ kind: 5, created_at: 300, tags: [['a', address]], content: '' }, hider)])
+    await a.found.flushFound()
+    expect(a.found.loadedRows()).toHaveLength(0)
+    const { openFoundDb, readFound } = await import('../../lib/foundDb')
+    const db = await openFoundDb()
+    expect(await readFound(db, ME)).toEqual([])
+    db.close()
+    // The relays silent on the next load: nothing comes back.
     relayAnswers = () => []
     discovered = {}
     await boot()

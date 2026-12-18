@@ -55,7 +55,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
-import { unbagRemembered } from '../lib/foundCache'
+import { heardDeletions, unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from '../lib/events'
@@ -2164,10 +2164,23 @@ interface ShardsState {
    */
   ownDoorAddresses: (lookupIds: Iterable<string>) => string[]
   /**
-   * After a scan: a door of yours whose bag its author (you, from another
-   * device) retracted, with no newer bag standing, is gone (§3.7.8), as
-   * publishing there already finds (gatherInners). `bags` are the bags the
-   * scan opened (lib/bagVersions.ts), `deletions` the ones it was told of.
+   * The bag addresses a scan of these regions asks about deletions of, even
+   * when no relay sent the bag: those of your own published rows there, doors
+   * or not, and those of the finds on screen read from a bag there. A relay
+   * that honoured a retraction sends no bag at all, only the deletion, so
+   * asking only about the bags it sent missed exactly that case: another
+   * device of the hider, or a scene that had the find (or reopened it from the
+   * found cache), kept drawing it, a split build as placeholder cubes once its
+   * pieces went with the bag (arkinox, 2026-12-18).
+   */
+  scanAddresses: (lookupIds: Iterable<string>) => string[]
+  /**
+   * After a scan: a row of yours whose bag its author (you, from another
+   * device) retracted, with no newer bag standing, is gone from it: a door
+   * goes (§3.7.8), as publishing there already finds (gatherInners), and any
+   * other row is kept, marked GONE FROM ITS BAG (pruneGoneRows), so it is no
+   * longer drawn and DEPLOYED still lists it. `bags` are the bags the scan
+   * opened (lib/bagVersions.ts), `deletions` the ones it was told of.
    */
   honorRetractions: (lookupIds: Iterable<string>, bags: readonly NostrEvent[], deletions: readonly NostrEvent[]) => void
   /**
@@ -2852,6 +2865,13 @@ export function pendingEdited(): boolean {
 export const useShards = create<ShardsState>((set, get) => {
   const cyber = () => useCyberspace.getState()
 
+  /** The bag addresses of this identity's own published rows in these regions, doors or not (scanAddresses, honorRetractions). */
+  function ownRowAddresses(lookupIds: ReadonlySet<string>): string[] {
+    const me = cyber().identity.pubkey
+    const ids = new Set(get().mine.filter((d) => lookupIds.has(d.lookupId) && d.inner.pubkey === me && d.published).map((d) => d.lookupId))
+    return [...ids].map((id) => `${HIDDEN_KIND}:${me}:${id}`)
+  }
+
   /** One region asked now, its bags opened and filed (rescan): how many items it opened (-1: the relays could not be read), and whether every relay answered. */
   async function rescanNow(lookupId: string, keyHex: string): Promise<{ found: number; whole: boolean }> {
     set({ scanning: true })
@@ -2865,7 +2885,7 @@ export const useShards = create<ShardsState>((set, get) => {
       forgetRegionAsks([lookupId])
       if (asked.trouble && asked.events.length === 0) return { found: -1, whole: false }
       // One version per bag, the newest, none its author deleted (lib/bagVersions.ts).
-      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().ownDoorAddresses([lookupId]))
+      const { bags: events, deletions } = await bagsToOpen(asked.events, query, get().scanAddresses([lookupId]))
       // The region's height, so a bag without `H` reads at its true size: a
       // held cube's height, or your own deployment's. A box key (one height
       // per axis) is not a cube and says nothing here; `H` then decides.
@@ -6526,19 +6546,29 @@ export const useShards = create<ShardsState>((set, get) => {
       return [...ids].map((id) => `${HIDDEN_KIND}:${me}:${id}`)
     },
 
+    scanAddresses: (lookupIds) => {
+      const wanted = new Set(lookupIds)
+      const out = new Set(ownRowAddresses(wanted))
+      for (const h of Object.values(get().discovered)) if (wanted.has(h.lookupId) && h.author) out.add(`${HIDDEN_KIND}:${h.author}:${h.lookupId}`)
+      return [...out]
+    },
+
     dropStale: (bags, deletions, refiled) => {
       const discovered = get().discovered
       const gone = staleFinds(discovered, bags, deletions, new Set(refiled.map((h) => h.eventId)))
-      if (gone.length === 0) return
-      const next = { ...discovered }
-      for (const id of gone) delete next[id]
-      set({ discovered: next })
+      if (gone.length > 0) {
+        const next = { ...discovered }
+        for (const id of gone) delete next[id]
+        set({ discovered: next })
+      }
+      // And out of storage (store/useFound.ts): a kept copy of a bag these confirm deleted would open again at the next load.
+      heardDeletions(deletions)
     },
 
     honorRetractions: (lookupIds, bags, deletions) => {
       const me = cyber().identity.pubkey
       const standing = new Set(bags.map(bagAddressOf))
-      for (const address of get().ownDoorAddresses(lookupIds)) {
+      for (const address of ownRowAddresses(new Set(lookupIds))) {
         if (standing.has(address)) continue
         const at = retractedAt(address, deletions)
         if (at > 0 && address.split(':')[1] === me) pruneGoneRows(address.split(':')[2], new Set(), at)

@@ -33,7 +33,7 @@ vi.mock('../../audioContext', () => ({ audioContext: () => ac.ctx }))
 vi.mock('../../sfx', () => ({ sfxAllowed: () => true }))
 vi.mock('../../blueprint/smashSound', () => ({ preloadSmashSounds: () => {}, smashBuffersNow: () => ({}), smashOut: () => ({ connect: () => {} }) }))
 
-import { FLIGHT_VOICES, IMPACT_GAP_S, IMPACT_VOICES, LAUNCH_VOICES, flight, flightPool, impact, impactPool, launch, launchPool } from '../swarmSound'
+import { FLIGHT_VOICES, IMPACT_GAP_S, IMPACT_VOICES, LAUNCH_VOICES, flight, flightPool, impact, impactPool, launch, launchPool, spinStart, spinStop } from '../swarmSound'
 
 describe('the swarm pod\'s voices, sounding', () => {
   it('a barrage of hisses holds at FLIGHT_VOICES: each stolen voice stays held by the new hiss', () => {
@@ -90,5 +90,58 @@ describe('the swarm pod\'s voices, sounding', () => {
     expect(tones).toBe(0)
     letOut()
     await vi.waitFor(() => expect(tones).toBe(2))
+  })
+
+  /** A context held back until `letOut`, counting the oscillators made, on a performance clock the test moves. */
+  function heldBack(): { c: { currentTime: number }; tones: () => number; letOut: () => void; clock: { ms: number } } {
+    const c = fakeContext() as { state: string; currentTime: number; resume: () => Promise<void>; createOscillator: () => unknown }
+    const clock = { ms: 10_000 }
+    vi.spyOn(performance, 'now').mockImplementation(() => clock.ms)
+    let answer = (): void => {}
+    c.state = 'interrupted'
+    c.currentTime = 900
+    c.resume = () => new Promise<void>((r) => { answer = () => { c.state = 'running'; r() } })
+    let n = 0
+    const make = c.createOscillator
+    c.createOscillator = () => { n++; return make() }
+    ac.ctx = c
+    return { c, tones: () => n, letOut: () => answer(), clock }
+  }
+
+  it('strikes waiting for the context keep the impact gap: closer than IMPACT_GAP_S sound once, one after it sounds', async () => {
+    const h = heldBack()
+    impact(false, 0)
+    h.clock.ms += 40
+    impact(false, 0) // inside the gap: left to the flashes
+    h.clock.ms += 110
+    impact(false, 0) // past it
+    h.clock.ms += 100
+    h.letOut()
+    await vi.waitFor(() => expect(h.tones()).toBe(2))
+    await Promise.resolve()
+    expect(h.tones()).toBe(2)
+    vi.restoreAllMocks()
+  })
+
+  it('a spin-up stopped while it waited for the context never starts', async () => {
+    const h = heldBack()
+    spinStart(1500, null)
+    h.clock.ms += 50
+    spinStop(true)
+    h.clock.ms += 100
+    h.letOut()
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    expect(h.tones()).toBe(0)
+    vi.restoreAllMocks()
+  })
+
+  it('a spin-up that waited starts, laid out from when the hold began', async () => {
+    const h = heldBack()
+    spinStart(1500, null)
+    h.clock.ms += 250
+    h.letOut()
+    await vi.waitFor(() => expect(h.tones()).toBe(3))
+    spinStop(false)
+    vi.restoreAllMocks()
   })
 })

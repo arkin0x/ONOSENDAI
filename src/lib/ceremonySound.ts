@@ -24,6 +24,7 @@
 
 import { audioContext } from './audioContext'
 import { whenRunning } from './audioWake'
+import { sfxAllowed } from './sfx'
 import { buzzGate, onceEvery } from './buzz'
 import { chimeAt } from './chime'
 import type { CeremonyKind } from './ceremony'
@@ -61,7 +62,7 @@ export function closeFeedback(now = Date.now()): Feedback {
     try {
       const ac = audioContext()
       // Held back after a quiet spell: it waits for the context (lib/audioWake), dropped if late.
-      if (ac) whenRunning(ac, (c, t0) => doorClosing(c, t0))
+      if (ac) whenRunning(ac, (c, t0) => doorClosing(c, t0), { still: sfxAllowed })
     } catch {
       /* no audio here */
     }
@@ -82,7 +83,7 @@ function play(kind: CeremonyKind, landMs?: number): void {
     whenRunning(ac, (c, t0) => {
       if (kind === 'chest') chestOpening(c, t0, landMs)
       else doorOpening(c, t0)
-    })
+    }, { still: sfxAllowed })
   } catch {
     /* no audio here */
   }

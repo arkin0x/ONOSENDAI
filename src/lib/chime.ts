@@ -40,12 +40,15 @@ export function chimeAt(ac: AudioContext, t0: number, peak = 0.08): void {
   }
 }
 
-/** Play the arrival chime. Safe to call anywhere; fails silent. */
-export function chime(): void {
+/**
+ * Play the arrival chime. Safe to call anywhere; fails silent. `still` is asked again if it has to wait for the
+ * context (the chat's mute, turned on meanwhile, keeps it quiet).
+ */
+export function chime(still?: () => boolean): void {
   try {
     const ac = context()
     if (!ac) return
-    whenRunning(ac, (c, t0) => chimeAt(c, t0), { lateMs: CHIME_LATE_MS })
+    whenRunning(ac, (c, t0) => chimeAt(c, t0), { lateMs: CHIME_LATE_MS, still })
   } catch {
     /* no audio here */
   }

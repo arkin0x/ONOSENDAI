@@ -176,8 +176,20 @@ export function spinStart(ms: number, asideAtMs: number | null = null): void {
   const ac = ctx()
   if (!ac) return
   preloadSmashSounds()
+  // While the browser holds the context back it waits for it (lib/audioWake), laid out from the moment the hold began
+  // so it climbs with the pod; past the cap it is left out. A spinStop meanwhile keeps it from starting.
+  const hold = spins
   try {
-    const t = ac.currentTime, end = t + ms / 1000
+    whenRunning(ac, (c, now, late) => { if (late * 1000 < ms) spinAt(c, now - late, ms, asideAtMs) }, { still: () => hold === spins && sfxAllowed() })
+  } catch { spin = null }
+}
+
+/** Spin-ups begun or stopped: one waiting for the context starts only if it is still the latest. */
+let spins = 0
+
+function spinAt(ac: AudioContext, t: number, ms: number, asideAtMs: number | null): void {
+  try {
+    const end = t + ms / 1000
     const b = bus(ac, 0, 0.5)
     const lp = ac.createBiquadFilter()
     lp.type = 'lowpass'
@@ -215,6 +227,7 @@ export function spinStart(ms: number, asideAtMs: number | null = null): void {
 
 /** The whine stops: cut as the pod arms, or wound down (let go early). */
 export function spinStop(letGo: boolean): void {
+  spins++
   const s = spin
   spin = null
   if (!s) return
@@ -299,19 +312,32 @@ export function warmUp(): void {
   if (!ac) return
   preloadWarmUp()
   if (!warmBuf) return
+  const buf = warmBuf
+  // While the browser holds the context back it waits for it (lib/audioWake) and starts as far in as it is late, so
+  // it ends with the salvo; past the cap it is left out. A warmUpStop meanwhile keeps it from starting.
+  const hold = warms
   try {
-    const b = bus(ac, 0.1, WARMUP_LEVEL)
-    const src = ac.createBufferSource()
-    src.buffer = warmBuf
-    src.connect(b)
-    src.onended = () => { if (warm?.src === src) warm = null }
-    src.start(ac.currentTime)
-    warm = { src, gain: b }
+    whenRunning(ac, (c, t, late) => {
+      if (late >= buf.duration) return
+      try {
+        const b = bus(c, 0.1, WARMUP_LEVEL)
+        const src = c.createBufferSource()
+        src.buffer = buf
+        src.connect(b)
+        src.onended = () => { if (warm?.src === src) warm = null }
+        src.start(t, late)
+        warm = { src, gain: b }
+      } catch { warm = null }
+    }, { still: () => hold === warms && sfxAllowed() })
   } catch { warm = null }
 }
 
+/** Warm-ups begun or stopped: one waiting for the context starts only if it is still the latest. */
+let warms = 0
+
 /** The warm-up faded out over `fall` s, if it still plays. */
 export function warmUpStop(fall = 0.12): void {
+  warms++
   const w = warm
   warm = null
   if (!w) return

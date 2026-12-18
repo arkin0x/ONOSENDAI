@@ -82,3 +82,42 @@ describe('a fuse beeping when sound is turned off', () => {
     expect(voices.length).toBe(before)
   })
 })
+
+describe('a fuse lit while the browser holds sound back', () => {
+  /** The fake held back until `letOut`, on a performance clock the test moves. */
+  function heldBack() {
+    const f = fakeContext()
+    const c = f.ctx as { state: string; resume: () => Promise<void> }
+    const clock = { ms: 20_000 }
+    vi.spyOn(performance, 'now').mockImplementation(() => clock.ms)
+    let answer = (): void => {}
+    c.state = 'suspended'
+    c.resume = () => new Promise<void>((r) => { answer = () => { c.state = 'running'; r() } })
+    audio.ctx = c
+    return { ...f, clock, letOut: () => answer() }
+  }
+
+  it('its beeps wait, keep to the fuse\'s clock, and leave out those already past', async () => {
+    const h = heldBack()
+    const times = [0, 100, 250, 600, 900]
+    fuseBeeps(times)
+    expect(h.voices.length).toBe(0)
+    h.clock.ms += 300
+    h.letOut()
+    await vi.waitFor(() => expect(h.voices.length).toBe(2))
+    // Still on the fuse's clock: the 600 ms beep 0.3 s from now (+ 0.01 s lead).
+    expect(h.voices.map((v) => v.start! - 100)).toEqual([expect.closeTo(0.31, 5), expect.closeTo(0.61, 5)])
+    vi.restoreAllMocks()
+  })
+
+  it('a fuse put out while it waited never beeps', async () => {
+    const h = heldBack()
+    const stop = fuseBeeps([0, 100, 600])
+    stop()
+    h.clock.ms += 100
+    h.letOut()
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
+    expect(h.voices.length).toBe(0)
+    vi.restoreAllMocks()
+  })
+})

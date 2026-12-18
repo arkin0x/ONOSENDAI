@@ -117,8 +117,26 @@ function noiseVoice(ac: BaseAudioContext, buf: AudioBuffer, type: BiquadFilterTy
 export function fuseFizz(): () => void {
   const ac = ctx()
   if (!ac) return () => {}
-  const t0 = ac.currentTime + 0.01
   const srcs: AudioScheduledSourceNode[] = []
+  let bus: GainNode | null = null
+  let stopped = false
+  // While the browser holds the context back it waits for it (lib/audioWake); past the cap, or stopped meanwhile, it
+  // never starts, rather than fizzing a whole resume late.
+  try { whenRunning(ac, (c, t) => { if (!stopped) bus = fizzAt(c, t + 0.01, srcs) }, { still: sfxAllowed }) } catch { /* silent */ }
+  return () => {
+    if (stopped) return
+    stopped = true
+    const t = ac.currentTime
+    try { bus?.gain.setTargetAtTime(0.0001, t, 0.03) } catch { /* gone */ }
+    for (const s of srcs) { try { s.stop(t + 0.2) } catch { /* already done */ } }
+    // Its bus let go once the voices have stopped, so a fuse a minute is not one more node on the limiter each time.
+    const b = bus
+    if (b) setTimeout(() => { try { b.disconnect() } catch { /* already gone */ } }, FUSE_LET_GO_MS)
+  }
+}
+
+/** The fizz's voices from `t0` into `srcs`; its bus, or null where it could not be made. */
+function fizzAt(ac: AudioContext, t0: number, srcs: AudioScheduledSourceNode[]): GainNode | null {
   let bus: GainNode | null = null
   try {
     bus = ac.createGain()
@@ -145,17 +163,7 @@ export function fuseFizz(): () => void {
     spit.gain.connect(bus)
     srcs.push(spit.src)
   } catch { /* silent */ }
-  let stopped = false
-  return () => {
-    if (stopped) return
-    stopped = true
-    const t = ac.currentTime
-    try { bus?.gain.setTargetAtTime(0.0001, t, 0.03) } catch { /* gone */ }
-    for (const s of srcs) { try { s.stop(t + 0.2) } catch { /* already done */ } }
-    // Its bus let go once the voices have stopped, so a fuse a minute is not one more node on the limiter each time.
-    const b = bus
-    if (b) setTimeout(() => { try { b.disconnect() } catch { /* already gone */ } }, FUSE_LET_GO_MS)
-  }
+  return bus
 }
 
 /** How long after a fuse stops its bus is disconnected, ms: past its voices' stop and fade. */

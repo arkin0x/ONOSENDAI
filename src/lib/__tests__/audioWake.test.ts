@@ -66,7 +66,7 @@ describe('a sound asked for while the context is held back', () => {
     const play = vi.fn()
     expect(whenRunning(asAc(ac), play)).toBe(true)
     expect(play).toHaveBeenCalledTimes(1)
-    expect(play).toHaveBeenCalledWith(ac, 50)
+    expect(play).toHaveBeenCalledWith(ac, 50, 0)
     expect(ac.resumes).toBe(0)
   })
 
@@ -146,6 +146,46 @@ describe('a sound asked for while the context is held back', () => {
     expect(play).not.toHaveBeenCalled()
   })
 
+  it('at most 32 wait: past that the oldest give way, and the 32 newest play', async () => {
+    const ac = new FakeContext('suspended')
+    const played: number[] = []
+    for (let i = 0; i < 40; i++) whenRunning(asAc(ac), () => { played.push(i) })
+    await ac.letOut()
+    expect(played).toEqual(Array.from({ length: 32 }, (_, k) => k + 8))
+  })
+
+  it('a resume that never answers: nothing plays, nothing throws, stale ones are let go, and a later run plays the fresh', async () => {
+    const ac = new FakeContext('suspended')
+    const stale = vi.fn()
+    const fresh = vi.fn()
+    expect(whenRunning(asAc(ac), stale)).toBe(true)
+    await Promise.resolve()
+    expect(stale).not.toHaveBeenCalled()
+    clock += 5000 // resume() still has not answered
+    expect(whenRunning(asAc(ac), fresh)).toBe(true)
+    expect(stale).not.toHaveBeenCalled()
+    expect(fresh).not.toHaveBeenCalled()
+    clock += 100
+    await ac.letOut()
+    expect(stale).not.toHaveBeenCalled()
+    expect(fresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells a late play how late it is, the same for every one let out together', async () => {
+    const ac = new FakeContext('suspended')
+    const lates: number[] = []
+    whenRunning(asAc(ac), (_c, _t, late) => { lates.push(late) })
+    clock += 100
+    whenRunning(asAc(ac), (_c, _t, late) => { lates.push(late) })
+    clock += 200
+    await ac.letOut()
+    expect(lates[0]).toBeCloseTo(0.3)
+    expect(lates[1]).toBeCloseTo(0.3)
+    const now = new FakeContext('running')
+    whenRunning(asAc(now), (_c, _t, late) => { lates.push(late) })
+    expect(lates[2]).toBe(0)
+  })
+
   it('a closed context: nothing, and no resume', () => {
     const ac = new FakeContext('closed')
     const play = vi.fn()
@@ -200,6 +240,35 @@ describe('waking the context', () => {
     const before = ac.resumes
     w.dispatchEvent(new Event('pointerdown'))
     expect(ac.resumes).toBe(before)
+  })
+
+  it('the page coming back into view wakes a context that has run', () => {
+    const w = fakeWindow()
+    const doc = Object.assign(new EventTarget(), { visibilityState: 'hidden' as 'hidden' | 'visible' })
+    vi.stubGlobal('window', w)
+    vi.stubGlobal('document', doc)
+    const ac = new FakeContext('running')
+    whenRunning(asAc(ac), () => {})
+    ac.state = 'interrupted'
+    const before = ac.resumes
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(ac.resumes).toBe(before)
+    doc.visibilityState = 'visible'
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(ac.resumes).toBe(before + 1)
+  })
+
+  it('a resume that never answers is asked again by the next tap', () => {
+    const w = fakeWindow()
+    vi.stubGlobal('window', w)
+    const ac = new FakeContext('running')
+    whenRunning(asAc(ac), () => {})
+    ac.state = 'suspended'
+    whenRunning(asAc(ac), () => {})
+    const before = ac.resumes
+    w.dispatchEvent(new Event('keydown'))
+    w.dispatchEvent(new Event('pointerdown'))
+    expect(ac.resumes).toBe(before + 2)
   })
 
   it('a waiting sound plays when a tap lets the context out', async () => {

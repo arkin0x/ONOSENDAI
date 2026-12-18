@@ -36,8 +36,12 @@ export const SFX_LATE_MS = 400
 /** The most sounds kept waiting for the context. */
 const MAX_WAITING = 32
 
-/** A sound, scheduled at `t0` on the context's clock. */
-export type WakePlay = (ac: AudioContext, t0: number) => void
+/**
+ * A sound, scheduled at `t0` on the context's clock. `late`, s, is how long after it was asked for `t0` is (0 when it
+ * plays at once): a held sound timed to a picture (a charge, a spin-up, a fuse) lays itself out from `t0 - late`, so it
+ * stays with the picture, and skips the moments already past.
+ */
+export type WakePlay = (ac: AudioContext, t0: number, late: number) => void
 
 export interface WhenRunningOptions {
   /** How late it may come and still play, ms (SFX_LATE_MS when left out). */
@@ -82,10 +86,12 @@ function flush(): void {
   waiting = keep
   if (due.length === 0) return
   const first = Math.min(...due.map((w) => w.at))
+  // Every one is shifted by the same amount, so their spacing is kept.
+  const late = Math.max(0, t - first) / 1000
   for (const w of due) {
     try {
       if (w.still && !w.still()) continue
-      w.play(w.ac, w.ac.currentTime + (w.at - first) / 1000)
+      w.play(w.ac, w.ac.currentTime + (w.at - first) / 1000, late)
     } catch { /* that voice fails silent; the others still play */ }
   }
 }
@@ -99,8 +105,12 @@ function onVisible(): void {
   if (typeof document !== 'undefined' && document.visibilityState === 'visible') onGesture()
 }
 
-/** Know the context: told when it runs (then what waits plays), and taps wake it once it has run. */
-function watch(ac: AudioContext): void {
+/**
+ * Know the context: told when it runs (then what waits plays), and taps wake it once it has run. lib/audioContext
+ * calls this as the context is made and at each change of its state (onAudioContext), so a context that ran and was
+ * then held back is known to have run, whoever asks for sound first.
+ */
+export function watchAudio(ac: AudioContext): void {
   if (known !== ac) { known = ac; ran = false }
   if (ac.state === 'running') ran = true
   if (!watched.has(ac)) {
@@ -119,7 +129,7 @@ function watch(ac: AudioContext): void {
 
 /** Ask a held-back context to run again; what waits plays when it does. Safe to call anywhere, and often. */
 export function wakeAudio(ac: AudioContext): void {
-  watch(ac)
+  watchAudio(ac)
   if (!heldBack(ac)) return
   try {
     const p = ac.resume() as Promise<void> | undefined
@@ -135,9 +145,9 @@ export function wakeAudio(ac: AudioContext): void {
  */
 export function whenRunning(ac: AudioContext, play: WakePlay, opts: WhenRunningOptions = {}): boolean {
   if (ac.state === 'closed') return false
-  watch(ac)
+  watchAudio(ac)
   if (ac.state === 'running') {
-    play(ac, ac.currentTime)
+    play(ac, ac.currentTime, 0)
     return true
   }
   const now = clock()
@@ -159,3 +169,5 @@ export function resetAudioWake(): void {
     listening = null
   }
 }
+
+if (import.meta.hot) import.meta.hot.dispose(resetAudioWake)

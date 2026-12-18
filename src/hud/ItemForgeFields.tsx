@@ -318,7 +318,8 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
         <button className="chest__act" aria-expanded={picking} onClick={() => setPicking(true)} title="A model of yours, or one from the Shard Feed, for the item to wear in cyberspace in place of the cube">{wearsOne ? 'CHANGE MODEL' : 'MODEL'}</button>
         {wearsOne && <button className="chest__act" onClick={removeModel} title="Show the item as the cube">REMOVE MODEL</button>}
       </div>
-      {picking && <LookPicker onPick={pick} onClose={() => setPicking(false)} />}
+      {/* A key's look carries the pieces a MINE model places from your workshop (itemLookPayload), so none is held back. */}
+      {picking && <LookPicker carriesPieces onPick={pick} onClose={() => setPicking(false)} />}
       {wearsOne && (
         <div className="itemmodel">
           {model

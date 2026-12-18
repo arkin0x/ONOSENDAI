@@ -23,7 +23,7 @@ import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
 import { HIDDEN_KIND } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
-import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setFoundSink, toEvict } from '../lib/foundCache'
+import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
 import { placePosition } from '../lib/starred'
 import { query } from '../lib/relay'
@@ -35,8 +35,18 @@ import type { Position } from '../lib/space'
 
 /** A bag seen again is not rewritten for this long: a scan runs every time you cross a cube. */
 const RESEEN_SECONDS = 6 * 60 * 60
-/** Deletions are asked about this many bag authors at a time. */
-const DELETION_AUTHORS_PER_ASK = 50
+/**
+ * Deletions are asked about this many kept bags in one request (their
+ * addresses, then their ids). One request naming every bag kept was refused
+ * by the canonical relay past a few thousand ("could not query events",
+ * 2026-12-18), so a long list pruned nothing at all. 250, not 500: a REQ is
+ * one websocket frame, and strfry's default frame limit is 128 KB; 500
+ * addresses of 500 different authors (each address ~140 bytes, each author
+ * 66 more) come to about 102 KB, too near it, while 250 stay near 51 KB.
+ */
+export const DELETION_BAGS_PER_ASK = 250
+/** How many of those requests are out at once. */
+export const DELETION_ASKS_AT_ONCE = 3
 
 interface FoundState {
   /** Whose rows are loaded. */
@@ -180,25 +190,39 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
 
 /**
  * Ask the relays whether the authors of these bags deleted any of them, and
- * drop what they did, from the rows and from the screen. A relay that does
- * not answer drops nothing.
+ * drop what they did, from the rows and from the screen: DELETION_BAGS_PER_ASK
+ * bags a request, DELETION_ASKS_AT_ONCE requests at a time. A relay that does
+ * not answer a request drops nothing of it.
  */
-async function pruneDeletions(owner: string, list: FoundBag[]): Promise<void> {
-  const authors = [...new Set(list.map((r) => r.outer.pubkey))]
-  for (let i = 0; i < authors.length; i += DELETION_AUTHORS_PER_ASK) {
-    const some = authors.slice(i, i + DELETION_AUTHORS_PER_ASK)
-    const mine = list.filter((r) => some.includes(r.outer.pubkey))
-    let deletions: NostrEvent[]
-    try {
-      deletions = await query({ kinds: [5], authors: some, '#a': mine.map((r) => `${HIDDEN_KIND}:${r.outer.pubkey}:${lookupOf(r.outer) ?? ''}`) })
-      deletions = deletions.concat(await query({ kinds: [5], authors: some, '#e': mine.map((r) => r.outer.id) }))
-    } catch {
-      continue
+async function pruneDeletions(owner: string, list: readonly FoundBag[]): Promise<void> {
+  // By author, so a request names as few authors as it can.
+  const sorted = [...list].sort((a, b) => (a.outer.pubkey < b.outer.pubkey ? -1 : a.outer.pubkey > b.outer.pubkey ? 1 : 0))
+  const batches: FoundBag[][] = []
+  for (let i = 0; i < sorted.length; i += DELETION_BAGS_PER_ASK) batches.push(sorted.slice(i, i + DELETION_BAGS_PER_ASK))
+  let next = 0
+  const work = async (): Promise<void> => {
+    while (next < batches.length) {
+      const batch = batches[next++]
+      if (useFound.getState().owner !== owner) return
+      await pruneBatch(owner, batch)
     }
-    const gone = deletedRows(mine, deletions)
-    if (gone.length === 0 || useFound.getState().owner !== owner) continue
-    dropRows(gone)
   }
+  await Promise.all(Array.from({ length: Math.min(DELETION_ASKS_AT_ONCE, batches.length) }, work))
+}
+
+/** One request's worth of pruneDeletions. */
+async function pruneBatch(owner: string, batch: readonly FoundBag[]): Promise<void> {
+  const authors = [...new Set(batch.map((r) => r.outer.pubkey))]
+  let deletions: NostrEvent[]
+  try {
+    deletions = await query({ kinds: [5], authors, '#a': batch.map((r) => `${HIDDEN_KIND}:${r.outer.pubkey}:${lookupOf(r.outer) ?? ''}`) })
+    deletions = deletions.concat(await query({ kinds: [5], authors, '#e': batch.map((r) => r.outer.id) }))
+  } catch {
+    return
+  }
+  const gone = deletedRows([...batch], deletions)
+  if (gone.length === 0 || useFound.getState().owner !== owner) return
+  dropRows(gone)
 }
 
 /** Remove rows and the finds that came only from them. */
@@ -232,6 +256,11 @@ export const useFound = create<FoundState>((set, get) => ({
     if (!watching) {
       watching = true
       setFoundSink(remember)
+      // What a scan was told is deleted leaves storage too, not only the screen.
+      setDeletionSink((deletions) => {
+        const gone = deletedRows([...rows.values()], [...deletions])
+        if (gone.length > 0) dropRows(gone)
+      })
       // Another identity: its finds, and none of the last one's.
       useCyberspace.subscribe((s, prev) => {
         if (s.identity.pubkey === prev.identity.pubkey) return
@@ -314,6 +343,9 @@ export function flushFound(): Promise<void> { return writes }
 
 /** For tests: the loaded rows. */
 export function loadedRows(): FoundBag[] { return [...rows.values()] }
+
+/** For tests: ask about the deletions of these rows as a load does. */
+export function pruneDeletionsForTests(owner: string, list: FoundBag[]): Promise<void> { return pruneDeletions(owner, list) }
 
 /** For tests: run the budget at a given size. */
 export async function enforceBudgetForTests(budget: number): Promise<void> {

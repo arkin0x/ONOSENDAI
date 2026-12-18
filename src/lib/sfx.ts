@@ -45,13 +45,17 @@
  *     sound effect is as quiet as the message chime;
  *   - the same sound did not play within its gap (SFX_GAP_MS), so a run of
  *     quick bounces sounds as a run, not a pile.
- * The browser holds sound back until the page is touched; WALK is walked by
- * keys and taps, so by the first bounce it nearly always has been. Where it
- * is still held back, this asks for it (wantSound) and sounds only if it is
- * let out at once: a boing that came late would land after the bounce.
+ * The browser holds sound back until the page is touched, and again after a
+ * quiet spell ('suspended', or 'interrupted' on iOS Safari). Where it is held
+ * back, this asks for it (wantSound, for the first unlock) and the sound
+ * waits for the context to run (lib/audioWake whenRunning): it plays the
+ * moment it does, unless that is more than SFX_LATE_MS after it was asked
+ * for, when a boing would land after the bounce (owner, 2026-12-18: the
+ * first sound after a quiet spell was lost; it waited only 80 ms).
  */
 
 import { audioContext, wantSound } from './audioContext'
+import { SFX_LATE_MS, whenRunning } from './audioWake'
 import { onceEvery } from './buzz'
 import { isBroadcast } from './tv/broadcast'
 import { tvIsOn } from '../store/tvOn'
@@ -73,9 +77,6 @@ export const SFX_GAP_MS: Record<SfxName, number> = {
   bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
 }
-
-/** How long a held-back context may take to be let out and still sound, ms. */
-const LATE_MS = 80
 
 /** The loudest a bounce gets: about the message chime's (lib/chime.ts, 0.08). */
 const BOUNCE_PEAK = 0.07
@@ -215,16 +216,9 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
     const ac = audioContext()
     if (!ac) return false
     const voice = VOICES[name]
-    if (ac.state === 'running') {
-      voice(ac, ac.currentTime, strength)
-      return true
-    }
-    // Held back: ask for sound (the next tap lets it out), and sound now only if it comes at once.
-    wantSound()
-    void ac.resume().then(() => {
-      if (ac.state === 'running' && performance.now() - now <= LATE_MS) voice(ac, ac.currentTime, strength)
-    }, () => { /* still held back */ })
-    return true
+    // Held back: ask for sound (the first unlock waits for a tap); the sound waits for the context, never lost.
+    if (ac.state !== 'running') wantSound()
+    return whenRunning(ac, (c, t0) => voice(c, t0, strength), { lateMs: SFX_LATE_MS, now, still: sfxAllowed })
   } catch {
     return false
   }

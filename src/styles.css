@@ -9954,6 +9954,13 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .portalbar__enter:hover,
 .portalbar__make:hover { background: linear-gradient(135deg, #a6f7ff 0%, #d0b2ff 100%); }
+/* USE's Y (hud/portalKey.ts), black over the light gradient as PLACE's E is over the green: beside the word, inside the
+   button's own 84 by 34, so the card never grows for it. Hidden where there is no keyboard to press it with. */
+.portalbar__enter { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.portalbar__enter .terrain-key { display: inline-block; padding: 0 3px; border: 1px solid rgba(255, 255, 255, 0.45); border-radius: 3px; background: #000; color: #fff; font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
+@media (hover: none), (pointer: coarse) {
+  .portalbar__enter .terrain-key--desktop { display: none; }
+}
 .portalbar__close { flex: none; }
 /* ROOM (hud/RoomChip.tsx): one line and one height, the house chamfer in the
    red of a lock (scene/DoorRooms ROOM_RED), white words over the scene. SHOW
@@ -17470,8 +17477,23 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (min-width: 1101px) {
   .terrain-held { --held: 180px; }
 }
-/* The swarm pod's launch panel (terrain/HeldLaunchPanel.tsx) is placed by script, in the free space over the hotbar's
-   right end, clear of every control (lib/swarm/panelPlace.ts); this is only where it starts. */
+/* The swarm pod's launch panel (terrain/HeldLaunchPanel.tsx), held as the Compiler is: a canvas the whole screen wide,
+   reaching a little past every edge (HeldLaunchPanel.tsx POD_BLEED), under every control; the panel's place in it is
+   one pose, the same at every size (lib/swarm/panelPose.ts). The carried block's hiding rules (.terrain-held) hold. It
+   breathes at rest and bobs with a walk, as the hammer does: the page's own motion, so a still panel draws no frames. */
+.terrain-held.terrain-held--pod {
+  inset: -16px;
+  width: auto;
+  height: auto;
+  perspective: none;
+  overflow: hidden;
+}
+.terrain-held-pod__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
+.terrain-held--pod.is-walking .terrain-held-pod__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
+.terrain-held--pod.is-holding .terrain-held-pod__sway { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .terrain-held--pod .terrain-held-pod__sway { animation: none; }
+}
 .terrain-held__dip { width: 100%; height: 100%; transform-style: preserve-3d; }
 .terrain-held__dip.is-dipping { animation: terrain-held-dip 220ms ease-out; }
 /* The same dip under a second name, so the next starts again without the cube being made again (TerrainView HeldBlock). */
@@ -17988,13 +18010,19 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__tbgrid div { padding: 5px 9px; border-bottom: 1px solid rgba(234, 246, 255, 0.3); overflow-wrap: anywhere; }
 .bp-ex__tbgrid div:nth-child(odd) { border-right: 1px solid rgba(234, 246, 255, 0.3); }
 .bp-ex__tbgrid div:nth-last-child(-n + 2) { border-bottom: 0; }
-/* The scroll hint: touch screens only, until the first swipe (the component drops it). */
-.bp-ex__hint { position: absolute; right: 10px; top: 55%; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); pointer-events: none; }
+/* The ›: touch screens only, while the strip has more to the right; a press moves it on (the component drops it at the end). */
+.bp-ex__hint { position: absolute; right: 10px; top: 55%; width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; background: rgba(5, 12, 24, 0.85); border: 1px solid var(--bp-cyan); color: var(--bp-cyan); box-shadow: 0 0 14px rgba(0, 229, 255, 0.3); touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.bp-ex__hint::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) {
   .bp-ex__hint { animation: bp-ex-nudge 1.1s ease-in-out infinite; }
   .bp-ex__smoke { animation: bp-ex-drift 14s linear infinite; }
 }
 @keyframes bp-ex-nudge { 50% { transform: translateX(6px); } }
+/* Once the strip has moved, the › sits still: the swipe has been found. */
+.bp-ex__hint.is-still { animation: none; }
+/* A mouse dragging the strip (ExamineSheet useMousePan) selects no text, and never lifts a copy of a picture. */
+.bp-ex__wrap.is-panning, .bp-ex__wrap.is-panning * { -webkit-user-select: none; user-select: none; }
+.bp-ex__wrap img { -webkit-user-drag: none; }
 @keyframes bp-ex-drift { 0% { background-position: 0% 0%, 100% 100%, 0 0; } 50% { background-position: 100% 60%, 0% 30%, 0 0; } 100% { background-position: 0% 0%, 100% 100%, 0 0; } }
 @media (max-width: 520px) {
   .bp-ex { padding: 8px; }
@@ -18416,6 +18444,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   overflow-wrap: anywhere;
 }
 .bp-items__take { display: inline-flex; align-items: center; gap: 4px; }
+/* PIN and UNPIN, lucide's pin beside the word as TAKE's icon (store/pinnedBlueprint.ts), one width for both, so a press
+   never reflows the row's actions. */
+.bp-items__pin { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 64px; }
 /* Each part of the summary keeps its label with its words when the line wraps. */
 .bp-items__set b { font-weight: 400; font-size: 8.5px; letter-spacing: 0.1em; color: rgba(127, 240, 255, 0.9); }
 /* A row's actions on a wide screen: on the row itself, under the words, no ACTIONS button. */
@@ -20098,7 +20129,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */
-.presence--drop, .nowplaying__drop, .flarelist {
+.presence--drop, .nowplaying__drop, .flarelist, .auroralist {
   position: absolute;
   /* Under the whole row, wrapped or not (the row is its containing block). */
   top: calc(100% + 6px);
@@ -20139,6 +20170,100 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --chamfer: 3px;
   background: var(--flare, var(--fg));
 }
+/* ---------- The Aurora (hud/AuroraChip.tsx; DECK-0010 §8.8, owner 2026-12-16) ----------
+ * The chip: a Sparkles in the colour of the Aurora you see, its glow rising and falling over seven seconds; still
+ * under reduced motion. The list: the flare list's plate and rows, each with a swatch of its colour; yours with COLOR
+ * and PICK UP, the others with a switch and a mute mark that opens MUTE and BLOCK. The picker: the sky as it will
+ * look, eight colours, a hue rail and SET. */
+.statchip--aurora { gap: 4px; }
+.aurora-mark {
+  display: inline-flex;
+  color: var(--aurora, #fff);
+  filter: drop-shadow(0 0 2px var(--aurora, #fff));
+  animation: aurora-mark-glow 7s ease-in-out infinite;
+}
+@keyframes aurora-mark-glow {
+  0%, 100% { filter: drop-shadow(0 0 1px var(--aurora, #fff)); opacity: 0.86; }
+  50% { filter: drop-shadow(0 0 5px var(--aurora, #fff)); opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .aurora-mark { animation: none; filter: drop-shadow(0 0 3px var(--aurora, #fff)); opacity: 1; }
+}
+.auroralist { width: min(280px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px))); }
+.auroralist .presence__list { margin-top: 4px; max-height: min(220px, 36vh); }
+.auroralist__row { gap: 8px; flex-wrap: wrap; min-height: 32px; }
+.auroralist__row.is-off .auroralist__swatch, .auroralist__row.is-muted .auroralist__swatch { opacity: 0.35; }
+.auroralist__row.is-muted .auroralist__name { color: var(--dim); }
+.auroralist__name { flex: 1 1 auto; min-width: 0; }
+.auroralist__swatch {
+  flex: none; width: 10px; height: 10px;
+  --chamfer: 3px;
+  background: var(--aurora, var(--fg));
+  box-shadow: 0 0 6px var(--aurora, transparent);
+}
+.auroralist__acts { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+.auroralist__act {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: 28px; height: 28px; padding: 0 4px;
+  border: 0; background: none; color: var(--fg); font: inherit; font-size: 10px; font-weight: 700; letter-spacing: 0.06em;
+  cursor: pointer; opacity: 0.85;
+}
+.auroralist__act:hover, .auroralist__act:focus-visible, .auroralist__act.is-on { opacity: 1; color: var(--accent, #00e5ff); }
+.auroralist__act:disabled { opacity: 0.4; cursor: default; }
+.auroralist__switch { transform: scale(0.85); }
+.auroralist__ask { flex: 1 0 100%; display: flex; justify-content: flex-end; gap: 6px; padding: 2px 0 4px; }
+.auroralist__choice {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 10px;
+  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  border: 0; background: none; color: var(--fg); font: inherit; font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; cursor: pointer;
+}
+.auroralist__choice--danger { --border-c: rgba(255, 79, 123, 0.75); color: #ff8aa6; }
+.auroralist__choice:disabled { opacity: 0.5; cursor: default; }
+.auroralist__refusal, .aurorapick__refusal { flex: 1 0 100%; font-size: 10.5px; color: #ffb547; }
+.aurorapick { display: flex; flex-direction: column; gap: 10px; padding: 8px 10px 10px; }
+/* The sky as it will look: the colour as drawn at its brightest, to black at the horizon. */
+.aurorapick__sky {
+  height: 54px; --chamfer: 6px;
+  background: linear-gradient(to bottom, var(--sky) 0%, var(--sky) 18%, #000 100%);
+}
+.aurorapick__swatches { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; }
+.aurorapick__swatch {
+  aspect-ratio: 1; min-height: 22px; --chamfer: 4px;
+  border: 0; padding: 0; cursor: pointer;
+  background: var(--swatch);
+  opacity: 0.8;
+}
+.aurorapick__swatch.is-on { opacity: 1; outline: 2px solid #fff; outline-offset: -2px; box-shadow: 0 0 8px var(--swatch); }
+.aurorapick__hue {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 14px; margin: 0; background: transparent; cursor: pointer;
+}
+.aurorapick__hue::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(to right, #ff1f1f, #ffd21f, #45ff1f, #1fffd2, #1f45ff, #d21fff, #ff1f1f);
+}
+.aurorapick__hue::-moz-range-track {
+  height: 6px;
+  background: linear-gradient(to right, #ff1f1f, #ffd21f, #45ff1f, #1fffd2, #1f45ff, #d21fff, #ff1f1f);
+}
+.aurorapick__hue::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none;
+  width: 10px; height: 16px; margin-top: -5px;
+  border-radius: 0; background: var(--swatch); border: 2px solid #fff;
+}
+.aurorapick__hue::-moz-range-thumb { width: 10px; height: 16px; border-radius: 0; background: var(--swatch); border: 2px solid #fff; }
+.aurorapick__acts { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.aurorapick__hex { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10.5px; letter-spacing: 0.06em; color: var(--dim); }
+.aurorapick__set {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-width: 72px; height: 30px; padding: 0 12px;
+  --chamfer: 6px; --fill: var(--hudplate-fill); --border-c: var(--accent, #00e5ff);
+  border: 0; background: none; color: #fff; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; cursor: pointer;
+}
+.aurorapick__set:disabled { --border-c: var(--hudplate-line); color: var(--dim); cursor: default; }
+.aurorapick__wait { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; }
+
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
 .statchip__clock { font-size: 10px; min-width: 4ch; opacity: 0.9; }
@@ -20537,12 +20662,20 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .terraindock__btn--star { grid-column: 3; color: var(--accent, #00e5ff); }
 /* Gold only while the chunk you are in or the gibson you stand on is saved (owner, 2026-12-03). */
 .terraindock__btn--star.is-saved { color: #ffd84d; }
-.terraindock__cell--stop { grid-column: 6; display: block; height: var(--dock-row); }
+/* STOP in column 5, so column 6 is the pinned blueprint's (DockPinned): neither moves when the other comes or goes. */
+.terraindock__cell--stop { grid-column: 5; display: block; height: var(--dock-row); }
 .terraindock__btn--stop { width: 100%; flex-direction: column; gap: 2px; font-size: 7px; letter-spacing: 0.1em; color: #ffb020; --border-c: rgba(255, 176, 32, 0.7); }
 /* Green in MAIN's row and VIEW's alike (owner, 2026-12-07): VIEW's row is not inside .terrainview, whose --terrain left
    it white there, so the root's TERRAIN colour. */
 .terraindock__btn--bag { grid-column: 7; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
 .terraindock__btn--view { grid-column: 8 / span 2; }
+/* The pinned blueprint (`), just left of BAG, only while one is pinned (TerrainDock.tsx DockPinned; owner, 2026-12-17),
+   in BAG's mint. Column 6 is its own: MAIN's STOP and VIEW's STOP and RESET stand in column 5, pin or no pin, so
+   nothing moves when the pin comes or goes. */
+.terraindock__btn--pinned { grid-column: 6; color: var(--terrain-mode); --border-c: rgba(var(--terrain-mode-rgb), 0.5); }
+/* One row, always: STOP's cell in column 5 lies over the empty cells of columns 4 and 5 (DockBack), and without a row of
+   its own the grid would open a second row for one of them, dropping the row's right end (measured: BAG fell 44px). */
+.terraindock > * { grid-row: 1; }
 /* GO: MAIN's mode button says the mode you are in, lit in TERRAIN's mint as DOWN's GRAVITY face is (owner, 2026-12-11:
    "while in GO mode the VIEW button was supposed to be GO with an appropriate icon that is not footsteps. probably a
    person silhouette. and green, like the gravity on button color"), as VIEW's own is lit in VIEW's yellow there. */
@@ -20794,8 +20927,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .app .touchops.touchops--viewdock > .touchops__commit { grid-column: 8 / span 2; grid-row: 1; }
 /* RECALL in MAIN's STOP column, so MAIN's BAG keeps column 7 in VIEW too (owner, 2026-12-05: "view mode needs the bag
-   button too"; TouchControls.tsx). */
-.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 6; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
+   button too"; TouchControls.tsx), and column 6 is the pinned blueprint's (TerrainDock.tsx DockPinned). */
+.app .touchops.touchops--viewdock > .touchops__cancel { grid-column: 5; grid-row: 1; min-width: 0; padding: 0; display: flex; align-items: center; justify-content: center; }
 /* Its word for a screen reader only: the icon and the key show (TouchControls.tsx). */
 .touchops__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Hidden in its place over the placing cards: VIEW with a placement lined up, RECALL with the cursor on you
@@ -21974,10 +22107,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .instruments:has(.explorer__chiprow ~ .explorer__body, .presence--drop, .nowplaying__drop, .livechip__drop, .hudnotices__rest, .linescrub .explorer__body, .bits__grid) { visibility: hidden; }
 /* The flare list (hud/FlareChip.tsx) as any other: open, the rest hidden; another open, the flare chip with the rest. */
 .instruments:has(.flarelist) { visibility: hidden; }
+/* The Aurora list (hud/AuroraChip.tsx) the same way. */
+.instruments:has(.auroralist) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
+.instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,
@@ -22146,7 +22282,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    panel. under it should be the hotbar. left and right should be move and jump/down respectively. in VIEW mode the only
    difference will be no movement controls"; and "maybe the hide overlay should go center above the hotbar and slightly
    shorter ... then the reticle wont be fighting for space").
-   A touch screen only (hud/DeployBar.tsx deploybar--placing). From the bottom: the hotbar where the bottom row stood,
+   Every screen, a desktop with a mouse too (owner, 2026-12-18: "look at how it was and restore it"), but a short one on
+   its side (hud/DeployBar.tsx deploybar--placing). From the bottom: the hotbar where the bottom row stood,
    the cards centred over it at its width, 8px up, and over their top right corner BAG and VIEW (PlacingTop). MAIN keeps
    the stick on the left and JUMP and DOWN on the right where they always stand, beside the cards when the screen is
    wide enough; SMASH, SURVEY and PLACE stand down. VIEW has no stick. */
@@ -22167,7 +22304,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
   display: none !important;
 }
-/* BAG's key is a desktop's: no stray I on a finger's row. */
+/* BAG's key printed nowhere over the cards: that row carries no key hints, a desktop's as a finger's. */
 .deploybar__over .terrain-key { display: none; }
 .app .deploybar.deploybar--placing {
   left: 50%;
@@ -22209,7 +22346,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   column-gap: 8px;
   row-gap: 7px;
 }
-/* (Over VIEW's own head layout on a wide touch screen, "The cards keep their phone layout" above.) */
+/* (Over VIEW's own head layout on a wide screen, "The cards keep their phone layout" above.) */
 .app .deploybar.deploybar--placing .deploybar__head { display: contents; }
 /* The cards' compact face in GO as in VIEW: the track is the container their height is read from (above, "A card
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
@@ -22225,7 +22362,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar--placing .deploybar__deploy { flex-direction: column; padding: 0 4px; letter-spacing: 0.16em; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 /* HOSAKA's yes in the same column: its price and its wait may take two lines each, never cut off. */
 .deploybar--placing .deploybar__cancel.deploybar__yes { padding: 0 4px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
-/* The categories stay small icon buttons along the top on a touch screen 900px wide or more too, in GO as VIEW's row
+/* The categories stay small icon buttons along the top on a screen 900px wide or more too, in GO as VIEW's row
    already has them (owner, 2026-12-11: "Keep the place card categories as small icon buttons along the top, that
    worked well"): never the wide pager's two columns of names beside the cards. */
 @media (min-width: 900px) {
@@ -22233,7 +22370,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .app .deploybar--placing .dcards__pager { display: flex; align-items: center; gap: 0; height: 28px; overflow-x: auto; overflow-y: hidden; }
   .app .deploybar--placing .dcards__tile { width: 32px; height: 40px; margin: -6px 0; display: grid; place-items: center; }
   .app .deploybar--placing .dcards__tile:first-child { width: 30px; justify-items: start; }
-  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; padding: 0; }
+  /* Each icon centred in its button (owner, 2026-12-17: "they are to the left. they need to be centered"): the wide
+     pager's flex-start, above, would put the face's one grid column at its left edge. */
+  .app .deploybar--placing .dcards__face { width: 28px; height: 28px; display: grid; place-items: center; place-content: center; padding: 0; }
   .app .deploybar--placing .dcards__tile-name { display: none; }
   .app .deploybar--placing .dcards__dot { top: 3px; right: 3px; }
   .app .deploybar--placing .dcards__sep { height: 22px; padding: 0 3px 0 6px; box-shadow: inset 1px 0 0 rgba(0, 229, 255, 0.25); }
@@ -22354,9 +22493,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */
-/* The Swarm Pod's slot and tile: the remote, a picture drawn once from its own model (assets/swarm-pod.png; owner,
-   2026-12-17), as the Quarry Charge's and the Compiler's are. */
+/* The Swarm Pod's slot and tile: the Hex Hive launcher, a picture drawn once from the pod's own model
+   (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */
 .terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+/* The Aurora's slot and bag tile (store/useAuroras.ts): its Sparkles, glowing a little in the night's violet. */
+.terrain-slot__aurora, .terrain-kind__aurora { display: inline-flex; color: #b9b2ff; filter: drop-shadow(0 0 4px rgba(90, 76, 255, 0.85)); pointer-events: none; }
 .slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
 .terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
 .terrain-slot--quarry.is-out .terrain-slot__pod-art,

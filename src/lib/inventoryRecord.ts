@@ -77,7 +77,7 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
 
@@ -96,6 +96,8 @@ export const COMPILER = 'compiler'
 export const SWARM_POD = 'swarm_pod'
 /** Missiles, as an item: 10 a compile, 1 a launch. A preview's test missiles are never counted. */
 export const MISSILE = 'missile'
+/** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
+export const AURORA = 'aurora'
 
 /** One device's own numbers. Only that device ever raises them. */
 export interface DeviceInventory {
@@ -391,6 +393,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
+  note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
   return out
@@ -449,6 +452,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   // The swarm pod once any device made it (joining the bar the first time, terrainDb.ts withPod), and its missiles.
   if (r.tools[SWARM_POD] !== undefined && out.pod !== 'made') out = withPod(out, 'made')
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
+  // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
+  if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
   // Beacon flares, by colour, as the totals say.
   const flares: Record<number, number> = {}
   for (const k of Object.keys(totals)) {
@@ -481,6 +486,10 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
     }
     if (k === MISSILE) {
       out = withMissiles(out, heldOf(totals, MISSILE))
+      continue
+    }
+    if (k === AURORA) {
+      out = withAuroras(out, heldOf(totals, AURORA))
       continue
     }
     const fb = flareItemBlock(k)

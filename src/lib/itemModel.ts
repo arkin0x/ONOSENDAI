@@ -26,6 +26,21 @@
  * the walls of the region its bag is sealed to, as a shard is. Nothing
  * else limits it.
  *
+ * An item may carry the object it wears instead of naming it, in a `look`
+ * tag, as a chest carries its look (DECK-0004 §2.5, §3.6):
+ *
+ *   ["look", "<SNO object payload, as a JSON string>"]
+ *
+ * inline up to MAX_LOOK_BYTES (lib/looks.ts), or, larger, as a sealed look:
+ * its own hidden object sealed with the key of the bag that holds the item,
+ * named from the tag by a one-placement wrapper (lib/sealedLooks.ts). Only a
+ * tag of exactly two elements counts (an item has no open look), the first
+ * of them, and when one counts the item's `model` is never read, not even
+ * when the look fails or its sealed look cannot be had: every reader draws
+ * the same thing. A look is placed, posed, cut and treated for walkers
+ * exactly as a model is; none of a chest look's own rules (its `up` and
+ * `spin`, its `origin` cut, its walls) apply to an item's.
+ *
  * Pure: the drawing lives in scene/ItemModel.tsx and the fetch in
  * hooks/useItemModel.ts.
  */
@@ -43,6 +58,9 @@ export const ANIMATE_TAG = 'animate'
 export type ItemAnimation = 'bob' | 'spin-y' | 'spin-x'
 /** Every motion, in the order a tag lists them and the composer shows them. */
 export const ANIMATIONS: readonly ItemAnimation[] = ['bob', 'spin-y', 'spin-x']
+
+/** The tag that carries an item's own object (DECK-0004 §2.5): lib/looks.ts LOOK_TAG, said here so this file stays pure. */
+export const ITEM_LOOK_TAG = 'look'
 
 /** A model an item wears: a SNO object's address, and where it was seen. */
 export interface ItemModelRef {
@@ -89,6 +107,21 @@ export function modelOf(tags: readonly unknown[]): ItemModelRef | null {
 }
 
 /**
+ * The look an item carries, by the shape of its tags alone (DECK-0004 §2.5):
+ * the payload of the first `look` tag of exactly two elements whose second is
+ * a string, or null. A `look` tag with a third element never counts on an
+ * item, whatever it says. Whether the payload reads is asked only when it is
+ * drawn (lib/looks.ts lookTagsOf): one that fails is no look, never a fall
+ * back to a later tag or to the item's `model`.
+ */
+export function itemLookOf(tags: readonly unknown[]): string | null {
+  for (const t of tags) {
+    if (Array.isArray(t) && t.length === 2 && t[0] === ITEM_LOOK_TAG && typeof t[1] === 'string') return t[1]
+  }
+  return null
+}
+
+/**
  * The motions an item's tags list, in ANIMATIONS order, each once. Every
  * `animate` tag counts, so a writer that split them across two is read the
  * same; a name this client does not know is skipped.
@@ -114,6 +147,58 @@ export function modelTags(model: ItemModelRef | undefined, animation: readonly I
   const moves = ANIMATIONS.filter((a) => animation?.includes(a))
   if (moves.length > 0) tags.push([ANIMATE_TAG, ...moves])
   return tags
+}
+
+/**
+ * The tags that carry an item's look and its motions (DECK-0004 §2.5), or
+ * none for an empty look. Never with a `model`: an item carries one or the
+ * other (wornTags).
+ */
+export function itemLookTags(look: string | undefined, animation: readonly ItemAnimation[] | undefined): string[][] {
+  if (!look) return []
+  const tags: string[][] = [[ITEM_LOOK_TAG, look]]
+  const moves = ANIMATIONS.filter((a) => animation?.includes(a))
+  if (moves.length > 0) tags.push([ANIMATE_TAG, ...moves])
+  return tags
+}
+
+/** What an item wears as it goes out: its look when it carries one, else its model, never both (DECK-0004 §2.5, A model or a look). */
+export function wornTags(item: { model?: ItemModelRef; look?: string; animation?: readonly ItemAnimation[] }): string[][] {
+  return item.look ? itemLookTags(item.look, item.animation) : modelTags(item.model, item.animation)
+}
+
+/**
+ * A look an item wears, ready to read (hooks/useItemModel): its payload as
+ * the tag carries it, the pubkey whose carried objects count and whose sealed
+ * look it honours (the item's verified signer, else none, DECK-0003 §1.10),
+ * and the key of the bag that holds it (of the bag holding the outermost
+ * chest, for an item in a chest), which opens a sealed look. Without a key a
+ * sealed look is not read at all.
+ */
+export interface ItemLookRef {
+  look: string
+  author: string | null
+  keyHex?: string
+}
+
+/** What an item wears: a model by address, or a look it carries. */
+export type ItemWear = ItemModelRef | ItemLookRef
+
+/** Whether what an item wears is a look it carries. */
+export function isLookWear(w: ItemWear): w is ItemLookRef {
+  return typeof (w as ItemLookRef).look === 'string'
+}
+
+/** What a key (or any item) wears, or null: its look when it carries one, never its model then; else its model. */
+export function wearOf(item: { model?: ItemModelRef; look?: string } | null | undefined, author: string | null, keyHex?: string): ItemWear | null {
+  if (!item) return null
+  if (item.look) return { look: item.look, author, ...(keyHex ? { keyHex } : {}) }
+  return item.model ?? null
+}
+
+/** Whether an item wears anything: a model or a look. */
+export function wearsSomething(item: { model?: ItemModelRef; look?: string } | null | undefined): boolean {
+  return !!item && (!!item.look || !!item.model)
 }
 
 // ---- motion -------------------------------------------------------------

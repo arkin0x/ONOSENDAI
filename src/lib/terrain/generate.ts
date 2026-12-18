@@ -1,6 +1,7 @@
 /**
  * generate.ts - the ground of one chunk, from public facts only: DECK-0009
- * (Blocks, draft, cyberspace PR #122) §3, revisions 2, 3 and 4: revision 1 ported
+ * (Blocks, cyberspace decks/DECK-0009-blocks.md; first drafted in PR #122,
+ * revision 5 merged in #149 at master 65481cc) §3, revisions 2 to 5: revision 1 ported
  * from its reference code (decks/blocks-reference.mjs) and checked against
  * its test vectors (lib/__tests__/terrainGenerate.test.ts), with the rock
  * and features of 2026-11-24 on top, so every client draws the same block in
@@ -44,6 +45,16 @@
  *   either end of K, gates and holds the rare block instead of its
  *   costliest. Every other cell is revision 3's. Revisions 2 and 3 are both
  *   frozen now (layers on relays name them).
+ * - Revision 5 (the owner's rulings of 2026-12-16 on the edge bias,
+ *   cyberspace #149) is
+ *   revision 4 with two placements changed, each a weighted draw
+ *   (pickCell) in which a cell on the chunk's outer layer weighs half as
+ *   much as any other: a rare block lies on a drawn rock cell of any of the
+ *   tied most extreme cubes, not the first rock of the first one; and a
+ *   Glowcore vein draws its cube among the tied costliest cubes, then each
+ *   try's start in it. Gates, chances, thresholds, sizes and the vein walk
+ *   are revision 4's, so every other cell is revision 4's. Revision 4 is
+ *   frozen too (written since #1258).
  *
  * Every value that decides a block is an integer below 2^53. Block ids are
  * the DECK's registry, which is the previews' block set (blocks.ts).
@@ -53,11 +64,11 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { deriveRegionN } from 'cyberspace-core'
 import { CELLS, fastCoordBytes, idx, type ChunkBase } from './coords'
 
-/** The ground revisions this client makes (DECK-0009 §3.10): 2 and 3 (frozen) and 4. */
-export type GroundRevision = 2 | 3 | 4
-export const GROUND_REVISIONS: readonly GroundRevision[] = [2, 3, 4]
+/** The ground revisions this client makes (DECK-0009 §3.10): 2, 3 and 4 (frozen) and 5. */
+export type GroundRevision = 2 | 3 | 4 | 5
+export const GROUND_REVISIONS: readonly GroundRevision[] = [2, 3, 4, 5]
 /** Whether a `ground` value names a revision this client makes. */
-export const isGroundRevision = (v: unknown): v is GroundRevision => v === 2 || v === 3 || v === 4
+export const isGroundRevision = (v: unknown): v is GroundRevision => v === 2 || v === 3 || v === 4 || v === 5
 
 const enc = new TextEncoder()
 const TERRAIN_DOMAIN = enc.encode('CYBERSPACE_TERRAIN_K_V2')
@@ -161,7 +172,7 @@ export const FEATURES_R3 = {
   cinder: { t: 1803886264, minK: 0 }, // 0.42 of chunks that are not volcanic
 } as const satisfies Features
 
-/** A revision's feature rolls: revision 4 changes only the rare band, so its features are revision 3's. */
+/** A revision's feature rolls: revisions 4 and 5 keep revision 3's rolls (5 changes only where Glowcore starts). */
 export const featuresOf = (revision: GroundRevision): Features => (revision >= 3 ? FEATURES_R3 : FEATURES)
 
 /**
@@ -193,15 +204,29 @@ export const RARE_TARGET: Readonly<Record<number, number>> = {
   [B.VOIDPEARL]: 1 / 500, [B.AURORIC]: 1 / 1000, [B.CHRONITE]: 1 / 2000, [B.GIBSONITE]: 1 / 3000, [B.SINGULARITY]: 1 / 5000, [B.RELIC]: 1 / 7500, [B.GENESIS]: 1 / 10000,
 }
 
-/** Hardness (DECK-0009 §3.9, revision 4): how far a cube's K is from 8, the middle of its range, 0 to 8. */
+/** Hardness (DECK-0009 §3.9, revisions 4 and 5): how far a cube's K is from 8, the middle of its range, 0 to 8. */
 export const hardness = (k: number): number => Math.abs(k - 8)
 
 /**
  * Whether a revision reads hardness folded, |K - 8| at either end of K
- * (revision 4), rather than K itself (revisions 2 and 3): what gates its
- * rare band, and what its survey card shows as hardness.
+ * (revisions 4 and 5), rather than K itself (revisions 2 and 3): what gates
+ * its rare band, and what its survey card shows as hardness.
  */
-export const hardnessFolded = (revision: GroundRevision): boolean => revision === 4
+export const hardnessFolded = (revision: GroundRevision): boolean => revision >= 4
+
+/**
+ * Revision 5's draw over tied cubes (DECK-0009 §3.9, the owner's rulings of
+ * 2026-12-16): a cell on the chunk's outer layer (a local coordinate of 0
+ * or 31) weighs OUTER_WEIGHT_R5 and any other INNER_WEIGHT_R5, so a rare
+ * block or a Glowcore start can still lie on the wall, half as often.
+ */
+export const OUTER_WEIGHT_R5 = 1
+export const INNER_WEIGHT_R5 = 2
+/** Whether a cell (idx order) is on the chunk's outer layer: one of its local coordinates is 0 or 31. */
+export const onOuterLayer = (o: number): boolean => {
+  const x = o & 31, z = (o >> 5) & 31, y = o >> 10
+  return x === 0 || x === 31 || y === 0 || y === 31 || z === 0 || z === 31
+}
 
 /**
  * Revision 4's rare band, the owner's doubling curve (2026-12-06): average
@@ -230,7 +255,7 @@ export const rareOneInR4 = (id: number): number => Math.ceil(SURVEYS_PER_HOUR * 
 export const RARE_TARGET_R4: Readonly<Record<number, number>> = Object.fromEntries(Object.keys(RARE_HOURS_R4).map((id) => [id, 1 / rareOneInR4(Number(id))]))
 
 /** The rare band's targets at a revision. */
-export const rareTargetOf = (revision: GroundRevision): Readonly<Record<number, number>> => (revision === 4 ? RARE_TARGET_R4 : RARE_TARGET)
+export const rareTargetOf = (revision: GroundRevision): Readonly<Record<number, number>> => (revision >= 4 ? RARE_TARGET_R4 : RARE_TARGET)
 
 /**
  * The share of chunks whose most extreme cube has a hardness of at least h
@@ -493,8 +518,8 @@ export const RARE_ODDS_R4: ReadonlyArray<readonly [number, number, number]> = [
   [B.SINGULARITY, 5, 55541974], [B.RELIC, 5, 27565276], [B.GENESIS, 6, 52056572],
 ]
 
-/** A revision's rare band. Its second column is a least K (revisions 2 and 3) or a least hardness (revision 4). */
-export const rareOddsOf = (revision: GroundRevision): ReadonlyArray<readonly [number, number, number]> => (revision === 4 ? RARE_ODDS_R4 : RARE_ODDS)
+/** A revision's rare band. Its second column is a least K (revisions 2 and 3) or a least hardness (revisions 4 and 5, which share the table). */
+export const rareOddsOf = (revision: GroundRevision): ReadonlyArray<readonly [number, number, number]> => (revision >= 4 ? RARE_ODDS_R4 : RARE_ODDS)
 
 /** Bytes of the chunk's feature stream after its fine stream, read in order. */
 export const FEATURE_BYTES = 8192
@@ -581,6 +606,48 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
     return -1
   }
   const rockInCostliest = (): number => rockInCube(maxCube)
+  // Revision 5: a weighted draw among every cell, in idx order, that lies in a cube `inCube` accepts (cube index
+  // cx + 4 (cz + 4 cy)) and passes `accept`, a cell on the outer layer weighing OUTER_WEIGHT_R5 and any other
+  // INNER_WEIGHT_R5. One u32 is read first, whatever the candidates; with none the answer is -1. r = u32 mod the total
+  // weight; the answer is the first candidate whose weight is greater than r, taking each passed candidate's weight off r.
+  const cubeOfCell = (o: number): number => ((o & 31) >> 3) + 4 * ((((o >> 5) & 31) >> 3) + 4 * ((o >> 10) >> 3))
+  const kOfCube = (c: number): number => L.K[(c & 3) + 5 * (((c >> 2) & 3) + 5 * (c >> 4))]
+  // Cheap form, same answer: `inCube` is asked once per cube, a row's 8 cells of a cube it rejects are skipped together,
+  // and one pass in idx order keeps the candidates and their weights, so the walk to the answer runs over them only.
+  // The buffers are made on the first draw and reused (a draw only ever reads its own candidates).
+  let candCells: Uint16Array | null = null, candWeights: Uint8Array | null = null
+  const cubeIn = new Uint8Array(64)
+  const pickCell = (inCube: (c: number) => boolean, accept: (o: number) => boolean): number => {
+    const r = draws.u32()
+    for (let c = 0; c < 64; c++) cubeIn[c] = inCube(c) ? 1 : 0
+    candCells ??= new Uint16Array(CELLS)
+    candWeights ??= new Uint8Array(CELLS)
+    let n = 0, total = 0
+    for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) {
+      const row = (y << 10) | (z << 5), rowOuter = y === 0 || y === 31 || z === 0 || z === 31
+      const rowCubes = 4 * ((z >> 3) + 4 * (y >> 3))
+      for (let cx = 0; cx < 4; cx++) {
+        if (!cubeIn[cx + rowCubes]) continue
+        for (let x = 8 * cx; x < 8 * cx + 8; x++) {
+          const o = row | x
+          if (!accept(o)) continue
+          const w = rowOuter || x === 0 || x === 31 ? OUTER_WEIGHT_R5 : INNER_WEIGHT_R5
+          candCells[n] = o
+          candWeights[n++] = w
+          total += w
+        }
+      }
+    }
+    if (total === 0) return -1
+    let m = r % total
+    for (let i = 0; i < n; i++) {
+      const w = candWeights[i]
+      if (m < w) return candCells[i]
+      m -= w
+    }
+    return -1
+  }
+  const anyCell = (): boolean => true
   const f = odds.features
   // 2. Magmaflow pockets in volcanic ground of K 11 and up, with Basaltine round them.
   if (fam0.name === 'volcanic' && maxK >= f.magma.minK && draws.chance(f.magma.t)) {
@@ -652,11 +719,18 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
       }
     }
   }
-  // 5. Veins: a walk of `size` steps from a start in rock, turning the rock it passes in cubes of K minK and up.
-  const vein = (id: number, size: number, minK: number, inCube: number | null): void => {
+  // 5. Veins: a walk of `size` steps from a start in rock, turning the rock it passes in cubes of K minK and up. A start
+  //    is drawn anywhere (null), in one cube (its index), or, in revision 5, by a draw that gives a cell (a function).
+  const vein = (id: number, size: number, minK: number, inCube: number | null | (() => number)): void => {
     for (let t = 0; t < 8; t++) {
       let x: number, y: number, z: number
       if (inCube === null) { x = draws.u8() & 31; y = draws.u8() & 31; z = draws.u8() & 31 }
+      else if (typeof inCube === 'function') {
+        // A drawn start of -1 (no candidate) is a failed try, as a start that is not rock is (§3.9): never a cell index.
+        const o = inCube()
+        if (o < 0) continue
+        x = o & 31; z = (o >> 5) & 31; y = o >> 10
+      }
       else { x = 8 * (inCube & 3) + (draws.u8() & 7); z = 8 * ((inCube >> 2) & 3) + (draws.u8() & 7); y = 8 * (inCube >> 4) + (draws.u8() & 7) }
       if (!rock(idx(x, y, z)) || kOf(x, y, z) < minK) continue
       for (let i = 0; i < size; i++) {
@@ -682,13 +756,30 @@ export function generate(base: ChunkBase, odds?: Odds | null, revision: GroundRe
     for (let i = 0; i < n; i++) vein(B.COBALTINE, 3 + (draws.u8() % 6), f.cobaltine.minK, null)
   }
   if (maxK >= f.prismite.minK && draws.chance(f.prismite.t)) vein(B.PRISMITE, 4 + (draws.u8() % 7), f.prismite.minK, null)
-  if (maxK >= f.glowcore.minK && draws.chance(f.glowcore.t)) vein(B.GLOWCORE, 2 + (draws.u8() % (f.glowcore.size ?? 7)), f.glowcore.minK, maxCube)
+  // Glowcore. Revisions 2 to 4: each try's start is a drawn cell of the first costliest cube. Revision 5: the vein's cube
+  // is the cube of one weighted draw over every cell, rock or not, of every costliest cube (cube K maxK), and each try's
+  // start a weighted draw over that cube's cells: as in revision 4 every try of a vein is in one cube, so a vein starts
+  // as often as before, and the outer layer weighs half.
+  const tied = revision === 5
+  if (maxK >= f.glowcore.minK && draws.chance(f.glowcore.t)) {
+    const size = 2 + (draws.u8() % (f.glowcore.size ?? 7))
+    let start: number | (() => number) = maxCube
+    if (tied) {
+      // A costliest cube always exists, so this draw always finds a cell and -1 cannot happen. Were it ever -1, vc is -1,
+      // no cube matches, and every try reads its u32 and counts as a failed try (DECK-0009 §3.9).
+      const at = pickCell((c) => kOfCube(c) === maxK, anyCell)
+      const vc = at < 0 ? -1 : cubeOfCell(at)
+      start = () => pickCell((c) => c === vc, anyCell)
+    }
+    vein(B.GLOWCORE, size, f.glowcore.minK, start)
+  }
   // 6. The rare band: one block (never a vein) per kind, rarer kinds needing more. Revisions 2 and 3: in the chunk's
-  // costliest cube, gated on its K. Revision 4: in its most extreme cube, gated on that cube's hardness.
+  // costliest cube, gated on its K. Revision 4: in its most extreme cube, gated on that cube's hardness. Revision 5:
+  // revision 4's gate, drawn over the rock of every most extreme cube (cube K extremeK), the outer layer at half weight.
   const folded = hardnessFolded(revision)
   for (const [id, least, p] of odds.rare) {
     if ((folded ? maxH : maxK) < least || !draws.chance(p)) continue
-    const o = rockInCube(folded ? extremeCube : maxCube)
+    const o = tied ? pickCell((c) => kOfCube(c) === extremeK, rock) : rockInCube(folded ? extremeCube : maxCube)
     if (o >= 0) out[o] = id
   }
   return { blocks: out, kInt: Uint8Array.from(L.K), meanK, maxK, maxHardness: maxH, meanHardness: sumH / 64, treeSites: sites.length, family: fam0.name, top: fam0.top, rind: fam0.rind }

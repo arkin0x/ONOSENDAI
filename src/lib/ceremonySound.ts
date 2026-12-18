@@ -23,6 +23,8 @@
  */
 
 import { audioContext } from './audioContext'
+import { whenRunning } from './audioWake'
+import { sfxAllowed } from './sfx'
 import { buzzGate, onceEvery } from './buzz'
 import { chimeAt } from './chime'
 import type { CeremonyKind } from './ceremony'
@@ -43,7 +45,8 @@ export interface Feedback { sound: boolean; buzz: boolean }
  * tap, so a phone lets the sound out.
  */
 export function ceremonyFeedback(kind: CeremonyKind, now = Date.now(), landMs?: number): Feedback {
-  const sound = onceEvery(sounded, 'ceremony', now, CEREMONY_GAP_MS)
+  // Sound effects off, MUTE ALL, TV or a hidden page keep it quiet, as every sound effect (lib/sfx sfxAllowed); the buzz is its own.
+  const sound = sfxAllowed() && onceEvery(sounded, 'ceremony', now, CEREMONY_GAP_MS)
   if (sound) play(kind, landMs)
   const buzz = buzzGate(['ceremony'], now, CEREMONY_GAP_MS, CEREMONY_BUZZ[kind])
   return { sound, buzz }
@@ -55,14 +58,12 @@ export function ceremonyFeedback(kind: CeremonyKind, now = Date.now(), landMs?: 
  * after the tap (CLOSE), with resumeAudio() already called in the tap.
  */
 export function closeFeedback(now = Date.now()): Feedback {
-  const sound = onceEvery(sounded, 'ceremony', now, CEREMONY_GAP_MS)
+  const sound = sfxAllowed() && onceEvery(sounded, 'ceremony', now, CEREMONY_GAP_MS)
   if (sound) {
     try {
       const ac = audioContext()
-      if (ac) {
-        if (ac.state === 'suspended') void ac.resume()
-        doorClosing(ac, ac.currentTime)
-      }
+      // Held back after a quiet spell: it waits for the context (lib/audioWake), dropped if late.
+      if (ac) whenRunning(ac, (c, t0) => doorClosing(c, t0), { still: sfxAllowed })
     } catch {
       /* no audio here */
     }
@@ -80,9 +81,10 @@ function play(kind: CeremonyKind, landMs?: number): void {
   try {
     const ac = audioContext()
     if (!ac) return
-    if (ac.state === 'suspended') void ac.resume()
-    if (kind === 'chest') chestOpening(ac, ac.currentTime, landMs)
-    else doorOpening(ac, ac.currentTime)
+    whenRunning(ac, (c, t0) => {
+      if (kind === 'chest') chestOpening(c, t0, landMs)
+      else doorOpening(c, t0)
+    }, { still: sfxAllowed })
   } catch {
     /* no audio here */
   }

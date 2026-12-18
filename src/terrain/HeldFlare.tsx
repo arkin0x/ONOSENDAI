@@ -8,15 +8,15 @@
  * lit there, as the charge does. Hidden with none free to place (one burning
  * is out in the world, not in your hand).
  *
- * The canvas is made once a visit while a flare is in hand and a while after
- * (scene/canvasKeep.ts), hidden for another slot; it draws only when what it
- * shows changes, the model being still.
+ * Its scene is drawn in the one canvas every held thing shares (scene/
+ * heldStage.tsx), kept while a flare is in hand and a while after (scene/
+ * canvasKeep.ts), hidden for another slot; it draws only when what it shows
+ * changes, the model being still.
  */
 
-import { Canvas, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { useEffect, useRef, useState } from 'react'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { HeldView } from '../scene/heldStage'
 import { ShardMesh } from '../scene/ShardMesh'
 import { ShardLights } from '../scene/shardLight'
 import { FLARE_PARTS, flareModel } from '../lib/flare/flareModel'
@@ -26,7 +26,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useFlares } from '../store/useFlares'
 import { useCyberspace } from '../store/useCyberspace'
-import { HELD_FOV, VIEW_SHARE, heldChargeFit } from './HeldCharge'
+import { HELD_CAMERA, HELD_FOV, VIEW_SHARE, heldChargeFit } from './HeldCharge'
 
 /** The stick's box in its own units (eighths of a gibson), foot to tip. */
 export const FLARE_BOX = {
@@ -60,7 +60,6 @@ export function HeldFlare(): JSX.Element | null {
   const burning = useFlares((s) => (block && s.own && s.own.owner === useCyberspace.getState().identity.pubkey && s.own.block === block ? 1 : 0))
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const on = block > 0 && free - burning > 0
-  const kept = useCanvasKept(on)
   // The last flare shown stays drawn while hidden, so the kept canvas has something to show again at once.
   const [shownBlock, setShownBlock] = useState(block)
   useEffect(() => { if (block) setShownBlock(block) }, [block])
@@ -79,21 +78,17 @@ export function HeldFlare(): JSX.Element | null {
     <div className={`terrain-held terrain-held--charge terrain-held--flare${walking ? ' is-walking' : ''}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }}>
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
-          <div className="terrain-held-charge__view">
-            {kept && (
-            <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-              <Redraw block={drawn} shown={on} />
-              <ShardLights />
-              <group position={[0, FLARE_HELD.lift, -FIT.depth]} rotation={[FLARE_HELD.tilt, FLARE_HELD.turn, FLARE_HELD.lean, 'XYZ']}>
-                <group scale={FLARE_HELD.scale}>
-                  <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
-                    <ShardMesh shard={flareModel(drawn)} lit still />
-                  </group>
+          <HeldView shown={on} camera={HELD_CAMERA} className="terrain-held-charge__view">
+            <Redraw block={drawn} shown={on} />
+            <ShardLights />
+            <group position={[0, FLARE_HELD.lift, -FIT.depth]} rotation={[FLARE_HELD.tilt, FLARE_HELD.turn, FLARE_HELD.lean, 'XYZ']}>
+              <group scale={FLARE_HELD.scale}>
+                <group position={[-FIT.centre[0], -FIT.centre[1], -FIT.centre[2]]}>
+                  <ShardMesh shard={flareModel(drawn)} lit still />
                 </group>
               </group>
-            </Canvas>
-            )}
-          </div>
+            </group>
+          </HeldView>
         </div>
       </div>
     </div>

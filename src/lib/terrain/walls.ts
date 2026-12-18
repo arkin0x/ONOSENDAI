@@ -20,17 +20,39 @@
 import { newShard, type ShardModel, type ShardVertex } from 'sno-core/shards'
 import type { WallItem } from '../../store/walkWalls'
 import { solid } from './blocks'
-import type { ChunkSlot, TerrainWorld } from './world'
+import { NEIGHBOURS, type ChunkSlot, type TerrainWorld } from './world'
 
 const CUBE = 8
 const PER_CHUNK = 32 / CUBE
+/** Cells a cube's solidity holds: its own and the layer round its six sides. */
+const SOLIDITY = CUBE * CUBE * CUBE + 6 * CUBE * CUBE
 
-/** One chunk's walls, as last made: its version and neighbours, its items, and each cube's solidity and item. */
-const made = new WeakMap<ChunkSlot, { version: number; neighbours: string; items: WallItem[]; cubes: Array<{ solid: Uint8Array; item: WallItem | null } | null> }>()
+/** One cube as last made: its solidity and its item (null when it has no face). */
+interface MadeCube { solid: Uint8Array; item: WallItem | null }
 
-/** Which cells a cube's faces are made from are solid: its 8 cubed cells and the layer of cells round its six sides. */
-function cubeSolidity(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number, cz: number): Uint8Array {
-  const out = new Uint8Array(CUBE * CUBE * CUBE + 6 * CUBE * CUBE)
+/**
+ * One chunk's walls, as last made: its version, the blocks array they were read from, each neighbour's version
+ * (-1 where none is held, or not generated), its items, and each cube's solidity and item.
+ */
+interface Made { version: number; blocks: Uint8Array; neighbours: Float64Array; held: Float64Array; items: WallItem[]; cubes: MadeCube[] }
+const made = new WeakMap<ChunkSlot, Made>()
+
+/** A number for each chunk slot object, so a neighbour let go and loaded again (a new slot) is told apart without keeping the old one. */
+const serials = new WeakMap<ChunkSlot, number>()
+let nextSerial = 1
+function serialOf(slot: ChunkSlot): number {
+  let n = serials.get(slot)
+  if (n === undefined) serials.set(slot, (n = nextSerial++))
+  return n
+}
+
+/** Scratch for a cube's solidity and a chunk's neighbour versions, filled again at every use (no garbage per cube or per frame). */
+const scratch = new Uint8Array(SOLIDITY)
+const stampNow = new Float64Array(6)
+const heldNow = new Float64Array(6)
+
+/** Which cells a cube's faces are made from are solid, into `out`: its 8 cubed cells and the layer of cells round its six sides. */
+function cubeSolidity(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number, cz: number, out: Uint8Array): Uint8Array {
   const ox = 32 * slot.off[0] + CUBE * cx, oy = 32 * slot.off[1] + CUBE * cy, oz = 32 * slot.off[2] + CUBE * cz
   let n = 0
   for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) out[n++] = solid(world.blockCs(ox + x, oy + y, oz + z)) ? 1 : 0
@@ -45,7 +67,7 @@ function cubeSolidity(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: numb
   return out
 }
 
-function same(a: Uint8Array, b: Uint8Array): boolean {
+function same(a: Uint8Array | Float64Array, b: Uint8Array | Float64Array): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
   return true
@@ -89,39 +111,72 @@ function cubeShard(world: TerrainWorld, slot: ChunkSlot, cx: number, cy: number,
   return { ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
 }
 
-/** What a chunk's neighbours are now (whether each is loaded and its version): a neighbour changing changes this chunk's border faces. */
-function neighbourStamp(world: TerrainWorld, slot: ChunkSlot): string {
-  const out: string[] = []
-  for (const [ax, ay, az] of [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]) {
+/**
+ * What a chunk's neighbours are now, into `out` (NEIGHBOURS' order): each one's version, -1 where none is held or
+ * it is not generated. A neighbour changing changes this chunk's border faces. Into `held`, which slot each is
+ * (serialOf; 0 for none), so a partial look (chunkWallItems) also looks again at a side whose neighbour was replaced.
+ */
+function neighbourStamp(world: TerrainWorld, slot: ChunkSlot, out: Float64Array, held: Float64Array): Float64Array {
+  for (let f = 0; f < 6; f++) {
+    const [ax, ay, az] = NEIGHBOURS[f]
     const n = world.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
-    out.push(n?.blocks ? String(n.version) : '-')
+    out[f] = n?.blocks ? n.version : -1
+    held[f] = n ? serialOf(n) : 0
   }
-  return out.join(',')
+  return out
 }
 
-/** One chunk's walls, looked at again only when it or a neighbour changed, and each cube made again only when its solidity did. */
+/** Whether a cube reads the neighbour on side f (NEIGHBOURS' order: -x +x -y +y -z +z): only a cube on that side does. */
+function onSide(f: number, cx: number, cy: number, cz: number): boolean {
+  const v = f < 2 ? cx : f < 4 ? cy : cz
+  return (f & 1) === 0 ? v === 0 : v === PER_CHUNK - 1
+}
+
+/**
+ * One chunk's walls, looked at again only when it or a neighbour changed, and each cube made again only when its
+ * solidity did. When only neighbours changed (the chunk's own version and blocks array are as they were, and it is
+ * still the chunk held at its offset), only the cubes on the sides whose neighbour changed or was replaced are looked
+ * at again: a cube reads cells of its own chunk and of the neighbour across its own face only, so every other cube's
+ * solidity is the same (Swarm Pod barrage, 2026-12-18: a strike's six neighbours look at 16 cubes each, not 64).
+ */
 export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[] {
-  if (!slot.blocks) return []
-  const stamp = neighbourStamp(world, slot)
+  const blocks = slot.blocks
+  if (!blocks) return []
+  const stamp = neighbourStamp(world, slot, stampNow, heldNow)
   const had = made.get(slot)
-  if (had && had.version === slot.version && had.neighbours === stamp) return had.items
+  if (had && had.version === slot.version && same(had.neighbours, stamp)) return had.items
+  // The sides whose neighbour changed, as bits; all six (and every cube) when the chunk itself may have.
+  // had.blocks and the held-at-its-offset check are defensive: today contents never change without a version bump,
+  // and terrainWallItems only passes held chunks. Known and kept from before: a neighbour dropped and reloaded with
+  // different blocks at the same version is not noticed here (serialOf catches the reload only when it is asked).
+  let sides = 63
+  if (had && had.version === slot.version && had.blocks === blocks && world.slotAt(slot.off[0], slot.off[1], slot.off[2]) === slot) {
+    sides = 0
+    for (let f = 0; f < 6; f++) if (had.neighbours[f] !== stamp[f] || had.held[f] !== heldNow[f]) sides |= 1 << f
+  }
   const items: WallItem[] = []
-  const cubes: Array<{ solid: Uint8Array; item: WallItem | null } | null> = []
+  const cubes: MadeCube[] = []
   for (let cy = 0; cy < PER_CHUNK; cy++) for (let cz = 0; cz < PER_CHUNK; cz++) for (let cx = 0; cx < PER_CHUNK; cx++) {
     const c = cubes.length
-    const solidity = cubeSolidity(world, slot, cx, cy, cz)
     const was = had?.cubes[c]
-    let item: WallItem | null
-    if (was && same(was.solid, solidity)) item = was.item
+    let cube: MadeCube
+    let look = sides === 63 || !was
+    for (let f = 0; f < 6 && !look; f++) if (sides & (1 << f) && onSide(f, cx, cy, cz)) look = true
+    if (!look) cube = was!
     else {
-      const shard = cubeShard(world, slot, cx, cy, cz)
-      const at = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
-      item = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
+      const solidity = cubeSolidity(world, slot, cx, cy, cz, scratch)
+      if (was && same(was.solid, solidity)) cube = was
+      else {
+        const shard = cubeShard(world, slot, cx, cy, cz)
+        const at = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
+        const item: WallItem | null = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
+        cube = { solid: solidity.slice(), item }
+      }
     }
-    cubes.push({ solid: solidity, item })
-    if (item) items.push(item)
+    cubes.push(cube)
+    if (cube.item) items.push(cube.item)
   }
-  made.set(slot, { version: slot.version, neighbours: stamp, items, cubes })
+  made.set(slot, { version: slot.version, blocks, neighbours: stamp.slice(), held: heldNow.slice(), items, cubes })
   return items
 }
 

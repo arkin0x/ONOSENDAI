@@ -279,6 +279,15 @@ function readLookPayload(payload: string): ShardModel | null {
   return model
 }
 
+/**
+ * Whether a look tag's payload passes: it reads as a model, under MAX_LOOK_BYTES, as the format allows (a sealed look's
+ * wrapper passes too). An item reads its motions only then (lib/hidden.ts keyItemOf): motions with nothing to move are
+ * not read (review of #1325).
+ */
+export function lookPayloadPasses(payload: string): boolean {
+  return readLookPayload(payload) !== null
+}
+
 /** One object per model and author, so whatever keys on a model's identity (geometry, measures) holds across reads. */
 const owned = new WeakMap<ShardModel, Map<string | null, ShardModel>>()
 function ownedLook(model: ShardModel, author: string | null): ShardModel {

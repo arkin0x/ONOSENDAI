@@ -28,6 +28,8 @@ import { followsKnown } from '../../store/terrainShare'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
+import { crossToy } from '../../scene/toySpots'
+import { usePrizePick } from '../../store/usePrizePick'
 import { query } from '../relay'
 import { regionKeyAt } from '../shardCrypto'
 import { bytesToHex, type NostrEvent } from '../events'
@@ -35,7 +37,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
-import { isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -57,6 +59,10 @@ export function holdSmash(): void {
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
   if (tourBuildsNothing()) { useTerrain.getState().say(TOUR_BUILDS_NOTHING); return }
   const s = terrainSession
+  // A prize toy under the cross is what you see there (drawn in front of blocks: scene/toyOverlay.ts): SMASH opens its
+  // card, as a tap does, and never breaks the block behind it (review of #1327).
+  const toy = useSmashHold.getState().since === null ? crossToy() : null
+  if (toy) { usePrizePick.getState().select(toy); return }
   const hit = terrainCursor.hit
   // Nothing to hit, or out of reach: a brief downswing at nothing, no words (owner, 2026-12-03, decision 3 (b): SMASH is
   // always there and always active, "swinging at nothing plays a brief downswing only, no ceremony").
@@ -266,6 +272,10 @@ export function takeToy(rowKey: string): boolean {
     useTerrain.getState().gainPod()
     const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
     useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
+    // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
+    useTerrain.getState().gainAurora()
+    useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
     // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
     const n = toolCount(toy.prize)

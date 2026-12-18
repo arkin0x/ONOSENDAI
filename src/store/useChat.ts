@@ -339,7 +339,7 @@ export const useChat = create<ChatState>((set, get) => ({
       unread: seen ? 0 : get().unread + theirs,
       mentionsUnread: seen ? 0 : get().mentionsUnread + tagged.length,
     })
-    if (fromOthers && !get().muted) chime()
+    if (fromOthers && !get().muted) chime(() => !get().muted)
     // A tag is more than a line (arkinox, 2026-10-13): it goes into
     // NOTIFICATIONS, which raises the toast, and the phone buzzes once per
     // sender every few seconds. It never unfolds the dock on its own.

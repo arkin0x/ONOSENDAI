@@ -37,6 +37,7 @@ import { knownNow } from '../store/knownBuildsNow'
 import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
+import { crossToy } from './toySpots'
 
 /** The preview's overlay: flat colour, depth tested, never writing depth, pulled a little toward the eye, never blooming. */
 export function makePreviewMaterial(): MeshBasicMaterial {
@@ -78,6 +79,8 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
     bare = !compilerInHand()
     const hit = terrainCursor.hit
     if (bare || !hit || !reachable(s, hit.cell, inReach)) return null
+    // Over a prize toy SMASH opens it (smashRun.ts holdSmash): nothing behind it is shown as taken.
+    if (crossToy()) return null
     cell = hit.cell
   }
   out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version; out.known = knownNow()

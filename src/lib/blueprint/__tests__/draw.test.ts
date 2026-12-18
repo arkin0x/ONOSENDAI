@@ -11,7 +11,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { axisGrid, buriedCells, drawCompass, drawIso, enclosedEmpty, hasInterior, isoHit, isoLayout, isoOrder, isoPoint, SUN_CORE, type TileImages } from '../draw'
-import { cellAt, cellIndex, type FinderView } from '../format'
+import { cellAt, cellIndex, fullView, type FinderView } from '../format'
+import { AURORA_RECIPE, GLOWCORE } from '../../aurora/auroraRecipe'
 
 type Call = { fn: string; args: unknown[]; state: Record<string, unknown> }
 
@@ -142,10 +143,33 @@ describe('hasInterior', () => {
     expect(hasInterior(solid([2, 2, 2]))).toBe(false)
   })
 
-  it('a solid 3 by 3 by 3 has a buried centre', () => {
+  it('a solid 3 by 3 by 3 has a buried centre, and under it the bottom layer\'s centre (it shows only from below)', () => {
     const v = solid([3, 3, 3])
-    expect([...buriedCells(v)]).toEqual([cellIndex(v.size, 1, 1, 1)])
+    expect([...buriedCells(v)]).toEqual([cellIndex(v.size, 1, 0, 1), cellIndex(v.size, 1, 1, 1)])
     expect(hasInterior(v)).toBe(true)
+  })
+
+  it('a block that shows only from underneath is buried: no view looks up at a build', () => {
+    // A 3 by 3 floor with one block standing on its centre: the floor's centre shows only from below.
+    const v = solid([3, 2, 3], 1, (x, y, z) => y === 1 && !(x === 1 && z === 1))
+    expect([...buriedCells(v)]).toEqual([cellIndex(v.size, 1, 0, 1)])
+    expect(hasInterior(v)).toBe(true)
+    // The same floor bare: its centre shows from above.
+    expect(hasInterior(solid([3, 1, 3]))).toBe(false)
+  })
+
+  it('the Aurora has an inside: the Glowcore at the centre of its bottom layer, and the cutaway opens a side of it', () => {
+    const v = fullView(AURORA_RECIPE)
+    const core = cellIndex(v.size, 1, 0, 1)
+    expect(v.size).toEqual([3, 3, 3])
+    expect(v.revealed.get(core)).toBe(GLOWCORE)
+    expect([...buriedCells(v)]).toEqual([core])
+    expect(hasInterior(v)).toBe(true)
+    // The front quarter cut away takes the block on its +X side, and leaves the Glowcore and the Auroric over it.
+    const cut = isoOrder(v, true)
+    expect(cut).toContain(core)
+    expect(cut).toContain(cellIndex(v.size, 1, 1, 1))
+    expect(cut).not.toContain(cellIndex(v.size, 2, 0, 1))
   })
 
   it('a sealed box has a hollow', () => {

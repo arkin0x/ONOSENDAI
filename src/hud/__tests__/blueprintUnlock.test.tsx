@@ -49,13 +49,15 @@ vi.mock('../blueprint/BlueprintsModal', async (actual) => {
 })
 
 import { Fragment, createElement } from 'react'
-import { escapeTop } from '../../hooks/useEscape'
+import { escapeTop, registerEscape } from '../../hooks/useEscape'
 import { blueprintSeenAs } from '../../lib/itemsSeen'
 import { useDemo } from '../../store/useDemo'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { useShards } from '../../store/useShards'
 import { useTutorial } from '../../store/useTutorial'
-import { offerShard, useShardOffer } from '../shardOffer'
+import { clearShardOffer, offerShard, useShardOffer } from '../shardOffer'
+import { PortalChip } from '../PortalChip'
+import { usePortals } from '../../store/usePortals'
 import { ShardOfferLine } from '../ShardOfferChip'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -63,9 +65,10 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useToast } from '../../store/useToast'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { CATCH_UP_MAX, batchBlueprintUnlocks, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
-import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
-import { FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
+import { CATCH_UP_MAX, batchBlueprintUnlocks, markUnlockPlayed, noteUnlockOnScreen, orderQueue, dismissBlueprintBatch, catchUpCards, catchUpDone, holdBlueprintUnlocks, raiseBlueprintUnlock, resetBlueprintUnlocks, runBlueprintCatchUp, useBlueprintUnlock } from '../../store/blueprintUnlock'
+import { COMPILER_CARD_ID, COMPILER_FOUND, COMPILER_GIFT, POD_GIFT, QUARRY_CARD_ID, grantCompilerIfDue, grantGiftIfDue, grantQuarryIfDue } from '../../lib/blueprint/gameBlueprint'
+import { CHRONITE, FERROVEIN, GLOWCORE, RUSTBAND } from '../../lib/blueprint/recipes'
+import { POD_CARD_ID } from '../../lib/blueprint/gameCard'
 import { fullView } from '../../lib/blueprint/format'
 import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
@@ -101,6 +104,19 @@ const status = (m: Mounted): Host => m.all().find((h) => h.props.role === 'statu
 const keycap = (m: Mounted): Host | undefined => m.all().find((h) => h.type === 'kbd')
 const cardOf = (rowKey: string) => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)!
 /** This identity's seen record read, nothing seen since NEW began. */
+/**
+ * A blueprint somebody else made, found by `pk` (a chest, a bag): not a tool. Made from another identity's Compiler
+ * record under an id of its own, and taken into OBTAINED, which raises its moment as any find's.
+ */
+async function findOne(pk: string): Promise<string> {
+  const maker = fresh()
+  await as(maker)
+  await grantCompilerIfDue(maker, { [FERROVEIN]: 1 }, draw)
+  const record = { ...cardOf(`${maker}/${COMPILER_CARD_ID}`).record, id: fresh() }
+  useBlueprintUnlock.setState({ queue: useBlueprintUnlock.getState().queue.filter((u) => u.owner !== maker) })
+  await as(pk)
+  return useBlueprints.getState().addFound(record, maker)!.rowKey
+}
 const seenReady = (pk: string): void => useItemsSeen.setState({ owner: pk, ready: true, seen: { through: { keys: 0, loot: 0, blueprints: 0 }, ids: [] } as never })
 
 let played: ReturnType<typeof vi.spyOn>
@@ -215,11 +231,13 @@ describe('the NEW BLUEPRINT chip', () => {
     await again.unmount()
   }, 15_000)
 
-  it('a tap opens the bag on BLUEPRINTS at that card; the list is every card looked at, so nothing waits after it', async () => {
+  it('a tap opens the bag on BLUEPRINTS at that card; the list is every card looked at, so no find waits after it, but a tool does', async () => {
     const pk = fresh()
-    await as(pk)
+    const find = await findOne(pk)
     await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
     await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    // The tools first, the find behind them.
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`, `${pk}/${QUARRY_CARD_ID}`, find])
     const m = await mount(createElement(Stack))
     expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
     await m.press(OPEN_LABEL)
@@ -232,14 +250,15 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(examined(m)).toBeUndefined()
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState().tab).toBe('blueprints')
-    // The Quarry Charge's is in that list too: seen there, so no chip and no fanfare for it, now or after the bag shuts.
+    // The find is in that list too: seen there, so no chip and no fanfare for it. The Quarry Charge's, a tool's,
+    // waits under the bag for its moment.
     expect(chip(m)).toBeUndefined()
-    expect(waiting()).toEqual([])
+    expect(waiting()).toEqual([`${pk}/${QUARRY_CARD_ID}`])
     useTerrain.setState({ sheet: false })
     useBagOpen.setState({ tab: 'resources', focus: null })
     await settled()
-    expect(chip(m)).toBeUndefined()
-    expect(played).toHaveBeenCalledTimes(1)
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${QUARRY_CARD_ID}`)
+    expect(played).toHaveBeenCalledTimes(2)
     await m.unmount()
   })
 
@@ -267,23 +286,28 @@ describe('the NEW BLUEPRINT chip', () => {
     await m.unmount()
   })
 
-  it('no fanfare for a card already seen: looked at in the BLUEPRINTS list before its turn', async () => {
+  it('no fanfare for a find already seen: looked at in the BLUEPRINTS list before its turn; a tool has its moment all the same', async () => {
     const pk = fresh()
-    await as(pk)
+    const find = await findOne(pk)
     seenReady(pk)
-    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
-    expect(waiting()).toHaveLength(1)
+    expect(waiting()).toEqual([find])
     // Seen with no chip on screen (the menu or the bag over the stack): BLUEPRINTS opened marks every card in it.
-    useItemsSeen.getState().markKind('blueprints', [blueprintSeenAs(cardOf(`${pk}/${COMPILER_CARD_ID}`))])
+    useItemsSeen.getState().markKind('blueprints', [blueprintSeenAs(cardOf(find))])
     const m = await mount(createElement(Stack))
     expect(chip(m)).toBeUndefined()
     expect(waiting()).toEqual([])
     expect(played).not.toHaveBeenCalled()
     expect(textOf(status(m))).toBe('')
+    // A tool's card seen the same way: its chip comes up.
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    useItemsSeen.getState().markKind('blueprints', [blueprintSeenAs(cardOf(`${pk}/${COMPILER_CARD_ID}`))])
+    await settled()
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    expect(played).toHaveBeenCalledTimes(1)
     await m.unmount()
   })
 
-  it('a grant landing while the bag shows BLUEPRINTS plays nothing after it shuts; one landing under another tab still has its moment', async () => {
+  it('a find landing while the bag shows BLUEPRINTS plays nothing after it shuts; a tool landing there plays after it shuts; one under another tab still has its moment', async () => {
     const pk = fresh()
     await as(pk)
     seenReady(pk)
@@ -291,15 +315,21 @@ describe('the NEW BLUEPRINT chip', () => {
     useBagOpen.setState({ tab: 'blueprints' })
     useTerrain.setState({ sheet: true })
     await settled()
-    await grantCompilerIfDue(pk, { [GLOWCORE]: 1 }, draw)
+    // A find taken while the list is open: looked at there, so let go.
+    await findOne(pk)
     await settled()
     expect(waiting()).toEqual([])
+    // A tool due while the list is open (the owner's swarm pod, 2026-12-17): it waits for the bag to shut.
+    await grantCompilerIfDue(pk, { [GLOWCORE]: 1 }, draw)
+    await settled()
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`])
     expect(chip(m)).toBeUndefined()
     useTerrain.setState({ sheet: false })
     useBagOpen.setState({ tab: 'resources' })
     await settled()
-    expect(chip(m)).toBeUndefined()
-    expect(played).not.toHaveBeenCalled()
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.press('✕')
     // The bag on MINING: the card is not looked at, so it is still NEW and its chip waits.
     useTerrain.setState({ sheet: true })
     await settled()
@@ -309,7 +339,7 @@ describe('the NEW BLUEPRINT chip', () => {
     useTerrain.setState({ sheet: false })
     await settled()
     expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${QUARRY_CARD_ID}`)
-    expect(played).toHaveBeenCalledTimes(1)
+    expect(played).toHaveBeenCalledTimes(2)
     await m.unmount()
   })
 
@@ -341,6 +371,35 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(useTerrain.getState().sheet).toBe(false)
     // Once: with the bag shut the key is nobody's.
     expect(closeBagOpenedByChip()).toBe(false)
+    await m.unmount()
+  })
+
+  it('the key opens it with the MENU open beside it, as the chip stays drawn there; never under a modal (owner, 2026-12-18)', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    await settled()
+    expect(chip(m)).toBeDefined()
+    // A modal up: the key is left alone, asked before the chip's count has dropped (its modalUp check, not the count).
+    const modal = registerEscape('modal', () => undefined)
+    expect(openUnlockByKey(false)).toBe(false)
+    await settled()
+    // Then the chip hides under it, and the key stays left alone.
+    expect(chip(m)).toBeUndefined()
+    expect(openOfferedByKey(false)).toBe(false)
+    expect(useTerrain.getState().sheet).toBe(false)
+    modal()
+    await settled()
+    // The MENU open (its panels beside the scene): the chip is drawn, with its Y keycap, so Y opens it.
+    const menu = registerEscape('menu', () => undefined)
+    await settled()
+    expect(chip(m)).toBeDefined()
+    expect(openOfferedByKey(false)).toBe(true)
+    await settled()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'blueprints', focus: `${pk}/${COMPILER_CARD_ID}` })
+    menu()
     await m.unmount()
   })
 
@@ -399,6 +458,155 @@ describe('the NEW BLUEPRINT chip', () => {
     expect(useTerrain.getState().sheet).toBe(true)
     expect(useBagOpen.getState().focus).toBe(`${pk}/${COMPILER_CARD_ID}`)
     await m.unmount()
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  // The portal's USE takes Y too (hud/portalKey.ts): with a NEW BLUEPRINT chip up as well, the newer of the two takes it.
+  const portalHere = (): void => {
+    const at = { x: 1n, y: 2n, z: 3n }
+    usePortals.setState({ entering: false, offer: { key: `p${Math.random()}`, portal: { at, plane: 0, boxes: [] }, to: { hex: '0'.repeat(64), position: at, plane: 0, label: '' }, from: at, fromPlane: 0, distance: 12n, eta: { oneHop: true, seconds: 1 } } as never })
+  }
+  const withPortal = async (run: (used: () => number) => Promise<void>): Promise<void> => {
+    const was = usePortals.getState().enter
+    let n = 0
+    usePortals.setState({ enter: async () => { n += 1 } })
+    try { await run(() => n) } finally { usePortals.setState({ enter: was, offer: null, entering: false }) }
+  }
+
+  it("the portal card's Y works with the MENU open beside it, as the NEW BLUEPRINT chip's does; never under a modal", async () => {
+    await withPortal(async (used) => {
+      const m = await mount(createElement(PortalChip))
+      portalHere()
+      await settled()
+      const modal = registerEscape('modal', () => undefined)
+      expect(openOfferedByKey(false)).toBe(false)
+      modal()
+      const menu = registerEscape('menu', () => undefined)
+      try {
+        expect(openOfferedByKey(false)).toBe(true)
+        await settled()
+        expect(used()).toBe(1)
+      } finally { menu() }
+      await m.unmount()
+    })
+  })
+
+  it('the blueprint chip up first, then a portal stepped into: Y uses the portal, and the chip stays', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(Stack)))
+      expect(chip(m)).toBeDefined()
+      portalHere()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(1)
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(chip(m)).toBeDefined()
+      await m.unmount()
+    })
+  })
+
+  it('a portal stepped into first, then the blueprint chip: Y opens the blueprint, and the portal waits', async () => {
+    const pk = fresh()
+    await as(pk)
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(Stack)))
+      portalHere()
+      await settled()
+      await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+      await settled()
+      expect(chip(m)).toBeDefined()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(0)
+      expect(useTerrain.getState().sheet).toBe(true)
+      expect(useBagOpen.getState().focus).toBe(`${pk}/${COMPILER_CARD_ID}`)
+      expect(usePortals.getState().offer).not.toBeNull()
+      await m.unmount()
+    })
+  })
+
+  it('with the MENU open the newest offer still takes Y: a shard clicked after the portal opens, and the portal waits (review of #1334)', async () => {
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(ShardOfferLine)))
+      portalHere()
+      await settled()
+      offerShard('tower', 'Tower')
+      await settled()
+      const menu = registerEscape('menu', () => undefined)
+      try {
+        expect(openOfferedByKey(false)).toBe(true)
+        await settled()
+        expect(selectSecret).toHaveBeenCalledWith('tower')
+        expect(used()).toBe(0)
+        expect(usePortals.getState().offer).not.toBeNull()
+      } finally { menu() }
+      await m.unmount()
+    })
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  it('with the MENU open a shard on offer still takes Y ahead of the blueprint chip (review of #1334)', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    const m = await mount(createElement('div', null, createElement(ShardOfferLine), createElement(Stack)))
+    offerShard('tower', 'Tower')
+    await settled()
+    const menu = registerEscape('menu', () => undefined)
+    await settled()
+    try {
+      expect(chip(m)).toBeDefined()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(selectSecret).toHaveBeenCalledWith('tower')
+      expect(useTerrain.getState().sheet).toBe(false)
+      expect(chip(m)).toBeDefined()
+    } finally { menu() }
+    await m.unmount()
+    useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
+  })
+
+  it('an offer that has gone never outranks the portal (review of #1329): blueprint up, portal, a shard clicked and put away with its ✕, then Y uses the portal', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [FERROVEIN]: 1 }, draw)
+    const was = useShards.getState()
+    const selectSecret = vi.fn()
+    useShards.setState({ secretByEvent: ((k: string) => (k === 'tower' ? { key: 'tower' } : null)) as never, selectSecret: selectSecret as never })
+    await withPortal(async (used) => {
+      const m = await mount(createElement('div', null, createElement(PortalChip), createElement(ShardOfferLine), createElement(Stack)))
+      expect(chip(m)).toBeDefined()
+      portalHere()
+      await settled()
+      offerShard('tower', 'Tower')
+      await settled()
+      clearShardOffer()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      await settled()
+      expect(used()).toBe(1)
+      expect(selectSecret).not.toHaveBeenCalled()
+      expect(useTerrain.getState().sheet).toBe(false)
+      // A blueprint chip that has gone (put away with its ✕) counts no more either: the portal is the key's.
+      dismissBlueprintBatch(`${pk}/${COMPILER_CARD_ID}`)
+      await settled()
+      expect(chip(m)).toBeUndefined()
+      portalHere()
+      await settled()
+      expect(openOfferedByKey(false)).toBe(true)
+      expect(used()).toBe(2)
+      await m.unmount()
+    })
     useShards.setState({ secretByEvent: was.secretByEvent, selectSecret: was.selectSecret })
   })
 
@@ -748,5 +956,143 @@ describe('storage that keeps nothing (full, or refusing)', () => {
     expect(runBlueprintCatchUp(pk, [card(pk, 1), card(pk, 2)], () => '')).toBe(false)
     expect(waiting()).toEqual([`${pk}/1`])
     expect(catchUpDone(pk)).toBe(false)
+  })
+})
+
+describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be prioritized over all others")', () => {
+  const tool = (owner: string, id: string): string => `${owner}/game:${id}`
+
+  it('raised together under one hold, the tools come up first, Compiler, Quarry Charge, Beacon Flare, Swarm Pod, Missile, then the rest as they came', () => {
+    const release = holdBlueprintUnlocks()
+    for (const k of ['h/aa', tool('h', 'missile'), 'h/bb', tool('h', 'swarm-pod'), tool('h', 'compiler'), tool('h', 'beacon-flare'), tool('h', 'quarry-charge')]) raiseBlueprintUnlock({ rowKey: k, owner: 'h', found: k })
+    release()
+    expect(waiting()).toEqual([tool('h', 'compiler'), tool('h', 'quarry-charge'), tool('h', 'beacon-flare'), tool('h', 'swarm-pod'), tool('h', 'missile'), 'h/aa', 'h/bb'])
+  })
+
+  it('a tool raised after others are waiting goes ahead of them, but never ahead of the one on screen', () => {
+    raiseBlueprintUnlock({ rowKey: 'w/aa', owner: 'w', found: 'aa' })
+    raiseBlueprintUnlock({ rowKey: 'w/bb', owner: 'w', found: 'bb' })
+    markUnlockPlayed('w/aa')
+    raiseBlueprintUnlock({ rowKey: tool('w', 'swarm-pod'), owner: 'w', found: 'pod' })
+    expect(waiting()).toEqual(['w/aa', tool('w', 'swarm-pod'), 'w/bb'])
+    raiseBlueprintUnlock({ rowKey: tool('w', 'compiler'), owner: 'w', found: 'compiler' })
+    expect(waiting()).toEqual(['w/aa', tool('w', 'compiler'), tool('w', 'swarm-pod'), 'w/bb'])
+  })
+
+  it('orderQueue keeps the order of everything that is not a tool', () => {
+    const u = (rowKey: string, played = false) => ({ rowKey, owner: 'o', found: '', played })
+    expect(orderQueue([u('o/3'), u('o/1'), u(tool('o', 'missile')), u('o/2')]).map((x) => x.rowKey)).toEqual([tool('o', 'missile'), 'o/3', 'o/1', 'o/2'])
+  })
+
+  it('a batch (TAKE ALL) puts its tools first and numbers them so; the tools are kept within the cap of 8', () => {
+    const end = batchBlueprintUnlocks()
+    for (let i = 0; i < 10; i++) raiseBlueprintUnlock({ rowKey: `b/${i}`, owner: 'b', found: `f${i}` })
+    raiseBlueprintUnlock({ rowKey: tool('b', 'swarm-pod'), owner: 'b', found: 'pod' })
+    raiseBlueprintUnlock({ rowKey: tool('b', 'compiler'), owner: 'b', found: 'compiler' })
+    end()
+    expect(waiting()).toEqual([tool('b', 'compiler'), tool('b', 'swarm-pod'), 'b/4', 'b/5', 'b/6', 'b/7', 'b/8', 'b/9'])
+    const q = useBlueprintUnlock.getState().queue
+    expect(q[0].of).toEqual({ n: 1, total: 8 })
+    expect(q[1].of).toEqual({ n: 2, total: 8 })
+  })
+
+  it('the catch-up: the tools first, always among the 8, then the most recent of the rest, oldest first', () => {
+    const card = (rowKey: string, at: number, source = 'found') => ({ rowKey, owner: 'c', source, at })
+    const finds = [...Array(10).keys()].map((i) => card(`c/${i}`, 2000 + i))
+    // The tools held long before every find.
+    const tools = [card(tool('c', 'swarm-pod'), 10, 'game'), card(tool('c', 'compiler'), 30, 'game'), card(tool('c', 'quarry-charge'), 20, 'game')]
+    const due = catchUpCards([...finds, ...tools], 'c')
+    expect(due.map((c) => c.rowKey)).toEqual([tool('c', 'compiler'), tool('c', 'quarry-charge'), tool('c', 'swarm-pod'), 'c/5', 'c/6', 'c/7', 'c/8', 'c/9'])
+    const a = fresh()
+    expect(runBlueprintCatchUp(a, [card(`${a}/x`, 5000), { ...card(tool(a, 'swarm-pod'), 10, 'game'), owner: a }, { ...card(`${a}/y`, 4000), owner: a }].map((c) => ({ ...c, owner: a })), () => '')).toBe(true)
+    expect(waiting()).toEqual([tool(a, 'swarm-pod'), `${a}/y`, `${a}/x`])
+    expect(useBlueprintUnlock.getState().queue[0].of).toEqual({ n: 1, total: 3 })
+  })
+})
+
+describe("the owner's missing swarm pod moment (2026-12-17: \"its the only one im not getting\")", () => {
+  it('a tool raised live behind the catch-up is not let go when an earlier chip opens the bag on BLUEPRINTS', async () => {
+    const pk = fresh()
+    await as(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    // Held from before the moment existed: the catch-up gives them theirs, on the first load in normal play.
+    forgetMoments(pk)
+    seenReady(pk)
+    useItemsSeen.getState().markKind('blueprints', useBlueprints.getState().cards.map(blueprintSeenAs))
+    const m = await mount(createElement(Stack))
+    expect(catchUpDone(pk)).toBe(true)
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`, `${pk}/${QUARRY_CARD_ID}`])
+    // The swarm pod granted live on that same load (a Chronite held), its record sealed a moment later: behind them.
+    expect(await grantGiftIfDue(POD_GIFT, pk, { [CHRONITE]: 1 })).toBe(true)
+    await settled()
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`, `${pk}/${QUARRY_CARD_ID}`, `${pk}/${POD_CARD_ID}`])
+    // The first chip tapped: the bag on BLUEPRINTS, every card in the list looked at. The pod's moment waits.
+    await m.press(OPEN_LABEL)
+    expect(waiting()).toEqual([`${pk}/${QUARRY_CARD_ID}`, `${pk}/${POD_CARD_ID}`])
+    useBlueprintUnlock.setState({ examineFor: null })
+    useTerrain.setState({ sheet: false })
+    useBagOpen.setState({ tab: 'resources', focus: null })
+    await settled()
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${QUARRY_CARD_ID}`)
+    await m.press('✕')
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${POD_CARD_ID}`)
+    expect(revealing(m)).toBe(true)
+    expect(played).toHaveBeenCalledTimes(3)
+    await m.unmount()
+  })
+})
+
+describe('review of #1320', () => {
+  it('a tool chip waiting for a card archived is let go: brought back the same session, it plays nothing again', async () => {
+    const pk = fresh()
+    await as(pk)
+    seenReady(pk)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    const m = await mount(createElement(Stack))
+    expect(chip(m)!.props['data-unlock']).toBe(`${pk}/${COMPILER_CARD_ID}`)
+    // The Quarry Charge's card filed away while its chip waits.
+    useBlueprints.getState().archive(`${pk}/${QUARRY_CARD_ID}`, true)
+    await settled()
+    expect(waiting()).toEqual([`${pk}/${COMPILER_CARD_ID}`])
+    await m.press('✕')
+    expect(chip(m)).toBeUndefined()
+    // Brought back: no chip, no second moment.
+    useBlueprints.getState().archive(`${pk}/${QUARRY_CARD_ID}`, false)
+    await settled()
+    expect(waiting()).toEqual([])
+    expect(chip(m)).toBeUndefined()
+    expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('nothing is put ahead of the chip on screen, even before its moment has played', async () => {
+    raiseBlueprintUnlock({ rowKey: 'v/aa', owner: 'v', found: 'aa' })
+    raiseBlueprintUnlock({ rowKey: 'v/bb', owner: 'v', found: 'bb' })
+    // Drawn, its moment not played yet.
+    noteUnlockOnScreen('v/aa')
+    raiseBlueprintUnlock({ rowKey: 'v/game:swarm-pod', owner: 'v', found: 'pod' })
+    expect(waiting()).toEqual(['v/aa', 'v/game:swarm-pod', 'v/bb'])
+    expect(useBlueprintUnlock.getState().queue[0].played).toBe(false)
+    // Nothing on screen: the tool goes first.
+    noteUnlockOnScreen(null)
+    raiseBlueprintUnlock({ rowKey: 'v/game:compiler', owner: 'v', found: 'compiler' })
+    expect(waiting()).toEqual(['v/game:compiler', 'v/game:swarm-pod', 'v/aa', 'v/bb'])
+  })
+
+  it('the line notes the chip it draws, and lets go of it when it goes', async () => {
+    const pk = fresh()
+    const find = await findOne(pk)
+    seenReady(pk)
+    const m = await mount(createElement(Stack))
+    expect(chip(m)!.props['data-unlock']).toBe(find)
+    // As if its moment had not played yet: a tool raised now still waits behind the chip on screen.
+    useBlueprintUnlock.setState({ queue: useBlueprintUnlock.getState().queue.map((u) => ({ ...u, played: false })) })
+    raiseBlueprintUnlock({ rowKey: `${pk}/game:compiler`, owner: pk, found: 'compiler' })
+    expect(waiting()[0]).toBe(find)
+    await m.unmount()
+    // Gone from the screen: nothing pinned.
+    expect(orderQueue([{ rowKey: 'z/1', owner: 'z', found: '', played: false }, { rowKey: 'z/game:missile', owner: 'z', found: '', played: false }]).map((u) => u.rowKey)).toEqual(['z/game:missile', 'z/1'])
   })
 })

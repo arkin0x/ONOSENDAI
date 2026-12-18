@@ -45,7 +45,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
-import { Archive, Hammer, PackageCheck, Rocket, DraftingCompass, Trash2, Undo2 } from 'lucide-react'
+import { Archive, Hammer, PackageCheck, Pin, PinOff, Rocket, DraftingCompass, Sparkles, Trash2, Undo2 } from 'lucide-react'
 import { fromPayload } from 'sno-core/shards'
 import { useProfile } from '../../hooks/useProfile'
 import { keepOwnTable } from '../../lib/carried'
@@ -58,9 +58,10 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, isGameCard, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAuroraPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
+import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
@@ -78,7 +79,8 @@ import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
 import { BlueprintGrid, BlueprintKind } from '../ItemRows'
-import { ExamineSheet, constructionWords, materialsWords, prizeShort } from './ExamineSheet'
+import { ExamineSheet, constructionWords, materialsWords, prizeShort, type KeptScroll } from './ExamineSheet'
+import { pinBlueprint, unpinBlueprint, usePinnedBlueprint } from '../../store/pinnedBlueprint'
 
 /** Why the game's own blueprint is not placed, in the bag's line (its row says the whole of it). */
 const BAG_GAME_CARD = "Everyone has this one: it isn't placed."
@@ -128,19 +130,21 @@ export function cardViews(card: BlueprintCard): CardViews | null {
  * A card's summary as a finder sees it, in the sheet's words and order:
  * MATERIALS, CONSTRUCTION, PRIZE.
  */
-export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string): Array<[string, string]> {
+export function settingsParts(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string): Array<[string, string]> {
   const total = v.finder.occupied.reduce((n, o) => n + (o ? 1 : 0), 0)
   const known = v.finder.revealed.size
   return [
     ['MATERIALS', materialsWords(known, total - known)],
     ['CONSTRUCTION', constructionWords(v.record.sheet.lock, v.record.sheet.height, game)],
     ['PRIZE', prizeShort(v.record.sheet.prize.reveal, !!v.record.prizeName, gamePrize)],
+    // What the prize needs to work (the missile's: the Swarm Pod; gameCard.ts gameRequires).
+    ...(requires ? [['REQUIRES', requires] as [string, string]] : []),
   ]
 }
 
 /** The summary in one line: "MATERIALS 45 known / 2 unknown · CONSTRUCTION May be built anywhere. · PRIZE Hints only". */
-export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string): string {
-  return settingsParts(v, game, gamePrize).map(([k, w]) => `${k} ${w}`).join(' · ')
+export function settingsLine(v: Pick<CardViews, 'record' | 'finder'>, game = false, gamePrize?: string, requires?: string): string {
+  return settingsParts(v, game, gamePrize, requires).map(([k, w]) => `${k} ${w}`).join(' · ')
 }
 
 /** Which tab a card is listed under. */
@@ -210,13 +214,14 @@ export function useNarrow(): boolean {
  * EXAMINE for a card held: what a finder gets, and for your own the switch to
  * every block. BLUEPRINTS' rows and the BLUEPRINT tool's first page open this.
  */
-export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard; views: CardViews; onClose: () => void }): JSX.Element {
+export function BlueprintExamine({ card, views, onClose, keep }: { card: BlueprintCard; views: CardViews; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   const makerName = useProfile(card.record.pubkey === GAME_MAKER ? null : card.record.pubkey)?.name
   const me = useCyberspace((s) => s.identity.pubkey)
   const prize = views.record.sheet.prize
   return (
     <ExamineSheet
       onClose={onClose}
+      keep={keep}
       maker={views.full ? { view: views.full, prizeName: views.record.prizeName } : undefined}
       bp={{
         name: views.record.title,
@@ -224,6 +229,7 @@ export function BlueprintExamine({ card, views, onClose }: { card: BlueprintCard
         item: isItemBlueprint(card),
         game: isGameCard(card),
         gamePrize: isGameCard(card) ? gamePrizeName(card.record.id) : undefined,
+        requires: isGameCard(card) ? gameRequires(card.record.id) : undefined,
         description: prize.text ?? '',
         view: views.finder,
         prize: { reveal: prize.reveal, text: prize.text, views: views.record.views, name: views.record.prizeName },
@@ -332,6 +338,9 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
     if (on) onArchive?.()
   }
   const game = isGameCard(card)
+  // The one blueprint held to hand (store/pinnedBlueprint.ts): ` or the button left of BAG shows it. Never an archived one.
+  const pinned = usePinnedBlueprint((s) => s.rowKey === card.rowKey) && !card.archived
+  const pin = (): void => { actions.close(); if (pinned) unpinBlueprint(); else pinBlueprint(card.rowKey) }
   // What the bag's EQUIP and PLACE act on (terrain/BagPick.tsx): never an archived card, never the game's own.
   const slotEntry: HeldEntry | null = !card.archived && !game ? { kind: 'blueprint', id: card.rowKey, name } : null
   const bag = useBagRow('blueprints', card.rowKey, name, slotEntry, card.archived ? BAG_ARCHIVED : game ? BAG_GAME_CARD : undefined, focused)
@@ -341,6 +350,11 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   const acts = (
     <>
       <button className="chest__act" onClick={() => setExamining(true)} title="Every clue on one drafting sheet">EXAMINE</button>
+      {!card.archived && (
+        <button className={`chest__act bp-items__pin${pinned ? ' is-on' : ''}`} aria-pressed={pinned} onClick={pin} title={pinned ? 'Unpin it' : 'Pin it to hand (`)'}>
+          {pinned ? <PinOff size={12} strokeWidth={2.25} aria-hidden /> : <Pin size={12} strokeWidth={2.25} aria-hidden />}{pinned ? 'UNPIN' : 'PIN'}
+        </button>
+      )}
       {/* The game's own is never placed: a plain line where PUT IN A CHEST would be. */}
       {!card.archived && game && <span className="bp-items__gameline">{gameNoDeploy(card)}</span>}
       {!card.archived && !game && <button className="chest__act" onClick={putInChest} title="Put a copy in a new chest of yours">PUT IN A CHEST</button>}
@@ -367,12 +381,13 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
         {/* On a line of its own, so neither name is cut to make room for the other. */}
         {card.leftBy && <span className="item__meta held__meta"><span className="held__src">left here by <Who pubkey={card.leftBy} /></span></span>}
         <span className="bp-items__settings">
-          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined).map(([k, w], i) => (
+          {settingsParts(views, game, game ? gamePrizeName(card.record.id) : undefined, game ? gameRequires(card.record.id) : undefined).map(([k, w], i) => (
             <span className="bp-items__set" key={k}>{i > 0 && ' · '}<b>{k}</b> {w}</span>
           ))}
         </span>
         <span className="held__chips">
           {fresh && <NewChip />}
+          {pinned && <span className="item__chip bp-items__pinned" title="Pinned (`)">PINNED</span>}
           {!!card.built && <span className="item__chip secrets__found" title="Times you have built it">BUILT {card.built === 1 ? 'ONCE' : `${card.built} TIMES`}</span>}
           {card.archived && <span className="item__chip item__chip--dim" title="Filed away under ARCHIVED">ARCHIVED</span>}
         </span>
@@ -393,6 +408,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 /** A prize's model, when it is a shard. */
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
+  if (isPodPrize(toy.prize)) return podModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -403,14 +419,16 @@ function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
 export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(isQuarryPrize(toy.prize))
-  const shard = useMemo(() => prizeModel(toy), [toy, quarry])
+  // The Swarm Pod's Hex Hive the same way (podModel.ts).
+  const pod = usePodModel(isPodPrize(toy.prize))
+  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod])
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type === 'tool'
   return (
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
         ? <ItemThumb type="shard" shard={shard} />
-        : <Chamfer className="bp-items__thumb">{isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
+        : <Chamfer className="bp-items__thumb">{isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
@@ -450,17 +468,21 @@ function UndoLine({ undo, onUndo }: { undo: Undo; onUndo: (u: Undo) => void }): 
 /** A card with what it draws, or nothing when its record does not read. */
 interface Listed { card: BlueprintCard; views: CardViews }
 
-/** Every card that reads, newest first. */
-export function useListedCards(): Listed[] {
+/**
+ * Every card that reads: the tool blueprints first (gameCard.ts TOOL_CARD_ORDER; owner, 2026-12-17: "tool blueprints
+ * should be prioritized over all others"), then the rest newest first. `newest` lists them all newest first, for
+ * ITEMS' grid of your newest blueprints.
+ */
+export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
   const cards = useBlueprints((s) => s.cards)
   return useMemo(() => {
     const out: Listed[] = []
-    for (const card of [...cards].sort((a, b) => b.at - a.at)) {
+    for (const card of [...cards].sort((a, b) => (order === 'tools' ? toolsFirst(a, b) : 0) || b.at - a.at)) {
       const views = cardViews(card)
       if (views) out.push({ card, views })
     }
     return out
-  }, [cards])
+  }, [cards, order])
 }
 
 /**

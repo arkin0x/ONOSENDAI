@@ -48,7 +48,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 }))
 
 
-import { mount, settled, type Mounted } from '../../test/elementRoot'
+import { mount, settled, textOf, type Mounted } from '../../test/elementRoot'
 import { clearFlyKeys, useKeyboard, walkMetaRelease } from '../useKeyboard'
 import { registerEscape } from '../useEscape'
 import { useMenuIsOpen } from '../useMenuOpen'
@@ -76,6 +76,7 @@ import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
+import { usePortalDraft } from '../../store/portalDraft'
 import { useSmashHold } from '../../terrain/smashHold'
 import { useChat } from '../../store/useChat'
 import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
@@ -85,6 +86,8 @@ import { useSurveyHold } from '../../terrain/surveyHold'
 import { FocusBar } from '../../hud/FocusBar'
 import { offerShard, useShardOffer } from '../../hud/shardOffer'
 import { ShardOfferLine } from '../../hud/ShardOfferChip'
+import { PortalChip } from '../../hud/PortalChip'
+import { usePortals } from '../../store/usePortals'
 import { pointerEscapeOpen, topEscape } from '../useEscape'
 
 const S = () => useCyberspace.getState()
@@ -838,23 +841,34 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     } finally { target.closest = onButton; fire('keyup', 'Space') }
   })
 
-  it('with a deploy lined up Shift with any of W A S D flies as the plain key (the deploy bar pages with PageUp / PageDown and picks with - / =)', () => {
+  it('a shard lined up in VIEW: W A S D, R, F and C move it, not the camera, a cell a press (owner, 2026-12-18)', () => {
+    // "when i'm trying to place a shard in VIEW mode, my WASDRF moves the camera instead of the object in view flight
+    // mode": with NUDGE shut, a placement lined up takes the keys NUDGE's open pad gives them (its six moves, the MOVE
+    // card's six), so the shard moves and the view follows it.
     inView()
     useBuilder.setState({ active: true, quiet: true })
     useShards.setState({ pending: { modelId: 'x' } as never })
     try {
+      expect(useNudge.getState().open).toBe(false)
+      const axes = () => S().screenAxes ?? S().axes()
+      for (const [code, step] of [['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'up'], ['KeyF', 'down'], ['KeyC', 'down']] as const) {
+        const from = { ...S().cursor }
+        const m = moveDirection(axes(), step)
+        expect(press(code).defaultPrevented, code).toBe(true)
+        expect(S().cursor[m.axis] - from[m.axis], code).toBe(BigInt(m.dir) * (1n << BigInt(S().scaleExp)))
+        expect(fly(), code).toEqual({ key: 0, strafe: 0, vert: 0 })
+        // Held, it steps on with the keyboard's repeat, as a held MOVE arrow does.
+        const once = { ...S().cursor }
+        fire('keydown', code, true)
+        expect(S().cursor[m.axis] - once[m.axis], `${code} held`).toBe(BigInt(m.dir) * (1n << BigInt(S().scaleExp)))
+        fire('keyup', code)
+      }
+      // Shift has no meaning in VIEW: Shift+W moves it as W does.
+      const from = { ...S().cursor }
       fire('keydown', 'KeyW', false, true)
-      expect(fly().key).toBe(1)
+      expect(S().cursor).not.toEqual(from)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
       fire('keyup', 'KeyW')
-      fire('keydown', 'KeyS', false, true)
-      expect(fly().key).toBe(-1)
-      fire('keyup', 'KeyS')
-      fire('keydown', 'KeyA', false, true)
-      expect(fly().strafe).toBe(-1)
-      fire('keyup', 'KeyA')
-      fire('keydown', 'KeyD', false, true)
-      expect(fly().strafe).toBe(1)
-      fire('keyup', 'KeyD')
       // - and = are the deploy bar's: nothing here flies or steps on them.
       const at = { ...S().cursor }
       press('Minus')
@@ -865,6 +879,137 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
       useShards.setState({ pending: null })
       useBuilder.setState({ active: false, quiet: false })
     }
+  })
+
+  it('a key flying the view when a shard lines up stops flying, and moves the shard from its next press', () => {
+    inView()
+    press('KeyW')
+    expect(fly().key).toBe(1)
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    try {
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      // Its repeats wait for a new press (a switch stopped it).
+      const at = { ...S().cursor }
+      fire('keydown', 'KeyW', true)
+      expect(S().cursor).toEqual(at)
+      fire('keyup', 'KeyW')
+      press('KeyW')
+      expect(S().cursor).not.toEqual(at)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    } finally {
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('a portal\'s SELECT step (the cursor picking where it leads) routes the keys as placing does (owner, 2026-12-18: "It should be consistent")', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    const axes = () => S().screenAxes ?? S().axes()
+    const KEYS = [['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'up'], ['KeyF', 'down'], ['KeyC', 'down']] as const
+    // What each key does to the cursor, a press and a held repeat, and to the camera.
+    const route = (): string[] => KEYS.map(([code, step]) => {
+      const from = { ...S().cursor }
+      const m = moveDirection(axes(), step)
+      press(code)
+      const one = S().cursor[m.axis] - from[m.axis]
+      fire('keydown', code, true)
+      const two = S().cursor[m.axis] - from[m.axis]
+      const f = fly()
+      fire('keyup', code)
+      return `${code} ${m.axis}${one}/${two} fly ${f.key},${f.strafe},${f.vert}`
+    })
+    try {
+      const placing = route()
+      const there = { ...S().cursor }
+      usePortalDraft.setState({ selecting: { at: there, plane: 0, cursor: there, buildStep: null, height: 4, heightAuto: false } } as never)
+      const selecting = route()
+      expect(selecting).toEqual(placing)
+      // A step and a repeat each, the camera flying nothing.
+      const cell = 1n << BigInt(S().scaleExp)
+      const w = moveDirection(axes(), 'away')
+      expect(placing[0]).toBe(`KeyW ${w.axis}${BigInt(w.dir) * cell}/${BigInt(w.dir) * 2n * cell} fly 0,0,0`)
+    } finally {
+      usePortalDraft.setState({ selecting: null } as never)
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('a shard lined up under a modal, a dialog or the bag: the keys move nothing behind it', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    const doc = document as unknown as { querySelector: (q: string) => unknown }
+    try {
+      const at = { ...S().cursor }
+      const off = registerEscape('modal', () => {})
+      press('KeyW')
+      off()
+      useTerrain.setState({ sheet: true })
+      press('KeyA')
+      useTerrain.setState({ sheet: false })
+      doc.querySelector = (q: string) => (q.includes('aria-modal') ? {} : null)
+      press('KeyR')
+      doc.querySelector = () => null
+      expect(S().cursor).toEqual(at)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      // Nothing over it: W moves it.
+      fire('keyup', 'KeyW')
+      press('KeyW')
+      expect(S().cursor).not.toEqual(at)
+    } finally {
+      doc.querySelector = () => null
+      useTerrain.setState({ sheet: false })
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('placing ends while a stepping key is held: the key waits for its keyup, never flying mid-hold', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    try {
+      press('KeyW')
+      // Placed (or canceled) with W still down.
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+      const at = { ...S().cursor }
+      fire('keydown', 'KeyW', true)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      expect(S().cursor).toEqual(at)
+      fire('keyup', 'KeyW')
+      press('KeyW')
+      expect(fly().key).toBe(1)
+    } finally {
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('nothing lined up any more: W A S D fly again, R up, F and C down (the later remaps stand)', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    useShards.setState({ pending: null })
+    useBuilder.setState({ active: false, quiet: false })
+    const at = { ...S().cursor }
+    press('KeyW')
+    expect(fly().key).toBe(1)
+    fire('keyup', 'KeyW')
+    press('KeyR')
+    expect(fly().vert).toBe(1)
+    fire('keyup', 'KeyR')
+    press('KeyF')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyF')
+    press('KeyC')
+    expect(fly().vert).toBe(-1)
+    fire('keyup', 'KeyC')
+    expect(S().cursor).toEqual(at)
   })
 
   it('Space with a HUD button focused still holds HOP HERE, and its keyup is kept from the button and lets the hold go', () => {
@@ -1488,16 +1633,19 @@ describe('Y opens the OPEN chip\'s shard past the tour (owner, 2026-12-14: "let\
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('left alone under a dialog (a modal, the menu) and with nothing offered; then Y is nothing, as before', async () => {
+  it('left alone under a modal and with nothing offered; then Y is nothing, as before. The MENU open beside it, Y opens it (review of #1334)', async () => {
     inMain()
     await offer('tower', 'Tower')
-    for (const layer of ['modal', 'menu'] as const) {
-      const off = registerEscape(layer, () => {})
-      expect(press('KeyY').defaultPrevented, layer).toBe(false)
-      fire('keyup', 'KeyY')
-      off()
-    }
+    const modal = registerEscape('modal', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    modal()
     expect(opened).toEqual([])
+    const menu = registerEscape('menu', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    fire('keyup', 'KeyY')
+    menu()
+    expect(opened).toEqual(['tower'])
     useShardOffer.setState({ offer: null })
     expect(press('KeyY').defaultPrevented).toBe(false)
     expect(currentPadMode()).toBe('terrain')
@@ -1544,5 +1692,158 @@ describe('the Enter that opens the CHAT, held (review of #1278, when it was C)',
       resetMouseLockForTests()
       useChat.setState({ open: false, focusOnOpen: false })
     }
+  })
+})
+
+describe('Y uses the portal you stand in, as USE does (owner, 2026-12-17: "need a keyboard shortcut for portals. Maybe Y again")', () => {
+  const used: number[] = []
+  const opened: Array<string | null> = []
+  let enter: (() => Promise<void>) | null = null
+  let selectSecret: ((key: string | null) => void) | null = null
+  let secretByEvent: ReturnType<typeof useShards.getState>['secretByEvent'] | null = null
+  // The card and the OPEN chip drawn, as App draws them: Y acts only on what you can see.
+  let card: Mounted | null = null
+  let line: Mounted | null = null
+  const at = { x: 1n, y: 2n, z: 3n }
+  const portalOffer = (label: string) => ({
+    key: `portal-${label}`, portal: { at, plane: 0 as const, boxes: [] }, to: { hex: '0'.repeat(64), position: at, plane: 0 as const, label },
+    from: at, fromPlane: 0 as const, distance: 12n, eta: { oneHop: true, seconds: 1 },
+  })
+  const offerPortal = async (label = 'Gate'): Promise<void> => { usePortals.setState({ offer: portalOffer(label) as never, entering: false }); await settled() }
+  const offerShardHere = async (key: string, name: string): Promise<void> => { offerShard(key, name); await settled() }
+  /** A keydown with what a real one carries beyond the harness's `fire`: a modifier, or the caret in a field. */
+  function keyWith(code: string, extra: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; field?: boolean } = {}): { defaultPrevented: boolean } {
+    const field = { tagName: 'INPUT', closest: () => ({}) }
+    const e = { code, key: 'y', target: extra.field ? field : target, repeat: false, defaultPrevented: false, stopped: false, metaKey: !!extra.metaKey, ctrlKey: !!extra.ctrlKey, altKey: !!extra.altKey, shiftKey: false, preventDefault: () => { e.defaultPrevented = true }, stopImmediatePropagation: () => { e.stopped = true }, stopPropagation: () => { e.stopped = true } }
+    for (const f of [...(listeners.get('keydown:capture') ?? []), ...(listeners.get('keydown') ?? [])]) { if (e.stopped) return e; f(e) }
+    return e
+  }
+  beforeEach(async () => {
+    used.length = 0
+    opened.length = 0
+    enter = usePortals.getState().enter
+    selectSecret = useShards.getState().selectSecret
+    secretByEvent = useShards.getState().secretByEvent
+    usePortals.setState({ enter: async () => { used.push(used.length + 1) }, offer: null, near: null, entering: false, returnOffer: null })
+    useShards.setState({
+      selectSecret: (k: string | null) => { opened.push(k) },
+      secretByEvent: ((k: string) => (k === 'tower' ? { key: k } : null)) as unknown as typeof secretByEvent & object,
+    })
+    card = await mount(createElement(PortalChip))
+    line = await mount(createElement(ShardOfferLine))
+  })
+  afterEach(async () => {
+    await card?.unmount()
+    await line?.unmount()
+    card = null
+    line = null
+    usePortals.setState({ enter: enter!, offer: null, near: null, entering: false })
+    useShards.setState({ selectSecret: selectSecret!, secretByEvent: secretByEvent! })
+    useShardOffer.setState({ offer: null })
+    useTutorial.setState({ active: false })
+  })
+
+  it('the card says USE, with Y printed on it as a desktop keycap (hidden on touch by styles.css), and names Y as its shortcut', async () => {
+    await offerPortal('Gate')
+    const b = card!.all().find((h) => String(h.props.className ?? '').includes('portalbar__enter'))!
+    expect(b.type).toBe('button')
+    expect(textOf(b)).toBe('USEY')
+    expect(b.props['aria-keyshortcuts']).toBe('Y')
+    const k = card!.all().find((h) => h.type === 'kbd')!
+    expect(String(k.props.className)).toBe('terrain-key terrain-key--desktop')
+    expect(textOf(k)).toBe('Y')
+    expect(card!.all().some((h) => textOf(h).includes('ENTER'))).toBe(false)
+  })
+
+  it('in MAIN through TERRAIN\'s keys, and in VIEW through the rest: Y goes through, once; a held Y uses it once', async () => {
+    inMain()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      await offerPortal()
+      const e = fire('keydown', 'KeyY') as { defaultPrevented: boolean; stopped?: boolean }
+      expect(e.defaultPrevented).toBe(true)
+      expect(used).toEqual([1])
+      fire('keydown', 'KeyY', true)
+      fire('keydown', 'KeyY', true)
+      expect(used).toEqual([1])
+      fire('keyup', 'KeyY')
+    } finally { stop() }
+    press('KeyV')
+    expect(currentPadMode()).toBe('view')
+    await offerPortal('Other')
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    expect(used).toEqual([1, 2])
+    fire('keydown', 'KeyY', true)
+    expect(used).toEqual([1, 2])
+    fire('keyup', 'KeyY')
+  })
+
+  it('never from a field with the caret, never with Ctrl, Cmd or Alt held, and the tour keeps its own Y', async () => {
+    inMain()
+    await offerPortal()
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      expect(keyWith('KeyY', { field: true }).defaultPrevented).toBe(false)
+      for (const mod of ['ctrlKey', 'metaKey', 'altKey'] as const) keyWith('KeyY', { [mod]: true })
+      expect(used).toEqual([])
+    } finally { stop() }
+    keyWith('KeyY', { field: true })
+    keyWith('KeyY', { ctrlKey: true })
+    expect(used).toEqual([])
+    useTutorial.setState({ active: true })
+    expect(customModesApply()).toBe(false)
+    const stop2 = terrainKeys(window as unknown as EventTarget)
+    try { press('KeyY'); fire('keyup', 'KeyY') } finally { stop2() }
+    expect(used).toEqual([])
+  })
+
+  it('only while the card is drawn and no modal is up: unseen, going through already, or under a modal, Y does nothing; the MENU open beside it, Y goes through', async () => {
+    inMain()
+    await offerPortal()
+    await card?.unmount()
+    card = null
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    card = await mount(createElement(PortalChip))
+    const modal = registerEscape('modal', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    modal()
+    expect(used).toEqual([])
+    // The menu leaves the card drawn, so it leaves the key too (owner, 2026-12-18, as the NEW BLUEPRINT chip's).
+    const menu = registerEscape('menu', () => {})
+    expect(press('KeyY').defaultPrevented).toBe(true)
+    fire('keyup', 'KeyY')
+    menu()
+    expect(used).toEqual([1])
+    used.length = 0
+    usePortals.setState({ entering: true })
+    await settled()
+    expect(press('KeyY').defaultPrevented).toBe(false)
+    fire('keyup', 'KeyY')
+    expect(used).toEqual([])
+  })
+
+  it('with a shard offered too, one press does one thing: the newest offer takes it', async () => {
+    inMain()
+    // The portal first, then a shard clicked: Y opens the shard, and the portal waits.
+    await offerPortal()
+    await offerShardHere('tower', 'Tower')
+    press('KeyY')
+    fire('keyup', 'KeyY')
+    expect(opened).toEqual(['tower'])
+    expect(used).toEqual([])
+    expect(usePortals.getState().offer).not.toBeNull()
+    // The shard first, then the portal's card: Y goes through, and the shard stays offered.
+    await offerShardHere('tower', 'Tower')
+    await offerPortal('Later')
+    const stop = terrainKeys(window as unknown as EventTarget)
+    try {
+      press('KeyY')
+      fire('keyup', 'KeyY')
+    } finally { stop() }
+    expect(used).toEqual([1])
+    expect(opened).toEqual(['tower'])
+    expect(useShardOffer.getState().offer).not.toBeNull()
   })
 })

@@ -195,7 +195,7 @@ export function deployBarClass(pad: boolean, main = false): string {
 }
 
 /**
- * Over the cards' top right while placing from MAIN or VIEW's hotbar on a touch screen (owner, 2026-12-09: "lets
+ * Over the cards' top right while placing from MAIN or VIEW's hotbar, on every screen but a short one on its side (owner, 2026-12-09: "lets
  * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
  * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
  * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
@@ -846,8 +846,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
-  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout"), not on a
-  // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
+  // One layout for placing in MAIN and in VIEW on every screen, a desktop with a mouse too (PlacingTop; styles.css "One
+  // placing layout"), but a short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
   const placingLayout = layoutFits && (overMain || fromHotbar || crossing)
@@ -1012,8 +1012,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
-  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now (owner, 2026-12-11; C down too, 2026-12-15), and W and
-  // S, which step FAR and NEAR with NUDGE open, fly while the cards are up (NUDGE shuts under them).
+  // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
+  // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
   // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
   const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
   const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
@@ -1263,11 +1263,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
-  // after MOVE, which steps that cursor.
+  // after MOVE, which steps that cursor, and STEP, how far it steps, as placing has them (owner, 2026-12-18: "When you
+  // pick where a portal leads it should just have the same controls as placing a shard or a portal in the first place.
+  // It should be consistent"). SELECT keeps the STEP it began with and gives it back after (store/portalDraft.ts).
   // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
   // cards are up, its arrows are the only way to step the cursor on a phone.
   const lead = moveCard ? [moveCard] : []
-  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  const cards = selecting && portalCards.length > 0 ? [...lead, stepCard, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <>

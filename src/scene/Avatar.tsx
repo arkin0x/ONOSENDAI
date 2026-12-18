@@ -80,7 +80,7 @@ import { anchorCentre, GRID_RADIUS, placeCentre, renderDirection, type Position 
 import { REST_FLOOR } from '../store/walkWalls'
 import { upOf } from '../lib/walkDown'
 import { walkDown } from '../store/useWalk'
-import { easeRest, useRestDrop } from './useRestDrop'
+import { easeRest, restShift, useRestDrop } from './useRestDrop'
 import { nearGate } from '../lib/walkGate'
 import { committedAnchor } from '../lib/renderFrame'
 import { travelOffset } from '../lib/travel'
@@ -251,8 +251,9 @@ export function Avatar(): JSX.Element | null {
       // A hop under way keeps the height it left with; it settles once it lands.
       const travelling = Math.abs(travelOffset.x) + Math.abs(travelOffset.y) + Math.abs(travelOffset.z) > 1e-3
       if (!travelling) dropNow.current = easeRest(dropNow.current, dropTo.current, dt)
-      // Down cyberspace -Y onto the ground, in this view's render frame; the icosahedron lifted onto it.
-      const k = lift - dropNow.current
+      // Down cyberspace -Y onto the ground, in this view's render frame; the icosahedron lifted onto it. From 2^80 up,
+      // at its true point (restShift).
+      const k = restShift(lift, dropNow.current, scaleExp)
       g.position.x += up[0] * k
       g.position.y += up[1] * k
       g.position.z += up[2] * k

@@ -9,21 +9,22 @@
  * blocks' gold, pixel for pixel as placed, and the world's own bloom over it (workshop/benchBloom.tsx), so the facets
  * glow and the strips never bloom, as placed.
  *
- * Its canvas sits where a Quarry Charge's does, and lives as that one does (HeldCharge.tsx): the carried block's box,
- * the same tilt, sway and dip; mounted by TerrainView while you own one and only hidden for another slot, its canvas
- * kept a while hidden (scene/canvasKeep.ts), so a pass of the wheel over the slot makes no WebGL context again
- * (review of #1288). That canvas has a camera of its own that never turns, so the gold's sky frame is this
+ * Its view sits where a Quarry Charge's does, and lives as that one does (HeldCharge.tsx): the carried block's box,
+ * the same tilt, sway and dip; mounted by TerrainView while you own one and only hidden for another slot, its scene
+ * kept a while hidden (scene/canvasKeep.ts) in the one canvas every held thing shares (scene/heldStage.tsx), so a pass
+ * of the wheel over the slot makes nothing again (review of #1288). That view has a camera of its own that never turns,
+ * so the gold's sky frame is this
  * material's own: GOLD_SKY_FRAME times the world camera's turn (lib/cameraPose.ts), so the gold turns with your look
  * as a placed block's does and the black sun stands where it stands in the world. It draws only while shown, and
  * then only when the world camera turns, the sky's frame or a layer changes (heldFollow). Its gold sky is a texture
- * of its own (goldEnv.ts makeGoldEnv), disposed with it, so a renderer let go leaves nothing on the shared one.
+ * of its own (goldEnv.ts makeGoldEnv), disposed with it, so a renderer let go leaves nothing on the shared one. Its
+ * bloom's composer draws only while it shows (workshop/benchBloom.tsx in a held view).
  */
 
-import { Canvas, useThree } from '@react-three/fiber'
+import { useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Quaternion } from 'three'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { HeldView } from '../scene/heldStage'
 import { cameraPose } from '../lib/cameraPose'
 import { GOLD_SKY_FRAME, makeGoldEnv } from '../scene/goldEnv'
 import { BenchBloom } from '../workshop/benchBloom'
@@ -35,7 +36,7 @@ import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, makeTerrainMaterial, type TerrainMaterial } from './terrainMaterial'
-import { HELD_FOV, LEAN, TILT, TURN, heldChargeFit } from './HeldCharge'
+import { HELD_CAMERA, LEAN, TILT, TURN, heldChargeFit } from './HeldCharge'
 
 /** Whether the chosen slot is a Genesis shard you have one of: then it is in hand. */
 export function genesisInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'counts'>): boolean {
@@ -155,27 +156,22 @@ function Held({ shown, box }: { shown: boolean; box: { current: unknown } }): JS
 }
 
 /**
- * The carried Genesis shard's canvas (TerrainView.tsx mounts it while you own one; HeldBlock draws only its glow).
- * Hidden in its place for another slot, its canvas kept (scene/canvasKeep.ts), as HeldCharge's is.
+ * The carried Genesis shard (TerrainView.tsx mounts it while you own one; HeldBlock draws only its glow). Hidden in its
+ * place for another slot, its scene kept a while (scene/canvasKeep.ts), as HeldCharge's is.
  */
 export function HeldGenesis({ shown = true }: { shown?: boolean }): JSX.Element {
   const walking = useWalk((w) => w.behind > 0 || w.open !== null)
   const counts = useTerrain((s) => s.inventory.counts)
   // A dip each time what you carry changes by a mine or a place, as the carried block's (TerrainView.tsx HeldBlock).
   const dip = useThrottledBump(counts, DIP_MS)
-  const kept = useCanvasKept(shown)
   const box = useRef<unknown>(null)
   return (
     <div ref={box as never} className={`terrain-held terrain-held--genesis${walking ? ' is-walking' : ''}`} aria-hidden style={shown ? undefined : { visibility: 'hidden' }}>
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
-          <div className="terrain-held-charge__view">
-            {kept && (
-            <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: false, premultipliedAlpha: true, stencil: true }} camera={{ fov: HELD_FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-              <Held shown={shown} box={box} />
-            </Canvas>
-            )}
-          </div>
+          <HeldView shown={shown} camera={HELD_CAMERA} className="terrain-held-charge__view">
+            <Held shown={shown} box={box} />
+          </HeldView>
         </div>
       </div>
     </div>

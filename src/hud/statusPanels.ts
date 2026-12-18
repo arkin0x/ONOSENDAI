@@ -23,7 +23,7 @@ import { useChainUi } from '../store/useChainUi'
 import { useShards } from '../store/useShards'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 
-export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits' | 'flares'
+export type StatusPanel = 'chain' | 'people' | 'audio' | 'nearby' | 'notices' | 'live' | 'scrub' | 'bits' | 'flares' | 'auroras'
 
 /** Which status-row panel is open, or null. */
 export const useStatusPanel = create<{ open: StatusPanel | null }>(() => ({ open: null }))

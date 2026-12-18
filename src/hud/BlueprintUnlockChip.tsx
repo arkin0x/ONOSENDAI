@@ -21,13 +21,17 @@
  *
  * FOR EVERY BLUEPRINT OBTAINED (owner, 2026-12-16): the game's own as they are granted, and a card found in a chest,
  * behind a door, in a bag or a feed as it is taken (store/useBlueprints.ts addFound). And once for the ones held from
- * before this existed, the 8 most recent, the oldest first, each with its place among them printed as a plain count
- * ("2 / 5"): the catch-up (store/blueprintUnlock.ts), run the first time the identity is in normal play on this device.
+ * before this existed, 8 at most, the tool blueprints first and always among them, then the most recent of the rest,
+ * the oldest first, each with its place among them printed as a plain count ("2 / 5"): the catch-up
+ * (store/blueprintUnlock.ts), run the first time the identity is in normal play on this device. Several waiting come
+ * up the tools first (owner, 2026-12-17: "tool blueprints should be prioritized over all others").
  *
- * ONLY FOR A CARD NOT SEEN YET (the catch-up aside). A card that is no longer NEW (store/useItemsSeen.ts: the BLUEPRINTS list was opened,
- * which is looking at every card in it) has no chip and no moment: what waits for it is let go
- * (useBlueprintUnlockWatch), and the whole of it while the bag shows BLUEPRINTS. So a blueprint granted while the
- * list is open, or looked at there before its turn, never plays a fanfare afterwards.
+ * ONLY FOR A CARD NOT SEEN YET (the catch-up and the tools aside). A card that is no longer NEW (store/useItemsSeen.ts:
+ * the BLUEPRINTS list was opened, which is looking at every card in it) has no chip and no moment: what waits for it is
+ * let go (useBlueprintUnlockWatch), and the whole of it while the bag shows BLUEPRINTS. So a blueprint found while
+ * the list is open, or looked at there before its turn, never plays a fanfare afterwards. A tool blueprint's moment
+ * always plays (keepsItsMoment): one due while the list is open comes up once the bag shuts. A card archived is let go,
+ * a tool's too, so bringing it back never replays its moment.
  *
  * OPEN. A tap or click anywhere on it but the ✕ opens that blueprint's EXAMINE sheet, the whole of it with its layout
  * (BlueprintUnlockExamine), over the bag on BLUEPRINTS at that card, lit, scrolled to and picked (terrain/openBag.ts
@@ -43,17 +47,18 @@
  * a screen reader announces them (a region mounted with its words already in it is not announced).
  */
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useReducedMotion } from '../hooks/useReducedMotion'
-import { KEEPS_LOOK, dialogOpen, useEscape, useModalUp } from '../hooks/useEscape'
+import { KEEPS_LOOK, modalUp, useEscape, useModalUp } from '../hooks/useEscape'
 import { closeAndRecapture, modeCardOpen } from '../hooks/useMouseLock'
 import { sfx } from '../lib/sfx'
 import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView, firstStep } from '../lib/blueprint/unlockReveal'
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
-import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
+import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, noteUnlockOnScreen, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
 import { readRecord } from '../lib/blueprint/format'
+import { toolRank } from '../lib/blueprint/gameCard'
 import { useDemo } from '../store/useDemo'
 import { customModesApply, useCustomModesApply } from '../store/modeOrder'
 import { useItemsSeen } from '../store/useItemsSeen'
@@ -65,7 +70,7 @@ import { closeBagByHand, openBagOn } from '../terrain/openBag'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { BlueprintExamine, ITEM_STYLE, ItemTab, cardViews, itemChamfer, type CardViews } from './blueprint/BlueprintsModal'
 import { SHARD_OFFER_KEY, isShardOfferKey } from './shardOffer'
-import { lendUnlockOpener, openOfferedByKey } from './blueprintUnlockKey'
+import { lendUnlockOpener, noteUnlockChipShown, openOfferedByKey } from './blueprintUnlockKey'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
 
 /** The words over the name. */
@@ -93,15 +98,25 @@ function seenOf(me: string): ItemsSeen | null {
 }
 
 /**
- * The unlock the chip stands for now: the oldest waiting for the identity on screen whose card is still held, not
+ * Whether an unlock has its moment though its card was seen: one of the catch-up (cards looked at long ago), or a tool
+ * blueprint's (lib/blueprint/gameCard.ts TOOL_CARD_ORDER). A tool's moment always plays (owner, 2026-12-17: "im not
+ * getting a nice chip toast for the swarm pod blueprint ... its the only one im not getting"): its chip, waiting behind
+ * another, was let go when that one opened the bag on BLUEPRINTS, the list counting as every card looked at.
+ */
+export function keepsItsMoment(u: Pick<BlueprintUnlock, 'rowKey' | 'catchUp'>): boolean {
+  return !!u.catchUp || toolRank(u.rowKey) >= 0
+}
+
+/**
+ * The unlock the chip stands for now: the first waiting for the identity on screen whose card is still held, not
  * archived, and still NEW by `seen` (null: the seen record not read yet, so nothing counts as seen). One of the
- * catch-up has its turn seen or not (store/blueprintUnlock.ts).
+ * catch-up, or a tool's, has its turn seen or not (keepsItsMoment).
  */
 export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, cards: readonly BlueprintCard[], seen: ItemsSeen | null = null): { unlock: BlueprintUnlock; card: BlueprintCard; views: CardViews } | null {
   for (const unlock of queue) {
     if (unlock.owner !== me) continue
     const card = cards.find((c) => c.rowKey === unlock.rowKey)
-    if (!card || card.archived || (!unlock.catchUp && seen && !isNewBlueprint(seen, card))) continue
+    if (!card || card.archived || (!keepsItsMoment(unlock) && seen && !isNewBlueprint(seen, card))) continue
     const views = cardViews(card)
     if (views) return { unlock, card, views }
   }
@@ -110,15 +125,20 @@ export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, ca
 
 /**
  * What waits for a card already seen, for `me`: every one of them while the bag shows BLUEPRINTS (`listOpen`: the list
- * is every card, looked at), otherwise those whose card is no longer NEW by `seen`. They are let go with no moment.
+ * is every card, looked at), otherwise those whose card is no longer NEW by `seen`; the catch-up's and the tools' never
+ * (keepsItsMoment). And any whose card is archived, those too, so unarchiving it never replays its moment. They are
+ * let go with no moment.
  */
 export function seenUnlocks(queue: readonly BlueprintUnlock[], me: string, cards: readonly BlueprintCard[], seen: ItemsSeen | null, listOpen: boolean): Set<string> {
   const out = new Set<string>()
   for (const u of queue) {
-    // The catch-up is for cards looked at long ago: never let go as seen.
-    if (u.owner !== me || u.catchUp) continue
-    if (listOpen) { out.add(u.rowKey); continue }
+    if (u.owner !== me) continue
     const card = cards.find((c) => c.rowKey === u.rowKey)
+    // Archived: filed away, its moment with it.
+    if (card?.archived) { out.add(u.rowKey); continue }
+    // The catch-up is for cards looked at long ago, and a tool's moment always plays: never let go as seen.
+    if (keepsItsMoment(u)) continue
+    if (listOpen) { out.add(u.rowKey); continue }
     if (card && seen && !isNewBlueprint(seen, card)) out.add(u.rowKey)
   }
   return out
@@ -141,11 +161,14 @@ let drawnChips = 0
 
 /**
  * The offer's key pressed with no shard offered (openOfferedByKey): the blueprint on the chip opens in the bag, as its
- * tap does. Left alone, false: no chip drawn, or a dialog, the menu or a mode's own card up (hud/ShardOfferChip.tsx
- * openOfferByKey, the same rule). A held key opens once.
+ * tap does. Left alone, false: no chip drawn, or a modal or a mode's own card (the bag) up. The key goes with the chip:
+ * whenever it is drawn, with its Y keycap, Y opens it. The MENU open beside the scene leaves the chip drawn, so it
+ * leaves the key too (owner, 2026-12-18: "Y doesn't actually open the blueprint. that's annoying": the key used to
+ * stop at the menu, as the shard's does, while the chip, which hides only under a modal, still showed Y). A held key
+ * opens once.
  */
 export function openUnlockByKey(repeat: boolean): boolean {
-  if (drawnChips <= 0 || dialogOpen() || modeCardOpen()) return false
+  if (drawnChips <= 0 || modalUp() || modeCardOpen()) return false
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   const me = useCyberspace.getState().identity.pubkey
   const now = unlockOnScreen(useBlueprintUnlock.getState().queue, me, useBlueprints.getState().cards, seenOf(me))
@@ -256,6 +279,8 @@ export function BlueprintUnlockLine(): JSX.Element {
   const modal = useModalUp()
   const now = modal || (sheet && tab === 'blueprints') ? null : unlockOnScreen(queue, me, cards, seen)
   const key = now?.unlock.rowKey ?? null
+  // The chip drawn: nothing is put ahead of it in the queue, even before its moment has played (store/blueprintUnlock.ts orderQueue).
+  useLayoutEffect(() => { noteUnlockOnScreen(key); return () => noteUnlockOnScreen(null) }, [key])
   const found = now?.unlock.found ?? ''
   // The words go into a region already on the page, after the chip is drawn: that change is what is announced.
   const [said, setSaid] = useState('')
@@ -307,7 +332,9 @@ function UnlockPlate({ unlock, card, views }: { unlock: BlueprintUnlock; card: B
 
   useEffect(() => {
     drawnChips += 1
-    return () => { drawnChips -= 1 }
+    // When it came on screen, so Y answers the newest offer up (hud/portalKey.ts portalNewest).
+    const shown = noteUnlockChipShown()
+    return () => { drawnChips -= 1; shown() }
   }, [])
   // Esc puts it away, with every one waiting that was raised with it, and opens nothing; the mouse keeps looking with it up.
   useEscape('chip', true, () => dismissBlueprintBatch(unlock.rowKey), KEEPS_LOOK)

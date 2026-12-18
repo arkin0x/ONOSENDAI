@@ -28,6 +28,7 @@ const { goalButtonState, StarGoalGroup } = await import('../../hud/GoalButton')
 const { coordToXyz } = await import('cyberspace-core')
 const { existsSync } = await import('node:fs')
 const { clearRideDestination } = await import('../destination')
+const { useViewToggle } = await import('../viewToggle')
 
 const idle = { ...useHyperspace.getState().sync }
 const home = { ...useCyberspace.getState().position }
@@ -217,6 +218,10 @@ describe('what happens later, by itself', () => {
     expect(useCyberspace.getState().cursor).toEqual(exitAt())
     useHyperspace.setState({ viewOwned: false })
     expect(useCyberspace.getState().cursor).toEqual(target())
+    // The ride's look let go with the pad in the old HOP: the last mile's VIEW is MAIN's, with the hotbar and the BAG
+    // (owner, 2026-12-18: "I have no hotbar ... The bag is also gone").
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    expect(useViewToggle.getState().fromMain).toBe(true)
 
     useCyberspace.setState({ position: { ...home }, cursor: { ...home } })
     rideGoal()

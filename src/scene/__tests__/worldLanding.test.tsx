@@ -30,6 +30,7 @@ vi.mock('../frameDriver', async (real) => ({ ...(await real<object>()), FrameDri
 vi.mock('../WalkProbe', async (real) => ({ ...(await real<object>()), WalkProbe: stub('WalkProbe') }))
 vi.mock('../Avatar', async (real) => ({ ...(await real<object>()), Avatar: stub('Avatar') }))
 vi.mock('../BlackSun', async (real) => ({ ...(await real<object>()), BlackSun: stub('BlackSun') }))
+vi.mock('../AuroraSky', async (real) => ({ ...(await real<object>()), AuroraSky: stub('AuroraSky'), AuroraStones: stub('AuroraStones') }))
 vi.mock('../CoveringBox', async (real) => ({ ...(await real<object>()), CoveringBox: stub('CoveringBox') }))
 vi.mock('../CrossingFlash', async (real) => ({ ...(await real<object>()), CrossingFlash: stub('CrossingFlash') }))
 vi.mock('../Earth', async (real) => ({ ...(await real<object>()), Earth: stub('Earth') }))

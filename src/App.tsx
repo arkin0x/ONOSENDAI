@@ -76,6 +76,7 @@ import { startWorkshopRoute } from './lib/workshopRoute'
 import { restoreAfterUnfinishedTour, useDemo } from './store/useDemo'
 import { ToastChip } from './hud/ToastChip'
 import { BlueprintUnlockExamine, BlueprintUnlockLine, useBlueprintUnlockWatch } from './hud/BlueprintUnlockChip'
+import { PinnedBlueprint } from './hud/blueprint/PinnedBlueprint'
 import { SignerStuckChip, SignerUiHost } from './hud/SignerControls'
 import { TutorialToast } from './hud/TutorialToast'
 import { watchTutorialToast } from './tutorial/toast'
@@ -119,6 +120,7 @@ import { RecentreButton } from './hud/RecentreButton'
 import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
+import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -127,8 +129,7 @@ import { setQuietUnfold, useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, useViewDock, viewDockNow, viewTouchNow } from './hooks/useViewTouch'
-import { takeViewTap } from './lib/viewTap'
+import { useViewDock, viewDockNow, viewSceneTap } from './hooks/useViewTouch'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useModalUp } from './hooks/useEscape'
 import { useProofListener } from './hooks/useProofListener'
@@ -181,6 +182,8 @@ export default function App(): JSX.Element {
   useNotificationsLoop()
   // Beacon flares: everyone's of the last ten minutes, and each newly lit as a notice (hud/FlareChip.tsx).
   useFlaresLoop()
+  // Auroras over the room you stand in (hud/AuroraChip.tsx, store/useAuroras.ts).
+  useAurorasLoop()
   // New private messages from your agents, for the dot on AGENTS and the
   // toast; only while you have an agent (arkinox, 2026-10-11).
   useAgentDmWatch()
@@ -477,7 +480,9 @@ export default function App(): JSX.Element {
     if (viewMenuOpen) { setViewMenuOpen(false); return }
     // VIEW with a finger: a tap puts the cursor where it landed (lib/viewTap.ts), and folds nothing. No shard or other
     // thing claimed the click, so the cell the tap pointed at is the cursor's (scene/ViewTapLayer.tsx).
-    if (viewTouchNow()) { const p = takeViewTap(); if (p) placeViewCursor(p); return }
+    // VIEW with a mouse: a click puts the cursor where it pointed, as a finger's tap (owner, 2026-12-18), and still folds
+    // the CHAT where it covers the pad; one that pointed nowhere goes on as before (hooks/useViewTouch.ts viewSceneTap).
+    if (viewSceneTap()) return
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return
@@ -616,7 +621,7 @@ export default function App(): JSX.Element {
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
-                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /></>} />
+                <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /><AuroraChip /></>} />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,
@@ -648,7 +653,7 @@ export default function App(): JSX.Element {
               <BrokenChainChip />
               {/* Your head is inside a game ONOSENDAI plays, off screen: tap to go back in (DECK-0002 §7). */}
               <GameChip />
-              {/* A portal near you, its ENTER, or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
+              {/* A portal near you, its USE (Y), or the RETURN PORTAL offer after arriving (store/usePortals.ts). */}
               <PortalChip />
               {/* The room you stand in, if you opened it: SHOW breathes its outline again (hud/RoomChip.tsx). */}
               <RoomChip />
@@ -789,6 +794,8 @@ export default function App(): JSX.Element {
         <SignerUiHost />
         {/* EXAMINE opened from the NEW BLUEPRINT chip, over the bag (hud/BlueprintUnlockChip.tsx). */}
         <BlueprintUnlockExamine />
+        {/* The pinned blueprint's EXAMINE, shown and hidden with ` or the button left of BAG (hud/blueprint/PinnedBlueprint.tsx). */}
+        <PinnedBlueprint />
         <SecretModal />
         <PublicShardModal />
         <ActionModal />

@@ -11,7 +11,7 @@
  * Chat. Instead of Enter for HOP, hold SPACE to HOP in VIEW mode ... SPACE should still do up in GO mode"):
  * - MAIN (GO): WALK's W A S D, Space up, C down (a quick double C switches GRAVITY, as F's did from 2026-12-12),
  *   F held is SMASH (terrain/TerrainView.tsx, heard first), R does nothing, Enter opens the CHAT.
- * - VIEW: W A S D fly, R up, F and C down (with NUDGE open each steps the cursor a cell), the arrows step the cursor,
+ * - VIEW: W A S D fly, R up, F and C down (with NUDGE open, or a shard lined up, each steps the cursor a cell), the arrows step the cursor,
  *   Space held is HOP HERE (Shift+Space at once), Enter opens the CHAT.
  * The teaching list keeps its own: Enter held is HOP HERE and Space flies forward in VIEW, R and F are FAR and NEAR
  * off WALK, C is the black sun's view, and SMASH is F there too.
@@ -357,6 +357,7 @@ function applyFlyKeys(): void {
 /** A flying key let go in VIEW: its part of the fly stops; the others held keep theirs. */
 export function flyKeyUp(code: string): void {
   flyDead.delete(code)
+  stepHeld.delete(code)
   if (!flyHeld.delete(code)) return
   applyFlyKeys()
 }
@@ -367,7 +368,7 @@ export function flyKeyUp(code: string): void {
  */
 export function clearFlyKeys(dead = false): void {
   if (dead) for (const code of flyHeld) flyDead.add(code)
-  else flyDead.clear()
+  else { flyDead.clear(); stepHeld.clear() }
   flyHeld.clear()
   useViewFly.getState().setKeys(0, 0, 0)
 }
@@ -382,6 +383,31 @@ export function viewKeysApply(): boolean {
   return customModesApply() && !useTv.getState().on && canFly(useCyberspace.getState(), b.active && !b.quiet)
 }
 
+/**
+ * Whether a placement is lined up in VIEW's keys (the placing cards up in VIEW): W A S D, R, F and C move it, a STEP a
+ * press as NUDGE's open pad and the MOVE card's six arrows do, never the camera (owner, 2026-12-18: "when i'm trying to
+ * place a shard in VIEW mode, my WASDRF moves the camera instead of the object in view flight mode"). Nothing lined up,
+ * they fly again.
+ */
+export function placingInView(): boolean {
+  return viewKeysApply() && shardLinedUp()
+}
+
+/**
+ * A placement the keys step (placingInView): anything lined up, a portal's SELECT step included, where the same keys
+ * step the endpoint the cursor picks (owner, 2026-12-18: "When you pick where a portal leads it should just have the
+ * same controls as placing a shard or a portal in the first place. It should be consistent").
+ */
+function shardLinedUp(): boolean {
+  return useShards.getState().pending !== null
+}
+
+/**
+ * Stepping keys held now (NUDGE open, or a shard lined up): a switch while one is down (the shard placed or canceled)
+ * makes it dead until it comes up, so a held key never turns from stepping to flying mid-hold.
+ */
+const stepHeld = new Set<string>()
+
 /** The window lost focus: no keyup will come for a held flying key. */
 function flyKeysReleased(): void {
   clearFlyKeys()
@@ -393,21 +419,34 @@ function flyKeysReleased(): void {
 
 /**
  * Stop VIEW's key fly on a switch while keys are down (review of #1118, 5 and 6): NUDGE opened or shut, SCAN on or
- * off, VIEW left (Tab to MAIN, Esc, a hop's mode change), another identity. Returns the unsubscribe.
+ * off, a shard lined up or done (placingInView), VIEW left (Tab to MAIN, Esc, a hop's mode change), another identity. Returns the unsubscribe.
  */
 function watchFlySwitches(): () => void {
-  let last = { nudge: useNudge.getState().open, scan: useScan.getState().active, who: useCyberspace.getState().identity.pubkey }
+  const placing = shardLinedUp
+  let last = { nudge: useNudge.getState().open, scan: useScan.getState().active, placing: placing(), who: useCyberspace.getState().identity.pubkey }
   const check = (): void => {
-    const now = { nudge: useNudge.getState().open, scan: useScan.getState().active, who: useCyberspace.getState().identity.pubkey }
-    const switched = now.nudge !== last.nudge || now.scan !== last.scan
+    const now = { nudge: useNudge.getState().open, scan: useScan.getState().active, placing: placing(), who: useCyberspace.getState().identity.pubkey }
+    // A shard lining up (or done) switches the keys as NUDGE does (placingInView).
+    const switched = now.nudge !== last.nudge || now.scan !== last.scan || now.placing !== last.placing
     const other = now.who !== last.who
     last = now
+    // A stepping key held through a switch waits for its keyup (stepHeld).
+    if (switched || other) { for (const code of stepHeld) flyDead.add(code); stepHeld.clear() }
     if (flyHeld.size === 0 && !other) return
     if (other) clearFlyKeys()
     else if (switched || !viewKeysApply()) clearFlyKeys(true)
   }
-  const offs = [useNudge.subscribe(check), useScan.subscribe(check), useCyberspace.subscribe(check), useBuilder.subscribe(check), useTv.subscribe(check)]
+  const offs = [useNudge.subscribe(check), useScan.subscribe(check), useCyberspace.subscribe(check), useBuilder.subscribe(check), useTv.subscribe(check), useShards.subscribe(check)]
   return () => { for (const off of offs) off() }
+}
+
+/**
+ * A modal dialog over the scene (the focus need not be in it): what keeps a lined-up shard's keys from moving it. Not
+ * any role="dialog": the placing cards are one themselves (hud/DeployBar.tsx).
+ */
+function placingCovered(): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  return document.querySelector('[aria-modal="true"]') !== null
 }
 
 /** Whether something covers VIEW's hop panel: a dialog or sheet over the scene, or NO HUD hiding the HUD. */
@@ -521,7 +560,9 @@ export function useKeyboard(): void {
       // HOP HERE. A tour run,
       // the newcomer view and its BUILD and SCAN keep the cursor keys they had (TV hears no keys; /demo has VIEW's).
       const viewKeys = viewKeysApply()
-      const nudging = viewKeys && useNudge.getState().open
+      // NUDGE open, or a shard lined up in VIEW (placingInView): VIEW's flying keys step the cursor, which is where the
+      // shard stands, instead of flying the camera.
+      const nudging = viewKeys && (useNudge.getState().open || placingInView())
 
       // N: into SCAN, from HOP, VIEW or BUILD (where BUILD's cursor was), or
       // out of it to HOP, as the mode button does from SCAN.
@@ -605,7 +646,8 @@ export function useKeyboard(): void {
 
       // Y with a shard offered: its OPEN chip's shard opens, as the chip's click does (owner, 2026-12-14: "let's do Y to
       // open the shard chip toast"; hud/ShardOfferChip.tsx openOfferByKey). MAIN hears it first (terrain/TerrainView.tsx
-      // terrainKeys); here VIEW and WALK. A card, the menu or a dialog up, or nothing offered, and Y goes on as before.
+      // terrainKeys); here VIEW and WALK. A mode's card or a modal up, or nothing offered, and Y goes on as before (the
+      // menu open beside the scene leaves the offers drawn, so it leaves Y to them).
       // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
       // With no shard offered and a NEW BLUEPRINT chip up, that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx
       // openOfferedByKey: the shard first).
@@ -740,8 +782,9 @@ export function useKeyboard(): void {
       }
 
       // VIEW past the tour: W A S D, R, F and C fly the camera while held, from the press (the keyboard's repeats
-      // add nothing), as MAIN's walk goes from the press; with NUDGE open each press steps the cursor a cell, and a
-      // held key steps on with the keyboard's repeat, as a held pad arrow repeats (hooks/useRepeatable.ts).
+      // add nothing), as MAIN's walk goes from the press; with NUDGE open, or a shard lined up (placingInView), each
+      // press steps the cursor a cell, and a held key steps on with the keyboard's repeat, as a held pad arrow repeats
+      // (hooks/useRepeatable.ts).
       // Shift has no meaning of its own in VIEW (owner, 2026-12-04), so with Shift each is itself, a deploy lined up
       // included: its cards page with PageUp and PageDown and its options take - and = (hud/deploy/DeployCards.tsx
       // deckKey).
@@ -753,7 +796,13 @@ export function useKeyboard(): void {
         event.preventDefault()
         if (event.repeat && flyDead.has(event.code)) return
         flyDead.delete(event.code)
-        if (nudging) { store.moveCursor(moveDirection(axes, flyKey.step)); return }
+        if (nudging) {
+          // A shard lined up under a dialog, a modal or the bag: no hidden moves behind it.
+          if (placingInView() && (modalUp() || useTerrain.getState().sheet || placingCovered())) return
+          stepHeld.add(event.code)
+          store.moveCursor(moveDirection(axes, flyKey.step))
+          return
+        }
         if (flyHeld.has(event.code)) return
         flyHeld.add(event.code)
         applyFlyKeys()

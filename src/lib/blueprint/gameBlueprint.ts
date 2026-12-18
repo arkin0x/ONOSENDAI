@@ -37,11 +37,12 @@ import { holdBlueprintUnlocks, raiseBlueprintUnlock } from '../../store/blueprin
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
-import { CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, GLOWCORE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
 import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
 import { MISSILE_COUNT } from '../swarm/swarmRules'
-import type { Inventory } from '../terrain/terrainDb'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
+import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
+import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -77,21 +78,31 @@ export interface GameGift {
   hidePrize?: boolean
   /**
    * When its pictures' look was made, as its record's created_at (unix
-   * seconds): a card whose record is older shows an older look, and is drawn
-   * again (redrawIfStale). The record's tags stay the spec's own.
+   * seconds; FIRST_LOOK when unset): a card whose record is older shows an
+   * older look, or none, and is drawn again (redrawIfStale). The record's
+   * tags stay the spec's own.
    */
   lookAt?: number
-  /** Its card is a description, with no pictures (the pod's and the missile's): drawn again with none. */
-  described?: boolean
-  /** Due by something other than a block held (the missile's: a swarm pod held). */
-  dueWith?: (inv: Pick<Inventory, 'pod'>) => boolean
 }
+
+/** When the game's first pictures were drawn: a card's look when its gift names none (lookAt). */
+const FIRST_LOOK = 1_795_000_000
+/** A gift's look, as its records' created_at. */
+const lookOf = (gift: Pick<GameGift, 'lookAt'>): number => gift.lookAt ?? FIRST_LOOK
 
 /** The pictures of a model, as a render (empty where there is no canvas). */
 async function drawModel(load: () => Promise<import('sno-core/shards').ShardModel | null>): Promise<Pictures> {
   try {
     const [m, { prizeImagesWhole }] = await Promise.all([load(), import('./prizeViews')])
     return m ? await prizeImagesWhole(m, 'render', ['iso', 'z', 'y', 'x']) : {}
+  } catch { return {} }
+}
+
+/** The Missile card's pictures: the swarm's dart, drawn from its shape in code (lib/swarm/missileModel.ts). */
+async function drawMissile(): Promise<Pictures> {
+  try {
+    const [{ missileGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
+    return geometryImages(missileGeometry(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }
 
@@ -142,21 +153,52 @@ export const MISSILE_FOUND = 'You found the Missile blueprint'
 export const POD_GIFT: GameGift = {
   cardId: POD_CARD_ID, title: POD_NAME, text: 'The Swarm Pod: a missile launcher worn on your back. Hold LAUNCH with it.',
   recipe: SWARM_POD_RECIPE, keyHex: POD_KEY_HEX, lookup: POD_LOOKUP, prize: { type: 'tool', tool: 'swarm-pod' },
-  types: [CHRONITE], found: POD_FOUND, draw: async () => ({}),
+  // The Hex Hive (owner, 2026-12-17): a card granted before it, described with no pictures at 1_795_000_000, is made
+  // again once with them; a remake with no canvas keeps the card as it is and tries again later.
+  types: [CHRONITE], found: POD_FOUND, lookAt: 1_795_000_003,
+  draw: () => drawModel(async () => (await import('./podModel')).podModel()),
 }
 
-/** The missile's: shown once you hold a swarm pod you made; never for a preview's granted pod, which leaves no card behind (review of #1301). */
+/**
+ * The missile's: shown once you hold any one of its blocks, as every other blueprint (owner, 2026-12-17: "you should
+ * get the missile blueprint as soon as you find one of the materials in the blueprint, just like any other
+ * blueprint"); its card says it needs the Swarm Pod (gameCard.ts gameRequires).
+ */
 export const MISSILE_GIFT: GameGift = {
   cardId: MISSILE_CARD_ID, title: 'Missiles', text: 'Fifty missiles for the Swarm Pod.',
   recipe: MISSILE_RECIPE, keyHex: MISSILE_KEY_HEX, lookup: MISSILE_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT },
-  // 50 a compile (owner, 2026-12-17; was 10): a card granted before says ten, so it is made again once, saying fifty.
-  types: [], found: MISSILE_FOUND, draw: async () => ({}), dueWith: (inv) => inv.pod === 'made', lookAt: 1_795_000_002, described: true,
+  types: [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE], found: MISSILE_FOUND,
+  // The missile the swarm fires as its prize (owner, 2026-12-17: "i'd like the missile's model to be shown as the prize
+  // (but x50)"); its count is the PRIZE line, "50 Missiles". A card granted before (described, at 1_795_000_000 saying
+  // ten, or at 1_795_000_002 saying fifty) is made again once with the pictures.
+  lookAt: 1_795_000_004,
+  draw: () => drawMissile(),
+}
+
+/** What a screen reader hears when the Aurora's blueprint arrives. */
+export const AURORA_FOUND = 'You found the Aurora blueprint'
+
+/**
+ * The Aurora's (DECK-0010 §8.7; owner, 2026-12-15): due the first time an identity holds any one of its five blocks,
+ * Driftsilt, Rimeglass, Prismite, Glowcore or the Auroric (owner, 2026-12-17: "just like any other blueprint"; the
+ * DECK's suggestion of the Auroric alone is the client's to take or not).
+ */
+export const AURORA_GIFT: GameGift = {
+  cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you are in, in a colour you pick.',
+  recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
+  types: AURORA_TYPES, found: AURORA_FOUND,
+  // Its crystal, the prize toy and the stone in the world (lib/aurora/auroraModel.ts), as the pod's card shows the Hex Hive.
+  draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, AURORA_GIFT]
 
-/** A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). */
+/**
+ * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
+ * with no pictures of a prize that has them (its model not read: offline, or a deploy mid-session) is dated just
+ * before its look, so it is drawn again once pictures can be drawn (review of #1317).
+ */
 export async function giftRecord(gift: GameGift, views: Pictures): Promise<RecordEvent> {
   const shown = Object.keys(views).length > 0
   const sheet = {
@@ -169,13 +211,14 @@ export async function giftRecord(gift: GameGift, views: Pictures): Promise<Recor
         : { reveal: 'description' as const, text: gift.text, name: gift.title },
   }
   const sealed = await sealPrize(hexToBytes(gift.keyHex), gift.prize)
-  const t = recordTemplate({ lookup: gift.lookup, sheet, sealed, title: gift.title, createdAt: gift.lookAt ?? 1_795_000_000 })
+  const createdAt = !gift.hidePrize && !shown ? lookOf(gift) - 1 : lookOf(gift)
+  const t = recordTemplate({ lookup: gift.lookup, sheet, sealed, title: gift.title, createdAt })
   return { ...t, id: gift.cardId, pubkey: GAME_MAKER, sig: '' }
 }
 
-/** Whether a game card's record shows an older look of its prize than the gift's own (lookAt). */
-export function staleLook(gift: Pick<GameGift, 'lookAt'>, record: { created_at: number }): boolean {
-  return !!gift.lookAt && record.created_at < gift.lookAt
+/** Whether a game card's record shows an older look of its prize than the gift's own (lookAt), or none; never a hidden prize's. */
+export function staleLook(gift: Pick<GameGift, 'lookAt' | 'hidePrize'>, record: { created_at: number }): boolean {
+  return !gift.hidePrize && record.created_at < lookOf(gift)
 }
 
 /** The Compiler's blueprint record. */
@@ -193,7 +236,7 @@ const granting = new Set<string>()
  * that owner, a block of its recipe held, and no such card yet. Returns
  * whether it granted. `draw` makes the pictures (tests pass their own).
  */
-export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw, inv: Pick<Inventory, 'pod'> = {}): Promise<boolean> {
+export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw): Promise<boolean> {
   const bp = useBlueprints.getState()
   const busy = `${gift.cardId}|${owner}`
   if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(busy)) return false
@@ -201,7 +244,7 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   const had = bp.cards.find((c) => c.rowKey === rowKey)
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
-  if (!holdsTypeOf(gift, counts) && !gift.dueWith?.(inv)) return false
+  if (!holdsTypeOf(gift, counts)) return false
   granting.add(busy)
   try {
     const record = await giftRecord(gift, await draw())
@@ -231,8 +274,7 @@ export async function redrawIfStale(gift: GameGift, owner: string, draw: () => P
   try {
     const views = await draw()
     // No pictures (no canvas, WebGL lost): the card keeps the ones it has, and is tried again another time (review of #962).
-    // A described card (no pictures at all) is made again as it is.
-    if (!Object.keys(views).length && !gift.described) return false
+    if (!Object.keys(views).length) return false
     const record = await giftRecord(gift, views)
     if (useBlueprints.getState().owner !== owner) return false
     useBlueprints.getState().redrawGame(rowKey, record as NostrEvent)
@@ -270,12 +312,11 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // One after the other, so they wait in the order they are checked (store/blueprintUnlock.ts).
     // The chip waits for the last of them: no moment plays while the next one's pictures are still being drawn.
     // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
-    const inv = useTerrain.getState().inventory
     const release = holdBlueprintUnlocks()
     const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
-    void (async () => { try { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw, inv) } finally { clearTimeout(giveUp); release() } })()
+    void (async () => { try { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw) } finally { clearTimeout(giveUp); release() } })()
   }
-  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts || t.inventory.pod !== prev.inventory.pod) check() })
+  useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })
   useInventorySync.subscribe((v, prev) => { if (v.flips !== prev.flips) check() })
   check()

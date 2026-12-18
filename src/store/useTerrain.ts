@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -79,6 +79,7 @@ import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAs
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
+import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -261,6 +262,8 @@ export interface TerrainState {
   gainCharges: (n: number) => void
   /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
   gainPod: () => void
+  /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
+  gainAurora: () => void
   /** `n` more missiles (a compile of their recipe gives 10): a count shown on the pod's slot. */
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
@@ -375,7 +378,7 @@ export function compilerInHand(): boolean {
  */
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
-  if (isFlareSlot(id)) return true
+  if (isFlareSlot(id) || isAurora(id)) return true
   if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
@@ -503,8 +506,8 @@ async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: U
 
 /**
  * What the generator said of a ground at a revision, for the survey card: its
- * family and terrain K, and for a revision that folds hardness (revision 4,
- * DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
+ * family and terrain K, and for a revision that folds hardness (revisions 4
+ * and 5, DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
  * K. Null when the answer carries no family.
  */
 export function groundFacts(g: Pick<GroundAnswer, 'family' | 'maxK' | 'meanK' | 'top' | 'maxHardness' | 'meanHardness'>, revision: GroundRevision): GroundFacts | null {
@@ -831,6 +834,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { putOutFlare(); return true }
         return false
       }
+      // Your own Aurora where PLACE aims, the same way: picked up, back in the bag (DECK-0010 §8.8.6).
+      const auroraRoom = ownAuroraStandingAt(at, s.plane as Plane)
+      if (auroraRoom) {
+        if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
+        return false
+      }
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
@@ -842,7 +851,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     if (isQuarry(id) && !((inv.charges ?? 0) > 0)) { get().say(NO_CHARGES); return false }
     if (isFlareSlot(id) && flaresHeld(inv, flareBlockOfSlot(id)) <= 0) return false
-    if (!isQuarry(id) && !isFlareSlot(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
+    if (isAurora(id) && aurorasHeld(inv) <= 0) return false
+    if (!isQuarry(id) && !isFlareSlot(id) && !isAurora(id) && (!id || !(inv.counts[id] > 0))) { get().say(id ? `No ${blockName(id)} left.` : 'Nothing to place: mine a block.'); return false }
     const cell = target.cell
     const [dx, dy, dz] = cell
     if (target.kind === 'air') {
@@ -865,6 +875,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (isAurora(id)) {
+      // An Aurora stands in the cell like a flare and writes no block: it goes into your bag of the room as an entry
+      // (store/useAuroras.ts placeAurora). Only near where you stand (DECK-0010 §8.8.3: 16 gibsons on each axis).
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = placeAurora(at, s.plane as Plane, headNow(), aurorasHeld(inv))
       if (why) { get().say(why); return false }
       return true
     }
@@ -1007,6 +1026,13 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     let next = withPod(inv, 'made')
     if (had && !next.hotbar.some(isPod)) next = backOnBar(next, POD_ID)
     if (next !== inv) saveInventory(next)
+  },
+
+  gainAurora: () => {
+    const inv = get().inventory
+    let next: Inventory = { ...inv, auroras: (inv.auroras ?? 0) + 1 }
+    if (!next.hotbar.includes(AURORA_ID)) next = backOnBar(next, AURORA_ID)
+    saveInventory(next)
   },
 
   gainMissiles: (n) => {
@@ -1169,6 +1195,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
 // A flare whose work or signing failed says so on TERRAIN's own line (store/useFlares.ts WENT_OUT).
 setFlareSay((w) => useTerrain.getState().say(w))
+// An Aurora's words on the same line (store/useAuroras.ts).
+setAuroraSay((w) => useTerrain.getState().say(w))
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {
@@ -1199,6 +1227,8 @@ export function airRefusal(s: TerrainSession, air: AirAim): string | null {
   // A beacon flare in hand stands anywhere in reach: it writes no block (place).
   const inv = useTerrain.getState().inventory
   if (isFlareSlot(inv.hotbar[inv.slot])) return null
+  // An Aurora in hand too, within its 16 gibsons (store/useAuroras.ts).
+  if (isAurora(inv.hotbar[inv.slot])) return null
   const slot = s.world.slotAtCs(air.cell[0], air.cell[1], air.cell[2])
   if (!slot) return 'Survey this chunk first.'
   if (lockedHere(s, slot)) return NEWER_NEEDED
@@ -1647,6 +1677,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
+      if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
       useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
@@ -1869,7 +1901,21 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
-let wallMemo: { world: TerrainWorld | null; stamp: string; items: ReturnType<typeof terrainWallItems> } = { world: null, stamp: '', items: [] }
+/** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
+let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+
+/** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
+function wallsStale(world: TerrainWorld): boolean {
+  if (wallMemo.world !== world) return true
+  const { keys, versions } = wallMemo
+  let i = 0
+  for (const sl of world.chunks.values()) {
+    if (!sl.blocks) continue
+    if (i >= keys.length || keys[i] !== sl.key || versions[i] !== sl.version) return true
+    i++
+  }
+  return i !== keys.length
+}
 /** The blocks' walls with STAY IN THIS CHUNK's wall after them (terrain/stayLock.ts), kept while neither changed. */
 let stayMemo: { items: ReturnType<typeof terrainWallItems>; stay: ReturnType<typeof stayWallFor>; out: ReturnType<typeof terrainWallItems> } | null = null
 
@@ -1882,10 +1928,12 @@ function publishWalls(): void {
   setTerrainWalls((plane) => {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
-    let stamp = ''
-    for (const sl of s.world.chunks.values()) if (sl.blocks) stamp += `${sl.key}:${sl.version};`
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (stamp !== wallMemo.stamp || wallMemo.world !== s.world) wallMemo = { world: s.world, stamp, items: terrainWallItems(s.world) }
+    if (wallsStale(s.world)) {
+      const keys: string[] = [], versions: number[] = []
+      for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
+      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+    }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items
     if (stayMemo?.items !== wallMemo.items || stayMemo.stay !== stay) stayMemo = { items: wallMemo.items, stay, out: [...wallMemo.items, stay] }
@@ -2068,7 +2116,7 @@ async function reground(s: TerrainSession, slot: ChunkSlot, revision: GroundRevi
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot || slot.own) return
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, null, revision))
     slot.revision = revision
-    // Its facts at the new revision: revision 4's card shows hardness folded (|K - 8|), revisions 2 and 3 K.
+    // Its facts at the new revision: revisions 4 and 5 show hardness folded (|K - 8|), revisions 2 and 3 K.
     slot.ground = groundFacts(g, revision)
     s.version++
   } catch { /* drawn as it was; the next read tries again */ } finally {

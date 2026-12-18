@@ -706,7 +706,13 @@ export function enclosedEmpty(view: FinderView): Set<number> {
   return out
 }
 
-/** The occupied cells seen from none of the six sides of the box (another block lies between them and every side). */
+/**
+ * The occupied cells with another block between them and every side of the box but its underside. The sheet draws
+ * the build from above, from -Z and from +X (and the isometric from that corner); nothing looks up at it. So a block
+ * that would show only from below is as hidden as one sealed in (the Aurora's Glowcore, at the centre of its bottom
+ * layer under the Auroric; owner, 2026-12-18: "the aurora blueprint is missing the cutaway so you can't see the
+ * glowcore"). The other three sides still count as showing a block, as they always have.
+ */
 export function buriedCells(view: FinderView): Set<number> {
   const size = view.size
   const out = new Set<number>()
@@ -715,6 +721,8 @@ export function buriedCells(view: FinderView): Set<number> {
     const p = cellAt(size, i)
     for (let axis = 0; axis < 3; axis++) {
       for (const dir of [-1, 1]) {
+        // From below: no view.
+        if (axis === 1 && dir === -1) continue
         let clear = true
         const q: [number, number, number] = [p[0], p[1], p[2]]
         for (q[axis] += dir; q[axis] >= 0 && q[axis] < size[axis]; q[axis] += dir) {
@@ -728,7 +736,7 @@ export function buriedCells(view: FinderView): Set<number> {
   return out
 }
 
-/** Whether the build has an inside worth a cutaway: a sealed hollow, or blocks no side shows. */
+/** Whether the build has an inside worth a cutaway: a sealed hollow, or blocks no outside view shows. */
 export function hasInterior(view: FinderView): boolean {
   return enclosedEmpty(view).size > 0 || buriedCells(view).size > 0
 }

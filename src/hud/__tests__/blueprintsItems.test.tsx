@@ -81,7 +81,8 @@ import { mountItemsAndBag, shutBag, tapRow } from '../../test/bagMount'
 import { openBagOn } from '../../terrain/openBag'
 import { useBagOpen } from '../../terrain/bagOpen'
 import { useTerrain } from '../../store/useTerrain'
-import { COMPILER_LOOKUP, GAME_NO_DEPLOY, compilerRecord } from '../../lib/blueprint/gameBlueprint'
+import { COMPILER_LOOKUP, GAME_GIFTS, GAME_NO_DEPLOY, MISSILE_GIFT, compilerRecord, giftRecord } from '../../lib/blueprint/gameBlueprint'
+import { MISSILE_COUNT } from '../../lib/swarm/swarmRules'
 
 /** Two blocks side by side: a Gridstone and a Glowcore. */
 const ARR: Arrangement = { size: [2, 1, 1], cells: Uint16Array.from([1, 42]) }
@@ -245,7 +246,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(String(row.props.className)).toContain('held__row--focus')
     expect(String(row.props.className)).toContain('is-picked')
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE'])
     // On a wide screen the actions are on the row: no ACTIONS button over them.
     expect(under(row, (n) => n.type === 'button' && textOf(n) === 'ACTIONS')).toHaveLength(0)
     // The bag's line: EQUIP then PLACE, EQUIP never naming a slot.
@@ -274,7 +275,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     const groups = (): Host[] => under(rowOf(m, shrine.rowKey), (n) => n.props.role === 'group' && String(n.props['aria-label'] ?? '').startsWith('Actions for'))
     expect(groups()).toHaveLength(0)
     await press(buttonIn(rowOf(m, shrine.rowKey), 'ACTIONS'))
-    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PUT IN A CHEST', 'ARCHIVE']])
+    expect(groups().map((g) => under(g, (n) => n.type === 'button').map(textOf))).toEqual([['EXAMINE', 'PIN', 'PUT IN A CHEST', 'ARCHIVE']])
     await m.unmount()
   })
 
@@ -426,7 +427,7 @@ describe('the bag\'s BLUEPRINTS', () => {
     expect(textOf(row)).toContain('by ONOSENDAI')
     expect(textOf(row)).toContain(GAME_NO_DEPLOY)
     const acts = under(row, (n) => n.props.role === 'group').map((g) => under(g, (n) => n.type === 'button').map(textOf))[0]
-    expect(acts).toEqual(['EXAMINE', 'ARCHIVE'])
+    expect(acts).toEqual(['EXAMINE', 'PIN', 'ARCHIVE'])
     expect(row.props['data-item']).toBe(true)
     expect(under(row, (n) => n.props.className === 'bp-item-tab')).toHaveLength(1)
     expect(String(under(row, (n) => String(n.props.className ?? '').split(' ').includes('chamfer'))[0]!.props.className)).toContain('bp-item')
@@ -438,6 +439,21 @@ describe('the bag\'s BLUEPRINTS', () => {
     const mine = rowOf(m, shrine.rowKey)
     expect(mine.props['data-item']).toBeUndefined()
     expect(under(mine, (n) => n.props.className === 'bp-item-tab')).toHaveLength(0)
+    await m.unmount()
+  })
+
+  it('the Missile blueprint\'s row says it needs the Swarm Pod (REQUIRES; owner, 2026-12-17), and its PRIZE counts MISSILE_COUNT; the Compiler\'s has no such row', async () => {
+    const pic = 'data:image/png;base64,AAAA'
+    const rec = await giftRecord(MISSILE_GIFT, { iso: pic, z: pic })
+    const missile: BlueprintCard = { rowKey: `${me}/${rec.id}`, owner: me, lookup: MISSILE_GIFT.lookup, record: rec as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 31 }
+    const crec = await compilerRecord({ iso: pic })
+    const compiler: BlueprintCard = { rowKey: `${me}/${crec.id}`, owner: me, lookup: COMPILER_LOOKUP, record: crec as NostrEvent, source: 'game', prizeKind: 'tool', at: SEEN_SINCE + 30 }
+    holdBlueprints([missile, compiler])
+    const m = await openBlueprints(missile.rowKey)
+    const sets = (key: string): string[] => under(rowOf(m, key), (n) => n.props.className === 'bp-items__set').map(textOf).map((t) => t.replace(/^ · /, ''))
+    expect(sets(missile.rowKey).at(-1)).toBe('REQUIRES The Swarm Pod')
+    expect(sets(missile.rowKey)).toContain(`PRIZE ${MISSILE_COUNT} Missiles`)
+    expect(sets(compiler.rowKey).some((s) => s.startsWith('REQUIRES'))).toBe(false)
     await m.unmount()
   })
 
@@ -456,5 +472,55 @@ describe('a card\'s words', () => {
     expect(v.full?.revealed.size).toBe(2)
     expect(settingsLine(v)).toBe('MATERIALS 1 known / 1 unknown · CONSTRUCTION May be built anywhere · PRIZE Hints only')
     expect(cardViews(found('Pocket Cipher', SEEN_SINCE, generateSecretKey()))!.full).toBeNull()
+  })
+})
+
+describe('tool blueprints first (owner, 2026-12-17: "tool blueprints should be prioritized over all others")', () => {
+  /** A tool blueprint as the game grants it: its record's id is its card id. */
+  async function tool(i: number, held: number, extra: Partial<BlueprintCard> = {}): Promise<BlueprintCard> {
+    const g = GAME_GIFTS[i]!
+    const rec = await giftRecord(g, {})
+    return { rowKey: `${me}/${rec.id}`, owner: me, lookup: g.lookup, record: rec as NostrEvent, source: 'game', prizeKind: 'tool', at: held, ...extra }
+  }
+  const listedKeys = (m: { all: () => Host[] }): string[] => rows(m).map((r) => r.props['data-blueprint']).filter((k): k is string => typeof k === 'string')
+
+  it('OBTAINED, BUILT and ARCHIVED list the tools first, Compiler, Quarry Charge, Beacon Flare, Swarm Pod, Missile, then the rest newest first', async () => {
+    const maker = generateSecretKey()
+    // Granted in a jumble, and found blueprints newer than every tool.
+    const missile = await tool(4, SEEN_SINCE + 1, { built: 1 })
+    const pod = await tool(3, SEEN_SINCE + 9)
+    const compiler = await tool(0, SEEN_SINCE + 2, { built: 3 })
+    const flare = await tool(2, SEEN_SINCE + 5, { archived: SEEN_SINCE + 60 })
+    const quarry = await tool(1, SEEN_SINCE + 3)
+    const older = found('Older Find', SEEN_SINCE + 20, maker, undefined, { built: 1 })
+    const newer = found('Newer Find', SEEN_SINCE + 40, maker, undefined, { built: 1 })
+    const filed = found('Filed Find', SEEN_SINCE + 50, maker, undefined, { archived: SEEN_SINCE + 61 })
+    const shrine = made('Sky Shrine', SEEN_SINCE + 70)
+    holdBlueprints([older, missile, newer, pod, filed, compiler, shrine, flare, quarry])
+    const m = await openBlueprints()
+    await m.press(/^OBTAINED 6$/)
+    expect(listedKeys(m)).toEqual([compiler, quarry, pod, missile, newer, older].map((c) => c.rowKey))
+    await m.press(/^BUILT 4$/)
+    expect(listedKeys(m)).toEqual([compiler, missile, newer, older].map((c) => c.rowKey))
+    await m.press(/^ARCHIVED 2$/)
+    expect(listedKeys(m)).toEqual([flare, filed].map((c) => c.rowKey))
+    // CREATED is yours alone, newest first as before.
+    await m.press(/^CREATED 1$/)
+    expect(listedKeys(m)).toEqual([shrine.rowKey])
+    // ITEMS' grid is your newest blueprints, as its label says: newest first, the tools among them by date.
+    expect(tiles(grids(m)[2]!).map((t) => t.props['data-tile'])).toEqual([shrine, newer, older, pod, quarry].map((c) => c.rowKey))
+    await m.unmount()
+  })
+
+  it('among the others nothing moves: two found and one made keep their order, newest first', async () => {
+    const maker = generateSecretKey()
+    const a = found('A', SEEN_SINCE + 1, maker)
+    const b = found('B', SEEN_SINCE + 3, maker)
+    const pod = await tool(3, SEEN_SINCE + 2)
+    holdBlueprints([a, b, pod])
+    const m = await openBlueprints()
+    await m.press(/^OBTAINED 3$/)
+    expect(listedKeys(m)).toEqual([pod, b, a].map((c) => c.rowKey))
+    await m.unmount()
   })
 })

@@ -52,7 +52,8 @@ export interface BlueprintLandingProps {
 }
 
 export function BlueprintLanding({ onCreate, freshRowKey = null }: BlueprintLandingProps): JSX.Element {
-  const listed = useListedCards()
+  // BUILD > BLUEPRINT's own grid, newest first as before: the tools-first ruling is the BAG's lists and the chips.
+  const listed = useListedCards('newest')
   const arrived = useBlueprints((s) => s.fresh)
   const cards = useMemo(() => {
     const held = listed.filter((l) => !l.card.archived)

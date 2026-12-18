@@ -54,7 +54,8 @@
  * and finished events only.
  */
 
-import { doorHeightOf, isDoor } from './looks'
+import { AURORA_HEIGHT, AURORA_KIND, oneStanding, readAuroraEntry, roomBaseOf, type Aurora } from './aurora/auroraEntry'
+import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
 import { verifyOnce } from './verifiedSigs'
@@ -70,7 +71,7 @@ import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
 import { SECTOR_HINT, hintFits, hintTags, parseHint, type HintHeights } from './hint'
 import { imetaTag, pictureOf, type PictureDim } from './itemPicture'
-import { animationOf, modelOf, modelTags, type ItemAnimation, type ItemModelRef } from './itemModel'
+import { animationOf, itemLookOf, modelOf, wornTags, type ItemAnimation, type ItemModelRef } from './itemModel'
 import type { Position } from './space'
 import { mentionTags } from './mentions'
 import { cashuTokensAsWritten } from './cashu'
@@ -290,9 +291,16 @@ export interface KeyItem {
    * The SNO the item wears in cyberspace, by its address, and how it moves
    * (lib/itemModel.ts, arkinox, 2026-10-21). Optional; an item without a
    * model is drawn as the note's cube. `animation` is only read or written
-   * with a model, and is absent when the model stands still.
+   * with a model or a look, and is absent when it stands still.
    */
   model?: ItemModelRef
+  /**
+   * The SNO the item carries instead of naming one (DECK-0004 §2.5): the
+   * payload of its counted `look` tag, exactly as the tag carries it, inline
+   * or a sealed look's wrapper (lib/itemModel.ts itemLookOf). With a look the
+   * item has no `model`: one is never read beside it, nor written.
+   */
+  look?: string
   animation?: ItemAnimation[]
 }
 
@@ -372,13 +380,19 @@ export function keyItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): Ke
   const picture = pictureOf(ev.tags)
   // The model and its motions, when the item names a SNO this client can
   // fetch (lib/itemModel.ts); motions with no model move nothing, and are
-  // not read.
-  const model = modelOf(ev.tags)
-  const animation = model ? animationOf(ev.tags) : []
+  // not read. A look that counts by its shape comes first, and then the
+  // model is not read at all, whatever the look turns out to hold
+  // (DECK-0004 §2.5, A model or a look). Its motions are read only when the
+  // look's payload passes (lib/looks.ts lookPayloadPasses): a look that reads
+  // as nothing moves nothing.
+  const look = itemLookOf(ev.tags)
+  const model = look === null ? modelOf(ev.tags) : null
+  const animation = model || (look !== null && lookPayloadPasses(look)) ? animationOf(ev.tags) : []
   return {
     name: nameOf(ev.tags, 'key'), about, itemPubkey, secretHex,
     ...(picture ? { image: picture.image, imageDim: picture.dim } : {}),
     ...(model ? { model } : {}),
+    ...(look !== null ? { look } : {}),
     ...(animation.length > 0 ? { animation } : {}),
   }
 }
@@ -734,15 +748,19 @@ export function messageInnerTemplate(text: string, at: Position, plane: Plane, c
  * reader that does not know it skips it, so an item with a picture reads the
  * same as one without on a client that only knows the tags above (the MCP
  * server among them). The model and its motions ride the same way, in a
- * `model` and an `animate` tag (lib/itemModel.ts, arkinox, 2026-10-21).
+ * `model` and an `animate` tag (lib/itemModel.ts, arkinox, 2026-10-21), or
+ * the item's own object in a `look` tag in place of the `model` (DECK-0004
+ * §2.5): inline here; one too large for its tag is sealed at the hide
+ * (store/useShards.ts), with the key of the bag it goes into.
  */
 export function keyInnerTemplate(key: KeyItem, at: Position, plane: Plane, createdAt: number): EventTemplate {
   const tags: string[][] = [['C', positionHex(at, plane)], ['title', key.name.slice(0, MAX_ITEM_NAME)], ['item', key.itemPubkey], ['secret', key.secretHex], ['-']]
   const picture = key.image && key.imageDim ? imetaTag(key.image, key.imageDim) : null
   if (picture) tags.push(picture)
   // The SNO it wears and how it moves (lib/itemModel.ts): optional, and
-  // skipped by a reader that does not know them, as the picture is.
-  tags.push(...modelTags(key.model, key.animation))
+  // skipped by a reader that does not know them, as the picture is. Its look
+  // or its model, never both (DECK-0004 §2.5).
+  tags.push(...wornTags(key))
   return { kind: KEY_KIND, created_at: createdAt, content: key.about.slice(0, MAX_ABOUT), tags }
 }
 
@@ -1295,6 +1313,8 @@ export interface BagReading {
   skipped?: number
   /** Sealed entries found and refused (spec §7.6 Reading, rules 1 and 4): another signer's, a nested one, a door. */
   refused?: number
+  /** Auroras held (DECK-0010 §8.8): readable, counted in `readable`, but seen in the room's sky rather than as items. */
+  auroras?: number
 }
 const readings = new Map<string, BagReading>()
 const readingListeners = new Set<() => void>()
@@ -1360,7 +1380,7 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   const refs = entries.map((e, i) => [e, i] as const).filter(([e]) => isReference(e))
   const fetched = refs.slice(0, MAX_REFERENCES_PER_BAG)
   const skipped = resolve ? refs.length - fetched.length : 0
-  const tally = { refused: 0 }
+  const tally: { refused: number; auroras?: unknown[] } = { refused: 0, auroras: [] }
   // Every reference is asked for at once, so a batching resolver
   // (lib/references.ts) fetches a bag's sealed entries in a few queries; they
   // are then opened a few at a time. An entry that cannot be fetched or opened
@@ -1392,8 +1412,33 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
     const opened = claimableHeld(out.filter((h): h is Hidden => h !== null).map((h) => h.inner))
     facts.bag.money = bagSettingsOf(outer, regionHeight, { cashu: Math.max(before.cashu, opened.cashu), nft: Math.max(before.nft, opened.nft) }).money
   }
-  noteReading(outer.id, { entries: entries.length, readable: items.length, opaque: false, ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
+  // An Aurora (DECK-0010 §8.8) is read, not shown as an item: it colours the room's sky (store/useAuroras.ts). Each
+  // entry that passes the reader's checks (§8.8.7) is readable, a picked-up one too; the bag holds a live Aurora only
+  // when one of them stands (not `status out`), and only that is said as an Aurora.
+  const { readable: auroraRead, live } = auroraReading([...entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === AURORA_KIND), ...(tally.auroras ?? [])], outer, heightKnown ? regionHeight : null, origin)
+  noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
+}
+
+/**
+ * A bag's Aurora entries (DECK-0010 §8.8) as the sky's reader takes them: how many pass its checks (§8.8.7: the
+ * bag's author's, signed, well formed, in the room, not dated ahead), and whether one of them stands (0 or 1: one
+ * per owner, and a bag has one owner). Only a height-12 bag holds an Aurora (when its height is known); the room is the bag's own when its place
+ * is known, else the one the entry names.
+ */
+function auroraReading(found: readonly unknown[], outer: NostrEvent, height: number | null, origin?: RegionOrigin): { readable: number; live: number } {
+  if (found.length === 0 || (height !== null && height !== AURORA_HEIGHT)) return { readable: 0, live: 0 }
+  const nowS = Math.floor(Date.now() / 1000)
+  const read: Aurora[] = []
+  for (const e of found) {
+    const c = (e as Rumor).tags?.find?.((t) => t[0] === 'C')?.[1]
+    let roomBase = origin ? roomBaseOf(origin.at) : null
+    if (!roomBase && typeof c === 'string') { try { const p = coordToXyz(hexToCoord(c)); roomBase = roomBaseOf({ x: p.x, y: p.y, z: p.z }) } catch { roomBase = null } }
+    if (!roomBase) continue
+    const a = readAuroraEntry(e, { bagPubkey: outer.pubkey, bagCreatedAt: outer.created_at, roomBase, nowS, verify: verifyOnce })
+    if (a) read.push(a)
+  }
+  return { readable: read.length, live: oneStanding(read) ? 1 : 0 }
 }
 
 /**
@@ -1480,7 +1525,7 @@ export function forgetParsedObjects(budget: number = PARSED_KEPT_CHARS): number 
  * someone else's object is a placement, attributed to the bag's author, while
  * the content stays that event's own (spec §7.6).
  */
-async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, resolve: ResolveReference, facts: BagFacts, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number }): Promise<Hidden | null> {
+async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, resolve: ResolveReference, facts: BagFacts, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number; auroras?: unknown[] }): Promise<Hidden | null> {
   // Another signer's sealed entry is never fetched (spec §7.6 Reading, rule 1).
   if (foreignSealed(ref, outer.pubkey)) { if (tally) tally.refused++; return null }
   const target = await resolve(ref)
@@ -1563,7 +1608,7 @@ async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8
  * the bag vouches for, its own `C` for its place, its own id for its identity.
  * The reference's coordinate is only for a reader that could not fetch it.
  */
-async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, facts: BagFacts, origin: RegionOrigin | undefined, heightKnown: boolean, tally?: { refused: number }): Promise<Hidden | null> {
+async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, facts: BagFacts, origin: RegionOrigin | undefined, heightKnown: boolean, tally?: { refused: number; auroras?: unknown[] }): Promise<Hidden | null> {
   const why = sealedEventRefusal(target, outer.pubkey)
   if (why === 'signer') { if (tally) tally.refused++; return null }
   if (why) return null
@@ -1573,6 +1618,8 @@ async function fromSealed(ref: Reference, target: NostrEvent, outer: NostrEvent,
   if (!payload.item) { if (tally) tally.refused++; return null }
   const item = payload.item as Rumor
   const read = fromInner(item, outer, keyHex, facts, heightKnown, origin)
+  // A sealed Aurora: read for the sky, not an item here (unbag counts it readable).
+  if (!read && item.kind === AURORA_KIND && tally) (tally.auroras ??= []).push(item)
   if (!read) return null
   rememberSealed(sealedAddress(target.pubkey, tag(target, 'd') ?? ''), payload.item, target)
   return { ...read, sealedRef: ref, sealedEvent: target }

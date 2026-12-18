@@ -46,6 +46,7 @@ import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import type { KeptCharge } from './quarry'
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
+import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
@@ -179,6 +180,12 @@ export interface Inventory {
   /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
   missiles?: number
   /**
+   * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
+   * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
+   * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
+   */
+  auroras?: number
+  /**
    * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
    * on the production host (tidyInventory drops them there).
    */
@@ -214,6 +221,8 @@ export const COMPILER_ID = 1000
 export const QUARRY_ID = 1001
 /** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
 export const POD_ID = 1002
+/** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
+export const AURORA_ID = 1003
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -241,6 +250,10 @@ export const isQuarry = (id: number): boolean => id === QUARRY_ID
 
 /** Whether a hotbar entry is the swarm pod. */
 export const isPod = (id: number): boolean => id === POD_ID
+/** Whether a hotbar entry is the Aurora. */
+export const isAurora = (id: number): boolean => id === AURORA_ID
+/** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
+export const aurorasHeld = (inv: Pick<Inventory, 'auroras'>): number => Math.max(0, inv.auroras ?? 0) + aurorasGranted()
 
 /** Whether an inventory owns the swarm pod (made, or granted on a preview build). */
 export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'made' || (inv.pod === 'granted' && previewHost())
@@ -263,6 +276,7 @@ export function placeable(inv: Inventory): number | null {
   if (!id || isCompiler(id) || isPod(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
+  if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
 }
 
@@ -393,6 +407,28 @@ export function withoutPod(inv: Inventory): Inventory {
   return { ...rest, hotbar: inv.hotbar.map((id) => (isPod(id) ? 0 : id)) }
 }
 
+/**
+ * The Auroras, `n` of them (0 or more). The first time any are held they join the bar in the first empty slot (or not
+ * at all with the bar full: they wait in the bag); after that only the count changes, and one taken off the bar by
+ * hand stays off. None held: the count goes, and so does the slot.
+ */
+export function withAuroras(inv: Inventory, n: number): Inventory {
+  const a = Math.max(0, Math.floor(n))
+  if (a === 0) {
+    if (inv.auroras === undefined && !inv.hotbar.includes(AURORA_ID)) return inv
+    const { auroras: _a, ...rest } = inv
+    void _a
+    return { ...rest, hotbar: inv.hotbar.map((h) => (h === AURORA_ID ? 0 : h)) }
+  }
+  if (inv.auroras !== undefined) return inv.auroras === a ? inv : { ...inv, auroras: a }
+  if (inv.hotbar.includes(AURORA_ID)) return { ...inv, auroras: a }
+  const free = freeSlot(inv)
+  if (free < 0) return { ...inv, auroras: a }
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = AURORA_ID
+  return { ...inv, auroras: a, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
 /** The missiles, `n` of them (0 or more): only the count; the pod's slot shows it. */
 export function withMissiles(inv: Inventory, n: number): Inventory {
   const m = Math.max(0, Math.floor(n))
@@ -460,7 +496,8 @@ export function tidyInventory(v: unknown): Inventory {
   const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
   const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
   const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null })
+  const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0 })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
@@ -469,6 +506,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles
+  if (auroras !== null) out.auroras = auroras
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out

@@ -303,7 +303,7 @@ function useHeldKeyInfo(item: HeldItem): KeyInfoSource | null {
     const hider = world?.author ?? bagAuthor
     const guide = !!item.place?.guide || isGuideKey(hider)
     const subject = guide ? null : world ? subjectOfWorldItem(world) : subjectOfHeld(item, bagAuthor)
-    return { id: item.id, event: item.event, key: item.key, forger: item.author, verified: item.verified, hider, guide, subject }
+    return { id: item.id, event: item.event, key: item.key, forger: item.author, verified: item.verified, hider, guide, subject, ...(item.place?.keyHex ? { keyHex: item.place.keyHex } : {}) }
   }, [item, bagAuthor, standing])
 }
 

@@ -158,3 +158,19 @@ describe('PLACE with the Compiler or the Pod in hand', () => {
     expect(say).toHaveBeenCalledWith('Nothing to place: mine a block.')
   })
 })
+
+describe('the card takes the pointer (owner, 2026-12-18: "i cant click on these button options for the gravity well")', () => {
+  /** A rule's own declarations, from the first block opened by exactly `selector {`. */
+  const rule = (css: string, selector: string): string => {
+    const at = css.indexOf(`\n${selector} {`)
+    expect(at).toBeGreaterThanOrEqual(0)
+    return css.slice(at, css.indexOf('}', at))
+  }
+  it('inside TERRAIN\'s view, which lets the pointer through to the scene, the card takes it back for its buttons', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    // Why it must: the view it lives in (terrain/TerrainView.tsx) passes the pointer through, and children inherit it.
+    expect(rule(css, '.terrainview')).toMatch(/pointer-events:\s*none/)
+    expect(readFileSync(new URL('../../terrain/TerrainView.tsx', import.meta.url), 'utf8')).toContain('<WellPlaceCard />')
+    expect(rule(css, '.wellplace')).toMatch(/pointer-events:\s*auto/)
+  })
+})

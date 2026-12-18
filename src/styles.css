@@ -20279,9 +20279,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
 
-/* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. */
+/* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
+   which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's
+   triangle's too, which aims by elementFromPoint: hooks/virtualCursor.ts) reaches its buttons, not the scene below
+   (owner, 2026-12-18: "i cant click on these button options for the gravity well"). */
 .wellplace {
-  position: fixed; z-index: 40;
+  position: fixed; z-index: 40; pointer-events: auto;
   left: 50%; transform: translateX(-50%);
   bottom: calc(var(--hotbar-bottom, 56px) + 64px);
   width: min(280px, calc(100vw - 24px)); box-sizing: border-box;

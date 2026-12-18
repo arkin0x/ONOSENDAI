@@ -54,7 +54,7 @@
  * and finished events only.
  */
 
-import { doorHeightOf, isDoor } from './looks'
+import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
 import { verifyOnce } from './verifiedSigs'
@@ -70,7 +70,7 @@ import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
 import { SECTOR_HINT, hintFits, hintTags, parseHint, type HintHeights } from './hint'
 import { imetaTag, pictureOf, type PictureDim } from './itemPicture'
-import { animationOf, modelOf, modelTags, type ItemAnimation, type ItemModelRef } from './itemModel'
+import { animationOf, itemLookOf, modelOf, wornTags, type ItemAnimation, type ItemModelRef } from './itemModel'
 import type { Position } from './space'
 import { mentionTags } from './mentions'
 import { cashuTokensAsWritten } from './cashu'
@@ -290,9 +290,16 @@ export interface KeyItem {
    * The SNO the item wears in cyberspace, by its address, and how it moves
    * (lib/itemModel.ts, arkinox, 2026-10-21). Optional; an item without a
    * model is drawn as the note's cube. `animation` is only read or written
-   * with a model, and is absent when the model stands still.
+   * with a model or a look, and is absent when it stands still.
    */
   model?: ItemModelRef
+  /**
+   * The SNO the item carries instead of naming one (DECK-0004 §2.5): the
+   * payload of its counted `look` tag, exactly as the tag carries it, inline
+   * or a sealed look's wrapper (lib/itemModel.ts itemLookOf). With a look the
+   * item has no `model`: one is never read beside it, nor written.
+   */
+  look?: string
   animation?: ItemAnimation[]
 }
 
@@ -372,13 +379,19 @@ export function keyItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): Ke
   const picture = pictureOf(ev.tags)
   // The model and its motions, when the item names a SNO this client can
   // fetch (lib/itemModel.ts); motions with no model move nothing, and are
-  // not read.
-  const model = modelOf(ev.tags)
-  const animation = model ? animationOf(ev.tags) : []
+  // not read. A look that counts by its shape comes first, and then the
+  // model is not read at all, whatever the look turns out to hold
+  // (DECK-0004 §2.5, A model or a look). Its motions are read only when the
+  // look's payload passes (lib/looks.ts lookPayloadPasses): a look that reads
+  // as nothing moves nothing.
+  const look = itemLookOf(ev.tags)
+  const model = look === null ? modelOf(ev.tags) : null
+  const animation = model || (look !== null && lookPayloadPasses(look)) ? animationOf(ev.tags) : []
   return {
     name: nameOf(ev.tags, 'key'), about, itemPubkey, secretHex,
     ...(picture ? { image: picture.image, imageDim: picture.dim } : {}),
     ...(model ? { model } : {}),
+    ...(look !== null ? { look } : {}),
     ...(animation.length > 0 ? { animation } : {}),
   }
 }
@@ -734,15 +747,19 @@ export function messageInnerTemplate(text: string, at: Position, plane: Plane, c
  * reader that does not know it skips it, so an item with a picture reads the
  * same as one without on a client that only knows the tags above (the MCP
  * server among them). The model and its motions ride the same way, in a
- * `model` and an `animate` tag (lib/itemModel.ts, arkinox, 2026-10-21).
+ * `model` and an `animate` tag (lib/itemModel.ts, arkinox, 2026-10-21), or
+ * the item's own object in a `look` tag in place of the `model` (DECK-0004
+ * §2.5): inline here; one too large for its tag is sealed at the hide
+ * (store/useShards.ts), with the key of the bag it goes into.
  */
 export function keyInnerTemplate(key: KeyItem, at: Position, plane: Plane, createdAt: number): EventTemplate {
   const tags: string[][] = [['C', positionHex(at, plane)], ['title', key.name.slice(0, MAX_ITEM_NAME)], ['item', key.itemPubkey], ['secret', key.secretHex], ['-']]
   const picture = key.image && key.imageDim ? imetaTag(key.image, key.imageDim) : null
   if (picture) tags.push(picture)
   // The SNO it wears and how it moves (lib/itemModel.ts): optional, and
-  // skipped by a reader that does not know them, as the picture is.
-  tags.push(...modelTags(key.model, key.animation))
+  // skipped by a reader that does not know them, as the picture is. Its look
+  // or its model, never both (DECK-0004 §2.5).
+  tags.push(...wornTags(key))
   return { kind: KEY_KIND, created_at: createdAt, content: key.about.slice(0, MAX_ABOUT), tags }
 }
 

@@ -29,6 +29,7 @@ import { itemLineage, type KeyItem } from '../lib/hidden'
 import { chestsOpenedBy, holdsItem } from '../lib/inventory'
 import { shortHex } from '../lib/time'
 import { useItemModel } from '../hooks/useItemModel'
+import { wearOf, type ItemWear } from '../lib/itemModel'
 import { useProfile } from '../hooks/useProfile'
 import { CardSpin } from '../scene/CardSpin'
 import { useCyberspace } from '../store/useCyberspace'
@@ -75,6 +76,8 @@ export interface KeyInfoSource {
   guide: boolean
   /** The thread every surface names for it (lib/commentSubjects), or null when it has none. */
   subject: CommentSubject | null
+  /** The key of the bag it stood in, which opens its sealed look (DECK-0004 §2.5), when known. */
+  keyHex?: string
 }
 
 /** INFO, and the card it opens over the list it was pressed in, which is there again when it closes. */
@@ -89,8 +92,8 @@ export function KeyInfo({ info }: { info: KeyInfoSource }): JSX.Element {
 }
 
 /** The key's model turning, as the shard's card turns a shard; until it arrives, and without one, its picture or icon in the chamfered frame. */
-function Preview({ k }: { k: KeyItem }): JSX.Element {
-  const loaded = useItemModel(k.model)
+function Preview({ k, wear }: { k: KeyItem; wear: ItemWear | null }): JSX.Element {
+  const loaded = useItemModel(wear)
   if (loaded) return <div className="secret__spin"><CardSpin shard={loaded.shard} /></div>
   return <div className="secret__spin keyinfo__thumb"><ItemThumb type="key" image={k.image} size={PREVIEW_PX} /></div>
 }
@@ -163,7 +166,7 @@ export function KeyItemModal({ info, onClose }: { info: KeyInfoSource; onClose: 
             <ModalClose onClose={onClose} />
           </div>
           <div className="secret__shard"><span className="secret__shard-name">{key.name}</span></div>
-          <Preview k={key} />
+          <Preview k={key} wear={wearOf(key, info.verified ? info.forger : null, info.keyHex)} />
           {key.about && <p className="keyinfo__about">{key.about}</p>}
           <span className="held__chips keyinfo__chips">
             {held

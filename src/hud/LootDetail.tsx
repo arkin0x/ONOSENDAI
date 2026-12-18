@@ -137,7 +137,7 @@ function openedItems(item: LootItem, discovered: ReturnType<typeof useShards.get
       text: d.text,
       key: d.key,
       chest: d.chest,
-      place: { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height },
+      place: { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height, ...(d.keyHex ? { keyHex: d.keyHex } : {}) },
     })
   }
   return [...out.values()]

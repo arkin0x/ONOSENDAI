@@ -54,7 +54,7 @@ import { create } from 'zustand'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
 import { publishMany as relayPublishMany, query, queryChecked, queryEach, readRelaySet, relaySet } from '../lib/relay'
 import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
-import { forgetReference, resolveReference } from '../lib/references'
+import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
 import { unbagRemembered } from '../lib/foundCache'
 import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
@@ -148,7 +148,7 @@ import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, 
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
-import { openSealedLookPayload, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
+import { CHEST_LOOK_NOT_SENT_MOVE, inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_FETCHED, KEY_LOOK_NOT_SENT, KEY_LOOK_NOT_SENT_MOVE, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
 import { dropPiece, forgetPieceKeys, notePieceKey, primePiece, notePieceKeys, pieceAddresses, setLocalPieces } from '../lib/pieceKeys'
 import { carryPiecesInline, openOnePiece, pieceRefusal, planPieces, planPiecesNow, sealedPiecesOf, type PlannedPiece } from '../lib/pieces'
 import { useCeremony } from './useCeremony'
@@ -412,6 +412,27 @@ async function fetchLookObject(ref: string[]): Promise<NostrEvent | null> {
 }
 setSealedLookFetch(fetchLookObject)
 
+/** The address a sealed look (or any addressable object) answers to: kind:pubkey:d. */
+const lookAddressOf = (o: NostrEvent): string => `${o.kind}:${o.pubkey}:${o.tags.find((t) => t[0] === 'd')?.[1] ?? ''}`
+
+/**
+ * A sealed look of `owner`'s that one of your rows still carries (signed while LOCAL, never sent), by address, as
+ * fetchLookObject finds it first: what a MOVE or a PLACE from ITEMS into the same bag must carry onto its new row, or
+ * the only copy is lost and the bag names what no relay has (review of #1325).
+ */
+function ownLookObject(address: string, owner: string): NostrEvent | null {
+  for (const d of useShards.getState().mine) {
+    for (const o of d.lookObjects ?? []) if (o.pubkey === owner && lookAddressOf(o) === address) return o
+  }
+  return null
+}
+
+/** Sealed looks sent this page (by event id): a LIVE bag write and BROADCAST send each once. */
+const looksSent = new Set<string>()
+
+/** The words when a LIVE write of a bag cannot send a sealed look one of its LOCAL rows names. */
+const LOCAL_LOOK_NOT_SENT = 'No relay took a model this bag names. Nothing was sent. Try again when one is reachable.'
+
 /**
  * Your workshop's shard at an address of yours, as a hide seals it (OPAQUE where
  * its author never chose, DECK-0003 §1.12), or undefined: not yours, not here,
@@ -576,7 +597,8 @@ export type ChestContent =
    * keypair, secret and every tag. Neither is held until it is taken out
    * (arkinox, 2026-11-06).
    */
-  | { kind: 'key'; key: KeyItem; copy?: NostrEvent }
+  /** `keyHex`: for a copy from ITEMS, the key of the bag it stood in, which opens its sealed look to carry it inline (lib/sealedLooks.ts inlineKeyLook). */
+  | { kind: 'key'; key: KeyItem; copy?: NostrEvent; keyHex?: string; copyLooks?: NostrEvent[] }
   /** Hidden audio, its file already encrypted and uploaded (AudioCompose): sealed in at the chest's place. */
   | { kind: 'audio'; audio: AudioItem }
   /**
@@ -754,7 +776,8 @@ export type DeployPending =
    * with no lineage (copyTemplateAt). A key's copy is the same key: its
    * keypair and secret, as HIDE AGAIN's is.
    */
-  | { type: 'key'; key: KeyItem; move?: { eventId: string }; copy?: NostrEvent }
+  /** `copyKeyHex`: for PLACE from ITEMS, the key of the bag the copy stood in, which opens its sealed look to seal it again here. */
+  | { type: 'key'; key: KeyItem; move?: { eventId: string }; copy?: NostrEvent; copyKeyHex?: string; copyLooks?: NostrEvent[] }
   /**
    * A chest (chest and door design, R18: "placed first, then filled with
    * ADD"). `look`: what it wears (the hide bar's model row); absent, the
@@ -1449,9 +1472,9 @@ export const PLACE_KIND = 'Only an item, a message or a sound can be placed agai
  * chest, a door and a model: a chest's contents and a door's room are not
  * copied, and a model goes out from the workshop (MOVE TO WORKSHOP).
  */
-export function placeCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' | 'key' | 'text' | 'audio'>, me: string): DeployPending | string {
+export function placeCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' | 'key' | 'text' | 'audio'> & Partial<Pick<HeldItem, 'place'>>, me: string): DeployPending | string {
   if (!me || item.event?.pubkey !== me || !item.verified) return PLACE_NOT_YOURS
-  if (item.type === 'key' && item.key) return { type: 'key', key: item.key, copy: item.event }
+  if (item.type === 'key' && item.key) return { type: 'key', key: item.key, copy: item.event, ...(item.place?.keyHex ? { copyKeyHex: item.place.keyHex } : {}), ...(item.place?.lookObjects?.length ? { copyLooks: item.place.lookObjects } : {}) }
   if (item.type === 'message' && item.text !== undefined) return findCashuToken(item.text) !== null ? PLACE_COIN : hasNftLink(item.text) ? PLACE_NFT : { type: 'message', text: item.text, copy: item.event }
   if (item.type === 'audio' && item.audio) return { type: 'audio', audio: item.audio, reseal: true }
   return PLACE_KIND
@@ -1464,11 +1487,11 @@ export function placeCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' |
  * made"), and only an item (a keypair), the same key with all its settings.
  * Not a row filed away under ARCHIVED.
  */
-export function chestCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' | 'key' | 'text' | 'audio' | 'archived'>, me: string): Extract<ChestContent, { kind: 'key' }> | string {
+export function chestCopyOf(item: Pick<HeldItem, 'type' | 'event' | 'verified' | 'key' | 'text' | 'audio' | 'archived'> & Partial<Pick<HeldItem, 'place'>>, me: string): Extract<ChestContent, { kind: 'key' }> | string {
   if (item.archived) return PLACE_ARCHIVED
   const p = placeCopyOf(item, me)
   if (typeof p === 'string') return p
-  return p.type === 'key' && p.copy ? { kind: 'key', key: p.key, copy: p.copy } : PLACE_ITEM_ONLY
+  return p.type === 'key' && p.copy ? { kind: 'key', key: p.key, copy: p.copy, ...(p.copyKeyHex ? { keyHex: p.copyKeyHex } : {}), ...(p.copyLooks ? { copyLooks: p.copyLooks } : {}) } : PLACE_ITEM_ONLY
 }
 
 /** Why FROM MY ITEMS leaves a row out, beyond placeCopyOf's reasons. */
@@ -3048,7 +3071,7 @@ export const useShards = create<ShardsState>((set, get) => {
    * #407): otherwise a bag written the old way would keep it beside the new
    * chest, or carry it loose with no chest at all.
    */
-  async function publishBag(inners: BagEntry[], key: Uint8Array, lookupId: string, height: number, live: boolean, settings: BagSettings, place: { at: Position; plane: Plane }, beforeSend?: () => Promise<void>, before: BagEntry[] = [], owner = cyber().identity.pubkey): Promise<{ event: NostrEvent; published: boolean }> {
+  async function publishBag(inners: BagEntry[], key: Uint8Array, lookupId: string, height: number, live: boolean, settings: BagSettings, place: { at: Position; plane: Plane }, beforeSend?: () => Promise<void>, before: BagEntry[] = [], owner = cyber().identity.pubkey): Promise<{ event: NostrEvent; published: boolean; reason?: string }> {
     const event = await signBag(inners, key, lookupId, height, settings, place, before, owner)
     try {
       // Anything that must go out only once the bag is signed (an EDIT's
@@ -3061,7 +3084,7 @@ export const useShards = create<ShardsState>((set, get) => {
         return { event, published: false }
       }
       const result = await sendBag(event)
-      return { event, published: result.ok }
+      return { event, published: result.ok, ...(result.reason ? { reason: result.reason } : {}) }
     } finally {
       // Whatever happened, nothing it sealed waits to be recorded any more.
       bagSealed.delete(event)
@@ -3103,9 +3126,31 @@ export const useShards = create<ShardsState>((set, get) => {
    * whose bag may have been stored after all (a timeout) wait for the next
    * write of that bag (unsettledSealed).
    */
+  /**
+   * The sealed looks (a key's, a chest's) the bag's own LOCAL rows carry, hidden while LOCAL and never sent, sent before
+   * a LIVE write of the bag: each once a page (looksSent). False when no relay took one.
+   */
+  async function sendLocalLooks(event: NostrEvent): Promise<boolean> {
+    // The bag's own author's rows, never the identity in use now: a write finishing after a switch is still theirs.
+    const author = event.pubkey
+    const lookupId = dOf(event)
+    for (const d of rowsOf(author)) {
+      if (d.lookupId !== lookupId || d.published || !d.lookObjects?.length || !inItsBag(d)) continue
+      for (const o of d.lookObjects) {
+        if (o.pubkey !== author || looksSent.has(o.id)) continue
+        if (!(await republish(o))) return false
+        looksSent.add(o.id)
+      }
+    }
+    return true
+  }
+
   async function sendBag(event: NostrEvent, relays: string[] = relaySet()): Promise<{ ok: boolean; reason?: string }> {
     // Never a bag that carries a blueprint card, until blueprints go live (cardsInBag): it stays as the LOCAL record.
     if (cardBags.has(event)) { settleSealed(event, false); return { ok: false, reason: CARDS_LOCAL_NOTE } }
+    // The bag marks every row it holds published: the sealed looks its LOCAL rows carry go out first, as BROADCAST
+    // sends them, or a row would stand published naming what no relay has (review of #1325).
+    if (!(await sendLocalLooks(event))) { settleSealed(event, false); return { ok: false, reason: LOCAL_LOOK_NOT_SENT } }
     const extra = bagSealed.get(event)
     try {
       if (!extra || (extra.sealed.length === 0 && extra.dropped.length === 0)) {
@@ -3744,7 +3789,9 @@ export const useShards = create<ShardsState>((set, get) => {
       } else {
         // A copy from ITEMS is the same key as this identity made it: one made by another (a draft outlives a switch) is not signed again as yours.
         if (c.copy && c.copy.pubkey !== cs.identity.pubkey) throw new Error('An item in this chest was made by another identity. Take it out and add it again.')
-        const event = await signAsOwner(chestKeyTemplate(c, at, plane, createdAt))
+        // Its look rides in its tag inside a chest, a sealed one opened and carried inline (DECK-0004 §2.5).
+        // The ITEMS copy's own unsent look first (HeldPlace lookObjects): its row may be gone (review of #1325).
+        const event = await signAsOwner(await inlineKeyLook(chestKeyTemplate(c, at, plane, createdAt), owner, c.keyHex, (address, keyHex) => openSealedLookPayload(address, keyHex, async (ref) => c.copyLooks?.find((o) => lookAddressOf(o) === ref[1]) ?? fetchLookObject(ref))))
         signed.push(event)
         forged.push({ event, key: c.key })
       }
@@ -4060,6 +4107,7 @@ export const useShards = create<ShardsState>((set, get) => {
     const lookDropped: string[] = []
     const renamed: Array<[string, string]> = []
     const resealLooks = async (r: MyDeployment): Promise<MyDeployment> => {
+      if (r.type === 'key') return resealKeyLook(r)
       if (r.type !== 'chest' || !r.chest?.look || r.inner.pubkey !== me || src.keyHex.toLowerCase() === bytesToHex(to.key)) return r
       if (sealedLookAddresses(r.chest.look, me).length === 0) return r
       const guarded = (t: EventTemplate): Promise<NostrEvent> => { if (cyber().identity.pubkey !== owner) throw new Error(SWITCHED); return cs.signEvent(t) }
@@ -4086,6 +4134,31 @@ export const useShards = create<ShardsState>((set, get) => {
       void _was
       // Kept on the row only while the target is LOCAL, for BROADCAST to send.
       return { ...rest, eventId: inner.id, inner, chest, ...(targetLive ? {} : { lookObjects: [...sealedLook.objects, ...kept] }) }
+    }
+    // A key's sealed look follows it the same way (DECK-0004 §2.5): opened with
+    // the source's key, sealed again under the target's at a fresh address,
+    // and the key signed again naming it, as a move of it writes it.
+    const resealKeyLook = async (r: MyDeployment): Promise<MyDeployment> => {
+      if (!r.key?.look || r.inner.pubkey !== me || src.keyHex.toLowerCase() === bytesToHex(to.key)) return r
+      const tag = keyLookTag(r.inner.tags)
+      if (!tag || sealedLookAddresses([tag], me).length === 0) return r
+      const guarded = (t: EventTemplate): Promise<NostrEvent> => { if (cyber().identity.pubkey !== owner) throw new Error(SWITCHED); return cs.signEvent(t) }
+      const before = movedTemplate(r.inner, positionOf(r), r.plane, Math.max(now, r.inner.created_at + 1))
+      const sealed = await sealKeyLook(before, {
+        key: to.key, owner: me, createdAt: now, newD: placementId, sign: guarded,
+        send: async () => relaySet()[0] ?? '',
+        fromKeyHex: src.keyHex, open: (address, keyHex) => openSealedLookPayload(address, keyHex, fetchLookObject),
+      })
+      if (sealed.objects.length === 0) return r
+      const inner = await guarded(sealed.template)
+      const key = keyItemOf(inner)
+      if (!key) return r
+      for (const next of sealed.objects) looks.push({ next })
+      // The old sealed look is not retracted: a copy of the key in ITEMS still names it.
+      renamed.push([r.eventId, inner.id])
+      const { lookObjects: _was, ...rest } = r
+      void _was
+      return { ...rest, eventId: inner.id, inner, key, ...(targetLive ? {} : { lookObjects: [...sealed.objects] }) }
     }
     // A split build's pieces follow it into the target's key the same way
     // (lib/pieces.ts): opened with the source's key, sealed again at fresh
@@ -4206,8 +4279,8 @@ export const useShards = create<ShardsState>((set, get) => {
       const rest = o.hint ? relaySet().filter((u) => u !== o.hint) : []
       if (rest.length > 0) void publishMany(rest, o.next).catch(() => undefined)
     }
-    const ok = await sendBag(stage.bag).then((r) => r.ok, () => false)
-    if (!ok) await fail('No relay took the new bag. Nothing has moved.')
+    const out = await sendBag(stage.bag).catch(() => ({ ok: false as const, reason: '' }))
+    if (!out.ok) await fail(out.reason === LOCAL_LOOK_NOT_SENT ? LOCAL_LOOK_NOT_SENT : 'No relay took the new bag. Nothing has moved.')
   }
 
   /** New sealed looks of a move that did not land: no bag names them, so they are taken back. */
@@ -4416,7 +4489,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const { event, published } = sent
       if (!published) {
         if (ref) await retractObject(inner).catch(() => undefined)
-        return cardBags.has(event) ? CARDS_LOCAL_NOTE : 'No relay took the bag. Try again when one is reachable.'
+        return cardBags.has(event) ? CARDS_LOCAL_NOTE : sent.reason === LOCAL_LOOK_NOT_SENT ? LOCAL_LOOK_NOT_SENT : 'No relay took the bag. Try again when one is reachable.'
       }
       const { goneFrom: _was, ...rest } = d
       void _was
@@ -4430,7 +4503,8 @@ export const useShards = create<ShardsState>((set, get) => {
       // before: one ITEMS row per keypair (review of #595); one you never
       // picked up stays not held (arkinox, 2026-11-06). In the items of the
       // identity that hid it, whoever is signed in by now (review of #599).
-      if (d.key) void useInventory.getState().holdAgain(inner, d.key, { lookupId: d.lookupId, bagId: event.id, at: d.at, plane: d.plane, height: d.height }, owner)
+      // Its bag's key goes with it, so a sealed look on the new copy opens from ITEMS (HeldPlace keyHex).
+      if (d.key) void useInventory.getState().holdAgain(inner, d.key, { lookupId: d.lookupId, bagId: event.id, at: d.at, plane: d.plane, height: d.height, keyHex: d.keyHex }, owner)
       return null
     } catch (err) {
       return err instanceof Error ? err.message : String(err)
@@ -4490,8 +4564,9 @@ export const useShards = create<ShardsState>((set, get) => {
         for (const object of d.lookObjects ?? []) {
           if (object.pubkey !== me) continue
           const took = await republish(object)
+          if (took) looksSent.add(object.id)
           if (!took) {
-            set({ broadcasting: null, broadcastError: "No relay took a chest's model this bag names. Try again when one is reachable.", broadcastFailed: lookupId })
+            set({ broadcasting: null, broadcastError: d.type === 'key' ? KEY_LOOK_NOT_BROADCAST : "No relay took a chest's model this bag names. Try again when one is reachable.", broadcastFailed: lookupId })
             return false
           }
         }
@@ -5872,7 +5947,7 @@ export const useShards = create<ShardsState>((set, get) => {
               if (!live) return ''
               still()
               const took = await republish(object)
-              if (!took) throw new Error('No relay took the chest\'s model. Nothing was hidden.')
+              if (!took) throw new Error(movedChest ? CHEST_LOOK_NOT_SENT_MOVE : 'No relay took the chest\'s model. Nothing was hidden.')
               lookSent.push(object)
               return took
             },
@@ -5886,7 +5961,8 @@ export const useShards = create<ShardsState>((set, get) => {
           if (live) {
             for (const o of carried) {
               still()
-              if (!(await republish(o))) throw new Error('No relay took the chest\'s model. Nothing was hidden.')
+              if (!(await republish(o))) throw new Error(movedChest ? CHEST_LOOK_NOT_SENT_MOVE : 'No relay took the chest\'s model. Nothing was hidden.')
+              looksSent.add(o.id)
             }
           }
           lookObjects = live ? [] : [...sealedLook.objects, ...carried]
@@ -5895,6 +5971,68 @@ export const useShards = create<ShardsState>((set, get) => {
           chest = { ...chest, look: sealedLook.tags }
           innerTemplate = chestInnerTemplate(chest, at, plane, createdAt)
           set({ deployNote: 'Sealing and publishing' })
+        }
+        // A key's look (DECK-0004 §2.5) goes as a chest's does: one over what a
+        // tag carries is sealed as its own hidden object with this bag's key,
+        // sent first, and named by a wrapper in its tag. One sealed under
+        // another bag's key (a MOVE, or PLACE from ITEMS of a key found
+        // elsewhere) is opened with that key and sealed again under this one,
+        // signed by you, the key's signer. Never published in the clear.
+        if (pending.type === 'key' && innerTemplate && keyLookTag(innerTemplate.tags)) {
+          const fromKeyHex = movedItem?.keyHex ?? pending.copyKeyHex
+          // A sealed look of yours held on this device and never sent, by address: on the ITEMS copy being placed
+          // (TAKEN while LOCAL), the moved row, or any row of yours (review of #1325).
+          const heldLook = (address: string): NostrEvent | null =>
+            [...(pending.copyLooks ?? []), ...(movedItem?.lookObjects ?? [])].find((o) => o.pubkey === owner && lookAddressOf(o) === address) ?? ownLookObject(address, owner)
+          const sealed = await sealKeyLook(innerTemplate, {
+            key: rk.key, owner, createdAt, newD: placementId, sign: (t) => signAsOwner(t),
+            send: async (object) => {
+              if (!live) return ''
+              still()
+              const took = await republish(object)
+              if (!took) throw new Error(movedItem ? KEY_LOOK_NOT_SENT_MOVE : KEY_LOOK_NOT_SENT)
+              lookSent.push(object)
+              return took
+            },
+            ...(fromKeyHex ? { fromKeyHex, open: (address: string, keyHex: string) => openSealedLookPayload(address, keyHex, async (ref) => heldLook(ref[1]) ?? fetchLookObject(ref)) } : {}),
+            // PLACE from ITEMS of a key whose bag this device no longer knows the key of: its sealed look is refused, not carried.
+            unknownSource: !!pending.copy && !fromKeyHex,
+          })
+          // A sealed look still named and kept on one of your rows (hidden while LOCAL, never sent: a MOVE, or a PLACE
+          // from ITEMS, into the same bag seals nothing new) comes along, from whichever row holds it, as a moved
+          // chest's does; or the only copy is lost and the bag names what no relay will ever have (review of #1325).
+          const named = sealedLookAddresses([keyLookTag(sealed.template.tags) ?? []], owner)
+          const carried: NostrEvent[] = []
+          for (const a of named) {
+            if (sealed.objects.some((s) => lookAddressOf(s) === a)) continue
+            const o = heldLook(a)
+            if (o) { carried.push(o); continue }
+            // A published row's look went out with it: the relays have it.
+            if (movedItem?.published) continue
+            // Held nowhere here: the relays must have it, or the bag would name a look nobody holds. Never sent so.
+            // Asked afresh after a miss the relays were unsure of, and a refusal forgets its answer, so "Try again"
+            // asks again rather than reading back the miss for a minute (review of #1325).
+            const ref: Reference = ['a', a, '']
+            const ev = (await resolveReferenceSure(ref, UNSURE_MISS_MS).catch(() => ({ event: null }))).event
+            if (!ev || lookAddressOf(ev) !== a) { forgetReference(ref); throw new Error(KEY_LOOK_NOT_FETCHED) }
+          }
+          // LIVE now, a LOCAL key's own goes out first, or its bag would name what no relay has.
+          if (live) {
+            for (const o of carried) {
+              still()
+              if (!(await republish(o))) throw new Error(movedItem ? KEY_LOOK_NOT_SENT_MOVE : KEY_LOOK_NOT_SENT)
+              looksSent.add(o.id)
+            }
+          }
+          if (sealed.objects.length > 0 || sealed.template !== innerTemplate) {
+            set({ deployNote: 'Sealing its model' })
+            innerTemplate = sealed.template
+            // The row's key is the item as it goes out: its tag now names the sealed look.
+            key = keyItemOf({ kind: KEY_KIND, content: innerTemplate.content, tags: innerTemplate.tags }) ?? key
+            set({ deployNote: 'Sealing and publishing' })
+          }
+          // Kept on the row only while LOCAL, for BROADCAST to send: LIVE, the relays have them.
+          if (!live) lookObjects = [...sealed.objects, ...carried]
         }
         // A split build moved into a bag with another key: every sealed piece
         // is opened with the old key and sealed again under this one, at a
@@ -6090,6 +6228,7 @@ export const useShards = create<ShardsState>((set, get) => {
         }
         let event: NostrEvent
         let published: boolean
+        let bagReason: string | undefined
         try {
           // The bag again, just before it is signed: a signer that took its time,
           // or another device, may have changed it since it was read. Measured
@@ -6121,7 +6260,9 @@ export const useShards = create<ShardsState>((set, get) => {
               objectSent = true
             }
             : undefined
-          ;({ event, published } = await publishBag(allInners, rk.key, rk.lookupId, deployHeight, live, settings, { at, plane }, sendObject, latest.entries, cs.identity.pubkey))
+          ;({ event, published, reason: bagReason } = await publishBag(allInners, rk.key, rk.lookupId, deployHeight, live, settings, { at, plane }, sendObject, latest.entries, cs.identity.pubkey))
+          // A look a LOCAL row of this bag names that no relay took: nothing was sent, in its own words.
+          if (live && !published && bagReason === LOCAL_LOOK_NOT_SENT) throw new Error(LOCAL_LOOK_NOT_SENT)
           // A move whose new bag no relay took has not happened: the old
           // copy stays, and is never taken down (review of #369).
           if (was && live && !published) throw new Error('No relay took the moved shard. It stays where it was.')
@@ -6704,7 +6845,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const chest = discovered[h.chestId] ?? get().mine.find((d) => d.eventId === h.chestId)
         const name = chest?.chest?.name ?? ''
         // The find's own author, as the chest that revealed it named it (chests.ts revealedIn): its card's thread (lib/commentSubjects).
-        const place = chest ? { lookupId: chest.lookupId, bagId: chest.bagId, at: { x: chest.at.x.toString(), y: chest.at.y.toString(), z: chest.at.z.toString() }, plane: chest.plane, height: chest.height, author: h.author } : placeOf(h)
+        const place = chest ? { lookupId: chest.lookupId, bagId: chest.bagId, at: { x: chest.at.x.toString(), y: chest.at.y.toString(), z: chest.at.z.toString() }, plane: chest.plane, height: chest.height, author: h.author, ...(chest.keyHex ? { keyHex: chest.keyHex } : {}) } : placeOf(h)
         return { from: { chestId: h.chestId, chestName: name }, place }
       }
       const inv = useInventory.getState()
@@ -6714,7 +6855,9 @@ export const useShards = create<ShardsState>((set, get) => {
       for (const id of eventIds) {
         const d = discovered[id] ? undefined : get().mine.find((x) => x.eventId === id)
         if (!d?.key || !d.inner || inv.has(id)) continue
-        added.push(inv.holdForged(d.inner as NostrEvent, d.key, { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height, author: me }))
+        // A key hidden while LOCAL: its unsent sealed look comes along, so the held copy carries what it names (review of #1325).
+        const looks = (d.lookObjects ?? []).filter((o) => o.pubkey === me)
+        added.push(inv.holdForged(d.inner as NostrEvent, d.key, { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height, author: me, ...(d.keyHex ? { keyHex: d.keyHex } : {}), ...(looks.length > 0 ? { lookObjects: looks } : {}) }))
       }
       // Taking an item opens nothing: the chest it opens waits for OPEN
       // (arkinox, 2026-10-26: "everything must be opened or taken manually").

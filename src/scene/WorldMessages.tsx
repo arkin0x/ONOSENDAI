@@ -94,7 +94,7 @@ import { useCashu } from '../hud/useCashu'
 import { TapTarget } from './TapTarget'
 import { regionBox, type Box } from '../lib/clip'
 import { useItemModel } from '../hooks/useItemModel'
-import type { ItemAnimation, ItemModelRef } from '../lib/itemModel'
+import { wearOf, wearsSomething, type ItemAnimation, type ItemWear } from '../lib/itemModel'
 import { ItemModelMark } from './ItemModel'
 import { ItemVanish } from './ItemVanish'
 import { useMutes } from '../store/useMutes'
@@ -398,8 +398,9 @@ export function WorldMessages({ axes }: Props): JSX.Element | null {
         // A key's keypair: every instance of a key held is held (lib/inventory.ts keypairKey).
         keypair: w.type === 'key' ? w.keyItem?.itemPubkey : undefined,
         // The SNO a key wears, and its region's walls about it (ItemModel).
-        wears: w.type === 'key' && w.keyItem?.model ? { model: w.keyItem.model, animation: w.keyItem.animation ?? NO_MOTION } : undefined,
-        region: w.type === 'key' && w.keyItem?.model ? regionBox(w.at, w.height, 0, axes) : null,
+        // Its look, when it carries one, opened with its bag's key and never its model then (DECK-0004 §2.5).
+        wears: w.type === 'key' && wearsSomething(w.keyItem) ? { model: wearOf(w.keyItem, w.event?.sig ? w.event.pubkey : null, w.bagKeyHex)!, animation: w.keyItem!.animation ?? NO_MOTION } : undefined,
+        region: w.type === 'key' && wearsSomething(w.keyItem) ? regionBox(w.at, w.height, 0, axes) : null,
         text: w.type === 'message' ? w.text! : w.type === 'audio' ? w.audio!.title : w.type === 'blueprint' ? w.blueprint!.title : itemMarkText(w),
         blueprint: w.type === 'blueprint' ? w.blueprint : undefined,
         mine: w.mine,
@@ -525,7 +526,7 @@ export function itemMarkText(w: { type: string; keyItem?: { name?: string }; che
 }
 
 /** The SNO a key wears and how it moves (lib/itemModel.ts). */
-export interface ItemWears { model: ItemModelRef; animation: readonly ItemAnimation[] }
+export interface ItemWears { model: ItemWear; animation: readonly ItemAnimation[] }
 
 /**
  * What an item's mark draws: its model once it is in hand (and the view's

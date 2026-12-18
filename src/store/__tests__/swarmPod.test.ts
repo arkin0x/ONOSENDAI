@@ -54,7 +54,7 @@ import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, 
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
-import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
+import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
 import * as sound from '../../lib/swarm/swarmSound'
@@ -65,9 +65,12 @@ import { POD_ID, emptyInventory, isPod, readDestroyedRow, readKept } from '../..
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
-import { LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, plusAround, seeded } from '../../lib/swarm/swarmRules'
-import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
+import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
+import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/swarmProfiles'
+import { flightTime } from '../../lib/swarm/swarmFlight'
+import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { cardFor } from '../../terrain/surveyCard'
 import { solid } from '../../lib/terrain/blocks'
@@ -116,6 +119,19 @@ function clearAbove(y: number): void {
   for (let yy = y; yy < 32; yy++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) s.world.setCs(x, yy, z, EMPTY)
 }
 
+/** Flat ground of Gridstone over the whole chunk you stand in, as its ground and yours: solid to height `top`, open above. */
+function flatGround(top: number): void {
+  const s = terrainSession!
+  for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) {
+    const id = y <= top ? 1 : EMPTY
+    s.world.setCs(x, y, z, id)
+    const at = s.world.locate(x, y, z)
+    const slot = at.slot as unknown as { own?: Uint8Array; generated?: Uint8Array }
+    if (slot.own) slot.own[at.cell] = id
+    if (slot.generated) slot.generated[at.cell] = id
+  }
+}
+
 const pendingOps = (): number => [...terrainSession!.pending.values()].reduce((n, l) => n + l.length, 0)
 
 beforeEach(async () => {
@@ -128,9 +144,12 @@ beforeEach(async () => {
   useQuarry.setState({ charges: [], drops: [], owner: '', version: 0, tally: { placed: 0, quarried: 0 } })
   relay.published.length = 0
   resetSwarmForTest()
+  resetSwarmStats()
   // No preview grant at load (it would add test missiles); the scatter tests turn it on after, for the preview's tuning.
   setSwarmGrantForTest(false)
-  useSwarmTuning.getState().reset()
+  useSwarmProfile.setState({ active: 'scatter' })
+  useSwarmTuning.getState().reset('scatter')
+  useSwarmTuning.getState().reset('focus')
   as(A)
 })
 
@@ -275,9 +294,10 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     const counts = { ...T().inventory.counts }
     const mined = counter('mined'), quarried = counter('quarried')
     const before = pendingOps()
-    // A strike whose struck block does not come loose: every cell destroyed.
-    let plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(1))
-    for (let seed = 2; plan.cells.some((c) => c.loose) || plan.cells.length < 3; seed++) plan = planStrike(g, [0, 1, 0], read, solid, () => false, seeded(seed))
+    // A strike with no salvage: every cell destroyed.
+    const plan = planStrike(g, read, solid, () => false, seeded(1), { salvage: 0 })
+    expect(plan.cells.length).toBeGreaterThanOrEqual(3)
+    expect(plan.cells.some((c) => c.loose)).toBe(false)
     const taken = T().strike(plan.cells)
     expect(taken.length).toBe(plan.cells.length)
     for (const c of plan.cells) expect(read(...c.at)).toBe(EMPTY)
@@ -290,30 +310,25 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     for (const c of plan.cells) expect(destroyed.has(s.world.locate(...c.at).cell)).toBe(true)
   })
 
-  it('the 3D plus at the field\'s edge: a cell where nothing may be written is skipped, the rest go; a locked chunk: nothing (rule C: the home test below)', async () => {
+  it('the 31-cell blast at the field\'s edge: a cell where nothing may be written is skipped, the rest go; a locked chunk: nothing (rule C: the home test below)', async () => {
     await openWithPod(10)
     const s = terrainSession!
     const read = (x: number, y: number, z: number): number => s.world.blockCs(x, y, z)
-    const up: [number, number, number] = [0, 1, 0]
-    // A cell in the ground on the field's +X edge (the test field is one chunk, 32 across), struck from above, its
-    // back and side neighbours inside solid; the one over the edge in no chunk you may write.
+    // A cell in the ground on the field's +X edge (the test field is one chunk, 32 across), every cell of its blast
+    // inside the field solid; the 7 over the edge (x 32 to 34) in no chunk you may write.
     let hit: [number, number, number] | null = null
     for (let z = 4; z < 28 && !hit; z++) {
-      for (let y = 26; y >= 2 && !hit; y--) {
+      for (let y = 26; y >= 3 && !hit; y--) {
         const c: [number, number, number] = [31, y, z]
-        const around = plusAround(c, up)
-        if (read(...c) !== EMPTY && around.every((n) => n[0] === 32 || read(...n) !== EMPTY)) hit = c
+        const blast = BLAST_SHAPE.map((d) => [c[0] + d[0], c[1] + d[1], c[2] + d[2]] as [number, number, number])
+        if (blast.every((n) => n[0] >= 32 || read(...n) !== EMPTY)) hit = c
       }
     }
     expect(hit).not.toBeNull()
     const h = hit!
-    const six = (): number => 0.99
-    const plan = planStrike(h, up, read, solid, (c) => strikeResists(c, s), six)
-    expect(plan.roll).toBe(6)
-    // The cell in front (above) is never in it.
-    expect(plan.cells.some((c) => c.at[1] === h[1] + 1 && c.at[0] === h[0] && c.at[2] === h[2])).toBe(false)
+    const plan = planStrike(h, read, solid, (c) => strikeResists(c, s), () => 0.99)
     const mine = plan.cells.filter((c) => c.at[0] <= 31)
-    expect(mine).toHaveLength(5)
+    expect(mine).toHaveLength(24)
     // A chunk this release cannot write (its stored revision unknown: locked, DECK-0009 §3.10): the strike writes nothing there.
     const key = s.world.slotAtCs(...h)!.key
     s.unknown.add(key)
@@ -322,11 +337,11 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     for (const c of mine) expect(read(...c.at)).not.toBe(EMPTY)
     expect(pendingOps()).toBe(before)
     s.unknown.delete(key)
-    // Writable: the five inside go, in one batch; the one over the edge is passed over.
+    // Writable: the 24 inside go, in one batch; one over the edge is passed over.
     const taken = T().strike([...mine, { at: [32, h[1], h[2]], loose: false }])
-    expect(taken).toHaveLength(5)
+    expect(taken).toHaveLength(24)
     for (const c of mine) expect(read(...c.at)).toBe(EMPTY)
-    expect(pendingOps()).toBe(before + 5)
+    expect(pendingOps()).toBe(before + 24)
   })
 
   it('a loose block floats as a drop and is not kept as destroyed; the drop is a Quarry drop', async () => {
@@ -355,6 +370,50 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(counter('struck')).toBeGreaterThan(0)
     expect(counter('mined')).toBe(0)
     expect(T().inventory.missiles).toBe(6)
+  })
+
+  it('salvage rolls once a missile (owner, 2026-12-18): at salvage 1 on the preview, each missile that cleared a block brings back one, the drops added once a batch, never published', async () => {
+    await openWithPod(10)
+    setSwarmGrantForTest(true)
+    flatGround(12)
+    useSwarmTuning.getState().set({ salvage: 1, scatter: 0 })
+    resetSwarmStats()
+    aimDownAt(12, 12)
+    const realStrike = T().strike
+    const realAdd = useQuarry.getState().addLoose
+    let batches = 0, adds = 0, made = 0
+    useTerrain.setState({ strike: (cells) => { batches++; return realStrike(cells) } })
+    useQuarry.setState({ addLoose: (owner, drops) => { adds++; made += drops.length; realAdd(owner, drops) } })
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 4; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+      vi.useRealTimers()
+    } finally { useTerrain.setState({ strike: realStrike }); useQuarry.setState({ addLoose: realAdd }) }
+    const st = useSwarmStats.getState().session
+    expect(st.landed).toBe(4)
+    // One drop for each missile that cleared anything, however many blocks it cleared.
+    expect(st.cleared).toBeGreaterThan(4)
+    expect(made).toBe(st.landed - st.zero)
+    expect(adds).toBeLessThanOrEqual(batches)
+    await settle(50)
+    expect(relay.published).toHaveLength(0)
+  })
+
+  it('each strike\'s flash is sized for the blocks it cleared, set as it lands; a burst in the air is the smallest', async () => {
+    await openWithPod(10)
+    flatGround(12)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    expect(launchOne()).toBe(true)
+    // At launch, the guess as things stand: straight down on flat ground, the 24 cells of the blast at or under the top.
+    expect(swarmPool.cleared[0]).toBe(24)
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    expect(swarmPool.cleared[0]).toBe(24)
+    expect(useSwarmStats.getState().session.cleared).toBe(24)
   })
 
   it('at 20 a second, strikes are written in batches: one strike (one recordMany) per STRIKE_COALESCE_MS, never one a missile', async () => {
@@ -524,7 +583,8 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     await openWithPod(10)
     const s = terrainSession!
     setSwarmGrantForTest(true)
-    const before = pendingOps()
+    // Every change recorded takes a sequence number (useTerrain.ts recordMany), folded into a layer or still pending.
+    const before = s.nextSeq
     const wall = wallAt(4)
     expect(wall.length).toBeGreaterThan(0)
     const g = aimDownAt(12, 12)
@@ -536,7 +596,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     vi.useRealTimers()
     // Struck, and recorded on the device like any strike (owner, 2026-12-17: a refresh must keep the craters) ...
     expect(s.world.blockCs(...g)).toBe(EMPTY)
-    expect(pendingOps()).toBeGreaterThan(before + wall.length)
+    expect(s.nextSeq).toBeGreaterThan(before + wall.length)
     // ... destroyed (never read as mined), and nothing in MINING.
     expect((await destroyedIn(s.world.slotAtCs(...g)!.key)).has(s.world.locate(...g).cell)).toBe(true)
     expect(counter('missiles')).toBe(0)
@@ -708,11 +768,15 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
       const key = s.world.slotAtCs(...g)!.key
       const had = T().inventory.counts[192] ?? 0
       useSwarmTuning.getState().set({ scatter: 0 })
+      // Without the grant the profile's own scatter flies (SCATTER's 8): held at 0 here, so it strikes the relic itself.
+      const kept = SWARM_PROFILES.scatter.scatter
+      ;(SWARM_PROFILES.scatter as { scatter: number }).scatter = 0
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-      expect(launchOne()).toBe(true)
-      vi.advanceTimersByTime(3000)
-      flushStrikes()
-      vi.useRealTimers()
+      try {
+        expect(launchOne()).toBe(true)
+        vi.advanceTimersByTime(3000)
+        flushStrikes()
+      } finally { vi.useRealTimers(); (SWARM_PROFILES.scatter as { scatter: number }).scatter = kept }
       expect(s.world.blockCs(...g)).toBe(EMPTY)
       expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(false)
       // Its drop: picked up here, or already where you stand (useQuarry.ts addLoose collects what is round you).
@@ -1012,3 +1076,198 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
   })
 })
 
+
+/**
+ * A volley through the real launch, flight, landing and batch (owner, 2026-12-18): 60 missiles at flat surveyed ground
+ * from 6 cells over it at a point 10 ahead, 20 a second. Every missile fired lands and is counted, with its reason
+ * when it cleared nothing; one that cleared something counts its blocks as written. The test field is one chunk, so
+ * the 400-missile yield is lib/swarm/__tests__/swarmYield.test.ts's, on ground with no floor.
+ */
+describe('a volley at flat ground, counted', () => {
+  it('every missile fired lands and is counted; the blocks counted are the blocks written', async () => {
+    await openWithPod(60)
+    const top = 24
+    flatGround(top)
+    terrainCursor.eye = [16, top + 6, 6]
+    const look = [0, -6, 10]
+    const l = Math.hypot(...look)
+    terrainCursor.look = [look[0] / l, look[1] / l, look[2] / l]
+    resetSwarmStats()
+    const s = terrainSession!
+    const solidNow = (): number => { let n = 0; for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (s.world.blockCs(x, y, z) !== EMPTY) n++; return n }
+    const before = solidNow()
+    try {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      for (let i = 0; i < 60; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+      vi.advanceTimersByTime(3000)
+      flushStrikes()
+    } finally { vi.useRealTimers() }
+    const t = useSwarmStats.getState().session
+    expect(t.fired).toBe(60)
+    expect(t.landed).toBe(60)
+    expect(Object.values(t.why).reduce((n, k) => n + k, 0)).toBe(t.zero)
+    expect(t.why.protected + t.why.locked + t.why.range + t.why.other).toBe(0)
+    expect(t.cleared).toBe(before - solidNow())
+    expect(perMissile(t)).toBeGreaterThan(1)
+  })
+})
+
+describe('the fly-on (owner, 2026-12-18: "add the longer 16 block flight")', () => {
+  it('flies on through open space to the first block within its reach, a protected one included; past its reach, nothing', () => {
+    // Ground at y <= 0; open above.
+    const read = (_x: number, y: number, _z: number): number => (y <= 0 ? 1 : 0)
+    const down = [0, -1, 0]
+    const on = flyOn(read, [0.5, 10.5, 0.5], down, 16)
+    expect(on?.cell).toEqual([0, 0, 0])
+    expect(on!.distance).toBeGreaterThan(9)
+    expect(on!.distance).toBeLessThan(11)
+    expect(flyOn(read, [0.5, 10.5, 0.5], down, 3)).toBeNull()
+    expect(flyOn(read, [0.5, 10.5, 0.5], down, 0)).toBeNull()
+  })
+
+  it('a missile whose cell is gone flies on 16 by default, its dash drawn to where it strikes; at 3 it clears nothing', async () => {
+    for (const reach of [16, 3]) {
+      await openWithPod(10)
+      setSwarmGrantForTest(true)
+      useSwarmTuning.getState().set({ scatter: 0, flyOn: reach })
+      flatGround(12)
+      resetSwarmStats()
+      const g = aimDownAt(12, 12)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      try {
+        expect(launchOne()).toBe(true)
+        // In flight, the ground under its target dug out 8 deep round it: the floor at y 4.
+        const s = terrainSession!
+        for (let y = 5; y <= 12; y++) for (let z = g[2] - 7; z <= g[2] + 7; z++) for (let x = g[0] - 7; x <= g[0] + 7; x++) s.world.setCs(x, y, z, EMPTY)
+        vi.advanceTimersByTime(3000)
+        flushStrikes()
+      } finally { vi.useRealTimers() }
+      const t = useSwarmStats.getState().session
+      expect(t.landed).toBe(1)
+      if (reach === 16) {
+        expect(t.zero).toBe(0)
+        expect(t.cleared).toBeGreaterThan(10)
+        // Drawn on to the pit's floor, quickly: the flash where it struck.
+        const ext = swarmPool.paths[23]
+        expect(ext).toBeGreaterThan(0)
+        expect(ext).toBeLessThanOrEqual(DASH_MAX_S + 1e-6)
+        expect(swarmPool.paths[21]).toBeLessThan(6)
+        expect(swarmPool.cleared[0]).toBe(t.cleared)
+      } else {
+        expect(t.zero).toBe(1)
+        expect(t.why.empty).toBe(1)
+        expect(swarmPool.paths[23]).toBe(0)
+      }
+      resetSwarmForTest()
+      useSwarmTuning.getState().reset()
+    }
+  })
+})
+
+describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when you are holding the LAUNCH button")', () => {
+  /** The times missiles leave while LAUNCH is held for `ms` past the spin-up, with `between` run at its middle. */
+  function holdFor(ms: number, between?: () => void): number[] {
+    const launchedAt: number[] = []
+    const unsub = useSwarm.subscribe((st, prev) => { if (st.launched > prev.launched) launchedAt.push(performance.now()) })
+    holdLaunch()
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS)
+    const t0 = performance.now()
+    if (between) { vi.advanceTimersByTime(ms / 2); between(); vi.advanceTimersByTime(ms / 2) } else vi.advanceTimersByTime(ms)
+    releaseLaunch()
+    unsub()
+    return launchedAt.map((t) => Math.round(t - t0))
+  }
+
+  it('FOCUS fires one missile every 150 ms; SCATTER every 50 ms, as before', async () => {
+    await openWithPod(40)
+    flatGround(24)
+    aimDownAt(12, 12)
+    useSwarmProfile.getState().choose('focus')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      expect(holdFor(900)).toEqual([0, 150, 300, 450, 600, 750, 900])
+      useSwarmProfile.getState().choose('scatter')
+      vi.advanceTimersByTime(3000)
+      // Aimed fresh ground: FOCUS's tight volley dug through the test's one chunk where it struck.
+      aimDownAt(24, 24)
+      const fast = holdFor(200)
+      expect(fast).toEqual([0, 50, 100, 150, 200])
+    } finally { vi.useRealTimers() }
+    expect(SWARM_PROFILES.focus.fireEveryMs).toBe(150)
+    expect(SWARM_PROFILES.scatter.fireEveryMs).toBe(LAUNCH_EVERY_MS)
+  })
+
+  it('a switch mid-volley takes the new beat at once, from the beat just fired', async () => {
+    await openWithPod(40)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    let times: number[] = []
+    try {
+      times = holdFor(1000, () => useSwarmProfile.getState().choose('focus'))
+    } finally { vi.useRealTimers() }
+    // SCATTER's beat to 500 ms, then FOCUS's: every 150 ms from the last SCATTER beat.
+    expect(times.filter((t) => t <= 500)).toEqual([0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500])
+    expect(times.filter((t) => t > 500)).toEqual([650, 800, 950])
+    const v = useSwarmStats.getState().volley
+    expect(v.by).toEqual({ scatter: 11, focus: 3 })
+    // And back: SCATTER's beat again from FOCUS's last.
+    await openWithPod(40)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      times = holdFor(600, () => useSwarmProfile.getState().choose('scatter'))
+    } finally { vi.useRealTimers() }
+    // Switched at 300 ms, just as FOCUS's beat there fired: SCATTER's grid from it, every 50 ms.
+    expect(times).toEqual([0, 150, 300, 350, 400, 450, 500, 550, 600])
+  })
+
+  it('the profile\'s numbers fly: its flight\'s tunables and its flight time (SCATTER\'s 0.4 s base)', async () => {
+    await openWithPod(10)
+    aimDownAt(12, 12)
+    const last = (): number => ((swarmPool.next + swarmPool.size - 1) % swarmPool.size) * PATH_FLOATS
+    for (const id of ['scatter', 'focus'] as const) {
+      useSwarmProfile.getState().choose(id)
+      expect(launchOne()).toBe(true)
+      const at = last(), p = swarmPool.paths
+      const D = Math.hypot(p[at + 12] - p[at], p[at + 13] - p[at + 1], p[at + 14] - p[at + 2])
+      expect(p[at + 7]).toBeCloseTo(flightTime(D, SWARM_PROFILES[id].tuning), 4)
+    }
+    // Far enough for the formula to pass the 0.7 s floor (past about 18 cells), SCATTER flies 0.1 s longer.
+    expect(flightTime(30, SWARM_PROFILES.scatter.tuning) - flightTime(30, SWARM_PROFILES.focus.tuning)).toBeCloseTo(0.1, 5)
+  })
+
+  it('FOCUS lands tighter: its missiles strike within 2 cells of the reticle, SCATTER\'s up to 8', async () => {
+    await openWithPod(60)
+    const g = aimDownAt(12, 12)
+    const spread = (): number => {
+      let far = 0
+      for (let i = 0; i < 20; i++) {
+        expect(launchOne()).toBe(true)
+        const f = swarmPool.flights[(swarmPool.next + swarmPool.size - 1) % swarmPool.size]
+        if (f.cell) far = Math.max(far, Math.hypot(f.cell[0] - g[0], f.cell[2] - g[2]))
+      }
+      return far
+    }
+    useSwarmProfile.getState().choose('focus')
+    const focus = spread()
+    useSwarmProfile.getState().choose('scatter')
+    const scatter = spread()
+    // FOCUS's 2 cells round the reticle's face (its centre nudged up to 0.3, and the cell a ray meets on the ground).
+    expect(focus).toBeLessThanOrEqual(2 + 2.5)
+    expect(scatter).toBeGreaterThan(focus)
+  })
+
+  it('the choice is kept on the device; SCATTER the first time; the preview\'s sliders tune the profile in use, RESET puts it back', () => {
+    expect(localStorage.getItem(PROFILE_KEY) === null || localStorage.getItem(PROFILE_KEY) === 'scatter' || localStorage.getItem(PROFILE_KEY) === 'focus').toBe(true)
+    useSwarmProfile.getState().choose('focus')
+    expect(localStorage.getItem(PROFILE_KEY)).toBe('focus')
+    useSwarmTuning.getState().set({ scatter: 5, wobble: 0.1 })
+    expect(useSwarmTuning.getState().profiles.focus.scatter).toBe(5)
+    expect(useSwarmTuning.getState().profiles.focus.tuning.wobble).toBe(0.1)
+    expect(useSwarmTuning.getState().profiles.scatter.scatter).toBe(8)
+    useSwarmTuning.getState().reset()
+    expect(useSwarmTuning.getState().profiles.focus).toEqual(SWARM_PROFILES.focus)
+    useSwarmProfile.getState().choose('scatter')
+    expect(localStorage.getItem(PROFILE_KEY)).toBe('scatter')
+  })
+})

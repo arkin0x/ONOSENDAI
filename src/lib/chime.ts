@@ -4,12 +4,17 @@
  * Two short sine notes a fifth apart, synthesised on the spot: no asset to
  * load, nothing to cache, and quiet enough to sit under whatever else the
  * machine is doing. Browsers keep audio silent until the page has been
- * touched, so the shared context (lib/audioContext) is made lazily and
- * resumed on each play; a play
- * that the browser refuses is simply a message that arrived without a sound.
+ * touched, and hold it back again after a quiet spell, so the shared context
+ * (lib/audioContext) is made lazily and a chime asked for while it is held
+ * back waits for it to run (lib/audioWake), up to CHIME_LATE_MS; a play
+ * the browser refuses is simply a message that arrived without a sound.
  */
 
 import { audioContext } from './audioContext'
+import { whenRunning } from './audioWake'
+
+/** How late a chime may come and still sound, ms: a message is not timed to the frame, so longer than a game sound. */
+export const CHIME_LATE_MS = 2000
 
 /** The one context every sound shares (lib/audioContext). */
 const context = audioContext
@@ -40,8 +45,7 @@ export function chime(): void {
   try {
     const ac = context()
     if (!ac) return
-    if (ac.state === 'suspended') void ac.resume()
-    chimeAt(ac, ac.currentTime)
+    whenRunning(ac, (c, t0) => chimeAt(c, t0), { lateMs: CHIME_LATE_MS })
   } catch {
     /* no audio here */
   }

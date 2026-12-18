@@ -26,6 +26,7 @@
  */
 
 import { audioContext } from '../audioContext'
+import { wakeAudio, whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { smashOut } from '../blueprint/smashSound'
 
@@ -41,9 +42,20 @@ function ctx(): AudioContext | null {
   try {
     const ac = audioContext()
     if (!ac) return null
-    if (ac.state === 'suspended') void ac.resume()
+    // Held back ('suspended', or 'interrupted' on iOS Safari): asked to run again (lib/audioWake).
+    wakeAudio(ac)
     return ac
   } catch { return null }
+}
+
+/**
+ * A one-shot sound, at `t` on the context's clock: now if the context runs, or the moment a held-back one runs
+ * again, never lost after a quiet spell; dropped if that is past SFX_LATE_MS, or a gate closed meanwhile (lib/audioWake).
+ */
+function soon(play: (ac: AudioContext, t: number) => void): void {
+  const ac = ctx()
+  if (!ac) return
+  try { whenRunning(ac, play, { still: sfxAllowed }) } catch { /* silent */ }
 }
 
 /** Two seconds of white noise, made once for a context. */
@@ -151,9 +163,9 @@ export const FUSE_LET_GO_MS = 400
 
 /** The ignition: a big sci-fi sizzle, fading out over IGNITE_FADE_S. Silent while a gate is closed. */
 export function igniteSizzle(): void {
-  const ac = ctx()
-  if (!ac) return
-  const t0 = ac.currentTime + 0.01
+  soon((ac, t) => sizzleAt(ac, t + 0.01))
+}
+function sizzleAt(ac: AudioContext, t0: number): void {
   const fade = t0 + IGNITE_FADE_S
   try {
     const out = smashOut(ac)

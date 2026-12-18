@@ -73,4 +73,22 @@ describe('the swarm pod\'s voices, sounding', () => {
       expect(launchPool.active).toBe(Math.min(i + 1, LAUNCH_VOICES))
     }
   })
+
+  it('the first launch and strike after a quiet spell (interrupted, iOS Safari) wait for the context and sound once it runs', async () => {
+    const c = fakeContext() as { state: string; currentTime: number; resume: () => Promise<void>; createOscillator: () => unknown }
+    let letOut = (): void => {}
+    c.state = 'interrupted'
+    c.currentTime = 500
+    c.resume = vi.fn(() => new Promise<void>((r) => { letOut = () => { c.state = 'running'; r() } }))
+    let tones = 0
+    const make = c.createOscillator
+    c.createOscillator = () => { tones++; return make() }
+    ac.ctx = c
+    launch(1)
+    impact(false, 0)
+    expect(c.resume).toHaveBeenCalled()
+    expect(tones).toBe(0)
+    letOut()
+    await vi.waitFor(() => expect(tones).toBe(2))
+  })
 })

@@ -30,6 +30,7 @@
  */
 
 import { audioContext } from '../audioContext'
+import { wakeAudio, whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { preloadSmashSounds, smashBuffersNow, smashOut } from '../blueprint/smashSound'
 import { decodeAudio } from '../decodeAudio'
@@ -43,9 +44,20 @@ function ctx(): AudioContext | null {
   try {
     const ac = audioContext()
     if (!ac) return null
-    if (ac.state === 'suspended') void ac.resume()
+    // Held back ('suspended', or 'interrupted' on iOS Safari): asked to run again (lib/audioWake).
+    wakeAudio(ac)
     return ac
   } catch { return null }
+}
+
+/**
+ * A one-shot sound, at `t` on the context's clock: now if the context runs, or the moment a held-back one runs
+ * again, never lost after a quiet spell; dropped if that is past SFX_LATE_MS, or a gate closed meanwhile (lib/audioWake).
+ */
+function soon(play: (ac: AudioContext, t: number) => void): void {
+  const ac = ctx()
+  if (!ac) return
+  try { whenRunning(ac, play, { still: sfxAllowed }) } catch { /* silent */ }
 }
 
 /**
@@ -222,39 +234,33 @@ export function spinStop(letGo: boolean): void {
 
 /** The cover flips open over `ms`: a light hinge swish, then a bright latch click as it seats. */
 export function coverOpen(ms = 120): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime, b = bus(ac, 0.15, 0.7)
+  soon((ac, t) => {
+    const b = bus(ac, 0.15, 0.7)
     const seat = Math.max(0.1, ms / 1000 - 0.03)
     noise(ac, b, t, Math.min(0.6, Math.max(0.11, seat)), 900, 3800, 0.06, 'bandpass', 0.03, 2)
     tone(ac, b, t + seat, 0.018, 4200, 2600, 0.09, 'square', 0.001)
     noise(ac, b, t + seat, 0.03, 6000, 3000, 0.12, 'highpass', 0.001)
-  } catch { /* silent */ }
+  })
 }
 
 /** The cover snaps shut: heavier and lower than the open, a knock and a dull clack. */
 export function coverClose(): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime, b = bus(ac, 0.15, 0.85)
+  soon((ac, t) => {
+    const b = bus(ac, 0.15, 0.85)
     tone(ac, b, t, 0.12, 190, 70, 0.32, 'sine', 0.002)
     noise(ac, b, t, 0.07, 1400, 500, 0.2, 'lowpass', 0.001)
     tone(ac, b, t + 0.004, 0.025, 1300, 800, 0.06, 'triangle', 0.001)
-  } catch { /* silent */ }
+  })
 }
 
 /** The toggle under the lid flips on (a second into the hold): two small clicks. */
 export function armClick(): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime, b = bus(ac, 0.15, 0.6)
+  soon((ac, t) => {
+    const b = bus(ac, 0.15, 0.6)
     noise(ac, b, t, 0.012, 7000, 4000, 0.14, 'highpass', 0.001)
     noise(ac, b, t + 0.028, 0.014, 5000, 2500, 0.1, 'highpass', 0.001)
     tone(ac, b, t + 0.03, 0.05, 880, 880, 0.02, 'sine', 0.002)
-  } catch { /* silent */ }
+  })
 }
 
 /* ---- the pod warming up: a recording (public/audio/swarm/CREDITS.md) ---- */
@@ -322,14 +328,15 @@ export function warmUpStop(fall = 0.12): void {
 
 /** A missile leaves its shoulder (`side` 1 right, -1 left): a thump and a rush, at its own pitch. */
 export function launch(side: 1 | -1): void {
-  const ac = ctx()
-  if (!ac) return
+  soon((ac, t) => launchAt(ac, t, side))
+}
+function launchAt(ac: AudioContext, t: number, side: 1 | -1): void {
   // At 20 a second (owner, 2026-12-16): a short, light thump each, LAUNCH_VOICES at most sounding, so the barrage is a
   // run of distinct knocks, never a machine gun's roar; the rush of air only every RUSH_EVERY missiles.
   const { voice, stolen } = launchPool.take()
   if (stolen) { const old = launchStops[voice]; launchStops[voice] = null; old?.() }
   try {
-    const t = ac.currentTime, b = bus(ac, side * 0.65, 0.55), k = between(0.92, 1.1)
+    const b = bus(ac, side * 0.65, 0.55), k = between(0.92, 1.1)
     const srcs: AudioScheduledSourceNode[] = [tone(ac, b, t, 0.05, 150 * k, 70, 0.22, 'sine', 0.001), noise(ac, b, t, 0.03, 4200, 2600, 0.035, 'highpass', 0.001)]
     if (++launches % RUSH_EVERY === 0) srcs.push(noise(ac, b, t, 0.16, 700 * k, 3200 * k, 0.07, 'bandpass', 0.01, 1.2))
     const done = (): void => { if (launchStops[voice] === stop) { launchStops[voice] = null; launchPool.free(voice) } }
@@ -346,13 +353,14 @@ let launches = 0
 
 /** A missile's hiss for its flight of `tf` s, panned from its shoulder toward `endPan`, rising as it closes in. */
 export function flight(side: 1 | -1, endPan: number, tf: number): void {
-  const ac = ctx()
-  if (!ac) return
+  soon((ac, t) => flightAt(ac, t, side, endPan, tf))
+}
+function flightAt(ac: AudioContext, t: number, side: 1 | -1, endPan: number, tf: number): void {
   const { voice, stolen } = flightPool.take()
   // The oldest gives way: let go of first, so its stop does not free the voice the new one now holds.
   if (stolen) { const old = flightStops[voice]; flightStops[voice] = null; old?.() }
   try {
-    const t = ac.currentTime, end = t + tf
+    const end = t + tf
     const g = ac.createGain()
     g.gain.setValueAtTime(0.0001, t)
     g.gain.exponentialRampToValueAtTime(0.035, t + 0.08)
@@ -394,17 +402,18 @@ const BREAKS = ['shatter-1', 'shatter-2', 'shatter-3', 'shatter-4', 'shatter-5',
 
 /** A strike lands (`burst`: in the air, nothing hit): a crack and a boom at its own pitch and level, panned to `pan`. */
 export function impact(burst: boolean, pan: number): void {
-  const ac = ctx()
-  if (!ac) return
+  soon((ac, t) => impactAt(ac, t, burst, pan))
+}
+function impactAt(ac: AudioContext, t: number, burst: boolean, pan: number): void {
   // Strikes land up to 20 a second: one whole impact per IMPACT_GAP_S at most, the rest left to the flashes, so the
   // recordings never smear into noise (owner, 2026-12-16).
-  if (ac.currentTime - lastImpact < IMPACT_GAP_S) return
-  lastImpact = ac.currentTime
+  if (t - lastImpact < IMPACT_GAP_S) return
+  lastImpact = t
   const { voice, stolen } = impactPool.take()
   // The oldest gives way: let go of first, so its stop does not free the voice the new one now holds.
   if (stolen) { const old = impactStops[voice]; impactStops[voice] = null; old?.() }
   try {
-    const t = ac.currentTime, b = bus(ac, pan * 0.85, burst ? 0.55 : 0.8)
+    const b = bus(ac, pan * 0.85, burst ? 0.55 : 0.8)
     const bufs = smashBuffersNow()
     const srcs: AudioScheduledSourceNode[] = []
     const play = (name: keyof typeof bufs, at: number, gain: number, rate: number): void => {

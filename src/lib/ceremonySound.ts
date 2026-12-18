@@ -23,6 +23,7 @@
  */
 
 import { audioContext } from './audioContext'
+import { whenRunning } from './audioWake'
 import { buzzGate, onceEvery } from './buzz'
 import { chimeAt } from './chime'
 import type { CeremonyKind } from './ceremony'
@@ -59,10 +60,8 @@ export function closeFeedback(now = Date.now()): Feedback {
   if (sound) {
     try {
       const ac = audioContext()
-      if (ac) {
-        if (ac.state === 'suspended') void ac.resume()
-        doorClosing(ac, ac.currentTime)
-      }
+      // Held back after a quiet spell: it waits for the context (lib/audioWake), dropped if late.
+      if (ac) whenRunning(ac, (c, t0) => doorClosing(c, t0))
     } catch {
       /* no audio here */
     }
@@ -80,9 +79,10 @@ function play(kind: CeremonyKind, landMs?: number): void {
   try {
     const ac = audioContext()
     if (!ac) return
-    if (ac.state === 'suspended') void ac.resume()
-    if (kind === 'chest') chestOpening(ac, ac.currentTime, landMs)
-    else doorOpening(ac, ac.currentTime)
+    whenRunning(ac, (c, t0) => {
+      if (kind === 'chest') chestOpening(c, t0, landMs)
+      else doorOpening(c, t0)
+    })
   } catch {
     /* no audio here */
   }

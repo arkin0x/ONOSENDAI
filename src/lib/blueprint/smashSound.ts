@@ -36,6 +36,7 @@
 
 import { audioContext } from '../audioContext'
 import { decodeAudio } from '../decodeAudio'
+import { wakeAudio, whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { useSfxSwitch } from '../../store/sfxSwitch'
 import { useSoundMutes } from '../../store/useSoundMutes'
@@ -47,9 +48,20 @@ function ctx(): AudioContext | null {
   try {
     const ac = audioContext()
     if (!ac) return null
-    if (ac.state === 'suspended') void ac.resume()
+    // Held back ('suspended', or 'interrupted' on iOS Safari): asked to run again (lib/audioWake).
+    wakeAudio(ac)
     return ac
   } catch { return null }
+}
+
+/**
+ * A one-shot sound, at `t` on the context's clock: now if the context runs, or the moment a held-back one runs
+ * again, never lost after a quiet spell; dropped if that is past SFX_LATE_MS, or a gate closed meanwhile (lib/audioWake).
+ */
+function soon(play: (ac: AudioContext, t: number) => void): void {
+  const ac = ctx()
+  if (!ac) return
+  try { whenRunning(ac, play, { still: sfxAllowed }) } catch { /* silent */ }
 }
 
 /** The recordings (public/audio/smash). */
@@ -372,24 +384,17 @@ export function humStop(letGo = false): void {
 
 /** The swing's whoosh. */
 export function whoosh(): void {
-  const ac = ctx()
-  if (!ac) return
-  try { scheduleWhoosh(ac, smashOut(ac), ac.currentTime) } catch { /* silent */ }
+  soon((ac, t) => scheduleWhoosh(ac, smashOut(ac), t))
 }
 
 /** The impact, for a smash of `blocks` blocks, and its tail. */
 export function impact(blocks = 1): void {
-  const ac = ctx()
-  if (!ac) return
-  try { scheduleImpact(ac, smashOut(ac), ac.currentTime, blocks, buffers) } catch { /* silent */ }
+  soon((ac, t) => scheduleImpact(ac, smashOut(ac), t, blocks, buffers))
 }
 
 /** One prize's chime: a bright pair of notes, `step` semitones up for each toy in turn. */
 export function prizeChime(step: number): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime
+  soon((ac, t) => {
     const base = 660 * Math.pow(2, (2 * step) / 12)
     const g = ac.createGain()
     g.gain.setValueAtTime(0.0001, t)
@@ -404,7 +409,7 @@ export function prizeChime(step: number): void {
       o.start(t + at)
       o.stop(t + at + 0.35)
     }
-  } catch { /* silent */ }
+  })
 }
 
 /*
@@ -471,25 +476,19 @@ export function fuseBeeps(times: readonly number[]): () => void {
 
 /** The blast: the smash's impact for `blocks` blocks, under a deeper boom and a second, later break. */
 export function blastSound(blocks: number): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
+  soon((ac, t) => {
     const out = smashOut(ac)
-    const t = ac.currentTime
     scheduleImpact(ac, out, t, Math.max(64, blocks), buffers)
     sample(ac, out, buffers, 'boom', t + 0.02, 1, 0.62)
     sample(ac, out, buffers, 'shatter-big', t + 0.09, 0.7, 0.8)
     sample(ac, out, buffers, 'rubble-1', t + 0.35, 0.4, 0.75)
     noise(ac, out, t, 1.4, 900, 60, 0.5, 'lowpass', 0.01)
-  } catch { /* silent */ }
+  })
 }
 
 /** A drop collected: a soft rising pair of notes. */
 export function pickupSound(): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime
+  soon((ac, t) => {
     const g = ac.createGain()
     g.gain.setValueAtTime(0.0001, t)
     g.gain.exponentialRampToValueAtTime(0.045, t + 0.008)
@@ -503,5 +502,5 @@ export function pickupSound(): void {
       o.start(t + at)
       o.stop(t + at + 0.18)
     }
-  } catch { /* silent */ }
+  })
 }

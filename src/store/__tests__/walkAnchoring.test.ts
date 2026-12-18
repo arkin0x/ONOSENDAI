@@ -48,14 +48,14 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, SIGNER_ASKS_SPENT_MESSAGE, ownStand, shownProof, useCyberspace } from '../useCyberspace'
-import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE } from '../../lib/signWithin'
+import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, signerRefused } from '../../lib/signWithin'
 import { avatarInBuild, moveUnderWay } from '../../lib/buildCursor'
 import { viewSlotStops } from '../viewToggle'
 import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, wallItemsAt, wallsBuilt } from '../walkWalls'
-import { DRAIN_RETRY_LIMIT, DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_STALL_MS, DRAIN_STEP_ASKS, TAB_ALIVE_MS, drainVerdict, TAB_BEAT_PREFIX, TAB_ID, TAIL_RESUME_MS, WALK_SETTLE_MS, tailKey, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
+import { DRAIN_RETRY_LIMIT, DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_PARK_RETRY_MS, DRAIN_PARK_TRIES, DRAIN_STALL_MS, DRAIN_STEP_ASKS, TAB_ALIVE_MS, drainVerdict, TAB_BEAT_PREFIX, TAB_ID, TAIL_RESUME_MS, WALK_SETTLE_MS, tailKey, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
 import { useToast } from '../useToast'
 import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
 import { currentPadMode, recall, switchMode } from '../padMode'
@@ -757,6 +757,27 @@ describe('what the drain does after a step that did not land (drainVerdict)', ()
     expect(drainVerdict(`Signing failed: ${SIGNER_ASKS_SPENT_MESSAGE}`, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
   })
 
+  it('a signing failure that is not the signer saying no is the signer not there: once, then parked, never let go', () => {
+    for (const words of [
+      'Signing failed: All promises were rejected',
+      'Signing failed: No signer relay took the request',
+      'Signing failed: Signer connected but did not return its public key. Try the QR flow again.',
+      'Signing failed: This signer was logged out on this device.',
+      'Signing failed: The saved Nostr Connect session is invalid.',
+      'Signing failed: Your extension is now on a different account than the one logged in here. Switch it back, or log in again.',
+      'Your signer did not answer. It may not handle messages this big. Make it smaller, or sign in with a key on this device.',
+    ]) {
+      expect(signerRefused(words)).toBe(false)
+      expect(drainVerdict(words, 0, 1, 0)).toBe('retry')
+      expect(drainVerdict(words, 1, 1, 1)).toBe('park')
+      expect(drainVerdict(words, 0, DRAIN_STEP_ASKS, 0)).toBe('park')
+    }
+    for (const words of ['Signing failed: user rejected', 'Signing failed: Permission denied', 'Signing failed: User declined the request', 'Signing failed: Request refused', 'Signing failed: cancelled by user', 'Signing failed: Prompt was closed']) {
+      expect(signerRefused(words)).toBe(true)
+      expect(drainVerdict(words, 0, 1, 0)).toBe('declined')
+    }
+  })
+
   it('a signer that times out twice: the drain parks, you keep standing, and the walk stays owed', async () => {
     const here = await walkAndStandHere()
     switchMode('hop')
@@ -796,6 +817,35 @@ describe('what the drain does after a step that did not land (drainVerdict)', ()
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
     expect(useCyberspace.getState().anchor).toEqual(aim)
+  })
+
+  it('parked, the drain tries its step again quietly on a timer, a few times at most, and the walk lands', async () => {
+    const here = await walkAndStandHere()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    vi.advanceTimersByTime(DRAIN_STALL_MS + 1)
+    await vi.waitFor(() => expect(useCyberspace.getState().quietProof).toBeNull())
+    expect(posted).toHaveLength(1)
+    // Each quiet try hangs as well: DRAIN_PARK_TRIES of them, then only a natural turn wakes it.
+    for (let k = 1; k <= DRAIN_PARK_TRIES; k++) {
+      vi.advanceTimersByTime(DRAIN_PARK_RETRY_MS + 1)
+      await vi.waitFor(() => expect(posted).toHaveLength(1 + k))
+      expect(posted[k].to).toEqual(here)
+      expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+      vi.advanceTimersByTime(DRAIN_STALL_MS + 1)
+      await vi.waitFor(() => expect(useCyberspace.getState().quietProof).toBeNull())
+    }
+    for (let k = 0; k < 3; k++) { vi.advanceTimersByTime(DRAIN_PARK_RETRY_MS + 1); await Promise.resolve() }
+    expect(posted).toHaveLength(1 + DRAIN_PARK_TRIES)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    // A natural turn (away and back): it goes again, and lands.
+    switchMode('view')
+    await Promise.resolve()
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(2 + DRAIN_PARK_TRIES))
+    await useCyberspace.getState().applyProofMessage(done(posted.at(-1)!))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
   })
 })
 

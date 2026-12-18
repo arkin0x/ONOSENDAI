@@ -69,7 +69,7 @@ import {
   bunkerRelaysOf,
   dropSignerSockets,
 } from '../lib/signers'
-import { SIGN_PATIENCE_MS, bigSilence, onAskAgain, onSignerAnswered, signingFailed } from '../lib/signWithin'
+import { IN_TRANSIT_WORDS, SIGN_PATIENCE_MS, bigSilence, onAskAgain, onSignerAnswered, signingFailed } from '../lib/signWithin'
 import {
   coordToXyz,
   estimateHopCost,
@@ -2842,7 +2842,7 @@ export function meantToGoOut(pubkey: string, id: string): boolean {
 function lostInTransit(err: unknown): boolean {
   if (err instanceof SignerTimeout || (err instanceof Error && err.name === 'SignerTimeout')) return true
   if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) return true
-  return /All promises were rejected|No signer relay took the request/.test(err instanceof Error ? err.message : String(err))
+  return IN_TRANSIT_WORDS.test(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -7078,7 +7078,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   // A move of yours goes ahead of THE DRAIN (afterDrainStep): it never races the drain's next step, and is never
   // hidden under the drain's quiet proof.
-  commit: () => afterDrainStep(() => commitToward(null)),
+  commit: () => {
+    // Where it was pressed for: a COMMIT waiting its turn behind THE DRAIN (afterDrainStep) goes there, wherever the
+    // cursor has been taken meanwhile (a portal's hop pressed after it, the drain's step landing).
+    const aim = { ...get().cursor }
+    return afterDrainStep(() => {
+      const { cursor } = get()
+      if (cursor.x !== aim.x || cursor.y !== aim.y || cursor.z !== aim.z) set({ cursor: aim })
+      return commitToward(null)
+    }).then(() => {})
+  },
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
 
@@ -7087,7 +7096,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().plane !== plane) get().setPlane(plane)
     if (get().plane !== plane) return
     set({ cursor: { ...target } })
-    await afterDrainStep(() => commitToward(null, true))
+    // Aimed again when it goes: a hop waiting its turn behind THE DRAIN goes where it was pressed for.
+    await afterDrainStep(() => { set({ cursor: { ...target } }); return commitToward(null, true) })
   },
 
   walkLane: (target) => walkLane(target),
@@ -7179,8 +7189,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   cancel: () => {
-    // A move of yours waiting on THE DRAIN's signature (afterDrainStep): X and STOP call it off.
-    if (waitingMove) { waitingMove(); return }
+    // Moves of yours waiting on THE DRAIN's signature (afterDrainStep): X and STOP call every one off, and with them
+    // a move of yours already going after them.
+    if (cancelWaitingMoves() && get().quietProof !== null) return
     const { proof, headPlane, plan, cloud } = get()
     // THE DRAIN's move (quietProof) is nothing of yours to stop: X and STOP pass it by, and recall to where you stand.
     const quiet = get().quietProof !== null
@@ -9980,22 +9991,95 @@ export function drainYieldOver(): Promise<void> {
  * once (abortQuietStep) and your move goes. One whose signature is being
  * asked is let finish (a signer prompt already up is not pulled from under
  * you): meanwhile your move shows as under way on its own (the pad's proof
- * computing, STOP in VIEW's slot), and STOP or X call your move off. The
- * drain waits for it (drainShouldYield) rather than racing it with its next
- * step. Undefined when you called it off while it waited.
+ * computing, STOP in VIEW's slot), and STOP or X call it off. Moves pressed
+ * while one waits line up behind it and go in order, each after the one
+ * before is over; STOP and X call every waiting one off. The drain waits for
+ * them all (drainShouldYield) rather than racing them with its next step.
+ * Undefined when called off while waiting.
  */
 export async function afterDrainStep<T>(go: () => Promise<T>): Promise<T | undefined> {
   drainYields++
+  let release: (() => void) | null = null
   try {
-    if (useCyberspace.getState().quietProof !== null) {
-      if (!quietSigning()) abortQuietStep()
-      else if (!(await signatureLetFinish())) return undefined
+    if (waiting.size > 0 || useCyberspace.getState().quietProof !== null) {
+      if (waiting.size === 0 && !quietSigning()) abortQuietStep()
+      else {
+        const ahead = moveLine
+        moveLine = new Promise<void>((resolve) => { release = resolve })
+        if (!(await waitTurn(ahead))) return undefined
+      }
     }
     return await go()
   } finally {
+    // The next in line goes once this one is over: landed, refused or stopped, not merely started (one proof at a time).
+    const next = release as (() => void) | null
+    if (next) void yourMoveOver().then(next)
     drainYields--
     if (drainYields === 0) for (const w of [...yieldWatchers]) w()
   }
+}
+
+/** Moves of yours waiting their turn behind THE DRAIN's signature (afterDrainStep): each one's call-off. */
+const waiting = new Set<() => void>()
+/** The last move of yours in line: the next waits for it to be over. */
+let moveLine: Promise<void> = Promise.resolve()
+/** What THE DRAIN had on its quiet screen before a waiting move of yours was shown in its place, or null. */
+let beforeWait: ProofState | null = null
+
+/**
+ * A move of yours waits its turn: the drain's signature under way resolved
+ * (quietProof gone) and the move pressed before it over. Shown meanwhile as
+ * your own move under way. True when it may go, false when called off.
+ */
+function waitTurn(ahead: Promise<void>): Promise<boolean> {
+  const now = useCyberspace.getState().quietProof
+  if (now !== null && beforeWait === null) {
+    beforeWait = now
+    useCyberspace.setState({ quietProof: { ...IDLE_PROOF, status: 'computing' } })
+  }
+  return new Promise((resolve) => {
+    let quietDone = now === null
+    let aheadDone = false
+    let ended = false
+    const finish = (go: boolean): void => {
+      if (ended) return
+      ended = true
+      off()
+      waiting.delete(callOff)
+      // The last of yours called off while the drain's step is still under way: its own quiet screen is put back.
+      if (waiting.size === 0 && beforeWait !== null) {
+        if (useCyberspace.getState().quietProof !== null) useCyberspace.setState({ quietProof: beforeWait })
+        beforeWait = null
+      }
+      resolve(go)
+    }
+    const check = (): void => { if (quietDone && aheadDone) finish(true) }
+    const callOff = (): void => finish(false)
+    waiting.add(callOff)
+    const off = useCyberspace.subscribe((st) => {
+      if (st.quietProof !== null || quietDone) return
+      quietDone = true
+      beforeWait = null
+      check()
+    })
+    void ahead.then(() => { aheadDone = true; check() })
+  })
+}
+
+/** Resolves once no move of yours is under way: no proof computing, no route running. */
+function yourMoveOver(): Promise<void> {
+  const over = (s: CyberspaceState): boolean => s.proof.status !== 'computing' && s.plan?.status !== 'running'
+  if (over(useCyberspace.getState())) return Promise.resolve()
+  return new Promise((resolve) => {
+    const off = useCyberspace.subscribe((s) => { if (over(s)) { off(); resolve() } })
+  })
+}
+
+/** Every move of yours waiting on THE DRAIN, called off (STOP, X, entering WALK). Whether there was any. */
+export function cancelWaitingMoves(): boolean {
+  if (waiting.size === 0) return false
+  for (const w of [...waiting]) w()
+  return true
 }
 
 /** The request whose signature finishProof is asking for now, or null. */
@@ -10005,44 +10089,26 @@ function quietSigning(): boolean {
   return useCyberspace.getState().quietProof !== null && signingRequest !== null && signingRequest === requestId
 }
 
-/** How many drain steps a move of yours called off (abortQuietStep): THE DRAIN takes such a step again, without counting it a failure. */
+/** How many drain steps were called off (abortQuietStep): THE DRAIN takes such a step again, without counting it a failure. */
 let quietAborts = 0
 export function quietStepAborts(): number {
   return quietAborts
 }
 
-/** THE DRAIN's step under way, called off: its proof, and the route it ran under. Nothing of yours is touched. */
+/**
+ * THE DRAIN's step under way, called off: its proof, and the route it ran
+ * under. Nothing of yours is touched: what was on screen before the drain's
+ * step is put back (never a waiting move's stand-in), and any move of yours
+ * waiting on it goes.
+ */
 export function abortQuietStep(): void {
   const s = useCyberspace.getState()
   if (s.quietProof === null) return
   quietAborts++
+  const shown = beforeWait ?? s.quietProof
   s.cancelPlan()
-  // Quiet no more, at once: what comes next (your move) shows, and STOP and X reach it. What was on screen before the
-  // drain's step is put back under it.
-  useCyberspace.setState({ proof: s.quietProof, plan: s.quietPlan, quietProof: null, quietPlan: null })
+  useCyberspace.setState({ proof: shown, plan: s.quietPlan, quietProof: null, quietPlan: null })
 }
-
-/**
- * A move of yours waits for the drain's signature under way to resolve, shown
- * as your own move under way meanwhile. True when it may go, false when STOP
- * or X called it off.
- */
-function signatureLetFinish(): Promise<boolean> {
-  const shown = useCyberspace.getState().quietProof
-  useCyberspace.setState({ quietProof: { ...IDLE_PROOF, status: 'computing' } })
-  return new Promise((resolve) => {
-    const finish = (go: boolean): void => {
-      off()
-      waitingMove = null
-      if (!go && useCyberspace.getState().quietProof !== null) useCyberspace.setState({ quietProof: shown })
-      resolve(go)
-    }
-    waitingMove = () => finish(false)
-    const off = useCyberspace.subscribe((st) => { if (st.quietProof === null) finish(true) })
-  })
-}
-/** A move of yours waiting on the drain's signature (signatureLetFinish): STOP and X call it off. */
-let waitingMove: (() => void) | null = null
 
 /**
  * Asks of a remote signer (a NIP-46 signer, Amber or a bunker) made for THE

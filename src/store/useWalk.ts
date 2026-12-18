@@ -165,9 +165,9 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
-import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE } from '../lib/signWithin'
+import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
@@ -3552,7 +3552,9 @@ async function runDrain(start: Owed, my: number): Promise<void> {
   let retry = 0
   let signerRetry = 0
   let asks = 0
-  const nextStep = (): void => { retry = 0; signerRetry = 0; asks = 0 }
+  // Quiet timed tries while parked (DRAIN_PARK_TRIES at most), counted afresh as the others are.
+  let parked = 0
+  const nextStep = (): void => { retry = 0; signerRetry = 0; asks = 0; parked = 0 }
   const alive = (): boolean => my === drainEpoch && drainMayGo(owed)
   // Another key, another chain, or WALK again: the drain is over, and the tail keeps what is left.
   const over = (): boolean => {
@@ -3637,7 +3639,13 @@ async function runDrain(start: Owed, my: number): Promise<void> {
         // Nothing more to ask of the signer now (its asks spent, a stuck bunker, a step that hung): you keep standing
         // where you stood, the tail keeps the walk, and the drain tries again on the next natural turn: once you have
         // been away from your head and come back, or WALK again. A move of yours in the meantime goes ahead (above).
-        if (!(await storeUntil(() => !alive() || useCyberspace.getState().prevEventId !== owed.head, over))) return
+        // And quietly on a timer, a few times (nothing said, no toast), so a walk parked in a tab left open still
+        // lands: never past a remote signer's two asks for the step (DRAIN_STEP_ASKS), which only a natural turn
+        // starts afresh.
+        const timed = asks < DRAIN_STEP_ASKS && parked < DRAIN_PARK_TRIES
+        const turned = await storeUntil(() => !alive() || useCyberspace.getState().prevEventId !== owed.head, over, timed ? DRAIN_PARK_RETRY_MS : null)
+        if (over()) return
+        if (!turned) { parked++; retry = 0; signerRetry = 0 }
         continue
       }
       if (isSignerWord(said)) signerRetry++
@@ -3686,10 +3694,21 @@ function watchStep(): { said: () => string | null | undefined; off: () => void }
   }
 }
 
-/** The signer's own failures, its timeouts included (a NIP-46 timeout is SIGNER_STUCK_MESSAGE): tried again once at most, never a snap back. */
+/**
+ * The signer not there, as opposed to saying no: its timeouts (a NIP-46 one
+ * is SIGNER_STUCK_MESSAGE, one on a big request bigSilenceWords), a head it
+ * could not confirm, and any signing failure that is not its explicit
+ * refusal (signerRefused): a request lost in transit, a reconnect that
+ * failed, a session gone. Tried again once at most, never a snap back.
+ */
 function isSignerWord(said: string | null | undefined): boolean {
-  return said === SIGNER_GONE_MESSAGE || said === SIGNER_STUCK_MESSAGE || said === HEAD_UNCONFIRMED_SIGNER_MESSAGE
+  if (said === SIGNER_GONE_MESSAGE || said === SIGNER_STUCK_MESSAGE || said === HEAD_UNCONFIRMED_SIGNER_MESSAGE) return true
+  if (typeof said !== 'string') return false
+  if (said.startsWith(BIG_SILENCE_START)) return true
+  return said.startsWith(SIGNING_FAILED_PREFIX) && !signerRefused(said)
 }
+/** How bigSilenceWords begins: a signer that did not answer a big request. */
+const BIG_SILENCE_START = bigSilenceWords('it').slice(0, bigSilenceWords('it').indexOf('.') + 1)
 
 /** How many remote signature requests one drain step may make, all its tries together: an Amber or bunker user is asked twice at most. */
 export const DRAIN_STEP_ASKS = 2
@@ -3702,23 +3721,31 @@ export type DrainVerdict = 'retry' | 'park' | 'declined' | 'refused'
  * itself said (watchStep), the signer's own failures and asks so far for it,
  * and its tries:
  * - `retry`: a passing failure, or a step that never got going, after a
- *   while that doubles (DRAIN_RETRY_MS); the signer's own failures (its
- *   timeouts included, SIGNER_STUCK_MESSAGE) once.
+ *   while that doubles (DRAIN_RETRY_MS); the signer not there (isSignerWord:
+ *   its timeouts, SIGNER_STUCK_MESSAGE included, a request lost in transit,
+ *   a reconnect that failed) once.
  * - `park`: nothing more to ask now (tries or the signer's asks spent,
  *   DRAIN_STEP_ASKS): you keep standing, the tail keeps the walk, and the
- *   drain goes again on the next natural turn. Never a snap back.
- * - `declined`: you turned the signature down: the walk is let go.
+ *   drain goes again on the next natural turn, or quietly on a timer
+ *   (DRAIN_PARK_RETRY_MS). Never a snap back.
+ * - `declined`: the signer's explicit refusal (signerRefused): you turned
+ *   the signature down, and the walk is let go.
  * - `refused`: a real refusal (the step does not hold): the tail keeps the
  *   walk for the next WALK, and your screen goes back to the chain head.
  */
 export function drainVerdict(said: string | null | undefined, signerRetries: number, asks: number, retries: number): DrainVerdict {
-  if (said === SIGNER_ASKS_SPENT_MESSAGE || said === `Signing failed: ${SIGNER_ASKS_SPENT_MESSAGE}`) return 'park'
-  if (typeof said === 'string' && said.startsWith('Signing failed:')) return 'declined'
+  if (said === SIGNER_ASKS_SPENT_MESSAGE || said === `${SIGNING_FAILED_PREFIX}${SIGNER_ASKS_SPENT_MESSAGE}`) return 'park'
+  if (typeof said === 'string' && said.startsWith(SIGNING_FAILED_PREFIX) && signerRefused(said)) return 'declined'
   if (isSignerWord(said)) return signerRetries >= 1 || asks >= DRAIN_STEP_ASKS ? 'park' : 'retry'
   if (said !== undefined && !passing(said)) return 'refused'
   if (asks >= DRAIN_STEP_ASKS || retries >= DRAIN_RETRY_LIMIT) return 'park'
   return 'retry'
 }
+
+/** How long a parked drain waits before it quietly tries its step again on its own, ms (DRAIN_PARK_TRIES times at most). */
+export const DRAIN_PARK_RETRY_MS = 2 * 60 * 1000
+/** How many quiet timed tries a parked drain makes before only a natural turn (away and back, WALK again) wakes it. */
+export const DRAIN_PARK_TRIES = 3
 
 /** How long a drain step may show no progress at all (no change to its proof or its route) before it is let go, ms. */
 export const DRAIN_STALL_MS = 2 * 60 * 1000
@@ -3793,6 +3820,9 @@ function pause(ms: number, gone: () => boolean): Promise<void> {
 /** The drain stops where it is (WALK entered again): what it had not landed is in the tail. True when one was running. */
 function abortDrain(): boolean {
   const was = draining
+  // A move of yours waiting on the drain's signature goes with it: entering WALK calls it off, as it does a move
+  // of yours under way (enter, cs.cancel).
+  cancelWaitingMoves()
   drainEpoch++
   capSignerAsks(null)
   // Quiet no more: what comes next (WALK) shows its own steps.

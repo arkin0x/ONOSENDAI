@@ -309,7 +309,8 @@ export async function startRide(): Promise<void> {
   }
   // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
   const planned = await afterDrainStep(planRide)
-  if (!planned) return
+  // Another RIDE may have started while this one waited on THE DRAIN.
+  if (!planned || riding || useRideRun.getState().hosaka) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
   const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
   // Only a proof still to compute needs every block's hash.
@@ -389,7 +390,7 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
   useRideRun.setState({ hosaka: true, error: null })
   try {
     const planned = await afterDrainStep(planRide)
-    if (!planned) return
+    if (!planned || riding) return
     if (planned.fromHeight !== offer.fromHeight || planned.destination !== offer.toHeight) {
       useRideRun.setState({ error: `The ride changed since HOSAKA priced it (it now runs from block ${planned.fromHeight} to block ${planned.destination}). Check the new price and ride again.` })
       return

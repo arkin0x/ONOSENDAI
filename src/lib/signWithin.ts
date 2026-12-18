@@ -67,7 +67,32 @@ export function signingFailed(err: unknown, kind?: string): string {
   // By name too: a SignerTimeout from another copy of this module (a test's reset) is still one.
   if (err instanceof SignerTimeout || (err instanceof Error && err.name === 'SignerTimeout')) return kind === 'nip46' ? SIGNER_STUCK_MESSAGE : SIGNER_GONE_MESSAGE
   if (err instanceof Error && err.name === 'SignerRequestTooBig') return err.message
-  return `Signing failed: ${err instanceof Error ? err.message : String(err)}`
+  return `${SIGNING_FAILED_PREFIX}${err instanceof Error ? err.message : String(err)}`
+}
+
+/** What signingFailed puts before a signer's own words, when it has no better ones. */
+export const SIGNING_FAILED_PREFIX = 'Signing failed: '
+
+/**
+ * A request that never reached the signer, or whose answer never came back:
+ * the relays between (nostr-tools' Promise.any over the signer relays, or
+ * this app's own words for none taking it). Never the signer's own answer.
+ */
+export const IN_TRANSIT_WORDS = /All promises were rejected|No signer relay took the request/
+
+/**
+ * Whether a signing failure's words are the signer's own explicit refusal:
+ * the person turned the request down (Amber's, a bunker's or an
+ * extension's "rejected", "denied", "declined", "refused", "cancelled",
+ * "not approved", or a prompt closed). A failure in transit, a reconnect
+ * that failed, a session gone or any other error is not one: it is the
+ * signer not there, not a no. `words` as signingFailed gives them, or the
+ * signer's own.
+ */
+export function signerRefused(words: string): boolean {
+  const own = words.startsWith(SIGNING_FAILED_PREFIX) ? words.slice(SIGNING_FAILED_PREFIX.length) : words
+  if (IN_TRANSIT_WORDS.test(own)) return false
+  return /\b(?:reject(?:ed)?|den(?:y|ied)|declined?|refused?|cancell?ed|not approved|disapproved)\b|prompt (?:was )?closed/i.test(own)
 }
 
 /**

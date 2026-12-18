@@ -28,7 +28,7 @@ vi.hoisted(() => {
   }
 })
 
-const bunker = vi.hoisted(() => ({ asked: 0, mode: 'ok' as 'ok' | 'slowOnce' | 'hang' | 'decline', slowMs: 40_000 }))
+const bunker = vi.hoisted(() => ({ asked: 0, mode: 'ok' as 'ok' | 'slowOnce' | 'hang' | 'fail', error: 'user rejected', slowMs: 40_000 }))
 vi.mock('../../lib/signers', async (orig) => {
   const mod = await orig<typeof import('../../lib/signers')>()
   const { finalizeEvent, generateSecretKey, getPublicKey } = await import('nostr-tools/pure')
@@ -40,7 +40,7 @@ vi.mock('../../lib/signers', async (orig) => {
       kind: 'nip46' as const, pubkey: getPublicKey(sk), bunkerUri, clientSecretKey: generateSecretKey(),
       signEvent: async (t: Parameters<typeof finalizeEvent>[0]) => {
         bunker.asked++
-        if (bunker.mode === 'decline') throw new Error('user rejected')
+        if (bunker.mode === 'fail') throw new Error(bunker.error)
         if (bunker.mode === 'hang') return new Promise<never>(() => {})
         if (bunker.mode === 'slowOnce') { bunker.mode = 'ok'; await new Promise((r) => setTimeout(r, bunker.slowMs)) }
         return finalizeEvent(attributed(t), sk)
@@ -263,7 +263,8 @@ describe('a remote signer and THE DRAIN', () => {
 
   it('a declined signature: the walk is let go, never asked for again', async () => {
     const { head } = await bunkerWalk()
-    bunker.mode = 'decline'
+    bunker.mode = 'fail'
+    bunker.error = 'user rejected'
     const askedBefore = bunker.asked
     switchMode('hop')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
@@ -325,5 +326,133 @@ describe('a remote signer and THE DRAIN', () => {
     await settle()
     // Only the drain's own step was ever proved: your HOP was called off before it went.
     expect(posted.every((p) => p.to.x !== here.x + 9n)).toBe(true)
+  })
+
+  it.each([
+    'All promises were rejected',
+    'No signer relay took the request',
+    'Signer connected but did not return its public key. Try the QR flow again.',
+    'The saved Nostr Connect session is invalid.',
+  ])('a signer failing with "%s" is not there, not saying no: asked again once, then parked, standing, the walk kept', async (error) => {
+    const { here } = await bunkerWalk()
+    bunker.mode = 'fail'
+    bunker.error = error
+    const askedBefore = bunker.asked
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(DRAIN_RETRY_MAX_MS); await settle() }
+    expect(posted).toHaveLength(2)
+    expect(bunker.asked - askedBefore).toBe(DRAIN_STEP_ASKS)
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
+  })
+
+  it.each(['user rejected', 'Permission denied', 'User declined the request', 'Request refused'])('a signer saying no ("%s"): the walk is let go', async (error) => {
+    const { head } = await bunkerWalk()
+    bunker.mode = 'fail'
+    bunker.error = error
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(localStorage.getItem(TK())).toBeNull()
+    expect(useCyberspace.getState().position).toEqual(head)
+  })
+
+  it('the drain\'s step called off while a HOP of yours waits on it (a plane switch): your HOP goes, and nothing sticks on computing', async () => {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const here = useCyberspace.getState().standing!
+    const aim = { ...here, x: here.x + 9n }
+    useCyberspace.setState({ cursor: aim })
+    bunker.mode = 'ok'
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    useCyberspace.getState().togglePlane()
+    // Your HOP goes: never dropped behind a stand-in left on screen.
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].to).toEqual(aim)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await pressed
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    expect(useCyberspace.getState().proof.status).not.toBe('computing')
+  })
+
+  it('WALK entered while a HOP of yours waits on the drain: the HOP is called off, as WALK calls off a move under way', async () => {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const here = useCyberspace.getState().standing!
+    useCyberspace.setState({ cursor: { ...here, x: here.x + 9n } })
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    switchMode('walk')
+    await expect(pressed).resolves.toBeUndefined()
+    expect(useCyberspace.getState().walking).toBe(true)
+    // What is under way now is WALK's own, landing the walk owed: nothing of the drain's stand-in is left.
+    expect(useCyberspace.getState().quietProof).toBeNull()
+    for (let k = 0; k < 10; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS); await settle() }
+    expect(posted.every((p) => p.to.x !== here.x + 9n)).toBe(true)
+  })
+
+  it('two moves waiting on the drain: they go in order, each after the one before is over; STOP calls off every waiting one', async () => {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
+    const here = useCyberspace.getState().standing!
+    const first = { ...here, x: here.x + 9n }
+    const second = { ...here, x: here.x + 13n }
+    useCyberspace.setState({ cursor: first })
+    const a = useCyberspace.getState().commit()
+    await settle()
+    useCyberspace.setState({ cursor: second })
+    const b = useCyberspace.getState().commit()
+    await settle()
+    // STOP: both called off, nothing of either goes.
+    useCyberspace.getState().cancel()
+    await expect(a).resolves.toBeUndefined()
+    await expect(b).resolves.toBeUndefined()
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    expect(posted).toHaveLength(1)
+    // Again, and this time let them go: the first, then the second once the first has landed.
+    useCyberspace.setState({ cursor: first })
+    const c = useCyberspace.getState().commit()
+    await settle()
+    const d = useCyberspace.getState().hopTo(second, useCyberspace.getState().plane)
+    await settle()
+    bunker.mode = 'ok'
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].to).toEqual(first)
+    await settle()
+    expect(posted).toHaveLength(2)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await c
+    await vi.waitFor(() => expect(posted).toHaveLength(3))
+    expect(posted[2].from).toEqual(first)
+    expect(posted[2].to).toEqual(second)
+    await useCyberspace.getState().applyProofMessage(done(posted[2]))
+    await d
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(second))
+    expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
   })
 })

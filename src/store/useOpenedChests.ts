@@ -72,7 +72,12 @@ function keptIds(): Record<string, string[]> {
   return kept
 }
 
+/** Bumped whenever what openedByHand answers may have changed here (a save, a close in this session, a reset, the store changing). */
+let rev = 0
+export function openedVersion(): number { return rev }
+
 function save(all: Record<string, string[]>): void {
+  rev++
   try { localStorage.setItem(OPENED_KEY, JSON.stringify(all)) } catch { /* quota or private mode: it stays open this session */ }
 }
 
@@ -83,6 +88,7 @@ function save(all: Record<string, string[]>): void {
  * with no key. The closes themselves are kept in store/closedDoors.ts.
  */
 export function shutInSession(me: string, doorIds: Iterable<string>): void {
+  rev++
   useOpenedChests.setState((s) => {
     const opened = { ...s.opened }
     for (const id of doorIds) delete opened[openedKey(me, id)]
@@ -91,7 +97,7 @@ export function shutInSession(me: string, doorIds: Iterable<string>): void {
 }
 
 /** A door closed or opened in another tab, or the store decided: a fresh record, so everything drawn from it is drawn again. */
-onHiddenChange(() => { useOpenedChests.setState((s) => ({ opened: { ...s.opened } })) })
+onHiddenChange(() => { rev++; useOpenedChests.setState((s) => ({ opened: { ...s.opened } })) })
 
 /**
  * Whether this identity opened this chest by hand on this device, under the
@@ -184,17 +190,21 @@ export function forgetRefusal(me: string, chestId: string, lock: string): void {
  * A door signed again under a new id (a new name or label, a MOVE, a new look or
  * lock, the room's other door when one of several goes): what this identity opened
  * of it follows it to the new id, under the lock it has now, so a door open before
- * stays open, here and after a reload (owner, 2026-12-18). Its CLOSE follows too
- * (store/closedDoors carryClosed).
+ * stays open, here and after a reload (owner, 2026-12-18). The old id's record goes:
+ * one record per door. Its CLOSE follows too (store/closedDoors carryClosed).
  */
 export function carryOpened(me: string, from: string, to: string, lock: string): void {
   const all = keptIds()
   const ids = all[me]
-  if (!ids || from === to || !ids.some((e) => keptFor(e, from)) || ids.includes(keptAs(to, lock))) return
-  all[me] = [...ids.filter((e) => !keptFor(e, to)), keptAs(to, lock)].slice(-OPENED_MAX)
+  if (!ids || from === to || !ids.some((e) => keptFor(e, from))) return
+  // One record per door: the old id's goes as the new one's is kept.
+  all[me] = [...ids.filter((e) => !keptFor(e, to) && !keptFor(e, from)), keptAs(to, lock)].slice(-OPENED_MAX)
   save(all)
   const was = useOpenedChests.getState().opened[openedKey(me, from)]
-  if (was) useOpenedChests.setState((s) => ({ opened: { ...s.opened, [openedKey(me, to)]: was } }))
+  if (was) useOpenedChests.setState((s) => {
+    const { [openedKey(me, from)]: _old, ...rest } = s.opened
+    return { opened: { ...rest, [openedKey(me, to)]: was } }
+  })
 }
 
 /** A chest opened again by a reload's scan: what was inside, for the session. Its id is kept already. */
@@ -205,6 +215,7 @@ export function restoreOpened(me: string, chestId: string, contents: ChestEntry[
 /** For tests: forget what is kept, so the next read is from localStorage, and every refusal. */
 export function resetOpenedChests(): void {
   kept = null
+  rev++
   refused.clear()
   useOpenedChests.setState({ opened: {} })
 }

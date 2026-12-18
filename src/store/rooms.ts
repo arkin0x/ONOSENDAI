@@ -159,6 +159,8 @@ export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet: true
   // OPEN opens the room: every door of it closed with CLOSE, here or not, is closed no longer.
   if (!how?.quiet) openRoomRecords(me, door)
   keepDoorSecret(me, door.eventId, secretHex)
+  // Whether any door of the room was not open here before: only then is the world drawn again.
+  let opened = !!door.chest && !openedByHand(me, door.eventId, door.chest.lockPubkey)
   if (door.chest) rememberOpened(me, door.eventId, door.chest.lockPubkey, [])
   const keys = openingKeys(useInventory.getState().items)
   for (const d of doorsOfRoom(door)) {
@@ -169,10 +171,12 @@ export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet: true
     if (own !== null && own !== secretHex) continue
     if (own === null && doorSecret(me, d.eventId) && !doorSecretOnlySaid(me, d.eventId)) continue
     keepDoorSecret(me, d.eventId, secretHex, own === null ? { onlySaid: true } : undefined)
+    if (!openedByHand(me, d.eventId, d.chest.lockPubkey)) opened = true
     rememberOpened(me, d.eventId, d.chest.lockPubkey, [])
   }
-  // A fresh record, so what you hid in a room of your own, shown only once it is opened here, is drawn now (useShards worldOf).
-  useShards.setState({ discovered: { ...useShards.getState().discovered } })
+  // A fresh record, so what you hid in a room of your own, shown only once it is opened here, is drawn now
+  // (useShards worldOf). A reload's quiet reopening of a room open already changes nothing, so draws nothing again.
+  if (opened || !how?.quiet) useShards.setState({ discovered: { ...useShards.getState().discovered } })
 }
 
 /**

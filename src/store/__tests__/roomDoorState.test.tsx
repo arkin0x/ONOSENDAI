@@ -9,7 +9,7 @@
  * OPEN, CLOSE, reload. The relay is a mock that keeps what is published and
  * answers by `d`. No network.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -49,7 +49,10 @@ vi.mock('../../lib/relay', () => {
 })
 
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
+import { newShard, type ShardModel } from 'sno-core/shards'
 import { forgeKey } from '../../lib/chests'
+import { roomOf } from '../../lib/doors'
+import { sealedLookAddresses } from '../../lib/sealedLooks'
 import type { NostrEvent } from '../../lib/events'
 import type { KeyItem } from '../../lib/hidden'
 import type { Position } from '../../lib/space'
@@ -62,7 +65,8 @@ import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
 import { openedByHand, resetOpenedChests } from '../useOpenedChests'
-import { useShards, type MyDeployment } from '../useShards'
+import { positionOf, useShards, type MyDeployment } from '../useShards'
+import { useWorkshop } from '../useWorkshop'
 import { useStash } from '../../hud/stash'
 
 const S = () => useShards.getState()
@@ -72,21 +76,23 @@ const HEIGHT = 4
 let lock: KeyItem
 
 /** SEAL A DOOR at the cursor, named and locked to the Silver Key. */
-async function sealDoor(): Promise<MyDeployment> {
+async function sealDoor(name = 'North Door', room: number | null = null, look?: string): Promise<MyDeployment> {
   const before = new Set(S().mine.map((d) => d.eventId))
   S().startPlaceDoor()
   S().setDeployHeight(HEIGHT)
+  S().setDeployDoorHeight(room)
   S().placeChest()
-  await S().sealPlacedChest({ name: 'North Door', lock: { pubkey: lock.itemPubkey, label: lock.name }, requires: 'the Silver Key', contents: [] })
+  if (look) S().setDeployLook({ from: 'mine', shardId: look })
+  await S().sealPlacedChest({ name, lock: { pubkey: lock.itemPubkey, label: lock.name }, requires: 'the Silver Key', contents: [] })
   expect(S().deployError).toBeNull()
   return S().mine.find((d) => !before.has(d.eventId))!
 }
 
-/** Hide a message at the cursor, in the room. */
-async function hideInside(text: string): Promise<MyDeployment> {
+/** Hide a message at the cursor, in the room (at `h`, the room's height by default). */
+async function hideInside(text: string, h = HEIGHT): Promise<MyDeployment> {
   const before = new Set(S().mine.map((d) => d.eventId))
   S().startDeployMessage(text)
-  S().setDeployHeight(HEIGHT)
+  S().setDeployHeight(h)
   await S().deploy()
   expect(S().deployError).toBeNull()
   S().cancelDeploy()
@@ -122,6 +128,9 @@ function reload(): void {
 
 const worldTexts = (): string[] => S().worldItems().map((w) => w.text ?? w.chest?.name ?? '').sort()
 const isOpen = (d: MyDeployment): boolean => openedByHand(me(), d.eventId, d.chest!.lockPubkey)
+
+// A room opened as your tap fetches its bag after (openRoomAsTap): let it land before the next test starts.
+afterEach(async () => { await settled(); await new Promise((r) => setTimeout(r, 50)) })
 
 beforeEach(() => {
   relay.events = []
@@ -257,3 +266,164 @@ describe('a room of yours is shut until you open it here (option C)', () => {
     expect(worldTexts()).toEqual(expect.arrayContaining(['behind it', 'also behind it']))
   })
 })
+
+const doorNamed = (name: string): MyDeployment => S().mine.find((d) => d.chest?.name === name)!
+const closedNow = (d: MyDeployment): boolean => closedByMe(me(), d.eventId, d.chest!.lockPubkey)
+const newLock = (): { pubkey: string; label: string } => {
+  const k = forgeKey('Gold Key')
+  const held = finalizeEvent({ kind: 3340, created_at: 1_800_000_001, content: '', tags: [] }, generateSecretKey()) as NostrEvent
+  useInventory.getState().holdForged(held, k, { lookupId: 'e'.repeat(64), bagId: 'f'.repeat(64), at: { x: '0', y: '0', z: '0' }, plane: 1, height: 3 })
+  return { pubkey: k.itemPubkey, label: k.name }
+}
+
+describe('a door signed again keeps its state: one record, under its new id (review of #1335)', () => {
+  it('a new lock rotates the room: CLOSEd before, closed after, here and after a reload; the old id keeps no record', async () => {
+    const door = await sealDoor()
+    await hideInside('behind it')
+    await press(door.eventId, /^CLOSE$/)
+    await vi.waitFor(() => expect(closedNow(door)).toBe(true))
+    expect(await S().resealDoor(door.eventId, { name: 'North Door', requires: 'gold', lock: newLock() })).toBeNull()
+    const now = doorNamed('North Door')
+    expect(now.eventId).not.toBe(door.eventId)
+    await vi.waitFor(() => expect(closedNow(now)).toBe(true))
+    expect(closedByMe(me(), door.eventId)).toBe(false)
+    expect(worldTexts()).not.toContain('behind it')
+    reload()
+    expect(closedNow(now)).toBe(true)
+    expect(worldTexts()).not.toContain('behind it')
+  })
+
+  it('a new lock on an open door: open after, and the old id keeps no opening', async () => {
+    const door = await sealDoor()
+    await hideInside('behind it')
+    expect(await S().resealDoor(door.eventId, { name: 'North Door', requires: 'gold', lock: newLock() })).toBeNull()
+    const now = doorNamed('North Door')
+    reload()
+    expect(isOpen(now)).toBe(true)
+    expect(JSON.parse(localStorage.getItem('onosendai:chests-opened')!)[me()].some((e: string) => e.startsWith(door.eventId))).toBe(false)
+    expect(worldTexts()).toContain('behind it')
+  })
+
+  it('one of two doors deleted: the other keeps the room as it was, closed or open', async () => {
+    const north = await sealDoor('North Door')
+    await hideInside('behind it')
+    const east = await sealDoor('East Door')
+    await press(north.eventId, /^CLOSE$/)
+    await vi.waitFor(() => expect(closedNow(north)).toBe(true))
+    expect(await S().deleteDoor(north.eventId, false)).toBeNull()
+    expect(S().mine.find((d) => d.text === 'behind it')!.room).toEqual({ doorId: east.eventId })
+    await vi.waitFor(() => expect(closedNow(east)).toBe(true))
+    reload()
+    expect(worldTexts()).toEqual(['East Door'])
+    await press(east.eventId, /^OPEN$/)
+    await vi.waitFor(() => expect(worldTexts()).toContain('behind it'))
+  })
+
+  it('a door wearing its own sealed model, inside a room whose lock rotates, keeps its CLOSE through the move', async () => {
+    const big: ShardModel = { ...newShard('Monument'), unit: 0, vertices: Array.from({ length: 1400 }, (_, i) => ({ p: [i % 8, (i >> 3) % 8, (i >> 6) % 8] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] })), faces: [[0, 1, 2]] }
+    useWorkshop.setState({ shards: [big] })
+    const outer = await sealDoor('Outer Door')
+    const inner = await sealDoor('Inner Door', 2, big.id)
+    expect(inner.room).toEqual({ doorId: outer.eventId })
+    // Too big for its tag: sealed as its own object, so a move of the room re-signs the door (stageMove).
+    expect(sealedLookAddresses(inner.chest?.look, me())).toHaveLength(1)
+    await hideInside('deep inside', 2)
+    await press(inner.eventId, /^CLOSE$/)
+    await vi.waitFor(() => expect(closedNow(inner)).toBe(true))
+    expect(await S().resealDoor(outer.eventId, { name: 'Outer Door', requires: 'gold', lock: newLock() })).toBeNull()
+    const moved = doorNamed('Inner Door')
+    expect(moved.eventId).not.toBe(inner.eventId)
+    await vi.waitFor(() => expect(closedNow(moved)).toBe(true))
+    reload()
+    expect(closedNow(moved)).toBe(true)
+    expect(worldTexts()).not.toContain('deep inside')
+    useWorkshop.setState({ shards: [] })
+  }, 30000)
+})
+
+describe('rooms of yours, shut until opened here (review of #1335)', () => {
+  it('nested: the outer room open, the inner never opened here: the inner door shows, nothing behind it; CLOSE on the outer hides both', async () => {
+    const outer = await sealDoor('Outer Door')
+    // Before the inner door: after it, a placement here goes into the innermost room (#633).
+    await hideInside('in the outer room')
+    const inner = await sealDoor('Inner Door', 2)
+    await hideInside('deep inside', 2)
+    expect(S().mine.find((d) => d.text === 'in the outer room')!.room).toEqual({ doorId: outer.eventId })
+    expect(S().mine.find((d) => d.text === 'deep inside')!.room).toEqual({ doorId: inner.eventId })
+    // Only the outer opened on this device.
+    localStorage.removeItem('onosendai:chests-opened')
+    reload()
+    await press(outer.eventId, /^OPEN$/)
+    await vi.waitFor(() => expect(worldTexts()).toContain('in the outer room'))
+    expect(worldTexts()).toContain('Inner Door')
+    expect(worldTexts()).not.toContain('deep inside')
+    await press(inner.eventId, /^OPEN$/)
+    await vi.waitFor(() => expect(worldTexts()).toContain('deep inside'))
+    await press(outer.eventId, /^CLOSE$/)
+    await vi.waitFor(() => expect(worldTexts()).toEqual(['Outer Door']))
+  })
+
+  it('X leaves a placement out of the room: placed outside, and the room stays shut', async () => {
+    const door = await sealDoor()
+    S().startDeployMessage('left out')
+    S().setDeployHeight(HEIGHT)
+    S().setDeployLeaveOut(roomOf(positionOf(door), door.plane, HEIGHT))
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    expect(S().mine.find((d) => d.text === 'left out')!.room).toBeUndefined()
+    expect(isOpen(door)).toBe(false)
+  })
+
+  it('a scan that finds a door of yours never opened here leaves it shut', async () => {
+    const door = await sealDoor()
+    await hideInside('behind it')
+    localStorage.removeItem('onosendai:chests-opened')
+    reload()
+    S().addDiscovered([doorAsFound(door.eventId)!])
+    await settled()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(isOpen(door)).toBe(false)
+    expect(worldTexts()).toEqual(['North Door'])
+  })
+
+  it('a MOVE of something behind a CLOSEd door does not open it', async () => {
+    const door = await sealDoor()
+    const row = await hideInside('behind it')
+    await press(door.eventId, /^CLOSE$/)
+    await vi.waitFor(() => expect(closedNow(door)).toBe(true))
+    S().startMoveItem(row.eventId)
+    const next = { ...CURSOR, x: CURSOR.x + 1n }
+    useCyberspace.setState({ cursor: next, position: next, anchor: next })
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    expect(S().mine.find((d) => d.text === 'behind it')!.room).toEqual({ doorId: door.eventId })
+    expect(closedNow(door)).toBe(true)
+    expect(isOpen(door)).toBe(false)
+    expect(worldTexts()).not.toContain('behind it')
+  })
+
+  it('SEAL of something hidden in the cube before the door opens the room, as your tap', async () => {
+    const loose = await hideInside('there before')
+    const door = await sealDoor()
+    expect(isOpen(door)).toBe(false)
+    expect(await S().sealIntoRoom(door.eventId, [loose.eventId])).toBeNull()
+    await vi.waitFor(() => expect(isOpen(door)).toBe(true))
+    expect(worldTexts()).toContain('there before')
+  })
+
+  it('CONVERT TO DOOR opens the new room, so what the chest held shows where it stands', async () => {
+    S().startDeployChest({ name: 'Box', lock: { pubkey: lock.itemPubkey, label: lock.name }, requires: '', contents: [{ kind: 'message', text: 'was in the box' }] })
+    S().setDeployHeight(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    S().cancelDeploy()
+    const chest = S().mine.find((d) => d.type === 'chest')!
+    expect(await S().convertToDoor(chest.eventId)).toBeNull()
+    const door = S().mine.find((d) => d.chest?.door !== undefined)!
+    expect(isOpen(door)).toBe(true)
+    expect(worldTexts()).toContain('was in the box')
+  })
+})
+

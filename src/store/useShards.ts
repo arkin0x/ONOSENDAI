@@ -134,8 +134,8 @@ import { sealedAsPiece } from '../lib/partForm'
 import { audioInnerTemplate, deployFadeEnd, fadeAt, sphereTags, type AudioItem } from '../lib/audioItem'
 import { resealCopy } from '../lib/audioFile'
 import { movableIntoRoom, openWithSecret, openWithSigner, openerFor, placeOf as eventPlace, plaintextWithSecret, readContents, resealWithout, revealedIn, sealEntries, sealedInside, sealerOf, sealsLooksFor, type ChestEntry, type OpeningKey } from '../lib/chests'
-import { carryOpened, openedByHand, restoreOpened } from './useOpenedChests'
-import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature } from './closedDoors'
+import { carryOpened, openedByHand, openedVersion, restoreOpened } from './useOpenedChests'
+import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature, closedVersion } from './closedDoors'
 import { hiderKeys, madeKeys, openingKeys, placeOf, type HeldItem, type HeldPlace, type InChest } from '../lib/inventory'
 import { lookupLock, startKeyring } from './useKeyring'
 import { useInventory } from './useInventory'
@@ -3861,6 +3861,28 @@ export const useShards = create<ShardsState>((set, get) => {
   }
 
   /** What stands behind a door follows it to its new id: a door is a new inner event whenever it is signed again. */
+  /**
+   * A room of yours you just put something into, by your own tap (a placement SEALED
+   * IN ROOM, SEAL, CONVERT TO DOOR), opened if it is not open here, as OPEN opens it,
+   * and fetched as OPEN fetches it, so what you put there shows, and what another
+   * device put there comes too (owner, 2026-12-18; unopenedOwnRooms). Nothing if the
+   * identity changed meanwhile, the room is open already, or its secret is not known.
+   */
+  async function openRoomAsTap(doorId: string, owner: string): Promise<void> {
+    if (cyber().identity.pubkey !== owner || !unopenedOwnRooms(get().mine, owner).has(doorId)) return
+    const secret = doorSecret(owner, doorId)
+    if (!secret) return
+    try {
+      const m = await import('./rooms')
+      if (cyber().identity.pubkey !== owner) return
+      const door = m.doorAsFound(doorId)
+      if (!door) return
+      m.openDoorNow(door, secret)
+      // Awaited, so what it files is in before the next placement or SEAL reads the room.
+      await m.fillRoom(door, secret).catch(() => { /* what you hid here shows; the rest comes with the next OPEN */ })
+    } catch { /* OPEN on its card still opens it */ }
+  }
+
   function retargetRoom(from: string, to: string, owner = cyber().identity.pubkey): void {
     const rows = rowsOf(owner)
     if (from === to) return
@@ -5013,7 +5035,10 @@ export const useShards = create<ShardsState>((set, get) => {
       if (get().deployStatus === 'working' || bagWork || get().sealingRoom) return SEAL_BUSY
       set({ sealingRoom: doorId })
       try {
-        return await holdBags(() => sealRows(door, secret, rows, me))
+        const out = await holdBags(() => sealRows(door, secret, rows, me))
+        // SEAL is your tap: the room opens, so what you just sealed into it shows (openRoomAsTap).
+        if (get().mine.some((m) => m.room?.doorId === doorId)) await openRoomAsTap(doorId, me)
+        return out
       } finally {
         if (get().sealingRoom === doorId) set({ sealingRoom: null })
       }
@@ -5311,6 +5336,8 @@ export const useShards = create<ShardsState>((set, get) => {
         })
         // Any room bag's other rows name its newest envelope; the door's bag is this write's own.
         await commitRows(me, [...rowsOf(me).map((m) => (m.lookupId === lookupId && bagId ? { ...m, bagId, published } : m)), ...rows])
+        // CONVERT TO DOOR is your tap: the new room opens, so what the chest held shows where it stands (openRoomAsTap).
+        await openRoomAsTap(row.eventId, me)
         return null
       } catch (err) {
         return err instanceof Error ? err.message : String(err)
@@ -6440,11 +6467,8 @@ export const useShards = create<ShardsState>((set, get) => {
         // Placed SEALED IN ROOM into a room of yours that is not open here: opened, as a tap of
         // yours, so what you just placed shows (owner, 2026-12-18; a room of yours shows nothing
         // until you open it, unopenedOwnRooms). A CLOSEd one opens again the same way, as OPEN does.
-        if (into?.secret && unopenedOwnRooms(get().mine, cs.identity.pubkey).has(into.eventId)) {
-          const secret = into.secret
-          const doorId = into.eventId
-          await import('./rooms').then((m) => { const door = m.doorAsFound(doorId); if (door) m.openDoorNow(door, secret) }).catch(() => { /* OPEN on its card still opens it */ })
-        }
+        // Only a new placement: a MOVE or EDIT of something already behind the door opens nothing.
+        if (into && movingId(pending) === null) await openRoomAsTap(into.eventId, cs.identity.pubkey)
         // A moved door keeps its room: its secret, and what stands behind it, follow its new id.
         if (movedChest && movedDoorHeight !== undefined) {
           retargetRoom(movedChest.eventId, inner.id, cs.identity.pubkey)
@@ -7046,10 +7070,20 @@ export function unopenedOwnRooms(mine: readonly MyDeployment[], me: string): Set
   return new Set(doors.filter((d) => !open.has(room(d))).map((d) => d.eventId))
 }
 
-/** Which of your own doors are opened here, as one string that changes when any of them opens or closes (worldItems' memo). */
+let ownOpenMemo: { mine: readonly MyDeployment[]; me: string; at: string; out: string } | null = null
+
+/**
+ * Which of your own doors are opened here, as one string that changes when any of
+ * them opens or closes (worldItems' memo). Read again only when `mine`, the identity,
+ * an opening or a close changed: worldItems asks on every read, WALK many times a frame.
+ */
 export function ownOpenSignature(mine: readonly MyDeployment[], me: string): string {
+  const at = `${openedVersion()}|${closedVersion()}`
+  const was = ownOpenMemo
+  if (was && was.mine === mine && was.me === me && was.at === at) return was.out
   let out = ''
   for (const d of mine) if (d.type === 'chest' && d.chest?.door !== undefined && d.inner?.pubkey === me && openedByHand(me, d.eventId, d.chest.lockPubkey)) out += `${d.eventId};`
+  ownOpenMemo = { mine, me, at, out }
   return out
 }
 

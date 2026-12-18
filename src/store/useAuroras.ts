@@ -9,7 +9,8 @@
  * an older one than this visit has seen there (§8.8.5). Bags are opened with the room's key, sealed entries too, the
  * viewer's own first, then the others oldest first, muted owners left out, until 64 Aurora entries were checked.
  *
- * WHAT YOU SEE. One Aurora per owner (§8.8.7), each change held to one a minute (ChangeGate), then yours if you have
+ * WHAT YOU SEE. One Aurora per owner (§8.8.7), each change of another's held to one a minute (ChangeGate; your own
+ * show at once), then yours if you have
  * one standing, else the first not muted and not set aside: `sky`, which scene/AuroraSky.tsx fades to.
  *
  * YOURS. Placed from the hotbar near where you stand (store/useTerrain.ts place, 16 gibsons on each axis), its colour
@@ -67,11 +68,13 @@ interface AurorasState {
   seen: string | null
   /** Bumped each time you enter a room: the sky's fade there is 5 s, not 60. */
   entered: number
+  /** Bumped each time you place yours or pick it up: the sky answers your own hand in 5 s, as a room entered, not 60. */
+  acted: number
   /** Bumped on every change, your own entries' included. */
   version: number
 }
 
-export const useAuroras = create<AurorasState>(() => ({ room: null, standing: [], off: new Set(), sky: null, seen: null, entered: 0, version: 0 }))
+export const useAuroras = create<AurorasState>(() => ({ room: null, standing: [], off: new Set(), sky: null, seen: null, entered: 0, acted: 0, version: 0 }))
 
 /** How near where you stand an Aurora is placed, gibsons on each axis (DECK-0010 §8.8.3: ONOSENDAI's 16). */
 export const PLACE_NEAR = 16n
@@ -307,12 +310,19 @@ async function evaluate(c: Current): Promise<void> {
     }
   }
   const now = deps.now()
-  for (const [owner, a] of read.owners) gate.offer(owner, a ? { ...a, c: positionHex(a.at, a.plane) } : null, now)
+  // Others' changes are held to one a minute (§8.8.10). Yours show at once: picked up, its stone and its sky are gone
+  // then, not a minute after you placed it (owner, 2026-12-18: "it was still sitting right there").
+  for (const [owner, a] of read.owners) {
+    const shown = a ? { ...a, c: positionHex(a.at, a.plane) } : null
+    if (owner === me) gate.set(owner, shown, now)
+    else gate.offer(owner, shown, now)
+  }
   // An owner met before but absent from this read: muted ones were left out of it (§8.8.8), so they are let go and met
   // anew when unmuted; any other (their bag lost the entry, or fell past the cap) has none now, and their sky fades out.
   for (const owner of gate.owners()) {
     if (read.owners.has(owner)) continue
     if (owner !== me && mutedHere(owner, mutes)) gate.forget(owner)
+    else if (owner === me) gate.set(owner, null, now)
     else gate.offer(owner, null, now)
   }
   publish(c)
@@ -459,6 +469,7 @@ export function placeAurora(at: Position, plane: Plane, head: Position, held = I
     // The same entry re-used, its colour kept (or the colour you last picked), a new placement time.
     const was = ownAuroraIn(me, rk.lookupId)
     const color = (was && fieldsOf(was.entry)?.color) || lastColor(me)
+    bump({ acted: useAuroras.getState().acted + 1 })
     await writeOwn(rk.lookupId, rk.key, placingFields(at, plane, color, Math.floor(deps.now() / 1000)), true)
   })()
   return null
@@ -487,6 +498,7 @@ export async function pickUpAurora(lookupId: string | null = current?.lookupId ?
   const row = ownAuroraIn(me, lookupId)
   const f = row ? fieldsOf(row.entry) : null
   if (!row || !f || f.out) return false
+  bump({ acted: useAuroras.getState().acted + 1 })
   return writeOwn(lookupId, hexToBytes(row.keyHex), pickUpFields(f, Math.floor(deps.now() / 1000)), false)
 }
 
@@ -554,7 +566,7 @@ export function resetAurorasForTest(): void {
   seenByRoom.clear()
   reading.clear()
   gate.clear()
-  useAuroras.setState({ room: null, standing: [], off: new Set(), sky: null, seen: null, entered: 0, version: 0 })
+  useAuroras.setState({ room: null, standing: [], off: new Set(), sky: null, seen: null, entered: 0, acted: 0, version: 0 })
 }
 
 /** For tests: read the room again now. */

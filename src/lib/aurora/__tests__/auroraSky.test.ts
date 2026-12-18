@@ -93,6 +93,22 @@ describe('one change a minute (§8.8.10)', () => {
     expect(g.nextDue()).toBeNull()
   })
 
+  it('set applies at once (the viewer\'s own): a pick-up a second after placing, nothing left waiting', () => {
+    const g = new ChangeGate()
+    expect(g.set('me', S('#111111'), 0)!.color).toBe('#111111')
+    expect(g.set('me', null, 1_000)).toBeNull()
+    expect(g.applied('me')).toBeNull()
+    expect(g.nextDue()).toBeNull()
+    expect(g.set('me', S('#222222'), 2_000)!.color).toBe('#222222')
+    // A change that was waiting is dropped by it.
+    g.offer('o', S('#111111'), 0)
+    g.offer('o', S('#333333'), 5_000)
+    expect(g.set('o', null, 6_000)).toBeNull()
+    expect(g.nextDue()).toBeNull()
+    expect(g.tick(120_000)).toBe(false)
+    expect(g.applied('o')).toBeNull()
+  })
+
   it('an owner let go is met anew', () => {
     const g = new ChangeGate()
     g.offer('o', S('#111111'), 0)

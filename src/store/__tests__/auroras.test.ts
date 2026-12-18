@@ -143,6 +143,40 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
     expect(aurorasFree(1, ME)).toBe(1)
   })
 
+  it('your own pick-up shows at once, a second after placing: no stone, no sky, never held to the minute (owner, 2026-12-18)', async () => {
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    expect(useAuroras.getState().standing.map((a) => a.owner)).toEqual([ME])
+    expect(useAuroras.getState().sky).not.toBeNull()
+    now += 1_000
+    expect(await pickUpAurora()).toBe(true)
+    await flush(); await flush()
+    expect(useAuroras.getState().standing).toEqual([])
+    expect(useAuroras.getState().sky).toBeNull()
+    expect(useAuroras.getState().seen).toBeNull()
+    expect(ownAuroraStandingAt(HEAD, 0)).toBeNull()
+    // Both were your own hand: the sky answers each in 5 s (scene/AuroraSky.tsx reads `acted`), not a change's 60.
+    expect(useAuroras.getState().acted).toBe(2)
+  })
+
+  it('yours picked up from under another\'s: theirs is the sky at once', async () => {
+    const s = nowS()
+    const ba = bagOf(A_SK, '#ff0000', s - 100)
+    setAuroraDeps({ readBags: async () => [ba], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush(); await flush()
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    expect(useAuroras.getState().seen).toBe(ME)
+    now += 2_000
+    expect(await pickUpAurora()).toBe(true)
+    await flush(); await flush()
+    expect(useAuroras.getState().seen).toBe(A)
+    expect(useAuroras.getState().sky).toBe('#ff0000')
+    expect(useAuroras.getState().standing.map((a) => a.owner)).toEqual([A])
+  })
+
   it('a write that fails leaves the entry as it was', async () => {
     write.mockRejectedValueOnce(new Error('No relay took the bag.'))
     placeAurora(HEAD, 0, HEAD, 1)

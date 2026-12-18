@@ -7,7 +7,7 @@
  * toward +Y in cyberspace, falling off to 1/16 of it at the horizon and below. Capped so its brightest, shimmer
  * included, is at most 0.10 luminance (lib/aurora/auroraSky.ts cappedZenith). The shimmer is a slow breath of at most
  * 8%, its quickest part 13 s; under reduced motion it holds still. A change fades over 60 s in OKLab from the colour
- * drawn at that moment; entering or leaving a room fades over 5 s. Out of the room (a VIEW, spectating someone, the
+ * drawn at that moment; entering or leaving a room, and placing yours or picking it up, fades over 5 s. Out of the room (a VIEW, spectating someone, the
  * first-arrival tutorial) the sky goes back to the client's own black.
  *
  * It writes alpha 0, the tag the shard faces carry (scene/worldBloom.tsx): the bloom reads it as dark, so a sky never
@@ -72,6 +72,7 @@ export function AuroraSky({ axes }: { axes: ViewAxes }): JSX.Element {
   const sky = useAuroras((s) => s.sky)
   const entered = useAuroras((s) => s.entered)
   const room = useAuroras((s) => s.room?.lookupId ?? null)
+  const acted = useAuroras((s) => s.acted)
   const viewing = useCyberspace((s) => s.focus?.view === true || s.spectate !== null)
   const tutorial = useTutorial((s) => s.active)
   const up = useMemo(() => new Vector3(...renderDirection(axes, 'y')), [axes])
@@ -101,15 +102,16 @@ export function AuroraSky({ axes }: { axes: ViewAxes }): JSX.Element {
   // Where the sky is headed, and how fast: 60 s for a change in the room, 5 s for a room entered or left.
   // A room's first read lands a moment after it is entered: what it finds then fades in as the entering does.
   const fade = useRef<Fade | null>(null)
-  const last = useRef<{ entered: number; room: string | null; viewing: boolean; at: number }>({ entered, room, viewing, at: -Infinity })
+  const last = useRef<{ entered: number; room: string | null; viewing: boolean; acted: number; at: number }>({ entered, room, viewing, acted, at: -Infinity })
   const target: Lin = sky && !viewing && !tutorial ? cappedZenith(sky) : BLACK
   const now = performance.now()
   const was = last.current
-  const moved = was.entered !== entered || was.room !== room || was.viewing !== viewing
+  // Your own hand (yours placed, or picked up) is answered as quickly as a room entered: picked up, its sky is gone in 5 s.
+  const moved = was.entered !== entered || was.room !== room || was.viewing !== viewing || was.acted !== acted
   const at = moved ? now : was.at
   const ms = now - at < ENTER_READ_MS ? ENTER_FADE_MS : CHANGE_FADE_MS
   fade.current = fadeToward(fade.current, target, now, ms)
-  last.current = { entered, room, viewing, at }
+  last.current = { entered, room, viewing, acted, at }
 
   const offset = useMemo(() => new Vector3(), [])
   // The colour drawn this frame, written in place (lib/aurora/auroraSky.ts mixOklab): a fade allocates nothing per frame.

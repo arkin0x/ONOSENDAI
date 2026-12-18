@@ -254,6 +254,18 @@ export class ChangeGate<T extends Shown = Shown> {
     return row.applied
   }
 
+  /**
+   * What owner's Aurora shows now, applied at once, nothing waiting: the viewer's own (placed, picked up, moved by
+   * their own hand; their colour changes are already held to one a minute where they are made). The minute counts
+   * from here, as from any applied change.
+   */
+  set(owner: string, shown: T | null, now: number): T | null {
+    const row = this.rows.get(owner)
+    if (row && sameShown(row.applied, shown)) { row.wants = false; row.waiting = undefined; return row.applied }
+    this.rows.set(owner, { applied: shown, at: shown || row ? now : Number.NEGATIVE_INFINITY, wants: false })
+    return shown
+  }
+
   /** Apply what has waited its minute. Returns whether anything changed. */
   tick(now: number): boolean {
     let changed = false

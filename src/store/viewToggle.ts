@@ -201,8 +201,20 @@ export function viewOrMain(): PadMode | null {
   if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
   const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
   if (home) enterTerrainMode()
-  else cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
+  else { cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL); claimMainView() }
   return currentPadMode()
+}
+
+/**
+ * Past the tour, a VIEW opened from the old HOP (a ride's last mile, a goal lined up from a look, the watcher's VIEW on
+ * a cursor left off you) is MAIN's VIEW like any other: its VIEW again already goes to MAIN (pressView), and it has the
+ * hotbar and the BAG too (terrain/TerrainDock.tsx useViewBag). Without this it had neither, and nothing could be placed
+ * or built there (owner, 2026-12-18: "I have no hotbar ... The bag is also gone").
+ */
+function claimMainView(): void {
+  // Never mid-ride: MAIN is refused until the ride lands (useTerrain), so a VIEW opened then stays as it was.
+  if (useCyberspace.getState().transit !== null) return
+  if (customModesApply() && currentPadMode() === 'view' && !useViewToggle.getState().fromMain) useViewToggle.setState({ fromMain: true, terrainFrom: null })
 }
 
 /**
@@ -242,11 +254,14 @@ export function lineUpHop(target: Position, plane: Plane): boolean {
 /**
  * VIEW there, the cursor on it and HOP HERE ready (owner, 2026-12-03: only MAIN and VIEW; a saved chunk, a GOAL or a
  * place you go to opens VIEW with the cursor set, and holding HOP HERE or Space hops there; Enter on the teaching
- * list). From MAIN, VIEW opens as the bottom row's VIEW does, so VIEW again comes back. Nothing is signed.
+ * list). From MAIN, VIEW opens as the bottom row's VIEW does, so VIEW again comes back; from the old HOP past the tour
+ * it is MAIN's VIEW all the same, with its hotbar and BAG (claimMainView). Nothing is signed.
  */
 export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
-  if (currentPadMode() === 'terrain') pressView()
+  const fromMain = currentPadMode() === 'terrain'
+  if (fromMain) pressView()
   useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
+  if (!fromMain) claimMainView()
 }
 
 // The tour's pad (store/useDemo.ts setDemoPadHooks): handed in from here, so useDemo never loads padMode.

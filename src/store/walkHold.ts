@@ -53,6 +53,7 @@
 
 import { useCyberspace } from './useCyberspace'
 import { useWalk } from './useWalk'
+import { wellHold } from './wellHold'
 import { walkInputOpen } from './walkInput'
 import { fluidNudge, fluidOn, noteNudge, useFluidWalk } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
@@ -161,6 +162,12 @@ export function heldLevel(): { fwd: number; strafe: number } {
   return { fwd: sign(fwd) + stick.fwd * k, strafe: sign(strafe) + stick.strafe * k }
 }
 
+/** Whether a level walk is pushed now (a key, the pad or the stick out of its dead zone): nothing allocated but the loop's own. */
+export function levelPushed(): boolean {
+  for (const d of held.values()) if (d.fwd !== 0 || d.strafe !== 0) return true
+  return held.has(STICK_SOURCE) && stick.mag > 0
+}
+
 /** Whether anything is held. */
 export function holding(): boolean {
   return held.size > 0
@@ -258,8 +265,9 @@ export function holdStart(source: string, dir: HeldDir): void {
   if (!walkInputOpen(source.startsWith('key:'))) return
   held.set(source, dir)
   const now = heldNow()
-  // JUMP freshly pressed in the air: the double jump, Down held or not.
-  const doubled = dir.vert > 0 && useWalk.getState().falling && useWalk.getState().doubleJump()
+  // JUMP freshly pressed in the air: the double jump, Down held or not; held by gravity wells, along the walker's up
+  // (store/wellHold.ts doubleJump; there is no fall then: the wells move the walker).
+  const doubled = dir.vert > 0 && ((useWalk.getState().falling && useWalk.getState().doubleJump()) || (wellHold.active && wellHold.doubleJump?.() === true))
   if (fluidOn()) {
     // Fluid WALK: a press pushes for at least FLUID_NUDGE_MS (a tap is a
     // short nudge) and a hold accelerates; under GRAVITY Up and Down are

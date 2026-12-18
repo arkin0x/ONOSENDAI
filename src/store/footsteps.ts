@@ -10,9 +10,9 @@
  * |---|---|
  * | WALK is on, at your head, not spectating, not in transit | HOP, VIEW, BUILD and looking back never walk |
  * | GRAVITY is on | with it off you fly |
- * | no fall or jump is in the air | never during a jump, a fall or a bounce's arc |
+ * | no fall or jump is in the air | never during a jump, a fall or a bounce's arc; held by gravity wells, only standing (a core, or a face the pull presses you against), never floating in the field |
  * | not riding a moving object | the ride moves you while you stand |
- * | you move across gravity | standing still, or rising and falling, is silent |
+ * | you move across gravity, pushed (fluid WALK: a key, the pad, the stick or a tap's nudge) | standing still, rising and falling, or a fall's or a slide's drift with nothing pushed, is silent |
  * | lib/sfx.ts lets it out | Sound effects on, MUTE ALL off, not TV, a visible page |
  *
  * THE PACE: the distance walked across gravity (the up and down of a stair
@@ -21,7 +21,9 @@
  * stick steps slowly. Fluid WALK counts its own speed (store/walkFluid.ts
  * fluidState), step WALK the cursor's moves, one a press. The first move
  * after a rest of REST_MS sounds at once, so a single press in step WALK is
- * one footstep. A jump of the cursor bigger than a few steps in one frame (a
+ * one footstep. The feet catching down a stair or a dip still walk: the
+ * stride carries through the air and sounds as they land, never a footstep
+ * of its own for the landing. A jump of the cursor bigger than a few steps in one frame (a
  * respawn, a hyperjump) is not walked.
  *
  * Only your own walk: nobody else's footsteps sound, as no other sound
@@ -32,7 +34,11 @@ import { type Position } from '../lib/space'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { useCyberspace } from './useCyberspace'
 import { fallState, useWalk, walkDown } from './useWalk'
-import { fluidState } from './walkFluid'
+import { fluidFeetFalling, fluidState } from './walkFluid'
+import { wellHold, wellWalker } from './wellHold'
+import { levelPushed } from './walkHold'
+import { fluidNudge } from './fluidSwitch'
+import { walkNow } from '../lib/stallDt'
 
 /**
  * Steps of the zoom walked between two footsteps. A gibson is about 15 cm
@@ -59,6 +65,11 @@ export interface FootstepFrame {
   moved: number
   /** Whether that counts as moving (fluid WALK under MIN_SPEED does not). */
   moving: boolean
+  /**
+   * The feet catching down a stair or a dip while the walk goes on across: the way walked still counts toward the
+   * stride, but no footstep sounds in the air; one due by then sounds as the feet land (review of #1345).
+   */
+  air?: boolean
 }
 
 /** The counter between frames. */
@@ -81,6 +92,14 @@ export function footstepDue(st: FootstepState, f: FootstepFrame, now: number): b
   if (!f.onFoot) {
     st.walked = STRIDE_STEPS
     st.movedAt = -Infinity
+    return false
+  }
+  if (f.air) {
+    // Counted, held just short of a footstep, which the landing's first frame on the ground then sounds.
+    if (f.moving && f.moved > 0) {
+      st.walked = Math.min(st.walked + f.moved, STRIDE_STEPS - 1e-6)
+      st.movedAt = now
+    }
     return false
   }
   if (!f.moving || !(f.moved > 0)) {
@@ -109,11 +128,17 @@ let preloaded = false
 
 const OFF: FootstepFrame = Object.freeze({ onFoot: false, moved: 0, moving: false })
 /** The frame while on foot: one object, written each frame, so the frame allocates nothing. */
-const ON: FootstepFrame = { onFoot: true, moved: 0, moving: false }
-function onFoot(moved: number, moving: boolean): FootstepFrame {
+const ON: FootstepFrame = { onFoot: true, moved: 0, moving: false, air: false }
+function onFoot(moved: number, moving: boolean, air = false): FootstepFrame {
   ON.moved = moved
   ON.moving = moving
+  ON.air = air
   return ON
+}
+
+/** Whether the walk is pushed across the ground now: something held level, or a tap's nudge still pushing. */
+function pushedNow(): boolean {
+  return levelPushed() || ((fluidNudge.fwd !== 0 || fluidNudge.strafe !== 0) && walkNow() < fluidNudge.until)
 }
 
 /** Read the walk for this frame. The answer is reused by the next frame: read it before then. */
@@ -128,12 +153,28 @@ export function readFootstepFrame(now: number): FootstepFrame {
   lastZoom = cs.scaleExp
   // atHead: no history, no spectating, no free view of someone else's, no transit.
   if (!cs.walking || !cs.atHead() || !w.gravity || w.falling || w.riding || fallState() !== null) return OFF
+  // Held by gravity wells: on foot only standing (on a core, or a face the pull presses it against), never floating in
+  // the field; the walk measured across the walker's own up, away from the pull (owner, 2026-12-18: "footsteps play
+  // while moving in the air").
+  if (wellHold.active) {
+    if (!wellWalker.grounded || !pushedNow()) return OFF
+    const v = fluidState().v
+    const up = wellWalker.up
+    const along = v.x * up[0] + v.y * up[1] + v.z * up[2]
+    const speed = Math.hypot(v.x - along * up[0], v.y - along * up[1], v.z - along * up[2])
+    return onFoot(speed * dt, speed >= MIN_SPEED)
+  }
   const axis = walkDown().axis
   // Fluid WALK's own state, read in place (no copy): its anchor while it runs, its speed.
   const fluid = fluidState()
   if (fluid.anchor) {
+    // Fluid WALK sounds only while you walk (pushed, or a tap's nudge): never the drift of a fall's landing or a slide.
+    if (!pushedNow()) return onFoot(0, false)
     const speed = across(fluid.v, axis)
-    return onFoot(speed * dt, speed >= MIN_SPEED)
+    // The feet catching down onto ground that dropped away (a stair down, a dip; display only), the walk going on
+    // across: the stride carries through and the feet land on the beat, so a landing is never a footstep of its own
+    // (review of #1345: one sounded on every stair).
+    return onFoot(speed * dt, speed >= MIN_SPEED, fluidFeetFalling())
   }
   const cursor = cs.cursor
   if (!was || !sameZoom || was === cursor) return onFoot(0, false)

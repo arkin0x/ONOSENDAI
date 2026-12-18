@@ -31,6 +31,7 @@
  * key hints, the shared ✕, colons in copy.
  */
 
+import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Sparkles, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
@@ -1508,6 +1509,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
         <TerrainCrew />
         <HotbarSlots after={<GravityChip />} />
+        {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
+        <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every
             button has its key on it (owner, 2026-12-03); the whole list is in the menu's Controls. */}
         <TerrainDock />

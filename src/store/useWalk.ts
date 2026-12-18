@@ -186,6 +186,7 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 
 /**
@@ -551,6 +552,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
+    // Held by gravity wells (store/wellHold.ts): Up is their jump, Down nothing, and the level walk is fluid WALK's.
+    if (wellHold.active && get().gravity) { if (name === 'up') wellHold.jump?.(); return }
     const axes = cs.screenAxes ?? cs.axes()
     // Space and C, R and F go along the view's up (lib/walkKeys.ts).
     const dir = name === 'up' || name === 'down' ? verticalAlong(name, view, axes, down) : moveDirection(axes, name)
@@ -692,7 +695,8 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'moved', from: at, to: air.to }
   }
   if (fall) return airStep(fall, heading, true)
-  const gravity = useWalk.getState().gravity
+  // Held by gravity wells, a crossing is as with gravity off: walls alone (store/wellHold.ts).
+  const gravity = useWalk.getState().gravity && !wellHold.active
   const g = gravity ? down : WORLD_DOWN
   const { open } = useWalk.getState()
   const from = walkFrom()
@@ -991,6 +995,8 @@ export const GRAVITY_OFF_VOID = { label: 'GRAVITY OFF', meta: 'nothing below to 
 function gravityOffOverVoid(): boolean {
   const walk = useWalk.getState()
   if (walk.hardGravity || !walk.gravity) return false
+  // A gravity well reaching the walker: its core is ground to fall onto, so gravity stays on (store/wellHold.ts).
+  if (wellHold.active || wellHold.reaches?.()) return false
   saveGravity(false)
   useWalk.setState({ gravity: false })
   useToast.getState().show({ ...GRAVITY_OFF_VOID, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
@@ -1104,7 +1110,7 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
 function fallIfAirborne(v0 = 0): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
-  if (!cs.walking || fall || !walk.gravity) return
+  if (!cs.walking || fall || !walk.gravity || wellHold.active) return
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
@@ -1536,6 +1542,20 @@ function endFall(final: Position, hovering = false): void {
   useCyberspace.setState({ cursor: { ...final } })
   if (hovering && !standing(final, f.items, true, f.down)) useToast.getState().show({ label: 'HOVERING', meta: 'a hop past here is over the walk budget', mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
   pump()
+}
+
+/**
+ * Gravity wells take hold of the walker (store/walkFluid.ts): a fall ends where it is, one hop there, and contact
+ * with a moving object ends, as when gravity goes off (D). Their own step moves the walker from here.
+ */
+export function wellsTakeHold(): void {
+  if (fall) endFall(reachedPoint(fall, nowMs()))
+  else if (ride) endRide(bodyCell(ride))
+}
+
+/** Gravity wells let go of the walker: under gravity, off a floor, the fall begins, at `v0` gibsons a second up. */
+export function wellsLetGo(v0 = 0): void {
+  if (useWalk.getState().gravity) fallIfAirborne(v0)
 }
 
 /** Forget a fall not yet resolved: it has made nothing. */

@@ -64,7 +64,7 @@
 
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { BackSide, BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { BackSide, BufferGeometry, Color, Float32BufferAttribute, Quaternion, Vector3, type Group, type Mesh, type MeshBasicMaterial, type MeshPhongMaterial } from 'three'
 import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { cameraPose } from '../lib/cameraPose'
 import type { AxisName, Position, ViewAxes } from '../lib/space'
@@ -73,6 +73,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
 import { compassDpr } from './renderBudget'
+import { BALLS_MAX, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
 
 export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
@@ -589,10 +590,154 @@ export function compassStep(drawn: Drawn, pose: Quaternion, dirs: Dirs, width: n
   return 'draw'
 }
 
+/**
+ * Gravity in the compass (scene/compassGravity.ts; owner, 2026-12-18): a few faint dashes drifting through it the way
+ * gravity pulls you, and a silver ball for each well whose field reaches you (the nearest BALLS_MAX), where that well is
+ * (ballPlace: as the arrows turn, and in TERRAIN's cube as the red dot is placed). No text: the dashes are a
+ * pale blue-white at most FLOW_ALPHA, easing in and out along their path. While they show the compass draws at most
+ * FLOW_FPS (compassGravity.ts) frames a second (it otherwise draws only on a change), and not at all for them when gravity is off, the page
+ * is hidden or the compass is off screen (flowFrameDue): the dashes then rest where they were.
+ */
+const FLOW_DASHES = 6
+const FLOW_ALPHA = 0.5
+/** How fast the dashes drift, in compass units a second, and how long a dash is. */
+const FLOW_SPEED = 0.55
+const FLOW_DASH = 0.2
+const FLOW_COLOR = '#cfe0ff'
+/** The path's half length and the dashes' distance off the axis, plain compass and TERRAIN's cube. */
+const FLOW_HALF = { plain: 1.0, chunk: 0.8 } as const
+const FLOW_SPREAD = { plain: 0.32, chunk: 0.42 } as const
+/**
+ * The silver balls (owner, 2026-12-18: "it needs to be brighter"): bright silver-white, lit from within (emissive) so
+ * they read on the dark panel, with the compass light's highlight on top; radius, how far out toward its well a ball
+ * stands round the centre on the plain compass, and how its strength (0 to 1) sets its glow and a little of its size.
+ */
+const BALL_RADIUS = { plain: 0.1, chunk: 0.1 } as const
+const BALL_AT = 0.78
+const BALL_SILVER = '#f2f5f9'
+const BALL_GLOW = '#9aa3b0'
+const BALL_GLOW_RANGE = [0.45, 1.15] as const
+const BALL_SIZE_RANGE = [0.8, 1.1] as const
+
+/** Each dash's place round the axis (angle, share of the spread) and along its path (a share of one trip), fixed. */
+const DASH_SEEDS: ReadonlyArray<readonly [number, number, number]> = Array.from({ length: FLOW_DASHES }, (_, i) => [
+  (i / FLOW_DASHES) * Math.PI * 2 + (i % 2) * 0.4, 0.45 + 0.55 * (((i * 7) % FLOW_DASHES) / FLOW_DASHES), (i * 0.37) % 1,
+] as const)
+
+const FLOW_DIR = new Vector3()
+const FLOW_P = new Vector3()
+const FLOW_Q = new Vector3()
+const FLOW_TURN = new Quaternion()
+const BALL_CELL = [0, 0, 0]
+
+/**
+ * Where ball `k` goes in the compass's frame, written to `out`: on the plain compass, out from the centre (you) toward
+ * its well (compassLocal, as the arrows turn); in TERRAIN's chunk cube, at the well's own place in your chunk, as the
+ * red dot is at yours (dotAt: `here` your cell, the well's centre `ballAt` gibsons from it), pulled in along the line
+ * from you to the cube's faces when the well is outside the chunk. Nothing allocated.
+ */
+export function ballPlace(g: CompassGravity, k: number, dirs: Dirs, chunk: boolean, here: readonly number[], out: Vector3): Vector3 {
+  if (!chunk || Number.isNaN(here[0])) {
+    return compassLocal(dirs, g.ballDir, out, 3 * k).multiplyScalar(BALL_AT)
+  }
+  let t = 1
+  for (let c = 0; c < 3; c++) {
+    const r = g.ballAt[3 * k + c]
+    const to = here[c] + r
+    if (to > N - 1 && r > 0) t = Math.min(t, (N - 1 - here[c]) / r)
+    else if (to < 0 && r < 0) t = Math.min(t, -here[c] / r)
+  }
+  for (let c = 0; c < 3; c++) BALL_CELL[c] = here[c] + g.ballAt[3 * k + c] * t
+  return dotAt(BALL_CELL, dirs, out)
+}
+/**
+ * A cyberspace direction (x, y, z components, from `v[at]` on) in the compass's own frame, as the arrows are turned:
+ * written to `out`.
+ */
+export function compassLocal(dirs: Dirs, v: ArrayLike<number>, out: Vector3, at = 0): Vector3 {
+  return out.set(0, 0, 0).addScaledVector(dirs.x, v[at]).addScaledVector(dirs.y, v[at + 1]).addScaledVector(dirs.z, v[at + 2]).normalize()
+}
+
+/** The flow and the ball (see above): read and moved on the compass's own frames, before it draws. */
+function GravityFlow({ dirs, chunk, drawn, here }: { dirs: Dirs; chunk: boolean; drawn: { current: Drawn }; here: { current: Here } }): JSX.Element {
+  const kind = chunk ? 'chunk' : 'plain'
+  const state = useMemo(noCompassGravity, [])
+  const dashes = useRef<Array<Mesh | null>>([])
+  const balls = useRef<Array<Mesh | null>>([])
+  const group = useRef<Group>(null)
+  const last = useRef({ at: -Infinity, flow: false, balls: 0 })
+  // Whether the compass's canvas is on screen, kept by the browser (IntersectionObserver), never measured in a frame.
+  const gl = useThree((s) => s.gl)
+  const seen = useRef(true)
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver((entries) => { for (const e of entries) seen.current = e.isIntersecting })
+    io.observe(gl.domElement)
+    return () => io.disconnect()
+  }, [gl])
+  useFrame(() => {
+    const g = readCompassGravity(state)
+    const was = last.current
+    const now = performance.now()
+    // Shown or hidden: one frame more, at once.
+    if (g.flow !== was.flow || g.balls !== was.balls) { was.flow = g.flow; was.balls = g.balls; drawn.current.again = true }
+    if (group.current && group.current.visible !== g.flow) group.current.visible = g.flow
+    if (!g.flow) return
+    if (!flowFrameDue(now, was.at, typeof document !== 'undefined' && document.hidden, seen.current)) return
+    was.at = now
+    drawn.current.again = true
+    const L = compassLocal(dirs, g.dir, FLOW_DIR)
+    // Two ways square to the flow, for the dashes' places round it.
+    FLOW_P.set(Math.abs(L.y) < 0.9 ? 0 : 1, Math.abs(L.y) < 0.9 ? 1 : 0, 0).cross(L).normalize()
+    FLOW_Q.copy(L).cross(FLOW_P)
+    FLOW_TURN.setFromUnitVectors(UP, L)
+    const half = FLOW_HALF[kind]
+    const trip = (now / 1000) * FLOW_SPEED / (2 * half)
+    for (let i = 0; i < FLOW_DASHES; i++) {
+      const m = dashes.current[i]
+      if (!m) continue
+      const [angle, share, phase] = DASH_SEEDS[i]
+      const t = (trip + phase) % 1
+      const r = FLOW_SPREAD[kind] * share
+      m.position.copy(L).multiplyScalar(-half + 2 * half * t)
+        .addScaledVector(FLOW_P, Math.cos(angle) * r).addScaledVector(FLOW_Q, Math.sin(angle) * r)
+      m.quaternion.copy(FLOW_TURN)
+      ;(m.material as MeshBasicMaterial).opacity = FLOW_ALPHA * Math.sin(Math.PI * t)
+    }
+    for (let k = 0; k < BALLS_MAX; k++) {
+      const b = balls.current[k]
+      if (!b) continue
+      const on = k < g.balls
+      if (b.visible !== on) b.visible = on
+      if (!on) continue
+      ballPlace(g, k, dirs, chunk, here.current.cell, b.position)
+      const w = g.ballWeight[k]
+      b.scale.setScalar(BALL_SIZE_RANGE[0] + (BALL_SIZE_RANGE[1] - BALL_SIZE_RANGE[0]) * w)
+      ;(b.material as MeshPhongMaterial).emissiveIntensity = BALL_GLOW_RANGE[0] + (BALL_GLOW_RANGE[1] - BALL_GLOW_RANGE[0]) * w
+    }
+  })
+  return (
+    <group ref={group} name="compass-gravity" visible={false}>
+      {DASH_SEEDS.map((_, i) => (
+        <mesh key={i} ref={(m) => { dashes.current[i] = m }} name="compass-flow" renderOrder={3}>
+          <cylinderGeometry args={[0.016, 0.016, FLOW_DASH, 6]} />
+          <meshBasicMaterial color={FLOW_COLOR} transparent opacity={0} depthWrite={false} toneMapped={false} />
+        </mesh>
+      ))}
+      {Array.from({ length: BALLS_MAX }, (_, k) => (
+        <mesh key={k} ref={(m) => { balls.current[k] = m }} name="compass-well" visible={false} renderOrder={6}>
+          <sphereGeometry args={[BALL_RADIUS[kind], 20, 14]} />
+          <meshPhongMaterial color={BALL_SILVER} specular="#ffffff" shininess={90} emissive={BALL_GLOW} emissiveIntensity={1} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
 /** Where the dot finds you: the walk's gibson while walking, your head otherwise (store/useTerrain.ts headNow, the field's own rule). */
 const headOf = (s: Parameters<typeof ownStand>[0]): Position => ownStand(s)
 
-export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false }: { onLabelsUpdate: (labels: LabelPosition[], width: number, height: number) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean }): JSX.Element {
+export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = false, gravity = false }: { onLabelsUpdate: (labels: LabelPosition[], width: number, height: number) => void; onSun: (bearing: SunBearing) => void; pose: Quaternion; given?: Dirs; sun: boolean; chunk?: boolean; gravity?: boolean }): JSX.Element {
   const view = useCyberspace((s) => s.view)
   const axes = useMemo(() => useCyberspace.getState().axes(), [view])
   const camera = useThree((s) => s.camera)
@@ -667,6 +812,8 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
 
   return (
     <group>
+      {/* Gravity's flow and the well's silver ball (scene/compassGravity.ts): the main view's compass only, never the bench. */}
+      {gravity && <GravityFlow dirs={dirs} chunk={chunk} drawn={drawn} here={here} />}
       {!chunk && (
         <>
           <Arrow dir={dirs.x} color={AXIS_COLOR.x} length={arrowLength} />
@@ -816,7 +963,7 @@ export function Compass3D({ onTap, pose = cameraPose, dirs, bench = false, hidde
       >
         <ambientLight intensity={0.6} />
         <pointLight position={[5, 5, 5]} intensity={0.8} />
-        <CompassScene onLabelsUpdate={handleLabelsUpdate} onSun={handleSun} pose={pose} given={dirs} sun={sun} chunk={terrain} />
+        <CompassScene onLabelsUpdate={handleLabelsUpdate} onSun={handleSun} pose={pose} given={dirs} sun={sun} chunk={terrain} gravity={!bench && !dirs} />
       </Canvas>
       {shown && AXES.map((axis) => (
         <span key={axis} ref={attach[axis]} className={`compass-label compass-label--${axis}`}>

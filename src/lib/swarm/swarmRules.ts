@@ -11,15 +11,14 @@
  * - Each missile locks its aim at launch: a point picked round the block under
  *   the reticle, within MISSILE_SCATTER cells, nearer the centre more often
  *   (scatterOffset), then the first block along the ray through that point.
- * - A strike rolls the die (MISSILE_DIE) and smashes that many blocks of a 3D
- *   plus (owner, 2026-12-17): the struck cell is the plus's middle, and of its
- *   six face neighbours the one in front, on the face the missile hit (between
- *   the missile and the middle), is always taken as missing, so the plus is
- *   six cells. The roll is how many go in all: the middle always, and roll - 1
- *   of the five others (the back and the four sides) picked at random; a 6
- *   takes all six. 3.5 cells a missile on average. Salvage (SALVAGE_SHARE,
- *   tier I) brings the struck block back as a drop. Nothing is ever carried or
- *   counted as mined.
+ * - A strike smashes the blast (owner, 2026-12-18, after 10,000 missiles left
+ *   a chunk standing: "its up to 31 blocks per missile instead of 6"): 31
+ *   cells centred on the struck cell (BLAST_SHAPE), every one that holds a
+ *   block that may go. No die: the whole blast goes each time. Salvage
+ *   (SALVAGE_SHARE, tier I) rolls once a missile (owner, 2026-12-18, after
+ *   per block gave far too many pickups): on a success one block it took
+ *   comes back as a drop, the struck one when it went. Nothing is ever
+ *   carried or counted as mined.
  * - The open decisions, each one constant so a ruling changes one line:
  *   GRIEF_RULE (decision 1, default C) and RARE_ALWAYS_LOOSE (decision 5,
  *   default B).
@@ -37,11 +36,9 @@ export const LAUNCH_EVERY_MS = 50
  * missiles"; was 10, RULED 12-14). The compile reads it here (lib/blueprint/smash.ts), never from a saved card.
  */
 export const MISSILE_COUNT = 50
-/** The die a strike rolls: its sides (RULED 12-14: a tunable, D6 to start). */
-export const MISSILE_DIE = 6
 /** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */
 export const MISSILE_SCATTER = 4
-/** Salvage tier I (RULED 12-14): the share of strikes that bring the struck block back as a drop. */
+/** Salvage tier I (RULED 12-14): the chance a strike brings one block it took back as a drop, once a missile (owner, 2026-12-18). */
 export const SALVAGE_SHARE = 0.25
 /**
  * Decision 1, griefing (default C, the recommendation):
@@ -56,8 +53,12 @@ export const RARE_ALWAYS_LOOSE = true
 export const LAUNCH_RANGE = 80
 /** Strikes into the field within this long of the last write share one write and one remesh per chunk, ms (DESIGN §2.4). */
 export const STRIKE_COALESCE_MS = 150
-/** A missile whose cell is gone when it arrives flies on this many cells to the next block, else bursts in the air (DESIGN §2.2). */
-export const OVERSHOOT_CELLS = 3
+/**
+ * A missile whose cell is gone when it arrives flies on through the open space along its way, up to this many cells,
+ * to the next block, else bursts in the air (DESIGN §2.2; owner, 2026-12-18: "add the longer 16 block flight", was 3).
+ * Tunable on a preview (lib/swarm/swarmTuning.ts flyOnNow).
+ */
+export const FLY_ON_CELLS = 16
 /* ---- end of the owner's tuning ---- */
 
 /** The rare band, Voidpearl to Genesis shard (DECK-0009 §3.9): never Glowcore (decision 5 B, not C). */
@@ -83,11 +84,6 @@ export function missileSeed(barrage: number, index: number): number {
   let h = (Math.floor(barrage) ^ 0x9e3779b9) >>> 0
   h = Math.imul(h ^ (index + 0x85ebca6b), 0xc2b2ae35) >>> 0
   return (h ^ (h >>> 16)) >>> 0
-}
-
-/** The die rolled: 1 to MISSILE_DIE. */
-export function rollDie(rand: () => number, sides: number = MISSILE_DIE): number {
-  return 1 + Math.min(sides - 1, Math.floor(rand() * sides))
 }
 
 /**
@@ -119,73 +115,73 @@ export type Cell = readonly [number, number, number]
 /** One cell a strike empties: `loose` when its block floats free as a drop (salvage, or a rare block). */
 export interface StruckCell { at: [number, number, number]; loose: boolean }
 
-/** What one strike does: the die's roll, and the cells it empties; `burst` when the struck block resists (nothing written). */
-export interface StrikePlan { roll: number; cells: StruckCell[]; burst: boolean }
+/**
+ * Why a missile cleared nothing: its cell already empty or only air ahead (`empty`), its block someone else's or in
+ * someone else's home (`protected`), a chunk it may not write, locked or not surveyed (`locked`), past the ring you
+ * publish from (`range`), or anything else (the field or identity changed in flight, the tour).
+ */
+export type StrikeWhy = 'empty' | 'protected' | 'locked' | 'range' | 'other'
 
-/** The six faces of a cell, in a fixed order: +X, -X, +Y, -Y, +Z, -Z (each the outward direction, one axis). */
-export const FACES: ReadonlyArray<readonly [number, number, number]> = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+/** What one strike does: the cells it empties; `burst` when the struck block resists or is gone; `why` when none go. */
+export interface StrikePlan { cells: StruckCell[]; burst: boolean; why: StrikeWhy | null }
 
-/** The salt on a missile's seed for its strike's dice (store/useSwarm.ts): strikeRoll and planStrike read the same. */
-export const STRIKE_SALT = 0x27d4eb2f
-
-/** The die a missile's strike will roll, known at launch (the impact flash's size, scene/SwarmFx.tsx). */
-export function strikeRoll(seed: number, sides: number = MISSILE_DIE): number {
-  return rollDie(seeded(seed ^ STRIKE_SALT), sides)
-}
-
-/** A face (one axis, outward) for a direction of travel: the axis nearest to its reverse, the face a missile flying so meets. */
-export function faceAgainst(dir: readonly number[]): [number, number, number] {
-  const ax = Math.abs(dir[0]), ay = Math.abs(dir[1]), az = Math.abs(dir[2])
-  if (ax >= ay && ax >= az && ax > 0) return [dir[0] > 0 ? -1 : 1, 0, 0]
-  if (az >= ay && az > 0) return [0, 0, dir[2] > 0 ? -1 : 1]
-  return [0, dir[1] > 0 ? -1 : 1, 0]
-}
-
-/** Whether a face is one of the six (one axis, unit). */
-const isFace = (f: readonly number[] | null | undefined): f is readonly [number, number, number] =>
-  !!f && Math.abs(f[0]) + Math.abs(f[1]) + Math.abs(f[2]) === 1 && f.every((v) => v === 0 || v === 1 || v === -1)
-
-/** The plus's five cells round the middle for a hit on `face`: every face neighbour but the one in front, in FACES order. */
-export function plusAround(hit: Cell, face: readonly number[]): Array<[number, number, number]> {
-  const out: Array<[number, number, number]> = []
-  for (const d of FACES) {
-    if (d[0] === face[0] && d[1] === face[1] && d[2] === face[2]) continue
-    out.push([hit[0] + d[0], hit[1] + d[1], hit[2] + d[2]])
-  }
-  return out
-}
+/** How far the blast reaches from the struck cell along each axis, cells. */
+export const BLAST_REACH = 3
 
 /**
- * One strike on the cell `hit`, the missile having met its `face` (DESIGN §1.3; owner, 2026-12-17): `read` gives a
- * cell's block, `solid` whether a block may be smashed, `resists` whether a cell's block resists (decision 1: someone
- * else's placed block, or someone else's home).
- * - The struck block resists, or is gone: a burst, nothing changes.
- * - Otherwise the die's roll N is how many cells of the plus go: the struck cell always, and N - 1 of the five round it
- *   (plusAround: not the one in front, on `face`) picked at random. A picked cell that is empty or resists is passed
- *   over, never picked again: fewer go. Chunks the strike may not write (locked, not surveyed, out of the drawn ring)
- *   and the preview's wall are store/useTerrain.ts strike's to skip, per cell.
- * - The struck block comes loose by salvage (SALVAGE_SHARE); a rare one always does, and a rare one picked too
- *   (decision 5). The rest are destroyed.
- * `face` not one of the six (unknown): the top, +Y. The die is the first draw of `rand`, so strikeRoll(seed) is this
- * plan's roll for `seeded(seed ^ STRIKE_SALT)`.
+ * Whether an offset from the struck cell is in the blast (owner's blueprint, 2026-12-18), 7 by 7 by 7 round it, layer
+ * by layer from dy -3 to 3: 1, 1, 5, 17, 5, 1, 1 cells, 31 in all.
+ * - dy 0, the struck cell's layer: the 3 by 3 round it, and arms along X and along Z out to 3 (17);
+ * - dy +-1: a plus of five, the middle and its four X and Z neighbours;
+ * - dy +-2 and +-3: the middle only.
+ * So an axis star of reach 3 on all three axes, the 3 by 3 in the middle layer and the pluses just above and below it.
  */
-export function planStrike(hit: Cell, face: readonly number[] | null, read: (x: number, y: number, z: number) => number, solid: (id: number) => boolean, resists: (c: Cell) => boolean, rand: () => number, opts: { sides?: number; salvage?: number } = {}): StrikePlan {
-  const sides = opts.sides ?? MISSILE_DIE
+export function inBlast(dx: number, dy: number, dz: number): boolean {
+  const ax = Math.abs(dx), ay = Math.abs(dy), az = Math.abs(dz)
+  if (Math.max(ax, ay, az) > BLAST_REACH) return false
+  if (ay === 0) return (ax <= 1 && az <= 1) || ax === 0 || az === 0
+  if (ay === 1) return ax + az <= 1
+  return ax === 0 && az === 0
+}
+
+/** The blast's 31 offsets from the struck cell: the struck cell first, then the rest in scan order (Y, then Z, then X). */
+export const BLAST_SHAPE: ReadonlyArray<Cell> = (() => {
+  const out: Cell[] = [[0, 0, 0]]
+  for (let dy = -BLAST_REACH; dy <= BLAST_REACH; dy++) for (let dz = -BLAST_REACH; dz <= BLAST_REACH; dz++) for (let dx = -BLAST_REACH; dx <= BLAST_REACH; dx++) {
+    if ((dx !== 0 || dy !== 0 || dz !== 0) && inBlast(dx, dy, dz)) out.push([dx, dy, dz])
+  }
+  return out
+})()
+
+/** The salt on a missile's seed for its strike's salvage rolls (store/useSwarm.ts). */
+export const STRIKE_SALT = 0x27d4eb2f
+
+/**
+ * One strike on the cell `hit` (DESIGN §1.3; owner, 2026-12-18): `read` gives a cell's block, `solid` whether a block
+ * may be smashed, `resists` whether a cell's block resists (decision 1: someone else's placed block, or someone else's
+ * home), `blocked` why a cell holding a block may not be written (store/useTerrain.ts strikeGate), or null.
+ * - The struck block resists, or is gone: a burst, nothing changes.
+ * - Otherwise every cell of the blast (BLAST_SHAPE) goes, the struck cell first. A cell that is empty, resists or is
+ *   blocked is passed over: fewer go.
+ * - Salvage, once a missile (`salvage`, SALVAGE_SHARE by default): one roll; on a success one cell that goes comes
+ *   loose, the struck one when it goes, else one picked at random. Nothing goes, no drop. A rare block always comes
+ *   loose besides (decision 5). The rest are destroyed.
+ */
+export function planStrike(hit: Cell, read: (x: number, y: number, z: number) => number, solid: (id: number) => boolean, resists: (c: Cell) => boolean, rand: () => number, opts: { salvage?: number; blocked?: (c: Cell) => StrikeWhy | null } = {}): StrikePlan {
   const salvage = opts.salvage ?? SALVAGE_SHARE
-  const roll = rollDie(rand, sides)
+  const blocked = opts.blocked ?? (() => null)
   const id = read(hit[0], hit[1], hit[2])
-  if (id <= 0 || resists(hit)) return { roll, cells: [], burst: true }
-  const at: [number, number, number] = [hit[0], hit[1], hit[2]]
-  const cells: StruckCell[] = [{ at, loose: alwaysLoose(id) || rand() < salvage }]
-  const pool = plusAround(hit, isFace(face) ? face : [0, 1, 0])
-  for (let n = 1; n < roll && pool.length > 0; n++) {
-    const k = Math.floor(rand() * pool.length)
-    const c = pool[k]
-    pool[k] = pool[pool.length - 1]
-    pool.pop()
+  if (id <= 0) return { cells: [], burst: true, why: 'empty' }
+  if (resists(hit)) return { cells: [], burst: true, why: 'protected' }
+  const hitWhy = blocked(hit)
+  const cells: StruckCell[] = hitWhy ? [] : [{ at: [hit[0], hit[1], hit[2]], loose: alwaysLoose(id) }]
+  for (let k = 1; k < BLAST_SHAPE.length; k++) {
+    const d = BLAST_SHAPE[k]
+    const c: [number, number, number] = [hit[0] + d[0], hit[1] + d[1], hit[2] + d[2]]
     const b = read(c[0], c[1], c[2])
-    if (!solid(b) || resists(c)) continue
+    if (!solid(b) || resists(c) || blocked(c)) continue
     cells.push({ at: c, loose: alwaysLoose(b) })
   }
-  return { roll, cells, burst: false }
+  if (cells.length && rand() < salvage) cells[hitWhy ? Math.floor(rand() * cells.length) : 0].loose = true
+  return { cells, burst: false, why: cells.length ? null : hitWhy }
 }

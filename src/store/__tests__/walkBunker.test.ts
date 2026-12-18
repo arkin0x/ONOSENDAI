@@ -19,6 +19,12 @@
  * - a declined signature stops the walk with what was signed before it kept,
  *   and nothing after it on the chain or the relays; a signer that hands back
  *   a different event than the one asked for stops it too.
+ *
+ * Since movement anchoring (2026-12-18) a walk that keeps moving publishes
+ * every ANCHOR_EVERY_MS (10 s), at walls and on a stop, not at every turn, so
+ * the walks here would sign once or twice. The signer is driven as hard as it
+ * was before anchoring instead: ANCHOR_EVERY_MS is 400 ms in this file (about
+ * the rate a turning walk published at before), far more than a real walk now asks of it.
  */
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,6 +49,8 @@ vi.mock('../../lib/workers', async (orig) => ({
   cancelProof: vi.fn(),
   setProofHandler: vi.fn(),
 }))
+// The signer driven as hard as before anchoring: a segment closes every 400 ms of walking (see above).
+vi.mock('../../lib/walkAnchor', async (orig) => ({ ...(await orig<typeof import('../../lib/walkAnchor')>()), ANCHOR_EVERY_MS: 400 }))
 vi.mock('../../lib/calibration', async (orig) => {
   const mod = await orig<typeof import('../../lib/calibration')>()
   return { ...mod, recommendedHopHeight: () => 40 }
@@ -332,7 +340,8 @@ describe('fluid WALK with a bunker (arkinox, 2026-11-18: "I can\'t explore for m
         table.push(`| ${signMs} ms | ${name} | ${r.most} | ${r.at15 ?? '-'} | ${r.at20 ?? '-'} | ${bunker.mostOut} |`)
         expect(r.most, `${signMs} ms ${name}`).toBeLessThanOrEqual(most)
         expect(r.at15, `${signMs} ms ${name}`).toBeNull()
-        if (name !== 'straight') expect(bunker.mostOut, `${signMs} ms ${name}`).toBeGreaterThan(1)
+        // A signature quicker than a segment (400 ms here) is answered before the next is asked: no reason to overlap.
+        if (name !== 'straight' && signMs > 400) expect(bunker.mostOut, `${signMs} ms ${name}`).toBeGreaterThan(1)
         expect(bunker.mostOut).toBeLessThanOrEqual(WALK_SIGNS_OUT)
         // One head confirmation at a time: a reconnect never cuts another's short.
         expect(relay.mostOut).toBe(1)

@@ -50,6 +50,8 @@ export function Travel({ axes }: Props): null {
   // (looking at a shard) is a cut, not a journey.
   const focusKey = useCyberspace((s) => `${s.focusPubkey()}:${s.genesisId}:${s.focus ? s.focus.position.x.toString() : ''}`)
   const exploring = useCyberspace((s) => s.exploreIndex !== null)
+  // Where you stood when you left WALK, while that walk still lands (store standing; useWalk THE DRAIN).
+  const standing = useCyberspace((s) => s.standing ?? null)
 
   const previous = useRef<Position>(anchor)
   const previousKey = useRef(focusKey)
@@ -70,6 +72,14 @@ export function Travel({ axes }: Props): null {
     const keyChanged = previousKey.current !== focusKey
     previousKey.current = focusKey
     if (old.x === anchor.x && old.y === anchor.y && old.z === anchor.z) return
+    // Left WALK with its last moves still landing (store standing; useWalk THE DRAIN): you are drawn where you
+    // stood, as the walk drew you, and the anchor held there is no journey. Nor is anything while it lands.
+    if (standing !== null) {
+      lerp.current.clear()
+      travelOffset.set(0, 0, 0)
+      glideDone()
+      return
+    }
     // Under a driven view (VIEW, BUILD) the anchor is the view riding its cursor, not you: you stand at your true head
     // in it (Avatar.tsx `placed`), so its move is no journey of yours. A glide of yours under way keeps going: it is
     // measured between two places in render cells, which the anchor's move leaves as they are.
@@ -119,6 +129,8 @@ export function Travel({ axes }: Props): null {
     previousGenesis.current = genesisId
     if (old === position || (old.x === position.x && old.y === position.y && old.z === position.z)) return
     const s = useCyberspace.getState()
+    // The walk you left landing (store standing): you are drawn where you stood already, and it lands there.
+    if (standing !== null) return
     // At your head the anchor moved with you and the glide above has it.
     if (newChain || exploring || !ownDrivenView(s) || s.headPlane !== s.anchorPlane) return
     const origin = alignedOrigin(s.anchor, s.scaleExp)

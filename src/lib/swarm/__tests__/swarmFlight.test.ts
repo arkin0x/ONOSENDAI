@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TUNING, FLIGHT_MAX_S, FLIGHT_MIN_S, PATH_FLOATS, drawnPoint, flightTime, frameOf, launcherAt, pathPoint, pathU, planFlight, type Vec3 } from '../swarmFlight'
+import { DASH_MAX_S, DEFAULT_TUNING, FLIGHT_MAX_S, FLIGHT_MIN_S, PATH_FLOATS, dashTime, drawnPoint, flightTime, frameOf, impactOf, launcherAt, pathPoint, pathU, planFlight, setDash, type Vec3 } from '../swarmFlight'
 import * as tuning from '../swarmTuning'
 
 const look = [0.2, -0.3, 1]
@@ -180,5 +180,71 @@ describe('never a loop (owner, 2026-12-16 after his preview test: "little swirli
       for (let k = 0; k < 3; k++) q[k] += w * (Math.sin(u * 19 + ph) * o1[k] + Math.cos(u * 23 + ph * 1.3) * o2[k])
     })
     expect(loops.length).toBeGreaterThan(0)
+  })
+})
+
+describe('the dash: a missile flying on past its target (owner, 2026-12-18, "the longer 16 block flight")', () => {
+  const plan = (): { p: Float32Array; tf: number; p3: Vec3 } => {
+    const p = new Float32Array(PATH_FLOATS)
+    const p3: Vec3 = [0, 0, 20]
+    const frame = frameOf([0, 0, 1])
+    const tf = planFlight(p, 0, { p0: launcherAt([0, 0, 0], frame, 1, [0, 0, 0]), p3, frame, side: 1, launchS: 1, seed: 7 })
+    return { p, tf, p3 }
+  }
+
+  it('a path ends at its target with no dash until one is set', () => {
+    const { p, p3 } = plan()
+    expect(PATH_FLOATS).toBe(28)
+    expect([...impactOf(p, 0, [0, 0, 0])]).toEqual(p3)
+    expect(p[23]).toBe(0)
+  })
+
+  it('a dash is flown at the speed the missile arrives with, never longer than DASH_MAX_S; none for no distance', () => {
+    const { p, tf } = plan()
+    const end = 3 * Math.hypot(p[12] - p[8], p[13] - p[9], p[14] - p[10]) * DEFAULT_TUNING.exponent / tf
+    expect(dashTime(p, 0, 1)).toBeCloseTo(1 / end)
+    expect(dashTime(p, 0, 0)).toBe(0)
+    expect(dashTime(p, 0, 16)).toBeLessThanOrEqual(DASH_MAX_S)
+    expect(DASH_MAX_S).toBeLessThanOrEqual(0.15)
+    // The flight with its dash is never more than DASH_MAX_S longer than the curve.
+    for (const d of [1, 3, 8, 16, 32]) expect(dashTime(p, 0, d)).toBeLessThanOrEqual(DASH_MAX_S)
+  })
+
+  it('setDash moves the impact to the dash\'s end and keeps the curve as it was', () => {
+    const { p } = plan()
+    const curve = [...p.subarray(0, 20)]
+    setDash(p, 0, [0, -3, 30], 0.1)
+    expect([...impactOf(p, 0, [0, 0, 0])]).toEqual([0, -3, 30])
+    expect(p[23]).toBeCloseTo(0.1)
+    expect([...p.subarray(0, 20)]).toEqual(curve)
+  })
+})
+
+describe('each missile keeps its own whip and wobble growth (a profile switched while it flies never bends it)', () => {
+  it('written with its path; reduced motion has no growth', () => {
+    const p = new Float32Array(PATH_FLOATS)
+    const frame = frameOf([0, 0, 1])
+    const o = { p0: launcherAt([0, 0, 0], frame, 1, [0, 0, 0]), p3: [0, 0, 20] as Vec3, frame, side: 1 as const, launchS: 0, seed: 3 }
+    planFlight(p, 0, { ...o, tuning: { ...DEFAULT_TUNING, exponent: 1.6, wobbleGrowth: 3 } })
+    expect([p[24], p[25]]).toEqual([1.600000023841858, 3])
+    planFlight(p, 0, { ...o, reduced: true, tuning: { ...DEFAULT_TUNING, exponent: 1, wobbleGrowth: 3 } })
+    expect([p[24], p[25]]).toEqual([1, 0])
+  })
+
+  it('a narrow sweep flies nearly straight: its swing well under the default\'s 3-cell floor', () => {
+    const p = new Float32Array(PATH_FLOATS)
+    const frame = frameOf([0, 0, 1])
+    const p0 = launcherAt([0, 0, 0], frame, 1, [0, 0, 0])
+    const swing = (sweep: number): number => {
+      let most = 0
+      for (let seed = 1; seed < 40; seed++) {
+        planFlight(p, 0, { p0, p3: [0, 0, 20], frame, side: 1, launchS: 0, seed, tuning: { ...DEFAULT_TUNING, sweep, lengthChaos: 0 } })
+        most = Math.max(most, Math.hypot(p[4] - p0[0], p[5] - p0[1], p[6] - p0[2]))
+      }
+      return most
+    }
+    expect(swing(0.05)).toBeLessThan(1.1)
+    expect(swing(0.3)).toBeGreaterThanOrEqual(5.9)
+    expect(swing(0.6)).toBeGreaterThan(11)
   })
 })

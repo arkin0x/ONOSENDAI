@@ -63,7 +63,7 @@ import { useCyberspace } from '../useCyberspace'
 import { SYNC_WARN_AT, fallState, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
-import { clearWalls, stepLimit, wallItemsAt, wallsBuilt } from '../walkWalls'
+import { clearWalls, sightLine, stepLimit, wallItemsAt, wallsBuilt } from '../walkWalls'
 import { standing } from '../walkStep'
 import { fluidState, fluidWalking, resetFluid, tickFluid } from '../walkFluid'
 import { FLUID_KEY, fluidOn, loadFluid, useFluidWalk, fluidFromUrl } from '../fluidSwitch'
@@ -757,7 +757,7 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
     useFluidWalk.setState({ on: true, paused: false })
   }, 60000)
 
-  it('the step WALK makes fewer events a minute than fluid WALK on a walk that turns (arkinox, 2026-11-22: "you publish less actions when fluid-walk is off because you take more linear paths"), so the fluid pause drains the queue', async () => {
+  it('fluid and step WALK both publish about one event per ANCHOR_EVERY_MS on a walk that turns, however it turns (movement anchoring, 2026-12-18; before it the step WALK made fewer, arkinox 2026-11-22)', async () => {
     let jumps = -1
     const walks: Array<[string, (ms: number) => void]> = [
       ['straight on', () => {}],
@@ -791,18 +791,21 @@ describe('speed (arkinox, 2026-11-18: "my walk speed seems slow ... maybe faster
       rows.push(`${name}: fluid ${perMinute.fluid}/min, step ${perMinute.step}/min`)
       fluidTotal += perMinute.fluid
       stepTotal += perMinute.step
-      // A walk that bends: the step WALK snaps to 8 headings and makes no more events than fluid's lines.
-      // A walk that bends gently, the way a queue builds without sharp
-      // turns: the step WALK snaps to 8 headings and makes far fewer events.
-      if (name.startsWith('a slow curve') || name.startsWith('a wobble')) expect(perMinute.step, name).toBeLessThan(perMinute.fluid / 2)
+      // On the ground, an 8 s walk that never stops and meets no wall is one segment, open still: one event a walk,
+      // 7.5 a minute, in either mode. A jump closes the walk where it leaves the floor, and its landing is a hop of
+      // its own, so the running jumps make two a jump at most.
+      if (name.startsWith('a running jump')) for (const m of ['fluid', 'step'] as const) expect(perMinute[m], `${name} ${m}`).toBeLessThanOrEqual(2 * (Math.ceil(8 / 1.2) + 1) * (60 / 8))
+      else for (const m of ['fluid', 'step'] as const) expect(perMinute[m], `${name} ${m}`).toBe(7.5)
     }
     useFluidWalk.setState({ on: true, paused: false })
     console.log(`events a minute, phone proof times (300 ms a move):\n${rows.join('\n')}\ntotal: fluid ${fluidTotal}, step ${stepTotal}`)
-    // Measured (2026-11-22), events a minute fluid / step: straight 7.5 / 7.5,
-    // slow curve 105 / 45, turning 120 a second 150 / 165, wobble 127.5 / 7.5,
-    // zigzag 165 / 157.5, running jumps 150 / 135; total 705 / 517.5. Sharp
-    // turns are a corner in both, so about even there.
-    expect(stepTotal).toBeLessThan(fluidTotal * 0.85)
+    // Measured before movement anchoring (2026-11-22), events a minute fluid /
+    // step: straight 7.5 / 7.5, slow curve 105 / 45, turning 120 a second 150
+    // / 165, wobble 127.5 / 7.5, zigzag 165 / 157.5, running jumps 150 / 135;
+    // total 705 / 517.5. With it, every walk but the jumps is 7.5 / 7.5, and
+    // the jumps two a jump (a walk to it, then its landing).
+    expect(fluidTotal).toBeLessThan(705 / 3)
+    expect(stepTotal).toBeLessThan(517.5 / 3)
   }, 60000)
 })
 
@@ -925,7 +928,7 @@ describe('anchoring the chain', () => {
     face(0)
     down('KeyW')
     frames(700)
-    // Turn 60 degrees right while walking: a curve, so more than one segment.
+    // Turn 60 degrees right while walking: a curve, one segment still while the line to it stays clear (movement anchoring).
     for (let deg = 0; deg <= 60; deg += 4) { face(deg); frames(48) }
     frames(500)
     up('KeyW')
@@ -941,9 +944,10 @@ describe('anchoring the chain', () => {
       expect(Math.abs(d[2])).toBeLessThanOrEqual(1)
       expect(Math.abs(d[0]) + Math.abs(d[2])).toBeGreaterThan(0)
     }
-    // Every step is in the walk: a straight run of them is one hop, ending on one of them.
+    // Every step is in the walk: a run of them is one hop, ending on one of them, its line clear of every wall.
     await landAll()
-    expect(posted.length).toBeGreaterThanOrEqual(2)
+    expect(posted.length).toBeGreaterThanOrEqual(1)
+    for (const p of posted) expect(sightLine(p.from, p.to, wallItemsAt(useCyberspace.getState().plane, start))).toBeNull()
     const ends = steps.map((p) => `${p.x},${p.z}`)
     let from = start
     for (const p of posted) {
@@ -1211,10 +1215,11 @@ describe('the fluid pause (arkinox, 2026-11-22: "on the 21st action ahead ... au
     let leg = 0
     let facing = 0
     face(0)
-    // Turn 90 degrees every 0.7 s: a new segment at every turn, and no proof ever lands.
+    // Turn 90 degrees every 0.7 s, stopping at every turn (a turn alone no longer closes a segment since movement
+    // anchoring; a stop does, which settle() stands for): a new segment at every turn, and no proof ever lands.
     for (let t = 0; t < 30000 && !sw().paused; t += 16) {
       leg += 16
-      if (leg >= 704) { leg = 0; facing = facing === 0 ? 90 : 0; face(facing) }
+      if (leg >= 704) { leg = 0; facing = facing === 0 ? 90 : 0; face(facing); useWalk.getState().settle() }
       frame(16)
       most = Math.max(most, eventsAhead())
       expect(Math.abs(fluidState().frac.x)).toBeLessThanOrEqual(0.75)

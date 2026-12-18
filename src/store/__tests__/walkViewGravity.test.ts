@@ -312,7 +312,7 @@ describe.each(SIX.map((g) => [name(g), g] as const))('gravity %s', (_, g) => {
 })
 
 describe('a turn of the view in the air', () => {
-  it('starts a fall from rest along the new down at the gibson reached; that point is a hop of its own', async () => {
+  it('starts a fall from rest along the new down at the gibson reached; published straight from where it fell to where it lands, that line being clear (movement anchoring)', async () => {
     // Nothing under you along -Y for 40; a wall 3 off along -X runs the whole way down.
     world(start, boxes('Deep', [slab(D('y', -1), 40)]), boxes('Wall', [[[-4, -60, -10], [-3, 10, 10]]]))
     walkIn(canonicalQuaternion())
@@ -334,11 +334,11 @@ describe('a turn of the view in the air', () => {
     fallOut()
     const landed = { ...bend, x: start.x - 2n }
     expect(useCyberspace.getState().cursor).toEqual(landed)
-    // Two hops: down to the bend, then across to the wall.
+    // One hop: the bend is no stop, and the straight line from the start to the wall is clear.
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: bend })
+    expect(posted[0]).toMatchObject({ from: start, to: landed })
     await land()
-    expect(posted[1]).toMatchObject({ from: bend, to: landed })
+    expect(posted).toHaveLength(1)
   })
 
   it('lands at once on a floor right under you along the new down', async () => {
@@ -558,7 +558,7 @@ describe('more under turned gravity (review)', () => {
     expect(posted[0]).toMatchObject({ from: start, to: landed })
   })
 
-  it('a turn after a press in the air: the press, the bend and the landing are a hop each', async () => {
+  it('a turn after a press in the air: the press and the bend are no stops; one clear hop to the landing (movement anchoring)', async () => {
     world(start, boxes('Deep', [slab(D('y', -1), 40)]), boxes('Wall', [[[-60, -60, -6], [60, 10, -5]]]))
     walkIn(canonicalQuaternion())
     frame(300)
@@ -574,11 +574,10 @@ describe('more under turned gravity (review)', () => {
     const landed = { ...bend, z: start.z - 4n }
     expect(useCyberspace.getState().cursor).toEqual(landed)
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: pressed })
+    expect(pressed).not.toEqual(landed)
+    expect(posted[0]).toMatchObject({ from: start, to: landed })
     await land()
-    expect(posted[1]).toMatchObject({ from: pressed, to: bend })
-    await land()
-    expect(posted[2]).toMatchObject({ from: bend, to: landed })
+    expect(posted).toHaveLength(1)
   })
 
   it('gravity off in a turned view is WALK as it always was: Up steps along the screen\'s up, nothing falls', () => {

@@ -1,12 +1,12 @@
 /**
  * walkStepWalk.test.ts - the step-up in the walk store: a flight of Maze Kit
- * stairs, walked with one key at one press per gibson, is ONE open segment
- * and ONE hop on the chain, straight from the foot to the head (the same
- * work per axis as its steps would cost, in fewer events), under GRAVITY;
- * with gravity off the stair is flown, at your height, never climbed or
- * settled down; a riser of 3 is a WALL; a stair without collision is walked
- * through at the same height; and a press up or down still turns, closing
- * the segment as before.
+ * stairs, walked with one key at one press per gibson, is two hops on the
+ * chain under GRAVITY, the first from the foot as far up the flight as one
+ * straight line reaches without crossing the stair (DECK-0003 §1.12;
+ * movement anchoring D3, 2026-12-18), the second onto the head; with gravity
+ * off the stair is flown, at your height, never climbed or settled down; a
+ * riser of 3 is a WALL; a stair without collision is walked through at the
+ * same height; and a press up or down no longer closes the segment.
  */
 import { provedFor } from '../fixtures/provedHop'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -45,7 +45,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
-import { clearWalls } from '../walkWalls'
+import { clearWalls, sightLine, wallItemsAt } from '../walkWalls'
 import { WALK_HOLD_MS, holdReleaseAll, holdStart } from '../walkHold'
 import { useFluidWalk } from '../fluidSwitch'
 import { useCalibration } from '../../lib/calibration'
@@ -92,7 +92,7 @@ describe('WALK up a stair', () => {
     start = { ...useCyberspace.getState().position }
   })
 
-  it('the grand stair: one key, one press per gibson, one segment, one hop', async () => {
+  it('the grand stair: one key, one press per gibson, two hops, neither through the stair', async () => {
     // The walker at the stair's foot doorway: x 0, standing on the floor (y -8) at z 8.
     world(start, stair(), [0, 7, -8])
     // The step-up and step-down are gravity's (store/walkStep.ts).
@@ -101,28 +101,33 @@ describe('WALK up a stair', () => {
     useCyberspace.setState({ screenAxes: AXES })
     for (let k = 1; k <= 16; k++) {
       useWalk.getState().press('away')
-      // Every press is one gibson along, and the walk is one open segment still.
+      // Every press is one gibson along.
       expect(moved(start)[2]).toBe(-k)
-      expect(useWalk.getState().queue).toHaveLength(0)
+      // At most one segment closed on the way up.
+      expect(useWalk.getState().queue.length).toBeLessThanOrEqual(1)
     }
     // At the head of the flight, 16 up, standing on the top landing.
     expect(moved(start)).toEqual([0, 16, -16])
     expect(useToast.getState().toast).toBeNull()
     const end = useWalk.getState().open!.end
-    expect(useWalk.getState().open).toMatchObject({ axis: 'z', dir: -1, from: start })
+    expect(useWalk.getState().open!.from).not.toEqual(start)
 
     useWalk.getState().settle()
-    await vi.waitFor(() => expect(posted).toHaveLength(1))
-    // One straight hop from the foot to the head.
+    const items = wallItemsAt(useCyberspace.getState().plane, start)
+    for (let i = 0; i < 2; i++) {
+      await vi.waitFor(() => expect(posted).toHaveLength(i + 1))
+      // DECK-0003 §1.12: no published hop crosses a face of the stair.
+      expect(sightLine(posted[i].from, posted[i].to, items)).toBeNull()
+      await useCyberspace.getState().applyProofMessage(done(posted[i]))
+    }
     expect(posted[0].from).toEqual(start)
-    expect(posted[0].to).toEqual(end)
-    await useCyberspace.getState().applyProofMessage(done(posted[0]))
     expect(useCyberspace.getState().position).toEqual(end)
-    // spawn, then ONE hop for the whole flight
-    expect(useCyberspace.getState().events).toHaveLength(2)
+    // spawn, then TWO hops for the whole flight (the straight one from foot to head goes through the landing's riser)
+    expect(useCyberspace.getState().events).toHaveLength(3)
+    expect(sightLine(start, end, items)).not.toBeNull()
   })
 
-  it('and down again: the same one segment, settling onto every tread', async () => {
+  it('and down again: settling onto every tread, in as few hops as clear lines allow', async () => {
     // The walker at the head: standing on the top landing (y 8) at z -8.
     world(start, stair(), [0, -9, 8])
     useWalk.getState().setGravity(true)
@@ -130,8 +135,12 @@ describe('WALK up a stair', () => {
     useCyberspace.setState({ screenAxes: AXES })
     for (let k = 0; k < 16; k++) useWalk.getState().press('toward')
     expect(moved(start)).toEqual([0, -16, 16])
-    expect(useWalk.getState().queue).toHaveLength(0)
-    expect(useWalk.getState().open).toMatchObject({ axis: 'z', dir: 1, from: start })
+    const w = useWalk.getState()
+    const ends = [...w.queue, w.open!.end]
+    expect(ends.length).toBeLessThanOrEqual(2)
+    const items = wallItemsAt(useCyberspace.getState().plane, start)
+    let from = start
+    for (const to of ends) { expect(sightLine(from, to, items)).toBeNull(); from = to }
   })
 
   it('gravity off, the stair is flown, not climbed: the first riser holds you at your height, and down from the head you fly on level', () => {
@@ -177,14 +186,15 @@ describe('WALK up a stair', () => {
     }
   })
 
-  it('a press up turns, and closes the segment, as before', () => {
+  it('a press up turns and the segment goes on, one straight line from where it started (movement anchoring D1)', () => {
     world(start, stair(), [0, 7, -8])
     useWalk.getState().enter()
     useCyberspace.setState({ screenAxes: AXES })
     for (let k = 0; k < 4; k++) useWalk.getState().press('away')
     useWalk.getState().press('up')
-    expect(useWalk.getState().queue).toHaveLength(1)
-    expect(useWalk.getState().open).toMatchObject({ axis: 'y', dir: 1 })
+    expect(useWalk.getState().queue).toHaveLength(0)
+    expect(useWalk.getState().open!.from).toEqual(start)
+    expect(moved(start, useWalk.getState().open!.end)).toEqual(moved(start))
   })
 
   it('a riser of 3 is a WALL: the press does not go', () => {

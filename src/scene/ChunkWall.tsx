@@ -35,7 +35,7 @@ import {
   Vector4, ZeroFactor, type Mesh, type Texture,
 } from 'three'
 import { terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useChunkStay } from '../terrain/chunkStay'
 import { useChunkWalls } from '../store/hudSwitches'
@@ -264,7 +264,7 @@ export function ChunkWall({ session = () => terrainSession }: ChunkWallProps): J
     if (now - k.lookedAt >= LOOK_MS) { k.lookedAt = now; k.drawn = !!s.world.slotByKey(here)?.blocks }
     const locked = lockKey === here
     if (!k.drawn && !locked) { m.visible = false; k.placed = false; return }
-    const at = cs.walking ? cs.cursor : cs.position
+    const at = ownStand(cs)
     if (at !== k.cursor) {
       k.cursor = at
       const o = s.world.origin

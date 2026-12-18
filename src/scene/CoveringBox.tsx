@@ -53,7 +53,8 @@ export function CoveringBox({ axes }: Props): JSX.Element | null {
   const scaleExp = useCyberspace((s) => s.scaleExp)
   const plane = useCyberspace((s) => s.plane)
   const atHead = useCyberspace((s) => s.atHead())
-  const walking = useCyberspace((s) => s.walking)
+  // Hidden while WALK runs and while the walk you left lands (standing): neither is a hop you line up.
+  const walking = useCyberspace((s) => s.walking || s.standing !== null)
 
   const target = pendingTarget ?? cursor
 

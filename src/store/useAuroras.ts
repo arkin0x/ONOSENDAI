@@ -24,7 +24,7 @@
 
 import { create } from 'zustand'
 import type { Plane } from 'cyberspace-core'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { MAX_COMPUTE_HEIGHT, useCyberspace, ownStand } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { useShards } from './useShards'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
@@ -125,7 +125,7 @@ export interface AuroraDeps {
 const APP_DEPS: AuroraDeps = {
   now: () => Date.now(),
   me: () => useCyberspace.getState().identity.pubkey,
-  head: () => { const cs = useCyberspace.getState(); return cs.walking ? cs.cursor : cs.position },
+  head: () => { const cs = useCyberspace.getState(); return ownStand(cs) },
   sign: (t) => useCyberspace.getState().signEvent(t),
   write: (entry, key, lookupId, place) => useShards.getState().writeAurora(entry, key, lookupId, place),
   regionKey: (at) => regionKeyOffThread(at, AURORA_HEIGHT, MAX_COMPUTE_HEIGHT),
@@ -554,7 +554,7 @@ export function startAuroras(): void {
   let last = 0
   unsubs.push(useCyberspace.subscribe((s, p) => {
     if (s.identity.pubkey !== p.identity.pubkey) { seenByRoom.clear(); leaveRoom(); bump({ room: null, standing: [], sky: null, seen: null }); checkRoom(); return }
-    if (s.position === p.position && s.cursor === p.cursor && s.walking === p.walking) return
+    if (s.position === p.position && s.cursor === p.cursor && s.walking === p.walking && s.standing === p.standing) return
     const t = deps.now()
     if (t - last < 250) return
     last = t

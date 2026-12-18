@@ -36,6 +36,8 @@ import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Rad
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
+import { SwarmProfileChips } from './SwarmProfileChips'
+import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { useSwarm } from '../store/useSwarm'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
@@ -207,7 +209,8 @@ export const WHEEL_STEP = 40
  * else hears it here. While the ghost block shows (no block in reach, one in
  * hand, air placing on: lib/terrain/airPlace.ts, store/airSwitch.ts), the
  * wheel sets how far along the look it stands instead: up farther, down
- * nearer, a block a notch. Returns what stops it.
+ * nearer, a block a notch. While LAUNCH is held, it picks the swarm pod's
+ * profile: up SCATTER, down FOCUS (owner, 2026-12-18). Returns what stops it.
  */
 export function terrainWheel(on: EventTarget): () => void {
   let acc = 0
@@ -223,6 +226,12 @@ export function terrainWheel(on: EventTarget): () => void {
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
     // A mouse's notch is one slot, however many pixels it says; a trackpad's small deltas add up to one.
     acc = Math.abs(d) >= WHEEL_STEP ? Math.sign(d) * WHEEL_STEP : acc + d
+    // LAUNCH held: up picks SCATTER, down picks FOCUS (terrain/SwarmProfileChips.tsx), never the slot (which would end
+    // it). A pick, not a toggle, so a trackpad's momentum running on lands where it points, never on a random one.
+    if (useSwarm.getState().phase !== 'idle') {
+      if (Math.abs(acc) >= WHEEL_STEP) { useSwarmProfile.getState().choose(acc < 0 ? 'scatter' : 'focus'); acc = 0 }
+      return
+    }
     // The ghost at arm's length showing: the wheel moves it along the look. Air placing switched off (store/airSwitch.ts,
     // ghost 'hidden'), it never touches the distance: it picks slots, as it does when the look meets a block.
     const air = useAirPlace.getState()
@@ -1377,6 +1386,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
         <SmashPreviewLabel />
         <SwarmTuningPanel />
+        <SwarmProfileChips />
         {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
         <SmashConfirm />
 

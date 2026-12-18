@@ -34,9 +34,10 @@
  * Reduced motion: no sweep (P1 = P0 + 2 F), no approach jitter, no wobble, no
  * roll, no correction.
  *
- * The packed layout (PATH_FLOATS per missile, five vec4s, one row of the
+ * The packed layout (PATH_FLOATS per missile, six vec4s, one row of the
  * scene's data texture): P0 and the launch time; P1 and t_f; P2 and the seed;
- * P3 and the side; the correction vector and the wobble amplitude.
+ * P3 and the side; the correction vector and the wobble amplitude; the dash's
+ * end and its time (setDash: P3 and 0 until a missile flies on).
  *
  * Pure: no store, no three.
  */
@@ -82,7 +83,7 @@ export const JINK_SHARE = 0.05
 export const JINK_MAX = 1.25
 
 /** Floats a missile's path takes in the data texture: five vec4s. */
-export const PATH_FLOATS = 20
+export const PATH_FLOATS = 24
 /** A sweep's length, clamped (DESIGN §2.2). */
 export const SWEEP_MIN = 3
 export const SWEEP_MAX = 12
@@ -162,8 +163,33 @@ export function planFlight(out: Float32Array, at: number, o: { p0: readonly numb
     }
   }
   const seed01 = (o.seed % 100003) / 100003
-  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble], at)
+  out.set([p0[0], p0[1], p0[2], o.launchS, p1[0], p1[1], p1[2], tf, p2[0], p2[1], p2[2], seed01, p3[0], p3[1], p3[2], o.side, jink[0], jink[1], jink[2], wobble, p3[0], p3[1], p3[2], 0], at)
   return tf
+}
+
+/** The longest a missile's dash on past its target may take, s: flown on far, it goes faster rather than late. */
+export const DASH_MAX_S = 0.15
+
+/**
+ * How long a missile takes to fly on `distance` cells past the end of its curve (owner, 2026-12-18, the fly-on): at the
+ * speed it arrives with (the curve's end, 3 |P3 - P2| x exponent / t_f, cells a second), no longer than DASH_MAX_S.
+ */
+export function dashTime(p: Float32Array, at: number, distance: number, exponent: number = DEFAULT_TUNING.exponent): number {
+  if (!(distance > 0)) return 0
+  const tf = Math.max(1e-3, p[at + 7])
+  const end = 3 * Math.hypot(p[at + 12] - p[at + 8], p[at + 13] - p[at + 9], p[at + 14] - p[at + 10]) * exponent / tf
+  return Math.min(DASH_MAX_S, distance / Math.max(1e-3, end))
+}
+
+/** A dash past the curve's end: straight on from P3 to `to` over `ext` s, the impact there at its end (scene/SwarmFx.tsx). */
+export function setDash(p: Float32Array, at: number, to: readonly number[], ext: number): void {
+  p[at + 20] = to[0]; p[at + 21] = to[1]; p[at + 22] = to[2]; p[at + 23] = Math.max(0, ext)
+}
+
+/** Where the missile strikes: the dash's end (P3 itself until it flies on). */
+export function impactOf(p: Float32Array, at: number, out: number[]): number[] {
+  out[0] = p[at + 20]; out[1] = p[at + 21]; out[2] = p[at + 22]
+  return out
 }
 
 /** A random vector square to the unit `dir`, of length `len`. */

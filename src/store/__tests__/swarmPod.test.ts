@@ -54,7 +54,7 @@ import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, 
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
-import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
+import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
 import * as sound from '../../lib/swarm/swarmSound'
@@ -66,7 +66,7 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
-import { PATH_FLOATS } from '../../lib/swarm/swarmFlight'
+import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
@@ -579,7 +579,8 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     await openWithPod(10)
     const s = terrainSession!
     setSwarmGrantForTest(true)
-    const before = pendingOps()
+    // Every change recorded takes a sequence number (useTerrain.ts recordMany), folded into a layer or still pending.
+    const before = s.nextSeq
     const wall = wallAt(4)
     expect(wall.length).toBeGreaterThan(0)
     const g = aimDownAt(12, 12)
@@ -591,7 +592,7 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
     vi.useRealTimers()
     // Struck, and recorded on the device like any strike (owner, 2026-12-17: a refresh must keep the craters) ...
     expect(s.world.blockCs(...g)).toBe(EMPTY)
-    expect(pendingOps()).toBeGreaterThan(before + wall.length)
+    expect(s.nextSeq).toBeGreaterThan(before + wall.length)
     // ... destroyed (never read as mined), and nothing in MINING.
     expect((await destroyedIn(s.world.slotAtCs(...g)!.key)).has(s.world.locate(...g).cell)).toBe(true)
     expect(counter('missiles')).toBe(0)
@@ -1100,5 +1101,57 @@ describe('a volley at flat ground, counted', () => {
     expect(t.why.protected + t.why.locked + t.why.range + t.why.other).toBe(0)
     expect(t.cleared).toBe(before - solidNow())
     expect(perMissile(t)).toBeGreaterThan(1)
+  })
+})
+
+describe('the fly-on (owner, 2026-12-18: "add the longer 16 block flight")', () => {
+  it('flies on through open space to the first block within its reach, a protected one included; past its reach, nothing', () => {
+    // Ground at y <= 0; open above.
+    const read = (_x: number, y: number, _z: number): number => (y <= 0 ? 1 : 0)
+    const down = [0, -1, 0]
+    const on = flyOn(read, [0.5, 10.5, 0.5], down, 16)
+    expect(on?.cell).toEqual([0, 0, 0])
+    expect(on!.distance).toBeGreaterThan(9)
+    expect(on!.distance).toBeLessThan(11)
+    expect(flyOn(read, [0.5, 10.5, 0.5], down, 3)).toBeNull()
+    expect(flyOn(read, [0.5, 10.5, 0.5], down, 0)).toBeNull()
+  })
+
+  it('a missile whose cell is gone flies on 16 by default, its dash drawn to where it strikes; at 3 it clears nothing', async () => {
+    for (const reach of [16, 3]) {
+      await openWithPod(10)
+      setSwarmGrantForTest(true)
+      useSwarmTuning.getState().set({ scatter: 0, flyOn: reach })
+      flatGround(12)
+      resetSwarmStats()
+      const g = aimDownAt(12, 12)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      try {
+        expect(launchOne()).toBe(true)
+        // In flight, the ground under its target dug out 8 deep round it: the floor at y 4.
+        const s = terrainSession!
+        for (let y = 5; y <= 12; y++) for (let z = g[2] - 7; z <= g[2] + 7; z++) for (let x = g[0] - 7; x <= g[0] + 7; x++) s.world.setCs(x, y, z, EMPTY)
+        vi.advanceTimersByTime(3000)
+        flushStrikes()
+      } finally { vi.useRealTimers() }
+      const t = useSwarmStats.getState().session
+      expect(t.landed).toBe(1)
+      if (reach === 16) {
+        expect(t.zero).toBe(0)
+        expect(t.cleared).toBeGreaterThan(10)
+        // Drawn on to the pit's floor, quickly: the flash where it struck.
+        const ext = swarmPool.paths[23]
+        expect(ext).toBeGreaterThan(0)
+        expect(ext).toBeLessThanOrEqual(DASH_MAX_S + 1e-6)
+        expect(swarmPool.paths[21]).toBeLessThan(6)
+        expect(swarmPool.cleared[0]).toBe(t.cleared)
+      } else {
+        expect(t.zero).toBe(1)
+        expect(t.why.empty).toBe(1)
+        expect(swarmPool.paths[23]).toBe(0)
+      }
+      resetSwarmForTest()
+      useSwarmTuning.getState().reset()
+    }
   })
 })

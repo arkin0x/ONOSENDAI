@@ -21,7 +21,9 @@
  * block (swarmRules.ts scatterOffset, MISSILE_SCATTER), and it strikes the
  * first block on the ray from the eye through that point; with none it bursts
  * in the air, spent, writing nothing. At its flight time it strikes: if its
- * cell is already gone it flies on up to OVERSHOOT_CELLS to the next block,
+ * cell is already gone it flies on through the open space, up to FLY_ON_CELLS
+ * (flyOnNow on a preview), to the next block, drawn as a short straight dash
+ * (swarmFlight.ts setDash, DASH_MAX_S at most),
  * else bursts. A strike is planned as it lands (its blast, salvage once a missile, the cells strikes still waiting
  * for the batch will take counted as gone) and written through
  * store/useTerrain.ts strike, strikes within STRIKE_COALESCE_MS sharing one
@@ -50,10 +52,10 @@ import { terrainCursor } from '../lib/terrain/terrainCursor'
 import { raycast, aimTest } from '../lib/terrain/raycast'
 import { solid as isSolid } from '../lib/terrain/blocks'
 import { makeDrop, type Drop } from '../lib/terrain/quarry'
-import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
+import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
 import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
-import { PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../lib/swarm/swarmFlight'
-import { panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
+import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, type Vec3 } from '../lib/swarm/swarmFlight'
+import { flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
@@ -349,19 +351,63 @@ function panOf(p: readonly number[], eye: readonly number[], f: ReturnType<typeo
 
 const arrivalDir = [0, 0, 0]
 
-/** A missile arrives: its strike, planned now, or a burst in the air. */
+/**
+ * Where a missile flies on to from `from` (the drawn frame: a cell spans d to d + 1) along `dir`, through the open space
+ * (the cells strikes waiting for the batch will take counted as gone), within `reach` cells: the first block it meets,
+ * a protected one included (where it bursts), and how far that is; or null.
+ */
+export function flyOn(read: (x: number, y: number, z: number) => number, from: readonly number[], dir: readonly number[], reach: number): { cell: [number, number, number]; distance: number } | null {
+  if (!(reach > 0)) return null
+  const on = raycast([from[0] - 0.5, from[1] - 0.5, from[2] - 0.5], [dir[0], dir[1], dir[2]], reach, aimTest(read, true))
+  return on ? { cell: [on.cell[0], on.cell[1], on.cell[2]], distance: on.distance } : null
+}
+
+/**
+ * A missile arrives at the end of its curve. Its cell still there: it strikes now. Gone (to an earlier missile, or one
+ * waiting for the batch): it flies on (flyOn, up to flyOnNow cells) and strikes there at the end of a short dash, the
+ * path drawn on to it (swarmFlight.ts setDash); nothing that far: a burst in the air.
+ */
 function arrive(slot: number): void {
   const f = swarmPool.flights[slot]
-  const at = swarmPool.paths.subarray(slot * PATH_FLOATS + 12, slot * PATH_FLOATS + 15)
-  const point: Vec3 = [at[0], at[1], at[2]]
+  const at = slot * PATH_FLOATS
+  const point: Vec3 = [swarmPool.paths[at + 12], swarmPool.paths[at + 13], swarmPool.paths[at + 14]]
   const s = terrainSession
   const same = !!s && f.field === s && f.me === useCyberspace.getState().identity.pubkey
   let cell = f.cell
   if (same && cell && readLeft(s)(cell[0], cell[1], cell[2]) <= 0) {
-    // Its cell went to an earlier missile (or one waiting for the batch): on along its approach to the next block, or a burst.
-    arrival(swarmPool.paths, slot * PATH_FLOATS, arrivalDir)
-    const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [arrivalDir[0], arrivalDir[1], arrivalDir[2]], OVERSHOOT_CELLS, aimTest(readLeft(s), true))
-    cell = on ? [on.cell[0], on.cell[1], on.cell[2]] : null
+    arrival(swarmPool.paths, at, arrivalDir)
+    const on = flyOn(readLeft(s), point, arrivalDir, flyOnNow())
+    cell = on ? on.cell : null
+    if (on && on.distance > 0) {
+      // Drawn on to where it strikes, at the speed it arrives with, no longer than DASH_MAX_S; the strike at its end.
+      const to = [point[0] + arrivalDir[0] * on.distance, point[1] + arrivalDir[1] * on.distance, point[2] + arrivalDir[2] * on.distance]
+      const ext = dashTime(swarmPool.paths, at, on.distance, tuningNow().exponent)
+      setDash(swarmPool.paths, at, to, ext)
+      swarmPool.version++
+      f.hitAt += ext * 1000
+      f.cell = cell
+      f.timer = setTimeout(() => { f.timer = null; land(slot, flyOnNow() - on.distance) }, ext * 1000)
+      return
+    }
+  }
+  f.cell = cell
+  land(slot, 0)
+}
+
+/** A missile strikes where it ends (its dash's end, or its curve's): planned now; `reach` more cells to fly on if its cell went meanwhile. */
+function land(slot: number, reach: number): void {
+  const f = swarmPool.flights[slot]
+  const at = slot * PATH_FLOATS
+  const point = impactOf(swarmPool.paths, at, [0, 0, 0]) as Vec3
+  const s = terrainSession
+  const same = !!s && f.field === s && f.me === useCyberspace.getState().identity.pubkey
+  let cell = f.cell
+  // Its cell taken during the dash (rare): on again, within what is left of the reach, its flash where it ends.
+  if (same && cell && readLeft(s)(cell[0], cell[1], cell[2]) <= 0) {
+    arrival(swarmPool.paths, at, arrivalDir)
+    const on = flyOn(readLeft(s), point, arrivalDir, reach)
+    cell = on ? on.cell : null
+    if (on) { setDash(swarmPool.paths, at, [point[0] + arrivalDir[0] * on.distance, point[1] + arrivalDir[1] * on.distance, point[2] + arrivalDir[2] * on.distance], swarmPool.paths[at + 23]); swarmPool.version++; impactOf(swarmPool.paths, at, point) }
   }
   const burst = !same || !cell
   sound.impact(burst, impactPan(point))

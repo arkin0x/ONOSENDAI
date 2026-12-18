@@ -22474,7 +22474,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
    production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
-.swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
+.swarm-tune { position: fixed; left: 12px; top: 160px; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
 /* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
 .swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
 .swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }

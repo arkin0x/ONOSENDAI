@@ -143,7 +143,7 @@ const PATH_GLSL = /* glsl */ `
   uniform float uExp;
   uniform float uGrowth;
   uniform float uThin;
-  struct Path { vec4 a; vec4 b; vec4 c; vec4 d; vec4 e; };
+  struct Path { vec4 a; vec4 b; vec4 c; vec4 d; vec4 e; vec4 f; };
   Path pathOf(int i) {
     Path p;
     p.a = texelFetch(uPaths, ivec2(0, i), 0);
@@ -151,6 +151,7 @@ const PATH_GLSL = /* glsl */ `
     p.c = texelFetch(uPaths, ivec2(2, i), 0);
     p.d = texelFetch(uPaths, ivec2(3, i), 0);
     p.e = texelFetch(uPaths, ivec2(4, i), 0);
+    p.f = texelFetch(uPaths, ivec2(5, i), 0);
     return p;
   }
   // The curve at u, with the late correction (lib/swarm/swarmFlight.ts pathPoint) and the wobble that grows mid-flight.
@@ -168,6 +169,13 @@ const PATH_GLSL = /* glsl */ `
     return q;
   }
   float uAt(Path p, float t) { return pow(clamp(t / max(p.b.w, 1e-3), 0.0, 1.0), uExp); }
+  // The flight's end: the curve's (t_f), or past it the dash's (a missile flying on, lib/swarm/swarmFlight.ts setDash).
+  float endOf(Path p) { return p.b.w + p.f.w; }
+  // Where the missile is t s after launch: on the curve, then straight on along the dash.
+  vec3 posAt(Path p, float t) {
+    if (t <= p.b.w || p.f.w <= 0.0) return pathPos(p, uAt(p, t));
+    return mix(p.d.xyz, p.f.xyz, clamp((t - p.b.w) / p.f.w, 0.0, 1.0));
+  }
   float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 `
 
@@ -184,13 +192,14 @@ const BODY_VERTEX = /* glsl */ `
   void main() {
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
-    if (tf <= 0.0 || t < 0.0 || t >= tf) { ${OFF} return; }
+    if (tf <= 0.0 || t < 0.0 || t >= endOf(p)) { ${OFF} return; }
     float u = uAt(p, t);
-    vec3 at = pathPos(p, u);
+    bool dash = t > tf;
+    vec3 at = posAt(p, t);
     // Out of the pack behind your shoulder: unseen for its first cell, grown in over the next, so it never fills the view.
     float out0 = smoothstep(1.0, 2.2, distance(at, p.a.xyz));
     if (out0 <= 0.0) { ${OFF} return; }
-    vec3 fwd = normalize(pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01)) + vec3(0.0, 0.0, 1e-5));
+    vec3 fwd = normalize((dash ? p.f.xyz - p.d.xyz : pathPos(p, min(1.0, u + 0.01)) - pathPos(p, max(0.0, u - 0.01))) + vec3(0.0, 0.0, 1e-5));
     vec3 side = normalize(cross(fwd, abs(fwd.y) < 0.95 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
     vec3 up = cross(side, fwd);
     float r = uRoll * (p.c.w * 6.2832 + t * 9.0 * p.d.w);
@@ -249,15 +258,16 @@ const RIBBON_VERTEX = /* glsl */ `
   void main() {
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
-    if (tf <= 0.0 || t < 0.0 || t - tf > uLen) { ${OFF} return; }
+    float te = endOf(p);
+    if (tf <= 0.0 || t < 0.0 || t - te > uLen) { ${OFF} return; }
     // Self-protection thins the smoke to every other missile.
     if (uSmoke > 0.5 && uThin > 0.5 && mod(aSlot, 2.0) > 0.5) { ${OFF} return; }
-    float head = min(t, tf);
+    float head = min(t, te);
     float tau = clamp(t - aS * uLen, 0.0, head);
     float age = t - tau;
-    vec3 q = pathPos(p, uAt(p, tau));
-    vec3 q0 = pathPos(p, uAt(p, max(0.0, tau - 0.03)));
-    vec3 q1 = pathPos(p, uAt(p, min(head, tau + 0.03)));
+    vec3 q = posAt(p, tau);
+    vec3 q0 = posAt(p, max(0.0, tau - 0.03));
+    vec3 q1 = posAt(p, min(head, tau + 0.03));
     float cell = length(modelViewMatrix[0].xyz);
     float width = uWidth;
     if (uSmoke > 0.5) {
@@ -372,11 +382,11 @@ const FLASH_VERTEX = /* glsl */ `
   void main() {
     Path p = pathOf(int(aSlot));
     float t = uNow - p.a.w, tf = p.b.w;
-    float since = aKind > 0.5 ? t - tf : t;
+    float since = aKind > 0.5 ? t - endOf(p) : t;
     float dur = aKind > 0.5 ? ${IMPACT_FLASH_S.toFixed(2)} : 0.14;
     if (tf <= 0.0 || since < 0.0 || since > dur) { ${OFF} return; }
     // The puff a little out of the pack (never on your shoulder, in your face); the flash at the hit.
-    vec3 at = aKind > 0.5 ? p.d.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
+    vec3 at = aKind > 0.5 ? p.f.xyz : p.a.xyz + normalize(p.b.xyz - p.a.xyz + vec3(1e-4)) * 1.6;
     // The impact flash and its white core grow with the blocks its strike cleared (flashShare, flashRadius).
     float r6 = pow(clamp(aCleared / ${BLAST_SHAPE.length.toFixed(1)}, 0.0, 1.0), 1.0 / 3.0);
     float rad = max(${FLASH_MIN_RADIUS.toFixed(2)}, ${FLASH_FULL_RADIUS.toFixed(2)} * r6);
@@ -650,7 +660,7 @@ export function SwarmFx({ axes }: { axes: ViewAxes }): JSX.Element {
       for (let i = 0; i < budget.pool; i++) RA[i * 2 + 1] = swarmPool.cleared[i]
       ra.needsUpdate = true
       for (let i = 0; i < swarmPool.size; i++) {
-        const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + AFTER_S
+        const end = swarmPool.paths[i * PATH_FLOATS + 3] + swarmPool.paths[i * PATH_FLOATS + 7] + swarmPool.paths[i * PATH_FLOATS + 23] + AFTER_S
         if (end > sn.until) sn.until = end
       }
     }

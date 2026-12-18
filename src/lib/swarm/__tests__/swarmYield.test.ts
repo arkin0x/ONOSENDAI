@@ -3,8 +3,9 @@
  * missiles do nothing"). The test field of the store's tests is one chunk, 32 cells deep, and a volley digs through it
  * in about 100 missiles, so this one runs the swarm's own pure parts on ground with no floor and no edge, as
  * store/useSwarm.ts runs them: launchOne's aim (the reticle's face, scattered, then the first block along the ray from
- * the eye, read as written), planFlight's path and flight time, arrive's overshoot along the arrival direction against
- * the blocks left (the cells strikes waiting for the batch will take counted as gone), planStrike, and the batch
+ * the eye, read as written), planFlight's path and flight time, arrive's fly-on along the arrival direction against
+ * the blocks left (the cells strikes waiting for the batch will take counted as gone) with its dash (dashTime) before
+ * the strike, land's planStrike, and the batch
  * written at most every STRIKE_COALESCE_MS. Twenty a second; a beat with nothing under the reticle launches nothing.
  * Every cell is in range and writable (flat surveyed ground of one kind, no one else's blocks).
  *
@@ -13,8 +14,8 @@
 
 import { appendFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_TUNING, PATH_FLOATS, arrival, frameOf, launcherAt, planFlight, type Vec3 } from '../swarmFlight'
-import { LAUNCH_EVERY_MS, LAUNCH_RANGE, MISSILE_SCATTER, OVERSHOOT_CELLS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../swarmRules'
+import { DEFAULT_TUNING, PATH_FLOATS, arrival, dashTime, frameOf, launcherAt, planFlight, type Vec3 } from '../swarmFlight'
+import { LAUNCH_EVERY_MS, FLY_ON_CELLS, LAUNCH_RANGE, MISSILE_SCATTER, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../swarmRules'
 import { emptyTally, perMissile, withFired, withLanded, type StrikeTally } from '../swarmStats'
 import { aimTest, raycast } from '../../terrain/raycast'
 
@@ -31,7 +32,7 @@ const STANCES: readonly Stance[] = [
 ]
 
 /** A volley of `missiles` at flat ground (its top at y 0, solid all the way down) from `stance` at `scatter`. */
-function volley(scatter: number, stance: Stance, missiles = 400, barrage = 0): StrikeTally {
+function volley(scatter: number, stance: Stance, missiles = 400, reach = FLY_ON_CELLS, barrage = 0): StrikeTally {
   const gone = new Set<string>()
   const claimed = new Set<string>()
   const world = (x: number, y: number, z: number): number => (y <= 0 && !gone.has(key(x, y, z)) ? GROUND : 0)
@@ -101,12 +102,12 @@ function volley(scatter: number, stance: Stance, missiles = 400, barrage = 0): S
     const path = new Float32Array(PATH_FLOATS)
     const tf = planFlight(path, 0, { p0, p3, frame, side: from, launchS: now / 1000, seed, reduced: false, tuning: DEFAULT_TUNING })
     tally = withFired(tally)
-    later(now + tf * 1000, () => {
-      const point = [path[12], path[13], path[14]]
-      let c = cell
-      if (c && left(c[0], c[1], c[2]) <= 0) {
+    // useSwarm.ts land: the strike where the missile ends, again on if its cell went during the dash.
+    const land = (c0: Vec3, from: number[], left0: number): void => {
+      let c: Vec3 | null = c0
+      if (left(c[0], c[1], c[2]) <= 0) {
         const d = arrival(path, 0, [0, 0, 0])
-        const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [d[0], d[1], d[2]], OVERSHOOT_CELLS, aimTest(left, true))
+        const on = left0 > 0 ? raycast([from[0] - 0.5, from[1] - 0.5, from[2] - 0.5], [d[0], d[1], d[2]], left0, aimTest(left, true)) : null
         c = on ? [on.cell[0], on.cell[1], on.cell[2]] : null
       }
       if (!c) { tally = withLanded(tally, 0, 'empty'); return }
@@ -117,6 +118,22 @@ function volley(scatter: number, stance: Stance, missiles = 400, barrage = 0): S
       const wait = lastFlush + STRIKE_COALESCE_MS - now
       if (wait <= 0) flush()
       else { flushSet = true; later(now + wait, flush) }
+    }
+    // useSwarm.ts arrive: its cell there, it strikes; gone, it flies on and strikes at the end of its dash.
+    later(now + tf * 1000, () => {
+      const point = [path[12], path[13], path[14]]
+      if (cell && left(cell[0], cell[1], cell[2]) <= 0) {
+        const d = arrival(path, 0, [0, 0, 0])
+        const on = raycast([point[0] - 0.5, point[1] - 0.5, point[2] - 0.5], [d[0], d[1], d[2]], reach, aimTest(left, true))
+        if (!on) { tally = withLanded(tally, 0, 'empty'); return }
+        const to = [point[0] + d[0] * on.distance, point[1] + d[1] * on.distance, point[2] + d[2] * on.distance]
+        const ext = dashTime(path, 0, on.distance, DEFAULT_TUNING.exponent)
+        const c: Vec3 = [on.cell[0], on.cell[1], on.cell[2]]
+        later(now + ext * 1000, () => land(c, to, reach - on.distance))
+        return
+      }
+      if (!cell) { tally = withLanded(tally, 0, 'empty'); return }
+      land(cell, point, 0)
     })
   }
   // As the store's tests drive it: a launch, then the timers up to the next beat; the last flights after.
@@ -133,23 +150,37 @@ function volley(scatter: number, stance: Stance, missiles = 400, barrage = 0): S
 describe('a 400-missile volley at flat ground (the yield)', () => {
   const out = process.env.SWARM_YIELD_REPORT
   const scatters = out ? [2, MISSILE_SCATTER, 6, 8] : [MISSILE_SCATTER]
+  const reaches = out ? [3, FLY_ON_CELLS] : [FLY_ON_CELLS]
   for (const stance of out ? STANCES : STANCES.slice(0, 1)) {
-    for (const scatter of scatters) {
-      it(`${stance.name}, scatter ${scatter}: all 400 land and are counted, every zero with its reason`, () => {
-        const t = volley(scatter, stance)
-        expect(t.fired).toBe(400)
-        expect(t.landed).toBe(400)
-        expect(Object.values(t.why).reduce((n, k) => n + k, 0)).toBe(t.zero)
-        expect(t.zero).toBeLessThanOrEqual(t.weak)
-        // Flat ground, nothing protected, nothing out of range: a missile that clears nothing found its cell gone.
-        expect(t.why.protected + t.why.locked + t.why.range + t.why.other).toBe(0)
-        expect(perMissile(t)).toBeGreaterThan(1)
-        if (out) {
-          appendFileSync(out, `${stance.name}\tscatter ${scatter}\tfired ${t.fired}\tzero ${t.zero}\tunder5 ${t.weak}\tavg ${perMissile(t).toFixed(2)}\tcleared ${t.cleared}\twhy ${JSON.stringify(t.why)}\n`)
-        }
-      })
+    for (const reach of reaches) {
+      for (const scatter of scatters) {
+        it(`${stance.name}, fly on ${reach}, scatter ${scatter}: every missile fired lands and is counted, every zero with its reason`, () => {
+          // Held at one aim, a volley that flies on far tunnels along the aim past LAUNCH_RANGE, and then nothing under the
+          // reticle launches (as in play): fewer than 400 may go.
+          const t = volley(scatter, stance, 400, reach)
+          const first = volley(scatter, stance, 200, reach)
+          expect(first.fired).toBe(200)
+          expect(t.fired).toBeGreaterThanOrEqual(200)
+          expect(t.landed).toBe(t.fired)
+          expect(Object.values(t.why).reduce((n, k) => n + k, 0)).toBe(t.zero)
+          expect(t.zero).toBeLessThanOrEqual(t.weak)
+          // Flat ground, nothing protected, nothing out of range: a missile that clears nothing found its cell gone.
+          expect(t.why.protected + t.why.locked + t.why.range + t.why.other).toBe(0)
+          expect(perMissile(t)).toBeGreaterThan(1)
+          if (out) {
+            appendFileSync(out, `${stance.name}\tfly on ${reach}\tscatter ${scatter}\tfired ${t.fired}\tzero ${t.zero}\tunder5 ${t.weak}\tavg ${perMissile(t).toFixed(2)}\tcleared ${t.cleared}\tfirst200 zero ${first.zero} under5 ${first.weak} avg ${perMissile(first).toFixed(2)}\n`)
+          }
+        })
+      }
     }
   }
+
+  it('flying on 16 cells leaves fewer of 200 missiles clearing nothing than 3 did', () => {
+    const three = volley(MISSILE_SCATTER, STANCES[0], 200, 3)
+    const sixteen = volley(MISSILE_SCATTER, STANCES[0], 200, 16)
+    expect(sixteen.zero).toBeLessThan(three.zero)
+    expect(perMissile(sixteen)).toBeGreaterThan(perMissile(three))
+  })
 
   it('the same volley, the same numbers', () => {
     expect(volley(MISSILE_SCATTER, STANCES[1], 60)).toEqual(volley(MISSILE_SCATTER, STANCES[1], 60))

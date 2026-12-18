@@ -53,8 +53,12 @@ export const RARE_ALWAYS_LOOSE = true
 export const LAUNCH_RANGE = 80
 /** Strikes into the field within this long of the last write share one write and one remesh per chunk, ms (DESIGN §2.4). */
 export const STRIKE_COALESCE_MS = 150
-/** A missile whose cell is gone when it arrives flies on this many cells to the next block, else bursts in the air (DESIGN §2.2). */
-export const OVERSHOOT_CELLS = 3
+/**
+ * A missile whose cell is gone when it arrives flies on through the open space along its way, up to this many cells,
+ * to the next block, else bursts in the air (DESIGN §2.2; owner, 2026-12-18: "add the longer 16 block flight", was 3).
+ * Tunable on a preview (lib/swarm/swarmTuning.ts flyOnNow).
+ */
+export const FLY_ON_CELLS = 16
 /* ---- end of the owner's tuning ---- */
 
 /** The rare band, Voidpearl to Genesis shard (DECK-0009 §3.9): never Glowcore (decision 5 B, not C). */

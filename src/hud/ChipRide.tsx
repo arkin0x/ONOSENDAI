@@ -25,6 +25,7 @@
 import { useRef } from 'react'
 import type { MouseEvent } from 'react'
 import { useHyperspace } from '../store/useHyperspace'
+import { customModesApply } from '../store/modeOrder'
 import { PayTerms } from './ui/PayTerms'
 import { say } from '../newcomer/names'
 import { BoardButton, boardFromAnywhere, RideButton, RideHereButton, RideHosakaButton, RideReasons, useRideControls } from './HyperspacePanel'
@@ -66,6 +67,8 @@ export function ChipRide({ guardMs = OPEN_GUARD_MS, now = () => performance.now(
   }
   // A ride under way is the HYPERSPACE bar's to follow and cancel; here both ways stay dark meanwhile.
   const busy = c.progress !== null || c.hosakaRiding
+  // Past the tour the ride's plate follows it (hud/RideDock.tsx): nothing here to press until it lands.
+  if (busy && customModesApply()) return null
   const priced = c.quote.status !== 'hidden'
 
   return (

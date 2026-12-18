@@ -23,6 +23,7 @@ import { bigintBitLimit, movementCapabilityIssue, rideCapabilityIssue } from '..
  */
 
 import { create } from 'zustand'
+import { rideUnderWay } from './rideRun'
 import { destinationHeights, holdCloudDestinationKeys, holdDestinationCubes } from '../lib/destinationKeys'
 import { localKeyCeiling, regionKeyQuote } from '../lib/deployPlan'
 import { checkBoughtKey, wrongKeyMessage } from '../lib/regionKeyCheck'
@@ -6310,6 +6311,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // Looking at history: nothing here is a place you can move from. Your own VIEW is (hopHome): a hop from it goes to
     // the view's cursor and VIEW stays (owner, 2026-12-03).
     if (!hopHome(get())) return
+    // A ride under way, chained from a stop too (no boarding then): its proof is bound to this head, so nothing moves
+    // you until it lands (store/rideScreen.ts). The ride screen shows no way to move; this is the backstop.
+    if (rideUnderWay(get())) return
 
     // A held chain that met a chain on the relays waits for its answer: a
     // move now would only lengthen one side of a choice not yet made.

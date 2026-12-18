@@ -106,6 +106,7 @@ import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle }
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
+import { useRideNow } from '../store/rideScreen'
 import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof, shownPlan } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
@@ -486,7 +487,10 @@ export function TouchControls(): JSX.Element {
   const modeKey = (m: PadMode): { 'data-key'?: string } => { const k = modeInfo(m).key; return k ? { 'data-key': k } : {} }
   const opsUp = home || viewing || (building && !spectating)
 
-  const computing = proof.status === 'computing'
+  // Mid-ride (store/rideScreen.ts) the proof running is the ride's, HOSAKA's included: its CANCEL is the ride's plate's,
+  // two presses (hud/RideDock.tsx), so nothing here shows STOP for it; and nothing here moves you (HOP HERE, ROUTE).
+  const rideOn = useRideNow()
+  const computing = proof.status === 'computing' && !rideOn
   const armed = !(position.x === cursor.x && position.y === cursor.y && position.z === cursor.z)
   // RECALL's slot (arkinox, 2026-11-12; store/padMode.ts): WALK, dim, with
   // the cursor on your avatar and nothing under way, in HOP, VIEW (not over a
@@ -646,7 +650,7 @@ export function TouchControls(): JSX.Element {
   const cursorStays = !viewFollow.cursor && !building
   const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
   const recallInViewSlot = viewFromMain && !walking && !cursorHome
-  const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
+  const stopInView = !recallInViewSlot && ((computing || stopping || (!resting && !rideOn)) || (regionActive && regionGrown))
   const viewOnButton = (
     <button
       key="mode-view"
@@ -674,7 +678,7 @@ export function TouchControls(): JSX.Element {
   // instruction word anywhere). One signal picks between them (the last input, hooks/useFingerInput.ts), never a media
   // query, so an iPad with a trackpad shows the key and exactly one of the two always shows. Held, a bar along its foot fills over the hold (HOP_HOLD_MS, the panel's
   // own ease), as MAIN's SURVEY and SMASH fill theirs.
-  const hopInView = viewing && !building && !scanning && !spectating
+  const hopInView = viewing && !building && !scanning && !spectating && !rideOn
   // Lined up: the cursor off your avatar, or on it in the other plane (a plane switch: the view turned with P hops to
   // the plane it shows, store/useCyberspace.ts hopPlane).
   const hopArmed = useCyberspace(hopLinedUp)

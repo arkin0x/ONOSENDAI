@@ -45,6 +45,7 @@
  * SCAN for HOP. RECALL (or X) brings it home on demand.
  */
 
+import { rideUnderWay } from './rideRun'
 import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof, shownPlan } from './useCyberspace'
 import { dropViewReturns, useBuilder } from './useBuilder'
 import { copyLinedUp, useShards } from './useShards'
@@ -467,7 +468,7 @@ export function enterWalk(opts?: { noFall?: boolean }): void {
   const from = currentPadMode()
   if (from === 'walk') return
   const cs = useCyberspace.getState()
-  if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return
+  if (cs.spectate !== null || cs.exploreIndex !== null || rideUnderWay(cs)) return
   // From TERRAIN (which walks under WALK): TERRAIN ends first, and WALK goes back to TERRAIN, as it goes
   // back to any mode it was entered from (owner, 2026-11-30: it went back to HOP, which was not even on).
   if (from === 'terrain') {
@@ -571,7 +572,9 @@ export function recall(): void {
   const region = useRegion.getState()
   // A SCAN's HOSAKA purchase is not a move: RECALL leaves it to finish (store/useScan.ts).
   const cloudBusy = cs.cloud.status !== 'idle' && !scanBuying()
-  if (shownProof(cs).status === 'computing' || cloudBusy || shownPlan(cs) !== null) { cs.cancel(); return }
+  // A ride's work is not RECALL's (nor X's) to stop: the ride's plate has its own CANCEL, two presses (hud/RideDock.tsx).
+  const ride = rideUnderWay(cs)
+  if (!ride && (shownProof(cs).status === 'computing' || cloudBusy || shownPlan(cs) !== null)) { cs.cancel(); return }
   if (region.active && !regionAtOriginalSize(region)) { region.resetSize(); return }
   if (useBuilder.getState().active) { useBuilder.getState().toAvatar(); return }
   if (cs.viewing()) {
@@ -580,6 +583,7 @@ export function recall(): void {
     viewToAvatar()
     return
   }
+  if (ride) return
   cs.cancel()
 }
 

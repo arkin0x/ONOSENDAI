@@ -44,6 +44,7 @@
  * (hud/deploy/DeployCards.tsx), and Shift+Space is HOP HERE at once (Shift+Enter on the teaching list).
  */
 
+import { rideUnderWay } from '../store/rideRun'
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
@@ -619,7 +620,8 @@ export function useKeyboard(): void {
       // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
       // which are off in VIEW: nothing else in VIEW hears it.
       if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
-        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || modalUp()) return
+        // Mid-ride ROUTE is hidden (nothing moves you until the ride lands), and so is its key.
+        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || rideUnderWay(store) || modalUp()) return
         event.preventDefault()
         if (!event.repeat) toggleRoutePlan()
         return
@@ -859,10 +861,12 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        const idle = shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null
+        // A ride's work is the ride's own: X never cancels it (its plate's CANCEL takes two presses, hud/RideDock.tsx).
+        const ride = rideUnderWay(store)
+        const idle = ride || (shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null)
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
-        else store.cancel()
+        else if (!ride) store.cancel()
         return
       }
 

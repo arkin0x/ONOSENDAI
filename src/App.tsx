@@ -94,6 +94,8 @@ import { BrokenChainChip, BrokenChainModal } from './hud/BrokenChain'
 import { VersionChip } from './hud/VersionChip'
 import { startVersionGate, useVersionGate } from './lib/versionGate'
 import { HosakaPulse } from './hud/HosakaPulse'
+import { RideDock } from './hud/RideDock'
+import { useRideScreen } from './store/rideScreen'
 import { useOfferView } from './store/useOffer'
 import { useDiscovery } from './hooks/useDiscovery'
 import { Hud } from './hud/Hud'
@@ -468,7 +470,10 @@ export default function App(): JSX.Element {
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
-  const showPad = padOpen && !menuCrowded && !oldPadHeld
+  // Mid-ride past the tour the screen is MAIN's shell (hud/RideDock.tsx, store/rideScreen.ts): no old pad on the ride
+  // screen and no CONTROLS chip; VIEW over the ride draws VIEW's row as any VIEW does.
+  const rideScreen = useRideScreen()
+  const showPad = padOpen && !menuCrowded && !oldPadHeld && rideScreen !== 'home'
   // No HUD on (below), hidden or back for a moment: read by the scene tap, which then never folds the controls.
   const noHudOnRef = useRef(false)
 
@@ -749,7 +754,7 @@ export default function App(): JSX.Element {
           chat brings them back, and the chip sat over the bottom row's right
           end (owner, 2026-12-03: "a controls chip pops up in the right corner
           over things. That shouldn't be there"). */}
-      {!crowded && !padOpen && !offerUp && !modalUp && !chatHasColumn && (
+      {!crowded && !padOpen && !offerUp && !modalUp && !chatHasColumn && rideScreen === 'off' && (
         <button
           className="chip touchhint"
           onContextMenu={(e) => e.preventDefault()}
@@ -815,7 +820,10 @@ export default function App(): JSX.Element {
       <HopHoldPanel />
       <HosakaOffer hidden={crowded || secretOpen} />
       {/* While the panels are open the job is on screen in Cloud compute; the pulse is for when it is not. */}
-      {!showPanels && <HosakaPulse />}
+      {/* Mid-ride the ride's plate carries the HOSAKA mark instead. */}
+      {!showPanels && rideScreen === 'off' && <HosakaPulse />}
+      {/* The ride's plate and, on the ride screen, MAIN's bottom row (hud/RideDock.tsx). */}
+      <RideDock covered={menuCrowded || offerUp} />
       <CloudApproval />
       <InvoiceModal />
       <PaidModal />

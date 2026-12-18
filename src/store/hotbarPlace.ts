@@ -41,6 +41,7 @@ import { useInventory } from './useInventory'
 import { useBlueprints } from './useBlueprints'
 import { currentPadMode, enterTerrainMode, switchMode, type PadMode } from './padMode'
 import { pressView, useViewToggle } from './viewToggle'
+import { rideScreenOn } from './rideScreen'
 import { customModesApply } from './modeOrder'
 import { buildAt, buildPlane, placedCursor } from '../lib/buildCursor'
 import { useStash } from '../hud/stash'
@@ -227,7 +228,8 @@ export function backFromPlacing(where?: { at: Position; plane: Plane }): void {
     // spectate, a hyperspace transit, BUILD or SCAN again): left to it. Never a view over MAIN, whose cursor is the walker
     // (review of the placing PR).
     if (currentPadMode() === 'terrain' || useTerrain.getState().active || now.walking) return
-    if (now.spectate !== null || now.transit !== null || useBuilder.getState().active || currentPadMode() === 'scan') return
+    // Mid-ride past the tour VIEW is open over the ride (store/rideScreen.ts), so a placement from it comes back to it.
+    if (now.spectate !== null || (now.transit !== null && !rideScreenOn()) || useBuilder.getState().active || currentPadMode() === 'scan') return
     if (!now.viewing()) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
     if (useCyberspace.getState().viewing()) useViewToggle.setState({ fromMain: true, terrainFrom: r.terrainFrom })
   })
@@ -339,8 +341,10 @@ useBuilder.subscribe((b, prev) => {
   const plane = buildPlane(cs)
   queueMicrotask(() => {
     const now = useCyberspace.getState()
-    if (currentPadMode() !== 'hop' || now.spectate !== null || now.transit !== null) return
-    if (fromView) now.viewAt(at, plane, VIEW_FOCUS_LABEL)
+    // Mid-ride MAIN waits for the landing: VIEW over the ride comes back instead (store/rideScreen.ts).
+    const riding = rideScreenOn()
+    if (currentPadMode() !== 'hop' || now.spectate !== null || (now.transit !== null && !riding)) return
+    if (fromView || riding) { now.viewAt(at, plane, VIEW_FOCUS_LABEL); if (riding && useCyberspace.getState().viewing()) useViewToggle.setState({ fromMain: true, terrainFrom: null }) }
     else enterTerrainMode()
   })
 })

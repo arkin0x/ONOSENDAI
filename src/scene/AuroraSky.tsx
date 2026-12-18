@@ -30,7 +30,7 @@ import { useTutorial } from '../store/useTutorial'
 import { useMutes } from '../store/useMutes'
 import { auroraMuteKey } from '../lib/muteList'
 import {
-  BLACK, CHANGE_FADE_MS, ENTER_FADE_MS, HORIZON, cappedZenith, fadeAt, fadeDone, fadeToward, shimmerAt, type Fade, type Lin, type LinOut,
+  BLACK, HORIZON, cappedZenith, fadeAt, fadeDone, fadeToward, shimmerAt, skyFadeMs, type Fade, type Lin, type LinOut,
 } from '../lib/aurora/auroraSky'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 
@@ -38,8 +38,6 @@ import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 const RADIUS = 3000
 /** Drawn before everything. */
 const SKY_ORDER = -1_000_000
-/** How long after entering a room (or leaving a VIEW) what is found still fades in as the entering does, ms. */
-const ENTER_READ_MS = 8000
 /** After the camera has moved, as the sun. */
 const SKY_PRIORITY = 0.9
 
@@ -105,11 +103,9 @@ export function AuroraSky({ axes }: { axes: ViewAxes }): JSX.Element {
   const last = useRef<{ entered: number; room: string | null; viewing: boolean; acted: number; at: number }>({ entered, room, viewing, acted, at: -Infinity })
   const target: Lin = sky && !viewing && !tutorial ? cappedZenith(sky) : BLACK
   const now = performance.now()
-  const was = last.current
-  // Your own hand (yours placed, or picked up) is answered as quickly as a room entered: picked up, its sky is gone in 5 s.
-  const moved = was.entered !== entered || was.room !== room || was.viewing !== viewing || was.acted !== acted
-  const at = moved ? now : was.at
-  const ms = now - at < ENTER_READ_MS ? ENTER_FADE_MS : CHANGE_FADE_MS
+  // Your own Aurora placed or picked up is answered as quickly as a room entered; another's change never is
+  // (lib/aurora/auroraSky.ts skyFadeMs).
+  const { ms, at } = skyFadeMs(last.current, { entered, room, viewing, acted }, now)
   fade.current = fadeToward(fade.current, target, now, ms)
   last.current = { entered, room, viewing, acted, at }
 

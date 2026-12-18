@@ -160,6 +160,92 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
     expect(useAuroras.getState().acted).toBe(2)
   })
 
+  it('`acted` goes up in the very step that shows your own placing and your own pick-up, not before', async () => {
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush()
+    const steps: Array<{ acted: number; sky: string | null }> = []
+    const stop = useAuroras.subscribe((st, was) => { if (st.acted !== was.acted) steps.push({ acted: st.acted, sky: st.sky }) })
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    now += 1_000
+    await pickUpAurora()
+    await flush(); await flush()
+    stop()
+    // One step each, and each already carries its sky: yours on, then off.
+    expect(steps).toHaveLength(2)
+    expect(steps[0].acted).toBe(1)
+    expect(steps[0].sky).not.toBeNull()
+    expect(steps[1]).toEqual({ acted: 2, sky: null })
+  })
+
+  it('a signer that takes 20 s: nothing counts until it has signed, then the one step', async () => {
+    let sign: (() => void) | null = null
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: (t) => new Promise<NostrEvent>((res) => { sign = () => res(finalizeEvent(t, MY_SK) as NostrEvent) }) })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush()
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    now += 20_000
+    expect(useAuroras.getState().acted).toBe(0)
+    expect(useAuroras.getState().sky).toBeNull()
+    sign!()
+    await flush(); await flush()
+    expect(useAuroras.getState().acted).toBe(1)
+    expect(useAuroras.getState().sky).not.toBeNull()
+  })
+
+  it('a signer that refuses, and a placing in another room: no quick fade is owed', async () => {
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: async () => { throw new Error('refused') } })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush()
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    expect(useAuroras.getState().acted).toBe(0)
+    // Signed, but for a room you do not stand in (its key is another's).
+    const OTHER = '8'.repeat(64)
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, regionKey: async () => ({ key: KEY, lookupId: OTHER }) })
+    const there = { x: HEAD.x + 10n, y: HEAD.y + 4096n, z: HEAD.z }
+    placeAurora(there, 0, { x: there.x, y: there.y - 5n, z: there.z }, 1)
+    await flush(); await flush()
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(useAuroras.getState().acted).toBe(0)
+    // And a later read of this room (another's bag in) owes none either.
+    await evaluateNowForTest()
+    expect(useAuroras.getState().acted).toBe(0)
+  })
+
+  it('another\'s change right after your own act still waits its minute, and its step is not yours', async () => {
+    const s = nowS()
+    let bags = [bagOf(A_SK, '#ff0000', s - 100)]
+    let push: ((ev: NostrEvent) => void) | null = null
+    setAuroraDeps({ readBags: async () => bags, subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush(); await flush()
+    expect(useAuroras.getState().sky).toBe('#ff0000')
+    // Yours placed, then picked up: theirs is the sky again, and both steps were your hand's.
+    now += 1_000
+    placeAurora(HEAD, 0, HEAD, 1)
+    await flush(); await flush()
+    now += 1_000
+    await pickUpAurora()
+    await flush(); await flush()
+    expect(useAuroras.getState().acted).toBe(2)
+    expect(useAuroras.getState().sky).toBe('#ff0000')
+    // A second later they change colour: held, as any change of theirs inside their minute.
+    now += 1_000
+    const changed = bagOf(A_SK, '#00ff00', s - 100, nowS())
+    bags = [changed]
+    push!(changed)
+    await evaluateNowForTest()
+    expect(useAuroras.getState().sky).toBe('#ff0000')
+    expect(useAuroras.getState().acted).toBe(2)
+    now += 60_000
+    tickGateForTest()
+    expect(useAuroras.getState().sky).toBe('#00ff00')
+    // Not your hand: `acted` is as it was, so the sky takes a change's 60 s (lib/aurora/auroraSky.ts skyFadeMs).
+    expect(useAuroras.getState().acted).toBe(2)
+  })
+
   it('yours picked up from under another\'s: theirs is the sky at once', async () => {
     const s = nowS()
     const ba = bagOf(A_SK, '#ff0000', s - 100)

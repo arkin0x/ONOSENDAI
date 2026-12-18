@@ -707,10 +707,11 @@ export function enclosedEmpty(view: FinderView): Set<number> {
 }
 
 /**
- * The occupied cells the sheet's outside views cannot show: another block lies between them and every side of the box
- * but its underside. A build stands on the ground and no view looks up at it, so a block that shows only from below
- * is as hidden as one sealed in (the Aurora's Glowcore, at the centre of its bottom layer under the Auroric; owner,
- * 2026-12-18: "the aurora blueprint is missing the cutaway so you can't see the glowcore").
+ * The occupied cells with another block between them and every side of the box but its underside. The sheet draws
+ * the build from above, from -Z and from +X (and the isometric from that corner); nothing looks up at it. So a block
+ * that would show only from below is as hidden as one sealed in (the Aurora's Glowcore, at the centre of its bottom
+ * layer under the Auroric; owner, 2026-12-18: "the aurora blueprint is missing the cutaway so you can't see the
+ * glowcore"). The other three sides still count as showing a block, as they always have.
  */
 export function buriedCells(view: FinderView): Set<number> {
   const size = view.size

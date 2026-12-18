@@ -196,6 +196,26 @@ export function fadeToward(f: Fade | null, to: Lin, now: number, ms: number): Fa
   return { from, to, start: now, ms }
 }
 
+/** How long after entering a room (or leaving a VIEW) what is found still fades in as the entering does, ms. */
+export const ENTER_READ_MS = 8000
+
+/** What the sky's fade speed is read from: the room and view you are in, and the count of your own Aurora's changes shown. */
+export interface SkyMoment { entered: number; room: string | null; viewing: boolean; acted: number }
+
+/**
+ * How long the fade to a new sky takes at `now`, and since when the entering counts (kept for the next call).
+ * 5 s while a room was entered (or a VIEW left) within ENTER_READ_MS: its first read lands a moment after. 5 s for
+ * the one change that is your own Aurora's (placed, or picked up): `acted` goes up in the same step as that sky, so
+ * only that step is quick, however long your signer took. Anything else, another's change a second after yours
+ * included, takes a change's 60 s.
+ */
+export function skyFadeMs(was: SkyMoment & { at: number }, next: SkyMoment, now: number): { ms: number; at: number } {
+  const moved = was.entered !== next.entered || was.room !== next.room || was.viewing !== next.viewing
+  const at = moved ? now : was.at
+  const quick = now - at < ENTER_READ_MS || was.acted !== next.acted
+  return { ms: quick ? ENTER_FADE_MS : CHANGE_FADE_MS, at }
+}
+
 // ---- one change a minute (§8.8.10) ----
 
 /** What an Aurora shows, as the gate compares it: its colour, where it stands and when it was placed; null for none. */

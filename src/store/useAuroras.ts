@@ -68,7 +68,10 @@ interface AurorasState {
   seen: string | null
   /** Bumped each time you enter a room: the sky's fade there is 5 s, not 60. */
   entered: number
-  /** Bumped each time you place yours or pick it up: the sky answers your own hand in 5 s, as a room entered, not 60. */
+  /**
+   * Bumped in the same step as the sky that your own Aurora's placing or pick-up brings, in the room you stand in: that
+   * one fade is 5 s, as a room entered, not 60 (lib/aurora/auroraSky.ts skyFadeMs).
+   */
   acted: number
   /** Bumped on every change, your own entries' included. */
   version: number
@@ -232,6 +235,7 @@ function readRoomBags(lookupId: string): Promise<NostrEvent[]> {
 }
 
 function leaveRoom(): void {
+  ownActed = false
   if (current?.stop) { try { current.stop() } catch { /* gone */ } }
   current = null
   if (gateTimer !== null) clearTimeout(gateTimer)
@@ -325,17 +329,22 @@ async function evaluate(c: Current): Promise<void> {
     else if (owner === me) gate.set(owner, null, now)
     else gate.offer(owner, null, now)
   }
-  publish(c)
+  publish(c, true)
 }
 
-/** What the gate has applied, into the store; the next waiting change timed. */
-function publish(c: Current): void {
+/**
+ * What the gate has applied, into the store; the next waiting change timed. `read`: called by a read of the room (the
+ * one that carries your own placing or pick-up), not by the gate releasing a change that waited or by the chip.
+ */
+function publish(c: Current, read = false): void {
   if (current !== c) return
   const standing = gate.all().flatMap(([, a]) => (a ? [a] : []))
   const me = deps.me()
   const off = useAuroras.getState().off
   const seen = viewerSees(standing, me, mutesIn(c.lookupId), off)
-  bump({ standing, sky: seen?.color ?? null, seen: seen?.owner ?? null })
+  const byHand = read && ownActed
+  if (byHand) ownActed = false
+  bump({ standing, sky: seen?.color ?? null, seen: seen?.owner ?? null, ...(byHand ? { acted: useAuroras.getState().acted + 1 } : {}) })
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
   const due = gate.nextDue()
@@ -411,6 +420,8 @@ export function colorWaitMs(lookupId: string | null = current?.lookupId ?? null)
 }
 
 let writing = false
+/** Your own Aurora was placed or picked up in this room and the read that shows it is still to be published. */
+let ownActed = false
 
 /** Whether a write of yours is under way. */
 export function auroraBusy(): boolean { return writing }
@@ -419,7 +430,7 @@ export function auroraBusy(): boolean { return writing }
  * One new version of your entry in room `lookupId`, signed, kept here, then written into your bag of the room. A
  * write that fails puts the entry back as it was, so nothing you were told did not happen rides a later rewrite.
  */
-async function writeOwn(lookupId: string, key: Uint8Array, f: AuroraFields & { createdAt: number; out?: boolean }, changed: boolean): Promise<boolean> {
+async function writeOwn(lookupId: string, key: Uint8Array, f: AuroraFields & { createdAt: number; out?: boolean }, changed: boolean, byHand = false): Promise<boolean> {
   const me = deps.me()
   const prev = ownAuroraIn(me, lookupId)
   writing = true
@@ -428,7 +439,9 @@ async function writeOwn(lookupId: string, key: Uint8Array, f: AuroraFields & { c
     try { entry = await deps.sign(auroraTemplate(f)) } catch { sayHook('Your signer did not sign it.'); return false }
     if (entry.pubkey !== me || deps.me() !== me) return false
     setOwnAurora(me, lookupId, { entry, keyHex: bytesToHex(key), published: prev?.published ?? false, changedAt: changed ? deps.now() : prev?.changedAt ?? 0 })
-    if (current?.lookupId === lookupId) void evaluate(current)
+    // Signed, and in the room you stand in: the read that shows it is your own hand's (a slow signer changes nothing;
+    // a refused one, or another room, never gets here).
+    if (current?.lookupId === lookupId) { if (byHand) ownActed = true; void evaluate(current) }
     try {
       const r = await deps.write(entry, key, lookupId, { at: f.at, plane: f.plane })
       if (r.published) setOwnAurora(me, lookupId, { ...ownAuroraIn(me, lookupId)!, published: true })
@@ -436,7 +449,7 @@ async function writeOwn(lookupId: string, key: Uint8Array, f: AuroraFields & { c
       return true
     } catch (err) {
       setOwnAurora(me, lookupId, prev)
-      if (current?.lookupId === lookupId) void evaluate(current)
+      if (current?.lookupId === lookupId) { if (byHand) ownActed = true; void evaluate(current) }
       sayHook(err instanceof Error ? err.message : 'It could not be placed.')
       return false
     }
@@ -469,8 +482,7 @@ export function placeAurora(at: Position, plane: Plane, head: Position, held = I
     // The same entry re-used, its colour kept (or the colour you last picked), a new placement time.
     const was = ownAuroraIn(me, rk.lookupId)
     const color = (was && fieldsOf(was.entry)?.color) || lastColor(me)
-    bump({ acted: useAuroras.getState().acted + 1 })
-    await writeOwn(rk.lookupId, rk.key, placingFields(at, plane, color, Math.floor(deps.now() / 1000)), true)
+    await writeOwn(rk.lookupId, rk.key, placingFields(at, plane, color, Math.floor(deps.now() / 1000)), true, true)
   })()
   return null
 }
@@ -498,8 +510,7 @@ export async function pickUpAurora(lookupId: string | null = current?.lookupId ?
   const row = ownAuroraIn(me, lookupId)
   const f = row ? fieldsOf(row.entry) : null
   if (!row || !f || f.out) return false
-  bump({ acted: useAuroras.getState().acted + 1 })
-  return writeOwn(lookupId, hexToBytes(row.keyHex), pickUpFields(f, Math.floor(deps.now() / 1000)), false)
+  return writeOwn(lookupId, hexToBytes(row.keyHex), pickUpFields(f, Math.floor(deps.now() / 1000)), false, true)
 }
 
 // ---- the chip's own ----
@@ -563,6 +574,7 @@ export function resetAurorasForTest(): void {
   started = false
   entering = null
   writing = false
+  ownActed = false
   seenByRoom.clear()
   reading.clear()
   gate.clear()

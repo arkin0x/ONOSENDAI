@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  BLACK, CHANGE_GAP_MS, ChangeGate, HORIZON, LUMINANCE_CAP, SHIMMER, SHIMMER_PARTS, cappedZenith, fadeAt, fadeDone, fadeToward, hexToLin,
+  BLACK, CHANGE_FADE_MS, CHANGE_GAP_MS, ChangeGate, ENTER_FADE_MS, ENTER_READ_MS, HORIZON, LUMINANCE_CAP, SHIMMER, SHIMMER_PARTS, cappedZenith, fadeAt, fadeDone, fadeToward, hexToLin, skyFadeMs,
   luminance, mixOklab, shimmerAt, skyFactor, type Shown,
 } from '../auroraSky'
 
@@ -126,5 +126,24 @@ describe('one change a minute (§8.8.10)', () => {
       expect(into).toBe(out)
       expect([...into]).toEqual([...mixOklab(a, b, t)])
     }
+  })
+})
+
+describe('how fast the sky fades (skyFadeMs)', () => {
+  const M = { entered: 1, room: 'r', viewing: false, acted: 0 }
+  it('5 s while a room was just entered, 60 s for a change after that', () => {
+    const a = skyFadeMs({ ...M, entered: 0, at: -Infinity }, M, 1_000)
+    expect(a).toEqual({ ms: ENTER_FADE_MS, at: 1_000 })
+    expect(skyFadeMs({ ...M, at: 1_000 }, M, 1_000 + ENTER_READ_MS - 1).ms).toBe(ENTER_FADE_MS)
+    expect(skyFadeMs({ ...M, at: 1_000 }, M, 1_000 + ENTER_READ_MS).ms).toBe(CHANGE_FADE_MS)
+  })
+
+  it('your own placing or pick-up: 5 s, however long after the room was entered (a slow signer), and only that step', () => {
+    const was = { ...M, at: 1_000 }
+    const mine = skyFadeMs(was, { ...M, acted: 1 }, 500_000)
+    expect(mine.ms).toBe(ENTER_FADE_MS)
+    // It opens no window: the entering's time is kept, so the very next change is slow.
+    expect(mine.at).toBe(1_000)
+    expect(skyFadeMs({ ...M, acted: 1, at: mine.at }, { ...M, acted: 1 }, 500_500).ms).toBe(CHANGE_FADE_MS)
   })
 })

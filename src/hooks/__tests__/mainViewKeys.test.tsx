@@ -76,6 +76,7 @@ import { useBagOpen } from '../../terrain/bagOpen'
 import { postProof } from '../../lib/workers'
 import { setFlyStopper, useViewFly } from '../../lib/viewFly'
 import { useNudge } from '../../store/nudge'
+import { usePortalDraft } from '../../store/portalDraft'
 import { useSmashHold } from '../../terrain/smashHold'
 import { useChat } from '../../store/useChat'
 import { DOUBLE_PRESS_MS, resetDownPresses } from '../../store/downGravity'
@@ -896,6 +897,93 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
       press('KeyW')
       expect(S().cursor).not.toEqual(at)
       expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+    } finally {
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('a portal\'s SELECT step (the cursor picking where it leads) routes the keys as placing does (owner, 2026-12-18: "It should be consistent")', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    const axes = () => S().screenAxes ?? S().axes()
+    const KEYS = [['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'up'], ['KeyF', 'down'], ['KeyC', 'down']] as const
+    // What each key does to the cursor, a press and a held repeat, and to the camera.
+    const route = (): string[] => KEYS.map(([code, step]) => {
+      const from = { ...S().cursor }
+      const m = moveDirection(axes(), step)
+      press(code)
+      const one = S().cursor[m.axis] - from[m.axis]
+      fire('keydown', code, true)
+      const two = S().cursor[m.axis] - from[m.axis]
+      const f = fly()
+      fire('keyup', code)
+      return `${code} ${m.axis}${one}/${two} fly ${f.key},${f.strafe},${f.vert}`
+    })
+    try {
+      const placing = route()
+      const there = { ...S().cursor }
+      usePortalDraft.setState({ selecting: { at: there, plane: 0, cursor: there, buildStep: null, height: 4, heightAuto: false } } as never)
+      const selecting = route()
+      expect(selecting).toEqual(placing)
+      // A step and a repeat each, the camera flying nothing.
+      const cell = 1n << BigInt(S().scaleExp)
+      const w = moveDirection(axes(), 'away')
+      expect(placing[0]).toBe(`KeyW ${w.axis}${BigInt(w.dir) * cell}/${BigInt(w.dir) * 2n * cell} fly 0,0,0`)
+    } finally {
+      usePortalDraft.setState({ selecting: null } as never)
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('a shard lined up under a modal, a dialog or the bag: the keys move nothing behind it', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    const doc = document as unknown as { querySelector: (q: string) => unknown }
+    try {
+      const at = { ...S().cursor }
+      const off = registerEscape('modal', () => {})
+      press('KeyW')
+      off()
+      useTerrain.setState({ sheet: true })
+      press('KeyA')
+      useTerrain.setState({ sheet: false })
+      doc.querySelector = (q: string) => (q.includes('aria-modal') ? {} : null)
+      press('KeyR')
+      doc.querySelector = () => null
+      expect(S().cursor).toEqual(at)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      // Nothing over it: W moves it.
+      fire('keyup', 'KeyW')
+      press('KeyW')
+      expect(S().cursor).not.toEqual(at)
+    } finally {
+      doc.querySelector = () => null
+      useTerrain.setState({ sheet: false })
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+    }
+  })
+
+  it('placing ends while a stepping key is held: the key waits for its keyup, never flying mid-hold', () => {
+    inView()
+    useBuilder.setState({ active: true, quiet: true })
+    useShards.setState({ pending: { modelId: 'x' } as never })
+    try {
+      press('KeyW')
+      // Placed (or canceled) with W still down.
+      useShards.setState({ pending: null })
+      useBuilder.setState({ active: false, quiet: false })
+      const at = { ...S().cursor }
+      fire('keydown', 'KeyW', true)
+      expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
+      expect(S().cursor).toEqual(at)
+      fire('keyup', 'KeyW')
+      press('KeyW')
+      expect(fly().key).toBe(1)
     } finally {
       useShards.setState({ pending: null })
       useBuilder.setState({ active: false, quiet: false })

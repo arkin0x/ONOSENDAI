@@ -291,12 +291,6 @@ describe('the scene uses the lifted point for held aims only', () => {
     expect(LAYER).toContain('const lifted = aimPoint(e.clientX, e.clientY, true, surface.getBoundingClientRect().top)')
     expect(LAYER).toContain('placeViewCursor(held.position)')
     expect(LAYER).toContain('const p = aimPoint(g.x, g.y, on && g.aiming, top)')
-    // A mouse press never reaches the finger's gesture (no grid, no ghost, no aim): its click is told apart below.
-    expect(LAYER).toContain("if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); if (e.pointerType === 'mouse') viewTap.mouse.down(e.clientX, e.clientY, e.button); return }")
-  })
-
-  it('a mouse\'s click leaves its cell waiting for the page\'s tap, as a finger\'s tap does (owner, 2026-12-18)', () => {
-    expect(LAYER).toContain("if (!viewTap.mouse.up(e.clientX, e.clientY, e.button, e.type === 'pointercancel') || !viewClickNow()) return")
   })
 })
 

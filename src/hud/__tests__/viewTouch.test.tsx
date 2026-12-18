@@ -69,8 +69,14 @@ import { useScan } from '../../store/useScan'
 import { useWalk } from '../../store/useWalk'
 import { useNudge } from '../../store/nudge'
 import { setFingerInput } from '../../hooks/useFingerInput'
-import { placeViewCursor, shardTapMovesCursor, viewClickNow, viewDockNow, viewTouchNow } from '../../hooks/useViewTouch'
-import { takeViewTap, viewTap } from '../../lib/viewTap'
+import { placeViewCursor, shardTapMovesCursor, viewClickNow, viewDockNow, viewMouseDown, viewMouseUp, viewSceneTap, viewTouchNow } from '../../hooks/useViewTouch'
+import { tapPlaced } from '../../scene/WorldShards'
+import { clearShardOffer, useShardOffer } from '../shardOffer'
+import { useShards, type WorldItem } from '../../store/useShards'
+import { linkChatAndPad } from '../../store/usePad'
+import { useChat } from '../../store/useChat'
+import type { Position } from '../../lib/space'
+import { TAP_SLOP_PX, takeViewTap, viewTap } from '../../lib/viewTap'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { readFileSync } from 'node:fs'
 
@@ -351,11 +357,13 @@ describe('a tap puts the cursor there', () => {
     expect(shardTapMovesCursor(at)).toBe(false)
   })
 
-  it('a shard outside VIEW: the card as always', () => {
+  it('a seed (anything but a shard) with a mouse, or outside VIEW: the card as always', () => {
+    S().viewHere()
+    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+    S().clearFocus()
     setFingerInput(true)
     expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
-    setFingerInput(false)
-    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n }, true)).toBe(false)
   })
 
   it('empty space or a block: the cell the scene worked out, placed once no shard claimed the click', () => {
@@ -379,43 +387,96 @@ describe('a tap puts the cursor there', () => {
 })
 
 describe('a mouse\'s click in VIEW puts the cursor there, as a tap does (owner, 2026-12-18)', () => {
-  // "in VIEW mode, clicking somewhere with the mouse does not put my cursor there. it should, just like tapping does."
-  it('empty space or a block: the cell the click pointed at, placed once no shard claimed the click', () => {
+  // "in VIEW mode, clicking somewhere with the mouse does not put my cursor there. it should, just like tapping does.
+  // ALSO if I tap on a shard, the cursor should go to where i tapped but it should still show the shard chip toast".
+  // The press and the let-go as the scene hears them (scene/ViewTapLayer.tsx), the shard's own click (scene/
+  // WorldShards.tsx tapPlaced), then the page's tap when nothing claimed it (App.tsx onSceneTap: viewSceneTap).
+  const mouse = (type: string, x: number, y: number, button = 0) => ({ pointerType: 'mouse', type, clientX: x, clientY: y, button })
+  const click = (aim: () => Position | null, from = { x: 300, y: 200 }, to = { x: 303, y: 201 }): boolean => {
+    viewMouseDown(mouse('pointerdown', from.x, from.y))
+    return viewMouseUp(mouse('pointerup', to.x, to.y), aim)
+  }
+  const shard = (key: string, at: Position): WorldItem => ({ key, type: 'shard', at, plane: 0, height: 0, mine: false, shard: { id: key, name: 'Tower', unit: 0, extent: 8, mode: 'solid', vertices: [], faces: [], up: false, spin: 0, updatedAt: 0 } } as unknown as WorldItem)
+  const seed = (key: string, at: Position): WorldItem => ({ key, type: 'seed', at, plane: 0, height: 0, mine: false } as unknown as WorldItem)
+  let world: WorldItem[] = []
+  const selectSecret = vi.fn()
+  let was: Partial<ReturnType<typeof useShards.getState>>
+  beforeEach(() => {
     setFingerInput(false)
     S().viewHere()
-    // The touch layout stays a finger's; the click's cursor is a mouse's too.
-    expect(viewTouchNow()).toBe(false)
-    expect(viewClickNow()).toBe(true)
+    viewTap.pending = null
+    selectSecret.mockClear()
+    clearShardOffer()
+    const sh = useShards.getState()
+    was = { drawnItems: sh.drawnItems, selectSecret: sh.selectSecret }
+    useShards.setState({ drawnItems: () => world, selectSecret } as never)
+  })
+  afterEach(() => { useShards.setState(was as never); clearShardOffer(); viewTap.pending = null })
+
+  it('a click on empty space or a block: the cursor goes to the cell it pointed at', () => {
     const to = { ...S().cursor, y: S().cursor.y + 3n }
-    viewTap.pending = to
-    expect(placeViewCursor(takeViewTap()!)).toBe(true)
+    expect(click(() => to)).toBe(true)
+    // Nothing on the scene claimed it: the page's tap places it.
+    expect(viewSceneTap()).toBe(true)
     expect(S().cursor).toEqual(to)
   })
 
-  it('a shard: the cursor onto the cell the click hit, as a finger\'s tap (the chip is offered by the same click: scene/WorldShards.tsx tapPlaced)', () => {
-    setFingerInput(false)
-    S().viewHere()
-    const at = { ...S().cursor, x: S().cursor.x + 5n }
-    expect(shardTapMovesCursor(at)).toBe(true)
+  it('a click on a shard: the cursor goes to the cell it hit, and the shard\'s chip shows', () => {
+    const hit = { ...S().cursor, x: S().cursor.x + 5n }
+    world = [shard('tower', hit)]
+    click(() => hit)
+    // The shard's own click comes first (it claims the click, so the page's tap never runs).
+    tapPlaced('tower')
+    expect(S().cursor).toEqual(hit)
+    expect(useShardOffer.getState().offer?.key).toBe('tower')
+    expect(selectSecret).not.toHaveBeenCalled()
+  })
+
+  it('a click on a seed opens its card at once, as ever; the cursor stays', () => {
+    const at = { ...S().cursor }
+    world = [seed('seed', { ...at, x: at.x + 5n })]
+    click(() => ({ ...at, x: at.x + 5n }))
+    tapPlaced('seed')
+    expect(selectSecret).toHaveBeenCalledWith('seed')
     expect(S().cursor).toEqual(at)
-    expect(shardTapMovesCursor(at)).toBe(false)
+  })
+
+  it('a drag past the slop is the orbit\'s: the cursor stays', () => {
+    const at = { ...S().cursor }
+    expect(click(() => ({ ...at, y: at.y + 3n }), { x: 300, y: 200 }, { x: 300 + TAP_SLOP_PX + 1, y: 200 })).toBe(false)
+    expect(viewSceneTap()).toBe(false)
+    expect(S().cursor).toEqual(at)
+  })
+
+  it('the right button (the pan) is no click', () => {
+    const at = { ...S().cursor }
+    viewMouseDown(mouse('pointerdown', 300, 200, 2))
+    expect(viewMouseUp(mouse('pointerup', 300, 200, 2), () => ({ ...at, y: at.y + 3n }))).toBe(false)
+    expect(S().cursor).toEqual(at)
+  })
+
+  it('a click that moved the cursor still folds the CHAT where it covers the pad, as a click on the scene did', () => {
+    const off = linkChatAndPad(() => true)
+    try {
+      useChat.getState().setOpen(true)
+      click(() => ({ ...S().cursor, y: S().cursor.y + 3n }))
+      expect(viewSceneTap()).toBe(true)
+      expect(useChat.getState().open).toBe(false)
+    } finally { off(); useChat.getState().setOpen(false) }
   })
 
   it('never outside VIEW, nor in a placing session (the cards keep the cursor, as for a finger)', () => {
-    setFingerInput(false)
+    S().clearFocus()
     expect(viewClickNow()).toBe(false)
-    expect(placeViewCursor({ ...S().cursor, y: S().cursor.y + 3n })).toBe(false)
+    expect(click(() => ({ ...S().cursor, y: S().cursor.y + 3n }))).toBe(false)
     S().viewHere()
     useBuilder.setState({ active: true, quiet: true })
     try {
-      expect(viewClickNow()).toBe(false)
-      expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+      const at = { ...S().cursor }
+      expect(click(() => ({ ...at, y: at.y + 3n }))).toBe(false)
+      expect(shardTapMovesCursor({ ...at, x: at.x + 5n }, true)).toBe(false)
+      expect(S().cursor).toEqual(at)
     } finally { useBuilder.setState({ active: false, quiet: false }) }
-  })
-
-  it('the page\'s scene tap places a mouse\'s click too, and goes on as before when it pointed nowhere (App.tsx onSceneTap)', () => {
-    const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
-    expect(APP).toContain('if (viewClickNow()) { const p = takeViewTap(); if (p && placeViewCursor(p)) return }')
   })
 })
 

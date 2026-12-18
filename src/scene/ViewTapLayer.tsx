@@ -50,7 +50,7 @@ import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
 import { useViewCentre } from '../lib/viewCamera'
 import { aimPoint, cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
-import { placeViewCursor, viewClickNow, viewTouchNow } from '../hooks/useViewTouch'
+import { placeViewCursor, viewMouseDown, viewMouseUp, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
@@ -218,7 +218,7 @@ export function ViewTapLayer(): JSX.Element {
       // A new touch (or a mouse press) forgets what the last one left, every finger it kept included (ViewTapGesture.down).
       if (e.isPrimary) { viewTap.pending = null; viewTap.aimed = false }
       // A mouse's left press is told from its drag by itself (lib/viewTap.ts MouseClickGesture): no grid, no ghost.
-      if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); if (e.pointerType === 'mouse') viewTap.mouse.down(e.clientX, e.clientY, e.button); return }
+      if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); viewMouseDown(e); return }
       if (!viewTouchNow()) { g.clear(); return }
       g.down(e.pointerId, e.clientX, e.clientY, stamp(e), e.isPrimary)
     }
@@ -235,10 +235,8 @@ export function ViewTapLayer(): JSX.Element {
       // with the mouse does not put my cursor there. it should, just like tapping does"): a shard under it has the
       // click first (its own tap moves the cursor onto the cell it hit and offers its chip), else App.tsx places it.
       if (e.pointerType === 'mouse') {
-        if (!viewTap.mouse.up(e.clientX, e.clientY, e.button, e.type === 'pointercancel') || !viewClickNow()) return
         const st = get()
-        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
-        if (aim) viewTap.pending = aim.position
+        viewMouseUp(e, (x, y) => aimViewTap(st.camera, surface, x, y, st.internal.interaction)?.position ?? null)
         return
       }
       if (e.pointerType !== 'touch') return

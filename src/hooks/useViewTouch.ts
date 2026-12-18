@@ -16,7 +16,8 @@ import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useRegion } from '../store/useRegion'
 import { tvIsOn } from '../store/tvOn'
-import { viewTapOn } from '../lib/viewTap'
+import { takeViewTap, viewTap, viewTapOn } from '../lib/viewTap'
+import { tapScene } from '../store/usePad'
 import { fingerInput, useFingerInput } from './useFingerInput'
 
 /** Whether VIEW's touch cursor is on now (lib/viewTap.ts viewTapOn), from the stores as they stand. */
@@ -96,15 +97,54 @@ export function placeViewCursor(p: Position): boolean {
 }
 
 /**
- * A tap on a shard or a seed in VIEW, with a finger or a mouse's click (viewClickNow), at the cell `at`: the cursor goes there. For a shard that is the
- * cell the tap hit on its surface (scene/WorldShards.tsx tapPlaced), and the same tap offers its card on the OPEN chip;
- * for a seed it is the seed's own cell, and a tap on a seed the cursor is already on opens its card, as any tap on it
- * did before. True when the tap moved the cursor.
+ * A tap on a shard or a seed in VIEW, at the cell `at`: the cursor goes there. For a shard (`shard`) that is the cell
+ * the tap hit on its surface (scene/WorldShards.tsx tapPlaced), a finger's tap or a mouse's click alike (viewClickNow),
+ * and the same tap offers its card on the OPEN chip; for a seed, and anything else that is no shard, a finger's only
+ * (viewTouchNow): the seed's own cell, and a tap on a seed the cursor is already on opens its card, as any tap on it
+ * did before. A mouse's click on a seed opens its card at once, as ever. True when the tap moved the cursor.
  */
-export function shardTapMovesCursor(at: Position | null): boolean {
-  if (!at || !viewClickNow()) return false
+export function shardTapMovesCursor(at: Position | null, shard = false): boolean {
+  if (!at || !(shard ? viewClickNow() : viewTouchNow())) return false
   const s = useCyberspace.getState()
   const step = moveStepOf(s)
   if ((['x', 'y', 'z'] as const).every((a) => alignTo(s.cursor[a], step) === alignTo(at[a], step))) return false
   return placeViewCursor(at)
+}
+
+/**
+ * A mouse's press on the scene in VIEW (scene/ViewTapLayer.tsx): its left button starts a click (lib/viewTap.ts
+ * MouseClickGesture). Any other pointer is not a mouse's: nothing.
+ */
+export function viewMouseDown(e: Pick<PointerEvent, 'pointerType' | 'clientX' | 'clientY' | 'button'>): void {
+  if (e.pointerType === 'mouse') viewTap.mouse.down(e.clientX, e.clientY, e.button)
+}
+
+/**
+ * A mouse's let-go anywhere (scene/ViewTapLayer.tsx): a click in VIEW (owner, 2026-12-18: "clicking somewhere with the
+ * mouse does not put my cursor there. it should, just like tapping does") leaves the cell `aim` finds under it waiting,
+ * as a finger's tap does: a shard under it has the click first (its own tap moves the cursor onto the cell it hit and
+ * offers its chip), else the page's scene tap places it (viewSceneTap). A drag was the orbit's: nothing. True when a
+ * cell waits.
+ */
+export function viewMouseUp(e: Pick<PointerEvent, 'pointerType' | 'clientX' | 'clientY' | 'button' | 'type'>, aim: (x: number, y: number) => Position | null): boolean {
+  if (e.pointerType !== 'mouse') return false
+  if (!viewTap.mouse.up(e.clientX, e.clientY, e.button, e.type === 'pointercancel') || !viewClickNow()) return false
+  const at = aim(e.clientX, e.clientY)
+  if (at) viewTap.pending = at
+  return at !== null
+}
+
+/**
+ * The page's tap on the scene in VIEW, once nothing on it claimed the click (App.tsx onSceneTap): the cell the tap or
+ * click left waiting becomes the cursor. A finger's tap folds nothing (VIEW's row stays); a mouse's click that moved the
+ * cursor still folds the CHAT where it covers the pad, as a click on the scene always did (store/usePad.ts tapScene).
+ * True when the tap was VIEW's, and the page does nothing more with it.
+ */
+export function viewSceneTap(): boolean {
+  if (viewTouchNow()) { const p = takeViewTap(); if (p) placeViewCursor(p); return true }
+  if (!viewClickNow()) return false
+  const p = takeViewTap()
+  if (!p || !placeViewCursor(p)) return false
+  tapScene(true)
+  return true
 }

@@ -357,6 +357,7 @@ function applyFlyKeys(): void {
 /** A flying key let go in VIEW: its part of the fly stops; the others held keep theirs. */
 export function flyKeyUp(code: string): void {
   flyDead.delete(code)
+  stepHeld.delete(code)
   if (!flyHeld.delete(code)) return
   applyFlyKeys()
 }
@@ -367,7 +368,7 @@ export function flyKeyUp(code: string): void {
  */
 export function clearFlyKeys(dead = false): void {
   if (dead) for (const code of flyHeld) flyDead.add(code)
-  else flyDead.clear()
+  else { flyDead.clear(); stepHeld.clear() }
   flyHeld.clear()
   useViewFly.getState().setKeys(0, 0, 0)
 }
@@ -389,8 +390,23 @@ export function viewKeysApply(): boolean {
  * they fly again.
  */
 export function placingInView(): boolean {
-  return viewKeysApply() && useShards.getState().pending !== null
+  return viewKeysApply() && shardLinedUp()
 }
+
+/**
+ * A placement the keys step (placingInView): anything lined up, a portal's SELECT step included, where the same keys
+ * step the endpoint the cursor picks (owner, 2026-12-18: "When you pick where a portal leads it should just have the
+ * same controls as placing a shard or a portal in the first place. It should be consistent").
+ */
+function shardLinedUp(): boolean {
+  return useShards.getState().pending !== null
+}
+
+/**
+ * Stepping keys held now (NUDGE open, or a shard lined up): a switch while one is down (the shard placed or canceled)
+ * makes it dead until it comes up, so a held key never turns from stepping to flying mid-hold.
+ */
+const stepHeld = new Set<string>()
 
 /** The window lost focus: no keyup will come for a held flying key. */
 function flyKeysReleased(): void {
@@ -406,7 +422,7 @@ function flyKeysReleased(): void {
  * off, a shard lined up or done (placingInView), VIEW left (Tab to MAIN, Esc, a hop's mode change), another identity. Returns the unsubscribe.
  */
 function watchFlySwitches(): () => void {
-  const placing = (): boolean => useShards.getState().pending !== null
+  const placing = shardLinedUp
   let last = { nudge: useNudge.getState().open, scan: useScan.getState().active, placing: placing(), who: useCyberspace.getState().identity.pubkey }
   const check = (): void => {
     const now = { nudge: useNudge.getState().open, scan: useScan.getState().active, placing: placing(), who: useCyberspace.getState().identity.pubkey }
@@ -414,12 +430,23 @@ function watchFlySwitches(): () => void {
     const switched = now.nudge !== last.nudge || now.scan !== last.scan || now.placing !== last.placing
     const other = now.who !== last.who
     last = now
+    // A stepping key held through a switch waits for its keyup (stepHeld).
+    if (switched || other) { for (const code of stepHeld) flyDead.add(code); stepHeld.clear() }
     if (flyHeld.size === 0 && !other) return
     if (other) clearFlyKeys()
     else if (switched || !viewKeysApply()) clearFlyKeys(true)
   }
   const offs = [useNudge.subscribe(check), useScan.subscribe(check), useCyberspace.subscribe(check), useBuilder.subscribe(check), useTv.subscribe(check), useShards.subscribe(check)]
   return () => { for (const off of offs) off() }
+}
+
+/**
+ * A modal dialog over the scene (the focus need not be in it): what keeps a lined-up shard's keys from moving it. Not
+ * any role="dialog": the placing cards are one themselves (hud/DeployBar.tsx).
+ */
+function placingCovered(): boolean {
+  if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false
+  return document.querySelector('[aria-modal="true"]') !== null
 }
 
 /** Whether something covers VIEW's hop panel: a dialog or sheet over the scene, or NO HUD hiding the HUD. */
@@ -768,7 +795,13 @@ export function useKeyboard(): void {
         event.preventDefault()
         if (event.repeat && flyDead.has(event.code)) return
         flyDead.delete(event.code)
-        if (nudging) { store.moveCursor(moveDirection(axes, flyKey.step)); return }
+        if (nudging) {
+          // A shard lined up under a dialog, a modal or the bag: no hidden moves behind it.
+          if (placingInView() && (modalUp() || useTerrain.getState().sheet || placingCovered())) return
+          stepHeld.add(event.code)
+          store.moveCursor(moveDirection(axes, flyKey.step))
+          return
+        }
         if (flyHeld.has(event.code)) return
         flyHeld.add(event.code)
         applyFlyKeys()

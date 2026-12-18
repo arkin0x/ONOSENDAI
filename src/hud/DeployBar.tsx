@@ -1263,11 +1263,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
-  // after MOVE, which steps that cursor.
+  // after MOVE, which steps that cursor, and STEP, how far it steps, as placing has them (owner, 2026-12-18: "When you
+  // pick where a portal leads it should just have the same controls as placing a shard or a portal in the first place.
+  // It should be consistent"). SELECT keeps the STEP it began with and gives it back after (store/portalDraft.ts).
   // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
   // cards are up, its arrows are the only way to step the cursor on a phone.
   const lead = moveCard ? [moveCard] : []
-  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  const cards = selecting && portalCards.length > 0 ? [...lead, stepCard, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <>

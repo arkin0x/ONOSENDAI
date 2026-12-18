@@ -50,7 +50,7 @@ import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
 import { useViewCentre } from '../lib/viewCamera'
 import { aimPoint, cellsFrom, cursorMovedBy, GRID_PATCH_CELLS, MAX_TAP_CELLS, viewTap, workPlaneAxis, workPlanePoint, type RenderAxis, type Vec3 } from '../lib/viewTap'
-import { placeViewCursor, viewTouchNow } from '../hooks/useViewTouch'
+import { placeViewCursor, viewClickNow, viewTouchNow } from '../hooks/useViewTouch'
 import { cellReaders, drawnOnly, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { nearestTapClaim } from './TapTarget'
@@ -217,7 +217,8 @@ export function ViewTapLayer(): JSX.Element {
       const e = ev as PointerEvent
       // A new touch (or a mouse press) forgets what the last one left, every finger it kept included (ViewTapGesture.down).
       if (e.isPrimary) { viewTap.pending = null; viewTap.aimed = false }
-      if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); return }
+      // A mouse's left press is told from its drag by itself (lib/viewTap.ts MouseClickGesture): no grid, no ghost.
+      if (e.pointerType !== 'touch') { if (e.isPrimary) g.reset(); if (e.pointerType === 'mouse') viewTap.mouse.down(e.clientX, e.clientY, e.button); return }
       if (!viewTouchNow()) { g.clear(); return }
       g.down(e.pointerId, e.clientX, e.clientY, stamp(e), e.isPrimary)
     }
@@ -230,6 +231,16 @@ export function ViewTapLayer(): JSX.Element {
     }
     const up = (ev: Event): void => {
       const e = ev as PointerEvent
+      // A mouse's click in VIEW leaves its cell waiting, as a finger's tap does (owner, 2026-12-18: "clicking somewhere
+      // with the mouse does not put my cursor there. it should, just like tapping does"): a shard under it has the
+      // click first (its own tap moves the cursor onto the cell it hit and offers its chip), else App.tsx places it.
+      if (e.pointerType === 'mouse') {
+        if (!viewTap.mouse.up(e.clientX, e.clientY, e.button, e.type === 'pointercancel') || !viewClickNow()) return
+        const st = get()
+        const aim = aimViewTap(st.camera, surface, e.clientX, e.clientY, st.internal.interaction)
+        if (aim) viewTap.pending = aim.position
+        return
+      }
       if (e.pointerType !== 'touch') return
       const end = g.up(e.pointerId, e.clientX, e.clientY, stamp(e), e.type === 'pointercancel')
       if (!end || !viewTouchNow()) return
@@ -249,7 +260,7 @@ export function ViewTapLayer(): JSX.Element {
       viewTap.aimed = true
       placeViewCursor(held.position)
     }
-    const blur = (): void => { g.reset(); viewTap.pending = null }
+    const blur = (): void => { g.reset(); viewTap.mouse.clear(); viewTap.pending = null }
     const hidden = (): void => { if (document.hidden) blur() }
     surface.addEventListener('pointerdown', down, { capture: true })
     surface.addEventListener('contextmenu', menu, { capture: true })

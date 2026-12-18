@@ -128,7 +128,7 @@ import { setQuietUnfold, useChat } from './store/useChat'
 import { watchConnectivity, watchTabReturn } from './lib/relay'
 import { Scene } from './scene/Scene'
 import { useCanvasTap } from './hooks/useCanvasTap'
-import { placeViewCursor, useViewDock, viewDockNow, viewTouchNow } from './hooks/useViewTouch'
+import { placeViewCursor, useViewDock, viewClickNow, viewDockNow, viewTouchNow } from './hooks/useViewTouch'
 import { takeViewTap } from './lib/viewTap'
 import { setMenuCovering, useKeyboard } from './hooks/useKeyboard'
 import { useModalUp } from './hooks/useEscape'
@@ -479,6 +479,9 @@ export default function App(): JSX.Element {
     // VIEW with a finger: a tap puts the cursor where it landed (lib/viewTap.ts), and folds nothing. No shard or other
     // thing claimed the click, so the cell the tap pointed at is the cursor's (scene/ViewTapLayer.tsx).
     if (viewTouchNow()) { const p = takeViewTap(); if (p) placeViewCursor(p); return }
+    // VIEW with a mouse: a click puts the cursor where it pointed, as a finger's tap (owner, 2026-12-18); one that
+    // pointed nowhere goes on as before.
+    if (viewClickNow()) { const p = takeViewTap(); if (p && placeViewCursor(p)) return }
     // While the tutorial runs the controls stay out, so a stray tap never
     // folds them and COMMIT is always there to press (feedback item 5).
     if (useTutorial.getState().active && usePad.getState().open) return

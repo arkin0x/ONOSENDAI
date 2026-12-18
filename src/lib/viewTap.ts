@@ -291,6 +291,35 @@ export class ViewTapGesture {
 }
 
 /**
+ * A mouse's click on the scene in VIEW (owner, 2026-12-18: "in VIEW mode, clicking somewhere with the mouse does not
+ * put my cursor there. it should, just like tapping does"): the left button let go within TAP_SLOP_PX of where it went
+ * down on the scene, however long it was held, since a mouse never aims (no grid, no ghost: the finger's alone). Moved
+ * past the slop, it was the camera's orbit; the right and middle buttons are the pan and the zoom.
+ */
+export class MouseClickGesture {
+  /** Where the left button went down on the scene, or null. */
+  private at: { x: number; y: number } | null = null
+
+  /** A button went down on the scene. */
+  down(x: number, y: number, button: number): void {
+    this.at = button === 0 ? { x, y } : null
+  }
+
+  /** A button let go anywhere (or the press cancelled): whether that was a click. */
+  up(x: number, y: number, button: number, cancel = false): boolean {
+    const at = this.at
+    if (button !== 0) return false
+    this.at = null
+    return !!at && !cancel && Math.hypot(x - at.x, y - at.y) <= TAP_SLOP_PX
+  }
+
+  /** Everything let go (the page lost focus). */
+  clear(): void {
+    this.at = null
+  }
+}
+
+/**
  * The tap's shared state between the scene, which works out where a finger
  * points (scene/ViewTapLayer.tsx), and the page's tap on the scene, which
  * places it once no shard or other thing has claimed the click (App.tsx
@@ -298,6 +327,8 @@ export class ViewTapGesture {
  */
 export const viewTap = {
   gesture: new ViewTapGesture(),
+  /** A mouse's click (MouseClickGesture): its cell waits in `pending` as a finger's tap does. */
+  mouse: new MouseClickGesture(),
   /** Where a tap that has lifted will put the cursor, until the click places it (takeViewTap) or the next press forgets it. */
   pending: null as Position | null,
   /** An aim just placed on its lift: the click after it is no tap on whatever lies under the finger (scene/sceneEvents.ts). */

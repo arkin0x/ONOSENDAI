@@ -69,7 +69,7 @@ import { useScan } from '../../store/useScan'
 import { useWalk } from '../../store/useWalk'
 import { useNudge } from '../../store/nudge'
 import { setFingerInput } from '../../hooks/useFingerInput'
-import { placeViewCursor, shardTapMovesCursor, viewDockNow, viewTouchNow } from '../../hooks/useViewTouch'
+import { placeViewCursor, shardTapMovesCursor, viewClickNow, viewDockNow, viewTouchNow } from '../../hooks/useViewTouch'
 import { takeViewTap, viewTap } from '../../lib/viewTap'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { readFileSync } from 'node:fs'
@@ -351,11 +351,10 @@ describe('a tap puts the cursor there', () => {
     expect(shardTapMovesCursor(at)).toBe(false)
   })
 
-  it('a shard with a mouse, or outside VIEW: the card as always', () => {
-    S().viewHere()
-    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
-    S().clearFocus()
+  it('a shard outside VIEW: the card as always', () => {
     setFingerInput(true)
+    expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+    setFingerInput(false)
     expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
   })
 
@@ -376,6 +375,47 @@ describe('a tap puts the cursor there', () => {
     setFingerInput(true)
     expect(viewTouchNow()).toBe(false)
     expect(placeViewCursor({ ...S().cursor, y: S().cursor.y + 3n })).toBe(false)
+  })
+})
+
+describe('a mouse\'s click in VIEW puts the cursor there, as a tap does (owner, 2026-12-18)', () => {
+  // "in VIEW mode, clicking somewhere with the mouse does not put my cursor there. it should, just like tapping does."
+  it('empty space or a block: the cell the click pointed at, placed once no shard claimed the click', () => {
+    setFingerInput(false)
+    S().viewHere()
+    // The touch layout stays a finger's; the click's cursor is a mouse's too.
+    expect(viewTouchNow()).toBe(false)
+    expect(viewClickNow()).toBe(true)
+    const to = { ...S().cursor, y: S().cursor.y + 3n }
+    viewTap.pending = to
+    expect(placeViewCursor(takeViewTap()!)).toBe(true)
+    expect(S().cursor).toEqual(to)
+  })
+
+  it('a shard: the cursor onto the cell the click hit, as a finger\'s tap (the chip is offered by the same click: scene/WorldShards.tsx tapPlaced)', () => {
+    setFingerInput(false)
+    S().viewHere()
+    const at = { ...S().cursor, x: S().cursor.x + 5n }
+    expect(shardTapMovesCursor(at)).toBe(true)
+    expect(S().cursor).toEqual(at)
+    expect(shardTapMovesCursor(at)).toBe(false)
+  })
+
+  it('never outside VIEW, nor in a placing session (the cards keep the cursor, as for a finger)', () => {
+    setFingerInput(false)
+    expect(viewClickNow()).toBe(false)
+    expect(placeViewCursor({ ...S().cursor, y: S().cursor.y + 3n })).toBe(false)
+    S().viewHere()
+    useBuilder.setState({ active: true, quiet: true })
+    try {
+      expect(viewClickNow()).toBe(false)
+      expect(shardTapMovesCursor({ ...S().cursor, x: S().cursor.x + 5n })).toBe(false)
+    } finally { useBuilder.setState({ active: false, quiet: false }) }
+  })
+
+  it('the page\'s scene tap places a mouse\'s click too, and goes on as before when it pointed nowhere (App.tsx onSceneTap)', () => {
+    const APP = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    expect(APP).toContain('if (viewClickNow()) { const p = takeViewTap(); if (p && placeViewCursor(p)) return }')
   })
 })
 

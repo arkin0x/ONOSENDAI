@@ -31,6 +31,21 @@ export function viewTouchNow(): boolean {
 }
 
 /**
+ * Whether a tap or a mouse's click on the scene puts VIEW's cursor now: viewTouchNow's rule, a finger or a mouse alike
+ * (owner, 2026-12-18: "in VIEW mode, clicking somewhere with the mouse does not put my cursor there. it should, just
+ * like tapping does"). Only the cursor: the touch layout and the finger's grid, ghost and aim stay a finger's.
+ */
+export function viewClickNow(): boolean {
+  return viewTapOn(useCyberspace.getState(), {
+    finger: true,
+    building: useBuilder.getState().active,
+    scanning: useScan.getState().active,
+    region: useRegion.getState().active,
+    tv: tvIsOn(),
+  })
+}
+
+/**
  * VIEW with a finger, for the HUD: the pad behind NUDGE, no CAMERA spheres.
  * Region picking keeps VIEW's touch layout (the pad grows the region, so it is
  * NUDGE's then too); only the tap stands down for it (viewTouchNow).
@@ -67,13 +82,13 @@ export function viewDockNow(): boolean {
 }
 
 /**
- * The cursor to `p`, from a tap in VIEW (lib/viewTap.ts): the view's own
+ * The cursor to `p`, from a tap or a mouse's click in VIEW (lib/viewTap.ts): the view's own
  * cursor and plane, as a fly's landing writes it (useCyberspace aimView), so
  * the camera follows it the way it follows a pad press. Nothing when VIEW's
- * touch cursor is off by now, or the cursor is there already.
+ * tap cursor is off by now (viewClickNow), or the cursor is there already.
  */
 export function placeViewCursor(p: Position): boolean {
-  if (!viewTouchNow()) return false
+  if (!viewClickNow()) return false
   const s = useCyberspace.getState()
   if (samePosition(p, s.cursor)) return false
   s.aimView(p, s.anchorPlane)
@@ -81,13 +96,13 @@ export function placeViewCursor(p: Position): boolean {
 }
 
 /**
- * A tap on a shard or a seed in VIEW with a finger, at the cell `at`: the cursor goes there. For a shard that is the
+ * A tap on a shard or a seed in VIEW, with a finger or a mouse's click (viewClickNow), at the cell `at`: the cursor goes there. For a shard that is the
  * cell the tap hit on its surface (scene/WorldShards.tsx tapPlaced), and the same tap offers its card on the OPEN chip;
  * for a seed it is the seed's own cell, and a tap on a seed the cursor is already on opens its card, as any tap on it
  * did before. True when the tap moved the cursor.
  */
 export function shardTapMovesCursor(at: Position | null): boolean {
-  if (!at || !viewTouchNow()) return false
+  if (!at || !viewClickNow()) return false
   const s = useCyberspace.getState()
   const step = moveStepOf(s)
   if ((['x', 'y', 'z'] as const).every((a) => alignTo(s.cursor[a], step) === alignTo(at[a], step))) return false

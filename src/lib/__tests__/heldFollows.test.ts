@@ -9,10 +9,10 @@ import { describe, expect, it, vi } from 'vitest'
 import type { RelayAnswer } from '../relayOutcome'
 import type { NostrEvent } from '../events'
 
-const net = vi.hoisted(() => ({ answers: [] as RelayAnswer[] }))
+const net = vi.hoisted(() => ({ answers: [] as RelayAnswer[], configured: [] as string[] }))
 vi.mock('../relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../relay')>()),
-  relaySet: () => [],
+  relaySet: () => net.configured,
   queryAny: async (_relays: string[], _filter: unknown, _wait?: number, opts: { onAnswers?: (a: RelayAnswer[], whole: boolean) => void } = {}) => {
     opts.onAnswers?.(net.answers, false)
     return net.answers.flatMap((a) => a.events)
@@ -21,7 +21,7 @@ vi.mock('../relay', async (importOriginal) => ({
 
 import { normalizeURL } from 'nostr-tools/utils'
 import { DEFAULT_RELAY } from '../../store/useRelays'
-import { followsOf, heldFollows } from '../contacts'
+import { followsOf, heldFollows, knowsFollowLists } from '../contacts'
 
 const ONO = normalizeURL(DEFAULT_RELAY)
 const DAMUS = 'wss://relay.damus.io/'
@@ -51,5 +51,31 @@ describe('heldFollows', () => {
     net.answers = [{ url: ONO, outcome: 'answered', events: [list] }]
     await followsOf(pk('4'))
     expect(heldFollows(pk('4'))).toEqual([pk('a')])
+  })
+
+  it('a configured cyberspace relay, a speakeasy or the old relay answering with none: unknown', async () => {
+    const mine = 'wss://my.cyberspace.example/'
+    net.configured = [DEFAULT_RELAY, mine]
+    net.answers = [
+      { url: mine, outcome: 'answered', events: [] },
+      { url: `${ONO}midwest`, outcome: 'answered', events: [] },
+      { url: 'wss://cyberspace.nostr1.com/', outcome: 'answered', events: [] },
+      { url: DAMUS, outcome: 'unreachable', reason: 'no answer in time', events: [] },
+    ]
+    await followsOf(pk('5'))
+    expect(heldFollows(pk('5'))).toBeUndefined()
+    net.configured = []
+  })
+})
+
+describe('knowsFollowLists: the one rule for whose "none" counts (heldFollows and ACTIVATE)', () => {
+  it('not ONOSENDAI\'s relay, its speakeasies, the old cyberspace relay or a configured relay; any other relay', () => {
+    const configured = [DEFAULT_RELAY, 'wss://my.cyberspace.example']
+    expect(knowsFollowLists(DEFAULT_RELAY, configured)).toBe(false)
+    expect(knowsFollowLists(`${DEFAULT_RELAY}/midwest`, configured)).toBe(false)
+    expect(knowsFollowLists('wss://cyberspace.nostr1.com', configured)).toBe(false)
+    expect(knowsFollowLists('wss://my.cyberspace.example/', configured)).toBe(false)
+    expect(knowsFollowLists('wss://relay.damus.io', configured)).toBe(true)
+    expect(knowsFollowLists('wss://write.example:443', configured)).toBe(true)
   })
 })

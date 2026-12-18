@@ -24,10 +24,11 @@
  *   general relays protects a newer list that lives only there.
  * - Refused when no relay answered at all (the ones that did not answer, not
  *   those that refused, asked once more first). A new list (no list found) is
- *   made only when a general relay or a write relay answered with none:
- *   ONOSENDAI's relay (and any cyberspace relay) holds only the lists this
- *   app published, so its "none" alone says nothing, and a list made on it
- *   would wipe every follow. Nor
+ *   made only when "none" came from where the list lives (noneHeard): with
+ *   a 10002, one of its write relays; without, a general relay. ONOSENDAI's
+ *   relay (and any cyberspace relay) holds only the lists this app
+ *   published, so its "none" says nothing, and a list made on it would
+ *   wipe every follow. Nor
  *   when this session has read that you follow people (lib/contacts.ts
  *   heldFollows). Either way: "Your follow list did not load."
  * - Publish: ONOSENDAI's relay and the write relays, or the general relays
@@ -47,7 +48,7 @@
 import type { EventTemplate, NostrEvent } from '../lib/events'
 import type { RelayAnswer } from '../lib/relayOutcome'
 import { parsePubkey } from '../lib/chains'
-import { heldFollows, parseContacts } from '../lib/contacts'
+import { heldFollows, knowsFollowLists, parseContacts } from '../lib/contacts'
 import { RELAY_LIST_KIND } from '../lib/inbox'
 import { writeRelaysOf } from '../lib/muteList'
 import { normalizeURL } from 'nostr-tools/utils'
@@ -234,6 +235,19 @@ async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRela
 }
 
 /**
+ * Whether "no follow list" was heard from where the list would be: with a 10002 naming write relays, one of those
+ * (the list's home, where the new list also goes; review of #1338: a general relay's "none" while the write relays
+ * were silent would have wiped it there). With no 10002, a general relay. Never a cyberspace relay
+ * (lib/contacts.ts knowsFollowLists), which holds only what this app published. A 10002 naming only cyberspace relays
+ * is no home they can speak for, so the general relays speak, as with none.
+ */
+function noneHeard(fetched: { answers: readonly RelayAnswer[]; writeRelays: readonly string[] }, configured: readonly string[]): boolean {
+  const homes = fetched.writeRelays.filter((w) => knowsFollowLists(w, configured))
+  const counts = new Set((homes.length > 0 ? homes : FALLBACK_RELAYS).filter((u) => knowsFollowLists(u, configured)).map(norm))
+  return fetched.answers.some((a) => answered(a) && counts.has(norm(a.url)))
+}
+
+/**
  * ACTIVATE: follow the agent whose npub was pasted. Reads the newest kind 3 best effort, then signs and publishes
  * the list with the agent added. The pubkey on success, or the words for why not.
  */
@@ -254,12 +268,8 @@ export async function activateAgent(input: string): Promise<{ ok: true; pubkey: 
     // No list found: a new one only on the word of a general relay or a write relay (where other clients keep follow
     // lists), never ONOSENDAI's or another cyberspace relay's alone (they hold only the lists this app published), and
     // never while this session has read that you follow people. One made from nothing would wipe them.
-    if (!prev) {
-      const canonical = norm(CYBERSPACE_RELAY)
-      const listsLive = new Set([...FALLBACK_RELAYS, ...fetched.writeRelays].map(norm).filter((u) => u !== canonical))
-      const elsewhere = fetched.answers.some((a) => answered(a) && listsLive.has(norm(a.url)))
-      if (!elsewhere || (deps.held(me)?.length ?? 0) > 0) return { ok: false, error: ACTIVATE_WORDS.notLoaded }
-    }
+    if (!prev && !noneHeard(fetched, deps.configured())) return { ok: false, error: ACTIVATE_WORDS.notLoaded }
+    if (!prev && (deps.held(me)?.length ?? 0) > 0) return { ok: false, error: ACTIVATE_WORDS.notLoaded }
     // Where it goes, fixed now, before the signer: ONOSENDAI's relay always, and the write relays, or the general
     // relays when there are none.
     const to = once([CYBERSPACE_RELAY, ...(fetched.writeRelays.length > 0 ? fetched.writeRelays : FALLBACK_RELAYS)])

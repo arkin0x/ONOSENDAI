@@ -7,7 +7,7 @@
  */
 
 import { queryAny, relaySet } from './relay'
-import { DEFAULT_RELAY } from '../store/useRelays'
+import { DEFAULT_RELAY, isReadFallbackRelay } from '../store/useRelays'
 import { normalizeURL } from 'nostr-tools/utils'
 import type { NostrEvent } from './events'
 
@@ -32,22 +32,36 @@ export function parseContacts(ev: NostrEvent): Contact[] {
   return out
 }
 
+/**
+ * Whether a relay's "no follow list" is worth believing: not ONOSENDAI's relay or a speakeasy on its host, not the
+ * old cyberspace relay, and not one of the cyberspace relays configured here (`configured`, relay.ts relaySet). Those
+ * hold only the kind 3s this app published, so their "none" says nothing of a list made in another client. The one
+ * rule for heldFollows (readContacts) and ACTIVATE's new list (store/followAgent.ts), review of #1338.
+ */
+export function knowsFollowLists(url: string, configured: readonly string[]): boolean {
+  let key: string
+  try { key = normalizeURL(url.trim()) } catch { return false }
+  try { if (new URL(key).host === new URL(normalizeURL(DEFAULT_RELAY)).host) return false } catch { return false }
+  if (isReadFallbackRelay(key)) return false
+  return !configured.some((c) => { try { return normalizeURL(c.trim()) === key } catch { return false } })
+}
+
 /** The newest kind 3 for a pubkey across the general relays and ours. */
 export async function fetchContacts(pubkey: string): Promise<Contact[]> {
   return (await readContacts(pubkey)).contacts
 }
 
 /**
- * fetchContacts, saying whether the answer is known: a list came back, or a relay other than ONOSENDAI's answered
- * with none. ONOSENDAI's relay holds only the kind 3s this app published, and a read nobody answered brings back
- * nothing too: neither is "follows nobody".
+ * fetchContacts, saying whether the answer is known: a list came back, or a relay that knows follow lists
+ * (knowsFollowLists) answered with none. The cyberspace relays hold only the kind 3s this app published, and a read
+ * nobody answered brings back nothing too: neither is "follows nobody".
  */
 async function readContacts(pubkey: string): Promise<{ contacts: Contact[]; known: boolean }> {
   let elsewhere = false
-  const canonical = normalizeURL(DEFAULT_RELAY)
+  const configured = relaySet()
   // The general relays and every configured one: the cyberspace relay and any you added.
-  const events = await queryAny([...new Set([...GENERAL_RELAYS, ...relaySet()])], { kinds: [3], authors: [pubkey] }, undefined, {
-    onAnswers: (answers) => { elsewhere = answers.some((a) => a.outcome === 'answered' && a.url !== canonical) },
+  const events = await queryAny([...new Set([...GENERAL_RELAYS, ...configured])], { kinds: [3], authors: [pubkey] }, undefined, {
+    onAnswers: (answers) => { elsewhere = answers.some((a) => a.outcome === 'answered' && knowsFollowLists(a.url, configured)) },
   })
   const newest = events.sort((a, b) => b.created_at - a.created_at)[0]
   return { contacts: newest ? parseContacts(newest) : [], known: !!newest || elsewhere }

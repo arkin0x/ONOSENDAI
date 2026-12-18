@@ -330,6 +330,24 @@ describe('ACTIVATE protects the follow list (the owner, 2026-12-18: "we need to 
     expect(published).toEqual([])
   })
 
+  it('an outbox user: a 10002 on ONOSENDAI\'s relay, its write relays timing out, damus answering with none: refused, nothing published', async () => {
+    const W2 = 'wss://write2.example'
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W, W2])], [W]: 'dead', [W2]: 'auth', [FALLBACK_RELAYS[1]]: [], [FALLBACK_RELAYS[0]]: [], [FALLBACK_RELAYS[2]]: 'dead' })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    expect(published).toEqual([])
+    // The 10002 found on a general relay instead: the same.
+    world({ [DEFAULT_RELAY]: [], [FALLBACK_RELAYS[1]]: [await relayList(1_700_000_000, [W])], [FALLBACK_RELAYS[0]]: [], [W]: 'dead' })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    expect(published).toEqual([])
+  })
+
+  it('a 10002 naming only cyberspace relays: the general relays speak for "none", as with no 10002', async () => {
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [DEFAULT_RELAY])], ...general([]) })
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [DEFAULT_RELAY])], ...general('dead') })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+  })
+
   it('a truly new person: a write relay answering with none, the general relays dead, still gets a new list', async () => {
     world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: [], ...general('dead') })
     expect(await activateAgent(agentNpub)).toEqual({ ok: true, pubkey: agent.pubkey })

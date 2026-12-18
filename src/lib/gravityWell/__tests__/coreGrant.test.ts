@@ -2,15 +2,16 @@
  * coreGrant.test.ts - Singularity cores to test gravity wells with, on preview builds only (owner, 2026-12-18: "give
  * me a singularity core to test with by default"; lib/terrain/terrainDb.ts withCoreGrant). On a preview the cores
  * held are topped up to 32 on each load, marked as test cores, and never counted in the synced inventory record, so
- * none follows your identity to production; spent on wells before your own, and given back as test cores. On the
- * production host, and on a production deployment's own address, there is no grant at all, and any test cores read
+ * none follows your identity to production. While any are held a well takes test cores only (never a mix with your
+ * own) and is a test well (store/wellTest.ts), whose pick-up gives test cores back; a well of a bag gives your own
+ * back, always. Test cores are never more than the cores held. On the production host, and on a production deployment's own address, there is no grant at all, and any test cores read
  * back are taken out of the count.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CORE_BLOCK } from '../wellRules'
 import {
-  CORE_GRANT, coresBack, coresSpent, emptyInventory, realCoresOf, testCoresOf, tidyInventory, withCoreGrant, type Inventory,
+  CORE_GRANT, coresBack, coresSpent, emptyInventory, realCoresOf, testCoresOf, tidyInventory, wellCoresOf, withCoreGrant, withTestCoresClamped, type Inventory,
 } from '../../terrain/terrainDb'
 import { deltaFromInventory, deltaOf, emptyRecord, inventoryFrom, totalsOf, withDelta } from '../../inventoryRecord'
 import { newDeviceId } from '../../miningRecord'
@@ -48,7 +49,7 @@ describe('on a preview build', () => {
     const plenty = withCores(40)
     expect(withCoreGrant(plenty)).toBe(plenty)
     // Spent, then loaded again: topped back up.
-    const spent = coresSpent(none, 8).inv
+    const spent = coresSpent(none, 8, true)
     expect(spent.counts[CORE_BLOCK]).toBe(24)
     expect(withCoreGrant(spent).counts[CORE_BLOCK]).toBe(32)
     expect(withCoreGrant(spent).testCores).toBe(32)
@@ -65,28 +66,55 @@ describe('on a preview build', () => {
     // A first sync of this device: only your own five.
     expect(deltaFromInventory(granted).add[String(CORE_BLOCK)]).toBe(5)
     // A well placed from test cores, and picked up again: nothing for the record either way.
-    const placed = coresSpent(granted, 16)
-    expect(placed.own).toBe(0)
-    expect(deltaOf(granted, placed.inv).spend[String(CORE_BLOCK)]).toBeUndefined()
-    const back = coresBack(placed.inv, 16, placed.own)
+    const placed = coresSpent(granted, 16, true)
+    expect(realCoresOf(placed)).toBe(5)
+    expect(deltaOf(granted, placed).spend[String(CORE_BLOCK)]).toBeUndefined()
+    const back = coresBack(placed, 16, true)
     expect(back.counts[CORE_BLOCK]).toBe(32)
-    expect(deltaOf(placed.inv, back).add[String(CORE_BLOCK)]).toBeUndefined()
+    expect(deltaOf(placed, back).add[String(CORE_BLOCK)]).toBeUndefined()
     // The record's totals shown back: your own five, the test cores on top, the record itself untouched by them.
     const rec = withDelta(emptyRecord(), newDeviceId(), deltaFromInventory(granted), 1_800_000_000)
     expect(totalsOf(rec)[String(CORE_BLOCK)]).toBe(5)
     expect(inventoryFrom(granted, rec).counts[CORE_BLOCK]).toBe(32)
   })
 
-  it('past the test cores your own are spent, and they come back as your own', () => {
+  it('while test cores are held a well takes those only, never a mix with your own', () => {
     onPreview()
     const granted = withCoreGrant(withCores(5))
-    const all = coresSpent(granted, 32)
-    expect(all.own).toBe(5)
-    expect(deltaOf(granted, all.inv).spend[String(CORE_BLOCK)]).toBe(5)
-    const back = coresBack(all.inv, 32, all.own)
-    expect(realCoresOf(back)).toBe(5)
+    // The card's most: the 27 test cores, not the 32 held.
+    expect(wellCoresOf(granted)).toBe(27)
+    // Asked for more than the test cores: only those go, your own five untouched.
+    const all = coresSpent(granted, 32, true)
+    expect(realCoresOf(all)).toBe(5)
+    expect(testCoresOf(all)).toBe(0)
+    expect(all.testCores).toBeUndefined()
+    expect(deltaOf(granted, all).spend[String(CORE_BLOCK)]).toBeUndefined()
+    // None left: a well takes your own again (and publishes).
+    expect(wellCoresOf(all)).toBe(5)
+  })
+
+  it('a well of a bag picked up gives your own cores back, credited to the record, test cores held or not', () => {
+    onPreview()
+    const granted = withCoreGrant(withCores(5))
+    const back = coresBack(granted, 16, false)
+    expect(realCoresOf(back)).toBe(21)
     expect(testCoresOf(back)).toBe(27)
-    expect(deltaOf(all.inv, back).add[String(CORE_BLOCK)]).toBe(5)
+    expect(deltaOf(granted, back).add[String(CORE_BLOCK)]).toBe(16)
+  })
+
+  it('test cores never more than the cores held, on every read, and a stale count never turns your own into test cores', () => {
+    onPreview()
+    // A row whose test cores outnumber the cores held (cores taken another way): clamped.
+    const stale = withCores(10, { testCores: 32 })
+    expect(testCoresOf(stale)).toBe(10)
+    expect(withTestCoresClamped(stale).testCores).toBe(10)
+    expect(withCoreGrant(stale).testCores).toBe(32)
+    expect(realCoresOf(withCoreGrant(stale))).toBe(0)
+    // Your own cores back onto that stale row stay your own.
+    const back = coresBack(stale, 8, false)
+    expect(testCoresOf(back)).toBe(10)
+    expect(realCoresOf(back)).toBe(8)
+    expect(tidyInventory(JSON.parse(JSON.stringify(stale))).testCores).toBe(10)
   })
 })
 
@@ -99,14 +127,14 @@ describe('on production: no grant, ever', () => {
       const five = withCores(5)
       expect(withCoreGrant(five)).toBe(five)
       // Spending and picking up are your own cores only, every one counted, as before.
-      const placed = coresSpent(five, 4)
-      expect(placed.own).toBe(4)
-      expect(placed.inv.testCores).toBeUndefined()
-      expect(deltaOf(five, placed.inv).spend[String(CORE_BLOCK)]).toBe(4)
-      const back = coresBack(placed.inv, 4, 4)
+      expect(wellCoresOf(five)).toBe(5)
+      const placed = coresSpent(five, 4, false)
+      expect(placed.testCores).toBeUndefined()
+      expect(deltaOf(five, placed).spend[String(CORE_BLOCK)]).toBe(4)
+      const back = coresBack(placed, 4, false)
       expect(back.counts).toEqual(five.counts)
       expect(back.testCores).toBeUndefined()
-      expect(deltaOf(placed.inv, back).add[String(CORE_BLOCK)]).toBe(4)
+      expect(deltaOf(placed, back).add[String(CORE_BLOCK)]).toBe(4)
     })
   }
 

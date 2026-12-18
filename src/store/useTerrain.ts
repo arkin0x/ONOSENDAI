@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, withCoreGrant, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -1219,25 +1219,13 @@ setFlareSay((w) => useTerrain.getState().say(w))
 setAuroraSay((w) => useTerrain.getState().say(w))
 // A gravity well's too, and its cores: held, spent when one is placed, back when it is picked up (store/useGravityWells.ts).
 setWellSay((w) => useTerrain.getState().say(w))
-/**
- * Your own cores spent on wells this visit while a preview's test cores were held too (terrainDb.ts withCoreGrant): a
- * pick-up gives those back as your own, and the rest as test cores, so no test core ever becomes one of your own.
- */
-let ownCoresInWells = 0
+// A preview's test cores while you hold any (terrainDb.ts wellCoresOf): a well then takes those only and is a test well,
+// kept on that preview only (store/wellTest.ts); its pick-up gives test cores back. A well of a bag gives your own.
 setWellCores({
-  held: () => useTerrain.getState().inventory.counts[CORE_BLOCK] ?? 0,
-  spend: (n) => {
-    const { inv, own } = coresSpent(useTerrain.getState().inventory, n)
-    if (inv.testCores !== undefined) ownCoresInWells += own
-    saveInventory(inv)
-  },
-  back: (n) => {
-    const inv = useTerrain.getState().inventory
-    if (inv.testCores === undefined) { useTerrain.getState().carry(CORE_BLOCK, n); return }
-    const own = Math.min(n, ownCoresInWells)
-    ownCoresInWells -= own
-    saveInventory(coresBack(inv, n, own))
-  },
+  held: () => wellCoresOf(useTerrain.getState().inventory),
+  testing: () => testCoresOf(useTerrain.getState().inventory) > 0,
+  spend: (n, test) => saveInventory(coresSpent(useTerrain.getState().inventory, n, test)),
+  back: (n, test) => saveInventory(coresBack(useTerrain.getState().inventory, n, test)),
 })
 // The well's card shuts when TERRAIN does, by any way out (BACK, the mode button, VIEW), and when the hand changes: another
 // hotbar slot, or no Singularity cores in it. Nothing is placed (hud/WellPlaceCard.tsx).
@@ -1576,7 +1564,8 @@ export function flushSpends(): void {
 
 function saveInventory(given: Inventory, soon = false): void {
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
-  const inv = given.held ? attachHeld(given, given.held) : given
+  // A preview's test cores never more than the cores held (terrainDb.ts withTestCoresClamped): none of yours read as one.
+  const inv = withTestCoresClamped(given.held ? attachHeld(given, given.held) : given)
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
@@ -1608,7 +1597,7 @@ function syncedIn(owner: string): void {
   const s = terrainSession
   if (!s || s.owner !== owner || !fieldLoaded(s)) return
   const inv = useTerrain.getState().inventory
-  const next = syncedInventory(owner, inv)
+  const next = withTestCoresClamped(syncedInventory(owner, inv))
   if (next === inv) return
   useTerrain.setState({ inventory: next })
   if (s.db) keep(writeInventory(s.db, s.owner, next))

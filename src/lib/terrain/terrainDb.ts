@@ -270,13 +270,27 @@ export const testCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): numbe
 /** Your own Singularity cores in an inventory: those held less a preview's test cores. What the synced record counts. */
 export const realCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, (inv.counts[CORE_BLOCK] ?? 0) - testCoresOf(inv))
 
+/** How many Singularity cores a gravity well may take now: a preview's test cores alone while you hold any, else all. */
+export const wellCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => testCoresOf(inv) > 0 ? testCoresOf(inv) : inv.counts[CORE_BLOCK] ?? 0
+
+/** An inventory with its test cores never more than the cores held (none kept as none), the same one when already so. */
+export function withTestCoresClamped(inv: Inventory): Inventory {
+  if (inv.testCores === undefined) return inv
+  const t = testCoresOf(inv)
+  if (t > 0) return t === inv.testCores ? inv : { ...inv, testCores: t }
+  const { testCores: _t, ...rest } = inv
+  return rest
+}
+
 /**
  * Singularity cores to test gravity wells with, on preview builds only (lib/blueprint/devGrant.ts previewHost: a Vercel
  * preview build, localhost or a dev server; never the production host in any build, nor a production deployment's
  * own address). Fewer than CORE_GRANT held: topped up to CORE_GRANT, on the bar, the cores added marked as test cores
  * (never synced, so none follows your identity to production). Anywhere the grant is off, test cores are taken away.
+ * A well paid with them is a test well, kept on that preview only (store/wellTest.ts).
  */
-export function withCoreGrant(inv: Inventory): Inventory {
+export function withCoreGrant(given: Inventory): Inventory {
+  const inv = withTestCoresClamped(given)
   if (previewHost()) {
     const have = inv.counts[CORE_BLOCK] ?? 0
     if (have >= CORE_GRANT) return inv
@@ -293,27 +307,30 @@ export function withCoreGrant(inv: Inventory): Inventory {
 }
 
 /**
- * `n` Singularity cores taken out for a gravity well (store/useGravityWells.ts): a preview's test cores first, your own
- * only past them. The inventory after, and how many of your own went.
+ * `n` Singularity cores taken out for a gravity well (store/useGravityWells.ts): test cores for a test well (`test`), else
+ * your own. Never a mix: a well placed while test cores are held takes those only (wellCoresOf caps it).
  */
-export function coresSpent(inv: Inventory, n: number): { inv: Inventory; own: number } {
-  const left = (inv.counts[CORE_BLOCK] ?? 0) - n
+export function coresSpent(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const take = Math.max(0, Math.min(n, test ? testCoresOf(inv) : realCoresOf(inv)))
+  const left = (inv.counts[CORE_BLOCK] ?? 0) - take
   const counts = { ...inv.counts }
   if (left > 0) counts[CORE_BLOCK] = left
   else delete counts[CORE_BLOCK]
-  if (inv.testCores === undefined) return { inv: { ...inv, counts }, own: n }
-  const fromTest = Math.min(n, testCoresOf(inv))
-  return { inv: { ...inv, counts, testCores: testCoresOf(inv) - fromTest }, own: n - fromTest }
+  return withTestCoresClamped({ ...inv, counts, ...(test ? { testCores: testCoresOf(inv) - take } : {}) })
 }
 
 /**
- * `n` Singularity cores back from a well picked up, `own` of them your own (as many as coresSpent took of yours): the
- * rest come back as a preview's test cores, so no test core ever becomes one of your own.
+ * `n` Singularity cores back from a well picked up: test cores from a test well (`test`), your own from any well of a
+ * bag, read on this device or from the relays. No test core ever becomes one of your own, nor one of yours a test core.
  */
-export function coresBack(inv: Inventory, n: number, own: number): Inventory {
+export function coresBack(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
   const out = carriedInto(inv, CORE_BLOCK, n)
-  if (inv.testCores === undefined) return out
-  return { ...out, testCores: testCoresOf(inv) + Math.max(0, n - Math.min(n, own)) }
+  const testCores = testCoresOf(inv) + (test ? n : 0)
+  if (testCores > 0) return { ...out, testCores }
+  const { testCores: _t, ...rest } = out
+  return rest
 }
 
 /** Whether an inventory owns the swarm pod (made, or granted on a preview build). */

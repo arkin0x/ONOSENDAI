@@ -48,6 +48,7 @@ import {
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
 import { wellField } from './wellHold'
+import { isTestWell, onTestWells, setTestWells, testWellRooms, testWellsIn, type TestWells } from './wellTest'
 
 /** One owner's wells in the room, as applied. */
 export interface OwnerWells {
@@ -106,13 +107,20 @@ export interface WellDeps {
   readAgain: () => void
   verify: (ev: NostrEvent) => boolean
   mutes: () => { pubkeys: ReadonlySet<string>; wells?: ReadonlySet<string> }
-  /** The Singularity cores you hold (store/useTerrain.ts): how many, and taking some out or putting some back. */
-  cores: { held: () => number; spend: (n: number) => void; back: (n: number) => void }
+  /**
+   * The Singularity cores you hold (store/useTerrain.ts). `held`: how many a well may take now: a preview's test cores
+   * alone while you hold any (lib/terrain/terrainDb.ts wellCoresOf), else all. `testing`: whether you hold test cores,
+   * so a well placed now is a test well (store/wellTest.ts). `spend` and `back`: taking some out or putting some back,
+   * as test cores (`test`) or your own.
+   */
+  cores: WellCores
 }
 
-let coresHook: WellDeps['cores'] = { held: () => 0, spend: () => {}, back: () => {} }
 /** The inventory's own hands on the cores (store/useTerrain.ts sets them). */
-export function setWellCores(c: WellDeps['cores'] | null): void { coresHook = c ?? { held: () => 0, spend: () => {}, back: () => {} } }
+export interface WellCores { held: () => number; testing: () => boolean; spend: (n: number, test: boolean) => void; back: (n: number, test: boolean) => void }
+const NO_CORES_HELD: WellCores = { held: () => 0, testing: () => false, spend: () => {}, back: () => {} }
+let coresHook: WellCores = NO_CORES_HELD
+export function setWellCores(c: WellCores | null): void { coresHook = c ?? NO_CORES_HELD }
 
 const APP_DEPS: WellDeps = {
   now: () => Date.now(),
@@ -133,7 +141,7 @@ const APP_DEPS: WellDeps = {
   readAgain: () => readRoomAgain(),
   verify: verifyOnce,
   mutes: () => useMutes.getState().muted,
-  cores: { held: () => coresHook.held(), spend: (n) => coresHook.spend(n), back: (n) => coresHook.back(n) },
+  cores: { held: () => coresHook.held(), testing: () => coresHook.testing(), spend: (n, test) => coresHook.spend(n, test), back: (n, test) => coresHook.back(n, test) },
 }
 let deps: WellDeps = APP_DEPS
 /** For tests: replace what the store reaches (null for the app's own). */
@@ -152,6 +160,8 @@ const shownOf = (wells: readonly Well[]): Shown | null => (wells.length === 0 ? 
 
 let room: RoomBags | null = null
 const gate = new ChangeGate<Shown>()
+/** The identity the last read was for. */
+let readAs: string | null = null
 let gateTimer: ReturnType<typeof setTimeout> | null = null
 let readSeq = 0
 /**
@@ -204,12 +214,13 @@ function leave(): void {
 
 /** Your own standing wells in room `lookupId`, read as any other's (§8.12.8), from this device's set. */
 function ownStandingIn(me: string, lookupId: string, base: Position): Well[] {
-  const own = ownWellsIn(me, lookupId)
-  if (!own) return []
+  // Your wells of the bag, and on a preview your test wells (store/wellTest.ts), drawn and pulling alike.
+  const entries = [...ownWellsIn(me, lookupId)?.entries ?? [], ...testWellsIn(me, lookupId)?.entries ?? []]
+  if (entries.length === 0) return []
   const nowS = Math.floor(deps.now() / 1000)
-  const bagAt = own.entries.reduce((t, e) => Math.max(t, e.created_at), 0)
+  const bagAt = entries.reduce((t, e) => Math.max(t, e.created_at), 0)
   const ctx: WellReadContext = { bagPubkey: me, bagCreatedAt: bagAt, roomBase: base, nowS, verify: deps.verify }
-  return own.entries.map((e) => readWellEntry(e, ctx)).filter((w): w is Well => w !== null && !w.out).sort(wellOrder)
+  return entries.map((e) => readWellEntry(e, ctx)).filter((w): w is Well => w !== null && !w.out).sort(wellOrder)
 }
 
 /** The room's wells read again, through the gate, into the store and the walk's field. */
@@ -230,9 +241,13 @@ async function readWells(r: RoomBags): Promise<void> {
       keepRelayWells(me, r.lookupId, entries.filter((e): e is NostrEvent => !!e && typeof e === 'object' && !Array.isArray(e) && (e as NostrEvent).kind === WELL_KIND), bytesToHex(r.key))
     }
     const own = ownStandingIn(me, r.lookupId, r.base)
-    if (own.length > 0 || read.owners.has(me) || ownWellsIn(me, r.lookupId)) read.owners.set(me, own)
+    if (own.length > 0 || read.owners.has(me) || ownWellsIn(me, r.lookupId) || testWellsIn(me, r.lookupId)) read.owners.set(me, own)
   }
   const now = deps.now()
+  // Another identity signed in since the last read: the one before is let go at once, never held a minute as anyone's
+  // (its test wells are its own, on this preview only: store/wellTest.ts). Met anew from the bags, as any owner is.
+  if (readAs && readAs !== me) gate.forget(readAs)
+  readAs = me
   for (const [owner, wells] of read.owners) {
     if (owner === me) gate.set(owner, shownOf(wells), now)
     else gate.offer(owner, shownOf(wells), now)
@@ -282,11 +297,15 @@ function apply(capped = useGravityWells.getState().capped): void {
 
 // ---- yours ----
 
-/** Your wells standing now, in every room this device knows, with each room's key. */
-export function ownWellsStanding(me: string): Array<{ lookupId: string; row: OwnWells; entry: NostrEvent; fields: WellFields }> {
-  return Object.entries(ownWellRooms(me)).flatMap(([lookupId, row]) => row.entries.flatMap((entry) => {
+/** Your wells standing now, in every room this device knows, with each room's key: test wells (`test`) included. */
+export function ownWellsStanding(me: string): Array<{ lookupId: string; keyHex: string; entry: NostrEvent; fields: WellFields; test: boolean }> {
+  const rows: Array<[string, { entries: NostrEvent[]; keyHex: string }, boolean]> = [
+    ...Object.entries(ownWellRooms(me)).map(([k, r]): [string, OwnWells, boolean] => [k, r, false]),
+    ...Object.entries(testWellRooms(me)).map(([k, r]): [string, TestWells, boolean] => [k, r, true]),
+  ]
+  return rows.flatMap(([lookupId, row, test]) => row.entries.flatMap((entry) => {
     const f = fieldsOf(entry)
-    return f && !f.out ? [{ lookupId, row, entry, fields: f }] : []
+    return f && !f.out ? [{ lookupId, keyHex: row.keyHex, entry, fields: f, test }] : []
   }))
 }
 
@@ -378,6 +397,30 @@ function failureOf(err: unknown): 'retry' | 'pause' {
  * minute, and every change meanwhile goes in that one write, as they stand then (§8.12.6). A write at once that fails
  * puts everything back as it was, saying what failed and why; one that waited keeps what you did here.
  */
+/**
+ * A test well's change (store/wellTest.ts): signed like any well so it is read and drawn alike, then kept on this
+ * preview only. Never a bag write, a held write or a relay: test cores taken out or put back, nothing else.
+ */
+async function writeTest(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct): Promise<boolean> {
+  const me = deps.me()
+  writing = true
+  try {
+    let entry: NostrEvent
+    try { entry = await deps.sign(wellTemplate(next)) } catch { sayHook('Your signer did not sign it.'); return false }
+    if (entry.pubkey !== me || deps.me() !== me) return false
+    const cur = testWellsIn(me, lookupId)
+    if (replace && !cur?.entries.some((e) => e.id === replace)) { sayHook(CHANGED_ELSEWHERE); if (room?.lookupId === lookupId) deps.readAgain(); return false }
+    // Picked up: gone from this preview's store (it was never in a bag, so nothing is kept to re-use).
+    const entries = (cur?.entries ?? []).filter((e) => e.id !== replace)
+    if (act !== 'pickup') entries.push(entry)
+    setTestWells(me, lookupId, { entries, keyHex: cur?.keyHex ?? bytesToHex(key) })
+    if (cores > 0) deps.cores.spend(cores, true)
+    else if (cores < 0) deps.cores.back(-cores, true)
+    if (room?.lookupId === lookupId) deps.readAgain()
+    return true
+  } finally { writing = false }
+}
+
 async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct, reuse = false): Promise<boolean> {
   const me = deps.me()
   writing = true
@@ -402,8 +445,9 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
       return { entries, keyHex: cur?.keyHex ?? bytesToHex(key), published: cur?.published ?? false, writtenAt: cur?.writtenAt ?? 0, gone, pending }
     })
     if (changedElsewhere) { sayHook(CHANGED_ELSEWHERE); if (room?.lookupId === lookupId) deps.readAgain(); return false }
-    if (cores > 0) deps.cores.spend(cores)
-    else if (cores < 0) deps.cores.back(-cores)
+    // A well of the bag: your own cores, always (a test well never comes here: writeTest).
+    if (cores > 0) deps.cores.spend(cores, false)
+    else if (cores < 0) deps.cores.back(-cores, false)
     if (room?.lookupId === lookupId) deps.readAgain()
     const k = heldKey(me, lookupId)
     // Your change: a write refused before is tried again with it.
@@ -427,8 +471,8 @@ async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { 
         const pending = [...cur.pending.filter((id) => id !== entry.id), ...(was && replacedPending ? [was.id] : [])]
         return { ...cur, entries, gone, pending }
       })
-      if (cores > 0) deps.cores.back(cores)
-      else if (cores < 0) deps.cores.spend(-cores)
+      if (cores > 0) deps.cores.back(cores, false)
+      else if (cores < 0) deps.cores.spend(-cores, false)
       if (room?.lookupId === lookupId) deps.readAgain()
       sayHook(failedNow(act, err))
       return false
@@ -586,6 +630,8 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
   const far = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > PLACE_NEAR
   if (far(aim.at.x, head.x) || far(aim.at.y, head.y) || far(aim.at.z, head.z)) return TOO_FAR
   if (writing) return BUSY
+  // While you hold a preview's test cores, a well takes those only (held() counts them alone) and is a test well.
+  const test = deps.cores.testing()
   const p = pool(Math.min(cores, deps.cores.held()))
   if (!p || p.cores !== cores) return NO_CORES
   bump({ placing: null })
@@ -597,6 +643,11 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
     try {
       rk = here && inRoom(here.base, base) ? { key: here.key, lookupId: here.lookupId } : await deps.regionKey(aim.at)
     } catch (err) { writing = false; sayHook(failedNow('place', err)); return }
+    if (test) {
+      writing = false
+      await writeTest(rk.lookupId, rk.key, placingFields(aim.at, aim.plane, cores, strength, Math.floor(deps.now() / 1000)), null, cores, 'place')
+      return
+    }
     // The relays' copy of your bag first: a picked-up entry it holds is re-used too, not only one this device knows.
     try {
       const relayOwn = await deps.relayWells(rk.key, rk.lookupId)
@@ -615,13 +666,16 @@ export function placeWell(cores: number, strength: Strength, head: Position): st
 }
 
 /** Your well `id` in room `lookupId`, standing: its entry, fields and the room's key. */
-function ownWell(lookupId: string, id: string): { entry: NostrEvent; fields: WellFields; key: Uint8Array } | null {
+function ownWell(lookupId: string, id: string): { entry: NostrEvent; fields: WellFields; key: Uint8Array; test: boolean } | null {
   const me = deps.me()
-  const row = me ? ownWellsIn(me, lookupId) : null
+  if (!me) return null
+  // A test well is kept on this preview only (store/wellTest.ts); every other is a well of your bag.
+  const test = isTestWell(me, lookupId, id)
+  const row = test ? testWellsIn(me, lookupId) : ownWellsIn(me, lookupId)
   const entry = row?.entries.find((e) => e.id === id)
   const f = entry ? fieldsOf(entry) : null
   if (!row || !entry || !f || f.out) return null
-  return { entry, fields: f, key: hexToBytes(row.keyHex) }
+  return { entry, fields: f, key: hexToBytes(row.keyHex), test }
 }
 
 /** Change your well's strength (§8.12.9: the same C, cores and placed): null when it began, else why not. */
@@ -630,6 +684,7 @@ export function setWellStrength(lookupId: string, id: string, strength: Strength
   if (!w) return NOT_YOURS
   if (writing) return BUSY
   if (w.fields.strength === strength) return null
+  if (w.test) { void writeTest(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, 0, 'strength'); return null }
   void writeOwn(lookupId, w.key, strengthFields(w.fields, strength, Math.floor(deps.now() / 1000)), id, 0, 'strength')
   return null
 }
@@ -638,6 +693,8 @@ export function setWellStrength(lookupId: string, id: string, strength: Strength
 export async function pickUpWell(lookupId: string, id: string): Promise<boolean> {
   const w = ownWell(lookupId, id)
   if (!w || writing) return false
+  // A test well gives its test cores back; a well of your bag (read from this device or the relays) your own cores.
+  if (w.test) return writeTest(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, -w.fields.cores, 'pickup')
   return writeOwn(lookupId, w.key, pickUpFields(w.fields, Math.floor(deps.now() / 1000)), id, -w.fields.cores, 'pickup')
 }
 
@@ -691,6 +748,7 @@ export function startGravityWells(): void {
   started = true
   unsubs.push(onRoomBags(takeRoom))
   unsubs.push(onOwnWells(() => bump({})))
+  unsubs.push(onTestWells(() => bump({})))
   unsubs.push(useCyberspace.subscribe((s, p) => {
     if (s.identity.pubkey === p.identity.pubkey) return
     bump({ off: new Set(), placing: null })
@@ -726,6 +784,7 @@ export function resetGravityWellsForTest(): void {
   paused.clear()
   readSeq = 0
   gate.clear()
+  readAs = null
   if (gateTimer !== null) clearTimeout(gateTimer)
   gateTimer = null
   wellField.clear()

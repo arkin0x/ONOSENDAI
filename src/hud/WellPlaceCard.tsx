@@ -19,11 +19,13 @@ import { Choice } from './deploy/DeployCards'
 import { useEscape } from '../hooks/useEscape'
 import { useTerrain, headNow } from '../store/useTerrain'
 import { cancelWellPlacing, placeWell, useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
-import { CORE_BLOCK, STRENGTHS, pool, stepsWithin, type Strength } from '../lib/gravityWell/wellRules'
+import { STRENGTHS, pool, stepsWithin, type Strength } from '../lib/gravityWell/wellRules'
+import { wellCoresOf } from '../lib/terrain/terrainDb'
 
 export function WellPlaceCard(): JSX.Element | null {
   const placing = useGravityWells((s) => s.placing)
-  const held = useTerrain((s) => s.inventory.counts[CORE_BLOCK] ?? 0)
+  // A preview's test cores alone while you hold any (lib/terrain/terrainDb.ts wellCoresOf): a test well never takes yours.
+  const held = useTerrain((s) => wellCoresOf(s.inventory))
   const steps = stepsWithin(held)
   const most = pool(held)?.cores ?? 0
   const [cores, setCores] = useState(most)

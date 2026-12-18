@@ -103,7 +103,7 @@ beforeEach(() => {
     readAgain: () => takeRoom(room()),
     verify: () => true,
     mutes: () => mutes,
-    cores: { held: () => cores, spend, back },
+    cores: { held: () => cores, testing: () => false, spend, back },
   })
 })
 
@@ -131,7 +131,7 @@ describe('placing yours (§8.12.3, §8.12.4)', () => {
     expect(placeWell(3, '1', HEAD)).toBe(NO_CORES)
     expect(placeWell(4, '2', HEAD)).toBeNull()
     await flush()
-    expect(spend).toHaveBeenCalledWith(4)
+    expect(spend).toHaveBeenCalledWith(4, false)
     expect(cores).toBe(3)
     expect(write).toHaveBeenCalledTimes(1)
     const [key, lookupId, place] = write.mock.calls[0]
@@ -152,14 +152,14 @@ describe('placing yours (§8.12.3, §8.12.4)', () => {
 
   it('a signer that refuses spends nothing, and a write that fails gives the cores back and the entries as they were', async () => {
     cores = 2
-    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async () => { throw new Error('no') }, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async () => { throw new Error('no') }, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, testing: () => false, spend, back } })
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '1', HEAD)
     await flush()
     expect(spend).not.toHaveBeenCalled()
     expect(cores).toBe(2)
     const failing = vi.fn(async () => { throw new Error('No relay took it.') })
-    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write: failing, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    setWellDeps({ now: () => now, clock: () => clock, me: () => ME, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write: failing, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => {}, verify: () => true, mutes: () => mutes, cores: { held: () => cores, testing: () => false, spend, back } })
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '1', HEAD)
     await flush()
@@ -189,7 +189,7 @@ describe('strength and pick-up (§8.12.9)', () => {
     expect(entries).toHaveLength(1)
     expect(tag(entries[0], 'status')).toBe('out')
     expect(tag(entries[0], 'placed')).toBe(tag(placedEntry, 'placed'))
-    expect(back).toHaveBeenCalledWith(1)
+    expect(back).toHaveBeenCalledWith(1, false)
     expect(cores).toBe(1)
     expect(wellsOf(ME)).toEqual([])
   })
@@ -369,7 +369,7 @@ describe('a held write is never lost (review of #1345)', () => {
   it('a picked-up entry only the relays hold is re-used too, so the bag holds no more entries than ever stood at once', async () => {
     await read()
     const outThere = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + 2n }, plane: 0, cores: 1, strength: '1', placed: nowS() - 500, createdAt: nowS() - 400, out: true }), MY_SK) as NostrEvent
-    setWellDeps({ now: () => now, clock: () => clock, me: () => me, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, relayWells: async () => [outThere], regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => takeRoom(room()), verify: () => true, mutes: () => mutes, cores: { held: () => cores, spend, back } })
+    setWellDeps({ now: () => now, clock: () => clock, me: () => me, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, relayWells: async () => [outThere], regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }), readAgain: () => takeRoom(room()), verify: () => true, mutes: () => mutes, cores: { held: () => cores, testing: () => false, spend, back } })
     cores = 2
     beginWellPlacing(HEAD, 0, HEAD)
     placeWell(2, '1', HEAD)

@@ -12,11 +12,16 @@
 
 import { describe, expect, it } from 'vitest'
 import { Matrix4 } from 'three'
-import { CHUNK_DIM, CHUNK_DIM_S, CHUNK_EDGE, MASK_SCAN_MS, chunkMaskLight, newChunkMask, placeChunkMask, stepChunkMask, viewChunkMask, type ChunkMask } from '../nebulaChunkMask'
+import { CHUNK_DIM, CHUNK_DIM_S, CHUNK_EDGE, MASK_REACH, MASK_SCAN_MS, MASK_SIDE, chunkMaskAt, chunkMaskLight, newChunkMask, placeChunkMask, releaseChunkMask, stepChunkMask, viewChunkMask, type ChunkMask } from '../nebulaChunkMask'
+import { MAX_SCALE } from '../TerrainLayer'
+import { VOLUME_RADIUS } from '../../hooks/useTerrainVolume'
 import { COMPOSITE_FRAGMENT, COMPOSITE_FRONT_FRAGMENT, PUFF_VERTEX } from '../nebulaPuffs'
 import { NEBULA_EXPOSURE } from '../nebulaDraw'
 import { TerrainWorld, CHUNK_CELLS } from '../../lib/terrain/world'
 import type { ViewAxes } from '../../lib/space'
+
+/** The middle texel: the chunk the mask is placed round. */
+const HALF = MASK_SIDE >> 1
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
 
@@ -147,7 +152,58 @@ describe('the nebula inside chunks that hold blocks', () => {
     viewChunkMask(mask, camera)
     const e = mask.uniforms.uChunkMaskView.value.elements
     // The camera's own place (view origin) is 64 gibsons along x: two chunks on from the mask's texel for chunk 0.
-    expect([e[12], e[13], e[14]]).toEqual([5 + 2, 5, 5])
+    expect([e[12], e[13], e[14]]).toEqual([HALF + 2, HALF, HALF])
+  })
+
+  it('reaches as far each way, as far as the near cloud does at every zoom the blocks are drawn at', () => {
+    // The near cloud's ball (VOLUME_RADIUS cells, 1.15 for a merged puff) at the coarsest zoom with blocks, in chunks.
+    expect(MASK_REACH).toBeGreaterThanOrEqual(Math.ceil((VOLUME_RADIUS * 2 ** MAX_SCALE * 1.15) / 32))
+    expect(MASK_SIDE).toBe(2 * MASK_REACH + 3)
+    const R = MASK_REACH
+    const edge: Array<[number, number, number]> = [[R, 0, 0], [-R, 0, 0], [0, R, 0], [0, -R, 0], [0, 0, R], [0, 0, -R]]
+    const past: Array<[number, number, number]> = [[R + 1, 0, 0], [-R - 1, 0, 0], [0, 0, R + 1], [0, 0, -R - 1]]
+    const { mask } = settled(field([...edge, ...past]))
+    for (const [x, y, z] of edge) expect(chunkMaskLight(mask, [32 * x + 16, 32 * y + 16, 32 * z + 16]), `${x},${y},${z}`).toBeCloseTo(CHUNK_DIM, 5)
+    for (const [x, y, z] of past) expect(chunkMaskLight(mask, [32 * x + 16, 32 * y + 16, 32 * z + 16]), `${x},${y},${z}`).toBe(1)
+  })
+
+  it('looks the chunks over once when placed, not again the next frame', () => {
+    const mask = newChunkMask()
+    const world = field([[0, 0, 0]])
+    stepChunkMask(mask, true, 1000)
+    placeChunkMask(mask, world, [0, 0, 0], new Matrix4(), 1000)
+    expect(mask.scanned).toBe(1000)
+    stepChunkMask(mask, true, 1016)
+    expect(mask.scanned).toBe(1000)
+    stepChunkMask(mask, true, 1000 + MASK_SCAN_MS)
+    expect(mask.scanned).toBe(1000 + MASK_SCAN_MS)
+  })
+
+  it('lets the field go when the nebula goes, off as a new mask', () => {
+    const world = field([[0, 0, 0]])
+    const { mask } = settled(world)
+    expect(mask.world).toBe(world)
+    releaseChunkMask(mask)
+    expect(mask.world).toBeNull()
+    expect(mask.base).toBeNull()
+    expect(mask.on).toBe(0)
+    expect(mask.uniforms.uChunkMaskOn.value).toBe(0)
+    expect(mask.data.every((v) => v === 0)).toBe(true)
+    expect(chunkMaskLight(mask, [16, 16, 16])).toBe(1)
+  })
+
+  it('reads at a render-space place, as the sky\'s veil takes it at the camera', () => {
+    const world = field([[0, 0, 0]])
+    const mask = newChunkMask()
+    const frame = new Matrix4().makeScale(0.25, 0.25, 0.25).setPosition(100, 0, 0)
+    placeChunkMask(mask, world, [0, 0, 0], frame)
+    let t = 0
+    for (let i = 0; i <= 60; i++) stepChunkMask(mask, true, (t += 16))
+    // The chunk's middle in render space (104, 4, 4), and two chunks on (116 is 64 gibsons in, past the soft band).
+    expect(chunkMaskAt(mask, 104, 4, 4)).toBeCloseTo(CHUNK_DIM, 5)
+    expect(chunkMaskAt(mask, 116, 4, 4)).toBe(1)
+    // As the CPU reading in gibsons does, across the wall.
+    for (let g = 20; g <= 44; g += 2) expect(chunkMaskAt(mask, 100 + g / 4, 4, 4)).toBeCloseTo(chunkMaskLight(mask, [g, 16, 16]), 5)
   })
 
   it('reads render space through the blocks\' frame', () => {
@@ -159,12 +215,12 @@ describe('the nebula inside chunks that hold blocks', () => {
     let t = 0
     for (let i = 0; i <= 60; i++) stepChunkMask(mask, true, (t += 16))
     const m = mask.uniforms.uChunkMaskMatrix.value
-    // The chunk's middle (16 gibsons in) is render (104, 4, 4): texel 5.5 on each axis (the mask's corner 5 chunks back).
+    // The chunk's middle (16 gibsons in) is render (104, 4, 4): texel HALF + 0.5 on each axis (the mask's corner HALF chunks back).
     const p = { x: 104, y: 4, z: 4 }
     const e = m.elements
     const tx = e[0] * p.x + e[4] * p.y + e[8] * p.z + e[12]
     const ty = e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13]
     const tz = e[2] * p.x + e[6] * p.y + e[10] * p.z + e[14]
-    expect([tx, ty, tz].map((v) => Math.round(v * 1000) / 1000)).toEqual([5.5, 5.5, 5.5])
+    expect([tx, ty, tz].map((v) => Math.round(v * 1000) / 1000)).toEqual([HALF + 0.5, HALF + 0.5, HALF + 0.5])
   })
 })

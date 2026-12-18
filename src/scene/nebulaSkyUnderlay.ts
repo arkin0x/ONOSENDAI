@@ -47,6 +47,8 @@ export interface SkyUnderlay {
   /** Each layer's running fade, if any, and when the last one ends (ms, the page's clock). */
   fades: [{ cancel(): void } | null, { cancel(): void } | null]
   fadeEnd: number
+  /** The veil shown, in hundredths (100: none). */
+  veil: number
   /** Set once the box is out, to let it be a plain layer again (will-change); null when none waits. */
   calm: ReturnType<typeof setTimeout> | null
   /** What to undo when it goes: the canvas's own position, and the box's removal. */
@@ -92,7 +94,7 @@ export function mountSkyUnderlay(canvas: HTMLCanvasElement): SkyUnderlay | null 
   if (canvas.style.position === '' || canvas.style.position === 'static') canvas.style.position = 'relative'
   const mine = kept
   return {
-    canvas, box, layers, base: 0, hex: -1, on: false, fades: [null, null], fadeEnd: -Infinity, calm: null,
+    canvas, box, layers, base: 0, hex: -1, on: false, fades: [null, null], fadeEnd: -Infinity, calm: null, veil: 100,
     undo: () => {
       box.remove()
       if (--mine.boxes > 0) return
@@ -128,7 +130,15 @@ export function retireSkyUnderlay(u: SkyUnderlay): void {
  * The box in (the sky shown) or out, over INSIDE_FADE_S by its CSS transition: written only when it changes. A layer
  * of its own (will-change) from when it comes in until it is out.
  */
-export function showSkyUnderlay(u: SkyUnderlay, on: boolean): void {
+export function showSkyUnderlay(u: SkyUnderlay, on: boolean, veil = 1): void {
+  // The veil from inside a chunk with blocks (NebulaFrameState veil): a filter on the box, at once, so it keeps with
+  // the 8-bit floor, which takes it the same frame; eased already (the chunk mask eases). Hundredths, written only
+  // when they change, from strings made once.
+  const v = Math.max(0, Math.min(100, Math.round(veil * 100)))
+  if (v !== u.veil) {
+    u.veil = v
+    style(u.box).filter = v >= 100 ? '' : VEIL[v]
+  }
   if (u.on === on) return
   u.on = on
   const s = style(u.box)
@@ -142,6 +152,9 @@ export function showSkyUnderlay(u: SkyUnderlay, on: boolean): void {
   if (u.calm !== null) clearTimeout(u.calm)
   u.calm = setTimeout(() => { u.calm = null; if (!u.on) s.willChange = 'auto' }, OUT_MS)
 }
+
+/** The veil's filters, a hundredth apart (showSkyUnderlay). */
+const VEIL = Array.from({ length: 101 }, (_, i) => `opacity(${i / 100})`)
 
 /** The middle's and the corners' colours of `sky` (linear, at full strength) over the page, as hex, into `out` (the module's own unless given). */
 export function skyGradient(sky: Color, out: SkyGradient = gradient): SkyGradient {

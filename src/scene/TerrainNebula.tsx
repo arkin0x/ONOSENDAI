@@ -60,7 +60,7 @@ import { terrainSession } from '../store/useTerrain'
 import { tvIsOn } from '../store/tvOn'
 import type { TerrainWorld } from '../lib/terrain/world'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
-import { placeChunkMask, sharedChunkMask, stepChunkMask } from './nebulaChunkMask'
+import { chunkMaskAt, placeChunkMask, releaseChunkMask, sharedChunkMask, stepChunkMask } from './nebulaChunkMask'
 import { bornAt } from './ShaderPointField'
 import { walkEyeMix } from './camera'
 import { buildNebulaPuffs, FAR_MIN_TIER, farOptions, nebulaImmersion, PUFF_STRIDE, type BuildOptions, type NebulaBirths } from './nebulaPuffs'
@@ -166,29 +166,34 @@ function farOffset(far: FarVolume, volume: TerrainVolume): [number, number, numb
 }
 
 /** What the chunk mask was last placed for (keepChunkMask). */
-interface MaskKey { anchor: Position | null; zoom: number; axes: ViewAxes | null; world: TerrainWorld | null }
+interface MaskKey { anchor: Position | null; centre: Position | null; zoom: number; axes: ViewAxes | null; world: TerrainWorld | null }
 const maskFrame = new Matrix4()
 
 /**
- * A frame of the chunk mask (nebulaChunkMask): placed round the chunk your anchor is in, in the blocks' own frame
- * (TerrainLayer fieldMatrix), when the anchor, zoom, axes or field change; on while the field's blocks are drawn.
+ * A frame of the chunk mask (nebulaChunkMask): placed round the chunk the cloud's middle is in (`centre`, its volume's),
+ * in the blocks' own frame (TerrainLayer fieldMatrix), when the anchor, the middle, zoom, axes or field change; on
+ * while the field's blocks are drawn.
  */
-function keepChunkMask(k: MaskKey, axes: ViewAxes): void {
+function keepChunkMask(k: MaskKey, axes: ViewAxes, centre: Position): void {
   const mask = sharedChunkMask()
   const s = terrainSession
   const zoom = drawnScale()
   const anchor = drawnAnchor()
   const world = s ? s.world : null
-  if (anchor !== k.anchor || zoom !== k.zoom || axes !== k.axes || world !== k.world) {
-    k.anchor = anchor; k.zoom = zoom; k.axes = axes; k.world = world
+  const now = performance.now()
+  // A new volume at the same middle (each step of a cursor that stays in its cell) is not a move.
+  const moved = centre !== k.centre && (!k.centre || centre.x !== k.centre.x || centre.y !== k.centre.y || centre.z !== k.centre.z)
+  if (!moved) k.centre = centre
+  if (anchor !== k.anchor || moved || zoom !== k.zoom || axes !== k.axes || world !== k.world) {
+    k.anchor = anchor; k.centre = centre; k.zoom = zoom; k.axes = axes; k.world = world
     if (s && world) {
       const o = world.origin
-      const chunk = [anchor.x - o.x, anchor.y - o.y, anchor.z - o.z].map((d) => (d > FAR_CHUNKS || d < -FAR_CHUNKS ? NaN : Number(d >> 5n)))
+      const chunk = [centre.x - o.x, centre.y - o.y, centre.z - o.z].map((d) => (d > FAR_CHUNKS || d < -FAR_CHUNKS ? NaN : Number(d >> 5n)))
       const near = chunk.every((c) => Number.isFinite(c))
-      placeChunkMask(mask, world, near ? [chunk[0], chunk[1], chunk[2]] : null, near ? fieldMatrix(s, axes, zoom, maskFrame) : null)
-    } else placeChunkMask(mask, null, null, null)
+      placeChunkMask(mask, world, near ? [chunk[0], chunk[1], chunk[2]] : null, near ? fieldMatrix(s, axes, zoom, maskFrame) : null, now)
+    } else placeChunkMask(mask, null, null, null, now)
   }
-  stepChunkMask(mask, fieldVisible(s, useCyberspace.getState().plane, zoom, tvIsOn()), performance.now())
+  stepChunkMask(mask, fieldVisible(s, useCyberspace.getState().plane, zoom, tvIsOn()), now)
 }
 /** Past this many gibsons from the field's origin the anchor is nowhere near its chunks. */
 const FAR_CHUNKS = 1n << 30n
@@ -230,7 +235,9 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   useEffect(() => () => { for (const f of farKept.current) f.geometry.dispose(); farKept.current = [] }, [])
 
   // The chunks that hold blocks, where the cloud thins (nebulaChunkMask): placed again when the frame of the blocks moves.
-  const maskKey = useRef<MaskKey>({ anchor: null, zoom: NaN, axes: null, world: null })
+  const maskKey = useRef<MaskKey>({ anchor: null, centre: null, zoom: NaN, axes: null, world: null })
+  // Gone: the shared mask lets the field go (it would keep the old world alive) and is off for the next nebula.
+  useEffect(() => () => releaseChunkMask(sharedChunkMask()), [])
 
   const rig = useMemo(() => newNebulaRig(VOLUME_RADIUS), [])
   useEffect(() => () => disposeNebulaRig(rig), [rig])
@@ -239,7 +246,7 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
   // cloud. Inside or not, and the sky kept, change only on a volume known well enough to tell.
   const immersion = useMemo(() => (wholeVolume(volume) ? nebulaImmersion(volume, FAR_MIN_TIER) : null), [volume])
   const sky = useMemo(() => (immersion?.known ? nebulaSky(immersion, new Color()) : null), [immersion])
-  const frame = useRef<NebulaFrameState>({ fronts: true, inside: null })
+  const frame = useRef<NebulaFrameState>({ fronts: true, inside: null, veil: 1 })
   const inside = useRef(false)
   const skyKept = useRef<Color | null>(null)
   // The sky is the page's, under the canvas: wherever the canvas draws nothing it shows, and it costs no pixel.
@@ -273,7 +280,10 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
     f.fronts = nebulaFrontTargets() > 0
     f.inside = inside.current ? skyKept.current : null
     const fading = rig.inside > 0
-    keepChunkMask(maskKey.current, volume.axes)
+    keepChunkMask(maskKey.current, volume.axes, volume.centre)
+    // Inside a chunk with blocks the sky's veil thins as the cloud does: the mask's reading at the camera.
+    const eye = state.camera.matrixWorld.elements
+    f.veil = chunkMaskAt(sharedChunkMask(), eye[12], eye[13], eye[14])
     drawNebulaBuffer(rig, state.gl, state.camera, state.clock.elapsedTime, meshes.current, composite, count, walkEyeMix.value, frontRef.current, state.scene.fog as Fog | null, f)
     // The page's sky under the canvas, painted once for each sky and faded by the compositor (nebulaSkyUnderlay).
     const el = state.gl.domElement
@@ -286,7 +296,7 @@ export function TerrainNebula({ volume, win, idle = false }: Props): JSX.Element
     if (u) {
       const on = !!f.inside && count > 0
       if (on && f.inside) paintSkyUnderlay(u, f.inside, fading)
-      showSkyUnderlay(u, on)
+      showSkyUnderlay(u, on, f.veil)
     }
   }, NEBULA_PRIORITY)
 

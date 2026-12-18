@@ -1123,6 +1123,52 @@ describe('a frame of the nebula', () => {
     }
   })
 
+  it('thins the sky\'s veil from inside a chunk with blocks, as the cloud there: the 8-bit floor and the page\'s underlay alike', () => {
+    const clock = vi.spyOn(performance, 'now')
+    let t = 2000_000
+    clock.mockImplementation(() => t)
+    const rig = newNebulaRig(R)
+    const { gl } = fakeRenderer()
+    const { puffs, composite } = meshes()
+    const sky = nebulaSky({ side: -1, tier: 3 }, new Color())
+    const state: NebulaFrameState = { fronts: true, inside: sky }
+    const frame = (): void => { drawNebulaBuffer(rig, gl, new Camera(), 0, puffs, composite, 12, 0, null, null, state) }
+    frame()
+    t += INSIDE_FADE_S * 2000
+    frame()
+    expect(rig.sky.equals(sky)).toBe(true)
+    // From inside such a chunk (TerrainNebula: the mask's reading at the camera), a tenth; eased as the mask eases.
+    state.veil = 0.55
+    frame()
+    expect(rig.sky.r).toBeCloseTo(sky.r * 0.55, 6)
+    state.veil = 0.1
+    frame()
+    expect(rig.sky.r).toBeCloseTo(sky.r * 0.1, 6)
+    expect(rig.sky.b).toBeCloseTo(sky.b * 0.1, 6)
+    // Out of the chunk: the whole sky again.
+    state.veil = 1
+    frame()
+    expect(rig.sky.equals(sky)).toBe(true)
+    clock.mockRestore()
+    // The page's underlay: the same veil, as a filter on its box, so it keeps with the floor (no transition of its own).
+    const el = (): { style: Record<string, string>; setAttribute: () => void; appendChild: () => void; remove: () => void } => (
+      { style: {}, setAttribute: () => {}, appendChild: () => {}, remove: () => {} })
+    const canvas = { ownerDocument: { createElement: el }, style: { position: '' }, parentElement: { insertBefore: () => {} } } as unknown as HTMLCanvasElement
+    const u = mountSkyUnderlay(canvas)!
+    const box = u.box.style as Record<string, string>
+    showSkyUnderlay(u, true, 1)
+    expect(box.opacity).toBe('1')
+    expect(box.filter ?? '').toBe('')
+    showSkyUnderlay(u, true, 0.1)
+    expect(box.filter).toBe('opacity(0.1)')
+    expect(box.opacity).toBe('1')
+    showSkyUnderlay(u, true, 0.55)
+    expect(box.filter).toBe('opacity(0.55)')
+    showSkyUnderlay(u, true, 1)
+    expect(box.filter).toBe('')
+    unmountSkyUnderlay(u)
+  })
+
   it('follows the view\'s size', () => {
     const rig = newNebulaRig(R)
     const r = fakeRenderer({ x: 1440, y: 900 })

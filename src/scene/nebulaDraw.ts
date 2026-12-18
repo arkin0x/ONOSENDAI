@@ -431,6 +431,8 @@ export interface NebulaRig {
   skyFrom: Color
   skyTarget: Color
   skyHue: number
+  /** The veil the sky was last worked out with (NebulaFrameState veil). */
+  veil: number
   /** The sky behind everything this frame, linear: skyColour times `inside`; black outside a strong nebula. */
   sky: Color
   /** The page's own colour, linear, and over it the sky (the 8-bit composite's floor): in the middle and at the corners (SKY_EDGE). */
@@ -442,7 +444,7 @@ export function newNebulaRig(radius: number): NebulaRig {
   return {
     gpu: null, radius, size: new Vector2(), clear: new Color(), centre: new Vector3(), drawnFor: null,
     inside: 0, insideAt: new Float64Array(1), front: 0, top: -1,
-    skyColour: new Color(0, 0, 0), skyFrom: new Color(0, 0, 0), skyTarget: new Color(0, 0, 0), skyHue: 1,
+    skyColour: new Color(0, 0, 0), skyFrom: new Color(0, 0, 0), skyTarget: new Color(0, 0, 0), skyHue: 1, veil: 1,
     sky: new Color(0, 0, 0), floor: PAGE.clone(), floorEdge: PAGE.clone(),
   }
 }
@@ -453,6 +455,12 @@ export interface NebulaFrameState {
   fronts: boolean
   /** Inside a strong nebula, its sky (nebulaSky); null outside one. */
   inside: Color | null
+  /**
+   * How much of the sky's veil shows (1 when absent): CHUNK_DIM from inside a chunk with blocks, as the cloud there
+   * (nebulaChunkMask chunkMaskAt at the camera), eased as the mask eases. The 8-bit floor's sky takes it; the page's
+   * underlay takes the same (nebulaSkyUnderlay showSkyUnderlay).
+   */
+  veil?: number
 }
 
 export function disposeNebulaRig(rig: NebulaRig): void {
@@ -461,6 +469,7 @@ export function disposeNebulaRig(rig: NebulaRig): void {
   rig.front = 0
   rig.top = -1
   rig.skyHue = 1
+  rig.veil = 1
   rig.sky.setRGB(0, 0, 0)
   rig.gpu?.target.dispose()
   for (const m of rig.gpu?.levels ?? []) m.dispose()
@@ -545,8 +554,13 @@ export function drawNebulaBuffer(
     rig.inside = next
     changed = true
   }
+  const veil = state?.veil ?? 1
+  if (veil !== rig.veil) {
+    rig.veil = veil
+    changed = true
+  }
   if (changed) {
-    const c = rig.skyColour, k = rig.inside
+    const c = rig.skyColour, k = rig.inside * rig.veil
     rig.sky.setRGB(c.r * k, c.g * k, c.b * k)
   }
   if (empty) {

@@ -20,7 +20,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_CELL_BITS, terrainK } from 'cyberspace-core'
 import { clearNibbles, farCellShare, FAR_SHARE_STRIDE, FAR_SIDE, fieldShare, terrainNibble } from '../../lib/nebulaField'
-import { buildNebulaPuffs, FAR_MIN_SHARE, NEBULA_PUFFS, nebulaColour, PUFF_STRIDE, type NebulaPuffs } from '../nebulaPuffs'
+import { buildNebulaPuffs, FAR_MIN_SHARE, farOptions, NEBULA_PUFFS, nebulaColour, PUFF_STRIDE, type NebulaPuffs } from '../nebulaPuffs'
 import { newFarJob, stepFarJob, farVolumeOf, takeFarCells, FAR_RADIUS, BALL } from '../../hooks/useNebulaFar'
 import { VOLUME_RADIUS } from '../../hooks/useTerrainVolume'
 import { NEBULA_FOLLOW_MS, watchCursorFollow, watchCursorSettle, CURSOR_SETTLE_MS } from '../../hooks/useViewWindow'
@@ -153,8 +153,11 @@ function near(corner: Position, s: number): Seen {
   return seen(buildNebulaPuffs(v, () => 0, { minTier: 2 }), [8, 8, 8])
 }
 
-/** The same cube drawn by far level m: its cells the mean of the cells inside, light as deep as they are (stride). */
-function far(corner: Position, s: number, m: number): Seen {
+/**
+ * The same cube drawn by far level m: its cells the mean of the cells inside, light as deep as they are (stride), or as
+ * the page draws it (`asDrawn`: farOptions, FAR_LIGHT of that, before its darkening with distance).
+ */
+function far(corner: Position, s: number, m: number, asDrawn = false): Seen {
   const R = 14, per = SIDE >> m, stride = 2 ** m
   const share = new Float32Array((2 * R + 1) ** 3 * FAR_SHARE_STRIDE)
   const inCube = (c: number, r: number, d: number): boolean => [c, r, d].every((i) => i - R >= 0 && i - R < per)
@@ -164,7 +167,8 @@ function far(corner: Position, s: number, m: number): Seen {
     farCellShare(p.x, p.y, p.z, 1, s + m, share, ((d * (2 * R + 1) + r) * (2 * R + 1) + c) * FAR_SHARE_STRIDE)
     return 0
   })
-  return seen(buildNebulaPuffs(v, () => 0, { stride, boost: stride, maxPuffs: 2, share }), [0, 0, 0])
+  const opts = asDrawn ? { ...farOptions(m), share } : { stride, boost: stride, maxPuffs: 2, share }
+  return seen(buildNebulaPuffs(v, () => 0, opts), [0, 0, 0])
 }
 
 /** Each pixel's square of `size` pixels (from the square's corner), as its mean: what a far cell stands for. */
@@ -209,8 +213,9 @@ const PLACES: { name: string; at: Position; s: number; levels: number[] }[] = [
   { name: 'weak red', at: { x: 10436878108191043394648256n, y: 6482171450978586118748608n, z: 26980298092821694634499776n }, s: 0, levels: [2, 3, 4] },
   { name: 'weak blue', at: { x: 10436878108191043394648384n, y: 6482171450978586118750400n, z: 26980298092821694634499776n }, s: 0, levels: [2, 3, 4] },
   // Every far level from the first (the hand-off into the volume round you) at the zooms between (review of #1326):
-  // 2^4 and 2^8, where some nibbles hold across a far cell; 2^12 and 2^20, where none does and the far cloud is the
-  // faint haze of a scatter (FAR_MIN_SHARE).
+  // 2^4 and 2^8, where some nibbles hold across a far cell; 2^12 and 2^20, where none does: every far cell's share is
+  // the base rate (about 1/476), under FAR_MIN_SHARE, so no far level draws anything there (checked below), and you
+  // see only the scatter round you.
   { name: 'strong red at 2^4', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 4, levels: [1, 2, 3, 4] },
   { name: 'strong red at 2^8', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 8, levels: [1, 2, 3, 4] },
   { name: 'scatter at 2^12', at: { x: 10436878108191043394656832n, y: 6482171450978586118752576n, z: 26980298092821694634498240n }, s: 12, levels: [1, 2, 3, 4] },
@@ -240,6 +245,20 @@ describe('an approach', () => {
         let phantom = 0
         for (let i = 0; i < awayLum.length; i++) if (awayLum[i] >= NEBULA_PUFFS[2].light * 0.1 && near[i] < NEBULA_PUFFS[2].light * 0.02) phantom++
         expect(phantom / away.lum.length, `${place.name}, level ${m}: lit far, dark near`).toBeLessThan(0.1)
+        // Never brighter from afar than up close, as the page draws it (farOptions): over the whole square, and over each
+        // far cell's ground with the far cells round it (a far cell stands for the mean of what is there, so it is
+        // read against that, not against its own few cells). The light before the shoulder, which only lowers both.
+        const drawn = far(corner, place.s, m, true)
+        const mean = (a: Float32Array): number => a.reduce((t, v) => t + v, 0) / a.length
+        expect(mean(drawn.lum), `${place.name}, level ${m}: brighter from afar`).toBeLessThanOrEqual(mean(up.lum))
+        const drawnNear = nearbyMean(drawn.lum, b), upNear = nearbyMean(up.lum, b)
+        let brighter = 0
+        // By no more than half the faintest light that reads as cloud (`seen`: a soft puff's tenth): a scatter's haze
+        // over ground whose own few cells hold none comes to a fiftieth.
+        for (let i = 0; i < drawnNear.length; i++) if (drawnNear[i] > upNear[i] + NEBULA_PUFFS[2].light * 0.05) brighter++
+        expect(brighter, `${place.name}, level ${m}: a far cell brighter than its ground`).toBe(0)
+        // Where every far cell is the base rate (2^12 and past), nothing at all.
+        if (place.s >= 12) expect(away.area + mean(away.lum), `${place.name}, level ${m}: drawn past 2^11`).toBe(0)
         // No more ground from afar than up close (up close it may show more: the detail); a haze over a scatter
         // against the scatter read as the far cells read it.
         if (scatter) expect(litArea(awayLum), `${place.name}, level ${m}: area`).toBeLessThanOrEqual(litArea(near) + 0.1)

@@ -6,7 +6,8 @@
  * smoothly to 10% inside surveyed/developed chunks that would make it not a
  * nuisance but still provide nice ambiance").
  *
- * A small 3D texture, one texel a chunk, round the chunk you are in: 1 where
+ * A small 3D texture, one texel a chunk, MASK_REACH chunks each way round
+ * the chunk the cloud's middle is in (its volume's centre): 1 where
  * the field draws a chunk's blocks (surveyed or developed: its slot has
  * blocks), 0 elsewhere. Where it is 1 the cloud shows CHUNK_DIM of what it
  * did. A half-float buffer's composites read it after their shoulder, at the
@@ -22,9 +23,14 @@
  * are not drawn, nothing changes, and with no such chunk near nothing is
  * read at all.
  *
- * What it costs: the texture is MASK_SIDE cubed bytes, the field's chunks
- * looked over every MASK_SCAN_MS, and bytes written (and the texture sent)
- * only while a chunk eases in or out. A frame allocates nothing.
+ * The page's sky inside a strong nebula (the underlay under the canvas and
+ * the 8-bit composite's floor) thins the same way, by the mask's reading at
+ * the camera (chunkMaskAt): from inside such a chunk the veil is a tenth too.
+ *
+ * What it costs: the texture is MASK_SIDE cubed bytes (91 KB), the field's
+ * chunks looked over every MASK_SCAN_MS (the chunks it holds, a few dozen),
+ * and bytes written (and the texture sent) only while a chunk eases in or out.
+ * A frame allocates nothing.
  *
  * Nothing here reads or changes K, a proof, a move or the chain: it is drawing.
  */
@@ -38,8 +44,14 @@ export const CHUNK_DIM = 0.1
 export const CHUNK_DIM_S = 0.5
 /** Half the soft band across a chunk's wall, in chunks: the cloud thins over 2 x this x 32 gibsons, centred on the wall. */
 export const CHUNK_EDGE = 0.125
-/** Texels a side, one a chunk, round the chunk you are in; the outermost ring stays 0, so past it nothing thins. */
-export const MASK_SIDE = 10
+/**
+ * Chunks each way the mask reaches round the cloud's middle: the near cloud's whole reach at every zoom the blocks are
+ * drawn at (its ball, VOLUME_RADIUS cells and a little for a merged puff, 1.15, at 2^6, TerrainLayer MAX_SCALE: 20.7
+ * chunks), and every far level's at 2^0 to 2^2, where the blocks are walked among. Symmetric: as far each way.
+ */
+export const MASK_REACH = 21
+/** Texels a side: MASK_REACH each way of the middle one, and a ring outside that stays 0, so past it nothing thins. */
+export const MASK_SIDE = 2 * MASK_REACH + 3
 /** The field's chunks looked over at most this often for ones that came or went. */
 export const MASK_SCAN_MS = 200
 
@@ -105,19 +117,20 @@ export function sharedChunkMask(): ChunkMask {
 const at = (i: number, j: number, k: number): number => (k * SIDE + j) * SIDE + i
 
 /**
- * Places the mask round `chunk` (the chunk offset you are in, from `world`'s origin) and points its matrix from
+ * Places the mask round `chunk` (the chunk offset the cloud's middle is in, from `world`'s origin) and points its matrix from
  * render space: `frame` is the field's frame (TerrainLayer fieldMatrix: cs offsets in gibsons to render space). A new
  * field starts as it stands, eased from nothing only where it changes after; the same field keeps each chunk's
  * easing where the mask's corner moved. Called when the anchor, zoom, axes or field change, not every frame.
  */
-export function placeChunkMask(m: ChunkMask, world: TerrainWorld | null, chunk: readonly [number, number, number] | null, frame: Matrix4 | null): void {
+export function placeChunkMask(m: ChunkMask, world: TerrainWorld | null, chunk: readonly [number, number, number] | null, frame: Matrix4 | null, now: number = m.last): void {
   const fresh = world !== m.world
   m.world = world
   if (!world || !chunk || !frame) { m.base = null; m.uniforms.uChunkMaskMatrix.value.identity(); return }
   const half = SIDE >> 1
   const base: [number, number, number] = [chunk[0] - half, chunk[1] - half, chunk[2] - half]
   const was = m.base
-  if (!fresh && was && (was[0] !== base[0] || was[1] !== base[1] || was[2] !== base[2])) {
+  const shifted = !!was && (was[0] !== base[0] || was[1] !== base[1] || was[2] !== base[2])
+  if (!fresh && was && shifted) {
     // The same chunks, now at other texels.
     m.spare.fill(0)
     const d0 = base[0] - was[0], d1 = base[1] - was[1], d2 = base[2] - was[2]
@@ -133,18 +146,20 @@ export function placeChunkMask(m: ChunkMask, world: TerrainWorld | null, chunk: 
   const to = m.uniforms.uChunkMaskMatrix.value
   to.copy(frame).invert()
   to.premultiply(SCALE).premultiply(MOVE.makeTranslation(-base[0], -base[1], -base[2]))
+  // Looked over here, so the next frame does not look again (`now` on the frames' clock).
   scan(m)
-  m.scanned = -Infinity
+  m.scanned = now
   if (fresh) {
     for (let c = 0; c < CELLS; c++) m.level[c] = m.target[c]
   }
-  write(m)
+  // The texture again only when what it holds moved or started over; a new matrix alone sends nothing.
+  if (fresh || shifted || !was) write(m)
   m.easing = true
 }
 const SCALE = new Matrix4().makeScale(1 / 32, 1 / 32, 1 / 32)
 const MOVE = new Matrix4()
 
-/** Which texels hold a chunk with blocks; the outermost ring never does. How many do. */
+/** Which texels hold a chunk with blocks, MASK_REACH each way of the middle; the outermost ring never does. How many do. */
 function scan(m: ChunkMask): number {
   const t = m.target
   t.fill(0)
@@ -199,6 +214,52 @@ export function stepChunkMask(m: ChunkMask, on: boolean, now: number): void {
   m.easing = moving
 }
 
+/**
+ * Lets the field go (TerrainNebula unmounting): the mask holds no world (so none is kept alive by it), reads as nothing
+ * and is off, as a new mask is.
+ */
+export function releaseChunkMask(m: ChunkMask): void {
+  placeChunkMask(m, null, null, null)
+  m.level.fill(0)
+  m.target.fill(0)
+  m.held = 0
+  m.on = 0
+  m.easing = false
+  m.scanned = m.last = -Infinity
+  m.uniforms.uChunkMaskOn.value = 0
+  write(m)
+}
+
+/** How far inside a chunk with blocks texel-space point (x, y, z) is, 0 to 1, as chunkHeld reads it (before `on`). */
+function heldAt(m: ChunkMask, x: number, y: number, z: number): number {
+  const ix = Math.floor(x - 0.5), iy = Math.floor(y - 0.5), iz = Math.floor(z - 0.5)
+  const fx = smooth(0.5 - CHUNK_EDGE, 0.5 + CHUNK_EDGE, x - 0.5 - ix)
+  const fy = smooth(0.5 - CHUNK_EDGE, 0.5 + CHUNK_EDGE, y - 0.5 - iy)
+  const fz = smooth(0.5 - CHUNK_EDGE, 0.5 + CHUNK_EDGE, z - 0.5 - iz)
+  let v = 0
+  for (let dk = 0; dk < 2; dk++) for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) {
+    const w = (di ? fx : 1 - fx) * (dj ? fy : 1 - fy) * (dk ? fz : 1 - fz)
+    if (w > 0) v += w * texel(m, ix + di, iy + dj, iz + dk)
+  }
+  return v
+}
+
+const clampTexel = (v: number): number => (v < 0 ? 0 : v > SIDE - 1 ? SIDE - 1 : v)
+const texel = (m: ChunkMask, i: number, j: number, k: number): number => m.data[at(clampTexel(i), clampTexel(j), clampTexel(k))] / 255
+
+/**
+ * What the cloud keeps at render-space point (x, y, z) (the camera's place, for the sky's veil): 1 outside every chunk
+ * with blocks, CHUNK_DIM inside one, between across the soft band and while a chunk eases. Allocates nothing.
+ */
+export function chunkMaskAt(m: ChunkMask, x: number, y: number, z: number): number {
+  if (!m.base || m.on <= 0) return 1
+  const e = m.uniforms.uChunkMaskMatrix.value.elements
+  const tx = e[0] * x + e[4] * y + e[8] * z + e[12]
+  const ty = e[1] * x + e[5] * y + e[9] * z + e[13]
+  const tz = e[2] * x + e[6] * y + e[10] * z + e[14]
+  return 1 + (CHUNK_DIM - 1) * heldAt(m, tx, ty, tz) * m.on
+}
+
 const smooth = (e0: number, e1: number, x: number): number => {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
@@ -210,25 +271,7 @@ const smooth = (e0: number, e1: number, x: number): number => {
  */
 export function chunkMaskLight(m: ChunkMask, p: readonly [number, number, number]): number {
   if (!m.base) return 1
-  const q = [p[0] / 32 - m.base[0], p[1] / 32 - m.base[1], p[2] / 32 - m.base[2]]
-  const i0: number[] = [], f: number[] = []
-  for (let a = 0; a < 3; a++) {
-    const x = q[a] - 0.5
-    const i = Math.floor(x)
-    i0.push(i)
-    f.push(smooth(0.5 - CHUNK_EDGE, 0.5 + CHUNK_EDGE, x - i))
-  }
-  const texel = (i: number, j: number, k: number): number => {
-    const c = (v: number): number => Math.max(0, Math.min(SIDE - 1, v))
-    return m.data[at(c(i), c(j), c(k))] / 255
-  }
-  let v = 0
-  for (let dk = 0; dk < 2; dk++) for (let dj = 0; dj < 2; dj++) for (let di = 0; di < 2; di++) {
-    const w = (di ? f[0] : 1 - f[0]) * (dj ? f[1] : 1 - f[1]) * (dk ? f[2] : 1 - f[2])
-    v += w * texel(i0[0] + di, i0[1] + dj, i0[2] + dk)
-  }
-  const inside = v * m.on
-  return 1 + (CHUNK_DIM - 1) * inside
+  return 1 + (CHUNK_DIM - 1) * heldAt(m, p[0] / 32 - m.base[0], p[1] / 32 - m.base[1], p[2] / 32 - m.base[2]) * m.on
 }
 
 /** The camera's view space to the mask's texels, for the composites (after the puffs are drawn: the camera is this frame's). */

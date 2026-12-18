@@ -22,10 +22,13 @@ import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { useTerrain } from '../store/useTerrain'
 import { isPod } from '../lib/terrain/terrainDb'
 import { WEAK_UNDER, perMissile, useSwarmStats, type StrikeTally } from '../lib/swarm/swarmStats'
+import { PROFILE_WORD, SWARM_PROFILE_IDS, useSwarmProfile } from '../lib/swarm/swarmProfiles'
 
 /** The numbers' rows: a label and each tally's figure. */
 const STAT_ROWS: ReadonlyArray<[string, (t: StrikeTally) => string]> = [
   ['Fired', (t) => String(t.fired)],
+  ['Fired SCATTER', (t) => String(t.by.scatter)],
+  ['Fired FOCUS', (t) => String(t.by.focus)],
   ['Landed', (t) => String(t.landed)],
   ['Cleared 0', (t) => String(t.zero)],
   [`Under ${WEAK_UNDER}`, (t) => String(t.weak)],
@@ -122,8 +125,11 @@ function useTuneRoom(root: RefObject<HTMLDivElement>, card: RefObject<HTMLDivEle
 export function SwarmTuningPanel(): JSX.Element | null {
   const pod = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
   const open = useSwarmTuning((s) => s.open)
-  const tuning = useSwarmTuning((s) => s.tuning)
-  const scatter = useSwarmTuning((s) => s.scatter)
+  // The sliders show and change the profile in use (lib/swarm/swarmProfiles.ts), chosen at the card's top or by the chips.
+  const profile = useSwarmProfile((s) => s.active)
+  const values = useSwarmTuning((s) => s.profiles[profile])
+  const tuning = values.tuning
+  const scatter = values.scatter
   const salvage = useSwarmTuning((s) => s.salvage)
   const flyOn = useSwarmTuning((s) => s.flyOn)
   const panel = useSwarmTuning((s) => s.panel)
@@ -141,11 +147,17 @@ export function SwarmTuningPanel(): JSX.Element | null {
       </button>
       {open && (
         <div ref={card} className="swarm-tune__card chamfered" role="group" aria-label="Swarm tuning">
+          {/* Whose numbers these are: the profile in use, switched here as by the chips over the hotbar. */}
+          <div className="swarm-tune__profiles" role="group" aria-label="Profile">
+            {SWARM_PROFILE_IDS.map((id) => (
+              <button key={id} type="button" className={`swarm-tune__profile${id === profile ? ' is-on' : ''}`} aria-pressed={id === profile} onClick={() => useSwarmProfile.getState().choose(id)}>{PROFILE_WORD[id]}</button>
+            ))}
+          </div>
           {/* The sliders scroll inside the card (its line stays put); WALL and RESET stay at its foot. */}
           <div className="swarm-tune__rows">
           <SwarmStats />
           {TUNING_SLIDERS.map((sl) => {
-            const value = sl.key === 'scatter' ? scatter : sl.key === 'salvage' ? salvage : sl.key === 'flyOn' ? flyOn : sl.key in panel ? panel[sl.key as keyof typeof panel] : sl.key in kick ? kick[sl.key as keyof typeof kick] : tuning[sl.key as keyof typeof tuning]
+            const value = sl.key === 'scatter' ? scatter : sl.key === 'fireEveryMs' ? values.fireEveryMs : sl.key === 'salvage' ? salvage : sl.key === 'flyOn' ? flyOn : sl.key in panel ? panel[sl.key as keyof typeof panel] : sl.key in kick ? kick[sl.key as keyof typeof kick] : tuning[sl.key as keyof typeof tuning]
             return (
               <label key={sl.key} className="swarm-tune__row">
                 <span className="swarm-tune__name">{sl.label}</span>

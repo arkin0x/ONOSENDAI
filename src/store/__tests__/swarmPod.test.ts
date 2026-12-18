@@ -68,6 +68,8 @@ import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
 import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/swarmProfiles'
+import { flightTime } from '../../lib/swarm/swarmFlight'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
 import { scanSwarmLeftovers, setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
 import { cardFor } from '../../terrain/surveyCard'
@@ -145,7 +147,9 @@ beforeEach(async () => {
   resetSwarmStats()
   // No preview grant at load (it would add test missiles); the scatter tests turn it on after, for the preview's tuning.
   setSwarmGrantForTest(false)
-  useSwarmTuning.getState().reset()
+  useSwarmProfile.setState({ active: 'scatter' })
+  useSwarmTuning.getState().reset('scatter')
+  useSwarmTuning.getState().reset('focus')
   as(A)
 })
 
@@ -764,11 +768,15 @@ describe('the preview grant: nothing it does can publish (review of #1301)', () 
       const key = s.world.slotAtCs(...g)!.key
       const had = T().inventory.counts[192] ?? 0
       useSwarmTuning.getState().set({ scatter: 0 })
+      // Without the grant the profile's own scatter flies (SCATTER's 8): held at 0 here, so it strikes the relic itself.
+      const kept = SWARM_PROFILES.scatter.scatter
+      ;(SWARM_PROFILES.scatter as { scatter: number }).scatter = 0
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
-      expect(launchOne()).toBe(true)
-      vi.advanceTimersByTime(3000)
-      flushStrikes()
-      vi.useRealTimers()
+      try {
+        expect(launchOne()).toBe(true)
+        vi.advanceTimersByTime(3000)
+        flushStrikes()
+      } finally { vi.useRealTimers(); (SWARM_PROFILES.scatter as { scatter: number }).scatter = kept }
       expect(s.world.blockCs(...g)).toBe(EMPTY)
       expect((await destroyedIn(key)).has(s.world.locate(...g).cell)).toBe(false)
       // Its drop: picked up here, or already where you stand (useQuarry.ts addLoose collects what is round you).
@@ -1153,5 +1161,110 @@ describe('the fly-on (owner, 2026-12-18: "add the longer 16 block flight")', () 
       resetSwarmForTest()
       useSwarmTuning.getState().reset()
     }
+  })
+})
+
+describe('SCATTER and FOCUS (owner, 2026-12-18: "show 2 different profiles when you are holding the LAUNCH button")', () => {
+  /** The times missiles leave while LAUNCH is held for `ms` past the spin-up, with `between` run at its middle. */
+  function holdFor(ms: number, between?: () => void): number[] {
+    const launchedAt: number[] = []
+    const unsub = useSwarm.subscribe((st, prev) => { if (st.launched > prev.launched) launchedAt.push(performance.now()) })
+    holdLaunch()
+    vi.advanceTimersByTime(LAUNCH_SPINUP_MS)
+    const t0 = performance.now()
+    if (between) { vi.advanceTimersByTime(ms / 2); between(); vi.advanceTimersByTime(ms / 2) } else vi.advanceTimersByTime(ms)
+    releaseLaunch()
+    unsub()
+    return launchedAt.map((t) => Math.round(t - t0))
+  }
+
+  it('FOCUS fires one missile every 250 ms; SCATTER every 50 ms, as before', async () => {
+    await openWithPod(40)
+    aimDownAt(12, 12)
+    useSwarmProfile.getState().choose('focus')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      expect(holdFor(1000)).toEqual([0, 250, 500, 750, 1000])
+      useSwarmProfile.getState().choose('scatter')
+      vi.advanceTimersByTime(3000)
+      const fast = holdFor(200)
+      expect(fast).toEqual([0, 50, 100, 150, 200])
+    } finally { vi.useRealTimers() }
+    expect(SWARM_PROFILES.focus.fireEveryMs).toBe(250)
+    expect(SWARM_PROFILES.scatter.fireEveryMs).toBe(LAUNCH_EVERY_MS)
+  })
+
+  it('a switch mid-volley takes the new beat at once, from the beat just fired', async () => {
+    await openWithPod(40)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    let times: number[] = []
+    try {
+      times = holdFor(1000, () => useSwarmProfile.getState().choose('focus'))
+    } finally { vi.useRealTimers() }
+    // SCATTER's beat to 500 ms, then FOCUS's: every 250 ms from the last SCATTER beat.
+    expect(times.filter((t) => t <= 500)).toEqual([0, 50, 100, 150, 200, 250, 300, 350, 400, 450, 500])
+    expect(times.filter((t) => t > 500)).toEqual([750, 1000])
+    const v = useSwarmStats.getState().volley
+    expect(v.by).toEqual({ scatter: 11, focus: 2 })
+    // And back: SCATTER's beat again from FOCUS's last.
+    await openWithPod(40)
+    aimDownAt(12, 12)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      times = holdFor(600, () => useSwarmProfile.getState().choose('scatter'))
+    } finally { vi.useRealTimers() }
+    // Switched at 300 ms, FOCUS's last beat at 250: SCATTER's grid from there, its next beat still to come at 350.
+    expect(times).toEqual([0, 250, 350, 400, 450, 500, 550, 600])
+  })
+
+  it('the profile\'s numbers fly: its flight\'s tunables and its flight time (SCATTER\'s 0.4 s base)', async () => {
+    await openWithPod(10)
+    aimDownAt(12, 12)
+    const last = (): number => ((swarmPool.next + swarmPool.size - 1) % swarmPool.size) * PATH_FLOATS
+    for (const id of ['scatter', 'focus'] as const) {
+      useSwarmProfile.getState().choose(id)
+      expect(launchOne()).toBe(true)
+      const at = last(), p = swarmPool.paths
+      const D = Math.hypot(p[at + 12] - p[at], p[at + 13] - p[at + 1], p[at + 14] - p[at + 2])
+      expect(p[at + 7]).toBeCloseTo(flightTime(D, SWARM_PROFILES[id].tuning), 4)
+    }
+    // Far enough for the formula to pass the 0.7 s floor (past about 18 cells), SCATTER flies 0.1 s longer.
+    expect(flightTime(30, SWARM_PROFILES.scatter.tuning) - flightTime(30, SWARM_PROFILES.focus.tuning)).toBeCloseTo(0.1, 5)
+  })
+
+  it('FOCUS lands tighter: its missiles strike within 3 cells of the reticle, SCATTER\'s up to 8', async () => {
+    await openWithPod(60)
+    const g = aimDownAt(12, 12)
+    const spread = (): number => {
+      let far = 0
+      for (let i = 0; i < 20; i++) {
+        expect(launchOne()).toBe(true)
+        const f = swarmPool.flights[(swarmPool.next + swarmPool.size - 1) % swarmPool.size]
+        if (f.cell) far = Math.max(far, Math.hypot(f.cell[0] - g[0], f.cell[2] - g[2]))
+      }
+      return far
+    }
+    useSwarmProfile.getState().choose('focus')
+    const focus = spread()
+    useSwarmProfile.getState().choose('scatter')
+    const scatter = spread()
+    // FOCUS's 3 cells round the reticle's face (its centre nudged up to 0.3, and the cell a ray meets on the ground).
+    expect(focus).toBeLessThanOrEqual(3 + 2.5)
+    expect(scatter).toBeGreaterThan(focus)
+  })
+
+  it('the choice is kept on the device; SCATTER the first time; the preview\'s sliders tune the profile in use, RESET puts it back', () => {
+    expect(localStorage.getItem(PROFILE_KEY) === null || localStorage.getItem(PROFILE_KEY) === 'scatter' || localStorage.getItem(PROFILE_KEY) === 'focus').toBe(true)
+    useSwarmProfile.getState().choose('focus')
+    expect(localStorage.getItem(PROFILE_KEY)).toBe('focus')
+    useSwarmTuning.getState().set({ scatter: 5, wobble: 0.1 })
+    expect(useSwarmTuning.getState().profiles.focus.scatter).toBe(5)
+    expect(useSwarmTuning.getState().profiles.focus.tuning.wobble).toBe(0.1)
+    expect(useSwarmTuning.getState().profiles.scatter.scatter).toBe(8)
+    useSwarmTuning.getState().reset()
+    expect(useSwarmTuning.getState().profiles.focus).toEqual(SWARM_PROFILES.focus)
+    useSwarmProfile.getState().choose('scatter')
+    expect(localStorage.getItem(PROFILE_KEY)).toBe('scatter')
   })
 })

@@ -55,7 +55,8 @@ import { makeDrop, type Drop } from '../lib/terrain/quarry'
 import { LAUNCH_EVERY_MS, LAUNCH_RANGE, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, STRIKE_SALT, missileSeed, planStrike, scatterOffset, seeded, type StrikePlan } from '../lib/swarm/swarmRules'
 import { noteFired, noteLanded, startVolley } from '../lib/swarm/swarmStats'
 import { PATH_FLOATS, arrival, dashTime, frameOf, impactOf, launcherAt, planFlight, setDash, type Vec3 } from '../lib/swarm/swarmFlight'
-import { flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
+import { fireEveryNow, flyOnNow, panelTimingNow, salvageNow, scatterNow, tuningNow } from '../lib/swarm/swarmTuning'
+import { profileNow, useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { swarmGranted } from '../lib/swarm/swarmGrant'
 import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import * as sound from '../lib/swarm/swarmSound'
@@ -153,6 +154,14 @@ let switchTimer: ReturnType<typeof setTimeout> | null = null
 let closeTimer: ReturnType<typeof setTimeout> | null = null
 /** This barrage's start, for the seeds; the side the next missile leaves from. */
 let barrage = 0
+/**
+ * The barrage's beat grid: beat n falls at gridAt + n x gridEvery. Set when it begins firing, and laid again from the
+ * beat just fired when the profile's beat changes mid-volley (lib/swarm/swarmProfiles.ts: FOCUS fires every 250 ms).
+ */
+let gridAt = 0
+let gridEvery = LAUNCH_EVERY_MS
+/** When the beat just fired fell. */
+let beatAt = 0
 let side: 1 | -1 = 1
 
 /** Hold LAUNCH: the spin-up, then the barrage while still held. A hold already under way goes on. */
@@ -214,18 +223,37 @@ function beginFiring(now: number = performance.now()): void {
   side = 1
   startVolley()
   useSwarm.setState({ phase: 'firing', since: null, firingAt: now, launched: 0 })
+  gridAt = now
+  gridEvery = fireEveryNow()
   tick(0)
 }
 
 /**
- * The beat after beat `n` of a barrage that began firing at `firingAt`: `n + 1`, at firingAt + (n + 1) ×
- * LAUNCH_EVERY_MS, unless that time has gone by (a hitch: a busy frame, a tab in the background), when it is the first
- * beat still to come. The beats missed are skipped, never fired late in a burst (review of #1301, M1).
+ * The profile switched while firing (lib/swarm/swarmProfiles.ts, a chip or the wheel): the beat changes at once, the
+ * grid laid again from the beat just fired at the new beat, so the next missile leaves one new beat after the last.
  */
-export function nextBeat(firingAt: number, n: number, now: number): { n: number; at: number } {
+function rebeat(): void {
+  const st = useSwarm.getState()
+  if (st.phase !== 'firing' || fireTimer === null) return
+  const every = fireEveryNow()
+  if (every === gridEvery) return
+  gridAt = beatAt; gridEvery = every
+  const now = performance.now()
+  const beat = nextBeat(gridAt, 0, now, gridEvery)
+  clearTimeout(fireTimer)
+  fireTimer = setTimeout(() => tick(beat.n), Math.max(0, beat.at - now))
+}
+
+/**
+ * The beat after beat `n` of a barrage that began firing at `firingAt`: `n + 1`, at firingAt + (n + 1) × `every`
+ * (the profile's beat, LAUNCH_EVERY_MS for SCATTER), unless that time has gone by (a hitch: a busy frame, a tab in the
+ * background), when it is the first beat still to come. The beats missed are skipped, never fired late in a burst
+ * (review of #1301, M1).
+ */
+export function nextBeat(firingAt: number, n: number, now: number, every: number = LAUNCH_EVERY_MS): { n: number; at: number } {
   let next = n + 1
-  if (firingAt + next * LAUNCH_EVERY_MS <= now) next = Math.floor((now - firingAt) / LAUNCH_EVERY_MS) + 1
-  return { n: next, at: firingAt + next * LAUNCH_EVERY_MS }
+  if (firingAt + next * every <= now) next = Math.floor((now - firingAt) / every) + 1
+  return { n: next, at: firingAt + next * every }
 }
 
 /** One beat of the barrage, the `n`th since it began firing: a launch, then the next beat on the grid (nextBeat). */
@@ -233,13 +261,17 @@ function tick(n: number): void {
   fireTimer = null
   const st = useSwarm.getState()
   if (st.phase !== 'firing' || st.firingAt === null) return
+  beatAt = gridAt + n * gridEvery
   // Out of missiles (none to begin with, or the last one gone): the barrage ends; the button never flashes.
   if (missilesInHand() <= 0 && !tourBuildsNothing()) { stopFiring(); return }
   launchOne()
   if (useSwarm.getState().phase !== 'firing') return
   if (missilesInHand() <= 0 && !tourBuildsNothing()) { stopFiring(); return }
   const now = performance.now()
-  const beat = nextBeat(st.firingAt, n, now)
+  // The profile's beat changed in a way rebeat did not see (its numbers tuned on a preview): laid again from this beat.
+  const every = fireEveryNow()
+  if (every !== gridEvery) { gridAt = beatAt; gridEvery = every; n = 0 }
+  const beat = nextBeat(gridAt, n, now, gridEvery)
   fireTimer = setTimeout(() => tick(beat.n), Math.max(0, beat.at - now))
 }
 
@@ -316,7 +348,7 @@ export function launchOne(now: number = performance.now()): boolean {
   launchKicks.note(now, from)
   // A preview's missiles count for nothing in MINING (review of #1301).
   if (!touring && !swarmGranted()) noteMining({ type: 'missile' }, s.owner)
-  noteFired()
+  noteFired(profileNow())
   sound.launch(from)
   // One hiss for every RUSH_EVERY missiles (five a second): twenty would only be noise.
   if (index % sound.RUSH_EVERY === 0) sound.flight(from, panOf(p3, eyeD, frame), tf)
@@ -532,6 +564,9 @@ export function resetSwarmForTest(): void {
 }
 
 // The pod put down (another slot chosen) or TERRAIN left: the hold and the barrage end.
+// A profile chosen while firing takes its beat at once (rebeat).
+useSwarmProfile.subscribe((p, prev) => { if (p.active !== prev.active) rebeat() })
+
 useTerrain.subscribe((t, prev) => {
   if (t.inventory === prev.inventory && t.active === prev.active) return
   if (useSwarm.getState().phase !== 'idle' && (!t.active || !podInHand(t.inventory))) releaseLaunch()

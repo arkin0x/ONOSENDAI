@@ -8,6 +8,7 @@
 
 import { create } from 'zustand'
 import type { StrikeWhy } from './swarmRules'
+import type { SwarmProfileId } from './swarmProfiles'
 
 /** Under this many blocks cleared, a missile counts as weak. */
 export const WEAK_UNDER = 5
@@ -21,12 +22,14 @@ export interface StrikeTally {
   weak: number
   cleared: number
   why: Record<StrikeWhy, number>
+  /** Missiles fired under each profile (lib/swarm/swarmProfiles.ts; a volley may switch midway). */
+  by: Record<SwarmProfileId, number>
 }
 
-export const emptyTally = (): StrikeTally => ({ fired: 0, landed: 0, zero: 0, weak: 0, cleared: 0, why: { empty: 0, protected: 0, locked: 0, range: 0, other: 0 } })
+export const emptyTally = (): StrikeTally => ({ fired: 0, landed: 0, zero: 0, weak: 0, cleared: 0, why: { empty: 0, protected: 0, locked: 0, range: 0, other: 0 }, by: { scatter: 0, focus: 0 } })
 
 /** A tally with one more missile fired. */
-export const withFired = (t: StrikeTally): StrikeTally => ({ ...t, fired: t.fired + 1 })
+export const withFired = (t: StrikeTally, profile: SwarmProfileId = 'scatter'): StrikeTally => ({ ...t, fired: t.fired + 1, by: { ...t.by, [profile]: t.by[profile] + 1 } })
 
 /** A tally with one more missile landed, `cleared` blocks gone; `why` it cleared nothing (`other` when not known). */
 export function withLanded(t: StrikeTally, cleared: number, why: StrikeWhy | null): StrikeTally {
@@ -53,9 +56,9 @@ export function startVolley(): void {
   useSwarmStats.setState({ volley: emptyTally() })
 }
 
-export function noteFired(): void {
+export function noteFired(profile: SwarmProfileId = 'scatter'): void {
   const s = useSwarmStats.getState()
-  useSwarmStats.setState({ volley: withFired(s.volley), session: withFired(s.session) })
+  useSwarmStats.setState({ volley: withFired(s.volley, profile), session: withFired(s.session, profile) })
 }
 
 export function noteLanded(cleared: number, why: StrikeWhy | null): void {

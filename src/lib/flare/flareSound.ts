@@ -26,6 +26,7 @@
  */
 
 import { audioContext } from '../audioContext'
+import { wakeAudio, whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { smashOut } from '../blueprint/smashSound'
 
@@ -41,9 +42,20 @@ function ctx(): AudioContext | null {
   try {
     const ac = audioContext()
     if (!ac) return null
-    if (ac.state === 'suspended') void ac.resume()
+    // Held back ('suspended', or 'interrupted' on iOS Safari): asked to run again (lib/audioWake).
+    wakeAudio(ac)
     return ac
   } catch { return null }
+}
+
+/**
+ * A one-shot sound, at `t` on the context's clock: now if the context runs, or the moment a held-back one runs
+ * again, never lost after a quiet spell; dropped if that is past SFX_LATE_MS, or a gate closed meanwhile (lib/audioWake).
+ */
+function soon(play: (ac: AudioContext, t: number) => void): void {
+  const ac = ctx()
+  if (!ac) return
+  try { whenRunning(ac, play, { still: sfxAllowed }) } catch { /* silent */ }
 }
 
 /** Two seconds of white noise, made once for a context. */
@@ -105,8 +117,26 @@ function noiseVoice(ac: BaseAudioContext, buf: AudioBuffer, type: BiquadFilterTy
 export function fuseFizz(): () => void {
   const ac = ctx()
   if (!ac) return () => {}
-  const t0 = ac.currentTime + 0.01
   const srcs: AudioScheduledSourceNode[] = []
+  let bus: GainNode | null = null
+  let stopped = false
+  // While the browser holds the context back it waits for it (lib/audioWake), however long, until the fuse is stopped:
+  // stopped meanwhile, it never starts.
+  try { whenRunning(ac, (c, t) => { if (!stopped) bus = fizzAt(c, t + 0.01, srcs) }, { lateMs: Infinity, still: () => !stopped && sfxAllowed() }) } catch { /* silent */ }
+  return () => {
+    if (stopped) return
+    stopped = true
+    const t = ac.currentTime
+    try { bus?.gain.setTargetAtTime(0.0001, t, 0.03) } catch { /* gone */ }
+    for (const s of srcs) { try { s.stop(t + 0.2) } catch { /* already done */ } }
+    // Its bus let go once the voices have stopped, so a fuse a minute is not one more node on the limiter each time.
+    const b = bus
+    if (b) setTimeout(() => { try { b.disconnect() } catch { /* already gone */ } }, FUSE_LET_GO_MS)
+  }
+}
+
+/** The fizz's voices from `t0` into `srcs`; its bus, or null where it could not be made. */
+function fizzAt(ac: AudioContext, t0: number, srcs: AudioScheduledSourceNode[]): GainNode | null {
   let bus: GainNode | null = null
   try {
     bus = ac.createGain()
@@ -133,17 +163,7 @@ export function fuseFizz(): () => void {
     spit.gain.connect(bus)
     srcs.push(spit.src)
   } catch { /* silent */ }
-  let stopped = false
-  return () => {
-    if (stopped) return
-    stopped = true
-    const t = ac.currentTime
-    try { bus?.gain.setTargetAtTime(0.0001, t, 0.03) } catch { /* gone */ }
-    for (const s of srcs) { try { s.stop(t + 0.2) } catch { /* already done */ } }
-    // Its bus let go once the voices have stopped, so a fuse a minute is not one more node on the limiter each time.
-    const b = bus
-    if (b) setTimeout(() => { try { b.disconnect() } catch { /* already gone */ } }, FUSE_LET_GO_MS)
-  }
+  return bus
 }
 
 /** How long after a fuse stops its bus is disconnected, ms: past its voices' stop and fade. */
@@ -151,9 +171,9 @@ export const FUSE_LET_GO_MS = 400
 
 /** The ignition: a big sci-fi sizzle, fading out over IGNITE_FADE_S. Silent while a gate is closed. */
 export function igniteSizzle(): void {
-  const ac = ctx()
-  if (!ac) return
-  const t0 = ac.currentTime + 0.01
+  soon((ac, t) => sizzleAt(ac, t + 0.01))
+}
+function sizzleAt(ac: AudioContext, t0: number): void {
   const fade = t0 + IGNITE_FADE_S
   try {
     const out = smashOut(ac)

@@ -23,7 +23,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 interface Voice { type: string; freqs: number[]; start?: number; stop?: number }
 
 /** A fake audio context recording each oscillator (its type, the frequencies it is set to, its start and stop) and the levels of each gain that goes out to the speakers. */
-function fakeContext(state: 'running' | 'suspended' = 'running') {
+function fakeContext(state: 'running' | 'suspended' | 'interrupted' = 'running') {
   const voices: Voice[] = []
   const gains: number[] = []
   const destination = {}
@@ -194,6 +194,24 @@ describe('sound held back by the browser', () => {
     expect(sfx.play('bounce', 0, 1000)).toBe(true)
     expect(audio.wanted).toBe(1)
     expect(fake.ctx.resume).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(fake.voices).toHaveLength(3))
+  })
+
+  it('a wake from a quiet spell that takes a few hundred ms still plays: the first sound is not lost (owner, 2026-12-18)', async () => {
+    fake = fakeContext('suspended')
+    audio.ctx = fake.ctx
+    vi.spyOn(performance, 'now').mockReturnValue(1250)
+    expect(sfx.play('bounce', 0, 1000)).toBe(true)
+    expect(fake.ctx.resume).toHaveBeenCalled()
+    await vi.waitFor(() => expect(fake.voices).toHaveLength(3))
+  })
+
+  it('interrupted (iOS Safari) is woken as suspended is, and the sound plays', async () => {
+    fake = fakeContext('interrupted')
+    audio.ctx = fake.ctx
+    vi.spyOn(performance, 'now').mockReturnValue(1200)
+    expect(sfx.play('bounce', 0, 1000)).toBe(true)
+    expect(fake.ctx.resume).toHaveBeenCalled()
     await vi.waitFor(() => expect(fake.voices).toHaveLength(3))
   })
 

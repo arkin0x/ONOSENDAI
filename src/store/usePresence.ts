@@ -290,7 +290,7 @@ export const usePresence = create<PresenceState>((set, get) => ({
     })
     if (!at.known) queueChainCheck(action.pubkey, action.id)
     // The chat's mute is the one switch for sounds about other people.
-    if (arrived && !useChat.getState().muted) chime()
+    if (arrived && !useChat.getState().muted) chime(() => !useChat.getState().muted)
   },
 
   forget: (pubkey) => {

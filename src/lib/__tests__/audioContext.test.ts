@@ -55,6 +55,22 @@ describe('the one audio context', () => {
     off()
   })
 
+  it('once it has run, a tap wakes it again after the browser holds it back, though no sound asked yet', async () => {
+    const w = fakeWindow()
+    vi.stubGlobal('window', w)
+    const ac = audioContext() as unknown as FakeContext
+    wantSound()
+    w.dispatchEvent(new Event('pointerup'))
+    await Promise.resolve()
+    expect(audioRunning()).toBe(true)
+    // A quiet spell: the browser holds it back.
+    ac.state = 'suspended'
+    ac.dispatchEvent(new Event('statechange'))
+    const before = ac.resumes
+    w.dispatchEvent(new Event('pointerdown'))
+    expect(ac.resumes).toBe(before + 1)
+  })
+
   it('is nothing where there is no Web Audio', () => {
     vi.stubGlobal('window', new EventTarget())
     expect(audioContext()).toBeNull()

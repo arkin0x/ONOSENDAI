@@ -12,6 +12,8 @@ import { useTerrain } from '../../store/useTerrain'
 import { WHEEL_STEP, terrainWheel } from '../TerrainView'
 import { useAirPlace } from '../../store/useAirPlace'
 import { AIR_DEFAULT, AIR_MAX, AIR_MIN } from '../../lib/terrain/airPlace'
+import { useSwarm } from '../../store/useSwarm'
+import { useSwarmProfile } from '../../lib/swarm/swarmProfiles'
 
 class FakeCanvas extends EventTarget {
   tagName = 'CANVAS'
@@ -117,5 +119,31 @@ describe('the chosen slot', () => {
     expect(css).toContain('.terrain-slot.is-on { background: linear-gradient(rgba(124, 255, 196, 0.36), rgba(124, 255, 196, 0.36)), linear-gradient(var(--terrain-face), var(--terrain-face)), linear-gradient(var(--terrain-line), var(--terrain-line)); }')
     expect(css).toContain('.terrain-slot.is-on { --terrain-line: #b8ffe1; }')
     expect(css).toContain('.terrain-slot.is-on .terrain-slot__num { color: var(--terrain); opacity: 1; font-weight: 700; }')
+  })
+})
+
+describe('the wheel while LAUNCH is held (owner, 2026-12-18: SCATTER and FOCUS)', () => {
+  it('up picks SCATTER, down picks FOCUS (a pick, never a toggle), never the slot (which would end the launch); small scrolls add up', () => {
+    const canvas = new FakeCanvas()
+    stop = terrainWheel(canvas)
+    useSwarmProfile.setState({ active: 'scatter' })
+    useSwarm.setState({ phase: 'firing' })
+    try {
+      wheel(canvas, 100)
+      expect(useSwarmProfile.getState().active).toBe('focus')
+      // Momentum running on: still FOCUS, never flipped back.
+      wheel(canvas, 100)
+      wheel(canvas, 100)
+      expect(useSwarmProfile.getState().active).toBe('focus')
+      wheel(canvas, -100)
+      expect(useSwarmProfile.getState().active).toBe('scatter')
+      wheel(canvas, -100)
+      expect(useSwarmProfile.getState().active).toBe('scatter')
+      wheel(canvas, WHEEL_STEP / 2)
+      expect(useSwarmProfile.getState().active).toBe('scatter')
+      wheel(canvas, WHEEL_STEP / 2)
+      expect(useSwarmProfile.getState().active).toBe('focus')
+      expect(slot()).toBe(0)
+    } finally { useSwarm.setState({ phase: 'idle' }); useSwarmProfile.setState({ active: 'scatter' }) }
   })
 })

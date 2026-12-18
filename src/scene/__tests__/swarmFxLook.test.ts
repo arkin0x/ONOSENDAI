@@ -6,7 +6,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { CORE_AT_1, CORE_AT_6, FIREBALL_MID, FLASH_AT_1, FLASH_AT_6, FLASH_CAP_1, FLASH_CAP_6, IMPACT_GROW, NEAR_FADE, NEAR_FULL, IMPACT_LONG, dartGeometry, swarmBudget } from '../SwarmFx'
+import { CORE_AT_1, CORE_AT_6, FIREBALL_MID, FLASH_AT_1, FLASH_AT_6, FLASH_CAP_1, FLASH_CAP_6, FLASH_QUAD, IMPACT_GROW, NEAR_FADE, NEAR_FULL, IMPACT_LONG, dartGeometry, flashRadius, flashShare, swarmBudget } from '../SwarmFx'
+import { BLAST_SHAPE } from '../../lib/swarm/swarmRules'
 
 describe('the swarm\'s look (owner, 2026-12-17)', () => {
   it('explosions about 1.4x the size; 0.85 of the 1.5x time (owner, after 6ff6703e: a teensy bit faster), still longer than 12-16', () => {
@@ -33,16 +34,27 @@ describe('the swarm\'s look (owner, 2026-12-17)', () => {
     expect([FLASH_CAP_1, FLASH_CAP_6]).toEqual([0.45, 0.6])
   })
 
+  it('the flash grows with the blocks cleared (owner, 2026-12-18): a block-wide puff for none, the 7-wide star for all 31', () => {
+    expect(BLAST_SHAPE).toHaveLength(31)
+    expect(flashRadius(0) * 2).toBeCloseTo(1)
+    expect(flashRadius(31) * 2).toBeCloseTo(7)
+    expect(flashRadius(99)).toBeCloseTo(flashRadius(31))
+    // The cube root of the share cleared: a surface hit's 24 of 31 is 0.92 of the full size, 4 of 31 half.
+    expect(flashShare(24)).toBeCloseTo(Math.cbrt(24 / 31))
+    expect(flashRadius(24) / flashRadius(31)).toBeGreaterThan(0.9)
+    expect(flashRadius(4) / flashRadius(31)).toBeCloseTo(Math.cbrt(4 / 31))
+    for (let n = 1; n <= 31; n++) expect(flashRadius(n)).toBeGreaterThan(flashRadius(n - 1) - 1e-9)
+    // The quad is larger than the fireball it draws: its halo fades to nothing at its edge.
+    expect(FLASH_QUAD).toBeGreaterThan(1)
+  })
+
   it('up close the explosion keeps its size (owner, after f2574d09): whole from 2 cells, only a hit within a cell of the eye fades', () => {
     expect(NEAR_FULL).toBeLessThanOrEqual(2)
     expect(NEAR_FADE).toBeLessThan(1)
-    // The largest flash at its full grown size (0.9 of the quad x IMPACT_GROW x the roll's growth, cells) as a share of
-    // the screen's height with a 70 degree view: at 4 cells a 1 and a 6 are all but whole, at 2 and 1 cell
-    // they fill the cap, 45% and 60% of the screen, where 15% and 22% left them small.
-    const share = (grow: number, d: number): number => (0.9 * IMPACT_GROW * grow) / (d * Math.tan((35 * Math.PI) / 180))
-    expect(share(FLASH_AT_1, 4)).toBeLessThan(FLASH_CAP_1 * 1.2)
-    expect(share(FLASH_AT_6, 4)).toBeLessThan(FLASH_CAP_6 * 1.2)
-    for (const d of [1, 2]) { expect(share(FLASH_AT_1, d)).toBeGreaterThan(FLASH_CAP_1); expect(share(FLASH_AT_6, d)).toBeGreaterThan(FLASH_CAP_6) }
+    // A flash at its peak (its quad's half size, cells) as a share of the screen's height with a 70 degree view: at 1
+    // and 2 cells the cap holds the puff and the full blast both, 45% and 60% of the screen.
+    const share = (cleared: number, d: number): number => (flashRadius(cleared) * FLASH_QUAD) / (d * Math.tan((35 * Math.PI) / 180))
+    for (const d of [1, 2]) { expect(share(0, d)).toBeGreaterThan(FLASH_CAP_1); expect(share(31, d)).toBeGreaterThan(FLASH_CAP_6) }
   })
 
   it('the fireball a teensy bit more orange: its band toward #ff8a2a, the white centre kept', () => {

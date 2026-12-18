@@ -120,6 +120,16 @@ export function heldKey(e: HeldEntry): string {
   return `${e.kind}:${e.id}`
 }
 
+/**
+ * What the bag lined up for a thing the hotbar can hold, other than through startHeld (BLUEPRINTS' PUT IN A CHEST:
+ * hud/blueprint/BlueprintsModal.tsx), marked as the hand's as a shard placed from the bag is: a slot chosen over it
+ * swaps it as it did before (review of #1348). Nothing when nothing is lined up.
+ */
+export function markLinedUpFromBag(e: HeldEntry): void {
+  const p = useShards.getState().pending
+  if (p !== null) heldLined = { key: heldKey(e), pending: p }
+}
+
 /** Whether what is lined up now is the hotbar's own placement of `e` (the piece in hand), or AGAIN's copy of it. */
 export function linedUpFromHand(e: HeldEntry): boolean {
   const p = useShards.getState().pending
@@ -385,8 +395,11 @@ function inHandKey(inv: Inventory): string {
 // sent. The mouse captured before the cards is taken back when the last of them closes (mainPlace acrossSwap). An empty
 // slot chosen (to fill from the bag), or the piece lined up back in hand: it stays lined up as it is (owner, 2026-12-11:
 // "tapping an empty hotbar item should simply open the bag so you can put an item in, not end place mode").
+// Only the hand's own placement (linedUpHeld, AGAIN's copy of it included): anything else lined up over MAIN (MAKE's
+// message, cashu, key or chest, the workshop's PLACE IT, MOVE, EDIT, ADD, a seed, a portal) is never ended by a slot,
+// which would lose what was typed into it (review of #1348).
 useTerrain.subscribe((s, prev) => {
-  if (s.inventory === prev.inventory || !mainPlacing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  if (s.inventory === prev.inventory || !mainPlacing() || !linedUpHeld() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   acrossSwap(() => {
@@ -398,9 +411,10 @@ useTerrain.subscribe((s, prev) => {
 // The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
 // 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor; a block ends the
 // placement, VIEW staying where it is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand,
-// leaves it as it is (above). Never while it is being sent.
+// leaves it as it is (above). Never while it is being sent. Only the hotbar's own placement: the hotbar stands under
+// any VIEW placement now, but a slot never ends one lined up elsewhere (review of #1348), as over MAIN.
 useTerrain.subscribe((s, prev) => {
-  if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || placeCrossing() || !linedUpHeld() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   sh.cancelDeploy()
@@ -416,12 +430,13 @@ function stillLinedUp(inv: Inventory): boolean {
 }
 
 /**
- * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session from its hotbar (which keeps its
- * hotbar under them: terrain/TerrainDock.tsx useViewBag), or the GO/VIEW toggle between the two.
+ * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session, whatever lined it up (which
+ * keeps its hotbar under them: terrain/TerrainDock.tsx useViewBag), or the GO/VIEW toggle between the two.
  */
 export function placingOverBar(): boolean {
   if (useShards.getState().pending === null) return false
-  return placeCrossing() || mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
+  const b = useBuilder.getState()
+  return placeCrossing() || mainPlacing() || (b.active && (b.quiet || useHotbarReturn.getState().on))
 }
 
 /** placingOverBar, for a component. */
@@ -430,8 +445,9 @@ export function usePlacingOverBar(): boolean {
   const overMain = useCyberspace(mainPlacing)
   const fromBar = useHotbarReturn((r) => r.on)
   const session = useBuilder((b) => b.active)
+  const quiet = useBuilder((b) => b.quiet)
   const crossing = usePlaceCrossing((c) => c.on)
-  return lined && (crossing || overMain || (fromBar && session))
+  return lined && (crossing || overMain || (session && (quiet || fromBar)))
 }
 
 /**

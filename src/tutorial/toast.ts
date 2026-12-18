@@ -50,7 +50,7 @@
 import { create } from 'zustand'
 import { arrivalModeAsked, readProgress, tutorialDeclined, tutorialOn } from './gate'
 import { cannotStageHere, headUnsettled, identitySettled, isNewArrival, resumeStepFor, resumeTutorial, tutorialStarts, useTutorial } from '../store/useTutorial'
-import { savedChainLoaded, useCyberspace } from '../store/useCyberspace'
+import { savedChainLoaded, useCyberspace, shownProof, shownPlan } from '../store/useCyberspace'
 import { useDemo } from '../store/useDemo'
 import { useTv } from '../store/useTv'
 import { useGame } from '../store/useGame'
@@ -126,7 +126,7 @@ export function toastFits(pubkey: string): boolean {
 /** Nothing under way that the toast would land on: no hop lined up or computing, no modal open. */
 function quiet(): boolean {
   const cs = useCyberspace.getState()
-  return cs.plan === null && cs.proof.status !== 'computing' && !modalUp()
+  return shownPlan(cs) === null && shownProof(cs).status !== 'computing' && !modalUp()
 }
 
 /** The identity whose toast is offered on this load, or null. */

@@ -48,7 +48,7 @@ import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
 import { escFreedMouse, mouseInUse, mouseLocked } from './useMouseLock'
-import { hopLinedUp, useCyberspace } from '../store/useCyberspace'
+import { hopLinedUp, useCyberspace, shownProof, ownStand, samePosition, shownPlan } from '../store/useCyberspace'
 import { closeScrubber, useHyperspace } from '../store/useHyperspace'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
@@ -579,8 +579,8 @@ export function useKeyboard(): void {
         if (building) buildToScan()
         // From HOP only where the mode button stands: nothing lined up, placing or proving.
         else if (store.viewing()) toggleScanVisor()
-        else if ((store.atHead() && store.plan === null && store.proof.status !== 'computing'
-          && !useShards.getState().pending && store.cursor.x === store.position.x && store.cursor.y === store.position.y && store.cursor.z === store.position.z)) useScan.getState().enter()
+        else if ((store.atHead() && shownPlan(store) === null && shownProof(store).status !== 'computing'
+          && !useShards.getState().pending && samePosition(store.cursor, ownStand(store)))) useScan.getState().enter()
         return
       }
 
@@ -619,7 +619,7 @@ export function useKeyboard(): void {
       // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
       // which are off in VIEW: nothing else in VIEW hears it.
       if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
-        if (!hopLinedUp(store) || store.proof.status === 'computing' || modalUp()) return
+        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || modalUp()) return
         event.preventDefault()
         if (!event.repeat) toggleRoutePlan()
         return
@@ -859,7 +859,7 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        const idle = store.proof.status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && store.plan === null
+        const idle = shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null
         if (building && idle) useBuilder.getState().toAvatar()
         else if (idle && store.viewing()) viewToAvatar()
         else store.cancel()

@@ -64,7 +64,7 @@ export const SUN_ROUGH_HALO_STRENGTH = 0.1
 export const SUN_RING_MIX = 0.6
 
 /** How soft the sun's edges are, in radians. */
-const SUN_SOFT = '0.004'
+export const SUN_SOFT = '0.004'
 /** The sun's ring in the gold (linear): BLACK_SUN's purple, as the scene draws it, a breath of the gold under it. */
 export const SUN_RING: readonly [number, number, number] = (() => {
   const hex = parseInt(BLACK_SUN.slice(1), 16)
@@ -207,7 +207,7 @@ const VERTEX = `
  * BLACK_SUN's purple, a faint corona; times the material's colour (white).
  */
 /** The glint function, declared before main: GLINT_OCTAVES as GLSL. */
-const GLINT_FUNCTIONS = `
+export const GLINT_FUNCTIONS = `
 float goldHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
 vec3 goldHash3(vec3 p) { return vec3(goldHash(p), goldHash(p + 17.31), goldHash(p + 41.17)); }
 float goldGlintOctave(vec3 d, float cells, float keep, float r0, float r1, float bright, float w) {

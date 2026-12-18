@@ -83,6 +83,39 @@ export function buildWallGrid(lo: Float64Array, hi: Float64Array, ids: readonly 
   return { lo, hi, ids, cell, cells, big, seen: new Uint32Array(n), query: 0 }
 }
 
+/** Where queryWallGrid puts what it finds: an array, or an IdBuffer (which makes nothing once it is big enough). */
+export interface IdSink { push(id: number): unknown }
+
+/**
+ * A list of ids kept in one typed array, emptied by `clear` without letting
+ * go of its room: for a question asked every frame, so it makes no garbage
+ * (an array emptied with `length = 0` gives its room back, and grows again).
+ */
+export class IdBuffer implements IdSink {
+  ids = new Int32Array(64)
+  n = 0
+  clear(): void { this.n = 0 }
+  push(id: number): number {
+    if (this.n === this.ids.length) {
+      const more = new Int32Array(this.ids.length * 2)
+      more.set(this.ids)
+      this.ids = more
+    }
+    this.ids[this.n++] = id
+    return this.n
+  }
+  /** Ascending, in place: an insertion sort, as the ids come nearly sorted. */
+  sort(): void {
+    const a = this.ids
+    for (let k = 1; k < this.n; k++) {
+      const v = a[k]
+      let m = k - 1
+      while (m >= 0 && a[m] > v) { a[m + 1] = a[m]; m-- }
+      a[m + 1] = v
+    }
+  }
+}
+
 /** Whether box `id` meets the query box `qlo`..`qhi` (closed). */
 function meets(g: WallGrid, id: number, qlo: readonly number[], qhi: readonly number[]): boolean {
   const o = id * 3
@@ -95,7 +128,7 @@ function meets(g: WallGrid, id: number, qlo: readonly number[], qhi: readonly nu
  * infinite (a query that reaches that far looks at every box) but never NaN,
  * which meets nothing.
  */
-export function queryWallGrid(g: WallGrid, qlo: readonly number[], qhi: readonly number[], out: number[] = []): number[] {
+export function queryWallGrid<T extends IdSink = number[]>(g: WallGrid, qlo: readonly number[], qhi: readonly number[], out: T = [] as unknown as T): T {
   const x0 = Math.floor(qlo[0] / g.cell), x1 = Math.floor(qhi[0] / g.cell)
   const y0 = Math.floor(qlo[1] / g.cell), y1 = Math.floor(qhi[1] / g.cell)
   const z0 = Math.floor(qlo[2] / g.cell), z1 = Math.floor(qhi[2] / g.cell)

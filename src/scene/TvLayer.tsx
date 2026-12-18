@@ -52,7 +52,7 @@ import { terrainOn, tvTerrainVoxels } from '../store/useTvTerrain'
 import { terrainStep } from '../lib/tv/terrainShot'
 import { moveHeading } from '../lib/tv/terrainCamera'
 import { GroundGlide } from '../lib/tv/terrainGlide'
-import { idFraction, type Shot } from '../lib/tv/director'
+import { MAX_STEP_S, idFraction, type Shot } from '../lib/tv/director'
 import { ORBIT_MIN_DISTANCE } from './camera'
 import { TERRAIN_ORBIT_SPEED, TvTerrainRig, terrainCameraDirection, type TerrainRigInput } from './tvTerrainCamera'
 
@@ -78,7 +78,7 @@ export function grownAt(born: number | undefined, now: number): number {
   return 1 - (1 - t) ** 3
 }
 
-function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scaleExp, plane, ground, axes }: { pubkey: string; centre: [number, number, number]; position: Position; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number; plane: number; ground: boolean; axes: ViewAxes }): JSX.Element {
+function TapeAvatar({ pubkey, centre, position, at, from, born, place, subject, scaleExp, plane, ground, axes }: { pubkey: string; centre: [number, number, number]; position: Position; at?: number; from?: Position; born?: number; place: (p: Position) => [number, number, number]; subject: boolean; scaleExp: number; plane: number; ground: boolean; axes: ViewAxes }): JSX.Element {
   const profile = useProfile(pubkey)
   // A TERRAIN shot's walker steps over the blocks it crosses rather than gliding through them (lib/tv/terrainGlide.ts).
   const glide = useMemo(() => new GroundGlide(), [])
@@ -113,7 +113,8 @@ function TapeAvatar({ pubkey, centre, position, from, born, place, subject, scal
   // Names half again the size of ONOSENDAI's 11 px (2026-10-19: "the name
   // label above the avatar is a little too small"): the tube's bend and a
   // phone's labelShrink both take some off.
-  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} rise={ground ? glide : undefined} />
+  // A walk's moves, now every 10 s while it keeps moving, glide over the screen time between them (MAX_STEP_S at most), not in a dash.
+  return <OtherAvatar pubkey={pubkey} color={AVATAR_RED} center={centre} position={position} movedAt={at ?? null} glideCapMs={MAX_STEP_S * 1000} place={place} turn={turn} label={text} labelOpacity={subject ? 0.9 : 0.5} tappable={false} keepShape size={() => grownAt(born, performance.now())} labelPx={labelPx} scaleExp={scaleExp} rise={ground ? glide : undefined} />
 }
 
 /** The avatars' name labels on TV, CSS px before labelShrink. */
@@ -448,7 +449,7 @@ export function TvLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       {/* Trails always, never behind the Chain trail switch (see the top of this file). */}
       {near.map((p) => (p.a.path && p.a.path.length > 1 ? <TvTrail key={`trail-${p.pk}`} pubkey={p.pk} path={p.a.path} place={place} /> : null))}
       {near.map((p) => (
-        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && scaleExp === 0 && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
+        <TapeAvatar key={p.pk} pubkey={p.pk} centre={p.centre} position={p.a.position} at={p.a.at} from={p.a.from} born={p.a.born} place={place} subject={shot?.kind === 'trip' && p.pk === shot.pubkey} scaleExp={scaleExp} plane={p.a.plane} ground={terrainShot && scaleExp === 0 && shot?.kind === 'trip' && p.pk === shot.pubkey} axes={axes} />
       ))}
     </>
   )

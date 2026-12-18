@@ -77,7 +77,8 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
+import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
 
@@ -389,7 +390,9 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const out: InventoryDelta = { add: {}, spend: {}, compiler: next.compiler === 'made' && prev.compiler !== 'made' }
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
-  for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, (next.counts[Number(id)] ?? 0) - (prev.counts[Number(id)] ?? 0))
+  // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
+  const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
+  for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, held(next, Number(id)) - held(prev, Number(id)))
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
   // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
   note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
@@ -434,6 +437,9 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
     const n = heldOf(totals, k)
     if (n > 0) counts[Number(k)] = n
   }
+  // A preview's test cores ride on top of your own, as this device holds them (never in the record).
+  const testCores = testCoresOf(inv)
+  if (testCores > 0) counts[CORE_BLOCK] = (counts[CORE_BLOCK] ?? 0) + testCores
   let hotbar = inv.hotbar
   for (const id of Object.keys(counts).map(Number).sort((x, y) => x - y)) {
     // Only a kind newly held: one taken off the bar by hand stays off (the hotbar is this device's own).
@@ -503,7 +509,8 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
       continue
     }
     const id = Number(k)
-    const n = heldOf(totals, k)
+    // Singularity cores: your own as the totals say, a preview's test cores on top (never in the record).
+    const n = heldOf(totals, k) + (id === CORE_BLOCK ? testCoresOf(out) : 0)
     if ((out.counts[id] ?? 0) === n) continue
     const counts = { ...out.counts }
     if (n > 0) counts[id] = n

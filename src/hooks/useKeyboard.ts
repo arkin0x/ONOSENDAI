@@ -620,7 +620,8 @@ export function useKeyboard(): void {
       // #1212: a key printed on it). G is MAIN's SURVEY, heard by TERRAIN's own keys there (terrain/TerrainView.tsx),
       // which are off in VIEW: nothing else in VIEW hears it.
       if (event.code === 'KeyG' && !event.shiftKey && viewKeys && viewDockNow() && !building && !scanning) {
-        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || modalUp()) return
+        // Mid-ride ROUTE is hidden (nothing moves you until the ride lands), and so is its key.
+        if (!hopLinedUp(store) || shownProof(store).status === 'computing' || rideUnderWay(store) || modalUp()) return
         event.preventDefault()
         if (!event.repeat) toggleRoutePlan()
         return

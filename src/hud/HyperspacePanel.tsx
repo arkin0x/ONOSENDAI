@@ -22,7 +22,8 @@ import { create } from 'zustand'
 import { useRideRun } from '../store/rideRun'
 import { rideLook, rideLookUp } from '../store/rideScreen'
 import { returnToAvatar } from '../store/viewToggle'
-import { customModesApply } from '../store/modeOrder'
+import { customModesApply, useCustomModesApply } from '../store/modeOrder'
+import { TwoPressButton } from './twoPress'
 import { coordToHex, coordToXyz, hexToCoord, xyzToCoord, type Plane } from 'cyberspace-core'
 import { coordToLatLon } from '../lib/hyperspace/landfall'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -648,6 +649,8 @@ export function RideReasons({ c, compact = false }: { c: RideControls; compact?:
 export function HyperspacePanel(): JSX.Element {
   const c = useRideControls()
   const { sync, destination, estimate, plain, cloud, hosakaJob, cloudBusy, hosakaPlanning, hosakaRiding, progress, onLine, offer, quote, localMs, rideIssue } = c
+  // Past the tour a ride's CANCEL and ABORT take two presses, as on the ride's plate (hud/twoPress.tsx).
+  const twice = useCustomModesApply()
   const building = useHyperspace((s) => s.field.building)
   const indexVersion = useHyperspace((s) => s.indexVersion)
   const position = useCyberspace((s) => s.position)
@@ -854,15 +857,17 @@ export function HyperspacePanel(): JSX.Element {
               {cloud.status === 'awaiting_payment' && !cloud.invoiceOpen && (
                 <button className="hyper__btn" onClick={() => useCyberspace.getState().setInvoiceOpen(true)}>SHOW INVOICE</button>
               )}
-              <button
+              <TwoPressButton
+                twice={twice}
                 className="hyper__btn hyper__btn--abort"
                 title="Stop following the HOSAKA job. Unpaid, nothing is charged; paid, the job is kept in the Cloud compute panel for RESUME"
                 disabled={hosakaJob === null && !cloudBusy}
-                onClick={() => useCyberspace.getState().cancelCloud()}
-              >CANCEL</button>
+                word="CANCEL"
+                act={() => useCyberspace.getState().cancelCloud()}
+              />
             </>
           ) : progress !== null ? (
-            <button className="hyper__btn hyper__btn--abort" onClick={abortRide}>ABORT</button>
+            <TwoPressButton twice={twice} className="hyper__btn hyper__btn--abort" word="ABORT" act={abortRide} />
           ) : offer === null ? (
             <RideButton c={c} />
           ) : null}

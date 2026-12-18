@@ -19,7 +19,7 @@ import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
 import { useRideScreen } from '../store/rideScreen'
 import { useCustomModesApply } from '../store/modeOrder'
-import { useTwoPress } from './RideDock'
+import { useTwoPress } from './twoPress'
 
 /**
  * RETURN from the ride's look: the look ends, and past the tour you land in MAIN, or in VIEW with HOP HERE ready when
@@ -85,7 +85,8 @@ export function HyperspaceBar(): JSX.Element | null {
   const rideScreen = useRideScreen()
   const twice = useCustomModesApply()
   const hosakaEnd = useTwoPress(() => useCyberspace.getState().cancelCloud())
-  const lineEnd = useTwoPress(() => { abortRide(); useCyberspace.getState().cancelTransit() })
+  // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
+  const lineEnd = useTwoPress(() => { abortRide(); useCyberspace.getState().cancelTransit() }, undefined, progress !== null ? 'CANCEL' : 'EXIT')
   if (rideScreen !== 'off') return null
   if (riding) {
     const meta = cloudStatus === 'awaiting_payment' ? 'AWAITING PAYMENT'

@@ -16,7 +16,7 @@
  * and no instruction line.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 import { Backpack, Eye, Octagon, Zap } from 'lucide-react'
 import { formatMs } from '../lib/space'
 import { rideFraction } from '../lib/hyperspace/ridePool'
@@ -32,9 +32,9 @@ import { closeBagByHand } from '../terrain/openBag'
 import { modalUp } from '../hooks/useEscape'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from '../terrain/TerrainKey'
+import { useTwoPress } from './twoPress'
 
-/** How long the lit CANCEL? waits for its second press, ms. */
-export const CONFIRM_MS = 3000
+export { CONFIRM_MS, SETTLE_MS, useTwoPress } from './twoPress'
 
 /** The ride's words, its fraction done, whose ride it is, and its way out. */
 export interface RideLine {
@@ -78,20 +78,6 @@ export function endRide(): void {
   if (hosakaRideUnderWay(cs)) cs.cancelCloud()
   abortRide()
   useCyberspace.getState().cancelTransit()
-}
-
-/** Two presses: the first arms for CONFIRM_MS, the second within it acts. Returns whether it is armed and the press. */
-export function useTwoPress(act: () => void, ms = CONFIRM_MS): { armed: boolean; press: () => void } {
-  const [armed, setArmed] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => { if (timer.current) clearTimeout(timer.current) }, [])
-  const press = (): void => {
-    if (timer.current) { clearTimeout(timer.current); timer.current = null }
-    if (armed) { setArmed(false); act(); return }
-    setArmed(true)
-    timer.current = setTimeout(() => { timer.current = null; setArmed(false) }, ms)
-  }
-  return { armed, press }
 }
 
 function RideEnd({ end }: { end: RideLine['end'] }): JSX.Element {

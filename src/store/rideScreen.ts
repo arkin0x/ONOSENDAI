@@ -20,7 +20,9 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import { useCyberspace } from './useCyberspace'
+import { ownStand, samePosition, useCyberspace } from './useCyberspace'
+import type { Position } from '../lib/space'
+import { viewToAvatar } from './padMode'
 import { useHyperspace, markViewedStop } from './useHyperspace'
 import { rideUnderWay, useRideRun } from './rideRun'
 import { customModesApply } from './modeOrder'
@@ -87,3 +89,22 @@ export function rideLook(): void {
 export function useRideNow(): boolean {
   return useSyncExternalStore(subscribe, rideNow, rideNow)
 }
+
+/**
+ * Landed while in VIEW over the ride: the view and its cursor come to where you landed (padMode viewToAvatar, RECALL's
+ * own move), so HOP HERE never stands ready to hop you back to where you boarded. A ride that ends where it began (a
+ * CANCEL, an EXIT) leaves the view where it was. Not while placing, spectating or on the teaching list.
+ */
+let rideFrom: Position | null = null
+function watchLanding(): void {
+  const cs = useCyberspace.getState()
+  const riding = rideNow()
+  if (riding) { if (rideFrom === null) rideFrom = { ...ownStand(cs) }; return }
+  if (rideFrom === null) return
+  const from = rideFrom
+  rideFrom = null
+  if (samePosition(ownStand(cs), from) || !customModesApply() || cs.spectate !== null || !cs.viewing() || useBuilder.getState().active) return
+  viewToAvatar()
+}
+useCyberspace.subscribe(watchLanding)
+useRideRun.subscribe(watchLanding)

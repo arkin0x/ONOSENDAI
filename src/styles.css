@@ -2490,6 +2490,8 @@ select.avatars__input option:checked {
   border-color: rgba(255, 59, 107, 0.5);
   background: rgba(255, 59, 107, 0.08);
 }
+/* CANCEL? waiting for its second press mid-ride (hud/twoPress.tsx): lit. */
+.secret__act--danger.is-armed { color: #05070d; background: var(--danger); border-color: var(--danger); font-weight: 700; }
 
 /* ---------- Shards panel sections ---------- */
 .shards__section + .shards__section {
@@ -8512,6 +8514,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   border-color: var(--danger);
   font-weight: 700;
 }
+/* CANCEL? or ABORT? waiting for its second press (hud/twoPress.tsx): ringed in white and glowing. */
+.hyper__btn--abort.is-armed { border-color: #fff; box-shadow: 0 0 10px rgba(255, 59, 107, 0.75); }
 
 .hyper__btn--earth {
   display: inline-flex;

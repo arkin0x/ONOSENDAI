@@ -72,7 +72,9 @@ import { oldPadHeld, RETRY_MS, watchMainOrView } from '../mainOrView'
 import { pressView, useViewToggle } from '../viewToggle'
 import { rideScreenNow, rideScreenOn } from '../rideScreen'
 import { rideUnderWay, useRideRun } from '../rideRun'
-import { endRide, rideLineOf, useTwoPress } from '../../hud/RideDock'
+import { endRide, rideLineOf } from '../../hud/RideDock'
+import { useTwoPress, TwoPressButton } from '../../hud/twoPress'
+import { hopRefusal, startHopHold, useHopHold } from '../hopHold'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useBuilder } from '../useBuilder'
 import '../placeSession'
@@ -349,10 +351,57 @@ describe('placing mid-ride (it signs no chain event, so it never touches the rid
   })
 })
 
+describe('HOP HERE mid-ride', () => {
+  it('a hold in VIEW over a ride with no boarding is refused as busy: no HOP COMMITTED, no HOSAKA card', async () => {
+    useRideRun.setState({ progress: PROGRESS })
+    S().viewHere()
+    expect(S().viewing()).toBe(true)
+    useCyberspace.setState({ cursor: off(6n) })
+    expect(hopRefusal()).toBe('busy')
+    expect(startHopHold()).toBe(false)
+    expect(useHopHold.getState().phase).toBe('refused')
+    useHopHold.setState({ phase: null, refusal: null } as never)
+    useRideRun.setState(IDLE_RUN)
+    expect(hopRefusal()).not.toBe('busy')
+  })
+})
+
+describe('landing in VIEW', () => {
+  it('the view and its cursor come to where you landed, so HOP HERE offers no hop back', async () => {
+    vi.useFakeTimers()
+    await inMain()
+    board()
+    useRideRun.setState({ progress: PROGRESS })
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    pressView()
+    useCyberspace.setState({ cursor: off(40n) })
+    const landing = off(900n)
+    // completeRide: the chain head at the stop, the boarding over.
+    useRideRun.setState(IDLE_RUN)
+    useCyberspace.setState({ transit: null, position: landing, cursor: { ...landing }, anchor: { ...landing } })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+    expect(currentPadMode()).toBe('view')
+    expect(S().focus?.position).toEqual(landing)
+    expect(S().cursor).toEqual(landing)
+  })
+
+  it('a CANCEL in VIEW (no landing) leaves the view where it was', async () => {
+    vi.useFakeTimers()
+    await inMain()
+    board()
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    pressView()
+    useCyberspace.setState({ cursor: off(40n) })
+    endRide()
+    await flush()
+    expect(S().cursor).toEqual(off(40n))
+  })
+})
+
 describe('CANCEL takes two presses', () => {
   it('the first lights it, the second within the window acts, and alone it goes back', async () => {
     const act = vi.fn()
-    const h = mountHook(({ ms }: { ms: number }) => useTwoPress(act, ms), { ms: 60 })
+    const h = mountHook(({ ms }: { ms: number }) => useTwoPress(act, ms, null, 0), { ms: 60 })
     await settle()
     expect(h.current().armed).toBe(false)
     h.current().press()
@@ -368,6 +417,60 @@ describe('CANCEL takes two presses', () => {
     await settle()
     expect(act).toHaveBeenCalledTimes(1)
     expect(h.current().armed).toBe(false)
+    await h.unmount()
+  })
+
+  it('a double tap (a second press within SETTLE_MS of arming) never acts', async () => {
+    const act = vi.fn()
+    let t = 1000
+    const h = mountHook(({ ms }: { ms: number }) => useTwoPress(act, ms, null, 400, () => t), { ms: 3000 })
+    await settle()
+    h.current().press()
+    await settle()
+    t += 120
+    h.current().press()
+    await settle()
+    expect(act).not.toHaveBeenCalled()
+    expect(h.current().armed).toBe(true)
+    t += 500
+    h.current().press()
+    await settle()
+    expect(act).toHaveBeenCalledTimes(1)
+    await h.unmount()
+  })
+
+  it('an arm is forgotten when the action changes (EXIT? as a ride starts never becomes a one-press CANCEL)', async () => {
+    const act = vi.fn()
+    let t = 1000
+    const h = mountHook(({ end }: { end: string }) => useTwoPress(act, 3000, end, 400, () => t), { end: 'EXIT' })
+    await settle()
+    h.current().press()
+    await settle()
+    expect(h.current().armed).toBe(true)
+    await h.render({ end: 'CANCEL' })
+    expect(h.current().armed).toBe(false)
+    t += 1000
+    h.current().press()
+    await settle()
+    expect(act).not.toHaveBeenCalled()
+    expect(h.current().armed).toBe(true)
+    await h.unmount()
+  })
+
+  it('the menu panels\' CANCEL and ABORT: two presses when asked, lit CANCEL?, one press otherwise', async () => {
+    const act = vi.fn()
+    let el: { props: { onClick: () => void; children: unknown; className: string } } | null = null
+    const h = mountHook(({ twice }: { twice: boolean }) => { el = (TwoPressButton as unknown as (p: object) => typeof el)({ twice, act, word: 'CANCEL', className: 'secret__act' }); return el }, { twice: true })
+    await settle()
+    expect(el!.props.children).toBe('CANCEL')
+    el!.props.onClick()
+    await settle()
+    expect(act).not.toHaveBeenCalled()
+    expect(el!.props.children).toBe('CANCEL?')
+    expect(el!.props.className).toContain('is-armed')
+    await h.render({ twice: false })
+    el!.props.onClick()
+    expect(act).toHaveBeenCalledTimes(1)
     await h.unmount()
   })
 })

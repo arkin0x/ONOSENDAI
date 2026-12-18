@@ -43,7 +43,7 @@ vi.mock('../../store/useTv', () => ({ useTv: Object.assign((sel: (s: { on: boole
 const scanning: boolean[] = []
 vi.mock('../../store/useShards', () => ({
   SCAN_MAX_HEIGHT: 12,
-  useShards: { getState: () => ({ setScanning: (on: boolean) => { scanning.push(on) }, freshOf: () => [], ownDoorAddresses: () => [], dropStale: () => {}, honorRetractions: () => {}, addDiscovered: () => {} }) },
+  useShards: { getState: () => ({ setScanning: (on: boolean) => { scanning.push(on) }, freshOf: () => [], ownDoorAddresses: () => [], scanAddresses: () => [], dropStale: () => {}, honorRetractions: () => {}, addDiscovered: () => {} }) },
 }))
 vi.mock('../../store/useSecrets', () => ({ useSecrets: { getState: () => ({ setCurrent: () => {}, recordPlace: async () => {}, hold: () => {} }) } }))
 vi.mock('../../store/useCeremony', () => ({ useCeremony: { getState: () => ({ mark: () => {} }) } }))

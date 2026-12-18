@@ -313,7 +313,7 @@ export function useDiscovery(): void {
         // One version per bag, the newest, none its author deleted: relays hold
         // different versions, and opening all of them drew what a DELETE took
         // out (lib/bagVersions.ts; arkinox, 2026-11-03).
-        const { bags: relayBags, deletions } = await bagsToOpen(sent, query, useShards.getState().ownDoorAddresses([...asking]))
+        const { bags: relayBags, deletions } = await bagsToOpen(sent, query, useShards.getState().scanAddresses([...asking]))
         if (id !== reqId.current) return true
         const events = guided.length > 0 ? [...relayBags, ...guided] : relayBags
         const { found, opened, unread, unsure } = await openBags(events, guideIds)

@@ -175,3 +175,63 @@ describe('a door of yours retracted from another device', () => {
     expect(useShards.getState().mine).toHaveLength(1)
   })
 })
+
+/**
+ * A bag retracted whole, on a relay that honoured the retraction: it sends no
+ * bag at all, only the deletion. Asked by `#d`, the region looks empty, and
+ * silence removes nothing, so before 2026-12-18 nothing asked about the
+ * deletion: another device of the hider kept drawing its row, and a scene that
+ * had the find (or reopened it from the found cache) kept drawing that. A
+ * split build drawn that way is its parent with every piece a placeholder
+ * cube, since the pieces were retracted with the bag (arkinox, 2026-12-18:
+ * "the object I placed there is now just a cube").
+ */
+describe('a bag its hider retracted, on a relay that dropped it', () => {
+  it('another device of the hider stops drawing its row, and keeps it listed as gone from its bag', async () => {
+    await hide('placed days ago')
+    const row = useShards.getState().mine[0]
+    expect(row.bagAt).toBeDefined()
+    relayHolds = [bags().at(-1)!]
+    await useShards.getState().deleteInstance(row.eventId)
+    const retraction = sent.find((e) => e.kind === 5)!
+    // The other device: it still lists the row, and never deleted it.
+    useShards.setState({ mine: [row], deleted: {}, deletedBags: {}, discovered: {} })
+    expect(drawn()).toEqual(['placed days ago'])
+    relayHolds = [retraction]
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual([])
+    expect(useShards.getState().mine.map((d) => [d.text, d.goneFrom !== undefined])).toEqual([['placed days ago', true]])
+  })
+
+  it('a scene that showed the find drops it', async () => {
+    await hide('only one')
+    const bag = bags().at(-1)!
+    const row = useShards.getState().mine[0]
+    relayHolds = [bag]
+    await useShards.getState().deleteInstance(row.eventId)
+    const retraction = sent.find((e) => e.kind === 5)!
+    asFreshDevice(true)
+    relayHolds = [bag]
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual(['only one'])
+    relayHolds = [retraction]
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual([])
+  })
+
+  it('silence removes nothing: no bag and no deletion leaves the row and the find', async () => {
+    await hide('still here')
+    const bag = bags().at(-1)!
+    const row = useShards.getState().mine[0]
+    relayHolds = []
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual(['still here'])
+    expect(useShards.getState().mine[0].goneFrom).toBeUndefined()
+    asFreshDevice(true)
+    relayHolds = [bag]
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    relayHolds = []
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual(['still here'])
+  })
+})

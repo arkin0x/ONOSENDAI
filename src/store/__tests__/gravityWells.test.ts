@@ -47,6 +47,8 @@ let bags: NostrEvent[] = []
 const write = vi.fn(async (_k: Uint8Array, _l: string, _p: unknown): Promise<{ published: boolean; reason?: string }> => ({ published: true }))
 let me = ME
 const said: string[] = []
+/** While set, the signer waits on it: what happens meanwhile is what happens mid-signer. */
+let signGate: Promise<void> | null = null
 const spend = vi.fn((n: number) => { cores -= n })
 const back = vi.fn((n: number) => { cores += n })
 
@@ -83,6 +85,7 @@ beforeEach(() => {
   write.mockClear()
   write.mockImplementation(async () => ({ published: true }))
   me = ME
+  signGate = null
   said.length = 0
   setWellSay((w) => { said.push(w) })
   spend.mockClear()
@@ -93,7 +96,7 @@ beforeEach(() => {
     now: () => now,
     clock: () => clock,
     me: () => me,
-    sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent,
+    sign: async (t) => { if (signGate) await signGate; return finalizeEvent(t, MY_SK) as NostrEvent },
     write,
     regionKey: async () => ({ key: KEY, lookupId: LOOKUP }),
     room: () => ({ lookupId: LOOKUP, key: KEY, base: BASE }),
@@ -596,6 +599,63 @@ describe('a held write is never lost (review of #1345)', () => {
     resetGravityWellsForTest()
     flushPendingWells(ME)
     expect(heldWritesForTest()).toHaveLength(1)
+  })
+
+  it('two tabs, a storage event mid-signer: the change, and the put-back of a failed pick-up, go onto the row as stored now', async () => {
+    const mem = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) }, removeItem: (k: string) => { mem.delete(k) } })
+    const page = new EventTarget()
+    vi.stubGlobal('window', page)
+    resetOwnWellsForTest([ME])
+    const key = `onosendai:well-own:${ME}`
+    /** The other tab places a well of its own (its cores spent there) and stores it; this tab hears the storage event. */
+    const otherTabPlaces = (dz: bigint): NostrEvent => {
+      const theirs = JSON.parse(mem.get(key)!)
+      const w = finalizeEvent(wellTemplate({ at: { ...HEAD, z: HEAD.z + dz }, plane: 0, cores: 1, strength: '1', placed: nowS(), createdAt: nowS() }), MY_SK) as NostrEvent
+      theirs[LOOKUP].entries.push(w)
+      theirs[LOOKUP].pending.push(w.id)
+      mem.set(key, JSON.stringify(theirs))
+      page.dispatchEvent(Object.assign(new Event('storage'), { key }))
+      return w
+    }
+    await read()
+    cores = 2
+    beginWellPlacing(HEAD, 0, HEAD)
+    placeWell(2, '1', HEAD)
+    await flush()
+    const [standing] = ownWellEntries(ME, LOOKUP)
+    // A strength change: the signer waits, the other tab stores its well, then the signer answers.
+    let open: () => void = () => {}
+    signGate = new Promise((res) => { open = res })
+    now += 5_000
+    setWellStrength(LOOKUP, standing.id, '2')
+    await flush()
+    const tabOne = otherTabPlaces(5n)
+    open()
+    await flush()
+    const stored = (): { entries: NostrEvent[]; pending: string[] } => JSON.parse(mem.get(key)!)[LOOKUP]
+    const changed = ownWellEntries(ME, LOOKUP).find((e) => e.id !== tabOne.id)!
+    expect(tag(changed, 'strength')).toBe('2')
+    expect(stored().entries.map((e) => e.id).sort()).toEqual([changed.id, tabOne.id].sort())
+    expect(stored().pending.sort()).toEqual([changed.id, tabOne.id].sort())
+    // A pick-up whose write fails: the signer waits, the other tab stores another well, the write fails, and the
+    // put-back keeps both of the other tab's wells while yours stands again and its cores leave your hands again.
+    now = T0 + WRITE_GAP_MS
+    await runHeldWritesForTest()
+    expect(stored().pending).toEqual([])
+    now += WRITE_GAP_MS
+    write.mockImplementation(async () => { throw new Error(BAG_NOT_READ) })
+    signGate = new Promise((res) => { open = res })
+    const picking = pickUpWell(LOOKUP, changed.id)
+    await flush()
+    const tabTwo = otherTabPlaces(9n)
+    open()
+    expect(await picking).toBe(false)
+    expect(cores).toBe(0)
+    expect(stored().entries.map((e) => e.id).sort()).toEqual([changed.id, tabOne.id, tabTwo.id].sort())
+    expect(stored().pending).toEqual([tabTwo.id])
+    expect(ownWellEntries(ME, LOOKUP).map((e) => e.id).sort()).toEqual([changed.id, tabOne.id, tabTwo.id].sort())
+    vi.unstubAllGlobals()
   })
 
   it('two tabs: a save merges what the other tab stored since, so neither erases the other\'s pending or gone', async () => {

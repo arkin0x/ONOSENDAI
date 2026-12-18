@@ -179,6 +179,29 @@ export function setOwnWells(owner: string, lookupId: string, row: OwnWells | nul
   save(owner, all)
 }
 
+/**
+ * Change `owner`'s row for room `lookupId` by `change`, applied to the row as it is stored NOW: what another tab stored
+ * since this tab last looked is read first, so a change made after a wait (a signer, a write) never sets back the row
+ * to what this tab knew before it, and never erases another tab's wells, `pending` or `gone`. Returns the row saved.
+ */
+export function updateOwnWells(owner: string, lookupId: string, change: (row: OwnWells | null) => OwnWells | null): OwnWells | null {
+  freshen(owner)
+  const next = change(ownWellsIn(owner, lookupId))
+  setOwnWells(owner, lookupId, next)
+  return next
+}
+
+/** This tab's copy of `owner`'s rows, read again when the stored copy is not the one this tab last read or wrote. */
+function freshen(owner: string): void {
+  const store = storage()
+  if (!owner || !store) return
+  let raw: string | null
+  try { raw = store.getItem(KEY(owner)) } catch { return }
+  if (memory.has(owner) && lastRaw.has(owner) && raw === lastRaw.get(owner)) return
+  memory.set(owner, parsed(raw, owner))
+  lastRaw.set(owner, raw)
+}
+
 /** A well's line of versions: what every change and pick-up of it keeps (§8.12.9: its C, cores and placed). */
 export function wellLine(e: Pick<NostrEvent, 'id' | 'tags'>): string {
   const tag = (n: string): string | undefined => e.tags.find((t) => t[0] === n)?.[1]
@@ -265,6 +288,7 @@ export function reloadOwnWellsForTest(): void {
 export function resetOwnWellsForTest(owners: readonly string[] = []): void {
   memory = new Map()
   lastRaw = new Map()
+  hearing = false
   for (const o of owners) { try { storage()?.removeItem(KEY(o)) } catch { /* none */ } }
   listeners.clear()
 }

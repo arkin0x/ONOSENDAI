@@ -129,6 +129,11 @@ describe('a well picked up and placed again never stands again (§8.12.9)', () =
     await S().writeWells(KEY, LOOKUP, place)
     const standing = (await bagEntries(bagNow(), KEY)).filter((e) => (e as NostrEvent).kind === WELL_KIND && !(e as NostrEvent).tags.some((t) => t[0] === 'status'))
     expect(standing.map((e) => (e as NostrEvent).id)).toEqual([again.id])
+    // Device one's next write drops that picked-up entry again (its line retired there): one entry, as ever stood.
+    resetOwnWellsForTest([me()])
+    setOwnWells(me(), LOOKUP, { entries: [again], keyHex: KEY_HEX, published: true, writtenAt: 0, gone: [wellLine(out)], pending: [] })
+    await S().writeWells(KEY, LOOKUP, place)
+    expect(await wellIdsIn(bagNow())).toEqual([again.id])
   })
 })
 

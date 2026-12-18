@@ -46,7 +46,7 @@ import {
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
-import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, wellLine, type OwnWells } from './wellOwn'
+import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
 import { wellField } from './wellHold'
 
 /** One owner's wells in the room, as applied. */
@@ -330,6 +330,8 @@ const KEPT: Record<WellAct | 'some', string> = {
   pickup: 'Your well\'s pick-up is kept here, not on the relays yet: it goes with your next change.',
   some: 'Your well changes are kept here, not on the relays yet: they go with your next change.',
 }
+/** A change of a well that another tab changed or picked up while this one waited on the signer. */
+const CHANGED_ELSEWHERE = 'It was changed in another tab. Nothing was changed here.'
 const reasonOf = (err: unknown): string => (err instanceof Error && err.message ? err.message : '')
 /** The words for a write that failed at once: what failed, and why when the bag code said (the tour, a bag not read). */
 const failedNow = (act: WellAct, err: unknown): string => [FAILED_NOW[act], reasonOf(err)].filter(Boolean).join(' ')
@@ -378,33 +380,53 @@ function failureOf(err: unknown): 'retry' | 'pause' {
  */
 async function writeOwn(lookupId: string, key: Uint8Array, next: WellFields & { createdAt: number; out?: boolean }, replace: string | null, cores: number, act: WellAct, reuse = false): Promise<boolean> {
   const me = deps.me()
-  const prev = ownWellsIn(me, lookupId)
   writing = true
   try {
     let entry: NostrEvent
     try { entry = await deps.sign(wellTemplate(next)) } catch { sayHook('Your signer did not sign it.'); return false }
     if (entry.pubkey !== me || deps.me() !== me) return false
-    const replaced = replace ? prev?.entries.find((e) => e.id === replace) ?? null : null
-    const entries = prev ? prev.entries.filter((e) => e.id !== replace) : []
-    entries.push(entry)
-    const gone = reuse && replaced ? goneWith(prev?.gone ?? [], wellLine(replaced)) : prev?.gone ?? []
-    const pending = [...(prev?.pending ?? []).filter((id) => id !== replace), entry.id]
-    setOwnWells(me, lookupId, { entries, keyHex: bytesToHex(key), published: prev?.published ?? false, writtenAt: prev?.writtenAt ?? 0, gone, pending })
+    // The change goes onto the row as it is stored now, after the signer's wait: another tab may have changed it since.
+    let replaced: NostrEvent | null = null
+    let replacedPending = false
+    let changedElsewhere = false
+    const row = updateOwnWells(me, lookupId, (cur) => {
+      replaced = replace ? cur?.entries.find((e) => e.id === replace) ?? null : null
+      // A strength change or pick-up of a well another tab changed or picked up meanwhile: left as that tab left it.
+      if (replace && !replaced && act !== 'place') { changedElsewhere = true; return cur }
+      replacedPending = !!replace && !!cur?.pending.includes(replace)
+      const line = wellLine(entry)
+      const entries = (cur?.entries ?? []).filter((e) => e.id !== replace && (act === 'place' || wellLine(e) !== line))
+      entries.push(entry)
+      const gone = reuse && replaced ? goneWith(cur?.gone ?? [], wellLine(replaced)) : cur?.gone ?? []
+      const pending = [...(cur?.pending ?? []).filter((id) => id !== replace), entry.id]
+      return { entries, keyHex: cur?.keyHex ?? bytesToHex(key), published: cur?.published ?? false, writtenAt: cur?.writtenAt ?? 0, gone, pending }
+    })
+    if (changedElsewhere) { sayHook(CHANGED_ELSEWHERE); if (room?.lookupId === lookupId) deps.readAgain(); return false }
     if (cores > 0) deps.cores.spend(cores)
     else if (cores < 0) deps.cores.back(-cores)
     if (room?.lookupId === lookupId) deps.readAgain()
     const k = heldKey(me, lookupId)
     // Your change: a write refused before is tried again with it.
     paused.delete(k)
-    const due = (prev?.writtenAt ?? 0) * 1000 + WRITE_GAP_MS
+    const due = (row?.writtenAt ?? 0) * 1000 + WRITE_GAP_MS
     if (heldWrites.has(k) || inFlight.has(k) || deps.now() < due) { holdWrite(me, lookupId, act, inFlight.has(k) ? deps.now() + WRITE_GAP_MS : due); return true }
     let ok: boolean
     try {
       ok = await writeBag(me, lookupId)
     } catch (err) {
-      // Put back as it was. A new placement's line is retired too, so another tab's copy of it never stands again.
-      const back = prev ?? (act === 'place' ? { entries: [], keyHex: bytesToHex(key), published: false, writtenAt: 0, gone: [], pending: [] } : null)
-      setOwnWells(me, lookupId, back && act === 'place' ? { ...back, gone: goneWith(back.gone, wellLine(entry)) } : back)
+      // Put back as it was, onto the row as it is stored now (another tab's changes since kept): this entry out, the
+      // one it replaced back. A new placement's line is retired too, so another tab's copy of it never stands again.
+      const was = replaced as NostrEvent | null
+      updateOwnWells(me, lookupId, (cur) => {
+        if (!cur) return cur
+        const entries = cur.entries.filter((e) => e.id !== entry.id)
+        if (was && !entries.some((e) => wellLine(e) === wellLine(was))) entries.push(was)
+        entries.sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        let gone = reuse && was ? cur.gone.filter((g) => g !== wellLine(was)) : cur.gone
+        if (act === 'place') gone = goneWith(gone, wellLine(entry))
+        const pending = [...cur.pending.filter((id) => id !== entry.id), ...(was && replacedPending ? [was.id] : [])]
+        return { ...cur, entries, gone, pending }
+      })
       if (cores > 0) deps.cores.back(cores)
       else if (cores < 0) deps.cores.spend(-cores)
       if (room?.lookupId === lookupId) deps.readAgain()

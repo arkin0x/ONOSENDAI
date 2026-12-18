@@ -506,8 +506,8 @@ async function groundOfBase(base: ChunkBase, r: BaseGround): Promise<{ blocks: U
 
 /**
  * What the generator said of a ground at a revision, for the survey card: its
- * family and terrain K, and for a revision that folds hardness (revision 4,
- * DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
+ * family and terrain K, and for a revision that folds hardness (revisions 4
+ * and 5, DECK-0009 §3.9) its hardness |K - 8| too, which the card shows in place of
  * K. Null when the answer carries no family.
  */
 export function groundFacts(g: Pick<GroundAnswer, 'family' | 'maxK' | 'meanK' | 'top' | 'maxHardness' | 'meanHardness'>, revision: GroundRevision): GroundFacts | null {
@@ -2100,7 +2100,7 @@ async function reground(s: TerrainSession, slot: ChunkSlot, revision: GroundRevi
     if (terrainSession !== s || s.world.slotByKey(slot.key) !== slot || slot.own) return
     s.world.setBlocks(slot.key, g.blocks, viewOf(slot.key, g.blocks, null, revision))
     slot.revision = revision
-    // Its facts at the new revision: revision 4's card shows hardness folded (|K - 8|), revisions 2 and 3 K.
+    // Its facts at the new revision: revisions 4 and 5 show hardness folded (|K - 8|), revisions 2 and 3 K.
     slot.ground = groundFacts(g, revision)
     s.version++
   } catch { /* drawn as it was; the next read tries again */ } finally {

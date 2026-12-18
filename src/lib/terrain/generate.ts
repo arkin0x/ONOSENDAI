@@ -204,7 +204,7 @@ export const RARE_TARGET: Readonly<Record<number, number>> = {
   [B.VOIDPEARL]: 1 / 500, [B.AURORIC]: 1 / 1000, [B.CHRONITE]: 1 / 2000, [B.GIBSONITE]: 1 / 3000, [B.SINGULARITY]: 1 / 5000, [B.RELIC]: 1 / 7500, [B.GENESIS]: 1 / 10000,
 }
 
-/** Hardness (DECK-0009 §3.9, revision 4): how far a cube's K is from 8, the middle of its range, 0 to 8. */
+/** Hardness (DECK-0009 §3.9, revisions 4 and 5): how far a cube's K is from 8, the middle of its range, 0 to 8. */
 export const hardness = (k: number): number => Math.abs(k - 8)
 
 /**

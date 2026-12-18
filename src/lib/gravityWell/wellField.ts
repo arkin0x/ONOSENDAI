@@ -110,6 +110,8 @@ export class WellField {
    * those gone ramp out from where they are. Not a frame's work: called when the store's wells change.
    */
   set(wells: readonly AppliedWell[], now: number, instant = false): void {
+    // The slots may move: a walker's lock on one is found again by its key (keyOf, slotOf).
+    this.gen++
     const want = new Map<string, AppliedWell>()
     for (const w of wells) if (!want.has(w.key)) want.set(w.key, w)
     // Keep what is still wanted or still ramping out.
@@ -158,8 +160,24 @@ export class WellField {
     return 0
   }
 
+  /** Counted up each time the slots may have moved (set, clear): a lock on a slot older than this is found again by key. */
+  gen = 0
+
+  /** The well key in slot `i` ('' for none). */
+  keyOf(i: number): string {
+    return i >= 0 && i < this.n ? this.keys[i] : ''
+  }
+
+  /** The slot holding the well `key` now, -1 when the field no longer holds it. Nothing allocated. */
+  slotOf(key: string): number {
+    if (key === '') return -1
+    for (let i = 0; i < this.n; i++) if (this.keys[i] === key) return i
+    return -1
+  }
+
   /** Everything let go at once: no field. */
   clear(): void {
+    this.gen++
     this.n = 0
     this.anchor = null
   }
@@ -280,13 +298,31 @@ export class WellField {
   /**
    * The solid cores hold the walker's point (§8.12.7): a point closer than a core's radius plus STAND to its centre is
    * put back on that sphere along the line from the centre (straight along `up0`, the world's up, when exactly at the
-   * centre). `p` is moved in place; `normal` is the last core's outward normal at the point held, and the return value
-   * how many cores held it. Only standing wells in `plane` and the anchor's room.
+   * centre). `p` is moved in place, and the return value is how many cores held it. Only standing wells in `plane` and
+   * the anchor's room. Where cores overlap, the nearest core the point is in (the least deep in it) is held last, so the
+   * point ends on its surface (review of #1345: not the last in slot order): heldCore is that core and `normal` its
+   * outward normal at the point.
    */
   holdOutOfCores(p: V3, plane: number, up0: V3, normal: V3): number {
-    let held = 0
     this.heldCore = -1
+    // The nearest core the point is in: the least deep in it, the surface it is closest to coming out of.
+    let nearest = -1
+    let least = Infinity
     for (let i = 0; i < this.n; i++) {
+      if (this.near[i] === 0 || this.plane[i] !== plane || this.to[i] !== 1) continue
+      const vx = p[0] - this.cx[i]
+      const vy = p[1] - this.cy[i]
+      const vz = p[2] - this.cz[i]
+      const depth = this.rc[i] + STAND - Math.sqrt(vx * vx + vy * vy + vz * vz)
+      if (depth > 0 && depth < least) { least = depth; nearest = i }
+    }
+    if (nearest < 0) return 0
+    // Out of every other core first, the nearest last, so the point ends on the nearest's surface with its normal
+    // wherever cores overlap (review of #1345: not the last in slot order).
+    let held = 0
+    for (let k = 0; k <= this.n; k++) {
+      const i = k === this.n ? nearest : k
+      if (k < this.n && i === nearest) continue
       if (this.near[i] === 0 || this.plane[i] !== plane || this.to[i] !== 1) continue
       const vx = p[0] - this.cx[i]
       const vy = p[1] - this.cy[i]
@@ -349,15 +385,14 @@ export class WellField {
   }
 
   /**
-   * The way from the point `p` (gibsons from the middle of the anchor gibson) to the centre of the well whose field
-   * pulls it hardest there, in `plane` at io[NOW], as a unit vector written into `out` (the 3D compass's silver ball):
-   * false, `out` untouched, when no well's field reaches it. Nothing allocated.
+   * Every well whose field reaches the point `p` in `plane` at io[NOW] (its factor above 0, closer than R), the nearest
+   * `seen.cap` of them, nearest first, written into `seen` (the 3D compass's balls, owner 2026-12-18: "make sure the 3d
+   * compass supports multiple wells"): each one's centre from the anchor gibson (at[3i..]), the unit way to it from `p`
+   * (dir[3i..]), its pull on `p` in g (pull[i]) and its slot. Nothing allocated.
    */
-  strongestToward(p: V3, plane: number, out: V3): boolean {
+  reachingWells(p: V3, plane: number, seen: WellsSeen): number {
     const now = this.io[NOW]
-    let best = -1
-    let most = 0
-    let bx = 0, by = 0, bz = 0, bd = 1
+    let n = 0
     for (let i = 0; i < this.n; i++) {
       if (this.near[i] === 0 || this.plane[i] !== plane) continue
       let t = (now - this.t0[i]) / RAMP_MS
@@ -370,17 +405,24 @@ export class WellField {
       const vz = this.cz[i] - p[2]
       const d = Math.sqrt(vx * vx + vy * vy + vz * vz)
       const R = this.R[i]
-      if (d >= R || d < 1e-9) continue
+      if (d >= R) continue
+      // Insertion by distance into the fixed arrays: the farthest drops off the end once full.
+      let j = n < seen.cap ? n++ : seen.cap
+      while (j > 0 && seen.dist[j - 1] > d) {
+        if (j < seen.cap) seen.move(j - 1, j)
+        j--
+      }
+      if (j >= seen.cap) continue
       const rc = this.rc[i]
-      const pull = this.s[i] * (d <= rc ? 1 : (R - d) / (R - rc)) * k
-      if (pull <= most) continue
-      most = pull
-      best = i
-      bx = vx; by = vy; bz = vz; bd = d
+      seen.dist[j] = d
+      seen.slot[j] = i
+      seen.pull[j] = this.s[i] * (d <= rc ? 1 : (R - d) / (R - rc)) * k
+      seen.at[3 * j] = this.cx[i]; seen.at[3 * j + 1] = this.cy[i]; seen.at[3 * j + 2] = this.cz[i]
+      if (d > 1e-9) { seen.dir[3 * j] = vx / d; seen.dir[3 * j + 1] = vy / d; seen.dir[3 * j + 2] = vz / d }
+      else { seen.dir[3 * j] = 0; seen.dir[3 * j + 1] = 0; seen.dir[3 * j + 2] = 0 }
     }
-    if (best < 0) return false
-    out[0] = bx / bd; out[1] = by / bd; out[2] = bz / bd
-    return true
+    seen.n = n
+    return n
   }
 
   /** Whether any well's field reaches the point `p` in `plane` at io[NOW] (its factor above 0): the walk is under the wells. */
@@ -453,4 +495,28 @@ export function turnToward(u: V3, t: Float64Array): void {
   const z = uz * cs + (ax * uy - ay * ux) * sn
   const l = Math.sqrt(x * x + y * y + z * z)
   u[0] = x / l; u[1] = y / l; u[2] = z / l
+}
+
+/** The wells reaching a point, nearest first, at most `cap` (WellField.reachingWells): fixed arrays, made once. */
+export class WellsSeen {
+  n = 0
+  readonly dist: Float64Array
+  readonly pull: Float64Array
+  readonly slot: Int32Array
+  readonly at: Float64Array
+  readonly dir: Float64Array
+  constructor(readonly cap: number) {
+    this.dist = new Float64Array(cap)
+    this.pull = new Float64Array(cap)
+    this.slot = new Int32Array(cap)
+    this.at = new Float64Array(cap * 3)
+    this.dir = new Float64Array(cap * 3)
+  }
+  /** Entry `from` copied over entry `to`. */
+  move(from: number, to: number): void {
+    this.dist[to] = this.dist[from]
+    this.pull[to] = this.pull[from]
+    this.slot[to] = this.slot[from]
+    for (let c = 0; c < 3; c++) { this.at[3 * to + c] = this.at[3 * from + c]; this.dir[3 * to + c] = this.dir[3 * from + c] }
+  }
 }

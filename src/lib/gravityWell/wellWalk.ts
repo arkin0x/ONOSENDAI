@@ -33,10 +33,24 @@ export interface WellBody {
    * core, that core.
    */
   core: number
+  /**
+   * The well that core is (its key) and the field's gen when `core` was last its slot: after the field's slots move
+   * (WellField.set compacts them) the lock is found again by the key, so it never points at another well, not even for
+   * one substep (review of #1345).
+   */
+  coreKey: string
+  coreGen: number
 }
 
 /** A new body at rest, up along +Y. Not for a frame: made once and kept. */
-export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false, core: -1 })
+export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false, core: -1, coreKey: '', coreGen: 0 })
+
+/** Lock the body to the core in slot `i` of `field`, or let go (-1). */
+function lockCore(b: WellBody, field: WellField, i: number): void {
+  b.core = i
+  b.coreKey = i >= 0 ? field.keyOf(i) : ''
+  b.coreGen = field.gen
+}
 
 /** What one step reads besides the body. Numbers are read, never written, so none is boxed. */
 export interface WellStepEnv {
@@ -71,9 +85,11 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   const v = b.v
   const dt = env.dt
   // Standing on a core: that core alone pulls (§8.12.7), every other well and the world's faded gravity left out, until
-  // the walker leaves it. Off every core: the sum, as the field gives it.
+  // the walker leaves it. Off every core: the sum, as the field gives it. A lock older than the field's slots is found
+  // again by its well's key first (-1 when that well is gone).
+  if (b.core >= 0 && b.coreGen !== env.field.gen) lockCore(b, env.field, env.field.slotOf(b.coreKey))
   if (!(b.onCore && b.core >= 0 && env.field.pullOf(b.core, p, env.plane, G))) {
-    if (b.onCore) b.core = -1
+    if (b.onCore) lockCore(b, env.field, -1)
     env.field.gravityAt(p, env.plane, env.down, G)
   }
   // Gravity: the whole of G, whichever way it points.
@@ -124,7 +140,7 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
     const g = own ? wellScratch.pull : G
     b.grounded = g[0] * n[0] + g[1] * n[1] + g[2] * n[2] < 0
     b.onCore = b.grounded
-    b.core = b.grounded && own ? held : -1
+    lockCore(b, env.field, b.grounded && own ? held : -1)
     return
   }
   // Walking on, the surface curving away under the feet: kept to it, as the walk steps down a stair, unless the
@@ -136,7 +152,7 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
       const radial = v[0] * n[0] + v[1] * n[1] + v[2] * n[2]
       v[0] -= radial * n[0]; v[1] -= radial * n[1]; v[2] -= radial * n[2]
       b.grounded = true
-      if (b.core >= 0) b.core = at
+      if (b.core >= 0) lockCore(b, env.field, at)
       return
     }
   }

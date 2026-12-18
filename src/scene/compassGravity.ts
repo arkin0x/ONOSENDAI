@@ -6,14 +6,19 @@
  * | Part | Shown while | Which way |
  * |---|---|---|
  * | the flow: a few faint dashes drifting through the compass | WALK at your head with GRAVITY on | the way gravity pulls you: away from the walker's up while a well has turned it (store/wellHold.ts wellView), else the walk's own down (store/useWalk.ts walkDown) |
- * | the silver ball | that, and a well holds you (store/wellHold.ts wellHold.active) and its field reaches you | toward the centre of the well pulling you hardest (lib/gravityWell/wellField.ts strongestToward) |
+ * | a silver ball for each well whose field reaches you (owner, 2026-12-18: "make sure the 3d compass supports multiple wells") | that, and the wells hold you (store/wellHold.ts wellHold.active); the nearest BALLS_MAX | where the well is: toward its centre from you (lib/gravityWell/wellField.ts reachingWells), and in TERRAIN's chunk cube at its own place in the chunk, as the red dot is yours |
  *
- * Both in cyberspace's axes; scene/Compass3D.tsx turns them into its own frame as it turns the arrows. Read once a
- * compass frame into one object, written in place: nothing allocated.
+ * Each ball's strength (ballWeight, 0 to 1: brightness and a little size) follows the well's pull on you, the strongest
+ * brightest; standing on a core, that well's ball is the brightest of all (BALL_LOCKED) and the others dimmer, still shown
+ * while their fields reach you (owner's ruling of the core lock, 2026-12-18: they do not pull you then, but they are
+ * there to jump to).
+ *
+ * All in cyberspace's axes; scene/Compass3D.tsx turns them into its own frame as it turns the arrows and places the
+ * red dot (compassLocal, dotAt). Read once a compass frame into one object, written in place: nothing allocated.
  */
 
 import type { AxisDirection } from '../lib/space'
-import { vec3, type V3 } from '../lib/gravityWell/wellField'
+import { vec3, WellsSeen, type V3 } from '../lib/gravityWell/wellField'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWalk, walkDown } from '../store/useWalk'
 import { wellField, wellHold, wellView, wellWalker } from '../store/wellHold'
@@ -29,21 +34,40 @@ export interface CompassGravityIn {
   up: ArrayLike<number>
   /** The walk's own down. */
   down: Readonly<AxisDirection>
-  /** A well holds the walker, and `toWell` is the way to the one pulling hardest (null: none reaches it). */
+  /** The wells hold the walker, and `wells` are those whose fields reach it, nearest first; `locked` the slot of the core it stands on (-1: none). */
   held: boolean
-  toWell: ArrayLike<number> | null
+  wells: WellsSeen | null
+  locked: number
 }
 
-/** What the compass shows: the flow's way and whether it shows; the ball's way and whether it shows. Unit vectors, cyberspace axes. */
+/** At most this many balls: the nearest wells. */
+export const BALLS_MAX = 8
+/** The locked well's ball's strength, and the others' range then (they do not pull you while you stand on a core). */
+export const BALL_LOCKED = 1
+const OTHERS_LOCKED = [0.4, 0.75] as const
+/** Not standing on a core: from the weakest pull's strength up to the strongest's. */
+const FREE = [0.55, 1] as const
+
+/**
+ * What the compass shows: the flow's way (a unit vector) and whether it shows; `balls` balls, ball i's unit way from
+ * you (ballDir[3i..]), its well's centre from the anchor gibson in gibsons (ballAt[3i..]), its strength (ballWeight[i])
+ * and whether you stand on its core (ballLocked[i]). Cyberspace axes.
+ */
 export interface CompassGravity {
   flow: boolean
   dir: V3
-  ball: boolean
-  ballDir: V3
+  balls: number
+  ballDir: Float64Array
+  ballAt: Float64Array
+  ballWeight: Float64Array
+  ballLocked: Uint8Array
 }
 
 export function noCompassGravity(): CompassGravity {
-  return { flow: false, dir: vec3(0, -1, 0), ball: false, ballDir: vec3(0, -1, 0) }
+  return {
+    flow: false, dir: vec3(0, -1, 0), balls: 0,
+    ballDir: new Float64Array(BALLS_MAX * 3), ballAt: new Float64Array(BALLS_MAX * 3), ballWeight: new Float64Array(BALLS_MAX), ballLocked: new Uint8Array(BALLS_MAX),
+  }
 }
 
 const AX = { x: 0, y: 1, z: 2 } as const
@@ -51,7 +75,7 @@ const AX = { x: 0, y: 1, z: 2 } as const
 /** The rule (the table above), written into `out`. */
 export function compassGravityFrom(i: CompassGravityIn, out: CompassGravity): CompassGravity {
   out.flow = i.walking && i.gravity
-  out.ball = out.flow && i.held && i.toWell !== null
+  out.balls = 0
   if (!out.flow) return out
   const d = out.dir
   if (i.turned) {
@@ -60,12 +84,26 @@ export function compassGravityFrom(i: CompassGravityIn, out: CompassGravity): Co
     d[0] = 0; d[1] = 0; d[2] = 0
     d[AX[i.down.axis]] = i.down.dir
   }
-  if (out.ball && i.toWell) { out.ballDir[0] = i.toWell[0]; out.ballDir[1] = i.toWell[1]; out.ballDir[2] = i.toWell[2] }
+  const w = i.wells
+  if (!i.held || !w || w.n === 0) return out
+  const n = Math.min(w.n, BALLS_MAX)
+  let most = 0
+  let locked = false
+  for (let k = 0; k < n; k++) { if (w.pull[k] > most) most = w.pull[k]; if (w.slot[k] === i.locked) locked = true }
+  for (let k = 0; k < n; k++) {
+    for (let c = 0; c < 3; c++) { out.ballDir[3 * k + c] = w.dir[3 * k + c]; out.ballAt[3 * k + c] = w.at[3 * k + c] }
+    const share = most > 0 ? w.pull[k] / most : 1
+    const mine = locked && w.slot[k] === i.locked
+    out.ballLocked[k] = mine ? 1 : 0
+    const [lo, hi] = locked ? OTHERS_LOCKED : FREE
+    out.ballWeight[k] = mine ? BALL_LOCKED : lo + (hi - lo) * share
+  }
+  out.balls = n
   return out
 }
 
-const input: CompassGravityIn = { walking: false, gravity: false, turned: false, up: wellView.up, down: { axis: 'y', dir: -1 }, held: false, toWell: null }
-const toWell = vec3()
+const seen = new WellsSeen(BALLS_MAX)
+const input: CompassGravityIn = { walking: false, gravity: false, turned: false, up: wellView.up, down: { axis: 'y', dir: -1 }, held: false, wells: seen, locked: -1 }
 
 /** The stores' state now, through compassGravityFrom, into `out`. */
 export function readCompassGravity(out: CompassGravity): CompassGravity {
@@ -76,6 +114,22 @@ export function readCompassGravity(out: CompassGravity): CompassGravity {
   input.up = wellView.up
   input.down = walkDown()
   input.held = wellHold.active
-  input.toWell = wellHold.active && wellField.strongestToward(wellWalker.p, cs.plane, toWell) ? toWell : null
+  if (wellHold.active) wellField.reachingWells(wellWalker.p, cs.plane, seen)
+  else seen.n = 0
+  input.locked = wellWalker.onCore ? wellWalker.core : -1
   return compassGravityFrom(input, out)
+}
+
+/**
+ * The flow's frame rate (review of #1345: a subtle drift, half the cost of 30): the compass draws for the flow at most
+ * this many frames a second.
+ */
+export const FLOW_FPS = 15
+
+/**
+ * Whether the flow moves on this frame: never while the page is hidden or the compass is off screen (nothing drawn
+ * for it then), else once 1 / FLOW_FPS seconds have passed since it last moved.
+ */
+export function flowFrameDue(now: number, lastAt: number, pageHidden: boolean, onScreen: boolean): boolean {
+  return !pageHidden && onScreen && now - lastAt >= 1000 / FLOW_FPS
 }

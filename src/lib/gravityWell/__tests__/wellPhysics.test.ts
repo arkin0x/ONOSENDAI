@@ -280,6 +280,55 @@ describe('the core you stand on holds you alone (§8.12.7; owner\'s play test of
   })
 })
 
+describe('the lock, found by the well and the nearest core (review of #1345)', () => {
+  it('overlapping cores: the walker stands on the nearest, whatever the slots\' order', () => {
+    // A big core and a small one sunk into its side; the point just inside both, nearer the small one's surface.
+    const big = well('big', at(2000, 1000, 2000), 4, 1)
+    const small = well('small', at(2004, 1001, 2000), 1, 1)
+    const picked: string[] = []
+    for (const order of [[big, small], [small, big]]) {
+      const f = fieldOf(order, at(2000, 1000, 2000))
+      const p = vec3(3.6, 1.2, 0)
+      const n = vec3()
+      expect(f.holdOutOfCores(p, 0, vec3(0, 1, 0), n)).toBeGreaterThan(0)
+      const gap = (cx: number, cy: number, rc: number): number => Math.abs(Math.hypot(p[0] - cx, p[1] - cy, p[2]) - (rc + STAND))
+      const nearest = gap(4, 1, 1) < gap(0, 0, 4) ? 'small' : 'big'
+      expect(f.keyOf(f.heldCore)).toBe(nearest)
+      picked.push(nearest)
+      // The normal is that core's, out through the point.
+      const [cx, cy] = nearest === 'small' ? [4, 1] : [0, 0]
+      const d = Math.hypot(p[0] - cx, p[1] - cy, p[2])
+      expect(n[0]).toBeCloseTo((p[0] - cx) / d, 9)
+      expect(n[1]).toBeCloseTo((p[1] - cy) / d, 9)
+    }
+    // Either order, the same core: not the last slot's.
+    expect(picked[0]).toBe(picked[1])
+  })
+
+  it('after the field\'s slots move, the lock keeps to its own well, not whatever took its slot', () => {
+    const a = well('a', at(1988, 1000, 2000), 4, 1)
+    const bw = well('b', at(2000, 1000, 2000), 4, 1)
+    const c = well('c', at(2012, 1000, 2000), 4, 1)
+    const f = fieldOf([a, bw, c], at(1988, 1000, 2000))
+    // Standing on B's top (B is slot 1).
+    const b = body(12, 4 + STAND, 0)
+    run(b, env(f), 1)
+    expect(b.core).toBe(1)
+    expect(f.keyOf(b.core)).toBe('b')
+    // A taken out at once, then the field set again: its slot gone, B moves to slot 0 and C to slot 1.
+    f.set([bw, c], 10_000, true)
+    f.set([bw, c], 10_000 + RAMP_MS + 1, true)
+    f.io[NOW] = 10_000 + RAMP_MS + 1
+    expect(f.keyOf(1)).toBe('c')
+    wellStep(b, env(f))
+    // Still B, at its new slot, and pulled toward B's centre (straight down from its top), never toward C.
+    expect(f.keyOf(b.core)).toBe('b')
+    expect(b.core).toBe(0)
+    expect(wellScratch.G[1]).toBeLessThan(-0.9)
+    expect(Math.abs(wellScratch.G[0])).toBeLessThan(0.05)
+  })
+})
+
 describe('the up (§8.12.7)', () => {
   it('eases toward -G over about 0.4 s, along the shortest arc', () => {
     const up = vec3(0, 1, 0)

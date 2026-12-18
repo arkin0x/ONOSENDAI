@@ -43,7 +43,7 @@ import { fallState, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
-import { fluidState, resetFluid, tickFluid, wellSubstepsForTest } from '../walkFluid'
+import { fluidState, groundFluid, resetFluid, tickFluid, wellSubstepsForTest } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
 import { useCalibration } from '../../lib/calibration'
@@ -284,6 +284,7 @@ describe('gravity off escapes (§8.12.7)', () => {
 })
 
 import { footstepDue, readFootstepFrame, resetFootsteps } from '../footsteps'
+import { fluidFeetFalling } from '../walkFluid'
 import { DOUBLE_JUMP_SPEED } from '../walkGravity'
 
 /** The walker's speed along its own up (away from the pull), gibsons a second at zoom 0. */
@@ -321,6 +322,35 @@ describe('jumping in a well with gravity on (owner, 2026-12-18: "double jump doe
     tapJump()
     frames(400)
     expect(wellWalker.grounded).toBe(false)
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(DOUBLE_JUMP_SPEED, 6)
+  })
+
+  it('used in the air, it is not given back by the field letting go and taking hold again: only by standing', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    const at = wellAbove(6)
+    frames(3000)
+    tapJump()
+    frames(400)
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(DOUBLE_JUMP_SPEED, 6)
+    // The well gone mid-air: a fall under the world's gravity; back a moment later, still in the air: taken hold again.
+    wellField.clear()
+    frame(16)
+    expect(wellHold.active).toBe(false)
+    wellField.set([{ key: 'w', at, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock, true)
+    frame(16)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.grounded).toBe(false)
+    const before = upSpeed()
+    tapJump()
+    expect(upSpeed()).toBeCloseTo(before, 9)
+    // Standing on the core again: back.
+    frames(4000)
+    expect(wellWalker.grounded).toBe(true)
+    tapJump()
+    frames(400)
     tapJump()
     expect(upSpeed()).toBeCloseTo(DOUBLE_JUMP_SPEED, 6)
   })
@@ -392,6 +422,76 @@ describe('footsteps in a well (owner, 2026-12-18: "footsteps play while moving i
       if (footstepDue(st, readFootstepFrame(clock), clock)) due++
     }
     expect(held).toBeGreaterThan(0)
+    expect(due).toBe(0)
+  })
+})
+
+describe('footsteps on plain ground, fluid WALK (review of #1345)', () => {
+  beforeEach(() => { resetFootsteps() })
+  /** One frame as the rig runs it: the walk, the fall, the feet on the ground (groundFluid), then the footstep. */
+  function rigFrame(): void {
+    frame(16)
+    groundFluid(clock)
+  }
+  /** Walk away (-Z) for `ms` with W held, counting the footsteps due. */
+  function stepsWalking(ms: number): { due: number; dropped: number } {
+    const st = { walked: 5, movedAt: -Infinity }
+    let due = 0
+    let dropped = 0
+    down('KeyW')
+    for (let t = 0; t < ms; t += 16) {
+      rigFrame()
+      // Read once a frame, as the rig reads it (the frame's time measures the walk).
+      const f = readFootstepFrame(clock)
+      if (fluidFeetFalling()) dropped++
+      if (footstepDue(st, f, clock)) due++
+    }
+    up('KeyW')
+    return { due, dropped }
+  }
+
+  it('flat ground: a footstep every STRIDE_STEPS walked', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    for (let t = 0; t < 500; t += 16) rigFrame()
+    resetFootsteps()
+    const from = rel(start)
+    const { due } = stepsWalking(2000)
+    const walked = Math.abs(rel(start)[2] - from[2])
+    expect(walked).toBeGreaterThan(10)
+    // The first footstep sounds at once, then one per STRIDE_STEPS (5) gibsons.
+    expect(due).toBeGreaterThanOrEqual(Math.floor(walked / 5))
+    expect(due).toBeLessThanOrEqual(Math.ceil(walked / 5) + 1)
+  })
+
+  it('down one-gibson stairs: the same cadence, no extra footstep on each landing', () => {
+    // A flat top behind the start, then a stair down every 2 gibsons away (-Z), one gibson each.
+    const stairs: Array<[V3, V3]> = [[[-40, -60, 0], [40, 0, 40]]]
+    for (let k = 0; k < 30; k++) stairs.push([[-40, -60, -(k + 1) * 2], [40, -k, -k * 2]])
+    world(start, [boxes('Stairs', 'all', stairs), [0, -1, 0]])
+    walk(true)
+    for (let t = 0; t < 500; t += 16) rigFrame()
+    resetFootsteps()
+    const from = rel(start)
+    const { due, dropped } = stepsWalking(2000)
+    const now = rel(start)
+    const walked = Math.abs(now[2] - from[2])
+    // Down several stairs.
+    expect(from[1] - now[1]).toBeGreaterThanOrEqual(3)
+    expect(due).toBeGreaterThanOrEqual(Math.floor(walked / 5))
+    expect(due).toBeLessThanOrEqual(Math.ceil(walked / 5) + 1)
+  })
+
+  it('a plain fall with no input onto plain ground is silent, landing included', () => {
+    world(start, [boxes('Floor', 'all', [[[-40, -9, -40], [40, -8, 40]]]), [0, 0, 0]])
+    walk(true)
+    const st = { walked: 5, movedAt: -Infinity }
+    let due = 0
+    for (let t = 0; t < 3000; t += 16) {
+      rigFrame()
+      if (footstepDue(st, readFootstepFrame(clock), clock)) due++
+    }
+    expect(rel(start)[1]).toBeLessThan(-5)
     expect(due).toBe(0)
   })
 })

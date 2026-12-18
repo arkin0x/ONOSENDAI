@@ -21,7 +21,9 @@
  * stick steps slowly. Fluid WALK counts its own speed (store/walkFluid.ts
  * fluidState), step WALK the cursor's moves, one a press. The first move
  * after a rest of REST_MS sounds at once, so a single press in step WALK is
- * one footstep. A jump of the cursor bigger than a few steps in one frame (a
+ * one footstep. The feet catching down a stair or a dip still walk: the
+ * stride carries through the air and sounds as they land, never a footstep
+ * of its own for the landing. A jump of the cursor bigger than a few steps in one frame (a
  * respawn, a hyperjump) is not walked.
  *
  * Only your own walk: nobody else's footsteps sound, as no other sound
@@ -63,6 +65,11 @@ export interface FootstepFrame {
   moved: number
   /** Whether that counts as moving (fluid WALK under MIN_SPEED does not). */
   moving: boolean
+  /**
+   * The feet catching down a stair or a dip while the walk goes on across: the way walked still counts toward the
+   * stride, but no footstep sounds in the air; one due by then sounds as the feet land (review of #1345).
+   */
+  air?: boolean
 }
 
 /** The counter between frames. */
@@ -85,6 +92,14 @@ export function footstepDue(st: FootstepState, f: FootstepFrame, now: number): b
   if (!f.onFoot) {
     st.walked = STRIDE_STEPS
     st.movedAt = -Infinity
+    return false
+  }
+  if (f.air) {
+    // Counted, held just short of a footstep, which the landing's first frame on the ground then sounds.
+    if (f.moving && f.moved > 0) {
+      st.walked = Math.min(st.walked + f.moved, STRIDE_STEPS - 1e-6)
+      st.movedAt = now
+    }
     return false
   }
   if (!f.moving || !(f.moved > 0)) {
@@ -113,10 +128,11 @@ let preloaded = false
 
 const OFF: FootstepFrame = Object.freeze({ onFoot: false, moved: 0, moving: false })
 /** The frame while on foot: one object, written each frame, so the frame allocates nothing. */
-const ON: FootstepFrame = { onFoot: true, moved: 0, moving: false }
-function onFoot(moved: number, moving: boolean): FootstepFrame {
+const ON: FootstepFrame = { onFoot: true, moved: 0, moving: false, air: false }
+function onFoot(moved: number, moving: boolean, air = false): FootstepFrame {
   ON.moved = moved
   ON.moving = moving
+  ON.air = air
   return ON
 }
 
@@ -151,13 +167,14 @@ export function readFootstepFrame(now: number): FootstepFrame {
   const axis = walkDown().axis
   // Fluid WALK's own state, read in place (no copy): its anchor while it runs, its speed.
   const fluid = fluidState()
-  // The feet falling onto ground that dropped away (a ledge walked off, display only): in the air.
-  if (fluid.anchor && fluidFeetFalling()) return OFF
   if (fluid.anchor) {
     // Fluid WALK sounds only while you walk (pushed, or a tap's nudge): never the drift of a fall's landing or a slide.
     if (!pushedNow()) return onFoot(0, false)
     const speed = across(fluid.v, axis)
-    return onFoot(speed * dt, speed >= MIN_SPEED)
+    // The feet catching down onto ground that dropped away (a stair down, a dip; display only), the walk going on
+    // across: the stride carries through and the feet land on the beat, so a landing is never a footstep of its own
+    // (review of #1345: one sounded on every stair).
+    return onFoot(speed * dt, speed >= MIN_SPEED, fluidFeetFalling())
   }
   const cursor = cs.cursor
   if (!was || !sameZoom || was === cursor) return onFoot(0, false)

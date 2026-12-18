@@ -1281,7 +1281,8 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     b.grounded = false
     b.onCore = false
     b.core = -1
-    wellAir.spent = false
+    // The double jump is not given back by entering a field: only by standing (on a core below, or on the ground
+    // outside every field, further down), so one already used in this air stays used (review of #1345).
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
@@ -1289,8 +1290,15 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     resetFoot()
     const up = -(st.v[g.axis] * g.dir) * k
     wellsLetGo(up)
+    wellAir.groundAt = -1
   }
-  if (!wellHold.active) wellHome(g, dt)
+  if (!wellHold.active) {
+    wellHome(g, dt)
+    // Standing on the ground outside every field (no fall in the air for a moment): the next well's air has its double jump.
+    if (fallState() !== null) wellAir.groundAt = -1
+    else if (wellAir.groundAt < 0) wellAir.groundAt = realNow
+    else if (realNow - wellAir.groundAt >= GROUND_SETTLE_MS) wellAir.spent = false
+  }
   return wellHold.active
 }
 
@@ -1499,8 +1507,13 @@ function wellJumpNow(): void {
 }
 wellHold.jump = wellJumpNow
 
-/** The double jump in the wells is spent: once per time in the air, back as soon as the walker stands (wellWalk). */
-const wellAir = { spent: false }
+/**
+ * The double jump in the wells is spent: once per time in the air, back as soon as the walker stands, on a core
+ * (wellWalk) or on the ground outside every field for GROUND_SETTLE_MS with no fall (groundAt: since when, -1 not yet).
+ */
+const wellAir = { spent: false, groundAt: -1 }
+/** Outside every field, how long with no fall in the air counts as standing (a fall can wait a frame or two for walls). */
+const GROUND_SETTLE_MS = 250
 
 /**
  * A fresh JUMP press in the air while the wells hold the walker (owner, 2026-12-18: "double jump doesnt work in a

@@ -81,6 +81,8 @@ interface Props {
    * left out, every move glides in AVATAR_LERP_MS, as before.
    */
   movedAt?: number | null
+  /** The type of the action that put them at `position` (lib/events.ts ActionType), when known: only a walk's glides at its pace. */
+  movedKind?: string | null
   /** The longest that glide may take, ms: Cyberspace TV's screen time between two moves (lib/tv/director.ts MAX_STEP_S). */
   glideCapMs?: number
   /** Where a position is drawn in the current render frame (lib/space placeCentre). */
@@ -118,10 +120,16 @@ interface Props {
   rise?: { apply: (p: Vector3) => void }
 }
 
+/** How far apart two positions are, gibsons (null past what a float holds well: never a walk). */
+function gibsonsBetween(a: Position, b: Position): number | null {
+  const d = Math.hypot(Number(b.x - a.x), Number(b.y - a.y), Number(b.z - a.z))
+  return Number.isFinite(d) ? d : null
+}
+
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, movedAt = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
+export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
@@ -168,7 +176,8 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, g
     // A walk's moves come every few seconds: each glides over the time since the one before (glideMsFor), else AVATAR_LERP_MS.
     const since = movedAt !== null && lastAt.current !== null ? (movedAt - lastAt.current) * 1000 : null
     lastAt.current = movedAt
-    const glide = glideMsFor(since)
+    // Only a walk-like move (a hop or sidestep, at a walk's speed or under) glides that slowly (glideMsFor).
+    const glide = glideMsFor(since, gibsonsBetween(old, position), movedKind)
     const now = performance.now()
     lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], now, now, glideCapMs !== undefined ? Math.min(glide, Math.max(AVATAR_LERP_MS, glideCapMs)) : glide)
     // The height it leaves with, blended onto the new one as the glide goes (apply).

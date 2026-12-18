@@ -19,7 +19,7 @@ import { useCalibration } from '../lib/calibration'
 import { satsOf } from '../lib/cloud'
 import { previewWindow, routeLabel, useRoutePreview } from './routePreview'
 import { formatMs, formatOps } from '../lib/space'
-import { BROKEN_CHAIN_MESSAGE, FORKED_CHAIN_MESSAGE, MAX_COMPUTE_HEIGHT, RELAY_STOPPED_MESSAGE, brokenChainMessage, hopPlane, useCyberspace, type CloudState, type MovePlan, type MoveMode, type ProofState } from '../store/useCyberspace'
+import { BROKEN_CHAIN_MESSAGE, FORKED_CHAIN_MESSAGE, MAX_COMPUTE_HEIGHT, RELAY_STOPPED_MESSAGE, brokenChainMessage, hopPlane, useCyberspace, type CloudState, type MovePlan, type MoveMode, type ProofState, shownProof } from '../store/useCyberspace'
 import { useChainStop } from '../hooks/useChainStop'
 import { useChainUi } from '../store/useChainUi'
 import { CopyValue } from './ui/CopyValue'
@@ -67,7 +67,7 @@ export function noticeWhileAimed(previewing: boolean, proof: Pick<ProofState, 'm
 }
 
 export function ProofPanel(): JSX.Element {
-  const proof = useCyberspace((s) => s.proof)
+  const proof = useCyberspace(shownProof)
   // What calibration measured this machine finishing in budget: conservative
   // defaults until the quiet benchmark lands, then the line updates in place.
   const hopCeil = useCalibration((s) => s.hopHeight)

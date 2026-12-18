@@ -21,6 +21,7 @@
  */
 
 import { ANCHOR_EVERY_MS } from './walkAnchor'
+import { FLUID_RUN_SPEED } from './fluidWalk'
 
 /**
  * How long one avatar move takes to draw, in milliseconds. The knob to turn.
@@ -74,10 +75,24 @@ export const AVATAR_GLIDE_MAX_MS = ANCHOR_EVERY_MS + 1_000
  * a hop after a while standing still or the first move seen, is the usual
  * AVATAR_LERP_MS glide.
  */
-export function glideMsFor(sinceMs: number | null): number {
+export function glideMsFor(sinceMs: number | null, gibsons: number | null = null, kind: string | null = null): number {
   if (sinceMs === null || !Number.isFinite(sinceMs) || sinceMs <= AVATAR_LERP_MS || sinceMs > AVATAR_GLIDE_MAX_MS) return AVATAR_LERP_MS
+  // Only a move that looks like a walk's: a hop or a sidestep (what WALK publishes), no faster than a walk goes. Two
+  // quick long HOPs are placed as they always were, not crawled across the screen.
+  if (kind !== null && !WALK_KINDS.has(kind)) return AVATAR_LERP_MS
+  if (gibsons !== null && !(gibsons / (sinceMs / 1000) <= WALK_GLIDE_MAX_SPEED)) return AVATAR_LERP_MS
   return sinceMs
 }
+
+/** The action types a walk publishes (store/useWalk.ts): only these glide at a walk's pace. */
+const WALK_KINDS: ReadonlySet<string> = new Set(['hop', 'sidestep'])
+
+/**
+ * The fastest a move may go and still glide at a walk's pace, gibsons a
+ * second: twice the run (lib/fluidWalk.ts FLUID_RUN_SPEED), room for a
+ * running jump or a fall closing a segment early. Anything faster is a HOP.
+ */
+export const WALK_GLIDE_MAX_SPEED = 2 * FLUID_RUN_SPEED
 
 /**
  * The share of a move still to go at `t` (0 at the start, 1 at the end):

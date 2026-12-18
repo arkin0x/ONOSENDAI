@@ -89,7 +89,9 @@ export function placedCursor(s: { cursor: Position; buildSettle: { at: Position;
  * or a route stepping. Not a paused or failed route, which waits on you and
  * moves nothing. The BuildBar warns, with a STOP, only for this.
  */
-export function moveUnderWay(s: { proof: { status: string }; plan: { status: string } | null }): boolean {
+export function moveUnderWay(s: { proof: { status: string }; plan: { status: string } | null; quietProof?: { status: string } | null }): boolean {
+  // THE DRAIN's move (store quietProof) is not one of yours: nothing warns of it or stops it.
+  if (s.quietProof) return false
   return s.proof.status === 'computing' || s.plan?.status === 'running'
 }
 

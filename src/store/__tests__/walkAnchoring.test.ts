@@ -47,16 +47,17 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { ownStand, useCyberspace } from '../useCyberspace'
-import { avatarInBuild } from '../../lib/buildCursor'
+import { HEAD_UNCONFIRMED_MESSAGE, ownStand, shownProof, useCyberspace } from '../useCyberspace'
+import { avatarInBuild, moveUnderWay } from '../../lib/buildCursor'
+import { viewSlotStops } from '../viewToggle'
 import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, wallItemsAt, wallsBuilt } from '../walkWalls'
-import { TAIL_KEY, WALK_SETTLE_MS, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
+import { DRAIN_RETRY_MS, TAB_ALIVE_MS, TAB_BEAT_PREFIX, TAB_ID, TAIL_RESUME_MS, WALK_SETTLE_MS, tailKey, flushOnHide, flushWalk, segmentAffordable, walkDraining, walkUnlanded } from '../useWalk'
 import { useToast } from '../useToast'
 import { ANCHOR_EVERY_MS } from '../../lib/walkAnchor'
-import { currentPadMode, switchMode } from '../padMode'
+import { currentPadMode, recall, switchMode } from '../padMode'
 import { resetFluid, tickFluid } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
@@ -174,6 +175,32 @@ function hopsHold(): void {
   expect(firstBreak(buildChain(useCyberspace.getState().events, useCyberspace.getState().identity.pubkey))).toBeNull()
 }
 
+/** Where the tail of the chain on screen is kept. */
+const TK = (): string => tailKey(useCyberspace.getState().identity.pubkey, useCyberspace.getState().genesisId!)
+
+/** The drain's step ends the way the store ends a failed move: `message` its words (undefined: none). */
+function fail(message: string | undefined): void {
+  const cs = useCyberspace.getState()
+  useCyberspace.setState({ pendingTarget: null, proof: { ...cs.proof, status: message === undefined ? 'idle' : 'infeasible', message: message ?? null } })
+}
+
+/** Someone being watched: enough of a spectation for atHead() to be false. */
+const SPECTATED = { pubkey: 'c'.repeat(64), npub: 'npub1watched', events: [], actions: [], lastActive: null, status: 'loading' } as unknown as NonNullable<ReturnType<typeof useCyberspace.getState>['spectate']>
+
+/** A walk kept for the next visit (a page put away and closed): its tail as recorded, the walk gone. */
+async function keptTail(): Promise<{ t: number; tab: string; head: string } & Record<string, unknown>> {
+  if (!useCyberspace.getState().walking) await enter([FLOOR])
+  walkKeyDown(key('KeyW'))
+  walkFor(1_000, 0)
+  walkKeyUp('KeyW')
+  flushOnHide()
+  const kept = localStorage.getItem(TK())!
+  walkKeysReleased()
+  useWalk.getState().exit()
+  localStorage.setItem(TK(), kept)
+  return JSON.parse(kept)
+}
+
 const rel = (p: Position): V3 => [Number(p.x - start.x), Number(p.y - start.y), Number(p.z - start.z)]
 
 async function enter(shards: Array<[V3, V3]>): Promise<void> {
@@ -282,7 +309,7 @@ describe('nothing walked is lost on the way out', () => {
     expect(currentPadMode()).toBe('hop')
     expect(walkDraining()).toBe(true)
     // Kept on this device until it lands.
-    expect(JSON.parse(localStorage.getItem(TAIL_KEY)!).targets).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
     await vi.waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].from).toEqual(start)
     expect(posted[0].to).toEqual(here)
@@ -292,7 +319,7 @@ describe('nothing walked is lost on the way out', () => {
     expect(currentPadMode()).toBe('hop')
     // HOP aims from where you stand, nothing is lined up, and nothing was said.
     expect(useCyberspace.getState().cursor).toEqual(here)
-    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    expect(localStorage.getItem(TK())).toBeNull()
     expect(useToast.getState().toast).toBeNull()
     hopsHold()
   })
@@ -341,7 +368,7 @@ describe('nothing walked is lost on the way out', () => {
     await useCyberspace.getState().applyProofMessage(done(posted[0]))
     await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
-    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    expect(localStorage.getItem(TK())).toBeNull()
   })
 
   it('pressed twice, a way out is still at once each time: nothing waits on the anchor', async () => {
@@ -371,18 +398,19 @@ describe('nothing walked is lost on the way out', () => {
     await landAll()
     expect(useCyberspace.getState().position).toEqual(here)
     expect(useCyberspace.getState().events).toHaveLength(2)
-    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    expect(localStorage.getItem(TK())).toBeNull()
   })
 
-  it('a drain step that does not land keeps what is owed; the next WALK on the chain lands it', async () => {
+  it('a drain step refused or declined keeps what is owed; the next WALK on the chain lands it', async () => {
     const here = await walkAndStand()
     switchMode('hop')
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    // Cancelled (X, a declined signature): nothing lands, and nothing is said.
-    useCyberspace.getState().cancel()
+    // A declined signature: nothing lands, and nothing is said.
+    fail('Signing failed: user rejected')
     await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(shownProof(useCyberspace.getState()).message).toBeNull()
     expect(useCyberspace.getState().position).toEqual(start)
-    expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    expect(localStorage.getItem(TK())).not.toBeNull()
     // Not on the chain: your own screen goes back to where the chain has you.
     expect(useCyberspace.getState().standing).toBeNull()
     expect(useCyberspace.getState().anchor).toEqual(start)
@@ -396,8 +424,9 @@ describe('nothing walked is lost on the way out', () => {
   it('an identity switched or logged out of keeps what its walk owed under its own key, and waits on nothing', async () => {
     await walkAndStand()
     const mine = useCyberspace.getState().identity
+    const mineKey = TK()
     useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: 'npub1other' } })
-    const kept = JSON.parse(localStorage.getItem(TAIL_KEY)!)
+    const kept = JSON.parse(localStorage.getItem(mineKey)!)
     expect(kept.pubkey).toBe(mine.pubkey)
     expect(kept.targets).toHaveLength(1)
     expect(useWalk.getState().open).toBeNull()
@@ -405,10 +434,18 @@ describe('nothing walked is lost on the way out', () => {
     useWalk.getState().exit()
     useWalk.getState().enter()
     expect(useWalk.getState().queue).toEqual([])
-    expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    expect(localStorage.getItem(mineKey)).not.toBeNull()
+    // Key B's own walk keeps its own record, never over key A's.
+    walkKeyDown(key('KeyW'))
+    walkFor(1_200, 0)
+    walkKeyUp('KeyW')
+    flushOnHide()
+    expect(JSON.parse(localStorage.getItem(TK())!).pubkey).toBe('b'.repeat(64))
+    expect(JSON.parse(localStorage.getItem(mineKey)!).pubkey).toBe(mine.pubkey)
+    localStorage.removeItem(TK())
     useWalk.getState().exit()
     useCyberspace.setState({ identity: mine })
-    localStorage.removeItem(TAIL_KEY)
+    localStorage.removeItem(mineKey)
   })
 
   it('flushWalk (BOARD) closes the open segment and resolves once it has landed; after a switch, once the drain has', async () => {
@@ -447,35 +484,195 @@ describe('nothing walked is lost on the way out', () => {
     const here = { ...useCyberspace.getState().cursor }
     flushOnHide()
     expect(useWalk.getState().open).toBeNull()
-    expect(localStorage.getItem(TAIL_KEY)).not.toBeNull()
+    expect(localStorage.getItem(TK())).not.toBeNull()
     // The page closes before the proof lands: nothing published, and nothing of this page runs again (a STOP or a
     // way out would let the tail go, as it lets the walk go; a closed page runs neither).
-    const kept = localStorage.getItem(TAIL_KEY)!
+    const kept = localStorage.getItem(TK())!
     walkKeysReleased()
     useWalk.getState().exit()
-    localStorage.setItem(TAIL_KEY, kept)
+    localStorage.setItem(TK(), kept)
     expect(useCyberspace.getState().position).toEqual(start)
     // The next visit: WALK again on the same chain, from the same head.
     posted.length = 0
     useWalk.getState().enter()
     expect(useWalk.getState().queue).toEqual([here])
-    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    // Kept until it lands, now this tab's.
+    expect(JSON.parse(localStorage.getItem(TK())!).tab).toBe(TAB_ID)
     await landAll()
     expect(useCyberspace.getState().position).toEqual(here)
+    expect(localStorage.getItem(TK())).toBeNull()
     hopsHold()
   })
 
-  it('a tail kept for another chain, or from another head, is let go', async () => {
-    await enter([FLOOR])
-    walkKeyDown(key('KeyW'))
-    walkFor(1_000, 0)
-    walkKeyUp('KeyW')
-    flushOnHide()
-    const kept = localStorage.getItem(TAIL_KEY)!
-    useWalk.getState().exit()
-    localStorage.setItem(TAIL_KEY, JSON.stringify({ ...JSON.parse(kept), genesisId: 'f'.repeat(64) }))
+  it('a tail from another head is let go', async () => {
+    const kept = await keptTail()
+    localStorage.setItem(TK(), JSON.stringify({ ...kept, head: 'f'.repeat(64) }))
     useWalk.getState().enter()
     expect(useWalk.getState().queue).toEqual([])
-    expect(localStorage.getItem(TAIL_KEY)).toBeNull()
+    expect(localStorage.getItem(TK())).toBeNull()
+  })
+
+  it('a tail walked long ago (over TAIL_RESUME_MS) is let go: the chain head stands, and nothing is signed', async () => {
+    const kept = await keptTail()
+    localStorage.setItem(TK(), JSON.stringify({ ...kept, t: Date.now() - TAIL_RESUME_MS - 1_000 }))
+    posted.length = 0
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toEqual([])
+    expect(localStorage.getItem(TK())).toBeNull()
+    for (let t = 0; t < 500; t += 50) { frame(50); await Promise.resolve() }
+    expect(posted).toHaveLength(0)
+    expect(useCyberspace.getState().cursor).toEqual(start)
+    // A recent one lands.
+    const fresh = await keptTail()
+    expect(Date.now() - fresh.t).toBeLessThan(TAIL_RESUME_MS)
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toHaveLength(1)
+  })
+
+  it('two tabs, one key: a tail another tab alive is landing is left to it; once that tab is gone, it is landed here', async () => {
+    const kept = await keptTail()
+    localStorage.setItem(TK(), JSON.stringify({ ...kept, tab: 'othertab' }))
+    localStorage.setItem(TAB_BEAT_PREFIX + 'othertab', String(Date.now()))
+    useWalk.getState().enter()
+    // Never twice: left alone, under the other tab's name.
+    expect(useWalk.getState().queue).toEqual([])
+    expect(JSON.parse(localStorage.getItem(TK())!).tab).toBe('othertab')
+    useWalk.getState().exit()
+    // The other tab closed (it says so) or went quiet past TAB_ALIVE_MS: this tab takes it over.
+    localStorage.setItem(TAB_BEAT_PREFIX + 'othertab', String(Date.now() - TAB_ALIVE_MS - 1_000))
+    useWalk.getState().enter()
+    expect(useWalk.getState().queue).toHaveLength(1)
+    expect(JSON.parse(localStorage.getItem(TK())!).tab).toBe(TAB_ID)
+    localStorage.removeItem(TAB_BEAT_PREFIX + 'othertab')
+  })
+
+  it('a drain whose tail another tab took over stops: that tab lands it, never both', async () => {
+    await walkAndStand()
+    useCyberspace.setState({ spectate: SPECTATED })
+    expect(walkDraining()).toBe(true)
+    // The other tab took it over meanwhile.
+    localStorage.setItem(TK(), JSON.stringify({ ...JSON.parse(localStorage.getItem(TK())!), tab: 'othertab' }))
+    useCyberspace.setState({ spectate: null })
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(posted).toHaveLength(0)
+    expect(JSON.parse(localStorage.getItem(TK())!).tab).toBe('othertab')
+  })
+
+  it('every segment closed is kept at once, without waiting for the page to be put away', async () => {
+    await enter([FLOOR])
+    walkKeyDown(key('KeyW'))
+    walkFor(1_500, 0)
+    walkKeyUp('KeyW')
+    for (let t = 0; t <= WALK_SETTLE_MS + 100; t += 16) frame(16)
+    expect(useWalk.getState().open).toBeNull()
+    // No pagehide: kept anyway, so a page that dies outright loses nothing walked.
+    expect(JSON.parse(localStorage.getItem(TK())!).targets).toHaveLength(1)
+    await landAll()
+    expect(localStorage.getItem(TK())).toBeNull()
+  })
+})
+
+describe('the drain is never on screen, and a passing failure never sends you back', () => {
+  async function walkAndSwitch(): Promise<Position> {
+    await enter([FLOOR])
+    walkKeyDown(key('KeyW'))
+    walkFor(1_500, 0)
+    walkKeyUp('KeyW')
+    for (let t = 0; t < 300; t += 16) frame(16)
+    const here = { ...useCyberspace.getState().cursor }
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    return here
+  }
+
+  it('its proof never reaches the HUD or the pad: nothing dims, no STOP in VIEW\'s slot, no words', async () => {
+    await walkAndSwitch()
+    const cs = useCyberspace.getState()
+    expect(cs.proof.status).toBe('computing')
+    expect(shownProof(cs).status).not.toBe('computing')
+    expect(shownProof(cs).message).toBeNull()
+    expect(viewSlotStops()).toBe(false)
+    expect(moveUnderWay(cs)).toBe(false)
+    expect(currentPadMode()).toBe('hop')
+  })
+
+  it('the pad\'s STOP, X and recall pass it by: it lands, and you are never sent back', async () => {
+    const here = await walkAndSwitch()
+    useCyberspace.getState().cancel()
+    recall()
+    expect(useCyberspace.getState().proof.status).toBe('computing')
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(useCyberspace.getState().quietProof).toBeNull()
+  })
+
+  it('a HOP committed while it lands goes once it has, from where you stood', async () => {
+    const here = await walkAndSwitch()
+    const aim = { ...here, x: here.x + 5n }
+    useCyberspace.setState({ cursor: aim })
+    const committed = useCyberspace.getState().commit()
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].from).toEqual(here)
+    expect(posted[1].to).toEqual(aim)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await committed
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
+  })
+
+  it('the relays could not say: tried again after a while, standing where you stood all along', async () => {
+    const here = await walkAndSwitch()
+    fail(HEAD_UNCONFIRMED_MESSAGE)
+    for (let t = 0; t < 200; t += 50) { frame(50); await Promise.resolve() }
+    expect(walkDraining()).toBe(true)
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(shownProof(useCyberspace.getState()).message).toBeNull()
+    expect(posted).toHaveLength(1)
+    // After DRAIN_RETRY_MS, again; a second passing failure waits twice as long.
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    fail(undefined)
+    for (let t = 0; t < 200; t += 50) { frame(50); await Promise.resolve() }
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await Promise.resolve(); await Promise.resolve()
+    expect(posted).toHaveLength(2)
+    vi.advanceTimersByTime(DRAIN_RETRY_MS)
+    await vi.waitFor(() => expect(posted).toHaveLength(3))
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    await useCyberspace.getState().applyProofMessage(done(posted[2]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    expect(localStorage.getItem(TK())).toBeNull()
+  })
+
+  it('spectating or looking at history mid-walk: you stand where you stood, and it lands once you are back', async () => {
+    await enter([FLOOR])
+    walkKeyDown(key('KeyW'))
+    walkFor(1_500, 0)
+    walkKeyUp('KeyW')
+    for (let t = 0; t < 300; t += 16) frame(16)
+    const here = { ...useCyberspace.getState().cursor }
+    useCyberspace.setState({ spectate: SPECTATED })
+    expect(useCyberspace.getState().walking).toBe(false)
+    expect(useCyberspace.getState().standing).toEqual(here)
+    expect(ownStand(useCyberspace.getState())).toEqual(here)
+    expect(walkDraining()).toBe(true)
+    for (let t = 0; t < 300; t += 50) { frame(50); await Promise.resolve() }
+    expect(posted).toHaveLength(0)
+    useCyberspace.setState({ spectate: null, anchor: { ...useCyberspace.getState().position }, cursor: { ...useCyberspace.getState().position } })
+    // Back at your head: drawn where you stood, not the chain head, and the walk lands.
+    expect(useCyberspace.getState().anchor).toEqual(here)
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0].to).toEqual(here)
+    await useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(here))
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    expect(useCyberspace.getState().anchor).toEqual(here)
   })
 })

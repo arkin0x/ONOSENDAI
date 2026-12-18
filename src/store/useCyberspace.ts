@@ -1225,6 +1225,14 @@ export interface CyberspaceState {
    * the drain lands, onto this very place, so nothing visibly moves.
    */
   standing: Position | null
+  /**
+   * While a move of THE DRAIN (store/useWalk.ts) is proved, signed and landed
+   * behind a mode switch: the proof the HUD and the pad show meanwhile (the
+   * one from before it), else null. The drain's own proof, its words and its
+   * STOP never reach the screen (shownProof): a mode switch leaves nothing
+   * under way to look at, dim or cancel.
+   */
+  quietProof: ProofState | null
   /** Whether COMMIT runs one step of the route or all of them in order. */
   moveMode: MoveMode
   setMoveMode: (mode: MoveMode) => void
@@ -6291,6 +6299,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // before any proof is computed or any HOSAKA sats are spent; whyNoMove
     // gives the answer. A recent answer is in hand at once, with no wait.
     const versionLook = lookBeforeMove()
+    // THE DRAIN's move landing what a walk you left owed (quietProof): a COMMIT of yours goes once it has, from where
+    // you stood, rather than being turned away by a proof nothing on screen shows.
+    if (!walk && get().quietProof !== null) await quietOver(QUIET_COMMIT_WAIT_MS)
     // One proof at a time. X cancels a commit you regret.
     if (get().proof.status === 'computing') return
     // Looking at history: nothing here is a place you can move from. Your own VIEW is (hopHome): a hop from it goes to
@@ -7079,6 +7090,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
   walking: false,
   standing: null,
+  quietProof: null,
 
   setShowSecrets: (show) => {
     if (show === get().showSecrets) return
@@ -7162,12 +7174,15 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   cancel: () => {
-    const { proof, position, headPlane, plan, cloud } = get()
-    if (plan) { get().cancelPlan(); return }
+    const { proof, headPlane, plan, cloud } = get()
+    // THE DRAIN's move (quietProof) is nothing of yours to stop: X and STOP pass it by, and recall to where you stand.
+    const quiet = get().quietProof !== null
+    const position = ownStand(get())
+    if (plan && !quiet) { get().cancelPlan(); return }
     // A cloud flow owns the commit while it runs, and its failure notice
     // afterwards; X ends either the same way.
     if (cloud.status !== 'idle') { get().cancelCloud(); return }
-    if (proof.status === 'computing') {
+    if (proof.status === 'computing' && !quiet) {
       // A Cantor proof is one synchronous computation, so cancelling means
       // killing the worker thread. Position never moved; the chain is intact.
       cancelProof()
@@ -9905,8 +9920,29 @@ export { SPAWN }
  * (the cursor, ahead of the chain), where you stood while the walk you left
  * lands (standing), else your chain head.
  */
+/**
+ * The proof the HUD and the pad show: the store's, except while a move of
+ * THE DRAIN runs (quietProof), which is never shown, dimmed for or stopped.
+ */
+export function shownProof(s: Pick<CyberspaceState, 'proof'> & { quietProof?: ProofState | null }): ProofState {
+  return s.quietProof ?? s.proof
+}
+
+/** How long a COMMIT of yours waits for THE DRAIN's move to land before it goes as it would have, ms. */
+export const QUIET_COMMIT_WAIT_MS = 30_000
+
 export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
   return s.walking ? s.cursor : s.standing ?? s.position
+}
+
+/** Resolves once no move of THE DRAIN runs (quietProof null), or after `ms`. */
+function quietOver(ms: number): Promise<void> {
+  if (useCyberspace.getState().quietProof === null) return Promise.resolve()
+  return new Promise((resolve) => {
+    const finish = (): void => { clearTimeout(timer); off(); resolve() }
+    const timer = setTimeout(finish, ms)
+    const off = useCyberspace.subscribe((st) => { if (st.quietProof === null) finish() })
+  })
 }
 
 export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {

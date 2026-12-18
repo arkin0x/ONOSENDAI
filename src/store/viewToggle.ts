@@ -30,7 +30,7 @@ import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
 import { lookingBack, useTerrain } from './useTerrain'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useScan } from './useScan'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow } from './useCyberspace'
+import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow, ownStand } from './useCyberspace'
 import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
@@ -103,6 +103,8 @@ export function mainReachable(): boolean {
 /** Whether something under way makes VIEW's slot STOP (hud/TouchControls.tsx): a proof, a route, a HOSAKA job. */
 export function viewSlotStops(): boolean {
   const cs = useCyberspace.getState()
+  // THE DRAIN's move (quietProof) never makes it STOP: it is not yours to stop, and nothing of it is on screen.
+  if (cs.quietProof !== null) return cs.cloud.status !== 'idle'
   return cs.proof.status === 'computing' || cs.plan !== null || cs.cloud.status !== 'idle'
 }
 
@@ -118,10 +120,10 @@ export function viewSlotRecalls(): boolean {
   if (!useViewToggle.getState().fromMain && !mainReachable()) return false
   const b = useBuilder.getState()
   if (b.active && !b.quiet) return false
-  const cursorOff = !samePosition(cs.cursor, cs.position)
+  const cursorOff = !samePosition(cs.cursor, ownStand(cs))
   if (!viewFollow.cursor && !b.active) return cursorOff
   const f = useViewFly.getState()
-  return cursorOff || !samePosition(cs.anchor, cs.position) || f.flown || flyAsked(f)
+  return cursorOff || !samePosition(cs.anchor, ownStand(cs)) || f.flown || flyAsked(f)
 }
 
 /**
@@ -199,7 +201,7 @@ export function viewOrMain(): PadMode | null {
     cs = useCyberspace.getState()
   }
   if (cs.spectate !== null || cs.transit !== null || cs.walking || cs.exploreIndex !== null) return null
-  const home = cs.cursor.x === cs.position.x && cs.cursor.y === cs.position.y && cs.cursor.z === cs.position.z && cs.plane === cs.headPlane
+  const home = samePosition(cs.cursor, ownStand(cs)) && cs.plane === cs.headPlane
   if (home) enterTerrainMode()
   else cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL)
   return currentPadMode()

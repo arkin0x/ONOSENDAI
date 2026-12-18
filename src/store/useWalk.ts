@@ -165,7 +165,8 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
+import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
@@ -817,6 +818,8 @@ function closeOpen(): void {
   if (!open) return
   const next = [...queue, open.end]
   useWalk.setState({ open: null, queue: next, behind: next.length })
+  // Kept on this device at once, every segment (THE TAIL): a page that dies without a pagehide loses nothing walked.
+  saveTail()
 }
 
 /** The WALL chip, one per wall: a held key's repeats do not churn the one toast slot. */
@@ -3304,15 +3307,18 @@ useCyberspace.subscribe((s, prev) => {
     // Off first, so nothing below comes back through here. The queue goes
     // and a step in flight is cancelled, but the cursor is left alone: it
     // belongs to whatever took the scene (a VIEW, a spectation, BUILD).
-    // What the walk owed is kept (THE TAIL) for the next WALK from your head.
-    { const owed = owedOf(s); if (owed) writeTail(owed) }
-    useCyberspace.setState({ walking: false })
+    // What the walk owed lands once you are back at your head (THE DRAIN, kept as THE TAIL meanwhile), and your own
+    // avatar stands where you stood until it has (`standing`), as after a mode switch: never back at the chain head.
+    const owed = owedOf(s)
     clearSettle()
+    const stood = owed ? { ...owed.targets[owed.targets.length - 1] } : null
+    useCyberspace.setState({ walking: false, ...(stood ? { standing: stood } : {}) })
     dropFall()
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
     if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
+    if (owed) drainOwed(owed)
     return
   }
   // An identity switch or a respawn is a different chain: nothing queued
@@ -3542,6 +3548,7 @@ function storeUntil(ready: () => boolean, gone: () => boolean, ms: number): Prom
 
 async function runDrain(start: Owed, my: number): Promise<void> {
   let owed = start
+  let retry = 0
   const alive = (): boolean => my === drainEpoch && drainMayGo(owed)
   // Another key, another chain, or WALK again: the drain is over, and the tail keeps what is left.
   const over = (): boolean => {
@@ -3555,44 +3562,105 @@ async function runDrain(start: Owed, my: number): Promise<void> {
     // A step of the lanes' that was on its way when WALK was left may have landed after all: the drain goes on after it.
     if (cs.prevEventId !== owed.head) {
       const at = owed.targets.findIndex((p) => samePosition(p, cs.position))
-      if (at < 0) { dropTail(); return }
+      if (at < 0) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
       owed = { ...owed, head: cs.prevEventId!, targets: owed.targets.slice(at + 1) }
       writeTail(owed)
     }
     const target = owed.targets[0]
-    if (!target) { dropTail(); return }
+    if (!target) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
     if (!(await moveIdle(DRAIN_IDLE_WAIT_MS, alive))) { if (over() || alive()) return; continue }
     if (!alive()) continue
+    // Another tab of this key took the tail over (this one was taken for closed): it lands it, and this tab stops.
+    if (!tailMine(owed)) return
     cs = useCyberspace.getState()
     const from = cs.position
     const before = cs.prevEventId
-    await cs.walkTo(target, alive)
-    // walkTo is back once the proof is under way: its landing (proof, signature, relays) is waited for here.
-    await moveIdle(DRAIN_STEP_MS, () => my === drainEpoch)
+    // Quiet (store quietProof): what the HUD and the pad show stays what it was, so nothing dims, no STOP stands in
+    // VIEW's slot, and no word of the drain's proof is said. Put back as it was once the move is over.
+    const shown = cs.proof
+    useCyberspace.setState({ quietProof: shown })
+    quietBy = my
+    let said: string | null = null
+    try {
+      await cs.walkTo(target, alive)
+      // walkTo is back once the proof is under way: its landing (proof, signature, relays) is waited for here.
+      await moveIdle(DRAIN_STEP_MS, () => my === drainEpoch)
+      said = useCyberspace.getState().proof.message
+    } finally {
+      endQuiet(my, shown)
+    }
     const now = useCyberspace.getState()
     if (now.prevEventId === before || !samePosition(now.position, target)) {
-      // Not landed: no word of it on screen (the words a COMMIT's failure leaves say to commit again, and this was no
-      // press of yours). The tail keeps it for the next WALK, which says what stands in the way if it still does.
-      if (now.proof.status === 'infeasible' && now.proof.message !== null && !moveBusy() && now.proof !== cs.proof) {
-        useCyberspace.setState({ proof: { ...now.proof, status: 'idle', message: null } })
-      }
-      // Left your head while it was checked (a VIEW, BUILD): tried again once you are back. Refused or declined: the tail.
-      if (!over() && !alive() && now.prevEventId === before) continue
-      return
+      if (over()) return
+      // Left your head while it was checked (a VIEW, BUILD): tried again once you are back.
+      if (!alive()) { retry = 0; continue }
+      // The relays could not say, the chain was being read, the signer did not answer in time: tried again, after a
+      // while that doubles each time, and you stand where you stood meanwhile. A refusal or a declined signature is
+      // the end of it: the tail keeps it, and your own screen goes back to where the chain has you.
+      if (!passing(said) || retry >= DRAIN_RETRY_LIMIT) return
+      await pause(Math.min(DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS * 2 ** retry), over)
+      retry++
+      continue
     }
+    retry = 0
     if (my !== drainEpoch) return
     // The cursor left at your head (stop) follows you on, so HOP aims from where you stand; one aimed meanwhile stays.
     if (samePosition(now.cursor, from)) useCyberspace.setState({ cursor: { ...now.position } })
     owed = { ...owed, head: now.prevEventId!, targets: owed.targets.slice(1) }
-    if (owed.targets.length === 0) { dropTail(); return }
+    if (owed.targets.length === 0) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
     writeTail(owed)
   }
+}
+
+/** Which drain made the store quiet (quietProof), so only it ends that. */
+let quietBy = -1
+
+/** The drain's move is over: what the HUD and the pad show is what they showed before it, and nothing of it is said. */
+function endQuiet(my: number, shown: ProofState): void {
+  if (quietBy !== my) return
+  quietBy = -1
+  const cs = useCyberspace.getState()
+  if (cs.quietProof === null) return
+  useCyberspace.setState({ quietProof: null, ...(moveBusy() ? {} : { proof: shown, pendingTarget: null }) })
+}
+
+/** The first wait before a drain step that failed for a passing reason is tried again, ms; it doubles each time up to DRAIN_RETRY_MAX_MS. */
+export const DRAIN_RETRY_MS = 2_000
+export const DRAIN_RETRY_MAX_MS = 60_000
+/** How many times a passing failure is tried again (about 8 minutes in all) before the tail keeps it for the next WALK. */
+export const DRAIN_RETRY_LIMIT = 12
+
+/**
+ * Whether a drain step failed for a reason that passes (the store's words for
+ * it, or none): the relays could not confirm the head, the chain was being
+ * read or caught up, another tab was saving, the signer did not answer in
+ * time. Anything else (a declined signature, a refusal, a proof that did not
+ * check) is not tried again.
+ */
+export function passing(message: string | null): boolean {
+  return message === null || PASSING_WORDS.has(message)
+}
+const PASSING_WORDS: ReadonlySet<string> = new Set([
+  HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE,
+  ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, OTHER_TAB_SAVING_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, WAITING_SIGNER_MESSAGE,
+  SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE,
+])
+
+/** Resolves after `ms`, or as soon as `gone` (looked at on every store change). */
+function pause(ms: number, gone: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => { clearTimeout(timer); off(); resolve() }
+    const timer = setTimeout(finish, ms)
+    const off = useCyberspace.subscribe(() => { if (gone()) finish() })
+  })
 }
 
 /** The drain stops where it is (WALK entered again): what it had not landed is in the tail. True when one was running. */
 function abortDrain(): boolean {
   const was = draining
   drainEpoch++
+  // Quiet no more: what comes next (WALK) shows its own steps.
+  if (quietBy !== -1) { quietBy = -1; useCyberspace.setState({ quietProof: null }) }
   if (was) drainOver(false)
   return was
 }
@@ -3623,30 +3691,88 @@ export function flushOnHide(): void {
  * head it was walked from, and the anchors in order. Kept in localStorage
  * because a closing page can still write that, and only that, for certain.
  * Gone once it is resumed by WALK under its own key, once the walk or the
- * drain that wrote it has landed everything, or after TAIL_MAX_AGE_MS.
- * Another key's WALK leaves it alone.
+ * drain that wrote it has landed everything, or when it is older than
+ * TAIL_RESUME_MS when WALK is entered. One record a key and chain (tailKey),
+ * stamped with the tab that wrote it and when: another tab of the same key
+ * leaves a tail alone while the tab that wrote it is alive (TAB_ALIVE_MS).
  */
-export const TAIL_KEY = 'onosendai:walk-tail'
-/** How long a tail is kept for the next visit, ms. */
-export const TAIL_MAX_AGE_MS = 24 * 60 * 60 * 1000
+export const TAIL_PREFIX = 'onosendai:walk-tail:'
+/** Where the tail of `pubkey`'s chain `genesisId` is kept: one record a key and chain, so one key's never overwrites another's. */
+export function tailKey(pubkey: string, genesisId: string): string {
+  return `${TAIL_PREFIX}${pubkey}:${genesisId}`
+}
+/**
+ * How old a tail may be and still land when WALK is entered, ms. Older, it is
+ * let go and the chain head stands: no move walked long ago comes back to be
+ * signed out of the blue. It is on this device by being in localStorage.
+ */
+export const TAIL_RESUME_MS = 10 * 60 * 1000
 
-interface Tail { pubkey: string; genesisId: string; plane: number; head: string; targets: Array<[string, string, string]>; t: number }
+/** This page's own name, so another tab with the same key can tell a tail this page is still landing (TAB_ALIVE_MS). */
+export const TAB_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+/** Where each tab with a tail says it is alive, and when it last said so. */
+export const TAB_BEAT_PREFIX = 'onosendai:walk-tab:'
+/** How often a tab with a tail of its own says it is alive, ms. */
+export const TAB_BEAT_MS = 5_000
+/**
+ * How long after it last said so a tab is taken as alive, ms: past a hidden
+ * tab's slowest timers (a browser runs them once a minute after a while), so a
+ * tab in the background is never taken for gone. A closed page says it is gone.
+ */
+export const TAB_ALIVE_MS = 90_000
 
-/** Whether this page wrote the tail on record, and for which key: only then does its landing clear it. */
-let tailSaved = false
-let tailOwner: string | null = null
+interface Tail { pubkey: string; genesisId: string; plane: number; head: string; targets: Array<[string, string, string]>; t: number; tab: string }
+
+/** The tails this page wrote (their keys) and has not let go: only those does its landing clear. */
+const written = new Set<string>()
 /** WALK entering, about to resume the tail: its reset of the queue is not the walk landing everything. */
 let tailHeld = false
+let beatTimer: ReturnType<typeof setInterval> | null = null
 
 function tailStorage(): Storage | null {
   try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
 }
 
+/** This tab says it is alive, and keeps saying so while it holds a tail or drains one. */
+function beat(): void {
+  try { tailStorage()?.setItem(TAB_BEAT_PREFIX + TAB_ID, String(Date.now())) } catch { /* nothing to say it with */ }
+  if (beatTimer === null && typeof setInterval === 'function') {
+    beatTimer = setInterval(() => {
+      if (written.size === 0 && !draining) { quietBeat(); return }
+      try { tailStorage()?.setItem(TAB_BEAT_PREFIX + TAB_ID, String(Date.now())) } catch { /* as above */ }
+    }, TAB_BEAT_MS)
+  }
+}
+
+/** Nothing of this tab's to land: it stops saying it is alive, and says it is gone. */
+function quietBeat(): void {
+  if (beatTimer !== null) { clearInterval(beatTimer); beatTimer = null }
+  try { tailStorage()?.removeItem(TAB_BEAT_PREFIX + TAB_ID) } catch { /* nothing to remove */ }
+}
+
+/** Whether tab `tab` (another page with the same key) is alive and landing its tail: it said so within TAB_ALIVE_MS. */
+function tabAlive(tab: string): boolean {
+  if (tab === TAB_ID) return true
+  let raw: string | null = null
+  try { raw = tailStorage()?.getItem(TAB_BEAT_PREFIX + tab) ?? null } catch { raw = null }
+  const at = raw === null ? NaN : Number(raw)
+  return Number.isFinite(at) && Date.now() - at < TAB_ALIVE_MS
+}
+
 function writeTail(owed: Owed): void {
   const store = tailStorage()
   if (!store || owed.targets.length === 0) return
-  const tail: Tail = { pubkey: owed.pubkey, genesisId: owed.genesisId, plane: owed.plane, head: owed.head, targets: owed.targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now() }
-  try { store.setItem(TAIL_KEY, JSON.stringify(tail)); tailSaved = true; tailOwner = owed.pubkey } catch { /* full or refused: nothing kept, as before */ }
+  const key = tailKey(owed.pubkey, owed.genesisId)
+  const tail: Tail = { pubkey: owed.pubkey, genesisId: owed.genesisId, plane: owed.plane, head: owed.head, targets: owed.targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now(), tab: TAB_ID }
+  try { store.setItem(key, JSON.stringify(tail)); written.add(key); beat() } catch { /* full or refused: nothing kept, as before */ }
+}
+
+/** Whether the tail of `owed`'s chain on record is still this page's: another tab that took it over lands it, and this one stops. */
+function tailMine(owed: Owed): boolean {
+  let raw: string | null = null
+  try { raw = tailStorage()?.getItem(tailKey(owed.pubkey, owed.genesisId)) ?? null } catch { return true }
+  if (raw === null) return true
+  try { return (JSON.parse(raw) as Tail).tab === TAB_ID } catch { return true }
 }
 
 /** What the walk owes now, as `cs` has the chain (walkUnlanded): the queue and the open segment's end. */
@@ -3664,30 +3790,51 @@ export function saveTail(): void {
   if (owed) writeTail(owed)
 }
 
-function dropTail(): void {
-  tailSaved = false
-  tailOwner = null
-  try { tailStorage()?.removeItem(TAIL_KEY) } catch { /* nothing to drop */ }
+function dropTail(key: string): void {
+  written.delete(key)
+  try { tailStorage()?.removeItem(key) } catch { /* nothing to drop */ }
+  if (written.size === 0 && !draining) quietBeat()
+}
+
+/** Tails no tab is landing and too old to land (TAIL_RESUME_MS), of any key: let go, so none piles up on this device. */
+function pruneTails(store: Storage): void {
+  const keys: string[] = []
+  try { for (let n = 0; n < store.length; n++) { const k = store.key(n); if (k !== null && k.startsWith(TAIL_PREFIX)) keys.push(k) } } catch { return }
+  for (const k of keys) {
+    let tail: Tail | null = null
+    try { tail = JSON.parse(store.getItem(k) ?? 'null') as Tail | null } catch { tail = null }
+    if (tail !== null && typeof tail.t === 'number' && Date.now() - tail.t <= TAIL_RESUME_MS) continue
+    if (tail !== null && typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) continue
+    dropTail(k)
+  }
 }
 
 /**
- * WALK entered: a tail kept for this chain, walked from where it stands now
- * (its head, or one of the tail's own anchors that landed before the page
- * closed), is queued again from there and lands. Anything else is let go.
+ * WALK entered: the tail kept for this key and chain, walked from where it
+ * stands now (its head, or one of the tail's own anchors that landed before
+ * the page closed), is queued again from there and lands, when it is recent
+ * (TAIL_RESUME_MS) and no other tab alive is landing it (TAB_ALIVE_MS).
+ * Anything else is let go, and the chain head stands.
  */
 function resumeTail(): void {
   const store = tailStorage()
+  if (!store) return
+  pruneTails(store)
+  const cs = useCyberspace.getState()
+  if (!cs.genesisId) return
+  const key = tailKey(cs.identity.pubkey, cs.genesisId)
   let raw: string | null = null
-  try { raw = store?.getItem(TAIL_KEY) ?? null } catch { raw = null }
+  try { raw = store.getItem(key) } catch { raw = null }
   if (!raw) return
   let tail: Tail
-  try { tail = JSON.parse(raw) as Tail } catch { dropTail(); return }
-  const cs = useCyberspace.getState()
-  if (!Array.isArray(tail?.targets) || Date.now() - tail.t > TAIL_MAX_AGE_MS) { dropTail(); return }
-  // Another key's (logged out of, or switched from): kept for when it walks again.
-  if (tail.pubkey !== cs.identity.pubkey) return
-  dropTail()
-  if (tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
+  try { tail = JSON.parse(raw) as Tail } catch { dropTail(key); return }
+  if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
+  // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
+  if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
+  dropTail(key)
+  // Walked long ago: the chain head stands, and no move comes back to be signed out of the blue.
+  if (Date.now() - tail.t > TAIL_RESUME_MS) return
+  if (tail.pubkey !== cs.identity.pubkey || tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
   let targets: Position[]
   try { targets = tail.targets.map(([x, y, z]) => ({ x: BigInt(x), y: BigInt(y), z: BigInt(z) })) } catch { return }
   const landed = cs.prevEventId === tail.head ? -1 : targets.findIndex((p) => samePosition(p, cs.position))
@@ -3696,20 +3843,32 @@ function resumeTail(): void {
   if (rest.length === 0) return
   useWalk.setState({ queue: rest, behind: rest.length })
   useCyberspace.setState({ cursor: { ...rest[rest.length - 1] } })
+  // This tab's now: another tab of the key sees it is being landed here.
+  writeTail({ pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId!, targets: rest })
   pump()
 }
 
 // The page that wrote the tail landed everything after all (it stayed open in the background): it is not owed any more.
 // Only the walk of the key that wrote it, and never while THE DRAIN carries it (it drops it itself).
 useWalk.subscribe(() => {
+  if (written.size === 0 || draining || tailHeld) return
   const cs = useCyberspace.getState()
-  if (tailSaved && !draining && !tailHeld && cs.walking && tailOwner === cs.identity.pubkey && !walkUnlanded()) dropTail()
+  if (!cs.walking || !cs.genesisId || walkUnlanded()) return
+  const key = tailKey(cs.identity.pubkey, cs.genesisId)
+  if (written.has(key)) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnHide() })
 }
-if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') window.addEventListener('pagehide', flushOnHide)
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // Closing: this tab says it is gone, so another tab of the key may land what it kept. Back from the cache: alive again.
+  window.addEventListener('pagehide', () => {
+    flushOnHide()
+    try { tailStorage()?.removeItem(TAB_BEAT_PREFIX + TAB_ID) } catch { /* nothing to remove */ }
+  })
+  window.addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted && (written.size > 0 || draining)) beat() })
+}
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

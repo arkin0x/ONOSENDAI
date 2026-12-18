@@ -36,7 +36,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from './useCyberspace'
 import { buildHeld, currentPadMode, enterTerrainMode } from './padMode'
 import { customModesApply } from './modeOrder'
 import { arrivalModePending } from './arrivalMode'
@@ -94,7 +94,7 @@ export function hopInProgress(): boolean {
   if (cs.exploreIndex !== null && !lookingBack(cs)) return true
   // A plain look (GO TO IT, a tapped deployment, a hyperspace stop's look): RETURN ends it, and then it is HOP.
   if (cs.focus !== null || useHyperspace.getState().viewOwned) return true
-  if (cs.plan !== null || cs.proof.status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return true
+  if ((cs.plan !== null && cs.quietProof === null) || shownProof(cs).status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return true
   const sh = useShards.getState()
   if (sh.pending !== null || sh.deployStatus === 'working') return true
   if (usePortals.getState().entering) return true
@@ -244,7 +244,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
       if (s.identity.pubkey !== prev.identity.pubkey) { readyFor = null; waitUntil = 0; setRefused(false) }
       // The cursor alone moving in HOP is a press under way (a key, a tap), not an end: only the state's own changes.
       if (s.focus !== prev.focus || s.walking !== prev.walking || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex
-        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.cloud.status !== prev.cloud.status
+        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.quietProof !== prev.quietProof || s.cloud.status !== prev.cloud.status
         || s.identity.pubkey !== prev.identity.pubkey || !samePosition(s.position, prev.position)) schedule()
     }),
     useBuilder.subscribe((b, prev) => { if (b.active !== prev.active) schedule() }),

@@ -70,7 +70,7 @@ import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Motion } from '../lib/anim'
 import { SELF_MOVER, SKIP_MOVERS, SKIP_NONE, bandHit, constrainOf, enclosed, firstHit, segmentHit, sweepHit, triangleClosest, triangleDistance, triangleNormal, trianglesNear, walkerShift, wallMesh, type WallMesh, type WallMover } from '../lib/walkConstrain'
 import type { Bounce } from '../lib/walkBounce'
-import { buildWallGrid, queryWallGrid, type WallGrid } from './wallGrid'
+import { IdBuffer, buildWallGrid, queryWallGrid, type WallGrid } from './wallGrid'
 import { useShards, type WorldItem } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { openedByHand } from './useOpenedChests'
@@ -852,12 +852,15 @@ export interface SightBlock { by: WallItem | null; wait: boolean }
  * anchoring; arkinox, RULED 2026-12-18 D3: line-of-sight anchors only). Null
  * when it is clear, else why not.
  *
- * Both ends are places the walker stood, each put there by WALK's own step
- * rules (stepLimit, walkStep: a floor in the walker's own plane included),
- * so a face touching either end within the measure's tolerance is not a
- * crossing; everything between is, edges and corners included (sweepHit,
- * EDGE_SLACK). A face the segment lies in is never crossed (sweepHit's
- * parallel test). Exactly the faces WALK holds a walker at: every shard and
+ * A face the walker stands on at the start, within the measure's tolerance,
+ * does not hold it; everything after is a crossing, the end itself included:
+ * a line that ends exactly on a face, an edge or a corner crosses it, since a
+ * walker never lands on a wall (sweepHit, EDGE_SLACK; the line is measured on
+ * past its end by the tolerance). A face the segment lies in is never crossed
+ * (sweepHit's parallel test), so a line along a floor is not held by it. Made
+ * to be asked every step: the filed shards whose walls' box the segment
+ * misses are passed by in floats, and nothing is made but for the shards
+ * left standing (SIGHT, segmentMisses). Exactly the faces WALK holds a walker at: every shard and
  * placed object in reach, cut at its region where it is drawn, the field's
  * blocks, a door's look; a door slab the walker is held inside (`inside`) is
  * left out, as bodySweep leaves it. `skip` as stepLimit's (a ride's hops are
@@ -866,18 +869,67 @@ export interface SightBlock { by: WallItem | null; wait: boolean }
  * float is made; one still on its way answers `wait`.
  */
 export function sightLine(from: Position, to: Position, items: readonly WallItem[], skip: WallSkip = null): SightBlock | null {
-  const d: [number, number, number] = [Number(to.x - from.x), Number(to.y - from.y), Number(to.z - from.z)]
-  const len = Math.hypot(d[0], d[1], d[2])
+  const dx = Number(to.x - from.x), dy = Number(to.y - from.y), dz = Number(to.z - from.z)
+  const len = Math.hypot(dx, dy, dz)
   if (!(len > 0)) return null
-  const lo: Position = { x: from.x < to.x ? from.x : to.x, y: from.y < to.y ? from.y : to.y, z: from.z < to.z ? from.z : to.z }
-  const hi: Position = { x: from.x > to.x ? from.x : to.x, y: from.y > to.y ? from.y : to.y, z: from.z > to.z ? from.z : to.z }
-  // Only the shards whose walls' box comes within the segment's box (wallsNear), a gibson round it.
-  const close = wallsNear(items, from, [Math.min(0, d[0]) - 1, Math.min(0, d[1]) - 1, Math.min(0, d[2]) - 1], [Math.max(0, d[0]) + 1, Math.max(0, d[1]) + 1, Math.max(0, d[2]) + 1], Math.ceil(len))
-  const count = close ? close.list.length : items.length
+  const lenN = Math.ceil(len)
+  // Only the shards whose walls' box comes within the segment's box, a gibson round it (wallsNear's pick, made with
+  // nothing new: SIGHT's own list, kept between questions and sorted in place).
+  const list = SIGHT.list
+  let ix: WallIndex | null = null
+  let fx = 0, fy = 0, fz = 0, slab = 0
+  if (indexOn && items.length >= indexMin) {
+    // The same start as last time, against the same index (a walk asks from its last anchor every step): where it
+    // is from the index's origin is known, and nothing is worked out again in bigints.
+    const held = SIGHT.ix
+    if (held !== null && SIGHT.items === items && held.epoch === entriesEpoch && indexes.get(items) === held && SIGHT.fromX === from.x && SIGHT.fromY === from.y && SIGHT.fromZ === from.z) {
+      ix = held
+      fx = SIGHT.fx; fy = SIGHT.fy; fz = SIGHT.fz
+    } else {
+      ix = wallIndex(items, from)
+      fx = Number(from.x - ix.origin.x); fy = Number(from.y - ix.origin.y); fz = Number(from.z - ix.origin.z)
+      SIGHT.ix = ix; SIGHT.items = items; SIGHT.fromX = from.x; SIGHT.fromY = from.y; SIGHT.fromZ = from.z
+      SIGHT.fx = fx; SIGHT.fy = fy; SIGHT.fz = fz
+    }
+    // As wallsNear pads a question with a tolerance (twice the largest any filed shard can have, for a step this long).
+    const most = Math.max(ON_FACE, (ix.maxReach + lenN) * 2 ** -48)
+    const pad = INDEX_SLACK + 2 * Math.ceil(most)
+    // The floats' pad (segmentMisses): the largest tolerance (how far the line is measured past its end), and half a
+    // gibson over a float's error this far from the index's origin. A box is its walls' reach, a whole gibson wider
+    // than its faces on every side already (reachOf).
+    slab = most + 0.5 + (Math.abs(fx) + Math.abs(fy) + Math.abs(fz) + len) * 2 ** -40
+    const qlo = SIGHT.qlo, qhi = SIGHT.qhi
+    qlo[0] = fx + Math.min(0, dx) - 1 - pad; qhi[0] = fx + Math.max(0, dx) + 1 + pad
+    qlo[1] = fy + Math.min(0, dy) - 1 - pad; qhi[1] = fy + Math.max(0, dy) + 1 + pad
+    qlo[2] = fz + Math.min(0, dz) - 1 - pad; qhi[2] = fz + Math.max(0, dz) + 1 + pad
+    for (let q = 0; q < 3; q++) if (!(Math.abs(qlo[q]) < INDEX_FAR && Math.abs(qhi[q]) < INDEX_FAR)) ix = null
+    if (ix !== null) {
+      list.clear()
+      const always = ix.always
+      for (let n = 0; n < always.length; n++) list.push(always[n])
+      queryWallGrid(ix.grid, qlo, qhi, list)
+      list.sort()
+      looked.asked++
+      looked.looked += list.n
+      looked.of += items.length
+    }
+  }
+  const count = ix !== null ? list.n : items.length
+  // The segment's box in bigint gibsons, made for the first shard the floats leave standing, and only then.
+  let lo: Position | null = null, hi: Position | null = null
   let wait = false
   for (let k = 0; k < count; k++) {
-    const w = items[close ? close.list[k] : k]
+    const i = ix !== null ? list.ids[k] : k
+    const w = items[i]
     if (w.inside) continue
+    // Floats first, nothing made: a filed shard whose walls' box (its reach, padded by `slab`) the segment itself
+    // misses, not only its box, is passed by. Every face it has is inside that box by a gibson, and the pad is over
+    // the tolerance and a float's error this close to the walker (INDEX_FAR).
+    if (ix !== null && ix.walled[i] === 1 && segmentMisses(ix.grid.lo, ix.grid.hi, i, fx, fy, fz, dx, dy, dz, slab)) continue
+    if (lo === null || hi === null) {
+      lo = { x: from.x < to.x ? from.x : to.x, y: from.y < to.y ? from.y : to.y, z: from.z < to.z ? from.z : to.z }
+      hi = { x: from.x > to.x ? from.x : to.x, y: from.y > to.y ? from.y : to.y, z: from.z > to.z ? from.z : to.z }
+    }
     if (!regionMeets(w, lo, hi)) continue
     // Measured without a moving object (WallSkip), as stepLimit's: a moving shard whole, a moving part's placements alone.
     if (skip !== null && skip !== 'moving' && skip.host === undefined && skip.key === w.key) continue
@@ -886,21 +938,64 @@ export function sightLine(from: Position, to: Position, items: readonly WallItem
     if (!e.reach) continue
     const skipPart = skip === null ? SKIP_NONE : skip === 'moving' ? SKIP_MOVERS : skip.host === w.key ? e.movers.findIndex((v) => v.item.key === skip.key) : SKIP_NONE
     const g = 2 ** w.shard.unit
-    const tol = tolerance(e, g, BigInt(Math.ceil(len)))
+    const tol = tolerance(e, g, lenN)
     const { at: wat, clip } = placeOf(e)
-    // Whole gibsons first: a shard whose walls are further than the segment's box, by its tolerance, is passed by.
-    const pad = BigInt(Math.ceil(tol))
+    // Whole gibsons: a shard whose walls are further than the segment's box, by its tolerance, is passed by.
+    const bp = BigInt(Math.ceil(tol))
     const rlo = e.reach.lo, rhi = e.reach.hi
-    if ((['x', 'y', 'z'] as const).some((a) => hi[a] - wat[a] < rlo[a] - pad || lo[a] - wat[a] > rhi[a] + pad)) continue
-    const off = { x: from.x - wat.x, y: from.y - wat.y, z: from.z - wat.z }
-    const o: [number, number, number] = [Number(off.x) / g, Number(off.y) / g, -Number(off.z) / g]
-    const dv: [number, number, number] = [d[0] / g, d[1] / g, -d[2] / g]
-    // Within `tol` of either end is the end itself (the doc above), never a crossing.
+    if (hi.x - wat.x < rlo.x - bp || lo.x - wat.x > rhi.x + bp) continue
+    if (hi.y - wat.y < rlo.y - bp || lo.y - wat.y > rhi.y + bp) continue
+    if (hi.z - wat.z < rlo.z - bp || lo.z - wat.z > rhi.z + bp) continue
+    const o = SIGHT.o, dv = SIGHT.dv
+    o[0] = Number(from.x - wat.x) / g; o[1] = Number(from.y - wat.y) / g; o[2] = -Number(from.z - wat.z) / g
+    // Within `tol` of the start is the start itself (a face it stands on does not hold it). The end is not excused:
+    // the segment is measured on past it by `tol`, so a line that ends on a face, an edge or a corner, or within the
+    // measure of one, crosses it (DECK-0003 §1.12: a walker never lands on a wall).
     const edge = tol / len
-    const h = sweepHit(e.mesh, o, dv, edge, clip, skipPart)
-    if (h && h.s < 1 - edge) return { by: h.mover >= 0 ? e.movers[h.mover]?.item ?? w : w, wait: false }
+    const on = 1 + edge
+    dv[0] = (dx / g) * on; dv[1] = (dy / g) * on; dv[2] = (-dz / g) * on
+    const h = sweepHit(e.mesh, o, dv, edge / on, clip, skipPart)
+    if (h) return { by: h.mover >= 0 ? e.movers[h.mover]?.item ?? w : w, wait: false }
   }
   return wait ? { by: null, wait: true } : null
+}
+
+/** sightLine's working space: what it asks, made once, so a question asked every step of a walk makes no garbage. */
+const SIGHT = {
+  list: new IdBuffer(),
+  qlo: [0, 0, 0],
+  qhi: [0, 0, 0],
+  o: [0, 0, 0] as [number, number, number],
+  dv: [0, 0, 0] as [number, number, number],
+  /** The last start asked, the index it was asked against, and where it is from that index's origin. */
+  ix: null as WallIndex | null,
+  items: null as readonly WallItem[] | null,
+  fromX: 0n, fromY: 0n, fromZ: 0n,
+  fx: 0, fy: 0, fz: 0,
+}
+
+/**
+ * Whether the segment `p + t d`, t in [0, 1], misses box `id` of `lo`/`hi`
+ * (three numbers each, as wallGrid files them) grown by `pad` on every side:
+ * the slab test, in floats, making nothing.
+ */
+function segmentMisses(lo: Float64Array, hi: Float64Array, id: number, px: number, py: number, pz: number, dx: number, dy: number, dz: number, pad: number): boolean {
+  let t0 = 0, t1 = 1
+  for (let q = 0; q < 3; q++) {
+    const p = q === 0 ? px : q === 1 ? py : pz
+    const d = q === 0 ? dx : q === 1 ? dy : dz
+    const a = lo[id * 3 + q] - pad, b = hi[id * 3 + q] + pad
+    if (d === 0) {
+      if (p < a || p > b) return true
+      continue
+    }
+    let ta = (a - p) / d, tb = (b - p) / d
+    if (ta > tb) { const t = ta; ta = tb; tb = t }
+    if (ta > t0) t0 = ta
+    if (tb < t1) t1 = tb
+    if (t0 > t1) return true
+  }
+  return false
 }
 
 /** A moving face that swept across the walker since the last frame (pushesAt): whose it is, and how far its surface moved there, cyberspace gibsons. */
@@ -1046,6 +1141,8 @@ interface WallIndex {
   /** The items always looked at, by index into the list, ascending. */
   always: number[]
   grid: WallGrid
+  /** 1 for each item filed by its walls' box (its reach where it stands): sightLine passes those by in floats when it misses the box. */
+  walled: Uint8Array
   /**
    * The shards built with no walls at all (Entry `reach` null: a shard with
    * collision off, decoration), still, and standing as their item asks: by
@@ -1130,6 +1227,7 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
   if (held && held.epoch === entriesEpoch && farFrom(held.origin, from) < INDEX_FAR) return held
   const origin = { x: from.x, y: from.y, z: from.z }
   const lo = new Float64Array(items.length * 3), hi = new Float64Array(items.length * 3)
+  const walled = new Uint8Array(items.length)
   const filed: number[] = []
   const always: number[] = []
   const hollowFiled: number[] = []
@@ -1161,11 +1259,11 @@ function wallIndex(items: readonly WallItem[], from: Position): WallIndex {
     for (let q = 0; q < 3; q++) { lo[i * 3 + q] = Number(box[q]); hi[i * 3 + q] = Number(box[3 + q]) }
     filed.push(i)
     if (!walls) return
-    const m = e.mesh
-    const reach = m.min && m.max ? Math.max(...m.min.map(Math.abs), ...m.max.map(Math.abs)) * 2 ** e.shard.unit : 0
+    walled[i] = 1
+    const reach = meshReach(e.mesh) * 2 ** e.shard.unit
     if (reach > maxReach) maxReach = reach
   })
-  const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), hollowAlways, hollowGrid: buildWallGrid(lo, hi, hollowFiled), maxReach, keys }
+  const made: WallIndex = { epoch: entriesEpoch, origin, always, grid: buildWallGrid(lo, hi, filed), walled, hollowAlways, hollowGrid: buildWallGrid(lo, hi, hollowFiled), maxReach, keys }
   indexes.set(items, made)
   return made
 }
@@ -1841,10 +1939,17 @@ const WIDTH_LIFT = WALKER_HALF_WIDTH * 2
  * a face, and a step that would end within it of a face meets the face, so no
  * press ever starts too near a face to tell which side of it the walker is on.
  */
-function tolerance(e: Entry, g: number, length: bigint): number {
-  const m = e.mesh
-  const reach = m.min && m.max ? Math.max(...m.min.map(Math.abs), ...m.max.map(Math.abs)) * g : 0
-  return Math.max(ON_FACE, (reach + Number(length)) * 2 ** -48)
+function tolerance(e: Entry, g: number, length: bigint | number): number {
+  return Math.max(ON_FACE, (meshReach(e.mesh) * g + Number(length)) * 2 ** -48)
+}
+
+/** The largest coordinate of a mesh's box, either way, in its own units (0 for an empty one): counted in a loop, making nothing. */
+function meshReach(m: WallMesh): number {
+  if (!m.min || !m.max) return 0
+  let r = 0
+  for (let q = 0; q < m.min.length; q++) r = Math.max(r, Math.abs(m.min[q]))
+  for (let q = 0; q < m.max.length; q++) r = Math.max(r, Math.abs(m.max[q]))
+  return r
 }
 
 /**

@@ -4,7 +4,7 @@
  * there (arkinox, 2026-10-12).
  */
 import { describe, expect, it } from 'vitest'
-import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, glideMsFor, lerpRemaining, type Vec3 } from '../avatarLerp'
+import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, WALK_GLIDE_MAX_SPEED, glideMsFor, lerpRemaining, type Vec3 } from '../avatarLerp'
 
 /** Where the avatar is drawn: its true place plus the glide's offset. */
 const drawnAt = (lerp: AvatarLerp, at: Vec3, now: number): Vec3 => {
@@ -214,6 +214,21 @@ describe('a walk seen from outside (movement anchoring, 2026-12-18)', () => {
     // A hop after a minute standing still is a hop, not a ten-minute crawl.
     expect(glideMsFor(60_000)).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(Number.NaN)).toBe(AVATAR_LERP_MS)
+  })
+
+  it('glideMsFor: only a walk-like move glides at its pace: a hop or sidestep no faster than WALK_GLIDE_MAX_SPEED', () => {
+    // Ten seconds of walking (95 gibsons at FLUID_WALK_SPEED), published as one hop: drawn over the ten seconds.
+    expect(glideMsFor(10_000, 95, 'hop')).toBe(10_000)
+    expect(glideMsFor(10_000, 95, 'sidestep')).toBe(10_000)
+    expect(glideMsFor(10_000, 95, null)).toBe(10_000)
+    expect(glideMsFor(4_000, 4 * WALK_GLIDE_MAX_SPEED, 'hop')).toBe(4_000)
+    // Two quick long HOPs (2000 gibsons, 3 s apart): placed as always, not crawled across the screen.
+    expect(glideMsFor(3_000, 2_000, 'hop')).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(4_000, 4 * WALK_GLIDE_MAX_SPEED + 1, 'hop')).toBe(AVATAR_LERP_MS)
+    // No walk publishes a hyperjump or a spawn.
+    expect(glideMsFor(5_000, 10, 'hyperjump')).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(5_000, 10, 'spawn')).toBe(AVATAR_LERP_MS)
+    expect(glideMsFor(5_000, Number.POSITIVE_INFINITY, 'hop')).toBe(AVATAR_LERP_MS)
   })
 
   it('a long glide goes at an even pace and arrives as the next move would come, never a dash and a wait', () => {

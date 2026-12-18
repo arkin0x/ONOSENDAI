@@ -31,9 +31,11 @@
  * surveyed at revision 4. Every chunk surveyed before keeps its revision, for
  * its owner and for every reader. Reverting that one constant goes back to 3
  * for new surveys only: a layer published naming revision 4 stays revision 4.
- * Revision 5 ships the same way: this release (release 1) reads it and still
- * writes 4; release 2, after the spec is merged, sets GROUND_WRITE_REVISION
- * to 5.
+ * Revision 5 (cyberspace #149, merged at master 65481cc) shipped the same
+ * way: release 1 (#1339) read it and still wrote 4; this release (release 2)
+ * sets GROUND_WRITE_REVISION to 5, so a chunk nobody has surveyed is first
+ * surveyed at revision 5. Chunks surveyed at 2, 3 or 4 keep their revision;
+ * reverting the constant to 4 changes new surveys only.
  *
  * Open ground (§3.10a, cyberspace #130): `ground: 0` on a surveyed plane
  * develops it. Its base is every cell empty, and for §7.5 a develop is a
@@ -59,11 +61,12 @@ export const isBaseGround = (v: unknown): v is BaseGround => v === OPEN_GROUND |
 
 /**
  * The revision a fresh chunk is surveyed at: one nobody has surveyed in this
- * reader's view. 4 (release 2): the doubling curve, gated by hardness
- * |K - 8|. Chunks already surveyed keep their own revision, 2, 3 or 4.
- * Revision 5 is read, not yet written (read before write, §3.10).
+ * reader's view. 5 (release 2 of revision 5): the doubling curve, gated by
+ * hardness |K - 8|, its rare blocks and Glowcore placed fairly among tied
+ * cubes with the chunk's outer layer at half weight. Chunks already surveyed
+ * keep their own revision, 2, 3 or 4.
  */
-export const GROUND_WRITE_REVISION: GroundRevision = 4
+export const GROUND_WRITE_REVISION: GroundRevision = 5
 
 let writeRevision: GroundRevision = GROUND_WRITE_REVISION
 

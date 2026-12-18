@@ -68,7 +68,7 @@ export interface ChunkSnapshot {
   /** Hardness: terrain K of the costliest cube, and the mean, 0 to 16; null when not known. With `h`, folded: |K - 8| of the most extreme cube, and the mean, 0 to 8. */
   k: number | null
   m: number | null
-  /** 1 when `k` and `m` are folded hardness (revision 4 ground, DECK-0009 §3.9); absent for terrain K (revisions 2 and 3). */
+  /** 1 when `k` and `m` are folded hardness (revision 4 or 5 ground, DECK-0009 §3.9); absent for terrain K (revisions 2 and 3). */
   h?: 1
   /** Every kind, rarest first, as the card lists them. */
   r: SnapRow[]

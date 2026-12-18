@@ -14,12 +14,13 @@
  *   them with Glowcore and every rare row forced to fire, against outputs
  *   recorded from origin/v2 at 4a2e6e23, before revision 5 touched
  *   generate.ts (fixtures/terrain-old-revisions.json).
- * - The spec's vectors (fixtures/deck0009-blocks-vectors.json, the revision
- *   5 spec branch's decks/blocks-vectors.json byte for byte): every revision
+ * - The spec's vectors (fixtures/deck0009-blocks-vectors.json, cyberspace
+ *   master 65481cc's decks/blocks-vectors.json byte for byte, #149): every revision
  *   5 chunk, its ground, its draws and the cells where it differs from
  *   revision 4.
  * - Revision 5 differs from revision 4 only in Glowcore and rare cells.
- * - This release reads revision 5 and still writes 4 (read before write).
+ * - Release 1 (#1339) read revision 5 and still wrote 4 (read before write);
+ *   this release (release 2) writes 5.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -150,13 +151,13 @@ describe('revision 5 (DECK-0009 §3.9: fair ties, the outer layer at half weight
   })
 })
 
-describe('this release reads revision 5 and still writes 4 (§3.10: read a release before writing)', () => {
-  it('makes and reads revision 5, writes 4', () => {
+describe('this release reads and writes revision 5 (§3.10: it was read a release before it was written)', () => {
+  it('makes and reads revision 5, and writes it', () => {
     expect(isGroundRevision(5)).toBe(true)
     expect(isBaseGround(5)).toBe(true)
     expect(storedRevision(5)).toBe(5)
     expect(planeGroundRevision({ survey: true, ground: 5 })).toBe(5)
-    expect(GROUND_WRITE_REVISION).toBe(4)
+    expect(GROUND_WRITE_REVISION).toBe(5)
   })
 
   it('a layer written against revision 5 is read against revision 5\'s ground', () => {

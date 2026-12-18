@@ -1,6 +1,7 @@
 /**
  * generate.ts - the ground of one chunk, from public facts only: DECK-0009
- * (Blocks, draft, cyberspace PR #122) §3, revisions 2 to 5: revision 1 ported
+ * (Blocks, cyberspace decks/DECK-0009-blocks.md; first drafted in PR #122,
+ * revision 5 merged in #149 at master 65481cc) §3, revisions 2 to 5: revision 1 ported
  * from its reference code (decks/blocks-reference.mjs) and checked against
  * its test vectors (lib/__tests__/terrainGenerate.test.ts), with the rock
  * and features of 2026-11-24 on top, so every client draws the same block in
@@ -44,7 +45,8 @@
  *   either end of K, gates and holds the rare block instead of its
  *   costliest. Every other cell is revision 3's. Revisions 2 and 3 are both
  *   frozen now (layers on relays name them).
- * - Revision 5 (the owner's rulings of 2026-12-16 on the edge bias) is
+ * - Revision 5 (the owner's rulings of 2026-12-16 on the edge bias,
+ *   cyberspace #149) is
  *   revision 4 with two placements changed, each a weighted draw
  *   (pickCell) in which a cell on the chunk's outer layer weighs half as
  *   much as any other: a rare block lies on a drawn rock cell of any of the

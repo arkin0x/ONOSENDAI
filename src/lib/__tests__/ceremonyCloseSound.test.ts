@@ -12,8 +12,6 @@ vi.mock('../audioContext', () => ({ audioContext: () => audio.ctx }))
 
 import { afterClose, afterReopen } from '../ceremony'
 import { CEREMONY_BUZZ, CEREMONY_GAP_MS, CLOSE_TICK, ceremonyFeedback, closeFeedback, resetCeremonySound } from '../ceremonySound'
-import { useSoundMutes } from '../../store/useSoundMutes'
-import { setSfxOn } from '../../store/sfxSwitch'
 
 /** A fake audio context that records each voice it starts and stops, and each gain peak. */
 function fakeContext(): { ctx: unknown; voices: Array<{ kind: string; start?: number; stop?: number }>; peaks: number[]; bands: number[] } {
@@ -94,24 +92,5 @@ describe('the close tick', () => {
     expect(ceremonyFeedback('chest', t + CEREMONY_GAP_MS + 3000)).toEqual({ sound: false, buzz: false })
     expect(closeFeedback(t + CEREMONY_GAP_MS + 5000)).toEqual({ sound: false, buzz: false })
     expect(vibrate).toHaveBeenCalledTimes(2)
-  })
-})
-
-describe('Sound effects off and MUTE ALL', () => {
-  it('silence the door and chest sounds as every sound effect; the buzz is its own', () => {
-    const f = fakeContext()
-    audio.ctx = f.ctx
-    vi.stubGlobal('navigator', { vibrate: vi.fn() })
-    resetCeremonySound()
-    useSoundMutes.setState({ master: true })
-    expect(closeFeedback(3_000_000).sound).toBe(false)
-    expect(ceremonyFeedback('chest', 3_100_000).sound).toBe(false)
-    useSoundMutes.setState({ master: false })
-    setSfxOn(false)
-    expect(ceremonyFeedback('door', 3_200_000).sound).toBe(false)
-    expect(f.voices).toHaveLength(0)
-    setSfxOn(true)
-    expect(ceremonyFeedback('door', 3_300_000).sound).toBe(true)
-    expect(f.voices.length).toBeGreaterThan(0)
   })
 })

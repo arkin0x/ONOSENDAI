@@ -89,6 +89,7 @@ import { useInventory } from '../../store/useInventory'
 import { chestCopiesOf, chestCopyOf, useShards, type MyDeployment } from '../../store/useShards'
 import { useStash } from '../stash'
 import { ChestCompose } from '../ChestCompose'
+import { LookPicker, UNPUBLISHED_PIECES_META } from '../LookPicker'
 import { useWorkshop } from '../../store/useWorkshop'
 import type { ShardModel } from 'sno-core/shards'
 
@@ -403,6 +404,47 @@ describe('MODEL: a model of yours or one from the feed, as a chest\u2019s look (
     expect(fed.look).toBeUndefined()
     expect(fed.model).toEqual({ address: MODEL_ADDRESS, relay: 'wss://relay.test' })
     await e.unmount()
+  })
+
+  /** A model of yours that places a glow of yours you never published (owner, 2026-12-18: a datashard with a glow). */
+  function withUnpublishedGlow(): ShardModel {
+    const me = C().identity.pubkey
+    const glowPiece: ShardModel = { ...shardOf('glow-piece', 'Core Glow', 2), mode: 'points', faces: [] }
+    const body: ShardModel = { ...shardOf('glow-ds', 'Glow Datashard', 40), parts: [{ ref: 0, at: [0, 4, 0], turn: [0, 0, 0], step: 0 }], refs: [['a', `33331:${me}:glow-piece`]] }
+    useWorkshop.setState({ shards: [body, glowPiece] })
+    return body
+  }
+  const rowOf = (m: Mounted, name: string): Host => m.buttons(name).find((b) => String(b.props.className).includes('objpick__row'))!
+
+  it('a key\u2019s forge takes a model that places a piece you never published, and carries the piece in the look', async () => {
+    withUnpublishedGlow()
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Glow Key')
+    await m.press('MODEL')
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(false)
+    expect(textOf(row)).not.toContain(UNPUBLISHED_PIECES_META)
+    await m.press(/Glow Datashard/)
+    expect(m.says('CHANGE MODEL')).toBe(true)
+    await m.press(/^ADD$/)
+    const d = await sealIt(m)
+    const look = JSON.parse(keyItemOf(openChest(d)[0].event)!.look!) as { refs: string[][]; objects: Record<string, { name: string }> }
+    expect(Object.values(look.objects).map((o) => o.name)).toEqual(['Core Glow'])
+    expect(look.refs[0][1]).not.toContain('glow-piece')
+    await m.unmount()
+  })
+
+  it('a chest\u2019s picker still holds that model back, with the reason in its row as well as its tooltip', async () => {
+    withUnpublishedGlow()
+    // As the hide bar opens it for a chest's look (DeployBar): pieces are not carried there yet.
+    const m = await mount(<LookPicker onPick={() => undefined} onClose={() => undefined} />)
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(true)
+    expect(row.props.title).toBe('It places pieces you have not published')
+    expect(textOf(row)).toContain(UNPUBLISHED_PIECES_META)
+    await m.unmount()
   })
 
   it('inside a chest, a model too large for a tag is refused in words, and the item wears none', async () => {

@@ -7,10 +7,13 @@
  * one-part wrapper that follows its author's edits (DECK-0004 §3.6; useShards
  * feedWrapper). The same two tabs PLACE OBJECT has, in the same words.
  *
- * A model of yours that places pieces you never published cannot go out
- * yet: carrying those pieces inside what is hidden is the inline parts writer
- * (DECK-0003 §1.10, ONOSENDAI #504), which has not landed. It
- * is listed, disabled, with the reason as its tooltip.
+ * A model of yours that places pieces you never published goes out only
+ * where the caller carries those pieces inside what is hidden, in the look's
+ * objects table (DECK-0003 §1.10; store/useShards.ts chestModelOf): a key's
+ * look does (hud/ItemForgeFields.tsx itemLookPayload, `carriesPieces`). A
+ * chest's MINE look does not carry pieces yet (store/useShards.ts lookTagsFor
+ * poses the model as it is), so there it would name objects no relay holds:
+ * such a model is listed, disabled, with the reason in its row and its tooltip.
  *
  * Rendered on the body (a portal), over the screen: the hide bar it opens
  * from scrolls and clips what is inside it. Laid out as PLACE OBJECT is:
@@ -44,7 +47,19 @@ export function unpublishedPieces(model: Pick<ShardModel, 'refs'>, me: string, p
   return null
 }
 
-export function LookPicker({ onPick, onClose }: { onPick: (look: LookChoice) => void; onClose: () => void }): JSX.Element {
+/** The short reason a model's row shows when unpublishedPieces holds it back: in the row, so it reads on a touch screen too. */
+export const UNPUBLISHED_PIECES_META = 'PIECES NOT PUBLISHED'
+
+export function LookPicker({ onPick, onClose, carriesPieces = false }: {
+  onPick: (look: LookChoice) => void
+  onClose: () => void
+  /**
+   * Whether the caller carries a MINE model's unpublished pieces inside its
+   * look (a key's forge does). When it does not (a chest's look, for now), a
+   * model that places a piece of yours you never published is held back.
+   */
+  carriesPieces?: boolean
+}): JSX.Element {
   const shards = useWorkshop((s) => s.shards)
   // The library is read when something shows it (boot.tsx).
   useEffect(() => { needWorkshop() }, [])
@@ -77,13 +92,13 @@ export function LookPicker({ onPick, onClose }: { onPick: (look: LookChoice) => 
               <ul className="objpick__list">
                 <ShardFolders items={list} refOf={modelRef} nameOf={modelName} query={query} row={(s, f) => {
                   const empty = s.vertices.length === 0 && (s.parts?.length ?? 0) === 0
-                  const held = unpublishedPieces(s, me, (d) => !!ledger[d])
+                  const held = carriesPieces ? null : unpublishedPieces(s, me, (d) => !!ledger[d])
                   return (
                     <li key={s.id} {...f.drag}>
                       <button className="objpick__row" disabled={empty || !!held} onClick={() => { useWorkshop.getState().keepCopy(s.id); onPick({ from: 'mine', shardId: s.id }) }} title={empty ? 'Nothing in it to place yet' : held ?? `Wear "${s.name}"`}>
                         <ShardThumb shard={s} />
                         <span className="objpick__name">{f.mark(s.name)}</span>
-                        <span className="objpick__meta">{empty ? 'EMPTY' : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
+                        <span className="objpick__meta">{empty ? 'EMPTY' : held ? UNPUBLISHED_PIECES_META : `${s.vertices.length} v · ${s.faces.length} f${s.parts?.length ? ` · ${s.parts.length} obj` : ''}`}</span>
                       </button>
                       {f.tool}
                     </li>

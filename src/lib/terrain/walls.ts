@@ -146,6 +146,9 @@ export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   const had = made.get(slot)
   if (had && had.version === slot.version && same(had.neighbours, stamp)) return had.items
   // The sides whose neighbour changed, as bits; all six (and every cube) when the chunk itself may have.
+  // had.blocks and the held-at-its-offset check are defensive: today contents never change without a version bump,
+  // and terrainWallItems only passes held chunks. Known and kept from before: a neighbour dropped and reloaded with
+  // different blocks at the same version is not noticed here (serialOf catches the reload only when it is asked).
   let sides = 63
   if (had && had.version === slot.version && had.blocks === blocks && world.slotAt(slot.off[0], slot.off[1], slot.off[2]) === slot) {
     sides = 0

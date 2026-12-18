@@ -118,7 +118,7 @@ export const offKey = (cx: number, cy: number, cz: number): string => `${cx},${c
 export const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
 
 /** The chunks map: a Map that counts its changes, so lookups may keep what they found until it changes (TerrainWorld chunkAt). */
-class ChunkMap extends Map<string, ChunkSlot> {
+export class ChunkMap extends Map<string, ChunkSlot> {
   changes = 0
   set(key: string, value: ChunkSlot): this {
     this.changes++
@@ -140,8 +140,8 @@ const NEAR = 512
 export class TerrainWorld {
   readonly origin: ChunkBase
   axes: ViewAxes
-  /** Loaded chunks, by chunk offset. */
-  readonly chunks: Map<string, ChunkSlot> = new ChunkMap()
+  /** Loaded chunks, by chunk offset. Typed as ChunkMap so it can never be swapped for a plain Map: chunkAt's memo relies on its change count. */
+  readonly chunks: ChunkMap = new ChunkMap()
   /**
    * What chunkAt found, so a lookup makes no garbage (WALK's walls ask some half a million cells after each Swarm
    * Pod strike batch, 2026-12-18): the last chunk asked for, and every chunk near the origin asked for since the
@@ -201,7 +201,7 @@ export class TerrainWorld {
    * its key. Whatever is kept goes when the map changes (ChunkMap counts every set, delete and clear).
    */
   private chunkAt(cx: number, cy: number, cz: number): ChunkSlot | null {
-    const changes = (this.chunks as ChunkMap).changes
+    const changes = this.chunks.changes
     if (changes !== this.foundAt) {
       this.foundAt = changes
       this.found.clear()

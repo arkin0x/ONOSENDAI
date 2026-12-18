@@ -7087,7 +7087,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       const { cursor } = get()
       if (cursor.x !== aim.x || cursor.y !== aim.y || cursor.z !== aim.z) set({ cursor: aim })
       return commitToward(null)
-    }).then(() => {})
+    }, { plane: hopPlane(get()) }).then(() => {})
   },
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
@@ -10000,11 +10000,12 @@ export function drainYieldOver(): Promise<void> {
  */
 export async function afterDrainStep<T>(go: () => Promise<T>, opts: { plane?: Plane } = {}): Promise<T | undefined> {
   // Who pressed it, and where: a move that waited goes only as that identity (never as one switched to meanwhile),
-  // and a portal's hop only in the plane it was pressed in.
+  // and only into the plane it was pressed for (hopPlane: from your own VIEW, the plane the view showed). Otherwise it
+  // is called off, as STOP calls it off.
   const pressedBy = useCyberspace.getState().identity.pubkey
   const stillSo = (): boolean => {
     const s = useCyberspace.getState()
-    return s.identity.pubkey === pressedBy && (opts.plane === undefined || s.plane === opts.plane)
+    return s.identity.pubkey === pressedBy && (opts.plane === undefined || hopPlane(s) === opts.plane)
   }
   drainYields++
   let release: (() => void) | null = null
@@ -10065,10 +10066,12 @@ function waitTurn(ahead: Promise<void>): Promise<boolean> {
     const check = (): void => { if (quietDone && aheadDone) finish(true) }
     const callOff = (): void => finish(false)
     waiting.add(callOff)
-    // Into a VIEW, or out of one, while waiting: called off (a HOP is never pulled from a VIEW it was not pressed in).
+    // Into a VIEW while waiting: called off, as STOP calls it off (a HOP is never pulled from a VIEW it was not pressed
+    // in). Out of the VIEW it was pressed in, it still goes: from your head, where it was aimed, in the plane it was
+    // pressed for, or called off if that plane is no longer the one a hop goes in (afterDrainStep, stillSo).
     const viewingAt = useCyberspace.getState().viewing()
     const off = useCyberspace.subscribe((st) => {
-      if (st.viewing() !== viewingAt) { finish(false); return }
+      if (!viewingAt && st.viewing()) { finish(false); return }
       if (st.quietProof !== null || quietDone) return
       quietDone = true
       beforeWait = null

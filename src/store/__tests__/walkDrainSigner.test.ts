@@ -65,11 +65,12 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 
 import { newShard, type ShardModel } from 'sno-core/shards'
-import { afterDrainStep, shownProof, useCyberspace } from '../useCyberspace'
+import { abortQuietStep, afterDrainStep, shownProof, useCyberspace } from '../useCyberspace'
 import { SIGN_PATIENCE_MS } from '../../lib/signWithin'
 import { viewSlotStops } from '../viewToggle'
 import { tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
+import { useBuilder } from '../useBuilder'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls, wallsBuilt } from '../walkWalls'
 import { DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS, DRAIN_STEP_ASKS, tailKey, walkDraining } from '../useWalk'
@@ -365,7 +366,7 @@ describe('a remote signer and THE DRAIN', () => {
     expect(useCyberspace.getState().position).toEqual(head)
   })
 
-  it('the drain\'s step called off while a HOP of yours waits on it (a plane switch): your HOP goes, and nothing sticks on computing', async () => {
+  it('the drain\'s step called off (abortQuietStep) while a HOP of yours waits on it: your HOP goes, and nothing sticks on computing', async () => {
     await bunkerWalk()
     bunker.mode = 'hang'
     switchMode('hop')
@@ -379,7 +380,7 @@ describe('a remote signer and THE DRAIN', () => {
     const pressed = useCyberspace.getState().commit()
     await settle()
     expect(shownProof(useCyberspace.getState()).status).toBe('computing')
-    useCyberspace.getState().togglePlane()
+    abortQuietStep()
     // Your HOP goes: never dropped behind a stand-in left on screen.
     await vi.waitFor(() => expect(posted).toHaveLength(2))
     expect(posted[1].to).toEqual(aim)
@@ -497,9 +498,53 @@ describe('a remote signer and THE DRAIN', () => {
     expect(went).toBe(false)
   })
 
-  it('into a VIEW or BUILD while a HOP of yours waits: the HOP is called off', async () => {
+  it.each(['view', 'build'] as const)('into %s while a HOP of yours waits: the mode switches at once, and the HOP is called off as STOP calls it off', async (mode) => {
     const { pressed, aim } = await hopWaiting()
+    switchMode(mode)
+    // The toggle never refuses.
+    if (mode === 'view') expect(useCyberspace.getState().viewing()).toBe(true)
+    else expect(useBuilder.getState().active).toBe(true)
+    await expect(pressed).resolves.toBeUndefined()
+    expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
+    bunker.mode = 'ok'
+    for (let k = 0; k < 4; k++) { vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1); await settle() }
+    expect(posted.every((p) => p.to.x !== aim.x)).toBe(true)
+  })
+
+  it('a HOP pressed in VIEW, then VIEW left before its turn: it still goes, where it was aimed', async () => {
+    await bunkerWalk()
+    bunker.mode = 'hang'
+    switchMode('hop')
+    await vi.waitFor(() => expect(posted).toHaveLength(1))
+    void useCyberspace.getState().applyProofMessage(done(posted[0]))
+    await settle()
     switchMode('view')
+    expect(useCyberspace.getState().viewing()).toBe(true)
+    const here = useCyberspace.getState().standing!
+    const aim = { ...here, x: here.x + 9n }
+    useCyberspace.setState({ cursor: aim })
+    const pressed = useCyberspace.getState().commit()
+    await settle()
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    switchMode('hop')
+    expect(useCyberspace.getState().viewing()).toBe(false)
+    await settle()
+    // Still waiting its turn, not dropped.
+    expect(shownProof(useCyberspace.getState()).status).toBe('computing')
+    bunker.mode = 'ok'
+    vi.advanceTimersByTime(SIGN_PATIENCE_MS + 1)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1].to).toEqual(aim)
+    await useCyberspace.getState().applyProofMessage(done(posted[1]))
+    await pressed
+    await vi.waitFor(() => expect(useCyberspace.getState().position).toEqual(aim))
+  })
+
+  it('a HOP waiting on the drain, the plane switched meanwhile: the switch is made, and the HOP is called off as STOP calls it off', async () => {
+    const { pressed, aim } = await hopWaiting()
+    const plane = useCyberspace.getState().plane
+    useCyberspace.getState().togglePlane()
+    expect(useCyberspace.getState().plane).not.toBe(plane)
     await expect(pressed).resolves.toBeUndefined()
     expect(shownProof(useCyberspace.getState()).status).not.toBe('computing')
     bunker.mode = 'ok'

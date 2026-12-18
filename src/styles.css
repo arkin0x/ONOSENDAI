@@ -20891,7 +20891,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    stays, in its place by the column. */
 @media (hover: hover) and (pointer: fine) {
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
-  .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
+  /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
+  .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
      DOWN here to tuck it under. */
@@ -22350,6 +22351,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
   display: none !important;
 }
+/* VIEW's own VIEW in the row's slot, which comes back there once RECALL brings the cursor home: the toggle over the cards
+   is VIEW's switch while placing, so the row's goes with the row, whatever lined the placement up. */
+.app:has(.deploybar--placing) .touchops.touchops--viewdock > .touchops__commit { display: none !important; }
 /* BAG's key printed nowhere over the cards: that row carries no key hints, a desktop's as a finger's. */
 .deploybar__over .terrain-key { display: none; }
 .app .deploybar.deploybar--placing {
@@ -22378,6 +22382,29 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar__over .terraindock__btn--view { width: calc(2 * max(44px, var(--dock-slot)) + var(--dock-gap)); }
 .deploybar__over .terraindock__btn--view.is-on { --border-c: #ffb020; color: #ffb020; }
 .deploybar__over .terraindock__btn:disabled { opacity: 0.45; cursor: default; }
+/* NUDGE at the row's left end, the very button VIEW has over its hotbar (hud/PlaceNudge.tsx; owner, 2026-12-18: "This
+   nudge button needs to be on the top left of the place panel in any place mode"), as wide as GO/VIEW across from it and
+   as tall as the row; BAG and GO/VIEW stay right-aligned. Its pad opens over the cards' top left, every key 44px, as
+   VIEW's opens over NUDGE, above the cards and their row. */
+.app:has(.deploybar--placing) .deploybar__over .nudgebtn {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  translate: none;
+  z-index: auto;
+  width: calc(2 * max(44px, var(--dock-slot)) + var(--dock-gap));
+  min-width: 0;
+  height: var(--dock-row, 44px);
+  margin-right: auto;
+  pointer-events: auto;
+}
+.app .touchpad.touchpad--nudge.touchpad--place {
+  left: calc(50% - var(--place-w) / 2);
+  right: auto;
+  bottom: calc(var(--place-bottom) + var(--place-h) + 6px + var(--dock-row, 44px) + 8px);
+  translate: var(--hud-skew, 0px) 0;
+  z-index: 121;
+}
 /* HIDE and CANCEL stacked in a column on the right, the whole height (owner: "an alternate layout with hide and cancel
    buttons vertical on the right side would work nicely"): the row they had is the height the panel gave up. The name,
    the status line and the cards keep the left. HOSAKA's ask stacks the same way.

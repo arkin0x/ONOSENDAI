@@ -49,6 +49,14 @@ export function cursorMoveKeys(hint: (letter: string, arrow: string) => string, 
   ]
 }
 
+/**
+ * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, R, F and C fly with it shut and step with it open
+ * (hooks/useKeyboard.ts): up and down are R and F (owner, 2026-12-11; 2026-12-15: "R/F already do up/down"; C steps
+ * down too), FAR and NEAR W and S. Space holds HOP HERE there. VIEW's NUDGE (hud/TouchControls.tsx) and the placing
+ * cards' (hud/PlaceNudge.tsx) print the same.
+ */
+export const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
+
 /** The six in NUDGE's places in VIEW past the tour (owner, 2026-12-11, the swap): up, FAR, down over left, NEAR, right. */
 const SWAPPED: readonly MoveName[] = ['up', 'away', 'down', 'left', 'toward', 'right']
 

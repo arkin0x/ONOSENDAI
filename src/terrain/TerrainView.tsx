@@ -117,6 +117,7 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
+import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
@@ -1270,7 +1271,9 @@ export function terrainKeys(on: EventTarget): () => void {
     // down (hooks/useKeyboard.ts). On the tour's TERRAIN steps too: SMASH has one key. RECORD is its button only.
     if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
-    if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
+    // With NUDGE open over the cards, E only zooms (owner, 2026-12-15: "if the nudge panel is open, E should only reduce
+    // zoom, not activate PLACE"), and MAIN stays at 2^0: nothing is placed or sent (hud/PlaceNudge.tsx).
+    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null } }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {

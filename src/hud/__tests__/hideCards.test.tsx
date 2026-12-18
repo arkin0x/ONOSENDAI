@@ -49,6 +49,9 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
   watchAuthor: vi.fn(() => () => {}),
 }))
 // A portal build's PORTAL card, when a test asks for one (SELECT); the real cards otherwise.
+// The one placing layout, or the old dock (a short screen on its side): terrain/placingLayout.ts.
+const dock = vi.hoisted(() => ({ old: false }))
+vi.mock('../../terrain/placingLayout', () => ({ usePlacingLayout: () => !dock.old }))
 const portal = vi.hoisted(() => ({ on: false }))
 vi.mock('../deploy/portalCards', async (orig) => {
   const real = await orig<typeof import('../deploy/portalCards')>()
@@ -276,15 +279,20 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
-  it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
+  it('the − key prints E only where E zooms: on the old dock, never in the one placing layout, where E is HIDE (review of #1348)', () => {
     setFingerInput(false)
     lineUp()
     const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
-    expect(hint()).toBe('E')
-    useHotbarReturn.setState({ on: true })
+    // The one placing layout, whatever lined it up: E presses HIDE, so the − prints none.
+    expect(hint()).toBeUndefined()
+    dock.old = true
     try {
+      // The old dock (a short screen on its side): E zooms, and says so; from the hotbar, E is HIDE again.
+      expect(hint()).toBe('E')
+      useHotbarReturn.setState({ on: true })
       expect(hint()).toBeUndefined()
     } finally {
+      dock.old = false
       useHotbarReturn.setState({ on: false, terrainFrom: null })
     }
   })

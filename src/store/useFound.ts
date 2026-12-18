@@ -39,9 +39,12 @@ const RESEEN_SECONDS = 6 * 60 * 60
  * Deletions are asked about this many kept bags in one request (their
  * addresses, then their ids). One request naming every bag kept was refused
  * by the canonical relay past a few thousand ("could not query events",
- * 2026-12-18), so a long list pruned nothing at all.
+ * 2026-12-18), so a long list pruned nothing at all. 250, not 500: a REQ is
+ * one websocket frame, and strfry's default frame limit is 128 KB; 500
+ * addresses of 500 different authors (each address ~140 bytes, each author
+ * 66 more) come to about 102 KB, too near it, while 250 stay near 51 KB.
  */
-export const DELETION_BAGS_PER_ASK = 500
+export const DELETION_BAGS_PER_ASK = 250
 /** How many of those requests are out at once. */
 export const DELETION_ASKS_AT_ONCE = 3
 

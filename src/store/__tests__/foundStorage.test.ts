@@ -162,7 +162,7 @@ describe('what is dropped', () => {
 })
 
 describe('deletions asked about on load, in pieces', () => {
-  it('2,600 kept bags go out as 6 requests of at most 500 addresses, never more than 3 at once', async () => {
+  it('2,600 kept bags go out as 11 requests of at most 250 addresses, never more than 3 at once', async () => {
     const b = await boot()
     const list = Array.from({ length: 2_600 }, (_, i) => {
       const pubkey = (i % 7).toString(16).padStart(2, '0').repeat(32)
@@ -184,28 +184,42 @@ describe('deletions asked about on load, in pieces', () => {
       return []
     }
     await b.found.pruneDeletionsForTests(ME, list)
-    expect(byAddress).toHaveLength(6)
-    expect(byId).toHaveLength(6)
-    expect(Math.max(...byAddress.map((a) => a.length))).toBeLessThanOrEqual(500)
+    expect(byAddress).toHaveLength(11)
+    expect(byId).toHaveLength(11)
+    expect(Math.max(...byAddress.map((a) => a.length))).toBeLessThanOrEqual(250)
+    expect(Math.max(...byId.map((a) => a.length))).toBeLessThanOrEqual(250)
     expect(new Set(byAddress.flat()).size).toBe(2_600)
     expect(new Set(byId.flat()).size).toBe(2_600)
     expect(most).toBeGreaterThan(1)
     expect(most).toBeLessThanOrEqual(3)
   })
 
-  it('a request that fails drops nothing of its own, and the others still prune', async () => {
+  /**
+   * A kept bag the relays deleted, behind 500 bags of another author whose
+   * requests fail: those go out first (sorted by author) and drop nothing,
+   * and the batch holding the deleted bag still prunes it.
+   */
+  async function failedBatches(fail: (filter: { authors: string[] }) => NostrEvent[]): Promise<number> {
     const a = await boot()
     const outer = await bagOf('deleted elsewhere')
     await find(a.cache, a.found, outer)
     const deletion = finalizeEvent({ kind: 5, created_at: 300, tags: [['e', outer.id]], content: '' }, hider)
-    const fake = Array.from({ length: 1_000 }, (_, i) => ({ rowKey: `x${i}`, outer: { id: i.toString(16).padStart(64, 'a'), pubkey: '00'.repeat(32), kind: 33330, created_at: 1, tags: [['d', String(i)]], content: '', sig: '' } }) as never)
+    const fake = Array.from({ length: 500 }, (_, i) => ({ rowKey: `x${i}`, outer: { id: i.toString(16).padStart(64, 'a'), pubkey: '00'.repeat(32), kind: 33330, created_at: 1, tags: [['d', String(i)]], content: '', sig: '' } }) as never)
     relayAnswers = (f) => {
       const filter = f as { authors: string[]; '#e'?: string[] }
-      if (filter.authors.includes('00'.repeat(32))) throw new Error('could not query events')
+      if (filter.authors.includes('00'.repeat(32))) return fail(filter)
       return filter['#e']?.includes(outer.id) ? [deletion] : []
     }
     await a.found.pruneDeletionsForTests(ME, [...a.found.loadedRows(), ...fake])
-    expect(a.found.loadedRows()).toHaveLength(0)
+    return a.found.loadedRows().length
+  }
+
+  it('a request no relay answers (an empty answer, as lib/relay query gives) drops nothing of its own, and the others still prune', async () => {
+    expect(await failedBatches(() => [])).toBe(0)
+  })
+
+  it('so does a request that throws', async () => {
+    expect(await failedBatches(() => { throw new Error('could not query events') })).toBe(0)
   })
 })
 

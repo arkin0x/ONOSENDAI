@@ -226,6 +226,20 @@ describe('a bag its hider retracted, on a relay that dropped it', () => {
     expect(heard).toContainEqual(retraction)
   })
 
+  it('a row whose bag is newer than an older retraction of its address stays drawn, not marked gone', async () => {
+    await hide('hidden again since')
+    const row = useShards.getState().mine[0]
+    expect(row.bagAt).toBeDefined()
+    const me = useCyberspace.getState().identity.pubkey
+    // A retraction of this address from before the bag that holds the row now (a DELETE, then hidden here again).
+    const older = await useCyberspace.getState().signEvent({ kind: 5, created_at: row.bagAt! - 10, content: '', tags: [['a', `${HIDDEN_KIND}:${me}:${row.lookupId}`], ['k', String(HIDDEN_KIND)]] })
+    // The relay holds only that retraction: the newer bag is not in its answer.
+    relayHolds = [older as never]
+    await useShards.getState().rescan(row.lookupId, row.keyHex)
+    expect(drawn()).toEqual(['hidden again since'])
+    expect(useShards.getState().mine.map((d) => [d.text, d.goneFrom])).toEqual([['hidden again since', undefined]])
+  })
+
   it('silence removes nothing: no bag and no deletion leaves the row and the find', async () => {
     await hide('still here')
     const bag = bags().at(-1)!

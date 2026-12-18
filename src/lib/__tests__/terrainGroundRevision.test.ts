@@ -1,9 +1,10 @@
 /**
  * terrainGroundRevision.test.ts - the ground's revisions (DECK-0009 §3.9,
  * §3.10, §5.4, §7.5; cyberspace master f4d553f, #128), against the DECK's
- * own vectors (fixtures/deck0009-blocks-vectors.json: the ground revision 4
- * spec branch's decks/blocks-vectors.json byte for byte, whose revision 2
- * and 3 sections are master's unchanged):
+ * own vectors (fixtures/deck0009-blocks-vectors.json: the ground revision 5
+ * spec branch's decks/blocks-vectors.json byte for byte, whose revision 2,
+ * 3 and 4 sections are master's unchanged; revision 5's own tests are in
+ * terrainRevision5.test.ts):
  *
  * - revision 2 is frozen: every revision 2 chunk of the file, byte for byte;
  * - revision 3: its feature table and its five chunks, each with its revision
@@ -114,9 +115,9 @@ describe('revision 3 (DECK-0009 §3.9, the owner\'s option B)', () => {
   })
 
   it('is refused for a revision this client does not make', () => {
-    expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 5 as never)).toThrow()
+    expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 6 as never)).toThrow()
     expect(() => generate({ x: 0n, y: 0n, z: 0n, plane: 0 }, null, 1 as never)).toThrow()
-    expect([1, 2, 3, 4, 5, '3', '4', null].map(isGroundRevision)).toEqual([false, true, true, true, false, false, false, false])
+    expect([1, 2, 3, 4, 5, 6, '3', '4', '5', null].map(isGroundRevision)).toEqual([false, true, true, true, true, false, false, false, false, false])
   })
 })
 
@@ -164,7 +165,7 @@ describe('revision 4 (DECK-0009 §3.9: the doubling curve, and hardness at eithe
 
   it('a surveyed plane naming revision 4 is read by this release, never set aside; a revision it does not make still is', () => {
     expect(planeGroundRevision({ survey: true, ground: 4 })).toBe(4)
-    expect(planeGroundRevision({ survey: true, ground: 5 })).toBeNull()
+    expect(planeGroundRevision({ survey: true, ground: 6 })).toBeNull()
     const b = base(M.revision_4.chunks.find((v) => v.name === 'low-two')!)
     const g4 = generate(b, null, 4).blocks
     const cur = g4.slice()
@@ -331,7 +332,7 @@ describe('your own layers on the device (layer.ts)', () => {
 })
 
 describe('the write revision (§3.10: read a release before writing)', () => {
-  it('is 4 now (release 2: revision 4 was read a release first, #1172); the flip is GROUND_WRITE_REVISION alone', () => {
+  it('is 4 now (release 2 of revision 4; revision 5 is read but not yet written); the flip is GROUND_WRITE_REVISION alone', () => {
     expect(GROUND_WRITE_REVISION).toBe(4)
     expect(groundWriteRevision()).toBe(4)
     setGroundWriteRevisionForTests(2)
@@ -341,7 +342,7 @@ describe('the write revision (§3.10: read a release before writing)', () => {
   })
 
   it('a stored row without a revision is revision 2', () => {
-    expect([undefined, null, 1, 2, 3, 4, 5, '3', 0].map(storedRevision)).toEqual([2, 2, null, 2, 3, 4, null, null, null])
+    expect([undefined, null, 1, 2, 3, 4, 5, 6, '3', 0].map(storedRevision)).toEqual([2, 2, null, 2, 3, 4, 5, null, null, null])
   })
 })
 

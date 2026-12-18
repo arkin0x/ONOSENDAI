@@ -395,12 +395,14 @@ useTerrain.subscribe((s, prev) => {
   })
 })
 
-// The same under VIEW's cards from its hotbar, which stays up under them (terrain/TerrainDock.tsx useViewBag; owner,
-// 2026-12-09): what was lined up goes, and a typed thing now in hand is lined up at the same cursor; a block ends the
-// placement, VIEW staying where it is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand,
-// leaves it as it is (above). Never while it is being sent.
+// The same under VIEW's cards, whose hotbar stays up under them (terrain/TerrainDock.tsx useViewBag; owner, 2026-12-09),
+// whatever lined them up, as over MAIN (owner, 2026-12-18: "PLACE should be the same for all things"): what was lined up
+// goes, and a typed thing now in hand is lined up at the same cursor; a block ends the placement, VIEW staying where it
+// is (backFromPlacing). An empty slot chosen, or the piece lined up back in hand, leaves it as it is (above). Never while
+// it is being sent.
 useTerrain.subscribe((s, prev) => {
-  if (s.inventory === prev.inventory || !useHotbarReturn.getState().on || !useBuilder.getState().active || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
+  const b = useBuilder.getState()
+  if (s.inventory === prev.inventory || !b.active || !(useHotbarReturn.getState().on || b.quiet) || placeCrossing() || inHandKey(s.inventory) === inHandKey(prev.inventory)) return
   const sh = useShards.getState()
   if (sh.pending === null || sh.deployStatus === 'working' || stillLinedUp(s.inventory)) return
   sh.cancelDeploy()
@@ -416,12 +418,13 @@ function stillLinedUp(inv: Inventory): boolean {
 }
 
 /**
- * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session from its hotbar (which keeps its
- * hotbar under them: terrain/TerrainDock.tsx useViewBag), or the GO/VIEW toggle between the two.
+ * Whether the placing cards are up over a hotbar: over MAIN, or VIEW's placing session, whatever lined it up (which
+ * keeps its hotbar under them: terrain/TerrainDock.tsx useViewBag), or the GO/VIEW toggle between the two.
  */
 export function placingOverBar(): boolean {
   if (useShards.getState().pending === null) return false
-  return placeCrossing() || mainPlacing() || (useHotbarReturn.getState().on && useBuilder.getState().active)
+  const b = useBuilder.getState()
+  return placeCrossing() || mainPlacing() || (b.active && (b.quiet || useHotbarReturn.getState().on))
 }
 
 /** placingOverBar, for a component. */
@@ -430,8 +433,9 @@ export function usePlacingOverBar(): boolean {
   const overMain = useCyberspace(mainPlacing)
   const fromBar = useHotbarReturn((r) => r.on)
   const session = useBuilder((b) => b.active)
+  const quiet = useBuilder((b) => b.quiet)
   const crossing = usePlaceCrossing((c) => c.on)
-  return lined && (crossing || overMain || (fromBar && session))
+  return lined && (crossing || overMain || (session && (quiet || fromBar)))
 }
 
 /**

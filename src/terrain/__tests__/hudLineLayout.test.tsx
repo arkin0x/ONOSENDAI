@@ -25,11 +25,11 @@ vi.hoisted(() => {
   ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
-// The old dock only where the app keeps it: a short screen on its side (terrain/TerrainDock.tsx usePlacingLayout,
+// The old dock only where the app keeps it: a short screen on its side (terrain/placingLayout.ts usePlacingLayout,
 // '(max-height: 522px) and (orientation: landscape)'). The server cannot ask the screen, so each scene is drawn twice,
 // with the one placing layout and with the old dock, and a sideways size is given the old dock's markup.
 const dock = vi.hoisted(() => ({ old: false }))
-vi.mock('../TerrainDock', async (o) => ({ ...(await o<typeof import('../TerrainDock')>()), usePlacingLayout: () => !dock.old }))
+vi.mock('../placingLayout', () => ({ usePlacingLayout: () => !dock.old }))
 const sideways = (w: number, h: number): boolean => h <= 522 && w > h
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 // Nothing here may reach a relay.

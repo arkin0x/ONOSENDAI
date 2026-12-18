@@ -274,9 +274,11 @@ const menuButton = (terrainOn: boolean): string => renderToString(createElement(
 
 describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO and VIEW', () => {
   const screens: Array<{ w: number; h: number; touch: boolean }> = [{ w: 858, h: 772, touch: false }, { w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }]
-  for (const where of ['main', 'viewBar'] as const) {
+  // VIEW placing from its hotbar, and from anywhere else (the bag, MAKE, a composer, MOVE: owner, 2026-12-18: "PLACE
+  // should be the same for all things").
+  for (const where of ['main', 'viewBar', 'view'] as const) {
     for (const { w, h, touch } of screens) {
-      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: BAG and GO/VIEW on top, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
+      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: NUDGE top left, BAG and GO/VIEW top right, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
@@ -296,6 +298,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
             bar: box(bar)!,
             over: box(document.querySelector('.deploybar__over')),
             bag: box(document.querySelector('.deploybar__over .terraindock__btn--bag')),
+            nudge: box(document.querySelector('.deploybar__over .nudgebtn')),
+            viewNudge: [...document.querySelectorAll('.nudgebtn')].filter((e) => !e.closest('.deploybar__over')).map((e) => box(e)!.shown).some(Boolean),
+            hotbar: [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((e) => box(e)!).filter((b) => b.shown).length,
             toggle: box(document.querySelector('.deploybar__over .terraindock__btn--view')),
             hide: box(bar.querySelector('.deploybar__deploy'))!,
             cancel: box(bar.querySelector('.deploybar__cancel'))!,
@@ -319,6 +324,16 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         expect(m.over!.b, 'over the cards').toBeLessThanOrEqual(m.bar.t + 1)
         expect(Math.abs(m.over!.r - m.bar.r), 'right-aligned with the cards').toBeLessThanOrEqual(2)
         expect(m.bag!.r, 'BAG left of the toggle').toBeLessThanOrEqual(m.toggle!.l + 0.5)
+        // NUDGE at the top left, VIEW's own yellow button (owner, 2026-12-18: "This nudge button needs to be on the top
+        // left of the place panel in any place mode/for any place item"), on the row over the cards; VIEW's own NUDGE
+        // over its hotbar gone meanwhile.
+        expect(m.nudge?.shown, 'the cards\' NUDGE').toBe(true)
+        expect(Math.abs(m.nudge!.l - m.bar.l), 'NUDGE at the cards\' left').toBeLessThanOrEqual(2)
+        expect(Math.abs(m.nudge!.t - m.toggle!.t), 'NUDGE on the toggle\'s row').toBeLessThanOrEqual(0.5)
+        expect(m.nudge!.r, 'NUDGE left of BAG').toBeLessThanOrEqual(m.bag!.l + 0.5)
+        expect(m.viewNudge, 'VIEW\'s own NUDGE gone').toBe(false)
+        // The hotbar under the cards, wherever the placement came from.
+        expect(m.hotbar, 'the hotbar under the cards').toBe(9)
         // HIDE over CANCEL in the column right of the cards, never a row across their top.
         expect(m.hide.l, 'HIDE right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
         expect(m.cancel.l, 'CANCEL right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)

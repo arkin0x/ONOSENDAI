@@ -136,7 +136,8 @@ import { useHotbarReturn } from '../store/hotbarPlace'
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
-import { placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { placeToggleOff, placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { PlaceNudgeButton, PlaceNudgePad } from './PlaceNudge'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { PersonEllipse } from './ui/PersonEllipse'
@@ -195,22 +196,28 @@ export function deployBarClass(pad: boolean, main = false): string {
 }
 
 /**
- * Over the cards' top right while placing from MAIN or VIEW's hotbar, on every screen but a short one on its side (owner, 2026-12-09: "lets
- * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
- * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
- * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
+ * Over the cards while placing anything, in GO and in VIEW, on every screen but a short one on its side (owner,
+ * 2026-12-09: "lets eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top
+ * right-aligned above the hide panel ... the bag button [can] go left of the VIEW toggle button"; 2026-12-18: "This nudge
+ * button needs to be on the top left of the place panel in any place mode/for any place item"): NUDGE at the left
+ * (hud/PlaceNudge.tsx), BAG, then VIEW at the right, lit in VIEW, which takes what is lined up across
+ * (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
  */
 function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
   // Read on every render of the bar, which re-renders with what is lined up and how it is going.
   const way = placeToggleWay()
+  const off = placeToggleOff()
   return (
-    <div className="deploybar__over" role="toolbar" aria-label="Bag and view">
+    <>
+    <PlaceNudgePad inView={inView} />
+    <div className="deploybar__over" role="toolbar" aria-label="Nudge, bag and view">
+      <PlaceNudgeButton />
       <DockBag />
       <button
         type="button"
         className={`terraindock__btn terraindock__btn--view chamfered${inView ? ' is-on' : ' terraindock__btn--go'}`}
         disabled={way === null}
-        title={way === 'view' ? 'View: the same piece, where you aimed' : way === 'go' ? 'Back to GO: the same piece, at your crosshair' : 'Place or cancel what is lined up first'}
+        title={way === 'view' ? 'View: the same piece, where you aimed' : way === 'go' ? 'Back to GO: the same piece, where it stands' : off ?? 'View'}
         aria-label={inView ? 'Back to GO' : 'View'}
         aria-pressed={inView}
         {...noCallout}
@@ -223,6 +230,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
         <span className="terraindock__word">{inView ? 'VIEW' : 'GO'}</span>
       </button>
     </div>
+    </>
   )
 }
 
@@ -233,7 +241,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
  */
 export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
   useEffect(() => {
-    if (!on || typeof window === 'undefined') return
+    if (!on || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     const down = (ev: KeyboardEvent): void => {
       if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
       const t = ev.target as HTMLElement | null
@@ -846,15 +854,21 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
-  // One layout for placing in MAIN and in VIEW on every screen, a desktop with a mouse too (PlacingTop; styles.css "One
-  // placing layout"), but a short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
+  // One layout for placing anything, in MAIN and in VIEW, on every screen, a desktop with a mouse too (PlacingTop;
+  // styles.css "One placing layout"; owner, 2026-12-18: "PLACE should be the same for all things"): over MAIN, VIEW's
+  // placing session whatever lined it up (the hotbar, the bag, MAKE, a composer, the workshop, MOVE, EDIT, ADD, an aim
+  // into a chest), and the toggle's crossing between them. A short screen on its side keeps the old dock clear of the
+  // crosshair (terrain/placingLayout.ts usePlacingLayout), and the teaching list's BUILD mode keeps its own.
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
-  const placingLayout = layoutFits && (overMain || fromHotbar || crossing)
+  const placingLayout = layoutFits && (overMain || fromHotbar || quietSession || crossing)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
-  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
-  const placeKey = overMain || fromHotbar
-  usePlaceKey(fromHotbar && !overMain, mainRef)
+  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so; and in any
+  // VIEW placing session in the one layout, whatever lined it up (owner, 2026-12-18: "PLACE should be the same for all
+  // things").
+  const viewPlaceKey = fromHotbar || (quietSession && placingLayout)
+  const placeKey = overMain || viewPlaceKey
+  usePlaceKey(viewPlaceKey && !overMain, mainRef)
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.

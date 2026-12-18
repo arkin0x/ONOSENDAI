@@ -19,3 +19,15 @@ export function toggleNudge(): void {
 export function shutNudge(): void {
   if (useNudge.getState().open) useNudge.setState({ open: false })
 }
+
+/**
+ * Whether a click on NUDGE is the end of the press that already toggled it
+ * (`pressId`, that press's pointer, or null for none): after a press, the
+ * same pointer, or any pointer's click (detail over 0: iOS Safari's click
+ * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
+ * or a screen reader's click (detail 0) is its own.
+ */
+export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
+  if (pressId === null) return false
+  return click.pointerId === pressId || detail > 0
+}

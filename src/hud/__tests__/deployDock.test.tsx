@@ -83,12 +83,13 @@ describe('the dock rules', () => {
 })
 
 describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
-  it('E presses the main button, with its E printed, whether the cards came up over MAIN or from PLACE HERE in VIEW', () => {
-    expect(BAR).toContain('const placeKey = overMain || fromHotbar')
+  it('E presses the main button, with its E printed, whether the cards came up over MAIN, from PLACE HERE in VIEW, or any VIEW placing session in the one layout', () => {
+    expect(BAR).toContain('const viewPlaceKey = fromHotbar || (quietSession && placingLayout)')
+    expect(BAR).toContain('const placeKey = overMain || viewPlaceKey')
     expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
     expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
-    // VIEW's own E (zoom) gives way only while a hotbar placement is up; over MAIN, MAIN's E already presses it.
-    expect(BAR).toContain('usePlaceKey(fromHotbar && !overMain, mainRef)')
+    // VIEW's own E (zoom) gives way only while a placement is up in VIEW; over MAIN, MAIN's E already presses it.
+    expect(BAR).toContain('usePlaceKey(viewPlaceKey && !overMain, mainRef)')
     expect(BAR).toMatch(/window\.addEventListener\('keydown', down, true\)/)
   })
 

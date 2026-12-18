@@ -114,6 +114,7 @@
  */
 
 import { create } from 'zustand'
+import { placeCrossing } from './placeCrossing'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
@@ -742,9 +743,11 @@ export function addToRoom(eventId: string): void {
   useShards.setState({ deployInto: height })
 }
 
-// ADD's height lasts as long as the BUILD it started.
+// ADD's height lasts as long as the BUILD it started. Not ended by the GO/VIEW toggle over the cards
+// (store/placeToggle.ts): the session stands down for GO, but the placement goes on over MAIN, its height with it, which
+// MAIN keeps as it keeps a door's room (hud/BagMake.tsx).
 useBuilder.subscribe((s, prev) => {
-  if (prev.active && !s.active && useShards.getState().deployInto !== null) useShards.setState({ deployInto: null })
+  if (prev.active && !s.active && !placeCrossing() && useShards.getState().deployInto !== null) useShards.setState({ deployInto: null })
 })
 
 // BUILD mode ending takes STEP with it, whatever is still lined up: a hide

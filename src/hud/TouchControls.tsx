@@ -100,7 +100,7 @@ import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
 import { DockBag, DockPinned, useViewBag } from '../terrain/TerrainDock'
-import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { nudgeOwnClick, shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
@@ -124,7 +124,7 @@ import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
 import { DEFAULT_MODES, MAIN_VIEW_MODES, customModesApply, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
-import { cursorMoveKeys } from './cursorMoves'
+import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
@@ -173,12 +173,6 @@ export function padKeyReveal(cell: string): RevealId {
   return cell === 'zoomout' || cell === 'zoomin' ? 'pad.zoom' : 'pad.arrows'
 }
 
-/**
- * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, R, F and C fly with it shut and step with it open
- * (hooks/useKeyboard.ts): up and down are R and F (owner, 2026-12-11; 2026-12-15: "R/F already do up/down"; C steps
- * down too), FAR and NEAR W and S. Space holds HOP HERE there.
- */
-const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
 
 /** One key of the pad: the grid cell it stands in, what it shows, and what a press does. */
 export interface PadKey {
@@ -343,17 +337,8 @@ function liftOnPage(pointerId: number): void {
 /** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
 const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
 
-/**
- * Whether a click on NUDGE is the end of the press that already toggled it
- * (`pressId`, that press's pointer, or null for none): after a press, the
- * same pointer, or any pointer's click (detail over 0: iOS Safari's click
- * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
- * or a screen reader's click (detail 0) is its own.
- */
-export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
-  if (pressId === null) return false
-  return click.pointerId === pressId || detail > 0
-}
+/** Whether a click on NUDGE is the end of the press that already toggled it (store/nudge.ts, shared with the cards' NUDGE). */
+export { nudgeOwnClick }
 
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
@@ -449,12 +434,14 @@ export function TouchControls(): JSX.Element {
   const nudgeOpen = useNudge((n) => n.open)
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
-  // While placing, the MOVE card holds the six arrows (hud/DeployBar.tsx; owner, 2026-12-05: "then we can get rid of the
-  // NUDGE button altogether during hide"), so NUDGE, its pad and SCAN's visor stand down until the cards close.
+  // While placing, NUDGE is the cards' own, at their top left (hud/PlaceNudge.tsx; owner, 2026-12-18: "This nudge button
+  // needs to be on the top left of the place panel in any place mode"), so VIEW's NUDGE over the hotbar, its pad and
+  // SCAN's visor stand down until the cards close.
   const cardsUp = placing && deploying
   const placingOverMain = useCyberspace(mainPlacing)
   const nudgeShown = viewDock && !cardsUp
-  useEffect(() => { if (!nudgeShown) shutNudge() }, [nudgeShown])
+  // While the cards are up NUDGE is theirs (hud/PlaceNudge.tsx), open or shut across GO and VIEW, shut when they close.
+  useEffect(() => { if (!nudgeShown && !deploying) shutNudge() }, [nudgeShown, deploying])
   // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
   const plated = viewDock
   const cham = plated ? ' chamfered' : ''

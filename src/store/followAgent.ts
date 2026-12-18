@@ -16,15 +16,20 @@
  * confirmations?", then "we always always check onosendai's relay, but we
  * shouldnt depend on damus, nos or primal". So:
  *
- * - Read: ONOSENDAI's relay, always, then the write relays its 10002 names
- *   (NIP-65). The general relays (FALLBACK_RELAYS) only when no 10002 names a
- *   write relay, or when nothing found a list while this session knows you
- *   follow people. No relay is required: the newest kind 3 any of them sent,
- *   beside the one this device last published, is the one edited.
- * - Refused only when no relay answered at all (each is asked once more
- *   first), or when no list was found though this session has read that you
- *   follow people (lib/contacts.ts heldFollows): a list made from nothing
- *   then would wipe them. A relay that answered with no list is a new person.
+ * - Read, best effort, every relay asked together and none waited on past
+ *   its own FETCH_MS: ONOSENDAI's relay, the general relays
+ *   (FALLBACK_RELAYS), the configured ones, then the write relays a 10002
+ *   names (NIP-65). Not one is required. The newest kind 3 any of them sent,
+ *   or the one this device last published, is the one edited: reading the
+ *   general relays protects a newer list that lives only there.
+ * - Refused when no relay answered at all (the ones that did not answer, not
+ *   those that refused, asked once more first). A new list (no list found) is
+ *   made only when a general relay or a write relay answered with none:
+ *   ONOSENDAI's relay (and any cyberspace relay) holds only the lists this
+ *   app published, so its "none" alone says nothing, and a list made on it
+ *   would wipe every follow. Nor
+ *   when this session has read that you follow people (lib/contacts.ts
+ *   heldFollows). Either way: "Your follow list did not load."
  * - Publish: ONOSENDAI's relay and the write relays, or the general relays
  *   when there are none. One OK is done.
  * - Both are a person's tap (relay.ts `deliberate`): a relay that wants a
@@ -46,7 +51,7 @@ import { heldFollows, parseContacts } from '../lib/contacts'
 import { RELAY_LIST_KIND } from '../lib/inbox'
 import { writeRelaysOf } from '../lib/muteList'
 import { normalizeURL } from 'nostr-tools/utils'
-import { CYBERSPACE_RELAY, publishMany, queryEachAt, type PublishResult } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishMany, queryEachAt, relaySet, type PublishResult } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 
 export const CONTACTS_KIND = 3
@@ -56,8 +61,10 @@ export const FETCH_MS = 12_000
 const SIGN_PATIENCE_MS = 120_000
 
 /**
- * ACTIVATE's own general relays, asked only when no 10002 names a write relay (the owner, 2026-12-18: "we shouldnt
- * depend on damus, nos or primal"). Never required. Not lib/contacts.ts GENERAL_RELAYS, which the rest of the app reads.
+ * ACTIVATE's own general relays: always read, never required, and written to only when no 10002 names a write relay
+ * (the owner, 2026-12-18: "we shouldnt depend on damus, nos or primal"; "we need to make a best effort to protect
+ * their follow list but not make the feature hinge on a single faulty relay"). Not lib/contacts.ts GENERAL_RELAYS,
+ * which the rest of the app reads.
  */
 export const FALLBACK_RELAYS: readonly string[] = ['wss://relay.primal.net', 'wss://relay.damus.io', 'wss://nos.lol']
 
@@ -112,6 +119,8 @@ export interface FollowDeps {
   publish: (event: NostrEvent, to: string[]) => Promise<PublishResult>
   /** The pubkeys this session has read that `pubkey` follows, if any read landed (lib/contacts.ts heldFollows). */
   held: (pubkey: string) => readonly string[] | undefined
+  /** The relays configured in this app (relay.ts relaySet): read too. */
+  configured: () => string[]
   sign: (template: EventTemplate) => Promise<NostrEvent>
   self: () => string
   now: () => number
@@ -143,6 +152,7 @@ const liveDeps: FollowDeps = {
   fetch: (pubkey, relays) => queryEachAt(relays, { kinds: [CONTACTS_KIND, RELAY_LIST_KIND], authors: [pubkey] }, FETCH_MS, { evenHung: true, perRelay: true, deliberate: true }),
   publish: (event, to) => publishMany(to, event, undefined, { deliberate: true }),
   held: (pubkey) => heldFollows(pubkey),
+  configured: () => relaySet(),
   sign: (template) => useCyberspace.getState().signEvent(template, SIGN_PATIENCE_MS),
   self: () => useCyberspace.getState().identity.pubkey,
   now: () => Math.floor(Date.now() / 1000),
@@ -184,10 +194,10 @@ const OUT_OF_TIME = 'out of time'
 const answered = (a: RelayAnswer): boolean => a.outcome === 'answered'
 
 /**
- * Every relay's answer, best effort: ONOSENDAI's relay, then the write relays its 10002 names (and those a newer 10002
- * on them names, round after round, at most WRITE_ROUNDS), then the general relays when no write relay is known or no
- * list was found while this session knows of follows. With no answer at all, every relay is asked once more. All
- * within FETCH_TOTAL_MS.
+ * Every relay's answer, best effort: ONOSENDAI's relay, the general relays and the configured ones together, then the
+ * write relays a 10002 names (and those a newer 10002 on them names, round after round, at most WRITE_ROUNDS). With
+ * no answer at all, the relays that did not answer (not those that refused: no second wave of sign-in prompts in one
+ * tap) are asked once more. All within FETCH_TOTAL_MS.
  */
 async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRelays: string[] }> {
   const endAt = deps.clock() + FETCH_TOTAL_MS
@@ -213,15 +223,11 @@ async function fetchAll(me: string): Promise<{ answers: RelayAnswer[]; writeRela
       if (answers.length === before) return
     }
   }
-  const listFound = (): boolean => !!lastPublished.get(me) || answers.some((a) => a.events.some((e) => e.kind === CONTACTS_KIND && e.pubkey === me))
-  await askNew([CYBERSPACE_RELAY])
+  await askNew([CYBERSPACE_RELAY, ...FALLBACK_RELAYS, ...deps.configured()])
   await askWriteRelays()
-  if (writeRelaysIn(answers, me).length === 0 || (!listFound() && (deps.held(me)?.length ?? 0) > 0)) {
-    await askNew(FALLBACK_RELAYS)
-    await askWriteRelays()
-  }
   if (!answers.some(answered)) {
-    answers = laterAnswers(answers, await ask(answers.map((a) => a.url)))
+    const silent = answers.filter((a) => a.outcome === 'unreachable').map((a) => a.url)
+    if (silent.length > 0) answers = laterAnswers(answers, await ask(silent))
     await askWriteRelays()
   }
   return { answers, writeRelays: writeRelaysIn(answers, me) }
@@ -245,8 +251,15 @@ export async function activateAgent(input: string): Promise<{ ok: true; pubkey: 
     // Every event heard, and the list this device last published, so the newest list is the one edited.
     const kept = lastPublished.get(me)
     const prev = newestContacts([...fetched.answers.flatMap((a) => a.events), ...(kept ? [kept] : [])], me)
-    // No list anywhere asked, though this session read that you follow people: one made from nothing would wipe them.
-    if (!prev && (deps.held(me)?.length ?? 0) > 0) return { ok: false, error: ACTIVATE_WORDS.notLoaded }
+    // No list found: a new one only on the word of a general relay or a write relay (where other clients keep follow
+    // lists), never ONOSENDAI's or another cyberspace relay's alone (they hold only the lists this app published), and
+    // never while this session has read that you follow people. One made from nothing would wipe them.
+    if (!prev) {
+      const canonical = norm(CYBERSPACE_RELAY)
+      const listsLive = new Set([...FALLBACK_RELAYS, ...fetched.writeRelays].map(norm).filter((u) => u !== canonical))
+      const elsewhere = fetched.answers.some((a) => answered(a) && listsLive.has(norm(a.url)))
+      if (!elsewhere || (deps.held(me)?.length ?? 0) > 0) return { ok: false, error: ACTIVATE_WORDS.notLoaded }
+    }
     // Where it goes, fixed now, before the signer: ONOSENDAI's relay always, and the write relays, or the general
     // relays when there are none.
     const to = once([CYBERSPACE_RELAY, ...(fetched.writeRelays.length > 0 ? fetched.writeRelays : FALLBACK_RELAYS)])

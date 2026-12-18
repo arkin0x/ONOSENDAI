@@ -48,7 +48,7 @@ let held: readonly string[] | undefined
  * A world of relays: `relays` by url (any not listed never answers), `accepts` the relays that OK a publish
  * (all that answer reads, by default), `tick` ms the clock moves per asking.
  */
-function world(relays: Record<string, Relay>, opts: { accepts?: string[]; tick?: number } = {}): void {
+function world(relays: Record<string, Relay>, opts: { accepts?: string[]; tick?: number; configured?: string[] } = {}): void {
   const byUrl = new Map(Object.entries(relays).map(([u, r]) => [N(u), r]))
   let t = 1_000_000
   setFollowDeps({
@@ -71,6 +71,7 @@ function world(relays: Record<string, Relay>, opts: { accepts?: string[]; tick?:
       return ok.length > 0 ? { ok: true, accepted: ok } : { ok: false, reason: 'no relay accepted it' }
     },
     held: () => held,
+    configured: () => opts.configured ?? [],
     sign: (tpl) => me.signEvent(tpl),
     self: () => me.pubkey,
     now: () => 2_000_000_000,
@@ -203,7 +204,7 @@ describe('ACTIVATE never depends on one relay (the owner, 2026-12-18)', () => {
     world({ [DEFAULT_RELAY]: 'dead', ...general('dead') })
     expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.noAnswer })
     expect(ACTIVATE_WORDS.noAnswer).toBe('No relay answered. Check your connection and try again.')
-    // Every relay asked once more before it gives up.
+    // Every relay that did not answer is asked once more before it gives up.
     expect(asked.filter((u) => u === ONO)).toHaveLength(2)
     expect(published).toEqual([])
     // Relays that only refused are no answer either.
@@ -261,14 +262,33 @@ describe('where ACTIVATE reads and writes (the owner, 2026-12-18)', () => {
     expect(sentTo[0]).toContain(N(W))
   })
 
-  it('with a 10002 present, damus, nos and primal are neither asked nor written to', async () => {
+  it('with a 10002 present, damus, nos and primal are read best effort but not written to', async () => {
     world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: [await existingList()], ...general([]) })
     expect((await activateAgent(agentNpub)).ok).toBe(true)
     for (const g of GENERAL) {
-      expect(asked).not.toContain(g)
+      expect(asked).toContain(g)
       expect(sentTo[0]).not.toContain(g)
     }
     expect(sentTo[0]).toEqual([ONO, N(W)])
+  })
+
+  it('the newest list on primal alone wins over an older one on the write relays', async () => {
+    const older = await follows(1_800_000_000, 4)
+    const newest = await follows(1_880_000_000, 11)
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W]), older], [W]: [older], [FALLBACK_RELAYS[0]]: [newest], [FALLBACK_RELAYS[1]]: [older], [FALLBACK_RELAYS[2]]: 'dead' })
+    expect(FALLBACK_RELAYS[0]).toBe('wss://relay.primal.net')
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    expect(published[0].tags).toEqual([...newest.tags, ['p', agent.pubkey]])
+    expect(published[0].created_at).toBeGreaterThan(newest.created_at)
+  })
+
+  it('the configured relays are read too, and their newest list counts', async () => {
+    const mine = 'wss://configured.example'
+    const newest = await follows(1_880_000_000, 6)
+    world({ [DEFAULT_RELAY]: [], ...general([await follows(1_800_000_000, 2)]), [mine]: [newest] }, { configured: [mine] })
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+    expect(asked).toContain(N(mine))
+    expect(published[0].tags).toEqual([...newest.tags, ['p', agent.pubkey]])
   })
 
   it('with no 10002, the general relays are read and written to, best effort', async () => {
@@ -287,6 +307,45 @@ describe('where ACTIVATE reads and writes (the owner, 2026-12-18)', () => {
     expect(asked).toContain(N(W))
     expect(sentTo[0]).toEqual([ONO, N(W)])
     expect(published[0].tags).toEqual([...prev.tags, ['p', agent.pubkey]])
+  })
+})
+
+describe('ACTIVATE protects the follow list (the owner, 2026-12-18: "we need to make a best effort to protect their follow list but not make the feature hinge on a single faulty relay")', () => {
+  it('only ONOSENDAI\'s relay answering, with no list: never a new list, whatever the session holds', async () => {
+    for (const h of [undefined, []] as (readonly string[] | undefined)[]) {
+      held = h
+      world({ [DEFAULT_RELAY]: [], ...general('dead') })
+      expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+      expect(ACTIVATE_WORDS.notLoaded).toBe('Your follow list did not load. Try again.')
+    }
+    // Its 10002 naming a write relay that did not answer is no better.
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: 'dead', ...general('dead') })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    // Nor a configured cyberspace relay's "none" beside it.
+    world({ [DEFAULT_RELAY]: [], ...general('dead'), 'wss://configured.example': [] }, { configured: ['wss://configured.example'] })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    // Nor general relays that only refused.
+    world({ [DEFAULT_RELAY]: [], ...general('auth') })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.notLoaded })
+    expect(published).toEqual([])
+  })
+
+  it('a truly new person: a write relay answering with none, the general relays dead, still gets a new list', async () => {
+    world({ [DEFAULT_RELAY]: [await relayList(1_700_000_000, [W])], [W]: [], ...general('dead') })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: true, pubkey: agent.pubkey })
+    expect(published[0].tags.filter((t) => t[0] === 'p')).toEqual([['p', agent.pubkey]])
+  })
+
+  it('a truly new person: one general relay answering with none, ONOSENDAI\'s dead, still gets a new list', async () => {
+    world({ [DEFAULT_RELAY]: 'dead', [FALLBACK_RELAYS[1]]: [], [FALLBACK_RELAYS[0]]: 'dead', [FALLBACK_RELAYS[2]]: 'auth' })
+    expect((await activateAgent(agentNpub)).ok).toBe(true)
+  })
+
+  it('a relay that refused is not asked again in the same tap: no second wave of sign-in prompts', async () => {
+    world({ [DEFAULT_RELAY]: 'dead', ...general('auth') })
+    expect(await activateAgent(agentNpub)).toEqual({ ok: false, error: ACTIVATE_WORDS.noAnswer })
+    for (const g of GENERAL) expect(asked.filter((u) => u === g)).toHaveLength(1)
+    expect(asked.filter((u) => u === ONO)).toHaveLength(2)
   })
 })
 

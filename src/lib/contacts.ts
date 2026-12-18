@@ -7,6 +7,8 @@
  */
 
 import { queryAny, relaySet } from './relay'
+import { DEFAULT_RELAY } from '../store/useRelays'
+import { normalizeURL } from 'nostr-tools/utils'
 import type { NostrEvent } from './events'
 
 /** Where kind 3 is most likely to be found. */
@@ -32,10 +34,23 @@ export function parseContacts(ev: NostrEvent): Contact[] {
 
 /** The newest kind 3 for a pubkey across the general relays and ours. */
 export async function fetchContacts(pubkey: string): Promise<Contact[]> {
+  return (await readContacts(pubkey)).contacts
+}
+
+/**
+ * fetchContacts, saying whether the answer is known: a list came back, or a relay other than ONOSENDAI's answered
+ * with none. ONOSENDAI's relay holds only the kind 3s this app published, and a read nobody answered brings back
+ * nothing too: neither is "follows nobody".
+ */
+async function readContacts(pubkey: string): Promise<{ contacts: Contact[]; known: boolean }> {
+  let elsewhere = false
+  const canonical = normalizeURL(DEFAULT_RELAY)
   // The general relays and every configured one: the cyberspace relay and any you added.
-  const events = await queryAny([...new Set([...GENERAL_RELAYS, ...relaySet()])], { kinds: [3], authors: [pubkey] })
+  const events = await queryAny([...new Set([...GENERAL_RELAYS, ...relaySet()])], { kinds: [3], authors: [pubkey] }, undefined, {
+    onAnswers: (answers) => { elsewhere = answers.some((a) => a.outcome === 'answered' && a.url !== canonical) },
+  })
   const newest = events.sort((a, b) => b.created_at - a.created_at)[0]
-  return newest ? parseContacts(newest) : []
+  return { contacts: newest ? parseContacts(newest) : [], known: !!newest || elsewhere }
 }
 
 /** Each pubkey's follows, read once per session (WALK's walls, store/walkWalls.ts). */
@@ -44,7 +59,8 @@ const followsRead = new Map<string, Promise<string[]>>()
 const followsLanded = new Map<string, string[]>()
 
 /**
- * The pubkeys `pubkey` follows as this session last read them (followsOf), or undefined when no read has landed.
+ * The pubkeys `pubkey` follows as this session last read them (followsOf), or undefined when no read has landed with
+ * a known answer (readContacts `known`): an empty read nobody but ONOSENDAI's relay answered is left unknown.
  * Only the pubkeys: never a list to rebuild a kind 3 from, which carries petnames, other tags and content. ACTIVATE
  * (store/followAgent.ts) reads it only to know that a follow list exists somewhere when no relay it asked had one.
  */
@@ -59,9 +75,9 @@ export function heldFollows(pubkey: string): readonly string[] | undefined {
 export function followsOf(pubkey: string): Promise<string[]> {
   let got = followsRead.get(pubkey)
   if (!got) {
-    const reading: Promise<string[]> = fetchContacts(pubkey).then((list) => {
-      const follows = list.map((c) => c.pubkey)
-      if (followsRead.get(pubkey) === reading) followsLanded.set(pubkey, follows)
+    const reading: Promise<string[]> = readContacts(pubkey).then(({ contacts, known }) => {
+      const follows = contacts.map((c) => c.pubkey)
+      if (known && followsRead.get(pubkey) === reading) followsLanded.set(pubkey, follows)
       return follows
     })
     got = reading

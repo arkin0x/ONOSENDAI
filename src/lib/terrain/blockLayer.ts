@@ -20,7 +20,7 @@
  *   (how a layer removes a block another placed, or refills a hole another
  *   mined); in a `whole` a cell is changed when it differs from the base. A
  *   layer speaks only for the cells it changed (§5.4).
- * - A surveyed plane names its ground revision (`ground`, 2, 3 or 4) and its
+ * - A surveyed plane names its ground revision (`ground`, 2, 3, 4 or 5) and its
  *   first survey's date (`surveyed`); its cells are read against that
  *   revision's ground. The base a reader shows is the ground at the base
  *   revision (§7.5): the first counted survey by own rank, then the
@@ -343,7 +343,7 @@ export interface PlaneAt {
  * be said and an older reader sets it aside unread. Any other ground throws.
  */
 export function encodePlane(plane: 0 | 1, survey: boolean, values: ArrayLike<number>, ground: Uint8Array, named: PlaneAt, explicit: ReadonlySet<number> = new Set()): PlaneObject {
-  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release reads and carries revisions 2, 3 and 4 and open ground only, not ${String(named.revision)}`)
+  if (!isBaseGround(named.revision)) throw new Error(`encodePlane: this release reads and carries revisions 2, 3, 4 and 5 and open ground only, not ${String(named.revision)}`)
   const open = survey && named.revision === OPEN_GROUND
   const base = survey && !open ? ground : new Uint8Array(CELLS)
   const make = (form: 'diff' | 'whole'): PlaneObject => {

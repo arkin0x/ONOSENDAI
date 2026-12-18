@@ -117,11 +117,42 @@ export const offKey = (cx: number, cy: number, cz: number): string => `${cx},${c
 /** The six neighbours' offsets, in the order of mesh.ts Borders: -x, +x, -y, +y, -z, +z. */
 export const NEIGHBOURS: ReadonlyArray<readonly [number, number, number]> = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
 
+/** The chunks map: a Map that counts its changes, so lookups may keep what they found until it changes (TerrainWorld chunkAt). */
+export class ChunkMap extends Map<string, ChunkSlot> {
+  changes = 0
+  set(key: string, value: ChunkSlot): this {
+    this.changes++
+    return super.set(key, value)
+  }
+  delete(key: string): boolean {
+    this.changes++
+    return super.delete(key)
+  }
+  clear(): void {
+    this.changes++
+    super.clear()
+  }
+}
+
+/** Chunk offsets kept by number (TerrainWorld chunkAt): each axis within -NEAR .. NEAR - 1, packed in a small integer. */
+const NEAR = 512
+
 export class TerrainWorld {
   readonly origin: ChunkBase
   axes: ViewAxes
-  /** Loaded chunks, by chunk offset. */
-  readonly chunks = new Map<string, ChunkSlot>()
+  /** Loaded chunks, by chunk offset. Typed as ChunkMap so it can never be swapped for a plain Map: chunkAt's memo relies on its change count. */
+  readonly chunks: ChunkMap = new ChunkMap()
+  /**
+   * What chunkAt found, so a lookup makes no garbage (WALK's walls ask some half a million cells after each Swarm
+   * Pod strike batch, 2026-12-18): the last chunk asked for, and every chunk near the origin asked for since the
+   * chunks map last changed, by packed offset (null where none is held). Both are dropped when the map changes.
+   */
+  private lastX = NaN
+  private lastY = NaN
+  private lastZ = NaN
+  private lastSlot: ChunkSlot | null = null
+  private found = new Map<number, ChunkSlot | null>()
+  private foundAt = -1
   /** For each view axis: which cs axis it shows and the sign. */
   private map: Array<{ cs: 0 | 1 | 2; dir: 1 | -1 }>
 
@@ -143,9 +174,9 @@ export class TerrainWorld {
 
   /** The chunk at a chunk offset, made (empty, not surveyed) when `create`. */
   slotAt(cx: number, cy: number, cz: number, create = false): ChunkSlot | null {
-    const k = offKey(cx, cy, cz)
-    let s = this.chunks.get(k)
+    let s = this.chunkAt(cx, cy, cz) ?? undefined
     if (!s && create) {
+      const k = offKey(cx, cy, cz)
       const o = this.origin
       const base = { x: o.x + BigInt(32 * cx), y: o.y + BigInt(32 * cy), z: o.z + BigInt(32 * cz), plane: o.plane }
       s = { base, key: chunkKey(base), off: [cx, cy, cz], inSpace: chunkInSpace(base), surveyed: false, generated: null, blocks: null, dirty: false, lightDirty: false, version: 0 }
@@ -164,21 +195,65 @@ export class TerrainWorld {
     return [Math.floor(dx / 32), Math.floor(dy / 32), Math.floor(dz / 32)]
   }
 
+  /**
+   * The chunk held at a chunk offset, or null: the chunks map's answer, made without garbage. The last chunk asked
+   * for answers again at once; a chunk near the origin is kept by packed offset; any other is asked of the map by
+   * its key. Whatever is kept goes when the map changes (ChunkMap counts every set, delete and clear).
+   */
+  private chunkAt(cx: number, cy: number, cz: number): ChunkSlot | null {
+    const changes = this.chunks.changes
+    if (changes !== this.foundAt) {
+      this.foundAt = changes
+      this.found.clear()
+      this.lastX = this.lastY = this.lastZ = NaN
+      this.lastSlot = null
+    }
+    if (cx === this.lastX && cy === this.lastY && cz === this.lastZ) return this.lastSlot
+    let s: ChunkSlot | null
+    if ((cx | 0) === cx && (cy | 0) === cy && (cz | 0) === cz && cx >= -NEAR && cx < NEAR && cy >= -NEAR && cy < NEAR && cz >= -NEAR && cz < NEAR) {
+      const k = ((cx + NEAR) << 20) | ((cy + NEAR) << 10) | (cz + NEAR)
+      const kept = this.found.get(k)
+      if (kept !== undefined) s = kept
+      else {
+        s = this.chunks.get(offKey(cx, cy, cz)) ?? null
+        if (this.found.size >= 4096) this.found.clear()
+        this.found.set(k, s)
+      }
+    } else s = this.chunks.get(offKey(cx, cy, cz)) ?? null
+    this.lastX = cx
+    this.lastY = cy
+    this.lastZ = cz
+    this.lastSlot = s
+    return s
+  }
+
+  /** The chunk holding a cs offset, if held (locate's slot, without making an object). */
+  private slotOfCs(dx: number, dy: number, dz: number): ChunkSlot | null {
+    return this.chunkAt(Math.floor(dx / 32), Math.floor(dy / 32), Math.floor(dz / 32))
+  }
+
+  /** The cell a cs offset is in its chunk (locate's cell). */
+  private static cellOfCs(dx: number, dy: number, dz: number): number {
+    return idx(dx - 32 * Math.floor(dx / 32), dy - 32 * Math.floor(dy / 32), dz - 32 * Math.floor(dz / 32))
+  }
+
   /** The chunk holding a cs offset (if held), and the cell in it. */
   locate(dx: number, dy: number, dz: number): { slot: ChunkSlot | null; cell: number } {
-    const cx = Math.floor(dx / 32), cy = Math.floor(dy / 32), cz = Math.floor(dz / 32)
-    return { slot: this.slotAt(cx, cy, cz), cell: idx(dx - 32 * cx, dy - 32 * cy, dz - 32 * cz) }
+    return { slot: this.slotOfCs(dx, dy, dz), cell: TerrainWorld.cellOfCs(dx, dy, dz) }
   }
 
   /** The block at a cs offset: open space in a chunk not held or not surveyed. */
   blockCs(dx: number, dy: number, dz: number): number {
-    const { slot, cell } = this.locate(dx, dy, dz)
-    return slot?.blocks ? slot.blocks[cell] : EMPTY
+    const cx = Math.floor(dx / 32), cy = Math.floor(dy / 32), cz = Math.floor(dz / 32)
+    const blocks = this.chunkAt(cx, cy, cz)?.blocks
+    return blocks ? blocks[idx(dx - 32 * cx, dy - 32 * cy, dz - 32 * cz)] : EMPTY
   }
 
   /** Whether the block at a cs offset is natural ground: the generated block, unchanged (a placed or a mined cell is not). */
   naturalCs(dx: number, dy: number, dz: number): boolean {
-    const { slot, cell } = this.locate(dx, dy, dz)
+    const cx = Math.floor(dx / 32), cy = Math.floor(dy / 32), cz = Math.floor(dz / 32)
+    const slot = this.chunkAt(cx, cy, cz)
+    const cell = idx(dx - 32 * cx, dy - 32 * cy, dz - 32 * cz)
     const g = slot?.generated
     return !!g && !!slot?.blocks && g[cell] !== EMPTY && slot.blocks[cell] === g[cell]
   }
@@ -356,8 +431,9 @@ export class TerrainWorld {
    * inventory are the caller's to check first.
    */
   setCs(dx: number, dy: number, dz: number, id: number): Change | null {
-    const { slot, cell } = this.locate(dx, dy, dz)
+    const slot = this.slotOfCs(dx, dy, dz)
     if (!slot?.blocks) return null
+    const cell = TerrainWorld.cellOfCs(dx, dy, dz)
     const was = slot.blocks[cell]
     if (was === id) return null
     slot.blocks[cell] = id
@@ -369,7 +445,7 @@ export class TerrainWorld {
 
   /** The chunk at a cs offset, if held. */
   slotAtCs(dx: number, dy: number, dz: number): ChunkSlot | null {
-    return this.locate(dx, dy, dz).slot
+    return this.slotOfCs(dx, dy, dz)
   }
 
   /** Chunks generated and in need of a new mesh. */

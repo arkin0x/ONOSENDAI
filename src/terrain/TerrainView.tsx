@@ -46,15 +46,16 @@ import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
 import podIcon from '../assets/swarm-pod.png'
-import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
+import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
+import { crossToy } from '../scene/toySpots'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
 import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
 import { virtualCursorOn } from '../hooks/virtualCursor'
-import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
+import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, useMouseLock, watchMouseFree } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { isShardOfferKey } from '../hud/shardOffer'
 import { openOfferedByKey } from '../hud/blueprintUnlockKey'
@@ -712,14 +713,47 @@ export function terrainMouseLock(): () => void {
 }
 
 /**
+ * Whether a click with the mouse captured would take a block: one under the cross, in reach (the reach a click's mine
+ * asks, store/useTerrain.ts mine).
+ */
+export function blockToTake(): boolean {
+  const s = terrainSession
+  const hit = terrainCursor.hit
+  return !!s && !!hit && cellInReach(s, hit.cell)
+}
+
+/**
+ * Whether the left button held now is LAUNCH (owner, 2026-12-17: "holding left mouse button should act like F to
+ * activate the launch"): the mouse captured, the swarm pod the chosen slot, no block under the cross to take, no prize
+ * toy there (the click picks it: scene/toySpots.ts crossToy, the press's own pick), and no modifier held. Otherwise the click does
+ * what it always has.
+ */
+export function clickLaunches(e: Pick<MouseEvent, 'button' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
+  if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false
+  return podInHand() && !blockToTake() && crossToy() === null
+}
+
+/**
  * The scene's pointer in TERRAIN, heard on `on` (the window, in capture)
  * alongside WALK's, which still looks on a drag: a tap or a click mines at
  * the point, the mouse's second button places, the mouse resting aims the
- * cursor (owner: "Tap to mine, place with a button"). A tap never folds the
- * controls here (usePad takeSceneTaps). Returns what stops it.
+ * cursor (owner: "Tap to mine, place with a button"). With the mouse captured
+ * and the swarm pod in hand, the left button held with no block to take is
+ * LAUNCH, as F is (clickLaunches): let go, or the mouse let go of, and it
+ * ends, as F's let-go does. A tap never folds the controls here (usePad
+ * takeSceneTaps). Returns what stops it.
  */
 export function terrainPointer(on: EventTarget): () => void {
   let press: { id: number; x: number; y: number; moved: number; t: number; canvas: HTMLCanvasElement } | null = null
+  /**
+   * The left button holding LAUNCH (clickLaunches), until it is let go of, or the launch ends some other way (F let
+   * go, another slot chosen, the window left): then a later release of the button ends nothing someone else started.
+   */
+  let launching = false
+  const stopLaunch = (): void => { if (!launching) return; launching = false; cancelSmashHold() }
+  const unwatch = useSwarm.subscribe((st) => { if (st.phase === 'idle') launching = false })
+  /** The left button up in a mouse event (`buttons`, which a release of either button, or a move, carries). */
+  const leftUp = (e: PointerEvent): boolean => e.pointerType === 'mouse' && ((e.buttons ?? 0) & 1) === 0
   const ndc = (c: HTMLCanvasElement, x: number, y: number): { x: number; y: number } => {
     const r = c.getBoundingClientRect()
     return { x: ((x - r.left) / r.width) * 2 - 1, y: -(((y - r.top) / r.height) * 2 - 1) }
@@ -748,6 +782,16 @@ export function terrainPointer(on: EventTarget): () => void {
     if (mainPlacing()) { terrainInput.swallowTap = true; return }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
+      // The swarm pod in hand and no block to take: held, the left button is F (smashRun.ts holdSmash: LAUNCH).
+      // Not a tap: nothing under the cross opens (a shard's card) as it fires.
+      // Its own only if it started one (not one F already holds).
+      if (clickLaunches(e)) {
+        terrainInput.swallowTap = true
+        const was = useSwarm.getState().phase
+        holdSmash()
+        launching = was === 'idle' && useSwarm.getState().phase !== 'idle'
+        return
+      }
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
       else if (e.button === 2) terrainInput.action = { kind: 'place', at: null }
       return
@@ -761,6 +805,9 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
+    // The left button let go while the other is still down: no pointerup for it (one comes only for the last button),
+    // only this move without it. LAUNCH ends.
+    if (launching && leftUp(e)) stopLaunch()
     // Captured, the mouse looks (hooks/useMouseLock.ts, as a drag does in WALK), and the cross aims.
     if (e.pointerType === 'mouse' && mouseLocked()) { terrainInput.hover = null; return }
     const c = onScene(e)
@@ -771,11 +818,18 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const up = (ev: Event): void => {
     const e = ev as PointerEvent
+    // Let go anywhere (on the scene or not): LAUNCH ends, as F's let-go ends it; also when this release is another
+    // button's, the left one let go before it (`buttons` no longer has it).
+    if (launching && leftUp(e)) { stopLaunch(); if (e.button === 0) return }
     const p = press
     if (!p || p.id !== e.pointerId) return
     if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS && !mainPlacing()) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
     end()
   }
+  const cancel = (): void => { stopLaunch(); end() }
+  // The mouse let go of (Esc, another window): LAUNCH ends with it. Heard through useMouseLock's own record of the
+  // capture (hooks/useMouseLock.ts), which alone listens to the browser for it.
+  const unwatchLock = useMouseLock.subscribe((st, was) => { if (was.locked && !st.locked) stopLaunch() })
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }
   // The wheel's press starts the browser's autoscroll on mousedown: stopped there.
   const mid = (ev: Event): void => { if ((ev as MouseEvent).button === 1 && onScene(ev)) ev.preventDefault() }
@@ -784,10 +838,13 @@ export function terrainPointer(on: EventTarget): () => void {
   on.addEventListener('pointerdown', down, true)
   on.addEventListener('pointermove', move, true)
   on.addEventListener('pointerup', up, true)
-  on.addEventListener('pointercancel', end, true)
+  on.addEventListener('pointercancel', cancel, true)
   on.addEventListener('contextmenu', menu, true)
   return () => {
     end()
+    stopLaunch()
+    unwatch()
+    unwatchLock()
     // Leaving TERRAIN never leaves a press swallowed.
     terrainInput.swallowTap = false
     on.removeEventListener('mousedown', mid, true)
@@ -795,7 +852,7 @@ export function terrainPointer(on: EventTarget): () => void {
     on.removeEventListener('pointerdown', down, true)
     on.removeEventListener('pointermove', move, true)
     on.removeEventListener('pointerup', up, true)
-    on.removeEventListener('pointercancel', end, true)
+    on.removeEventListener('pointercancel', cancel, true)
     on.removeEventListener('contextmenu', menu, true)
   }
 }

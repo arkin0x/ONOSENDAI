@@ -741,6 +741,17 @@ export function hasInterior(view: FinderView): boolean {
   return enclosedEmpty(view).size > 0 || buriedCells(view).size > 0
 }
 
+/**
+ * Whether EXAMINE shows the cutaway panel (a section through every layer, then the model with its front quarter cut
+ * away): for a build with an inside, and for every game blueprint whatever its shape. A game recipe is built from its
+ * sheet, so its layers are always drawn, even where every block also shows from outside (owner, 2026-12-19: "the
+ * missile battery blueprint is missing the layers cutaways"; the battery is a solid 2 by 4 by 2, every block on its
+ * surface, and so were the Compiler and the Missile).
+ */
+export function showsCutaway(view: FinderView, game = false): boolean {
+  return game || hasInterior(view)
+}
+
 /* ---------- Tile pictures, loaded once ---------- */
 
 const images = new Map<string, HTMLImageElement>()

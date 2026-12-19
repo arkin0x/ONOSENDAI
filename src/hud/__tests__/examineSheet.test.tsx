@@ -4,7 +4,8 @@
  * maker chose to show the name, never with the blueprint's title; an outline
  * or pictures that did not come say so in plain words instead of "0 views";
  * and a maker examining their own gets FINDER and MAKER, FINDER first, the
- * sheet redrawn in place. Mounted with no DOM: the canvases have no context
+ * sheet redrawn in place. Every game blueprint shows its layers in the
+ * cutaway, the Missile Battery's too. Mounted with no DOM: the canvases have no context
  * and are left blank.
  */
 import { describe, expect, it } from 'vitest'
@@ -16,6 +17,8 @@ import { fullView, type FinderView, type PrizeReveal } from '../../lib/blueprint
 import { mount, textOf, type Host } from '../../test/elementRoot'
 import { COMPILER_CARD_ID, FLARE_CARD_ID, GAME_CONSTRUCTION, GAME_CONSTRUCTION_SHEET, GAME_CONSTRUCTION_SHORT, GAME_NO_DEPLOY, MISSILE_CARD_ID, POD_CARD_ID, QUARRY_CARD_ID, QUARRY_NO_DEPLOY, gamePrizeName, gameRequires } from '../../lib/blueprint/gameCard'
 import { MISSILE_COUNT } from '../../lib/swarm/swarmRules'
+import { GAME_GIFTS } from '../../lib/blueprint/gameBlueprint'
+import { MISSILE_BATTERY_RECIPE } from '../../lib/blueprint/recipes'
 import { ExamineSheet, MYSTERY_PRIZE, NAME_HIDDEN, NO_PICTURES, constructionShort, constructionWords, materialsWords, prizeShort, prizeWords, type ExamineBlueprint, type ExamineMaker } from '../blueprint/ExamineSheet'
 
 /** Two blocks side by side, a Gridstone and a Glowcore; a finder is shown the Glowcore alone. */
@@ -38,6 +41,35 @@ const prizeBox = (m: { all: () => Host[] }): string => {
   const box = m.all().find((h) => h.props.className === 'bp-ex__box' && textOf(h).startsWith('PRIZE'))
   return box ? textOf(box) : ''
 }
+
+describe('the cutaway', () => {
+  const layerLabels = (m: { all: () => Host[] }): string[] => m.all().filter((h) => h.type === 'span' && /^LAYER Y\d+$/.test(textOf(h))).map(textOf)
+  const hasCut = (m: { all: () => Host[] }): boolean => m.all().some((h) => h.props.className === 'bp-ex__panel bp-ex__panel--cut')
+
+  it('every game blueprint shows a section through each layer, bottom to top, then the front quarter cut away', async () => {
+    for (const gift of GAME_GIFTS) {
+      const view = fullView(gift.recipe)
+      const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view, game: true }, onClose: noop }))
+      expect(hasCut(m)).toBe(true)
+      expect(layerLabels(m)).toEqual(Array.from({ length: view.size[1] }, (_, y) => `LAYER Y${y}`))
+      expect(m.says('FRONT QUARTER CUT AWAY')).toBe(true)
+      await m.unmount()
+    }
+  })
+
+  it('the Missile Battery shows its four layers (owner, 2026-12-19: "the missile battery blueprint is missing the layers cutaways")', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), name: 'Missile Battery', view: fullView(MISSILE_BATTERY_RECIPE), game: true }, onClose: noop }))
+    expect(layerLabels(m)).toEqual(['LAYER Y0', 'LAYER Y1', 'LAYER Y2', 'LAYER Y3'])
+    await m.unmount()
+  })
+
+  it('a player\'s build with no inside keeps no cutaway, as before', async () => {
+    const m = await mount(createElement(ExamineSheet, { bp: { ...blueprint('render'), view: fullView(MISSILE_BATTERY_RECIPE) }, onClose: noop }))
+    expect(hasCut(m)).toBe(false)
+    expect(layerLabels(m)).toEqual([])
+    await m.unmount()
+  })
+})
 
 describe('PRIZE on the sheet', () => {
   it('never names the prize unless its maker chose to: no shard name, and the blueprint title does not stand in', async () => {

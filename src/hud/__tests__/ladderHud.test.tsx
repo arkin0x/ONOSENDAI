@@ -1,20 +1,28 @@
 /**
- * ladderHud.test.tsx - the milestone ladder on screen: the NEXT chip shows the goal's name and nothing else, stands
- * aside in the tutorial, the /demo tour and BUILD, and is gone once every rung is earned; BADGES lists every rung,
- * earned ones with their day, the goal marked NEXT with its one line, later ones locked, a reward's blueprint by name,
- * and its dot while something is new.
+ * ladderHud.test.tsx - the milestone ladder on screen (owner, 2026-12-19): the NEXT chip says NEXT with a blue dot and
+ * nothing else, keeps one size, stands aside in the tutorial, the /demo tour and BUILD, and is gone once every rung is
+ * earned; a tap opens the goal card (picture, name, directions, OPEN BADGES), which ✕, Esc, the chip again or a tap
+ * outside closes, and whose button takes only a fresh press; OPEN BADGES opens the Bag on BADGES. BADGES lists every
+ * rung with its directions, earned ones with their day too, the goal marked NEXT, later ones locked, a reward's
+ * blueprint by name; a rung's art, when it has one, is its picture.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
-import { NextChip, nameWidth } from '../NextChip'
-import { BadgesPanel, rewardName } from '../BadgesPanel'
+import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
+import { NEXT_WORD, NextChip, openBadges } from '../NextChip'
+import { BadgesList, BagBadges, rewardName, useBadgesUnseen } from '../BadgesPanel'
+import { BadgeMedal } from '../BadgeMedal'
+import { LOCKED_LOOK, badgeArtUrl } from '../../lib/ladder/badgeArt'
+import { installFreshPress } from '../freshPress'
+import { useStatusPanel } from '../statusPanels'
 import { useLadder } from '../../store/useLadder'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTutorial } from '../../store/useTutorial'
 import { useDemo } from '../../store/useDemo'
 import { useBuilder } from '../../store/useBuilder'
-import { LADDER_RUNGS } from '../../lib/ladder/rungs'
+import { useTerrain } from '../../store/useTerrain'
+import { useBagOpen } from '../../terrain/bagOpen'
+import { LADDER_RUNGS, type LadderRung } from '../../lib/ladder/rungs'
 import { NO_PROGRESS } from '../../lib/ladder/ladder'
 
 const PK = 'ab'.repeat(32)
@@ -34,23 +42,36 @@ afterEach(async () => {
   useDemo.setState({ active: false })
   useBuilder.setState({ active: false })
   useLadder.setState({ owner: '', progress: NO_PROGRESS, decode: null })
+  useStatusPanel.setState({ open: null })
+  useTerrain.setState({ sheet: false })
 })
 
+/** The chip's own button (not the card's). */
+const chipOf = (m: Mounted): Host | undefined => withClass(m, 'nextchip')[0]
+const tapChip = async (m: Mounted): Promise<void> => { (chipOf(m)!.props.onClick as () => void)(); await settled() }
+
 describe('the NEXT chip', () => {
-  it('shows the goal\'s name only: no sentence, no count', async () => {
+  it('says NEXT with a blue dot, nothing else: no name, no sentence, no count', async () => {
     at({ 'first-survey': 1, 'first-dig': 2 })
     const m = await show(<NextChip />)
-    const [name] = withClass(m, 'nextchip__name')
-    expect(textOf(name)).toBe('QUARRY CHARGE')
+    const chip = chipOf(m)!
+    expect(textOf(withClass(m, 'nextchip__word')[0])).toBe(NEXT_WORD)
+    expect(withClass(m, 'nextchip__dot')).toHaveLength(1)
+    // On screen the chip says only NEXT: the goal's name is in its accessible name, the screen reader's line is empty.
+    expect(textOf(chip)).toBe('NEXT')
+    expect(m.says('QUARRY CHARGE')).toBe(false)
     expect(m.says('Compile the Quarry Charge')).toBe(false)
     expect(words(m)).not.toMatch(/\d+ \/ \d+/)
+    expect(String(chip.props['aria-label'])).toBe('Next badge: QUARRY CHARGE')
   })
-  it('reserves the longest name\'s width, so nothing moves when the name changes', async () => {
+  it('keeps one size whatever the goal: no reserved name width, the same word every rung', async () => {
     at({})
-    expect(nameWidth()).toBe(Math.max(...LADDER_RUNGS.map((r) => r.title.length)))
     const m = await show(<NextChip />)
-    const [chip] = withClass(m, 'nextchip')
-    expect((chip.props.style as Record<string, unknown>)['--next-ch']).toBe(nameWidth())
+    expect(chipOf(m)!.props.style).toBeUndefined()
+    const first = textOf(chipOf(m)!)
+    at({ 'first-survey': 1, 'first-dig': 2, 'quarry-charge': 3 })
+    await settled()
+    expect(textOf(chipOf(m)!)).toBe(first)
   })
   it('stands aside in the tutorial, the /demo tour and BUILD', async () => {
     at({})
@@ -69,17 +90,16 @@ describe('the NEXT chip', () => {
       expect(withClass(m, 'nextchip')).toHaveLength(1)
     }
   })
-  it('a rung earned on screen: the name decodes into the next rung\'s, same length all the way, then rests', async () => {
+  it('a rung earned on screen: the word decodes, same length all the way, then rests on NEXT', async () => {
     at({ 'first-survey': 1 })
     useLadder.setState({ decode: { from: 'first-survey', to: 'first-dig', at: performance.now() } })
     const m = await show(<NextChip />)
-    const name = (): string => textOf(withClass(m, 'nextchip__name')[0])
+    const word = (): string => textOf(withClass(m, 'nextchip__word')[0])
     expect(withClass(m, 'is-decoding')).toHaveLength(1)
-    expect(name()).toHaveLength('FIRST DIG'.length)
-    expect(name()).not.toBe('FIRST DIG')
+    expect(word()).toHaveLength(NEXT_WORD.length)
     await vi.waitFor(() => expect(useLadder.getState().decode).toBeNull(), { timeout: 3000 })
     await new Promise((r) => setTimeout(r, 5))
-    expect(name()).toBe('FIRST DIG')
+    expect(word()).toBe(NEXT_WORD)
     expect(withClass(m, 'is-decoding')).toHaveLength(0)
   })
   it('is gone once every rung is earned, and before the ladder knows whose it is', async () => {
@@ -92,33 +112,198 @@ describe('the NEXT chip', () => {
   })
 })
 
-describe('the BADGES panel', () => {
-  it('every rung, earned ones with their day, the goal marked NEXT with its one line, later ones locked', async () => {
+describe('the NEXT card', () => {
+  it('a tap opens it: the picture, the name, the directions and OPEN BADGES; the chip again closes it', async () => {
+    at({ 'first-survey': 1, 'first-dig': 2 })
+    const m = await show(<NextChip />)
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+    await tapChip(m)
+    const [card] = withClass(m, 'nextcard')
+    expect(card).toBeDefined()
+    expect(chipOf(m)!.props['aria-expanded']).toBe(true)
+    expect(withClass(m, 'badges__medal--card')).toHaveLength(1)
+    // The goal's pictogram, at the card's size.
+    expect(m.all().filter((h) => h.type === 'img').map((h) => h.props.width)).toEqual([64])
+    expect(textOf(withClass(m, 'nextcard__name')[0])).toBe('QUARRY CHARGE')
+    expect(textOf(withClass(m, 'nextcard__goal')[0])).toBe('Compile the Quarry Charge blueprint.')
+    expect(m.buttons('OPEN BADGES')).toHaveLength(1)
+    // The shared ✕ on its title line.
+    expect(withClass(m, 'modal-close')).toHaveLength(1)
+    expect(useStatusPanel.getState().open).toBe('next')
+    await tapChip(m)
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+  })
+  it('✕ closes it, and another status panel opening closes it', async () => {
+    at({})
+    const m = await show(<NextChip />)
+    await tapChip(m)
+    ;(withClass(m, 'modal-close')[0]!.props.onClick as () => void)()
+    await settled()
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+    await tapChip(m)
+    useStatusPanel.setState({ open: 'people' })
+    await settled()
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+  })
+  it('closes when the chip stands aside, and when the last rung is earned', async () => {
+    at({})
+    const m = await show(<NextChip />)
+    await tapChip(m)
+    useBuilder.setState({ active: true })
+    await settled()
+    expect(useStatusPanel.getState().open).toBeNull()
+    useBuilder.setState({ active: false })
+    await settled()
+    await tapChip(m)
+    at(Object.fromEntries(LADDER_RUNGS.map((r) => [r.id, 1])))
+    await settled()
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+    expect(useStatusPanel.getState().open).toBeNull()
+  })
+  it('OPEN BADGES closes the card and opens the Bag on BADGES', async () => {
+    at({})
+    const m = await show(<NextChip />)
+    await tapChip(m)
+    await m.press('OPEN BADGES')
+    expect(useStatusPanel.getState().open).toBeNull()
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('badges')
+    expect(withClass(m, 'nextcard')).toHaveLength(0)
+  })
+  it('openBadges from anywhere: the Bag on BADGES, nothing picked', () => {
+    useBagOpen.setState({ tab: 'make' })
+    openBadges()
+    expect(useBagOpen.getState()).toMatchObject({ tab: 'badges', forSlot: false, pick: null })
+    expect(useTerrain.getState().sheet).toBe(true)
+  })
+})
+
+/** A stand-in page for the fresh-press guard: elements that know their card, a window that dispatches in capture order. */
+function page() {
+  type El = { id: string; card: string | null; control: boolean; closest: (s: string) => El | null }
+  const card: El = { id: 'card', card: 'card', control: false, closest: (s) => (s.includes('nextcard') ? card : null) }
+  const make = (id: string, inCard: boolean, control: boolean): El => {
+    const el: El = { id, card: inCard ? 'card' : null, control, closest: (s) => (s.includes('nextcard') ? (inCard ? card : null) : control && s.includes('button') ? el : null) }
+    return el
+  }
+  const listeners: Record<string, Array<(e: Event) => void>> = {}
+  const win = {
+    addEventListener: (t: string, f: (e: Event) => void) => { (listeners[t] ??= []).push(f) },
+    removeEventListener: (t: string, f: (e: Event) => void) => { listeners[t] = (listeners[t] ?? []).filter((g) => g !== f) },
+  }
+  const fire = (type: string, target: El, detail = 1): boolean => {
+    let stopped = false
+    const e = { type, target, detail, preventDefault: () => {}, stopImmediatePropagation: () => { stopped = true }, stopPropagation: () => {} } as unknown as Event
+    for (const f of listeners[type] ?? []) f(e)
+    return !stopped
+  }
+  return { win, fire, chip: make('chip', false, true), button: make('open', true, true), text: make('text', true, false) }
+}
+
+describe('the fresh-press rule (hud/freshPress.ts)', () => {
+  const inside = (el: Element): Element | null => el.closest('.nextcard')
+  it('the press that opened the card never presses its button: its click is stopped', () => {
+    const p = page()
+    p.fire('pointerdown', p.chip)
+    // The card opens while the finger is still down; the lift's click lands on OPEN BADGES.
+    const stop = installFreshPress(p.win, inside)
+    expect(p.fire('click', p.button)).toBe(false)
+    stop()
+  })
+  it('a press begun on the button after the card opened goes through; one begun elsewhere in the card does not', () => {
+    const p = page()
+    const stop = installFreshPress(p.win, inside)
+    p.fire('pointerdown', p.button)
+    expect(p.fire('click', p.button)).toBe(true)
+    p.fire('pointerdown', p.text)
+    expect(p.fire('click', p.button)).toBe(false)
+    stop()
+  })
+  it('a keyboard click (detail 0) always goes through, and clicks outside the card are never touched', () => {
+    const p = page()
+    const stop = installFreshPress(p.win, inside)
+    expect(p.fire('click', p.button, 0)).toBe(true)
+    expect(p.fire('click', p.chip)).toBe(true)
+    stop()
+    // Uninstalled: nothing is stopped.
+    expect(p.fire('click', p.button)).toBe(true)
+  })
+})
+
+describe('BADGES in the Bag', () => {
+  it('every rung with its directions, earned ones with their day, the goal marked NEXT, later ones locked', async () => {
     at({ 'first-survey': 1_797_000_000 }, 1_797_000_000)
-    const m = await show(<BadgesPanel />)
-    for (const r of LADDER_RUNGS) expect(m.says(r.title)).toBe(true)
+    const m = await show(<BagBadges />)
+    for (const r of LADDER_RUNGS) {
+      expect(m.says(r.title)).toBe(true)
+      // Every row's directions, earned or not (owner, 2026-12-19).
+      expect(m.says(r.goal)).toBe(true)
+    }
+    expect(withClass(m, 'badges__goal')).toHaveLength(LADDER_RUNGS.length)
     expect(withClass(m, 'badges__row--earned')).toHaveLength(1)
     expect(withClass(m, 'badges__row--goal')).toHaveLength(1)
     expect(withClass(m, 'badges__row--later')).toHaveLength(LADDER_RUNGS.length - 2)
     expect(m.says(new Date(1_797_000_000 * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))).toBe(true)
+    // The earned row keeps both: its directions and its day.
+    const earned = withClass(m, 'badges__row--earned')[0]!
+    expect(textOf(earned)).toContain('Survey a chunk in TERRAIN.')
+    expect(textOf(earned)).toContain('2026')
     expect(m.says('NEXT')).toBe(true)
-    expect(m.says('Mine a block.')).toBe(true)
-    // Only the goal's line is drawn.
-    expect(m.says('Place a gravity well.')).toBe(false)
     expect(m.says(`1 / ${LADDER_RUNGS.length}`)).toBe(true)
   })
-  it('a reward\'s blueprint by name; no dot once seen, a dot while something is new', async () => {
+  it('a reward\'s blueprint by name', async () => {
     at({ 'first-survey': 10 }, 10)
-    const m = await show(<BadgesPanel />)
+    const m = await show(<BadgesList />)
     expect(m.says('BLUEPRINT: QUARRY CHARGE')).toBe(true)
     expect(m.says('BLUEPRINT: MISSILES')).toBe(true)
-    expect(withClass(m, 'badges__dot')).toHaveLength(0)
+  })
+  it('useBadgesUnseen: true while a badge was earned since BADGES was last seen', async () => {
+    let seen: boolean | null = null
+    function Probe(): null { seen = useBadgesUnseen(); return null }
+    at({ 'first-survey': 10 }, 10)
+    await show(<Probe />)
+    expect(seen).toBe(false)
     at({ 'first-survey': 10, 'first-dig': 11 }, 10)
-    await new Promise((r) => setTimeout(r, 5))
-    expect(withClass(m, 'badges__dot')).toHaveLength(1)
+    await settled()
+    expect(seen).toBe(true)
   })
   it('rewardName: the game blueprint\'s title, or nothing', () => {
     expect(rewardName(LADDER_RUNGS.find((r) => r.id === 'first-dig')!)).toBe('Quarry Charge')
     expect(rewardName(LADDER_RUNGS.find((r) => r.id === 'glowcore')!)).toBeNull()
+  })
+})
+
+describe('a badge\'s picture (the art slot)', () => {
+  const base: LadderRung = { ...LADDER_RUNGS[0]!, art: undefined }
+  it('every rung has its pictogram (the approved flat set, by id); locked further on is its own picture greyed (option B)', async () => {
+    expect(LOCKED_LOOK).toBe('dim')
+    for (const r of LADDER_RUNGS) expect(r.art, r.id).toBeDefined()
+    const r = LADDER_RUNGS[1]!
+    const m = await show(<>{(['earned', 'goal', 'later'] as const).map((st) => <BadgeMedal key={st} rung={r} state={st} />)}</>)
+    const imgs = m.all().filter((h) => h.type === 'img')
+    expect(imgs).toHaveLength(3)
+    expect(imgs.map((h) => h.props.width)).toEqual([36, 36, 36])
+    expect(imgs.map((h) => String(h.props.className).includes('badges__art--locked'))).toEqual([false, false, true])
+    expect(new Set(imgs.map((h) => h.props.src)).size).toBe(1)
+  })
+  it('without art: the Award, earned or the goal; a lock further on', async () => {
+    const m = await show(<>{(['earned', 'goal', 'later'] as const).map((st) => <BadgeMedal key={st} rung={base} state={st} />)}</>)
+    const medals = withClass(m, 'badges__medal')
+    expect(medals.map((h) => h.props['data-art'])).toEqual(['none', 'none', 'none'])
+    expect(medals.map((h) => String((h.children[0] as Host).props.className))).toEqual([
+      expect.stringContaining('lucide-award'), expect.stringContaining('lucide-award'), expect.stringContaining('lucide-lock'),
+    ])
+  })
+  it('with art: the rung\'s own picture, at the size asked', async () => {
+    const drawn: number[] = []
+    function Pictogram({ size }: { size: number }): JSX.Element { drawn.push(size); return <svg className="pictogram" width={size} height={size} /> }
+    const rung: LadderRung = { ...base, art: Pictogram }
+    const m = await show(<><BadgeMedal rung={rung} state="earned" /><BadgeMedal rung={rung} state="goal" size="card" /></>)
+    expect(withClass(m, 'pictogram')).toHaveLength(2)
+    expect(withClass(m, 'badges__medal').map((h) => h.props['data-art'])).toEqual(['own', 'own'])
+    expect(drawn).toContain(36)
+    expect(drawn).toContain(64)
+    // The padlock badge (option A) ships too, one constant away.
+    expect(badgeArtUrl('locked')).toBeTruthy()
   })
 })

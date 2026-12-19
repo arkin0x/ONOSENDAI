@@ -75,11 +75,13 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  * `onosendai:modes:<pubkey>`) is left on disk untouched, just unread.
  * `tutorial` is the TUTORIAL panel (feedback 2026-11-11, item 17).
  *
- * `badges` is BADGES (hud/BadgesPanel.tsx; the milestone ladder, MILESTONE-LADDER-2026-12-11 decision 12): right after
- * ITEMS. A saved order from before gets it there by mergeOrder (after ITEMS, wherever the player keeps it in the left column).
+ * `badges` was BADGES (hud/BadgesPanel.tsx; the milestone ladder), right after ITEMS, from 2026-12-19 until it moved
+ * into the Bag the same day (owner: "badges should go in the bag modal as a badge icon button next to the codex button.
+ * i dont think they should be in the menu"): a saved order that names it loses it on read (mergeOrder drops an id the
+ * defaults do not know), as MINING's did.
  */
 export const DEFAULT_ORDER = {
-  left: ['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'],
+  left: ['identity', 'items', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'],
   right: ['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'],
 } as const satisfies Record<Column, readonly string[]>
 

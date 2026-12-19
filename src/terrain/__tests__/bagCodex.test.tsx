@@ -117,13 +117,13 @@ afterEach(() => {
 })
 
 describe('the CODEX', () => {
-  it('is an icon button on the title line, left of CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its three sections as chips', async () => {
+  it('is an icon button on the title line, left of BADGES, CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its three sections as chips', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
       expect(worded).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
       const icons = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__icontab'))
-      expect(icons.map(textOf)).toEqual(['CODEX', 'CREW', 'ADVANCED'])
+      expect(icons.map(textOf)).toEqual(['CODEX', 'BADGES', 'CREW', 'ADVANCED'])
       expect(icons[0]!.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
       expect(icons.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['CODEX'])
       expect(icons[0]!.props['aria-selected']).toBe(true)

@@ -236,10 +236,11 @@ describe('review of #235, NIT 6: the View panel keeps a half-typed VIEW across B
   })
 })
 
-describe('BADGES (the milestone ladder, 2026-12-19)', () => {
-  it('is drawn for everyone, right after ITEMS', () => {
-    const { left } = columns()
-    expect(left[left.indexOf('InventoryPanel') + 1]).toBe('BadgesPanel')
+describe('BADGES (the milestone ladder) is not in the menu: it moved into the Bag (owner, 2026-12-19)', () => {
+  it('is drawn in neither column', () => {
+    const { left, right } = columns()
+    expect([...left, ...right]).not.toContain('BadgesPanel')
+    expect(left[left.indexOf('InventoryPanel') + 1]).toBe('GamesPanel')
   })
 })
 
@@ -249,7 +250,7 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
   it('lays the columns out in the saved order, with the brand, the license and the build where they were', () => {
     usePanelLayout.setState({ order: moveBefore(moveBefore(defaultOrder(), 'relays', 'identity', 'left'), 'hidden', null, 'right') })
     const { left, right } = columns()
-    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'BadgesPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
+    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
     // MINING is no longer in the menu: it moved into the Bag's CODEX, under STATS (owner, 2026-12-14 and 2026-12-16).
     expect([...left, ...right]).not.toContain('MiningPanel')
     expect([...left, ...right]).not.toContain('MiningStats')
@@ -257,9 +258,9 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
     expect(right).toEqual(['TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel', 'CloudPanel', 'ChainPanel', 'HyperspacePanel', 'ViewPanel', 'Legend', 'Controls', 'DerezzPanel', 'HiddenPanel'])
   })
 
-  it('GAMES is drawn for everyone, right under ITEMS and BADGES, found games or not (owner, 2026-11-13)', () => {
+  it('GAMES is drawn for everyone, right under ITEMS, found games or not (owner, 2026-11-13)', () => {
     const { left } = columns()
-    expect(left.slice(left.indexOf('InventoryPanel'), left.indexOf('InventoryPanel') + 3)).toEqual(['InventoryPanel', 'BadgesPanel', 'GamesPanel'])
+    expect(left.slice(left.indexOf('InventoryPanel'), left.indexOf('InventoryPanel') + 2)).toEqual(['InventoryPanel', 'GamesPanel'])
     usePanelLayout.setState({ order: moveBefore(defaultOrder(), 'games', null, 'right') })
     expect(columns().left).not.toContain('GamesPanel')
     expect(columns().right.at(-1)).toBe('GamesPanel')
@@ -281,7 +282,7 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
     useMyAgentsAnswer.setState({ me: useCyberspace.getState().identity.pubkey, agents: [], status: 'ready' })
     try {
       // IDENTITY, then ITEMS right under it, GAMES under that (owner, 2026-11-15), then AGENTS.
-      expect(columns().left.slice(0, 6)).toEqual(['Brand', 'IdentityPanel', 'InventoryPanel', 'BadgesPanel', 'GamesPanel', 'AgentsPanel'])
+      expect(columns().left.slice(0, 5)).toEqual(['Brand', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel'])
       usePanelLayout.setState({ order: moveBefore(defaultOrder(), 'agents', null, 'right') })
       expect(columns().left).not.toContain('AgentsPanel')
       expect(columns().right.at(-1)).toBe('AgentsPanel')

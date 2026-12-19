@@ -100,13 +100,15 @@ import { toggleSavedChunks, useSavedChunksUi } from '../terrain/savedChunksUi'
 import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
 import { DockBag, DockPinned, useViewBag } from '../terrain/TerrainDock'
-import { shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { nudgeOwnClick, shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { usePlacingLayout } from '../terrain/placingLayout'
+import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
 import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
-import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel } from '../store/useCyberspace'
+import { busyLabel, hopLinedUp, samePosition, useCyberspace, walkBusyLabel, shownProof, shownPlan } from '../store/useCyberspace'
 import type { MoveName } from '../lib/moves'
 import { MAX_SCALE_EXP } from '../lib/space'
 import { EARTH_SCALE_EXP } from '../lib/hyperspace/interest'
@@ -124,7 +126,7 @@ import { onAvatar, useBuilder } from '../store/useBuilder'
 import { buildHeld, commitSettling, cycleMode, goBack, leaveWalk, padMode, pressSecond, recall, wayBack, type PadMode } from '../store/padMode'
 import { DEFAULT_MODES, MAIN_VIEW_MODES, customModesApply, modeInfo, nextInRing, useEffectiveModes, useModeRoles, useModes } from '../store/modeOrder'
 import { useCover, useGuard, type GuardFolds } from '../hooks/useCover'
-import { cursorMoveKeys } from './cursorMoves'
+import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { useFingerInput } from '../hooks/useFingerInput'
@@ -173,12 +175,6 @@ export function padKeyReveal(cell: string): RevealId {
   return cell === 'zoomout' || cell === 'zoomin' ? 'pad.zoom' : 'pad.arrows'
 }
 
-/**
- * The keys NUDGE's pad prints in VIEW past the tour, where W A S D, R, F and C fly with it shut and step with it open
- * (hooks/useKeyboard.ts): up and down are R and F (owner, 2026-12-11; 2026-12-15: "R/F already do up/down"; C steps
- * down too), FAR and NEAR W and S. Space holds HOP HERE there.
- */
-const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
 
 /** One key of the pad: the grid cell it stands in, what it shows, and what a press does. */
 export interface PadKey {
@@ -343,17 +339,8 @@ function liftOnPage(pointerId: number): void {
 /** HOP HERE's foot bar fills over the hold, in the hold panel's own time and ease (store/hopHold.ts). */
 const HOLD_FILL = { '--hold-ms': `${HOP_HOLD_MS}ms`, '--hold-ease': HOP_HOLD_EASE } as CSSProperties
 
-/**
- * Whether a click on NUDGE is the end of the press that already toggled it
- * (`pressId`, that press's pointer, or null for none): after a press, the
- * same pointer, or any pointer's click (detail over 0: iOS Safari's click
- * after a tap carries the mouse's pointer id, not the touch's). A keyboard's
- * or a screen reader's click (detail 0) is its own.
- */
-export function nudgeOwnClick(pressId: number | null, click: { pointerId?: number }, detail: number): boolean {
-  if (pressId === null) return false
-  return click.pointerId === pressId || detail > 0
-}
+/** Whether a click on NUDGE is the end of the press that already toggled it (store/nudge.ts, shared with the cards' NUDGE). */
+export { nudgeOwnClick }
 
 export function TouchControls(): JSX.Element {
   // The pad and the block under it cover the scene from below: BUILD frames
@@ -366,7 +353,7 @@ export function TouchControls(): JSX.Element {
   // JUMP and DOWN, and VIEW's bottom row: HUD a scene label fades against and an edge marker keeps clear of (useGuard).
   const sideGuard = useGuard()
   const viewRowGuard = useGuard(true, true)
-  const proof = useCyberspace((s) => s.proof)
+  const proof = useCyberspace(shownProof)
   const position = useCyberspace((s) => s.position)
   const cursor = useCyberspace((s) => s.cursor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -396,7 +383,7 @@ export function TouchControls(): JSX.Element {
   const viewing = useCyberspace((s) => s.viewing())
   const walking = useCyberspace((s) => s.walking) || mainBack
   // No move planned or under way, and no cloud job: with the cursor home, RECALL's slot is WALK.
-  const resting = useCyberspace((s) => s.plan === null && !moveUnderWay(s) && s.cloud.status === 'idle')
+  const resting = useCyberspace((s) => shownPlan(s) === null && !moveUnderWay(s) && s.cloud.status === 'idle')
   // Your own head is there to walk from once VIEW or BUILD's view lets go of it (padMode enterWalk).
   const ownHead = useCyberspace((s) => s.spectate === null && s.exploreIndex === null && s.transit === null)
   // BUILD's build cursor on your avatar (useBuilder onAvatar): the slot is WALK there.
@@ -404,7 +391,7 @@ export function TouchControls(): JSX.Element {
   // VIEW's camera away from your avatar while its cursor still says home: a
   // fly not yet landed (lib/viewFly.ts), or a long one that moved the view's
   // anchor. RECALL then, not WALK (review of #683).
-  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.position))
+  const viewAway = useCyberspace((s) => !samePosition(s.anchor, s.standing ?? s.position))
   const flown = useViewFly((s) => s.flown || flyAsked(s))
   // A WALK key held as the pad goes away (the menu covers it, an offer comes
   // up) or WALK ends gets no pointerup: let go of it here.
@@ -449,12 +436,19 @@ export function TouchControls(): JSX.Element {
   const nudgeOpen = useNudge((n) => n.open)
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
-  // While placing, the MOVE card holds the six arrows (hud/DeployBar.tsx; owner, 2026-12-05: "then we can get rid of the
-  // NUDGE button altogether during hide"), so NUDGE, its pad and SCAN's visor stand down until the cards close.
+  // While placing, NUDGE is the cards' own, at their top left (hud/PlaceNudge.tsx; owner, 2026-12-18: "This nudge button
+  // needs to be on the top left of the place panel in any place mode"), so VIEW's NUDGE over the hotbar, its pad and
+  // SCAN's visor stand down until the cards close.
   const cardsUp = placing && deploying
   const placingOverMain = useCyberspace(mainPlacing)
   const nudgeShown = viewDock && !cardsUp
-  useEffect(() => { if (!nudgeShown) shutNudge() }, [nudgeShown])
+  // While the cards are up in the one placing layout NUDGE is theirs (hud/PlaceNudge.tsx), open or shut across GO and
+  // VIEW, shut when they close. The old dock (a short screen on its side, or the tour's BUILD) has no NUDGE: shut there
+  // as the cards come up, as before.
+  const layoutFits = usePlacingLayout()
+  const crossing = usePlaceCrossing((c) => c.on)
+  const cardsNudge = deploying && layoutFits && (placing || crossing || placingOverMain)
+  useEffect(() => { if (!nudgeShown && !cardsNudge) shutNudge() }, [nudgeShown, cardsNudge])
   // The row's buttons wear the house chamfer there, as MAIN's row does (styles.css "hud-style-3").
   const plated = viewDock
   const cham = plated ? ' chamfered' : ''
@@ -632,7 +626,7 @@ export function TouchControls(): JSX.Element {
   // 2026-12-07: "remove view from the hide overlay. It doesn't work there"), nothing beside it moving.
   const viewGone = placing && held
   // RECALL over the cards with the cursor on you has nothing to bring back: hidden in its place too (owner, 2026-12-07).
-  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.position))
+  const cursorOnYou = useCyberspace((s) => samePosition(s.cursor, s.standing ?? s.position))
   const recallAway = cardsUp && cursorOnYou && resting && !computing && !stopping && !viewAway && !(regionActive && regionGrown)
   // A VIEW opened from MAIN: with the cursor (or the view) off your avatar, RECALL stands in VIEW's slot, and VIEW is
   // back once the cursor is home (owner, 2026-12-07, item 20). While a hop is proved, a route runs or HOSAKA works, the

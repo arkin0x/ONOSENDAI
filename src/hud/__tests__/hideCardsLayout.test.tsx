@@ -7,7 +7,9 @@
  * as DeployBar useMainDock docks them) and in VIEW (VIEW's placing session: TouchControls, ViewHotbar, the fly buttons),
  * a shard lined up, at 412x915, 360x800 and 390x844 with a finger, 844x390, 740x360 and 667x375 with a finger and 1280x800
  * with a mouse; the one placing layout in MAIN on every screen but a short one on its side, which keeps the old dock:
- *   - no SCAN and no NUDGE;
+ *   - no SCAN, and VIEW's NUDGE over the hotbar stands down; in the one placing layout the cards' own NUDGE stands at
+ *     the left end of the row over them, across from BAG and GO/VIEW, the row's height, on every placement (owner,
+ *     2026-12-18: "This nudge button needs to be on the top left of the place panel in any place mode");
  *   - the cards stand the house 8px over what is under them (the hotbar in MAIN, the row in VIEW), 12px at the most;
  *   - the MOVE card is first and holds the six arrows, in NUDGE's order, each at least 36px, inside the card, none over
  *     another, with the zoom (−, the scale, +) under them and the distance; no card spills;
@@ -33,11 +35,11 @@ vi.hoisted(() => {
   ;(globalThis as { WebSocket?: unknown }).WebSocket = class { static OPEN = 1; readyState = 0; send(): void {} close(): void {} addEventListener(): void {} removeEventListener(): void {} }
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
-// The old dock only where the app keeps it: a short screen on its side (terrain/TerrainDock.tsx usePlacingLayout,
+// The old dock only where the app keeps it: a short screen on its side (terrain/placingLayout.ts usePlacingLayout,
 // '(max-height: 522px) and (orientation: landscape)'). The server cannot ask the screen, so each scene is drawn twice,
 // with the one placing layout and with the old dock, and a sideways size is given the old dock's markup.
 const dock = vi.hoisted(() => ({ old: false }))
-vi.mock('../../terrain/TerrainDock', async (o) => ({ ...(await o<typeof import('../../terrain/TerrainDock')>()), usePlacingLayout: () => !dock.old }))
+vi.mock('../../terrain/placingLayout', () => ({ usePlacingLayout: () => !dock.old }))
 const sideways = (w: number, h: number): boolean => h <= 522 && w > h
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 // Nothing here may reach a relay.
@@ -136,7 +138,7 @@ afterAll(async () => { await browser?.close() })
 
 type Box = { name: string; l: number; t: number; r: number; b: number }
 type Measured = {
-  scan: boolean; nudge: boolean; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
+  scan: boolean; nudge: boolean; cardNudge: Box | null; overRow: Box[]; cards: Box | null; under: Box | null; recallIcon: string | null; first: string | null
   moves: Array<Box & { inCard: boolean }>; zoom: Array<Box & { inCard: boolean }>; zoomShown: boolean; nearFar: boolean; viewShown: boolean
   away: boolean; spill: number[]; layout: Box[]; moveCard: Box | null; covers: Cover[]
 }
@@ -177,7 +179,10 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch: 
     const reach = bar?.querySelector('.dcard--moves')
     return {
       scan: shown(document.querySelector('.scanvisor')),
-      nudge: shown(document.querySelector('.nudgebtn')),
+      // VIEW's own NUDGE, over its hotbar; the cards' is in the row over them (hud/PlaceNudge.tsx).
+      nudge: [...document.querySelectorAll('.nudgebtn')].some((e) => !e.closest('.deploybar__over') && shown(e)),
+      cardNudge: (() => { const e = document.querySelector('.deploybar__over .nudgebtn'); return e && shown(e) ? box(e, 'NUDGE') : null })(),
+      overRow: [...document.querySelectorAll('.deploybar__over > button')].filter(shown).map((e) => box(e, (e as HTMLElement).classList.contains('nudgebtn') ? 'NUDGE' : (e as HTMLElement).classList.contains('terraindock__btn--view') ? 'GO/VIEW' : 'BAG')),
       cards,
       under,
       recallIcon: document.querySelector('.touchops__cancel svg')?.getAttribute('class') ?? null,
@@ -235,8 +240,24 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
       it(`${scene.toUpperCase()}, ${name}: no SCAN, no NUDGE, the cards just over the ${scene === 'main' ? 'hotbar' : 'row'}, MOVE first with its six arrows whole`, async () => {
         const m = await measure(scene, w, h, touch, SHOTS ? `${scene}-${w}x${h}` : null)
         expect(m.scan, 'SCAN').toBe(false)
-        expect(m.nudge, 'NUDGE').toBe(false)
+        expect(m.nudge, 'VIEW\'s NUDGE').toBe(false)
         expect(m.cards).not.toBeNull()
+        // The cards' NUDGE, in MAIN and in VIEW alike: at the left end of the row over the cards, BAG and GO/VIEW at its
+        // right end, the row's height, 6px over the cards, none over another. The old dock (a short screen on its side)
+        // has none.
+        if (sideways(w, h)) expect(m.cardNudge, 'no NUDGE on the old dock').toBeNull()
+        else {
+          const n = m.cardNudge!
+          expect(n, 'the cards\' NUDGE').not.toBeNull()
+          expect(m.overRow.map((b) => b.name)).toEqual(['NUDGE', 'BAG', 'GO/VIEW'])
+          expect(Math.abs(n.l - m.cards!.l), 'NUDGE at the cards\' left').toBeLessThanOrEqual(1)
+          expect(Math.abs(m.overRow[2].r - m.cards!.r), 'GO/VIEW at the cards\' right').toBeLessThanOrEqual(1)
+          expect(n.b - n.t, 'NUDGE tall').toBeGreaterThanOrEqual(42)
+          expect(n.r - n.l, 'NUDGE wide').toBeGreaterThanOrEqual(84)
+          expect(Math.abs(m.cards!.t - n.b - 6), 'NUDGE 6px over the cards').toBeLessThanOrEqual(1)
+          expect(overlaps(m.overRow)).toEqual([])
+          for (const b of m.overRow) expect(Math.abs(b.t - n.t), `${b.name} in NUDGE's row`).toBeLessThanOrEqual(0.5)
+        }
         expect(m.under, 'something under the cards').not.toBeNull()
         const gap = m.under!.t - m.cards!.b
         expect(gap, `the gap over ${m.under!.name}`).toBeGreaterThanOrEqual(4)
@@ -302,6 +323,7 @@ describe.skipIf(!HAVE_CHROMIUM)('the placing cards in a real browser, in MAIN an
       const after = await measure('viewAfterReturn', w, h, touch, SHOTS ? `view-${w}x${h}-after-return` : null)
       expect(after.layout).toEqual(before.layout)
       expect(after.nudge || after.scan).toBe(false)
+      expect(after.overRow).toEqual(before.overRow)
     }, 30_000)
   }
 })

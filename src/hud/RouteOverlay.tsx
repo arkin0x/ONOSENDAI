@@ -26,7 +26,7 @@
  */
 
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, shownProof, shownPlan } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useHopHold } from '../store/hopHold'
@@ -86,8 +86,8 @@ export function pressRide(ride: RideLine): void {
 
 export function RouteOverlay(): JSX.Element | null {
   const atHead = useCyberspace((s) => s.atHead())
-  const plan = useCyberspace((s) => s.plan)
-  const computing = useCyberspace((s) => s.proof.status === 'computing')
+  const plan = useCyberspace(shownPlan)
+  const computing = useCyberspace((s) => shownProof(s).status === 'computing')
   // Not in WALK. There the cursor is the walk's predicted head, out ahead of
   // the chain, so between two steps' proofs (no plan, nothing computing) it
   // read as a route lined up and the list flashed up, vanished as the next

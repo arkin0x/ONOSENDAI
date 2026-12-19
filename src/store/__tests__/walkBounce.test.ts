@@ -239,7 +239,7 @@ describe('a fixed bounce', () => {
     expect(useWalk.getState()).toMatchObject({ queue: [], behind: 0 })
   })
 
-  it('a bounce onto a higher ledge is one hop, as a jump onto one is', async () => {
+  it('a bounce onto a higher ledge is up, then onto it, as a jump onto one is (never through its edge)', async () => {
     // The pad under the walker, and a ledge from 1 ahead whose top is 5 up: standing on it is 6 up.
     world(start, [bouncy(boxes('Pad', 'all', [FLOOR]), 8), [0, -1, 0]], [boxes('Ledge', 'all', [[[-10, 5, -10], [10, 6, -0.5]]]), [0, -1, 0]])
     walk(true)
@@ -259,11 +259,15 @@ describe('a fixed bounce', () => {
     fallOut()
     expect(useWalk.getState().falling).toBe(false)
     expect(useCyberspace.getState().cursor).toEqual(top)
-    expect(useWalk.getState().queue).toEqual([top])
+    // Straight from the pad onto the ledge crosses its edge (DECK-0003 §1.12, movement anchoring D3): up first.
+    const up6 = { ...start, y: start.y + 6n }
+    expect(useWalk.getState().queue).toEqual([up6, top])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: top })
+    expect(posted[0]).toMatchObject({ from: start, to: up6 })
     await land()
-    expect(useCyberspace.getState().events).toHaveLength(2)
+    await land()
+    expect(posted[1]).toMatchObject({ from: up6, to: top })
+    expect(useCyberspace.getState().events).toHaveLength(3)
   })
 
   it('a jump just before landing adds JUMP_HEIGHT, 5', () => {
@@ -701,16 +705,16 @@ describe('the hop rate', () => {
     world(start, [boxes('Floor', 'all', [LONG]), [0, -1, 0]])
     walk(true)
     const jump = queuedBy(steer(true))
-    // A bounce at 1 is 0.35 s: 14 landings in 5 s, each a hop to the next spot
-    // along (26 before steer points were folded into the landing's hop).
-    expect(bounce).toBe(14)
-    // Jumping along the floor makes 10 in the same 5 s: a steer point and a
-    // landing for each of 5 jumps. A jump of 5 is about 0.775 s in the air and
-    // lands less often, so the bounce now out-hops it, 14 to 10 (at 3 high,
-    // 0.6 s, the jump made more). The rate of either is unchanged: one hop a
-    // landing for the bounce, two a jump at most.
-    expect(jump).toBe(10)
-    expect(jump).toBeLessThanOrEqual(2 * Math.ceil(5 / JUMP_HANG_S))
+    // A bounce at 1 is 0.35 s: 13 landings in 5 s, each a hop to the next spot
+    // along (26 before steer points were folded into the landing's hop; 14
+    // before movement anchoring folded the first jump's steer point too).
+    expect(bounce).toBe(13)
+    // Jumping along the floor makes 5 in the same 5 s: one landing for each of
+    // 5 jumps, the steer points folded into the landing's hop whenever the
+    // straight line to it is clear (movement anchoring, 2026-12-18; 10 before,
+    // a steer point and a landing each). One hop a landing for either.
+    expect(jump).toBe(5)
+    expect(jump).toBeLessThanOrEqual(Math.ceil(5 / JUMP_HANG_S))
   }, LONG_TEST_MS)
 
   it('steering across a long pad while proofs land: the chain stays whole and the walk never stops', async () => {
@@ -725,11 +729,9 @@ describe('the hop rate', () => {
     expect(posted.length).toBeGreaterThan(3)
     chainOk()
     expect(posted[0].from).toEqual(start)
-    // The first arc is the jump, a plain fall: its steer point is a hop of its own (B), then its landing.
-    expect(at(start, posted[0].to as Position)[1]).toBeGreaterThan(0)
-    expect(at(start, posted[1].to as Position)[1]).toBe(0)
-    // Every bounce after it is one hop, landing to landing, at the pad's standing height.
-    for (const h of posted.slice(1)) expect(h.to.y).toBe(start.y)
+    // The first arc is the jump, a plain fall: its steer point folds into its landing's hop (movement anchoring), so
+    // every hop, the jump's included, is landing to landing, at the pad's standing height.
+    for (const h of posted) expect(h.to.y).toBe(start.y)
     expect(useWalk.getState().falling).toBe(true)
     expect(useCyberspace.getState().proof.status).not.toBe('infeasible')
   }, LONG_TEST_MS)

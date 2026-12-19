@@ -53,7 +53,7 @@ import {
 import { airRefusal, cellInReach, headNow, lookGone, lookingBack, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
@@ -936,7 +936,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       // Asked again only when the cell, the eye's cell, where you stand or the blocks change (or every GHOST_RECHECK_MS).
       const g = ghostSeen.current
       const ex = Math.floor(air.eye![0] + 0.5), ey = Math.floor(air.eye![1] + 0.5), ez = Math.floor(air.eye![2] + 0.5)
-      const head = cs.walking ? cs.cursor : cs.position
+      const head = ownStand(cs)
       if (air.cell[0] !== g.cx || air.cell[1] !== g.cy || air.cell[2] !== g.cz || ex !== g.ex || ey !== g.ey || ez !== g.ez || head !== g.head || s.version !== g.version || now - g.at >= GHOST_RECHECK_MS) {
         g.cx = air.cell[0]; g.cy = air.cell[1]; g.cz = air.cell[2]; g.ex = ex; g.ey = ey; g.ez = ez; g.head = head; g.version = s.version; g.at = now
         g.bad = airRefusal(s, air) !== null

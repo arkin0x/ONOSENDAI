@@ -38,6 +38,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, placeHeldFromView, placingOverBar, slotOffWhilePlacing, useHotbarReturn, usePlacingOverBar } from '../store/hotbarPlace'
+import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
@@ -327,7 +328,7 @@ export function ViewHotbar(): JSX.Element | null {
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
       // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE). With NUDGE open E only zooms, never
       // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").
-      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && useShards.getState().pending === null && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

@@ -33,7 +33,7 @@
  * for a player who has not touched anything yet.
  */
 
-import { savedChainLoaded, samePosition, useCyberspace } from './useCyberspace'
+import { savedChainLoaded, samePosition, useCyberspace, shownProof, ownStand, shownPlan } from './useCyberspace'
 import { currentPadMode, switchMode } from './padMode'
 import { customModesApply, modeRoles } from './modeOrder'
 import { headUnsettled, tutorialStarts, useTutorial } from './useTutorial'
@@ -61,9 +61,9 @@ export function plainLanding(path: string = landedPath()): boolean {
 export function untouchedStart(): boolean {
   const cs = useCyberspace.getState()
   if (currentPadMode() !== 'hop' || !cs.atHead()) return false
-  if (cs.plan !== null || cs.proof.status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return false
+  if (shownPlan(cs) !== null || shownProof(cs).status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return false
   if (useShards.getState().pending !== null) return false
-  return samePosition(cs.cursor, cs.position)
+  return samePosition(cs.cursor, ownStand(cs))
 }
 
 /** Whether something else owns the screen now: a tour run, the /demo tour, TV, a game, the workshop. */

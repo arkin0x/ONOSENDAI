@@ -46,7 +46,7 @@
 
 import { currentPadMode, switchMode } from './padMode'
 import { pressView } from './viewToggle'
-import { samePosition, savedChainLoaded, useCyberspace } from './useCyberspace'
+import { samePosition, savedChainLoaded, useCyberspace, shownProof, ownStand, shownPlan } from './useCyberspace'
 import { linkRegionSeed } from './useCoordRoute'
 import { useRegion } from './useRegion'
 import { identitySettled, tutorialMayRun, tutorialStarts, useTutorial } from './useTutorial'
@@ -112,7 +112,7 @@ function untouched(): boolean {
   if (cs.viewing()) return true
   // MAIN at your avatar (the old-HOP watcher's start, store/mainOrView.ts) is as untouched as HOP there.
   const mode = currentPadMode()
-  return (mode === 'hop' || mode === 'terrain') && cs.atHead() && cs.plan === null && cs.proof.status !== 'computing' && samePosition(cs.cursor, cs.position)
+  return (mode === 'hop' || mode === 'terrain') && cs.atHead() && shownPlan(cs) === null && shownProof(cs).status !== 'computing' && samePosition(cs.cursor, ownStand(cs))
 }
 
 /**

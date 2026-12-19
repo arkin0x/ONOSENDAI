@@ -47,7 +47,7 @@
 
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
-import { useCyberspace, type CyberspaceState } from './useCyberspace'
+import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
 import { airPlacing, hintAirOff } from './airSwitch'
 import { useShards } from './useShards'
 import { crossingIntoGo } from './placeCrossing'
@@ -70,7 +70,7 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -80,6 +80,8 @@ import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareIt
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
+import { beginWellPlacing, cancelWellPlacing, ownWellStandingAt, pickUpWell, setWellCores, setWellSay, useGravityWells } from './useGravityWells'
+import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
@@ -386,7 +388,7 @@ export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefine
 /** Where you are, as the field loads round it and reach is measured from it: the walk's gibson (the cursor) while walking, your head otherwise. */
 export function headNow(): Position {
   const cs = useCyberspace.getState()
-  return cs.walking ? cs.cursor : cs.position
+  return ownStand(cs)
 }
 
 /** A position's cs offset from the field's origin. */
@@ -731,13 +733,16 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const s = terrainSession
     // All at once, before anything waits: the pad is out of TERRAIN and WALK the moment this is called (store/padMode.ts toHop).
     set({ active: false, loading: false, sheet: false, message: null, surveying: [] })
+    // The well's card and its ghost go with TERRAIN (the subscription below says the same for every change of hand).
+    cancelWellPlacing()
     // Left by any way but BACK (the mode button, the ring), a blueprint recording ends too: the next visit is an
     // ordinary one, with no RECORD strip, and T and Esc leave as ever (terrain/TerrainView.tsx leaveOrBack).
     if (useBlueprintTool.getState().capturing) useBlueprintTool.getState().set({ capturing: false })
     clearTimeout(messageTimer)
     if (opts?.keepWalking) zoomBefore = null
     else {
-      if (useCyberspace.getState().walking) useWalk.getState().exit()
+      // Out of TERRAIN is a mode switch: what the walk owes lands behind it (useWalk THE DRAIN).
+      if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
       if (opts?.keepZoom) zoomBefore = null
       else restoreZoom()
     }
@@ -840,11 +845,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         if (pickUpHand(inv, id) && cellInReach(s, target.cell)) { void pickUpAurora(auroraRoom); return true }
         return false
       }
+      // Your own gravity well's centre where PLACE aims, the same way: picked up, its cores back (DECK-0010 §8.12.9).
+      const well = ownWellStandingAt(at, s.plane as Plane)
+      if (well) {
+        if ((pickUpHand(inv, id) || id === CORE_BLOCK) && cellInReach(s, target.cell)) { void pickUpWell(well.lookupId, well.id); return true }
+        return false
+      }
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
     if (isCompiler(id) || isPod(id)) {
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && (inv.counts[h] ?? 0) > 0)
+      // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -875,6 +887,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       const o = s.world.origin
       const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
       const why = lightFlare(flareBlockOfSlot(id), at, s.plane as Plane)
+      if (why) { get().say(why); return false }
+      return true
+    }
+    if (id === CORE_BLOCK) {
+      // Singularity cores are not set as a block: they pool into a gravity well, placed from the card that opens here
+      // (hud/WellPlaceCard.tsx), an entry in your bag of the room (store/useGravityWells.ts; DECK-0010 §8.12.3).
+      const o = s.world.origin
+      const at = { x: o.x + BigInt(dx), y: o.y + BigInt(dy), z: o.z + BigInt(dz) }
+      const why = beginWellPlacing(at, s.plane as Plane, headNow())
       if (why) { get().say(why); return false }
       return true
     }
@@ -1089,19 +1110,18 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // test cells: a loose one floats as a test drop that carries nothing (`test`, its kind for the look).
     const grant = swarmGranted()
     const changes: Change[] = []
-    const head = offsetOf(s, headNow())
-    const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+    const gate = strikeGate(s)
     const gone = new Map<string, number[]>()
     // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
     const goneGrant = new Map<string, number[]>()
     for (const { at: c, loose } of cells) {
-      // Only the ring you publish from (DESIGN §1.4: the real range of a missile).
-      const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
-      if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) continue
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
+      // Only the ring you publish from (DESIGN §1.4: the real range of a missile), in a chunk you can build in.
+      if (gate(c)) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) continue
+      // The gate asked this already; asked again here for its slot's type.
+      if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
@@ -1197,6 +1217,23 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 setFlareSay((w) => useTerrain.getState().say(w))
 // An Aurora's words on the same line (store/useAuroras.ts).
 setAuroraSay((w) => useTerrain.getState().say(w))
+// A gravity well's too, and its cores: held, spent when one is placed, back when it is picked up (store/useGravityWells.ts).
+setWellSay((w) => useTerrain.getState().say(w))
+// A preview's test cores while you hold any (terrainDb.ts wellCoresOf): a well then takes those only and is a test well,
+// kept on that preview only (store/wellTest.ts); its pick-up gives test cores back. A well of a bag gives your own.
+setWellCores({
+  held: () => wellCoresOf(useTerrain.getState().inventory),
+  testing: () => testCoresOf(useTerrain.getState().inventory) > 0,
+  spend: (n, test) => saveInventory(coresSpent(useTerrain.getState().inventory, n, test)),
+  back: (n, test) => saveInventory(coresBack(useTerrain.getState().inventory, n, test)),
+})
+// The well's card shuts when TERRAIN does, by any way out (BACK, the mode button, VIEW), and when the hand changes: another
+// hotbar slot, or no Singularity cores in it. Nothing is placed (hud/WellPlaceCard.tsx).
+useTerrain.subscribe((s, p) => {
+  if (!useGravityWells.getState().placing) return
+  const inv = s.inventory
+  if (!s.active || inv.slot !== p.inventory.slot || inv.hotbar[inv.slot] !== CORE_BLOCK) cancelWellPlacing()
+})
 
 /** The zoom back as it was before TERRAIN. */
 function restoreZoom(): void {
@@ -1456,7 +1493,7 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   return set
 }
 
-/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 27 cells). */
+/** Whether a chunk is someone else's home, asked at most once a second per chunk (a strike asks for up to 31 cells). */
 const homeAsked = new Map<string, { at: number; home: boolean }>()
 function homeHereCached(key: string, me: string, owner: string): boolean {
   const now = Date.now()
@@ -1468,6 +1505,25 @@ function homeHereCached(key: string, me: string, owner: string): boolean {
   if (homeAsked.size > 256) homeAsked.clear()
   homeAsked.set(k, { at: now, home })
   return home
+}
+
+/**
+ * Why a missile may not write a cell holding a block (store/useSwarm.ts plans with it, and strike above skips by it),
+ * or null when it may: `range`, its chunk past the ring you publish from (DRAW_RING round you, DESIGN §1.4); `locked`,
+ * a chunk this release cannot write or one not surveyed; `other`, no field, or the tour (which writes nothing). Where
+ * you stand is read once, when the gate is made.
+ */
+export function strikeGate(s: TerrainSession | null = terrainSession): (c: readonly [number, number, number]) => 'range' | 'locked' | 'other' | null {
+  if (!s || tourBuildsNothing()) return () => 'other'
+  const head = offsetOf(s, headNow())
+  const [hx, hy, hz] = TerrainWorld.chunkOf(head[0], head[1], head[2])
+  return (c) => {
+    const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
+    if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) return 'range'
+    const at = s.world.locate(c[0], c[1], c[2])
+    if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) return 'locked'
+    return null
+  }
 }
 
 /**
@@ -1527,7 +1583,8 @@ export function flushSpends(): void {
 
 function saveInventory(given: Inventory, soon = false): void {
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
-  const inv = given.held ? attachHeld(given, given.held) : given
+  // A preview's test cores never more than the cores held (terrainDb.ts withTestCoresClamped): none of yours read as one.
+  const inv = withTestCoresClamped(given.held ? attachHeld(given, given.held) : given)
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
@@ -1559,7 +1616,7 @@ function syncedIn(owner: string): void {
   const s = terrainSession
   if (!s || s.owner !== owner || !fieldLoaded(s)) return
   const inv = useTerrain.getState().inventory
-  const next = syncedInventory(owner, inv)
+  const next = withTestCoresClamped(syncedInventory(owner, inv))
   if (next === inv) return
   useTerrain.setState({ inventory: next })
   if (s.db) keep(writeInventory(s.db, s.owner, next))
@@ -1677,6 +1734,9 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's Singularity cores to test gravity wells with (terrainDb.ts withCoreGrant): topped up to 32 on each
+      // load, never synced. Production never grants, and takes any away.
+      inventory = withCoreGrant(inventory)
       // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
       if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
       useTerrain.setState({ inventory })

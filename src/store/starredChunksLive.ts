@@ -18,7 +18,7 @@
  */
 
 import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet } from '../lib/relay'
-import { useCyberspace } from './useCyberspace'
+import { useCyberspace, ownStand } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { useToast } from './useToast'
 import { terrainSession } from './useTerrain'
@@ -62,7 +62,7 @@ export function crossed(from: string | null, to: string | null): void {
 const last = { x: -1n, y: -1n, z: -1n, plane: -1, key: null as string | null }
 function headChunk(): string | null {
   const s = useCyberspace.getState()
-  const p = s.walking ? s.cursor : s.position
+  const p = ownStand(s)
   const x = p.x >> 5n, y = p.y >> 5n, z = p.z >> 5n
   if (x === last.x && y === last.y && z === last.z && s.headPlane === last.plane) return last.key
   last.x = x; last.y = y; last.z = z; last.plane = s.headPlane
@@ -97,7 +97,7 @@ export function startStarredChunks(): void {
     if (s.identity.pubkey !== prev.identity.pubkey) identityChanged()
     // LIVE again: what LOCAL held back.
     else if (s.live && !prev.live) schedule()
-    if (s.position === prev.position && s.cursor === prev.cursor && s.walking === prev.walking && s.headPlane === prev.headPlane) return
+    if (s.position === prev.position && s.cursor === prev.cursor && s.walking === prev.walking && s.standing === prev.standing && s.headPlane === prev.headPlane) return
     const now = headChunk()
     if (now === here) return
     const from = here

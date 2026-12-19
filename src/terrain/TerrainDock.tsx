@@ -26,7 +26,6 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { useSyncExternalStore } from 'react'
 import { Backpack, Octagon, Pin, Star } from 'lucide-react'
 import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
@@ -36,6 +35,8 @@ import { pressView, useViewToggle } from '../store/viewToggle'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useHotbarReturn } from '../store/hotbarPlace'
+import { useShards } from '../store/useShards'
+import { usePlacingLayout } from './placingLayout'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
@@ -118,10 +119,14 @@ export function useViewBag(): boolean {
   const building = useBuilder((b) => b.active)
   const scanning = useScan((s) => s.active)
   const layout = usePlacingLayout()
-  // Placing from VIEW's hotbar, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we
-  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts). The one
-  // placing layout only (hud/DeployBar.tsx deploybar--placing), which every screen has but a short one on its side.
-  const placingFromBar = useHotbarReturn((r) => r.on) && building && layout
+  // Placing in VIEW, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we show the
+  // hotbar in VIEW hide mode?"), whatever lined the placement up (owner, 2026-12-18: "PLACE should be the same for all
+  // things"); from the hotbar, another slot chosen swaps what is lined up (store/hotbarPlace.ts). The one placing layout
+  // only (hud/DeployBar.tsx deploybar--placing), which every screen has but a short one on its side.
+  const fromBar = useHotbarReturn((r) => r.on)
+  const quiet = useBuilder((b) => b.quiet)
+  const lined = useShards((s) => s.pending !== null)
+  const placingFromBar = building && layout && (fromBar || (quiet && lined))
   return (fromMain && viewing && !building && !scanning) || placingFromBar
 }
 
@@ -222,31 +227,9 @@ export function touchCapable(): boolean {
 }
 const TOUCH = touchCapable()
 
-/** A phone on its side, short: the old placing dock at the left, clear of the crosshair at the centre (styles.css). */
-const SHORT_SIDEWAYS = '(max-height: 522px) and (orientation: landscape)'
-
-function sidewaysNow(): boolean {
-  try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SHORT_SIDEWAYS).matches } catch { return false }
-}
-
-function onSideways(change: () => void): () => void {
-  let mq: MediaQueryList | null = null
-  try { mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(SHORT_SIDEWAYS) : null } catch { mq = null }
-  mq?.addEventListener?.('change', change)
-  return () => mq?.removeEventListener?.('change', change)
-}
-
-/**
- * Whether the one placing layout applies (owner, 2026-12-09: GO and VIEW alike, the menu row gone, BAG and GO/VIEW over
- * the cards, the hotbar under them; hud/DeployBar.tsx deploybar--placing): every screen, a desktop with a mouse as a
- * touch screen (owner, 2026-12-18, of the menu row: "it was supposed to be gone"; "look at how it was and restore
- * it"), except a short one on its side, where the centred cards would cover the crosshair (review of the layout PR)
- * and the old left dock stays.
- */
-export function usePlacingLayout(): boolean {
-  const sideways = useSyncExternalStore(onSideways, sidewaysNow, () => false)
-  return !sideways
-}
+// Whether the one placing layout applies: its own module (terrain/placingLayout.ts), so the cards (hud/DeployBar.tsx)
+// and the hotbar under them (useViewBag, above) read the same answer, and a test can stand in for the screen in both.
+export { usePlacingLayout }
 
 /** MAIN's bottom row (see the file's head). */
 export function TerrainDock(): JSX.Element {

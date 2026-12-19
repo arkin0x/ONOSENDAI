@@ -20,6 +20,10 @@
  * glide survives you moving mid-flight.
  */
 
+import { ANCHOR_EVERY_MS } from './walkAnchor'
+import { FLUID_RUN_SPEED } from './fluidWalk'
+import { MAX_SCALE_EXP } from './space'
+
 /**
  * How long one avatar move takes to draw, in milliseconds. The knob to turn.
  *
@@ -53,6 +57,75 @@ export const MAX_GLIDE_STEP_MS = 100
 export type Vec3 = [number, number, number]
 
 /**
+ * The longest a glide is drawn over, ms: the time between two movement
+ * actions of a walk that keeps moving (lib/walkAnchor.ts ANCHOR_EVERY_MS,
+ * 10 s) and a little more, since a walk's actions are signed to the second.
+ */
+export const AVATAR_GLIDE_MAX_MS = ANCHOR_EVERY_MS + 1_000
+
+/**
+ * How long another avatar's move is drawn over, ms (movement anchoring,
+ * arkinox, RULED 2026-12-18). A walk publishes a movement action when it
+ * stops, every 10 s while it keeps moving and at walls, so a walk seen from
+ * outside is a few long moves instead of a hop every second and a half.
+ * Drawn in AVATAR_LERP_MS each, a walker would dash 10 s of walking in 0.6 s
+ * and stand still for nine: a move that follows the one before it within
+ * AVATAR_GLIDE_MAX_MS is drawn over the time between the two (`sinceMs`,
+ * their signing times apart), at an even pace, so the walk is seen at about
+ * the pace it was walked and arrives as the next comes in. Anything else,
+ * a hop after a while standing still or the first move seen, is the usual
+ * AVATAR_LERP_MS glide.
+ */
+export function glideMsFor(sinceMs: number | null, steps: number | null = null, kind: string | null = null): number {
+  if (sinceMs === null || !Number.isFinite(sinceMs) || sinceMs <= AVATAR_LERP_MS || sinceMs > AVATAR_GLIDE_MAX_MS) return AVATAR_LERP_MS
+  // Only a move that looks like a walk's: a hop or a sidestep (what WALK publishes), no faster than a walk goes. Two
+  // quick long HOPs are placed as they always were, not crawled across the screen.
+  if (kind !== null && !WALK_KINDS.has(kind)) return AVATAR_LERP_MS
+  if (steps !== null && !(steps / (sinceMs / 1000) <= WALK_GLIDE_MAX_SPEED)) return AVATAR_LERP_MS
+  return sinceMs
+}
+
+/**
+ * How long a move is, in the walker's own steps (null past what a float holds
+ * well: never a walk). A walker zoomed out steps 2^scaleExp gibsons at a time
+ * (store/walkFluid.ts stepGibsons), so every move it makes is a whole number
+ * of those on each axis: the step is read off the move as the largest power
+ * of two dividing all of it (stepOf), and a walk zoomed out glides as one at
+ * zoom 0 does (glideMsFor's speed is in steps a second). No coarser than
+ * `maxStep`, the step the same avatar's move before read as: a walker's
+ * moves all read as its step or coarser, so a walk zoomed out keeps its
+ * step from move to move, while a HOP whose length happens to be a large
+ * power of two, after a move that was not, reads in the earlier, finer step
+ * and is far too fast to glide.
+ */
+export function walkStepsBetween(dx: bigint, dy: bigint, dz: bigint, maxStep: number = Number.POSITIVE_INFINITY): number | null {
+  const d = Math.hypot(Number(dx), Number(dy), Number(dz))
+  if (!Number.isFinite(d)) return null
+  return d / Math.min(stepOf(dx, dy, dz), Math.max(1, maxStep))
+}
+
+/** The largest power of two dividing every component (up to 2^MAX_SCALE_EXP, WALK's farthest zoom): the walker's step, gibsons. */
+export function stepOf(dx: bigint, dy: bigint, dz: bigint): number {
+  let k = 0
+  while (k < MAX_SCALE_EXP) {
+    const m = 1n << BigInt(k + 1)
+    if (dx % m !== 0n || dy % m !== 0n || dz % m !== 0n) break
+    k++
+  }
+  return 2 ** k
+}
+
+/** The action types a walk publishes (store/useWalk.ts): only these glide at a walk's pace. */
+const WALK_KINDS: ReadonlySet<string> = new Set(['hop', 'sidestep'])
+
+/**
+ * The fastest a move may go and still glide at a walk's pace, in the
+ * walker's own steps a second (walkStepsBetween; gibsons at zoom 0): twice the run (lib/fluidWalk.ts FLUID_RUN_SPEED), room for a
+ * running jump or a fall closing a segment early. Anything faster is a HOP.
+ */
+export const WALK_GLIDE_MAX_SPEED = 2 * FLUID_RUN_SPEED
+
+/**
  * The share of a move still to go at `t` (0 at the start, 1 at the end):
  * 1 down to 0, eased out (cubic), so the avatar leaves briskly and settles
  * onto its destination rather than stopping dead on it.
@@ -68,6 +141,8 @@ export function lerpRemaining(t: number): number {
 export class AvatarLerp {
   private from: Vec3 = [0, 0, 0]
   private startedAt: number | null = null
+  /** How long this glide takes, ms: AVATAR_LERP_MS, or longer for a walk seen from outside (glideMsFor), drawn at an even pace. */
+  private ms = AVATAR_LERP_MS
   /** When the glide was last looked at (a frame drew it), to tell a late frame (MAX_GLIDE_STEP_MS). */
   private lastAt: number | null = null
   /** Whether a late frame holds the glide back (MAX_GLIDE_STEP_MS) rather than skipping it. */
@@ -84,15 +159,18 @@ export class AvatarLerp {
    * cells). A move that lands mid-glide starts from wherever the avatar is
    * drawn right now, so a quick run of moves never jumps. `startAt`, when
    * later than `now`, holds the avatar where it was until then (the camera is
-   * still easing into place for it: lib/hopStage.ts holdGlide).
+   * still easing into place for it: lib/hopStage.ts holdGlide). `ms`, how
+   * long it takes (glideMsFor): past AVATAR_LERP_MS it goes at an even pace,
+   * as a walk does, rather than eased out.
    */
-  move(was: Vec3, now: number, startAt: number = now): void {
+  move(was: Vec3, now: number, startAt: number = now, ms: number = AVATAR_LERP_MS): void {
     const cur = this.offset(now)
     const x = cur[0] + was[0], y = cur[1] + was[1], z = cur[2] + was[2]
     if ((x === 0 && y === 0 && z === 0) || Math.hypot(x, y, z) > AVATAR_SNAP_CELLS) { this.clear(); return }
     this.from = [x, y, z]
     this.startedAt = Math.max(now, startAt)
     this.lastAt = now
+    this.ms = Math.max(AVATAR_LERP_MS, ms)
   }
 
   /**
@@ -129,7 +207,7 @@ export class AvatarLerp {
   /** Whether a glide is under way, or held to start, at `now`. */
   moving(now: number): boolean {
     this.advance(now)
-    return this.startedAt !== null && now - this.startedAt < AVATAR_LERP_MS
+    return this.startedAt !== null && now - this.startedAt < this.ms
   }
 
   /**
@@ -139,7 +217,9 @@ export class AvatarLerp {
   offset(now: number, out: Vec3 = [0, 0, 0]): Vec3 {
     if (this.startedAt === null) { out[0] = 0; out[1] = 0; out[2] = 0; return out }
     this.advance(now)
-    const k = lerpRemaining((now - this.startedAt) / AVATAR_LERP_MS)
+    const t = (now - this.startedAt) / this.ms
+    // An even pace for a long glide (a walk seen from outside), eased out for the usual one.
+    const k = this.ms > AVATAR_LERP_MS ? Math.max(0, Math.min(1, 1 - t)) : lerpRemaining(t)
     if (k === 0) this.clear()
     out[0] = this.from[0] * k + 0
     out[1] = this.from[1] * k + 0

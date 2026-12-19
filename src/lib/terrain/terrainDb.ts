@@ -48,6 +48,7 @@ import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
+import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -190,6 +191,12 @@ export interface Inventory {
    * on the production host (tidyInventory drops them there).
    */
   testMissiles?: number
+  /**
+   * How many of the Singularity cores in `counts` a preview build gave to test gravity wells with (withCoreGrant):
+   * never synced (lib/inventoryRecord.ts counts only the rest), spent on wells before real ones, and never read on the
+   * production host (tidyInventory takes them out of the counts there).
+   */
+  testCores?: number
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -254,6 +261,77 @@ export const isPod = (id: number): boolean => id === POD_ID
 export const isAurora = (id: number): boolean => id === AURORA_ID
 /** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
 export const aurorasHeld = (inv: Pick<Inventory, 'auroras'>): number => Math.max(0, inv.auroras ?? 0) + aurorasGranted()
+
+/** How many Singularity cores a preview build tops you up to on each load, the most one well takes (DECK-0010 §8.12.3). */
+export const CORE_GRANT = 32
+
+/** The Singularity cores in an inventory a preview build gave to test with (Inventory.testCores), never more than held. */
+export const testCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, Math.min(inv.testCores ?? 0, inv.counts[CORE_BLOCK] ?? 0))
+/** Your own Singularity cores in an inventory: those held less a preview's test cores. What the synced record counts. */
+export const realCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, (inv.counts[CORE_BLOCK] ?? 0) - testCoresOf(inv))
+
+/** How many Singularity cores a gravity well may take now: a preview's test cores alone while you hold any, else all. */
+export const wellCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => testCoresOf(inv) > 0 ? testCoresOf(inv) : inv.counts[CORE_BLOCK] ?? 0
+
+/** An inventory with its test cores never more than the cores held (none kept as none), the same one when already so. */
+export function withTestCoresClamped(inv: Inventory): Inventory {
+  if (inv.testCores === undefined) return inv
+  const t = testCoresOf(inv)
+  if (t > 0) return t === inv.testCores ? inv : { ...inv, testCores: t }
+  const { testCores: _t, ...rest } = inv
+  return rest
+}
+
+/**
+ * Singularity cores to test gravity wells with, on preview builds only (lib/blueprint/devGrant.ts previewHost: a Vercel
+ * preview build, localhost or a dev server; never the production host in any build, nor a production deployment's
+ * own address). Fewer than CORE_GRANT held: topped up to CORE_GRANT, on the bar, the cores added marked as test cores
+ * (never synced, so none follows your identity to production). Anywhere the grant is off, test cores are taken away.
+ * A well paid with them is a test well, kept on that preview only (store/wellTest.ts).
+ */
+export function withCoreGrant(given: Inventory): Inventory {
+  const inv = withTestCoresClamped(given)
+  if (previewHost()) {
+    const have = inv.counts[CORE_BLOCK] ?? 0
+    if (have >= CORE_GRANT) return inv
+    const add = CORE_GRANT - have
+    return { ...carriedInto(inv, CORE_BLOCK, add), testCores: testCoresOf(inv) + add }
+  }
+  if (inv.testCores === undefined) return inv
+  const { testCores: _t, ...rest } = inv
+  const left = realCoresOf(inv)
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return { ...rest, counts }
+}
+
+/**
+ * `n` Singularity cores taken out for a gravity well (store/useGravityWells.ts): test cores for a test well (`test`), else
+ * your own. Never a mix: a well placed while test cores are held takes those only (wellCoresOf caps it).
+ */
+export function coresSpent(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const take = Math.max(0, Math.min(n, test ? testCoresOf(inv) : realCoresOf(inv)))
+  const left = (inv.counts[CORE_BLOCK] ?? 0) - take
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return withTestCoresClamped({ ...inv, counts, ...(test ? { testCores: testCoresOf(inv) - take } : {}) })
+}
+
+/**
+ * `n` Singularity cores back from a well picked up: test cores from a test well (`test`), your own from any well of a
+ * bag, read on this device or from the relays. No test core ever becomes one of your own, nor one of yours a test core.
+ */
+export function coresBack(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const out = carriedInto(inv, CORE_BLOCK, n)
+  const testCores = testCoresOf(inv) + (test ? n : 0)
+  if (testCores > 0) return { ...out, testCores }
+  const { testCores: _t, ...rest } = out
+  return rest
+}
 
 /** Whether an inventory owns the swarm pod (made, or granted on a preview build). */
 export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'made' || (inv.pod === 'granted' && previewHost())
@@ -496,6 +574,14 @@ export function tidyInventory(v: unknown): Inventory {
   const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
   const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
   const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
+  const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
+  const testCores = previewHost() && givenCores > 0 ? givenCores : null
+  if (!previewHost() && givenCores > 0) {
+    const left = (counts[CORE_BLOCK] ?? 0) - givenCores
+    if (left > 0) counts[CORE_BLOCK] = left
+    else delete counts[CORE_BLOCK]
+  }
   const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
   const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0 })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
@@ -506,6 +592,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (pod) out.pod = pod
   if (missiles !== null) out.missiles = missiles
   if (testMissiles !== null) out.testMissiles = testMissiles
+  if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)

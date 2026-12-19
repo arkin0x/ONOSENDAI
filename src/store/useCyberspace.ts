@@ -69,7 +69,7 @@ import {
   bunkerRelaysOf,
   dropSignerSockets,
 } from '../lib/signers'
-import { SIGN_PATIENCE_MS, bigSilence, onAskAgain, onSignerAnswered, signingFailed } from '../lib/signWithin'
+import { IN_TRANSIT_WORDS, SIGN_PATIENCE_MS, bigSilence, onAskAgain, onSignerAnswered, signingFailed } from '../lib/signWithin'
 import {
   coordToXyz,
   estimateHopCost,
@@ -1216,6 +1216,25 @@ export interface CyberspaceState {
    * go through the walk, and a tap on a cell does nothing.
    */
   walking: boolean
+  /**
+   * Where you stood when you left WALK, while what the walk owed still lands
+   * behind the switch (store/useWalk.ts THE DRAIN), else null. Your own
+   * screen goes on showing you there, as a walk in progress does (ownStand):
+   * the avatar, the scene's anchor at your head, the cursor left on you, and
+   * what follows where you walk. Your chain head, `position`, catches up when
+   * the drain lands, onto this very place, so nothing visibly moves.
+   */
+  standing: Position | null
+  /**
+   * While a move of THE DRAIN (store/useWalk.ts) is proved, signed and landed
+   * behind a mode switch: the proof the HUD and the pad show meanwhile (the
+   * one from before it), else null. The drain's own proof, its words and its
+   * STOP never reach the screen (shownProof): a mode switch leaves nothing
+   * under way to look at, dim or cancel.
+   */
+  quietProof: ProofState | null
+  /** The route the HUD and the pad show while a move of THE DRAIN runs (quietProof set): the one from before it (shownPlan). */
+  quietPlan: MovePlan | null
   /** Whether COMMIT runs one step of the route or all of them in order. */
   moveMode: MoveMode
   setMoveMode: (mode: MoveMode) => void
@@ -2659,6 +2678,7 @@ async function signEvent(template: EventTemplate, patienceMs?: number, signer: S
       } catch { /* the signature below says why, or reconnects on its own timeout */ }
     }
     try {
+      if (!late) countAsk(template)
       signed = await signWithin(signer, template, patienceMs, lateFrom(signer))
     } catch (err) {
       // A timeout, or a publish that gave up ("All promises were rejected"):
@@ -2669,6 +2689,7 @@ async function signEvent(template: EventTemplate, patienceMs?: number, signer: S
       if (!lostInTransit(err) || !signer.reconnect) throw err
       const fresh = await signer.reconnect()
       if (currentSigner === signer) currentSigner = fresh
+      if (!late) countAsk(template)
       signed = await signWithin(fresh, template, patienceMs, lateFrom(fresh))
     }
   } catch (err) {
@@ -2821,7 +2842,7 @@ export function meantToGoOut(pubkey: string, id: string): boolean {
 function lostInTransit(err: unknown): boolean {
   if (err instanceof SignerTimeout || (err instanceof Error && err.name === 'SignerTimeout')) return true
   if (typeof AggregateError !== 'undefined' && err instanceof AggregateError) return true
-  return /All promises were rejected|No signer relay took the request/.test(err instanceof Error ? err.message : String(err))
+  return IN_TRANSIT_WORDS.test(err instanceof Error ? err.message : String(err))
 }
 
 /**
@@ -4854,8 +4875,9 @@ export const PLANE_WAITS_HOSAKA = 'After the HOSAKA job.'
  * land where they were planned (planeGuard).
  */
 function planeSwitchHold(s: CyberspaceState): string | null {
-  if (s.proof.status === 'computing') return s.walking ? PLANE_WAITS_STEP : PLANE_WAITS_MOVE
-  if (s.plan?.awaiting) return PLANE_WAITS_SIGNATURE
+  // THE DRAIN's step (quietProof) never holds a switch: setPlane makes it give way.
+  if (s.proof.status === 'computing' && s.quietProof === null) return s.walking ? PLANE_WAITS_STEP : PLANE_WAITS_MOVE
+  if (shownPlan(s)?.awaiting) return PLANE_WAITS_SIGNATURE
   // A movement job only (a quote or a job record): a balance top-up's invoice moves nothing.
   if (s.cloud.status !== 'idle' && s.cloud.status !== 'error' && (s.cloud.job !== null || s.cloud.quote !== null)) return PLANE_WAITS_HOSAKA
   return s.walking ? planeGuard?.() ?? null : null
@@ -6168,7 +6190,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     switchCount++
     // The rows a check covered were the old identity's.
     if (coveredFor !== signer.pubkey) { coveredByRows.clear(); coveredFor = null }
-    // Whatever was waiting to sign as the old identity ends without a word.
+    // Whatever was waiting to sign as the old identity ends without a word: moves of yours waiting on THE DRAIN too.
+    cancelWaitingMoves()
     chainEpoch++
     // A cloud flow in progress was signing as the old identity; it ends here.
     stopCloud()
@@ -7054,7 +7077,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (viewing) rideView(next)
   },
 
-  commit: () => commitToward(null),
+  // A move of yours goes ahead of THE DRAIN (afterDrainStep): it never races the drain's next step, and is never
+  // hidden under the drain's quiet proof.
+  commit: () => {
+    // Where it was pressed for: a COMMIT waiting its turn behind THE DRAIN (afterDrainStep) goes there, wherever the
+    // cursor has been taken meanwhile (a portal's hop pressed after it, the drain's step landing).
+    const aim = { ...get().cursor }
+    return afterDrainStep(() => {
+      const { cursor } = get()
+      if (cursor.x !== aim.x || cursor.y !== aim.y || cursor.z !== aim.z) set({ cursor: aim })
+      return commitToward(null)
+    }, { plane: hopPlane(get()) }).then(() => {})
+  },
 
   walkTo: (target, stillAimed) => commitToward({ target, stillAimed }),
 
@@ -7063,12 +7097,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().plane !== plane) get().setPlane(plane)
     if (get().plane !== plane) return
     set({ cursor: { ...target } })
-    await commitToward(null, true)
+    // Aimed again when it goes: a hop waiting its turn behind THE DRAIN goes where it was pressed for.
+    await afterDrainStep(() => { set({ cursor: { ...target } }); return commitToward(null, true) }, { plane })
   },
 
   walkLane: (target) => walkLane(target),
 
   walking: false,
+  standing: null,
+  quietProof: null,
+  quietPlan: null,
 
   setShowSecrets: (show) => {
     if (show === get().showSecrets) return
@@ -7152,12 +7190,18 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   cancel: () => {
-    const { proof, position, headPlane, plan, cloud } = get()
-    if (plan) { get().cancelPlan(); return }
+    // Moves of yours waiting on THE DRAIN's signature (afterDrainStep): X and STOP call every one off, and with them
+    // a move of yours already going after them.
+    if (cancelWaitingMoves() && get().quietProof !== null) return
+    const { proof, headPlane, plan, cloud } = get()
+    // THE DRAIN's move (quietProof) is nothing of yours to stop: X and STOP pass it by, and recall to where you stand.
+    const quiet = get().quietProof !== null
+    const position = ownStand(get())
+    if (plan && !quiet) { get().cancelPlan(); return }
     // A cloud flow owns the commit while it runs, and its failure notice
     // afterwards; X ends either the same way.
     if (cloud.status !== 'idle') { get().cancelCloud(); return }
-    if (proof.status === 'computing') {
+    if (proof.status === 'computing' && !quiet) {
       // A Cantor proof is one synchronous computation, so cancelling means
       // killing the worker thread. Position never moved; the chain is intact.
       cancelProof()
@@ -7208,8 +7252,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   setPlane: (plane) => {
-    // A plane flip mid-proof would desync the in-flight terrain K.
-    if (get().proof.status === 'computing') return
+    // A plane flip mid-proof would desync the in-flight terrain K. THE DRAIN's step (quietProof) is not a move of
+    // yours: a switch is never refused or held for it (#1202). It is called off, and the drain takes it again once
+    // you are back in the plane it was walked in (store/useWalk.ts runDrain).
+    if (get().proof.status === 'computing' && get().quietProof === null) return
     const focus = get().focus
     // Someone else's plane is theirs; the terrain follows their chain. (The
     // switch a player presses while watching flips only the view: togglePlane.)
@@ -7232,6 +7278,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // (planeSwitchHold). They land where they were made, and the plane on
     // screen then matches.
     if (get().atHead() && planeSwitchHold(get()) !== null) return
+    // THE DRAIN's step, in the plane being left: called off here (taken again once back in its plane).
+    if (get().quietProof !== null) abortQuietStep()
     const next: Partial<CyberspaceState> = { plane, proof: IDLE_PROOF }
     if (get().exploreIndex === null) next.anchorPlane = plane
     set(next)
@@ -7259,7 +7307,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // plane on screen is the plane it lands in. A route from your head does not: it carries its own plane
     // (MovePlan.plane, pendingPlane), so turning the view changes nothing it signs.
     const held = s.atHead() ? planeSwitchHold(s)
-      : s.focus?.drive ? (s.proof.status === 'computing' ? PLANE_WAITS_MOVE : hopHome(s) && s.plan?.view ? planeSwitchHold(s) : null)
+      : s.focus?.drive ? (shownProof(s).status === 'computing' ? PLANE_WAITS_MOVE : hopHome(s) && shownPlan(s)?.view ? planeSwitchHold(s) : null)
       : null
     if (held) {
       // Never over a toast that waits for a tap, and once per press, not per key repeat.
@@ -7395,13 +7443,16 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
 
     set({ proof: { ...get().proof, message: walking || get().signerKind === 'local' ? null : WAITING_SIGNER_MESSAGE } })
     let event: NostrEvent
+    signingRequest = msg.id
     try {
       event = await get().signEvent(template)
     } catch (err) {
+      if (signingRequest === msg.id) signingRequest = null
       // The signer refused, or a bunker dropped mid-handshake: the move does not
       // commit, and the avatar stays where the last committed hop left it.
       if (msg.id !== requestId) return
       const reason = err instanceof Error ? err.message : String(err)
+      signFailures = { seq: signFailures.seq + 1, message: signingFailed(err, currentSigner.kind) }
       const { plan } = get()
       if (plan) {
         // The proof is done and kept; RESUME asks for the signature again.
@@ -7423,6 +7474,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return
     }
 
+    if (signingRequest === msg.id) signingRequest = null
     // A remote signer can take seconds; a cancel or respawn may have landed
     // while it was thinking. If so this receipt is for a chain that is gone.
     if (msg.id !== requestId) return
@@ -9890,6 +9942,222 @@ export { SPAWN }
  * plane changes are valid hops (CYBERSPACE_V2 8.7.1 step 2; owner, 2026-12-06: "how would we ever switch planes if we
  * cant hop between them?").
  */
+/**
+ * Where you stand on your own screen: the walk's own place while WALK runs
+ * (the cursor, ahead of the chain), where you stood while the walk you left
+ * lands (standing), else your chain head.
+ */
+/**
+ * The proof the HUD and the pad show: the store's, except while a move of
+ * THE DRAIN runs (quietProof), which is never shown, dimmed for or stopped.
+ */
+export function shownProof(s: Pick<CyberspaceState, 'proof'> & { quietProof?: ProofState | null }): ProofState {
+  return s.quietProof ?? s.proof
+}
+
+/** The route the HUD and the pad show: the store's, except while a move of THE DRAIN runs, whose own route is never shown. */
+export function shownPlan(s: Pick<CyberspaceState, 'plan'> & { quietProof?: ProofState | null; quietPlan?: MovePlan | null }): MovePlan | null {
+  return s.quietProof ? s.quietPlan ?? null : s.plan
+}
+
+
+export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
+  return s.walking ? s.cursor : s.standing ?? s.position
+}
+
+/**
+ * Moves of yours waiting on, or going ahead of, THE DRAIN (afterDrainStep).
+ * While any is, the drain takes no next step (drainShouldYield): it goes on
+ * once they are over and nothing of theirs is under way, from the head they
+ * left (store/useWalk.ts runDrain).
+ */
+let drainYields = 0
+const yieldWatchers = new Set<() => void>()
+export function drainShouldYield(): boolean {
+  return drainYields > 0
+}
+/** Resolves once no move of yours is waiting on or going ahead of THE DRAIN. */
+export function drainYieldOver(): Promise<void> {
+  if (drainYields === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const w = (): void => { yieldWatchers.delete(w); resolve() }
+    yieldWatchers.add(w)
+  })
+}
+
+/**
+ * A move of yours (COMMIT, a portal's hop, RIDE) while THE DRAIN may be
+ * landing what a walk you left owed. It never waits on a clock and is never
+ * dropped. A drain step not yet asking for its signature is called off at
+ * once (abortQuietStep) and your move goes. One whose signature is being
+ * asked is let finish (a signer prompt already up is not pulled from under
+ * you): meanwhile your move shows as under way on its own (the pad's proof
+ * computing, STOP in VIEW's slot), and STOP or X call it off. Moves pressed
+ * while one waits line up behind it and go in order, each after the one
+ * before is over; STOP and X call every waiting one off. The drain waits for
+ * them all (drainShouldYield) rather than racing them with its next step.
+ * Undefined when called off while waiting.
+ */
+export async function afterDrainStep<T>(go: () => Promise<T>, opts: { plane?: Plane } = {}): Promise<T | undefined> {
+  // Who pressed it, and where: a move that waited goes only as that identity (never as one switched to meanwhile),
+  // and only into the plane it was pressed for (hopPlane: from your own VIEW, the plane the view showed). Otherwise it
+  // is called off, as STOP calls it off.
+  const pressedBy = useCyberspace.getState().identity.pubkey
+  const stillSo = (): boolean => {
+    const s = useCyberspace.getState()
+    return s.identity.pubkey === pressedBy && (opts.plane === undefined || hopPlane(s) === opts.plane)
+  }
+  drainYields++
+  let release: (() => void) | null = null
+  try {
+    if (waiting.size > 0 || useCyberspace.getState().quietProof !== null) {
+      if (waiting.size === 0 && !quietSigning()) abortQuietStep()
+      else {
+        const ahead = moveLine
+        moveLine = new Promise<void>((resolve) => { release = resolve })
+        if (!(await waitTurn(ahead)) || !stillSo()) return undefined
+      }
+    }
+    if (!stillSo()) return undefined
+    return await go()
+  } finally {
+    // The next in line goes once this one is over: landed, refused or stopped, not merely started (one proof at a time).
+    const next = release as (() => void) | null
+    if (next) void yourMoveOver().then(next)
+    drainYields--
+    if (drainYields === 0) for (const w of [...yieldWatchers]) w()
+  }
+}
+
+/** Moves of yours waiting their turn behind THE DRAIN's signature (afterDrainStep): each one's call-off. */
+const waiting = new Set<() => void>()
+/** The last move of yours in line: the next waits for it to be over. */
+let moveLine: Promise<void> = Promise.resolve()
+/** What THE DRAIN had on its quiet screen before a waiting move of yours was shown in its place, or null. */
+let beforeWait: ProofState | null = null
+
+/**
+ * A move of yours waits its turn: the drain's signature under way resolved
+ * (quietProof gone) and the move pressed before it over. Shown meanwhile as
+ * your own move under way. True when it may go, false when called off.
+ */
+function waitTurn(ahead: Promise<void>): Promise<boolean> {
+  const now = useCyberspace.getState().quietProof
+  if (now !== null && beforeWait === null) {
+    beforeWait = now
+    useCyberspace.setState({ quietProof: { ...IDLE_PROOF, status: 'computing' } })
+  }
+  return new Promise((resolve) => {
+    let quietDone = now === null
+    let aheadDone = false
+    let ended = false
+    const finish = (go: boolean): void => {
+      if (ended) return
+      ended = true
+      off()
+      waiting.delete(callOff)
+      // The last of yours called off while the drain's step is still under way: its own quiet screen is put back.
+      if (waiting.size === 0 && beforeWait !== null) {
+        if (useCyberspace.getState().quietProof !== null) useCyberspace.setState({ quietProof: beforeWait })
+        beforeWait = null
+      }
+      resolve(go)
+    }
+    const check = (): void => { if (quietDone && aheadDone) finish(true) }
+    const callOff = (): void => finish(false)
+    waiting.add(callOff)
+    // Into a VIEW while waiting: called off, as STOP calls it off (a HOP is never pulled from a VIEW it was not pressed
+    // in). Out of the VIEW it was pressed in, it still goes: from your head, where it was aimed, in the plane it was
+    // pressed for, or called off if that plane is no longer the one a hop goes in (afterDrainStep, stillSo).
+    const viewingAt = useCyberspace.getState().viewing()
+    const off = useCyberspace.subscribe((st) => {
+      if (!viewingAt && st.viewing()) { finish(false); return }
+      if (st.quietProof !== null || quietDone) return
+      quietDone = true
+      beforeWait = null
+      check()
+    })
+    void ahead.then(() => { aheadDone = true; check() })
+  })
+}
+
+/** Resolves once no move of yours is under way: no proof computing, no route running. */
+function yourMoveOver(): Promise<void> {
+  const over = (s: CyberspaceState): boolean => s.proof.status !== 'computing' && s.plan?.status !== 'running'
+  if (over(useCyberspace.getState())) return Promise.resolve()
+  return new Promise((resolve) => {
+    const off = useCyberspace.subscribe((s) => { if (over(s)) { off(); resolve() } })
+  })
+}
+
+/** Every move of yours waiting on THE DRAIN, called off (STOP, X, entering WALK). Whether there was any. */
+export function cancelWaitingMoves(): boolean {
+  if (waiting.size === 0) return false
+  for (const w of [...waiting]) w()
+  return true
+}
+
+/** The request whose signature finishProof is asking for now, or null. */
+let signingRequest: number | null = null
+/** Whether THE DRAIN's step under way is asking for its signature. */
+function quietSigning(): boolean {
+  return useCyberspace.getState().quietProof !== null && signingRequest !== null && signingRequest === requestId
+}
+
+/** How many drain steps were called off (abortQuietStep): THE DRAIN takes such a step again, without counting it a failure. */
+let quietAborts = 0
+export function quietStepAborts(): number {
+  return quietAborts
+}
+
+/**
+ * THE DRAIN's step under way, called off: its proof, and the route it ran
+ * under. Nothing of yours is touched: what was on screen before the drain's
+ * step is put back (never a waiting move's stand-in), and any move of yours
+ * waiting on it goes.
+ */
+export function abortQuietStep(): void {
+  const s = useCyberspace.getState()
+  if (s.quietProof === null) return
+  quietAborts++
+  const shown = beforeWait ?? s.quietProof
+  s.cancelPlan()
+  useCyberspace.setState({ proof: shown, plan: s.quietPlan, quietProof: null, quietPlan: null })
+}
+
+/**
+ * Asks of a remote signer (a NIP-46 signer, Amber or a bunker) made for THE
+ * DRAIN's own step, while it has a limit set (capSignerAsks): nothing else
+ * signed meanwhile (a note, a shard, a sync) counts.
+ */
+let drainAsked = 0
+export function drainSignerAsks(): number {
+  return drainAsked
+}
+/**
+ * How many more remote signature requests THE DRAIN's step may make, or null
+ * for no limit: the drain sets it around its own step only, so an Amber or
+ * bunker user is never asked more than twice for one step, the signer's own
+ * second try over fresh sockets included.
+ */
+let askCap: number | null = null
+export function capSignerAsks(n: number | null): void {
+  askCap = n
+}
+export const SIGNER_ASKS_SPENT_MESSAGE = 'Not asking your signer again for this move.'
+function countAsk(template: EventTemplate): void {
+  // Only the drain's own step: a movement action asked while its quiet step is under way.
+  if (askCap === null || template.kind !== ACTION_KIND || useCyberspace.getState().quietProof === null) return
+  if (askCap <= 0) throw new Error(SIGNER_ASKS_SPENT_MESSAGE)
+  askCap--
+  drainAsked++
+}
+/** The signing failures so far, and the words for the last (signingFailed): THE DRAIN reads its own step's. */
+let signFailures = { seq: 0, message: '' }
+export function lastSigningFailure(): { seq: number; message: string } {
+  return signFailures
+}
+
 export function hopHome(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit'>): boolean {
   if (s.atHead()) return true
   return s.focus?.view === true && s.focus.drive === true && s.exploreIndex === null && s.spectate === null && s.transit === null
@@ -9909,8 +10177,9 @@ export function hopPlane(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreI
  * A hop is lined up: the cursor is off your avatar, or on it in the other plane (the same X, Y and Z in the other plane
  * is a plane switch, a hop in its own right).
  */
-export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'>): boolean {
-  return !samePosition(s.cursor, s.position) || hopPlane(s) !== s.headPlane
+export function hopLinedUp(s: Pick<CyberspaceState, 'atHead' | 'focus' | 'exploreIndex' | 'spectate' | 'transit' | 'anchorPlane' | 'plane' | 'headPlane' | 'cursor' | 'position'> & { standing?: Position | null }): boolean {
+  // While a walk you left lands (standing), the cursor left where you stood is on you, not a hop lined up.
+  return !samePosition(s.cursor, s.standing ?? s.position) || hopPlane(s) !== s.headPlane
 }
 
 /** Positions are equal when all three axes match. */

@@ -31,7 +31,7 @@
 import { create } from 'zustand'
 import { coordToXyz, hexToCoord, type Plane } from 'cyberspace-core'
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, useTutorial } from '../store/useTutorial'
-import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace } from '../store/useCyberspace'
+import { MAX_COMPUTE_HEIGHT, samePosition, useCyberspace, shownProof } from '../store/useCyberspace'
 import { spawnPlace, useDemo } from '../store/useDemo'
 import { useTv } from '../store/useTv'
 import { useShards } from '../store/useShards'
@@ -188,7 +188,7 @@ function dropGuideFinds(guide: string): void {
  */
 export function aimAt(at: Position, layout: TutorialLayout): boolean {
   const cs = useCyberspace.getState()
-  if (!cs.atHead() || cs.walking || cs.proof.status === 'computing') return false
+  if (!cs.atHead() || cs.walking || shownProof(cs).status === 'computing') return false
   if (cs.headPlane !== layout.plane || !inRegion(cs.position, layout.cover.base, layout.cover.height)) return false
   if (cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
   useCyberspace.setState({ cursor: { ...at }, plane: layout.plane })
@@ -208,7 +208,7 @@ function aimOnce(place: (layout: TutorialLayout) => Position): () => (() => void
       aimed = aimAt(place(layout), layout)
       if (aimed) off()
     }
-    const offs = [useTutorialStage.subscribe(aim), useCyberspace.subscribe((s, prev) => { if (s.proof.status !== prev.proof.status || s.walking !== prev.walking || s.position !== prev.position || s.focus !== prev.focus) aim() })]
+    const offs = [useTutorialStage.subscribe(aim), useCyberspace.subscribe((s, prev) => { if (shownProof(s).status !== shownProof(prev).status || s.walking !== prev.walking || s.position !== prev.position || s.focus !== prev.focus) aim() })]
     const off = (): void => { for (const o of offs.splice(0)) o() }
     aim()
     return off
@@ -640,7 +640,7 @@ export function courseFrame(from: Position, to: Position): HopFrame {
 registerTutorialEffect('to-course', () => {
   const index = useTutorial.getState().index
   const cs = useCyberspace.getState()
-  if (cs.atHead() && !cs.walking && cs.proof.status !== 'computing' && cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
+  if (cs.atHead() && !cs.walking && shownProof(cs).status !== 'computing' && cs.scaleExp !== 0) cs.adjustScale(-cs.scaleExp)
   const point = (): void => {
     const now = useCyberspace.getState()
     const coarse = now.atHead() && !now.walking && now.scaleExp !== 0

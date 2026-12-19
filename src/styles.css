@@ -20176,6 +20176,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
  * and PICK UP, the others with a switch and a mute mark that opens MUTE and BLOCK. The picker: the sky as it will
  * look, eight colours, a hue rail and SET. */
 .statchip--aurora { gap: 4px; }
+/* A well has no colour: its mark glows white beside an Aurora's tinted one. */
+.well-mark { --aurora: #fff; }
 .aurora-mark {
   display: inline-flex;
   color: var(--aurora, #fff);
@@ -20263,6 +20265,50 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .aurorapick__set:disabled { --border-c: var(--hudplate-line); color: var(--dim); cursor: default; }
 .aurorapick__wait { font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+/* Gravity wells in the room chip's list (AuroraChip.tsx WellRow; DECK-0010 §8.12). The chip holds still while nothing pulls. */
+.aurora-mark.is-still { animation: none; filter: none; opacity: 0.6; }
+.welllist__wells { flex: 1 0 100%; display: flex; flex-direction: column; gap: 4px; padding: 0 0 4px 28px; }
+.welllist__well { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 26px; }
+.welllist__size { flex: 1 1 auto; min-width: 0; font-size: 10.5px; letter-spacing: 0.08em; color: var(--fg); }
+.welllist__strength-shown { font-size: 10.5px; letter-spacing: 0.08em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.welllist__row.is-off .welllist__wells, .welllist__row.is-muted .welllist__wells { opacity: 0.45; }
+.welllist__strengths { display: inline-flex; gap: 4px; }
+.welllist__strength {
+  min-width: 38px; height: 24px; padding: 0 6px;
+  --chamfer: 5px; --fill: var(--hudplate-fill); --border-c: var(--hudplate-line);
+  border: 0; color: var(--fg); font: inherit; font-size: 10px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.welllist__strength.is-on { --border-c: #fff; color: #fff; font-weight: 700; }
+
+/* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
+   which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's
+   triangle's too, which aims by elementFromPoint: hooks/virtualCursor.ts) reaches its buttons, not the scene below
+   (owner, 2026-12-18: "i cant click on these button options for the gravity well"). */
+.wellplace {
+  position: fixed; z-index: 40; pointer-events: auto;
+  left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--hotbar-bottom, 56px) + 64px);
+  width: min(280px, calc(100vw - 24px)); box-sizing: border-box;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px 10px;
+  color: var(--fg); font-size: 11px;
+}
+.wellplace__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wellplace__title { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 700; letter-spacing: 0.12em; font-size: 11px; }
+.wellplace__row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2px; }
+.wellplace__label { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+.wellplace__kept { font-size: 9.5px; letter-spacing: 0.1em; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wellplace__choices { display: flex; gap: 4px; height: 30px; }
+.wellplace__choices .dcard__btn { font-size: 11px; font-variant-numeric: tabular-nums; }
+.wellplace__place {
+  margin-top: 4px; height: 34px;
+  display: inline-flex; align-items: center; justify-content: center;
+  --chamfer: 8px; --border-c: var(--ok); --fill: var(--ok);
+  border: 0; color: #05070d; font: inherit; font-size: 11px; font-weight: 800; letter-spacing: 0.14em; cursor: pointer;
+}
+.wellplace__place:disabled { --border-c: rgba(82, 227, 159, 0.4); --fill: rgba(82, 227, 159, 0.16); color: rgba(200, 245, 255, 0.5); cursor: default; }
+.wellplace__refusal { font-size: 10.5px; color: #ffb547; }
 
 /* A flare's time left (hud/flare/FlareClock.tsx): small monospaced digits, one width whatever they read. */
 .flare-clock { flex: none; font-family: ui-monospace, "SFMono-Regular", Menlo, monospace; font-size: 10px; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; color: var(--fg); min-width: 4ch; text-align: right; }
@@ -20845,7 +20891,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    stays, in its place by the column. */
 @media (hover: hover) and (pointer: fine) {
   /* Not on a laptop with a touch screen as well (TerrainDock.tsx touchCapable): its fingers keep the thumb buttons. */
-  .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }
+  /* The cards' NUDGE pad is no thumb button: a mouse opens it from NUDGE over the cards, in GO as in VIEW (hud/PlaceNudge.tsx). */
+  .app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }
   .app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }
   /* The distance for a mouse (and the wheel) at its own size, in its place beside PLACE's cell, as before: no JUMP or
      DOWN here to tuck it under. */
@@ -22304,6 +22351,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app:has(.deploybar--placing) :is(.terrain-placehere, .terrain-viewline, .touchops__cancel, .hosaka-pulse, .viewstar, .hamburger-menu) {
   display: none !important;
 }
+/* VIEW's own VIEW in the row's slot, which comes back there once RECALL brings the cursor home: the toggle over the cards
+   is VIEW's switch while placing, so the row's goes with the row, whatever lined the placement up. */
+.app:has(.deploybar--placing) .touchops.touchops--viewdock > .touchops__commit { display: none !important; }
 /* BAG's key printed nowhere over the cards: that row carries no key hints, a desktop's as a finger's. */
 .deploybar__over .terrain-key { display: none; }
 .app .deploybar.deploybar--placing {
@@ -22332,6 +22382,29 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .deploybar__over .terraindock__btn--view { width: calc(2 * max(44px, var(--dock-slot)) + var(--dock-gap)); }
 .deploybar__over .terraindock__btn--view.is-on { --border-c: #ffb020; color: #ffb020; }
 .deploybar__over .terraindock__btn:disabled { opacity: 0.45; cursor: default; }
+/* NUDGE at the row's left end, the very button VIEW has over its hotbar (hud/PlaceNudge.tsx; owner, 2026-12-18: "This
+   nudge button needs to be on the top left of the place panel in any place mode"), as wide as GO/VIEW across from it and
+   as tall as the row; BAG and GO/VIEW stay right-aligned. Its pad opens over the cards' top left, every key 44px, as
+   VIEW's opens over NUDGE, above the cards and their row. */
+.app:has(.deploybar--placing) .deploybar__over .nudgebtn {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  translate: none;
+  z-index: auto;
+  width: calc(2 * max(44px, var(--dock-slot)) + var(--dock-gap));
+  min-width: 0;
+  height: var(--dock-row, 44px);
+  margin-right: auto;
+  pointer-events: auto;
+}
+.app .touchpad.touchpad--nudge.touchpad--place {
+  left: calc(50% - var(--place-w) / 2);
+  right: auto;
+  bottom: calc(var(--place-bottom) + var(--place-h) + 6px + var(--dock-row, 44px) + 8px);
+  translate: var(--hud-skew, 0px) 0;
+  z-index: 121;
+}
 /* HIDE and CANCEL stacked in a column on the right, the whole height (owner: "an alternate layout with hide and cancel
    buttons vertical on the right side would work nicely"): the row they had is the height the panel gave up. The name,
    the status line and the cards keep the left. HOSAKA's ask stacks the same way.
@@ -22474,12 +22547,12 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* The swarm pod's preview tuning (terrain/SwarmTuningPanel.tsx): only on a preview with its grant on, never in
    production. A small sliders button at the left edge, the card opening beside it; white text over a dark glass. */
-.swarm-tune { position: fixed; left: 12px; top: 38%; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
+.swarm-tune { position: fixed; left: 12px; top: 160px; z-index: 3; display: flex; align-items: flex-start; gap: 6px; pointer-events: auto; }
 /* The house chamfer (hud/ui/chamfer.css, class chamfered): its line drawn whole round both cuts. */
 .swarm-tune__toggle { width: 34px; height: 34px; display: grid; place-items: center; color: #fff; background: rgba(8, 10, 14, 0.62); border: 0; --chamfer: 6px; --border-c: rgba(255, 255, 255, 0.22); cursor: pointer; }
 .swarm-tune.is-open .swarm-tune__toggle { --border-c: #ff9a3c; color: #ffb36b; }
 .swarm-tune__card { width: 250px; padding: 10px 12px; background: rgba(8, 10, 14, 0.78); color: #fff; font-size: 11px; letter-spacing: 0.04em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; }
-/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useCardRoom; owner,
+/* The sliders scroll inside the card, held to the room it has (terrain/SwarmTuningPanel.tsx useTuneRoom; owner,
    2026-12-17: the lower sliders ran off his foldable's screen). A finger dragged up or down anywhere scrolls; dragged
    across a slider, it moves it. WALL and RESET stay at the card's foot. */
 .swarm-tune__rows { display: grid; gap: 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: thin; scrollbar-color: rgba(255, 154, 60, 0.6) transparent; padding-right: 4px; }
@@ -22490,8 +22563,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .swarm-tune__row { display: grid; grid-template-columns: 92px 1fr 38px; align-items: center; gap: 6px; }
 .swarm-tune__row input { width: 100%; accent-color: #ff9a3c; }
 .swarm-tune__value { text-align: right; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.swarm-tune__stats { display: grid; gap: 1px; padding-bottom: 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.14); }
+.swarm-tune__stat { display: grid; grid-template-columns: 1fr 52px 52px; gap: 6px; font-variant-numeric: tabular-nums; }
+.swarm-tune__stat span + span { text-align: right; opacity: 0.85; }
 .swarm-tune__acts { display: flex; gap: 6px; margin-top: 4px; }
 .swarm-tune__btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; color: #fff; background: rgba(255, 154, 60, 0.16); border: 1px solid rgba(255, 154, 60, 0.6); font: inherit; font-weight: 700; letter-spacing: 0.08em; cursor: pointer; }
+/* Whose numbers the sliders show: SCATTER or FOCUS, the profile in use (lib/swarm/swarmProfiles.ts). */
+.swarm-tune__profiles { flex: none; display: flex; gap: 6px; }
+.swarm-tune__profile { flex: 1; height: 26px; color: rgba(255, 255, 255, 0.7); background: transparent; border: 1px solid rgba(255, 255, 255, 0.25); font: inherit; font-weight: 700; letter-spacing: 0.12em; cursor: pointer; }
+.swarm-tune__profile.is-on { color: #fff; background: rgba(255, 154, 60, 0.16); border-color: rgba(255, 154, 60, 0.75); }
+/* SCATTER and FOCUS over the hotbar while LAUNCH is held (terrain/SwarmProfileChips.tsx): fixed to the page and
+   measured before they show, so nothing moves when they come and go; the one in use lit in the house cyan. */
+.swarm-profiles { position: fixed; left: 0; top: 0; z-index: 104; display: flex; gap: 6px; pointer-events: auto; }
+.swarm-profile {
+  height: 34px; padding: 0 8px; border: 0;
+  font-family: var(--mono); font-size: 9px; font-weight: 700; line-height: 1; letter-spacing: 0.14em;
+  color: rgba(255, 255, 255, 0.72); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  --chamfer: 6px; --fill: rgba(4, 10, 16, 0.82); --border-c: rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(6px);
+}
+.swarm-profile.is-on { color: #fff; --fill: rgba(0, 40, 48, 0.9); --border-c: var(--accent, #00e5ff); }
+.swarm-profile:focus-visible { --border-c: #fff; }
 /* The swarm pod's slot and tile: its rocket in the tools' orange. */
 /* The Swarm Pod's slot and tile: the Hex Hive launcher, a picture drawn once from the pod's own model
    (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */

@@ -63,10 +63,9 @@ import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
-import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
-import { BAG_ARCHIVED, placeFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
+import { BAG_ARCHIVED, putBlueprintInChestFromBag, useBagRow, useRowGrab } from '../../terrain/bagPlace'
 import { BagPick } from '../../terrain/BagPick'
 import { ChipTabs, type ChipTab } from '../ui/ChipTabs'
 import { lendBagPanel, lendSlotArt } from '../../terrain/bagPanels'
@@ -329,7 +328,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
   // PUT IN A CHEST: a new chest lined up with the card inside, from the bag as PLACE is (closed, and back after).
   const putInChest = (): void => {
     setRefusal(null)
-    const why: unknown = placeFromBag('blueprints', () => { const w: unknown = startPlaceBlueprint(card, 'chest'); return typeof w === 'string' && w ? w : null })
+    const why: unknown = putBlueprintInChestFromBag(card, name)
     if (typeof why === 'string' && why) setRefusal(why)
   }
   const archive = (on: boolean): void => {

@@ -30,7 +30,7 @@
  */
 
 import { formatCellSize, formatDistance } from 'sno-core/scale'
-import { samePosition, useCyberspace } from '../store/useCyberspace'
+import { samePosition, useCyberspace , ownStand} from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
 import { SCAN_MAX_HEIGHT } from '../store/useShards'
 import { buildPlane, moveUnderWay } from '../lib/buildCursor'
@@ -54,11 +54,12 @@ export function BuildBar(): JSX.Element | null {
   // TERRAIN is off in the teaching list (newcomers, the tour, /demo, TV): no button for it there.
   const terrainOffered = useEffectiveModes() !== TEACHING_MODES
   const cursor = useCyberspace((s) => s.cursor)
-  const position = useCyberspace((s) => s.position)
+  // Where you stand on your own screen (ownStand): your head, or where you stood while a walk you left lands.
+  const position = useCyberspace(ownStand)
   const plane = useCyberspace(buildPlane)
   const scaleExp = useCyberspace((s) => s.scaleExp)
   // On your avatar: the same coordinate in the plane your head shows.
-  const onAvatar = useCyberspace((s) => samePosition(s.cursor, s.position) && buildPlane(s) === s.plane)
+  const onAvatar = useCyberspace((s) => samePosition(s.cursor, ownStand(s)) && buildPlane(s) === s.plane)
   // A move committed before building that is still going: a proof being
   // computed, or a route stepping. Not a paused or failed route, which is
   // waiting on you and moves nothing. It is not the Builder's, and the bar

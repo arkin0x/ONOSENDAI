@@ -14,7 +14,7 @@
  * in, never written over (mergeProgress).
  *
  * WHEN IT CHECKS. On start, and whenever anything a trigger reads changes: MINING's totals, the inventory record, the
- * TERRAIN bag, BLUEPRINTS, your Auroras and gravity wells, and the identity on screen. Every rung is checked each time,
+ * TERRAIN bag, BLUEPRINTS, your Auroras, gravity wells and flare, and the identity on screen. Every rung is checked each time,
  * so an identity's first check counts every rung it already meets (decision 13), and a rung once earned stays earned.
  *
  * THE MOMENT. A rung earned while the page is open, by the identity it was open for, decodes the NEXT chip's name into
@@ -42,6 +42,7 @@ import { terrainSession, useTerrain } from './useTerrain'
 import { useBlueprints } from './useBlueprints'
 import { onOwnAuroras, ownAuroras } from './auroraOwn'
 import { onOwnWells, ownWellRooms } from './wellOwn'
+import { lastLit, useFlares } from './useFlares'
 
 /** The record's prefix; the pubkey follows. */
 export const LADDER_PREFIX = 'onosendai:ladder:'
@@ -113,10 +114,17 @@ export function gatherFacts(me: string): LadderFacts {
     if ((inv.charges ?? 0) > 0) crafted.add('charge')
     if ((inv.missiles ?? 0) > 0) crafted.add('missile')
     if ((inv.auroras ?? 0) > 0) crafted.add('aurora')
+    // A preview's granted flares are never in the bag's own count (lib/flare/flareGrant.ts).
+    if (Object.values(inv.flares ?? {}).some((n) => n > 0)) crafted.add('flare')
   }
-  const placed = new Set<'aurora' | 'well'>()
+  // A Beacon Flare of any colour: one item per colour, `flare_<block>` (lib/flare/flareItem.ts).
+  if ([...crafted].some((k) => k.startsWith('flare_'))) crafted.add('flare')
+  const placed = new Set<'aurora' | 'well' | 'flare'>()
   if (Object.keys(ownAuroras(me)).length > 0) placed.add('aurora')
   if (Object.values(ownWellRooms(me)).some((r) => r.entries.length > 0)) placed.add('well')
+  // A Beacon Flare gone off: burning now (its work done; LIVE or LOCAL), or last lit and published here (kept per npub).
+  const own = useFlares.getState().own
+  if ((own && own.owner === me && own.phase === 'lit') || lastLit(me) !== null) placed.add('flare')
   const bp = useBlueprints.getState()
   const cards = new Set<string>()
   if (bp.loadedFor === me) for (const card of bp.cards) if (card.owner === me) cards.add(card.rowKey.slice(me.length + 1))
@@ -210,6 +218,7 @@ export function startLadder(): void {
   useBlueprints.subscribe((s, p) => { if (s.loadedFor !== p.loadedFor || s.cards !== p.cards) soon() })
   onOwnAuroras(soon)
   onOwnWells(soon)
+  useFlares.subscribe((s, p) => { if (s.own !== p.own) soon() })
   // Another tab's record: read again, merged at the next save.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', (e: StorageEvent) => {

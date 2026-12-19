@@ -113,11 +113,19 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
       expect(r.goal).not.toMatch(/\u2014/)
     }
   })
-  it('walks the core items in their order: dig, Quarry Charge, Compiler, Aurora, Swarm Pod and Missiles, gravity well', () => {
-    const at = (id: string): number => LADDER_RUNGS.findIndex((r) => r.id === id)
-    const order = ['first-survey', 'first-dig', 'quarry-charge', 'charge-placed', 'glowcore', 'compiler', 'auroric', 'aurora', 'aurora-placed', 'chronite', 'swarm-pod', 'missiles', 'first-launch', 'singularity', 'gravity-well']
-    for (const id of order) expect(at(id)).toBeGreaterThanOrEqual(0)
-    expect(order.map(at)).toEqual([...order.map(at)].sort((x, y) => x - y))
+  it('walks the core items in the owner\'s order (RULED 2026-12-19): dig, Quarry Charge, Compiler, Aurora, the flare, the gravity well, then the Swarm Pod and Missiles', () => {
+    expect(LADDER_RUNGS.map((r) => r.id)).toEqual([
+      'first-survey', 'first-dig', 'quarry-charge', 'charge-placed', 'glowcore', 'compiler', 'auroric', 'aurora', 'aurora-placed',
+      'flare', 'flare-lit', 'singularity', 'gravity-well', 'chronite', 'swarm-pod', 'missiles', 'first-launch',
+    ])
+  })
+  it('the flare questline: one made, then one lit', () => {
+    const t = (id: string) => LADDER_RUNGS.find((r) => r.id === id)!
+    expect(t('flare').title).toBe('FLARE')
+    expect(t('flare-lit').title).toBe('FLARE LIT')
+    expect(meets(t('flare').trigger, facts({ crafted: new Set(['flare']) }))).toBe(true)
+    expect(meets(t('flare-lit').trigger, facts({ placed: new Set(['flare']) }))).toBe(true)
+    expect(meets(t('flare-lit').trigger, facts({ crafted: new Set(['flare']) }))).toBe(false)
   })
   it('the rare finds are the right blocks; the Singularity core is the well\'s', () => {
     expect(SINGULARITY_CORE).toBe(CORE_BLOCK)
@@ -132,6 +140,15 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
     const rewards = LADDER_RUNGS.filter((r) => r.reward)
     expect(rewards.length).toBeGreaterThan(0)
     for (const r of rewards) expect(cards.has(r.reward!.card)).toBe(true)
+  })
+  it('the flare earns no reward: its gift is granted by a Glowcore, held since GLOWCORE', () => {
+    const flare = LADDER_RUNGS.find((r) => r.id === 'flare')!
+    expect(flare.reward).toBeUndefined()
+    expect(GAME_GIFTS.find((g) => g.cardId === 'game:beacon-flare')?.types).toContain(GLOWCORE)
+    expect(LADDER_RUNGS.findIndex((r) => r.id === 'glowcore')).toBeLessThan(LADDER_RUNGS.indexOf(flare))
+  })
+  it('rewards stay on FIRST DIG and SWARM POD only', () => {
+    expect(LADDER_RUNGS.filter((r) => r.reward).map((r) => r.id)).toEqual(['first-dig', 'swarm-pod'])
   })
   it('no reward where the gift\'s own rule already covers the trigger (a Glowcore, an Auroric, a Chronite)', () => {
     for (const id of ['glowcore', 'auroric', 'chronite']) {

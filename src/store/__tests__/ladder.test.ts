@@ -21,6 +21,7 @@ import { useBlueprints } from '../useBlueprints'
 import { noteMining, resetMiningStats, setMiningDeps } from '../miningStats'
 import { collectedFor, inventoryRecordFor, noteInventory, resetInventorySync, setInventoryDeps } from '../inventorySync'
 import { setOwnWells } from '../wellOwn'
+import { useFlares } from '../useFlares'
 import { LADDER_PREFIX, checkLadder, gatherFacts, ladderFor, markBadgesSeen, resetLadderForTest, useLadder } from '../useLadder'
 import { kvGet } from '../../lib/kvStore'
 import { hasUnseen, readProgress } from '../../lib/ladder/ladder'
@@ -79,6 +80,27 @@ describe('the ladder reads what the client already holds', () => {
     expect(f.crafted.has('compiler')).toBe(true)
     expect(f.placed.has('well')).toBe(true)
     expect(f.placed.has('aurora')).toBe(false)
+  })
+
+  it('the flare questline: a Beacon Flare of any colour made, then one gone off (burning now, or last lit here)', async () => {
+    const pk = fresh()
+    as(pk)
+    expect(gatherFacts(pk).crafted.has('flare')).toBe(false)
+    noteInventory(pk, emptyInventory(), { ...emptyInventory(), flares: { 197: 1 } })
+    await vi.waitFor(() => expect(gatherFacts(pk).crafted.has('flare')).toBe(true))
+    expect(gatherFacts(pk).placed.has('flare')).toBe(false)
+    // Still mining (its fuse): not yet lit.
+    const base = { owner: pk, block: 197, at: { x: 0n, y: 0n, z: 0n }, plane: 0 as never, createdAt: 1_797_000_000 }
+    useFlares.setState({ own: { ...base, phase: 'mining' } as never })
+    expect(gatherFacts(pk).placed.has('flare')).toBe(false)
+    useFlares.setState({ own: { ...base, phase: 'lit' } as never })
+    expect(gatherFacts(pk).placed.has('flare')).toBe(true)
+    // Someone else's identity on the same device does not have it.
+    expect(gatherFacts(fresh()).placed.has('flare')).toBe(false)
+    useFlares.setState({ own: null })
+    // Gone out, but lit and published here before: kept per npub.
+    localStorage.setItem(`onosendai:flare-last:${pk}`, '1797000000')
+    expect(gatherFacts(pk).placed.has('flare')).toBe(true)
   })
 
   it('a preview\'s granted Compiler is not crafted', async () => {

@@ -21,7 +21,7 @@ export interface LadderFacts {
   /** Items and tools ever made from their recipes (lib/inventoryRecord.ts names: charge, compiler, swarm_pod, missile, aurora). */
   crafted: ReadonlySet<string>
   /** What of yours stands, or stood, in the world. */
-  placed: ReadonlySet<'aurora' | 'well'>
+  placed: ReadonlySet<'aurora' | 'well' | 'flare'>
   /** Blueprint card ids held in BLUEPRINTS (archived too). */
   cards: ReadonlySet<string>
 }

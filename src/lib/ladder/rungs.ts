@@ -3,8 +3,11 @@
  * game items: compiler, quarry charge, aurora, gravity well, swarm pod, missiles").
  *
  * The ladder walks a player through the game's core items in their natural order: the first survey and dig, the Quarry
- * Charge, the Compiler (a Glowcore), the Aurora (an Auroric), the Swarm Pod and its Missiles (a Chronite), and the
- * gravity well (Singularity cores). Every rung is a milestone the client already sees on the device: a block held, an
+ * Charge, the Compiler (a Glowcore), the Aurora (an Auroric), the Beacon Flare, the gravity well (Singularity cores),
+ * then the Swarm Pod and its Missiles (a Chronite). The order is the owner's (2026-12-19: "Let's move singularity and
+ * gravity well before chronite/swarm pod/missiles/first launch", and "After the auroric/new sky questline, I think we
+ * should have a flare questline where you create and activate the flare. THEN we can move on to gravity well, then
+ * swarm pod"). Every rung is a milestone the client already sees on the device: a block held, an
  * item crafted, an item placed or fired. The proposal, with each rung's typical time, is
  * agents/claude/onosendai/badges/RUNGS-CORE-ITEMS-2026-12-19.md, for the owner to rule on.
  *
@@ -22,6 +25,7 @@
  * | FIRST DIG | Quarry Charge (any Umberslate, Rustband, Cinderrock or Ferrovein) | a first dig of Gridstone alone holds none of those: the reward makes sure the next rung can be met |
  * | GLOWCORE | Compiler (any Ferrovein, Rustband or Glowcore) | the gift always arrives first (a Glowcore is in its rule): no reward |
  * | AURORIC | Aurora (any Driftsilt, Rimeglass, Prismite, Glowcore or Auroric) | the same: no reward |
+ * | FLARE | Beacon Flare (any Cobaltine, Lumenwood, Glowcore or Canopy glass) | a Glowcore is among them, held since GLOWCORE: no reward |
  * | CHRONITE | Swarm Pod (a Chronite) | the same rule: no reward |
  * | SWARM POD | Missile (any Cinderrock, Basaltine, Frostshale or Prismite) | most hold one long before; the reward covers a player who never has |
  * | SINGULARITY, GRAVITY WELL | none | the well has no blueprint: it is placed straight from held cores |
@@ -44,8 +48,8 @@ export const SINGULARITY_CORE = 196
  * |---|---|
  * | `stat` | MINING's total of `stat` (lib/miningRecord.ts COUNTERS: surveys, mined, charges, missiles, ...) is at least `min`; `collected` is every block ever collected, on any device |
  * | `held` | a block of kind `block` was ever held (TERRAIN, on any device: store/inventorySync.ts collectedFor) |
- * | `crafted` | the item was ever made from its recipe: a tool's date in the inventory record (compiler, swarm_pod) or an item ever added (charge, missile, aurora). A preview's grant never counts |
- * | `placed` | one of yours was placed in the world: an Aurora (store/auroraOwn.ts) or a gravity well (store/wellOwn.ts, a preview's test wells never) |
+ * | `crafted` | the item was ever made from its recipe: a tool's date in the inventory record (compiler, swarm_pod) or an item ever added (charge, missile, aurora; `flare` for a flare of any colour, `flare_<block>`). A preview's grant never counts |
+ * | `placed` | one of yours was placed in the world: an Aurora (store/auroraOwn.ts), a gravity well (store/wellOwn.ts, a preview's test wells never), or a Beacon Flare lit, its work done and gone off (store/useFlares.ts: burning now, or last lit and published) |
  * | `card` | a blueprint is held in BLUEPRINTS, by its card id |
  * | `any` | any one of `of` |
  */
@@ -53,7 +57,7 @@ export type LadderTrigger =
   | { kind: 'stat'; stat: string; min: number }
   | { kind: 'held'; block: number }
   | { kind: 'crafted'; item: string }
-  | { kind: 'placed'; what: 'aurora' | 'well' }
+  | { kind: 'placed'; what: 'aurora' | 'well' | 'flare' }
   | { kind: 'card'; card: string }
   | { kind: 'any'; of: readonly LadderTrigger[] }
 
@@ -89,6 +93,11 @@ export const LADDER_RUNGS: readonly LadderRung[] = [
   { id: 'auroric', title: 'AURORIC', goal: 'Find an Auroric.', trigger: { kind: 'held', block: AURORIC } },
   { id: 'aurora', title: 'AURORA', goal: 'Compile the Aurora blueprint.', trigger: { kind: 'crafted', item: 'aurora' } },
   { id: 'aurora-placed', title: 'NEW SKY', goal: 'Place an Aurora.', trigger: { kind: 'placed', what: 'aurora' } },
+  // The flare questline (owner, 2026-12-19): make a Beacon Flare, then light it.
+  { id: 'flare', title: 'FLARE', goal: 'Compile the Beacon Flare blueprint.', trigger: { kind: 'crafted', item: 'flare' } },
+  { id: 'flare-lit', title: 'FLARE LIT', goal: 'Place a Beacon Flare and let it go off.', trigger: { kind: 'placed', what: 'flare' } },
+  { id: 'singularity', title: 'SINGULARITY', goal: 'Find a Singularity core.', trigger: { kind: 'held', block: SINGULARITY_CORE } },
+  { id: 'gravity-well', title: 'GRAVITY WELL', goal: 'Place a gravity well.', trigger: { kind: 'placed', what: 'well' } },
   { id: 'chronite', title: 'CHRONITE', goal: 'Find a Chronite.', trigger: { kind: 'held', block: CHRONITE } },
   {
     id: 'swarm-pod', title: 'SWARM POD', goal: 'Compile the Swarm Pod blueprint.',
@@ -98,6 +107,4 @@ export const LADDER_RUNGS: readonly LadderRung[] = [
   { id: 'missiles', title: 'MISSILES', goal: 'Compile the Missile blueprint.', trigger: { kind: 'crafted', item: 'missile' } },
   { id: 'first-launch', title: 'FIRST LAUNCH', goal: 'Fire a missile from the Swarm Pod.', trigger: { kind: 'stat', stat: 'missiles', min: 1 } },
   // The Missile Battery's rung goes here once it ships (see ROOM FOR THE MISSILE BATTERY above).
-  { id: 'singularity', title: 'SINGULARITY', goal: 'Find a Singularity core.', trigger: { kind: 'held', block: SINGULARITY_CORE } },
-  { id: 'gravity-well', title: 'GRAVITY WELL', goal: 'Place a gravity well.', trigger: { kind: 'placed', what: 'well' } },
 ]

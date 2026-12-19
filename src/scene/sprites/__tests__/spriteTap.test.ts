@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { Mesh, PerspectiveCamera, Raycaster, Vector2, type Intersection, type Object3D } from 'three'
 import type { FieldSprite } from '../spriteField'
 import { PICK_NEAR, PICK_PAD_MAIN_MOUSE, PICK_PAD_MAIN_TOUCH, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
-import { NEAR_FADE } from '../spriteLights'
+import { PASS_FADE } from '../spriteLights'
 import { GROUND_TAP, SPRITE_TAP, spriteTakesPress, spriteTapJudge, spriteTapTarget, type SpriteTapEvent, type SpriteTapSource } from '../spriteTap'
 import { BLOCKS_TAPS } from '../../TapOccluder'
 import { nearestTapClaim, softYields, STOP_TAP, stopTakesTap, tapClaimNearer, TAP_SLOP_PX, yieldsTap, type TapHit } from '../../TapTarget'
@@ -150,11 +150,11 @@ describe("the sprites' tap target, asked with a tap's ray", () => {
   })
 
   it('a light that has all but gone out beside the eye takes no tap: PICK_NEAR is in the shader\'s own units, inside its fade', () => {
-    // The shader fades a light out between NEAR_FADE[0] and NEAR_FADE[1] of view depth, render units, as a ray's distance is.
-    expect(PICK_NEAR).toBeGreaterThan(NEAR_FADE[0])
-    expect(PICK_NEAR).toBeLessThan(NEAR_FADE[1])
+    // The shader puts a light out only at the eye, between PASS_FADE[0] and PASS_FADE[1] of view depth, render units, as a ray's distance is.
+    expect(PICK_NEAR).toBeGreaterThan(PASS_FADE[0])
+    expect(PICK_NEAR).toBeLessThan(PASS_FADE[1])
     // Lit a tenth or more where a tap is taken (the shader's smoothstep).
-    const u = (PICK_NEAR - NEAR_FADE[0]) / (NEAR_FADE[1] - NEAR_FADE[0])
+    const u = (PICK_NEAR - PASS_FADE[0]) / (PASS_FADE[1] - PASS_FADE[0])
     expect(u * u * (3 - 2 * u)).toBeGreaterThan(0.1)
     expect(scene([[0, 0, 20 - PICK_NEAR * 0.9]]).cast(0, 0)).toEqual([])
     expect(scene([[0, 0, 20 - PICK_NEAR * 1.2]]).cast(0, 0).length).toBe(1)

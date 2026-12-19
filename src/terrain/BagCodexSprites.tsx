@@ -1,0 +1,106 @@
+/**
+ * BagCodexSprites.tsx - the CODEX's SPRITES section (owner, 2026-12-19: "We need sprites section in the codex. keep
+ * the codex moving"; and of WATCH: "is there a way to visualize how far a sprite has traveled since you bookmarked
+ * it?"). The lists are lib/codexSprites.ts, the record store/spriteWatch.ts: this device's own, per identity, never
+ * published, so nothing here is pinned and there is no pin line.
+ *
+ * - WATCHING: each sprite you WATCH, a row: its picture, its kind, how far it has travelled since you began and the
+ *   block it was following then. The distance is the engine's own (lib/sprites/watch.ts), kept fresh while the
+ *   section is open.
+ * - DRIFTERS, NEBULA FLOCKS, CORE SPRITES: every sprite you have seen, the CODEX's own tiles: its picture (its
+ *   lights, in its colour), its name and the day you first saw it. A watched one carries the binoculars.
+ *
+ * A row or a tile tapped opens the sprite's card (hud/SpriteModal.tsx), over the bag. A family with none seen is its
+ * heading and its count alone, as LANDFALLS before a first landfall.
+ */
+
+import { memo, useEffect, useMemo } from 'react'
+import { heightWords } from '../lib/codex'
+import { spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
+import { spriteClassName, spriteFamilyName, spriteRangeWords } from '../lib/sprites/detail'
+import { useCyberspace } from '../store/useCyberspace'
+import { loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
+import { dateWords } from '../hud/MiningPanel'
+import { SpriteArt } from '../hud/SpriteArt'
+import { sinceWords, travelWords } from '../hud/spriteLook'
+import { openSpriteCard } from '../hud/spriteOffer'
+
+/** The first letter a capital: a row's value begins its line. */
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+export function CodexSprites(): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useSpriteWatch((s) => s.owner)
+  const record = useSpriteWatch((s) => s.record)
+  const travel = useSpriteTravel((s) => s.byId)
+  // The record as stored (another tab may have watched since), and the distances kept fresh while this is open.
+  useEffect(() => { loadSprites() }, [me])
+  useEffect(() => showSpriteTravel(), [])
+  const mine = owner === me ? record : null
+  const rows = useMemo(() => (mine ? watchRows(mine) : []), [mine])
+  const groups = useMemo(() => spriteGroups(mine ?? { watched: {}, seen: {} }), [mine])
+  return (
+    <div className="codex__scroll codex__scroll--sprites">
+      <section className="codex__group" aria-label="WATCHING">
+        <h3 className="bagsection codex__head">
+          <span className="bagsection__word">WATCHING</span>
+          <span className="bagsection__rule" aria-hidden="true" />
+          <span className="codex__count">{heightWords(rows.length)}</span>
+        </h3>
+        {rows.length > 0 && (
+          <ul className="codexwatch">
+            {rows.map((r) => <WatchingRow key={r.id} row={r} travel={travel[r.id]} />)}
+          </ul>
+        )}
+      </section>
+      {groups.map((g) => (
+        <section key={g.family} className="codex__group" aria-label={g.word}>
+          <h3 className="bagsection codex__head">
+            <span className="bagsection__word">{g.word}</span>
+            <span className="bagsection__rule" aria-hidden="true" />
+            <span className="codex__count">{heightWords(g.tiles.length)}</span>
+          </h3>
+          {g.tiles.length > 0 && (
+            <ul className="codex__grid">
+              {g.tiles.map((t) => <SpriteTileView key={t.id} tile={t} />)}
+            </ul>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function WatchingRow({ row, travel }: { row: WatchRow; travel: SpriteTravel | undefined }): JSX.Element {
+  const s = row.sprite
+  return (
+    <li className="codexwatch__row">
+      <button type="button" className="codexwatch__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(row.id) }}>
+        <SpriteArt sprite={s} watched />
+        <span className="codexwatch__words">
+          <span className="codexwatch__name">{spriteFamilyName(s.family)}</span>
+          <span className="codexwatch__kind">Class {s.n} {spriteClassName(s.n).toLowerCase()}, {spriteRangeWords(s.n)}</span>
+          <span className="codexwatch__facts">
+            <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{travelWords(travel)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(travel ?? row.mark))}</span></span>
+          </span>
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/** Drawn again only when what it shows changed. */
+const SpriteTileView = memo(SpriteTileOf, (a, b) => a.tile.id === b.tile.id && a.tile.first === b.tile.first && a.tile.watched === b.tile.watched)
+
+function SpriteTileOf({ tile }: { tile: SpriteTile }): JSX.Element {
+  return (
+    <li className={`codex__tile${tile.watched ? ' is-pinned' : ''}`}>
+      <button type="button" className="codex__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(tile.id) }}>
+        <SpriteArt sprite={tile.sprite} watched={tile.watched} />
+        <span className="codex__name">{tile.name}</span>
+        <span className="codex__first">{dateWords(tile.first) ?? ''}</span>
+      </button>
+    </li>
+  )
+}

@@ -13,22 +13,32 @@
  * SPRITE look at either place. How it is made, with the real numbers, is
  * folded away under them.
  *
+ * WATCH (owner, 2026-12-19: "WATCH sounds good. proceed") is how a sprite is
+ * bookmarked: under the two VIEWs, with how far it has travelled since
+ * beside it once it is watched, and the block it was following then
+ * (store/spriteWatch.ts; this device's own record, never published). The
+ * readout's place is kept whether or not it is watched, so WATCH moves
+ * nothing. Watched sprites are listed in the CODEX, under SPRITES.
+ *
  * Every value is lib/sprites spriteDetail's, read again once a second while
  * the card is open (a sprite glides). Rows keep their place and one line
  * each, so nothing moves as the numbers do.
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ChevronRight, Eye } from 'lucide-react'
+import { Binoculars, ChevronRight, Eye } from 'lucide-react'
 import { useEscape } from '../hooks/useEscape'
 import { spriteDetailNow, type SpriteDetail } from '../lib/sprites'
 import type { Position } from '../lib/space'
 import { shortHex } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
+import { MAX_WATCHED } from '../lib/sprites/watch'
+import { noteSpritesSeen, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
 import { useCyberspace } from '../store/useCyberspace'
+import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
 import { ModalClose } from './ui/ModalClose'
-import { spriteCss, spriteSideName } from './spriteLook'
+import { gibsonsWords, sinceWords, spriteCss, spriteSideName, travelWords } from './spriteLook'
 import { closeSpriteCard, useSpriteCard } from './spriteOffer'
 
 /** The one line a newcomer reads first. */
@@ -37,7 +47,7 @@ export const SPRITE_INTRO = 'Sprites are the wildlife of cyberspace. Nobody made
 const num = (n: number): string => n.toLocaleString('en-US')
 const place = (p: Position): string => `${shortAxis(p.x)}, ${shortAxis(p.y)}, ${shortAxis(p.z)}`
 const planeName = (plane: 0 | 1): string => (plane === 0 ? 'dataspace' : 'ideaspace')
-const gibsons = (n: bigint | number): string => `${typeof n === 'bigint' ? n.toLocaleString('en-US') : num(n)} ${n === 1 || n === 1n ? 'gibson' : 'gibsons'}`
+const gibsons = gibsonsWords
 
 /** The zoom a VIEW of a class-n sprite opens at: its region about eight cells across, where its class is drawn. */
 export const spriteViewScale = (n: number): number => Math.max(0, n - 3)
@@ -55,13 +65,22 @@ function oddsWords(d: SpriteDetail): string {
   return m === 1 ? 'the plain odds' : `${m === 2 ? 'twice' : `${m} times`} the plain odds`
 }
 
-/** Look at a place of the sprite's, at the zoom its class is drawn at; the card closes. */
+/** Look at a place of the sprite's, at the zoom its class is drawn at; the card closes, and the bag under it when it was opened from the CODEX. */
 function view(d: SpriteDetail, at: Position, home: boolean): void {
+  if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   useCyberspace.getState().viewAt(at, d.plane, `${d.name}${home ? ' home' : ''}`.toUpperCase(), spriteViewScale(d.cls))
   closeSpriteCard()
 }
 
-export function SpriteCardView({ detail: d, yourPlane, onClose, onView }: { detail: SpriteDetail; yourPlane: 0 | 1; onClose: () => void; onView: (at: Position, home: boolean) => void }): JSX.Element {
+/** A card's WATCH: whether this sprite is watched, its travel since, and whether one more can be (lib/sprites/watch.ts MAX_WATCHED). */
+export interface SpriteCardWatch {
+  on: boolean
+  travel: SpriteTravel | undefined
+  room: boolean
+  toggle: () => void
+}
+
+export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }: { detail: SpriteDetail; yourPlane: 0 | 1; onClose: () => void; onView: (at: Position, home: boolean) => void; watch?: SpriteCardWatch }): JSX.Element {
   const s = d.sprite
   const colour = spriteCss(d.side, d.ground.hardness, s.hue)
   return (
@@ -93,6 +112,23 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView }: { deta
           <div className="spritecard__acts">
             <button type="button" className="spritecard__view chamfered" onClick={() => onView(d.middle, true)}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW HOME</button>
             <button type="button" className="spritecard__view chamfered" disabled={!d.now} onClick={() => { if (d.now) onView(d.now.at, false) }}><Eye size={13} strokeWidth={2.25} aria-hidden />VIEW SPRITE</button>
+            {/* WATCH, and beside it what watching shows: its place is kept either way, so nothing moves. */}
+            {watch && (
+              <>
+                <button type="button" className={`spritecard__view spritecard__watch chamfered${watch.on ? ' is-on' : ''}`} aria-pressed={watch.on} disabled={!watch.on && !watch.room} onClick={watch.toggle}>
+                  <Binoculars size={13} strokeWidth={2.25} aria-hidden />{watch.on ? 'UNWATCH' : 'WATCH'}
+                </button>
+                <div className="spritecard__travel" role="status">
+                  {watch.on && (
+                    <>
+                      <span className="spritecard__travel-label">Traveled</span>
+                      <span className="spritecard__travel-value">{travelWords(watch.travel)}</span>
+                      <span className="spritecard__travel-since">since {sinceWords(watch.travel)}</span>
+                    </>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <details className="spritecard__made">
@@ -144,10 +180,24 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const detail = useMemo(() => spriteDetailNow(id, { position, plane }), [id, position.x, position.y, position.z, plane, tick])
   useEscape('modal', true, closeSpriteCard)
+  // A card opened is a sprite seen; and while it is open a watched sprite's travel is kept fresh.
+  useEffect(() => { noteSpritesSeen([id]) }, [id])
+  useEffect(() => showSpriteTravel(), [])
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const mark = useSpriteWatch((s) => (s.owner === me ? s.record.watched[id] : undefined))
+  const room = useSpriteWatch((s) => s.owner === me && Object.keys(s.record.watched).length < MAX_WATCHED)
+  const travel = useSpriteTravel((s) => s.byId[id])
   // An id that names no sprite (never from a tap): nothing to show.
   useEffect(() => { if (!detail) closeSpriteCard() }, [detail])
   if (!detail) return null
-  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, at, home)} />
+  const watch: SpriteCardWatch = {
+    on: mark !== undefined,
+    // Before the first reading of its path, the mark's own block stands.
+    travel: travel ?? (mark ? { gibsons: null, block: mark.block } : undefined),
+    room,
+    toggle: () => { if (mark) unwatchSprite(id); else watchSprite(id, detail.now ? { block: detail.now.block, units: detail.now.units } : null) },
+  }
+  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, at, home)} watch={watch} />
 }
 
 export function SpriteModal(): JSX.Element | null {

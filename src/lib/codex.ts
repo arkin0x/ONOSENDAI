@@ -8,6 +8,9 @@
  *   rare band (lib/sfxFiles.ts RARE_TIERS), Glowcore to Genesis shard.
  * - LANDMARKS: the famous blocks (Bitcoin's genesis block, the halvings, the Cyber City at 500,000), and every
  *   Bitcoin landfall you have arrived at.
+ * - SPRITES (owner, 2026-12-19: "We need sprites section in the codex"): the sprites you WATCH and those you have
+ *   seen. Theirs is a record of this device (lib/codexSprites.ts, store/spriteWatch.ts), not read from the chain, and
+ *   never pinned.
  *
  * WHAT COUNTS AS FOUND, and when first.
  * - A nebula tier: you stood in it. Every action of your chain stands somewhere (ActionEvent.coordHex); the terrain K
@@ -29,11 +32,12 @@ import { xyzOfHex } from './coordFast'
 import type { ActionEvent } from './events'
 import { RARE_TIERS } from './sfxFiles'
 
-export type CodexSection = 'ground' | 'stats' | 'landmarks'
+export type CodexSection = 'ground' | 'sprites' | 'stats' | 'landmarks'
 
 /** The sections, in the tab's order. */
 export const CODEX_SECTIONS: ReadonlyArray<{ id: CodexSection; word: string }> = [
   { id: 'ground', word: 'GROUND' },
+  { id: 'sprites', word: 'SPRITES' },
   { id: 'stats', word: 'STATS' },
   { id: 'landmarks', word: 'LANDMARKS' },
 ]

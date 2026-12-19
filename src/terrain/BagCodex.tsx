@@ -3,9 +3,10 @@
  * living cyberspace page's codex section; rulings of 2026-12-14). What your own chain and your own records prove you
  * have found, filled in as you explore (lib/codex.ts).
  *
- * Three sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
+ * Four sections, as buttons that act as tabs (hud/ui/ChipTabs.tsx, the bag's one look for a row under its tabs):
  * - GROUND: the nebula tiers you have stood in, blue and red, faint haze to core (#1276), and the rare blocks you
  *   have mined, Glowcore to Genesis shard.
+ * - SPRITES: the sprites you WATCH and those you have seen (terrain/BagCodexSprites.tsx; owner, 2026-12-19).
  * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
  *   store and sync (store/miningStats.ts), SAVED CHUNKS over them. Named STATS so it is not a second MINING beside
  *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
@@ -26,7 +27,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { ChartColumn, Landmark, Layers, Pin, PinOff } from 'lucide-react'
+import { ChartColumn, Landmark, Layers, Bird, Pin, PinOff } from 'lucide-react'
 import {
   CODEX_SECTIONS, FAMOUS_BLOCKS, NEBULA_ENTRIES, RARE_ENTRIES, heightWords, landfallEntry, landfallsOf, rareFirstKey,
   type Arrival, type ChainFinds, type CodexEntry, type CodexSection,
@@ -41,8 +42,9 @@ import { ChipTabs, type ChipTab } from '../hud/ui/ChipTabs'
 import { CodexArt } from '../hud/CodexArt'
 import { MiningStats, dateWords } from '../hud/MiningPanel'
 import { useEscape } from '../hooks/useEscape'
+import { CodexSprites } from './BagCodexSprites'
 
-const ICONS = { ground: Layers, stats: ChartColumn, landmarks: Landmark } as const
+const ICONS = { ground: Layers, sprites: Bird, stats: ChartColumn, landmarks: Landmark } as const
 
 const SECTION_TABS: ReadonlyArray<ChipTab<CodexSection>> = CODEX_SECTIONS.map((s) => ({ id: s.id, label: s.word, icon: ICONS[s.id] }))
 
@@ -86,13 +88,15 @@ export function BagCodex(): JSX.Element {
       </div>
       {section === 'stats'
         ? <div className="codex__scroll codex__scroll--stats"><MiningStats /></div>
-        : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
+        : section === 'sprites'
+          ? <CodexSprites />
+          : <EntriesSection section={section} picked={picked} onPick={setPicked} />}
     </div>
   )
 }
 
 /** GROUND or LANDMARKS: the pin line, then the entries in their groups. */
-function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'stats'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
+function EntriesSection({ section, picked, onPick }: { section: Exclude<CodexSection, 'stats' | 'sprites'>; picked: string | null; onPick: (id: string | null) => void }): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useCodexFinds((s) => s.owner)
   const finds = useCodexFinds((s) => s.finds)
@@ -155,7 +159,7 @@ export function heldLandfalls(held: Held, owner: string, all: readonly Arrival[]
 }
 
 /** A section's groups and their tiles: `finds` null when the chain read is not yours (yet). */
-function groupsOf(section: Exclude<CodexSection, 'stats'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
+function groupsOf(section: Exclude<CodexSection, 'stats' | 'sprites'>, me: string, finds: ChainFinds | null, landfalls: { shown: Arrival[]; count: number }): Group[] {
   const firsts = finds?.firsts ?? {}
   const groups: Group[] = []
   if (section === 'ground') {

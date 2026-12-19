@@ -16538,6 +16538,46 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-grid__lattice { fill: none; stroke-width: 0.7; stroke-linecap: round; }
 .codex-grid__edge { fill: none; stroke-width: 0.6; opacity: 0.45; }
 .codex-grid__drop { stroke: rgba(255, 210, 125, 0.45); stroke-width: 0.6; stroke-dasharray: 1.4 1.4; }
+/* A sprite's picture (hud/SpriteArt.tsx): its lights, each a white point in a halo of its own colour (--sprite), over a
+   breath of that colour, the ember the scene draws (.spritedot). */
+.codex-art--sprite { background: radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--sprite, #cfe9ff) 20%, transparent) 0, transparent 62%); }
+.codex-sprite__halo { fill: var(--sprite, #cfe9ff); opacity: 0.3; }
+.codex-sprite__light { fill: #fff; }
+.codex-art--sprite svg { filter: drop-shadow(0 0 3px var(--sprite, #cfe9ff)); }
+/* SPRITES > WATCHING (terrain/BagCodexSprites.tsx): a row a watched sprite, the bag's row of an 80px picture and its
+   words (as OTHER LOOT's and KEY ITEMS'): its kind, then how far it has travelled and since when, each a small label
+   and its value as the sprite's card writes them. Fixed lines, so a number that changes moves nothing. */
+.codexwatch { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 6px 10px; }
+.codexwatch__row { min-width: 0; display: flex; }
+.codexwatch__hit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.codexwatch__hit > .chamfer { flex: none; }
+@media (hover: hover) { .codexwatch__hit:hover { background: rgba(124, 255, 196, 0.06); } }
+.codexwatch__hit:focus-visible { outline: none; }
+.codexwatch__hit:focus-visible .chamfer { --chamfer-line: #fff; }
+.codexwatch__words { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.codexwatch__name { font-size: 12px; line-height: 16px; letter-spacing: 0.06em; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.codexwatch__kind { font-size: 10px; line-height: 14px; letter-spacing: 0.04em; color: rgba(255, 255, 255, 0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.codexwatch__facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 10px; margin-top: 4px; }
+.codexwatch__fact { display: contents; }
+.codexwatch__label { align-self: center; font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: #8fb4c4; }
+.codexwatch__value { min-width: 0; font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* PIN: the bag's PLACE look, its icon before its word, one width whatever it says. */
 .codex__pin { min-width: 96px; }
 /* MINING in the CODEX: the menu's tiles as they were, scrolling under the chips. */
@@ -20540,6 +20580,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .spritecard__view svg { color: var(--accent); }
 .spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
 .spritecard__view:disabled { opacity: 0.4; cursor: default; }
+/* WATCH, under VIEW HOME, and beside it under VIEW SPRITE what watching shows: how far it has travelled since, and the
+   block it was following then. The readout keeps its place and its height whether or not the sprite is watched, so
+   WATCH moves nothing. Watched, the button is lit in the sprite's own colour. */
+.spritecard__watch svg { color: var(--accent); }
+.spritecard__watch.is-on { --border-c: var(--sprite, var(--accent)); --fill: color-mix(in srgb, var(--sprite, #cfe9ff) 16%, transparent); }
+.spritecard__watch.is-on svg { color: var(--sprite, var(--accent)); }
+.spritecard__travel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  align-items: baseline;
+  gap: 1px 8px;
+  height: 36px;
+  min-width: 0;
+  padding: 0 2px 0 10px;
+  border-left: 2px solid transparent;
+}
+.spritecard__travel:not(:empty) { border-left-color: var(--sprite, var(--accent)); }
+.spritecard__travel-label { font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: #8fb4c4; }
+.spritecard__travel-value, .spritecard__travel-since { min-width: 0; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spritecard__travel-value { font-size: 11px; color: #fff; }
+.spritecard__travel-since { grid-column: 1 / -1; font-size: 10px; color: rgba(255, 255, 255, 0.78); }
 /* How it is made: folded away under the rows, a plate that opens in place. */
 .spritecard__made { border-top: 1px solid rgba(0, 229, 255, 0.18); padding-top: 10px; }
 .spritecard__made > summary {

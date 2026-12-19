@@ -34,6 +34,9 @@ import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
 import { ShardOfferLine, useShardOfferWatch } from './hud/ShardOfferChip'
 import { useShardOffer } from './hud/shardOffer'
+import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
+import { useSpriteOffer } from './hud/spriteOffer'
+import { SpriteModal } from './hud/SpriteModal'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
@@ -526,9 +529,12 @@ export default function App(): JSX.Element {
   // A tap on a shard offers its card on the OPEN chip; any other tap on the scene, a switch of mode, identity or TV takes
   // that away (hud/shardOffer.ts, hud/ShardOfferChip.tsx).
   useShardOfferWatch()
+  // A sprite's offer on the same line goes the same ways (hud/spriteOffer.ts, hud/SpriteOfferChip.tsx).
+  useSpriteOfferWatch()
   // A blueprint seen without its chip is let go, and Y closes the bag the chip opened (hud/BlueprintUnlockChip.tsx).
   useBlueprintUnlockWatch()
-  const shardOffered = useShardOffer((s) => s.offer !== null)
+  const spriteOffered = useSpriteOffer((s) => s.offer !== null)
+  const shardOffered = useShardOffer((s) => s.offer !== null) || spriteOffered
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
   // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
@@ -818,6 +824,8 @@ export default function App(): JSX.Element {
         <LootDetail />
         <NearbyLootModal />
         <StarredPlaceCard />
+        {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
+        <SpriteModal />
         {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />

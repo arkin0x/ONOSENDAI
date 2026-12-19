@@ -28,7 +28,6 @@ export const offlineRelay = {
   queryChecked: async (_filter: Filter): Promise<{ events: NostrEvent[]; trouble: null }> => ({ events: [], trouble: null }),
   queryAnyChecked: async (_relays: string[], _filter: Filter, _maxWait?: number): Promise<{ events: NostrEvent[]; trouble: null }> => ({ events: [], trouble: null }),
   queryEachAt: async (relays: string[], _filter: Filter, _maxWait?: number): Promise<RelayAnswer[]> => relays.map(nothing),
-  queryEachUncheckedAt: async (relays: string[], _filter: Filter, _maxWait?: number): Promise<RelayAnswer[]> => relays.map(nothing),
   queryEachSettled: async (relays: string[], _filter: Filter, _maxWait: number, _primary: string, _waitFor: string[], opts: { onSent?: () => void } = {}): Promise<RelayAnswer[]> => {
     opts.onSent?.()
     return [...new Set(relays)].map(nothing)

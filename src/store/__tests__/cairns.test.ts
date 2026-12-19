@@ -202,6 +202,43 @@ describe('makeCairn: one cairn per place, for everyone', () => {
     expect(useCairns.getState().known[URL]?.published).toBe(false)
   })
 
+  it('a stale per-identity list from before (onosendai:cairns:<pubkey>) is ignored, without errors', async () => {
+    const sk = generateSecretKey()
+    const old = madeBefore(URL, 100, sk)
+    w = world({ onRelays: [] })
+    w.storage.setItem(`onosendai:cairns:${old.pubkey}`, JSON.stringify({ v: 1, list: [{ event: old, published: true }] }))
+    w.storage.setItem('onosendai:cairns:' + 'f'.repeat(64), '{not json')
+    setCairnDeps(w.deps)
+    loadCairns()
+    expect(useCairns.getState().known).toEqual({})
+    const k = await makeCairn(URL)
+    expect(k?.event.id).not.toBe(old.id)
+    expect(k?.event.pubkey).not.toBe(old.pubkey)
+    expect(w.keys).toHaveLength(1)
+  })
+
+  it('near-miss forms of the place\'s URL never count as its cairn, on the relays or on this device', async () => {
+    const path = URL.replace('https://www.onosendai.tech', '')
+    const nearMisses = [
+      `${URL}/`,
+      `https://www.onosendai.tech${path.toUpperCase()}`,
+      `https://onosendai.tech${path}`,
+      `https://WWW.ONOSENDAI.TECH${path}`,
+      `http://www.onosendai.tech${path}`,
+    ]
+    const near = nearMisses.map((u, i) => madeBefore(u, 10 + i))
+    w = world()
+    // The relays send them whatever the filter: only the exact URL may be taken.
+    w.findAny.mockImplementation(async () => ({ events: near, onCanonical: near.map((e) => e.id) }))
+    setCairnDeps(w.deps)
+    // And this device keeps one of them already.
+    w.storage.setItem('onosendai:cairns', JSON.stringify({ v: 1, list: [{ event: near[0], published: true }] }))
+    const k = await makeCairn(URL)
+    expect(near.map((e) => e.id)).not.toContain(k?.event.id)
+    expect(k?.event.tags).toEqual([['r', URL], ['alt', `Cairn: ${URL}`]])
+    expect(w.keys).toHaveLength(1)
+  })
+
   it('the device keeps one list, whoever is signed in, read once', async () => {
     w = world()
     setCairnDeps(w.deps)

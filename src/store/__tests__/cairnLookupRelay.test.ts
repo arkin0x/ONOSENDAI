@@ -1,22 +1,24 @@
 /**
- * cairnLookupRelay.test.ts: a glyph lookup over relay.ts and nostr-tools'
- * pool, against two stub relays on fake sockets (nothing leaves the process):
+ * cairnLookupRelay.test.ts: making and looking up cairns over real
+ * nostr-tools relays (lib/anonRelay.ts) on fake sockets, nothing leaving the
+ * process. The stub relays:
  *
- *   - wss://prefix.test answers id prefixes, as relay.onosendai.tech does
- *     (cyberspace-relay #56): nostr-tools hands its matches to
- *     `oninvalidevent`, and they are taken and checked there;
- *   - an empty answer (khatru compares `ids` whole) is read in full unless
- *     the relay is known to honour prefixes (relay.onosendai.tech);
+ *   - wss://relay.onosendai.tech answers id prefixes, as its grain build does
+ *     (cyberspace-relay #56): nostr-tools hands those matches to
+ *     `oninvalidevent`, and they are taken there and checked;
  *   - wss://strfry.test refuses them (CLOSED, "filter item too small"), so it
- *     is read for all its cairns, unchecked, and the prefix matched on the
- *     page, only a match checked.
+ *     is read for all its cairns, unchecked, only a match checked;
+ *   - wss://khatru.test compares `ids` whole, so it answers a prefix empty,
+ *     and is read in full too;
+ *   - wss://auth.test sends an AUTH challenge as it opens and refuses
+ *     everything until signed in.
  *
- * Every event is signed here with a throwaway key; a forged copy on each
- * shows an unchecked event, from either path, is never shown.
+ * The cairn paths never use the app's shared pool (lib/relay's connections
+ * are spies that fail the test if called), never answer AUTH, and never ask
+ * your signer. Events are signed with throwaway keys; forged copies show an
+ * unchecked event, from either path, is never shown.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
-
-vi.unmock('../../lib/relay')
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const net = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -24,7 +26,15 @@ const net = vi.hoisted(() => {
     getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) },
     removeItem: (k: string) => { m.delete(k) }, clear: () => { m.clear() },
   }
-  const state = { held: new Map<string, Array<Record<string, unknown>>>(), reqs: [] as Array<{ url: string; filters: Array<Record<string, unknown>> }>, sent: 0 }
+  const state = {
+    held: new Map<string, Array<Record<string, unknown>>>(),
+    reqs: [] as Array<{ url: string; filters: Array<Record<string, unknown>> }>,
+    events: [] as Array<{ url: string; id: string }>,
+    authFrames: 0,
+    opened: [] as string[],
+    /** Hosts that demand a login before anything. */
+    gated: new Set<string>(['auth.test']),
+  }
   class FakeSocket {
     static readonly CONNECTING = 0
     static readonly OPEN = 1
@@ -32,32 +42,48 @@ const net = vi.hoisted(() => {
     static readonly CLOSED = 3
     readyState = 0
     url: string
+    host: string
     onopen?: (() => void) | null
     onclose?: ((e: { code: number; reason: string }) => void) | null
     onmessage?: ((e: { data: string }) => void) | null
     onerror?: ((e: unknown) => void) | null
     constructor(url: string | URL) {
       this.url = String(url)
-      setTimeout(() => { this.readyState = 1; this.onopen?.() }, 1)
+      this.host = this.url.replace(/^wss:\/\//, '').replace(/\/$/, '')
+      state.opened.push(this.host)
+      setTimeout(() => {
+        this.readyState = 1
+        this.onopen?.()
+        if (state.gated.has(this.host)) this.reply(['AUTH', 'challenge-' + this.host])
+      }, 1)
     }
+    reply(f: unknown[]): void { if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(f) }) }
     send(raw: string): void {
       const msg = JSON.parse(raw) as unknown[]
-      if (msg[0] === 'EVENT') { state.sent++; return }
+      const gated = state.gated.has(this.host)
+      if (msg[0] === 'AUTH') { state.authFrames++; return }
+      if (msg[0] === 'EVENT') {
+        const ev = msg[1] as { id: string }
+        state.events.push({ url: this.host, id: ev.id })
+        setTimeout(() => this.reply(gated ? ['OK', ev.id, false, 'auth-required: sign in first'] : ['OK', ev.id, true, '']), 2)
+        return
+      }
       if (msg[0] !== 'REQ') return
       const sub = msg[1] as string
-      const filters = msg.slice(2) as Array<{ ids?: string[]; kinds?: number[]; limit?: number; until?: number }>
-      const host = this.url.replace(/^wss:\/\//, '').replace(/\/$/, '')
-      state.reqs.push({ url: host, filters })
-      const reply = (f: unknown[]): void => { this.onmessage?.({ data: JSON.stringify(f) }) }
+      const filters = msg.slice(2) as Array<{ ids?: string[]; kinds?: number[]; limit?: number; until?: number; '#r'?: string[] }>
+      state.reqs.push({ url: this.host, filters })
       setTimeout(() => {
+        if (gated) { this.reply(['CLOSED', sub, 'auth-required: sign in first']); return }
         const short = filters.some((f) => f.ids?.some((id) => id.length < 64))
-        if (short && host === 'strfry.test') { reply(['CLOSED', sub, 'invalid: filter item too small']); return }
-        const held = state.held.get(host) ?? []
+        if (short && this.host === 'strfry.test') { this.reply(['CLOSED', sub, 'invalid: filter item too small']); return }
+        const whole = this.host === 'khatru.test'
+        const held = state.held.get(this.host) ?? []
         const out = held.filter((ev) => filters.some((f) => (!f.kinds || f.kinds.includes(ev.kind as number))
-          && (!f.ids || f.ids.some((p) => (ev.id as string).startsWith(p)))
+          && (!f.ids || f.ids.some((p) => (whole ? ev.id === p : (ev.id as string).startsWith(p))))
+          && (!f['#r'] || (ev.tags as string[][]).some((t) => t[0] === 'r' && f['#r']!.includes(t[1])))
           && (f.until === undefined || (ev.created_at as number) <= f.until)))
-        for (const ev of out) reply(['EVENT', sub, ev])
-        reply(['EOSE', sub])
+        for (const ev of out) this.reply(['EVENT', sub, ev])
+        this.reply(['EOSE', sub])
       }, 3)
     }
     close(): void {
@@ -70,89 +96,133 @@ const net = vi.hoisted(() => {
   return state
 })
 
-import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
-import { cairnTemplate } from '../../lib/cairn'
-import { findGlyphs, resetCairns, setCairnDeps } from '../useCairns'
+// The app's shared pool: any use from a cairn path fails the test. Only the relay lists are read.
+const pool = vi.hoisted(() => ({ relays: ['wss://relay.onosendai.tech', 'wss://strfry.test', 'wss://khatru.test', 'wss://auth.test'] }))
+vi.mock('../../lib/relay', async (orig) => {
+  const real = await orig<typeof import('../../lib/relay')>()
+  const forbidden = (name: string) => vi.fn(() => { throw new Error(`a cairn path used the shared pool (${name})`) })
+  return {
+    ...real,
+    readRelaySet: () => pool.relays,
+    relaySet: () => pool.relays,
+    query: forbidden('query'), queryEach: forbidden('queryEach'), queryEachAt: forbidden('queryEachAt'), queryAny: forbidden('queryAny'),
+    queryAnyChecked: forbidden('queryAnyChecked'), queryAnyUnverified: forbidden('queryAnyUnverified'), queryEachSettled: forbidden('queryEachSettled'),
+    subscribeOne: forbidden('subscribeOne'), subscribe: forbidden('subscribe'), askEach: forbidden('askEach'), askRelay: forbidden('askRelay'),
+    publish: forbidden('publish'), publishMany: forbidden('publishMany'), publishOnceTo: forbidden('publishOnceTo'), publishLight: forbidden('publishLight'),
+    connectRelay: forbidden('connectRelay'), authForRead: forbidden('authForRead'),
+  }
+})
 
-const RELAYS = ['wss://prefix.test', 'wss://strfry.test']
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
+import * as relay from '../../lib/relay'
+import { cairnTemplate } from '../../lib/cairn'
+import { findGlyphs, makeCairn, resetCairns, setCairnDeps, useCairns } from '../useCairns'
+import { useCyberspace } from '../useCyberspace'
+
+const CANON = 'relay.onosendai.tech'
 const place = (hex: string): string => `https://www.onosendai.tech/C/${hex.repeat(64 / hex.length)}`
 const sign = (url: string, at: number): Record<string, unknown> => finalizeEvent(cairnTemplate(url, at), generateSecretKey()) as unknown as Record<string, unknown>
 
-const onPrefixRelay = sign(place('a1'), 1_795_000_100)
+const onCanon = sign(place('a1'), 1_795_000_100)
 const onStrfryOnly = sign(place('b2'), 1_795_000_200)
 const elsewhere = sign('https://example.com/', 1_795_000_300)
-// A forged copy of the first: its prefix, another URL, an id that is not its hash.
-const forged = { ...onPrefixRelay, id: (onPrefixRelay.id as string).slice(0, 12) + 'f'.repeat(52), content: '', tags: [['r', 'https://evil.example/']] }
-net.held.set('prefix.test', [onPrefixRelay, elsewhere, forged])
+const onKhatru = sign(place('c3'), 1_795_000_400)
+// Forged copies: the real one's prefix, another URL, an id that is not its hash.
+const forged = { ...onCanon, id: (onCanon.id as string).slice(0, 12) + 'f'.repeat(52), content: '', tags: [['r', 'https://evil.example/']] }
 const forgedOnStrfry = { ...onStrfryOnly, id: (onStrfryOnly.id as string).slice(0, 12) + 'e'.repeat(52), content: '', tags: [['r', 'https://evil.example/']] }
-net.held.set('strfry.test', [onStrfryOnly, elsewhere, forgedOnStrfry])
 
-afterEach(() => { setCairnDeps(null); resetCairns() })
+let signer: ReturnType<typeof vi.fn>
+beforeEach(() => {
+  localStorage.clear()
+  net.held.clear()
+  net.held.set(CANON, [onCanon, elsewhere, forged])
+  net.held.set('strfry.test', [onStrfryOnly, elsewhere, forgedOnStrfry])
+  net.held.set('khatru.test', [onKhatru])
+  net.reqs.length = 0
+  net.events.length = 0
+  net.authFrames = 0
+  net.gated = new Set(['auth.test'])
+  pool.relays = ['wss://relay.onosendai.tech', 'wss://strfry.test', 'wss://khatru.test', 'wss://auth.test']
+  signer = vi.fn(async () => { throw new Error('the signer was asked') })
+  useCyberspace.setState({ signEvent: signer, live: true } as never)
+  setCairnDeps(null)
+  resetCairns()
+})
+afterEach(() => {
+  // Never a login, never the signer, never the shared pool.
+  expect(net.authFrames).toBe(0)
+  expect(signer).not.toHaveBeenCalled()
+  for (const name of ['query', 'queryEach', 'queryEachAt', 'queryAny', 'subscribeOne', 'publish', 'publishMany', 'askEach'] as const) {
+    expect(vi.mocked(relay[name] as unknown as () => void)).not.toHaveBeenCalled()
+  }
+  setCairnDeps(null)
+  resetCairns()
+})
 
-describe('looking glyphs up on the relays', () => {
-  it('a prefix-honouring relay\'s match is taken by the prefix, checked, and the forged copy dropped; a refusing relay is read in full', async () => {
-    // Only the stub relays: the live lookup otherwise, wired to relay.ts.
-    const live = setCairnDeps(null)
-    setCairnDeps({ lookup: { ...live.lookup, relays: () => RELAYS } })
-    const prefix = (onPrefixRelay.id as string).slice(0, 12)
+describe('looking glyphs up, on connections that never sign in', () => {
+  it('relay.onosendai.tech\'s prefix match is taken, checked, the forged copy dropped; strfry is read in full; the AUTH relay is refused', async () => {
+    const prefix = (onCanon.id as string).slice(0, 12)
     const r = await findGlyphs(prefix)
-    expect(r?.matches.map((m) => m.event.id)).toEqual([onPrefixRelay.id])
+    expect(r?.matches.map((m) => m.event.id)).toEqual([onCanon.id])
     expect(r?.matches[0].place?.hex).toBe('a1'.repeat(32))
-    expect(r?.byPrefix).toEqual(['wss://prefix.test'])
-    expect(r?.scannedOn).toEqual(['wss://strfry.test'])
-    expect(r?.silent).toEqual([])
-    // The prefix went out in `ids`, kind 1738, to both.
+    expect(r?.byPrefix).toEqual(['wss://relay.onosendai.tech'])
+    // The canonical relay found it; the others found nothing by the prefix and are read in full, the AUTH one refusing that too.
+    expect(r?.scannedOn).toEqual(['wss://strfry.test', 'wss://khatru.test'])
     const asked = net.reqs.filter((q) => q.filters.some((f) => Array.isArray(f.ids)))
-    expect(asked.map((q) => q.url).sort()).toEqual(['prefix.test', 'strfry.test'])
+    expect(asked.map((q) => q.url).sort()).toEqual(['auth.test', 'khatru.test', CANON, 'strfry.test'])
     expect(asked[0].filters).toEqual([{ ids: [prefix], kinds: [1738] }])
-    // The fallback asked strfry for kind 1738 alone.
-    expect(net.reqs.some((q) => q.url === 'strfry.test' && q.filters.some((f) => !f.ids && JSON.stringify(f.kinds) === '[1738]'))).toBe(true)
-    expect(net.sent).toBe(0)
+    expect(net.events).toEqual([])
   })
 
-  it('a cairn only the refusing relay holds is found by reading it in full', async () => {
-    net.reqs.length = 0
-    const live = setCairnDeps(null)
-    setCairnDeps({ lookup: { ...live.lookup, relays: () => RELAYS } })
+  it('a cairn only strfry holds is found by reading it in full; the canonical relay\'s empty answer is trusted', async () => {
     const prefix = (onStrfryOnly.id as string).slice(0, 12)
     const r = await findGlyphs(prefix)
     expect(r?.matches.map((m) => m.event.id)).toEqual([onStrfryOnly.id])
     expect(r?.byPrefix).toEqual([])
-    // The prefix relay is not known to honour prefixes, so its empty answer is read in full too.
-    expect(r?.scannedOn).toEqual(['wss://prefix.test', 'wss://strfry.test'])
+    expect(r?.scannedOn).toEqual(['wss://strfry.test', 'wss://khatru.test'])
+    expect(net.reqs.some((q) => q.url === CANON && q.filters.some((f) => !f.ids))).toBe(false)
     // Paged until a page brought nothing new: the second, by `until`, only repeats the boundary second.
     const pages = net.reqs.filter((q) => q.url === 'strfry.test' && q.filters.some((f) => !f.ids))
     expect(pages.map((q) => q.filters[0].until)).toEqual([undefined, 1_795_000_200])
-    expect(r?.scanned).toBe(5)
-    expect(net.sent).toBe(0)
   })
 
   it('an empty answer from a relay that compares ids whole is read in full, and its matching cairn found', async () => {
-    net.reqs.length = 0
-    const onKhatru = sign(place('c3'), 1_795_000_400)
-    net.held.set('khatru.test', [onKhatru])
-    const live = setCairnDeps(null)
-    // khatru.test holds it, but answers the prefix with nothing (its id is not the prefix).
-    const prefix = (onKhatru.id as string).slice(0, 12)
-    const stubAsk = live.lookup.byPrefix
-    setCairnDeps({ lookup: { ...live.lookup, relays: () => ['wss://khatru.test'], byPrefix: async (urls, p, sig) => (await stubAsk(urls, p, sig)).map((a) => ({ ...a, events: [] })) } })
-    const r = await findGlyphs(prefix)
+    const r = await findGlyphs((onKhatru.id as string).slice(0, 12))
     expect(r?.byPrefix).toEqual([])
-    expect(r?.scannedOn).toEqual(['wss://khatru.test'])
     expect(r?.matches.map((m) => m.event.id)).toEqual([onKhatru.id])
-    expect(net.sent).toBe(0)
+  })
+})
+
+describe('making a cairn, on connections that never sign in', () => {
+  const URL = place('d4')
+
+  it('publishes a throwaway-signed cairn to the canonical relay and the rest; the AUTH relay refuses and is never answered', async () => {
+    const k = await makeCairn(URL)
+    expect(k?.published).toBe(true)
+    // Looked for any cairn for the place by #r first.
+    expect(net.reqs.some((q) => q.url === CANON && q.filters.some((f) => JSON.stringify(f['#r']) === JSON.stringify([URL])))).toBe(true)
+    const sentTo = net.events.filter((e) => e.id === k!.event.id).map((e) => e.url).sort()
+    expect(sentTo).toEqual(['auth.test', 'khatru.test', CANON, 'strfry.test'])
   })
 
-  it('relay.onosendai.tech, known to honour prefixes, is taken at its word when it answers empty', async () => {
-    net.reqs.length = 0
-    const live = setCairnDeps(null)
-    setCairnDeps({ lookup: { ...live.lookup, relays: () => RELAYS, honoursPrefix: (u) => u === 'wss://prefix.test' } })
-    const prefix = (onStrfryOnly.id as string).slice(0, 12)
-    const r = await findGlyphs(prefix)
-    expect(r?.matches.map((m) => m.event.id)).toEqual([onStrfryOnly.id])
-    expect(r?.scannedOn).toEqual(['wss://strfry.test'])
-    expect(net.reqs.some((q) => q.url === 'prefix.test' && q.filters.some((f) => !f.ids))).toBe(false)
-    expect(live.lookup.honoursPrefix?.('wss://relay.onosendai.tech')).toBe(true)
-    expect(live.lookup.honoursPrefix?.('wss://prefix.test')).toBe(false)
+  it('if relay.onosendai.tech asks for a login, the cairn is not published and it says so', async () => {
+    net.gated.add(CANON)
+    expect(await makeCairn(URL)).toBeNull()
+    expect(useCairns.getState().note?.words).toBe('The cairn was not published (relay.onosendai.tech asked for a login, and a cairn never logs in).')
+    expect(useCairns.getState().known[URL]?.published).toBe(false)
+  })
+
+  it('reuses the cairn the canonical relay holds for the place: nothing is signed or sent', async () => {
+    const k = await makeCairn(place('a1'))
+    expect(k?.event.id).toBe(onCanon.id)
+    expect(k?.published).toBe(true)
+    expect(net.events).toEqual([])
+  })
+
+  it('one found only on strfry is resent, unchanged, before it counts', async () => {
+    const k = await makeCairn(place('b2'))
+    expect(k?.event.id).toBe(onStrfryOnly.id)
+    expect(k?.published).toBe(true)
+    expect(net.events.some((e) => e.url === CANON && e.id === onStrfryOnly.id)).toBe(true)
   })
 })

@@ -116,9 +116,7 @@ describe('where it is used', () => {
   it('only a whole chain\'s fetch, and a builder key\'s pages, skip the check as events land', () => {
     const relay = fs.readFileSync(path.join(SRC, 'lib/relay.ts'), 'utf8')
     expect(relay.match(/alreadyHaveEvent: deferCheck/g)).toHaveLength(1)
-    expect(relay.match(/deferChecks: true/g)).toHaveLength(4)
-    // The fourth: queryEachUncheckedAt, a cairn lookup's paged read, whose asker checks only the prefix hits on a fresh copy (lib/cairnLookup.ts).
-    expect(relay).toMatch(/export function queryEachUncheckedAt\([^]*?queryRelays\(relays, filter, maxWait, \{ deferChecks: true \}\)/)
+    expect(relay.match(/deferChecks: true/g)).toHaveLength(3)
     // The second: queryAnyUnverified, whose asker checks the few events it decides on (lib/terrain/builderStatus.ts).
     expect(relay).toMatch(/export async function queryAnyUnverified\([^]*?queryRelays\(up, filter, maxWait \?\? LIST_WAIT_MS, \{ stream: LIST_STREAM, deferChecks: true \}\)/)
     // The third: queryAnyFrames, the same read with its frames kept unparsed for a worker (lib/terrain/namingPageClient.ts).

@@ -7,7 +7,8 @@
  * does. nostr-tools would drop its answer: it checks every event against the
  * REQ's filters and compares `ids` whole, so a prefix match goes to the
  * subscription's `oninvalidevent`, unchecked, and that is where it is taken
- * here (lib/relay.ts subscribeOne). So every event that comes back this way
+ * (lib/anonRelay.ts, connections of the cairn's own that never sign in). So
+ * every event that comes back this way
  * is checked here: its id and signature (`verify`), then kind 1738, the id
  * starting with the prefix and the cairn's own rules (matchCairns).
  *
@@ -18,8 +19,8 @@
  * not taken at its word: one that compares `ids` whole (khatru) answers
  * nothing too. Only a relay that sent a match that checks out, or one known
  * to honour prefixes (`honoursPrefix`: relay.onosendai.tech's grain build)
- * that answered, is not read in full. The pages come unchecked (lib/relay.ts
- * queryEachUncheckedAt), and only an event whose id starts with the prefix
+ * that answered, is not read in full. The pages come unchecked (lib/anonRelay.ts),
+ * and only an event whose id starts with the prefix
  * has its signature checked, so reading them is cheap.
  * Cairns are few (17 on the canonical relay on 2026-12-19, all since
  * 2026-11-08), so the newest PAGE_SIZE usually come in one answer; a relay
@@ -101,7 +102,7 @@ export function verifyFresh(ev: NostrEvent): boolean {
 }
 
 /** Shaped like a nostr event, so it can be checked at all. */
-function eventShaped(v: unknown): v is NostrEvent {
+export function eventShaped(v: unknown): v is NostrEvent {
   const e = v as Partial<NostrEvent> | null
   return !!e && typeof e === 'object' && typeof e.id === 'string' && typeof e.pubkey === 'string' && typeof e.sig === 'string'
     && typeof e.kind === 'number' && typeof e.created_at === 'number' && typeof e.content === 'string' && Array.isArray(e.tags)

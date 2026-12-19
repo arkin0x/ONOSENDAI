@@ -34,11 +34,12 @@
  */
 
 import { create } from 'zustand'
-import { finalizeEvent, generateSecretKey, type Filter } from 'nostr-tools'
+import { finalizeEvent, generateSecretKey } from 'nostr-tools'
 import type { NostrEvent } from '../lib/events'
 import { CAIRN_KIND, cairnTemplate, parseGlyphRoute, validateCairn } from '../lib/cairn'
-import { lookupCairns, verifyFresh, type LookupDeps, type LookupResult, type PrefixAnswer } from '../lib/cairnLookup'
-import { CYBERSPACE_RELAY, publishMany, queryEachAt, queryEachUncheckedAt, readRelaySet, relaySet, subscribeOne, type PublishResult } from '../lib/relay'
+import { eventShaped, lookupCairns, verifyFresh, type LookupDeps, type LookupResult, type PrefixAnswer } from '../lib/cairnLookup'
+import { anonAsk, anonAskEach, anonPublish } from '../lib/anonRelay'
+import { CYBERSPACE_RELAY, readRelaySet, relaySet } from '../lib/relay'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from './usePanelLayout'
 import { useCyberspace } from './useCyberspace'
@@ -80,6 +81,13 @@ export const KEEP_MAX = 200
 /** One list for the device: a cairn belongs to its place, not to whoever is signed in. */
 const KEY = 'onosendai:cairns'
 
+export type CairnSent = { ok: true; accepted?: string[] } | { ok: false; reason: string }
+
+/**
+ * The outside world. Every relay is reached on connections of the cairn's
+ * own that never sign in (lib/anonRelay.ts), never the app's shared ones,
+ * which answer NIP-42 with your signer and would tie the cairn to you.
+ */
 export interface CairnDeps {
   live: () => boolean
   /** A new secret key, for one cairn. */
@@ -87,7 +95,7 @@ export interface CairnDeps {
   /** Every cairn for `url` on the canonical relay and the read relays, unchecked, and which the canonical relay sent. */
   findAny: (url: string) => Promise<{ events: NostrEvent[]; onCanonical: string[] }>
   /** Send it out: ok only once the canonical relay took it. */
-  publish: (event: NostrEvent) => Promise<PublishResult>
+  publish: (event: NostrEvent) => Promise<CairnSent>
   /** Milliseconds. */
   now: () => number
   /** How long a lookup may take, in all. */
@@ -301,34 +309,21 @@ export const LOOKUP_MS = 25_000
 
 const norm = (url: string): string => url.trim().toLowerCase().replace(/\/+$/, '')
 
+/** How long a relay has to take a cairn. */
+const PUBLISH_MS = 10_000
+
 /**
- * The prefix in `ids`, asked of each relay on its own question. A relay that
- * honours it sends its matches, which nostr-tools hands to `oninvalidevent`
- * (it compares `ids` whole): they are taken from there, and from `onevent`
- * for a whole id, all unchecked (lib/cairnLookup.ts checks them).
+ * The prefix in `ids`, asked of each relay on a connection of its own. A
+ * relay that honours it sends its matches, which nostr-tools would hand to
+ * `oninvalidevent` (it compares `ids` whole): anonAsk takes every event the
+ * relay sends, unchecked (lib/cairnLookup.ts checks them).
  */
-function askByPrefix(urls: string[], prefix: string, signal?: AbortSignal): Promise<PrefixAnswer[]> {
-  const filter: Filter = { ids: [prefix], kinds: [CAIRN_KIND] }
-  return Promise.all(urls.map((url) => new Promise<PrefixAnswer>((resolve) => {
-    const got: unknown[] = []
-    let done = false
-    let sub: { close: () => void } | null = null
-    const stop = (): void => end('silent')
-    const end = (outcome: PrefixAnswer['outcome']): void => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', stop)
-      sub?.close()
-      resolve({ url, outcome, events: got })
-    }
-    const timer = setTimeout(stop, PREFIX_MS)
-    if (signal?.aborted) { stop(); return }
-    signal?.addEventListener('abort', stop, { once: true })
-    sub = subscribeOne(url, filter, { onevent: (e) => { got.push(e) }, oninvalidevent: (e) => { got.push(e) }, oneose: () => end('answered'), onclose: () => end('refused') })
-    if (done) sub.close()
-  })))
+async function askByPrefix(urls: string[], prefix: string, signal?: AbortSignal): Promise<PrefixAnswer[]> {
+  const answers = await anonAskEach(urls, { ids: [prefix], kinds: [CAIRN_KIND] }, PREFIX_MS, signal)
+  return answers.map((a) => ({ url: a.url, outcome: a.outcome, events: a.events }))
 }
+
+const host = (url: string): string => url.replace(/^wss?:\/\//, '').replace(/\/+$/, '')
 
 function localStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null }
@@ -339,14 +334,18 @@ const live: CairnDeps = {
   live: () => useCyberspace.getState().live,
   newKey: () => generateSecretKey(),
   findAny: async (url) => {
-    const answers = await queryEachAt([...new Set([...readRelaySet(), CYBERSPACE_RELAY])], { kinds: [CAIRN_KIND], '#r': [url] }, READ_MS)
+    const answers = await anonAskEach([CYBERSPACE_RELAY, ...readRelaySet()], { kinds: [CAIRN_KIND], '#r': [url] }, READ_MS)
+    const shaped = (a: { events: unknown[] }): NostrEvent[] => a.events.filter(eventShaped)
     const canon = answers.find((a) => norm(a.url) === norm(CYBERSPACE_RELAY))
-    return { events: answers.flatMap((a) => a.events), onCanonical: (canon?.events ?? []).map((e) => e.id) }
+    return { events: answers.flatMap(shaped), onCanonical: canon ? shaped(canon).map((e) => e.id) : [] }
   },
   publish: async (event) => {
-    const res = await publishMany([...relaySet()], event)
-    if (res.ok && res.accepted && !res.accepted.some((u) => norm(u) === norm(CYBERSPACE_RELAY))) return { ok: false, reason: `${CYBERSPACE_RELAY.replace('wss://', '')} did not take it` }
-    return res
+    const sent = await anonPublish([CYBERSPACE_RELAY, ...relaySet()], event, PUBLISH_MS)
+    const canon = sent.find((r) => norm(r.url) === norm(CYBERSPACE_RELAY))
+    if (canon?.ok) return { ok: true, accepted: sent.filter((r) => r.ok).map((r) => r.url) }
+    // A relay that wants a login is refused: a cairn never signs in.
+    if (canon?.reason && /^auth-required:/i.test(canon.reason)) return { ok: false, reason: `${host(CYBERSPACE_RELAY)} asked for a login, and a cairn never logs in` }
+    return { ok: false, reason: `${host(CYBERSPACE_RELAY)} did not take it${canon?.reason ? `: ${canon.reason}` : ''}` }
   },
   now: () => Date.now(),
   lookupMs: LOOKUP_MS,
@@ -354,8 +353,8 @@ const live: CairnDeps = {
   lookup: {
     relays: () => readRelaySet(),
     page: async (url, filter) => {
-      const [a] = await queryEachUncheckedAt([url], filter, READ_MS)
-      return { answered: a?.outcome === 'answered', events: a?.events ?? [] }
+      const a = await anonAsk(url, filter, READ_MS)
+      return { answered: a.outcome === 'answered', events: a.events }
     },
     byPrefix: askByPrefix,
     verify: verifyFresh,

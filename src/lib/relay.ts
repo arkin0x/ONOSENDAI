@@ -2194,17 +2194,6 @@ export function queryEachAt(relays: string[], filter: Filter, maxWait = MAX_WAIT
 }
 
 /**
- * `queryEachAt` with no signature checked as the events land: for a read of
- * many events of which the asker keeps a few (lib/cairnLookup.ts pages every
- * cairn a relay holds for the ids that start with a prefix). Nothing here may
- * be taken as signed by its pubkey until the asker has checked it, on a fresh
- * copy (cairnLookup verifyFresh), since the pool marks these as verified.
- */
-export function queryEachUncheckedAt(relays: string[], filter: Filter, maxWait = MAX_WAIT_MS): Promise<RelayAnswer[]> {
-  return queryRelays(relays, filter, maxWait, { deferChecks: true })
-}
-
-/**
  * Why the canonical relay gave a list nothing: it would not answer until this
  * visit signs in (`auth`), or it was not heard from at all (`unreachable`,
  * which also covers its other refusals). Null when it answered, or was not
@@ -2341,7 +2330,7 @@ export function authForRead(url: string): Promise<void> {
  * deadline of ours (NOSTR_TOOLS_EOSE_MS), so "finished" always means the relay
  * said so.
  */
-export function subscribeOne(url: string, filter: Filter | Filter[], handlers: { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void; oninvalidevent?: (ev: unknown) => void }): { close: () => void } {
+export function subscribeOne(url: string, filter: Filter | Filter[], handlers: { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void }): { close: () => void } {
   let closed = false
   let sub: OpenSub | null = null
   let authTried = false
@@ -2349,9 +2338,6 @@ export function subscribeOne(url: string, filter: Filter | Filter[], handlers: {
     if (closed) return
     sub = relay.subscribe(Array.isArray(filter) ? filter : [filter], {
       onevent: (e) => { if (!closed) handlers.onevent(e as NostrEvent) },
-      // What nostr-tools would drop: an event that failed its signature check, or matched none of the filters as it
-      // compares them (whole ids only, so a relay's answer to an id prefix lands here). Unchecked: the caller verifies.
-      oninvalidevent: handlers.oninvalidevent ? (e) => { if (!closed) handlers.oninvalidevent!(e) } : undefined,
       oneose: () => { if (!closed) handlers.oneose() },
       onclose: (reason) => {
         // Closed already: closing it again would take one more from the socket's count of operations.

@@ -9,7 +9,7 @@ import { viewBoxes, viewWidth } from '../../lib/sprites/near'
 import { newMark, pathNow, trailOf, type PathNow, type Trail } from '../../lib/sprites/watch'
 import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import type { SpriteTrail } from '../../store/spriteWatch'
-import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
+import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_LUMA, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
 
 const CLOCK = 970600
 const T0 = V.sprites[0].positions[0].t_ms as number
@@ -151,6 +151,21 @@ describe('a trail as line segments', () => {
     const end = (w.count - 1) * 3
     expect([position[end], position[end + 1], position[end + 2]]).toEqual(P.map((u) => Math.fround(u / 65536 - 0.5)))
     for (let v = h.vertex + 1; v + 1 < w.count; v += 2) expect([position[v * 3], position[v * 3 + 1], position[v * 3 + 2]]).toEqual([position[v * 3 + 3], position[v * 3 + 4], position[v * 3 + 5]])
+  })
+
+  it('a pale trail is as quiet to the eye as a blue or a red one', () => {
+    const luma = (c: number[]): number => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    const of = (side: 'pale' | 'blue' | 'red', hardness: number): number => luma(trailColour({ side, hardness, hue: 128 }))
+    for (const h of [1, 4, 8]) {
+      expect(of('pale', h)).toBeLessThanOrEqual(TRAIL_LUMA + 1e-9)
+      expect(of('blue', h)).toBeLessThanOrEqual(TRAIL_LUMA + 1e-9)
+      expect(of('red', h)).toBeLessThanOrEqual(TRAIL_LUMA + 1e-9)
+    }
+    // White at full light would be 1: it is brought down by more than half.
+    expect(Math.max(...trailColour({ side: 'pale', hardness: 0, hue: 128 }))).toBeLessThan(0.6)
+    // The colour itself is kept: the channels in the same proportion.
+    const c = trailColour({ side: 'blue', hardness: 8, hue: 128 })
+    expect(c[2]).toBeGreaterThan(c[0])
   })
 
   it('a sprite still in the glide it was marked in is one glide, from the mark to itself', () => {

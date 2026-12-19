@@ -96,11 +96,21 @@ export function trailsFor(watched: Readonly<Record<string, { at: number }>>, vie
     .map(([id]) => id)
 }
 
-/** A trail's colour: its sprite's own (scene/sprites/spriteLights.ts spriteColour), brought to a full light. */
+/** The brightness to the eye (Rec. 709 luma of the colour at full light) a trail's colour is held to: about a blue sprite's own. */
+export const TRAIL_LUMA = 0.42
+
+/**
+ * A trail's colour: its sprite's own (scene/sprites/spriteLights.ts spriteColour), brought to a full light and then
+ * down to TRAIL_LUMA to the eye where it is over it. A pale sprite's white is three channels alight where a blue
+ * one's is mostly one, so at the same light its trail was far the louder; held to one brightness they are as quiet
+ * as each other.
+ */
 export function trailColour(s: Pick<Sprite, 'side' | 'hardness' | 'hue'>): [number, number, number] {
   const [r, g, b] = spriteColour(SIDE[s.side], s.hardness, s.hue)
   const top = Math.max(r, g, b, 1e-6)
-  return [r / top, g / top, b / top]
+  const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / top
+  const k = Math.min(1, TRAIL_LUMA / Math.max(luma, 1e-6)) / top
+  return [r * k, g * k, b * k]
 }
 
 /** How light a trail is `t` of the way along it (0 its oldest point, 1 the sprite): nothing at the oldest, TRAIL_LIGHT at the sprite. */

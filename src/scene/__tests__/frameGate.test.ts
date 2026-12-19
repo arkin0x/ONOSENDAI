@@ -212,6 +212,24 @@ describe('what counts as the view changing', () => {
     expect(motion).toContain("'userData-ambientMotion': true")
   })
 
+  it('but not the vertices of an object marked ambientGeometry, the sprites\' lights; anything else about it still counts', () => {
+    const lights = { matrixWorld: matrix(), userData: { ambientGeometry: true }, material: { opacity: 1, version: 1 }, geometry: { attributes: { aHead: { version: 1 } } } }
+    const s = scene()
+    ;(s.root as unknown as { children: unknown[] }).children.push(lights)
+    const at = (): number => sceneStamp(s.root as never, s.camera as never)
+    const before = at()
+    lights.geometry.attributes.aHead.version++
+    expect(at()).toBe(before)
+    lights.matrixWorld.elements[12] = 2
+    expect(at()).not.toBe(before)
+    const sprites = fs.readFileSync(path.resolve(__dirname, '../Sprites.tsx'), 'utf8')
+    expect(sprites).toMatch(/AMBIENT = \{ ambientGeometry: true \}/)
+    expect(sprites).toMatch(/userData=\{AMBIENT\} name="sprite-lights"/)
+    // The sprites' materials are ambient too: their uniforms never wake the view.
+    const look = fs.readFileSync(path.resolve(__dirname, '../sprites/spriteLights.ts'), 'utf8')
+    expect(look.match(/userData: \{ ambient: true \}/g)?.length).toBe(2)
+  })
+
   it('but not one marked ambient, the terrain\'s slow pulse', () => {
     expect(changes((s) => { m(s.ambient).uniforms.uTime.value += 0.016 })).toBe(false)
     const field = fs.readFileSync(path.resolve(__dirname, '../ShaderPointField.tsx'), 'utf8')

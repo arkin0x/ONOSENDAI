@@ -10,7 +10,7 @@
  * owner's order (arkinox, 2026-11-22: "let's group the settings in the
  * Settings panel with subheadings and HRs"; SETTINGS_GROUPS below):
  * Protocol visualization (chain trail and, while it is off, show only last
- * 1,000 movements under it, chain settling, terrain dots, nebulas, hX
+ * 1,000 movements under it, chain settling, terrain dots, nebulas, sprites, hX
  * boxes, hX boundaries, chunk outlines, chunk walls up close, region keys,
  * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
  * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
@@ -156,8 +156,13 @@ export const NEBULAS_ROW = 'view-nebulas'
 export const NEBULAS_TITLE = 'Nebulas'
 export const NEBULAS_HINT = 'Clouds where terrain is extreme: blue is easy to hop to, red is hard.'
 
+/** The Sprites row (owner, 2026-12-19): the wildlife of cyberspace (DECK-0011; scene/Sprites.tsx). */
+export const SPRITES_ROW = 'view-sprites'
+export const SPRITES_TITLE = 'Sprites'
+export const SPRITES_HINT = 'The wildlife of cyberspace: lights that drift and flock.'
+
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
-  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', CHAIN_TRAIL_RECENT_ROW, 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
+  { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', CHAIN_TRAIL_RECENT_ROW, 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, SPRITES_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
@@ -167,6 +172,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: r
 export function ViewPanel(): JSX.Element {
   const dots = useLayers((s) => s.dots)
   const nebulas = useLayers((s) => s.nebulas)
+  const sprites = useLayers((s) => s.sprites)
   const boxes = useLayers((s) => s.boxes)
   const walkAvatarHidden = useLayers((s) => s.walkAvatarHidden)
   const walkLookSphere = useLayers((s) => s.walkLookSphere)
@@ -221,6 +227,14 @@ export function ViewPanel(): JSX.Element {
       hint: NEBULAS_HINT,
       on: nebulas,
       set: (v) => useLayers.getState().setLayer('nebulas', v),
+    },
+    // The sprites near the view, drawn as lights (scene/Sprites.tsx; DECK-0011).
+    {
+      id: SPRITES_ROW,
+      title: SPRITES_TITLE,
+      hint: SPRITES_HINT,
+      on: sprites,
+      set: (v) => useLayers.getState().setLayer('sprites', v),
     },
     // The h of hX keeps its case under the label's capitals: h3, h4 and h5
     // name the heights of the nested cells.

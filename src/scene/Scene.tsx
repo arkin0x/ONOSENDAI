@@ -102,6 +102,7 @@ import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
 import { TerrainNebula } from './TerrainNebula'
+import { Sprites } from './Sprites'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -204,16 +205,18 @@ function FrameCommit(): null {
  * and World rendering all of them again at each landing was a long task per
  * step of a walk (owner's diag, 2026-11-21).
  */
-function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
+function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean; sprites: boolean }): JSX.Element | null {
   const win = useViewWindow()
   // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
   const volume = useTerrainVolume(win, axes, idle, false, !dots)
-  if (idle) return null
+  if (idle && !sprites) return null
   return (
     <>
-      {dots && <ShaderPointField volume={volume} win={win} />}
+      {!idle && dots && <ShaderPointField volume={volume} win={win} />}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
-      {nebulas && <NebulaField axes={axes} />}
+      {!idle && nebulas && <NebulaField axes={axes} />}
+      {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
+      {sprites && <Sprites axes={axes} />}
     </>
   )
 }
@@ -255,6 +258,8 @@ export function World(): JSX.Element {
   // one on keeps the volume both are drawn from. Only drawing changes.
   const dotsOn = useLayers((s) => s.dots)
   const nebulasOn = useLayers((s) => s.nebulas)
+  // Sprites: off with the terrain in an Earth or hyperspace view, and under Cyberspace TV, whose tape is another time.
+  const spritesOn = useLayers((s) => s.sprites) && !hyperView
   const boxesOn = useLayers((s) => s.boxes)
   const fieldIdle = hyperView || !terrainVolumeWanted({ dots: dotsOn, nebulas: nebulasOn })
   // Cyberspace TV draws the tape, not today: the space itself stays, and
@@ -267,7 +272,7 @@ export function World(): JSX.Element {
       <group>
         <FrameCommit />
         <BlackSun axes={axes} />
-        <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
+        <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={false} />
         {boxesOn && <Rooms axes={axes} />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
@@ -292,7 +297,7 @@ export function World(): JSX.Element {
       <BlackSun axes={axes} />
       {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
       <AuroraSky axes={axes} />
-      <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
+      <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={spritesOn} />
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
       <Earth axes={axes} />

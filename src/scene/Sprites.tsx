@@ -1,0 +1,191 @@
+/**
+ * Sprites.tsx - the wildlife of cyberspace, drawn (DECK-0011 §6, §10; sprites
+ * v1, arkinox 2026-12-19), behind the Settings switch Sprites
+ * (store/useLayers.ts).
+ *
+ * Each frame: the engine says which sprites are near the view and where each
+ * centre is (lib/sprites spritesNear, exact, the same for everyone);
+ * sprites/spriteField.ts turns them into lights for this zoom, each sprite's
+ * flock run here (look only); sprites/spriteLights.ts adds the lights into a
+ * small buffer and lays it over the scene, as the nebula's cloud is.
+ *
+ * The view is the window the nebula follows (useViewWindow NEBULA_FOLLOW_MS):
+ * the cell at its middle is the engine's `at`, and 19 cells its width. Past
+ * the zoom where even a legend is under a quarter of the view (2^13) there is
+ * nothing to draw and nothing is asked.
+ *
+ * Off (the switch, an Earth or hyperspace view, Cyberspace TV) this is not
+ * mounted: no frame callback, no buffer, nothing asked of the engine.
+ *
+ * Not here yet: tapping a sprite, its codex card, bookmarks, sightings and
+ * firsts.
+ */
+
+import { useFrame } from '@react-three/fiber'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, ShaderMaterial } from 'three'
+import type { Plane } from 'cyberspace-core'
+import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
+import { reducedMotionNow } from '../lib/reducedMotion'
+import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
+import { CLASS_MAX, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
+import { useCyberspace } from '../store/useCyberspace'
+import { useComposerBufferType } from './composerBudget'
+import { QUAD } from './nebulaDraw'
+import { SpriteField, type FieldOut, type FieldView } from './sprites/spriteField'
+import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_ORDER, SPRITE_PRIORITY, spriteGeometry, spritesDirect, type SpriteRig } from './sprites/spriteLights'
+
+/** The closest zoom at which nothing is drawn: a view of 19 cells of 2^13 is wider than four times a legend's range (§10). */
+export const SPRITES_MAX_SCALE = CLASS_MAX - 3
+
+const AXIS = { x: 0, y: 1, z: 2 } as const
+
+/**
+ * What the engine is asked: the gibson at the low corner of the cell the window is centred on, the plane, and the
+ * view's width in gibsons. Null at a zoom where no class is drawn.
+ */
+export function spriteView(anchor: Position, scaleExp: number, axes: ViewAxes, right: number, up: number, out: number, plane: Plane): SpriteView | null {
+  if (!(scaleExp >= 0 && scaleExp <= SPRITES_MAX_SCALE)) return null
+  const step = stepFor(scaleExp)
+  const at: Position = { x: alignTo(anchor.x, scaleExp), y: alignTo(anchor.y, scaleExp), z: alignTo(anchor.z, scaleExp) }
+  const put = (a: ViewAxes['right'], n: number): void => {
+    at[a.axis] += BigInt(Number.isFinite(n) ? Math.round(n) : 0) * step * BigInt(a.dir)
+  }
+  put(axes.right, right)
+  put(axes.up, up)
+  put(axes.out, out)
+  // A window past the low end of an axis is clamped by the engine's own boxes; a negative gibson names nothing.
+  if (at.x < 0n) at.x = 0n
+  if (at.y < 0n) at.y = 0n
+  if (at.z < 0n) at.z = 0n
+  return { at, plane, width: viewWidth(scaleExp) }
+}
+
+/** What the browser checks read and set, in development only. */
+interface SpritesHook {
+  /** Sprites from somewhere other than the engine (a capture's own). */
+  source: ((view: SpriteView) => SpriteFrame) | null
+  /** The comet tail on fast lights. */
+  tails: boolean
+  /** The buffer in use, so a check can time its draw alone. */
+  rig: SpriteRig | null
+  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; simMs: number; frames: number; direct: boolean }
+}
+
+let hook: SpritesHook | null = null
+function devHook(): SpritesHook | null {
+  if (!import.meta.env.DEV || typeof window === 'undefined') return null
+  if (!hook) {
+    hook = { source: null, tails: true, rig: null, stats: { state: '', count: 0, sprites: 0, lights: 0, instances: 0, tails: 0, streaks: 0, simMs: 0, frames: 0, direct: false } }
+    ;(window as unknown as { __sprites?: SpritesHook }).__sprites = hook
+  }
+  return hook
+}
+
+/** In development, `?spritesdirect` draws with no buffer, as a browser without float buffers does. */
+function forceDirect(): boolean {
+  try { return import.meta.env.DEV && typeof location !== 'undefined' && new URLSearchParams(location.search).has('spritesdirect') } catch { return false }
+}
+
+/** The lights mesh rewrites its vertices every frame by design: they do not count as the view moving (lib/frameGate). */
+const AMBIENT = { ambientGeometry: true }
+const OPTIONS = { reduced: false, tails: true }
+const noRaycast = (): void => {}
+
+export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
+  const win = useViewWindow(NEBULA_FOLLOW_MS)
+  const anchor = useCyberspace((s) => s.anchor)
+  const scaleExp = useCyberspace((s) => s.scaleExp)
+  const plane = useCyberspace((s) => s.anchorPlane)
+  const type = useComposerBufferType()
+  const lightsRef = useRef<Mesh>(null)
+  const compositeRef = useRef<Mesh>(null)
+
+  const right = Number.isFinite(win.right) ? Math.round(win.right) : 0
+  const up = Number.isFinite(win.up) ? Math.round(win.up) : 0
+  const out = Number.isFinite(win.out) ? Math.round(win.out) : 0
+  // anchor.x/y/z stand in for the anchor, whose identity changes with every landing.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const view = useMemo(() => spriteView(anchor, scaleExp, axes, right, up, out, plane), [anchor.x, anchor.y, anchor.z, scaleExp, axes, right, up, out, plane])
+
+  const geometry = useMemo(() => spriteGeometry(), [])
+  const rig = useMemo(() => newSpriteRig(type, spritesDirect(type) || forceDirect()), [type])
+  useEffect(() => () => disposeSpriteRig(rig), [rig])
+  useEffect(() => () => geometry.dispose(), [geometry])
+  const field = useMemo(() => new SpriteField(), [])
+  const buffers = useMemo<FieldOut>(() => ({
+    head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
+    tail: (geometry.getAttribute('aTail') as InstancedBufferAttribute).array as Float32Array,
+    look: (geometry.getAttribute('aLook') as InstancedBufferAttribute).array as Float32Array,
+    seed: (geometry.getAttribute('aSeed') as InstancedBufferAttribute).array as Float32Array,
+  }), [geometry])
+  // The frame's view, rewritten in place.
+  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number }>(
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1 }), [])
+  const last = useRef<number | null>(null)
+
+  // On their own layer, which only the sprites' own draw turns on; with no buffer, in the main pass.
+  useLayoutEffect(() => {
+    lightsRef.current?.layers.set(rig.direct ? 0 : SPRITE_LAYER)
+  }, [rig])
+
+  useFrame((state) => {
+    const mesh = lightsRef.current, composite = compositeRef.current
+    if (!mesh || !composite) return
+    const dev = devHook()
+    const t0 = dev ? performance.now() : 0
+    const t = performance.now() / 1000
+    const dt = last.current === null ? 0 : Math.min(0.25, Math.max(0, t - last.current))
+    last.current = t
+
+    const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view)) : null
+    let n = 0
+    if (frame && frame.count > 0) {
+      const cam = state.camera as PerspectiveCamera
+      mesh.updateWorldMatrix(true, false)
+      fv.cell = 2 ** scaleExp
+      fv.axis[0] = AXIS[axes.right.axis]; fv.axis[1] = AXIS[axes.up.axis]; fv.axis[2] = AXIS[axes.out.axis]
+      fv.dir[0] = axes.right.dir; fv.dir[1] = axes.up.dir; fv.dir[2] = axes.out.dir
+      fv.matrix = mesh.matrixWorld.elements
+      const e = cam.matrixWorld.elements
+      fv.eye[0] = e[12]; fv.eye[1] = e[13]; fv.eye[2] = e[14]
+      // Device pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
+      fv.pxPerUnit = state.size.height * state.viewport.dpr * 0.5 * cam.projectionMatrix.elements[5]
+      OPTIONS.reduced = reducedMotionNow()
+      OPTIONS.tails = dev ? dev.tails : true
+      n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
+    }
+    if (n > 0 || geometry.instanceCount > 0) {
+      const g = geometry.attributes as Record<string, InstancedBufferAttribute>
+      g.aHead.needsUpdate = true
+      g.aTail.needsUpdate = true
+      g.aLook.needsUpdate = true
+      g.aSeed.needsUpdate = true
+      geometry.instanceCount = n
+    }
+    drawSpriteBuffer(rig, state.gl, state.camera, mesh, composite, n, state.scene.fog as Fog | null)
+    if (dev) {
+      const st = dev.stats
+      st.state = frame ? frame.state : 'far'
+      st.count = frame ? frame.count : 0
+      st.sprites = n > 0 ? field.sprites : 0; st.lights = n > 0 ? field.lights : 0; st.instances = n; st.tails = n > 0 ? field.tails : 0; st.streaks = n > 0 ? field.streaks : 0
+      st.direct = rig.direct
+      dev.rig = rig
+      st.frames++
+      st.simMs += performance.now() - t0
+    }
+  }, SPRITE_PRIORITY)
+
+  // Shown in the view the buffer was drawn for and nowhere else (a portal's camera sees nothing of it).
+  const onBeforeRender = useMemo(() => (_r: unknown, _s: unknown, camera: Camera, _g: unknown, material: unknown): void => {
+    const m = material as ShaderMaterial | undefined
+    if (m?.uniforms?.uOn) m.uniforms.uOn.value = camera === rig.drawnFor ? 1 : 0
+  }, [rig])
+
+  return (
+    <group position={[right, up, out]}>
+      <mesh ref={lightsRef} geometry={geometry} material={rig.lights} frustumCulled={false} renderOrder={SPRITE_ORDER} raycast={noRaycast} userData={AMBIENT} name="sprite-lights" />
+      <mesh ref={compositeRef} geometry={QUAD} material={rig.composite} frustumCulled={false} renderOrder={SPRITE_ORDER} visible={false} raycast={noRaycast} onBeforeRender={onBeforeRender} name="sprite-composite" />
+    </group>
+  )
+}

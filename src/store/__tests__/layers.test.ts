@@ -63,7 +63,7 @@ describe('scene layer switches', () => {
     useLayers.getState().toggleLayer('dots')
     expect(useLayers.getState().dots).toBe(false)
     expect(useLayers.getState().boxes).toBe(true)
-    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
 
     // A reload: the store is created again from what was stored.
     const reloaded = await freshStore(storage)
@@ -73,7 +73,7 @@ describe('scene layer switches', () => {
     reloaded.useLayers.getState().toggleLayer('boxes')
     reloaded.useLayers.getState().toggleLayer('dots')
     expect(reloaded.useLayers.getState()).toMatchObject({ dots: true, boxes: false })
-    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
   })
 
   it('keep WALK\'s avatar shown unless it is explicitly hidden', async () => {
@@ -118,7 +118,7 @@ describe('scene layer switches', () => {
     expect(loadLayers().headlamp).toBe(true)
     expect(useLayers.getState().headlamp).toBe(true)
     useLayers.getState().setLayer('headlamp', false)
-    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: false, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: false, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
     const reloaded = await freshStore(storage)
     expect(reloaded.useLayers.getState()).toMatchObject({ dots: true, boxes: true, walkAvatarHidden: false, headlamp: false })
     // A value stored before the switch existed, or an odd one, reads on.
@@ -182,13 +182,47 @@ describe('scene layer switches', () => {
     expect(loadLayers()).toMatchObject({ dots: true, nebulas: false })
   })
 
+  it('draw the sprites unless explicitly off, and remember turning them off (arkinox, 2026-12-19)', async () => {
+    const storage = memoryStorage()
+    const { useLayers, loadLayers, LAYERS_KEY, DEFAULT_LAYERS } = await freshStore(storage)
+    expect(DEFAULT_LAYERS.sprites).toBe(true)
+    expect(loadLayers().sprites).toBe(true)
+    expect(useLayers.getState().sprites).toBe(true)
+    useLayers.getState().setLayer('sprites', false)
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toMatchObject({ sprites: false, nebulas: true, dots: true })
+    expect(loadLayers().sprites).toBe(false)
+    useLayers.getState().toggleLayer('sprites')
+    expect(useLayers.getState().sprites).toBe(true)
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toMatchObject({ sprites: true })
+    // An odd stored value reads on, as every other switch's does.
+    for (const raw of [JSON.stringify({ nebulas: false, sprites: 0 }), JSON.stringify({ sprites: 'off' })]) {
+      g.localStorage = memoryStorage({ [LAYERS_KEY]: raw })
+      expect(loadLayers().sprites, raw).toBe(true)
+    }
+    // A device that saved its switches before the sprites existed has no key for them: they follow its nebulas (which
+    // follow its dots), so one that turned those off to spare itself is not handed a new layer to draw.
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: true, nebulas: false }) })
+    expect(loadLayers()).toMatchObject({ nebulas: false, sprites: false })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: false, boxes: true }) })
+    expect(loadLayers()).toMatchObject({ dots: false, nebulas: false, sprites: false })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ dots: false, nebulas: true }) })
+    expect(loadLayers()).toMatchObject({ nebulas: true, sprites: true })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ boxes: false }) })
+    expect(loadLayers().sprites).toBe(true)
+    // Once saved, the sprites' own choice stands, whatever the nebulas are.
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ nebulas: false, sprites: true }) })
+    expect(loadLayers()).toMatchObject({ nebulas: false, sprites: true })
+    g.localStorage = memoryStorage({ [LAYERS_KEY]: JSON.stringify({ nebulas: true, sprites: false }) })
+    expect(loadLayers()).toMatchObject({ nebulas: true, sprites: false })
+  })
+
   it('hide Spatial Audio unless it is explicitly on, and remember turning it on (arkinox, 2026-11-22)', async () => {
     const storage = memoryStorage()
     const { useLayers, loadLayers, LAYERS_KEY } = await freshStore(storage)
     expect(loadLayers().spatialAudio).toBe(false)
     expect(useLayers.getState().spatialAudio).toBe(false)
     useLayers.getState().setLayer('spatialAudio', true)
-    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: true, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(storage.map.get(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: true, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
     // An explicit on survives a reload, and a toggle of another switch keeps it.
     const reloaded = await freshStore(storage)
     expect(reloaded.useLayers.getState()).toMatchObject({ dots: true, headlamp: true, spatialAudio: true, glow: true })
@@ -224,7 +258,7 @@ describe('scene layer switches', () => {
     expect(useLayers.getState().dots).toBe(true)
     expect(useLayers.getState().boxes).toBe(true)
     expect(() => loadLayers()).not.toThrow()
-    expect(() => saveLayers({ dots: false, boxes: false, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })).not.toThrow()
+    expect(() => saveLayers({ dots: false, boxes: false, walkAvatarHidden: false, walkLookSphere: true, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })).not.toThrow()
     expect(() => useLayers.getState().toggleLayer('boxes')).not.toThrow()
     // Kept in memory for the visit.
     expect(useLayers.getState().boxes).toBe(false)

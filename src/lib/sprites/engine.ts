@@ -1,0 +1,274 @@
+/**
+ * engine.ts - the sprites near a view, every frame (DECK-0011 §5.5, §7, §10).
+ *
+ * Split as §10 asks: the worker computes the rolls of a region set and every
+ * resident's targets, once per block and per region set (job.ts); the page
+ * keeps those, and per frame runs only the glide, a few integer operations a
+ * sprite, writing into arrays it allocated once. A frame allocates nothing.
+ *
+ * Block data comes from a SpriteBlocks: the clock height and the header
+ * times and hashes this page holds (blocks.ts wires the seeds' header book
+ * and clock). A header or hash the glide needs and the page lacks draws no
+ * sprite, never a wrong one, and is asked for.
+ */
+
+import type { Plane } from 'cyberspace-core'
+import type { Position } from '../space'
+import { FAMILIES, LAG, SIDES } from './constants'
+import { ease } from './fixed'
+import { findGlide, glideF, MtpBook, type BlockHash, type HeaderTime } from './motion'
+import { viewBoxes, type RegionBox } from './near'
+import { rhoOf, type Sprite } from './resident'
+import { computeSprites } from './client'
+import type { SpritesRequest, SpritesResponse } from './job'
+
+/** The block data sprites read: the clock height (DECK-0008 §4.1) and verified header times and hashes. */
+export interface SpriteBlocks {
+  /** The clock height, or null before one is known. */
+  clock(): number | null
+  time: HeaderTime
+  hash: BlockHash
+  /** Rises whenever a header is added or replaced. */
+  version(): number
+  /** Ask for these heights' headers (they come in later, raising the version). */
+  want(heights: number[]): void
+}
+
+/** What a view looks at: the gibson at its centre, its plane, and how many gibsons wide it is. */
+export interface SpriteView {
+  at: Position
+  plane: Plane
+  /** The view's width in gibsons (near.ts viewWidth: 19 cells of 2^e at zoom e). */
+  width: number
+}
+
+/**
+ * One frame's sprites, in arrays the engine reuses: slot i of each is sprite i,
+ * for i below `count`. Read it in the frame it was returned; the next call rewrites it.
+ */
+export interface SpriteFrame {
+  /**
+   * - `glide`: sprites drawn, gliding;
+   * - `hold`: drawn resting, the glide's end above the clock (§5.4);
+   * - `waiting`: no sprites yet: the clock, a header, a hash or the worker's answer is still to come;
+   * - `before`: the time is before every block the page holds.
+   */
+  state: 'glide' | 'hold' | 'waiting' | 'before'
+  /** The block k whose target the glide is heading to (§5.4), or -1. */
+  block: number
+  count: number
+  /** The sprites: id, class, genome and all (resident.ts Sprite). */
+  sprites: Sprite[]
+  /** Centre, gibsons from the view's `at` gibson's low corner, x y z per slot (floating, for drawing). */
+  centre: Float64Array
+  /** Centre exactly, sprite units (2^-16 gibson) from the home region's base, x y z per slot (§5.5). */
+  units: Float64Array
+  /** Body radius, gibsons (§6). */
+  rho: Float32Array
+  /** Lights, 1 to 21 (§3.5). */
+  lights: Uint8Array
+  /** Class n, 3 to 15. */
+  cls: Uint8Array
+  /** Index into FAMILIES: drifter, nebula, core. */
+  family: Uint8Array
+  /** Index into SIDES: pale, blue, red. */
+  side: Uint8Array
+  /** Genome byte 19, a shade within its side. */
+  hue: Uint8Array
+  /** Genome byte 7, its drawn size within its class. */
+  size: Uint8Array
+}
+
+/** How long a request for missing headers waits before asking again for the same height. */
+const WANT_GAP_MS = 15_000
+/** How far below a missing header the engine asks, so a search walking down finds its whole window in one fetch. */
+const WANT_BELOW = 60
+
+const emptyFrame = (cap: number): SpriteFrame => ({
+  state: 'waiting', block: -1, count: 0, sprites: [],
+  centre: new Float64Array(cap * 3), units: new Float64Array(cap * 3), rho: new Float32Array(cap),
+  lights: new Uint8Array(cap), cls: new Uint8Array(cap), family: new Uint8Array(cap), side: new Uint8Array(cap),
+  hue: new Uint8Array(cap), size: new Uint8Array(cap),
+})
+
+type Compute = (req: Omit<SpritesRequest, 'id' | 'type'>) => Promise<SpritesResponse | null>
+
+export class SpriteEngine {
+  private at: Position | null = null
+  private plane: Plane = 0
+  private width = -1
+  private boxes: RegionBox[] = []
+  private boxesKey = ''
+
+  /** What the worker last answered: its residents, their targets at h0 .. h0 + H - 1, and for which region set and clock. */
+  private residents: Sprite[] = []
+  private targets: Float64Array = new Float64Array(0)
+  private h0 = 0
+  private H = 0
+  private dataKey = ''
+  private dataClock = -1
+  /** Each resident's base less the view's `at`, gibsons, x y z per slot. */
+  private offsets = new Float64Array(0)
+
+  /** The request the worker is working on: its region set (the key string itself), lowest height and clock. */
+  private inFlightBoxes: string | null = null
+  private inFlightLo = -1
+  private inFlightClock = -1
+  private mtp: MtpBook
+  private version = -1
+  private clockSeen = -1
+  /** The glide in force: valid while the clock and the version are unchanged and the time lies inside it. */
+  private g: { state: 'glide' | 'hold'; k: number; kLo: number; m0: number; m1: number } | null = null
+  private wantAt = new Map<number, number>()
+  private out: SpriteFrame = emptyFrame(0)
+  private now: () => number
+
+  constructor(private blocks: SpriteBlocks, private compute: Compute = computeSprites, now: () => number = Date.now) {
+    this.mtp = new MtpBook(blocks.time)
+    this.now = now
+  }
+
+  /** Look here. Cheap when nothing changed; a new region set asks the worker. */
+  setView(view: SpriteView): void {
+    const a = this.at
+    if (a && a.x === view.at.x && a.y === view.at.y && a.z === view.at.z && this.plane === view.plane && this.width === view.width) return
+    this.at = { x: view.at.x, y: view.at.y, z: view.at.z }
+    this.plane = view.plane
+    this.width = view.width
+    this.boxes = viewBoxes(this.at, view.width)
+    this.boxesKey = `${view.plane}|${this.boxes.map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')}`
+    this.placeOffsets()
+  }
+
+  /** The sprites at wall time `wallMs` (Unix ms, the world clock): the glide, per frame, with no allocation. */
+  frame(wallMs: number): SpriteFrame {
+    const out = this.out
+    out.count = 0
+    out.block = -1
+    const clock = this.blocks.clock()
+    if (clock === null || this.at === null) { out.state = 'waiting'; return out }
+    const version = this.blocks.version()
+    if (version !== this.version) { this.version = version; this.mtp.clear(); this.g = null }
+    if (clock !== this.clockSeen) { this.clockSeen = clock; this.g = null }
+    const s = Math.floor(wallMs) - 1000 * LAG
+    let g = this.g
+    if (g && (s < g.m0 || (g.state === 'glide' && s >= g.m1))) g = null
+    if (!g) {
+      const found = findGlide(s, clock, this.mtp)
+      if (found.state === 'missing') { this.ask(found.height); out.state = 'waiting'; return out }
+      if (found.state === 'before') { out.state = 'before'; return out }
+      g = this.g = { state: found.state, k: found.k, kLo: found.kLo, m0: found.m0, m1: found.state === 'glide' ? found.m1 : Infinity }
+    }
+    // The worker's targets must hold T(kLo - 1) and T(k), for this region set; a new block widens the window.
+    const lo = g.kLo - 1
+    const hi = g.state === 'glide' ? g.k : lo
+    const covered = this.dataKey === this.boxesKey && lo >= this.h0 && hi < this.h0 + this.H
+    if (!covered || this.dataClock !== clock) this.request(lo, clock)
+    if (!(lo >= this.h0 && hi < this.h0 + this.H) || this.dataKey === '') { out.state = 'waiting'; return out }
+
+    const n = this.residents.length
+    const H = this.H
+    const ja = lo - this.h0
+    const jb = hi - this.h0
+    const e = g.state === 'glide' ? ease(glideF(s, g.m0, g.m1)) : 0
+    const T = this.targets
+    const off = this.offsets
+    const units = out.units
+    const centre = out.centre
+    for (let i = 0; i < n; i++) {
+      const oa = (i * H + ja) * 3
+      const ob = (i * H + jb) * 3
+      for (let a = 0; a < 3; a++) {
+        const A = T[oa + a]
+        // (B - A) * e is below 2^47, and 65536 a power of two: exact.
+        const P = A + Math.floor(((T[ob + a] - A) * e) / 65536)
+        units[i * 3 + a] = P
+        centre[i * 3 + a] = off[i * 3 + a] + P / 65536
+      }
+    }
+    out.count = n
+    out.block = g.k
+    out.state = g.state
+    return out
+  }
+
+  /** Ask the worker for the region set's residents and their targets from `lo` to the clock. */
+  private request(lo: number, clock: number): void {
+    if (this.inFlightBoxes === this.boxesKey && this.inFlightLo === lo && this.inFlightClock === clock) return
+    const heights: number[] = []
+    const hashes: string[] = []
+    for (let h = lo; h <= clock; h++) {
+      const x = this.blocks.hash(h)
+      if (x === undefined) { this.ask(h); return }
+      heights.push(h)
+      hashes.push(x)
+    }
+    const boxesKey = this.boxesKey
+    this.inFlightBoxes = boxesKey
+    this.inFlightLo = lo
+    this.inFlightClock = clock
+    void this.compute({ plane: this.plane, boxes: this.boxes, heights, hashes }).then((answer) => {
+      if (this.inFlightBoxes === boxesKey && this.inFlightLo === lo && this.inFlightClock === clock) this.inFlightBoxes = null
+      // A region set the view has already left is dropped; its residents stay cached in the worker.
+      if (!answer || boxesKey !== this.boxesKey) return
+      this.residents = answer.residents
+      this.targets = answer.targets
+      this.h0 = lo
+      this.H = heights.length
+      this.dataKey = boxesKey
+      this.dataClock = clock
+      this.fill()
+    })
+  }
+
+  /** Ask for a missing header and the window below it, at most once per WANT_GAP_MS a height. */
+  private ask(height: number): void {
+    const now = this.now()
+    const last = this.wantAt.get(height)
+    if (last !== undefined && now - last < WANT_GAP_MS) return
+    this.wantAt.set(height, now)
+    if (this.wantAt.size > 512) this.wantAt.clear()
+    const clock = this.blocks.clock() ?? height
+    const heights: number[] = []
+    for (let h = Math.max(0, height - WANT_BELOW); h <= Math.max(height, clock); h++) if (this.blocks.time(h) === undefined || this.blocks.hash(h) === undefined) heights.push(h)
+    if (heights.length > 0) this.blocks.want(heights)
+  }
+
+  /** The residents' fixed fields into the frame's arrays, grown if need be: once per worker answer. */
+  private fill(): void {
+    const n = this.residents.length
+    if (this.out.rho.length < n) {
+      const grown = emptyFrame(Math.max(n, this.out.rho.length * 2, 16))
+      grown.state = this.out.state
+      this.out = grown
+    }
+    const out = this.out
+    out.sprites = this.residents
+    for (let i = 0; i < n; i++) {
+      const s = this.residents[i]
+      out.rho[i] = rhoOf(s)
+      out.lights[i] = s.lights
+      out.cls[i] = s.n
+      out.family[i] = FAMILIES.indexOf(s.family)
+      out.side[i] = SIDES.indexOf(s.side)
+      out.hue[i] = s.hue
+      out.size[i] = s.size
+    }
+    out.count = 0
+    this.placeOffsets()
+  }
+
+  /** Each resident's base less the view's gibson: when the view moves or the residents change, never per frame. */
+  private placeOffsets(): void {
+    const n = this.residents.length
+    if (this.offsets.length < n * 3) this.offsets = new Float64Array(Math.max(n * 3, this.offsets.length * 2))
+    const at = this.at
+    if (!at) return
+    for (let i = 0; i < n; i++) {
+      const s = this.residents[i]
+      this.offsets[i * 3] = Number(s.bx - at.x)
+      this.offsets[i * 3 + 1] = Number(s.by - at.y)
+      this.offsets[i * 3 + 2] = Number(s.bz - at.z)
+    }
+  }
+}

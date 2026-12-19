@@ -50,7 +50,7 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { FLUID_PAUSED_HINT, HX_WALLS_HINT, NEBULAS_HINT, SETTINGS_GROUPS, ViewPanel, WALK_LIMITS_HINT, WALK_LIMITS_TITLE } from '../ViewPanel'
+import { FLUID_PAUSED_HINT, HX_WALLS_HINT, NEBULAS_HINT, SPRITES_HINT, SETTINGS_GROUPS, ViewPanel, WALK_LIMITS_HINT, WALK_LIMITS_TITLE } from '../ViewPanel'
 import { WALK_LIMITS_ROW } from '../settingsLink'
 import { ProofPanel } from '../ProofPanel'
 import { ChainPanel } from '../ChainPanel'
@@ -104,6 +104,7 @@ const view = (): string => renderToString(createElement(ViewPanel))
 const ROWS: Array<[string, string, string]> = [
   ['view-terrain-dots', 'Terrain dots', 'Terrain difficulty: warmer dots cost more work to hop to.'],
   ['view-nebulas', 'Nebulas', NEBULAS_HINT],
+  ['view-sprites', 'Sprites', SPRITES_HINT],
   ['view-hx-boxes', '<span class="view__hx">h</span>X boxes', 'The math barriers where moving costs increase.'],
   ['view-hx-walls', '<span class="view__hx">h</span>X boundaries', HX_WALLS_HINT],
   ['view-walk-avatar', 'Hide avatar in WALK', 'Walk without your own avatar around the camera.'],
@@ -137,7 +138,7 @@ const ROWS: Array<[string, string, string]> = [
 /** The owner's groups (arkinox, 2026-11-22; Hide avatar moved to Effects the same day): [subheading, switch ids in order]. */
 const GROUPS: Array<[string, string[]]> = [
   // The two chunk rows moved here from Interface (owner, item #49b, 2026-12-10: "the chunk visualization settings should be in the visualization category").
-  ['Protocol visualization', ['view-chain-trail', 'view-chain-trail-recent', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
+  ['Protocol visualization', ['view-chain-trail', 'view-chain-trail-recent', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-sprites', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
   ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
@@ -175,14 +176,14 @@ describe('the Settings panel', () => {
 
     viewSwitch('view-terrain-dots').props.onCheckedChange(false)
     expect(useLayers.getState()).toMatchObject({ dots: false, boxes: true })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: false, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
     expect(switchTag(view(), 'view-terrain-dots')).toContain('aria-checked="false"')
     expect(switchTag(view(), 'view-hx-boxes')).toContain('aria-checked="true"')
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(false)
     viewSwitch('view-terrain-dots').props.onCheckedChange(true)
     expect(useLayers.getState()).toMatchObject({ dots: true, boxes: false })
-    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toEqual({ dots: true, boxes: false, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true })
     expect(viewSwitch('view-hx-boxes').props.checked).toBe(false)
 
     viewSwitch('view-hx-boxes').props.onCheckedChange(true)
@@ -218,6 +219,23 @@ describe('the Settings panel', () => {
     // House style: no dashes in copy, and a gray line like its neighbours'.
     expect(NEBULAS_HINT).not.toMatch(/[\u2013\u2014]/)
     expect(NEBULAS_HINT.length).toBeLessThan(80)
+  })
+
+  it('Sprites starts on, sits under Nebulas, and drives the layer store, remembered on this device (owner, 2026-12-19)', () => {
+    expect(useLayers.getState().sprites).toBe(true)
+    expect(switchTag(view(), 'view-sprites')).toContain('aria-checked="true"')
+    viewSwitch('view-sprites').props.onCheckedChange(false)
+    expect(useLayers.getState()).toMatchObject({ sprites: false, nebulas: true, dots: true })
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ sprites: false, nebulas: true })
+    expect(switchTag(view(), 'view-sprites')).toContain('aria-checked="false"')
+    viewSwitch('view-sprites').props.onCheckedChange(true)
+    expect(useLayers.getState().sprites).toBe(true)
+    expect(JSON.parse(localStorage.getItem(LAYERS_KEY) ?? 'null')).toMatchObject({ sprites: true })
+    const rows = SETTINGS_GROUPS.find((g) => g.id === 'protocol')!.rows
+    expect(rows.indexOf('view-sprites')).toBe(rows.indexOf('view-nebulas') + 1)
+    // House style: no dashes in copy, and a gray line like its neighbours'.
+    expect(SPRITES_HINT).not.toMatch(/[\u2013\u2014]/)
+    expect(SPRITES_HINT.length).toBeLessThan(80)
   })
 
   it('the chunk rows sit in Protocol visualization after hX boundaries, under the records they always had (owner, item #49b)', () => {

@@ -157,9 +157,10 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     view: get,
     main: tapMain,
     locked: mouseLocked,
+    hidden: behindEarth,
   }), [get, geometry, field, buffers])
   const tap = useMemo(() => {
-    const click = target.click((s: FieldSprite) => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue }), markSceneTapHandled, behindEarth)
+    const click = target.click((s: FieldSprite) => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue }), markSceneTapHandled)
     return (e: ThreeEvent<MouseEvent>): void => click(e as unknown as SpriteTapEvent)
   }, [target])
 

@@ -43,16 +43,18 @@ function scene(places: Array<[number, number, number]>, opts: { main?: boolean; 
   places.forEach((p, i) => head.set(p, i * 3))
   const sprites = places.map((_, i) => sprite(`s${i}`))
   let n = places.length
+  // R3F's own raycaster, the pointer's; `other` is anybody else's (TERRAIN's).
+  const ray = new Raycaster()
+  const hidden = { now: false }
   const src: SpriteTapSource = {
     count: () => n, head, look, matrix: () => IDENTITY, spriteOf: (k) => sprites[k] ?? null,
-    view: () => ({ camera: cam, size: { height: H }, internal: { lastEvent: event } }),
-    main: () => mode.main, locked: () => mode.locked,
+    view: () => ({ camera: cam, size: { height: H }, raycaster: ray, internal: { lastEvent: event } }),
+    main: () => mode.main, locked: () => mode.locked, hidden: () => hidden.now,
   }
   const target = spriteTapTarget(src)
   const mesh = new Mesh()
   mesh.raycast = target.raycast as Mesh['raycast']
   mesh.userData = target.userData
-  const ray = new Raycaster()
   const aim = (x: number, y: number): void => { ray.setFromCamera(new Vector2(x / (W / 2), -(y / (H / 2))), cam) }
   /** A ray `x`, `y` CSS pixels right of and under the view's middle, asked of the target. */
   const cast = (x: number, y: number): Intersection[] => {
@@ -67,8 +69,7 @@ function scene(places: Array<[number, number, number]>, opts: { main?: boolean; 
     return [(p[0] / (20 - p[2])) * f, -(p[1] / (20 - p[2])) * f]
   }
   const taken = vi.fn(), claimed = vi.fn(), stop = vi.fn()
-  const hidden = { now: false }
-  const click = target.click(taken, claimed, () => hidden.now)
+  const click = target.click(taken, claimed)
   /**
    * A whole tap at `x`, `y`: the press, then the click, with `others` under it too. Says whether the sprite took it.
    */
@@ -229,10 +230,10 @@ describe('a sprite is the last thing a tap is for', () => {
     const t = scene([[0, 0, 0]])
     const earth = { object: { userData: { tapPriority: GROUND_TAP } }, distance: 900 }
     expect(t.tap(0, 0, [earth])).toBe(true)
+    // Behind it or under it the light is not met at all.
     t.hidden.now = true
     expect(t.tap(0, 0, [earth])).toBe(false)
-    // With no planet under the tap its horizon is not asked.
-    expect(t.tap(0, 0)).toBe(true)
+    expect(t.cast(0, 0)).toEqual([])
   })
 
   it('a drag is the camera\'s', () => {
@@ -243,7 +244,7 @@ describe('a sprite is the last thing a tap is for', () => {
 
   it('a click takes only the sprite the press was on: a press on something else cannot become a sprite\'s', () => {
     const t = scene([[0, 0, 0], [6, 0, 0]])
-    const click = t.target.click(t.taken, () => {}, () => false)
+    const click = t.target.click(t.taken, () => {})
     const fire = (x: number, y: number): number => {
       t.taken.mockClear()
       t.event.current = { type: 'click' } as unknown as Event
@@ -314,6 +315,70 @@ describe('MAIN: a tap is mining', () => {
     expect(spriteTakesPress(at, t.ray, objects(t), 12)).toBe(false)
     expect(t.tap(0, 0, [blocks(25)])).toBe(true)
     expect(t.tap(0, 0, [blocks(12)])).toBe(false)
+  })
+
+  it('a finger held while TERRAIN asks for its outline: press, the cross\'s ray asked of every target, then the click, and the sprite is taken', () => {
+    // The light is off the cross (the view's middle), where the finger is.
+    const t = scene([[4, 2, 0]], { main: true })
+    const [x, y] = t.screen([4, 2, 0])
+    const terrain = new Raycaster()
+    t.event.current = press('touch')
+    expect(t.cast(x, y).length).toBe(1)
+    // 150 ms on, the finger still down (the last event is still the press): the outline's check, along the cross's ray.
+    terrain.setFromCamera(new Vector2(0, 0), t.cam)
+    expect(tapClaimNearer(terrain, objects(t), 25)).toBe(false)
+    const asked: Intersection[] = []
+    t.mesh.raycast(terrain, asked)
+    expect(asked).toEqual([])
+    // The lift, and its click.
+    t.event.current = { type: 'click' } as unknown as Event
+    const hits = t.cast(x, y)
+    // TERRAIN's own ray for the press, between the click's ray and its handler or after it: no matter.
+    terrain.setFromCamera(new Vector2(x / (W / 2), -(y / (H / 2))), t.cam)
+    expect(spriteTakesPress({ x, y }, terrain, objects(t), 25)).toBe(true)
+    const taken = vi.fn()
+    t.target.click(taken, () => {})({ delta: 0, distance: hits[0].distance, ray: t.ray.ray, object: t.mesh, intersections: [{ object: t.mesh, distance: hits[0].distance }, blocks(25)], stopPropagation: () => {} })
+    expect(taken).toHaveBeenCalledTimes(1)
+    expect(taken.mock.calls[0][0].id).toBe('s0')
+    // And a question along a ray that is on the light is still only a question: a press elsewhere stays a press elsewhere.
+    t.event.current = press('touch')
+    t.cast(-200, -150)
+    t.mesh.raycast(terrain, [])
+    t.event.current = { type: 'click' } as unknown as Event
+    const again = t.cast(x, y)
+    const none = vi.fn()
+    t.target.click(none, () => {})({ delta: 0, distance: again[0].distance, ray: t.ray.ray, object: t.mesh, intersections: [{ object: t.mesh, distance: again[0].distance }], stopPropagation: () => {} })
+    expect(none).not.toHaveBeenCalled()
+  })
+
+  it('the press and the click agree: where the click leaves the tap to something else, the press mines as before', () => {
+    const t = scene([[0, 0, 0]], { main: true })
+    const at = { x: 0, y: 0 }
+    /** Another thing in the scene the ray meets `distance` along it, with these marks. */
+    const thing = (distance: number, data: Record<string, unknown>): Object3D => {
+      const m = new Mesh()
+      m.userData = data
+      m.raycast = ((_r: Raycaster, hits: Intersection[]) => { hits.push({ distance, object: m } as unknown as Intersection) }) as Mesh['raycast']
+      return m
+    }
+    const both = (o: Object3D, distance: number, block: number): [boolean, boolean] => {
+      const clicked = t.tap(0, 0, [{ object: o, distance }, blocks(block)])
+      t.aim(0, 0)
+      return [spriteTakesPress(at, t.ray, [t.mesh, o], block), clicked]
+    }
+    // A hyperjump block between the light and the block, and one behind the block: the click leaves it, so the press mines.
+    expect(both(thing(22, { tapPriority: STOP_TAP }), 22, 25)).toEqual([false, false])
+    expect(both(thing(40, { tapPriority: STOP_TAP }), 40, 25)).toEqual([false, false])
+    // A shard that draws in front of the block: its tap. Behind the block it is hidden, and the sprite has the tap.
+    expect(both(thing(22, { tapJudge: () => ({ distance: 23, soft: false }) }), 22, 25)).toEqual([false, false])
+    expect(both(thing(22, { tapJudge: () => ({ distance: 40, soft: false }) }), 22, 25)).toEqual([true, true])
+    // A shard's box with nothing drawn under the tap, and the planet's body: the sprite's.
+    expect(both(thing(22, { tapJudge: () => null }), 22, 25)).toEqual([true, true])
+    expect(both(thing(900, { tapPriority: GROUND_TAP }), 900, 25)).toEqual([true, true])
+    // A light under the ground is not met at all: no hit for the click, and the press mines.
+    t.hidden.now = true
+    expect(t.cast(0, 0)).toEqual([])
+    expect(spriteTakesPress(at, t.ray, [t.mesh], 25)).toBe(false)
   })
 
   it('its reach is tighter in MAIN: a tap a fingertip off the light mines', () => {

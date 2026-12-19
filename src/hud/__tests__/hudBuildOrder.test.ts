@@ -249,7 +249,10 @@ describe('the saved panel layout (arkinox, 2026-10-10)', () => {
   it('lays the columns out in the saved order, with the brand, the license and the build where they were', () => {
     usePanelLayout.setState({ order: moveBefore(moveBefore(defaultOrder(), 'relays', 'identity', 'left'), 'hidden', null, 'right') })
     const { left, right } = columns()
-    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'BadgesPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'MiningPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
+    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'BadgesPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
+    // MINING is no longer in the menu: it moved into the Bag's CODEX, under STATS (owner, 2026-12-14 and 2026-12-16).
+    expect([...left, ...right]).not.toContain('MiningPanel')
+    expect([...left, ...right]).not.toContain('MiningStats')
     // TUTORIAL is drawn for everyone since the tutorial went on by default (2026-11-13).
     expect(right).toEqual(['TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel', 'CloudPanel', 'ChainPanel', 'HyperspacePanel', 'ViewPanel', 'Legend', 'Controls', 'DerezzPanel', 'HiddenPanel'])
   })

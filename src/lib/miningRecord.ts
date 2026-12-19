@@ -23,7 +23,8 @@
  * random id it keeps per identity, and only ever raises its own numbers. The
  * total shown is the sum over devices. Two copies merge by taking, per
  * device and per number, the larger; firsts (first survey, the Compiler
- * crafted) take the earlier, bests (longest streak) the larger, and the days
+ * crafted, and since the CODEX the first of each rare block mined, `rare<id>`:
+ * lib/codex.ts rareFirstKey) take the earlier, bests (longest streak) the larger, and the days
  * you were active are a union. Commutative, associative and idempotent, so
  * two devices can never write over each other's counts: whatever one
  * device's write missed, that device's next write brings back.

@@ -39,7 +39,7 @@ import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { mountHook } from '../../test/hookRoot'
 import { SNAPSHOT_EVERY_MS, SurveyCard } from '../SurveyCard'
 import { SavedChunks } from '../SavedChunks'
-import { MiningPanel } from '../../hud/MiningPanel'
+import { MiningStats } from '../../hud/MiningPanel'
 import { openSaved, openSavedChunks, closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from '../savedChunksUi'
 import { NEW_MODES, savedByKey } from '../savedActs'
 import { hereSaved, hereSpot } from '../savedHere'
@@ -196,10 +196,10 @@ describe('the survey card\'s star', () => {
 })
 
 describe('SAVED CHUNKS', () => {
-  it('MINING\'s button says how many and opens the list', async () => {
+  it('the CODEX\'s STATS button says how many and opens the list', async () => {
     starChunk(at(0, 0, 3), snap())
     starChunk(at(2, 0, 0), snap())
-    const m = await mount(createElement(MiningPanel))
+    const m = await mount(createElement(MiningStats))
     try {
       expect(m.says('SAVED CHUNKS (2)')).toBe(true)
       await m.press('SAVED CHUNKS (2)')

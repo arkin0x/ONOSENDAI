@@ -1,8 +1,8 @@
 /**
- * MiningPanel.tsx - MINING in the menu (owner, 2026-11-27: "Add a Mining
- * panel in the menu. track how many surveys we've done. think of other
- * helpful stats we could track. track them in 30078 so they are accessible
- * on any device").
+ * MiningPanel.tsx - MINING, now the CODEX's STATS section in the Bag (owner, 2026-12-14: "the mining stats panel
+ * moves into the codex, off the menu"; terrain/BagCodex.tsx). It was a panel in the menu (owner, 2026-11-27: "Add a
+ * Mining panel in the menu. track how many surveys we've done. think of other helpful stats we could track. track
+ * them in 30078 so they are accessible on any device"); the numbers, the store and the sync are the same.
  *
  * Your TERRAIN stats as tiles, a number over a label, in groups: surveys,
  * mining (with the kinds mined most and the rarest find, by their block
@@ -10,11 +10,10 @@
  * time. The totals are every device's added up (lib/miningRecord.ts); the
  * line at the foot says whether they are synced across your devices or kept
  * on this one, LIVE or LOCAL, and when they last synced (store/miningStats.ts).
- * On screen (unfolded and in view: the menu mounts its folded panels too),
- * it reads your other devices' numbers, at most once a minute; it never
- * writes, so opening the menu never asks your signer for a signature (review
- * of #951). The foot says what is true now: synced, saved on this device
- * only, or that the last sync failed.
+ * On screen (in view in the Bag), it reads your other devices' numbers, at
+ * most once a minute; it never writes, so opening it never asks your signer
+ * for a signature (review of #951). The foot says what is true now: synced,
+ * saved on this device only, or that the last sync failed.
  *
  * SAVED CHUNKS (owner, 2026-11-28: "keep it in the mining panel in a button
  * that triggers a modal that shows all your saved chunks"): one button at the
@@ -105,7 +104,8 @@ function Group({ icon, title, pairs = false, children }: { icon: ReactNode; titl
   )
 }
 
-export function MiningPanel(): JSX.Element {
+/** MINING's stats, the SAVED CHUNKS button over them and the sync line under them: the CODEX's STATS section. */
+export function MiningStats(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const live = useCyberspace((s) => s.live)
   useMiningStats((s) => s.flips)
@@ -118,7 +118,7 @@ export function MiningPanel(): JSX.Element {
     const t = setInterval(() => setNow(Date.now()), 30_000)
     return () => clearInterval(t)
   }, [])
-  // On screen, unfolded: read the other devices (never a write). A folded panel's body is not drawn, so it is never in view.
+  // On screen: read the other devices (never a write).
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = body.current
@@ -139,8 +139,7 @@ export function MiningPanel(): JSX.Element {
   const icon = { size: 13, 'aria-hidden': true, strokeWidth: 2 } as const
 
   return (
-    <section className="panel panel--mining">
-      <header className="panel__head"><h2>Mining</h2></header>
+    <section className="mining-stats" aria-label="Mining">
       <div className="mining" ref={body}>
         <button type="button" className="cham-btn mining__saved" onClick={() => openSavedChunks()}>
           <Star size={15} strokeWidth={2.25} aria-hidden fill={saved > 0 ? 'currentColor' : 'none'} />
@@ -213,7 +212,7 @@ export function MiningPanel(): JSX.Element {
         {line.when && <span className="mining__sync-when">{line.when}</span>}
       </footer>
       {enabled && live && (status === 'error' || status === 'unsupported') && note && <p className="notice" role="status">{note}</p>}
-      <Explanation>Encrypted to you. Counts and dates only, never where you were. SAVED CHUNKS keep the chunks you starred, encrypted to you the same way.</Explanation>
+      <Explanation pillClassName="chamfered">Encrypted to you. Counts and dates only, never where you were. SAVED CHUNKS keep the chunks you starred, encrypted to you the same way.</Explanation>
     </section>
   )
 }

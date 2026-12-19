@@ -11,7 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  DEFAULT_ORDER, LAYOUT_VERSION, PANEL_IDS, PANEL_LAYOUT_KEY, RIGHT_TOP, columnOf, menuOf20261124, tutorialWrote, defaultOrder, mergeOrder, moveBefore, normalizeLayout, toggleCollapsed,
+  DEFAULT_ORDER, LAYOUT_VERSION, PANEL_IDS, PANEL_LAYOUT_KEY, RIGHT_TOP, columnOf, menuOf20261124, tutorialWrote, defaultOrder, isPanelId, mergeOrder, moveBefore, normalizeLayout, toggleCollapsed,
   type PanelId, type PanelOrder,
 } from '../usePanelLayout'
 import { CONTROL, foldsAt, type ElementLike } from '../../hud/PanelSlot'
@@ -43,8 +43,8 @@ function saved(order: PanelOrder, collapsed: Partial<Record<PanelId, boolean>> =
 }
 
 
-/** A left column saved before MINING (2026-11-27), as a load merges it: MINING right after CREATE. */
-const plusMining = (left: readonly PanelId[]): PanelId[] => plusBadges(left.flatMap((id): PanelId[] => (id === 'create' ? ['create', 'mining'] : [id])))
+/** A left column as a load merges it. MINING came after CREATE from 2026-11-27 until it moved into the Bag's CODEX (2026-12-14): nothing is added for it now. */
+const plusMining = (left: readonly PanelId[]): PanelId[] => plusBadges(left)
 /** A left column saved before BADGES (the milestone ladder, 2026-12-19), as a load merges it: BADGES right after ITEMS. */
 const plusBadges = (left: readonly PanelId[]): PanelId[] => left.flatMap((id): PanelId[] => (id === 'items' ? ['items', 'badges'] : [id]))
 
@@ -52,12 +52,12 @@ describe('the default order', () => {
   it('leads with IDENTITY, then ITEMS right under it (owner, 2026-11-15), every panel once, in one column', () => {
     // BADGES right under ITEMS (the milestone ladder, 2026-12-19), then GAMES (owner, 2026-11-13), then the rest of
     // 2026-11-11's lead: AGENTS, AVATARS, CREATE.
-    expect(DEFAULT_ORDER.left).toEqual(['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'])
+    expect(DEFAULT_ORDER.left).toEqual(['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'])
     // The right column (owner, 2026-11-24): TUTORIAL, POSITION, SCALE (MODES gone 2026-12-03) on top, the rest in their old
     // order, DEREZZ last of all: the foot of the right column, which a phone stacks under the left.
     expect(DEFAULT_ORDER.right).toEqual(['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'])
     expect(new Set(PANEL_IDS).size).toBe(PANEL_IDS.length)
-    expect(PANEL_IDS).toHaveLength(25)
+    expect(PANEL_IDS).toHaveLength(24)
   })
 
   it('a fresh key (nothing saved) opens on IDENTITY first and ITEMS second', () => {
@@ -122,8 +122,15 @@ describe('moveBefore', () => {
 
 describe('mergeOrder: a saved order against the defaults', () => {
   it('keeps a complete saved order as it is', () => {
-    const o: PanelOrder = { left: ['links', 'identity', 'agents', 'hidden', 'discovered', 'items', 'badges', 'games', 'create', 'mining', 'avatars', 'targets', 'scale'], right: ['position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'derezz', 'relays', 'tutorial'] }
+    const o: PanelOrder = { left: ['links', 'identity', 'agents', 'hidden', 'discovered', 'items', 'badges', 'games', 'create', 'avatars', 'targets', 'scale'], right: ['position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'derezz', 'relays', 'tutorial'] }
     expect(mergeOrder(o)).toEqual(o)
+  })
+
+  it('drops MINING from a saved order, every other place kept: it moved into the Bag\'s CODEX (owner, 2026-12-14)', () => {
+    const left = ['links', 'identity', 'agents', 'hidden', 'discovered', 'items', 'games', 'create', 'mining', 'avatars', 'targets', 'scale']
+    const right = ['position', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'derezz', 'relays', 'tutorial']
+    expect(mergeOrder({ left, right })).toEqual({ left: plusBadges(left.filter((id) => id !== 'mining') as PanelId[]), right })
+    expect(isPanelId('mining')).toBe(false)
   })
 
   it('puts a panel the saved order lacks at its default place', () => {
@@ -200,8 +207,8 @@ describe('a layout saved before the View panel (viewat)', () => {
   it('loads with the View panel under SCALE in the new right column, and Settings (view) where it was', () => {
     const { order } = normalizeLayout({ order: before() })
     expect(order.right).toEqual(DEFAULT_ORDER.right)
-    // GAMES, MINING and BADGES came later still (a layout saved before GAMES: below).
-    expect(order.left.filter((id) => id !== 'games' && id !== 'mining' && id !== 'badges')).toEqual(before().left)
+    // GAMES and BADGES came later still (a layout saved before GAMES: below).
+    expect(order.left.filter((id) => id !== 'games' && id !== 'badges')).toEqual(before().left)
   })
 
   it('with Position dragged to the left column, Position goes back to the head of the right column', () => {
@@ -417,7 +424,7 @@ describe('a layout saved before 2026-11-24 (the right column\'s new head and foo
     const left: PanelId[] = ['derezz', 'identity', 'items', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links', 'scale']
     const right: PanelId[] = ['relays', 'legend', 'tutorial', 'viewat', 'proof', 'position', 'cloud', 'chain', 'modes' as PanelId, 'hyperspace', 'view', 'controls']
     const { order } = normalizeLayout({ v: 2, order: { left, right } })
-    expect(order.left).toEqual(['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'])
+    expect(order.left).toEqual(['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'])
     expect(order.right).toEqual(['tutorial', 'position', 'scale', 'relays', 'legend', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'controls', 'derezz'])
     expect(menuOf20261124(order)).toEqual(order)
   })
@@ -446,7 +453,7 @@ describe('a layout saved before the GAMES panel (owner, 2026-11-13)', () => {
   it('follows ITEMS wherever it was dragged in the left column', () => {
     const o = before()
     o.left = ['links', 'items', 'identity', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets']
-    expect(mergeOrder(o).left).toEqual(['links', 'items', 'badges', 'games', 'identity', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets'])
+    expect(mergeOrder(o).left).toEqual(['links', 'items', 'badges', 'games', 'identity', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets'])
     expect(mergeOrder(o).right).toEqual(o.right)
   })
 

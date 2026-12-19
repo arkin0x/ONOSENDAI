@@ -31,10 +31,11 @@ import { create } from 'zustand'
 import type { HeldEntry } from '../lib/terrain/hotbarSlots'
 
 /**
- * The bag's tabs: the blocks, the shards, the items, the blueprints (owner, 2026-12-03 and 2026-12-05), MAKE (what can
- * be made: unified BAG plan, PR 6), the Crew and the key settings few will need.
+ * The bag's tabs: the blocks, the shards, the items, the blueprints (owner, 2026-12-03 and 2026-12-05), the CODEX
+ * (what you have found: owner, 2026-12-14), MAKE (what can be made: unified BAG plan, PR 6), the Crew and the key
+ * settings few will need.
  */
-export type BagTab = 'resources' | 'shards' | 'items' | 'blueprints' | 'make' | 'crew' | 'advanced'
+export type BagTab = 'resources' | 'shards' | 'items' | 'blueprints' | 'codex' | 'make' | 'crew' | 'advanced'
 
 /** The tabs that fill a slot. */
 export type FillTab = Extract<BagTab, 'resources' | 'shards' | 'items' | 'blueprints'>

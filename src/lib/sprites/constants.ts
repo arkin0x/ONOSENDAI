@@ -3,8 +3,10 @@
  *
  * The domain strings end in _DRAFT until the DECK is ratified (DECK-0008 §9):
  * ratifying gives them _V1 names and new vectors, and every sprite moves.
- * Any change to a value here is a new revision of the DECK with new domain
- * strings (§2, §13.8), never an edit.
+ * After ratification, any change to a value here is a new revision of the
+ * DECK with new domain strings (§2, §13.8), never an edit. ODDS_SHIFT came
+ * while the DECK was still a draft, so the domains stayed: it only lowers
+ * the threshold, and every sprite it keeps keeps its id and its path.
  */
 
 const enc = new TextEncoder()
@@ -25,6 +27,12 @@ export const SEASON = 2016
 export const CANDIDATES = 3
 /** How far sprite time runs behind the wall clock, seconds (§5.4, arkinox 2026-12-16). */
 export const LAG = 21600
+/**
+ * How far the base odds sit below 2^-n: a region of height n holds a resident
+ * with odds 2^-(n + ODDS_SHIFT) on ordinary ground, about one sprite per 7.5
+ * chunks (§3.3; ruling 13, arkinox 2026-12-19: "then they feel more special").
+ */
+export const ODDS_SHIFT = 6
 /** Odds multiplier by habitat hardness 0 to 8 (§3.4). */
 export const HABITAT: readonly number[] = [1, 1, 1, 1, 1, 2, 2, 4, 4]
 /** Number of lights by the top three bits of genome byte 4 (§3.5). */

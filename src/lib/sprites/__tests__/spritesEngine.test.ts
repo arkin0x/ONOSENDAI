@@ -13,7 +13,8 @@ import { spriteOfId } from '../id'
 import { fixtureBlocks, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
 const v0 = V.sprites[0]
-const view0 = { at: { x: 67n, y: 3n, z: 5n }, plane: 0 as const, width: viewWidth(0) }
+const [ax, ay, az] = v0.sightings[0].action_C as number[]
+const view0 = { at: { x: BigInt(ax), y: BigInt(ay), z: BigInt(az) }, plane: 0 as const, width: viewWidth(0) }
 const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
 
 describe('SpriteEngine', () => {
@@ -36,9 +37,9 @@ describe('SpriteEngine', () => {
     expect(i).toBeGreaterThanOrEqual(0)
     expect(i).toBeLessThan(f.count)
     expect(Array.from(f.units.subarray(i * 3, i * 3 + 3))).toEqual(p.P)
-    expect(Array.from(f.centre.subarray(i * 3, i * 3 + 3))).toEqual([64 - 67 + p.P[0] / 65536, 0 - 3 + p.P[1] / 65536, 0 - 5 + p.P[2] / 65536])
-    expect([f.cls[i], f.lights[i], f.hue[i], f.size[i]]).toEqual([3, 13, f.sprites[i].hue, 255])
-    expect(f.rho[i]).toBeCloseTo((128 + 255) / 384, 6)
+    expect(Array.from(f.centre.subarray(i * 3, i * 3 + 3))).toEqual([v0.base[0] - ax + p.P[0] / 65536, v0.base[1] - ay + p.P[1] / 65536, v0.base[2] - az + p.P[2] / 65536])
+    expect([f.cls[i], f.lights[i], f.hue[i], f.size[i]]).toEqual([3, v0.lights, f.sprites[i].hue, v0.size])
+    expect(f.rho[i]).toBeCloseTo((128 + v0.size) / 384, 6)
     // Every resident, at every time of the vectors, agrees with the one-step computation.
     const mtp = new MtpBook(time)
     for (const q of v0.positions) {

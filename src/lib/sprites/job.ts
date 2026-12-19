@@ -41,9 +41,11 @@ export interface SpritesResponse {
 }
 
 /** The most residents and targets kept between requests: generous, since each is a few hundred bytes. */
-const MAX_REGIONS = 50_000
+// A view asks for up to some 33,000 regions at once (near.ts viewBoxes with a range) and a chunk's step adds a few
+// thousand: room for the view's own and a few chunks' walk before everything is worked out again.
+const MAX_REGIONS = 120_000
 const MAX_TARGETS = 100_000
-const MAX_K = 50_000
+const MAX_K = 120_000
 
 /** What the worker keeps between requests. */
 export class SpritesCache {
@@ -63,7 +65,11 @@ export class SpritesCache {
   }
 
   resident(n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Sprite | null {
-    const key = `${n}:${plane}:${bx.toString(36)},${by.toString(36)},${bz.toString(36)}`
+    return this.residentAt(`${n}:${plane}:${bx.toString(36)},${by.toString(36)},${bz.toString(36)}`, n, bx, by, bz, plane)
+  }
+
+  /** `resident` with its key made by the caller, who is going through a whole box and can make it from parts (handleSprites). */
+  residentAt(key: string, n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Sprite | null {
     const hit = this.regions.get(key)
     if (hit !== undefined) return hit
     const s = residentOf(n, bx, by, bz, plane, this.k)
@@ -90,9 +96,21 @@ export function handleSprites(req: SpritesRequest, cache: SpritesCache): { answe
   for (const b of req.boxes) {
     regions += regionCount(b)
     const side = 1n << BigInt(b.n)
-    for (let i = 0; i < b.nx; i++) for (let j = 0; j < b.ny; j++) for (let l = 0; l < b.nz; l++) {
-      const s = cache.resident(b.n, b.x0 + BigInt(i) * side, b.y0 + BigInt(j) * side, b.z0 + BigInt(l) * side, req.plane)
-      if (s) residents.push(s)
+    // Each axis's bases and their part of the key once per box, not once per region: a view with a range asks for
+    // tens of thousands of regions, and most of going through them when they are all kept was writing their keys.
+    const axis = (lo: bigint, count: number): { at: bigint[]; key: string[] } => {
+      const at: bigint[] = [], key: string[] = []
+      for (let i = 0; i < count; i++) { const v = lo + BigInt(i) * side; at.push(v); key.push(v.toString(36)) }
+      return { at, key }
+    }
+    const X = axis(b.x0, b.nx), Y = axis(b.y0, b.ny), Z = axis(b.z0, b.nz)
+    const head = `${b.n}:${req.plane}:`
+    for (let i = 0; i < b.nx; i++) for (let j = 0; j < b.ny; j++) {
+      const row = `${head}${X.key[i]},${Y.key[j]},`
+      for (let l = 0; l < b.nz; l++) {
+        const s = cache.residentAt(row + Z.key[l], b.n, X.at[i], Y.at[j], Z.at[l], req.plane)
+        if (s) residents.push(s)
+      }
     }
   }
   const H = req.heights.length

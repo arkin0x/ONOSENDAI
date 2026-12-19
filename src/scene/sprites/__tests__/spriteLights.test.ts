@@ -4,7 +4,7 @@ import { BG } from '../../../lib/palette'
 import { BLOOM_BLIND_ALPHA } from '../../nebulaDraw'
 import { nebulaColour } from '../../nebulaPuffs'
 import {
-  BLOOM_FROM, BLOOM_MARK, COMPOSITE_FLOOR, COMPOSITE_FRAGMENT, CORE_LIFT_MAX, coreAt, FADE_ROOM, haloAt, LIGHT_MOST, PASS_FADE, passFade, SOFT_KNEE_SHARE, SOFT_POWER, softSize, SPREAD_MAX, glowRadius, HALO, haloRadius, haloShare, HUE_TIERS, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, PALE_A, PALE_B,
+  BLOOM_FROM, BLOOM_MARK, COMPOSITE_FLOOR, COMPOSITE_FRAGMENT, CORE_LIFT_MAX, CORE_MIN_PX, CORE_MOST, coreAt, coreWidth, FADE_ROOM, haloAt, LIGHT_MOST, PASS_FADE, passFade, SOFT_KNEE_SHARE, SOFT_POWER, softSize, SPREAD_MAX, glowRadius, HALO, haloRadius, haloShare, HUE_TIERS, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, PALE_A, PALE_B,
   PALE_LIGHT, SPRITE_FRAGMENT, SPRITE_VERTEX, spriteColour, spriteGeometry, spritesDirect, spriteTier, TAIL_FROM, TAIL_FULL, TAIL_MAX,
 } from '../spriteLights'
 
@@ -66,7 +66,7 @@ describe('the lights\' size', () => {
     for (const n of [5, 8, 13, 21]) expect(haloShare(n)).toBeCloseTo(Math.sqrt(3 / n), 9)
     expect(21 * haloShare(21)).toBeCloseTo(Math.sqrt(63), 9)
     // The core is not shared: the stars stay stars.
-    expect(SPRITE_FRAGMENT).toContain('core = exp(-dh * dh / (0.012 * tight)) * lift;')
+    expect(SPRITE_FRAGMENT).toContain('core = exp(-dh * dh / max(0.012 * tight, vCore)) * lift;')
   })
 
   it('the budget: 48 sprites and 256 lights, and room for both and for what is fading out', () => {
@@ -138,7 +138,7 @@ describe('black squares (arkinox 2026-12-19: "black squares punched out of the n
     expect(SPRITE_FRAGMENT).toContain('left * sqrt(left)')
     // Every power left is of a number that is at least 1, or held at 0 or above.
     const powers = [...SPRITE_FRAGMENT.matchAll(/pow\((.{0,12})/g)].map((m) => m[1])
-    expect(powers.sort()).toEqual(['(max(v, vec3', 'max(v, vec3(', 's, -0.8);', 's, -1.2);'])
+    expect(powers.sort()).toEqual(['(max(v, vec3', 'max(v, vec3(', 's, -0.5);', 's, -0.6);'])
     expect(SPRITE_FRAGMENT).toContain('float s = max(vSpread, 1.0);')
     expect([...SPRITE_VERTEX.matchAll(/pow\(([^,]+),/g)].map((m) => m[1].trim())).toEqual(['over'])
     expect(SPRITE_VERTEX).toContain('float over = max(1.0, px / max(uKneePx, 1e-3));')
@@ -219,6 +219,26 @@ describe('an 8-bit frame (no float buffer): nothing punched out of the page or t
   })
 })
 
+describe('far off (arkinox 2026-12-19: "be seen from a few chunks away")', () => {
+  it('a far light\'s core is never under three quarters of a texel of the buffer across, and never dimmer for it', () => {
+    expect([CORE_MIN_PX, CORE_MOST]).toEqual([0.75, 0.5])
+    // A halo of 2.6 texels (a swarm's light 30 cells off in a 360 by 225 buffer): its own core would be 0.28 of a texel.
+    expect(coreAt(1).width * 2.6).toBeLessThan(0.3)
+    expect(coreWidth(2.6) * 2.6).toBeCloseTo(0.75, 9)
+    // Near enough that its own core is wider, its own.
+    expect(coreWidth(40)).toBeCloseTo(coreAt(1).width, 9)
+    // At the least size a light is drawn (1.6 texels of halo) the core is under half the halo.
+    expect(coreWidth(1.6)).toBeLessThan(0.5)
+    expect(coreWidth(0.5)).toBe(0.5)
+    // Wider only: the bell's height is not touched.
+    expect(SPRITE_VERTEX).toContain('float least = min(uCorePx / shownPx, 0.50);')
+    expect(SPRITE_VERTEX).toContain('vCore = least * least;')
+    // Drawn straight into the frame, twice the buffer's size, the same on screen.
+    expect(newSpriteRig(UnsignedByteType).lights.uniforms.uCorePx.value).toBe(1.5)
+    expect(newSpriteRig(HalfFloatType).lights.uniforms.uCorePx.value).toBe(0.75)
+  })
+})
+
 describe('up close (arkinox 2026-12-19: "they kinda fade away and disappear instead of feeling like its close to you")', () => {
   const knee = SOFT_KNEE_SHARE * Math.sqrt(720 * 450)
 
@@ -237,23 +257,23 @@ describe('up close (arkinox 2026-12-19: "they kinda fade away and disappear inst
       expect(radius).toBeLessThanOrEqual(knee * SPREAD_MAX + 1e-9)
       last = radius
     }
-    // Four times nearer than the knee it is 2.3 times the size; sixteen times, 5.3.
+    // Four times nearer than the knee it is 2.6 times the size; sixteen times, 7.
     expect(softSize(knee * 4, knee).spread).toBeCloseTo(4 ** SOFT_POWER, 9)
-    expect(softSize(knee * 16, knee).spread).toBeCloseTo(5.278, 2)
+    expect(softSize(knee * 16, knee).spread).toBeCloseTo(6.964, 2)
     expect(SPRITE_VERTEX).toContain(`float spread = min(pow(over, ${SOFT_POWER.toFixed(2)}), ${SPREAD_MAX.toFixed(1)});`)
     expect(SPRITE_VERTEX).toContain('radius *= spread / over;')
   })
 
   it('nearer is brighter, never dimmer: the core lifts and stays tight, and the halo spreads, thinner at its middle but more light in all', () => {
     let lastLift = 1, lastCorePx = 0, lastHaloFlux = 0
-    for (const spread of [1, 1.5, 2.3, 4, 5.3, 9, SPREAD_MAX]) {
+    for (const spread of [1, 1.5, 2.6, 4, 7, 9, SPREAD_MAX]) {
       const core = coreAt(spread), halo = haloAt(spread)
       expect(core.lift).toBeGreaterThanOrEqual(lastLift)
       expect(core.lift).toBeLessThanOrEqual(CORE_LIFT_MAX)
       // The core's width on screen still grows, but far slower than the halo round it: it stays a star.
       const corePx = core.width * spread
       expect(corePx).toBeGreaterThan(lastCorePx)
-      expect(corePx / coreAt(1).width).toBeLessThanOrEqual(spread ** 0.4 + 1e-9)
+      expect(corePx / coreAt(1).width).toBeLessThanOrEqual(spread ** 0.7 + 1e-9)
       // The halo is thinner at its middle (no flat disc) and its whole light, its level times its area, still rises.
       if (spread > 1) expect(halo).toBeLessThan(1)
       const flux = halo * spread * spread

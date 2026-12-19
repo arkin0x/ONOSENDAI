@@ -104,13 +104,27 @@ export const STREAK_MAX = 9
  * out, which read as the sprite shrinking away as you reached it.)
  */
 export const SOFT_KNEE_SHARE = 0.018
-export const SOFT_POWER = 0.6
-export const SPREAD_MAX = 14
-export const HALO_THIN = 0.8
-export const CORE_TIGHT = 1.2
+export const SOFT_POWER = 0.7
+export const SPREAD_MAX = 10
+export const HALO_THIN = 0.5
+export const CORE_TIGHT = 0.6
 export const CORE_LIFT = 0.25
 export const CORE_LIFT_MAX = 2
 export const PASS_FADE: readonly [number, number] = [0.06, 0.3]
+/**
+ * Far off, a light's core is never narrower than this many pixels of the buffer (its width, as coreAt's): the core
+ * is a ninth of its halo across, so a light a few chunks away had a core a fraction of a texel wide, which a buffer
+ * of half the view's size mostly missed, and the swarm was not there to see (arkinox, 2026-12-19: "be seen from a
+ * few chunks away"). Wider than it would be, never dimmer: a far light is a small clear point.
+ */
+export const CORE_MIN_PX = 0.75
+/** ... and never wider than this share of its halo's radius. */
+export const CORE_MOST = 0.5
+
+/** A core's width as a share of its halo's radius, for a halo `radiusPx` pixels of the buffer in radius and a spread (the shaders'). */
+export function coreWidth(radiusPx: number, spread = 1): number {
+  return Math.min(CORE_MOST, Math.max(coreAt(spread).width, CORE_MIN_PX / Math.max(radiusPx, 1e-3)))
+}
 
 /** How a light is sized on screen: `spread` is its radius over the knee's (1 at and below it), `radius` in pixels. */
 export function softSize(px: number, kneePx: number): { radius: number; spread: number } {
@@ -211,6 +225,7 @@ export const SPRITE_VERTEX = /* glsl */ `
   uniform float uHalfHeight;
   uniform float uMinPx;
   uniform float uKneePx;
+  uniform float uCorePx;
   varying vec2 vCorner;
   varying float vLength;
   varying vec3 vColour;
@@ -218,6 +233,7 @@ export const SPRITE_VERTEX = /* glsl */ `
   varying float vKind;
   varying float vHalo;
   varying float vSpread;
+  varying float vCore;
 
   void main() {
     vec4 mv = modelViewMatrix * vec4(aHead, 1.0);
@@ -236,6 +252,10 @@ export const SPRITE_VERTEX = /* glsl */ `
     float over = max(1.0, px / max(uKneePx, 1e-3));
     float spread = min(pow(over, ${SOFT_POWER.toFixed(2)}), ${SPREAD_MAX.toFixed(1)});
     radius *= spread / over;
+    // The least a core may be across, as a share of this halo (CORE_MIN_PX), squared for the fragment's bell.
+    float shownPx = max(px * grow * spread / over, 1e-3);
+    float least = min(uCorePx / shownPx, ${CORE_MOST.toFixed(2)});
+    vCore = least * least;
     // Out only at the eye itself, as the camera passes through.
     light *= smoothstep(${PASS_FADE[0].toFixed(2)}, ${PASS_FADE[1].toFixed(2)}, depth);
 
@@ -278,6 +298,7 @@ export const SPRITE_FRAGMENT = /* glsl */ `
   varying float vKind;
   varying float vHalo;
   varying float vSpread;
+  varying float vCore;
 
   vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(max(v, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
   vec3 toLinear(vec3 v) { return mix(v / 12.92, pow((max(v, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)), step(0.04045, v)); }
@@ -305,12 +326,12 @@ export const SPRITE_FRAGMENT = /* glsl */ `
     if (vKind > 0.5) {
       // A sprite as one glow, drawn out along its way.
       float fade = left * left;
-      core = exp(-dh * dh / (0.018 * tight)) * lift;
+      core = exp(-dh * dh / max(0.018 * tight, vCore)) * lift;
       body = exp(-dl * dl / 0.03) * fade * 1.4 * edge * thin + exp(-dh * 5.0) * 0.7 * round * thin;
     } else {
       // Ember: a tight core in a wide soft halo. The halo falls off as a glow does on a screen: steeply from the
       // core, then a long faint tail (a bell curve in linear light shows as a flat disc once the screen's curve is on it).
-      core = exp(-dh * dh / (0.012 * tight)) * lift;
+      core = exp(-dh * dh / max(0.012 * tight, vCore)) * lift;
       body = core * 0.6 + exp(-dh * 4.2) * 0.8 * round * vHalo * thin;
       // A fast light's comet tail: thin, thinning back, and none at all until the light outruns its own halo.
       float gate = smoothstep(${TAIL_FROM.toFixed(2)}, ${TAIL_FULL.toFixed(2)}, vLength);
@@ -413,6 +434,7 @@ export function spriteMaterial(): ShaderMaterial {
       uHalfHeight: { value: 200 },
       uMinPx: { value: 1.6 },
       uKneePx: { value: 30 },
+      uCorePx: { value: CORE_MIN_PX },
       uDirect: { value: 0 },
       uScale: { value: 1 },
     },
@@ -455,6 +477,8 @@ export function newSpriteRig(type: TextureDataType, direct: boolean = spritesDir
     lights.uniforms.uDirect.value = 1
     // No shoulder to tame lights that overlap, so a little under: an 8-bit frame clips.
     lights.uniforms.uScale.value = 0.8
+    // The frame is twice the buffer's size each way.
+    lights.uniforms.uCorePx.value = CORE_MIN_PX * SPRITE_DIV
     lights.depthTest = true
   }
   const composite = new ShaderMaterial({
@@ -479,6 +503,7 @@ export function newSpriteRig(type: TextureDataType, direct: boolean = spritesDir
     floor.defines = { SPRITE_FLOOR: 1 }
     floor.uniforms.uDirect.value = 1
     floor.uniforms.uScale.value = lights.uniforms.uScale.value
+    floor.uniforms.uCorePx.value = lights.uniforms.uCorePx.value
     floor.uniforms.uFloor = { value: pageFloor.mid.clone() }
     floor.uniforms.uFloorEdge = { value: pageFloor.edge.clone() }
     floor.uniforms.uResolution = { value: new Vector2(1, 1) }

@@ -97,9 +97,26 @@ export function viewBoxes(at: Position, width: number, range = 0, near = 0): Reg
   const out: RegionBox[] = []
   for (let n = CLASS_MIN; n <= CLASS_MAX; n++) {
     const r = classReach(n, width, range, near)
-    if (r > 0) out.push(regionBox(n, at, BigInt(r)))
+    if (r > 0) out.push(range > 0 ? reachBox(n, at, r) : regionBox(n, at, BigInt(r)))
   }
   return out
+}
+
+/** With a range, a class's box moves a chunk at a time at the least (2^BOX_SNAP gibsons), not a region of 8 at a time. */
+export const BOX_SNAP = 5
+
+/**
+ * The class-n regions within r of `at`, and a little more: the box is laid round the middle of the chunk `at` is in
+ * (of the class's own region, for a class larger than a chunk) and reaches half of that further, so it holds every
+ * region within r of anywhere in the chunk. The set of regions is then the same until the view leaves the chunk:
+ * three chunks of the smallest class are some 24,000 regions, a quarter of a second of the worker's time to go
+ * through even when every one is kept, which a view moving a region of 8 at a time would ask for four times as often.
+ */
+export function reachBox(n: number, at: Position, r: number): RegionBox {
+  const bits = BigInt(Math.max(n, BOX_SNAP))
+  const half = 1n << (bits - 1n)
+  const mid = (v: bigint): bigint => ((v >> bits) << bits) + half
+  return regionBox(n, { x: mid(at.x), y: mid(at.y), z: mid(at.z) }, BigInt(r) + half)
 }
 
 /**

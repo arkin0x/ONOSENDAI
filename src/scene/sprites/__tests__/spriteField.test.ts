@@ -6,7 +6,7 @@ import {
   MAX_TAILS, TAIL_FROM, TAIL_MAX,
 } from '../spriteLights'
 import { spriteView, SPRITES_MAX_SCALE, SPRITES_NEAR_GIBSONS, SPRITES_RANGE_CELLS } from '../../Sprites'
-import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, viewBoxes } from '../../../lib/sprites/near'
+import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, regionCount, viewBoxes } from '../../../lib/sprites/near'
 import type { ViewAxes } from '../../../lib/space'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -423,6 +423,34 @@ describe('what the engine is asked', () => {
       const v = spriteView({ x: 0n, y: 0n, z: 0n }, e, axes, 0, 0, 0, 0)!
       for (const n of classesForWidth(v.width)) expect(classReach(n, v.width, v.range, v.near)).toBeGreaterThanOrEqual(v.width / 2)
     }
+  })
+
+  it('the regions asked for hold every one within reach, and stay the same set until the view leaves its chunk', () => {
+    const at = { x: 5_000_000n, y: 7_000_000n, z: 9_000_016n }
+    const key = (p: typeof at): string => viewBoxes(p, 19, 96, 96).map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')
+    // Anywhere in the chunk (32 gibsons a side): one set.
+    const chunk = { x: (at.x >> 5n) << 5n, y: (at.y >> 5n) << 5n, z: (at.z >> 5n) << 5n }
+    const first = key(chunk)
+    for (const d of [1n, 8n, 17n, 31n]) expect(key({ x: chunk.x + d, y: chunk.y + 31n - d, z: chunk.z + d })).toBe(first)
+    expect(key({ x: chunk.x + 32n, y: chunk.y, z: chunk.z })).not.toBe(first)
+    // And it holds every region within the class's reach of any place in the chunk.
+    for (const d of [0n, 31n]) {
+      const p = { x: chunk.x + d, y: chunk.y + d, z: chunk.z + d }
+      for (const b of viewBoxes(p, 19, 96, 96)) {
+        const side = 1n << BigInt(b.n)
+        const r = BigInt(classReach(b.n, 19, 96, 96))
+        expect(b.x0).toBeLessThanOrEqual(((p.x - r) >> BigInt(b.n)) << BigInt(b.n))
+        expect(b.x0 + BigInt(b.nx) * side).toBeGreaterThan(p.x + r)
+        expect(b.z0 + BigInt(b.nz) * side).toBeGreaterThan(p.z + r)
+      }
+    }
+    // The cost, in regions: bounded at every zoom.
+    for (let e = 0; e <= 12; e++) {
+      const v = spriteView(at, e, axes, 0, 0, 0, 0)!
+      expect(viewBoxes(v.at, v.width, v.range, v.near).reduce((a, b) => a + regionCount(b), 0)).toBeLessThan(34_000)
+    }
+    // With no range, §10's own boxes, as before.
+    expect(viewBoxes(at, 19).reduce((a, b) => a + regionCount(b), 0)).toBeLessThan(400)
   })
 
   it('a body smaller than any §10 draws is smaller and fainter, and one glow however near', () => {

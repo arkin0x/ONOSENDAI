@@ -289,6 +289,41 @@ describe('a long way behind: one budget a pass', () => {
   }, 60_000)
 })
 
+describe('caught up: the ordinary pace again', () => {
+  it('nothing left to sum is not behind, however little of the budget there is for looking at every sprite', () => {
+    setSpriteWatchBlocks(longBlocks())
+    const NOW = wallAt(H0 + 400)
+    const ids = [0, 1, 2, 3, 4, 5].map(idOf)
+    for (const id of ids) { const n = pathNow(spriteOfId(id)!, wallAt(H0 + 380), longCtx()) as PathNow; watchSprite(id, { block: n.k, units: n.P }, wallAt(H0 + 380)) }
+    const off = showSpriteTravel()
+    let passes = 0
+    do { stepSpriteTravel(NOW, { now: () => 0 }) } while (lastSpritePass().behind && passes++ < 200)
+    expect(lastSpritePass().behind).toBe(false)
+    // A slow phone: the budget is gone after the first sprite of every pass. Not reached is not behind.
+    for (let i = 0; i < 12; i++) {
+      let t = 0
+      stepSpriteTravel(NOW + i * 1000, { ms: 1, now: () => t++ })
+      expect(lastSpritePass().sprites).toBeLessThan(ids.length)
+      expect(lastSpritePass().behind).toBe(false)
+    }
+    // And each still gets its look in turn: all stay told.
+    for (const id of ids) expect(useSpriteTravel.getState().byId[id].gibsons).not.toBe(null)
+    // A sprite watched now has its path to sum: behind again until it is.
+    off()
+  })
+
+  it('waiting on a header is not behind either', () => {
+    const id = idOf(2)
+    const n0 = nowOf(id, T0)
+    setSpriteWatchBlocks(fixtureBlocks(CLOCK, { drop: [970540] }))
+    watchSprite(id, { block: n0.k, units: n0.P }, T0)
+    const off = showSpriteTravel()
+    stepSpriteTravel(T0 + 5 * HOUR, { now: () => 0 })
+    expect(lastSpritePass().behind).toBe(false)
+    off()
+  })
+})
+
 describe('a write the device refuses', () => {
   const refuse = (): (() => void) => {
     const real = localStorage.setItem
@@ -323,6 +358,33 @@ describe('a write the device refuses', () => {
     } finally { back(); useTerrain.setState({ say }) }
     expect(spritesFor(ME).watched[idOf(1)]).toBeDefined()
   })
+
+  it('what was summed is kept for the page all the same, so a long path still ends and is not summed over and over', () => {
+    setSpriteWatchBlocks(longBlocks())
+    const THEN = wallAt(H0 + 30), NOW = wallAt(H0 + 1500)
+    const id = idOf(3)
+    const n = pathNow(spriteOfId(id)!, THEN, longCtx()) as PathNow
+    watchSprite(id, { block: n.k, units: n.P }, THEN)
+    const off = showSpriteTravel()
+    const back = refuse()
+    try {
+      let passes = 0
+      let last = -1
+      do {
+        stepSpriteTravel(NOW, { now: () => 0 })
+        const upTo = useSpriteWatch.getState().record.watched[id].upTo
+        if (lastSpritePass().behind) expect(upTo).toBeGreaterThan(last)
+        last = upTo
+      } while (lastSpritePass().behind && passes++ < 500)
+      expect(lastSpritePass().behind).toBe(false)
+      expect(passes).toBeGreaterThan(3)
+      expect(passes).toBeLessThan(100)
+      expect(useSpriteTravel.getState().byId[id].gibsons).not.toBe(null)
+      // Still watched on screen, and the store has the mark as it was first kept.
+      expect(spritesFor(ME).watched[id].upTo).toBe(-1)
+    } finally { back() }
+    off()
+  }, 30_000)
 
   it('a sprite seen is not noted on screen either, and nothing is said of it', () => {
     const said: Array<string | null> = []

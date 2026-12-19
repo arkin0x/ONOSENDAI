@@ -9,7 +9,8 @@ import { viewBoxes, viewWidth } from '../../lib/sprites/near'
 import { newMark, pathNow, trailOf, type PathNow, type Trail } from '../../lib/sprites/watch'
 import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import type { SpriteTrail } from '../../store/spriteWatch'
-import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_LUMA, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
+import { RANGE_FADE_FROM, rangeFade } from '../sprites/spriteField'
+import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_LUMA, headUploads, trailFade, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
 
 const CLOCK = 970600
 const T0 = V.sprites[0].positions[0].t_ms as number
@@ -166,6 +167,55 @@ describe('a trail as line segments', () => {
     // The colour itself is kept: the channels in the same proportion.
     const c = trailColour({ side: 'blue', hardness: 8, hue: 128 })
     expect(c[2]).toBeGreaterThan(c[0])
+  })
+
+  it('it goes out as its sprite does toward the end of its reach: all of it near, less far off, nothing at the reach', () => {
+    const t = trailFor(3, 3 * HOUR)
+    const s = t.sprite
+    const lit = (reach: number | null): number => {
+      const position = new Float32Array(8192), colour = new Float32Array(8192)
+      const w = writeTrails([t], { ...frame(s), ...(reach === null ? {} : { reach: () => reach }) }, position, colour)
+      return Math.max(colour[(w.count - 1) * 3], colour[(w.count - 1) * 3 + 1], colour[(w.count - 1) * 3 + 2])
+    }
+    const full = lit(null)
+    const base: [number, number, number] = [0, 0, 0]
+    const d = Math.hypot(t.now.P[0] / 65536 - 0.5, t.now.P[1] / 65536 - 0.5, t.now.P[2] / 65536 - 0.5)
+    expect(d).toBeGreaterThan(1)
+    // Well inside the reach: all of it. At RANGE_FADE_FROM of it and before: still all. Past the reach: none.
+    expect(lit(d * 10)).toBeCloseTo(full, 6)
+    expect(lit(d / RANGE_FADE_FROM)).toBeCloseTo(full, 6)
+    const part = lit(d / 0.8)
+    expect(part).toBeGreaterThan(0)
+    expect(part).toBeLessThan(full)
+    expect(part / full).toBeCloseTo(rangeFade(0.8), 5)
+    expect(lit(d)).toBe(0)
+    expect(trailFade(s, base, t.now.P, { ...frame(s), reach: () => d / 0.8 })).toBeCloseTo(rangeFade(0.8), 9)
+  })
+
+  it('a frame uploads the moving ends alone; the frame after the buffer was written again uploads all of it', () => {
+    const t = trailFor(3, 3 * HOUR)
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
+    const f = frame(t.sprite)
+    const w = writeTrails([t, t], f, position, colour)
+    const fake = { ranges: [] as Array<[number, number]>, cleared: 0, needsUpdate: false, clearUpdateRanges() { this.ranges = []; this.cleared++ }, addUpdateRange(a: number, n: number) { this.ranges.push([a, n]) } }
+    headUploads(fake, w.heads, false)
+    expect(fake.needsUpdate).toBe(true)
+    expect(fake.ranges.length).toBe(2)
+    // Every number writeHead changes for a moved sprite lies inside its head's range.
+    const was = position.slice()
+    for (const h of w.heads) writeHead(position, h, [t.now.P[0] + 70000, t.now.P[1] - 90000, t.now.P[2] + 50000], f)
+    let moved = 0
+    for (let i = 0; i < position.length; i++) {
+      if (position[i] === was[i]) continue
+      moved++
+      expect(fake.ranges.some(([a, n]) => i >= a && i < a + n)).toBe(true)
+    }
+    expect(moved).toBeGreaterThan(0)
+    for (const [a, n] of fake.ranges) expect(a + n).toBeLessThanOrEqual(w.count * 3)
+    // Written again: no ranges, so the whole buffer goes.
+    headUploads(fake, w.heads, true)
+    expect(fake.ranges).toEqual([])
+    expect(fake.needsUpdate).toBe(true)
   })
 
   it('a sprite still in the glide it was marked in is one glide, from the mark to itself', () => {

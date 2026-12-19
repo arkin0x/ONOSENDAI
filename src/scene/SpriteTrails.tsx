@@ -15,13 +15,17 @@
  *
  * WHICH. The watched sprites the sprite field itself draws in this view: in the view's plane, their home region in the
  * engine's own boxes for the view (lib/sprites/near.ts viewBoxes, with the view's reach and near distances: a larger
- * sprite is drawn from further off, and any within the near distance whatever the zoom). spriteDrawnIn is that rule. At most MAX_TRAILS, the newest watches
+ * sprite is drawn from further off, and any within the near distance whatever the zoom). spriteDrawnIn is that rule.
+ * And it goes out as its sprite does: toward the end of its class's reach the field fades the sprite to nothing
+ * (scene/sprites/spriteField.ts rangeFade), and the trail's light is that same share, so no trail stays lit where
+ * its sprite has gone out. At most MAX_TRAILS, the newest watches
  * first. Shown whenever such a sprite is in view, with its card open or not: the card covers the scene on a phone,
  * so a trail drawn only behind it would never be seen, and VIEW SPRITE from the CODEX is how a watched sprite is
  * visited, so it cannot depend on where you stand either.
  *
  * COST. A frame moves the last curve of each trail (TRAIL_STEPS points, to the sprite's own centre: the glide's few
- * integer operations, as the engine's), uploads those vertices alone, allocates nothing, and draws one line object. The buffer is written again
+ * integer operations, as the engine's), uploads those vertices alone (a small range record per trail is all a frame
+ * makes), and draws one line object. The buffer is written again
  * only when a trail or the view changes.
  *
  * Its own component and file, beside scene/Sprites.tsx and reading nothing of its drawing: mounted with it (the
@@ -37,12 +41,13 @@ import { LAG } from '../lib/sprites/constants'
 import type { SpriteView } from '../lib/sprites/engine'
 import { ease } from '../lib/sprites/fixed'
 import { glideF } from '../lib/sprites/motion'
-import { viewBoxes } from '../lib/sprites/near'
+import { classReach, viewBoxes } from '../lib/sprites/near'
 import type { Sprite } from '../lib/sprites/resident'
 import { TRAIL_TURNS } from '../lib/sprites/watch'
 import { worldNow } from '../lib/worldClock'
 import { spriteTrails, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchedSprite, type SpriteTrail } from '../store/spriteWatch'
 import { useCyberspace } from '../store/useCyberspace'
+import { rangeFade } from './sprites/spriteField'
 import { spriteColour } from './sprites/spriteLights'
 import { spriteView } from './Sprites'
 
@@ -143,7 +148,23 @@ export function curvePoint(out: { [i: number]: number }, oo: number, p0: ArrayLi
 }
 
 /** The view a buffer is written for. */
-interface Frame { cell: number; axis: readonly [number, number, number]; dir: readonly [number, number, number]; at: { x: bigint; y: bigint; z: bigint } }
+interface Frame {
+  cell: number; axis: readonly [number, number, number]; dir: readonly [number, number, number]; at: { x: bigint; y: bigint; z: bigint }
+  /** How far class n is looked for in this view, gibsons (lib/sprites/near.ts classReach): a trail fades as its sprite does toward it. None: no fade. */
+  reach?: (n: number) => number
+}
+
+/**
+ * How much of a trail shows for where its sprite is: the field's own share (spriteField rangeFade of the sprite's
+ * distance from the middle of the view's centre cell over its class's reach), 1 with no reach given.
+ */
+export function trailFade(s: Pick<Sprite, 'n'>, base: readonly [number, number, number], P: ArrayLike<number>, f: Frame): number {
+  const R = f.reach ? f.reach(s.n) : 0
+  if (!(R > 0)) return 1
+  const half = f.cell / 2
+  const d = Math.hypot(base[0] + P[0] / 65536 - half, base[1] + P[1] / 65536 - half, base[2] + P[2] / 65536 - half)
+  return rangeFade(d / R)
+}
 
 /** A sprite's point (sprite units from its base) in the trails' own cells, as scene/sprites/spriteField.ts places a light. */
 function place(out: Float32Array, o: number, base: readonly [number, number, number], u: ArrayLike<number>, uo: number, f: Frame): void {
@@ -187,7 +208,8 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
   for (const t of list.slice(0, MAX_TRAILS)) {
     const s = t.sprite
     const base: [number, number, number] = [Number(s.bx - f.at.x), Number(s.by - f.at.y), Number(s.bz - f.at.z)]
-    const [r, g, b] = trailColour(s)
+    const fade = trailFade(s, base, t.now.P, f)
+    const [r, g, b] = trailColour(s).map((x) => x * fade)
     const pts = t.trail ? t.trail.points : t.from
     const n = pts.length / 3
     if (v + n * TRAIL_STEPS * 2 > position.length / 3) break
@@ -222,6 +244,16 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
     heads.push(head)
   }
   return { count: v, heads }
+}
+
+/**
+ * What of the position buffer a frame sends to the GPU: each head's own vertices (the TRAIL_STEPS segments writeHead
+ * moves), or with `all` the whole buffer (no ranges), for the frame after it was written again.
+ */
+export function headUploads(position: { clearUpdateRanges(): void; addUpdateRange(start: number, count: number): void; needsUpdate: boolean }, heads: ReadonlyArray<Pick<Head, 'vertex'>>, all: boolean): void {
+  position.clearUpdateRanges()
+  if (!all) for (const h of heads) position.addUpdateRange(h.vertex * 3, TRAIL_STEPS * 2 * 3)
+  position.needsUpdate = true
 }
 
 const scratch: [number, number, number] = [0, 0, 0]
@@ -283,6 +315,7 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
       axis: [AXIS[axes.right.axis], AXIS[axes.up.axis], AXIS[axes.out.axis]],
       dir: [axes.right.dir, axes.up.dir, axes.out.dir],
       at: view.at,
+      reach: (n) => classReach(n, view.width, view.range, view.near),
     }
     const w = writeTrails(list, f, position.array as Float32Array, colour.array as Float32Array)
     heads.current = w.heads
@@ -306,12 +339,8 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     // the buffer was written again sends all of it (no ranges), or the new trails would never arrive.
     const all = rewritten.current
     rewritten.current = false
-    position.clearUpdateRanges()
-    for (const h of list) {
-      writeHead(array, h, headAt(h, s), f)
-      if (!all) position.addUpdateRange(h.vertex * 3, TRAIL_STEPS * 2 * 3)
-    }
-    position.needsUpdate = true
+    for (const h of list) writeHead(array, h, headAt(h, s), f)
+    headUploads(position, list, all)
   })
 
   if (ids.length === 0) return null

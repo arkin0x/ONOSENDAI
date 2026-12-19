@@ -68,7 +68,8 @@ export const NOT_KEPT = 'Could not save on this device.'
 
 /**
  * Change the record of the identity on screen, from what is stored now. False when the device refused the write
- * (storage full): then nothing changes, here or on screen, so the page never shows a watch that a reload would lose.
+ * (storage full): then nothing changes, here or on screen (what the page holds stays as it was), so the page never
+ * shows a watch that a reload would lose.
  */
 function change(fn: (r: SpriteRecord) => SpriteRecord): boolean {
   const owner = me()
@@ -80,7 +81,7 @@ function change(fn: (r: SpriteRecord) => SpriteRecord): boolean {
     try { kvSet(SPRITES_PREFIX + owner, writeSprites(next)) } catch { kept = false }
   }
   const was = useSpriteWatch.getState()
-  const shown = kept ? next : stored
+  const shown = kept ? next : was.owner === owner ? was.record : stored
   if (was.owner !== owner || shown !== was.record) useSpriteWatch.setState({ owner, record: shown })
   return kept
 }
@@ -102,12 +103,14 @@ export function loadSprites(): void {
 export function watchSprite(id: string, now: { block: number; units: Units } | null, wallMs: number = Math.floor(worldNow() * 1000)): void {
   if (!change((r) => withWatch(r, id, newMark(wallMs, now)))) { notKept(); return }
   travel.delete(id)
+  settledIds.delete(id)
   nudge()
 }
 
 export function unwatchSprite(id: string): void {
   if (!change((r) => withoutWatch(r, id))) { notKept(); return }
   travel.delete(id)
+  settledIds.delete(id)
   if (trails.delete(id)) trailsDirty = true
   publish()
 }
@@ -304,6 +307,12 @@ export function firstSpriteTravel(who: 'card' | 'codex', ids: readonly string[])
 
 /** Where the last pass stopped among the sprites nobody asked first, so each gets its turn. */
 let turnAt = 0
+/**
+ * The watched sprites whose path is known to be summed as far as it can be for now: up to the clock, or waiting on a
+ * header. A sprite a pass did not reach is behind only when it is not one of these; a block later it is a turn short,
+ * which the next ordinary pass sums.
+ */
+const settledIds = new Set<string>()
 
 /** The watched sprites a pass works on, in order: the card's, the rows in view, the scene's trails, then the rest from where the last pass stopped. */
 function passOrder(watched: Readonly<Record<string, unknown>>): string[] {
@@ -333,6 +342,7 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
   const c = ctx()
   for (const id of [...travel.keys()]) if (!have.record.watched[id]) { travel.delete(id); if (trails.delete(id)) trailsDirty = true }
   for (const id of [...trails.keys()]) if (!trailIds.has(id)) { trails.delete(id); trailsDirty = true }
+  for (const id of [...settledIds]) if (!have.record.watched[id]) settledIds.delete(id)
   if (!c) { publish(); return }
   const now = budget.now ?? clockNow
   const until = now() + (budget.ms ?? PASS_MS)
@@ -346,15 +356,19 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
   let rest = 0
   for (const id of ids) {
     // The budget is spent: the others are the next pass's (the first of them always gets a look, so a pass moves on).
-    if (done > 0 && spent()) { behind = true; break }
+    if (done > 0 && spent()) {
+      // Not reached: behind only if a path among them is still to be summed, never for the budget's sake alone.
+      if (ids.slice(done).some((x) => !settledIds.has(x))) behind = true
+      break
+    }
     done++
     if (!firsts.has(id)) rest++
     const s = watchedSprite(id)
     let mark = record.watched[id]
     if (!s || !mark) continue
     const at = pathNow(s, wallMs, c)
-    if (isMissing(at)) { want(at.missing, c.clock); continue }
-    if (!at) continue
+    if (isMissing(at)) { want(at.missing, c.clock); settledIds.add(id); continue }
+    if (!at) { settledIds.add(id); continue }
     // Its path, a few turns at a time, looking at the budget between.
     let m = measure(s, mark, at, c, Math.min(SLICE_TURNS, Math.max(1, left)))
     for (;;) {
@@ -365,6 +379,8 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
     }
     if (m.missing >= 0) want(m.missing, c.clock)
     else if (m.units === null) behind = true
+    if (m.units === null && m.missing < 0) settledIds.delete(id)
+    else settledIds.add(id)
     travel.set(id, { gibsons: m.units === null ? null : gibsonsOf(m.units), block: m.mark.block })
     if (!trailIds.has(id) || m.mark.from === null) continue
     const had = trails.get(id)
@@ -385,7 +401,7 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
   if (record !== have.record) {
     // Only the marks summed further are written, over the record as stored now (another tab's WATCH stays).
     const marks = record.watched
-    change((r) => {
+    const kept = change((r) => {
       let next = r
       for (const [id, mark] of Object.entries(marks)) {
         const was = r.watched[id]
@@ -393,6 +409,9 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
       }
       return next
     })
+    // The device would not keep it (storage full): what was summed is held for this page, or the same turns would be
+    // summed again every pass and a long path never end. Only what the player asks for is ever rolled back.
+    if (!kept && me() === owner) useSpriteWatch.setState({ owner, record })
   }
   publish()
 }
@@ -463,6 +482,7 @@ export function startSpriteWatch(): void {
   useCyberspace.subscribe((s, p) => {
     if (s.identity.pubkey === p.identity.pubkey) return
     travel.clear()
+    settledIds.clear()
     trails.clear()
     trailsDirty = true
     loadSprites()
@@ -494,6 +514,7 @@ export function resetSpriteWatchForTest(): void {
   first.card = []
   first.codex = []
   turnAt = 0
+  settledIds.clear()
   lastPass = { turns: 0, sprites: 0, behind: false }
   wantedAt = -Infinity
   setSpriteWatchBlocks(null)

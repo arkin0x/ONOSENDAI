@@ -21,7 +21,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import type { Sprite } from '../../lib/sprites/resident'
 import { advanceFlock, breath, newFlock, shapeBytes, STIR, type Flock } from './spriteFlock'
 import {
-  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, spriteColour, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
+  GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, MAX_TAILS, spriteColour, STREAK_MAX, STREAK_S, TAIL_FROM, TAIL_MAX, TAIL_S,
 } from './spriteLights'
 
 /** Under this many pixels of body radius a sprite is one glow (§10: "less than a few pixels"). */
@@ -125,9 +125,16 @@ export class SpriteField {
   private key = new Float32Array(64)
   private ordered = -1
   private frameNo = 0
+  /** Which sprite (its slot in the engine's list) each instance of the last frame is a light of: what a tap reads (spritePick.ts). */
+  private owner = new Int32Array(MAX_INSTANCES)
 
   /** How many flocks are kept. */
   get kept(): number { return this.lives.size }
+
+  /** The sprite the last frame's instance `k` is a light of (a tap's pick, spritePick.ts), or null past what it drew. */
+  spriteOf(k: number): FieldSprite | null {
+    return k >= 0 && k < this.instances && this.source ? this.source[this.owner[k]] ?? null : null
+  }
 
   /** The flock kept for a sprite id, if any (for tests). */
   flockOf(id: string): Flock | undefined { return this.lives.get(id)?.flock }
@@ -168,7 +175,7 @@ export class SpriteField {
     const m = v.matrix
     const scale = Math.hypot(m[0], m[1], m[2])
     const ex = v.eye[0], ey = v.eye[1], ez = v.eye[2]
-    const order = this.order, key = this.key
+    const order = this.order, key = this.key, owner = this.owner
 
     // Each sprite's body on screen, in pixels: its radius over its distance. The order is by it, the largest first.
     for (let i = 0; i < count; i++) {
@@ -238,6 +245,7 @@ export class SpriteField {
         T[h4 + 3] = GLOW_LIGHT
         L[h4] = live.r; L[h4 + 1] = live.g; L[h4 + 2] = live.b; L[h4 + 3] = radius
         S[n * 2] = 1; S[n * 2 + 1] = KIND_GLOW
+        owner[n] = i
         n++
         continue
       }
@@ -283,6 +291,7 @@ export class SpriteField {
         T[h4 + 3] = light
         L[h4] = live.r; L[h4 + 1] = live.g; L[h4 + 2] = live.b; L[h4 + 3] = radius
         S[n * 2] = share; S[n * 2 + 1] = KIND_LIGHT
+        owner[n] = i
       }
       live.trailing = trail
     }

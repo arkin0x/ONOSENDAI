@@ -17,22 +17,34 @@
  * Off (the switch, an Earth or hyperspace view, Cyberspace TV) this is not
  * mounted: no frame callback, no buffer, nothing asked of the engine.
  *
- * Not here yet: tapping a sprite, its codex card, bookmarks, sightings and
- * firsts.
+ * A tap on a sprite offers its card (owner, 2026-12-19: "i want to be able to
+ * tap on sprites to see something. probably a chip like shards"): one unseen
+ * tap target for every light (`sprite-tap`), as a shard has (TapTarget.tsx),
+ * so the scene's own rules decide whose tap it is: the nearest thing under
+ * it wins, blocks in front hide it (TapOccluder.tsx), and in MAIN a tap the
+ * sprite takes mines nothing behind it (TerrainLayer's tapClaimNearer). It
+ * is judged on screen against the lights the last frame drew
+ * (sprites/spritePick.ts), only when a pointer event casts a ray, never per
+ * frame. The tap puts the sprite on the OPEN line (hud/spriteOffer.ts).
+ *
+ * Not here yet: its codex card, bookmarks, sightings and firsts.
  */
 
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, ShaderMaterial } from 'three'
 import type { Plane } from 'cyberspace-core'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
-import { CLASS_MAX, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
+import { markSceneTapHandled } from '../hooks/useCanvasTap'
+import { offerSprite, spritesListed } from '../hud/spriteOffer'
+import { CLASS_MAX, familyOf, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
-import { SpriteField, type FieldOut, type FieldView } from './sprites/spriteField'
+import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
+import { spriteTapClick, spriteTapJudge, spriteTapRaycast } from './sprites/spriteTap'
 import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_ORDER, SPRITE_PRIORITY, spriteGeometry, spritesDirect, type SpriteRig } from './sprites/spriteLights'
 
 /** The closest zoom at which nothing is drawn: a view of 19 cells of 2^13 is wider than four times a legend's range (§10). */
@@ -91,6 +103,8 @@ function forceDirect(): boolean {
 const AMBIENT = { ambientGeometry: true }
 const OPTIONS = { reduced: false, tails: true }
 const noRaycast = (): void => {}
+/** What the scene's other tap targets read of this one (sprites/spriteTap.ts). */
+const TAP_DATA = { tapJudge: spriteTapJudge }
 
 export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const win = useViewWindow(NEBULA_FOLLOW_MS)
@@ -123,8 +137,24 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number }>(
     () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1 }), [])
   const last = useRef<number | null>(null)
+  // The engine's list the offer was last checked against (hud/spriteOffer.ts spritesListed).
+  const listed = useRef<unknown>(null)
+  useEffect(() => () => spritesListed(null), [])
 
-  // On their own layer, which only the sprites' own draw turns on; with no buffer, in the main pass.
+  // The tap target (see the head, and sprites/spriteTap.ts): one ray's answer, the light nearest it on screen among
+  // those the last frame drew.
+  const get = useThree((st) => st.get)
+  const picked = useRef<FieldSprite | null>(null)
+  const tapRaycast = useMemo(() => spriteTapRaycast({
+    count: () => geometry.instanceCount,
+    head: buffers.head,
+    look: buffers.look,
+    matrix: () => lightsRef.current?.matrixWorld.elements ?? null,
+    spriteOf: (k) => field.spriteOf(k),
+    view: get,
+  }, picked), [get, geometry, field, buffers])
+  const tap = useMemo(() => spriteTapClick(picked, (s) => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue }), markSceneTapHandled) as (e: ThreeEvent<MouseEvent>) => void, [])
+
   useLayoutEffect(() => {
     lightsRef.current?.layers.set(rig.direct ? 0 : SPRITE_LAYER)
   }, [rig])
@@ -139,6 +169,10 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     last.current = t
 
     const frame = view ? (dev?.source ? dev.source(view) : spritesNear(view)) : null
+    // A new list from the engine (a new block, a new place, another zoom): an offered sprite no longer in it goes, and
+    // so at a zoom where none is drawn. While the engine waits for an answer the offer waits with it.
+    if (!view) { if (listed.current !== null) { listed.current = null; spritesListed(null) } }
+    else if (frame && frame.count > 0 && frame.sprites !== listed.current) { listed.current = frame.sprites; spritesListed(frame.sprites) }
     let n = 0
     if (frame && frame.count > 0) {
       const cam = state.camera as PerspectiveCamera
@@ -186,6 +220,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     <group position={[right, up, out]}>
       <mesh ref={lightsRef} geometry={geometry} material={rig.lights} frustumCulled={false} renderOrder={SPRITE_ORDER} raycast={noRaycast} userData={AMBIENT} name="sprite-lights" />
       <mesh ref={compositeRef} geometry={QUAD} material={rig.composite} frustumCulled={false} renderOrder={SPRITE_ORDER} visible={false} raycast={noRaycast} onBeforeRender={onBeforeRender} name="sprite-composite" />
+      {/* Never drawn, only raycast (R3F raycasts an object whatever its `visible`): the tap target of every light. */}
+      <mesh name="sprite-tap" raycast={tapRaycast} onClick={tap} visible={false} frustumCulled={false} userData={TAP_DATA} />
     </group>
   )
 }

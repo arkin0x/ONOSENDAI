@@ -54,6 +54,7 @@ import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
 import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
 import { useNudge } from '../store/nudge'
+import { useFreshPress } from '../hooks/usePressGuard'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -223,6 +224,9 @@ function SlotMenu(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
   const shown = open !== null || moving !== null
   useEscape('chip', shown, () => useSlotMenu.setState({ open: null, moving: null }))
+  // A long press opens it with the finger still down: that finger's lift never empties or moves the slot (hooks/usePressGuard.ts
+  // useFreshPress; owner, 2026-12-19).
+  useFreshPress('.slotmenu', shown)
   // The bag opening puts the menu (or a MOVE waiting) away: it is hidden under the bag, and in VIEW it would hold the
   // bar's layer at the menu's height, under the bag (styles.css .terrain-viewbar:has(.slotmenu)).
   const bag = useTerrain((s) => s.sheet)

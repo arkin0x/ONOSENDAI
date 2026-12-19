@@ -13,7 +13,7 @@ import { fdiv } from '../fixed'
 import { parseSpriteId, spriteBookmarkUrl, spriteOfId } from '../id'
 import { findGlide, MtpBook, positionAt, targetWork } from '../motion'
 import { classesForWidth, regionBox, regionCount, sightBoxes, viewBoxes, viewWidth } from '../near'
-import { residentDigest, residentOf, type Sprite } from '../resident'
+import { regionBytes, residentDigest, residentOf, type Sprite } from '../resident'
 import { sightCheck } from '../sight'
 import { blockHashes, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
@@ -131,18 +131,27 @@ describe('planes and the ends of the axes', () => {
   it('a sprite is never within sight from the other plane', () => {
     const s = homebody()
     const P = V.sprites[0].positions[1].P
-    expect(sightCheck(s, P, { x: 67n, y: 3n, z: 5n }, 0).inSight).toBe(true)
-    expect(sightCheck(s, P, { x: 67n, y: 3n, z: 5n }, 1)).toEqual({ inSight: false, delta: null })
+    const [x, y, z] = V.sprites[0].sightings[0].action_C.map(BigInt)
+    expect(sightCheck(s, P, { x, y, z }, 0).inSight).toBe(true)
+    expect(sightCheck(s, P, { x, y, z }, 1)).toEqual({ inSight: false, delta: null })
   })
 
   it('regions at the top of an axis roll, and their targets stay inside', () => {
     for (const n of [3, 8, 15]) {
-      const top = AXIS_MAX - ((1n << BigInt(n)) - 1n)
+      const side = 1n << BigInt(n)
+      const top = AXIS_MAX - (side - 1n)
+      // Rolls at the top of the axis: no throw, and any resident is aligned there.
       for (let i = 0n; i < 64n; i++) {
-        const s = residentOf(n, top, top - i * (1n << BigInt(n)), top, 1)
-        if (!s) continue
-        const w = targetWork(s, 970500, hash(970500)!)
-        for (const c of w.candidates) for (const v of c.t) expect(v >= 0 && v < 2 ** (n + 16)).toBe(true)
+        const s = residentOf(n, top, top - i * side, top, 1)
+        if (s) expect([s.bx, s.bz]).toEqual([top, top])
+      }
+      // Residents are rare (2^-(n + 6)), so move the vectors' sprite of this class to the top region: a genome there
+      // still sends every candidate of every block inside the region.
+      const v = V.sprites.find((x: { class: number }) => x.class === n)
+      const s: Sprite = { ...spriteOfId(v.id)!, bx: top, by: top, bz: top, plane: 1, idBytes: regionBytes(n, top, top, top, 1) }
+      for (const [h, x] of blockHashes) {
+        const w = targetWork(s, h, x)
+        for (const c of w.candidates) for (const u of c.t) expect(u >= 0 && u < 2 ** (n + 16)).toBe(true)
       }
     }
   })
@@ -169,14 +178,14 @@ describe('region walls (§3.1, §5.3)', () => {
 
   it('sight reaches across the region wall, one region width and no further', () => {
     const s = homebody()
-    const P = V.sprites[0].positions[1].P // x: 225841 units from base x 64
-    // Gibson 63 is in the region below (base 56): its centre is 258609 units from P, inside 2^19.
-    expect(sightCheck(s, P, { x: 63n, y: 3n, z: 5n }, 0)).toEqual({ inSight: true, delta: [-258609, -21605, 3799] })
-    // Gibson 59: 520753 units, still inside; 58: 586289, out.
-    expect(sightCheck(s, P, { x: 59n, y: 3n, z: 5n }, 0).inSight).toBe(true)
-    expect(sightCheck(s, P, { x: 58n, y: 3n, z: 5n }, 0).inSight).toBe(false)
+    const P = V.sprites[0].positions[1].P // x: 264236 units from base x 312
+    // Gibson 311 is in the region below (base 304): its centre is 297004 units from P, inside 2^19.
+    expect(sightCheck(s, P, { x: 311n, y: 28n, z: 4n }, 0)).toEqual({ inSight: true, delta: [-297004, 11828, 10924] })
+    // Gibson 308: 493612 units, still inside; 307: 559148, out.
+    expect(sightCheck(s, P, { x: 308n, y: 28n, z: 4n }, 0).inSight).toBe(true)
+    expect(sightCheck(s, P, { x: 307n, y: 28n, z: 4n }, 0).inSight).toBe(false)
     // Far away on an 85-bit axis: out, with no number overflow.
-    expect(sightCheck(s, P, { x: AXIS_MAX, y: 3n, z: 5n }, 0)).toEqual({ inSight: false, delta: null })
+    expect(sightCheck(s, P, { x: AXIS_MAX, y: 28n, z: 4n }, 0)).toEqual({ inSight: false, delta: null })
   })
 })
 
@@ -193,9 +202,11 @@ describe('ids and bookmarks (§4)', () => {
     expect(parseSpriteId(`${base}:16`)).toBeNull()
     expect(parseSpriteId(`${base}:+3`)).toBeNull()
     expect(parseSpriteId(`${base.slice(1)}:3`)).toBeNull()
-    // Base (64, 0, 0) is aligned to 2^6 but not to 2^7.
-    expect(parseSpriteId(`${base}:6`)).not.toBeNull()
-    expect(parseSpriteId(`${base}:7`)).toBeNull()
+    // Base (312, 24, 0) is aligned to 2^3 but not to 2^4; the class-8 sprite's (12032, 12032, 0) to 2^8 but not 2^9.
+    expect(parseSpriteId(`${base}:4`)).toBeNull()
+    const base8 = V.sprites[3].id.slice(0, 64)
+    expect(parseSpriteId(`${base8}:8`)).not.toBeNull()
+    expect(parseSpriteId(`${base8}:9`)).toBeNull()
   })
 
   it('a valid id of an empty region names no sprite', () => {

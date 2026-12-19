@@ -5,7 +5,7 @@
  * Every aligned region of height n, 3 to 15, in each plane, rolls once: the
  * resident digest D = SHA256(RESIDENT_DOMAIN || byte(n) || coord_bytes(base))
  * (§3.2). The region holds a sprite when the roll, D[0..3], is under
- * HABITAT[hardness] << (32 - n), the hardness being that of terrain K at the
+ * HABITAT[hardness] << (32 - n - ODDS_SHIFT), the hardness being that of terrain K at the
  * region's centre gibson (§3.3, §3.4). Nothing reads time, so a region holds
  * its sprite forever, and the id (class and base) is a bookmark that never
  * goes stale (§4).
@@ -19,7 +19,7 @@ import { bytesToHex } from '@noble/hashes/utils.js'
 import type { Plane } from 'cyberspace-core'
 import { fastCoordBytes } from '../terrain/coords'
 import { hardness as hardnessOf, kAt } from '../terrain/generate'
-import { CLASS_MAX, CLASS_MIN, HABITAT, LIGHTS, RESIDENT_DOMAIN, SEASON, type SpriteFamily, type SpriteSide } from './constants'
+import { CLASS_MAX, CLASS_MIN, HABITAT, LIGHTS, ODDS_SHIFT, RESIDENT_DOMAIN, SEASON, type SpriteFamily, type SpriteSide } from './constants'
 
 /** Terrain K at a gibson: kAt by default, a cached reader where one is at hand. */
 export type KReader = (x: bigint, y: bigint, z: bigint, plane: Plane) => number
@@ -40,7 +40,7 @@ export interface Sprite {
   /** The resident digest, its genome (§3.2, §3.5). */
   digest: Uint8Array
   roll: number
-  /** HABITAT[hardness] << (32 - n), which the roll is under. */
+  /** HABITAT[hardness] << (32 - n - ODDS_SHIFT), which the roll is under. */
   threshold: number
   /** Terrain K at the region's centre (§3.4). */
   habitatK: number
@@ -91,8 +91,8 @@ export function residentDigest(n: number, bx: bigint, by: bigint, bz: bigint, pl
 /** The roll: D[0..3] as an unsigned 32-bit big-endian integer (§3.3). */
 export const rollOf = (d: Uint8Array): number => ((d[0] << 24) >>> 0) + (d[1] << 16) + (d[2] << 8) + d[3]
 
-/** HABITAT[hardness] << (32 - n), as an exact number (it reaches 2^31 at class 3, past a signed shift). */
-export const thresholdOf = (n: number, hardness: number): number => HABITAT[hardness] * 2 ** (32 - n)
+/** HABITAT[hardness] << (32 - n - ODDS_SHIFT), as an exact number (at most 2^25, at class 3 in a core; base odds 2^-(n + 6)). */
+export const thresholdOf = (n: number, hardness: number): number => HABITAT[hardness] * 2 ** (32 - n - ODDS_SHIFT)
 
 /** The largest threshold at class n: a roll at or above it has no resident at any hardness, and no K is computed (§3.3). */
 export const maxThreshold = (n: number): number => thresholdOf(n, 8)

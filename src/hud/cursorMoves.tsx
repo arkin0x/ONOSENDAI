@@ -9,10 +9,9 @@
  * arrows VIEW's fly buttons and WALK's forward wear (hud/ui/FlyArrows.tsx; arkinox, 2026-11-11), full size and with no
  * word on the face: the arrow says it, and FAR / NEAR stay in the title for a reader (arkinox, review, 2026-11-11).
  *
- * Laid out as the pad lays them out, three across: FAR, up, NEAR over left, down, right. NUDGE's pad in VIEW past the
- * tour swaps them (owner, 2026-12-11: "R and F should probably change to up and down icons, while the up and down icons
- * should change to the icons R and F are currently using. A little swap"): up, FAR, down over left, NEAR, right, the
- * icon going with its move and the key with the key (styles.css .touchpad--swap).
+ * Laid out as the pad lays them out, three across: FAR, up, NEAR over left, down, right, everywhere (owner, 2026-12-19:
+ * "i like the nudge and movement arrow pad when it was "forward up backward / left down right" in a 3x2 pad. lets
+ * change it back", undoing #1263's swap).
  */
 
 import type { ReactNode } from 'react'
@@ -56,11 +55,3 @@ export function cursorMoveKeys(hint: (letter: string, arrow: string) => string, 
  * cards' (hud/PlaceNudge.tsx) print the same.
  */
 export const VIEW_PAD_KEYS: Partial<Record<MoveName, string>> = { up: 'R', down: 'F', away: 'W', toward: 'S' }
-
-/** The six in NUDGE's places in VIEW past the tour (owner, 2026-12-11, the swap): up, FAR, down over left, NEAR, right. */
-const SWAPPED: readonly MoveName[] = ['up', 'away', 'down', 'left', 'toward', 'right']
-
-/** `keys` laid out as NUDGE's pad lays them out in VIEW past the tour (styles.css .touchpad--swap), for the MOVE card. */
-export function swappedMoveKeys(keys: readonly CursorMoveKey[]): CursorMoveKey[] {
-  return SWAPPED.map((cell) => keys.find((k) => k.cell === cell)).filter((k): k is CursorMoveKey => !!k)
-}

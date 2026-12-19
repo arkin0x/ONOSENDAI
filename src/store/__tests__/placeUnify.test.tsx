@@ -506,7 +506,7 @@ describe('4. NUDGE on the cards (hud/PlaceNudge.tsx)', () => {
     await goPad.unmount()
     const padGo = await mount(createElement(PlaceNudgePad, { inView: false }))
     const cls = padGo.all().find((h) => h.type === 'div')?.props.className as string
-    expect(cls).toContain('touchpad touchpad--mode-view touchpad--nudge touchpad--swap touchpad--place is-open')
+    expect(cls).toContain('touchpad touchpad--mode-view touchpad--nudge touchpad--place is-open')
     const keys = padGo.all().filter((h) => h.type === 'button').map((h) => String(h.props.className).match(/touchpad__(key--\w+|hub)/)?.[1])
     expect(keys).toHaveLength(12)
     expect(new Set(keys)).toEqual(new Set(['key--region', 'key--earth', 'key--cube', 'key--up', 'key--away', 'key--down', 'key--left', 'key--toward', 'key--right', 'key--zoomout', 'hub', 'key--zoomin']))

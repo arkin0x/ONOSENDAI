@@ -95,6 +95,8 @@ export interface CairnDeps {
   newKey: () => Uint8Array
   /** Every cairn for `url` on the canonical relay and the read relays, unchecked, and which the canonical relay sent. */
   findAny: (url: string) => Promise<{ events: NostrEvent[]; onCanonical: string[] }>
+  /** The event with this id on the canonical relay and the read relays, unchecked, and whether the canonical relay sent it. Read only. */
+  findById: (id: string) => Promise<{ events: NostrEvent[]; onCanonical: boolean }>
   /** Send it out: ok only once the canonical relay took it. */
   publish: (event: NostrEvent) => Promise<CairnSent>
   /** Milliseconds. */
@@ -206,6 +208,33 @@ export async function makeCairn(url: string, D: CairnDeps = deps): Promise<Known
     have = { event: have.event, published: true }
     remember(have, D)
     return have
+  } finally {
+    useCairns.setState({ busy: null })
+  }
+}
+
+/**
+ * Bring back the cairn `id` for `url`, one a saved place already names
+ * (lib/starred.ts `glyph`) that this device does not hold: asked of the
+ * relays by its id (LIVE only), read only, on connections that never sign
+ * in. Kept here when it is found, is that event, is a valid cairn for `url`
+ * and its signature holds. Nothing is ever signed or sent: a cairn that
+ * cannot be found is not replaced, so a place's glyphs never change.
+ */
+export async function recallCairn(url: string, id: string, D: CairnDeps = deps): Promise<KnownCairn | null> {
+  if (useCairns.getState().busy) return null
+  loadCairns(D)
+  const have = useCairns.getState().known[url]
+  if (have?.event.id === id) return have
+  if (!D.live()) return null
+  useCairns.setState({ busy: { url, step: 'checking' }, note: null })
+  try {
+    const any = await D.findById(id).catch(() => ({ events: [] as NostrEvent[], onCanonical: false }))
+    const ev = any.events.find((e) => e.id === id && e.kind === CAIRN_KIND && validateCairn(e).url === url && D.lookup.verify(e))
+    if (!ev) return null
+    const k = { event: ev, published: any.onCanonical }
+    remember(k, D)
+    return k
   } finally {
     useCairns.setState({ busy: null })
   }
@@ -339,6 +368,12 @@ const live: CairnDeps = {
     const shaped = (a: { events: unknown[] }): NostrEvent[] => a.events.filter(eventShaped)
     const canon = answers.find((a) => norm(a.url) === norm(CYBERSPACE_RELAY))
     return { events: answers.flatMap(shaped), onCanonical: canon ? shaped(canon).map((e) => e.id) : [] }
+  },
+  findById: async (id) => {
+    const answers = await anonAskEach([CYBERSPACE_RELAY, ...readRelaySet()], { kinds: [CAIRN_KIND], ids: [id] }, READ_MS)
+    const mine = (a: { events: unknown[] }): NostrEvent[] => a.events.filter(eventShaped).filter((e) => e.id === id)
+    const canon = answers.find((a) => norm(a.url) === norm(CYBERSPACE_RELAY))
+    return { events: answers.flatMap(mine), onCanonical: canon ? mine(canon).length > 0 : false }
   },
   publish: async (event) => {
     const sent = await anonPublish([CYBERSPACE_RELAY, ...relaySet()], event, PUBLISH_MS)

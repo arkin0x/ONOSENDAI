@@ -2,8 +2,11 @@
  * SavedChunks.tsx - SAVED: the chunks and the places you starred, one sheet
  * from either star (owner, 2026-12-03: "maybe it brings up the saved chunks
  * model and this model does double duty as a saved coordinate model as
- * well"). On top, SAVE THIS CHUNK and SAVE THIS COORD side by side for where
- * you are, and the two tabs, CHUNKS and PLACES; it opens on PLACES when you
+ * well"). On top, in a band of their own, SAVE THIS CHUNK and SAVE THIS COORD
+ * side by side for where you are; under it, apart, the two tabs, CHUNKS and
+ * PLACES, standing on the list they switch (owner, 2026-12-19: "the buttons
+ * and tabs in a quad layout just doesn't work in my brain"; the saves are
+ * blocks in a dark band, the tabs words on a rule, at the left). It opens on PLACES when you
  * are on a saved place, else on CHUNKS (terrain/savedChunksUi.ts). T opens
  * and closes it, as G + Space and MAIN's star do. PLACES and the two saves
  * are terrain/SavedPlaces.tsx. Below, CHUNKS:
@@ -27,7 +30,9 @@
  * actually looking"). The chunk being guided to wears a gold beacon; the
  * chunk you are in wears the gold outline (owner, 2026-12-03). A row just
  * removed stays where it was, as one line with UNDO, for a while. Each row
- * carries TARGET and VIEW on its right, in that order, the same two as in its
+ * carries TARGET, GLYPH and VIEW on its right, in that order (GLYPH shows and
+ * hides its six glyphs in a strip under the row, terrain/SavedGlyph.tsx; owner,
+ * 2026-12-19), TARGET and VIEW the same two as in its
  * view, with the same words and icons (owner, 2026-12-03; PLOT gone,
  * 2026-12-06: VIEW, then hold HOP HERE, is the way there; terrain/savedActs.ts
  * says what each does). On a phone they stand in a short row of their own
@@ -67,7 +72,7 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, Star, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, SquareAsterisk, Star, Trash2, Undo2, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
@@ -91,6 +96,7 @@ import { Swatch } from './Swatch'
 import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type SavedTab } from './savedChunksUi'
 import { PlacesList, SaveHere } from './SavedPlaces'
 import { useHere } from './savedHere'
+import { GlyphStrip, chunkGlyphUrl, closeGlyphs, pressGlyphChunk, useGlyph } from './SavedGlyph'
 import { viewThere } from './savedActs'
 import { useStarred } from '../store/useStarred'
 import { customModesApply } from '../store/modeOrder'
@@ -169,13 +175,16 @@ function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number }
 }
 
 /** One of SAVED's actions: on a row, a 44px column, its icon over its word (on a phone, a short share of a row under it, its icon beside its word); in a chunk's view, half the row. */
-function Act({ icon: Icon, word, label, title, row, on, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; onPress: () => void }): JSX.Element {
+function Act({ icon: Icon, word, label, title, row, on, kept, expanded, busy, disabled, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; kept?: boolean; expanded?: boolean; busy?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
   return (
     <button
       type="button"
-      className={`cham-btn saved-act ${row ? 'saved-act--row' : 'saved-act--main'}${on ? ' is-on' : ''}`}
+      className={`cham-btn saved-act ${row ? 'saved-act--row' : 'saved-act--main'}${on ? ' is-on' : ''}${kept ? ' is-kept' : ''}${busy ? ' is-busy' : ''}`}
       onClick={onPress}
-      aria-pressed={on === undefined ? undefined : on}
+      disabled={disabled}
+      aria-busy={busy || undefined}
+      aria-pressed={on === undefined || expanded !== undefined ? undefined : on}
+      aria-expanded={expanded}
       aria-label={label}
       title={title}
     >
@@ -194,12 +203,25 @@ export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; o
   return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title={`VIEW there, the cursor on it: hold HOP HERE or ${customModesApply() ? 'Space' : 'Enter'} to hop there`} />
 }
 
+/**
+ * GLYPH, the framed mark: shows and hides the row's six glyphs, in a strip under the row (terrain/SavedGlyph.tsx).
+ * With no cairn yet, the first press makes one. `kept`: the row has a cairn, so the mark is gold; `open`: its strip is
+ * shown, so the button wears the pressed look, as a lit TARGET does. It says which with aria-expanded and its label.
+ */
+export function GlyphAct({ name, kept, open, busy, disabled, onPress }: { name: string; kept: boolean; open: boolean; busy: boolean; disabled: boolean; onPress: () => void }): JSX.Element {
+  const label = open ? `Hide the glyphs for ${name}` : kept ? `Show the glyphs for ${name}` : `Make glyphs for ${name}`
+  return <Act icon={SquareAsterisk} word="GLYPH" row on={open} kept={kept} expanded={open} busy={busy} disabled={disabled} onPress={onPress} label={label} title="GLYPH: six glyphs that find this place again" />
+}
+
 function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; here: boolean; onOpen: () => void }): JSX.Element {
   const sw = rowSwatch(e)
   const guided = guide?.key === e.c
   const targeted = guided && guide.hud
+  // Its cairn: the /C/ link of its centre, in its plane (terrain/SavedGlyph.tsx).
+  const url = chunkGlyphUrl(e.c)
+  const glyph = useGlyph(url)
   return (
-    <li className="saved-item">
+    <li className={`saved-item${glyph.known && glyph.open ? ' has-glyph' : ''}`}>
       <button type="button" className={`saved-row${guided ? ' is-guided' : ''}${here ? ' is-here' : ''}`} onClick={onOpen} aria-label={`${chunkName(e)}: ${rowDistance(w)}. Open`}>
         <Chamfer size={44}>{sw ? <Swatch id={sw} size={30} /> : <ScrollText size={20} strokeWidth={1.75} aria-hidden />}</Chamfer>
         <span className="saved-row__text">
@@ -216,11 +238,14 @@ function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null;
           <span className="saved-row__dist">{rowDistance(w)}</span>
         </span>
       </button>
-      {/* TARGET and VIEW on the row itself, in that order, as in its view (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
-      <span className="saved-acts saved-acts--two">
+      {/* TARGET and VIEW on the row itself, in that order, as in its view (owner, 2026-12-03; PLOT gone, 2026-12-06);
+          GLYPH left of VIEW (owner, 2026-12-19). */}
+      <span className="saved-acts saved-acts--three">
         <TargetAct name={chunkName(e)} row on={!!targeted} onPress={() => setHudTarget(e.c, !targeted)} />
+        <GlyphAct name={chunkName(e)} kept={!!glyph.known} open={!!glyph.known && glyph.open} busy={glyph.busy} disabled={!url || (glyph.anyBusy && !glyph.open)} onPress={() => void pressGlyphChunk(e.c)} />
         <ViewAct name={chunkName(e)} row onPress={() => viewChunk(e)} />
       </span>
+      {glyph.known && glyph.open && <GlyphStrip id={glyph.known.event.id} local={!glyph.known.published} name={chunkName(e)} />}
     </li>
   )
 }
@@ -412,6 +437,8 @@ export function SavedChunks(): JSX.Element | null {
   // Open: read the other devices' list (never a write), at most once a minute.
   useEffect(() => { if (open) nudgeStarred('panel') }, [open])
   useEffect(() => { if (!open) setNaming(null) }, [open])
+  // Every row's glyphs are hidden again each time SAVED opens (owner, 2026-12-19).
+  useEffect(() => { closeGlyphs() }, [open])
   // UNDO goes once its time is up; the removal holds.
   useEffect(() => {
     if (!removed) return
@@ -453,8 +480,12 @@ export function SavedChunks(): JSX.Element | null {
           </div>
           {!viewed && (
             <div className="saved-top">
-              {/* SAVE THIS CHUNK and SAVE THIS COORD, side by side, for where you are (SavedPlaces.tsx). */}
-              <SaveHere onAdded={setNaming} />
+              {/* The saves in a band of their own at the top, apart from the tabs (owner, 2026-12-19: "make space in
+                  the top of this modal for the save buttons so they don't confuse my brain being right next to the
+                  tabs"). SAVE THIS CHUNK and SAVE THIS COORD, for where you are (SavedPlaces.tsx). */}
+              <div className="saved-band">
+                <SaveHere onAdded={setNaming} />
+              </div>
               <div className="saved-tabs" role="tablist" aria-label="Saved">
                 {tabBtn('chunks', 'CHUNKS', entries.length)}
                 {tabBtn('places', 'PLACES', places.length)}

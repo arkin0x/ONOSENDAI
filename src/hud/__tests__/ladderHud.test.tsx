@@ -246,7 +246,7 @@ describe('BADGES in the Bag', () => {
     expect(m.says(new Date(1_797_000_000 * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }))).toBe(true)
     // The earned row keeps both: its directions and its day.
     const earned = withClass(m, 'badges__row--earned')[0]!
-    expect(textOf(earned)).toContain('Survey a chunk in TERRAIN.')
+    expect(textOf(earned)).toContain('Survey a chunk.')
     expect(textOf(earned)).toContain('2026')
     expect(m.says('NEXT')).toBe(true)
     expect(m.says(`1 / ${LADDER_RUNGS.length}`)).toBe(true)

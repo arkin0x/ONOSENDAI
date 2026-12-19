@@ -94,7 +94,7 @@ export interface LadderRung {
 /** The ladder, in the order the NEXT chip walks it; each rung's picture is its pictogram (lib/ladder/badgeArt.ts), by id. */
 export const LADDER_RUNGS: readonly LadderRung[] = withArt([
   {
-    id: 'first-survey', title: 'FIRST SURVEY', goal: 'Survey a chunk in TERRAIN.',
+    id: 'first-survey', title: 'FIRST SURVEY', goal: 'Survey a chunk.',
     // A block collected counts too: the tutorial's survey is not in MINING's totals, and nothing is mined unsurveyed.
     trigger: { kind: 'any', of: [{ kind: 'stat', stat: 'surveys', min: 1 }, { kind: 'stat', stat: 'collected', min: 1 }] },
   },

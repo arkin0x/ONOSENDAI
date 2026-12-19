@@ -41,7 +41,7 @@ import { spriteView } from './Sprites'
 /** The most trails drawn at once. */
 export const MAX_TRAILS = 8
 /** A trail's light where the sprite is now, of its colour's own; it fades from there to TRAIL_FAINT of that at its oldest point. */
-export const TRAIL_LIGHT = 0.5
+export const TRAIL_LIGHT = 0.4
 export const TRAIL_FAINT = 0.06
 
 /** Segments one trail can take: its turns, the mark in front, and the glide in progress. */

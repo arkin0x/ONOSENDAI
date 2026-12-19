@@ -16429,6 +16429,10 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .codex__bar { flex: none; padding: 2px 0 6px; }
 .codex__section { min-width: 0; font-weight: 700; }
+/* Four sections on a phone: the buttons sit a little closer so the row still fits without scrolling. */
+@media (max-width: 420px) {
+  .codex__sections .codex__section { padding: 0 5px; gap: 4px; letter-spacing: 0.04em; }
+}
 .codex__scroll {
   flex: 1 1 auto;
   min-height: 0;

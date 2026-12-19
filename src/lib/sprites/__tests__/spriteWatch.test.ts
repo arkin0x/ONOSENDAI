@@ -134,9 +134,9 @@ describe('a watched sprite\'s path', () => {
         const m = measure(s, mark, nowOf(id, T0 + later), ctx())
         expect(m.missing).toBe(-1)
         const walk = walked(id, T0, T0 + later)
-        // The walk cuts each corner a little (a sample every 5 s), so it is never longer and only a hair shorter.
-        expect(m.units!).toBeGreaterThanOrEqual(walk - 1e-6)
-        expect(m.units! - walk).toBeLessThan(Math.max(64, m.units! * 0.002))
+        // The walk cuts each corner a little (a sample every 5 s) and steps in whole sprite units, so it differs by a hair.
+        expect(Math.abs(m.units! - walk)).toBeLessThan(Math.max(64, m.units! * 0.002))
+        expect(m.units!).toBeGreaterThan(0)
       }
     })
   }

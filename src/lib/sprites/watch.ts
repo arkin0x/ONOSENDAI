@@ -295,8 +295,8 @@ export function measure(s: Sprite, mark: WatchMark, now: PathNow, ctx: PathCtx, 
   return { mark: cur === m.upTo && m === mark ? mark : { ...m, upTo: cur, sum }, units: sum + dist(here, now.P), missing: -1 }
 }
 
-/** The most turns a trail draws: the most recent, about half a day of blocks. */
-export const TRAIL_TURNS = 72
+/** The most turns a trail draws: the most recent, about eight hours of blocks. */
+export const TRAIL_TURNS = 48
 
 /** A watched sprite's trail: its path's points up to the start of the glide it is in now. */
 export interface Trail {

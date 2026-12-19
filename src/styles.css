@@ -20740,6 +20740,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   padding: 8px 10px 10px;
   color: var(--fg); font-size: 11px;
 }
+/* With thumb buttons (a phone, a tablet), the card stands clear over the tools' PLACE (owner, 2026-12-19: "we need to
+   position that modal higher"): PLACE opens it under the finger, and its own PLACE stood right there. Its bottom is 8px
+   over PLACE's top (PLACE is the column's bottom row, 54px, at --tools-bottom), never lower than over the hotbar. Only
+   where the centred card reaches across to the column (up to 899px wide, held upright). On its side there is no room
+   over the column: the card keeps its height and ends 8px left of the column instead (the column is 62px wide, a JUMP
+   and DOWN width and 8px in from the right edge; 78px is that 8px, the column and the 8px gap), narrower to stay
+   centred (never under 240px), and moved left only where even that does not fit. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .wellplace { bottom: max(calc(var(--hotbar-bottom, 56px) + 64px), calc(var(--tools-bottom) + 54px + 8px)); }
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview .terraindock--touch) .wellplace {
+    --wellplace-w: max(240px, min(280px, 100vw - 2 * (var(--controls-right) + var(--walkside-width) + 78px)));
+    width: var(--wellplace-w);
+    left: max(calc(12px + var(--wellplace-w) / 2), min(50%, calc(100% - var(--controls-right) - var(--walkside-width) - 78px - var(--wellplace-w) / 2)));
+  }
+}
 .wellplace__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wellplace__title { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 700; letter-spacing: 0.12em; font-size: 11px; }
 .wellplace__row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2px; }

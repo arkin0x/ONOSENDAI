@@ -154,7 +154,7 @@ import { cloudKeyQuote, deployCeiling, deployRoute, localKeySeconds, needsAsk, r
 import { useEscape } from '../hooks/useEscape'
 import { donePlacing, useStash, type DoneTo } from './stash'
 import { useCover, type GuardFolds } from '../hooks/useCover'
-import { usePressGuard } from '../hooks/usePressGuard'
+import { useFreshPress } from '../hooks/usePressGuard'
 import { fitCause, fitHeight, fitHeightAll, outsideAt, reachGibsons, type FitPoint } from '../lib/deployFit'
 import { seedDraftHeight } from '../lib/seeds/plant'
 import { seedSnapOffered } from '../lib/seeds/orientation'
@@ -879,8 +879,11 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
 
   // A click goes only to what was pressed (hooks/usePressGuard.ts): a stepper
   // that moves the bar's layout under the finger never fires AUTO, SEAL IN
-  // ROOM or the scene behind with the same tap (owner, 2026-11-29).
-  usePressGuard('.deploybar', pending !== null)
+  // ROOM or the scene behind with the same tap (owner, 2026-11-29). Fresh:
+  // PLACE with a typed slot opens the cards over MAIN on its pointerdown
+  // (store/hotbarPlace.ts), so that finger's lift never presses a card's
+  // button either (owner, 2026-12-19).
+  useFreshPress('.deploybar', pending !== null)
 
   // Where DONE goes back to (hud/stash.ts `doneTo`), for its tooltip.
   const doneTo = useStash((s) => s.doneTo)

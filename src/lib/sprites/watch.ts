@@ -87,7 +87,23 @@ export function readSprites(raw: string | null): SpriteRecord {
   if (o.seen && typeof o.seen === 'object') {
     for (const [id, t] of Object.entries(o.seen as Record<string, unknown>)) if (ID.test(id) && whole(t) && t > 0) seen[id] = Math.floor(t)
   }
-  return { watched, seen }
+  return capped({ watched, seen })
+}
+
+/**
+ * A record within its limits, however it was stored (an older build, a hand, two tabs at once): the newest MAX_WATCHED
+ * watches, and of the seen the watched ones and then the newest, MAX_SEEN in all. The same object when it is within them.
+ */
+function capped(r: SpriteRecord): SpriteRecord {
+  let { watched, seen } = r
+  if (Object.keys(watched).length > MAX_WATCHED) {
+    watched = Object.fromEntries(Object.entries(watched).sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_WATCHED))
+  }
+  if (Object.keys(seen).length > MAX_SEEN) {
+    const order = Object.entries(seen).sort((a, b) => Number(!!watched[b[0]]) - Number(!!watched[a[0]]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
+    seen = Object.fromEntries(order.slice(0, MAX_SEEN))
+  }
+  return watched === r.watched && seen === r.seen ? r : { watched, seen }
 }
 
 /** A record as it is stored. */
@@ -246,7 +262,10 @@ export interface Measured {
   missing: number
 }
 
-/** The most turns one call sums: a reader back after a long while catches up over several calls. */
+/**
+ * The most turns one call sums when its caller sets no smaller number: a reader back after a long while catches up
+ * over several calls. The app's own reader (store/spriteWatch.ts) hands in a few at a time, under one budget a pass.
+ */
 export const MEASURE_TURNS = 256
 
 /**

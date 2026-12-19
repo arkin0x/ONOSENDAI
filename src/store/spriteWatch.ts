@@ -18,6 +18,14 @@
  * TRAVEL. How far each watched sprite has gone since its mark, and its trail, are worked out here in idle time, once a
  * second while something shows them (the card, the CODEX, the scene's trails) and never per frame: a few hashes per
  * sprite once its path is summed, since a mark keeps how far it was summed (lib/sprites/watch.ts measure).
+ *
+ * ONE BUDGET A PASS. A turn of a path is a hash or two (tens of microseconds), and a reader back after a month has
+ * thousands of them per watched sprite, so a pass never sums "every sprite a good way further": all the sprites share
+ * one budget, PASS_MS of the clock (less when the idle callback has less to give) and PASS_TURNS turns whatever the
+ * clock says, and the pass stops where that runs out. The next carries on from there, soon (CATCH_UP_MS) while any
+ * path is still behind. The open card's sprite comes first, then the CODEX's WATCHING rows in view, then the trails
+ * the scene draws, then the rest in turn. On the main thread on purpose: within the budget it is a few milliseconds
+ * of an idle callback, and the sprites worker would need the headers and a second copy of every mark.
  */
 
 import { create } from 'zustand'
@@ -35,6 +43,7 @@ import {
 } from '../lib/sprites/watch'
 import { onSpritesListed } from '../hud/spriteOffer'
 import { useCyberspace } from './useCyberspace'
+import { useTerrain } from './useTerrain'
 
 /** The record's prefix; the pubkey follows. */
 export const SPRITES_PREFIX = 'onosendai:sprites:'
@@ -54,17 +63,31 @@ export function spritesFor(pubkey: string): SpriteRecord {
 
 const me = (): string => useCyberspace.getState().identity.pubkey
 
-/** Change the record of the identity on screen, from what is stored now. */
-function change(fn: (r: SpriteRecord) => SpriteRecord): void {
+/** What is said, the app's own passing line (useTerrain's say), when the device will not keep a change. */
+export const NOT_KEPT = 'Could not save on this device.'
+
+/**
+ * Change the record of the identity on screen, from what is stored now. False when the device refused the write
+ * (storage full): then nothing changes, here or on screen, so the page never shows a watch that a reload would lose.
+ */
+function change(fn: (r: SpriteRecord) => SpriteRecord): boolean {
   const owner = me()
-  if (!owner) return
+  if (!owner) return false
   const stored = spritesFor(owner)
   const next = fn(stored)
+  let kept = true
   if (next !== stored) {
-    try { kvSet(SPRITES_PREFIX + owner, writeSprites(next)) } catch { /* refused: kept for this page */ }
+    try { kvSet(SPRITES_PREFIX + owner, writeSprites(next)) } catch { kept = false }
   }
   const was = useSpriteWatch.getState()
-  if (was.owner !== owner || next !== stored || was.record === NO_SPRITES) useSpriteWatch.setState({ owner, record: next })
+  const shown = kept ? next : stored
+  if (was.owner !== owner || shown !== was.record) useSpriteWatch.setState({ owner, record: shown })
+  return kept
+}
+
+/** A change the player asked for that was not kept: said once, quietly. */
+function notKept(): void {
+  try { useTerrain.getState().say(NOT_KEPT) } catch { /* nothing to say it with */ }
 }
 
 /** Read the identity on screen's record again (the app's start, another identity, another tab's change). */
@@ -77,13 +100,13 @@ export function loadSprites(): void {
 
 /** WATCH a sprite, from now: `now` is where it is and the block it follows, when its card knows. */
 export function watchSprite(id: string, now: { block: number; units: Units } | null, wallMs: number = Math.floor(worldNow() * 1000)): void {
-  change((r) => withWatch(r, id, newMark(wallMs, now)))
+  if (!change((r) => withWatch(r, id, newMark(wallMs, now)))) { notKept(); return }
   travel.delete(id)
   nudge()
 }
 
 export function unwatchSprite(id: string): void {
-  change((r) => withoutWatch(r, id))
+  if (!change((r) => withoutWatch(r, id))) { notKept(); return }
   travel.delete(id)
   if (trails.delete(id)) trailsDirty = true
   publish()
@@ -105,11 +128,14 @@ export const SEEN_CHECK_MS = 3000
 let listed: readonly Sprite[] = []
 let seenTimer: ReturnType<typeof setTimeout> | null = null
 
-/** An idle callback where there is one, the next task where there is not. */
-function later(fn: () => void): void {
-  const idle = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback
+/** What an idle callback is told: how long the browser has to give. */
+interface Idle { timeRemaining(): number; didTimeout?: boolean }
+
+/** An idle callback where there is one, the next task where there is not (then with nothing said of the time). */
+function later(fn: (idle?: Idle) => void): void {
+  const idle = (globalThis as { requestIdleCallback?: (cb: (d: Idle) => void, opts?: { timeout: number }) => number }).requestIdleCallback
   if (idle) idle(fn, { timeout: 1000 })
-  else setTimeout(fn, 0)
+  else setTimeout(() => fn(), 0)
 }
 
 /**
@@ -120,7 +146,7 @@ function later(fn: () => void): void {
 export function spritesDrawn(sprites: readonly Sprite[] | null): void {
   listed = sprites ?? []
   if (seenTimer !== null || listed.length === 0) return
-  seenTimer = setTimeout(() => { seenTimer = null; later(checkSeen) }, 0)
+  seenTimer = setTimeout(() => { seenTimer = null; later(() => checkSeen()) }, 0)
 }
 
 function checkSeen(): void {
@@ -135,14 +161,14 @@ function checkSeen(): void {
   const found: string[] = []
   if (c) {
     const wall = Math.floor(worldNow() * 1000)
-    for (const s of fresh.slice(0, 96)) {
+    for (const s of fresh.slice(0, 24)) {
       if (s.plane !== st.anchorPlane) continue
       const p = pathNow(s, wall, c)
       if (p && !isMissing(p) && sightCheck(s, p.P, st.anchor, st.anchorPlane).inSight) found.push(s.id)
     }
   }
   if (found.length > 0) noteSpritesSeen(found)
-  if (found.length < fresh.length && seenTimer === null) seenTimer = setTimeout(() => { seenTimer = null; later(checkSeen) }, SEEN_CHECK_MS)
+  if (found.length < fresh.length && seenTimer === null) seenTimer = setTimeout(() => { seenTimer = null; later(() => checkSeen()) }, SEEN_CHECK_MS)
 }
 
 // ---- travel and trails ---------------------------------------------------------------------
@@ -250,11 +276,57 @@ function publish(): void {
 
 const sameNow = (a: PathNow, b: PathNow): boolean => a.k === b.k && a.kLo === b.kLo && a.hold === b.hold && a.m0 === b.m0 && a.m1 === b.m1
 
+/** A pass's budget: at most this long by the clock, and this many turns summed whatever the clock says. */
+export const PASS_MS = 8
+export const PASS_TURNS = 160
+/** Turns summed between two looks at the clock. */
+const SLICE_TURNS = 4
+/** How soon the next pass comes while a path is still behind. */
+export const CATCH_UP_MS = 60
+
+/** What a pass may spend. `now` is a clock in ms (tests hand in their own). */
+export interface PassBudget { ms?: number; turns?: number; now?: () => number }
+
+/** What the last pass did: for the pump (is anything still behind?) and for tests. */
+export interface PassDone { turns: number; sprites: number; behind: boolean }
+let lastPass: PassDone = { turns: 0, sprites: 0, behind: false }
+export const lastSpritePass = (): PassDone => lastPass
+
+const clockNow = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/** The ids worked out first, by who asked: the open card's sprite, the CODEX's rows in view. */
+const first: Record<'card' | 'codex', readonly string[]> = { card: [], codex: [] }
+
+/** `who` shows these watched sprites now: their distances are worked out before the others' (none: no longer). */
+export function firstSpriteTravel(who: 'card' | 'codex', ids: readonly string[]): void {
+  first[who] = ids
+}
+
+/** Where the last pass stopped among the sprites nobody asked first, so each gets its turn. */
+let turnAt = 0
+
+/** The watched sprites a pass works on, in order: the card's, the rows in view, the scene's trails, then the rest from where the last pass stopped. */
+function passOrder(watched: Readonly<Record<string, unknown>>): string[] {
+  const out: string[] = []
+  const had = new Set<string>()
+  const add = (id: string): void => { if (watched[id] && !had.has(id)) { had.add(id); out.push(id) } }
+  for (const id of first.card) add(id)
+  for (const id of first.codex) add(id)
+  for (const id of trailIds) add(id)
+  if (showing > 0) {
+    const rest = Object.keys(watched).filter((id) => !had.has(id))
+    for (let i = 0; i < rest.length; i++) add(rest[(turnAt + i) % rest.length])
+  }
+  return out
+}
+
 /**
- * One pass: every watched sprite that is wanted has its path summed a little further and its travel told; those the
- * scene asked a trail of have it made again when their glide changed. `wallMs` for tests.
+ * One pass, within one budget for all the sprites: each wanted watched sprite, in order, has its path summed further
+ * a few turns at a time and its travel told, and those the scene asked a trail of have it made again when their glide
+ * changed, until the budget is spent. What is left is the next pass's. `wallMs` and `budget` for tests.
  */
-export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000)): void {
+export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000), budget: PassBudget = {}): void {
+  lastPass = { turns: 0, sprites: 0, behind: false }
   const owner = me()
   const have = useSpriteWatch.getState()
   if (!owner || have.owner !== owner) return
@@ -262,27 +334,54 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000))
   for (const id of [...travel.keys()]) if (!have.record.watched[id]) { travel.delete(id); if (trails.delete(id)) trailsDirty = true }
   for (const id of [...trails.keys()]) if (!trailIds.has(id)) { trails.delete(id); trailsDirty = true }
   if (!c) { publish(); return }
-  const ids = showing > 0 ? Object.keys(have.record.watched) : [...trailIds].filter((id) => have.record.watched[id])
+  const now = budget.now ?? clockNow
+  const until = now() + (budget.ms ?? PASS_MS)
+  let left = budget.turns ?? PASS_TURNS
+  const spent = (): boolean => left <= 0 || now() >= until
+  const ids = passOrder(have.record.watched)
+  const firsts = new Set([...first.card, ...first.codex, ...trailIds])
   let record = have.record
+  let behind = false
+  let done = 0
+  let rest = 0
   for (const id of ids) {
+    // The budget is spent: the others are the next pass's (the first of them always gets a look, so a pass moves on).
+    if (done > 0 && spent()) { behind = true; break }
+    done++
+    if (!firsts.has(id)) rest++
     const s = watchedSprite(id)
-    const mark = record.watched[id]
+    let mark = record.watched[id]
     if (!s || !mark) continue
-    const now = pathNow(s, wallMs, c)
-    if (isMissing(now)) { want(now.missing, c.clock); continue }
-    if (!now) continue
-    const m = measure(s, mark, now, c)
+    const at = pathNow(s, wallMs, c)
+    if (isMissing(at)) { want(at.missing, c.clock); continue }
+    if (!at) continue
+    // Its path, a few turns at a time, looking at the budget between.
+    let m = measure(s, mark, at, c, Math.min(SLICE_TURNS, Math.max(1, left)))
+    for (;;) {
+      const walked = m.mark !== mark
+      if (walked) { left -= SLICE_TURNS; lastPass.turns += SLICE_TURNS; record = withMark(record, id, m.mark); mark = m.mark }
+      if (m.units !== null || m.missing >= 0 || !walked || spent()) break
+      m = measure(s, mark, at, c, Math.min(SLICE_TURNS, Math.max(1, left)))
+    }
     if (m.missing >= 0) want(m.missing, c.clock)
-    if (m.mark !== mark) record = withMark(record, id, m.mark)
+    else if (m.units === null) behind = true
     travel.set(id, { gibsons: m.units === null ? null : gibsonsOf(m.units), block: m.mark.block })
     if (!trailIds.has(id) || m.mark.from === null) continue
     const had = trails.get(id)
-    if (had && sameNow(had.now, now) && had.from === m.mark.from) continue
-    const t = trailOf(s, m.mark, now, c)
+    if (had && sameNow(had.now, at) && had.from === m.mark.from) continue
+    // A trail is some dozens of turns of its own: made when there is budget left, else in the next pass.
+    if (spent()) { behind = true; continue }
+    const t = trailOf(s, m.mark, at, c)
     if (isMissing(t)) { want(t.missing, c.clock); continue }
-    trails.set(id, { sprite: s, trail: t, from: m.mark.from, now })
+    const cost = t ? t.points.length / 3 : 1
+    left -= cost
+    lastPass.turns += cost
+    trails.set(id, { sprite: s, trail: t, from: m.mark.from, now: at })
     trailsDirty = true
   }
+  turnAt += rest
+  lastPass.sprites = done
+  lastPass.behind = behind
   if (record !== have.record) {
     // Only the marks summed further are written, over the record as stored now (another tab's WATCH stays).
     const marks = record.watched
@@ -308,12 +407,25 @@ let queued = false
 
 function wanted(): boolean { return showing > 0 || trailIds.size > 0 }
 
+/** What a pass may spend of an idle callback: what the browser has left, never more than PASS_MS, and little when it only ran because it waited too long. */
+export function idleBudget(idle?: Idle): PassBudget {
+  if (!idle) return { ms: PASS_MS / 2 }
+  if (idle.didTimeout) return { ms: PASS_MS / 4 }
+  return { ms: Math.min(PASS_MS, Math.max(1, idle.timeRemaining())) }
+}
+
 function tick(): void {
   timer = null
   if (!wanted()) return
   if (!queued) {
     queued = true
-    later(() => { queued = false; if (wanted()) stepSpriteTravel() })
+    later((idle) => {
+      queued = false
+      if (!wanted()) return
+      stepSpriteTravel(undefined, idleBudget(idle))
+      // Still behind: the next pass soon, not a second from now.
+      if (lastPass.behind && wanted()) { if (timer !== null) clearTimeout(timer); timer = setTimeout(tick, CATCH_UP_MS) }
+    })
   }
   timer = setTimeout(tick, TRAVEL_MS)
 }
@@ -379,6 +491,10 @@ export function resetSpriteWatchForTest(): void {
   seenTimer = null
   queued = false
   listed = []
+  first.card = []
+  first.codex = []
+  turnAt = 0
+  lastPass = { turns: 0, sprites: 0, behind: false }
   wantedAt = -Infinity
   setSpriteWatchBlocks(null)
   useSpriteWatch.setState({ owner: '', record: NO_SPRITES })
@@ -387,5 +503,5 @@ export function resetSpriteWatchForTest(): void {
 
 // DEV window handle, the house pattern: a browser check watches a sprite or reads its travel by hand.
 if (import.meta.env.DEV && typeof window !== 'undefined') {
-  ;(window as unknown as { __spriteWatch?: unknown }).__spriteWatch = { watch: useSpriteWatch, travel: useSpriteTravel, trails: spriteTrails, watchSprite, unwatchSprite, noteSpritesSeen, step: stepSpriteTravel }
+  ;(window as unknown as { __spriteWatch?: unknown }).__spriteWatch = { watch: useSpriteWatch, travel: useSpriteTravel, trails: spriteTrails, watchSprite, unwatchSprite, noteSpritesSeen, step: stepSpriteTravel, lastPass: lastSpritePass }
 }

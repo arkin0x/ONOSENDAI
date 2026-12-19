@@ -14,12 +14,12 @@
  * heading and its count alone, as LANDFALLS before a first landfall.
  */
 
-import { memo, useEffect, useMemo } from 'react'
+import { memo, useEffect, useMemo, useRef } from 'react'
 import { heightWords } from '../lib/codex'
 import { spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
 import { spriteClassName, spriteFamilyName, spriteRangeWords } from '../lib/sprites/detail'
 import { useCyberspace } from '../store/useCyberspace'
-import { loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
+import { firstSpriteTravel, loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
 import { dateWords } from '../hud/MiningPanel'
 import { SpriteArt } from '../hud/SpriteArt'
 import { sinceWords, travelWords } from '../hud/spriteLook'
@@ -38,6 +38,21 @@ export function CodexSprites(): JSX.Element {
   useEffect(() => showSpriteTravel(), [])
   const mine = owner === me ? record : null
   const rows = useMemo(() => (mine ? watchRows(mine) : []), [mine])
+  // The rows in view have their distances worked out first (the list's own order where the browser cannot say).
+  const list = useRef<HTMLUListElement | null>(null)
+  const rowIds = rows.map((r) => r.id).join(',')
+  useEffect(() => {
+    const ids = rowIds ? rowIds.split(',') : []
+    const el = list.current
+    if (!el || typeof IntersectionObserver === 'undefined') { firstSpriteTravel('codex', ids); return () => firstSpriteTravel('codex', []) }
+    const inView = new Set<string>()
+    const seen = new IntersectionObserver((entries) => {
+      for (const e of entries) { const id = (e.target as HTMLElement).dataset.sprite; if (!id) continue; if (e.isIntersecting) inView.add(id); else inView.delete(id) }
+      firstSpriteTravel('codex', ids.filter((id) => inView.has(id)))
+    })
+    for (const li of Array.from(el.children)) seen.observe(li)
+    return () => { seen.disconnect(); firstSpriteTravel('codex', []) }
+  }, [rowIds])
   const groups = useMemo(() => spriteGroups(mine ?? { watched: {}, seen: {} }), [mine])
   return (
     <div className="codex__scroll codex__scroll--sprites">
@@ -48,7 +63,7 @@ export function CodexSprites(): JSX.Element {
           <span className="codex__count">{heightWords(rows.length)}</span>
         </h3>
         {rows.length > 0 && (
-          <ul className="codexwatch">
+          <ul className="codexwatch" ref={list}>
             {rows.map((r) => <WatchingRow key={r.id} row={r} travel={travel[r.id]} />)}
           </ul>
         )}
@@ -74,7 +89,7 @@ export function CodexSprites(): JSX.Element {
 function WatchingRow({ row, travel }: { row: WatchRow; travel: SpriteTravel | undefined }): JSX.Element {
   const s = row.sprite
   return (
-    <li className="codexwatch__row">
+    <li className="codexwatch__row" data-sprite={row.id}>
       <button type="button" className="codexwatch__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(row.id) }}>
         <SpriteArt sprite={s} watched />
         <span className="codexwatch__words">

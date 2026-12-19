@@ -20,7 +20,7 @@
  * visited, so it cannot depend on where you stand either.
  *
  * COST. A frame moves the last curve of each trail (TRAIL_STEPS points, to the sprite's own centre: the glide's few
- * integer operations, as the engine's), allocates nothing, and draws one line object. The buffer is written again
+ * integer operations, as the engine's), uploads those vertices alone, allocates nothing, and draws one line object. The buffer is written again
  * only when a trail or the view changes.
  *
  * Its own component and file, beside scene/Sprites.tsx and reading nothing of its drawing: mounted with it (the
@@ -36,6 +36,7 @@ import { LAG } from '../lib/sprites/constants'
 import type { SpriteView } from '../lib/sprites/engine'
 import { ease } from '../lib/sprites/fixed'
 import { glideF } from '../lib/sprites/motion'
+import { viewBoxes } from '../lib/sprites/near'
 import type { Sprite } from '../lib/sprites/resident'
 import { TRAIL_TURNS } from '../lib/sprites/watch'
 import { worldNow } from '../lib/worldClock'
@@ -68,11 +69,23 @@ const noRaycast = (): void => {}
  * least a quarter of the view's width), and its home region meeting the view's box, half the width each way.
  */
 export function trailInView(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
-  if (s.plane !== view.plane || 2 ** s.n * 4 < view.width) return false
-  const r = BigInt(Math.ceil(view.width / 2))
+  return spriteDrawnIn(s, view)
+}
+
+/**
+ * THE ONE RULE, whether the sprite field draws a sprite in a view: read from the field's own boxes (lib/sprites/near.ts
+ * viewBoxes, what the engine lists its residents from), never restated here, so a trail is shown exactly when its
+ * sprite is. When the field's reach or zoom rule changes, this is the one place to follow it.
+ */
+export function spriteDrawnIn(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
+  if (s.plane !== view.plane) return false
   const side = 1n << BigInt(s.n)
-  const meets = (b: bigint, c: bigint): boolean => b <= c + r && b + side > c - r
-  return meets(s.bx, view.at.x) && meets(s.by, view.at.y) && meets(s.bz, view.at.z)
+  for (const b of viewBoxes(view.at, view.width)) {
+    if (b.n !== s.n) continue
+    const inside = (v: bigint, lo: bigint, count: number): boolean => v >= lo && v < lo + BigInt(count) * side
+    return inside(s.bx, b.x0, b.nx) && inside(s.by, b.y0, b.ny) && inside(s.bz, b.z0, b.nz)
+  }
+  return false
 }
 
 /** The watched sprites to draw trails of in a view: those in its range, the newest watches first, at most MAX_TRAILS. */
@@ -265,6 +278,7 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     heads.current = w.heads
     frame.current = f
     geometry.setDrawRange(0, w.count)
+    position.clearUpdateRanges()
     position.needsUpdate = true
     colour.needsUpdate = true
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,7 +291,12 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const position = geometry.getAttribute('position') as BufferAttribute
     const array = position.array as Float32Array
     const s = Math.floor(worldNow() * 1000) - 1000 * LAG
-    for (const h of list) writeHead(array, h, headAt(h, s), f)
+    // Only the last curves go to the GPU: each head's own few vertices, never the whole buffer.
+    position.clearUpdateRanges()
+    for (const h of list) {
+      writeHead(array, h, headAt(h, s), f)
+      position.addUpdateRange(h.vertex * 3, TRAIL_STEPS * 2 * 3)
+    }
     position.needsUpdate = true
   })
 

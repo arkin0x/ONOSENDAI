@@ -34,7 +34,7 @@ import type { Position } from '../lib/space'
 import { shortHex } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
 import { MAX_WATCHED } from '../lib/sprites/watch'
-import { noteSpritesSeen, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
+import { firstSpriteTravel, noteSpritesSeen, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
@@ -62,7 +62,7 @@ export function awayWords(d: SpriteDetail, yourPlane: 0 | 1): string {
   if (!d.away) return 'Not known yet'
   // A sprite opened from the CODEX can be most of cyberspace away: past a million gibsons the count would not fit the
   // row, so it is said as every other distance in the app is (sno-core formatDistance: "1.2 km").
-  const far = d.away.gibsons >= FAR_GIBSONS ? formatDistance(d.away.gibsons) : gibsons(d.away.gibsons)
+  const far = d.away.gibsons >= FAR_GIBSONS ? formatDistance(d.away.gibsons).replace(/^\d{4,}(?=[.\s])/, (n) => Number(n).toLocaleString('en-US')) : gibsons(d.away.gibsons)
   return `${far} from you${d.away.inSight ? ', in sight' : ''}`
 }
 
@@ -125,7 +125,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView, watch }:
                 <button type="button" className={`spritecard__view spritecard__watch chamfered${watch.on ? ' is-on' : ''}`} aria-pressed={watch.on} disabled={!watch.on && !watch.room} onClick={watch.toggle}>
                   <Binoculars size={13} strokeWidth={2.25} aria-hidden />{watch.on ? 'UNWATCH' : 'WATCH'}
                 </button>
-                <div className="spritecard__travel" role="status">
+                <div className="spritecard__travel">
                   {watch.on && (
                     <>
                       <span className="spritecard__travel-label">Traveled</span>
@@ -189,10 +189,13 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
   useEscape('modal', true, closeSpriteCard)
   // A card opened is a sprite seen; and while it is open a watched sprite's travel is kept fresh.
   useEffect(() => { noteSpritesSeen([id]) }, [id])
+  // Its own sprite's distance is worked out first.
   useEffect(() => showSpriteTravel(), [])
+  useEffect(() => { firstSpriteTravel('card', [id]); return () => firstSpriteTravel('card', []) }, [id])
   const me = useCyberspace((s) => s.identity.pubkey)
   const mark = useSpriteWatch((s) => (s.owner === me ? s.record.watched[id] : undefined))
-  const room = useSpriteWatch((s) => s.owner === me && Object.keys(s.record.watched).length < MAX_WATCHED)
+  // Logged out there is nowhere to keep a watch: the button is dimmed, as when the list is full.
+  const room = useSpriteWatch((s) => me !== '' && s.owner === me && Object.keys(s.record.watched).length < MAX_WATCHED)
   const travel = useSpriteTravel((s) => s.byId[id])
   // An id that names no sprite (never from a tap): nothing to show.
   useEffect(() => { if (!detail) closeSpriteCard() }, [detail])

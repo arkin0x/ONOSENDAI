@@ -72,6 +72,7 @@ import type { Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { TapOccluder } from './TapOccluder'
 import { tapClaimNearer } from './TapTarget'
+import { spriteTakesPress } from './sprites/spriteTap'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
 import { SwarmFx } from './SwarmFx'
@@ -882,11 +883,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       return raycast([from.x - 0.5, from.y - 0.5, from.z - 0.5], [toward.x, toward.y, toward.z], CURSOR_REACH, aimTest(cellReaders(s).blockAt))
     }
     // Whether a shard (any tap target) stands nearer along the ray than `distance` blocks (a hit's face, the ghost): the nearest thing wins, so a tap there is the shard's, never the block's behind it (TapOccluder.tsx).
-    const shardInFront = (distance: number): boolean => {
-      // `aim` left the ray and the field's frame: the point, back in render space.
-      point.copy(toward).normalize().multiplyScalar(distance).add(from).applyMatrix4(f.matrix)
-      return tapClaimNearer(ray, state.internal.interaction as Object3D[], point.distanceTo(ray.ray.origin))
-    }
+    // `aim` left the ray and the field's frame: how far along the ray, in render space, a point `distance` blocks along it is.
+    const renderDistance = (distance: number): number => point.copy(toward).normalize().multiplyScalar(distance).add(from).applyMatrix4(f.matrix).distanceTo(ray.ray.origin)
+    const shardInFront = (distance: number): boolean => tapClaimNearer(ray, state.internal.interaction as Object3D[], renderDistance(distance))
     // With no block in reach along the ray `aim` just cast, the ghost at arm's length, while a block is in hand (lib/terrain/airPlace.ts).
     const airDistance = useAirPlace.getState().distance
     terrainCursor.hit = aim(terrainInput.hover)
@@ -907,6 +906,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       // One ray for the press: a shard in front takes the tap (R3F's click) and the block behind stays, or the ghost's cell stays open.
       if (hit && shardInFront(hit.distance)) hit = null
       if (air && shardInFront(airDistance)) air = null
+      // A sprite's light in front of the block has a real tap on it, and the block stays (sprites/spriteTap.ts). Only a
+      // tap made at a place on the screen: Q, E, the captured mouse's press and the outline above never ask the sprites.
+      if (hit && act.kind === 'mine' && spriteTakesPress(act.at, ray, state.internal.interaction as Object3D[], renderDistance(hit.distance))) hit = null
       // A prize toy in front takes the tap: its card opens (scene/PrizeToys.tsx), and the block behind stays.
       if (act.at === null) aim(null)
       // As far as the block hit, or the ghost: the nearest thing takes the press.

@@ -27,7 +27,7 @@ export { homeAt, stepDigest, targetAt, targetWork, findGlide, positionAt, sprite
 export { classesForWidth, viewWidth, viewBoxes, sightBoxes, regionBox, residentsIn, type RegionBox } from './near'
 export { sightCheck, withinSight, spritesInSight, type SightedSprite } from './sight'
 export { SpriteEngine, type SpriteBlocks, type SpriteFrame, type SpriteView } from './engine'
-export { spriteDetail, spriteFamilyName, spriteShortName, spriteClassName, spriteRangeWords, spriteGroundName, type SpriteDetail, type SpriteDetailCtx, type SpriteFrom, type SpriteNow, type SpriteHome, type SpriteAway, type SpriteStep } from './detail'
+export { spriteDetail, spriteFamilyName, spriteClassName, spriteRangeWords, spriteGroundName, type SpriteDetail, type SpriteDetailCtx, type SpriteFrom, type SpriteNow, type SpriteHome, type SpriteAway, type SpriteStep } from './detail'
 
 /** The page's own block data (blocks.ts), one for the engine and for a sprite's card. */
 let blocks: SpriteBlocks | null = null

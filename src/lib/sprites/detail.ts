@@ -141,9 +141,6 @@ const GROUND_NAME: readonly string[] = ['ordinary ground', 'ordinary ground', 'o
 /** The family's name (§3.5): Drifter, Nebula flock, Core sprite. */
 export const spriteFamilyName = (family: SpriteFamily): string => FAMILY_NAME[family]
 
-/** A sprite in three words or fewer, for a chip: Drifter sprite, Nebula sprite, Core sprite. */
-export const spriteShortName = (family: SpriteFamily): string => (family === 'drifter' ? 'Drifter sprite' : family === 'nebula' ? 'Nebula sprite' : 'Core sprite')
-
 /** The class's name, from the DECK's own words (§1, §3.1): a homebody keeps to its cube, a legend crosses 1,024 chunks. */
 export function spriteClassName(n: number): string {
   if (n <= CLASS_MIN) return 'Homebody'

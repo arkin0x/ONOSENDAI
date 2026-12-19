@@ -62,6 +62,7 @@ import {
 } from '../lib/hyperspace/earthDots'
 import { blockedNearer } from './TapOccluder'
 import type { TapJudge } from './TapTarget'
+import { SPRITE_TAP } from './sprites/spriteTap'
 import { useStopMarks } from '../store/useStopMarks'
 import { drawnSet, hashHeight, projectedPopulation, sampleThreshold } from '../lib/hyperspace/sample'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
@@ -215,20 +216,27 @@ const claimAt = new Vector3()
 
 /**
  * Whether a star, a coin or a message (a tap target that opens something: one with no `aimAt`, ViewTapLayer
- * opensUnder) would take this tap too, so a dot under the same finger leaves it to that (owner, 2026-12-10). R3F's
+ * opensUnder) would take this tap too, so a dot under the same finger leaves it to that (owner, 2026-12-10). Never a
+ * sprite: it is the last in line, and a dot under the same tap has it (sprites/spriteTap.ts SPRITE_TAP). R3F's
  * `intersections` hold everything under the tap; a target counts where it claims the tap (its own judge), in front of
  * any blocks, and not behind the planet, whose own hit, drawn on its back faces, would come after it.
  */
 export function opensUnderTap(intersections: ReadonlyArray<Intersection>, ray: Ray, earth: Globe | null): boolean {
   for (const i of intersections) {
     const judge = i.object.userData?.tapJudge as TapJudge | undefined
-    if (!judge || i.object.userData.aimAt) continue
+    if (!judge || i.object.userData.aimAt || i.object.userData.tapPriority === SPRITE_TAP) continue
     const claim = judge(ray, i.distance)
     if (!claim || blockedNearer(intersections, claim.distance)) continue
     if (earth && hiddenBy(earth, ray.origin, ray.at(claim.distance, claimAt))) continue
     return true
   }
   return false
+}
+
+/** Whether a point `distance` along a tap's ray is behind the planet or under its ground: what stands there is not seen (a sprite's light, sprites/spriteTap.ts). */
+export function behindEarth(ray: Ray, distance: number): boolean {
+  const earth = earthNow()
+  return earth !== null && hiddenBy(earth, ray.origin, ray.at(distance, claimAt))
 }
 
 /** Whether the line from the eye `o` to `p` passes inside the globe (a hair under its radius, so a dot on the near crust stays seen). */

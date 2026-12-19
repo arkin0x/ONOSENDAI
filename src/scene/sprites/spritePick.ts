@@ -18,11 +18,23 @@
 /** How near a light a tap must land, in CSS pixels beyond the light itself: a fingertip, and a mouse's smaller one. */
 export const PICK_PAD_TOUCH = 22
 export const PICK_PAD_MOUSE = 14
+/**
+ * In MAIN a tap is mining: a sprite takes one only when the tap is on the light itself, a smaller allowance and no
+ * more of its halo than HALO_MAX_MAIN pixels (sprites/spriteTap.ts).
+ */
+export const PICK_PAD_MAIN_TOUCH = 10
+export const PICK_PAD_MAIN_MOUSE = 5
+export const PICK_HALO_MAX_MAIN = 6
 /** How much of a light's own halo counts as the light, and the most that adds, in pixels. */
 export const PICK_HALO_SHARE = 0.5
 export const PICK_HALO_MAX = 18
-/** Nearer the eye than this a light has gone out (spriteLights NEAR_FADE) and takes no tap. */
-export const PICK_NEAR = 0.15
+/**
+ * Nearer the eye than this a light is going out and takes no tap. World (render) units along the tap's ray, the units
+ * the shader's own depth is in (spriteLights NEAR_FADE: out at 0.15 of a unit of view depth, whole at 0.6; a light's
+ * distance along the ray is never less than its view depth). Inside that fade, where the light still shows a quarter
+ * of itself: at the fade's own start it would be a tap on nothing seen.
+ */
+export const PICK_NEAR = 0.3
 
 /** The light a tap is on: its instance, how far along the ray it lies (world units), and how many pixels off the tap. */
 export interface LightPick {
@@ -42,12 +54,13 @@ export const newLightPick = (): LightPick => ({ instance: -1, distance: 0, px: 0
  * - `m`: the matrix that takes the field's cells to the world (the lights mesh's matrixWorld elements);
  * - `o`, `d`: the tap's ray in the world, `d` of length one;
  * - `pxPerUnit`: CSS pixels a world unit covers at a depth of one;
- * - `pad`: the allowance (PICK_PAD_TOUCH or PICK_PAD_MOUSE).
+ * - `pad`: the allowance (PICK_PAD_TOUCH or PICK_PAD_MOUSE);
+ * - `haloMax`: the most of its halo that counts, in pixels.
  */
 export function pickLight(
   head: ArrayLike<number>, look: ArrayLike<number>, n: number, m: ArrayLike<number>,
   ox: number, oy: number, oz: number, dx: number, dy: number, dz: number,
-  pxPerUnit: number, pad: number, out: LightPick,
+  pxPerUnit: number, pad: number, out: LightPick, haloMax: number = PICK_HALO_MAX,
 ): boolean {
   out.instance = -1
   out.distance = 0
@@ -65,7 +78,7 @@ export function pickLight(
     const off = Math.sqrt(Math.max(0, wx * wx + wy * wy + wz * wz - t * t))
     const perPx = pxPerUnit / t
     const px = off * perPx
-    const reach = pad + Math.min(PICK_HALO_MAX, look[k * 4 + 3] * scale * perPx * PICK_HALO_SHARE)
+    const reach = pad + Math.min(haloMax, look[k * 4 + 3] * scale * perPx * PICK_HALO_SHARE)
     if (px > reach) continue
     // The nearest on screen; of two as near, the one in front.
     if (px < out.px || (px === out.px && t < out.distance)) { out.instance = k; out.distance = t; out.px = px }

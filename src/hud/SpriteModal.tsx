@@ -87,7 +87,6 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView }: { deta
             <div><dt>Now</dt><dd>{d.now ? place(d.now.at) : 'Not known yet'}</dd></div>
             <div><dt>Distance</dt><dd>{awayWords(d, yourPlane)}</dd></div>
             <div><dt>Block</dt><dd>{d.now ? `${d.now.state === 'hold' ? 'Resting' : 'Gliding'}, following block ${num(d.now.block)}` : 'Not known yet'}</dd></div>
-            <div><dt>Born</dt><dd>Never. It has always lived here.</dd></div>
             <div><dt>Id</dt><dd><CopyValue className="spritecard__copy" value={d.id} shown={shortHex(d.id, 8, 10)} /></dd></div>
           </dl>
           {/* Two answers, a pair of half-width buttons as every card's (owner taste, 2026-11-15). */}
@@ -99,7 +98,7 @@ export function SpriteCardView({ detail: d, yourPlane, onClose, onView }: { deta
           <details className="spritecard__made">
             <summary><ChevronRight className="spritecard__chev" size={13} strokeWidth={2.5} aria-hidden />HOW IT IS MADE</summary>
             <p>
-              Its home is a cube of cyberspace {gibsons(d.range)} wide. Every cube that size rolls once, for all time, to see if a sprite lives there.
+              Its home is a region of cyberspace {gibsons(d.range)} wide. Every region that size rolls once, for all time, to see if a sprite lives there.
               This one rolled {num(d.ground.roll)} and needed less than {num(d.ground.threshold)}: a 1 in {num(d.ground.oneIn)} chance.
             </p>
             <p>

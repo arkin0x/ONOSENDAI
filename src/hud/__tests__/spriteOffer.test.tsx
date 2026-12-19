@@ -40,7 +40,7 @@ import { clearSpriteOffer, closeSpriteCard, installSpriteOfferTaps, offerSprite,
 import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
 import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale } from '../SpriteModal'
 import { spriteCss, spriteSideName } from '../spriteLook'
-import { spriteDetail, spriteDetailNow, spriteOfId } from '../../lib/sprites'
+import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
 import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { escapeTop, modalUp, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -94,7 +94,7 @@ describe('a tap on a sprite', () => {
     offerSprite(A)
     await settled()
     expect(lines().length).toBe(1)
-    expect(textOf(lines()[0])).toContain('Open drifter sprite')
+    expect(textOf(lines()[0])).toContain('Open drifter')
     clearSpriteOffer()
     await settled()
     expect(lines().length).toBe(0)
@@ -123,7 +123,7 @@ describe('the chip', () => {
     const [chip] = m.all().filter((h) => h.type === 'button')
     expect(String(chip.props.className).split(' ')).toEqual(expect.arrayContaining(['statchip', 'statchip--offer', 'chamfered']))
     expect(chip.props['aria-keyshortcuts']).toBe(SHARD_OFFER_KEY)
-    expect(textOf(chip)).toBe('Open drifter spriteY')
+    expect(textOf(chip)).toBe('Open drifterY')
     const dot = m.all().find((h) => h.props.className === 'spritedot')!
     expect((dot.props.style as Record<string, string>)['--sprite']).toBe(spriteCss(A.side, A.hardness, A.hue))
     const key = m.all().find((h) => String(h.props.className ?? '').includes('statchip__key'))!
@@ -135,7 +135,7 @@ describe('the chip', () => {
   it('its tap opens the card, and the chip goes', async () => {
     offerSprite(A)
     const m = await mount(createElement(SpriteOfferChip))
-    await m.press('Open drifter sprite')
+    await m.press('Open drifter')
     expect(useSpriteOffer.getState().offer).toBeNull()
     expect(useSpriteCard.getState().id).toBe(A.id)
     expect(m.all().length).toBe(0)
@@ -153,9 +153,19 @@ describe('the chip', () => {
     await m.unmount()
   })
 
-  it('names each family', () => {
+  it("names each family as its card's title does", async () => {
     expect(openOfferedSprite()).toBe(false)
-    for (const v of V.sprites) expect(['Drifter sprite', 'Nebula sprite', 'Core sprite']).toContain(({ drifter: 'Drifter sprite', nebula: 'Nebula sprite', core: 'Core sprite' } as const)[offerOf(v.id).family])
+    const said: string[] = []
+    for (const family of ['drifter', 'nebula', 'core'] as const) {
+      offerSprite({ ...A, family })
+      const m = await mount(createElement(SpriteOfferChip))
+      const [chip] = m.all().filter((h) => h.type === 'button')
+      expect(chip.props['aria-label']).toBe(`Open ${spriteFamilyName(family).toLowerCase()}`)
+      said.push(String(chip.props['aria-label']))
+      await m.unmount()
+      clearSpriteOffer()
+    }
+    expect(said).toEqual(['Open drifter', 'Open nebula flock', 'Open core sprite'])
   })
 })
 
@@ -303,7 +313,6 @@ describe('the card', () => {
       Now: '67, 3, 5',
       Distance: '0 gibsons from you, in sight',
       Block: 'Gliding, following block 970,520',
-      Born: 'Never. It has always lived here.',
       // Short, and the whole id is what a tap copies.
       Id: '00000000…00200000:3',
     })
@@ -372,7 +381,7 @@ describe('the card', () => {
     const d = spriteDetail(DRIFTER, you, { ...ctx, clock: null })!
     const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
     const rows = rowsOf(m.all(), 'spritecard__rows')
-    expect(Object.keys(rows)).toEqual(['Kind', 'Range', 'Lights', 'Color', 'Home', 'Now', 'Distance', 'Block', 'Born', 'Id'])
+    expect(Object.keys(rows)).toEqual(['Kind', 'Range', 'Lights', 'Color', 'Home', 'Now', 'Distance', 'Block', 'Id'])
     expect([rows.Now, rows.Distance, rows.Block]).toEqual(['Not known yet', 'Not known yet', 'Not known yet'])
     expect(m.buttons('VIEW').map((b) => b.props.disabled)).toEqual([undefined, true])
     await m.unmount()

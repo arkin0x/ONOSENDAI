@@ -8,7 +8,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import { describe, expect, it } from 'vitest'
 import { HABITAT } from '../constants'
-import { spriteClassName, spriteDetail, spriteFamilyName, spriteGroundName, spriteRangeWords, spriteShortName, type SpriteDetailCtx } from '../detail'
+import { spriteClassName, spriteDetail, spriteFamilyName, spriteGroundName, spriteRangeWords, type SpriteDetailCtx } from '../detail'
 import { spriteOfId } from '../id'
 import { homeAt, positionAt, targetWork } from '../motion'
 import { rhoOf } from '../resident'
@@ -136,7 +136,6 @@ describe('spriteDetail: what it will not say', () => {
 describe('the words', () => {
   it('families, as the DECK names them, and short for a chip', () => {
     expect((['drifter', 'nebula', 'core'] as const).map(spriteFamilyName)).toEqual(['Drifter', 'Nebula flock', 'Core sprite'])
-    expect((['drifter', 'nebula', 'core'] as const).map(spriteShortName)).toEqual(['Drifter sprite', 'Nebula sprite', 'Core sprite'])
   })
 
   it('classes: a homebody keeps to its cube, a legend crosses 1,024 chunks', () => {

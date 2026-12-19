@@ -45,7 +45,7 @@ export function CairnRow({ coordHex }: { coordHex: string }): JSX.Element {
   }
   const step = busy && busy.url === url ? STEP_WORD[busy.step] : null
   const hex = known ? known.event.id.slice(0, 12) : ''
-  const label = copied === 'hex' ? 'copied' : copied === 'link' ? 'link copied' : 'cairn'
+  const label = copied === 'hex' ? 'copied' : copied === 'link' ? 'link copied' : 'coord glyph'
 
   return (
     <div className="hash cairnrow">

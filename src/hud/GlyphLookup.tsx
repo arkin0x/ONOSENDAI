@@ -143,7 +143,7 @@ export function GlyphLookup(): JSX.Element {
   return (
     <div className="viewat__recent glyphlookup" id={GLYPH_LOOKUP_ID}>
       <button className="viewat__toggle" onClick={() => setLookupOpen(!open)} aria-expanded={open}>
-        GLYPHS <span className="viewat__caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
+        FIND COORD BY GLYPH <span className="viewat__caret" aria-hidden="true">{open ? '▴' : '▾'}</span>
       </button>
       {open && (
         <div className="glyphlookup__body">
@@ -232,7 +232,7 @@ export function GlyphLookup(): JSX.Element {
           <Explanation>
             <p>
               A cairn is a nostr event, kind 1738, that holds one link. The first 6 bytes of its id, drawn as 6
-              GlyphByte glyphs, are enough to find it again. CAIRN in this panel puts the place you are looking at
+              GlyphByte glyphs, are enough to find it again. COORD GLYPH in this panel puts the place you are looking at
               into one.
             </p>
             <p>

@@ -55,6 +55,8 @@ export function resetWellHold(): void {
   b.grounded = false
   b.onCore = false
   b.core = -1
+  b.contact.fill(0)
+  b.sliding = false
   wellView.turned = false
   wellView.up[0] = 0; wellView.up[1] = 1; wellView.up[2] = 0
 }

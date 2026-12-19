@@ -283,6 +283,55 @@ describe('gravity off escapes (§8.12.7)', () => {
   })
 })
 
+describe('static grip on blocks (owner, 2026-12-19: "under a certain threshold I shouldn\'t be moving because I\'m standing solid on ground")', () => {
+  /** One 1-core well (radius 32) `dx` gibsons along +X from the start, level with the walker, applied at once. */
+  function wellBeside(dx: number, strength = 1): Position {
+    const at = { x: start.x + BigInt(dx), y: start.y, z: start.z }
+    expect(sameRoom(at, start)).toBe(true)
+    wellField.set([{ key: 'w', at, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength }], clock, true)
+    return at
+  }
+  /** Where the walker's feet are, gibsons from the start: its gibson and the point in it. */
+  const feet = (): V3 => {
+    const r = rel(start)
+    const f = fluidState().frac
+    return [r[0] + f.x, r[1] + f.y, r[2] + f.z]
+  }
+
+  it('standing on the floor half the radius out from a 1x well: held, not moved along the floor at all over 10 s', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellBeside(16)
+    frames(250)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.grounded).toBe(true)
+    // Not even while settling onto the floor as the well takes hold: never a hair along it.
+    expect(Math.abs(feet()[0])).toBeLessThan(1e-9)
+    const was = feet()
+    for (let t = 0; t < 10_000; t += 250) {
+      frames(250)
+      expect(Math.abs(feet()[0])).toBeLessThan(1e-9)
+      expect(Math.abs(feet()[2])).toBeLessThan(1e-9)
+    }
+    expect(wellWalker.grounded).toBe(true)
+    expect(wellWalker.sliding).toBe(false)
+    expect(rel(start)).toEqual([0, 0, 0])
+    const now = feet()
+    for (let i = 0; i < 3; i++) expect(Math.abs(now[i] - was[i])).toBeLessThan(1e-9)
+  })
+
+  it('standing on the floor 0.15 of the radius out: pulled to the core', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    walk(true)
+    wellBeside(5)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    // At the core: about a core radius (1) from its centre, 5 gibsons along +X.
+    expect(feet()[0]).toBeGreaterThan(3.5)
+    expect(rel(start)[0]).toBeGreaterThanOrEqual(3)
+  })
+})
+
 import { footstepDue, readFootstepFrame, resetFootsteps } from '../footsteps'
 import { fluidFeetFalling } from '../walkFluid'
 import { DOUBLE_JUMP_SPEED } from '../walkGravity'

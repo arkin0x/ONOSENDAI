@@ -27,6 +27,7 @@ import { isAuroraPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize,
 import { flareModel } from '../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../lib/blueprint/podModel'
+import { auroraModelNow, useAuroraModel } from '../lib/aurora/auroraModel'
 import { fromPayload } from 'sno-core/shards'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, usePrizePick } from '../store/usePrizePick'
@@ -144,6 +145,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
   if (isPodPrize(toy.prize)) return podModelNow()
+  if (isAuroraPrize(toy.prize)) return auroraModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -160,7 +162,9 @@ export function PrizeCard(): JSX.Element | null {
   const quarry = useQuarryModel(!!toy && isQuarryPrize(toy.prize))
   // The Swarm Pod's Hex Hive the same way (podModel.ts).
   const pod = usePodModel(!!toy && isPodPrize(toy.prize))
-  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, pod])
+  // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
+  const aurora = useAuroraModel(!!toy && isAuroraPrize(toy.prize))
+  const shard = useMemo(() => (toy ? prizeModel(toy) : null), [toy, quarry, pod, aurora])
   if (!toy) return null
   return (
     <Stacked>
@@ -192,6 +196,8 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
   useQuarryModel(open && here.some((t) => isQuarryPrize(t.prize)))
   // And the Swarm Pod's.
   usePodModel(open && here.some((t) => isPodPrize(t.prize)))
+  // And the Aurora's.
+  useAuroraModel(open && here.some((t) => isAuroraPrize(t.prize)))
   if (!open) return null
   return (
     <Stacked>

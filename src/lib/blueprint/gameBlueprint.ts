@@ -186,8 +186,10 @@ export const AURORA_FOUND = 'You found the Aurora blueprint'
 export const AURORA_GIFT: GameGift = {
   cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you are in, in a colour you pick.',
   recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
-  types: AURORA_TYPES, found: AURORA_FOUND,
-  // Its crystal, the prize toy and the stone in the world (lib/aurora/auroraModel.ts), as the pod's card shows the Hex Hive.
+  // The Sky Projector (owner, 2026-12-18), the prize toy and the machine in the room (lib/aurora/auroraModel.ts), as
+  // the pod's card shows the Hex Hive: a card granted before it, drawn with the crystal at 1_795_000_000, is made
+  // again once with the projector's pictures.
+  types: AURORA_TYPES, found: AURORA_FOUND, lookAt: 1_795_000_005,
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 

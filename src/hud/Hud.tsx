@@ -12,6 +12,10 @@ import { geocode } from '../lib/geocode'
 import { canonicalViewAt, forgetView, parseViewAt, readRecentViews, rememberView, RECENT_VIEWS_EVENT, RECENT_VIEWS_SHOWN, saveRecentViews, type RecentView, type ViewTarget } from '../lib/viewAt'
 import { coordLink, placeHex, typedCoordRoute } from '../lib/coordRoute'
 import { openCoordLink } from '../store/useCoordRoute'
+import { parseGlyphHex } from '../lib/cairn'
+import { openGlyphLookup } from '../store/useCairns'
+import { CairnRow } from './CairnRow'
+import { GlyphLookup } from './GlyphLookup'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
 import { sectorTag, terrainK, xyzToSectorId, type Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
@@ -333,6 +337,13 @@ export function ViewAtPanel(): JSX.Element {
     const typed = text.trim()
     const target = parseViewAt(typed, lookedPlane)
     if (target) { setViewBad(false); look(typed, target); return }
+    // A cairn's /G/ link, or G/ and its hex: GLYPHS below looks it up
+    // (hud/GlyphLookup.tsx). Bare hex stays a /C/ region, as before.
+    if (/^([a-z][a-z0-9+.-]*:\/\/[^/\s]+)?\/?g\//i.test(typed)) {
+      const glyphs = parseGlyphHex(typed)
+      if (glyphs) { setViewBad(false); setViewNote(null); openGlyphLookup(glyphs); return }
+      setViewBad(true); setViewNote('A /G/ link is 6 to 32 bytes, as 12 to 64 hex characters.'); return
+    }
     // A /C/ link, or its hex: a region opens as the link does, the address
     // and all (openCoordLink); a whole coordinate is the point, as typed hex is.
     // A link that names no coordinate is refused here, never sent to the lookup.
@@ -379,6 +390,8 @@ export function ViewAtPanel(): JSX.Element {
         <PlaneTag plane={plane} />
       </header>
       <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
+      {/* The place's link in a cairn, as 6 glyphs (hud/CairnRow.tsx). */}
+      <CairnRow coordHex={coordHex} />
 
       {/* The free view: look at any place without walking there. Three axis
           values, or a coordinate as the tags carry it; the cursor comes along,
@@ -413,6 +426,8 @@ export function ViewAtPanel(): JSX.Element {
           </button>
         </form>
         {viewNote && <p className="notice">{viewNote}</p>}
+        {/* Six glyphs to the cairns that start with them (hud/GlyphLookup.tsx). */}
+        <GlyphLookup />
         {recent.length > 0 && (
           <div className="viewat__recent">
             <button className="viewat__toggle" onClick={() => setRecentOpen((o) => !o)} aria-expanded={recentOpen}>

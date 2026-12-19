@@ -38,6 +38,7 @@ import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
+import { startGlyphRoute } from './store/useCairns'
 import { watchPortals } from './store/usePortals'
 import { PortalChip } from './hud/PortalChip'
 import { DemoCoach } from './hud/DemoCoach'
@@ -205,6 +206,9 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
+  // GLYPHS (store/useCairns.ts); the address goes back to the root.
+  useEffect(() => { startGlyphRoute() }, [])
   // onosendai.tech/demo (or /demo/<step>): the guided tour (store/useDemo.ts).
   useEffect(() => {
     const step = parseDemoRoute(window.location.pathname)

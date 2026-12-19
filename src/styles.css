@@ -19905,6 +19905,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .saved-acts { display: grid; grid-template-columns: 44px; gap: 4px; align-items: center; }
 .saved-acts--two { grid-template-columns: 44px 44px; }
 .saved-acts--three { grid-template-columns: 44px 44px 44px; }
+/* GLYPH on a row that has a cairn, its strip hidden: the mark and its line in gold, the fill at rest. Shown, it is
+   .is-on, the pressed look a lit TARGET has. */
+.saved-act.is-kept:not(.is-on) { --cham-line: rgba(255, 207, 74, 0.6); color: var(--sv-gold); }
 /* GLYPH while its cairn is being found or made: the mark breathes, nothing moves. */
 .saved-act.is-busy > svg { animation: saved-busy 900ms ease-in-out infinite alternate; }
 @keyframes saved-busy { from { opacity: 1; } to { opacity: 0.25; } }
@@ -19928,7 +19931,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   --chamfer-tl: 0px;
   --border-c: rgba(211, 154, 60, 0.28);
 }
-.saved-glyph__row { position: relative; flex: none; display: flex; flex-direction: column; gap: 3px; }
+/* The glyphs and their bytes: one button, a tap copies their /G/ link. Its line under the glyphs keeps its height
+   whether it holds the bytes or, for a moment, "link copied". */
+.saved-glyph__row { position: relative; flex: none; display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; color: inherit; font: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
+.saved-glyph__row:disabled { cursor: default; }
+.saved-glyph__row:not(:disabled):hover code, .saved-glyph__row:focus-visible code { color: var(--sv-gold); }
+.saved-glyph__row:focus-visible { outline: 1px solid var(--sv-gold); outline-offset: 3px; }
+.saved-glyph__copied { padding-left: 10px; font-size: 10px; line-height: 11px; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; color: var(--sv-gold); }
 .saved-glyph__bytes { position: relative; display: block; height: 11px; }
 .saved-glyph__bytes code { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; line-height: 11px; letter-spacing: 0.04em; color: var(--sv-ink); }
 .saved-glyph__local { flex: none; padding: 2px 4px; letter-spacing: 0.1em; color: var(--sv-dim); border-color: rgba(244, 230, 204, 0.4); }

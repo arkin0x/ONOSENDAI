@@ -34,11 +34,15 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
+// The clipboard: what a tap on the glyphs puts there.
+const copiedTexts: string[] = []
+vi.mock('../../lib/copyText', () => ({ copyText: async (t: string) => { copiedTexts.push(t); return true } }))
+
 import { createElement } from 'react'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { SavedChunks } from '../SavedChunks'
-import { chunkGlyphUrl, placeGlyphUrl } from '../SavedGlyph'
+import { chunkGlyphUrl, closeGlyphs, placeGlyphUrl } from '../SavedGlyph'
 import { closeSavedChunks, openSaved } from '../savedChunksUi'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useStarred } from '../../store/useStarred'
@@ -113,6 +117,8 @@ function world(opts: { live?: boolean; onRelays?: NostrEvent[]; offCanonical?: b
 let signer: ReturnType<typeof vi.fn>
 beforeEach(() => {
   resetCairns()
+  closeGlyphs()
+  copiedTexts.length = 0
   resetStarredChunks()
   setStarredDeps({ self: () => ME, live: () => false, storage: null, prefs: null })
   useStarred.setState({ places: [], removed: null, selected: null })
@@ -208,8 +214,9 @@ describe('a saved place\'s row', () => {
         const acts = under(item).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
         expect(acts.map((h) => textOf(h))).toEqual(['GLYPH', 'VIEW'])
         expect(label(acts[0])).toMatch(/^Make glyphs for /)
-        // Not a switch: no pressed state, lit or not.
+        // It shows and hides its strip: aria-expanded says which, never aria-pressed.
         expect(acts[0].props['aria-pressed']).toBeUndefined()
+        expect(acts[0].props['aria-expanded']).toBe(false)
       }
       expect(find(m, 'saved-glyph')).toEqual([])
     } finally { await m.unmount() }
@@ -242,18 +249,50 @@ describe('GLYPH on a saved place', () => {
       expect(under(strips[0]).filter((h) => h.type === 'code').map(textOf)).toEqual(older.id.slice(0, 12).match(/../g))
       expect(under(strips[0]).filter((h) => h.type === 'svg' && has(h, 'glyphrow'))).toHaveLength(1)
       expect(textOf(strips[0])).not.toContain('LOCAL')
-      const save = under(strips[0]).filter((h) => h.type === 'button')
-      expect(save.map(label)).toEqual(['Download a picture of the glyphs for Old rig'])
-      expect(cls(under(save[0]).find((h) => h.type === 'svg')!)).toContain('lucide-download')
-      // GLYPH is lit, still left of VIEW; pressed again it asks nothing and changes nothing.
-      const acts = under(find(m, 'has-glyph')[0]).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
-      expect(acts.map(label)).toEqual(['Glyphs for Old rig', 'View Old rig'])
-      expect(acts[0].props['aria-pressed']).toBeUndefined()
-      expect(has(acts[0], 'is-on')).toBe(true)
-      expect(save[0].props.disabled).toBe(false)
-      await tap(m, /^Glyphs for Old rig$/)
+      const [copy, save] = under(strips[0]).filter((h) => h.type === 'button')
+      expect([copy, save].map(label)).toEqual(['Copy the link to the glyphs for Old rig', 'Download a picture of the glyphs for Old rig'])
+      expect(cls(under(save).find((h) => h.type === 'svg')!)).toContain('lucide-download')
+      expect(save.props.disabled).toBe(false)
+      // GLYPH, still left of VIEW, wears the pressed look while its strip is shown.
+      const acts = (): Host[] => under(find(m, 'saved-item').find((i) => textOf(i).includes('Old rig'))!).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
+      expect(acts().map(label)).toEqual(['Hide the glyphs for Old rig', 'View Old rig'])
+      expect(acts()[0].props['aria-expanded']).toBe(true)
+      expect(has(acts()[0], 'is-on')).toBe(true)
+      // A tap on the glyphs copies the /G/ link on the canonical site; the bytes' line says so, then the bytes are back.
+      expect(copy.props.disabled).toBe(false)
+      ;(copy.props.onClick as () => void)()
+      await settled(20)
+      expect(copiedTexts).toEqual([`https://www.onosendai.tech/G/${older.id.slice(0, 12)}`])
+      expect(textOf(find(m, 'saved-glyph')[0])).toContain('link copied')
+      expect(under(find(m, 'saved-glyph')[0]).filter((h) => h.type === 'code')).toEqual([])
+      await new Promise((r) => setTimeout(r, 1300))
+      expect(textOf(find(m, 'saved-glyph')[0])).not.toContain('link copied')
+      expect(under(find(m, 'saved-glyph')[0]).filter((h) => h.type === 'code')).toHaveLength(6)
+      // GLYPH again hides the strip and keeps the cairn: gold, not pressed, and no relay is asked.
+      await tap(m, /^Hide the glyphs for Old rig$/)
+      expect(find(m, 'saved-glyph')).toEqual([])
+      expect(find(m, 'has-glyph')).toEqual([])
+      expect(useStarred.getState().places[0].glyph).toBe(older.id)
+      expect(acts().map(label)).toEqual(['Show the glyphs for Old rig', 'View Old rig'])
+      expect(acts()[0].props['aria-expanded']).toBe(false)
+      expect(has(acts()[0], 'is-on')).toBe(false)
+      expect(has(acts()[0], 'is-kept')).toBe(true)
+      // And again shows the same cairn: nothing looked for, nothing signed, nothing sent.
+      await tap(m, /^Show the glyphs for Old rig$/)
+      expect(label(find(m, 'saved-glyph')[0])).toBe(`Glyphs for Old rig: ${older.id.slice(0, 12)}`)
       expect(w.findAny).toHaveBeenCalledTimes(1)
+      expect(w.findById).not.toHaveBeenCalled()
+      expect(w.keys).toBe(0)
       expect(w.publish).not.toHaveBeenCalled()
+      expect(signer).not.toHaveBeenCalled()
+      expect(useStarred.getState().places[0].glyph).toBe(older.id)
+      // Shut and opened again, SAVED starts with every strip hidden; the cairn is still the place's.
+      closeSavedChunks()
+      await settled()
+      openSaved('places')
+      await settled()
+      expect(find(m, 'saved-glyph')).toEqual([])
+      expect(acts().map(label)).toEqual(['Show the glyphs for Old rig', 'View Old rig'])
       expect(useStarred.getState().places[0].glyph).toBe(older.id)
     } finally { await m.unmount() }
   })
@@ -298,15 +337,21 @@ describe('GLYPH on a saved place', () => {
       expect(id).toMatch(/^[0-9a-f]{64}$/)
       expect(textOf(find(m, 'saved-glyph')[0])).toContain('LOCAL')
       // While LOCAL the picture, which prints the /G/ link, is not offered: the link would find nothing.
-      const save = (): Host => under(find(m, 'saved-glyph')[0]).find((h) => h.type === 'button')!
+      const save = (): Host => under(find(m, 'saved-glyph')[0]).filter((h) => h.type === 'button')[1]
+      const copy = (): Host => under(find(m, 'saved-glyph')[0]).filter((h) => h.type === 'button')[0]
       expect(save().props.disabled).toBe(true)
+      expect(copy().props.disabled).toBe(true)
       w.live.on = true
-      await tap(m, /^Glyphs for Old rig$/)
+      // Hiding sends nothing; showing it again sends the cairn it holds unsent.
+      await tap(m, /^Hide the glyphs for Old rig$/)
+      expect(w.publish).not.toHaveBeenCalled()
+      await tap(m, /^Show the glyphs for Old rig$/)
       expect(w.published.map((e) => e.id)).toEqual([id])
       expect(w.keys).toBe(1)
       expect(useStarred.getState().places[0].glyph).toBe(id)
       expect(textOf(find(m, 'saved-glyph')[0])).not.toContain('LOCAL')
       expect(save().props.disabled).toBe(false)
+      expect(copy().props.disabled).toBe(false)
       expect(signer).not.toHaveBeenCalled()
     } finally { await m.unmount() }
   })
@@ -320,14 +365,17 @@ describe('GLYPH on a saved place', () => {
       twoPlaces()
       const mine = madeBefore(placeGlyphUrl(useStarred.getState().places[0])!, 1_700_000_000)
       naming(mine)
-      world()
+      world({ live: false })
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
+        // Hidden until GLYPH is pressed, as every strip is when SAVED opens.
+        expect(find(m, 'saved-glyph')).toEqual([])
+        await tap(m, /^Show the glyphs for Old rig$/)
         const [strip] = find(m, 'saved-glyph')
         expect(under(strip).filter((h) => h.type === 'code').map(textOf).join('')).toBe(mine.id.slice(0, 12))
         expect(textOf(strip)).toContain('LOCAL')
-        expect(under(strip).find((h) => h.type === 'button')!.props.disabled).toBe(true)
+        expect(under(strip).filter((h) => h.type === 'button').map((h) => h.props.disabled)).toEqual([true, true])
       } finally { await m.unmount() }
     })
 
@@ -342,7 +390,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
-        await tap(m, /^Glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
         expect(w.findById).toHaveBeenCalledWith(mine.id)
         expect(w.findAny).not.toHaveBeenCalled()
         expect(w.keys).toBe(0)
@@ -352,7 +400,12 @@ describe('GLYPH on a saved place', () => {
         expect(useCairns.getState().known[url]).toMatchObject({ event: { id: mine.id }, published: true })
         const [strip] = find(m, 'saved-glyph')
         expect(textOf(strip)).not.toContain('LOCAL')
-        expect(under(strip).find((h) => h.type === 'button')!.props.disabled).toBe(false)
+        expect(under(strip).filter((h) => h.type === 'button').map((h) => h.props.disabled)).toEqual([false, false])
+        // Hidden and shown again, now that this device holds it: no relay is asked a second time.
+        await tap(m, /^Hide the glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
+        expect(w.findById).toHaveBeenCalledTimes(1)
+        expect(w.publish).not.toHaveBeenCalled()
       } finally { await m.unmount() }
     })
 
@@ -364,7 +417,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
-        await tap(m, /^Glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
         expect(w.keys).toBe(0)
         expect(w.published.map((e) => e.id)).toEqual([mine.id])
         expect(useStarred.getState().places[0].glyph).toBe(mine.id)
@@ -382,7 +435,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
-        await tap(m, /^Glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
         expect(w.findById).toHaveBeenCalledTimes(1)
         expect(w.findAny).not.toHaveBeenCalled()
         expect(w.keys).toBe(0)
@@ -408,7 +461,7 @@ describe('GLYPH on a saved place', () => {
         openSaved('places')
         const m = await mount(createElement(SavedChunks))
         try {
-          await tap(m, /^Glyphs for Old rig$/)
+          await tap(m, /^Show the glyphs for Old rig$/)
           expect(useCairns.getState().known[url]).toBeUndefined()
           expect(w.keys).toBe(0)
           expect(w.publish).not.toHaveBeenCalled()
@@ -425,7 +478,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
-        await tap(m, /^Glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
         expect(w.findById).not.toHaveBeenCalled()
         expect(w.keys).toBe(0)
         expect(useStarred.getState().places[0].glyph).toBe(mine.id)
@@ -443,7 +496,7 @@ describe('GLYPH on a saved place', () => {
       openSaved('places')
       const m = await mount(createElement(SavedChunks))
       try {
-        await tap(m, /^Glyphs for Old rig$/)
+        await tap(m, /^Show the glyphs for Old rig$/)
         expect(useStarred.getState().places[0].glyph).toBe(mine.id)
         expect(w.keys).toBe(0)
         expect(w.publish).not.toHaveBeenCalled()
@@ -506,6 +559,18 @@ describe('a glyph for a saved chunk', () => {
       expect(under(strip).filter((h) => h.type === 'code').map(textOf).join('')).toBe(w.published[0].id.slice(0, 12))
       expect(has(acts()[1], 'is-on')).toBe(true)
       expect(acts()[1].props['aria-pressed']).toBeUndefined()
+      // A tap on its glyphs copies their /G/ link; GLYPH hides them, and shows the same cairn again without another.
+      ;(under(strip).find((h) => h.type === 'button')!.props.onClick as () => void)()
+      await settled(20)
+      expect(copiedTexts).toEqual([`https://www.onosendai.tech/G/${w.published[0].id.slice(0, 12)}`])
+      await tap(m, /^Hide the glyphs for /)
+      expect(find(m, 'saved-glyph')).toEqual([])
+      expect(has(acts()[1], 'is-kept')).toBe(true)
+      await tap(m, /^Show the glyphs for /)
+      expect(label(find(m, 'saved-glyph')[0])).toContain(w.published[0].id.slice(0, 12))
+      expect(w.keys).toBe(1)
+      expect(w.published).toHaveLength(1)
+      expect(w.findAny).toHaveBeenCalledTimes(1)
     } finally { await m.unmount() }
   })
 

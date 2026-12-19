@@ -60,7 +60,7 @@ import { useCairns, type KnownCairn } from '../../store/useCairns'
 import { cairnTemplate } from '../../lib/cairn'
 import { CARD_H, CARD_W, glyphCardName } from '../../lib/glyphCard'
 import type { NostrEvent } from '../../lib/events'
-import { chunkGlyphUrl, placeGlyphUrl } from '../SavedGlyph'
+import { chunkGlyphUrl, placeGlyphUrl, setGlyphOpen } from '../SavedGlyph'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
@@ -166,6 +166,8 @@ beforeAll(async () => {
   known[chunkGlyphUrl(at(9, 0, 13))!] = cairnFor(chunkGlyphUrl(at(9, 0, 13))!, 1, true)
   known[chunkGlyphUrl(at(-12, 0, 11))!] = cairnFor(chunkGlyphUrl(at(-12, 0, 11))!, 2, false)
   useCairns.setState({ known, loaded: true })
+  // Their strips shown, as after GLYPH is pressed (hidden when SAVED opens).
+  for (const url of Object.keys(known)) setGlyphOpen(url, true)
   openSaved('chunks')
   chunks = renderToString(createElement(SavedChunks))
   // PLACES: where you stand, two more (one nicknamed), one just removed; then the same with one being renamed. A minute
@@ -184,6 +186,7 @@ beforeAll(async () => {
   for (const [p, n, published] of [[named, 3, true], [first, 4, false]] as const) {
     const k = cairnFor(placeGlyphUrl(p)!, n, published)
     known[placeGlyphUrl(p)!] = k
+    setGlyphOpen(placeGlyphUrl(p)!, true)
     s.setGlyph(p, k.event.id)
     if (published) sampleId = k.event.id
   }

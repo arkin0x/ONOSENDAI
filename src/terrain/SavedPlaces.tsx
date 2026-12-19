@@ -25,7 +25,9 @@
  * outline. Two actions on the right, GLYPH then VIEW. GLYPH (owner, 2026-12-19;
  * terrain/SavedGlyph.tsx) finds or makes the place's cairn, signed by a key of
  * its own and never by you, keeps it with the place, and shows its six glyphs
- * in a strip under the row with a picture to download. VIEW (owner, 2026-12-03; PLOT gone,
+ * in a strip under the row (a tap on them copies their /G/ link) with a
+ * picture to download; pressed again it hides the strip, and later shows the
+ * same cairn again, never a new one. VIEW (owner, 2026-12-03; PLOT gone,
  * 2026-12-06: "Pressing the view button is what I wanted anyway and all you
  * have to do is hold hop to get there"; terrain/savedActs.ts): VIEW there, at
  * the zoom it was starred at, the cursor on it and HOP HERE ready (from MAIN,
@@ -55,7 +57,7 @@ import { showSavedTab } from './savedChunksUi'
 import { viewThere } from './savedActs'
 import { hereOf, useHere } from './savedHere'
 import { Arrow, GlyphAct, ViewAct, rowDistance } from './SavedChunks'
-import { GlyphStrip, glyphPlace, placeGlyphUrl, useGlyph } from './SavedGlyph'
+import { GlyphStrip, placeGlyphUrl, pressGlyphPlace, useGlyph } from './SavedGlyph'
 
 type Head = { x: bigint; y: bigint; z: bigint }
 
@@ -152,8 +154,10 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
   const glyph = useGlyph(url)
   // The cairn kept with the place; LOCAL unless this device holds that very event and knows the canonical relay has it.
   const local = !!p.glyph && !(glyph.known?.event.id === p.glyph && glyph.known.published)
+  // GLYPH shows and hides the strip; the cairn stays the place's either way.
+  const shown = !!p.glyph && glyph.open
   return (
-    <li className={`saved-item${p.glyph ? ' has-glyph' : ''}`}>
+    <li className={`saved-item${shown ? ' has-glyph' : ''}`}>
       <button type="button" className={`saved-row saved-row--place${here ? ' is-here' : ''}`} onClick={onRename} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
         <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
         <span className="saved-row__text">
@@ -170,10 +174,10 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
       </button>
       {/* GLYPH, then VIEW as on a chunk's row (owner, 2026-12-19: "a GLYPH button left of the VIEW button"). */}
       <span className="saved-acts saved-acts--two">
-        <GlyphAct name={name} on={!!p.glyph} busy={glyph.busy} disabled={glyph.anyBusy || !url} onPress={onGlyph} />
+        <GlyphAct name={name} kept={!!p.glyph} open={shown} busy={glyph.busy} disabled={!url || (glyph.anyBusy && !glyph.open)} onPress={onGlyph} />
         <ViewAct name={name} row onPress={onView} />
       </span>
-      {p.glyph && <GlyphStrip id={p.glyph} local={local} name={name} />}
+      {shown && p.glyph && <GlyphStrip id={p.glyph} local={local} name={name} />}
     </li>
   )
 }
@@ -264,7 +268,7 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
             when={starredWhen(p.at, now)}
             onRename={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }}
             onView={() => { settleNaming(); goToPlace(p) }}
-            onGlyph={() => { settleNaming(); void glyphPlace(p) }}
+            onGlyph={() => { settleNaming(); void pressGlyphPlace(p) }}
           />
         )
       })}

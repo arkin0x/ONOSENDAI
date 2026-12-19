@@ -73,8 +73,9 @@ export async function anonAsk(url: string, filter: Filter, ms: number, signal?: 
           oninvalidevent: (ev: unknown) => { got.push(ev) },
           oneose: () => end('answered'),
           onclose: (reason: string) => end('refused', reason),
-          // nostr-tools' own EOSE deadline would pass for an answer: this one's timer ends it first.
-          eoseTimeout: ms + 60_000,
+          // nostr-tools' own EOSE deadline would pass for an answer: this one's timer ends it first. Only a second
+          // later, because closing the subscription does not clear nostr-tools' timer (or the events it holds).
+          eoseTimeout: ms + 1000,
         })
       }, (err: unknown) => end('refused', String(err)))
     })

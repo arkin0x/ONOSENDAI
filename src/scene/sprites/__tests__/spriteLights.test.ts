@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { HalfFloatType, UnsignedByteType } from 'three'
+import { Color, HalfFloatType, MaxEquation, UnsignedByteType } from 'three'
+import { BG } from '../../../lib/palette'
 import { BLOOM_BLIND_ALPHA } from '../../nebulaDraw'
 import { nebulaColour } from '../../nebulaPuffs'
 import {
-  BLOOM_FROM, BLOOM_MARK, COMPOSITE_FLOOR, COMPOSITE_FRAGMENT, glowRadius, HALO, haloRadius, haloShare, HUE_TIERS, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, PALE_A, PALE_B,
+  BLOOM_FROM, BLOOM_MARK, COMPOSITE_FLOOR, COMPOSITE_FRAGMENT, CORE_LIFT_MAX, coreAt, FADE_ROOM, haloAt, LIGHT_MOST, PASS_FADE, passFade, SOFT_KNEE_SHARE, SOFT_POWER, softSize, SPREAD_MAX, glowRadius, HALO, haloRadius, haloShare, HUE_TIERS, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, PALE_A, PALE_B,
   PALE_LIGHT, SPRITE_FRAGMENT, SPRITE_VERTEX, spriteColour, spriteGeometry, spritesDirect, spriteTier, TAIL_FROM, TAIL_FULL, TAIL_MAX,
 } from '../spriteLights'
 
@@ -65,17 +66,17 @@ describe('the lights\' size', () => {
     for (const n of [5, 8, 13, 21]) expect(haloShare(n)).toBeCloseTo(Math.sqrt(3 / n), 9)
     expect(21 * haloShare(21)).toBeCloseTo(Math.sqrt(63), 9)
     // The core is not shared: the stars stay stars.
-    expect(SPRITE_FRAGMENT).toContain('core = exp(-dh * dh / 0.012);')
+    expect(SPRITE_FRAGMENT).toContain('core = exp(-dh * dh / (0.012 * tight)) * lift;')
   })
 
-  it('the budget: 48 sprites and 256 lights, and room for both', () => {
-    expect([MAX_SPRITES, MAX_LIGHTS, MAX_INSTANCES]).toEqual([48, 256, 304])
+  it('the budget: 48 sprites and 256 lights, and room for both and for what is fading out', () => {
+    expect([MAX_SPRITES, MAX_LIGHTS, FADE_ROOM, MAX_INSTANCES]).toEqual([48, 256, 96, 400])
     const g = spriteGeometry()
     expect(g.instanceCount).toBe(0)
-    expect((g.getAttribute('aHead').array as Float32Array).length).toBe(304 * 3)
-    expect((g.getAttribute('aTail').array as Float32Array).length).toBe(304 * 4)
-    expect((g.getAttribute('aLook').array as Float32Array).length).toBe(304 * 4)
-    expect((g.getAttribute('aSeed').array as Float32Array).length).toBe(304 * 2)
+    expect((g.getAttribute('aHead').array as Float32Array).length).toBe(400 * 3)
+    expect((g.getAttribute('aTail').array as Float32Array).length).toBe(400 * 4)
+    expect((g.getAttribute('aLook').array as Float32Array).length).toBe(400 * 4)
+    expect((g.getAttribute('aSeed').array as Float32Array).length).toBe(400 * 2)
     g.dispose()
   })
 })
@@ -86,11 +87,11 @@ describe('the shaders', () => {
     expect(COMPOSITE_FRAGMENT).toContain(`gl_FragColor = vec4(shown, 0.0002 + ${BLOOM_MARK} * step(${BLOOM_FROM.toFixed(2)}, m));`)
     expect(COMPOSITE_FRAGMENT).not.toMatch(/gl_FragColor = vec4\(shown, 0\.0\)/)
     // Straight into the frame, the same two.
-    expect(SPRITE_FRAGMENT).toContain(`? 0.0002 + ${BLOOM_MARK} * step(${BLOOM_FROM.toFixed(2)}, max(lit.r, max(lit.g, lit.b)))`)
+    expect(SPRITE_FRAGMENT).toContain(`? 0.0002 + ${BLOOM_MARK} * step(${BLOOM_FROM.toFixed(2)}, m)`)
   })
 
   it('the halo falls off exponentially, to nothing at the quad\'s edge', () => {
-    expect(SPRITE_FRAGMENT).toContain('body = core * 0.6 + exp(-dh * 4.2) * 0.8 * round * vHalo;')
+    expect(SPRITE_FRAGMENT).toContain('body = core * 0.6 + exp(-dh * 4.2) * 0.8 * round * vHalo * thin;')
     expect(SPRITE_FRAGMENT).toContain('float round = max(0.0, 1.0 - dh);')
   })
 
@@ -98,7 +99,7 @@ describe('the shaders', () => {
     expect(COMPOSITE_FLOOR).toBeLessThanOrEqual(0.0003)
     // One step of an sRGB screen at black is 1 / 255 / 12.92 in linear light.
     expect(COMPOSITE_FLOOR).toBeLessThanOrEqual(1 / 255 / 12.92 + 1e-9)
-    expect(COMPOSITE_FRAGMENT).toContain(`if (m < ${COMPOSITE_FLOOR} || c.a <= 0.0) discard;`)
+    expect(COMPOSITE_FRAGMENT).toContain(`if (!(m >= ${COMPOSITE_FLOOR} && m < ${LIGHT_MOST.toFixed(1)} && c.a > 0.0 && c.a < 1e6)) discard;`)
   })
 
   it('a tail shows only on a light that outruns its halo, and is never longer than 5 radii', () => {
@@ -123,5 +124,158 @@ describe('where there is no float buffer', () => {
     expect(rig.direct).toBe(false)
     expect(rig.lights.uniforms.uDirect.value).toBe(0)
     expect(rig.lights.depthTest).toBe(false)
+  })
+})
+
+describe('black squares (arkinox 2026-12-19: "black squares punched out of the nebulas for just a frame")', () => {
+  it('nothing in the lights\' shader can come out as not a number: no power of what may be under 0, no division by what may be 0', () => {
+    // The tail's share was cx / vLength raised to 1.6: where a GPU's division gives x / x a hair over 1, that is a
+    // power of a negative, which is not a number, in every texel past the tail's end; added into the buffer and laid
+    // over the scene, the bloom spread each into a black square.
+    expect(SPRITE_FRAGMENT).not.toContain('pow(1.0 - t')
+    expect(SPRITE_FRAGMENT).toContain('float t = clamp(cx / max(vLength, 1e-4), 0.0, 1.0);')
+    expect(SPRITE_FRAGMENT).toContain('float left = max(1.0 - t, 0.0);')
+    expect(SPRITE_FRAGMENT).toContain('left * sqrt(left)')
+    // Every power left is of a number that is at least 1, or held at 0 or above.
+    const powers = [...SPRITE_FRAGMENT.matchAll(/pow\((.{0,12})/g)].map((m) => m[1])
+    expect(powers.sort()).toEqual(['(max(v, vec3', 'max(v, vec3(', 's, -0.8);', 's, -1.2);'])
+    expect(SPRITE_FRAGMENT).toContain('float s = max(vSpread, 1.0);')
+    expect([...SPRITE_VERTEX.matchAll(/pow\(([^,]+),/g)].map((m) => m[1].trim())).toEqual(['over'])
+    expect(SPRITE_VERTEX).toContain('float over = max(1.0, px / max(uKneePx, 1e-3));')
+    // No division by a bare varying or attribute.
+    expect(SPRITE_FRAGMENT).not.toMatch(/\/ vLength/)
+    // And what leaves is held between nothing and a limit.
+    expect(SPRITE_FRAGMENT).toContain('lit = clamp(lit, vec3(0.0), vec3(64.0));')
+  })
+
+  it('a texel of the buffer that is not a number, or without limit, is never laid over the scene', () => {
+    // The composite's test, as the shader has it: drawn only if every comparison holds, and none holds for a NaN.
+    const drawn = (m: number, a: number): boolean => m >= COMPOSITE_FLOOR && m < LIGHT_MOST && a > 0 && a < 1e6
+    expect(drawn(0.2, 0.01)).toBe(true)
+    expect(drawn(NaN, 0.01)).toBe(false)
+    expect(drawn(0.2, NaN)).toBe(false)
+    expect(drawn(Infinity, 1)).toBe(false)
+    expect(drawn(0.2, Infinity)).toBe(false)
+    expect(drawn(0.0001, 0.01)).toBe(false)
+    // 256 lights at their brightest, all on one texel, are far under the limit.
+    expect(256 * 2 * CORE_LIFT_MAX * 1.6).toBeLessThan(LIGHT_MOST)
+    // The old test let a NaN through: `m < floor || a <= 0` is false for one, so it was drawn.
+    expect(NaN < COMPOSITE_FLOOR || NaN <= 0).toBe(false)
+  })
+})
+
+describe('an 8-bit frame (no float buffer): nothing punched out of the page or the nebula', () => {
+  /** A texel as an 8-bit buffer holds it. */
+  const q = (v: number): number => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255
+  /** What the world's last pass makes of a texel (worldBloom OpaqueTagged), and so what shows over the page behind the canvas. */
+  const shown = (rgb: number[], alpha: number, page: number[]): number[] => {
+    const m = Math.min(1, Math.max(...rgb))
+    const tagged = alpha <= 0 && m >= 0.0005 ? 1 : 0
+    const srgb = m <= 0.0031308 ? m * 12.92 : 1.055 * m ** (1 / 2.4) - 0.055
+    const a = Math.max(alpha, tagged, srgb)
+    return rgb.map((c, i) => c + page[i] * (1 - a))
+  }
+  const page = new Color(BG).toArray()
+  /** A halo's texel straight into the frame: its light added over `under`, with the page's colour first laid under it or not. */
+  const texel = (light: number, under: number[], floored: boolean): { rgb: number[]; alpha: number } => {
+    const base = floored ? under.map((c, i) => Math.max(c, page[i])) : under
+    return { rgb: base.map((c) => q(c + light)), alpha: q(0 + BLOOM_BLIND_ALPHA) }
+  }
+
+  it('the bloom-blind alpha cannot be held in 8 bits: a halo\'s texel is tagged and leaves opaque', () => {
+    expect(q(BLOOM_BLIND_ALPHA)).toBe(0)
+    // The core's mark can: one step.
+    expect(q(BLOOM_BLIND_ALPHA + BLOOM_MARK)).toBeCloseTo(1 / 255, 9)
+  })
+
+  it('without the page\'s colour under it a faint halo is darker than the page round it; with it, never', () => {
+    for (const light of [1 / 255, 2 / 255, 0.02, 0.1]) {
+      const bare = texel(light, [0, 0, 0], false)
+      const lifted = texel(light, [0, 0, 0], true)
+      const pageShown = shown([0, 0, 0], 0, page)
+      const a = shown(bare.rgb, bare.alpha, page), b = shown(lifted.rgb, lifted.alpha, page)
+      // The page's blue is its brightest channel: a faint white halo over it used to show under it there.
+      if (light < page[2]) expect(a[2]).toBeLessThan(pageShown[2])
+      for (let i = 0; i < 3; i++) expect(b[i]).toBeGreaterThanOrEqual(pageShown[i] - 1e-9)
+    }
+  })
+
+  it('over the nebula, which has lifted its own texels the same way, the page\'s colour changes nothing: it is the larger of the two, never added', () => {
+    const cloud = [page[0] + 0.03, page[1] + 0.04, page[2] + 0.12]
+    const lifted = texel(0.02, cloud, true), bare = texel(0.02, cloud, false)
+    expect(lifted.rgb).toEqual(bare.rgb)
+    // The light only ever adds to what was there.
+    for (let i = 0; i < 3; i++) expect(lifted.rgb[i]).toBeGreaterThanOrEqual(q(cloud[i]))
+    const low = newSpriteRig(UnsignedByteType)
+    expect(low.floor).not.toBeNull()
+    expect(low.floor!.blendEquation).toBe(MaxEquation)
+    expect(low.floor!.defines).toEqual({ SPRITE_FLOOR: 1 })
+    expect(low.floor!.depthTest).toBe(true)
+    expect((low.floor!.uniforms.uFloor.value as Color).toArray()).toEqual(page)
+    expect(SPRITE_FRAGMENT).toContain('gl_FragColor = vec4(floorAt, 0.0);')
+    // Only an 8-bit frame needs it: a float frame holds the alpha (and one forced to draw with no buffer still does).
+    expect(newSpriteRig(HalfFloatType).floor).toBeNull()
+    expect(newSpriteRig(HalfFloatType, true).floor).toBeNull()
+  })
+})
+
+describe('up close (arkinox 2026-12-19: "they kinda fade away and disappear instead of feeling like its close to you")', () => {
+  const knee = SOFT_KNEE_SHARE * Math.sqrt(720 * 450)
+
+  it('a light grows as you come to it at every distance: as it should to the knee, slower past it, to a limit', () => {
+    expect(SOFT_KNEE_SHARE).toBe(0.018)
+    // Below the knee, exactly its own size.
+    expect(softSize(knee / 4, knee)).toEqual({ radius: knee / 4, spread: 1 })
+    expect(softSize(knee, knee).radius).toBeCloseTo(knee, 9)
+    // Past it: never smaller for being nearer (the hard cap held it at the knee), never as big as it would be.
+    let last = knee
+    for (let near = 1.25; near <= 300; near *= 1.25) {
+      const { radius, spread } = softSize(knee * near, knee)
+      expect(radius).toBeGreaterThanOrEqual(last - 1e-9)
+      if (spread < SPREAD_MAX) expect(radius).toBeGreaterThan(last)
+      expect(radius).toBeLessThan(knee * near)
+      expect(radius).toBeLessThanOrEqual(knee * SPREAD_MAX + 1e-9)
+      last = radius
+    }
+    // Four times nearer than the knee it is 2.3 times the size; sixteen times, 5.3.
+    expect(softSize(knee * 4, knee).spread).toBeCloseTo(4 ** SOFT_POWER, 9)
+    expect(softSize(knee * 16, knee).spread).toBeCloseTo(5.278, 2)
+    expect(SPRITE_VERTEX).toContain(`float spread = min(pow(over, ${SOFT_POWER.toFixed(2)}), ${SPREAD_MAX.toFixed(1)});`)
+    expect(SPRITE_VERTEX).toContain('radius *= spread / over;')
+  })
+
+  it('nearer is brighter, never dimmer: the core lifts and stays tight, and the halo spreads, thinner at its middle but more light in all', () => {
+    let lastLift = 1, lastCorePx = 0, lastHaloFlux = 0
+    for (const spread of [1, 1.5, 2.3, 4, 5.3, 9, SPREAD_MAX]) {
+      const core = coreAt(spread), halo = haloAt(spread)
+      expect(core.lift).toBeGreaterThanOrEqual(lastLift)
+      expect(core.lift).toBeLessThanOrEqual(CORE_LIFT_MAX)
+      // The core's width on screen still grows, but far slower than the halo round it: it stays a star.
+      const corePx = core.width * spread
+      expect(corePx).toBeGreaterThan(lastCorePx)
+      expect(corePx / coreAt(1).width).toBeLessThanOrEqual(spread ** 0.4 + 1e-9)
+      // The halo is thinner at its middle (no flat disc) and its whole light, its level times its area, still rises.
+      if (spread > 1) expect(halo).toBeLessThan(1)
+      const flux = halo * spread * spread
+      expect(flux).toBeGreaterThan(lastHaloFlux)
+      lastLift = core.lift; lastCorePx = corePx; lastHaloFlux = flux
+    }
+    expect(coreAt(5).lift).toBe(2)
+    expect(SPRITE_FRAGMENT).toContain('float lift = min(2.0, 1.0 + 0.25 * (s - 1.0));')
+  })
+
+  it('it goes out only at the eye itself: whole from 0.3 cells of depth, and smoothly to nothing as the camera passes through', () => {
+    expect(PASS_FADE).toEqual([0.06, 0.3])
+    // It was a fade from 0.6 cells in, to nothing at 0.15.
+    for (const depth of [0.3, 0.45, 0.6, 2, 50]) expect(passFade(depth)).toBe(1)
+    expect(passFade(0.18)).toBeCloseTo(0.5, 9)
+    expect(passFade(0.06)).toBe(0)
+    expect(passFade(0.01)).toBe(0)
+    for (let d = 0; d < 0.4; d += 0.005) {
+      expect(passFade(d + 0.005)).toBeGreaterThanOrEqual(passFade(d))
+      expect(passFade(d + 0.005) - passFade(d)).toBeLessThan(0.04)
+    }
+    expect(SPRITE_VERTEX).toContain('light *= smoothstep(0.06, 0.30, depth);')
+    expect(SPRITE_VERTEX).not.toContain('uMaxPx')
   })
 })

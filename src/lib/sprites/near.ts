@@ -62,10 +62,44 @@ export function residentsIn(boxes: readonly RegionBox[], plane: Plane, k?: KRead
   return out
 }
 
-/** The region boxes a view draws: for each class of §10, the regions meeting [at - W/2, at + W/2]. */
-export function viewBoxes(at: Position, width: number): RegionBox[] {
-  const r = BigInt(Math.ceil(width / 2))
-  return classesForWidth(width).map((n) => regionBox(n, at, r))
+/** A class is looked for this many times its own range 2^n from the view's centre, where a view asks for more than its own width (classReach). */
+export const REACH_RANGES = 4
+/** A class below §10's is still drawn while it is looked for at least this many of the view's cells off (classReach). */
+export const REACH_MIN_CELLS = 3
+/** The cells a view's width is counted in (viewWidth). */
+const VIEW_CELLS = 19
+
+/**
+ * How far from the view's centre class n is looked for, in gibsons, on every axis; 0 where the class is not drawn.
+ *
+ * With no `range`, §10 as written: the classes whose range 2^n is at least a quarter of the view's width, half the
+ * width off. §10 is guidance for drawing, not a rule of the protocol, and a client may draw more: with `range`
+ * (gibsons) a class is looked for REACH_RANGES of its own range off, or `near` gibsons if that is further, and no
+ * further than `range`. So the larger a sprite the further off it is seen, and every sprite within `near` is seen
+ * whatever its class. A class under §10's quarter is drawn as well while that reach is at least REACH_MIN_CELLS of
+ * the view's cells: zoomed out, a homebody a few chunks off is still there, far and faint (arkinox, 2026-12-19:
+ * sprites 64 times rarer, "then they feel more special", and "be seen from a few chunks away"; by §10 alone a
+ * view at zoom 2^1 drew no homebody at all, and about one view in 72 any sprite).
+ */
+export function classReach(n: number, width: number, range = 0, near = 0): number {
+  const ten = 2 ** n * 4 >= width
+  if (!(range > 0)) return ten ? Math.ceil(width / 2) : 0
+  const r = Math.min(Math.ceil(range), Math.max(REACH_RANGES * 2 ** n, Math.ceil(near)))
+  if (ten) return Math.max(Math.ceil(width / 2), r)
+  return r * VIEW_CELLS >= REACH_MIN_CELLS * width ? r : 0
+}
+
+/**
+ * The region boxes a view draws: for each class of §10, the regions meeting [at - W/2, at + W/2]; with `range`,
+ * for each class classReach draws, those meeting [at - r, at + r] for its own r.
+ */
+export function viewBoxes(at: Position, width: number, range = 0, near = 0): RegionBox[] {
+  const out: RegionBox[] = []
+  for (let n = CLASS_MIN; n <= CLASS_MAX; n++) {
+    const r = classReach(n, width, range, near)
+    if (r > 0) out.push(regionBox(n, at, BigInt(r)))
+  }
+  return out
 }
 
 /**

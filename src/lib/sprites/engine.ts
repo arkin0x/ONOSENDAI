@@ -40,6 +40,10 @@ export interface SpriteView {
   plane: Plane
   /** The view's width in gibsons (near.ts viewWidth: 19 cells of 2^e at zoom e). */
   width: number
+  /** How far past the view's own width sprites are looked for, gibsons from `at` (near.ts classReach); none when absent. */
+  range?: number
+  /** With `range`: every class is looked for at least this far, gibsons, whatever its own range (near.ts classReach). */
+  near?: number
 }
 
 /**
@@ -97,6 +101,8 @@ export class SpriteEngine {
   private at: Position | null = null
   private plane: Plane = 0
   private width = -1
+  private range = 0
+  private near = 0
   private boxes: RegionBox[] = []
   private boxesKey = ''
 
@@ -131,11 +137,13 @@ export class SpriteEngine {
   /** Look here. Cheap when nothing changed; a new region set asks the worker. */
   setView(view: SpriteView): void {
     const a = this.at
-    if (a && a.x === view.at.x && a.y === view.at.y && a.z === view.at.z && this.plane === view.plane && this.width === view.width) return
+    if (a && a.x === view.at.x && a.y === view.at.y && a.z === view.at.z && this.plane === view.plane && this.width === view.width && this.range === (view.range ?? 0) && this.near === (view.near ?? 0)) return
     this.at = { x: view.at.x, y: view.at.y, z: view.at.z }
     this.plane = view.plane
     this.width = view.width
-    this.boxes = viewBoxes(this.at, view.width)
+    this.range = view.range ?? 0
+    this.near = view.near ?? 0
+    this.boxes = viewBoxes(this.at, view.width, this.range, this.near)
     this.boxesKey = `${view.plane}|${this.boxes.map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')}`
     this.placeOffsets()
   }

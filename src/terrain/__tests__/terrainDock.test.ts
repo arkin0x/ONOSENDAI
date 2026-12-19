@@ -145,7 +145,8 @@ describe('a desktop: no key line, and no thumb buttons', () => {
     expect(CSS).not.toContain('.terrainkeys')
     const mouse = CSS.slice(CSS.indexOf('/* A desktop: no thumb buttons.'))
     // Not on a laptop with a touch screen as well: the row says so (TerrainDock.tsx touchCapable), and its fingers keep them.
-    expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }')
+    // The placing cards' NUDGE pad stays: a mouse opens it from NUDGE over the cards (hud/PlaceNudge.tsx).
+    expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }')
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }')
     expect(mouse).not.toMatch(/terrain-tools__slot--air[^{]*\{[^}]*visibility: hidden/)
     // With a mouse there is no JUMP or DOWN to tuck the distance under: it keeps its cell beside PLACE's.

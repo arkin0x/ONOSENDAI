@@ -543,13 +543,18 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
   // (green LIVE, grey with a slash LOCAL) and the chevron. Every other word the chip used to carry is a notice
   // under the row (chainNotice), so the row keeps one size in every state and nothing beside it moves.
   const loadingFirst = actions.length === 0 && own && loading !== null
+  // Someone else's chain still being read (lib/spectator.ts): the chip stands from the first moment, amber and short as
+  // your own is while it loads, and opens on their chain once it is in (owner, 2026-12-19: "when i spectate on prod, the
+  // chain chip is missing so i cant see an avatars history"). A long chain is many link-sized pages (lib/chains.ts
+  // plainPageAsk), so the read can take most of a minute.
+  const readingTheirs = actions.length === 0 && spectate !== null && spectate.status === 'loading'
   // Your work nobody else can see (owner item 24): your own chain, in history too; not someone else's.
   // The relay's progress on the queue: derived from the last committed watch, written after commit (no state set in a render).
   const drain = watchDrain(drainRef.current, headOpen, gateOpen, now)
   useLayoutEffect(() => { drainRef.current = drain })
   const unpub = unpublishedOf({ live, quiet: quiet || spectate !== null, chipState: loadingFirst ? 'loading:' : chipState, stuck: stuckMoves(waitingOpen, drain, now), builds: buildsLocal })
   const notice = chainNotice({ fork, fresh, own, unpub, chipState: loadingFirst ? `loading:${loading < 0 ? '' : loading}` : chipState })
-  const face = chipFace(chipState, own, loadingFirst ? 0 : fraction, loadingFirst)
+  const face = chipFace(chipState, own, loadingFirst || readingTheirs ? 0 : fraction, loadingFirst || readingTheirs)
   // The LIVE dot waits for the newcomer tour to reach publishing, with the switch it stands for.
   const dotVeil = veil('pad.publish')
   // What the chip used to say in words goes on the notice line under the row (hud/NoticeLine.tsx), by its words, so a
@@ -565,10 +570,10 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
   }, [nWords, notice?.label, notice?.tone, notice?.kind, notice?.act])
   useEffect(() => () => setNotice('chain', null), [])
   // A spectated pubkey with nothing on the relay has no chain to walk: the row keeps NEARBY and who is here.
-  if (actions.length === 0 && !own) return <div className="statusrow">{beside}</div>
+  if (actions.length === 0 && !own && !readingTheirs) return <div className="statusrow">{beside}</div>
   // The words the closed chip no longer prints, for a screen reader: in history, where on the chain the mark is.
   const history = !atHead && !building && actions.length > 0 ? ` History, action ${(index + 1).toLocaleString('en-US')} of ${actions.length.toLocaleString('en-US')}.` : ''
-  const base = notice ? `Chain: ${notice.label}` : open ? 'Hide chain explorer' : 'Show chain explorer'
+  const base = notice ? `Chain: ${notice.label}` : readingTheirs ? 'Chain: reading their chain' : open ? 'Hide chain explorer' : 'Show chain explorer'
   const chipLabel = history ? `${base}${base.endsWith('.') ? '' : '.'}${history}` : base
 
   return (
@@ -638,7 +643,8 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
         />
       ))}
 
-      {open && !action && (
+      {/* Your LIVE switch, with no chain yet; not over someone else's chain still being read. */}
+      {open && !action && spectate === null && (
         <div className="explorer__body hudplate hudpanel chamfered">
           <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} unpub={unpub} />
         </div>

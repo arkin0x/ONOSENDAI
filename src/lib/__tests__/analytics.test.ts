@@ -118,9 +118,9 @@ describe('startAnalytics', () => {
 })
 
 describe('everything that can go out is one of the fixed routes', () => {
-  const ALLOWED = new Set(['/', '/C/:region', '/tv', '/demo', '/workshop', '/tutorial', OTHER_ROUTE])
+  const ALLOWED = new Set(['/', '/C/:region', '/G/:glyphs', '/tv', '/demo', '/workshop', '/tutorial', OTHER_ROUTE])
   const MARK = 'zq7marker'
-  const segments = ['', 'C', 'c', 'tv', 'TV', 'demo', 'workshop', 'tutorial', 'index.html', 'tv.html', 'speakeasy', FULL, `nsec1${MARK}`, `${MARK}`, '%2F', '..', 'C%2F', `${MARK}.html`]
+  const segments = ['', 'C', 'c', 'G', 'g', 'tv', 'TV', 'demo', 'workshop', 'tutorial', 'index.html', 'tv.html', 'speakeasy', FULL, `nsec1${MARK}`, `${MARK}`, '%2F', '..', 'C%2F', `${MARK}.html`]
   it('for any path, query and hash, the address is the origin and an allowed route, with no marker in it', () => {
     let n = 0
     for (const a of segments) for (const b of segments) for (const q of ['', `?x=${MARK}`, `?mode=view&k=${MARK}`]) for (const h of ['', `#${MARK}`, `#/C/${MARK}`]) {

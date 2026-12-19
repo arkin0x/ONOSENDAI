@@ -38,6 +38,7 @@ import { useCyberspace } from '../store/useCyberspace'
 import { heldAt, isTool, slotEmpty } from '../lib/terrain/hotbarSlots'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld, placeHeldFromView, placingOverBar, slotOffWhilePlacing, useHotbarReturn, usePlacingOverBar } from '../store/hotbarPlace'
+import { useShards } from '../store/useShards'
 import { useWorkshop } from '../store/useWorkshop'
 import { slotKey } from './terrainInput'
 import { Key } from './TerrainKey'
@@ -53,6 +54,7 @@ import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
 import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
 import { useNudge } from '../store/nudge'
+import { useFreshPress } from '../hooks/usePressGuard'
 
 /** A slot's long-press menu: which slot it is open on, and a MOVE waiting for the slot it goes to. */
 export const useSlotMenu = create<{ open: number | null; moving: number | null }>(() => ({ open: null, moving: null }))
@@ -222,6 +224,9 @@ function SlotMenu(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
   const shown = open !== null || moving !== null
   useEscape('chip', shown, () => useSlotMenu.setState({ open: null, moving: null }))
+  // A long press opens it with the finger still down: that finger's lift never empties or moves the slot (hooks/usePressGuard.ts
+  // useFreshPress; owner, 2026-12-19).
+  useFreshPress('.slotmenu', shown)
   // The bag opening puts the menu (or a MOVE waiting) away: it is hidden under the bag, and in VIEW it would hold the
   // bar's layer at the menu's height, under the bag (styles.css .terrain-viewbar:has(.slotmenu)).
   const bag = useTerrain((s) => s.sheet)
@@ -327,7 +332,7 @@ export function ViewHotbar(): JSX.Element | null {
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
       // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE). With NUDGE open E only zooms, never
       // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").
-      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
+      if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && useShards.getState().pending === null && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()
         if (!ev.repeat) placeHeldFromView(sayInView)
       }

@@ -21,7 +21,9 @@ import { heldDnaOf, listedDnaName } from '../lib/seeds/heldDna'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { useEffect } from 'react'
 import { useTerrain } from '../store/useTerrain'
-import { busy, startHeld } from '../store/hotbarPlace'
+import { busy, markLinedUpFromBag, startHeld } from '../store/hotbarPlace'
+import { startPlaceBlueprint } from '../lib/blueprint/place'
+import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { PLACE_ARCHIVED, PLACE_COIN, PLACE_KIND, PLACE_NFT, PLACE_NOT_YOURS, placeCopyOf, useShards } from '../store/useShards'
 import { beginMainPlacing, endMainPlacing, mainPlacing } from '../store/mainPlace'
 // BUILD retired (store/placeSession.ts buildRetired) is this; placeSession itself is not loaded from here.
@@ -86,6 +88,20 @@ export function placeFromBag(tab: PlaceTab, start: () => string | null): string 
   }
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   return null
+}
+
+/**
+ * BLUEPRINTS' PUT IN A CHEST: a new chest lined up with the card inside, from the bag as PLACE is. Marked as the hand's,
+ * as the bag's PLACE marks a shard (store/hotbarPlace.ts startHeld), so a slot chosen over it swaps it, as it always
+ * did over MAIN (review of #1348). Why not, or null.
+ */
+export function putBlueprintInChestFromBag(card: BlueprintCard, name?: string): string | null {
+  return placeFromBag('blueprints', () => {
+    const why: unknown = startPlaceBlueprint(card, 'chest')
+    if (typeof why === 'string' && why) return why
+    markLinedUpFromBag({ kind: 'blueprint', id: card.rowKey, ...(name ? { name } : {}) })
+    return null
+  })
 }
 
 /** PLACE for a thing the hotbar can hold, from the bag's `tab`. */

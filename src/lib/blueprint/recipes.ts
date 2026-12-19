@@ -13,8 +13,9 @@
  * is the only way to get a Compiler.
  *
  * The Quarry Charge (DECK-0010 §8.5) is the second game recipe: below. The
- * swarm pod and its missiles (owner, 2026-12-14; DECK-0010 §8 entries owed)
- * are the last two, at the end.
+ * swarm pod and its missiles (owner, 2026-12-14; DECK-0010 §8.9 and §8.10)
+ * follow, and the Missile Battery (owner, 2026-12-18; DECK-0010 §8.13), four
+ * missiles as one, is last.
  */
 
 import { arrangementFrom } from './arrangement'
@@ -97,6 +98,18 @@ export const MISSILE_RECIPE: Arrangement = arrangementFrom([
   { at: [0, 2, 0], id: FROSTSHALE },
   { at: [0, 3, 0], id: PRISMITE },
 ])!
+
+/**
+ * The Missile Battery's arrangement (owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four ...
+ * 400 missiles in one smash"; DECK-0010 §8.13): four missile columns side by side in a square of two by two, each
+ * upright, bottom to top Cinderrock, Basaltine, Frostshale, Prismite, so every layer is four of one block. A box 2 (X)
+ * by 4 (Y) by 2 (Z), every cell filled: the same under every quarter turn about Y and every mirror across X or Z.
+ * Four tall, so it needs the Compiler. Four columns with a gap between them are four missiles, each its own build; four
+ * in a row are another arrangement, which compiles nothing. One compile makes 400 (lib/swarm/swarmRules.ts
+ * MISSILE_BATTERY_COUNT).
+ */
+export const MISSILE_BATTERY_RECIPE: Arrangement = arrangementFrom(([[0, 0], [1, 0], [0, 1], [1, 1]] as const).flatMap(([x, z]) =>
+  [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE].map((id, y) => ({ at: [x, y, z] as [number, number, number], id }))))!
 
 /** Whether two arrangements are the same build (same box, same blocks in the same cells). */
 export function sameArrangement(a: Arrangement, b: Arrangement): boolean {

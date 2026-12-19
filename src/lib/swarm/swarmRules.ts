@@ -36,6 +36,11 @@ export const LAUNCH_EVERY_MS = 50
  * missiles"; was 10, RULED 12-14). The compile reads it here (lib/blueprint/smash.ts), never from a saved card.
  */
 export const MISSILE_COUNT = 50
+/**
+ * Missiles one compile of the Missile Battery's recipe makes (owner, 2026-12-18: "4 missile blueprint builds adjacent in
+ * a bundle of four ... 400 missiles in one smash"; DECK-0010 §8.13). Twice what the four Missiles make one at a time.
+ */
+export const MISSILE_BATTERY_COUNT = 400
 /** How far from the reticle's block a missile may aim, in cells (owner, 2026-12-16 after his preview test: halved, 4, or 8 at most). */
 export const MISSILE_SCATTER = 4
 /** Salvage tier I (RULED 12-14): the chance a strike brings one block it took back as a drop, once a missile (owner, 2026-12-18). */

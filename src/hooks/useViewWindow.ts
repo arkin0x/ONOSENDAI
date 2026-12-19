@@ -92,7 +92,22 @@ export function carriable(d: number): boolean {
   return Number.isInteger(d) && Math.abs(d) <= MAX_CARRY_CELLS
 }
 
-export function useViewWindow(): ViewWindow {
+/**
+ * The nebula's window follows the cursor while it moves, at most this often,
+ * where the terrain's waits for it to stop (owner, 2026-12-18: "the clouds
+ * only load when I stop moving ... this needs to load constantly while I move
+ * so it feels like im moving through clouds"). Its volume is a ball of half
+ * the cells and its rebuild a few milliseconds, where the dots' rescan and
+ * rebuild is 30 to 60 (CURSOR_SETTLE_MS).
+ */
+export const NEBULA_FOLLOW_MS = 200
+
+/**
+ * The window the terrain volume is read round: where the cursor came to rest
+ * (watchCursorSettle), or with `followMs`, where it is, at most that often
+ * while it moves (watchCursorFollow; the nebula's).
+ */
+export function useViewWindow(followMs?: number): ViewWindow {
   const [win, setWin] = useState<ReadWindow>(read)
   // The window stays where it is in cyberspace when the anchor moves under
   // it. A landing re-anchors render space by whole cells, so the offsets are
@@ -123,15 +138,54 @@ export function useViewWindow(): ViewWindow {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [win, scaleExp, view, origin.x, origin.y, origin.z])
 
-  useEffect(() => watchCursorSettle(() => {
-    const next = read()
-    setWin((prev) =>
-      prev.right === next.right && prev.up === next.up && prev.out === next.out &&
-      prev.scaleExp === next.scaleExp && prev.view === next.view && sameOrigin(prev.origin, next.origin) ? prev : next,
-    )
-  }), [])
+  useEffect(() => {
+    const fire = (): void => {
+      const next = read()
+      setWin((prev) =>
+        prev.right === next.right && prev.up === next.up && prev.out === next.out &&
+        prev.scaleExp === next.scaleExp && prev.view === next.view && sameOrigin(prev.origin, next.origin) ? prev : next,
+      )
+    }
+    return followMs === undefined ? watchCursorSettle(fire) : watchCursorFollow(fire, followMs)
+  }, [followMs])
 
   return carried
+}
+
+/**
+ * Call `fire` whenever the cursor (or the anchor, the history step, the zoom,
+ * the view, or the camera's centre) moves, at most every `ms`: the first move
+ * after a quiet spell at once, the rest on the trailing edge, so the last
+ * place is always followed. Once on install too. Returns the uninstall.
+ */
+export function watchCursorFollow(fire: () => void, ms: number, clock: () => number = () => performance.now()): () => void {
+  let handle: ReturnType<typeof setTimeout> | null = null
+  let lastFire = -Infinity
+  const run = (): void => {
+    handle = null
+    lastFire = clock()
+    fire()
+  }
+  const schedule = (): void => {
+    if (handle !== null) return
+    handle = setTimeout(run, Math.max(0, ms - (clock() - lastFire)))
+  }
+  const unsubscribe = useCyberspace.subscribe((s, prev) => {
+    if (
+      s.cursor !== prev.cursor ||
+      s.anchor !== prev.anchor ||
+      s.exploreIndex !== prev.exploreIndex ||
+      s.scaleExp !== prev.scaleExp ||
+      s.view !== prev.view
+    ) schedule()
+  })
+  const unsubscribeCentre = useViewCentre.subscribe(schedule)
+  schedule()
+  return () => {
+    unsubscribeCentre()
+    unsubscribe()
+    if (handle !== null) clearTimeout(handle)
+  }
 }
 
 /**

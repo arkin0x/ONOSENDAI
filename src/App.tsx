@@ -2,6 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { BlueprintTool } from './hud/blueprint/BlueprintTool'
 import { useBlueprints } from './store/useBlueprints'
 import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
+import { startLadder } from './store/useLadder'
+import { startSpriteWatch } from './store/spriteWatch'
+import { NextChip } from './hud/NextChip'
 import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
 import { BitReadout } from './hud/BitReadout'
 import { CrashNote } from './hud/CrashNote'
@@ -32,10 +35,14 @@ import { useAgentDmWatch } from './hooks/useAgentDmWatch'
 import { NearbyChip } from './hud/NearbyChip'
 import { ShardOfferLine, useShardOfferWatch } from './hud/ShardOfferChip'
 import { useShardOffer } from './hud/shardOffer'
+import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
+import { useSpriteOffer } from './hud/spriteOffer'
+import { SpriteModal } from './hud/SpriteModal'
 import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
+import { startGlyphRoute } from './store/useCairns'
 import { watchPortals } from './store/usePortals'
 import { PortalChip } from './hud/PortalChip'
 import { DemoCoach } from './hud/DemoCoach'
@@ -123,6 +130,7 @@ import { PlaneChip } from './hud/PlaneChip'
 import { PresenceChip } from './hud/PresenceChip'
 import { FlareChip, useFlaresLoop } from './hud/FlareChip'
 import { AuroraChip, useAurorasLoop } from './hud/AuroraChip'
+import { useGravityWells } from './store/useGravityWells'
 import { startPresence } from './store/usePresence'
 import { hydrateRoster } from './store/useRoster'
 import { ChatDock } from './hud/ChatDock'
@@ -196,7 +204,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); startLadder(); startSpriteWatch(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -204,6 +212,9 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
+  // GLYPHS (store/useCairns.ts); the address goes back to the root.
+  useEffect(() => { startGlyphRoute() }, [])
   // onosendai.tech/demo (or /demo/<step>): the guided tour (store/useDemo.ts).
   useEffect(() => {
     const step = parseDemoRoute(window.location.pathname)
@@ -467,6 +478,9 @@ export default function App(): JSX.Element {
   // body, so a hidden pad still shows it; the pad's open state is kept, so
   // it is back the moment the last modal closes.
   const modalUp = useModalUp()
+  // The gravity well's placing card (hud/WellPlaceCard.tsx) sits where the pad's JUMP and stick are on a phone: the pad
+  // waits while the card is on screen, and only then.
+  const wellPlacing = useGravityWells((s) => s.cardShown)
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
@@ -521,9 +535,12 @@ export default function App(): JSX.Element {
   // A tap on a shard offers its card on the OPEN chip; any other tap on the scene, a switch of mode, identity or TV takes
   // that away (hud/shardOffer.ts, hud/ShardOfferChip.tsx).
   useShardOfferWatch()
+  // A sprite's offer on the same line goes the same ways (hud/spriteOffer.ts, hud/SpriteOfferChip.tsx).
+  useSpriteOfferWatch()
   // A blueprint seen without its chip is let go, and Y closes the bag the chip opened (hud/BlueprintUnlockChip.tsx).
   useBlueprintUnlockWatch()
-  const shardOffered = useShardOffer((s) => s.offer !== null)
+  const spriteOffered = useSpriteOffer((s) => s.offer !== null)
+  const shardOffered = useShardOffer((s) => s.offer !== null) || spriteOffered
   // A target marker on the screen's edge stands clear of the chips, the compass while it shows, and the menu button (hooks/useCover useGuard).
   const chipsGuard = useGuard()
   // The status row's real height for the panels it opens (it wraps on a narrow phone; hud/InstrumentStack.tsx).
@@ -692,7 +709,15 @@ export default function App(): JSX.Element {
             </>,
           }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
-          {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+          {/* NEXT, the milestone ladder's goal, on the arrow's row, left of it, the arrow's size (hud/NextChip.tsx; owner,
+              2026-12-19: "I want the next chip to sit left of the fold chip"). It slides away with the chips when they
+              fold, and keeps its room, unseen, in BUILD, region mode and a game, so the arrow never moves for them. */}
+          {foldOffered && (
+            <div className="foldrow">
+              {chipPhase !== 'hidden' && <NextChip />}
+              <ChipFold phase={chipPhase} folded={chipsFolded} />
+            </div>
+          )}
           {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
               folded or not, where its coming and going moves nothing. */}
           <ShardOfferLine />
@@ -732,7 +757,7 @@ export default function App(): JSX.Element {
       {!crowded && !offerUp && !deploying && !secretOpen && !spectating && shows('chat') && <ChatDock />}
       {!crowded && !offerUp && !deploying && viewMenuOpen && <ViewMenu onClose={() => setViewMenuOpen(false)} />}
       {/* Under No HUD unseen, and only the stick, JUMP and DOWN (GRAVITY) and VIEW's fly still take a finger (styles.css .hudpad). */}
-      <div className="hudpad" hidden={modalUp}>
+      <div className="hudpad" hidden={modalUp || wellPlacing}>
         {showPad && !offerUp && <TouchControls />}
         {/* Not while placing: the deploy bar docks in this same corner
             (arkinox, 2026-10-12), and placing moves no avatar, so there is
@@ -809,6 +834,8 @@ export default function App(): JSX.Element {
         <LootDetail />
         <NearbyLootModal />
         <StarredPlaceCard />
+        {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
+        <SpriteModal />
         {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />

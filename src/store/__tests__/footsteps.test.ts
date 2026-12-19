@@ -97,6 +97,17 @@ describe('the counter', () => {
     expect(footstepDue(st, on(1), 32)).toBe(true)
   })
 
+  it('the feet catching down a stair: counted, silent in the air, sounding as they land if one is due', () => {
+    const air = (moved: number) => ({ onFoot: true, moved, moving: moved > 0, air: true })
+    const st = freshFootsteps()
+    expect(footstepDue(st, on(1), 0)).toBe(true)
+    // A stride and more walked in the air: nothing sounds there.
+    for (let i = 1; i <= STRIDE_STEPS + 2; i++) expect(footstepDue(st, air(1), i * 16)).toBe(false)
+    // Landed: the footstep due sounds at once, then the cadence goes on.
+    expect(footstepDue(st, on(0.1), 200)).toBe(true)
+    expect(footstepDue(st, on(0.1), 216)).toBe(false)
+  })
+
   it('standing still, or a fluid drift under MIN_SPEED, is silent', () => {
     const st = freshFootsteps()
     expect(footstepDue(st, on(0), 0)).toBe(false)

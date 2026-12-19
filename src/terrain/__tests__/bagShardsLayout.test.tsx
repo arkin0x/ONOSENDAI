@@ -63,7 +63,7 @@ const page = (m: string, bag: boolean): string => '<!doctype html><html><head><m
   + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)}</style></head>`
   + `<body><div class="app${bag ? ' app--bag' : ''}"><button type="button" class="hamburger-menu" aria-label="Show panels"><span class="hamburger-menu__bars"></span></button>${m}</div></body></html>`
 
-const NAMES = ['Lantern', 'Silver Key', 'Basilica Arch, west wing', 'Torch', 'Pillar', 'Gate', 'Crystal', 'Bench', 'Banner', 'Orb', 'Stair', 'Window']
+const NAMES = ['Lantern', 'Silver Key', 'Basilica Arch, west wing', 'The Great Northern Observatory Telescope Dome', 'Torch', 'Pillar', 'Gate', 'Crystal', 'Bench', 'Banner', 'Orb', 'Stair', 'Window']
 const COLOURS = ['#7cffc4', '#ffd27d', '#8fe9ff', '#ff8fb1', '#c9a6ff', '#ffffff']
 const piece = (name: string): string => JSON.stringify({ v: 2, name, unit: 0, mode: 'solid', vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], colors: [0, 0, 0, 0], faces: [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]] })
 const picture = (c: string): string => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><path d="M40 12 66 40 40 68 14 40Z" fill="${c}" fill-opacity=".85"/><path d="M40 12 40 68" stroke="#02121a" stroke-width="2"/></svg>`)}`
@@ -80,6 +80,8 @@ type Measure = {
   tabs: Array<{ word: string; fits: boolean }>; card: [number, number, number, number]; thumbs: number[]; cut: number; bar: boolean; dim: string[]; bagKey: string | null
   columns: number; hud: string[]; slots: Array<{ top: number; shown: boolean; onTop: boolean }>
   recall: { icon: boolean; clear: boolean; inside: boolean } | null
+  /** Names not shown whole (cut, or an ellipsis), tiles over another, and rows whose pictures or slot lines are not level. */
+  names: string[]; overlaps: number; uneven: number
 }
 
 async function open(html: string, w: number, h: number, touch: boolean, shot: string | null, bag = true): Promise<Measure> {
@@ -124,7 +126,23 @@ async function open(html: string, w: number, h: number, touch: boolean, shot: st
       clear: !kr || !icon || kr.right <= icon.left || kr.left >= icon.right || kr.bottom <= icon.top || kr.top >= icon.bottom,
       inside: [icon, kr].every((r) => !r || (r.left >= br.left - 0.5 && r.right <= br.right + 0.5 && r.top >= br.top - 0.5 && r.bottom <= br.bottom + 0.5)),
     } : null
-    return { recall, columns, hud, slots, bagKey, tabs, card: card ? [card.left, card.top, card.right, card.bottom] as [number, number, number, number] : [0, 0, 0, 0] as [number, number, number, number], thumbs, cut, bar, dim }
+    // Every shard's whole name (owner, 2026-12-19): no ellipsis, nothing cut at the side or the foot.
+    const names = [...document.querySelectorAll('.bagshard__name')].filter((e) => {
+      const el = e as HTMLElement
+      return getComputedStyle(el).textOverflow === 'ellipsis' || el.scrollWidth > el.clientWidth + 0.5 || el.scrollHeight > el.clientHeight + 0.5
+    }).map((e) => e.textContent ?? '')
+    const boxes = [...document.querySelectorAll('.bagshard')].map((e) => e.getBoundingClientRect())
+    const overlaps = boxes.filter((a, i) => boxes.some((b, j) => j !== i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5)).length
+    // A row: its tiles' pictures level, and their slot lines level, whatever their names take.
+    const rows = new Map<number, Array<{ pic: number; status: number }>>()
+    for (const e of document.querySelectorAll('.bagshard')) {
+      const top = Math.round(e.getBoundingClientRect().top)
+      const pic = Math.round(e.querySelector('.itemthumb')?.getBoundingClientRect().top ?? 0)
+      const status = Math.round(e.querySelector('.bagshard__status')?.getBoundingClientRect().top ?? 0)
+      rows.set(top, [...(rows.get(top) ?? []), { pic, status }])
+    }
+    const uneven = [...rows.values()].filter((r) => new Set(r.map((x) => x.pic)).size > 1 || new Set(r.map((x) => x.status)).size > 1).length
+    return { names, overlaps, uneven, recall, columns, hud, slots, bagKey, tabs, card: card ? [card.left, card.top, card.right, card.bottom] as [number, number, number, number] : [0, 0, 0, 0] as [number, number, number, number], thumbs, cut, bar, dim }
   }, HUD)
   if (shot) await tab.screenshot({ path: shot })
   await ctx.close()
@@ -180,7 +198,7 @@ function onlyTheHotbar(m: Measure, w: number, h: number): void {
 
 describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
   for (const [name, w, h, touch] of sizes) {
-    it(`${name}: five tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, white words; only the hotbar beside it`, async () => {
+    it(`${name}: five tabs that fit, search and folders over 80px tiles (three to a row from 360), nothing cut, every name whole, white words; only the hotbar beside it`, async () => {
       const m = await open(shardsBag, w, h, touch, SHOTS && `${SHOTS}/after-main-shards-${name}.png`)
       expect(m.tabs.map((t) => t.word)).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
       expect(m.tabs.filter((t) => !t.fits)).toEqual([])
@@ -191,6 +209,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with SHARDS in a real browser', () => {
       expect(m.cut).toBe(0)
       expect(m.columns).toBeGreaterThanOrEqual(w >= 360 ? 3 : 2)
       expect(m.dim).toEqual([])
+      expect(m.names, 'every shard name whole').toEqual([])
+      expect(m.overlaps, 'no tile over another').toBe(0)
+      expect(m.uneven, 'each row\'s pictures and slot lines level').toBe(0)
     }, 30_000)
 
     it(`${name}: MINING, opened for an empty slot, fits its tabs and words`, async () => {

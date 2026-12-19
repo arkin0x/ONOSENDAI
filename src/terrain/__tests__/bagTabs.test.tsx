@@ -40,6 +40,12 @@ import { useTerrain } from '../../store/useTerrain'
 import { useShare } from '../../store/terrainShare'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 import { InventorySheet } from '../TerrainView'
+import { openBagOn } from '../openBag'
+import { bagClosed, useBagOpen } from '../bagOpen'
+import { useLadder } from '../../store/useLadder'
+import { useCyberspace } from '../../store/useCyberspace'
+import { NO_PROGRESS } from '../../lib/ladder/ladder'
+import { LADDER_RUNGS } from '../../lib/ladder/rungs'
 
 const cls = (h: Host): string => String(h.props.className ?? '')
 const tabs = (m: Mounted): Host[] => m.all().filter((h) => h.type === 'button' && h.props.role === 'tab')
@@ -53,20 +59,22 @@ beforeEach(() => {
 afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
 
 describe('the bag\'s tabs', () => {
-  it('MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE in words (the owner\'s order, MAKE last), CREW and ADVANCED as icons on the title line; on MINING: the blocks and the sync line, no Crew, no key', async () => {
+  it('MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE in words (the owner\'s order, MAKE last), CODEX, BADGES, CREW and ADVANCED as icons on the title line; on MINING: the blocks and the sync line, no Crew, no key', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
       // MAKE last, its B printed for a mouse (unified BAG plan, PR 6).
       expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
       expect(String(worded[4]!.props.title)).toMatch(/\(B\)$/)
-      // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
+      // CODEX, BADGES (beside it: owner, 2026-12-19), CREW and ADVANCED: a lucide icon each, their word for assistive
+      // tech and as the tooltip.
       const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
-      expect(icons.map(textOf)).toEqual(['CREW', 'ADVANCED'])
+      expect(icons.map(textOf)).toEqual(['CODEX', 'BADGES', 'CREW', 'ADVANCED'])
       for (const b of icons) {
         expect((b.children[0] as Host).type).toBe('svg')
-        expect(String(b.props.title)).toMatch(/^(Crew|Advanced): /)
+        expect(String(b.props.title)).toMatch(/^(Codex|Badges|Crew|Advanced): /)
       }
+      expect(String((icons[1]!.children[0] as Host).props.className)).toContain('lucide-award')
       expect(selected(m)).toEqual(['MINING'])
       // No line of words over the tiles: the BLOCKS heading, then the blocks (no Compiler or charges held here: no TOOLS).
       expect(m.says('to equip it in slot')).toBe(false)
@@ -177,5 +185,53 @@ describe('the bag\'s tabs', () => {
     const rule = (sel: string): string => { const i = css.indexOf(`\n${sel} {`); expect(i).toBeGreaterThan(-1); return css.slice(i, css.indexOf('}', i)) }
     expect(rule('.terrain-sheet__tab')).toContain('height: 44px;')
     expect(css).toContain('.terrain-sheet__card--bag { height: min(680px, 100%); }')
+  })
+})
+
+describe('BADGES in the Bag (owner, 2026-12-19: "badges should go in the bag modal as a badge icon button next to the codex button")', () => {
+  const PK = 'cd'.repeat(32)
+  const at = (earned: Record<string, number>, seen = 0): void => {
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: PK } })
+    useLadder.setState({ owner: PK, progress: { ...NO_PROGRESS, earned, seen }, decode: null })
+  }
+  const icon = (m: Mounted, word: string): Host => tabs(m).find((h) => cls(h).includes('terrain-sheet__icontab') && textOf(h).startsWith(word))!
+  afterEach(() => { bagClosed(); useLadder.setState({ owner: '', progress: NO_PROGRESS, decode: null }) })
+
+  it("openBagOn('badges') opens the Bag on BADGES: its button lit, the rungs listed with their directions", async () => {
+    useTerrain.setState({ sheet: false })
+    at({ 'first-survey': 1_797_000_000 }, 1_797_000_000)
+    openBagOn('badges')
+    expect(useTerrain.getState().sheet).toBe(true)
+    expect(useBagOpen.getState().tab).toBe('badges')
+    const m = await mount(createElement(InventorySheet))
+    try {
+      expect(selected(m)).toEqual(['BADGES'])
+      expect(cls(icon(m, 'BADGES'))).toContain('is-on')
+      expect(m.all().some((h) => cls(h) === 'bagbadges')).toBe(true)
+      for (const r of LADDER_RUNGS) expect(m.says(r.goal)).toBe(true)
+      expect(m.says(`1 / ${LADDER_RUNGS.length}`)).toBe(true)
+    } finally {
+      await m.unmount()
+    }
+  })
+
+  it('a tap on the Award button shows BADGES; the button carries a dot while a badge is new, none once seen', async () => {
+    at({ 'first-survey': 10 }, 10)
+    const m = await mount(createElement(InventorySheet))
+    try {
+      const dot = (): boolean => icon(m, 'BADGES').children.some((c) => typeof c !== 'string' && cls(c).includes('notif__dot'))
+      expect(dot()).toBe(false)
+      at({ 'first-survey': 10, 'first-dig': 11 }, 10)
+      await new Promise((r) => setTimeout(r, 5))
+      expect(dot()).toBe(true)
+      await m.press('BADGES')
+      expect(selected(m)).toEqual(['BADGES'])
+      // Seen (the list on screen a moment, store/useLadder.ts markBadgesSeen): the dot goes.
+      useLadder.setState({ progress: { ...useLadder.getState().progress, seen: 11 } })
+      await new Promise((r) => setTimeout(r, 5))
+      expect(dot()).toBe(false)
+    } finally {
+      await m.unmount()
+    }
   })
 })

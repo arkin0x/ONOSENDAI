@@ -188,6 +188,16 @@ export function localSigner(secretKey: Uint8Array): Signer {
   }
 }
 
+/**
+ * Sign with a throwaway key that is never anyone's identity: a cairn (kind 1738). Deliberately not
+ * attributed: a cairn carries only its `r` and `alt` tags (CAIRN.md), so every client makes the same
+ * event for a place, and nothing on it says who or what made it. Not a Signer, so it can never stand
+ * in for one.
+ */
+export function signThrowaway(template: EventTemplate, secretKey: Uint8Array): NostrEvent {
+  return finalizeEvent(template, secretKey) as unknown as NostrEvent
+}
+
 /** A fresh random local key: one this app generated (`minted`). */
 export function randomSigner(): Signer {
   return { ...localSigner(generateSecretKey()), minted: true }

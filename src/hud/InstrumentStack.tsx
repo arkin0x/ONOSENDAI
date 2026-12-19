@@ -8,7 +8,7 @@
  *
  * | Group | What | Examples |
  * |---|---|---|
- * | row | the status row, always first (owner, 2026-12-03): the chain chip, NEARBY and who is here, one line | CHAIN, the gem and its count, the people and theirs |
+ * | row | the status row, always first (owner, 2026-12-03): the chain chip, NEARBY and who is here, one line; under it the notice line (NEXT, the milestone ladder's goal, stands left of the fold arrow: App.tsx .foldrow, hud/NextChip.tsx) | CHAIN, the gem and its count, the people and theirs |
  * | return | a view you can leave: the chip carries RETURN or EXIT | VIEWING (focus, /C/ link, hyperspace stop), BUILD |
  * | status | what is simply true right now, there until it stops being true | broken chain, the line, a ride, the chain, XOR BITS, notifications, nearby (with what is new), presence |
  * | toast | a word about something that just happened, gone when tapped or timed out | job done, starred, WALK stopped, a /C/ link's block |
@@ -141,7 +141,8 @@ export function readFoldLift(stack: HTMLElement): { lift: number; foot: number |
   const row = box?.matches('.statusrow') ? box : box?.querySelector<HTMLElement>(':scope > .statusrow')
   if (!box || !row) return { lift: 0, foot: null, under: false }
   const next = drawn[at + 1]
-  const under = !!next && !next.matches('.chipfold')
+  // The fold arrow, alone or on its row with NEXT (App.tsx .foldrow), is not a line under the row.
+  const under = !!next && !next.matches('.chipfold, .foldrow')
   const lines = boxesIn(row).map((c) => topIn(c, stack) + c.offsetHeight)
   if (lines.length === 0) return { lift: 0, foot: null, under }
   const foot = Math.max(...lines)

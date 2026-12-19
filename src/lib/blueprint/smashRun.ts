@@ -42,6 +42,8 @@ import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
 import { noteMining } from '../../store/miningStats'
+import { MISSILE_BATTERY_MARK, noteCraft } from '../../store/craftMarks'
+import { isBatteryPrize } from './gameCard'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
 import { askBeforeSmash, dropSmashAsk, smashAsk, smashAsking, smashAskingFor } from './smashConfirm'
@@ -280,6 +282,8 @@ export function takeToy(rowKey: string): boolean {
     // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
     const n = toolCount(toy.prize)
     useTerrain.getState().gainMissiles(n)
+    // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
+    if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
     useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
     // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any

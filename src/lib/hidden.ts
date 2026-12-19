@@ -55,6 +55,7 @@
  */
 
 import { AURORA_HEIGHT, AURORA_KIND, oneStanding, readAuroraEntry, roomBaseOf, type Aurora } from './aurora/auroraEntry'
+import { WELL_HEIGHT, WELL_KIND, readWellEntry } from './gravityWell/wellRules'
 import { doorHeightOf, isDoor, lookPayloadPasses } from './looks'
 import { doorRefusal } from './doors'
 import { getEventHash, getPublicKey } from 'nostr-tools/pure'
@@ -1416,7 +1417,9 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   // entry that passes the reader's checks (§8.8.7) is readable, a picked-up one too; the bag holds a live Aurora only
   // when one of them stands (not `status out`), and only that is said as an Aurora.
   const { readable: auroraRead, live } = auroraReading([...entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === AURORA_KIND), ...(tally.auroras ?? [])], outer, heightKnown ? regionHeight : null, origin)
-  noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
+  // A gravity well (DECK-0010 §8.12) is read the same way, not shown as an item: it pulls the walker (store/useGravityWells.ts).
+  const wellRead = wellReading(entries.filter((e) => !!e && typeof e === 'object' && !Array.isArray(e) && (e as Rumor).kind === WELL_KIND), outer, heightKnown ? regionHeight : null, origin)
+  noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead + wellRead, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
 }
 
@@ -1439,6 +1442,20 @@ function auroraReading(found: readonly unknown[], outer: NostrEvent, height: num
     if (a) read.push(a)
   }
   return { readable: read.length, live: oneStanding(read) ? 1 : 0 }
+}
+
+/** How many of a bag's gravity well entries pass the reader's checks (DECK-0010 §8.12.8), standing or picked up. */
+function wellReading(found: readonly unknown[], outer: NostrEvent, height: number | null, origin?: RegionOrigin): number {
+  if (found.length === 0 || (height !== null && height !== WELL_HEIGHT)) return 0
+  const nowS = Math.floor(Date.now() / 1000)
+  let n = 0
+  for (const e of found) {
+    const c = (e as Rumor).tags?.find?.((t) => t[0] === 'C')?.[1]
+    let roomBase = origin ? roomBaseOf(origin.at) : null
+    if (!roomBase && typeof c === 'string') { try { const p = coordToXyz(hexToCoord(c)); roomBase = roomBaseOf({ x: p.x, y: p.y, z: p.z }) } catch { roomBase = null } }
+    if (roomBase && readWellEntry(e, { bagPubkey: outer.pubkey, bagCreatedAt: outer.created_at, roomBase, nowS, verify: verifyOnce })) n++
+  }
+  return n
 }
 
 /**

@@ -64,19 +64,24 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  * the last panel either way. A layout saved before is moved to it once
  * (RIGHT_TOP, RIGHT_LAST, menuOf20261124).
  *
- * `mining` is MINING (hud/MiningPanel.tsx; owner, 2026-11-27): your TERRAIN
- * stats, right under CREATE, the other panel of things you make. A saved
- * order from before gets it there by mergeOrder (after CREATE, wherever the
- * player keeps it in the left column).
+ * `mining` was MINING (hud/MiningPanel.tsx; owner, 2026-11-27), right under
+ * CREATE. It moved into the Bag's CODEX (owner, 2026-12-14: "the mining stats
+ * panel moves into the codex, off the menu"; its STATS section, 2026-12-16): a saved order that names it
+ * loses it on read (mergeOrder drops an id the defaults do not know).
  *
  * `modes` was the MODES settings panel (hud/ModesPanel.tsx, removed with it; owner, 2026-11-24). It is gone (owner, 2026-12-03:
  * "There is only MAIN and VIEW and every mode folds into these"): a saved order that names it loses it on read
  * (mergeOrder drops an id the defaults do not know), and the stored mode list (store/modeOrder.ts
  * `onosendai:modes:<pubkey>`) is left on disk untouched, just unread.
  * `tutorial` is the TUTORIAL panel (feedback 2026-11-11, item 17).
+ *
+ * `badges` was BADGES (hud/BadgesPanel.tsx; the milestone ladder), right after ITEMS, from 2026-12-19 until it moved
+ * into the Bag the same day (owner: "badges should go in the bag modal as a badge icon button next to the codex button.
+ * i dont think they should be in the menu"): a saved order that names it loses it on read (mergeOrder drops an id the
+ * defaults do not know), as MINING's did.
  */
 export const DEFAULT_ORDER = {
-  left: ['identity', 'items', 'games', 'agents', 'avatars', 'create', 'mining', 'hidden', 'discovered', 'targets', 'links'],
+  left: ['identity', 'items', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'],
   right: ['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'],
 } as const satisfies Record<Column, readonly string[]>
 

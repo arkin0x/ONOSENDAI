@@ -27,6 +27,9 @@
  * types"): the same in every way, for Umberslate, Rustband, Cinderrock or
  * Ferrovein, with its own model's pictures (quarryModel.ts). Its prize is a
  * tool, so it wears the orange item mark too (itemMark.ts).
+ *
+ * The Missile Battery's (DECK-0010 §8.13) is the one gift not earned by a
+ * block: it is due once the identity holds the Missile's blueprint (due).
  */
 
 import type { NostrEvent } from '../events'
@@ -37,9 +40,9 @@ import { holdBlueprintUnlocks, raiseBlueprintUnlock } from '../../store/blueprin
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
-import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
-import { COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
-import { MISSILE_COUNT } from '../swarm/swarmRules'
+import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
+import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
@@ -71,6 +74,11 @@ export interface GameGift {
   lookup: string
   prize: Prize
   types: readonly number[]
+  /**
+   * When it is due, where that is not holding a block of `types` (holdsTypeOf): the Missile Battery's, once its owner
+   * holds the Missile's blueprint. Asked only before it is granted.
+   */
+  due?: (owner: string, counts: Readonly<Record<number, number>>) => boolean
   /** What a screen reader hears when it arrives. */
   found: string
   draw: () => Promise<Pictures>
@@ -103,6 +111,14 @@ async function drawMissile(): Promise<Pictures> {
   try {
     const [{ missileGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
     return geometryImages(missileGeometry(), 'render', ['iso', 'z', 'y', 'x'])
+  } catch { return {} }
+}
+
+/** The Missile Battery card's pictures: four of the missile's darts in a square of two by two (lib/swarm/missileModel.ts). */
+async function drawBattery(): Promise<Pictures> {
+  try {
+    const [{ batteryGeometry }, { geometryImages }] = await Promise.all([import('../swarm/missileModel'), import('./prizeViews')])
+    return geometryImages(batteryGeometry(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }
 
@@ -175,6 +191,28 @@ export const MISSILE_GIFT: GameGift = {
   draw: () => drawMissile(),
 }
 
+/** What a screen reader hears when the Missile Battery's blueprint arrives. */
+export const BATTERY_FOUND = 'You found the Missile Battery blueprint'
+
+/** Whether `owner` holds the Missile's blueprint, archived or not: what makes the Missile Battery's due. */
+export const holdsMissileCard = (owner: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${MISSILE_CARD_ID}`)
+
+/**
+ * The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four
+ * ... 400 missiles in one smash"): four missiles built as one, 400 missiles in one smash. Due once you hold the
+ * Missile's blueprint, so it comes right after it, and checked after it (GAME_GIFTS). Its card shows the missile four
+ * times, a bundle each (lib/swarm/missileModel.ts batteryGeometry), its PRIZE line "400 Missiles", and REQUIRES The
+ * Swarm Pod, as the Missile's does (gameCard.ts gameRequires).
+ */
+export const BATTERY_GIFT: GameGift = {
+  cardId: BATTERY_CARD_ID, title: BATTERY_NAME, text: 'Four hundred missiles for the Swarm Pod, from four missiles built as one.',
+  recipe: MISSILE_BATTERY_RECIPE, keyHex: BATTERY_KEY_HEX, lookup: BATTERY_LOOKUP, prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT },
+  types: [CINDERROCK, BASALTINE, FROSTSHALE, PRISMITE], due: (owner) => holdsMissileCard(owner), found: BATTERY_FOUND,
+  // Its own look, so no other card's redraw moves it.
+  lookAt: 1_795_000_006,
+  draw: () => drawBattery(),
+}
+
 /** What a screen reader hears when the Aurora's blueprint arrives. */
 export const AURORA_FOUND = 'You found the Aurora blueprint'
 
@@ -186,13 +224,15 @@ export const AURORA_FOUND = 'You found the Aurora blueprint'
 export const AURORA_GIFT: GameGift = {
   cardId: AURORA_CARD_ID, title: AURORA_NAME, text: 'The Aurora: place it and it colours the sky of the room you are in, in a colour you pick.',
   recipe: AURORA_RECIPE, keyHex: AURORA_KEY_HEX, lookup: AURORA_LOOKUP, prize: { type: 'tool', tool: 'aurora' },
-  types: AURORA_TYPES, found: AURORA_FOUND,
-  // Its crystal, the prize toy and the stone in the world (lib/aurora/auroraModel.ts), as the pod's card shows the Hex Hive.
+  // The Sky Projector (owner, 2026-12-18), the prize toy and the machine in the room (lib/aurora/auroraModel.ts), as
+  // the pod's card shows the Hex Hive: a card granted before it, drawn with the crystal at 1_795_000_000, is made
+  // again once with the projector's pictures.
+  types: AURORA_TYPES, found: AURORA_FOUND, lookAt: 1_795_000_005,
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, AURORA_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
@@ -226,6 +266,8 @@ export const compilerRecord = (views: Pictures): Promise<RecordEvent> => giftRec
 
 /** Whether `counts` holds at least one block of a type in the gift's recipe. */
 export const holdsTypeOf = (gift: GameGift, counts: Readonly<Record<number, number>>): boolean => gift.types.some((id) => (counts[id] ?? 0) > 0)
+/** Whether a gift is due for `owner` holding `counts`: its own rule (due), or else a block of its recipe held. */
+export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
 /** Whether `counts` holds at least one block of a type in the Compiler's recipe. */
 export const holdsRecipeType = (counts: Readonly<Record<number, number>>): boolean => holdsTypeOf(COMPILER_GIFT, counts)
 
@@ -244,7 +286,14 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   const had = bp.cards.find((c) => c.rowKey === rowKey)
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
-  if (!holdsTypeOf(gift, counts)) return false
+  if (!giftDue(gift, owner, counts)) return false
+  return grantNow(gift, owner, draw)
+}
+
+/** Grant `gift` to `owner` now, its pictures drawn first: the card into BLUEPRINTS and its NEW BLUEPRINT chip. */
+async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>): Promise<boolean> {
+  const busy = `${gift.cardId}|${owner}`
+  const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
   try {
     const record = await giftRecord(gift, await draw())
@@ -259,6 +308,24 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
     granting.delete(busy)
   }
 }
+
+/**
+ * A milestone ladder rung's reward (lib/ladder/rungs.ts; decision 5 of MILESTONE-LADDER-2026-12-11): the gift granted
+ * to `owner` now, whatever it holds, the same way its own rule grants it (the card into BLUEPRINTS > HELD, the NEW
+ * BLUEPRINT chip). Only a blueprint: never a block, so the rarity curve is untouched. `'held'` when the card was
+ * already there (its own rule came first), `'granted'` when it was granted now, `'not-ready'` when BLUEPRINTS is not
+ * loaded for `owner` yet or the same gift is being granted (asked again later).
+ */
+export async function grantGiftReward(gift: GameGift, owner: string, draw: () => Promise<Pictures> = gift.draw): Promise<'granted' | 'held' | 'not-ready'> {
+  const bp = useBlueprints.getState()
+  if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(`${gift.cardId}|${owner}`)) return 'not-ready'
+  if (bp.cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`)) return 'held'
+  if (await grantNow(gift, owner, draw)) return 'granted'
+  return useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`) ? 'held' : 'not-ready'
+}
+
+/** The game's gift whose card id is `cardId`, or null. */
+export const giftByCard = (cardId: string): GameGift | null => GAME_GIFTS.find((g) => g.cardId === cardId) ?? null
 
 /**
  * A game card already granted, drawn with an older look of its prize (the

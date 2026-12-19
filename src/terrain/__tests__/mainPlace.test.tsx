@@ -528,7 +528,7 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     }
   })
 
-  it('the GO/VIEW toggle crosses only the hand\'s own placement, and AGAIN\'s copy of it (review of the layout PR)', async () => {
+  it('the GO/VIEW toggle crosses anything lined up, the hand\'s own and AGAIN\'s copy of it included (owner, 2026-12-18: "PLACE should be the same for all things")', async () => {
     placeHeldFromMain()
     expect(placeToggleWay()).toBe('view')
     // The tour builds nothing: the toggle is off while it runs.
@@ -540,15 +540,15 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     useShards.setState({ pending: again, deployStatus: 'done', placedLast: { pending: again, settings: {}, step: 0, spot: 'x', count: 1 } as never })
     await settled()
     expect(placeToggleWay()).toBe('view')
-    // Something lined up from elsewhere over MAIN, the same shard still in hand: the toggle stays off.
+    // Something lined up from elsewhere over MAIN, the same shard still in hand: it crosses too.
     useShards.getState().cancelDeploy()
     await settled()
     beginMainPlacing()
     useShards.getState().startDeployShard('another-shard')
     expect(mainPlacing()).toBe(true)
-    expect(placeToggleWay()).toBeNull()
+    expect(placeToggleWay()).toBe('view')
     // Another shard put straight over the hand's AGAIN copy, with no cancel between (FEED's PLACE A COPY, the
-    // workshop's PLACE): the mark does not carry to it.
+    // workshop's PLACE): it crosses as well.
     useShards.getState().cancelDeploy()
     await settled()
     placeHeldFromMain()
@@ -557,7 +557,11 @@ describe('the MOVE card\'s arrows over MAIN (review of #1149)', () => {
     await settled()
     expect(placeToggleWay()).toBe('view')
     useShards.getState().startDeployShard('from-the-feed')
+    expect(placeToggleWay()).toBe('view')
+    // Only while it is being sent is the toggle off.
+    useShards.setState({ deployStatus: 'working' })
     expect(placeToggleWay()).toBeNull()
+    useShards.setState({ deployStatus: 'idle' })
   })
 
   it('AGAIN keeps the offset: the next copy goes the same distance off the cross', async () => {

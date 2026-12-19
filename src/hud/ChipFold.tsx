@@ -120,6 +120,8 @@ export function useChipFoldPhase(folded: boolean, reduced: boolean): FoldPhase {
 const CHIPS = ':scope > .instruments__group:not(.instruments__group--return) > *'
 /** A mode's working bars (BUILD's, a view's RETURN): they never fold, they glide up to the top while the row is away. */
 const KEPT = ':scope > .instruments__group--return > *'
+/** NEXT, the milestone ladder's chip, left of the arrow on the fold row (hud/NextChip.tsx). */
+const NEXT = ':scope > .foldrow > .nextchip-wrap'
 
 /**
  * Number the chips top first for the stagger, and set how far the arrow and
@@ -129,7 +131,9 @@ const KEPT = ':scope > .instruments__group--return > *'
  * ways: leaving they are where the row still is, arriving where it is again.
  */
 function prepareMove(arrow: HTMLElement): void {
-  const stack = arrow.parentElement
+  // The arrow stands in the fold row beside NEXT (App.tsx .foldrow; hud/NextChip.tsx), or alone in the stack.
+  const parent = arrow.parentElement
+  const stack = parent?.classList?.contains('foldrow') ? parent.parentElement : parent
   if (!stack || typeof stack.querySelectorAll !== 'function') return
   // The arrow's place under the lowest chip as it is now, before it is read. On the way back the row has only just
   // been drawn again: it is fitted first (tight, its held height), as it will be a moment later, or the arrow would
@@ -137,7 +141,10 @@ function prepareMove(arrow: HTMLElement): void {
   const row = stack.querySelector?.<HTMLElement>('.statusrow')
   if (row) fitRowNow(row)
   liftFoldArrow(stack)
-  stack.querySelectorAll<HTMLElement>(CHIPS).forEach((el, i) => el.style.setProperty('--chip-i', String(Math.min(i, FOLD_STAGGER_MAX))))
+  const chips = [...stack.querySelectorAll<HTMLElement>(CHIPS)]
+  chips.forEach((el, i) => el.style.setProperty('--chip-i', String(Math.min(i, FOLD_STAGGER_MAX))))
+  // NEXT, left of the arrow on its row, slides away with the chips, the last of them.
+  stack.querySelector<HTMLElement>(NEXT)?.style.setProperty('--chip-i', String(Math.min(chips.length, FOLD_STAGGER_MAX)))
   const kept = [...stack.querySelectorAll<HTMLElement>(KEPT)].filter((el) => el.offsetHeight > 0)
   let target = 0
   if (kept.length > 0) {
@@ -149,6 +156,9 @@ function prepareMove(arrow: HTMLElement): void {
     target = last.offsetTop + last.offsetHeight - shift + gap
   }
   arrow.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`)
+  // And left by NEXT's room beside it: folded, NEXT is unmounted and the arrow is in the corner. Leaving it glides there
+  // as NEXT slides off; arriving it is held there while NEXT is laid out again on its left, then glides back.
+  arrow.style.setProperty('--fold-dx', `${-arrow.offsetLeft}px`)
   // The OPEN chip and a block's HYPERSPACE under the arrow (hud/ShardOfferChip.tsx, hud/LineScrubber.tsx) never fold
   // either: they glide with the arrow.
   stack.querySelectorAll?.<HTMLElement>(':scope > .shardoffer-line, :scope > .blockchip-line').forEach((el) => el.style.setProperty('--fold-dy', `${target - arrow.offsetTop}px`))

@@ -46,6 +46,7 @@ import { destCubePx, planetRadiusPx } from '../lib/hyperspace/earthDots'
 import { earthInRender } from './Earth'
 import { useStopMarks } from '../store/useStopMarks'
 import { useDrawReach } from './buildZoom'
+import { drawOverHorizon, selectedOverHorizon, useHorizonTest, wasNear } from './horizonMarks'
 
 /** The fleet: toned-down bitcoin orange. Only the chosen destination gets
  * v1's bright HYPERJUMP yellow, glowing and spinning, so one cube in the
@@ -206,10 +207,14 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // nothing but the material needs to know.
   const born = useRef(new Map<number, number>())
   const scratch = useMemo(() => new Vector3(), [])
+  // A cube on the ground is wider than the horizon solid is deep (EarthHorizon): on the near side it is drawn whole,
+  // past the horizon the solid hides it (horizonMarks.ts). Never lifted off its landfall.
+  const horizon = useHorizonTest(axes)
   // The gibson, in cells: the true edge of a stop cube at this zoom.
   const gibson = 2 ** -scaleExp
   useFrame(({ clock, camera, size }, dt) => {
     const projScale = projScaleOf(size.height, (camera as PerspectiveCamera).fov ?? 55)
+    horizon.look(camera.position)
     const g = spin.current
     if (g) {
       let destPx = DEST_CUBE_PX
@@ -222,6 +227,8 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
         child.rotation.y += dt * 0.9
         child.rotation.x += dt * 0.45
         child.userData.stopLook = fitCube(child, camera.position, scratch, scaleExp, gibson, destPx, projScale) ? 'cube' : 'marker'
+        // fitCube left the cube's centre in the world in scratch.
+        if (child instanceof Mesh && !Array.isArray(child.material)) selectedOverHorizon(child, horizon.nearSide(scratch, wasNear(child)))
       }
     }
     const f = fleet.current
@@ -236,6 +243,7 @@ export function StopCubes({ axes }: { axes: ViewAxes }): JSX.Element | null {
       const gold = cellCubes
       child.userData.stopLook = gold ? (cube ? 'gold' : 'gold-marker') : 'marker'
       const material = child.material as MeshBasicMaterial
+      drawOverHorizon(child, horizon.nearSide(scratch, wasNear(child)))
       if (material.userData.gold !== gold) {
         material.userData.gold = gold
         material.color.set(gold ? GOLD_COLOR : CUBE_COLOR)

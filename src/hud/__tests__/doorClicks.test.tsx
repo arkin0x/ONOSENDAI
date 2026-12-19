@@ -148,7 +148,8 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     expect(S().deployHeight).toBe(HEIGHT)
     expect(bar.says('North Door')).toBe(true)
     expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
-    await bar.press(/^HIDE$/)
+    // E printed on it in VIEW's one placing layout, as from the hotbar (hud/DeployBar.tsx viewPlaceKey).
+    await bar.press(/^HIDE(E)?$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'behind it')).toBe(true))
     expect(S().mine.find((d) => d.text === 'behind it')?.room).toEqual({ doorId: door.eventId })
     await bar.unmount()
@@ -178,7 +179,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     ;(higher.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
     ;(higher.props.onPointerUp as () => void)()
     expect(S().deployHeight).toBe(HEIGHT + 1)
-    await bar.press(/^HIDE$/)
+    await bar.press(/^HIDE(E)?$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'left out')).toBe(true))
     expect(S().mine.find((d) => d.text === 'left out')?.room).toBeUndefined()
     expect(S().mine.find((d) => d.text === 'left out')?.lookupId).not.toBe(door.lookupId)

@@ -127,3 +127,115 @@ describe('a click goes only to what was pressed', () => {
     expect(below).not.toHaveBeenCalled()
   })
 })
+
+/**
+ * A fresh press (owner, 2026-12-19: "when you let go of place, you end up hitting the gravity well modal confirmation
+ * button ... dont allow a pre-existing down touch to trigger the button without a fresh down touch"). The guard is
+ * installed as the card opens; the finger on the hotbar's PLACE went down before that.
+ */
+describe('a fresh press: a card opened under a finger still down', () => {
+  const CARD = { name: 'card' }
+  /** An element of the well's card (or not), and its control. */
+  function cardEl(name: string, inCard: boolean, control: 'self' | object | null = 'self'): Element {
+    const me: Record<string, unknown> = { name }
+    me.closest = (sel: string) => {
+      if (sel === '.wellplace') return inCard ? CARD : null
+      if (sel.includes('button')) return control === 'self' ? me : control
+      return null
+    }
+    return me as unknown as Element
+  }
+  const confirm = cardEl('PLACE (card)', true)
+  const twoX = cardEl('2X', true)
+  const label = cardEl('label', true)
+  const field = cardEl('switch', true)
+  const toolPlace = cardEl('PLACE (tools)', false)
+  const scene = cardEl('canvas', false, null)
+
+  function open() {
+    const win = new FakeWin()
+    let clock = 0
+    const off = installPressGuard(win as unknown as EventTarget, (x) => (x.closest('.wellplace') as Element | null), () => clock, { fresh: true })
+    return { win, off, tick: (ms: number) => { clock += ms } }
+  }
+
+  it('the press that opened the card began before it: its lift (pointerup) and its click on the card\'s PLACE do nothing', () => {
+    // The finger went down on the tools' PLACE before the card opened: no guard yet to see it.
+    const { win, tick } = open()
+    tick(80)
+    // Its lift: pointerup is never stopped (the card's buttons act on the click; holds elsewhere follow the lift).
+    expect(win.dispatch('pointerup', toolPlace).stopped).toBe(false)
+    const r = win.dispatch('click', confirm)
+    expect(r.stopped).toBe(true)
+    expect(r.prevented).toBe(true)
+  })
+
+  it('the same for a choice: the lift never picks 2X', () => {
+    const { win } = open()
+    expect(win.dispatch('click', twoX).stopped).toBe(true)
+  })
+
+  it('a press seen beginning outside the card (PLACE pressed again with the card up) never clicks inside it', () => {
+    const { win } = open()
+    win.dispatch('pointerdown', toolPlace)
+    win.dispatch('pointerup', toolPlace)
+    expect(win.dispatch('click', confirm).stopped).toBe(true)
+  })
+
+  it('a fresh press on the card\'s PLACE (pointerdown, pointerup, click) goes through', () => {
+    const { win, tick } = open()
+    tick(400)
+    win.dispatch('pointerdown', confirm)
+    tick(90)
+    win.dispatch('pointerup', confirm)
+    expect(win.dispatch('click', confirm).stopped).toBe(false)
+  })
+
+  it('a fresh press that slides off to another control is stopped there, as ever', () => {
+    const { win } = open()
+    win.dispatch('pointerdown', twoX)
+    expect(win.dispatch('click', confirm).stopped).toBe(true)
+  })
+
+  it('one press, one click: a second click with no press of its own is stopped', () => {
+    const { win, tick } = open()
+    win.dispatch('pointerdown', confirm)
+    expect(win.dispatch('click', confirm).stopped).toBe(false)
+    tick(300)
+    expect(win.dispatch('click', confirm).stopped).toBe(true)
+  })
+
+  it('the keyboard: Enter or Space on a focused button (a click with detail 0) still presses it', () => {
+    const { win } = open()
+    expect(win.dispatch('click', confirm, 0).stopped).toBe(false)
+    expect(win.dispatch('click', twoX, 0).stopped).toBe(false)
+  })
+
+  it('a label\'s own click on its field, sent at once after a click let through, goes through', () => {
+    const { win, tick } = open()
+    win.dispatch('pointerdown', label)
+    expect(win.dispatch('click', label).stopped).toBe(false)
+    expect(win.dispatch('click', field).stopped).toBe(false)
+    tick(500)
+    expect(win.dispatch('click', field).stopped).toBe(true)
+  })
+
+  it('clicks outside the card are none of its business', () => {
+    const { win } = open()
+    expect(win.dispatch('click', scene).stopped).toBe(false)
+    expect(win.dispatch('click', toolPlace).stopped).toBe(false)
+  })
+
+  it('the guard without fresh keeps its old way: a click inside with no press of its own goes through', () => {
+    const win = new FakeWin()
+    installPressGuard(win as unknown as EventTarget, (x) => (x.closest('.wellplace') as Element | null), () => 0)
+    expect(win.dispatch('click', confirm).stopped).toBe(false)
+  })
+
+  it('uninstalls whole', () => {
+    const { win, off } = open()
+    expect(win.ls.length).toBe(3)
+    off()
+    expect(win.ls.length).toBe(0)
+  })
+})

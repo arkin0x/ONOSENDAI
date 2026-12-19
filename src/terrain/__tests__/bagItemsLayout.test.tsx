@@ -289,8 +289,8 @@ describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', 
           expect(x.l, `${x.word} inside the card`).toBeGreaterThanOrEqual(m.card[0] - 0.5)
           expect(x.r, `${x.word} inside the card`).toBeLessThanOrEqual(m.card[2] + 0.5)
         }
-        // CREW and ADVANCED on the title line, inside the card, left of the ✕ and as tall as the line allows.
-        expect(m.icons.map((x) => x.word)).toEqual(['CREW', 'ADVANCED'])
+        // CODEX, BADGES, CREW and ADVANCED on the title line, inside the card, left of the ✕ and as tall as the line allows.
+        expect(m.icons.map((x) => x.word)).toEqual(['CODEX', 'BADGES', 'CREW', 'ADVANCED'])
         expect(m.close).not.toBeNull()
         for (const x of m.icons) {
           expect(x.box[2], `${x.word} left of the ✕`).toBeLessThanOrEqual(m.close![0])

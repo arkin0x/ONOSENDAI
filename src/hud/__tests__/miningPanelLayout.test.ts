@@ -1,6 +1,7 @@
 /**
  * miningPanelLayout.test.ts - MINING (owner, 2026-11-27), rendered as the
- * app renders it inside the menu column with the app's own stylesheet, in
+ * app renders it in the Bag's CODEX (owner, 2026-12-14: moved there from the
+ * menu) with the app's own stylesheet, in
  * headless Chromium (playwright), at a 375 px phone and a desktop window,
  * with real counts. Nothing overflows the panel or the page, every number
  * and every label shows whole, and the sync line is there. Nothing is
@@ -33,7 +34,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
   relaySet: () => ['wss://relay.test'],
 }))
 
-import { MiningPanel } from '../MiningPanel'
+import { MiningStats } from '../MiningPanel'
 import { useCyberspace } from '../../store/useCyberspace'
 import { addTerrainTime, noteMining, setMiningDeps } from '../../store/miningStats'
 
@@ -62,9 +63,9 @@ function seed(): void {
 }
 
 function page(): string {
-  const panel = renderToString(createElement(MiningPanel))
+  const panel = renderToString(createElement(MiningStats))
   return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${CSS}</style></head>`
-    + `<body><div class="hud hud--menu"><div class="hud__col hud__col--left"><div class="slot" data-panel-id="mining">${panel}</div></div></div></body></html>`
+    + `<body><div class="terrain-sheet"><div class="terrain-sheet__card terrain-sheet__card--bag chamfered"><div class="terrain-sheet__body terrain-sheet__body--codex"><div class="codex"><div class="codex__scroll codex__scroll--stats">${panel}</div></div></div></div></div></body></html>`
 }
 
 describe('MINING renders the numbers', () => {
@@ -94,7 +95,7 @@ describe.skipIf(!HAVE_CHROMIUM)('MINING in a real browser', () => {
         await p.route('**/*', (r) => r.abort())
         await p.setContent(page())
         const m = await p.evaluate(() => {
-          const panel = document.querySelector('.panel--mining') as HTMLElement
+          const panel = document.querySelector('.mining-stats') as HTMLElement
           const pr = panel.getBoundingClientRect()
           const tiles = Array.from(document.querySelectorAll('.mining__tile, .mining__kind')) as HTMLElement[]
           const cut = (el: Element | null): number => (el ? (el as HTMLElement).scrollWidth - (el as HTMLElement).clientWidth : 0)

@@ -236,13 +236,24 @@ describe('review of #235, NIT 6: the View panel keeps a half-typed VIEW across B
   })
 })
 
+describe('BADGES (the milestone ladder) is not in the menu: it moved into the Bag (owner, 2026-12-19)', () => {
+  it('is drawn in neither column', () => {
+    const { left, right } = columns()
+    expect([...left, ...right]).not.toContain('BadgesPanel')
+    expect(left[left.indexOf('InventoryPanel') + 1]).toBe('GamesPanel')
+  })
+})
+
 describe('the saved panel layout (arkinox, 2026-10-10)', () => {
   afterEach(() => usePanelLayout.setState({ order: defaultOrder(), collapsed: {} }))
 
   it('lays the columns out in the saved order, with the brand, the license and the build where they were', () => {
     usePanelLayout.setState({ order: moveBefore(moveBefore(defaultOrder(), 'relays', 'identity', 'left'), 'hidden', null, 'right') })
     const { left, right } = columns()
-    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'MiningPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
+    expect(left).toEqual(['Brand', 'RelaysPanel', 'IdentityPanel', 'InventoryPanel', 'GamesPanel', 'AgentsPanel', 'AvatarsPanel', 'ShardsPanel', 'DiscoveredPanel', 'TargetsPanel', 'LinksPanel'])
+    // MINING is no longer in the menu: it moved into the Bag's CODEX, under STATS (owner, 2026-12-14 and 2026-12-16).
+    expect([...left, ...right]).not.toContain('MiningPanel')
+    expect([...left, ...right]).not.toContain('MiningStats')
     // TUTORIAL is drawn for everyone since the tutorial went on by default (2026-11-13).
     expect(right).toEqual(['TutorialPanel', 'PositionPanel', 'ScalePanel', 'ViewAtPanel', 'ProofPanel', 'CloudPanel', 'ChainPanel', 'HyperspacePanel', 'ViewPanel', 'Legend', 'Controls', 'DerezzPanel', 'HiddenPanel'])
   })

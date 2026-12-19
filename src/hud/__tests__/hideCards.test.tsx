@@ -49,6 +49,9 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
   watchAuthor: vi.fn(() => () => {}),
 }))
 // A portal build's PORTAL card, when a test asks for one (SELECT); the real cards otherwise.
+// The one placing layout, or the old dock (a short screen on its side): terrain/placingLayout.ts.
+const dock = vi.hoisted(() => ({ old: false }))
+vi.mock('../../terrain/placingLayout', () => ({ usePlacingLayout: () => !dock.old }))
 const portal = vi.hoisted(() => ({ on: false }))
 vi.mock('../deploy/portalCards', async (orig) => {
   const real = await orig<typeof import('../deploy/portalCards')>()
@@ -236,8 +239,8 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     lineUp()
     const cardEls = tree(() => DeployBar({ pad: true }))
     const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
-    // In NUDGE's swapped places past the tour (owner, 2026-12-11, "A little swap"): up, FAR, down over left, NEAR, right.
-    expect(keys.map((k) => k.props['data-cell'])).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+    // In NUDGE's places (owner, 2026-12-19, #1263's swap undone): FAR, up, NEAR over left, down, right.
+    expect(keys.map((k) => k.props['data-cell'])).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
     // NUDGE's pad prints the keys that step each with it open: R and F up and down (as Space and C), W and S FAR and NEAR.
     expect(padHints).toEqual({ up: 'R', away: 'W', down: 'F', left: '←', toward: 'S', right: '→' })
     // The cards shut NUDGE, so there R and F fly and W and S fly: up and down print the arrow keys, FAR and NEAR nothing.
@@ -276,15 +279,20 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
-  it('the − key prints E only where E zooms: not while a placement from the hotbar is up, where E is HIDE', () => {
+  it('the − key prints E only where E zooms: on the old dock, never in the one placing layout, where E is HIDE (review of #1348)', () => {
     setFingerInput(false)
     lineUp()
     const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
-    expect(hint()).toBe('E')
-    useHotbarReturn.setState({ on: true })
+    // The one placing layout, whatever lined it up: E presses HIDE, so the − prints none.
+    expect(hint()).toBeUndefined()
+    dock.old = true
     try {
+      // The old dock (a short screen on its side): E zooms, and says so; from the hotbar, E is HIDE again.
+      expect(hint()).toBe('E')
+      useHotbarReturn.setState({ on: true })
       expect(hint()).toBeUndefined()
     } finally {
+      dock.old = false
       useHotbarReturn.setState({ on: false, terrainFrom: null })
     }
   })
@@ -361,8 +369,8 @@ describe('STEP zooms out at the zoom while placing (review of #1149: NUDGE\'s + 
 
 describe('the MOVE card in AIM into a chest and in portal SELECT (review of #1149: no way to step the cursor there)', () => {
   const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').filter((k) => k.props['data-cell']).map((k) => k.props['data-cell'] as string)
-  // NUDGE's swapped places past the tour (owner, 2026-12-11).
-  const order = ['up', 'away', 'down', 'left', 'toward', 'right']
+  // NUDGE's places (owner, 2026-12-19): FAR, up, NEAR over left, down, right.
+  const order = ['away', 'up', 'toward', 'left', 'down', 'right']
   afterEach(() => { portal.on = false; usePortalDraft.setState({ selecting: null }) })
 
   it('AIM into a chest: the MOVE card first, its six arrows stepping the cursor', () => {

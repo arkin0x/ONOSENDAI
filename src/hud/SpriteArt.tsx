@@ -1,0 +1,57 @@
+/**
+ * SpriteArt.tsx - a sprite's picture, inside the shared 80px chamfered frame (hud/ui/Chamfer.tsx), drawn by hand from
+ * its genome with no file to fetch, as every CODEX picture is (hud/CodexArt.tsx).
+ *
+ * A sprite is its lights (DECK-0011 §3.5, §6): as many points as it has, 1 to 21, in its own colour (hud/spriteLook.ts
+ * spriteCss, the scene's), spread wider the larger its class, each where its genome puts it, so the same sprite is the
+ * same picture everywhere. A watched one carries the binoculars in the frame's corner, where a pinned entry carries its pin.
+ */
+
+import type { CSSProperties } from 'react'
+import { Binoculars } from 'lucide-react'
+import { CLASS_MAX, CLASS_MIN } from '../lib/sprites/constants'
+import type { Sprite } from '../lib/sprites/resident'
+import { Chamfer } from './ui/Chamfer'
+import { spriteCss } from './spriteLook'
+
+/** The picture's box, and its middle. */
+const BOX = 52
+const MID = BOX / 2
+/** The golden angle: each light a turn of it on from the last, so any number of them fills the disc evenly. */
+const GOLDEN = Math.PI * (3 - Math.sqrt(5))
+
+/** How far the lights spread from the middle, by class: a homebody's are close, a legend's fill the frame. */
+export const artSpread = (n: number): number => 7 + (13 * (Math.min(CLASS_MAX, Math.max(CLASS_MIN, n)) - CLASS_MIN)) / (CLASS_MAX - CLASS_MIN)
+
+/** Where a sprite's lights sit in the picture: x, y and how large, from its genome alone. */
+export function artLights(s: Pick<Sprite, 'n' | 'lights' | 'digest' | 'boidSeed'>): Array<{ x: number; y: number; r: number }> {
+  const spread = artSpread(s.n)
+  const turn = ((s.boidSeed[0] << 8) | s.boidSeed[1]) / 65536 * Math.PI * 2
+  const out: Array<{ x: number; y: number; r: number }> = []
+  for (let i = 0; i < s.lights; i++) {
+    const b = s.digest[(i + 8) % 32]
+    const d = s.lights === 1 ? 0 : spread * Math.sqrt((i + 0.5) / s.lights)
+    const a = turn + i * GOLDEN
+    out.push({ x: MID + d * Math.cos(a), y: MID + d * Math.sin(a), r: 1 + (b & 3) * 0.22 })
+  }
+  return out
+}
+
+export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite; watched?: boolean }): JSX.Element {
+  const colour = spriteCss(s.side, s.hardness, s.hue)
+  return (
+    <Chamfer className={`codex-frame is-found${watched ? ' is-pinned' : ''}`}>
+      <span className="codex-art codex-art--sprite" style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
+        <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
+          {artLights(s).map((l, i) => (
+            <g key={i}>
+              <circle className="codex-sprite__halo" cx={l.x} cy={l.y} r={l.r * 3.4} />
+              <circle className="codex-sprite__light" cx={l.x} cy={l.y} r={l.r} />
+            </g>
+          ))}
+        </svg>
+      </span>
+      {watched && <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>}
+    </Chamfer>
+  )
+}

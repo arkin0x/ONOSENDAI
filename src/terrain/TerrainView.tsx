@@ -31,8 +31,9 @@
  * key hints, the shared ✕, colons in copy.
  */
 
+import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Sparkles, Star, Users } from 'lucide-react'
+import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -48,6 +49,7 @@ import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
 import podIcon from '../assets/swarm-pod.png'
+import auroraIcon from '../assets/aurora.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
@@ -116,8 +118,11 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
+import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
+import { BagCodex } from './BagCodex'
+import { BagBadges, useBadgesUnseen } from '../hud/BadgesPanel'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
@@ -400,7 +405,7 @@ function BagResources(): JSX.Element {
             )}
             {auroraHeld > 0 && (
               <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
-                <Chamfer size={64}><Sparkles className="terrain-kind__aurora" size={34} strokeWidth={1.5} aria-hidden /></Chamfer>
+                <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Aurora</span>
                 <span className="terrain-kind__count">{auroraFree}</span>
               </button>
@@ -448,11 +453,11 @@ function lent(tab: LentTab): () => JSX.Element | null {
 
 /**
  * The bag's tabs, as data (owner, 2026-12-03 and 2026-12-05; unified BAG plan, PR 5 and PR 6): what you have, then
- * what you can make, in one row of five worded tabs that fits a 360px phone, each as wide as its word needs. Their
+ * what you can make, in one row of worded tabs that fits a 360px phone, each as wide as its word needs. Their
  * order is the owner's (2026-12-05 evening: "So, MINING, BLUEPRINTS, SHARDS, ITEMS"), MAKE (hud/BagMake.tsx) last:
  * the blocks and tools (MINING; its id stays 'resources', never shown), the blueprints, the shards, the items. The
  * first four fill a slot (`fills`): SHARDS, ITEMS and BLUEPRINTS draw EQUIP and PLACE over their list
- * (terrain/BagPick.tsx), and MINING's tap equips.
+ * (terrain/BagPick.tsx), and MINING's tap equips. CODEX is not among them: it is an icon on the title line (BAG_ICON_TABS).
  */
 export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
   { id: 'resources', word: 'MINING', Panel: BagResources, fills: true },
@@ -463,13 +468,18 @@ export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel
 ]
 
 /**
- * The block settings few will need, the Crew and the builder key, as two icon tabs on the title line beside the ✕ (the
- * plan's two icon-only tabs, there rather than at the row's end so the four worded tabs keep their room): their words
- * in the tooltip and the accessible name.
+ * The CODEX (terrain/BagCodex.tsx; owner, 2026-12-14: "the codex lives as a tab in the Bag"; 2026-12-19: "the codex tab
+ * should instead be a button up where the red line is drawn"), BADGES beside it (hud/BadgesPanel.tsx; owner, 2026-12-19:
+ * "badges should go in the bag modal as a badge icon button next to the codex button"), then the block settings few will
+ * need, the Crew and the builder key, as icon tabs on the title line beside the ✕ (the plan's icon-only tabs, there
+ * rather than at the row's end so the worded tabs keep their room): their words in the tooltip and the accessible name.
+ * BADGES carries a dot while a badge was earned that it has not shown yet.
  */
-export const BAG_SETTINGS: ReadonlyArray<{ id: Extract<BagTab, 'crew' | 'advanced'>; word: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
-  { id: 'crew', word: 'CREW', Icon: Users, Panel: CrewPanel },
-  { id: 'advanced', word: 'ADVANCED', Icon: SlidersHorizontal, Panel: ShareLine },
+export const BAG_ICON_TABS: ReadonlyArray<{ id: Extract<BagTab, 'codex' | 'badges' | 'crew' | 'advanced'>; word: string; title: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
+  { id: 'codex', word: 'CODEX', title: 'Codex: what you have found', Icon: BookOpen, Panel: BagCodex },
+  { id: 'badges', word: 'BADGES', title: 'Badges: your milestones', Icon: Award, Panel: BagBadges },
+  { id: 'crew', word: 'CREW', title: 'Crew: who builds with you', Icon: Users, Panel: CrewPanel },
+  { id: 'advanced', word: 'ADVANCED', title: 'Advanced: your builder key', Icon: SlidersHorizontal, Panel: ShareLine },
 ]
 
 export function InventorySheet(): JSX.Element | null {
@@ -528,7 +538,7 @@ function chooseCompiler(slot?: number): void {
 }
 
 /**
- * The bag, open: the title line (BAG, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
+ * The bag, open: the title line (BAG, CODEX, BADGES, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
  * first, right under them. The card keeps its height whichever tab is shown (styles.css), so nothing jumps. It opens on MINING, or
  * for an empty slot tapped on the tab last used to fill one, or from the menu on ITEMS or BLUEPRINTS
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
@@ -559,8 +569,10 @@ function BagCard(): JSX.Element {
     const top = useBagOpen.getState().scroll
     if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
   }, [])
+  // A badge earned that BADGES has not shown yet: a dot on its button (hud/BadgesPanel.tsx).
+  const badgesNew = useBadgesUnseen()
   const shown = BAG_TABS.find((t) => t.id === tab)
-  const Panel = shown?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
+  const Panel = shown?.Panel ?? BAG_ICON_TABS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
     <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) closeBagByHand() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
@@ -568,11 +580,12 @@ function BagCard(): JSX.Element {
           <Backpack size={16} strokeWidth={2} aria-hidden />
           {/* BAG over its tabs, so MINING is not said twice (review of #1097). */}
           <h2>BAG</h2>
-          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Bag settings">
-            {BAG_SETTINGS.map(({ id, word, Icon }) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={word === 'CREW' ? 'Crew: who builds with you' : 'Advanced: your builder key'} onClick={() => showTab(id)}>
+          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex, badges and settings">
+            {BAG_ICON_TABS.map(({ id, word, title, Icon }) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
                 <Icon size={15} strokeWidth={2} aria-hidden />
                 <span className="sr-only">{word}</span>
+                {id === 'badges' && badgesNew && <span className="notif__dot terrain-sheet__icondot" role="img" aria-label="New" />}
               </button>
             ))}
           </span>
@@ -1269,7 +1282,9 @@ export function terrainKeys(on: EventTarget): () => void {
     // down (hooks/useKeyboard.ts). On the tour's TERRAIN steps too: SMASH has one key. RECORD is its button only.
     if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
-    if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
+    // With NUDGE open over the cards, E only zooms (owner, 2026-12-15: "if the nudge panel is open, E should only reduce
+    // zoom, not activate PLACE"), and MAIN stays at 2^0: nothing is placed or sent (hud/PlaceNudge.tsx).
+    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null } }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
@@ -1508,6 +1523,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
         <TerrainCrew />
         <HotbarSlots after={<GravityChip />} />
+        {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
+        <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every
             button has its key on it (owner, 2026-12-03); the whole list is in the menu's Controls. */}
         <TerrainDock />

@@ -55,6 +55,8 @@ import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { rollCamera, unrollCamera } from './wellRoll'
+import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -66,7 +68,7 @@ import { useTerrainVolume } from '../hooks/useTerrainVolume'
 import { useHyperspace } from '../store/useHyperspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { terrainVolumeWanted, useLayers } from '../store/useLayers'
-import { useViewWindow } from '../hooks/useViewWindow'
+import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { useTargets } from '../hooks/useTargets'
 import { Avatar } from './Avatar'
 import { BlackSun } from './BlackSun'
@@ -75,6 +77,7 @@ import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
 import { Earth } from './Earth'
 import { EarthPatch } from './EarthPatch'
+import { EarthHorizon } from './EarthHorizon'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
@@ -99,6 +102,8 @@ import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
 import { TerrainNebula } from './TerrainNebula'
+import { Sprites } from './Sprites'
+import { SpriteTrails } from './SpriteTrails'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -201,17 +206,33 @@ function FrameCommit(): null {
  * and World rendering all of them again at each landing was a long task per
  * step of a walk (owner's diag, 2026-11-21).
  */
-function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
+function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean; sprites: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  const volume = useTerrainVolume(win, axes, idle)
-  if (idle) return null
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots)
+  if (idle && !sprites) return null
   return (
     <>
-      {dots && <ShaderPointField volume={volume} win={win} />}
-      {/* Clouds where K is extreme, from the same volume (Settings > Nebulas). */}
-      {nebulas && <TerrainNebula volume={volume} win={win} />}
+      {!idle && dots && <ShaderPointField volume={volume} win={win} />}
+      {/* Clouds where K is extreme (Settings > Nebulas). */}
+      {!idle && nebulas && <NebulaField axes={axes} />}
+      {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
+      {sprites && <Sprites axes={axes} />}
+      {/* Where each watched sprite has been since its WATCH (store/spriteWatch.ts): one faint line, with the sprites. */}
+      {sprites && <SpriteTrails axes={axes} />}
     </>
   )
+}
+
+/**
+ * The nebula's own window and volume, following the cursor while it moves (useViewWindow NEBULA_FOLLOW_MS), where
+ * the dots wait for it to stop; the same K, from the same cache. A component of its own, so following re-renders
+ * the nebula and nothing else.
+ */
+function NebulaField({ axes }: { axes: ViewAxes }): JSX.Element {
+  const win = useViewWindow(NEBULA_FOLLOW_MS)
+  const volume = useTerrainVolume(win, axes, false, true)
+  return <TerrainNebula volume={volume} win={win} />
 }
 
 /** The target and presence markers, which follow where you stand (useTargets): their own component, as TerrainField. */
@@ -240,6 +261,8 @@ export function World(): JSX.Element {
   // one on keeps the volume both are drawn from. Only drawing changes.
   const dotsOn = useLayers((s) => s.dots)
   const nebulasOn = useLayers((s) => s.nebulas)
+  // Sprites: off with the terrain in an Earth or hyperspace view, and under Cyberspace TV, whose tape is another time.
+  const spritesOn = useLayers((s) => s.sprites) && !hyperView
   const boxesOn = useLayers((s) => s.boxes)
   const fieldIdle = hyperView || !terrainVolumeWanted({ dots: dotsOn, nebulas: nebulasOn })
   // Cyberspace TV draws the tape, not today: the space itself stays, and
@@ -252,10 +275,11 @@ export function World(): JSX.Element {
       <group>
         <FrameCommit />
         <BlackSun axes={axes} />
-        <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
+        <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={false} />
         {boxesOn && <Rooms axes={axes} />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
+        <EarthHorizon axes={axes} />
         <CyberspaceLattice axes={axes} />
         <TvLayer axes={axes} />
         {/* Beacon flares burning where TV looks (Flares.tsx). */}
@@ -276,10 +300,12 @@ export function World(): JSX.Element {
       <BlackSun axes={axes} />
       {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
       <AuroraSky axes={axes} />
-      <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
+      <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} sprites={spritesOn} />
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
       <Earth axes={axes} />
+      {/* Hides what is past Earth's horizon from outside the planet, from 2^40 up (EarthHorizon.tsx). */}
+      <EarthHorizon axes={axes} />
       <CyberspaceLattice axes={axes} />
       <EarthPatch axes={axes} />
       <SphereOfInterest axes={axes} />
@@ -318,6 +344,8 @@ export function World(): JSX.Element {
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
       {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
       <AuroraStones axes={axes} />
+      {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
+      <GravityWells axes={axes} />
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -1040,6 +1068,8 @@ export function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // The camera as the rig left it, before a gravity well's turn of it (wellRoll.ts).
+    unrollCamera(state.camera)
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
     // to where you are go in over the next frames, not in one. The same tick
@@ -1605,6 +1635,8 @@ export function Rig(): JSX.Element {
     viewRig.pivot(c.object.position, c.target, smooth.current, !c.autoRotate)
     dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
+    // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
+    rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
   })
 
   return (

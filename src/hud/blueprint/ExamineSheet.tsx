@@ -20,8 +20,9 @@
  *    the sun (looking along +Z from the -Z side, X right, Y up, the sun
  *    behind the build), from above (+Z up, the sun at the top edge) and
  *    from +X (+Z on the right);
- * 4. cutaway, only when the build has an inside: a section through every
- *    layer and the isometric with the front quarter cut away;
+ * 4. cutaway, when the build has an inside and on every game blueprint
+ *    (draw.ts showsCutaway): a section through every layer and the
+ *    isometric with the front quarter cut away;
  * 5. the blocks shown, by kind, and the prize as far as it is revealed:
  *    its name only when its maker chose to show it, never the blueprint's;
  * 6. the title block: a scale bar in gibsons, the name, maker, date, sheet,
@@ -49,13 +50,13 @@ import {
   TILE_IMAGES,
   axisGrid,
   blockCount,
-  buriedCells,
   drawAxisView,
   drawCompass,
   drawIso,
   drawSection,
   enclosedEmpty,
   hiddenCount,
+  showsCutaway,
   type AxisView,
   type CompassOrientation,
 } from '../../lib/blueprint/draw'
@@ -254,7 +255,8 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
   const finderShown = total - finderHidden
   // The inside is the shape's, the same in both views.
   const hollow = useMemo(() => enclosedEmpty(view), [view])
-  const inside = useMemo(() => hollow.size > 0 || buriedCells(view).size > 0, [view, hollow])
+  // The cutaway: a build with an inside, or any game blueprint (its layers are how it is built).
+  const inside = useMemo(() => showsCutaway(view, bp.game), [view, bp.game])
   const parts = useMemo(() => partsOf(view), [view])
   // As many part slots as the longer list of the two views, so switching never moves the sheet.
   const slots = useMemo(() => {
@@ -571,7 +573,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                 </div>
               </section>
 
-              {/* 4. Cutaway, only when there is an inside */}
+              {/* 4. Cutaway, when there is an inside or the blueprint is the game's */}
               {inside && (
                 <section className="bp-ex__panel bp-ex__panel--cut">
                   <div className="bp-ex__ph"><span>CUTAWAY · THE INSIDE</span></div>

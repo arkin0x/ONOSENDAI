@@ -24,6 +24,7 @@
  * "get rid of the marquee too").
  */
 
+import { SHAPE_BOTTOM, SHAPE_CENTRE, SHAPE_DIVISIONS, SHAPE_SUN, SHAPE_TOP, axisUnit } from '../lib/cyberspaceShape'
 import type { ShardModel } from 'sno-core/shards'
 import { actionLabel } from '../lib/events'
 import { bagsHiddenAt, countTo } from '../lib/tv/stats'
@@ -75,12 +76,12 @@ const BIG_TICKER_H_PX = 32
 const FG = '#f2fbff'
 /** Every avatar's red, as your own is drawn (scene/Avatar.tsx). */
 export const AVATAR_RED = '#ff2323'
-/** The minimap's lattices: the CYBERSPACE view's colours (lib/lattice.ts), lifted to read small. */
-const MAP_TOP = '#2f7dff'
-const MAP_BOTTOM = '#c4207e'
-const MAP_CENTRE = '#8a5cff'
-const MAP_SUN = '#b45cff'
-const MAP_DIVISIONS = 8
+/** The minimap's lattices: the CYBERSPACE view's colours (lib/lattice.ts), lifted to read small (lib/cyberspaceShape.ts, shared with the CODEX). */
+const MAP_TOP = SHAPE_TOP
+const MAP_BOTTOM = SHAPE_BOTTOM
+const MAP_CENTRE = SHAPE_CENTRE
+const MAP_SUN = SHAPE_SUN
+const MAP_DIVISIONS = SHAPE_DIVISIONS
 
 /** A starburst's colours and its two lines of words. */
 interface SplashLook { fill: string; edge: string; words: [string, string] }
@@ -630,7 +631,7 @@ export class TvPainter {
     grid(-1, MAP_BOTTOM)
     if (this.lastDot) {
       // Where it is, 0 to 1 on each axis of the whole cube, as -1 to 1.
-      const unit = (v: bigint): number => (Number(v >> 53n) / 2 ** 32) * 2 - 1
+      const unit = axisUnit
       const d = project(unit(this.lastDot.x), unit(this.lastDot.y), unit(this.lastDot.z))
       const floor = project(unit(this.lastDot.x), -1, unit(this.lastDot.z))
       ctx.save()

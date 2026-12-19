@@ -3,8 +3,8 @@
  * "One placing layout") measured in a real browser with the app's own stylesheet, GO (over MAIN) and VIEW, at 390x844,
  * 360x800, 412x915 and 1014x622 (the owner's window), as the owner asked on 2026-12-11:
  *   5. "MOVE: ... the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right
- *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, and past
- *      the tour in NUDGE's swapped places (#1263: up, FAR, down over left, NEAR, right); in VIEW
+ *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, past
+ *      the tour too (owner, 2026-12-19, #1263's swap undone); in VIEW
  *      the zoom beside the lower row, clear of every arrow; over MAIN the zoom hidden in its place;
  *   6. "Keep the place card categories as small icon buttons along the top": the pager one row of small icons over
  *      the cards, never the wide two-column list of names;
@@ -56,6 +56,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { endMainPlacing } from '../../store/mainPlace'
 import { useHotbarReturn } from '../../store/hotbarPlace'
+import { useNudge } from '../../store/nudge'
 import { MenuButton } from '../MenuButton'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
@@ -69,6 +70,10 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
   + `<style>${CHAMFER}\n${CSS}\nbody{background:#03070c}</style></head><body><div class="app">${body}</div></body></html>`
 
 let browser: Browser | null = null
+/** The cards alone (the bar and the row over it, NUDGE's pad in it), NUDGE shut and open, in GO and in VIEW. */
+const cardsOnly: Record<string, string> = {}
+const cardsNow = (): string => renderToString(createElement(DeployBar, { pad: true }))
+const withNudge = (open: boolean): string => { useNudge.setState({ open }); try { return cardsNow() } finally { useNudge.setState({ open: false }) } }
 const scenes: Record<'main' | 'view' | 'viewBar', string> = { main: '', view: '', viewBar: '' }
 
 beforeAll(async () => {
@@ -85,6 +90,8 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (useShards.getState().pending?.type !== 'shard') throw new Error('GO: nothing lined up')
   scenes.main = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['GO, NUDGE shut'] = withNudge(false)
+  cardsOnly['GO, NUDGE open'] = withNudge(true)
   useShards.getState().cancelDeploy()
   endMainPlacing()
   // VIEW opened from MAIN, the cursor three cells off, the same shard lined up: VIEW's placing session, its hotbar up.
@@ -98,6 +105,8 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (!useBuilder.getState().active) throw new Error('VIEW: no placing session')
   scenes.view = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['VIEW, NUDGE shut'] = withNudge(false)
+  cardsOnly['VIEW, NUDGE open'] = withNudge(true)
   // The same, lined up from VIEW's hotbar (PLACE HERE, store/hotbarPlace.ts), where the placing layout is VIEW's too.
   useHotbarReturn.setState({ on: true })
   scenes.viewBar = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
@@ -166,10 +175,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
       const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}${touch ? '' : ' with a mouse'}`
       it(`${where}: MOVE's arrows 3 by 2 as NUDGE's pad, no distance, HIDE 3/4 and CANCEL 1/4, the categories small icons on top`, async () => {
         const m = await measure(scene, w, h, touch)
-        // 5. Three on one row, three on the row right under it, column for column. Past the tour (as here) in NUDGE's
-        // swapped places (owner, 2026-12-11, #1263: up, FAR, down over left, NEAR, right), so the two pads match; the tour
-        // keeps FAR, up, NEAR over left, down, right.
-        expect(m.moves.map((k) => k.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+        // 5. Three on one row, three on the row right under it, column for column, in NUDGE's places: FAR, up, NEAR over
+        // left, down, right, past the tour (as here) as on the tour (owner, 2026-12-19, #1263's swap undone).
+        expect(m.moves.map((k) => k.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
         const [t1, t2, t3, b1, b2, b3] = m.moves
         for (const k of m.moves) {
           expect(k.shown, k.name).toBe(true)
@@ -274,9 +282,11 @@ const menuButton = (terrainOn: boolean): string => renderToString(createElement(
 
 describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO and VIEW', () => {
   const screens: Array<{ w: number; h: number; touch: boolean }> = [{ w: 858, h: 772, touch: false }, { w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }]
-  for (const where of ['main', 'viewBar'] as const) {
+  // VIEW placing from its hotbar, and from anywhere else (the bag, MAKE, a composer, MOVE: owner, 2026-12-18: "PLACE
+  // should be the same for all things").
+  for (const where of ['main', 'viewBar', 'view'] as const) {
     for (const { w, h, touch } of screens) {
-      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: BAG and GO/VIEW on top, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
+      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: NUDGE top left, BAG and GO/VIEW top right, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
         const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
         const tab = await ctx.newPage()
         await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
@@ -296,6 +306,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
             bar: box(bar)!,
             over: box(document.querySelector('.deploybar__over')),
             bag: box(document.querySelector('.deploybar__over .terraindock__btn--bag')),
+            nudge: box(document.querySelector('.deploybar__over .nudgebtn')),
+            viewNudge: [...document.querySelectorAll('.nudgebtn')].filter((e) => !e.closest('.deploybar__over')).map((e) => box(e)!.shown).some(Boolean),
+            hotbar: [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((e) => box(e)!).filter((b) => b.shown).length,
             toggle: box(document.querySelector('.deploybar__over .terraindock__btn--view')),
             hide: box(bar.querySelector('.deploybar__deploy'))!,
             cancel: box(bar.querySelector('.deploybar__cancel'))!,
@@ -319,6 +332,16 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         expect(m.over!.b, 'over the cards').toBeLessThanOrEqual(m.bar.t + 1)
         expect(Math.abs(m.over!.r - m.bar.r), 'right-aligned with the cards').toBeLessThanOrEqual(2)
         expect(m.bag!.r, 'BAG left of the toggle').toBeLessThanOrEqual(m.toggle!.l + 0.5)
+        // NUDGE at the top left, VIEW's own yellow button (owner, 2026-12-18: "This nudge button needs to be on the top
+        // left of the place panel in any place mode/for any place item"), on the row over the cards; VIEW's own NUDGE
+        // over its hotbar gone meanwhile.
+        expect(m.nudge?.shown, 'the cards\' NUDGE').toBe(true)
+        expect(Math.abs(m.nudge!.l - m.bar.l), 'NUDGE at the cards\' left').toBeLessThanOrEqual(2)
+        expect(Math.abs(m.nudge!.t - m.toggle!.t), 'NUDGE on the toggle\'s row').toBeLessThanOrEqual(0.5)
+        expect(m.nudge!.r, 'NUDGE left of BAG').toBeLessThanOrEqual(m.bag!.l + 0.5)
+        expect(m.viewNudge, 'VIEW\'s own NUDGE gone').toBe(false)
+        // The hotbar under the cards, wherever the placement came from.
+        expect(m.hotbar, 'the hotbar under the cards').toBe(9)
         // HIDE over CANCEL in the column right of the cards, never a row across their top.
         expect(m.hide.l, 'HIDE right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
         expect(m.cancel.l, 'CANCEL right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
@@ -332,6 +355,24 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
         for (const i of m.icons) expect(i.off, `${i.name}'s icon centred`).toBeLessThanOrEqual(1)
       }, 60_000)
     }
+  }
+})
+
+describe('no key printed twice over the cards (review of #1348)', () => {
+  // The keys printed on the cards and the row over them: the MOVE card's, the NUDGE pad's, and HIDE's E.
+  const keys = (html: string): { all: string[]; hide: boolean } => {
+    const all = [...html.matchAll(/class="(?:dmove__keyhint|touchpad__keyhint|terrain-key[^"]*)"[^>]*>([^<]+)</g)].map((m) => m[1].trim()).filter(Boolean)
+    const hide = /class="deploybar__deploy[^"]*"[\s\S]*?terrain-key[^>]*>E</.test(html.slice(0, html.indexOf('deploybar__cancel')))
+    return { all, hide }
+  }
+  for (const where of ['GO, NUDGE shut', 'GO, NUDGE open', 'VIEW, NUDGE shut', 'VIEW, NUDGE open']) {
+    it(`${where}: every printed key once, and E on HIDE only while NUDGE is shut`, () => {
+      const k = keys(cardsOnly[where])
+      expect(k.all.length - new Set(k.all).size, `printed twice: ${k.all.join(' ')}`).toBe(0)
+      expect(k.hide, 'E on HIDE').toBe(where.endsWith('shut'))
+      // With NUDGE open in VIEW, E zooms: the pad's − prints it.
+      if (where === 'VIEW, NUDGE open') expect(k.all).toContain('E')
+    })
   }
 })
 

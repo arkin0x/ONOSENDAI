@@ -1,50 +1,59 @@
 /**
- * auroraModel.ts - the Aurora's toy (scene/PrizeToys.tsx): the crystal its stone is in the world (scene/AuroraSky.tsx
- * AuroraStones), a tall six-sided crystal with a small one at its foot, deep in the Aurora's own violet and paling to
- * its tip. Made in code, as the beacon flare's is (lib/flare/flareModel.ts): nothing read, nothing fetched.
+ * auroraModel.ts - the Aurora's look: the Sky Projector (owner, 2026-12-18: "the Aurora needs to have a techie
+ * vibe. Crystals can be involved"; his pick of three machines), a dish on a gold-capped yoke over a vented drum on a
+ * hex base, a focusing crystal in the dish's throat, three ribbons of light thrown upward in the aurora's colours.
+ * It is drawn on the Aurora's blueprint card, stands as its prize toy, turns on its tap card and the bag's prize row,
+ * and stands at each placed Aurora's coordinate (scene/AuroraSky.tsx AuroraStones); the hotbar's picture is drawn
+ * from it (assets/aurora.png, by scripts/aurora-icon.mjs).
+ *
+ * An original model made for the app, bundled as a built-in object like the Compiler (lib/blueprint/compilerModel.ts)
+ * and the Swarm Pod's Hex Hive (lib/blueprint/podModel.ts), never one of the owner's private kits. Its lights travel
+ * inside it (DECK-0003 §1.10), keyed under the zero pubkey, so it draws with no fetch; it is read only when first
+ * drawn, and a read that failed is forgotten, so the next use tries again.
+ *
+ * The ribbons are points and lines of light, so they show wherever glow is drawn (the world, the hotbar's picture)
+ * and not on the card's pictures, which draw faces only.
  */
 
-import type { ShardModel, ShardVertex } from 'sno-core/shards'
-import { DEFAULT_AURORA_COLOR } from './auroraEntry'
-import { rgb } from '../flare/flareModel'
+import { useEffect, useState } from 'react'
+import { fromPayload, type ShardModel } from 'sno-core/shards'
+import { keepOwnTable } from '../carried'
 
-type V3 = [number, number, number]
+/** The key its carried parts are filed under. */
+export const AURORA_AUTHOR = '0'.repeat(64)
 
-// The Aurora's violet (DEFAULT_AURORA_COLOR), lifted so the crystal reads against a dark tile and the prize's glow.
-const DEEP: V3 = rgb(DEFAULT_AURORA_COLOR).map((c, i) => Math.min(1, c * 1.5 + [0.12, 0.1, 0.05][i])) as V3
-const PALE: V3 = [0.93, 0.91, 1]
-const FOOT: V3 = [0.2, 0.15, 0.55]
+/** The machine's box in its own units, its ribbons of light not counted: the feet at the bottom, the dish's rim at the top. */
+export const AURORA_BOX = { min: [-2.95, -4.06, -2.44], max: [2.95, 1.98, 3.18] } as const
 
-/** A six-sided bipyramid: its tip at `top`, its girdle `r` across at `girdle`, its foot at `foot`, leaning by `lean`. */
-function crystal(v: ShardVertex[], f: V3[], at: V3, top: number, girdle: number, foot: number, r: number, lean: [number, number]): void {
-  const base = v.length
-  const tilt = (y: number): [number, number] => [at[0] + lean[0] * y, at[2] + lean[1] * y]
-  const [tx, tz] = tilt(top)
-  v.push({ p: [tx, at[1] + top, tz], c: PALE })
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2
-    const [gx, gz] = tilt(girdle)
-    v.push({ p: [gx + r * Math.cos(a), at[1] + girdle, gz + r * Math.sin(a)], c: DEEP })
-  }
-  const [fx, fz] = tilt(foot)
-  v.push({ p: [fx, at[1] + foot, fz], c: FOOT })
-  for (let i = 0; i < 6; i++) {
-    const a = base + 1 + i
-    const b = base + 1 + ((i + 1) % 6)
-    f.push([base, b, a])
-    f.push([base + 7, a, b])
-  }
+let model: Promise<ShardModel | null> | null = null
+let ready: ShardModel | null = null
+
+/** The Aurora's model, read once. */
+export function auroraModel(): Promise<ShardModel | null> {
+  const p = model ??= import('./auroraSkyProjector.sno.json').then((m) => {
+    const s = fromPayload((m as { default: unknown }).default, 'aurora-sky-projector')
+    const kept = s ? keepOwnTable(s, AURORA_AUTHOR) : null
+    ready = kept
+    if (!kept) model = null
+    return kept
+  }).catch(() => { model = null; return null })
+  return p
 }
 
-let made: ShardModel | null = null
+/** The model already read, or null (it starts the read). */
+export function auroraModelNow(): ShardModel | null {
+  if (!ready) void auroraModel()
+  return ready
+}
 
-/** The Aurora's toy, made once. */
-export function auroraModel(): ShardModel {
-  if (made) return made
-  const v: ShardVertex[] = []
-  const f: V3[] = []
-  crystal(v, f, [0, 0, 0], 5, 1.4, -1.2, 1.1, [0, 0])
-  crystal(v, f, [1.5, -0.6, 0.5], 2.4, 0.6, -0.4, 0.5, [0.18, 0.06])
-  made = { id: 'aurora-crystal', name: 'The Aurora', unit: -3, extent: 8, mode: 'solid', vertices: v, faces: f, up: false, spin: 0, updatedAt: 0 }
-  return made
+/** The model for a component (the prize's tap card, the bag's prize row, the placed machine): null until it is read; nothing is read while `on` is false. */
+export function useAuroraModel(on = true): ShardModel | null {
+  const [m, setM] = useState<ShardModel | null>(() => (on ? ready : null))
+  useEffect(() => {
+    if (!on) return
+    let live = true
+    void auroraModel().then((x) => { if (live) setM(x) })
+    return () => { live = false }
+  }, [on])
+  return on ? m : null
 }

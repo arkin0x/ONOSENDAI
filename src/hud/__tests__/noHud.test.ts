@@ -102,13 +102,13 @@ describe('what No HUD hides and what it leaves', () => {
     expect(CSS).toContain('.app--nohud > :not(.scene-view):not(.hamburger-menu):not(.hudpad):not([aria-modal="true"]):not(:has([aria-modal="true"])) {')
     expect(CSS).toContain('.app--nohud > .hudpad { opacity: 0; }')
     expect(CSS).toContain('.app--nohud > .hudpad :not(.walkstick, .walkstick *, .walkside, .walkside *, .flyorbs, .flyorbs *) { pointer-events: none !important; visibility: hidden !important; }')
-    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
+    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp \|\| wellPlacing\}>\s*\{showPad && !offerUp && <TouchControls \/>\}/)
     // The stick zone and JUMP and DOWN are TouchControls' own; DOWN's other face is GRAVITY, the phone's one gravity control.
     expect(TOUCH).toContain('<WalkStickZone terrain={terrainOn}')
     expect(TOUCH).toContain('<div ref={sideGuard} className="walkside"')
     expect(TOUCH).toContain("sub: 'GRAVITY'")
     // VIEW's fly forward and back are App's, in the same box: how VIEW moves, so live too (owner: "you can still move").
-    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp\}>[\s\S]*?<ViewFlyButtons \/>[\s\S]*?<\/div>/)
+    expect(APP).toMatch(/<div className="hudpad" hidden=\{modalUp \|\| wellPlacing\}>[\s\S]*?<ViewFlyButtons \/>[\s\S]*?<\/div>/)
   })
 
   it('a tap on the scene never folds the controls while No HUD is on, the HUD back for a moment too (review of #1220)', () => {

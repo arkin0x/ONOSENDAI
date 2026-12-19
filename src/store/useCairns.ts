@@ -34,7 +34,8 @@
  */
 
 import { create } from 'zustand'
-import { finalizeEvent, generateSecretKey } from 'nostr-tools'
+import { generateSecretKey } from 'nostr-tools'
+import { signThrowaway } from '../lib/signers'
 import type { NostrEvent } from '../lib/events'
 import { CAIRN_KIND, cairnTemplate, parseGlyphRoute, validateCairn } from '../lib/cairn'
 import { eventShaped, lookupCairns, verifyFresh, type LookupDeps, type LookupResult, type PrefixAnswer } from '../lib/cairnLookup'
@@ -157,7 +158,7 @@ const firstCairn = (a: NostrEvent, b: NostrEvent): number => a.created_at - b.cr
 function signAnon(url: string, D: CairnDeps): NostrEvent {
   const sk = D.newKey()
   try {
-    return finalizeEvent(cairnTemplate(url, Math.floor(D.now() / 1000)), sk) as unknown as NostrEvent
+    return signThrowaway(cairnTemplate(url, Math.floor(D.now() / 1000)), sk)
   } finally {
     sk.fill(0)
   }

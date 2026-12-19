@@ -332,7 +332,7 @@ describe('the fold takes the row, the notices and the toasts, and stays under ev
     const row = app.indexOf('row: tutorialActive', stack)
     const status = app.indexOf('status: tutorialActive', stack)
     const toast = app.indexOf('toast: <>', stack)
-    const fold = app.indexOf('{foldOffered && <ChipFold', stack)
+    const fold = app.indexOf('<div className="foldrow">', stack)
     expect(stack).toBeGreaterThan(-1)
     for (const at of [row, status, toast]) expect(at).toBeGreaterThan(stack)
     expect(fold).toBeGreaterThan(toast)

@@ -6,6 +6,10 @@
  * which the inventory counts as missiles like any other compile's, so nothing else says the battery itself was built.
  * Its prize taken (lib/blueprint/smashRun.ts takeToy) marks it here, `missile_battery`.
  *
+ * A shard made in the workshop is the second (`shard`, lib/ladder/worldFacts.ts SHARD_MARK): the workshop's library is
+ * the browser's, not an identity's, and saving sends nothing, so an edit growing a shard into a real shape marks it for
+ * the identity on screen (store/shardMark.ts).
+ *
  * KEPT PER IDENTITY IN INDEXEDDB through lib/kvStore.ts (`onosendai:craft-marks:<pubkey>`, in its MOVED_PREFIXES), read
  * synchronously from memory; never published, never deleted. A mark keeps its first time.
  */

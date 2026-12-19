@@ -1,6 +1,6 @@
 /**
  * useLadder.ts - the milestone ladder on this device: what each identity has earned, the goal now (the NEXT chip,
- * hud/NextChip.tsx), the BADGES panel's dot (hud/BadgesPanel.tsx), and the rungs' rewards. The rungs are
+ * hud/NextChip.tsx), the dot on the Bag's BADGES button (hud/BadgesPanel.tsx), and the rungs' rewards. The rungs are
  * lib/ladder/rungs.ts, the rules lib/ladder/ladder.ts.
  *
  * DEVICE-LOCAL. Nothing here is published: no NIP-58 award, no issuer, no event of any kind (decisions 2 to 4 of
@@ -14,7 +14,8 @@
  * in, never written over (mergeProgress).
  *
  * WHEN IT CHECKS. On start, and whenever anything a trigger reads changes: MINING's totals, the inventory record, the
- * TERRAIN bag, BLUEPRINTS, your Auroras, gravity wells and flare, and the identity on screen. Every rung is checked each time,
+ * TERRAIN bag, BLUEPRINTS, your Auroras, gravity wells and flare, your deployments and held items, the craft marks
+ * (a workshop shard grown into a real shape among them), and the identity on screen. Every rung is checked each time,
  * so an identity's first check counts every rung it already meets (decision 13), and a rung once earned stays earned.
  *
  * THE MOMENT. A rung earned while the page is open, by the identity it was open for, decodes the NEXT chip's name into
@@ -44,6 +45,11 @@ import { onOwnAuroras, ownAuroras } from './auroraOwn'
 import { onOwnWells, ownWellRooms } from './wellOwn'
 import { lastLit, useFlares } from './useFlares'
 import { craftMarks, onCraftMarks } from './craftMarks'
+import { useShards } from './useShards'
+import { useInventory } from './useInventory'
+import { watchShardMaking } from './shardMark'
+import { SHARD_MARK, worldFacts, type DeployedRow, type HeldRow } from '../lib/ladder/worldFacts'
+import type { LadderPlaced } from '../lib/ladder/rungs'
 
 /** The record's prefix; the pubkey follows. */
 export const LADDER_PREFIX = 'onosendai:ladder:'
@@ -120,9 +126,13 @@ export function gatherFacts(me: string): LadderFacts {
   }
   // A Beacon Flare of any colour: one item per colour, `flare_<block>` (lib/flare/flareItem.ts).
   if ([...crafted].some((k) => k.startsWith('flare_'))) crafted.add('flare')
-  // What leaves no other mark (store/craftMarks.ts): the Missile Battery.
+  // What leaves no other mark (store/craftMarks.ts): the Missile Battery, and a workshop shard grown into a real shape.
   for (const k of Object.keys(craftMarks(me))) crafted.add(k)
-  const placed = new Set<'aurora' | 'well' | 'flare'>()
+  // The builder's (lib/ladder/worldFacts.ts): your deployments (this identity's own list, the bag rows) and held items.
+  const heldItems = Object.values(useInventory.getState().items) as readonly HeldRow[]
+  const world = worldFacts(me, useShards.getState().mine as readonly DeployedRow[], heldItems)
+  if (world.shardMade) crafted.add(SHARD_MARK)
+  const placed = new Set<LadderPlaced>(world.placed)
   if (Object.keys(ownAuroras(me)).length > 0) placed.add('aurora')
   if (Object.values(ownWellRooms(me)).some((r) => r.entries.length > 0)) placed.add('well')
   // A Beacon Flare gone off: burning now (its work done; LIVE or LOCAL), or last lit and published here (kept per npub).
@@ -184,7 +194,7 @@ async function payRewards(me: string): Promise<void> {
   }
 }
 
-/** The BADGES panel was seen: what was earned until now is no longer new (its dot goes). */
+/** BADGES was seen in the Bag: what was earned until now is no longer new (its dot goes). */
 export function markBadgesSeen(): void {
   const me = useCyberspace.getState().identity.pubkey
   if (!me) return
@@ -222,6 +232,10 @@ export function startLadder(): void {
   onOwnAuroras(soon)
   onOwnWells(soon)
   onCraftMarks(soon)
+  useShards.subscribe((s, p) => { if (s.mine !== p.mine) soon() })
+  useInventory.subscribe((s, p) => { if (s.items !== p.items) soon() })
+  // CREATE A SHARD: a workshop shard grown into a real shape marks the identity on screen (store/shardMark.ts).
+  watchShardMaking()
   useFlares.subscribe((s, p) => { if (s.own !== p.own) soon() })
   // Another tab's record: read again, merged at the next save.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

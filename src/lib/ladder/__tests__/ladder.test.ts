@@ -108,7 +108,7 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
     expect(new Set(ids).size).toBe(ids.length)
     for (const r of LADDER_RUNGS) {
       expect(r.title).toBe(r.title.toUpperCase())
-      expect(r.title.length).toBeLessThanOrEqual(15) // MISSILE BATTERY, the longest: the chip is as wide as it on a 390 phone
+      expect(r.title.length).toBeLessThanOrEqual(15) // MISSILE BATTERY and BUILD IN A ROOM, the longest: a BADGES row and the NEXT card fit them on a 360 phone
       expect(r.goal.length).toBeGreaterThan(0)
       expect(r.goal).not.toMatch(/\u2014/)
     }
@@ -117,7 +117,23 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
     expect(LADDER_RUNGS.map((r) => r.id)).toEqual([
       'first-survey', 'first-dig', 'quarry-charge', 'charge-placed', 'glowcore', 'compiler', 'auroric', 'aurora', 'aurora-placed',
       'flare', 'flare-lit', 'singularity', 'gravity-well', 'chronite', 'swarm-pod', 'missiles', 'first-launch', 'missile-battery',
+      // The builder's five (owner, 2026-12-19), after the Missile Battery, in his order.
+      'create-shard', 'place-shard', 'forge-item', 'seal-room', 'build-in-room',
     ])
+  })
+  it('the builder\'s five: their names, no rewards, each met by its own fact only', () => {
+    const t = (id: string) => LADDER_RUNGS.find((r) => r.id === id)!
+    expect(['create-shard', 'place-shard', 'forge-item', 'seal-room', 'build-in-room'].map((id) => t(id).title))
+      .toEqual(['CREATE A SHARD', 'PLACE A SHARD', 'FORGE AN ITEM', 'SEAL A ROOM', 'BUILD IN A ROOM'])
+    for (const id of ['create-shard', 'place-shard', 'forge-item', 'seal-room', 'build-in-room']) expect(t(id).reward).toBeUndefined()
+    expect(meets(t('create-shard').trigger, facts({ crafted: new Set(['shard']) }))).toBe(true)
+    expect(meets(t('create-shard').trigger, facts({ placed: new Set(['shard']) }))).toBe(false)
+    expect(meets(t('place-shard').trigger, facts({ placed: new Set(['shard']) }))).toBe(true)
+    expect(meets(t('forge-item').trigger, facts({ placed: new Set(['item']) }))).toBe(true)
+    expect(meets(t('forge-item').trigger, facts({ placed: new Set(['shard']) }))).toBe(false)
+    expect(meets(t('seal-room').trigger, facts({ placed: new Set(['room']) }))).toBe(true)
+    expect(meets(t('build-in-room').trigger, facts({ placed: new Set(['in-room']) }))).toBe(true)
+    expect(meets(t('build-in-room').trigger, facts({ placed: new Set(['room', 'shard']) }))).toBe(false)
   })
   it('the Missile Battery is its own craft, not its 400 missiles, and earns no reward', () => {
     const r = LADDER_RUNGS.find((x) => x.id === 'missile-battery')!

@@ -10,7 +10,7 @@
  * facts again change nothing.
  */
 
-import type { LadderRung, LadderTrigger } from './rungs'
+import type { LadderPlaced, LadderRung, LadderTrigger } from './rungs'
 
 /** What the client holds now, as the triggers read it (store/useLadder.ts gatherFacts). */
 export interface LadderFacts {
@@ -20,8 +20,8 @@ export interface LadderFacts {
   held: Readonly<Record<number, number>>
   /** Items and tools ever made from their recipes (lib/inventoryRecord.ts names: charge, compiler, swarm_pod, missile, aurora). */
   crafted: ReadonlySet<string>
-  /** What of yours stands, or stood, in the world. */
-  placed: ReadonlySet<'aurora' | 'well' | 'flare'>
+  /** What of yours stands, or stood, in the world (the builder's rungs: lib/ladder/worldFacts.ts). */
+  placed: ReadonlySet<LadderPlaced>
   /** Blueprint card ids held in BLUEPRINTS (archived too). */
   cards: ReadonlySet<string>
 }
@@ -46,7 +46,7 @@ export interface LadderProgress {
   earned: Readonly<Record<string, number>>
   /** Each rung whose reward was granted (or found already held), by id, with when. */
   rewarded: Readonly<Record<string, number>>
-  /** When the BADGES panel was last seen: a rung earned after it puts the dot on the panel. 0 before it ever was. */
+  /** When BADGES (in the Bag) was last seen: a rung earned after it puts the dot on the Bag's BADGES button. 0 before it ever was. */
   seen: number
 }
 
@@ -74,7 +74,7 @@ export function rewardsOwed(rungs: readonly LadderRung[], progress: LadderProgre
   return rungs.filter((r) => r.reward && progress.earned[r.id] !== undefined && progress.rewarded[r.id] === undefined)
 }
 
-/** Whether a rung was earned since the BADGES panel was last seen: the panel's dot. */
+/** Whether a rung was earned since BADGES was last seen: the dot on the Bag's BADGES button. */
 export function hasUnseen(progress: LadderProgress): boolean {
   return Object.values(progress.earned).some((at) => at > progress.seen)
 }

@@ -1032,21 +1032,21 @@ body {
   --fold-ease-in: cubic-bezier(0.16, 1, 0.3, 1);
   --fold-glide: cubic-bezier(0.65, 0, 0.35, 1);
 }
-.instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-.instruments--arriving .instruments__group:not(.instruments__group--return) > * {
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   translate: calc(-100% - var(--instruments-x) - var(--hud-shift-l, 0px) - 24px) 0;
   opacity: 0;
 }
 /* Nothing on a chip on its way out or in takes a tap, its own buttons included. */
-.instruments--leaving .instruments__group:not(.instruments__group--return) *,
-.instruments--arriving .instruments__group:not(.instruments__group--return) * { pointer-events: none !important; }
-.instruments--leaving .instruments__group:not(.instruments__group--return) > * {
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return), .foldrow > .nextchip-wrap) *,
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return), .foldrow > .nextchip-wrap) * { pointer-events: none !important; }
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   transition:
     translate var(--fold-slide) var(--fold-ease-out) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-in calc(var(--chip-i, 0) * var(--fold-step));
 }
-.instruments--arriving .instruments__group:not(.instruments__group--return) > * { transition: none; }
-.instruments--entering .instruments__group:not(.instruments__group--return) > * {
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { transition: none; }
+.instruments--entering :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   transition:
     translate var(--fold-slide) var(--fold-ease-in) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-out calc(var(--chip-i, 0) * var(--fold-step));
@@ -1080,7 +1080,7 @@ body {
 /* A finger's 44 by 44 to tap, the plate drawn its own size: 7px over it, in the stack's 8px gap, the rest under it. */
 .chipfold::after { content: ''; position: absolute; inset: -7px -2px -11px; }
 .instruments--leaving .chipfold,
-.instruments--arriving .chipfold { translate: 0 var(--fold-dy, 0px); }
+.instruments--arriving .chipfold { translate: var(--fold-dx, 0px) var(--fold-dy, 0px); }
 .instruments--leaving .chipfold { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
@@ -1160,10 +1160,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   /* A fade instead of the slide and the glide. */
-  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-  .instruments--arriving .instruments__group:not(.instruments__group--return) > * { translate: none; }
-  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-  .instruments--entering .instruments__group:not(.instruments__group--return) > * { transition: opacity 180ms ease; }
+  .instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+  .instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { translate: none; }
+  .instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+  .instruments--entering :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { transition: opacity 180ms ease; }
   /* The working bars jump to their place, no glide. */
   .instruments--leaving .instruments__group--return > *,
   .instruments--arriving .instruments__group--return > * { translate: none; }
@@ -16359,7 +16359,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (hover: none), (pointer: coarse) {
   .terrain-sheet__tabkey { display: none; }
 }
-/* CODEX, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
+/* CODEX, BADGES, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
    when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
 .terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
 .terrain-sheet__icontab {
@@ -16604,7 +16604,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 }
 /* SHARDS: the bar stands still and only the tiles scroll, under it, so the bar needs no fill of its own and matches the
    card whatever its fill (VIEW's is lighter); the tiles fade out at its edge (review of #1133). */
-.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex) {
+.terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex, > .bagbadges) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -16996,7 +16996,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-sheet__card--bag { width: min(640px, 100%); }
   .terrain-sheet__card--bag .terrain-sheet__tab { height: 40px; font-size: 10px; letter-spacing: 0.04em; }
   /* One scroll for the whole body: nothing inside it keeps a scroll of its own. */
-  .terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex) {
+  .terrain-sheet__body:has(> .bagshards, > .bagitems, > .bagmake, > .codex, > .bagbadges) {
     display: block;
     overflow-y: auto;
     margin-right: -10px;
@@ -20806,6 +20806,23 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   padding: 8px 10px 10px;
   color: var(--fg); font-size: 11px;
 }
+/* With thumb buttons (a phone, a tablet), the card stands clear over the tools' PLACE (owner, 2026-12-19: "we need to
+   position that modal higher"): PLACE opens it under the finger, and its own PLACE stood right there. Its bottom is 8px
+   over PLACE's top (PLACE is the column's bottom row, 54px, at --tools-bottom), never lower than over the hotbar. Only
+   where the centred card reaches across to the column (up to 899px wide, held upright). On its side there is no room
+   over the column: the card keeps its height and ends 8px left of the column instead (the column is 62px wide, a JUMP
+   and DOWN width and 8px in from the right edge; 78px is that 8px, the column and the 8px gap), narrower to stay
+   centred (never under 240px), and moved left only where even that does not fit. */
+@media (max-width: 899px) and (min-height: 521px) {
+  .app:has(.terrainview .terraindock--touch) .wellplace { bottom: max(calc(var(--hotbar-bottom, 56px) + 64px), calc(var(--tools-bottom) + 54px + 8px)); }
+}
+@media (max-height: 520px) {
+  .app:has(.terrainview .terraindock--touch) .wellplace {
+    --wellplace-w: max(240px, min(280px, 100vw - 2 * (var(--controls-right) + var(--walkside-width) + 78px)));
+    width: var(--wellplace-w);
+    left: max(calc(12px + var(--wellplace-w) / 2), min(50%, calc(100% - var(--controls-right) - var(--walkside-width) - 78px - var(--wellplace-w) / 2)));
+  }
+}
 .wellplace__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wellplace__title { display: inline-flex; align-items: center; gap: 6px; color: #fff; font-weight: 700; letter-spacing: 0.12em; font-size: 11px; }
 .wellplace__row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 2px; }
@@ -21416,14 +21433,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    onto the stick's resting ring, which keeps its place. The arrow keeps its line under the stack, just right of the
    ring's column. Folded, it is alone at the top and stays in the corner. */
 @media (max-height: 520px) {
-  .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
+  .app:has(.terrainview) .instruments > :is(.chipfold, .foldrow:has(> .chipfold)):not(.chipfold--out, :has(> .chipfold--out)) {
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
   }
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line,
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line,
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .bpunlock-line {
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
     margin-left: var(--offer-indent);
   }
@@ -22668,11 +22685,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .instruments:has(.flarelist) { visibility: hidden; }
 /* The Aurora list (hud/AuroraChip.tsx) the same way. */
 .instruments:has(.auroralist) { visibility: hidden; }
+/* NEXT's goal card (hud/NextChip.tsx) the same way: the arrow beside it and the NEW BLUEPRINT line under it hidden too,
+   so the card never lies over a notice or a line. */
+.instruments:has(.nextcard) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
 .instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
+.instruments:has(.nextcard) :is(.nextchip-wrap, .nextchip, .nextcard),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,
@@ -23115,50 +23136,156 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
 
-/* NEXT, the milestone ladder's goal (hud/NextChip.tsx): one 44px line like every chip in the stack, the house chamfer in
- * cyan, a gold Award and the goal's name in white. The name's box is the longest rung name's width (--next-ch
- * characters) and one line high, so a name changing, or decoding through wider glyphs, moves nothing (owner rule: no
- * layout jumps). The decode flares the line white once; it eases back. */
+/* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
+ * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text
+ * in size, color, etc. the blue dot should be on the top right like the fold chip's dot when something is active").
+ * The fold row (App.tsx): NEXT, then the arrow, the status row's 6px gap between. NEXT is the arrow's plate (.chipfold,
+ * .chipfold__plate: 26px, a 6px chamfer, the HUD plate's line and glass, the same hover, press and focus), the word in
+ * the CHAIN chip's letters (.explorer__toggle--compact: 9px mono, line-height 1, 0.16em, white, the dark edge; the
+ * weight a button's own, as CHAIN's), and the arrow's pip (.chipfold__pip) in the house cyan on its top right. The
+ * word's box is four glyphs wide, so its decode moves nothing; the line flares white once and eases back. Stood aside
+ * (BUILD, region mode, a game) it keeps its room unseen, so the arrow never moves for them. */
+.foldrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.nextchip-wrap { position: relative; display: flex; flex: none; pointer-events: none; }
+.nextchip-wrap.is-away { visibility: hidden; }
 .nextchip {
-  pointer-events: auto;
-  display: inline-flex;
+  position: relative;
+  flex: none;
+  display: flex;
   align-items: center;
-  gap: 10px;
   box-sizing: border-box;
-  height: var(--row-h, 44px);
-  padding: 0 15px 0 12px;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  background: none;
   font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: 9px;
+  line-height: 1;
   letter-spacing: 0.16em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  background: linear-gradient(100deg, rgba(0, 229, 255, 0.10), rgba(0, 229, 255, 0) 55%), var(--hudplate-fill);
-  backdrop-filter: blur(8px);
-  --chamfer: var(--hudplate-chamfer);
-  --border-c: rgba(0, 229, 255, 0.5);
-  cursor: pointer;
-  transition: --border-c 700ms ease-out;
-}
-.nextchip:hover { --border-c: rgba(0, 229, 255, 0.8); }
-.nextchip:active { background: var(--hudplate-press); }
-.nextchip:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.nextchip.is-decoding { --border-c: #fff; transition: none; }
-.nextchip__mark { flex: none; color: #ffd84d; filter: drop-shadow(0 0 4px rgba(255, 216, 77, 0.55)); }
-.nextchip__name {
-  display: block;
-  width: calc(var(--next-ch, 13) * (1ch + 0.16em));
-  height: 16px;
-  line-height: 16px;
-  overflow: hidden;
   white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A finger's 44 to tap, as the arrow's: 7px over the plate, 11px under it, 2px either side (the row's gap is 6px). */
+.nextchip::after { content: ''; position: absolute; inset: -7px -2px -11px; }
+.nextchip__plate { position: absolute; inset: 0; --chamfer: 6px; transition: --border-c 700ms ease-out; }
+.nextchip.is-open .nextchip__plate { --border-c: var(--accent, #00e5ff); }
+.nextchip.is-decoding .nextchip__plate { --border-c: #fff; transition: none; }
+.nextchip:active .nextchip__plate { --fill: var(--hudplate-press); }
+.nextchip:focus-visible { outline: none; }
+.nextchip:focus-visible .nextchip__plate { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .nextchip:hover .nextchip__plate { --border-c: var(--accent, #00e5ff); }
+}
+.nextchip__word {
+  position: relative;
+  display: block;
+  width: calc(4 * (1ch + 0.16em));
+  overflow: hidden;
   text-align: left;
 }
-@media (prefers-reduced-motion: reduce) { .nextchip { transition: none; } }
+.nextchip__pip {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  background: var(--accent, #00e5ff);
+  box-shadow: 0 0 6px var(--accent, #00e5ff), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+/* Its card open, the rest of the stack is out of sight: "One chip open" above. */
+@media (prefers-reduced-motion: reduce) { .nextchip__plate { transition: none; } }
 
-/* BADGES (hud/BadgesPanel.tsx): the ladder's rungs as rows, a chamfered medal, the name, a date or NEXT. Earned rows
- * are lit, the goal outlined in the house cyan with its one line, later rows locked and dimmed. One height per kind
- * of row, so a rung earned with the panel open moves only what its own row says. */
+/* The NEXT card (hud/NextChip.tsx GoalCard): laid over what is under the chip (.hudpanel, as XOR BITS' grid), never
+ * pushing it. The badge's medal on the left at the card size, the name on the title line with the shared ✕, the
+ * directions under it in plain white, and OPEN BADGES small at the foot, chamfered in the house cyan. Drawn after the
+ * FUI objective cards in sci-fi HUD mockups (a framed emblem beside a short objective) in the house chamfer. */
+.nextcard.hudpanel {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  box-sizing: border-box;
+  width: min(320px, calc(100vw - var(--instruments-x) - 12px));
+  padding: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  pointer-events: auto;
+  --border-c: rgba(0, 229, 255, 0.55);
+  background: linear-gradient(115deg, rgba(0, 229, 255, 0.10), rgba(0, 229, 255, 0) 55%);
+}
+.nextcard__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.nextcard__top { display: flex; align-items: center; gap: 8px; min-height: 26px; }
+.nextcard__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.nextcard__goal {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+.nextcard__open {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  margin-top: 2px;
+  padding: 0 11px 0 9px;
+  border: 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: #fff;
+  cursor: pointer;
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.6);
+  --fill: rgba(0, 229, 255, 0.10);
+}
+.nextcard__open svg { color: var(--accent, #00e5ff); }
+.nextcard__open::after { content: ''; position: absolute; inset: -8px -4px; }
+.nextcard__open:hover { --border-c: rgba(0, 229, 255, 0.95); --fill: rgba(0, 229, 255, 0.18); }
+.nextcard__open:active { --fill: rgba(0, 229, 255, 0.26); }
+.nextcard__open:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
+
+/* BADGES (hud/BadgesPanel.tsx), in the Bag: the bag's section heading with the count, then the ladder's rungs as rows
+ * scrolling under it, a chamfered medal, the name with its date or NEXT on the right, and the badge's directions under
+ * it on every row, earned or not. Earned rows are lit, the goal outlined in the house cyan, later rows locked and dimmed.
+ * The rows wrap their directions, so nothing is cut at 360px. */
+.bagbadges { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.bagbadges__head { flex: none; margin: 4px 0 6px; }
+.bagbadges__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: -10px;
+  padding: 4px 10px 12px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 8px);
+}
+.bagbadges__scroll > .explain { margin-top: 10px; }
 .badges { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .badges__row {
   position: relative;
@@ -23166,8 +23293,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   align-items: center;
   gap: 10px;
   min-width: 0;
-  min-height: 48px;
-  padding: 6px 10px 6px 6px;
+  min-height: 52px;
+  padding: 7px 10px 7px 7px;
   background: rgba(4, 10, 16, 0.45);
   --chamfer: 8px;
   --border-c: rgba(200, 245, 255, 0.14);
@@ -23188,15 +23315,32 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: rgba(255, 255, 255, 0.55);
   background: rgba(4, 10, 16, 0.6);
 }
+.badges__medal--card { width: 64px; height: 64px; --chamfer: 10px; }
 .badges__row--earned .badges__medal {
   --border-c: rgba(255, 216, 77, 0.7);
   color: #ffd84d;
   background: radial-gradient(circle at 50% 40%, rgba(255, 216, 77, 0.22), rgba(255, 216, 77, 0.04) 70%), rgba(4, 10, 16, 0.6);
 }
 .badges__row--earned .badges__medal svg { filter: drop-shadow(0 0 4px rgba(255, 216, 77, 0.55)); }
-.badges__row--goal .badges__medal { --border-c: rgba(0, 229, 255, 0.85); color: var(--accent); }
+.badges__row--goal .badges__medal, .nextcard .badges__medal {
+  --border-c: rgba(0, 229, 255, 0.85);
+  color: var(--accent);
+  background: radial-gradient(circle at 50% 40%, rgba(0, 229, 255, 0.18), rgba(0, 229, 255, 0.03) 70%), rgba(4, 10, 16, 0.6);
+}
+.nextcard .badges__medal svg { filter: drop-shadow(0 0 6px rgba(0, 229, 255, 0.55)); }
+/* A pictogram (lib/ladder/badgeArt.ts): a whole badge, its frame drawn in, so the medal draws no frame or fill of its
+   own. Locked (option B): the same picture at half light in greyscale. */
+.badges__medal.badges__medal--art,
+.badges__row .badges__medal.badges__medal--art,
+.nextcard .badges__medal.badges__medal--art { background: none; --border-c: transparent; }
+.badges__art { display: block; width: 100%; height: 100%; pointer-events: none; -webkit-user-select: none; user-select: none; }
+.badges__art--locked { filter: grayscale(1) brightness(0.5); }
+.badges__row--goal .badges__art, .nextcard .badges__art { filter: drop-shadow(0 0 6px rgba(0, 229, 255, 0.35)); }
 .badges__text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.badges__top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .badges__name {
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 700;
@@ -23208,7 +23352,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   text-overflow: ellipsis;
 }
 .badges__row--later .badges__name { color: rgba(255, 255, 255, 0.6); }
-.badges__goal { font-size: 11px; line-height: 1.35; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__row--earned .badges__goal { color: rgba(255, 255, 255, 0.86); }
+.badges__row--later .badges__goal { color: rgba(255, 255, 255, 0.6); }
 .badges__prize {
   display: flex;
   align-items: center;
@@ -23219,7 +23365,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .badges__prize svg { flex: none; color: var(--bp-item-orange, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
-.badges__meta { flex: none; display: flex; align-items: center; }
-.badges__date { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
-.badges__next { color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
-.notif__dot.badges__dot { position: static; flex: 0 0 auto; width: 7px; height: 7px; }
+.badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+.badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
+/* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
+.notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }

@@ -1,34 +1,37 @@
 /**
- * BadgesPanel.tsx - BADGES in the menu, right after ITEMS (MILESTONE-LADDER-2026-12-11 part 3, decision 12): the
- * milestone ladder's rungs, top to bottom in the order the NEXT chip walks them (lib/ladder/rungs.ts).
+ * BadgesPanel.tsx - BADGES, in the Bag (owner, 2026-12-19: "badges should go in the bag modal as a badge icon button
+ * next to the codex button. i dont think they should be in the menu"): the milestone ladder's rungs, top to bottom in
+ * the order the NEXT chip walks them (lib/ladder/rungs.ts). The Bag's Award button on its title line shows it
+ * (terrain/TerrainView.tsx BAG_ICON_TABS), and so does the NEXT card's OPEN BADGES (openBagOn('badges')).
  *
  * | Row | It shows |
  * |---|---|
- * | earned | the badge lit, its name, the day it was earned |
- * | the goal now | the badge outlined in the house cyan, its name, NEXT, and one line: what counts |
- * | later | a lock, its name dimmed |
+ * | earned | the badge lit, its name, its directions, the day it was earned |
+ * | the goal now | the badge outlined in the house cyan, its name, its directions, NEXT |
+ * | later | a lock, its name and directions dimmed |
  *
- * A rung whose reward is a blueprint says so under its name (BLUEPRINT and the blueprint's name), earned or not. The
- * title carries a dot while a rung was earned since the panel was last seen; it goes once the panel has been on screen
- * a moment (store/useLadder.ts markBadgesSeen). The header's count is how many are earned.
+ * Every row says what counts, earned or not (owner, 2026-12-19: "each badge should show its hint/instructions even after
+ * being earned"). A rung whose reward is a blueprint says so under its directions (BLUEPRINT and the blueprint's name).
+ * While a rung was earned since BADGES was last seen, the Bag's Award button carries a dot; it goes once the list has been
+ * on screen a moment (store/useLadder.ts markBadgesSeen). The heading's count is how many are earned.
  *
  * Device-local: nothing here is published, and there is no CLAIM yet (decisions 2 to 4 are open).
  *
- * The look: the house chamfer on every badge, white text, lucide icons, one row height per kind of row so nothing moves
- * as a rung is earned while the panel is open (drawn from the FUI achievement lists and augmented-ui's cut corners the
- * owner likes; no dependency).
+ * The look: the house chamfer on every badge, white text, lucide icons, the bag's own section heading (drawn from the
+ * FUI achievement lists and augmented-ui's cut corners the owner likes; no dependency).
  */
 
 import { useEffect, useRef } from 'react'
-import { Award, DraftingCompass, Lock } from 'lucide-react'
+import { DraftingCompass } from 'lucide-react'
 import { currentRung, earnedCount, hasUnseen } from '../lib/ladder/ladder'
 import type { LadderRung } from '../lib/ladder/rungs'
 import { giftByCard } from '../lib/blueprint/gameBlueprint'
 import { ladderRungs, markBadgesSeen, useLadder } from '../store/useLadder'
 import { useCyberspace } from '../store/useCyberspace'
 import { Explanation } from './Explanation'
+import { BadgeMedal } from './BadgeMedal'
 
-/** How long the panel is on screen before what was new is no longer new, ms: long enough for the dot to be seen. */
+/** How long the list is on screen before what was new is no longer new, ms: long enough for the dot to be seen. */
 export const SEEN_AFTER_MS = 2000
 
 /** A day, short ("Dec 19, 2026"). */
@@ -42,18 +45,27 @@ export function rewardName(rung: LadderRung): string | null {
   return giftByCard(rung.reward.card)?.title.replace(/^The /, '') ?? null
 }
 
+/** Whether a badge was earned that BADGES has not shown yet: the Bag's Award button's dot. */
+export function useBadgesUnseen(): boolean {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useLadder((s) => s.owner)
+  const progress = useLadder((s) => s.progress)
+  return !!owner && owner === me && hasUnseen(progress)
+}
+
 function Row({ rung, at, isGoal }: { rung: LadderRung; at: number | undefined; isGoal: boolean }): JSX.Element {
   const earned = at !== undefined
   const state = earned ? 'earned' : isGoal ? 'goal' : 'later'
   const prize = rewardName(rung)
   return (
     <li className={`badges__row badges__row--${state} chamfered`} aria-current={isGoal ? 'step' : undefined}>
-      <span className="badges__medal chamfered" aria-hidden>
-        {state === 'later' ? <Lock size={16} strokeWidth={2} /> : <Award size={20} strokeWidth={2} />}
-      </span>
+      <BadgeMedal rung={rung} state={state} />
       <span className="badges__text">
-        <span className="badges__name">{rung.title}</span>
-        {isGoal && <span className="badges__goal">{rung.goal}</span>}
+        <span className="badges__top">
+          <span className="badges__name">{rung.title}</span>
+          {earned ? <span className="badges__date">{dayWords(at)}</span> : isGoal ? <span className="tag badges__next">NEXT</span> : null}
+        </span>
+        <span className="badges__goal">{rung.goal}</span>
         {prize && (
           <span className="badges__prize">
             <DraftingCompass size={11} strokeWidth={2.25} aria-hidden />
@@ -61,14 +73,12 @@ function Row({ rung, at, isGoal }: { rung: LadderRung; at: number | undefined; i
           </span>
         )}
       </span>
-      <span className="badges__meta">
-        {earned ? <span className="badges__date">{dayWords(at)}</span> : isGoal ? <span className="tag badges__next">NEXT</span> : null}
-      </span>
     </li>
   )
 }
 
-export function BadgesPanel(): JSX.Element {
+/** The rungs as rows, and the moment on screen that makes what was new seen. */
+export function BadgesList(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useLadder((s) => s.owner)
   const progress = useLadder((s) => s.progress)
@@ -76,9 +86,8 @@ export function BadgesPanel(): JSX.Element {
   const mine = owner === me
   const goal = mine ? currentRung(rungs, progress) : rungs[0]
   const unseen = mine && hasUnseen(progress)
-  const count = mine ? earnedCount(rungs, progress) : 0
 
-  // On screen, unfolded, for a moment: what was earned is no longer new.
+  // On screen for a moment: what was earned is no longer new.
   const body = useRef<HTMLOListElement>(null)
   useEffect(() => {
     const el = body.current
@@ -94,18 +103,30 @@ export function BadgesPanel(): JSX.Element {
   }, [unseen])
 
   return (
-    <section className="panel panel--badges">
-      <header className="panel__head">
-        <h2 title={unseen ? 'A new badge' : undefined}>
-          Badges
-          {unseen && <span className="notif__dot badges__dot" role="img" aria-label="New" />}
-        </h2>
-        <span className="tag" aria-label={`${count} of ${rungs.length} earned`}>{count} / {rungs.length}</span>
-      </header>
-      <ol className="badges" ref={body}>
-        {rungs.map((r) => <Row key={r.id} rung={r} at={mine ? progress.earned[r.id] : undefined} isGoal={goal?.id === r.id} />)}
-      </ol>
-      <Explanation>Kept on this device. Each badge counts once and stays.</Explanation>
-    </section>
+    <ol className="badges" ref={body}>
+      {rungs.map((r) => <Row key={r.id} rung={r} at={mine ? progress.earned[r.id] : undefined} isGoal={goal?.id === r.id} />)}
+    </ol>
+  )
+}
+
+/** BADGES in the Bag: the heading and its count, the rows scrolling under it, what it is folded behind EXPLAIN. */
+export function BagBadges(): JSX.Element {
+  const me = useCyberspace((s) => s.identity.pubkey)
+  const owner = useLadder((s) => s.owner)
+  const progress = useLadder((s) => s.progress)
+  const rungs = ladderRungs()
+  const count = owner === me ? earnedCount(rungs, progress) : 0
+  return (
+    <div className="bagbadges">
+      <h3 className="bagsection bagbadges__head">
+        <span className="bagsection__word">BADGES</span>
+        <span className="bagsection__rule" aria-hidden="true" />
+        <span className="codex__count" aria-label={`${count} of ${rungs.length} earned`}>{count} / {rungs.length}</span>
+      </h3>
+      <div className="bagbadges__scroll">
+        <BadgesList />
+        <Explanation pillClassName="chamfered">Kept on this device. Each badge counts once and stays.</Explanation>
+      </div>
+    </div>
   )
 }

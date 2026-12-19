@@ -32,6 +32,12 @@ import { QUARRY_CARD_ID, grantQuarryIfDue } from '../../lib/blueprint/gameBluepr
 import { MISSILE_CARD_ID } from '../../lib/blueprint/gameCard'
 import { WELL_KIND } from '../../lib/gravityWell/wellRules'
 import type { NostrEvent } from '../../lib/events'
+import { useShards, type MyDeployment } from '../useShards'
+import { useInventory } from '../useInventory'
+import { freshShard, useWorkshop } from '../useWorkshop'
+import { watchShardMaking } from '../shardMark'
+import { withImportMark } from '../../lib/importKeep'
+import { SHARD_MARK } from '../../lib/ladder/worldFacts'
 
 const pic = 'data:image/png;base64,iVBORw0KGgo='
 const draw = async () => ({ iso: pic, z: pic })
@@ -114,6 +120,66 @@ describe('the ladder reads what the client already holds', () => {
     expect(craftMarks(pk)).toEqual({ [MISSILE_BATTERY_MARK]: 1_797_000_000 })
     expect(gatherFacts(pk).crafted.has('missile_battery')).toBe(true)
     expect(gatherFacts(fresh()).crafted.has('missile_battery')).toBe(false)
+  })
+
+  it('the builder\'s five: your deployments and held items, per identity (lib/ladder/worldFacts.ts)', () => {
+    const pk = fresh()
+    as(pk)
+    const pts = (k: number) => Array.from({ length: k }, (_, i) => ({ p: [i, 0, 0] as [number, number, number], c: [1, 1, 1] as [number, number, number] }))
+    const item = 'e'.repeat(64)
+    const row = (o: Partial<MyDeployment>): MyDeployment => ({ eventId: Math.random().toString(16).slice(2), type: 'shard', inner: { pubkey: pk }, ...o } as unknown as MyDeployment)
+    const was = useShards.getState().mine
+    try {
+      useShards.setState({ mine: [] })
+      expect([...gatherFacts(pk).placed].filter((p) => ['shard', 'item', 'room', 'in-room'].includes(p))).toEqual([])
+      useShards.setState({ mine: [
+        row({ shard: { vertices: pts(9) } as never }),
+        row({ type: 'key', key: { itemPubkey: item } as never }),
+        row({ eventId: 'door1', type: 'chest', chest: { lockPubkey: item, door: 4 } as never }),
+        row({ room: { doorId: 'door1' }, shard: { vertices: pts(2) } as never }),
+      ] })
+      const f = gatherFacts(pk)
+      expect(['shard', 'item', 'room', 'in-room'].every((p) => f.placed.has(p as never))).toBe(true)
+      // A real shape placed: CREATE A SHARD, retroactively.
+      expect(f.crafted.has(SHARD_MARK)).toBe(true)
+      // Another identity's view of the same list: none of it signed by them.
+      expect(gatherFacts(fresh()).placed.has('shard')).toBe(false)
+      // A held forged item on its own unlocks nothing: the door is what seals.
+      useShards.setState({ mine: [] })
+      useInventory.setState({ items: { x: { owner: pk, author: pk, verified: true, source: 'forged', key: { itemPubkey: item } } as never } })
+      expect(gatherFacts(pk).placed.has('room')).toBe(false)
+    } finally {
+      useShards.setState({ mine: was })
+      useInventory.setState({ items: {} })
+    }
+  })
+
+  it('CREATE A SHARD: a workshop shard grown into a real shape marks the identity on screen, once; an import marks nothing', () => {
+    const pk = fresh()
+    as(pk)
+    const stop = watchShardMaking()
+    const before = useWorkshop.getState().shards
+    const pts = (k: number) => Array.from({ length: k }, (_, i) => ({ p: [i, 1, 0] as [number, number, number], c: [1, 1, 1] as [number, number, number] }))
+    try {
+      const blank = { ...freshShard('ladder test'), id: 'ladder-test' }
+      useWorkshop.setState({ shards: [...before, blank] })
+      // Imported whole: new to the list, nothing marked.
+      useWorkshop.setState({ shards: [...before, blank, { ...blank, id: 'ladder-import', vertices: pts(30) }] })
+      expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
+      useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(5) }] })
+      expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
+      // A kit import's UPDATE (or OVERWRITE) of it, the same id with a new import mark: not making one.
+      useWorkshop.setState({ shards: [...before, withImportMark({ ...blank, vertices: pts(30) }, 'kit')] })
+      expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
+      useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(5) }] })
+      useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(8) }] })
+      expect(craftMarks(pk)[SHARD_MARK]).toBeGreaterThan(0)
+      expect(gatherFacts(pk).crafted.has(SHARD_MARK)).toBe(true)
+      expect(gatherFacts(fresh()).crafted.has(SHARD_MARK)).toBe(false)
+    } finally {
+      stop()
+      useWorkshop.setState({ shards: before })
+    }
   })
 
   it('a preview\'s granted Compiler is not crafted', async () => {

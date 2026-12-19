@@ -18,7 +18,7 @@
 import { bytesToHex } from '@noble/hashes/utils.js'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../space'
-import { CLASS_MAX, CLASS_MIN, HABITAT, type SpriteFamily, type SpriteSide } from './constants'
+import { CLASS_MAX, CLASS_MIN, HABITAT, ODDS_SHIFT, type SpriteFamily, type SpriteSide } from './constants'
 import { spriteOfId } from './id'
 import { homeAt, positionAt, targetWork, type BlockHash, type HeaderTime, type Units } from './motion'
 import { rhoOf, type KReader, type Sprite } from './resident'
@@ -224,7 +224,7 @@ export function spriteDetail(id: string, at: SpriteFrom | null, ctx: SpriteDetai
       hardness: s.hardness,
       name: spriteGroundName(s.hardness),
       multiplier: HABITAT[s.hardness],
-      oneIn: 2 ** s.n / HABITAT[s.hardness],
+      oneIn: 2 ** (s.n + ODDS_SHIFT) / HABITAT[s.hardness],
       roll: s.roll,
       threshold: s.threshold,
     },

@@ -68,7 +68,7 @@ import { useTerrainVolume } from '../hooks/useTerrainVolume'
 import { useHyperspace } from '../store/useHyperspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { terrainVolumeWanted, useLayers } from '../store/useLayers'
-import { useViewWindow } from '../hooks/useViewWindow'
+import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { useTargets } from '../hooks/useTargets'
 import { Avatar } from './Avatar'
 import { BlackSun } from './BlackSun'
@@ -206,15 +206,27 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  const volume = useTerrainVolume(win, axes, idle)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots)
   if (idle) return null
   return (
     <>
       {dots && <ShaderPointField volume={volume} win={win} />}
-      {/* Clouds where K is extreme, from the same volume (Settings > Nebulas). */}
-      {nebulas && <TerrainNebula volume={volume} win={win} />}
+      {/* Clouds where K is extreme (Settings > Nebulas). */}
+      {nebulas && <NebulaField axes={axes} />}
     </>
   )
+}
+
+/**
+ * The nebula's own window and volume, following the cursor while it moves (useViewWindow NEBULA_FOLLOW_MS), where
+ * the dots wait for it to stop; the same K, from the same cache. A component of its own, so following re-renders
+ * the nebula and nothing else.
+ */
+function NebulaField({ axes }: { axes: ViewAxes }): JSX.Element {
+  const win = useViewWindow(NEBULA_FOLLOW_MS)
+  const volume = useTerrainVolume(win, axes, false, true)
+  return <TerrainNebula volume={volume} win={win} />
 }
 
 /** The target and presence markers, which follow where you stand (useTargets): their own component, as TerrainField. */

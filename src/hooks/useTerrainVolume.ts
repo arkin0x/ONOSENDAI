@@ -19,7 +19,7 @@ import { stepFor, type AxisName, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import {
   BLOCK_BITS, BLOCK_SIZE, blockKey, cacheSize, inflightRuns, isKeyPending,
-  onTerrainData, readKey, requestRun,
+  dropRunsOf, onTerrainData, readKey, requestRun,
 } from '../lib/terrainCache'
 import { clearRunQueue } from '../lib/workers'
 import { UNKNOWN } from '../lib/terrainUnknown'
@@ -115,8 +115,12 @@ export interface VolumeLayout {
  * Chromium with the real workers, this halved the terrain's main-thread time
  * again after hex keys (570 ms to 311 ms; flushes 70 ms to 17 ms), and the
  * volumes came out byte for byte the same (2026-10-20, numbers in the PR).
+ *
+ * `ball` lays out only the cells within VOLUME_RADIUS of the centre, about
+ * half the cube (the far nebula's, hooks/useNebulaFar.ts); the rest stay
+ * UNKNOWN and are never asked for.
  */
-export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number, plane: Plane): VolumeLayout {
+export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number, plane: Plane, ball = false): VolumeLayout {
   const R = VOLUME_RADIUS
   const N = VOLUME_SIZE
   const step = stepFor(scaleExp)
@@ -143,12 +147,17 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
 
   for (const depth of order) {
     for (const row of order) {
+      // `ball`: only the cells within R of the middle (the far nebula's, hooks/useNebulaFar.ts, which draws nothing
+      // past its ball), about half the cube's; a row that misses the ball is no row at all.
+      const reach = ball ? R * R - depth * depth - row * row : 0
+      if (reach < 0) continue
+      const half = ball ? Math.floor(Math.sqrt(reach)) : R
       rowFirst[rowCell.length] = segments
-      const p = cellAt(centre, axes, step, -R, row, depth)
+      const p = cellAt(centre, axes, step, -half, row, depth)
       const first = ((depth + R) * N + (row + R)) * N
       let lastBlock: bigint | null = null
 
-      for (let col = 0; col < N; col++, p[right] += rightStep) {
+      for (let col = R - half; col <= R + half; col++, p[right] += rightStep) {
         const block = p[right] >> BLOCK_BITS
         if (block === lastBlock) {
           cells[segments - 1]++
@@ -166,7 +175,7 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
   rowFirst[rowCell.length] = segments
 
   return {
-    plane, right, stride, ascending: axes.right.dir > 0, rowFirst, rowCell,
+    plane, right, stride, ascending: axes.right.dir > 0, rowFirst: ball ? rowFirst.slice(0, rowCell.length + 1) : rowFirst, rowCell,
     keys, blocks, at, cells,
     known: new Uint8Array(segments),
     values: new Uint8Array(N * N * N).fill(UNKNOWN),
@@ -184,8 +193,11 @@ export function layoutVolume(centre: Position, axes: ViewAxes, scaleExp: number,
  * coordinate, so the value read then is the value any later read would give;
  * the one difference is a block evicted from the cache while on screen, which
  * stays drawn here rather than going dark and being asked for again.
+ *
+ * `owner`, when given, is who asks (terrainCache requestRun), so it can drop
+ * its asks not yet started once it has moved on (dropRunsOf).
  */
-export function readVolume(layout: VolumeLayout): Uint8Array {
+export function readVolume(layout: VolumeLayout, owner?: object): Uint8Array {
   const { keys, blocks, at, cells, known, rowFirst, stride, right, plane } = layout
   let values: Uint8Array | null = null
 
@@ -226,7 +238,7 @@ export function readVolume(layout: VolumeLayout): Uint8Array {
           step: stride,
           count: i - start,
           plane,
-        }, wanted.slice(start, i).map((w) => keys[w]))
+        }, wanted.slice(start, i).map((w) => keys[w]), owner)
         start = i
       }
     }
@@ -235,7 +247,22 @@ export function readVolume(layout: VolumeLayout): Uint8Array {
   return layout.values
 }
 
-export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false): TerrainVolume {
+/**
+ * The terrain K round `win`. With `follow` (the nebula's, useViewWindow
+ * NEBULA_FOLLOW_MS): only the ball the nebula draws (layoutVolume `ball`),
+ * new data taken in while the cursor moves too (every FLUSH_MS), and a
+ * suspension that leaves the terrain's queue alone; nor does it write the
+ * DEV readout, which is the dots' volume's. It moves every NEBULA_FOLLOW_MS
+ * while the cursor does, so each new place drops what it asked for at the
+ * last that no worker has started (dropRunsOf), and asks again, nearest
+ * first, for what it still wants: its old asks never pile up ahead of the
+ * terrain round you.
+ *
+ * `off`: nothing laid out or read, an empty volume handed back (the dots
+ * turned off while the nebula draws), and, unlike `suspend`, the queue left
+ * as it is: the nebula's asks stay out.
+ */
+export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = false, follow = false, off = false): TerrainVolume {
   // The anchor: the terrain is around whoever the scene is anchored on.
   const position = useCyberspace((s) => s.anchor)
   const scaleExp = useCyberspace((s) => s.scaleExp)
@@ -263,7 +290,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     let lastFlush = -Infinity
     const fire = (): void => {
       const now = performance.now()
-      const wait = settleWait(now - lastMove, now - lastFlush, flyAsked())
+      const wait = follow ? 0 : settleWait(now - lastMove, now - lastFlush, flyAsked())
       if (wait > 0) {
         flushHandle.current = window.setTimeout(fire, wait)
         return
@@ -281,7 +308,7 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
       unsubscribe()
       if (flushHandle.current !== null) clearTimeout(flushHandle.current)
     }
-  }, [])
+  }, [follow])
 
   // The window's centre in cyberspace. The volume is a function of where it
   // is in the world, not of the render frame it is drawn in, so a landing
@@ -297,8 +324,8 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
   // Dropping a run gives its blocks back as not yet asked for (terrainCache,
   // setRunDropHandler), so that rescan asks for them again.
   useEffect(() => {
-    if (suspend) clearRunQueue()
-  }, [suspend])
+    if (suspend && !follow) clearRunQueue()
+  }, [suspend, follow])
 
   // How long the layout took, so the DEV timing below covers a whole rescan
   // after a move as it did before the layout was split out.
@@ -307,17 +334,20 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
   // zoom, turn and plane; each flush below only reads them.
   const layout = useMemo(
     () => {
-      if (suspend) return null
+      if (suspend || off) return null
       const t0 = performance.now()
-      const built = layoutVolume(centre, axes, scaleExp, plane)
+      const built = layoutVolume(centre, axes, scaleExp, plane, follow)
       layoutMs.current = performance.now() - t0
       return built
     },
     // centreKey stands in for centre, whose identity changes on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [centreKey, scaleExp, plane, axes, suspend],
+    [centreKey, scaleExp, plane, axes, suspend, off],
   )
   const last = useRef<TerrainVolume | null>(null)
+  // Who the follow volume's asks are from (dropRunsOf), and the layout it last read.
+  const owner = useRef({}).current
+  const readFrom = useRef<VolumeLayout | null>(null)
 
   return useMemo(() => {
     if (!layout) {
@@ -326,9 +356,13 @@ export function useTerrainVolume(win: ViewWindow, axes: ViewAxes, suspend = fals
     const t0 = performance.now()
     const R = VOLUME_RADIUS
     const N = VOLUME_SIZE
-    const values = readVolume(layout)
+    if (follow && readFrom.current !== layout) {
+      readFrom.current = layout
+      dropRunsOf(owner)
+    }
+    const values = readVolume(layout, follow ? owner : undefined)
 
-    if (import.meta.env.DEV) {
+    if (import.meta.env.DEV && !follow) {
       let known = 0
       for (let i = 0; i < values.length; i++) if (values[i] !== UNKNOWN) known++
       const w = window as unknown as { __terrain?: { scans?: number[] } & Record<string, unknown> }

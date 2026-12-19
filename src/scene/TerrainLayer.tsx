@@ -86,6 +86,7 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { ChunkFarCubes } from './ChunkFarCubes'
+import { setNebulaFrontTargets } from './nebulaDraw'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
@@ -332,6 +333,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   // No look centre once the field is gone from the scene: the chunks held for it go (one sync, only if there was one;
   // none waits on a timer, which would land on whatever field is there by then).
   useEffect(() => () => { lookGone(resetLook()) }, [])
+  // The chunks of blocks drawn, for a nebula to lie over (nebulaDraw setNebulaFrontTargets): none once they go.
+  const nebulaOwner = useRef({})
+  useEffect(() => { const o = nebulaOwner.current; return () => setNebulaFrontTargets(o, 0) }, [])
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()
@@ -359,6 +363,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const zoom = drawnScale()
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
+    setNebulaFrontTargets(nebulaOwner.current, show ? meshes.current.size : 0)
     if (!s || !show) {
       if ((lookCentre(cs.plane) || lookPending()) && noteLook(null, headNow(), cs.plane, performance.now())) lookMoved()
       lookTold.current.target = null

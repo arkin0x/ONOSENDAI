@@ -6,6 +6,8 @@
   "rewrites": [
     { "source": "/C/:path*", "destination": "/index.html" },
     { "source": "/c/:path*", "destination": "/index.html" },
+    { "source": "/G/:path*", "destination": "/index.html" },
+    { "source": "/g/:path*", "destination": "/index.html" },
     { "source": "/link", "destination": "/index.html" },
     { "source": "/link/", "destination": "/index.html" },
     { "source": "/demo", "destination": "/index.html" },

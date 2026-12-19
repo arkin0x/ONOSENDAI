@@ -40,6 +40,7 @@ type InjectProps = NonNullable<Parameters<typeof inject>[0]>
 const ROUTES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/(index\.html)?$/i, '/'],
   [/^\/c(\/.*)?$/i, '/C/:region'],
+  [/^\/g(\/.*)?$/i, '/G/:glyphs'],
   [/^\/tv(\/|\.html)?$/i, '/tv'],
   [/^\/demo(\/.*)?$/i, '/demo'],
   [/^\/workshop(\/|\.html)?$/i, '/workshop'],

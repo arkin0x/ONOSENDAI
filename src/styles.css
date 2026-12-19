@@ -1659,6 +1659,87 @@ body {
 .viewat__dice:focus-visible, .viewat__find .avatars__go:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .viewat__dice svg { transition: none; } }
 
+/* ---------- Cairns: a place as 6 glyphs (hud/CairnRow.tsx, hud/GlyphLookup.tsx) ---------- */
+/* A glyph is drawn in the colour of the text around it (hud/ui/Glyph.tsx). */
+.glyph, .glyphrow { display: block; flex: none; overflow: visible; }
+.glyph--blank { color: var(--dim); opacity: 0.6; }
+
+/* CAIRN under LINK: one height in every state (MAKE CAIRN, its steps, the glyphs), so nothing below moves. */
+.cairnrow__local { margin-left: 6px; padding: 0 4px; font-size: 8px; vertical-align: 1px; }
+.cairnrow__body { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.cairnrow__glyphs { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--fg); }
+.cairnrow__glyphs code { display: inline; font-size: 10px; color: var(--dim); }
+.cairnrow__glyphs:hover code, .cairnrow__glyphs:focus-visible code { color: var(--accent); }
+.cairnrow__make { min-width: 96px; }
+.cairnrow__link {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  margin-left: auto;
+  color: var(--dim);
+  background: rgba(6, 14, 22, 0.8);
+  border: 1px solid var(--border, #1d3547);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.cairnrow__link:hover, .cairnrow__link:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+
+/* GLYPHS: the row of six, the icon and dot pickers, the hex box, the matches. */
+.glyphlookup__body { display: flex; flex-direction: column; gap: 8px; }
+.glyphlookup__slots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.glyphlookup__slot,
+.glyphlookup__icon,
+.glyphlookup__dot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: var(--fg);
+  background: rgba(0, 229, 255, 0.04);
+  border: 1px solid var(--border, #1d3547);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.glyphlookup__slot { height: 44px; }
+.glyphlookup__slot:hover, .glyphlookup__icon:hover, .glyphlookup__dot:hover { border-color: rgba(0, 229, 255, 0.5); }
+.glyphlookup__slot.is-active,
+.glyphlookup__icon.is-on,
+.glyphlookup__dot.is-on { color: var(--accent); border-color: var(--accent); background: rgba(0, 229, 255, 0.14); }
+.glyphlookup__slot:focus-visible, .glyphlookup__icon:focus-visible, .glyphlookup__dot:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.glyphlookup__pick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; }
+.glyphlookup__icons { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+.glyphlookup__icon { height: 32px; }
+/* The four dots where they sit on a glyph: top-left, top-right, bottom-left, bottom-right. */
+.glyphlookup__dots { display: grid; grid-template-columns: repeat(2, 32px); grid-template-rows: repeat(2, 32px); gap: 3px; }
+.glyphlookup__dot--top-left { grid-area: 1 / 1; }
+.glyphlookup__dot--top-right { grid-area: 1 / 2; }
+.glyphlookup__dot--bottom-right { grid-area: 2 / 2; }
+.glyphlookup__dot--bottom-left { grid-area: 2 / 1; }
+.glyphlookup__find.avatars__find { margin-bottom: 0; }
+.glyphlookup__result { display: flex; flex-direction: column; gap: 4px; min-height: 18px; }
+.glyphlookup__result .starred__empty { margin: 0; }
+.cairnhit { display: flex; flex-direction: column; gap: 2px; cursor: default; }
+.cairnhit:hover { border-color: var(--border, #1d3547); }
+.cairnhit__host { display: flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: 0.06em; color: var(--fg); }
+.cairnhit__what { font-size: 10px; color: var(--fg); overflow-wrap: anywhere; }
+.cairnhit__url { font-size: 10px; color: var(--dim); overflow-wrap: anywhere; user-select: text; }
+.cairnhit__meta { font-size: 9px; color: var(--dim); overflow-wrap: anywhere; }
+.cairnhit__tag { padding: 0 4px; font-size: 8px; }
+.viewat__forget.cairnhit__view {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--accent);
+}
+.viewat__forget.cairnhit__view:hover { color: var(--accent); border-color: var(--accent); }
+
 .legend__label {
   display: block;
   font-size: 9px;

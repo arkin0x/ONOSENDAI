@@ -2330,7 +2330,7 @@ export function authForRead(url: string): Promise<void> {
  * deadline of ours (NOSTR_TOOLS_EOSE_MS), so "finished" always means the relay
  * said so.
  */
-export function subscribeOne(url: string, filter: Filter | Filter[], handlers: { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void }): { close: () => void } {
+export function subscribeOne(url: string, filter: Filter | Filter[], handlers: { onevent: (ev: NostrEvent) => void; oneose: () => void; onclose: (reason?: string) => void; oninvalidevent?: (ev: unknown) => void }): { close: () => void } {
   let closed = false
   let sub: OpenSub | null = null
   let authTried = false
@@ -2338,6 +2338,9 @@ export function subscribeOne(url: string, filter: Filter | Filter[], handlers: {
     if (closed) return
     sub = relay.subscribe(Array.isArray(filter) ? filter : [filter], {
       onevent: (e) => { if (!closed) handlers.onevent(e as NostrEvent) },
+      // What nostr-tools would drop: an event that failed its signature check, or matched none of the filters as it
+      // compares them (whole ids only, so a relay's answer to an id prefix lands here). Unchecked: the caller verifies.
+      oninvalidevent: handlers.oninvalidevent ? (e) => { if (!closed) handlers.oninvalidevent!(e) } : undefined,
       oneose: () => { if (!closed) handlers.oneose() },
       onclose: (reason) => {
         // Closed already: closing it again would take one more from the socket's count of operations.

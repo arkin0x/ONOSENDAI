@@ -78,7 +78,8 @@ interface Stampable {
   count?: number
   children?: Stampable[]
   /** `ambientMotion`: an object's perpetual `anim` (scene/animMotion.ts), which moves it and everything under it every frame. */
-  userData?: { ambientMotion?: boolean }
+  /** `ambientGeometry`: its vertices are rewritten every frame by design (the sprites' lights, scene/Sprites.tsx). */
+  userData?: { ambientMotion?: boolean; ambientGeometry?: boolean }
 }
 interface StampMaterial {
   opacity?: number
@@ -129,7 +130,9 @@ function visit(o: Stampable, moving = false): void {
     if (Array.isArray(mat)) { for (let i = 0; i < mat.length; i++) stampMaterial(mat[i]) }
     else stampMaterial(mat)
   }
-  const attrs = o.geometry?.attributes
+  // Vertices rewritten every frame by design (userData.ambientGeometry) are left out, as an ambient material's
+  // uniforms are: lights that never rest move at the idle rate rather than holding the view at the display's full rate.
+  const attrs = o.userData?.ambientGeometry === true ? undefined : o.geometry?.attributes
   if (attrs) for (const name in attrs) mix(attrs[name].version ?? 0)
   if (o.count !== undefined) mix(o.count)
   const kids = o.children
@@ -144,7 +147,8 @@ function visit(o: Stampable, moving = false): void {
  * stands and how it is turned, its opacity, its material, its vertices, and any
  * number a shader is given. So whatever moves or animates wakes the view without
  * having to say so, and a new effect is awake by default. Only a material marked
- * `userData.ambient` keeps its uniforms out of this.
+ * `userData.ambient` keeps its uniforms out of this, and an object marked
+ * `userData.ambientGeometry` its vertices.
  */
 export function sceneStamp(scene: Stampable, camera: Stampable): number {
   h = 0x811c9dc5

@@ -35,7 +35,10 @@
  * Settings row "Nebulas" (arkinox, 2026-12-14), draws a cloud wherever the
  * terrain's K is extreme, blue at low K and red at high K, from the same
  * volume the dots draw (scene/TerrainNebula.tsx); it defaults on, and the
- * volume is scanned while either the dots or the nebulas are on. These are view
+ * volume is scanned while either the dots or the nebulas are on. An eleventh,
+ * sprites, the Settings row "Sprites" (arkinox, 2026-12-19), draws the
+ * wildlife of cyberspace (DECK-0011; scene/Sprites.tsx); it defaults on, and
+ * reads no terrain volume. These are view
  * preferences only: nothing about the proof, the movement, the cursor or the
  * chain reads them.
  *
@@ -57,13 +60,13 @@
 
 import { create } from 'zustand'
 
-export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls' | 'nebulas'
+export type SceneLayer = 'dots' | 'boxes' | 'walkAvatarHidden' | 'walkLookSphere' | 'headlamp' | 'spatialAudio' | 'glow' | 'walkLimits' | 'blockShading' | 'hxWalls' | 'nebulas' | 'sprites'
 
 export type SceneLayers = Record<SceneLayer, boolean>
 
 export const LAYERS_KEY = 'onosendai:layers'
 
-export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true }
+export const DEFAULT_LAYERS: SceneLayers = { dots: true, boxes: true, walkAvatarHidden: false, walkLookSphere: false, headlamp: true, spatialAudio: false, glow: true, walkLimits: true, blockShading: true, hxWalls: true, nebulas: true, sprites: true }
 
 /**
  * Spatial Audio as stored: on only when the Spatial Audio switch itself was
@@ -132,6 +135,9 @@ export function loadLayers(): SceneLayers {
       // Nebulas: on unless explicitly off. Saved before they existed, they follow the dots: a device that turned
       // the dots off to spare its CPU keeps the terrain volume suspended (Scene.tsx). New devices: on (above).
       nebulas: p?.nebulas === undefined ? p?.dots !== false : p.nebulas !== false,
+      // Sprites: on unless explicitly off. Saved before they existed, they follow the nebulas (which follow the
+      // dots): a device that turned those off to spare itself is not handed a new layer to draw.
+      sprites: p?.sprites === undefined ? (p?.nebulas === undefined ? p?.dots !== false : p.nebulas !== false) : p.sprites !== false,
     }
   } catch {
     return { ...DEFAULT_LAYERS }
@@ -149,7 +155,7 @@ interface LayersState extends SceneLayers {
 
 export const useLayers = create<LayersState>((set, get) => {
   const put = (layer: SceneLayer, on: boolean): void => {
-    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, nebulas: get().nebulas, [layer]: on }
+    const next = { dots: get().dots, boxes: get().boxes, walkAvatarHidden: get().walkAvatarHidden, walkLookSphere: get().walkLookSphere, headlamp: get().headlamp, spatialAudio: get().spatialAudio, glow: get().glow, walkLimits: get().walkLimits, blockShading: get().blockShading, hxWalls: get().hxWalls, nebulas: get().nebulas, sprites: get().sprites, [layer]: on }
     set({ [layer]: on })
     saveLayers(next)
   }

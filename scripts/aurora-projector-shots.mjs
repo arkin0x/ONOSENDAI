@@ -4,7 +4,7 @@
  * one saved with the crystal; its row in the bag's BLUEPRINTS and its EXAMINE sheet with the projector's pictures; its
  * tile in the bag and its slot on the hotbar (the picture drawn from the model, assets/aurora.png); the prize toy an
  * Aurora compile leaves, its tap card and its row in the bag's BUILT; and the machine standing in the room with the
- * sky lit, the look tipped up to it twice. As scripts/pod-hexhive-shots.mjs shows the Swarm Pod's Hex Hive.
+ * sky lit, then the look tipped up to the sky twice. QUICK=1 takes only the hotbar, the prize toy and the room. As scripts/pod-hexhive-shots.mjs shows the Swarm Pod's Hex Hive.
  *
  * Nothing reaches a relay: every non-localhost request is refused and every socket is answered here; LOCAL is set
  * before load; the Aurora held is the preview grant's (?aurora=1, this device only). Nothing is published.
@@ -13,7 +13,7 @@
  *   node scripts/aurora-projector-shots.mjs [http://localhost:5391/] [out dir]
  */
 import { chromium } from 'playwright'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5391/'
@@ -23,6 +23,8 @@ const SIZES = [
   { name: '390x844', w: 390, h: 844, touch: true },
   { name: '1440x900', w: 1440, h: 900, touch: false },
 ]
+/** QUICK=1: only the hotbar, the prize toy and the room (no card, no bag rows). */
+const QUICK = !!process.env.QUICK
 const problems = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 
@@ -37,6 +39,8 @@ for (const size of SIZES) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   const shot = (name) => page.screenshot({ path: `${OUT}/${size.w}-${name}.png` })
+  /** The tutorial's reminder, put off, so it is in no picture. */
+  const later = () => page.evaluate(() => { [...document.querySelectorAll('button')].find((b) => /^\s*LATER\s*$/.test(b.textContent ?? ''))?.click() })
   await page.goto(`${URL}?aurora=1`)
   await page.waitForTimeout(9000)
   await page.keyboard.press('Escape')
@@ -50,7 +54,7 @@ for (const size of SIZES) {
 
   // 1. An Aurora card saved before the projector (the crystal's pictures, dated 1_795_000_000), then the grant check:
   // made again once, with the projector's pictures.
-  const remake = await page.evaluate(async (pk) => {
+  const remake = QUICK ? null : await page.evaluate(async (pk) => {
     const { useBlueprints } = await import('/src/store/useBlueprints.ts')
     await useBlueprints.getState().load(pk)
     const g = await import('/src/lib/blueprint/gameBlueprint.ts')
@@ -71,11 +75,11 @@ for (const size of SIZES) {
     await new Promise((r) => setTimeout(r, 1500))
     return { before, after, again: card().record.created_at, draws, cards: useBlueprints.getState().cards.filter((c) => c.rowKey === rowKey).length, rowKey }
   }, pk)
-  console.log(`${size.name} remake: ${JSON.stringify(remake)}`)
-  if (!remake.before.stale || remake.after.reveal !== 'render' || remake.after.views.length !== 4 || remake.after.crystal || remake.draws !== 1 || remake.cards !== 1 || remake.again !== remake.after.at) problems.push(`${size.name}: remake ${JSON.stringify(remake)}`)
+  if (remake) console.log(`${size.name} remake: ${JSON.stringify(remake)}`)
+  if (remake && (!remake.before.stale || remake.after.reveal !== 'render' || remake.after.views.length !== 4 || remake.after.crystal || remake.draws !== 1 || remake.cards !== 1 || remake.again !== remake.after.at)) problems.push(`${size.name}: remake ${JSON.stringify(remake)}`)
 
   // 2. The card's row in the bag's BLUEPRINTS, then its EXAMINE sheet.
-  {
+  if (remake) {
     await page.evaluate(async (rowKey) => { (await import('/src/terrain/openBag.ts')).openBagOn('blueprints', { focus: rowKey }) }, remake.rowKey)
     await page.waitForTimeout(1200)
     await page.evaluate(async (rowKey) => {
@@ -153,6 +157,17 @@ for (const size of SIZES) {
   if (!slot.slot || !slot.picture || slot.glyph || !slot.loaded) problems.push(`${size.name}: hotbar slot ${JSON.stringify(slot)}`)
   await shot('hotbar-1')
   if (slot.slot) await page.locator('.terrain-hotbar').screenshot({ path: `${OUT}/${size.w}-hotbar-2-close.png` })
+  // The slot alone, each screen pixel drawn four times over (no smoothing), to read the picture's top edge.
+  if (slot.slot) {
+    const small = (await page.locator('.terrain-hotbar .terrain-slot--aurora').screenshot()).toString('base64')
+    const big = await page.evaluate(async (b64) => {
+      const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode()
+      const c = document.createElement('canvas'); c.width = img.width * 4; c.height = img.height * 4
+      const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, c.width, c.height)
+      return c.toDataURL('image/png')
+    }, small)
+    writeFileSync(`${OUT}/${size.w}-hotbar-3-slot-4x.png`, Buffer.from(big.slice(big.indexOf(',') + 1), 'base64'))
+  }
 
   // 4. The Aurora's recipe compiled by the game's own path, its prize waiting on the ground ahead as a smash leaves it.
   const toy = await page.evaluate(async (pk) => {
@@ -169,9 +184,8 @@ for (const size of SIZES) {
     const f = walkLookDirection().forward
     const len = Math.hypot(f.x, f.z) || 1
     const fx = len > 0.05 ? f.x / len : 1, fz = len > 0.05 ? f.z / len : 0
-    // A little under the eye, where a smash in front of you leaves its prize.
-    // Two cells ahead and one to the side, so the cross never sits on it.
-    const x = Math.round(w[0] + fx * 2 - fz), y = w[1] - 1, z = Math.round(w[2] + fz * 2 + fx)
+    // On the floor three cells ahead and one to the side, clear of the cross.
+    const x = Math.round(w[0] + fx * 3 - fz), y = w[1] - 1, z = Math.round(w[2] + fz * 3 + fx)
     // The way to it open (never your own column): the cells a cell either side of the line, at its height and above.
     const open = []
     for (let d = 1; d <= 5; d++) for (let side = -1; side <= 1; side++) for (let dy = 0; dy <= 2; dy++) {
@@ -189,9 +203,14 @@ for (const size of SIZES) {
   }, pk)
   console.log(`${size.name}: prize toy ${toy}`)
   if (!/^tool:aurora ahead/.test(toy)) problems.push(`${size.name}: prize toy ${toy}`)
+  // The look tipped down to the floor there, so the toy stands whole in the middle of the screen (a wide screen sees
+  // less up and down, so it tips further).
+  await later()
+  await page.evaluate(async (dy) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, dy) }, size.touch ? 5 : 30)
   await page.waitForTimeout(4000)
   await shot('prize-1-toy')
 
+  if (!QUICK) {
   // 5. The toy tapped: its card turns the Sky Projector, as the pod's turns the Hex Hive.
   await page.evaluate(async () => { (await import('/src/store/usePrizePick.ts')).usePrizePick.getState().select(window.__auroraToy) })
   await page.waitForTimeout(3000)
@@ -221,12 +240,13 @@ for (const size of SIZES) {
   console.log(`${size.name}: bag prize row ${JSON.stringify(bagRow)}`)
   if (!bagRow.row || bagRow.glyph || !bagRow.picture) problems.push(`${size.name}: bag prize row ${JSON.stringify(bagRow)}`)
   await shot('prize-3-bag-row')
+  }
   await page.keyboard.press('Escape')
   await page.waitForTimeout(400)
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false) })
   await page.waitForTimeout(600)
 
-  // 7. The Aurora placed two cells ahead (store/useAuroras.ts placeAurora, as PLACE does): the machine standing in
+  // 7. The Aurora placed three cells ahead, one to the other side of the toy (store/useAuroras.ts placeAurora, as PLACE does): the machine standing in
   // the room, the sky lit. Looked at in TERRAIN, then tipped up to the sky, twice.
   const placed = await page.evaluate(async () => {
     const t = await import('/src/store/useTerrain.ts')
@@ -248,13 +268,15 @@ for (const size of SIZES) {
   if (placed !== 'standing') problems.push(`${size.name}: placed ${placed}`)
   // The sky fades in over 5 s once yours is placed.
   await page.waitForTimeout(9000)
-  await shot('room-1-terrain')
-  await page.evaluate(async (dy) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, dy) }, -40)
-  await page.waitForTimeout(1500)
-  await shot('room-2-terrain-sky')
-  await page.evaluate(async (dy) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, dy) }, -40)
-  await page.waitForTimeout(1500)
-  await shot('room-3-terrain-up')
+  await later()
+  await page.waitForTimeout(300)
+  await shot('room-1-machine')
+  // Wider: the look tipped up, the machine low in the picture and the lit sky over it; then up again.
+  for (const [dy, name] of [[size.touch ? -22 : -20, 'room-2-wide-sky'], [-22, 'room-3-sky-up']]) {
+    await page.evaluate(async (dy) => { (await import('/src/lib/walkLook.ts')).walkLookBy(0, dy) }, dy)
+    await page.waitForTimeout(1500)
+    await shot(name)
+  }
   await ctx.close()
 }
 await browser.close()

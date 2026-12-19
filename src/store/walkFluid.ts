@@ -36,7 +36,7 @@ import { WORLD_DOWN, heightOf, raised, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
 import { fluidCross, fallState, setWalkerMoving, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
 import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
-import { wellDoubleJump, wellJump, wellScratch, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
+import { wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
@@ -181,6 +181,7 @@ export function fluidFeetFalling(): boolean {
 export function resetFluid(): void {
   resetFoot()
   if (wellHold.active) wellHold.active = false
+  wellSettle.axis = -1
   walkRise.offset = 0
   st.v = zero()
   st.run = 0
@@ -1240,7 +1241,7 @@ function same(a: Position, b: Position): boolean {
 // |---|---|
 // | taking hold | under gravity, fluid WALK, the field reaching the walker's point: a fall ends where it is (store/useWalk.ts wellsTakeHold), the drawn walker glides from where it was |
 // | the step | lib/gravityWell/wellWalk.ts wellStep, in gibsons: G pulls whichever way it points, the walk's own speeds across the plane square to up, a core holds the walker on its surface |
-// | blocks | crossings as with gravity off (walls alone, no stairs, no falls): a face G presses the walker against is stood on |
+// | blocks | crossings as with gravity off (walls alone, no stairs, no falls): a face G presses the walker against is stood on, and grips it until the pull along it passes 3 times the press into it (wellWalk.ts GRIP_STATIC) |
 // | up | eased toward -G over about 0.4 s, held under 1/16 g; eased home to the walk's own up once the wells let go |
 // | letting go | the field no longer reaches the walker (it walked out, the well went), or gravity went off: the walk's own gravity again, a fall if in the air |
 // | what it changes | nothing published: the walk records the gibsons it crosses as it records every walk (§8.12.10) |
@@ -1272,6 +1273,8 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     // Taking hold: the drawn walker (its feet on the ground, groundFluid) is where the eye glides from.
     for (const a of AXES) st.glide[a] += walkGlide[a] - (st.frac[a] + st.glide[a])
     const was = st.anchor ? { ...st.anchor } : null
+    // Taken hold of standing (no fall, no jump): the walker settles onto the floor it stood on, gripped as it goes.
+    const standing = fallState() === null && !fluidFeetFalling()
     wellHold.active = true
     clearAsked()
     wellsTakeHold()
@@ -1281,11 +1284,17 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     b.grounded = false
     b.onCore = false
     b.core = -1
+    b.sliding = false
+    b.contact.fill(0)
+    wellSettle.axis = standing ? AX_I[g.axis] : -1
+    wellSettle.dir = g.dir
+    wellSettle.left = SETTLE_SUBSTEPS
     // The double jump is not given back by entering a field: only by standing (on a core below, or on the ground
     // outside every field, further down), so one already used in this air stays used (review of #1345).
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
+    wellSettle.axis = -1
     clearAsked()
     resetFoot()
     const up = -(st.v[g.axis] * g.dir) * k
@@ -1301,6 +1310,17 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
   }
   return wellHold.active
 }
+
+/**
+ * Taking hold of a walker standing on the floor: its point starts at its gibson's middle and the face it stands on is
+ * found as it comes down onto it, a few substeps in the air. Until that face is found (or SETTLE_SUBSTEPS pass, or
+ * it jumps) it is held as standing on the walk's down (`axis`, `dir`; -1: not settling), so the grip
+ * (lib/gravityWell/wellWalk.ts GRIP_STATIC) holds it from the first substep and a well beside it does not drag it
+ * along the floor while it settles.
+ */
+const wellSettle = { axis: -1, dir: -1, left: 0 }
+/** The most substeps a walker settles onto the floor for: half a second. */
+const SETTLE_SUBSTEPS = 30
 
 /** Not held: the walker's up eases home to the walk's own (the world's gravity), and is world up again once there. */
 function wellHome(g: AxisDirection, dt: number): void {
@@ -1405,6 +1425,10 @@ function wellSubstep(length: bigint, plane: number): void {
   if (st.anchor) wellField.setAnchor(st.anchor)
   wellEnv.dt = dt
   wellEnv.plane = plane
+  if (wellSettle.axis >= 0) {
+    if (wellSettle.left-- > 0 && !b.onCore) wellStandOn(b, wellSettle.axis, wellSettle.dir)
+    else wellSettle.axis = -1
+  }
   wellStep(b, wellEnv)
   // Faces known to hold: kept inside, the speed into them stopped.
   for (let i = 0; i < 3; i++) {
@@ -1463,7 +1487,8 @@ function wellSubstep(length: bigint, plane: number): void {
     }
     bodyFromWalk(k)
   }
-  // A face G presses the walker against is stood on: it can walk and jump from it as from a core.
+  // A face G presses the walker against is stood on: it can walk and jump from it as from a core, and the next step
+  // grips it there unless the pull along the face is strong enough (lib/gravityWell/wellWalk.ts GRIP_STATIC).
   const G = wellScratch.G
   for (let i = 0; i < 3; i++) {
     const a = AXES[i]
@@ -1472,7 +1497,7 @@ function wellSubstep(length: bigint, plane: number): void {
     if (Math.abs(gd) < 1e-9) continue
     const dir = gd > 0 ? 1 : -1
     const h = st.held.get(KEYS[a][dir > 0 ? 1 : 0])
-    if (h && (b.p[j] / k) * dir >= h.limit - 1e-6) b.grounded = true
+    if (h && (b.p[j] / k) * dir >= h.limit - 1e-6) { wellStandOn(b, j, dir); wellSettle.axis = -1 }
   }
 }
 
@@ -1503,6 +1528,7 @@ function wellJumpNow(): void {
   const b = wellWalker
   b.v[0] = st.v.x * k; b.v[1] = st.v.y * k; b.v[2] = st.v.z * k
   if (!wellJump(b, JUMP_SPEED)) return
+  wellSettle.axis = -1
   st.v.x = b.v[0] / k; st.v.y = b.v[1] / k; st.v.z = b.v[2] / k
 }
 wellHold.jump = wellJumpNow

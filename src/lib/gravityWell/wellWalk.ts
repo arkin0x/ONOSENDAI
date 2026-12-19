@@ -13,7 +13,39 @@
  */
 
 import { vec3, type V3, type WellField } from './wellField'
-import { UP_HOLD } from './wellRules'
+import { coreRadiusOf, radiusOf, UP_HOLD } from './wellRules'
+
+/**
+ * Static grip (owner, 2026-12-19: "under a certain threshold I shouldn't be moving because I'm standing solid on
+ * ground ... you'd have to be fairly close to the singularity point"). A walker standing on a block's or a shard's
+ * face is held there as by static friction: the part of G along the face (its tangential part, |Gt|) moves it only
+ * once it is more than GRIP_STATIC times the part of G pressing it into the face (N), Coulomb's law with the
+ * walker's own gravity as the weight. Once sliding, it slides until |Gt| falls to GRIP_KINETIC times N, a little
+ * less, so a walker at the edge of the grip never flickers between the two (hysteresis). Client physics only
+ * (DECK-0010 §8.12.6: how a client integrates motion under G is its own); G itself, and the up that follows it,
+ * are unchanged.
+ *
+ * Why 3. Standing level with a well's centre, its pull lies along the floor (|Gt| = s f) and what presses the walker
+ * down is the world's gravity faded under the well (N = 1 - f, §8.12.6). It slides once s f > mu (1 - f), that is
+ * once f > mu / (s + mu): inside d = r_c + (R - r_c) s / (s + mu). Every well's core is 1/32 of its radius, so with
+ * mu = 3 that is 0.17 R at 0.5x, 0.27 R at 1x (about the inner quarter of the well, the owner's "fairly close") and 0.42 R
+ * at 2x, for wells of every size (gripRadius). The law is G's own, so a core under the floor (pressing harder) grips
+ * longer, one over the head (lifting) grips less, and overlapping wells grip by their summed pull.
+ */
+export const GRIP_STATIC = 3
+/** Once sliding, it keeps sliding while |Gt| > GRIP_KINETIC x N (0.29 R at 1x level with the centre): 10% under GRIP_STATIC. */
+export const GRIP_KINETIC = 2.7
+
+/**
+ * How far from a lone well's centre a walker standing level with it is held by `mu` (GRIP_STATIC: where it starts to
+ * slide; GRIP_KINETIC: where a slide stops), gibsons: r_c + (R - r_c) s / (s + mu). The pull is along the floor
+ * there and the world's gravity, faded by f, is the weight.
+ */
+export function gripRadius(cores: number, strength: number, mu: number = GRIP_STATIC): number {
+  const R = radiusOf(cores)
+  const rc = coreRadiusOf(cores)
+  return rc + ((R - rc) * strength) / (strength + mu)
+}
 
 /** One walker under the wells. */
 export interface WellBody {
@@ -40,10 +72,26 @@ export interface WellBody {
    */
   coreKey: string
   coreGen: number
+  /**
+   * The faces it stood on at the end of the last step (set by the walk, wellStandOn): on each axis the way G pressed
+   * it into one, +1 or -1, 0 for none. Read by the next step for the grip, then cleared.
+   */
+  contact: V3
+  /** Whether it is sliding along a face it stands on (GRIP_STATIC to start, GRIP_KINETIC to stop); kept through a moment in the air. */
+  sliding: boolean
 }
 
 /** A new body at rest, up along +Y. Not for a frame: made once and kept. */
-export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false, core: -1, coreKey: '', coreGen: 0 })
+export const wellBody = (): WellBody => ({ p: vec3(), v: vec3(), up: vec3(0, 1, 0), grounded: false, onCore: false, core: -1, coreKey: '', coreGen: 0, contact: vec3(), sliding: false })
+
+/**
+ * The walk found the body standing on a face on `axis` (0, 1, 2), G pressing it that way (`dir`, +1 or -1): it is on
+ * the ground, and the next step grips it there (GRIP_STATIC).
+ */
+export function wellStandOn(b: WellBody, axis: number, dir: number): void {
+  b.grounded = true
+  b.contact[axis] = dir
+}
 
 /** Lock the body to the core in slot `i` of `field`, or let go (-1). */
 function lockCore(b: WellBody, field: WellField, i: number): void {
@@ -72,7 +120,7 @@ export interface WellStepEnv {
 }
 
 /** Scratch, written by each step: the gravity there (g), the normal of the core that held the point, the world's up. */
-export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0), pull: vec3(0, -1, 0) }
+export const wellScratch = { G: vec3(0, -1, 0), n: vec3(0, 1, 0), up0: vec3(0, 1, 0), across: vec3(0, 1, 0), pull: vec3(0, -1, 0), press: vec3(0, -1, 0), wish: vec3() }
 
 /**
  * One step of `env.dt` seconds at the field's io[NOW]: G pulls (wellField gravityAt, into `wellScratch.G`; W in the
@@ -92,24 +140,62 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
     if (b.onCore) lockCore(b, env.field, -1)
     env.field.gravityAt(p, env.plane, env.down, G)
   }
-  // Gravity: the whole of G, whichever way it points.
+  // Standing on a face: gripped (GRIP_STATIC) unless the pull along it is too strong. N is the part of G pressing the
+  // walker into the faces it stands on, Gt the rest; a face G no longer presses it into does not count.
+  const press = wellScratch.press
+  const c = b.contact
+  let gripped = false
+  let N = 0
+  if (b.grounded && !b.onCore && (c[0] !== 0 || c[1] !== 0 || c[2] !== 0)) {
+    let n2 = 0
+    for (let j = 0; j < 3; j++) {
+      const gj = G[j]
+      if (c[j] !== 0 && gj * c[j] > 0) { press[j] = gj; n2 += gj * gj } else press[j] = 0
+    }
+    if (n2 > 0) {
+      N = Math.sqrt(n2)
+      const ax = G[0] - press[0]
+      const ay = G[1] - press[1]
+      const az = G[2] - press[2]
+      const t = Math.sqrt(ax * ax + ay * ay + az * az)
+      if (b.sliding) { if (t <= GRIP_KINETIC * N) b.sliding = false }
+      else if (t > GRIP_STATIC * N) b.sliding = true
+      gripped = !b.sliding
+    }
+  } else if (b.onCore) b.sliding = false
+  c[0] = 0; c[1] = 0; c[2] = 0
+  // Gravity: the whole of G, whichever way it points; gripped, only its part into the faces, which hold the walker.
+  const a = gripped ? press : G
   const gk = env.g * dt
-  v[0] += G[0] * gk
-  v[1] += G[1] * gk
-  v[2] += G[2] * gk
+  v[0] += a[0] * gk
+  v[1] += a[1] * gk
+  v[2] += a[2] * gk
   // Across the ground: the part of the speed square to the way G points moves toward the wish. Split by -G itself, not
   // by the eased up, so a fall along G is never slowed, and an up still turning never turns a fall sideways; under
-  // 1/16 g, where G points nowhere much, by the up held.
+  // 1/16 g, where G points nowhere much, by the up held. Gripped, split by the faces' own normal, so the speed along
+  // them comes to rest and stays there.
   const up = wellScratch.across
   const gm = Math.sqrt(G[0] * G[0] + G[1] * G[1] + G[2] * G[2])
-  if (gm >= UP_HOLD) { up[0] = -G[0] / gm; up[1] = -G[1] / gm; up[2] = -G[2] / gm }
+  if (gripped) { up[0] = -press[0] / N; up[1] = -press[1] / N; up[2] = -press[2] / N }
+  else if (gm >= UP_HOLD) { up[0] = -G[0] / gm; up[1] = -G[1] / gm; up[2] = -G[2] / gm }
   else { up[0] = b.up[0]; up[1] = b.up[1]; up[2] = b.up[2] }
   const vn = v[0] * up[0] + v[1] * up[1] + v[2] * up[2]
   let tx = v[0] - vn * up[0]
   let ty = v[1] - vn * up[1]
   let tz = v[2] - vn * up[2]
-  const w = env.wish
+  let w = env.wish
   const pushing = w[0] !== 0 || w[1] !== 0 || w[2] !== 0
+  if (gripped && pushing) {
+    // The wish (laid across the eased up, which leans with G) laid flat on the faces, at its own speed: walking on
+    // gripped ground neither lifts off it nor digs in.
+    const ws = wellScratch.wish
+    const wn = w[0] * up[0] + w[1] * up[1] + w[2] * up[2]
+    ws[0] = w[0] - wn * up[0]; ws[1] = w[1] - wn * up[1]; ws[2] = w[2] - wn * up[2]
+    const flat = Math.sqrt(ws[0] * ws[0] + ws[1] * ws[1] + ws[2] * ws[2])
+    const full = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
+    if (flat > 0.1 * full) { const kk = full / flat; ws[0] *= kk; ws[1] *= kk; ws[2] *= kk }
+    w = ws
+  }
   const rate = b.grounded ? (pushing ? env.accel : env.decel) : pushing ? env.airAccel : env.airDecel
   const dx = w[0] - tx
   const dy = w[1] - ty

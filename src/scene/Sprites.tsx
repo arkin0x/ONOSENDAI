@@ -176,6 +176,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     count: () => geometry.instanceCount,
     head: buffers.head,
     look: buffers.look,
+    tail: buffers.tail,
     matrix: () => lightsRef.current?.matrixWorld.elements ?? null,
     spriteOf: (k) => field.spriteOf(k),
     view: get,

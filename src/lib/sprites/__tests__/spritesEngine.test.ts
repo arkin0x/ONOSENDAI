@@ -144,6 +144,62 @@ describe('SpriteEngine', () => {
     expect(compute).toHaveBeenCalledTimes(2)
   })
 
+  it('a compute that throws, or is refused, never leaves the engine waiting on it for good', async () => {
+    const blocks = fixtureBlocks(970600)
+    const cache = new SpritesCache()
+    let mode: 'throw' | 'reject' | 'answer' = 'throw'
+    const compute = vi.fn((req) => {
+      if (mode === 'throw') throw new Error('no worker')
+      if (mode === 'reject') return Promise.reject(new Error('refused'))
+      return Promise.resolve(handleSprites({ ...req, type: 'sprites', id: 1 }, cache).answer)
+    })
+    const engine = new SpriteEngine(blocks, compute)
+    const t = v0.positions[0].t_ms
+    engine.setView(view0)
+    expect(() => engine.frame(t)).not.toThrow()
+    await tick()
+    expect(compute).toHaveBeenCalledTimes(1)
+    mode = 'reject'
+    engine.frame(t)
+    await tick()
+    expect(compute).toHaveBeenCalledTimes(2)
+    mode = 'answer'
+    engine.frame(t)
+    await tick()
+    expect(compute).toHaveBeenCalledTimes(3)
+    expect(engine.frame(t).count).toBeGreaterThan(0)
+  })
+
+  it('on another plane the old plane\'s residents are gone at once, before the new answer', async () => {
+    const blocks = fixtureBlocks(970600)
+    const cache = new SpritesCache()
+    const done: Array<() => void> = []
+    const compute = vi.fn((req) => new Promise<ReturnType<typeof handleSprites>['answer']>((resolve) => {
+      done.push(() => resolve(handleSprites({ ...req, type: 'sprites', id: 1 }, cache).answer))
+    }))
+    const engine = new SpriteEngine(blocks, compute)
+    const t = v0.positions[0].t_ms
+    engine.setView(view0)
+    engine.frame(t)
+    done[0]()
+    await tick()
+    expect(engine.frame(t).count).toBeGreaterThan(0)
+    engine.setView({ ...view0, plane: 1 })
+    const f = engine.frame(t)
+    expect([f.state, f.count, f.sprites.length]).toEqual(['waiting', 0, 0])
+    // And an answer that comes back after the view has left its plane is not shown: plane 1's, back on plane 0.
+    expect(compute).toHaveBeenCalledTimes(2)
+    engine.setView(view0)
+    engine.frame(t)
+    done[1]()
+    await tick()
+    expect(engine.frame(t).count).toBe(0)
+    expect(compute).toHaveBeenCalledTimes(3)
+    done[2]()
+    await tick()
+    expect(engine.frame(t).count).toBeGreaterThan(0)
+  })
+
   it('the worker\'s cache lets go of its oldest half when full, never of everything, and keeps what is in use', () => {
     const aged = new Aged<number>(8)
     for (let i = 0; i < 4; i++) aged.set(`k${i}`, i)

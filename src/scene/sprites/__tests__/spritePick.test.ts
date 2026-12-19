@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
 import { MAX_INSTANCES } from '../spriteLights'
-import { newLightPick, pickLight, PICK_HALO_MAX, PICK_NEAR, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
+import { newLightPick, pickLight, PICK_HALO_MAX, PICK_LIGHT_MIN, PICK_NEAR, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 /** The eye at z = 20 looking down -z; 800 px a unit at a depth of one, so 40 px a unit at the lights' depth of 20. */
@@ -153,5 +153,23 @@ describe("the field knows whose light each instance is (SpriteField.spriteOf)", 
     expect(kept.length).toBe(MAX_INSTANCES)
     for (let i = 0; i < 5; i++) field.fill(f, view, i / 60, 1 / 60, { reduced: false, tails: true }, o)
     expect((field as unknown as { owner: Int32Array }).owner).toBe(kept)
+  })
+
+  it('a light all but out (fading, or at the edge of its reach) takes no tap, and the lit one behind it does', () => {
+    const l = lights([[0, 0, 5, 0.2], [0.02, 0, 0, 0.2]])
+    const tail = new Float32Array(8)
+    const cast = () => { const out = newLightPick(); const hit = pickLight(l.head, l.look, l.n, IDENTITY, 0, 0, 20, 0, 0, -1, PX, PICK_PAD_MOUSE, out, PICK_HALO_MAX, tail); return hit ? out.instance : -1 }
+    tail[3] = 1; tail[7] = 1
+    expect(cast()).toBe(0)
+    // The nearer one under the least: not there for a tap, so the one behind takes it.
+    tail[3] = PICK_LIGHT_MIN * 0.9
+    expect(cast()).toBe(1)
+    tail[3] = 0; tail[7] = 0.004
+    expect(cast()).toBe(-1)
+    // At the least and over it, it counts; the smallest whole light (0.25 of itself) always does.
+    tail[7] = PICK_LIGHT_MIN
+    expect(cast()).toBe(1)
+    expect(PICK_LIGHT_MIN).toBeLessThan(0.14)
+    expect(PICK_LIGHT_MIN).toBeGreaterThan(0.004)
   })
 })

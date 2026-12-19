@@ -59,6 +59,8 @@ export interface SpriteTapSource {
   /** Their places and looks (FieldOut head and look). */
   head: ArrayLike<number>
   look: ArrayLike<number>
+  /** Each light's brightness in its fourth float (FieldOut tail): one all but out takes no tap. */
+  tail?: ArrayLike<number>
   /** The matrix that takes the field's cells to the world, or null before the lights are mounted. */
   matrix: () => ArrayLike<number> | null
   /** Whose light an instance is (SpriteField.spriteOf). */
@@ -123,7 +125,7 @@ export function spriteTapTarget(src: SpriteTapSource): SpriteTapTarget {
     // CSS pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
     const pxPerUnit = v.size.height * 0.5 * v.camera.projectionMatrix.elements[5]
     const pad = main ? (coarse ? PICK_PAD_MAIN_TOUCH : PICK_PAD_MAIN_MOUSE) : coarse ? PICK_PAD_TOUCH : PICK_PAD_MOUSE
-    if (!pickLight(src.head, src.look, n, m, o.x, o.y, o.z, d.x, d.y, d.z, pxPerUnit, pad, pick, main ? PICK_HALO_MAX_MAIN : PICK_HALO_MAX)) return null
+    if (!pickLight(src.head, src.look, n, m, o.x, o.y, o.z, d.x, d.y, d.z, pxPerUnit, pad, pick, main ? PICK_HALO_MAX_MAIN : PICK_HALO_MAX, src.tail)) return null
     if (!(pick.distance >= raycaster.near && pick.distance <= raycaster.far)) return null
     // Behind the planet, or under its ground: not seen, so not there.
     if (src.hidden?.(raycaster.ray, pick.distance) === true) return null

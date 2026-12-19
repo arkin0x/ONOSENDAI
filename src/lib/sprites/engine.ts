@@ -145,6 +145,8 @@ export class SpriteEngine {
     const a = this.at
     if (a && a.x === view.at.x && a.y === view.at.y && a.z === view.at.z && this.plane === view.plane && this.width === view.width && this.range === (view.range ?? 0) && this.near === (view.near ?? 0)) return
     this.at = { x: view.at.x, y: view.at.y, z: view.at.z }
+    // Another plane: its residents are not this one's. Nothing is drawn until this plane's own answer is in.
+    if (this.plane !== view.plane && this.dataKey !== '') { this.residents = []; this.dataKey = ''; this.H = 0; this.fill() }
     this.plane = view.plane
     this.width = view.width
     this.range = view.range ?? 0
@@ -229,7 +231,11 @@ export class SpriteEngine {
     this.inFlightBoxes = boxesKey
     this.inFlightLo = lo
     this.inFlightClock = clock
-    void this.compute({ plane: this.plane, boxes: this.boxes, heights, hashes }).then((answer) => {
+    // A compute that throws, or whose promise is refused, is a worker that failed: answered with nothing, so the
+    // request is never left "out" for good and the next frame asks again.
+    let job: Promise<SpritesResponse | null>
+    try { job = this.compute({ plane: this.plane, boxes: this.boxes, heights, hashes }).catch(() => null) } catch { job = Promise.resolve(null) }
+    void job.then((answer) => {
       this.inFlightBoxes = null
       const next = this.wanted
       this.wanted = null

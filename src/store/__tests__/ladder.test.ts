@@ -22,6 +22,7 @@ import { noteMining, resetMiningStats, setMiningDeps } from '../miningStats'
 import { collectedFor, inventoryRecordFor, noteInventory, resetInventorySync, setInventoryDeps } from '../inventorySync'
 import { setOwnWells } from '../wellOwn'
 import { useFlares } from '../useFlares'
+import { MISSILE_BATTERY_MARK, craftMarks, noteCraft } from '../craftMarks'
 import { LADDER_PREFIX, checkLadder, gatherFacts, ladderFor, markBadgesSeen, resetLadderForTest, useLadder } from '../useLadder'
 import { kvGet } from '../../lib/kvStore'
 import { hasUnseen, readProgress } from '../../lib/ladder/ladder'
@@ -101,6 +102,18 @@ describe('the ladder reads what the client already holds', () => {
     // Gone out, but lit and published here before: kept per npub.
     localStorage.setItem(`onosendai:flare-last:${pk}`, '1797000000')
     expect(gatherFacts(pk).placed.has('flare')).toBe(true)
+  })
+
+  it('the Missile Battery: crafted once its own mark is kept, per npub, never from missiles alone', () => {
+    const pk = fresh()
+    as(pk)
+    noteInventory(pk, emptyInventory(), { ...emptyInventory(), missiles: 400 })
+    expect(gatherFacts(pk).crafted.has('missile_battery')).toBe(false)
+    noteCraft(pk, MISSILE_BATTERY_MARK, 1_797_000_000)
+    noteCraft(pk, MISSILE_BATTERY_MARK, 1_797_000_999)
+    expect(craftMarks(pk)).toEqual({ [MISSILE_BATTERY_MARK]: 1_797_000_000 })
+    expect(gatherFacts(pk).crafted.has('missile_battery')).toBe(true)
+    expect(gatherFacts(fresh()).crafted.has('missile_battery')).toBe(false)
   })
 
   it('a preview\'s granted Compiler is not crafted', async () => {

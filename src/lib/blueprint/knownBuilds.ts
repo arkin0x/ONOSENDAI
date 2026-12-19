@@ -23,8 +23,8 @@
 import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, MISSILE_NAME, POD_NAME } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME } from './gameCard'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
 
@@ -47,6 +47,7 @@ export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
   { name: 'The Quarry Charge', arrangement: QUARRY_CHARGE_RECIPE },
   { name: POD_NAME, arrangement: SWARM_POD_RECIPE },
   { name: MISSILE_NAME, arrangement: MISSILE_RECIPE },
+  { name: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
 ]
 
 /** Prize kinds this client opens and shows (an absent kind is a found card's sealed prize: opened at the smash). */

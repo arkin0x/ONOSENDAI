@@ -4,7 +4,7 @@
  * lists, placing and the smash's rules can ask without loading TERRAIN.
  */
 
-import { MISSILE_COUNT } from '../swarm/swarmRules'
+import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -38,6 +38,11 @@ export const POD_KEY_HEX = '0a11c4a3c3ccf8a26f11b0052c00f01d2e98633fc3030cfab841
 export const POD_LOOKUP = '11f9dfe72b4f154e3a4164cc76d3d311be0e85bb111fa660022351e98546baaf'
 export const MISSILE_KEY_HEX = '2cfd6f4babc465db642c975cfd16507997958dbfc588cd6108a013ce02b29530'
 export const MISSILE_LOOKUP = '7130c1f0776a53730dfb8961e1269a6d0078008679ee5e57d540eeea0f6b02ae'
+/** The Missile Battery's card id in BLUEPRINTS: one per identity (DECK-0010 §8.13). */
+export const BATTERY_CARD_ID = 'game:missile-battery'
+/** The Missile Battery recipe's key and lookup (DECK-0010 §8.13 and §11; checked by test against the real derivation). */
+export const BATTERY_KEY_HEX = '244c1783813cca7df2367de401c99d2f14fb025c4521f59f5ec0ccde16138c0a'
+export const BATTERY_LOOKUP = '3c686803e1915ca9f0a81d01130f57a5e526de7f784e2d280ab5f18f0c004032'
 /** The Aurora's card id in BLUEPRINTS: one per identity (DECK-0010 §8.7). Its key and lookup: lib/aurora/auroraRecipe.ts. */
 export const AURORA_CARD_ID = 'game:aurora'
 /** What its prize is called. */
@@ -47,9 +52,13 @@ export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it
 /** What their prizes are called. */
 export const POD_NAME = 'The Swarm Pod'
 export const MISSILE_NAME = 'Missiles'
+/** What the Missile Battery's blueprint is called: its prize is missiles, 400 of them (gamePrizeName). */
+export const BATTERY_NAME = 'Missile Battery'
 /** What the pod's and the missile's blueprints say where DEPLOY would be. */
 export const POD_NO_DEPLOY = 'Everyone gets this one. The Swarm Pod fires missiles at whatever you aim at.'
 export const MISSILE_NO_DEPLOY = 'Everyone gets this one. Fifty missiles for the Swarm Pod.'
+/** What the Missile Battery's blueprint says there. */
+export const BATTERY_NO_DEPLOY = 'Everyone gets this one. Four hundred missiles for the Swarm Pod in one smash.'
 /** What a game blueprint says where DEPLOY would be. */
 export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
@@ -61,15 +70,18 @@ export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any oth
 /** Short, where the title block has room for a word or two. */
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
-/** REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that it requires the Swarm Pod to operate"); none for the rest. */
-export const gameRequires = (cardId?: string): string | undefined => (cardId === MISSILE_CARD_ID ? POD_NAME : undefined)
+export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
+/**
+ * REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that
+ * it requires the Swarm Pod to operate"), the Missile Battery's too, its prize being missiles; none for the rest.
+ */
+export const gameRequires = (cardId?: string): string | undefined => (cardId === MISSILE_CARD_ID || cardId === BATTERY_CARD_ID ? POD_NAME : undefined)
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
-  return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
+  return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
 }
 /** What the beacon flare's blueprint says there. */
 export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom centre sets the colour of the flare.'
@@ -82,6 +94,8 @@ export const isQuarryPrize = (p: { type: string; tool?: string }): boolean => p.
 export const isPodPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'swarm-pod'
 /** Whether a prize is missiles. */
 export const isMissilePrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'missile'
+/** Whether a prize is the Missile Battery's: missiles, as many as one compile of its recipe makes (DECK-0010 §8.13). */
+export const isBatteryPrize = (p: { type: string; tool?: string; count?: number }): boolean => isMissilePrize(p) && p.count === MISSILE_BATTERY_COUNT
 /** Whether a prize is the Aurora. */
 export const isAuroraPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'aurora'
 /** What a tool prize is called. */
@@ -91,6 +105,7 @@ export function toolWhat(p: { type: string; tool?: string; count?: number }): st
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
   if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'
+  if (isBatteryPrize(p)) return 'Four hundred missiles. They show on the Swarm Pod\'s slot.'
   // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
   if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
   if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
@@ -100,10 +115,11 @@ export function toolWhat(p: { type: string; tool?: string; count?: number }): st
 
 /**
  * The tool blueprints, first in every list of blueprints and first among NEW BLUEPRINT chips raised together (owner,
- * 2026-12-17: "tool blueprints should be prioritized over all others"), in this order. A tool blueprint is one of the
- * game's own (gameBlueprint.ts GAME_GIFTS): its row key is `${owner}/${card id}`.
+ * 2026-12-17: "tool blueprints should be prioritized over all others"), in this order, the Missile Battery's just after
+ * the Missile's. A tool blueprint is one of the game's own (gameBlueprint.ts GAME_GIFTS): its row key is
+ * `${owner}/${card id}`.
  */
-export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, AURORA_CARD_ID]
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, BATTERY_CARD_ID, AURORA_CARD_ID]
 
 /** A card's place among the tools by its row key, or -1 for every other blueprint. */
 export function toolRank(rowKey: string): number {

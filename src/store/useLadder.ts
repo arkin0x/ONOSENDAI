@@ -43,6 +43,7 @@ import { useBlueprints } from './useBlueprints'
 import { onOwnAuroras, ownAuroras } from './auroraOwn'
 import { onOwnWells, ownWellRooms } from './wellOwn'
 import { lastLit, useFlares } from './useFlares'
+import { craftMarks, onCraftMarks } from './craftMarks'
 
 /** The record's prefix; the pubkey follows. */
 export const LADDER_PREFIX = 'onosendai:ladder:'
@@ -119,6 +120,8 @@ export function gatherFacts(me: string): LadderFacts {
   }
   // A Beacon Flare of any colour: one item per colour, `flare_<block>` (lib/flare/flareItem.ts).
   if ([...crafted].some((k) => k.startsWith('flare_'))) crafted.add('flare')
+  // What leaves no other mark (store/craftMarks.ts): the Missile Battery.
+  for (const k of Object.keys(craftMarks(me))) crafted.add(k)
   const placed = new Set<'aurora' | 'well' | 'flare'>()
   if (Object.keys(ownAuroras(me)).length > 0) placed.add('aurora')
   if (Object.values(ownWellRooms(me)).some((r) => r.entries.length > 0)) placed.add('well')
@@ -218,6 +221,7 @@ export function startLadder(): void {
   useBlueprints.subscribe((s, p) => { if (s.loadedFor !== p.loadedFor || s.cards !== p.cards) soon() })
   onOwnAuroras(soon)
   onOwnWells(soon)
+  onCraftMarks(soon)
   useFlares.subscribe((s, p) => { if (s.own !== p.own) soon() })
   // Another tab's record: read again, merged at the next save.
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

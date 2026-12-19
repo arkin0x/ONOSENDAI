@@ -30,8 +30,10 @@
  * | SWARM POD | Missile (any Cinderrock, Basaltine, Frostshale or Prismite) | most hold one long before; the reward covers a player who never has |
  * | SINGULARITY, GRAVITY WELL | none | the well has no blueprint: it is placed straight from held cores |
  *
- * ROOM FOR THE MISSILE BATTERY (in the works on another branch): a rung after FIRST LAUNCH, `crafted` of its item's
- * name in the inventory record (as 'missile' and 'aurora' are), and a `reward` of its gift's card id once it has one.
+ * THE MISSILE BATTERY (#1354) is the last rung, after FIRST LAUNCH: its own craft, marked as its prize is taken
+ * (store/craftMarks.ts `missile_battery`), since its 400 missiles count as missiles like any other compile's. No reward:
+ * its blueprint is granted once the Missile's is held (gameBlueprint.ts BATTERY_GIFT).
+ * | MISSILE BATTERY | Missile Battery (once the Missile blueprint is held) | the gift comes first: no reward |
  */
 
 import { CHRONITE, GLOWCORE } from '../blueprint/recipes'
@@ -48,7 +50,7 @@ export const SINGULARITY_CORE = 196
  * |---|---|
  * | `stat` | MINING's total of `stat` (lib/miningRecord.ts COUNTERS: surveys, mined, charges, missiles, ...) is at least `min`; `collected` is every block ever collected, on any device |
  * | `held` | a block of kind `block` was ever held (TERRAIN, on any device: store/inventorySync.ts collectedFor) |
- * | `crafted` | the item was ever made from its recipe: a tool's date in the inventory record (compiler, swarm_pod) or an item ever added (charge, missile, aurora; `flare` for a flare of any colour, `flare_<block>`). A preview's grant never counts |
+ * | `crafted` | the item was ever made from its recipe: a tool's date in the inventory record (compiler, swarm_pod), an item ever added (charge, missile, aurora; `flare` for a flare of any colour, `flare_<block>`), or a craft mark (store/craftMarks.ts: missile_battery). A preview's grant never counts |
  * | `placed` | one of yours was placed in the world: an Aurora (store/auroraOwn.ts), a gravity well (store/wellOwn.ts, a preview's test wells never), or a Beacon Flare lit, its work done and gone off (store/useFlares.ts: burning now, or last lit and published) |
  * | `card` | a blueprint is held in BLUEPRINTS, by its card id |
  * | `any` | any one of `of` |
@@ -106,5 +108,6 @@ export const LADDER_RUNGS: readonly LadderRung[] = [
   },
   { id: 'missiles', title: 'MISSILES', goal: 'Compile the Missile blueprint.', trigger: { kind: 'crafted', item: 'missile' } },
   { id: 'first-launch', title: 'FIRST LAUNCH', goal: 'Fire a missile from the Swarm Pod.', trigger: { kind: 'stat', stat: 'missiles', min: 1 } },
-  // The Missile Battery's rung goes here once it ships (see ROOM FOR THE MISSILE BATTERY above).
+  // The battery's own craft, not its 400 missiles (store/craftMarks.ts): no reward (its blueprint comes with the Missile's).
+  { id: 'missile-battery', title: 'MISSILE BATTERY', goal: 'Compile the Missile Battery blueprint.', trigger: { kind: 'crafted', item: 'missile_battery' } },
 ]

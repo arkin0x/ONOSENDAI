@@ -108,7 +108,7 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
     expect(new Set(ids).size).toBe(ids.length)
     for (const r of LADDER_RUNGS) {
       expect(r.title).toBe(r.title.toUpperCase())
-      expect(r.title.length).toBeLessThanOrEqual(14)
+      expect(r.title.length).toBeLessThanOrEqual(15) // MISSILE BATTERY, the longest: the chip is as wide as it on a 390 phone
       expect(r.goal.length).toBeGreaterThan(0)
       expect(r.goal).not.toMatch(/\u2014/)
     }
@@ -116,8 +116,15 @@ describe('the rung table (owner, 2026-12-19: drive players to the core game item
   it('walks the core items in the owner\'s order (RULED 2026-12-19): dig, Quarry Charge, Compiler, Aurora, the flare, the gravity well, then the Swarm Pod and Missiles', () => {
     expect(LADDER_RUNGS.map((r) => r.id)).toEqual([
       'first-survey', 'first-dig', 'quarry-charge', 'charge-placed', 'glowcore', 'compiler', 'auroric', 'aurora', 'aurora-placed',
-      'flare', 'flare-lit', 'singularity', 'gravity-well', 'chronite', 'swarm-pod', 'missiles', 'first-launch',
+      'flare', 'flare-lit', 'singularity', 'gravity-well', 'chronite', 'swarm-pod', 'missiles', 'first-launch', 'missile-battery',
     ])
+  })
+  it('the Missile Battery is its own craft, not its 400 missiles, and earns no reward', () => {
+    const r = LADDER_RUNGS.find((x) => x.id === 'missile-battery')!
+    expect(r.title).toBe('MISSILE BATTERY')
+    expect(r.reward).toBeUndefined()
+    expect(meets(r.trigger, facts({ crafted: new Set(['missile']), stats: { missiles: 400 } }))).toBe(false)
+    expect(meets(r.trigger, facts({ crafted: new Set(['missile_battery']) }))).toBe(true)
   })
   it('the flare questline: one made, then one lit', () => {
     const t = (id: string) => LADDER_RUNGS.find((r) => r.id === id)!

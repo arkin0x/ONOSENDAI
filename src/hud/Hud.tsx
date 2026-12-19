@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useViewDraft } from '../store/viewDraft'
+import { BadgesPanel } from './BadgesPanel'
 import { formatBig, formatStep } from '../lib/space'
 import { formatCellSizeLong } from 'sno-core/scale'
 import { geocode } from '../lib/geocode'
@@ -745,6 +746,7 @@ const PANELS: Record<PanelId, () => JSX.Element | null> = {
   hidden: HiddenPanel,
   discovered: DiscoveredPanel,
   items: InventoryPanel,
+  badges: BadgesPanel,
   games: GamesPanel,
   create: ShardsPanel,
   mining: MiningPanel,

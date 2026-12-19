@@ -22,10 +22,7 @@ import { Eye, X } from 'lucide-react'
 import { bytesHex, CAIRN_GLYPHS, parseGlyphHex, urlHost, type CairnMatch } from '../lib/cairn'
 import { DOT_CORNERS } from '../lib/glyphbyte/shapes'
 import { glyphIconName } from '../lib/glyphbyte/words'
-import { safeNpub } from '../lib/npub'
 import { formatAgo } from '../lib/time'
-import { useProfile } from '../hooks/useProfile'
-import { profileLabel } from '../store/useProfiles'
 import { openCoordLink } from '../store/useCoordRoute'
 import { findGlyphs, GLYPH_LOOKUP_ID, LOOKUP_MS, setLookupHex, setLookupOpen, stopGlyphLookup, useCairns } from '../store/useCairns'
 import { Explanation } from './Explanation'
@@ -55,11 +52,10 @@ function shortUrl(url: string, max = 64): string {
 }
 
 function Hit({ m }: { m: CairnMatch }): JSX.Element {
-  const profile = useProfile(m.event.pubkey)
-  const by = profileLabel(profile, safeNpub(m.event.pubkey))
+  // No author: a cairn is signed by a key made for it alone, which names nobody.
   const when = formatAgo(m.event.created_at)
   const host = urlHost(m.url)
-  const meta = `${m.event.id.slice(0, 12)} · ${by} · ${when}`
+  const meta = `${m.event.id.slice(0, 12)} · ${when}`
   if (m.place) {
     const shown = m.place.kind === 'full' ? `C/${m.place.hex.slice(0, 8)}…${m.place.hex.slice(-4)}` : `C/${m.place.hex}`
     return (

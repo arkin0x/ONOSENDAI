@@ -3,46 +3,48 @@
  * 2026-12-19: "cairns solve the problem. put a cyberspace coordinate into a
  * cairn, get its 6 glyphs, and assume a cairn kind when doing lookups").
  *
- * MAKING ONE (the View panel's CAIRN row, hud/CairnRow.tsx). A place's cairn
- * is kind 1738 with the place's /C/ link on the canonical site as its `r`,
- * signed by your signer. Its id is fixed the moment it is signed, so its 6
- * glyphs are too. One cairn per place and identity: a cairn of yours for the
- * same link, kept on this device or (LIVE) found on the relays, is shown
- * again instead of a new one.
- *   - LIVE: it goes to the relays, the canonical relay and the write relays
- *     your NIP-65 list names, and counts as made once the canonical relay
- *     took it, since that is where lookups find it. One of yours found on
- *     other relays but not on the canonical one is sent there, as it is.
+ * MAKING ONE (the View panel's COORD GLYPH row, hud/CairnRow.tsx). A place's
+ * cairn is kind 1738 with the place's /C/ link on the canonical site as its
+ * `r`, signed by a key made for that one cairn and forgotten once it has
+ * signed, never your signer (owner, 2026-12-19: "it should always be under
+ * an anon throwaway key"). Nothing in it, or in how it is found, names you.
+ * Its id is fixed the moment it is signed, so its 6 glyphs are too.
+ *
+ * One cairn per place, for everyone: before one is made, any valid cairn for
+ * the same link is looked for, kept on this device first, then (LIVE) on the
+ * relays by `#r`. The oldest found (lowest id on a tie) is shown instead, so
+ * the same place has the same glyphs whoever asks.
+ *   - LIVE: it goes to the canonical relay and the relays you read and write
+ *     (relaySet), and counts as made once the canonical relay took it, since
+ *     that is where lookups find it. One found on other relays but not on
+ *     the canonical one is sent there, as it is.
  *   - LOCAL: no relay is asked or told: it is signed and kept on this device,
  *     as moves are, and goes to the relays from the same row once you are
  *     LIVE. Its glyphs are shown, marked LOCAL, and nobody can look them up
  *     until then.
- * Kept on this device per identity (localStorage), newest KEEP_MAX.
+ * Kept on this device, signed events only (never a key), newest KEEP_MAX.
  *
- * LOOKING ONE UP (the View panel's GLYPHS, hud/GlyphLookup.tsx, and
- * onosendai.tech/G/<hex>): each relay read is asked for the glyphs' bytes as
- * an id prefix, and a relay where that finds nothing (strfry refuses
- * prefixes, khatru answers nothing) is read for all its cairns, the prefix matched here
- * (lib/cairnLookup.ts). Every match is checked here and listed; nothing opens
- * without a tap. A lookup ends after LOOKUP_MS at most, with what it found;
- * a new one, or clearing the glyphs, stops the one under way.
+ * LOOKING ONE UP (the View panel's FIND COORD BY GLYPH, hud/GlyphLookup.tsx,
+ * and onosendai.tech/G/<hex>): each relay read is asked for the glyphs' bytes
+ * as an id prefix, and a relay where that finds nothing (strfry refuses
+ * prefixes, khatru answers nothing) is read for all its cairns, the prefix
+ * matched here (lib/cairnLookup.ts). Every match is checked here and listed;
+ * nothing opens without a tap. A lookup ends after LOOKUP_MS at most, with
+ * what it found; a new one, or clearing the glyphs, stops the one under way.
  */
 
 import { create } from 'zustand'
-import type { Filter } from 'nostr-tools'
-import type { EventTemplate, NostrEvent } from '../lib/events'
+import { finalizeEvent, generateSecretKey, type Filter } from 'nostr-tools'
+import type { NostrEvent } from '../lib/events'
 import { CAIRN_KIND, cairnTemplate, parseGlyphRoute, validateCairn } from '../lib/cairn'
 import { lookupCairns, verifyFresh, type LookupDeps, type LookupResult, type PrefixAnswer } from '../lib/cairnLookup'
 import { CYBERSPACE_RELAY, publishMany, queryEachAt, queryEachUncheckedAt, readRelaySet, relaySet, subscribeOne, type PublishResult } from '../lib/relay'
-import { GENERAL_RELAYS } from '../lib/contacts'
-import { RELAY_LIST_KIND } from '../lib/inbox'
-import { writeRelaysOf } from '../lib/muteList'
 import { setMenuOpen } from '../hooks/useMenuOpen'
 import { usePanelLayout } from './usePanelLayout'
 import { useCyberspace } from './useCyberspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
-/** A cairn of yours this device knows of, and whether a relay holds it. */
+/** A cairn for a place this device knows of, and whether the canonical relay holds it. */
 export interface KnownCairn { event: NostrEvent; published: boolean }
 
 export type MakeStep = 'checking' | 'signing' | 'publishing'
@@ -59,10 +61,10 @@ export interface GlyphLookupState {
 }
 
 interface CairnState {
-  /** Whose cairns `known` holds. */
-  owner: string
   /** By `r` URL. */
   known: Record<string, KnownCairn>
+  /** This device's list has been read into `known`. */
+  loaded: boolean
   busy: { url: string; step: MakeStep } | null
   /** What went wrong making the cairn for `url`, in a sentence. */
   note: { url: string; words: string } | null
@@ -71,18 +73,19 @@ interface CairnState {
 
 const LOOKUP_IDLE: GlyphLookupState = { open: false, hex: '', status: 'idle', forHex: null, result: null }
 
-export const useCairns = create<CairnState>(() => ({ owner: '', known: {}, busy: null, note: null, lookup: LOOKUP_IDLE }))
+export const useCairns = create<CairnState>(() => ({ known: {}, loaded: false, busy: null, note: null, lookup: LOOKUP_IDLE }))
 
-/** Cairns kept per identity. */
+/** Cairns kept on this device. */
 export const KEEP_MAX = 200
-const KEY = (pubkey: string): string => `onosendai:cairns:${pubkey}`
+/** One list for the device: a cairn belongs to its place, not to whoever is signed in. */
+const KEY = 'onosendai:cairns'
 
 export interface CairnDeps {
-  self: () => string
   live: () => boolean
-  sign: (template: EventTemplate) => Promise<NostrEvent>
-  /** Your own cairns for `url` on the relays, and which of them the canonical relay sent. */
-  findOwn: (pubkey: string, url: string) => Promise<{ events: NostrEvent[]; onCanonical: string[] }>
+  /** A new secret key, for one cairn. */
+  newKey: () => Uint8Array
+  /** Every cairn for `url` on the canonical relay and the read relays, unchecked, and which the canonical relay sent. */
+  findAny: (url: string) => Promise<{ events: NostrEvent[]; onCanonical: string[] }>
   /** Send it out: ok only once the canonical relay took it. */
   publish: (event: NostrEvent) => Promise<PublishResult>
   /** Milliseconds. */
@@ -95,17 +98,17 @@ export interface CairnDeps {
 
 // -- this device's list --------------------------------------------------------
 
-function readKept(pubkey: string, D: CairnDeps): Record<string, KnownCairn> {
+function readKept(D: CairnDeps): Record<string, KnownCairn> {
   const out: Record<string, KnownCairn> = {}
   let raw: string | null = null
-  try { raw = D.storage?.getItem(KEY(pubkey)) ?? null } catch { /* unreadable: none */ }
+  try { raw = D.storage?.getItem(KEY) ?? null } catch { /* unreadable: none */ }
   if (!raw) return out
   try {
     const parsed = JSON.parse(raw) as { v?: number; list?: unknown }
     if (parsed?.v !== 1 || !Array.isArray(parsed.list)) return out
     for (const k of parsed.list as KnownCairn[]) {
       const ev = k?.event
-      if (!ev || typeof ev.id !== 'string' || ev.pubkey !== pubkey) continue
+      if (!ev || typeof ev.id !== 'string') continue
       const check = validateCairn(ev)
       if (check.ok && check.url !== null) out[check.url] = { event: ev, published: k.published === true }
     }
@@ -113,80 +116,86 @@ function readKept(pubkey: string, D: CairnDeps): Record<string, KnownCairn> {
   return out
 }
 
-function writeKept(pubkey: string, known: Record<string, KnownCairn>, D: CairnDeps): void {
+function writeKept(known: Record<string, KnownCairn>, D: CairnDeps): void {
   const list = Object.values(known).sort((a, b) => b.event.created_at - a.event.created_at).slice(0, KEEP_MAX)
-  try { D.storage?.setItem(KEY(pubkey), JSON.stringify({ v: 1, list })) } catch { /* full: kept this visit */ }
+  try { D.storage?.setItem(KEY, JSON.stringify({ v: 1, list })) } catch { /* full: kept this visit */ }
 }
 
-/** Load `pubkey`'s cairns into the store, unless they are what it holds. */
-export function loadCairns(pubkey: string, D: CairnDeps = deps): void {
-  if (useCairns.getState().owner === pubkey) return
-  useCairns.setState({ owner: pubkey, known: pubkey ? readKept(pubkey, D) : {}, note: null })
+/** Read this device's cairns into the store, once. */
+export function loadCairns(D: CairnDeps = deps): void {
+  if (useCairns.getState().loaded) return
+  useCairns.setState({ known: readKept(D), loaded: true })
 }
 
-/** Keep a cairn of `pubkey`'s: on this device, and on screen when they are the one shown. */
-function remember(pubkey: string, k: KnownCairn, D: CairnDeps): void {
+/** Keep a cairn: on this device, and on screen. */
+function remember(k: KnownCairn, D: CairnDeps): void {
   const url = validateCairn(k.event).url
   if (url === null) return
-  const known = { ...readKept(pubkey, D), [url]: k }
-  writeKept(pubkey, known, D)
-  if (useCairns.getState().owner === pubkey) useCairns.setState({ known: { ...useCairns.getState().known, [url]: k } })
+  writeKept({ ...readKept(D), [url]: k }, D)
+  useCairns.setState({ known: { ...useCairns.getState().known, [url]: k } })
 }
 
-/** The cairn of yours for `url` this device knows of. */
+/** The cairn for `url` this device knows of. */
 export function knownCairn(url: string): KnownCairn | undefined {
   return useCairns.getState().known[url]
 }
 
 // -- making one ------------------------------------------------------------------
 
-const say = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+/** The one everyone gets: the oldest, the lowest id on a tie. */
+const firstCairn = (a: NostrEvent, b: NostrEvent): number => a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** Sign the cairn for `url` with a key made for it alone, forgotten once it has signed. */
+function signAnon(url: string, D: CairnDeps): NostrEvent {
+  const sk = D.newKey()
+  try {
+    return finalizeEvent(cairnTemplate(url, Math.floor(D.now() / 1000)), sk) as unknown as NostrEvent
+  } finally {
+    sk.fill(0)
+  }
+}
 
 /**
- * Make the cairn for `url`, or bring back the one you have: kept here, else
- * (LIVE) found on the relays, else signed now. Sent to the relays while LIVE.
- * A cairn kept here but not yet on the canonical relay (made in LOCAL,
- * refused, or found only elsewhere) is sent again, never signed again, so its
- * glyphs never change.
+ * Bring back the cairn for `url`, or make it: kept here, else (LIVE) any
+ * valid one on the relays, else signed now with a throwaway key. Sent to the
+ * relays while LIVE. A cairn kept here but not yet on the canonical relay
+ * (made in LOCAL, refused, or found only elsewhere) is sent again as it is,
+ * never signed again, so its glyphs never change. Your signer is never asked.
  */
 export async function makeCairn(url: string, D: CairnDeps = deps): Promise<KnownCairn | null> {
-  const me = D.self()
-  if (!me || useCairns.getState().busy) return null
-  loadCairns(me, D)
+  if (useCairns.getState().busy) return null
+  loadCairns(D)
   let have = useCairns.getState().known[url]
   if (have?.published || (have && !D.live())) return have
-  const mine = (): boolean => D.self() === me
   const step = (s: MakeStep): void => useCairns.setState({ busy: { url, step: s }, note: null })
   const fail = (words: string): null => { useCairns.setState({ note: { url, words } }); return null }
   try {
     if (!have && D.live()) {
       step('checking')
-      const own = await D.findOwn(me, url).catch(() => ({ events: [] as NostrEvent[], onCanonical: [] as string[] }))
-      const found = own.events
-        .filter((e) => e.kind === CAIRN_KIND && e.pubkey === me && validateCairn(e).url === url)
-        .sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1))
-      if (!mine()) return null
+      const any = await D.findAny(url).catch(() => ({ events: [] as NostrEvent[], onCanonical: [] as string[] }))
+      const found = any.events
+        .filter((e) => e.kind === CAIRN_KIND && validateCairn(e).url === url && D.lookup.verify(e))
+        .sort(firstCairn)
       if (found.length > 0) {
-        // The oldest, whose glyphs may already be out; sent on below unless the canonical relay holds it.
-        have = { event: found[0], published: own.onCanonical.includes(found[0].id) }
-        remember(me, have, D)
+        have = { event: found[0], published: any.onCanonical.includes(found[0].id) }
+        remember(have, D)
         if (have.published) return have
       }
     }
     if (!have) {
       step('signing')
       let ev: NostrEvent
-      try { ev = await D.sign(cairnTemplate(url, Math.floor(D.now() / 1000))) } catch (err) { return fail(`Your signer did not sign the cairn: ${say(err)}`) }
-      if (!mine() || ev.pubkey !== me || validateCairn(ev).url !== url) return fail('The cairn came back signed by another key.')
+      try { ev = signAnon(url, D) } catch (err) { return fail(`The cairn could not be signed: ${err instanceof Error ? err.message : String(err)}`) }
+      if (validateCairn(ev).url !== url) return fail('The cairn could not be signed.')
       have = { event: ev, published: false }
-      remember(me, have, D)
+      remember(have, D)
     }
     if (!D.live()) return have
     step('publishing')
     const res = await D.publish(have.event)
     if (!res.ok) return fail(`The cairn was not published (${res.reason}).`)
     have = { event: have.event, published: true }
-    remember(me, have, D)
+    remember(have, D)
     return have
   } finally {
     useCairns.setState({ busy: null })
@@ -283,9 +292,7 @@ export function startGlyphRoute(loc: Pick<Location, 'pathname' | 'search' | 'has
 
 // -- the outside world -------------------------------------------------------------
 
-/** A person may be reading the signer's prompt. */
-const SIGN_PATIENCE_MS = 120_000
-/** How long a relay has to answer one page of cairns, or a question about your own. */
+/** How long a relay has to answer one page of cairns, or the question for a place's. */
 const READ_MS = 8_000
 /** How long the prefix question waits on relays that honour it. */
 const PREFIX_MS = 6_000
@@ -323,31 +330,21 @@ function askByPrefix(urls: string[], prefix: string, signal?: AbortSignal): Prom
   })))
 }
 
-async function writeRelaysFor(pubkey: string): Promise<string[]> {
-  const base = [...GENERAL_RELAYS, ...relaySet()]
-  const answers = await queryEachAt(base, { kinds: [RELAY_LIST_KIND], authors: [pubkey] }, READ_MS).catch(() => [])
-  const lists = answers.flatMap((a) => a.events).filter((e) => e.kind === RELAY_LIST_KIND && e.pubkey === pubkey)
-  return writeRelaysOf(lists.sort((a, b) => b.created_at - a.created_at)[0])
-}
-
 function localStore(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try { return typeof localStorage === 'undefined' ? null : localStorage } catch { return null }
 }
 
-/** The app's: your signer, LIVE and the relays. */
+/** The app's: LIVE and the relays. */
 const live: CairnDeps = {
-  self: () => useCyberspace.getState().identity.pubkey,
   live: () => useCyberspace.getState().live,
-  sign: (template) => useCyberspace.getState().signEvent(template, SIGN_PATIENCE_MS),
-  findOwn: async (pubkey, url) => {
-    const answers = await queryEachAt([...new Set([...readRelaySet(), CYBERSPACE_RELAY])], { kinds: [CAIRN_KIND], authors: [pubkey], '#r': [url] }, READ_MS)
+  newKey: () => generateSecretKey(),
+  findAny: async (url) => {
+    const answers = await queryEachAt([...new Set([...readRelaySet(), CYBERSPACE_RELAY])], { kinds: [CAIRN_KIND], '#r': [url] }, READ_MS)
     const canon = answers.find((a) => norm(a.url) === norm(CYBERSPACE_RELAY))
     return { events: answers.flatMap((a) => a.events), onCanonical: (canon?.events ?? []).map((e) => e.id) }
   },
   publish: async (event) => {
-    const to = [...relaySet()]
-    for (const w of await writeRelaysFor(event.pubkey).catch(() => [] as string[])) if (!to.some((x) => norm(x) === norm(w))) to.push(w)
-    const res = await publishMany(to, event)
+    const res = await publishMany([...relaySet()], event)
     if (res.ok && res.accepted && !res.accepted.some((u) => norm(u) === norm(CYBERSPACE_RELAY))) return { ok: false, reason: `${CYBERSPACE_RELAY.replace('wss://', '')} did not take it` }
     return res
   },
@@ -380,5 +377,5 @@ export function setCairnDeps(next: Partial<CairnDeps> | null): CairnDeps {
 export function resetCairns(): void {
   running?.abort()
   running = null
-  useCairns.setState({ owner: '', known: {}, busy: null, note: null, lookup: LOOKUP_IDLE })
+  useCairns.setState({ known: {}, loaded: false, busy: null, note: null, lookup: LOOKUP_IDLE })
 }

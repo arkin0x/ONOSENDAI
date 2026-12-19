@@ -1,7 +1,8 @@
 /**
  * cairns.test.ts: making a place's cairn and opening a /G/ link
- * (store/useCairns.ts). The signer is a throwaway key made here; the relays
- * are stubs; nothing is published.
+ * (store/useCairns.ts). Every cairn is signed by a throwaway key; your signer
+ * is a stub that fails the test if asked; the relays are stubs; nothing is
+ * published.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -16,37 +17,41 @@ if (typeof localStorage === 'undefined') {
   }
 }
 
-import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools'
-import type { EventTemplate, NostrEvent } from '../../lib/events'
+import { finalizeEvent, generateSecretKey } from 'nostr-tools'
+import type { NostrEvent } from '../../lib/events'
 import { cairnTemplate, placeCairnUrl, validateCairn } from '../../lib/cairn'
+import { verifyFresh } from '../../lib/cairnLookup'
 import { findGlyphs, loadCairns, makeCairn, resetCairns, setCairnDeps, startGlyphRoute, stopGlyphLookup, useCairns, type CairnDeps } from '../useCairns'
+import { useCyberspace } from '../useCyberspace'
 import { useToast } from '../useToast'
 
 const HEX = 'c'.repeat(63) + '0'
 const URL = placeCairnUrl(HEX)
+const URL2 = placeCairnUrl('d'.repeat(63) + '0')
 
 function memStorage(): Pick<Storage, 'getItem' | 'setItem'> & { map: Map<string, string> } {
   const map = new Map<string, string>()
   return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => { map.set(k, v) } }
 }
 
-interface World { deps: Partial<CairnDeps>; sk: Uint8Array; me: string; live: { on: boolean }; published: NostrEvent[]; signs: { n: number }; storage: ReturnType<typeof memStorage> }
+interface World { deps: Partial<CairnDeps>; live: { on: boolean }; published: NostrEvent[]; keys: Uint8Array[]; findAny: ReturnType<typeof vi.fn>; storage: ReturnType<typeof memStorage> }
+
+/** A cairn someone made before, on the relays: signed by a key of its own. */
+const madeBefore = (url: string, at: number, sk = generateSecretKey()): NostrEvent => finalizeEvent(cairnTemplate(url, at), sk) as unknown as NostrEvent
 
 function world(opts: { live?: boolean; onRelays?: NostrEvent[]; onCanonical?: string[]; publishOk?: boolean } = {}): World {
-  const sk = generateSecretKey()
-  const me = getPublicKey(sk)
   const live = { on: opts.live ?? true }
   const published: NostrEvent[] = []
-  const signs = { n: 0 }
+  const keys: Uint8Array[] = []
   const storage = memStorage()
+  const findAny = vi.fn(async (url: string) => {
+    const events = (opts.onRelays ?? []).filter((e) => e.tags.some((t) => t[0] === 'r' && t[1] === url))
+    return { events, onCanonical: opts.onCanonical ?? events.map((e) => e.id) }
+  })
   const deps: Partial<CairnDeps> = {
-    self: () => me,
     live: () => live.on,
-    sign: async (t: EventTemplate) => { signs.n++; return finalizeEvent({ ...t, tags: t.tags.map((x) => [...x]) }, sk) as unknown as NostrEvent },
-    findOwn: vi.fn(async (pubkey: string, url: string) => {
-      const events = (opts.onRelays ?? []).filter((e) => e.pubkey === pubkey && e.tags.some((t) => t[0] === 'r' && t[1] === url))
-      return { events, onCanonical: opts.onCanonical ?? events.map((e) => e.id) }
-    }),
+    newKey: () => { const k = generateSecretKey(); keys.push(k); return k },
+    findAny,
     publish: vi.fn(async (ev: NostrEvent) => {
       if (opts.publishOk === false) return { ok: false as const, reason: 'relay.onosendai.tech did not take it' }
       published.push(ev)
@@ -55,98 +60,67 @@ function world(opts: { live?: boolean; onRelays?: NostrEvent[]; onCanonical?: st
     now: () => 1_790_000_000_000,
     lookupMs: 25_000,
     storage,
-    lookup: { relays: () => ['wss://stub'], page: async () => ({ answered: true, events: [] }), byPrefix: async () => [], verify: () => true },
+    lookup: { relays: () => ['wss://stub'], page: async () => ({ answered: true, events: [] }), byPrefix: async () => [], verify: verifyFresh },
   }
-  return { deps, sk, me, live, published, signs, storage }
+  return { deps, live, published, keys, findAny, storage }
 }
 
 let w: World
-beforeEach(() => { resetCairns() })
+let signerCalls: ReturnType<typeof vi.fn>
+beforeEach(() => {
+  resetCairns()
+  // Your signer: MAKE CAIRN must never reach it.
+  signerCalls = vi.fn(async () => { throw new Error('the signer was asked') })
+  useCyberspace.setState({ signEvent: signerCalls } as never)
+})
 afterEach(() => { setCairnDeps(null); resetCairns() })
 
-describe('makeCairn', () => {
-  it('LIVE: signs the place\'s cairn with your signer, publishes it, and keeps it', async () => {
+describe('makeCairn: a throwaway key, never your signer', () => {
+  it('LIVE: signs the place\'s cairn with a key made for it, publishes it, keeps it, and forgets the key', async () => {
     w = world()
     setCairnDeps(w.deps)
     const k = await makeCairn(URL)
     expect(k?.published).toBe(true)
     expect(w.published).toHaveLength(1)
     const ev = w.published[0]
-    expect(ev.pubkey).toBe(w.me)
     expect(ev.kind).toBe(1738)
     expect(ev.content).toBe(URL)
+    // r and alt only: no p tag, nothing that names anyone.
     expect(ev.tags).toEqual([['r', URL], ['alt', `Cairn: ${URL}`]])
     expect(validateCairn(ev).ok).toBe(true)
     expect(useCairns.getState().known[URL]?.event.id).toBe(ev.id)
     expect(useCairns.getState().busy).toBeNull()
-    // Kept on this device, under this identity.
-    expect(JSON.parse(w.storage.map.get(`onosendai:cairns:${w.me}`)!).list[0].event.id).toBe(ev.id)
+    expect(signerCalls).not.toHaveBeenCalled()
+    // The key that signed it is wiped, and never stored.
+    expect(w.keys).toHaveLength(1)
+    expect(w.keys[0].every((b) => b === 0)).toBe(true)
+    const kept = w.storage.map.get('onosendai:cairns')!
+    expect(JSON.parse(kept).list[0].event.id).toBe(ev.id)
+    expect(Object.keys(JSON.parse(kept).list[0]).sort()).toEqual(['event', 'published'])
   })
 
-  it('reuses your cairn for the same link: kept here, nothing is signed or sent again', async () => {
+  it('two places, two different keys', async () => {
     w = world()
     setCairnDeps(w.deps)
-    const first = await makeCairn(URL)
-    const again = await makeCairn(URL)
-    expect(again?.event.id).toBe(first?.event.id)
-    expect(w.signs.n).toBe(1)
-    expect(w.published).toHaveLength(1)
+    const a = await makeCairn(URL)
+    const b = await makeCairn(URL2)
+    expect(a?.event.pubkey).toBeTruthy()
+    expect(a?.event.pubkey).not.toBe(b?.event.pubkey)
+    expect(signerCalls).not.toHaveBeenCalled()
   })
 
-  it('reuses your cairn for the same link found on the relays, the oldest, and signs nothing', async () => {
-    const sk = generateSecretKey()
-    const me = getPublicKey(sk)
-    const older = finalizeEvent(cairnTemplate(URL, 100), sk) as unknown as NostrEvent
-    const newer = finalizeEvent(cairnTemplate(URL, 200), sk) as unknown as NostrEvent
-    const someoneElse = finalizeEvent(cairnTemplate(URL, 50), generateSecretKey()) as unknown as NostrEvent
-    w = world({ onRelays: [newer, older, someoneElse] })
-    setCairnDeps({ ...w.deps, self: () => me })
+  it('LOCAL: reads no relay, signs with a throwaway key, keeps it unpublished, sends nothing', async () => {
+    w = world({ live: false, onRelays: [madeBefore(URL, 100)] })
+    setCairnDeps(w.deps)
     const k = await makeCairn(URL)
-    expect(k?.event.id).toBe(older.id)
-    expect(k?.published).toBe(true)
-    expect(w.signs.n).toBe(0)
-    expect(w.published).toHaveLength(0)
-  })
-
-  it('one of yours found elsewhere but not on the canonical relay is sent there as it is before it counts', async () => {
-    const sk = generateSecretKey()
-    const me = getPublicKey(sk)
-    const elsewhere = finalizeEvent(cairnTemplate(URL, 100), sk) as unknown as NostrEvent
-    w = world({ onRelays: [elsewhere], onCanonical: [] })
-    setCairnDeps({ ...w.deps, self: () => me })
-    const k = await makeCairn(URL)
-    expect(k?.event.id).toBe(elsewhere.id)
-    expect(k?.published).toBe(true)
-    expect(w.signs.n).toBe(0)
-    expect(w.published).toEqual([elsewhere])
-  })
-
-  it('one found elsewhere that the canonical relay then refuses stays unpublished, to send again', async () => {
-    const sk = generateSecretKey()
-    const me = getPublicKey(sk)
-    const elsewhere = finalizeEvent(cairnTemplate(URL, 100), sk) as unknown as NostrEvent
-    w = world({ onRelays: [elsewhere], onCanonical: [], publishOk: false })
-    setCairnDeps({ ...w.deps, self: () => me })
-    expect(await makeCairn(URL)).toBeNull()
-    expect(useCairns.getState().known[URL]).toEqual({ event: elsewhere, published: false })
-    expect(w.signs.n).toBe(0)
-  })
-
-  it('LOCAL: asks no relay, signs and keeps it, marked unpublished, and sends nothing', async () => {
-    const sk = generateSecretKey()
-    const me = getPublicKey(sk)
-    const onRelay = finalizeEvent(cairnTemplate(URL, 100), sk) as unknown as NostrEvent
-    w = world({ live: false, onRelays: [onRelay] })
-    setCairnDeps({ ...w.deps, self: () => me, sign: async (t: EventTemplate) => { w.signs.n++; return finalizeEvent({ ...t, tags: t.tags.map((x) => [...x]) }, sk) as unknown as NostrEvent } })
-    const k = await makeCairn(URL)
-    expect(w.deps.findOwn).not.toHaveBeenCalled()
+    expect(w.findAny).not.toHaveBeenCalled()
     expect(k?.published).toBe(false)
-    expect(k?.event.id).not.toBe(onRelay.id)
     expect(w.published).toHaveLength(0)
+    expect(signerCalls).not.toHaveBeenCalled()
     // LOCAL again: nothing more happens.
     await makeCairn(URL)
-    expect(w.signs.n).toBe(1)
-    expect(w.published).toHaveLength(0)
+    expect(w.keys).toHaveLength(1)
+    expect(w.findAny).not.toHaveBeenCalled()
   })
 
   it('LIVE later: the same signed cairn goes out, never signed again, so its glyphs never change', async () => {
@@ -157,8 +131,66 @@ describe('makeCairn', () => {
     const sent = await makeCairn(URL)
     expect(sent?.published).toBe(true)
     expect(sent?.event.id).toBe(local?.event.id)
-    expect(w.signs.n).toBe(1)
+    expect(w.keys).toHaveLength(1)
     expect(w.published.map((e) => e.id)).toEqual([local!.event.id])
+  })
+
+  it('the same place again: kept here, nothing is signed or sent again', async () => {
+    w = world()
+    setCairnDeps(w.deps)
+    const first = await makeCairn(URL)
+    const again = await makeCairn(URL)
+    expect(again?.event.id).toBe(first?.event.id)
+    expect(w.keys).toHaveLength(1)
+    expect(w.published).toHaveLength(1)
+  })
+})
+
+describe('makeCairn: one cairn per place, for everyone', () => {
+  it('reuses any valid cairn for the place found on the relays by #r: the oldest, the lowest id on a tie; nothing is signed', async () => {
+    const a = madeBefore(URL, 100)
+    const b = madeBefore(URL, 100)
+    const newer = madeBefore(URL, 200)
+    const other = madeBefore(URL2, 50)
+    const [first] = [a, b].sort((x, y) => (x.id < y.id ? -1 : 1))
+    w = world({ onRelays: [newer, b, a, other] })
+    setCairnDeps(w.deps)
+    const k = await makeCairn(URL)
+    expect(w.findAny).toHaveBeenCalledWith(URL)
+    expect(k?.event.id).toBe(first.id)
+    expect(k?.published).toBe(true)
+    expect(w.keys).toHaveLength(0)
+    expect(w.published).toHaveLength(0)
+  })
+
+  it('a found cairn that does not check out (forged, or not a cairn for the place) is passed over', async () => {
+    const real = madeBefore(URL, 300)
+    const forged = { ...madeBefore(URL, 100), content: `${URL} x` }
+    const wrongAlt = finalizeEvent({ ...cairnTemplate(URL, 50), tags: [['r', URL], ['alt', 'nope']] }, generateSecretKey()) as unknown as NostrEvent
+    w = world({ onRelays: [forged, wrongAlt, real] })
+    setCairnDeps(w.deps)
+    const k = await makeCairn(URL)
+    expect(k?.event.id).toBe(real.id)
+  })
+
+  it('one found elsewhere but not on the canonical relay is sent there as it is before it counts', async () => {
+    const elsewhere = madeBefore(URL, 100)
+    w = world({ onRelays: [elsewhere], onCanonical: [] })
+    setCairnDeps(w.deps)
+    const k = await makeCairn(URL)
+    expect(k?.event.id).toBe(elsewhere.id)
+    expect(k?.published).toBe(true)
+    expect(w.keys).toHaveLength(0)
+    expect(w.published).toEqual([elsewhere])
+  })
+
+  it('one found elsewhere that the canonical relay then refuses stays unpublished, to send again', async () => {
+    const elsewhere = madeBefore(URL, 100)
+    w = world({ onRelays: [elsewhere], onCanonical: [], publishOk: false })
+    setCairnDeps(w.deps)
+    expect(await makeCairn(URL)).toBeNull()
+    expect(useCairns.getState().known[URL]).toEqual({ event: elsewhere, published: false })
+    expect(w.keys).toHaveLength(0)
   })
 
   it('a refusal is said in a sentence, and the signed cairn is kept to send again', async () => {
@@ -170,22 +202,13 @@ describe('makeCairn', () => {
     expect(useCairns.getState().known[URL]?.published).toBe(false)
   })
 
-  it('a signer that refuses leaves nothing kept', async () => {
-    w = world()
-    setCairnDeps({ ...w.deps, sign: async () => { throw new Error('rejected') } })
-    expect(await makeCairn(URL)).toBeNull()
-    expect(useCairns.getState().note?.words).toBe('Your signer did not sign the cairn: rejected')
-    expect(useCairns.getState().known[URL]).toBeUndefined()
-  })
-
-  it('each identity has its own: another key does not see yours', async () => {
+  it('the device keeps one list, whoever is signed in, read once', async () => {
     w = world()
     setCairnDeps(w.deps)
-    await makeCairn(URL)
-    loadCairns('f'.repeat(64))
-    expect(useCairns.getState().known[URL]).toBeUndefined()
-    loadCairns(w.me)
-    expect(useCairns.getState().known[URL]?.published).toBe(true)
+    const k = await makeCairn(URL)
+    resetCairns()
+    loadCairns()
+    expect(useCairns.getState().known[URL]?.event.id).toBe(k?.event.id)
   })
 })
 

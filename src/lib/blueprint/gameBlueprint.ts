@@ -247,6 +247,13 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
   if (!holdsTypeOf(gift, counts)) return false
+  return grantNow(gift, owner, draw)
+}
+
+/** Grant `gift` to `owner` now, its pictures drawn first: the card into BLUEPRINTS and its NEW BLUEPRINT chip. */
+async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>): Promise<boolean> {
+  const busy = `${gift.cardId}|${owner}`
+  const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
   try {
     const record = await giftRecord(gift, await draw())
@@ -261,6 +268,24 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
     granting.delete(busy)
   }
 }
+
+/**
+ * A milestone ladder rung's reward (lib/ladder/rungs.ts; decision 5 of MILESTONE-LADDER-2026-12-11): the gift granted
+ * to `owner` now, whatever it holds, the same way its own rule grants it (the card into BLUEPRINTS > HELD, the NEW
+ * BLUEPRINT chip). Only a blueprint: never a block, so the rarity curve is untouched. `'held'` when the card was
+ * already there (its own rule came first), `'granted'` when it was granted now, `'not-ready'` when BLUEPRINTS is not
+ * loaded for `owner` yet or the same gift is being granted (asked again later).
+ */
+export async function grantGiftReward(gift: GameGift, owner: string, draw: () => Promise<Pictures> = gift.draw): Promise<'granted' | 'held' | 'not-ready'> {
+  const bp = useBlueprints.getState()
+  if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(`${gift.cardId}|${owner}`)) return 'not-ready'
+  if (bp.cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`)) return 'held'
+  if (await grantNow(gift, owner, draw)) return 'granted'
+  return useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${gift.cardId}`) ? 'held' : 'not-ready'
+}
+
+/** The game's gift whose card id is `cardId`, or null. */
+export const giftByCard = (cardId: string): GameGift | null => GAME_GIFTS.find((g) => g.cardId === cardId) ?? null
 
 /**
  * A game card already granted, drawn with an older look of its prize (the

@@ -212,7 +212,7 @@ describe('the glyphs, typed or linked', () => {
   })
 })
 
-describe('the glyph drawing (hud/ui/Glyph.tsx, a placeholder for the restyle)', () => {
+describe('the glyph drawing (hud/ui/Glyph.tsx, GlyphByte v2 as the spec draws it)', () => {
   it('has the 16 icons of GlyphByte format 2, in order', () => {
     expect(GLYPH_ICONS.map((i) => i.name)).toEqual(['house', 'heart', 'drop', 'moon', 'crown', 'arrow', 'box', 'triangle', 'pie', 'tree', 'plus', 'flag', 'x', 'bolt', 'star', 'fish'])
   })

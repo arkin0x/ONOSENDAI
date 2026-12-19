@@ -17,7 +17,7 @@
  * its name, its directions (the rung's one line), and OPEN BADGES, which opens the Bag on BADGES (openBagOn('badges')).
  * The shared ✕, Esc, a tap outside or the chip again close it. It is one of the status panels (hud/statusPanels.ts):
  * opening it closes the CHAIN explorer, NEARBY and the rest, and theirs close it. Only a press that began on the
- * card's button presses it (hud/freshPress.ts), so the tap that opened the card never also opens the Bag.
+ * card's button presses it (hooks/usePressGuard.ts useFreshPress), so the tap that opened the card never also opens the Bag.
  *
  * WHERE. On the fold arrow's row, left of it (App.tsx .foldrow): the stack's last line but the OPEN, HYPERSPACE and
  * blueprint lines under the arrow. It folds away with the chips: it slides off the left with them (the last of them)
@@ -54,7 +54,7 @@ import { openBagOn } from '../terrain/openBag'
 import { setStatusPanel, useCloseOnOutsideTap, usePanelTop, useStatusPanelOpen } from './statusPanels'
 import { ModalClose } from './ui/ModalClose'
 import { BadgeMedal } from './BadgeMedal'
-import { useFreshPress } from './freshPress'
+import { useFreshPress } from '../hooks/usePressGuard'
 
 /** The chip's one word. */
 export const NEXT_WORD = 'NEXT'
@@ -90,7 +90,7 @@ export function openBadges(): void {
 /** The goal in full, under the chip: its picture, its name, its directions, and OPEN BADGES. */
 function GoalCard({ goal }: { goal: LadderRung }): JSX.Element {
   const panelTop = usePanelTop()
-  // The tap that opened the card never presses its button (hud/freshPress.ts).
+  // The tap that opened the card never presses its button (hooks/usePressGuard.ts useFreshPress).
   useFreshPress('.nextcard', true)
   return (
     <div ref={panelTop} className="nextcard hudplate hudpanel chamfered" role="group" aria-label={`Next badge: ${goal.title}`}>

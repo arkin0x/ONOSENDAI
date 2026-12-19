@@ -15,7 +15,7 @@ import { NEXT_WORD, NextChip, openBadges } from '../NextChip'
 import { BadgesList, BagBadges, rewardName, useBadgesUnseen } from '../BadgesPanel'
 import { BadgeMedal } from '../BadgeMedal'
 import { LOCKED_LOOK, badgeArtUrl } from '../../lib/ladder/badgeArt'
-import { installFreshPress } from '../freshPress'
+import { installPressGuard } from '../../hooks/usePressGuard'
 import { useStatusPanel } from '../statusPanels'
 import { useLadder } from '../../store/useLadder'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -214,7 +214,9 @@ function page() {
   return { win, fire, chip: make('chip', false, true), button: make('open', true, true), text: make('text', true, false) }
 }
 
-describe('the fresh-press rule (hud/freshPress.ts)', () => {
+const installFreshPress: typeof installPressGuard = (win, inside) => installPressGuard(win, inside, undefined, { fresh: true })
+
+describe('the fresh-press rule on the NEXT card (hooks/usePressGuard.ts useFreshPress)', () => {
   const inside = (el: Element): Element | null => el.closest('.nextcard')
   it('the press that opened the card never presses its button: its click is stopped', () => {
     const p = page()

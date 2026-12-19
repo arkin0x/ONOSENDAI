@@ -1,6 +1,6 @@
 /**
  * spriteTrails.test.ts - a watched sprite's trail in the scene (scene/SpriteTrails.tsx): which watched sprites a view
- * draws trails of, how a trail becomes line segments in the view's cells, and where its head is as the glide runs.
+ * draws trails of, how a trail becomes a smooth, fading line in the view's cells, and where its head is as the glide runs.
  */
 import { describe, expect, it } from 'vitest'
 import { spriteOfId } from '../../lib/sprites/id'
@@ -9,7 +9,7 @@ import { viewWidth } from '../../lib/sprites/near'
 import { newMark, pathNow, trailOf, type PathNow, type Trail } from '../../lib/sprites/watch'
 import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import type { SpriteTrail } from '../../store/spriteWatch'
-import { MAX_TRAILS, TRAIL_FAINT, TRAIL_LIGHT, headAt, trailColour, trailInView, trailLight, trailsFor, writeTrails } from '../SpriteTrails'
+import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_STEPS, curvePoint, headAt, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
 
 const CLOCK = 970600
 const T0 = V.sprites[0].positions[0].t_ms as number
@@ -57,46 +57,93 @@ describe('which watched sprites a view draws trails of', () => {
 describe('a trail as line segments', () => {
   const frame = (s: { bx: bigint; by: bigint; bz: bigint }) => ({ cell: 1, axis: [0, 1, 2] as const, dir: [1, 1, 1] as const, at: { x: s.bx, y: s.by, z: s.bz } })
 
-  it('each point joined to the next, then the last turn to the sprite itself; the head is the last vertex', () => {
+  it('a smooth curve through every point in order, then on to the sprite itself; the head is the last vertex', () => {
     const t = trailFor(3, 3 * HOUR)
     const n = t.trail!.points.length / 3
-    const position = new Float32Array(4096), colour = new Float32Array(4096)
+    expect(n).toBeGreaterThan(2)
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
     const w = writeTrails([t], frame(t.sprite), position, colour)
-    expect(w.count).toBe(n * 2)
+    expect(w.count).toBe(n * TRAIL_STEPS * 2)
     expect(w.heads.length).toBe(1)
-    expect(w.heads[0].vertex).toBe(w.count - 1)
+    expect(w.heads[0].vertex).toBe(w.count - TRAIL_STEPS * 2)
     // Cells at zoom 2^0 from the view's gibson: sprite units over 65,536, less the half cell the scene's cells are centred by.
     const cell = (u: number): number => Math.fround(u / 65536 - 0.5)
-    expect([position[0], position[1], position[2]]).toEqual([...t.trail!.points.subarray(0, 3)].map(cell))
-    expect([position[3], position[4], position[5]]).toEqual([...t.trail!.points.subarray(3, 6)].map(cell))
-    const h = w.heads[0].vertex * 3
-    expect([position[h], position[h + 1], position[h + 2]]).toEqual(t.now.P.map(cell))
+    const at = (v: number): number[] => [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]]
+    // It passes through each of the path's own points, where one glide's pieces end and the next's begin.
+    for (let i = 0; i < n; i++) expect(at(i * TRAIL_STEPS * 2)).toEqual([...t.trail!.points.subarray(i * 3, i * 3 + 3)].map(cell))
+    expect(at(w.count - 1)).toEqual(t.now.P.map(cell))
     // Segments share their ends: the line is unbroken.
-    for (let v = 1; v + 1 < w.count; v += 2) expect([position[v * 3], position[v * 3 + 1], position[v * 3 + 2]]).toEqual([position[v * 3 + 3], position[v * 3 + 4], position[v * 3 + 5]])
+    for (let v = 1; v + 1 < w.count; v += 2) expect(at(v)).toEqual(at(v + 1))
+    // And it bends: a piece inside a glide is off the straight line between that glide's ends.
+    let bent = 0
+    for (let i = 0; i + 1 < n; i++) {
+      const a = at(i * TRAIL_STEPS * 2), b = at((i + 1) * TRAIL_STEPS * 2), m = at(i * TRAIL_STEPS * 2 + TRAIL_STEPS)
+      const ab = b.map((x, k) => x - a[k]), am = m.map((x, k) => x - a[k])
+      const cross = Math.hypot(ab[1] * am[2] - ab[2] * am[1], ab[2] * am[0] - ab[0] * am[2], ab[0] * am[1] - ab[1] * am[0])
+      if (cross > 1e-6) bent++
+    }
+    expect(bent).toBeGreaterThan(0)
   })
 
-  it('it is lightest at the sprite and faint, never dark, where the watch began', () => {
+  it('the curve goes through its points, and stays near them: no loop or overshoot past a chord', () => {
+    const p = [0, 0, 0, 10, 0, 0, 10, 10, 0, 30, 10, 0]
+    const out = [0, 0, 0]
+    curvePoint(out, 0, p, 0, p, 3, p, 6, p, 9, 0)
+    expect(out.map((x) => Math.round(x * 1e6) / 1e6)).toEqual([10, 0, 0])
+    curvePoint(out, 0, p, 0, p, 3, p, 6, p, 9, 1)
+    expect(out.map((x) => Math.round(x * 1e6) / 1e6)).toEqual([10, 10, 0])
+    for (const u of [0.2, 0.5, 0.8]) {
+      curvePoint(out, 0, p, 0, p, 3, p, 6, p, 9, u)
+      expect(out[1]).toBeGreaterThan(0)
+      expect(out[1]).toBeLessThan(10)
+      expect(Math.abs(out[0] - 10)).toBeLessThan(3)
+    }
+    // An end that repeats its neighbour (the first glide, the last) is still a finite curve between the two.
+    curvePoint(out, 0, p, 0, p, 0, p, 3, p, 3, 0.5)
+    expect(out[0]).toBeCloseTo(5, 6)
+    expect(out.every(Number.isFinite)).toBe(true)
+  })
+
+  it('it is lightest at the sprite and falls with age to nothing where it begins', () => {
     const t = trailFor(3, 3 * HOUR)
-    const position = new Float32Array(4096), colour = new Float32Array(4096)
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
     const w = writeTrails([t], frame(t.sprite), position, colour)
     const [r, g, b] = trailColour(t.sprite)
     const top = Math.max(r, g, b)
     const light = (v: number): number => Math.max(colour[v * 3], colour[v * 3 + 1], colour[v * 3 + 2]) / top
     expect(light(w.count - 1)).toBeCloseTo(TRAIL_LIGHT, 5)
-    expect(light(0)).toBeCloseTo(TRAIL_LIGHT * TRAIL_FAINT, 5)
-    for (let v = 2; v < w.count; v += 2) expect(light(v)).toBeGreaterThanOrEqual(light(v - 2))
-    expect(trailLight(0, 10, false)).toBe(0)
-    expect(trailLight(10, 10, false)).toBe(TRAIL_LIGHT)
+    expect(light(0)).toBe(0)
+    for (let v = 1; v < w.count; v++) expect(light(v)).toBeGreaterThanOrEqual(light(v - 1))
+    // Half way back it is already under a quarter of its light.
+    expect(trailLight(0.5)).toBeLessThan(TRAIL_LIGHT / 4)
+    expect(trailLight(0)).toBe(0)
+    expect(trailLight(1)).toBe(TRAIL_LIGHT)
+    expect(TRAIL_LIGHT).toBeLessThanOrEqual(0.3)
   })
 
-  it('a sprite still in the glide it was marked in is one line, from the mark to itself', () => {
+  it('a frame moves the last curve only, to wherever the sprite is', () => {
+    const t = trailFor(3, 3 * HOUR)
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
+    const f = frame(t.sprite)
+    const w = writeTrails([t], f, position, colour)
+    const h = w.heads[0]
+    const was = position.slice()
+    const P = [t.now.P[0] + 65536 * 3, t.now.P[1] - 65536 * 2, t.now.P[2] + 65536]
+    writeHead(position, h, P, f)
+    for (let i = 0; i < (h.vertex + 1) * 3; i++) expect(position[i]).toBe(was[i])
+    const end = (w.count - 1) * 3
+    expect([position[end], position[end + 1], position[end + 2]]).toEqual(P.map((u) => Math.fround(u / 65536 - 0.5)))
+    for (let v = h.vertex + 1; v + 1 < w.count; v += 2) expect([position[v * 3], position[v * 3 + 1], position[v * 3 + 2]]).toEqual([position[v * 3 + 3], position[v * 3 + 4], position[v * 3 + 5]])
+  })
+
+  it('a sprite still in the glide it was marked in is one glide, from the mark to itself', () => {
     const t = trailFor(2, 60_000)
     expect(t.trail).toBe(null)
     const position = new Float32Array(64), colour = new Float32Array(64)
     const w = writeTrails([t], frame(t.sprite), position, colour)
-    expect(w.count).toBe(2)
+    expect(w.count).toBe(TRAIL_STEPS * 2)
     expect(position[0]).toBe(Math.fround(t.from[0] / 65536 - 0.5))
-    expect(position[3]).toBe(Math.fround(t.now.P[0] / 65536 - 0.5))
+    expect(position[(w.count - 1) * 3]).toBe(Math.fround(t.now.P[0] / 65536 - 0.5))
   })
 
   it('a view\'s zoom, axes and place set where it lands', () => {

@@ -6,7 +6,12 @@
  * now is worked out exactly, off the frame: store/spriteWatch.ts makes each trail in idle time, once per block and per
  * watched sprite (lib/sprites/watch.ts trailOf: the newest TRAIL_TURNS turns of its path, a few dozen points), and
  * only for the sprites this component asks of it. Here they are one draw: line segments in one buffer, each trail in
- * its sprite's own colour, light where it is now and fading toward where it was.
+ * its sprite's own colour, light where it is now and fading with age to nothing where the watch began.
+ *
+ * A PATH, NOT A SCRIBBLE. A sprite goes from target to target in straight glides, and a few dozen of those inside one
+ * small home drawn as they are read as a tangle of struts. So the line is a smooth curve through the same points (a
+ * centripetal Catmull-Rom, TRAIL_STEPS pieces a glide: it passes through every point and never loops or overshoots),
+ * and its light falls with age, so the eye follows the bright recent end back into the past.
  *
  * WHICH. The watched sprites within the view's range: in the view's plane, of a class this zoom draws (§10), their
  * home region meeting the view's box, the rule the engine draws sprites by. At most MAX_TRAILS, the newest watches
@@ -14,8 +19,9 @@
  * so a trail drawn only behind it would never be seen, and VIEW SPRITE from the CODEX is how a watched sprite is
  * visited, so it cannot depend on where you stand either.
  *
- * COST. A frame moves one point per trail (the sprite's own centre, the glide's few integer operations, as the
- * engine's) and draws one line object. The buffer is written again only when a trail or the view changes.
+ * COST. A frame moves the last curve of each trail (TRAIL_STEPS points, to the sprite's own centre: the glide's few
+ * integer operations, as the engine's), allocates nothing, and draws one line object. The buffer is written again
+ * only when a trail or the view changes.
  *
  * Its own component and file, beside scene/Sprites.tsx and reading nothing of its drawing: mounted with it (the
  * Settings switch Sprites, never under Cyberspace TV or an Earth or hyperspace view).
@@ -40,12 +46,15 @@ import { spriteView } from './Sprites'
 
 /** The most trails drawn at once. */
 export const MAX_TRAILS = 8
-/** A trail's light where the sprite is now, of its colour's own; it fades from there to TRAIL_FAINT of that at its oldest point. */
-export const TRAIL_LIGHT = 0.4
-export const TRAIL_FAINT = 0.06
+/** A trail's light where the sprite is now, of its colour's own; it falls with age from there to nothing at its oldest point. */
+export const TRAIL_LIGHT = 0.26
+/** How the light falls with age: the power of the way along (0 the oldest, 1 the sprite). */
+export const TRAIL_FALL = 2.2
+/** Pieces of curve per glide. */
+export const TRAIL_STEPS = 6
 
-/** Segments one trail can take: its turns, the mark in front, and the glide in progress. */
-const SEGMENTS = TRAIL_TURNS + 1
+/** Segments one trail can take: its turns, the mark in front, and the glide in progress, each TRAIL_STEPS pieces. */
+const SEGMENTS = (TRAIL_TURNS + 1) * TRAIL_STEPS
 const VERTS = MAX_TRAILS * SEGMENTS * 2
 
 const AXIS = { x: 0, y: 1, z: 2 } as const
@@ -83,11 +92,33 @@ export function trailColour(s: Pick<Sprite, 'side' | 'hardness' | 'hue'>): [numb
   return [r / top, g / top, b / top]
 }
 
-/** How light a trail's point `i` of `n` is (0 the oldest): TRAIL_FAINT at the oldest when the trail starts at the mark, nothing when it is cut. */
-export function trailLight(i: number, n: number, whole: boolean): number {
-  const t = n <= 0 ? 1 : i / n
-  const low = whole ? TRAIL_FAINT : 0
-  return TRAIL_LIGHT * (low + (1 - low) * t * t)
+/** How light a trail is `t` of the way along it (0 its oldest point, 1 the sprite): nothing at the oldest, TRAIL_LIGHT at the sprite. */
+export function trailLight(t: number): number {
+  return TRAIL_LIGHT * Math.min(1, Math.max(0, t)) ** TRAIL_FALL
+}
+
+const knot = (a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number): number =>
+  Math.max(1e-6, Math.sqrt(Math.hypot(a[ao] - b[bo], a[ao + 1] - b[bo + 1], a[ao + 2] - b[bo + 2])))
+
+/**
+ * A point `u` (0..1) of the way from p1 to p2 on the centripetal Catmull-Rom curve through p0 p1 p2 p3 (Barry and
+ * Goldman's form, knots spaced by the square root of each chord), written to out[oo..oo+2]. Each `p` is an array and
+ * the offset of its x. Points that coincide are held a hair apart in the knots, so an end may repeat its neighbour.
+ */
+export function curvePoint(out: { [i: number]: number }, oo: number, p0: ArrayLike<number>, o0: number, p1: ArrayLike<number>, o1: number, p2: ArrayLike<number>, o2: number, p3: ArrayLike<number>, o3: number, u: number): void {
+  const t1 = knot(p0, o0, p1, o1)
+  const t2 = t1 + knot(p1, o1, p2, o2)
+  const t3 = t2 + knot(p2, o2, p3, o3)
+  const t = t1 + (t2 - t1) * u
+  for (let k = 0; k < 3; k++) {
+    const a = p0[o0 + k], b = p1[o1 + k], c = p2[o2 + k], d = p3[o3 + k]
+    const A1 = (a * (t1 - t) + b * t) / t1
+    const A2 = (b * (t2 - t) + c * (t - t1)) / (t2 - t1)
+    const A3 = (c * (t3 - t) + d * (t - t2)) / (t3 - t2)
+    const B1 = (A1 * (t2 - t) + A2 * t) / t2
+    const B2 = (A2 * (t3 - t) + A3 * (t - t1)) / (t3 - t1)
+    out[oo + k] = (B1 * (t2 - t) + B2 * (t - t1)) / (t2 - t1)
+  }
 }
 
 /** The view a buffer is written for. */
@@ -101,13 +132,33 @@ function place(out: Float32Array, o: number, base: readonly [number, number, num
   }
 }
 
-/** One trail's glide as a frame moves it: the vertex its head is at, and the glide's ends and times. */
-interface Head { vertex: number; base: [number, number, number]; A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number; m1: number }
+/**
+ * One trail's last curve as a frame moves it: the vertex it starts at (TRAIL_STEPS segments from there, the last
+ * ending at the sprite), the two points before the sprite (sprite units; the same twice when there is only one), and
+ * the glide's ends and times.
+ */
+interface Head { vertex: number; base: [number, number, number]; before: Float64Array; A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number; m1: number }
+
+const point = [0, 0, 0]
+
+/**
+ * A trail's last curve, from its newest point to the sprite at `P`, into the buffer: the inner ends of its
+ * TRAIL_STEPS segments and the head itself. Its first vertex (the newest point) never moves.
+ */
+export function writeHead(position: Float32Array, h: Pick<Head, 'vertex' | 'base' | 'before'>, P: ArrayLike<number>, f: Frame): void {
+  for (let j = 1; j <= TRAIL_STEPS; j++) {
+    if (j === TRAIL_STEPS) { point[0] = P[0]; point[1] = P[1]; point[2] = P[2] }
+    else curvePoint(point, 0, h.before, 0, h.before, 3, P, 0, P, 0, j / TRAIL_STEPS)
+    place(position, (h.vertex + 2 * j - 1) * 3, h.base, point, 0, f)
+    if (j < TRAIL_STEPS) place(position, (h.vertex + 2 * j) * 3, h.base, point, 0, f)
+  }
+}
 
 /**
  * Write `list`'s trails into the buffers as line segments; returns how many vertices, and each trail's head. A trail
- * is its points in order, then the glide in progress: from the last turn to where the sprite is (the head, moved per
- * frame). With no turn passed since the mark, it is the one line from the mark to the sprite.
+ * is the smooth curve through its points in order and on to where the sprite is: TRAIL_STEPS segments a glide, the
+ * last glide's (to the sprite, moved per frame) at the end. With no turn passed since the mark, it is the one glide
+ * from the mark to the sprite.
  */
 export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Float32Array, colour: Float32Array): { count: number; heads: Head[] } {
   const heads: Head[] = []
@@ -118,17 +169,36 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
     const [r, g, b] = trailColour(s)
     const pts = t.trail ? t.trail.points : t.from
     const n = pts.length / 3
-    const whole = t.trail ? t.trail.whole : true
-    const ink = (o: number, i: number): void => { const l = trailLight(i, n, whole); colour[o] = r * l; colour[o + 1] = g * l; colour[o + 2] = b * l }
-    for (let i = 0; i + 1 < n && v + 4 <= VERTS; i++) {
-      place(position, v * 3, base, pts, i * 3, f); ink(v * 3, i); v++
-      place(position, v * 3, base, pts, (i + 1) * 3, f); ink(v * 3, i + 1); v++
+    if (v + n * TRAIL_STEPS * 2 > position.length / 3) break
+    // The way along: point i of n, the sprite the n-th.
+    const ink = (o: number, way: number): void => { const l = trailLight(way / n); colour[o] = r * l; colour[o + 1] = g * l; colour[o + 2] = b * l }
+    const at = (i: number): number => Math.min(n - 1, Math.max(0, i)) * 3
+    // The glides between its points: each a curve through its neighbours, the sprite standing after the newest.
+    for (let i = 0; i + 1 < n; i++) {
+      const last = i + 2 >= n
+      for (let j = 0; j < TRAIL_STEPS; j++) {
+        for (let e = 0; e < 2; e++) {
+          const u = (j + e) / TRAIL_STEPS
+          if (u === 0) place(position, v * 3, base, pts, i * 3, f)
+          else if (u === 1) place(position, v * 3, base, pts, (i + 1) * 3, f)
+          else {
+            curvePoint(point, 0, pts, at(i - 1), pts, i * 3, pts, (i + 1) * 3, last ? t.now.P : pts, last ? 0 : (i + 2) * 3, u)
+            place(position, v * 3, base, point, 0, f)
+          }
+          ink(v * 3, i + u)
+          v++
+        }
+      }
     }
-    if (v + 2 > VERTS) break
     // The glide in progress: from the newest point to the sprite itself.
-    place(position, v * 3, base, pts, (n - 1) * 3, f); ink(v * 3, n - 1); v++
-    place(position, v * 3, base, t.now.P, 0, f); ink(v * 3, n); v++
-    heads.push({ vertex: v - 1, base, A: t.now.A, B: t.now.B, m0: t.now.m0, m1: t.now.m1 })
+    const before = new Float64Array(6)
+    for (let k = 0; k < 3; k++) { before[k] = pts[at(n - 2) + k]; before[3 + k] = pts[(n - 1) * 3 + k] }
+    const head: Head = { vertex: v, base, before, A: t.now.A, B: t.now.B, m0: t.now.m0, m1: t.now.m1 }
+    place(position, v * 3, base, pts, (n - 1) * 3, f)
+    for (let j = 0; j < TRAIL_STEPS; j++) { ink((v + 2 * j) * 3, n - 1 + j / TRAIL_STEPS); ink((v + 2 * j + 1) * 3, n - 1 + (j + 1) / TRAIL_STEPS) }
+    writeHead(position, head, t.now.P, f)
+    v += TRAIL_STEPS * 2
+    heads.push(head)
   }
   return { count: v, heads }
 }
@@ -207,7 +277,7 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const position = geometry.getAttribute('position') as BufferAttribute
     const array = position.array as Float32Array
     const s = Math.floor(worldNow() * 1000) - 1000 * LAG
-    for (const h of list) place(array, h.vertex * 3, h.base, headAt(h, s), 0, f)
+    for (const h of list) writeHead(array, h, headAt(h, s), f)
     position.needsUpdate = true
   })
 

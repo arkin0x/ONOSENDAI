@@ -25,6 +25,7 @@
  * each, so nothing moves as the numbers do.
  */
 
+import { formatDistance } from 'sno-core/scale'
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import { Binoculars, ChevronRight, Eye } from 'lucide-react'
 import { useEscape } from '../hooks/useEscape'
@@ -52,11 +53,17 @@ const gibsons = gibsonsWords
 /** The zoom a VIEW of a class-n sprite opens at: its region about eight cells across, where its class is drawn. */
 export const spriteViewScale = (n: number): number => Math.max(0, n - 3)
 
+/** From here on a distance is said in the app's units, not counted in gibsons. */
+const FAR_GIBSONS = 1_000_000n
+
 /** How far, in a line: the distance and whether that is in sight, or why there is none. */
 export function awayWords(d: SpriteDetail, yourPlane: 0 | 1): string {
   if (d.plane !== yourPlane) return `In ${planeName(d.plane)}, the other plane`
   if (!d.away) return 'Not known yet'
-  return `${gibsons(d.away.gibsons)} from you${d.away.inSight ? ', in sight' : ''}`
+  // A sprite opened from the CODEX can be most of cyberspace away: past a million gibsons the count would not fit the
+  // row, so it is said as every other distance in the app is (sno-core formatDistance: "1.2 km").
+  const far = d.away.gibsons >= FAR_GIBSONS ? formatDistance(d.away.gibsons) : gibsons(d.away.gibsons)
+  return `${far} from you${d.away.inSight ? ', in sight' : ''}`
 }
 
 /** The ground's effect on the odds, in words. */

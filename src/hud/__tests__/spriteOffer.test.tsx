@@ -397,6 +397,11 @@ describe('the card', () => {
     expect(awayWords(d, 0)).toBe('9 gibsons from you')
     expect(awayWords(d, 1)).toBe('In dataspace, the other plane')
     expect(awayWords(spriteDetail(DRIFTER, { position: { x: 317n, y: 28n, z: 4n }, plane: 0 }, ctx)!, 0)).toBe('1 gibson from you, in sight')
+    // Far away (a sprite opened from the CODEX): said as the app says a distance, short enough for the row.
+    const far = { ...d, away: { gibsons: 999_999n, inSight: false } }
+    expect(awayWords(far, 0)).toBe('999,999 gibsons from you')
+    expect(awayWords({ ...d, away: { gibsons: 10_625_283_610_620_162_130_452_231n, inSight: false } }, 0)).toMatch(/^[\d.]+ \S+ from you$/)
+    expect(awayWords({ ...d, away: { gibsons: 10_625_283_610_620_162_130_452_231n, inSight: false } }, 0).length).toBeLessThan(30)
     expect([3, 4, 8, 15].map(spriteViewScale)).toEqual([0, 1, 5, 12])
   })
 

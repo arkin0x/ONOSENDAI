@@ -16,14 +16,16 @@
  *
  * THE MACHINE. Each Aurora standing that you see the sky of or own: the Sky Projector (owner, 2026-12-18;
  * lib/aurora/auroraModel.ts) standing in its gibson, a lamp in the Aurora's own colour over its crystal, in this
- * plane and near, so PLACE can aim at yours to pick it up. Until the model is read, the lamp alone.
+ * plane and near, so PLACE can aim at yours to pick it up. Until the model is read, or if it cannot be, the lamp
+ * stands in at the size of the cut stone an Aurora was before (lib/aurora/auroraStand.ts).
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BackSide, Color, Group, Matrix4, Mesh, MeshBasicMaterial, OctahedronGeometry, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
 import type { ShardModel } from 'sno-core/shards'
-import { AURORA_BOX, useAuroraModel } from '../lib/aurora/auroraModel'
+import { useAuroraModel } from '../lib/aurora/auroraModel'
+import { AURORA_LIFT, AURORA_SCALE, LAMP_RADIUS, lampLook } from '../lib/aurora/auroraStand'
 import { ShardMesh } from './ShardMesh'
 import { holdAtBearing } from '../lib/bearing'
 import { renderDirection, type Position, type ViewAxes } from '../lib/space'
@@ -146,14 +148,8 @@ const near = (a: Position, b: Position): boolean => {
   return d(a.x, b.x) < STONE_NEAR && d(a.y, b.y) < STONE_NEAR && d(a.z, b.z) < STONE_NEAR
 }
 
-/** How tall the machine stands in its gibson, its ribbons of light rising above that (as a Quarry Charge stands in its cell: scene/QuarryFx.tsx). */
-const STANDS = 0.92
-/** The model's scale in the gibson, and how far up its feet are lifted so they stand on the gibson's floor. */
-const SCALE = STANDS / (AURORA_BOX.max[1] - AURORA_BOX.min[1])
-const LIFT = -AURORA_BOX.min[1] * SCALE
-/** The lamp: a small cut light in the Aurora's own colour, over the dish, so each machine says whose sky it throws. */
-const LAMP_GEOMETRY = new OctahedronGeometry(0.07, 0)
-const LAMP_Y = STANDS + 0.12
+/** The lamp: a small cut light in the Aurora's own colour, over the dish; the whole stone while the model is missing (lib/aurora/auroraStand.ts). */
+const LAMP_GEOMETRY = new OctahedronGeometry(LAMP_RADIUS, 0)
 
 /** One machine: the Sky Projector standing in its gibson, its lamp in the Aurora's colour. */
 function Stone({ at, color, axes, model }: { at: Position; color: string; axes: ViewAxes; model: ShardModel | null }): JSX.Element {
@@ -161,6 +157,7 @@ function Stone({ at, color, axes, model }: { at: Position; color: string; axes: 
   const material = useMemo(() => new MeshBasicMaterial({ color: new Color(color).multiplyScalar(0.8), toneMapped: false, fog: false }), [color])
   useEffect(() => () => material.dispose(), [material])
   const m = useMemo(() => new Matrix4(), [])
+  const lamp = useMemo(() => lampLook(!!model), [model])
   useFrame(() => {
     const g = group.current
     if (!g) return
@@ -171,11 +168,11 @@ function Stone({ at, color, axes, model }: { at: Position; color: string; axes: 
   return (
     <group ref={group} matrixAutoUpdate={false}>
       {model && (
-        <group position={[0.5, LIFT, 0.5]} scale={SCALE}>
+        <group position={[0.5, AURORA_LIFT, 0.5]} scale={AURORA_SCALE}>
           <ShardMesh shard={model} world lit />
         </group>
       )}
-      <mesh geometry={LAMP_GEOMETRY} material={material} position={[0.5, model ? LAMP_Y : 0.5, 0.5]} scale={[1, 1.6, 1]} raycast={() => {}} />
+      <mesh geometry={LAMP_GEOMETRY} material={material} position={lamp.at} scale={lamp.scale} raycast={() => {}} />
     </group>
   )
 }

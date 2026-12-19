@@ -42,6 +42,7 @@ describe('the Sky Projector model', () => {
   it('reads once, its lights carried inside it under the zero key (no fetch)', async () => {
     const m = await auroraModel()
     expect(m).not.toBeNull()
+    expect(m!.name).toBe('The Aurora')
     expect(m!.mode).toBe('solid')
     expect(m!.faces.length).toBeGreaterThan(0)
     expect(m!.faces.flat().every((i) => i >= 0 && i < m!.vertices.length)).toBe(true)
@@ -86,7 +87,8 @@ describe('the Aurora\'s blueprint card', () => {
     h.drawn.length = 0
     const views = await AURORA_GIFT.draw()
     expect(Object.keys(views).sort()).toEqual(['iso', 'x', 'y', 'z'])
-    expect(h.drawn).toEqual([{ name: 'Aurora (Sky Projector)', views: ['iso', 'z', 'y', 'x'] }])
+    // Its name is what a screen reader hears as its picture turns (scene/ShardSpin.tsx: "The Aurora, turning").
+    expect(h.drawn).toEqual([{ name: 'The Aurora', views: ['iso', 'z', 'y', 'x'] }])
     const rec = await giftRecord(AURORA_GIFT, views)
     expect(readRecord(rec)!.sheet.prize).toMatchObject({ reveal: 'render', name: AURORA_GIFT.title })
     expect(staleLook(AURORA_GIFT, rec)).toBe(false)

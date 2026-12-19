@@ -12,7 +12,7 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_STARRED, NICKNAME_MAX, STARRED_KEY, addPlace, placeName, removePlace, type StarSpot, type StarredPlace } from '../../lib/starred'
+import { MAX_STARRED, NICKNAME_MAX, STARRED_KEY, addPlace, cleanPlaces, isGlyphRef, placeName, removePlace, withGlyph, type StarSpot, type StarredPlace } from '../../lib/starred'
 
 const mem = new Map<string, string>()
 const working = {
@@ -254,5 +254,48 @@ describe('Starred Places', () => {
     expect(list).toHaveLength(MAX_STARRED)
     expect(list[0].input).toBe(`${MAX_STARRED + 4}, 0, 0`)
     expect(removePlace(list, { input: '4, 0, 0', plane: 0 })).toHaveLength(MAX_STARRED)
+  })
+
+  // A place's cairn (owner, 2026-12-19: "This glyph should be saved under this saved place (the cairn reference) so
+  // that it syncs ... and can be recalled later if desired").
+  const CAIRN = '50e4e5e0ec93' + 'ab'.repeat(26)
+
+  it('a place kept before places had a cairn reads as it always did, with none', () => {
+    const old = [{ input: '1, 2, 3', label: 'Old one', plane: 0, at: 5, scaleExp: 7, nickname: 'Home' }, { input: '4, 5, 6', label: '4, 5, 6', plane: 1, at: 4 }]
+    const list = cleanPlaces(old)
+    expect(list).toEqual(old)
+    expect(list.every((p) => !('glyph' in p))).toBe(true)
+  })
+
+  it('the cairn is its event id, 64 lowercase hex; anything else is dropped alone, never the place with it', () => {
+    expect(isGlyphRef(CAIRN)).toBe(true)
+    for (const bad of [CAIRN.slice(0, 12), CAIRN.toUpperCase(), `${CAIRN}0`, 12, null, '', 'g'.repeat(64)]) expect(isGlyphRef(bad)).toBe(false)
+    const place = { input: '1, 2, 3', label: 'L', plane: 0, at: 5 }
+    expect(cleanPlaces([{ ...place, glyph: CAIRN }])).toEqual([{ ...place, glyph: CAIRN }])
+    expect(cleanPlaces([{ ...place, glyph: 'not an id' }, { ...place, input: '9, 9, 9', glyph: 7 }])).toEqual([place, { ...place, input: '9, 9, 9' }])
+    expect(withGlyph({ ...place, plane: 0, glyph: CAIRN }, null)).toEqual(place)
+    expect(withGlyph({ ...place, plane: 0 }, CAIRN).glyph).toBe(CAIRN)
+  })
+
+  it('a place keeps its cairn across a reload, a rename, an UNDO and being starred again; another place has none', async () => {
+    const S = await load()
+    S.getState().add(spot(1n), 40)
+    S.getState().add(spot(2n))
+    S.getState().setGlyph({ input: '1, 2, 3', plane: 0 }, CAIRN)
+    expect(S.getState().places.map((p) => p.glyph)).toEqual([undefined, CAIRN])
+    S.getState().rename({ input: '1, 2, 3', plane: 0 }, 'Ledge')
+    const again = await load()
+    expect(again.getState().places.find((p) => p.input === '1, 2, 3')).toMatchObject({ nickname: 'Ledge', scaleExp: 40, glyph: CAIRN })
+    again.getState().removeUndoable({ input: '1, 2, 3', plane: 0 })
+    expect(again.getState().undoRemove()).toBe(true)
+    expect(again.getState().places.find((p) => p.input === '1, 2, 3')?.glyph).toBe(CAIRN)
+    // Starred again (the star pressed on the same spot): the same place, the same cairn.
+    again.getState().add(spot(1n))
+    expect(again.getState().places[0]).toMatchObject({ input: '1, 2, 3', glyph: CAIRN })
+    // Not an event id: the place keeps what it had. Null takes it away.
+    again.getState().setGlyph({ input: '1, 2, 3', plane: 0 }, null)
+    expect('glyph' in again.getState().places[0]).toBe(false)
+    again.getState().setGlyph({ input: 'nowhere', plane: 0 }, CAIRN)
+    expect(again.getState().places.some((p) => p.input === 'nowhere')).toBe(false)
   })
 })

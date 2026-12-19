@@ -15,14 +15,24 @@
  * height, the row taking PLOT's old room. No PLOT button anywhere. Nothing is fetched and nothing is published: the page is set from a
  * string. With SAVED_SHOTS set (dir/prefix), each case is saved as a picture there. Skipped, saying so, where
  * Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
+ *
+ * Since the owner's list of 2026-12-19 (terrain/SavedGlyph.tsx): GLYPH stands left of VIEW (TARGET, GLYPH, VIEW on a
+ * chunk; GLYPH, VIEW on a place); a row with a cairn carries its glyphs in a 56px strip (under the row and its actions
+ * on a wide screen, between them on a phone), its bytes under its glyphs and the download mark at its right; a place's
+ * row has no shortened axes; and at 1440x900, 390x844 and 360x740 the saves stand in a band of their own over the tabs,
+ * nothing overlapping. The picture the download makes is drawn here too, by lib/glyphCard.ts in the same browser, and
+ * saved beside the pictures as a sample.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { build } from 'esbuild'
+import { finalizeEvent } from 'nostr-tools'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -46,6 +56,11 @@ import { placeSpot } from '../../lib/starred'
 import { resetStarredChunks, setHudTarget, setStarredDeps, starChunk, renameChunk, unstarChunk } from '../../store/starredChunks'
 import { chunkKey, type ChunkBase } from '../../lib/terrain/coords'
 import type { ChunkSnapshot } from '../../lib/starredChunksRecord'
+import { useCairns, type KnownCairn } from '../../store/useCairns'
+import { cairnTemplate } from '../../lib/cairn'
+import { CARD_H, CARD_W, glyphCardName } from '../../lib/glyphCard'
+import type { NostrEvent } from '../../lib/events'
+import { chunkGlyphUrl, placeGlyphUrl } from '../SavedGlyph'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const CHAMFER = readFileSync(fileURLToPath(new URL('../../hud/ui/chamfer.css', import.meta.url)), 'utf8')
@@ -62,13 +77,18 @@ const snap = (finds: Array<[number, number]>): ChunkSnapshot => ({ g: 'volcanic'
 const page = (m: string): string => '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
   + `<style>${CHAMFER}\n${CSS}\nbody{margin:0;background:linear-gradient(160deg,#241a3a,#4a3a6a)}</style></head><body>${m}</body></html>`
 
+/** A cairn for `url`, signed here by a key of its own (the same every run, so the pictures are): never sent anywhere. */
+const cairnFor = (url: string, n: number, published: boolean): KnownCairn => ({ event: finalizeEvent(cairnTemplate(url, 1_790_000_000), new Uint8Array(32).fill(n)) as unknown as NostrEvent, published })
+/** The cairn the sample picture is drawn for. */
+let sampleId = ''
+
 let chunks = ''
 let places = ''
 let renaming = ''
 let browser: Browser | null = null
 
 type Box = { l: number; t: number; r: number; b: number; w: number; h: number }
-interface Item { row: Box; acts: Box[]; nameCut: boolean; picture: boolean; chamfers: { row: string; acts: string[] }; lines: Array<{ c: string; on: boolean }> }
+interface Item { row: Box; acts: Box[]; glyph: { strip: Box; parts: Box[]; bytes: Box[]; marks: Box; corners: string; white: boolean } | null; nameCut: boolean; picture: boolean; sub: boolean; chamfers: { row: string; acts: string[] }; lines: Array<{ c: string; on: boolean }> }
 interface Seen { items: Item[]; others: Box[]; lis: Box[]; overflow: number; rowLine: string; plot: boolean }
 
 /** Every saved item's boxes: its row, its actions; the other rows (UNDO, rename); every row's li in order. */
@@ -87,9 +107,13 @@ async function look(html: string, w: number, h: number, shot: string | null, bod
         const acts = [...li.querySelectorAll('.saved-acts > button')]
         const name = row.querySelector('.saved-row__name-text') as HTMLElement
         const pic = row.firstElementChild as HTMLElement
+        const strip = li.querySelector(':scope > .saved-glyph')
         return {
           row: box(row),
           acts: acts.map(box),
+          // The glyphs' strip: itself, its parts side by side (the glyphs with their bytes, LOCAL, the download mark), each byte, and the drawn row.
+          glyph: strip ? { strip: box(strip), parts: [...strip.children].map(box), bytes: [...strip.querySelectorAll('.saved-glyph__bytes code')].map(box), marks: box(strip.querySelector('svg.glyphrow')!), corners: corners(strip), white: getComputedStyle(strip.querySelector('svg.glyphrow')!).color === 'rgb(255, 255, 255)' } : null,
+          sub: !!row.querySelector('.saved-row__sub'),
           nameCut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1,
           picture: getComputedStyle(pic).display !== 'none' && pic.classList.contains('chamfer'),
           chamfers: { row: corners(row), acts: acts.map(corners) },
@@ -137,6 +161,11 @@ beforeAll(async () => {
   starChunk(at(30, 0, 30), snap([[8, 1]]))
   setHudTarget(at(9, 0, 13), true)
   unstarChunk(at(30, 0, 30))
+  // Two chunks with a cairn this device knows (GLYPH pressed before): one on the relay, one made in LOCAL.
+  const known: Record<string, KnownCairn> = {}
+  known[chunkGlyphUrl(at(9, 0, 13))!] = cairnFor(chunkGlyphUrl(at(9, 0, 13))!, 1, true)
+  known[chunkGlyphUrl(at(-12, 0, 11))!] = cairnFor(chunkGlyphUrl(at(-12, 0, 11))!, 2, false)
+  useCairns.setState({ known, loaded: true })
   openSaved('chunks')
   chunks = renderToString(createElement(SavedChunks))
   // PLACES: where you stand, two more (one nicknamed), one just removed; then the same with one being renamed. A minute
@@ -150,6 +179,15 @@ beforeAll(async () => {
   s.rename(useStarred.getState().places[0], 'Prismite ledge by the old rig')
   s.add(placeSpot({ x: head.x + 1n, y: head.y + 900000n, z: head.z }, 0), 7)
   s.removeUndoable(useStarred.getState().places[0])
+  // Two places with their cairn kept on them: the nicknamed one's on the relay, the first one's made in LOCAL.
+  const [named, , first] = useStarred.getState().places
+  for (const [p, n, published] of [[named, 3, true], [first, 4, false]] as const) {
+    const k = cairnFor(placeGlyphUrl(p)!, n, published)
+    known[placeGlyphUrl(p)!] = k
+    s.setGlyph(p, k.event.id)
+    if (published) sampleId = k.event.id
+  }
+  useCairns.setState({ known: { ...known }, loaded: true })
   openSaved('places')
   places = renderToString(createElement(SavedChunks))
   const facing = { axes: useCyberspace.getState().axes(), heading: null }
@@ -159,6 +197,63 @@ beforeAll(async () => {
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { resetStarredChunks(); setStarredDeps(null); await browser?.close() })
+
+/** A glyphs' strip: its parts inside it, side by side with room between; six bytes, each under its own glyph, none touching the next; the glyphs white. */
+function checkStrip(g: NonNullable<Item['glyph']>): void {
+  expect(g.parts.length).toBeGreaterThanOrEqual(2)
+  for (const [i, p] of g.parts.entries()) {
+    expect(p.l).toBeGreaterThanOrEqual(g.strip.l)
+    expect(p.r).toBeLessThanOrEqual(g.strip.r)
+    expect(p.t).toBeGreaterThanOrEqual(g.strip.t)
+    expect(p.b).toBeLessThanOrEqual(g.strip.b)
+    if (i > 0) expect(p.l - g.parts[i - 1].r).toBeGreaterThanOrEqual(8)
+  }
+  // The download mark, last, a full touch target.
+  const save = g.parts[g.parts.length - 1]
+  expect(near(save.w, 44)).toBe(true)
+  expect(near(save.h, 44)).toBe(true)
+  expect(g.white).toBe(true)
+  expect(g.bytes).toHaveLength(6)
+  // A frame is 20px at a pitch of 27: each byte's middle is its frame's middle, the first 0.5 frames and the row's lead in.
+  const pitch = (g.bytes[5].l + g.bytes[5].r - g.bytes[0].l - g.bytes[0].r) / 2 / 5
+  expect(near(pitch, 27, 0.2)).toBe(true)
+  for (const [i, b] of g.bytes.entries()) {
+    expect(b.t).toBeGreaterThanOrEqual(g.marks.b)
+    expect(b.l).toBeGreaterThanOrEqual(g.marks.l)
+    expect(b.r).toBeLessThanOrEqual(g.marks.r)
+    expect(b.w).toBeLessThanOrEqual(20)
+    if (i > 0) expect(b.l - g.bytes[i - 1].r).toBeGreaterThanOrEqual(4)
+  }
+}
+
+interface Top { card: Box; head: Box; close: Box; band: Box; saves: Box[]; tabs: Box; tab: Box[]; body: Box; cut: boolean[]; overflow: number }
+
+/** SAVED's top as drawn: the title line, the band with its two saves, the tabs, the list. */
+async function lookTop(html: string, w: number, h: number, shot: string | null): Promise<Top> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: w < 500, isMobile: w < 500 })
+  try {
+    const tab = await ctx.newPage()
+    await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+    await tab.setContent(page(html))
+    const out = await tab.evaluate(() => {
+      const box = (e: Element): Box => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height } }
+      const q = (s: string): Element => document.querySelector(s)!
+      const saves = [...document.querySelectorAll('.saved-band .saved-here')]
+      const tabs = [...document.querySelectorAll('.saved-tabs .saved-tab')]
+      const words = [...saves.map((b) => b.querySelector('.saved-here__words') as HTMLElement), ...(tabs as HTMLElement[])]
+      return {
+        card: box(q('.saved-card')), head: box(q('.survey-card__head')), close: box(q('.survey-card__head .modal-close')), band: box(q('.saved-band')), saves: saves.map(box),
+        tabs: box(q('.saved-tabs')), tab: tabs.map(box), body: box(q('.survey-card__body')),
+        cut: words.map((e) => e.scrollWidth > e.clientWidth + 1),
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }
+    })
+    if (shot) await tab.screenshot({ path: shot })
+    return out
+  } finally {
+    await ctx.close()
+  }
+}
 
 /** The narrow phones, and the breakpoint's last narrow width. */
 const NARROW: Array<[number, number]> = [[360, 800], [390, 844], [412, 915], [480, 900]]
@@ -178,15 +273,31 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
         expect(seen.plot).toBe(false)
         expect(seen.rowLine).not.toBe('')
         expect(seen.items.length).toBeGreaterThanOrEqual(name === 'renaming' ? 2 : 3)
-        const n = name === 'chunks' ? 2 : 1
+        // TARGET, GLYPH, VIEW on a chunk; GLYPH, VIEW on a place (owner, 2026-12-19).
+        const n = name === 'chunks' ? 3 : 2
+        if (name !== 'renaming') expect(seen.items.filter((it) => it.glyph).length).toBe(2)
         for (const it of seen.items) {
           const { row, acts } = it
           expect(acts).toHaveLength(n)
+          // A place's row: no shortened axes under its name (owner, 2026-12-19).
+          if (name !== 'chunks') expect(it.sub).toBe(false)
+          // The glyphs' strip, when the row has one, stands between the row and its actions, the row's width, square
+          // at both ends so the group still ends in the last action's cut.
+          const above = it.glyph ? it.glyph.strip : row
+          if (it.glyph) {
+            expect(near(it.glyph.strip.l, row.l)).toBe(true)
+            expect(near(it.glyph.strip.r, row.r)).toBe(true)
+            expect(it.glyph.strip.t - row.b).toBeGreaterThanOrEqual(1.5)
+            expect(it.glyph.strip.t - row.b).toBeLessThanOrEqual(2.5)
+            expect(near(it.glyph.strip.h, 56)).toBe(true)
+            expect(it.glyph.corners.replace(/\s/g, '')).toBe('0px/0px')
+            checkStrip(it.glyph)
+          }
           // One row, directly under the button: the same top, two pixels or less below it.
           for (const a of acts) {
             expect(near(a.t, acts[0].t)).toBe(true)
-            expect(a.t).toBeGreaterThanOrEqual(row.b - 0.5)
-            expect(a.t - row.b).toBeLessThanOrEqual(2.5)
+            expect(a.t).toBeGreaterThanOrEqual(above.b - 0.5)
+            expect(a.t - above.b).toBeLessThanOrEqual(2.5)
             // Short, and still a real touch target.
             expect(a.h).toBeGreaterThanOrEqual(32)
             expect(a.h).toBeLessThanOrEqual(36)
@@ -213,9 +324,13 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
           if (name === 'chunks') expect(it.nameCut).toBe(false)
         }
         // A clear gap between one group and the next, and every line (UNDO, rename) exactly a group's height.
-        const group = seen.items[0].acts[0].b - seen.items[0].row.t
+        const plain = seen.items.find((it) => !it.glyph)
+        const group = plain ? plain.acts[0].b - plain.row.t : seen.items[0].acts[0].b - seen.items[0].row.t - 58
+        expect(near(group, 100)).toBe(true)
         for (let i = 1; i < seen.lis.length; i++) expect(seen.lis[i].t - seen.lis[i - 1].b).toBeGreaterThanOrEqual(8)
-        for (const li of seen.lis) expect(near(li.h, group)).toBe(true)
+        // A group with glyphs is taller by exactly their strip and its 2px.
+        for (const li of seen.lis) expect(near(li.h, group) || near(li.h, group + 58)).toBe(true)
+        expect(seen.lis.filter((li) => near(li.h, group + 58)).length).toBe(seen.items.filter((it) => it.glyph).length)
         expect(seen.others.length).toBeGreaterThanOrEqual(1)
       }
     }, 60_000)
@@ -227,18 +342,108 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
         const seen = await look(html, w, h, SHOTS && `${SHOTS}-${name}-${w}x${h}.png`)
         expect(seen.overflow).toBeLessThanOrEqual(0)
         expect(seen.plot).toBe(false)
+        expect(seen.items.filter((it) => it.glyph).length).toBe(2)
         for (const it of seen.items) {
           expect(near(it.row.h, 64)).toBe(true)
-          expect(it.acts).toHaveLength(name === 'chunks' ? 2 : 1)
-          for (const a of it.acts) {
+          expect(it.acts).toHaveLength(name === 'chunks' ? 3 : 2)
+          // A place's row: no shortened axes under its name (owner, 2026-12-19).
+          if (name !== 'chunks') expect(it.sub).toBe(false)
+          for (const [i, a] of it.acts.entries()) {
             expect(near(a.w, 44)).toBe(true)
             expect(near(a.h, 64)).toBe(true)
             expect(near(a.t, it.row.t)).toBe(true)
-            expect(a.l).toBeGreaterThan(it.row.r)
+            expect(a.l).toBeGreaterThan(i === 0 ? it.row.r : it.acts[i - 1].r)
+          }
+          // The glyphs' strip under the row and its actions, 2px below, from the row's left to the last action's right.
+          if (it.glyph) {
+            expect(near(it.glyph.strip.l, it.row.l)).toBe(true)
+            expect(near(it.glyph.strip.r, it.acts[it.acts.length - 1].r)).toBe(true)
+            expect(near(it.glyph.strip.t - it.row.b, 2)).toBe(true)
+            expect(near(it.glyph.strip.h, 56)).toBe(true)
+            checkStrip(it.glyph)
           }
         }
-        for (const li of seen.lis) expect(near(li.h, 64)).toBe(true)
+        for (const li of seen.lis) expect(near(li.h, 64) || near(li.h, 122)).toBe(true)
       }
     }, 60_000)
   }
+
+  // The owner's list of 2026-12-19: "the buttons and tabs in a quad layout just doesn't work in my brain ... make
+  // space in the top of this modal for the save buttons so they don't confuse my brain being right next to the tabs".
+  for (const [w, h] of [[1440, 900], [390, 844], [360, 740]] as const) {
+    it(`${w}x${h}: the saves in a band of their own at the top, the tabs apart under it, nothing overlapping or cut`, async () => {
+      for (const [name, html] of [['chunks', chunks], ['places', places]] as const) {
+        const t = await lookTop(html, w, h, SHOTS && `${SHOTS}-top-${name}-${w}x${h}.png`)
+        expect(t.overflow).toBeLessThanOrEqual(0)
+        // Top to bottom: the title line with the shared close, the band, a clear gap, the tabs, the list.
+        expect(t.close.r).toBeLessThanOrEqual(t.card.r)
+        expect(t.close.b).toBeLessThanOrEqual(t.band.t + 0.5)
+        expect(t.band.t).toBeGreaterThanOrEqual(t.head.b - 0.5)
+        expect(t.tabs.t - t.band.b).toBeGreaterThanOrEqual(12)
+        expect(t.body.t).toBeGreaterThanOrEqual(t.tabs.b - 0.5)
+        expect(t.body.h).toBeGreaterThan(200)
+        // The band runs edge to edge of the sheet; the two saves, half each, sit inside it with room all round.
+        expect(near(t.band.l, t.card.l, 1.5)).toBe(true)
+        expect(near(t.band.r, t.card.r, 1.5)).toBe(true)
+        expect(t.saves).toHaveLength(2)
+        for (const b of t.saves) {
+          expect(near(b.h, 48)).toBe(true)
+          expect(b.t - t.band.t).toBeGreaterThanOrEqual(10)
+          expect(t.band.b - b.b).toBeGreaterThanOrEqual(10)
+          expect(b.l).toBeGreaterThanOrEqual(t.band.l + 12)
+          expect(b.r).toBeLessThanOrEqual(t.band.r - 12)
+        }
+        expect(near(t.saves[0].w, t.saves[1].w)).toBe(true)
+        expect(t.saves[1].l).toBeGreaterThan(t.saves[0].r)
+        // The tabs are not a second pair of blocks under the first: both at the left, as wide as their words, never
+        // lined up under the saves.
+        expect(t.tab).toHaveLength(2)
+        for (const b of t.tab) {
+          expect(near(b.h, 44)).toBe(true)
+          expect(b.t).toBeGreaterThanOrEqual(t.band.b + 12)
+          expect(b.w).toBeLessThan(t.saves[0].w - 20)
+        }
+        expect(t.tab[1].l).toBeGreaterThanOrEqual(t.tab[0].r)
+        expect(t.tab[1].r).toBeLessThan(t.saves[1].l + t.saves[1].w / 2)
+        expect(near(t.tab[1].l, t.saves[1].l, 12)).toBe(false)
+        // Every word whole.
+        expect(t.cut).toEqual([false, false, false, false])
+      }
+    }, 60_000)
+  }
+
+  it('the picture GLYPH\'s download makes: a 1600 by 900 PNG, drawn by the app\'s own code in a real browser', async () => {
+    // lib/glyphCard.ts as the app ships it, bundled for the page; the wordmark from public/logo.png. Nothing is fetched.
+    const out = await build({ entryPoints: [fileURLToPath(new URL('../../lib/glyphCard.ts', import.meta.url))], bundle: true, write: false, format: 'iife', globalName: 'card', target: 'es2022', logLevel: 'silent' })
+    const logo = `data:image/png;base64,${readFileSync(fileURLToPath(new URL('../../../public/logo.png', import.meta.url))).toString('base64')}`
+    const ctx = await browser!.newContext({ viewport: { width: 800, height: 600 } })
+    try {
+      const tab = await ctx.newPage()
+      await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+      await tab.setContent('<!doctype html><html><body></body></html>')
+      await tab.addScriptTag({ content: out.outputFiles[0].text })
+      const seen = await tab.evaluate(async ({ id, src }) => {
+        const api = (window as unknown as { card: typeof import('../../lib/glyphCard') }).card
+        const img = new Image()
+        await new Promise((done, fail) => { img.onload = done; img.onerror = fail; img.src = src })
+        const c = document.createElement('canvas')
+        c.width = api.CARD_W
+        c.height = api.CARD_H
+        const g = c.getContext('2d')!
+        api.drawGlyphCard(g, id, img)
+        const lit = (x: number, y: number, w: number, h: number): number => { const d = g.getImageData(x, y, w, h).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 600) n++; return n }
+        // White ink where each thing stands: the wordmark, glyphbyte.dev, the glyphs, the bytes, the link; none in the margin.
+        return { url: c.toDataURL('image/png'), logo: lit(96, 92, 430, 60), site: lit(1150, 100, 360, 50), glyphs: lit(200, 280, 1200, 180), bytes: lit(200, 520, 1200, 60), link: lit(400, 700, 800, 90), margin: lit(0, 0, 1600, 30) }
+      }, { id: sampleId, src: logo })
+      const png = Buffer.from(seen.url.split(',')[1], 'base64')
+      expect(png.subarray(1, 4).toString('latin1')).toBe('PNG')
+      expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([CARD_W, CARD_H])
+      expect([CARD_W, CARD_H]).toEqual([1600, 900])
+      for (const k of ['logo', 'site', 'glyphs', 'bytes', 'link'] as const) expect(seen[k]).toBeGreaterThan(400)
+      expect(seen.margin).toBe(0)
+      if (SHOTS) { mkdirSync(dirname(SHOTS), { recursive: true }); writeFileSync(`${dirname(SHOTS)}/${glyphCardName(sampleId)}`, png) }
+    } finally {
+      await ctx.close()
+    }
+  }, 60_000)
 })

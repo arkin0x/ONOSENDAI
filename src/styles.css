@@ -19686,7 +19686,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .mining__saved-label { flex: 1 1 auto; }
 
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
-.saved-card { width: min(460px, 100%); }
+/* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
+.saved-card { width: min(504px, 100%); }
 /* SAVED keeps one height whatever is in it (a tab switched, a row saved), so its top never moves. */
 .saved-card:has(.saved-top) { height: min(600px, 100%); }
 .saved-back {
@@ -19835,9 +19836,22 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .saved-act--wide { grid-column: 1 / -1; }
 .saved-act--remove { --cham-line: rgba(255, 92, 92, 0.6); color: #ff9a9a; }
 
-/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx): SAVE THIS CHUNK | SAVE THIS COORD, half each, then
-   CHUNKS | PLACES. Fixed heights, so switching tabs or saving never moves the sheet's top. */
-.saved-top { display: flex; flex-direction: column; gap: 8px; flex: none; padding-top: 10px; }
+/* SAVED's top (terrain/SavedChunks.tsx, SavedPlaces.tsx), two things that read as two (owner, 2026-12-19: "the buttons
+   and tabs in a quad layout just doesn't work in my brain ... make space in the top of this modal for the save buttons
+   so they don't confuse my brain being right next to the tabs"):
+     - the band: SAVE THIS CHUNK | SAVE THIS COORD, half each, gold blocks in a dark strip that runs edge to edge of
+       the sheet and closes with a line;
+     - clear of it, the tabs: CHUNKS and PLACES as words on a rule at the left, the lit one underlined in gold, standing
+       on the list they switch. Never a second pair of blocks under the first.
+   Fixed heights, so switching tabs or saving never moves the sheet's top. */
+.saved-top { display: flex; flex-direction: column; flex: none; }
+.saved-band {
+  margin: 0 -16px;
+  padding: 12px 16px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.24));
+  border-bottom: 1px solid rgba(211, 154, 60, 0.4);
+  box-shadow: inset 0 8px 12px -10px rgba(0, 0, 0, 0.9);
+}
 .saved-heres { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .saved-here {
   --cham-cut: 8px;
@@ -19865,25 +19879,75 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .saved-here__flare { position: absolute; inset: 0; pointer-events: none; box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); animation: saved-flare 520ms ease-out forwards; }
 @keyframes saved-flare { from { box-shadow: 0 0 0 0 rgba(255, 207, 74, 0.8); background: rgba(255, 207, 74, 0.25); } to { box-shadow: 0 0 0 10px rgba(255, 207, 74, 0); background: rgba(255, 207, 74, 0); } }
 @media (prefers-reduced-motion: reduce) { .saved-here__flare { display: none; } }
-.saved-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.saved-tabs { display: flex; align-items: flex-end; gap: 2px; margin-top: 14px; border-bottom: 1px solid var(--sv-rule); }
 .saved-tab {
   height: 44px;
+  min-width: 104px;
+  margin-bottom: -1px;
+  padding: 0 14px;
   font: inherit;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.18em;
+  text-align: left;
+  white-space: nowrap;
   color: var(--sv-dim);
-  background: rgba(0, 0, 0, 0.2);
+  background: none;
   border: 0;
-  border-bottom: 2px solid rgba(211, 154, 60, 0.25);
+  border-bottom: 2px solid transparent;
   cursor: pointer;
 }
-.saved-tab.is-on { color: var(--sv-gold); background: rgba(255, 207, 74, 0.08); border-bottom-color: var(--sv-gold); }
+.saved-tab:hover, .saved-tab:focus-visible { color: var(--sv-ink); outline: none; }
+.saved-tab.is-on { color: var(--sv-gold); background: linear-gradient(180deg, rgba(255, 207, 74, 0), rgba(255, 207, 74, 0.1)); border-bottom-color: var(--sv-gold); }
 /* A row with its actions on the right, each a 44px column of the row's height: TARGET and VIEW for a chunk, VIEW for a
    place (PLOT gone, owner, 2026-12-06). */
 .saved-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 6px; }
 .saved-acts { display: grid; grid-template-columns: 44px; gap: 4px; align-items: center; }
 .saved-acts--two { grid-template-columns: 44px 44px; }
+.saved-acts--three { grid-template-columns: 44px 44px 44px; }
+/* GLYPH while its cairn is being found or made: the mark breathes, nothing moves. */
+.saved-act.is-busy > svg { animation: saved-busy 900ms ease-in-out infinite alternate; }
+@keyframes saved-busy { from { opacity: 1; } to { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .saved-act.is-busy > svg { animation: none; opacity: 0.5; } }
+/* A place's row: its name and when it was saved, two lines (the shortened axes are gone, owner, 2026-12-19). */
+.saved-row--place .saved-row__text { gap: 5px; }
+/* The glyphs of a row that has a cairn (terrain/SavedGlyph.tsx): a strip under the row and its actions, the full
+   width, one piece with them: six glyphs as a GlyphByte row, each one's byte under it, LOCAL, and the picture to
+   download at the right. One fixed height. White glyphs, as everywhere (hud/ui/Glyph.tsx). */
+.saved-glyph {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  margin-top: -4px;
+  padding: 0 6px 0 12px;
+  color: #fff;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.16));
+  --chamfer: 8px;
+  --chamfer-tl: 0px;
+  --border-c: rgba(211, 154, 60, 0.28);
+}
+.saved-glyph__row { position: relative; flex: none; display: flex; flex-direction: column; gap: 3px; }
+.saved-glyph__bytes { position: relative; display: block; height: 11px; }
+.saved-glyph__bytes code { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; line-height: 11px; letter-spacing: 0.04em; color: var(--sv-ink); }
+.saved-glyph__local { flex: none; padding: 2px 4px; letter-spacing: 0.1em; color: var(--sv-dim); border-color: rgba(244, 230, 204, 0.4); }
+.saved-glyph__save {
+  --cham-cut: 7px;
+  --cham-line: rgba(211, 154, 60, 0.55);
+  --cham-fill: #160f08;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  padding: 0;
+  color: var(--sv-ink);
+  cursor: pointer;
+}
+.saved-glyph__save:hover, .saved-glyph__save:focus-visible { --cham-line: var(--sv-gold); color: var(--sv-gold); outline: none; }
+.saved-glyph__save:disabled { opacity: 0.5; cursor: default; }
 .saved-act--row { flex-direction: column; gap: 2px; width: 44px; height: 64px; padding: 0; font-size: 8px; letter-spacing: 0.08em; }
 .saved-act__word { line-height: 1; }
 /* REMOVE first, a gap, the name, then keep and cancel: the trash is never beside cancel (review of #1095). */
@@ -19910,6 +19974,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .saved-item .saved-row__date { display: none; }
   .saved-acts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .saved-acts--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .saved-acts--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* The glyphs between the row and its actions, so the group still ends in the last action's cut. */
+  .saved-item > .saved-row { grid-row: 1; }
+  .saved-item > .saved-glyph { grid-row: 2; margin-top: 0; gap: 8px; padding: 0 4px 0 8px; --chamfer-br: 0px; }
+  .saved-item.has-glyph > .saved-acts { grid-row: 3; }
   .saved-acts .saved-act--row { flex-direction: row; gap: 6px; width: auto; height: 34px; font-size: 9.5px; letter-spacing: 0.1em; --chamfer-tl: 0px; --chamfer-br: 0px; }
   .saved-acts .saved-act--row:last-child { --chamfer-br: 8px; }
   /* The row's own line, so the group reads as one piece; a lit TARGET keeps its gold. */

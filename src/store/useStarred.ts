@@ -19,7 +19,7 @@
  */
 
 import { create } from 'zustand'
-import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, removePlace, unionPlaces, type StarredPlace, type StarSpot } from '../lib/starred'
+import { addPlace, cleanNickname, cleanPlaces, isStarred, legacyPlaces, removePlace, unionPlaces, withGlyph, type StarredPlace, type StarSpot } from '../lib/starred'
 import { personalList } from './personalLists'
 import type { RecentView } from '../lib/viewAt'
 import { UNDO_MS } from './starredChunks'
@@ -36,6 +36,8 @@ interface StarredState {
   toggle: (spot: StarSpot, scaleExp?: number) => 'added' | 'removed'
   /** Give a place a nickname, cleaned (cleanNickname); an empty one takes the nickname away. */
   rename: (entry: PlaceRef, typed: string) => void
+  /** Keep a place's cairn with it: the cairn's event id (lib/starred.ts `glyph`); null takes it away. */
+  setGlyph: (entry: PlaceRef, id: string | null) => void
   /** The place just taken off with UNDO offered (`removeUndoable`), until `until` (ms); null when there is none. */
   removed: { place: StarredPlace; until: number } | null
   /** Take a place off the list and keep it for UNDO for UNDO_MS. Returns whether one was taken. */
@@ -64,7 +66,9 @@ export const useStarred = create<StarredState>((set, get) => {
     add: (spot, scaleExp) => {
       const place: StarredPlace = { input: spot.input, label: spot.label, plane: spot.plane, at: Date.now() }
       if (scaleExp !== undefined) place.scaleExp = scaleExp
-      commit(addPlace(get().places, place))
+      // A place's cairn is the place's, whenever it was starred: starred again, it keeps the one it had.
+      const had = find(get().places, place)?.glyph
+      commit(addPlace(get().places, had ? withGlyph(place, had) : place))
     },
     remove: (entry) => {
       commit(removePlace(get().places, entry))
@@ -83,6 +87,13 @@ export const useStarred = create<StarredState>((set, get) => {
         const { nickname: _old, ...rest } = p
         return nickname ? { ...rest, nickname } : rest
       }))
+    },
+    setGlyph: (entry, id) => {
+      const had = find(get().places, entry)
+      if (!had) return
+      const next = withGlyph(had, id)
+      if (next.glyph === had.glyph) return
+      commit(get().places.map((p) => (p === had ? next : p)))
     },
     removed: null,
     removeUndoable: (entry, now = Date.now()) => {

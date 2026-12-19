@@ -10,9 +10,11 @@
  * small buffer and lays it over the scene, as the nebula's cloud is.
  *
  * The view is the window the nebula follows (useViewWindow NEBULA_FOLLOW_MS):
- * the cell at its middle is the engine's `at`, and 19 cells its width. Past
- * the zoom where even a legend is under a quarter of the view (2^13) there is
- * nothing to draw and nothing is asked.
+ * the cell at its middle is the engine's `at`, and 19 cells its width; sprites
+ * are looked for up to SPRITES_RANGE_CELLS from it, and fade in and out, by
+ * distance and by time, never at once. Past the zoom where even a legend is
+ * under a quarter of the view (2^13) there is nothing to draw and nothing is
+ * asked.
  *
  * Off (the switch, an Earth or hyperspace view, Cyberspace TV) this is not
  * mounted: no frame callback, no buffer, nothing asked of the engine.
@@ -39,7 +41,7 @@ import { reducedMotionNow } from '../lib/reducedMotion'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
-import { CLASS_MAX, familyOf, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
+import { CLASS_MAX, classReach, familyOf, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
@@ -52,6 +54,23 @@ import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_
 
 /** The closest zoom at which nothing is drawn: a view of 19 cells of 2^13 is wider than four times a legend's range (§10). */
 export const SPRITES_MAX_SCALE = CLASS_MAX - 3
+
+/**
+ * How far off sprites are seen, in render cells from the middle of the view: three chunks at the closest zoom
+ * (arkinox, 2026-12-19: "be seen from a few chunks away"). Each class is looked for out to four times its own
+ * range, or SPRITES_NEAR_GIBSONS if that is further, and no further than this (lib/sprites classReach); and each
+ * goes out with distance toward the end of its own reach (spriteField rangeFade). It was half the view's 19 cells,
+ * under a third of a chunk, where a sprite came in at full light.
+ */
+export const SPRITES_RANGE_CELLS = 96
+/**
+ * Every sprite within this many gibsons of the middle of the view is looked for, whatever its class and whatever the
+ * zoom, while that is at least three of the view's cells (zooms 2^0 to 2^5): three chunks. With sprites as rare as
+ * they are (arkinox, 2026-12-19: about one to 7.5 chunks of ordinary ground), the one a few chunks off is the one
+ * there is to see, and §10's rule alone (a class under a quarter of the view is not drawn) hid every homebody from
+ * zoom 2^1 out. Far and small it is one faint glow (spriteField SMALL_BODY).
+ */
+export const SPRITES_NEAR_GIBSONS = 96
 
 const AXIS = { x: 0, y: 1, z: 2 } as const
 
@@ -73,7 +92,7 @@ export function spriteView(anchor: Position, scaleExp: number, axes: ViewAxes, r
   if (at.x < 0n) at.x = 0n
   if (at.y < 0n) at.y = 0n
   if (at.z < 0n) at.z = 0n
-  return { at, plane, width: viewWidth(scaleExp) }
+  return { at, plane, width: viewWidth(scaleExp), range: SPRITES_RANGE_CELLS * 2 ** scaleExp, near: SPRITES_NEAR_GIBSONS }
 }
 
 /** What the browser checks read and set, in development only. */
@@ -84,14 +103,14 @@ interface SpritesHook {
   tails: boolean
   /** The buffer in use, so a check can time its draw alone. */
   rig: SpriteRig | null
-  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; simMs: number; frames: number; direct: boolean }
+  stats: { state: string; count: number; sprites: number; lights: number; instances: number; tails: number; streaks: number; fading: number; simMs: number; frames: number; direct: boolean }
 }
 
 let hook: SpritesHook | null = null
 function devHook(): SpritesHook | null {
   if (!import.meta.env.DEV || typeof window === 'undefined') return null
   if (!hook) {
-    hook = { source: null, tails: true, rig: null, stats: { state: '', count: 0, sprites: 0, lights: 0, instances: 0, tails: 0, streaks: 0, simMs: 0, frames: 0, direct: false } }
+    hook = { source: null, tails: true, rig: null, stats: { state: '', count: 0, sprites: 0, lights: 0, instances: 0, tails: 0, streaks: 0, fading: 0, simMs: 0, frames: 0, direct: false } }
     ;(window as unknown as { __sprites?: SpritesHook }).__sprites = hook
   }
   return hook
@@ -118,6 +137,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const type = useComposerBufferType()
   const lightsRef = useRef<Mesh>(null)
   const compositeRef = useRef<Mesh>(null)
+  const floorRef = useRef<Mesh>(null)
 
   const right = Number.isFinite(win.right) ? Math.round(win.right) : 0
   const up = Number.isFinite(win.up) ? Math.round(win.up) : 0
@@ -138,8 +158,12 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     seed: (geometry.getAttribute('aSeed') as InstancedBufferAttribute).array as Float32Array,
   }), [geometry])
   // The frame's view, rewritten in place.
-  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number }>(
-    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1 }), [])
+  const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(CLASS_MAX + 1) }), [])
+  // How far each class is looked for at this zoom: what its sprites fade out toward.
+  useLayoutEffect(() => {
+    for (let n = 0; n <= CLASS_MAX; n++) fv.reach[n] = view ? classReach(n, view.width, view.range, view.near) : 0
+  }, [fv, view])
   const last = useRef<number | null>(null)
   // The engine's list the offer was last checked against (hud/spriteOffer.ts spritesListed).
   const listed = useRef<unknown>(null)
@@ -152,6 +176,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     count: () => geometry.instanceCount,
     head: buffers.head,
     look: buffers.look,
+    tail: buffers.tail,
     matrix: () => lightsRef.current?.matrixWorld.elements ?? null,
     spriteOf: (k) => field.spriteOf(k),
     view: get,
@@ -166,6 +191,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
 
   useLayoutEffect(() => {
     lightsRef.current?.layers.set(rig.direct ? 0 : SPRITE_LAYER)
+    if (floorRef.current) floorRef.current.visible = false
   }, [rig])
 
   useFrame((state) => {
@@ -208,12 +234,12 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       g.aSeed.needsUpdate = true
       geometry.instanceCount = n
     }
-    drawSpriteBuffer(rig, state.gl, state.camera, mesh, composite, n, state.scene.fog as Fog | null)
+    drawSpriteBuffer(rig, state.gl, state.camera, mesh, composite, n, state.scene.fog as Fog | null, floorRef.current)
     if (dev) {
       const st = dev.stats
       st.state = frame ? frame.state : 'far'
       st.count = frame ? frame.count : 0
-      st.sprites = n > 0 ? field.sprites : 0; st.lights = n > 0 ? field.lights : 0; st.instances = n; st.tails = n > 0 ? field.tails : 0; st.streaks = n > 0 ? field.streaks : 0
+      st.sprites = n > 0 ? field.sprites : 0; st.lights = n > 0 ? field.lights : 0; st.instances = n; st.tails = n > 0 ? field.tails : 0; st.streaks = n > 0 ? field.streaks : 0; st.fading = n > 0 ? field.fading : 0
       st.direct = rig.direct
       dev.rig = rig
       st.frames++
@@ -229,6 +255,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
 
   return (
     <group position={[right, up, out]}>
+      {rig.floor && <mesh ref={floorRef} geometry={geometry} material={rig.floor} frustumCulled={false} renderOrder={SPRITE_ORDER - 0.01} visible={false} raycast={noRaycast} userData={AMBIENT} name="sprite-floor" />}
       <mesh ref={lightsRef} geometry={geometry} material={rig.lights} frustumCulled={false} renderOrder={SPRITE_ORDER} raycast={noRaycast} userData={AMBIENT} name="sprite-lights" />
       <mesh ref={compositeRef} geometry={QUAD} material={rig.composite} frustumCulled={false} renderOrder={SPRITE_ORDER} visible={false} raycast={noRaycast} onBeforeRender={onBeforeRender} name="sprite-composite" />
       {/* Never drawn, only raycast (R3F raycasts an object whatever its `visible`): the tap target of every light. */}

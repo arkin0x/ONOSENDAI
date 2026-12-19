@@ -12,7 +12,9 @@
  * into a streak along its way.
  *
  * Where the browser cannot draw into a float buffer (composerBufferType: older
- * iPads), there is no buffer: the lights are drawn straight into the frame.
+ * iPads), there is no buffer: the lights are drawn straight into the frame,
+ * over the page's own colour laid under them (an 8-bit frame cannot hold the
+ * nebula's bloom-blind alpha; SPRITE_FLOOR does what the nebula's floor does).
  *
  * No React and no store here.
  */
@@ -20,6 +22,7 @@
 import {
   Color,
   CustomBlending,
+  MaxEquation,
   DynamicDrawUsage,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
@@ -36,7 +39,7 @@ import {
   type TextureDataType,
   type WebGLRenderer,
 } from 'three'
-import { BLOOM_BLIND_ALPHA } from '../nebulaDraw'
+import { BLOOM_BLIND_ALPHA, pageFloor } from '../nebulaDraw'
 import { nebulaColour } from '../nebulaPuffs'
 import { MARK_ORDER } from '../shardFaces'
 
@@ -51,8 +54,13 @@ export const SPRITE_DIV = 2
 /** The budget (§10): sprites and lights drawn at once. */
 export const MAX_SPRITES = 48
 export const MAX_LIGHTS = 256
-/** Instances kept: every light, and one glow for each sprite drawn as one. */
-export const MAX_INSTANCES = MAX_LIGHTS + MAX_SPRITES
+/**
+ * Room past the budget for what is going out: a sprite the budget has swapped for another fades out as the other
+ * fades in, and a sprite changing between a flock and one glow is drawn as both while it does (spriteField FADE_S).
+ */
+export const FADE_ROOM = 96
+/** Instances kept: every light, one glow for each sprite drawn as one, and the room for fades. */
+export const MAX_INSTANCES = MAX_LIGHTS + MAX_SPRITES + FADE_ROOM
 
 /** A light's halo: its radius in rho, and the least and most it may be in cells (a homebody's light is never a speck, a legend's never a wash). */
 export const HALO = 0.42
@@ -83,18 +91,77 @@ export const STREAK_S = 0.6
 export const STREAK_MAX = 9
 
 /**
- * A light is a point: however near the camera it comes, its halo is never wider on screen than this share of the
- * view's size (the root of its width times its height), and it goes out over NEAR_FADE cells as it reaches the eye.
- * Without the first a sprite beside the camera is a wall of flat discs.
+ * Up close (arkinox, 2026-12-19: "when you get really close to a sprite, they kinda fade away and disappear instead
+ * of feeling like its close to you"). A light grows as you come to it, as anything does, until its halo is
+ * SOFT_KNEE_SHARE of the view's size (the root of its width times its height) in radius; nearer than that it keeps
+ * growing, but slower (softSize: the SOFT_POWER of how far past the knee it is, to SPREAD_MAX times the knee at
+ * most), and what grows is the halo, thinner as it spreads (HALO_THIN), round a core that stays tight (CORE_TIGHT)
+ * and brightens (CORE_LIFT, to CORE_LIFT_MAX). So a swarm beside the camera is stars in a wide soft glow, its lights
+ * apart, never a wall of flat discs, and never dimmer for being near.
+ *
+ * Only at the eye itself does a light go out, over PASS_FADE cells of depth: the camera passing through a sprite
+ * sees its halo open wide and soft, then it is behind you. (It was a hard cap at the knee and a fade from 0.6 cells
+ * out, which read as the sprite shrinking away as you reached it.)
  */
-export const MAX_SCREEN_SHARE = 0.018
-export const NEAR_FADE: readonly [number, number] = [0.15, 0.6]
+export const SOFT_KNEE_SHARE = 0.018
+export const SOFT_POWER = 0.7
+export const SPREAD_MAX = 10
+export const HALO_THIN = 0.5
+export const CORE_TIGHT = 0.6
+export const CORE_LIFT = 0.25
+export const CORE_LIFT_MAX = 2
+export const PASS_FADE: readonly [number, number] = [0.06, 0.3]
+/**
+ * Far off, a light's core is never narrower than this many pixels of the buffer (its width, as coreAt's): the core
+ * is a ninth of its halo across, so a light a few chunks away had a core a fraction of a texel wide, which a buffer
+ * of half the view's size mostly missed, and the swarm was not there to see (arkinox, 2026-12-19: "be seen from a
+ * few chunks away"). Wider than it would be, never dimmer: a far light is a small clear point.
+ */
+export const CORE_MIN_PX = 0.75
+/** ... and never wider than this share of its halo's radius. */
+export const CORE_MOST = 0.5
+
+/** A core's width as a share of its halo's radius, for a halo `radiusPx` pixels of the buffer in radius and a spread (the shaders'). */
+export function coreWidth(radiusPx: number, spread = 1): number {
+  return Math.min(CORE_MOST, Math.max(coreAt(spread).width, CORE_MIN_PX / Math.max(radiusPx, 1e-3)))
+}
+
+/** How a light is sized on screen: `spread` is its radius over the knee's (1 at and below it), `radius` in pixels. */
+export function softSize(px: number, kneePx: number): { radius: number; spread: number } {
+  const over = Math.max(1, px / kneePx)
+  const spread = Math.min(over ** SOFT_POWER, SPREAD_MAX)
+  return { radius: (px * spread) / over, spread }
+}
+
+/** A light's core for a spread: how much brighter, and its width as a share of the halo's radius (the fragment shader's). */
+export function coreAt(spread: number): { lift: number; width: number } {
+  const s = Math.max(1, spread)
+  return { lift: Math.min(CORE_LIFT_MAX, 1 + CORE_LIFT * (s - 1)), width: Math.sqrt(0.012 * s ** -CORE_TIGHT) }
+}
+
+/** A halo's light at its middle for a spread, as a share of an unspread one's. */
+export function haloAt(spread: number): number {
+  return Math.max(1, spread) ** -HALO_THIN
+}
+
+/** How much of a light shows at a depth in cells from the eye: all of it but at the eye itself. */
+export function passFade(depth: number): number {
+  const t = Math.min(1, Math.max(0, (depth - PASS_FADE[0]) / (PASS_FADE[1] - PASS_FADE[0])))
+  return t * t * (3 - 2 * t)
+}
 
 /** Under this the composite draws nothing: one step of an 8-bit screen, so the halo has no edge to see (0.003 showed one on a phone over black). */
 export const COMPOSITE_FLOOR = 0.0003
 /** Only a light's core is marked for the bloom: this alpha, where the composite is at least BLOOM_FROM. */
 export const BLOOM_MARK = 0.004
 export const BLOOM_FROM = 0.45
+/**
+ * The most light a texel of the buffer may hold and still be laid over the scene. A texel that is not a number, or
+ * past this, is not drawn at all (COMPOSITE_FRAGMENT): one such texel laid over the scene goes through the bloom's
+ * three levels and comes out as black squares a hundred pixels wide, cut out of the nebula (arkinox, 2026-12-19:
+ * "black squares punched out of the nebulas for just a frame"). 256 lights at their brightest are far under it.
+ */
+export const LIGHT_MOST = 4096
 
 /**
  * A crowded swarm's halos: each light's halo is this share of a lone light's, so the lights of a swarm of 21 that
@@ -157,13 +224,18 @@ export const SPRITE_VERTEX = /* glsl */ `
   uniform vec2 uFog;
   uniform float uHalfHeight;
   uniform float uMinPx;
-  uniform float uMaxPx;
+  uniform float uKneePx;
+  uniform float uCorePx;
   varying vec2 vCorner;
   varying float vLength;
   varying vec3 vColour;
   varying float vInvDepth;
   varying float vKind;
   varying float vHalo;
+  varying float vTight;
+  varying float vThin;
+  varying float vLift;
+  varying float vCore;
 
   void main() {
     vec4 mv = modelViewMatrix * vec4(aHead, 1.0);
@@ -178,9 +250,16 @@ export const SPRITE_VERTEX = /* glsl */ `
     float grow = max(1.0, uMinPx / max(px, 1e-4));
     radius *= grow;
     light /= sqrt(grow);
-    // Nor ever wider than a point of light may be, however near; and out as it reaches the eye.
-    radius *= min(1.0, uMaxPx / max(px, 1e-4));
-    light *= smoothstep(${NEAR_FADE[0].toFixed(2)}, ${NEAR_FADE[1].toFixed(2)}, depth);
+    // Up close it keeps growing, slower past the knee (softSize): the halo spreads, the core stays tight.
+    float over = max(1.0, px / max(uKneePx, 1e-3));
+    float spread = min(pow(over, ${SOFT_POWER.toFixed(2)}), ${SPREAD_MAX.toFixed(1)});
+    radius *= spread / over;
+    // The least a core may be across, as a share of this halo (CORE_MIN_PX), squared for the fragment's bell.
+    float shownPx = max(px * grow * spread / over, 1e-3);
+    float least = min(uCorePx / shownPx, ${CORE_MOST.toFixed(2)});
+    vCore = least * least;
+    // Out only at the eye itself, as the camera passes through.
+    light *= smoothstep(${PASS_FADE[0].toFixed(2)}, ${PASS_FADE[1].toFixed(2)}, depth);
 
     // The scene's fog, by straight-line distance: darker, never another colour.
     light *= 1.0 - smoothstep(uFog.x, uFog.y, length(mv.xyz));
@@ -201,6 +280,11 @@ export const SPRITE_VERTEX = /* glsl */ `
     vInvDepth = 1.0 / depth;
     vKind = kind;
     vHalo = aSeed.x;
+    // Up close (softSize): the core tighter in its wider halo and brighter, the halo thinner as it spreads. The same
+    // for every texel of a light, so worked out here, once a corner.
+    vTight = pow(spread, -${CORE_TIGHT.toFixed(1)});
+    vThin = pow(spread, -${HALO_THIN.toFixed(1)});
+    vLift = min(${CORE_LIFT_MAX.toFixed(1)}, 1.0 + ${CORE_LIFT.toFixed(2)} * (spread - 1.0));
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -208,46 +292,84 @@ export const SPRITE_VERTEX = /* glsl */ `
 export const SPRITE_FRAGMENT = /* glsl */ `
   uniform float uDirect;
   uniform float uScale;
+  #ifdef SPRITE_FLOOR
+  uniform vec3 uFloor;
+  uniform vec3 uFloorEdge;
+  uniform vec2 uResolution;
+  #endif
   varying vec2 vCorner;
   varying float vLength;
   varying vec3 vColour;
   varying float vInvDepth;
   varying float vKind;
   varying float vHalo;
+  varying float vTight;
+  varying float vThin;
+  varying float vLift;
+  varying float vCore;
+
+  vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(max(v, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
+  vec3 toLinear(vec3 v) { return mix(v / 12.92, pow((max(v, vec3(0.0)) + 0.055) / 1.055, vec3(2.4)), step(0.04045, v)); }
 
   void main() {
     // From the head, and from the line back to the tail end.
     float dh = length(vCorner);
     float cx = clamp(vCorner.x, 0.0, vLength);
     float dl = length(vec2(vCorner.x - cx, vCorner.y));
-    float t = vLength > 0.0 ? cx / vLength : 0.0;
+    // How far back along the tail, 0 to 1 and never a hair past it: a division need not be exact (a GPU may give
+    // x / x a little over 1), and what is left of the tail is raised to a power below, which has no answer under 0.
+    float t = clamp(cx / max(vLength, 1e-4), 0.0, 1.0);
+    float left = max(1.0 - t, 0.0);
     float edge = max(0.0, 1.0 - dl);
     if (edge <= 0.0) discard;
     float round = max(0.0, 1.0 - dh);
+    // Up close, from the vertex shader: the core's tightness, the halo's thinness, the core's lift.
+    float tight = vTight;
+    float thin = vThin;
+    float lift = vLift;
 
     float core = 0.0;   // lifted toward white
     float body = 0.0;   // the light's own colour
     if (vKind > 0.5) {
       // A sprite as one glow, drawn out along its way.
-      float fade = (1.0 - t) * (1.0 - t);
-      core = exp(-dh * dh / 0.018);
-      body = exp(-dl * dl / 0.03) * fade * 1.4 * edge + exp(-dh * 5.0) * 0.7 * round;
+      float fade = left * left;
+      core = exp(-dh * dh / max(0.018 * tight, vCore)) * lift;
+      body = exp(-dl * dl / 0.03) * fade * 1.4 * edge * thin + exp(-dh * 5.0) * 0.7 * round * thin;
     } else {
       // Ember: a tight core in a wide soft halo. The halo falls off as a glow does on a screen: steeply from the
       // core, then a long faint tail (a bell curve in linear light shows as a flat disc once the screen's curve is on it).
-      core = exp(-dh * dh / 0.012);
-      body = core * 0.6 + exp(-dh * 4.2) * 0.8 * round * vHalo;
+      core = exp(-dh * dh / max(0.012 * tight, vCore)) * lift;
+      body = core * 0.6 + exp(-dh * 4.2) * 0.8 * round * vHalo * thin;
       // A fast light's comet tail: thin, thinning back, and none at all until the light outruns its own halo.
       float gate = smoothstep(${TAIL_FROM.toFixed(2)}, ${TAIL_FULL.toFixed(2)}, vLength);
-      body += exp(-dl * dl / 0.012) * pow(1.0 - t, 1.6) * 0.5 * gate * edge;
+      body += exp(-dl * dl / (0.012 * tight)) * left * sqrt(left) * 0.5 * gate * edge;
     }
 
     vec3 lit = (vColour * body + mix(vColour, vec3(max(vColour.r, max(vColour.g, vColour.b))), 0.3) * core) * uScale;
+    // Light is never under nothing, and never without limit: whatever a driver makes of the sums above.
+    lit = clamp(lit, vec3(0.0), vec3(64.0));
+    float m = max(lit.r, max(lit.g, lit.b));
+    #ifdef SPRITE_FLOOR
+    // An 8-bit frame cannot hold the bloom-blind alpha: a halo's texel leaves it tagged and so opaque (worldBloom
+    // OpaqueTagged), and over the empty background that is the halo's faint light in place of the page behind the
+    // canvas, a dark disc round every light. So first, under the lights, the page's own colour is laid wherever a
+    // light will fall, by the larger of the two (MaxEquation), never added: over the nebula, which has lifted its
+    // own texels the same way (nebulaPuffs COMPOSITE_FRAGMENT uFloor), it changes nothing.
+    if (m < 1e-5) discard;
+    vec3 floorAt = uFloor;
+    if (any(notEqual(uFloor, uFloorEdge))) {
+      vec2 mid = uResolution * 0.5;
+      float f = clamp(length(gl_FragCoord.xy - mid) / max(length(mid), 1.0), 0.0, 1.0);
+      floorAt = toLinear(mix(toSrgb(uFloor), toSrgb(uFloorEdge), f));
+    }
+    gl_FragColor = vec4(floorAt, 0.0);
+    #else
     // In the buffer the alpha carries the light's depth (its light over its depth), as the nebula's; drawn straight
     // into the frame it is the nebula's bloom-blind alpha, and the bloom's mark on the core alone.
     gl_FragColor = vec4(lit, uDirect > 0.5
-      ? ${BLOOM_BLIND_ALPHA} + ${BLOOM_MARK} * step(${BLOOM_FROM.toFixed(2)}, max(lit.r, max(lit.g, lit.b)))
+      ? ${BLOOM_BLIND_ALPHA} + ${BLOOM_MARK} * step(${BLOOM_FROM.toFixed(2)}, m)
       : (lit.r + lit.g + lit.b) * vInvDepth);
+    #endif
   }
 `
 
@@ -266,11 +388,18 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uLevel;
   uniform float uOn;
   varying vec4 vProj;
+  // Not a number, or without end: read from the bits (every exponent bit set), which no compiler may reason away.
+  // A comparison written to fail for such a value can be folded to "always passes" by a compiler that takes it that
+  // floats are always numbers (ANGLE over D3D does), and isnan with it.
+  bool unsound(float v) { return (floatBitsToUint(v) & 0x7f800000u) == 0x7f800000u; }
   void main() {
     if (uOn < 0.5) discard;
     vec4 c = texture2D(uSprites, gl_FragCoord.xy / uResolution);
     float m = max(c.r, max(c.g, c.b));
-    if (m < ${COMPOSITE_FLOOR} || c.a <= 0.0) discard;
+    // Drawn only where the buffer holds light, and a number: a texel that is not one never reaches the scene or
+    // its bloom (LIGHT_MOST). Each channel by its bits, since the larger of a number and none may be the number.
+    if (unsound(c.r) || unsound(c.g) || unsound(c.b) || unsound(c.a)) discard;
+    if (m < ${COMPOSITE_FLOOR} || m >= ${LIGHT_MOST.toFixed(1)} || c.a <= 0.0 || c.a >= 1e6) discard;
     // The lights' own depth, their light over their depth: what stands in front of them hides them.
     float depth = (c.r + c.g + c.b) / c.a;
     float z = -vProj.x * depth + vProj.y;
@@ -316,7 +445,8 @@ export function spriteMaterial(): ShaderMaterial {
       uFog: { value: new Vector2(1e9, 2e9) },
       uHalfHeight: { value: 200 },
       uMinPx: { value: 1.6 },
-      uMaxPx: { value: 30 },
+      uKneePx: { value: 30 },
+      uCorePx: { value: CORE_MIN_PX },
       uDirect: { value: 0 },
       uScale: { value: 1 },
     },
@@ -332,6 +462,8 @@ export function spriteMaterial(): ShaderMaterial {
 export interface SpriteRig {
   /** No buffer: the lights are drawn straight into the frame. */
   direct: boolean
+  /** With no buffer in an 8-bit frame: the page's colour laid under the lights (SPRITE_FRAGMENT SPRITE_FLOOR). Null otherwise. */
+  floor: ShaderMaterial | null
   /** The buffer's type: half-float. */
   type: TextureDataType
   target: WebGLRenderTarget | null
@@ -357,6 +489,8 @@ export function newSpriteRig(type: TextureDataType, direct: boolean = spritesDir
     lights.uniforms.uDirect.value = 1
     // No shoulder to tame lights that overlap, so a little under: an 8-bit frame clips.
     lights.uniforms.uScale.value = 0.8
+    // The frame is twice the buffer's size each way.
+    lights.uniforms.uCorePx.value = CORE_MIN_PX * SPRITE_DIV
     lights.depthTest = true
   }
   const composite = new ShaderMaterial({
@@ -375,13 +509,27 @@ export function newSpriteRig(type: TextureDataType, direct: boolean = spritesDir
     ...additive,
     userData: { ambient: true },
   })
-  return { direct, type, target: null, lights, composite, size: new Vector2(), sized: 0, clear: new Color(), drawnFor: null }
+  let floor: ShaderMaterial | null = null
+  if (direct && type === UnsignedByteType) {
+    floor = spriteMaterial()
+    floor.defines = { SPRITE_FLOOR: 1 }
+    floor.uniforms.uDirect.value = 1
+    floor.uniforms.uScale.value = lights.uniforms.uScale.value
+    floor.uniforms.uCorePx.value = lights.uniforms.uCorePx.value
+    floor.uniforms.uFloor = { value: pageFloor.mid.clone() }
+    floor.uniforms.uFloorEdge = { value: pageFloor.edge.clone() }
+    floor.uniforms.uResolution = { value: new Vector2(1, 1) }
+    floor.depthTest = true
+    floor.blendEquation = MaxEquation
+  }
+  return { direct, floor, type, target: null, lights, composite, size: new Vector2(), sized: 0, clear: new Color(), drawnFor: null }
 }
 
 export function disposeSpriteRig(rig: SpriteRig): void {
   rig.target?.dispose()
   rig.target = null
   rig.lights.dispose()
+  rig.floor?.dispose()
   rig.composite.dispose()
   rig.drawnFor = null
 }
@@ -393,9 +541,14 @@ type Renderer = Pick<WebGLRenderer, 'getDrawingBufferSize' | 'getRenderTarget' |
  * With none to draw, nothing is drawn and the composite is hidden. Leaves the renderer as it found it; makes nothing
  * after the first frame but a buffer of a new size.
  */
-export function drawSpriteBuffer(rig: SpriteRig, gl: Renderer, camera: Camera, lights: Mesh, composite: Mesh, count: number, fog: Pick<Fog, 'near' | 'far'> | null): void {
+export function drawSpriteBuffer(rig: SpriteRig, gl: Renderer, camera: Camera, lights: Mesh, composite: Mesh, count: number, fog: Pick<Fog, 'near' | 'far'> | null, floor?: Mesh | null): void {
   const show = count > 0
   if (lights.material !== rig.lights) lights.material = rig.lights
+  if (floor) {
+    const on = show && rig.floor !== null
+    if (floor.visible !== on) floor.visible = on
+    if (rig.floor && floor.material !== rig.floor) floor.material = rig.floor
+  }
   if (rig.direct) {
     // Straight into the frame: the main pass draws the lights with everything else, behind what stands in front.
     if (composite.visible) composite.visible = false
@@ -415,9 +568,20 @@ export function drawSpriteBuffer(rig: SpriteRig, gl: Renderer, camera: Camera, l
   gl.getDrawingBufferSize(rig.size)
   if (rig.direct) {
     const half = rig.size.y / 2
-    if (lu.uHalfHeight.value !== half) {
+    if (lu.uHalfHeight.value !== half || rig.sized !== rig.size.x) {
       lu.uHalfHeight.value = half
-      lu.uMaxPx.value = MAX_SCREEN_SHARE * Math.sqrt(rig.size.x * rig.size.y)
+      lu.uKneePx.value = SOFT_KNEE_SHARE * Math.sqrt(rig.size.x * rig.size.y)
+      rig.sized = rig.size.x
+    }
+    if (rig.floor) {
+      // The same lights, sized and fogged the same, and the page's colour as the nebula's own floor has it now.
+      const f = rig.floor.uniforms
+      ;(f.uFog.value as Vector2).copy(fv)
+      f.uHalfHeight.value = lu.uHalfHeight.value
+      f.uKneePx.value = lu.uKneePx.value
+      ;(f.uResolution.value as Vector2).copy(rig.size)
+      ;(f.uFloor.value as Color).copy(pageFloor.mid)
+      ;(f.uFloorEdge.value as Color).copy(pageFloor.edge)
     }
     return
   }
@@ -430,7 +594,7 @@ export function drawSpriteBuffer(rig: SpriteRig, gl: Renderer, camera: Camera, l
   if (rig.target.width !== w || rig.target.height !== h) rig.target.setSize(w, h)
   if (lu.uHalfHeight.value !== h / 2 || rig.target.width !== rig.sized) {
     lu.uHalfHeight.value = h / 2
-    lu.uMaxPx.value = MAX_SCREEN_SHARE * Math.sqrt(w * h)
+    lu.uKneePx.value = SOFT_KNEE_SHARE * Math.sqrt(w * h)
     rig.sized = rig.target.width
   }
   const res = rig.composite.uniforms.uResolution.value as Vector2

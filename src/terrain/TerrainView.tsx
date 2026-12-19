@@ -33,7 +33,7 @@
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -122,6 +122,7 @@ import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { BagCodex } from './BagCodex'
+import { BagBadges, useBadgesUnseen } from '../hud/BadgesPanel'
 import { bagDragProps, escapeBagDrag, useBagDrag, useBagDragGuards, useLifted, type BagLoad } from './bagDrag'
 import { BagDragGhost } from './BagDragGhost'
 import { bagClosed, noteFilled, noteRefused, showTab, useBagOpen, type BagTab, type FillTab } from './bagOpen'
@@ -468,12 +469,15 @@ export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel
 
 /**
  * The CODEX (terrain/BagCodex.tsx; owner, 2026-12-14: "the codex lives as a tab in the Bag"; 2026-12-19: "the codex tab
- * should instead be a button up where the red line is drawn"), then the block settings few will need, the Crew and the
- * builder key, as icon tabs on the title line beside the ✕ (the plan's icon-only tabs, there rather than at the row's
- * end so the worded tabs keep their room): their words in the tooltip and the accessible name.
+ * should instead be a button up where the red line is drawn"), BADGES beside it (hud/BadgesPanel.tsx; owner, 2026-12-19:
+ * "badges should go in the bag modal as a badge icon button next to the codex button"), then the block settings few will
+ * need, the Crew and the builder key, as icon tabs on the title line beside the ✕ (the plan's icon-only tabs, there
+ * rather than at the row's end so the worded tabs keep their room): their words in the tooltip and the accessible name.
+ * BADGES carries a dot while a badge was earned that it has not shown yet.
  */
-export const BAG_ICON_TABS: ReadonlyArray<{ id: Extract<BagTab, 'codex' | 'crew' | 'advanced'>; word: string; title: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
+export const BAG_ICON_TABS: ReadonlyArray<{ id: Extract<BagTab, 'codex' | 'badges' | 'crew' | 'advanced'>; word: string; title: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
   { id: 'codex', word: 'CODEX', title: 'Codex: what you have found', Icon: BookOpen, Panel: BagCodex },
+  { id: 'badges', word: 'BADGES', title: 'Badges: your milestones', Icon: Award, Panel: BagBadges },
   { id: 'crew', word: 'CREW', title: 'Crew: who builds with you', Icon: Users, Panel: CrewPanel },
   { id: 'advanced', word: 'ADVANCED', title: 'Advanced: your builder key', Icon: SlidersHorizontal, Panel: ShareLine },
 ]
@@ -534,7 +538,7 @@ function chooseCompiler(slot?: number): void {
 }
 
 /**
- * The bag, open: the title line (BAG, CODEX, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
+ * The bag, open: the title line (BAG, CODEX, BADGES, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
  * first, right under them. The card keeps its height whichever tab is shown (styles.css), so nothing jumps. It opens on MINING, or
  * for an empty slot tapped on the tab last used to fill one, or from the menu on ITEMS or BLUEPRINTS
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
@@ -565,6 +569,8 @@ function BagCard(): JSX.Element {
     const top = useBagOpen.getState().scroll
     if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
   }, [])
+  // A badge earned that BADGES has not shown yet: a dot on its button (hud/BadgesPanel.tsx).
+  const badgesNew = useBadgesUnseen()
   const shown = BAG_TABS.find((t) => t.id === tab)
   const Panel = shown?.Panel ?? BAG_ICON_TABS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
@@ -574,11 +580,12 @@ function BagCard(): JSX.Element {
           <Backpack size={16} strokeWidth={2} aria-hidden />
           {/* BAG over its tabs, so MINING is not said twice (review of #1097). */}
           <h2>BAG</h2>
-          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex and settings">
+          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex, badges and settings">
             {BAG_ICON_TABS.map(({ id, word, title, Icon }) => (
               <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
                 <Icon size={15} strokeWidth={2} aria-hidden />
                 <span className="sr-only">{word}</span>
+                {id === 'badges' && badgesNew && <span className="notif__dot terrain-sheet__icondot" role="img" aria-label="New" />}
               </button>
             ))}
           </span>

@@ -47,8 +47,6 @@ export const REVEAL: Readonly<Record<RevealId, RevealAt>> = {
   // Your items: the menu opens on ITEMS (with the tour's own panel and Settings, the way out).
   menu: 'inventory',
   'panel.items': 'inventory',
-  // BADGES, the milestone ladder, comes in with ITEMS: what you are working towards beside what you hold.
-  'panel.badges': 'inventory',
   'panel.tutorial': 'inventory',
   'panel.view': 'inventory',
   // The workshop: CREATE is where shards are made.

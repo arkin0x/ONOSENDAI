@@ -638,10 +638,6 @@ export default function App(): JSX.Element {
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
                 {/* Unpublished work is not said in the /demo tour or on TV (quiet; owner item 24), nor in the tutorial above. */}
                 <ChainExplorer quiet={touring || tvOn} beside={<><NearbyChip /><PresenceChip /><NowPlayingChip /><FlareChip /><AuroraChip /></>} />
-                {/* NEXT, the milestone ladder's goal, right under the row (hud/NextChip.tsx; MILESTONE-LADDER-2026-12-11
-                    decision 9): above the notices, so a notice coming or going never moves it. It hides itself in BUILD,
-                    region mode, the /demo tour and a game. */}
-                <NextChip />
                 {/* What needs you, one notice at a time under the row, +N for the rest (hud/NoticeLine.tsx). */}
                 <NoticeLine />
               </>,
@@ -707,7 +703,15 @@ export default function App(): JSX.Element {
             </>,
           }} />
           {/* Under the last chip, or alone in the corner while they are away. */}
-          {foldOffered && <ChipFold phase={chipPhase} folded={chipsFolded} />}
+          {/* NEXT, the milestone ladder's goal, on the arrow's row, left of it, the arrow's size (hud/NextChip.tsx; owner,
+              2026-12-19: "I want the next chip to sit left of the fold chip"). It slides away with the chips when they
+              fold, and keeps its room, unseen, in BUILD, region mode and a game, so the arrow never moves for them. */}
+          {foldOffered && (
+            <div className="foldrow">
+              {chipPhase !== 'hidden' && <NextChip />}
+              <ChipFold phase={chipPhase} folded={chipsFolded} />
+            </div>
+          )}
           {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
               folded or not, where its coming and going moves nothing. */}
           <ShardOfferLine />

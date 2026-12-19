@@ -49,7 +49,9 @@ import { useTv } from '../../store/useTv'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
-const DRIFTER = '0000000000000000000000000000000000000000000000000000000000200000:3'
+// DECK-0011 §11's class-3 example: the drifter homebody in the cube of 8 at (312, 24, 0) in dataspace.
+const C3 = V.sprites[0]
+const DRIFTER: string = C3.id
 const offerOf = (id: string): SpriteOffer => { const s = spriteOfId(id)!; return { id, family: s.family, side: s.side, hardness: s.hardness, hue: s.hue } }
 const A = offerOf(DRIFTER)
 const B = offerOf(V.sprites[3].id)
@@ -277,7 +279,8 @@ describe('any other tap on the scene takes the offer away', () => {
 
 describe('the card', () => {
   const ctx = { wallMs: NOW_MS, clock: 970600, time, hash }
-  const you = { position: { x: 67n, y: 3n, z: 5n }, plane: 0 as const }
+  // The vectors' first sighting: a reader at (316, 28, 4), in the gibson the drifter is in at NOW_MS.
+  const you = { position: { x: 316n, y: 28n, z: 4n }, plane: 0 as const }
   const rowsOf = (all: Host[], cls: string): Record<string, string> => {
     const out: Record<string, string> = {}
     for (const dl of all.filter((h) => h.type === 'dl' && h.props.className === cls)) {
@@ -307,14 +310,14 @@ describe('the card', () => {
     expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({
       Kind: 'Drifter, class 3 homebody',
       Range: '8 gibsons wide, 1 cube',
-      Lights: '13, size 255 of 255',
+      Lights: '3, size 130 of 255',
       Color: 'Pale, from ordinary ground',
-      Home: '68, 4, 4',
-      Now: '67, 3, 5',
+      Home: '316, 28, 4',
+      Now: '316, 28, 4',
       Distance: '0 gibsons from you, in sight',
       Block: 'Gliding, following block 970,520',
       // Short, and the whole id is what a tap copies.
-      Id: '00000000…00200000:3',
+      Id: '00000000…0804d800:3',
     })
     const copy = m.all().filter((h) => String(h.props.className ?? '').includes('spritecard__copy'))
     expect(String(copy[0].props.title)).toContain(DRIFTER)
@@ -324,23 +327,23 @@ describe('the card', () => {
     expect(made.props.open).toBeUndefined()
     expect(textOf((made.children as Host[]).find((c) => c.type === 'summary')!)).toBe('HOW IT IS MADE')
     const words = textOf(made)
-    expect(words).toContain('rolled 366,982,669 and needed less than 536,870,912: a 1 in 8 chance')
-    expect(words).toContain('terrain K 9, which is hardness 1: ordinary ground')
+    expect(words).toContain('rolled 1,451,887 and needed less than 8,388,608: a 1 in 512 chance')
+    expect(words).toContain('terrain K 8, which is hardness 0: ordinary ground')
     expect(words).toContain('the plain odds and makes it pale')
     expect(words).toContain('Each Bitcoin block throws it a new target')
     expect(rowsOf(m.all(), 'spritecard__genome')).toEqual({
-      Genome: '15dfb60dd0…2263c7da',
-      Lights: '13',
-      Size: '255 of 255',
+      Genome: '0016276f6b…6fc9f518',
+      Lights: '3',
+      Size: '130 of 255',
       Hue: `${d.sprite.hue} of 255`,
-      Reach: '195 of 255',
+      Reach: '235 of 255',
       Seeks: 'hardness 0',
-      Season: '197 83 135 / 110 1794 1176 / 1 1 1',
-      Lineage: '166',
+      Season: '105 133 176 / 1392 2011 394 / 1 1 2',
+      Lineage: '8',
       Block: '970,520',
       Hash: `${hash(970520)!.slice(0, 6)}…${hash(970520)!.slice(-10)}`,
-      Target: [0, 1, 2].map((a) => 64 * (a === 0 ? 1 : 0) + Math.floor(d.step!.target[a] / 65536)).join(', '),
-      'Home now': [0, 1, 2].map((a) => 64 * (a === 0 ? 1 : 0) + Math.floor(d.home!.units[a] / 65536)).join(', '),
+      Target: [0, 1, 2].map((a) => C3.base[a] + Math.floor(d.step!.target[a] / 65536)).join(', '),
+      'Home now': [0, 1, 2].map((a) => C3.base[a] + Math.floor(d.home!.units[a] / 65536)).join(', '),
     })
     await m.unmount()
   })
@@ -370,7 +373,8 @@ describe('the card', () => {
     expect(views.map(textOf)).toEqual(['VIEW HOME', 'VIEW SPRITE'])
     ;(views[0].props.onClick as () => void)()
     ;(views[1].props.onClick as () => void)()
-    expect(viewed).toEqual([[{ x: 68n, y: 4n, z: 4n }, true], [{ x: 67n, y: 3n, z: 5n }, false]])
+    expect(viewed).toEqual([[{ x: 316n, y: 28n, z: 4n }, true], [{ x: 316n, y: 28n, z: 4n }, false]])
+    expect(viewed).toEqual([[d.middle, true], [d.now!.at, false]])
     ;(m.all().find((h) => h.props.className === 'modal-close')!.props.onClick as () => void)()
     ;(m.all().find((h) => h.props.role === 'dialog')!.props.onPointerDown as () => void)()
     expect(onClose).toHaveBeenCalledTimes(2)
@@ -388,20 +392,22 @@ describe('the card', () => {
   })
 
   it('how far, in words; and the zoom a VIEW opens at draws its class', () => {
-    const d = spriteDetail(DRIFTER, { position: { x: 76n, y: 3n, z: 5n }, plane: 0 }, ctx)!
+    // §11: (325, 28, 4) is past a homebody's sight.
+    const d = spriteDetail(DRIFTER, { position: { x: 325n, y: 28n, z: 4n }, plane: 0 }, ctx)!
     expect(awayWords(d, 0)).toBe('9 gibsons from you')
     expect(awayWords(d, 1)).toBe('In dataspace, the other plane')
-    expect(awayWords(spriteDetail(DRIFTER, { position: { x: 68n, y: 3n, z: 5n }, plane: 0 }, ctx)!, 0)).toBe('1 gibson from you, in sight')
+    expect(awayWords(spriteDetail(DRIFTER, { position: { x: 317n, y: 28n, z: 4n }, plane: 0 }, ctx)!, 0)).toBe('1 gibson from you, in sight')
     expect([3, 4, 8, 15].map(spriteViewScale)).toEqual([0, 1, 5, 12])
   })
 
   it('mounted in the app: nothing until a card is asked for, then the sprite by its id from the page\'s own blocks; Escape closes it', async () => {
-    useCyberspace.setState({ position: { x: 67n, y: 3n, z: 5n }, headPlane: 0 } as never)
+    useCyberspace.setState({ position: { x: 316n, y: 28n, z: 4n }, headPlane: 0 } as never)
     const m = await mount(createElement(SpriteModal))
     expect(m.all().length).toBe(0)
     openSpriteCard(DRIFTER)
     await settled()
-    expect(spriteDetailNow(DRIFTER, you)!.now!.units).toEqual([225841, 250981, 356649])
+    // §11: at 1791502986000 ms its centre is [264236, 283084, 283988].
+    expect(spriteDetailNow(DRIFTER, you)!.now!.units).toEqual([264236, 283084, 283988])
     expect(m.says('Gliding, following block 970,520')).toBe(true)
     expect(m.says('0 gibsons from you, in sight')).toBe(true)
     expect(topEscape()?.layer).toBe('modal')

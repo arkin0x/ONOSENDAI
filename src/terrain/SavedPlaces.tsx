@@ -150,8 +150,8 @@ function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredP
   const name = placeName(p)
   const url = placeGlyphUrl(p)
   const glyph = useGlyph(url)
-  // The cairn kept with the place; LOCAL while this device knows it is not on the canonical relay yet.
-  const local = !!p.glyph && glyph.known?.event.id === p.glyph && !glyph.known.published
+  // The cairn kept with the place; LOCAL unless this device holds that very event and knows the canonical relay has it.
+  const local = !!p.glyph && !(glyph.known?.event.id === p.glyph && glyph.known.published)
   return (
     <li className={`saved-item${p.glyph ? ' has-glyph' : ''}`}>
       <button type="button" className={`saved-row saved-row--place${here ? ' is-here' : ''}`} onClick={onRename} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>

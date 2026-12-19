@@ -19975,10 +19975,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .saved-acts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .saved-acts--two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .saved-acts--three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  /* The glyphs between the row and its actions, so the group still ends in the last action's cut. */
-  .saved-item > .saved-row { grid-row: 1; }
-  .saved-item > .saved-glyph { grid-row: 2; margin-top: 0; gap: 8px; padding: 0 4px 0 8px; --chamfer-br: 0px; }
-  .saved-item.has-glyph > .saved-acts { grid-row: 3; }
+  /* The glyphs last, under the actions, so no button moves under a finger when they arrive; the group's bottom-right
+     cut is then the strip's, and the last action is square. */
+  .saved-item > .saved-glyph { margin-top: 0; gap: 8px; padding: 0 4px 0 8px; }
+  .saved-item.has-glyph .saved-acts .saved-act--row:last-child { --chamfer-br: 0px; }
   .saved-acts .saved-act--row { flex-direction: row; gap: 6px; width: auto; height: 34px; font-size: 9.5px; letter-spacing: 0.1em; --chamfer-tl: 0px; --chamfer-br: 0px; }
   .saved-acts .saved-act--row:last-child { --chamfer-br: 8px; }
   /* The row's own line, so the group reads as one piece; a lit TARGET keeps its gold. */

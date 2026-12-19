@@ -99,28 +99,31 @@ describe('drawGlyphCard', () => {
 })
 
 describe('saveGlyphCard', () => {
-  function env(over: Partial<CardEnv> = {}): { env: CardEnv; followed: Array<[string, string | null]>; canvas: { width: number; height: number }; drawn: Call[] } {
+  function env(over: Partial<CardEnv> = {}): { env: CardEnv; followed: Array<[string, string | null]>; canvas: { width: number; height: number }; drawn: Call[]; sizes: number[][] } {
     const rec = recorder()
     const canvas = { width: 0, height: 0, getContext: () => rec.ctx }
     const followed: Array<[string, string | null]> = []
+    const sizes: number[][] = []
     const e: CardEnv = {
       canvas: () => canvas as unknown as HTMLCanvasElement,
       logo: async () => null,
       fonts: async () => {},
-      toBlob: async () => ({ size: 1 }) as unknown as Blob,
+      toBlob: async (c) => { sizes.push([c.width, c.height]); return ({ size: 1 }) as unknown as Blob },
       objectUrl: () => 'blob:card',
       revoke: vi.fn(),
       canDownload: () => true,
       follow: (href, name) => { followed.push([href, name]) },
       ...over,
     }
-    return { env: e, followed, canvas, drawn: rec.calls }
+    return { env: e, followed, canvas, drawn: rec.calls, sizes }
   }
 
   it('draws 1600 by 900 and downloads it as onosendai-glyph-<12 hex>.png', async () => {
     const w = env()
     expect(await saveGlyphCard(ID, w.env)).toBe('saved')
-    expect([w.canvas.width, w.canvas.height]).toEqual([1600, 900])
+    // Drawn at 1600 by 900, and the canvas let go (0 by 0) once the PNG is made.
+    expect(w.sizes).toEqual([[1600, 900]])
+    expect([w.canvas.width, w.canvas.height]).toEqual([0, 0])
     expect(w.drawn.some((c) => c.fn === 'fillText' && c.args[0] === 'onosendai.tech/G/50e4e5e0ec93')).toBe(true)
     expect(w.followed).toEqual([['blob:card', 'onosendai-glyph-50e4e5e0ec93.png']])
     expect(w.env.revoke).toHaveBeenCalledWith('blob:card')

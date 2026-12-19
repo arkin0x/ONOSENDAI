@@ -269,6 +269,9 @@ export async function saveGlyphCard(idHex: string, env: CardEnv = browser): Prom
     const [logo] = await Promise.all([env.logo(), env.fonts()])
     drawGlyphCard(ctx, idHex, logo)
     const blob = await env.toBlob(canvas)
+    // The canvas's pixels are let go at once (iOS Safari keeps a small budget of canvas memory).
+    canvas.width = 0
+    canvas.height = 0
     if (!blob) return 'failed'
     const url = env.objectUrl(blob)
     const download = env.canDownload()

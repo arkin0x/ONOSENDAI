@@ -175,7 +175,7 @@ function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number }
 }
 
 /** One of SAVED's actions: on a row, a 44px column, its icon over its word (on a phone, a short share of a row under it, its icon beside its word); in a chunk's view, half the row. */
-function Act({ icon: Icon, word, label, title, row, on, busy, disabled, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; busy?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
+function Act({ icon: Icon, word, label, title, row, on, toggle = true, busy, disabled, onPress }: { icon: LucideIcon; word: string; label: string; title: string; row?: boolean; on?: boolean; toggle?: boolean; busy?: boolean; disabled?: boolean; onPress: () => void }): JSX.Element {
   return (
     <button
       type="button"
@@ -183,7 +183,7 @@ function Act({ icon: Icon, word, label, title, row, on, busy, disabled, onPress 
       onClick={onPress}
       disabled={disabled}
       aria-busy={busy || undefined}
-      aria-pressed={on === undefined ? undefined : on}
+      aria-pressed={on === undefined || !toggle ? undefined : on}
       aria-label={label}
       title={title}
     >
@@ -205,9 +205,10 @@ export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; o
 /**
  * GLYPH, the framed mark: the place's cairn, found or made, its six glyphs then shown under the row
  * (terrain/SavedGlyph.tsx). Lit once there is one; pressed again it sends a cairn made in LOCAL once you are LIVE.
+ * Not a switch (nothing turns off), so it carries no pressed state: its label says which it is.
  */
 export function GlyphAct({ name, on, busy, disabled, onPress }: { name: string; on: boolean; busy: boolean; disabled: boolean; onPress: () => void }): JSX.Element {
-  return <Act icon={SquareAsterisk} word="GLYPH" row on={on} busy={busy} disabled={disabled} onPress={onPress} label={`${on ? 'Glyphs for' : 'Make glyphs for'} ${name}`} title="GLYPH: six glyphs that find this place again" />
+  return <Act icon={SquareAsterisk} word="GLYPH" row on={on} toggle={false} busy={busy} disabled={disabled} onPress={onPress} label={`${on ? 'Glyphs for' : 'Make glyphs for'} ${name}`} title="GLYPH: six glyphs that find this place again" />
 }
 
 function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; here: boolean; onOpen: () => void }): JSX.Element {

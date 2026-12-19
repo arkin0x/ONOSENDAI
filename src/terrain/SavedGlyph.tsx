@@ -27,9 +27,11 @@
  * and GLYPH on another device finds the same one on the relays by its link.
  *
  * THE STRIP under a row that has one: the six glyphs as a GlyphByte row,
- * each one's byte as hex under it, LOCAL while the canonical relay does not
- * hold it, and the download mark: the glyphs as a picture
- * (lib/glyphCard.ts). One fixed height.
+ * each one's byte as hex under it, LOCAL unless this device knows the
+ * canonical relay holds it, and the download mark: the glyphs as a picture
+ * (lib/glyphCard.ts), off while LOCAL, since the picture prints a /G/ link
+ * that would find nothing. One fixed height. The strip is the last piece of
+ * its group, under the row's actions, so no button moves when it arrives.
  */
 
 import { useEffect, useState } from 'react'
@@ -41,7 +43,7 @@ import { glyphCardBytes, glyphCardHex, saveGlyphCard } from '../lib/glyphCard'
 import { placePosition, type StarredPlace } from '../lib/starred'
 import { parseChunkKey } from '../lib/terrain/coords'
 import { chunkCentre } from '../lib/terrain/starredChunk'
-import { knownCairn, loadCairns, makeCairn, useCairns, type KnownCairn } from '../store/useCairns'
+import { knownCairn, loadCairns, makeCairn, recallCairn, useCairns, type KnownCairn } from '../store/useCairns'
 import { useStarred } from '../store/useStarred'
 import { BRIEF_TOAST_MS, useToast } from '../store/useToast'
 import { GlyphRow, glyphRowCentre } from '../hud/ui/Glyph'
@@ -75,10 +77,27 @@ export async function askGlyph(url: string): Promise<KnownCairn | null> {
   return kept
 }
 
-/** GLYPH on a saved place: its cairn, kept on the place's own record. */
+/**
+ * GLYPH on a saved place: its cairn, kept on the place's own record. A place
+ * that already names a cairn keeps that one, always: its glyphs are never
+ * replaced by another cairn's. When this device does not hold that event (the
+ * place came from another device, or the device's cairns were cleared) it is
+ * asked of the relays by its id, read only (store/useCairns.ts recallCairn);
+ * found, it is kept here and, if the canonical relay lacks it, sent there as
+ * it is. Not found, nothing is signed and the place keeps the id, whose first
+ * 6 bytes are its glyphs either way.
+ */
 export async function glyphPlace(p: Pick<StarredPlace, 'input' | 'plane'>): Promise<void> {
   const url = placeGlyphUrl(p)
   if (!url) return
+  loadCairns()
+  const stored = useStarred.getState().places.find((q) => q.input === p.input && q.plane === p.plane)?.glyph
+  if (stored) {
+    if (knownCairn(url)?.event.id !== stored && !(await recallCairn(url, stored))) return
+    // Held here now, the very event: sent as it is if the canonical relay lacks it. Never signed again.
+    await askGlyph(url)
+    return
+  }
   const k = await askGlyph(url)
   if (k) useStarred.getState().setGlyph(p, k.event.id)
 }
@@ -99,7 +118,7 @@ export function useGlyph(url: string | null): { known: KnownCairn | undefined; b
 
 const GLYPH_PX = 20
 
-/** The strip under a row: the cairn `id`'s six glyphs, their bytes, and the picture to download. `local`: not on the canonical relay yet. */
+/** The strip under a row: the cairn `id`'s six glyphs, their bytes, and the picture to download. `local`: not known to be on the canonical relay. */
 export function GlyphStrip({ id, local, name }: { id: string; local: boolean; name: string }): JSX.Element {
   const [saving, setSaving] = useState(false)
   const hex = glyphCardHex(id)
@@ -119,8 +138,9 @@ export function GlyphStrip({ id, local, name }: { id: string; local: boolean; na
           {glyphCardBytes(id).map((b, i) => <code key={i} style={{ left: `${glyphRowCentre(i, GLYPH_PX)}px` }}>{b}</code>)}
         </span>
       </span>
-      {local && <span className="tag tag--local saved-glyph__local" title="Kept on this device. GLYPH sends it once you are LIVE.">LOCAL</span>}
-      <button type="button" className="cham-btn saved-glyph__save" onClick={save} disabled={saving} aria-label={`Download a picture of the glyphs for ${name}`} title="Download a picture of these glyphs">
+      {local && <span className="tag tag--local saved-glyph__local" title="Not known to be on the relay. GLYPH checks, and sends it once you are LIVE.">LOCAL</span>}
+      {/* Off while LOCAL: the picture prints the /G/ link, which finds nothing until the cairn is on the relay. */}
+      <button type="button" className="cham-btn saved-glyph__save" onClick={save} disabled={saving || local} aria-label={`Download a picture of the glyphs for ${name}`} title={local ? 'The picture is ready once these glyphs are on the relay' : 'Download a picture of these glyphs'}>
         <Download size={16} strokeWidth={2.25} aria-hidden />
       </button>
     </div>

@@ -78,9 +78,13 @@ async function tap(m: Mounted, re: RegExp): Promise<void> {
 /** A cairn someone made before, signed by a key of its own. */
 const madeBefore = (url: string, atS: number): NostrEvent => finalizeEvent(cairnTemplate(url, atS), generateSecretKey()) as unknown as NostrEvent
 
-interface World { deps: Partial<CairnDeps>; live: { on: boolean }; published: NostrEvent[]; keys: number; findAny: ReturnType<typeof vi.fn>; publish: ReturnType<typeof vi.fn> }
-function world(opts: { live?: boolean; onRelays?: NostrEvent[]; publishOk?: boolean } = {}): World {
-  const w: World = { deps: {}, live: { on: opts.live ?? true }, published: [], keys: 0, findAny: vi.fn(), publish: vi.fn() }
+interface World { deps: Partial<CairnDeps>; live: { on: boolean }; published: NostrEvent[]; keys: number; findAny: ReturnType<typeof vi.fn>; findById: ReturnType<typeof vi.fn>; publish: ReturnType<typeof vi.fn> }
+function world(opts: { live?: boolean; onRelays?: NostrEvent[]; offCanonical?: boolean; publishOk?: boolean } = {}): World {
+  const w: World = { deps: {}, live: { on: opts.live ?? true }, published: [], keys: 0, findAny: vi.fn(), findById: vi.fn(), publish: vi.fn() }
+  w.findById = vi.fn(async (id: string) => {
+    const events = (opts.onRelays ?? []).filter((e) => e.id === id)
+    return { events, onCanonical: events.length > 0 && !opts.offCanonical }
+  })
   w.findAny = vi.fn(async (url: string) => {
     const events = (opts.onRelays ?? []).filter((e) => e.tags.some((t) => t[0] === 'r' && t[1] === url))
     return { events, onCanonical: events.map((e) => e.id) }
@@ -95,6 +99,7 @@ function world(opts: { live?: boolean; onRelays?: NostrEvent[]; publishOk?: bool
     live: () => w.live.on,
     newKey: () => { w.keys++; return generateSecretKey() },
     findAny: w.findAny as unknown as CairnDeps['findAny'],
+    findById: w.findById as unknown as CairnDeps['findById'],
     publish: w.publish as unknown as CairnDeps['publish'],
     now: () => 1_790_000_000_000,
     lookupMs: 25_000,
@@ -203,7 +208,8 @@ describe('a saved place\'s row', () => {
         const acts = under(item).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
         expect(acts.map((h) => textOf(h))).toEqual(['GLYPH', 'VIEW'])
         expect(label(acts[0])).toMatch(/^Make glyphs for /)
-        expect(acts[0].props['aria-pressed']).toBe(false)
+        // Not a switch: no pressed state, lit or not.
+        expect(acts[0].props['aria-pressed']).toBeUndefined()
       }
       expect(find(m, 'saved-glyph')).toEqual([])
     } finally { await m.unmount() }
@@ -242,7 +248,9 @@ describe('GLYPH on a saved place', () => {
       // GLYPH is lit, still left of VIEW; pressed again it asks nothing and changes nothing.
       const acts = under(find(m, 'has-glyph')[0]).filter((h) => h.type === 'button' && has(h, 'saved-act--row'))
       expect(acts.map(label)).toEqual(['Glyphs for Old rig', 'View Old rig'])
-      expect(acts[0].props['aria-pressed']).toBe(true)
+      expect(acts[0].props['aria-pressed']).toBeUndefined()
+      expect(has(acts[0], 'is-on')).toBe(true)
+      expect(save[0].props.disabled).toBe(false)
       await tap(m, /^Glyphs for Old rig$/)
       expect(w.findAny).toHaveBeenCalledTimes(1)
       expect(w.publish).not.toHaveBeenCalled()
@@ -289,14 +297,160 @@ describe('GLYPH on a saved place', () => {
       const id = useStarred.getState().places[0].glyph!
       expect(id).toMatch(/^[0-9a-f]{64}$/)
       expect(textOf(find(m, 'saved-glyph')[0])).toContain('LOCAL')
+      // While LOCAL the picture, which prints the /G/ link, is not offered: the link would find nothing.
+      const save = (): Host => under(find(m, 'saved-glyph')[0]).find((h) => h.type === 'button')!
+      expect(save().props.disabled).toBe(true)
       w.live.on = true
       await tap(m, /^Glyphs for Old rig$/)
       expect(w.published.map((e) => e.id)).toEqual([id])
       expect(w.keys).toBe(1)
       expect(useStarred.getState().places[0].glyph).toBe(id)
       expect(textOf(find(m, 'saved-glyph')[0])).not.toContain('LOCAL')
+      expect(save().props.disabled).toBe(false)
       expect(signer).not.toHaveBeenCalled()
     } finally { await m.unmount() }
+  })
+
+  // Review of #1359: a place that names a cairn keeps that cairn, whatever this device holds.
+  describe('a place that already names a cairn this device does not hold', () => {
+    /** The place Old rig, naming `ev` as its cairn, on a device that has never seen it. */
+    const naming = (ev: NostrEvent): void => { useStarred.getState().setGlyph(useStarred.getState().places[0], ev.id) }
+
+    it('shows its glyphs from the id alone, marked LOCAL, the picture off: nothing says it is on the relay', async () => {
+      twoPlaces()
+      const mine = madeBefore(placeGlyphUrl(useStarred.getState().places[0])!, 1_700_000_000)
+      naming(mine)
+      world()
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        const [strip] = find(m, 'saved-glyph')
+        expect(under(strip).filter((h) => h.type === 'code').map(textOf).join('')).toBe(mine.id.slice(0, 12))
+        expect(textOf(strip)).toContain('LOCAL')
+        expect(under(strip).find((h) => h.type === 'button')!.props.disabled).toBe(true)
+      } finally { await m.unmount() }
+    })
+
+    it('GLYPH finds that very event on the relays by its id, read only: nothing signed or sent, the place\'s id unchanged, LOCAL gone', async () => {
+      twoPlaces()
+      const url = placeGlyphUrl(useStarred.getState().places[0])!
+      const mine = madeBefore(url, 1_750_000_000)
+      // An older cairn for the same place is on the relays too: it must not take the place's glyphs over.
+      const older = madeBefore(url, 1_700_000_000)
+      naming(mine)
+      const w = world({ onRelays: [older, mine] })
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        await tap(m, /^Glyphs for Old rig$/)
+        expect(w.findById).toHaveBeenCalledWith(mine.id)
+        expect(w.findAny).not.toHaveBeenCalled()
+        expect(w.keys).toBe(0)
+        expect(w.publish).not.toHaveBeenCalled()
+        expect(signer).not.toHaveBeenCalled()
+        expect(useStarred.getState().places[0].glyph).toBe(mine.id)
+        expect(useCairns.getState().known[url]).toMatchObject({ event: { id: mine.id }, published: true })
+        const [strip] = find(m, 'saved-glyph')
+        expect(textOf(strip)).not.toContain('LOCAL')
+        expect(under(strip).find((h) => h.type === 'button')!.props.disabled).toBe(false)
+      } finally { await m.unmount() }
+    })
+
+    it('found on another relay but not the canonical one, it is sent there as it is', async () => {
+      twoPlaces()
+      const mine = madeBefore(placeGlyphUrl(useStarred.getState().places[0])!, 1_750_000_000)
+      naming(mine)
+      const w = world({ onRelays: [mine], offCanonical: true })
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        await tap(m, /^Glyphs for Old rig$/)
+        expect(w.keys).toBe(0)
+        expect(w.published.map((e) => e.id)).toEqual([mine.id])
+        expect(useStarred.getState().places[0].glyph).toBe(mine.id)
+        expect(textOf(find(m, 'saved-glyph')[0])).not.toContain('LOCAL')
+      } finally { await m.unmount() }
+    })
+
+    it('not on any relay: no new cairn is signed, the place keeps its id and its glyphs, still LOCAL', async () => {
+      twoPlaces()
+      const url = placeGlyphUrl(useStarred.getState().places[0])!
+      const mine = madeBefore(url, 1_750_000_000)
+      naming(mine)
+      // Another cairn for the same place is there; the stored one is not.
+      const w = world({ onRelays: [madeBefore(url, 1_700_000_000)] })
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        await tap(m, /^Glyphs for Old rig$/)
+        expect(w.findById).toHaveBeenCalledTimes(1)
+        expect(w.findAny).not.toHaveBeenCalled()
+        expect(w.keys).toBe(0)
+        expect(w.publish).not.toHaveBeenCalled()
+        expect(signer).not.toHaveBeenCalled()
+        expect(useStarred.getState().places[0].glyph).toBe(mine.id)
+        expect(useCairns.getState().known[url]).toBeUndefined()
+        const [strip] = find(m, 'saved-glyph')
+        expect(under(strip).filter((h) => h.type === 'code').map(textOf).join('')).toBe(mine.id.slice(0, 12))
+        expect(textOf(strip)).toContain('LOCAL')
+      } finally { await m.unmount() }
+    })
+
+    it('an event with that id that is not a cairn for this place, or whose signature does not hold, is not taken', async () => {
+      twoPlaces()
+      const url = placeGlyphUrl(useStarred.getState().places[0])!
+      const elsewhere = madeBefore('https://www.onosendai.tech/C/' + 'e'.repeat(64), 1_700_000_000)
+      const forged = { ...madeBefore(url, 1_700_000_000), sig: '00'.repeat(64) }
+      for (const ev of [elsewhere, forged]) {
+        resetCairns()
+        naming(ev)
+        const w = world({ onRelays: [ev] })
+        openSaved('places')
+        const m = await mount(createElement(SavedChunks))
+        try {
+          await tap(m, /^Glyphs for Old rig$/)
+          expect(useCairns.getState().known[url]).toBeUndefined()
+          expect(w.keys).toBe(0)
+          expect(w.publish).not.toHaveBeenCalled()
+          expect(useStarred.getState().places[0].glyph).toBe(ev.id)
+        } finally { await m.unmount(); closeSavedChunks() }
+      }
+    })
+
+    it('in LOCAL no relay is asked, and nothing changes', async () => {
+      twoPlaces()
+      const mine = madeBefore(placeGlyphUrl(useStarred.getState().places[0])!, 1_750_000_000)
+      naming(mine)
+      const w = world({ live: false })
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        await tap(m, /^Glyphs for Old rig$/)
+        expect(w.findById).not.toHaveBeenCalled()
+        expect(w.keys).toBe(0)
+        expect(useStarred.getState().places[0].glyph).toBe(mine.id)
+      } finally { await m.unmount() }
+    })
+
+    it('this device holds a different cairn for the place: the place\'s own is still the one shown and kept', async () => {
+      twoPlaces()
+      const url = placeGlyphUrl(useStarred.getState().places[0])!
+      const mine = madeBefore(url, 1_750_000_000)
+      const other = madeBefore(url, 1_700_000_000)
+      naming(mine)
+      const w = world({ onRelays: [other] })
+      useCairns.setState({ known: { [url]: { event: other, published: true } }, loaded: true })
+      openSaved('places')
+      const m = await mount(createElement(SavedChunks))
+      try {
+        await tap(m, /^Glyphs for Old rig$/)
+        expect(useStarred.getState().places[0].glyph).toBe(mine.id)
+        expect(w.keys).toBe(0)
+        expect(w.publish).not.toHaveBeenCalled()
+        expect(label(find(m, 'saved-glyph')[0])).toContain(mine.id.slice(0, 12))
+        expect(textOf(find(m, 'saved-glyph')[0])).toContain('LOCAL')
+      } finally { await m.unmount() }
+    })
   })
 
   it('a relay that will not take it: the glyphs are still the place\'s, marked LOCAL, and a toast says why; no row says it', async () => {
@@ -350,7 +504,8 @@ describe('a glyph for a saved chunk', () => {
       expect(signer).not.toHaveBeenCalled()
       const [strip] = find(m, 'saved-glyph')
       expect(under(strip).filter((h) => h.type === 'code').map(textOf).join('')).toBe(w.published[0].id.slice(0, 12))
-      expect(acts()[1].props['aria-pressed']).toBe(true)
+      expect(has(acts()[1], 'is-on')).toBe(true)
+      expect(acts()[1].props['aria-pressed']).toBeUndefined()
     } finally { await m.unmount() }
   })
 

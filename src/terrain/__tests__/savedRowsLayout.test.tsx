@@ -17,8 +17,8 @@
  * Playwright's Chromium is not installed (set PLAYWRIGHT_BROWSERS_PATH to where it is).
  *
  * Since the owner's list of 2026-12-19 (terrain/SavedGlyph.tsx): GLYPH stands left of VIEW (TARGET, GLYPH, VIEW on a
- * chunk; GLYPH, VIEW on a place); a row with a cairn carries its glyphs in a 56px strip (under the row and its actions
- * on a wide screen, between them on a phone), its bytes under its glyphs and the download mark at its right; a place's
+ * chunk; GLYPH, VIEW on a place); a row with a cairn carries its glyphs in a 56px strip, the last piece of its group
+ * (under the row and its actions, on a phone too, so no button moves when it arrives), its bytes under its glyphs and the download mark at its right; a place's
  * row has no shortened axes; and at 1440x900, 390x844 and 360x740 the saves stand in a band of their own over the tabs,
  * nothing overlapping. The picture the download makes is drawn here too, by lib/glyphCard.ts in the same browser, and
  * saved beside the pictures as a sample.
@@ -281,16 +281,18 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
           expect(acts).toHaveLength(n)
           // A place's row: no shortened axes under its name (owner, 2026-12-19).
           if (name !== 'chunks') expect(it.sub).toBe(false)
-          // The glyphs' strip, when the row has one, stands between the row and its actions, the row's width, square
-          // at both ends so the group still ends in the last action's cut.
-          const above = it.glyph ? it.glyph.strip : row
+          // The glyphs' strip, when the row has one, is the group's last piece, under the actions (which stand exactly
+          // where they stand without it, so no button moves when the strip arrives), the row's width, 2px below, and
+          // the group's bottom-right cut is its own.
+          const above = row
           if (it.glyph) {
+            const last = acts[acts.length - 1]
             expect(near(it.glyph.strip.l, row.l)).toBe(true)
             expect(near(it.glyph.strip.r, row.r)).toBe(true)
-            expect(it.glyph.strip.t - row.b).toBeGreaterThanOrEqual(1.5)
-            expect(it.glyph.strip.t - row.b).toBeLessThanOrEqual(2.5)
+            expect(it.glyph.strip.t - last.b).toBeGreaterThanOrEqual(1.5)
+            expect(it.glyph.strip.t - last.b).toBeLessThanOrEqual(2.5)
             expect(near(it.glyph.strip.h, 56)).toBe(true)
-            expect(it.glyph.corners.replace(/\s/g, '')).toBe('0px/0px')
+            expect(it.glyph.corners.replace(/\s/g, '')).toBe('0px/-')
             checkStrip(it.glyph)
           }
           // One row, directly under the button: the same top, two pixels or less below it.
@@ -313,7 +315,7 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
           expect(it.chamfers.row.split('/')[1].trim()).toBe('0px')
           expect(it.chamfers.acts.slice(0, -1).every((c) => c.trim() === '0px/0px')).toBe(true)
           expect(it.chamfers.acts[n - 1].split('/')[0].trim()).toBe('0px')
-          expect(it.chamfers.acts[n - 1].split('/')[1].trim()).toBe('8px')
+          expect(it.chamfers.acts[n - 1].split('/')[1].trim()).toBe(it.glyph ? '0px' : '8px')
           // One outline colour for the group: the actions wear the row's line; a lit TARGET keeps its gold.
           for (const l of it.lines) {
             if (l.on) expect(l.c).not.toBe(seen.rowLine)
@@ -324,8 +326,9 @@ describe.skipIf(!HAVE_CHROMIUM)('SAVED\'s rows in a real browser', () => {
           if (name === 'chunks') expect(it.nameCut).toBe(false)
         }
         // A clear gap between one group and the next, and every line (UNDO, rename) exactly a group's height.
-        const plain = seen.items.find((it) => !it.glyph)
-        const group = plain ? plain.acts[0].b - plain.row.t : seen.items[0].acts[0].b - seen.items[0].row.t - 58
+        // The row and its actions: the same 100px with glyphs or without, the strip coming after them.
+        const group = seen.items[0].acts[0].b - seen.items[0].row.t
+        for (const it of seen.items) expect(near(it.acts[0].b - it.row.t, group)).toBe(true)
         expect(near(group, 100)).toBe(true)
         for (let i = 1; i < seen.lis.length; i++) expect(seen.lis[i].t - seen.lis[i - 1].b).toBeGreaterThanOrEqual(8)
         // A group with glyphs is taller by exactly their strip and its 2px.

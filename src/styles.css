@@ -16390,7 +16390,6 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 }
 /* Not found: no name, only a dim bar in its place, as long as any. */
 .codex__name--dark { width: 46px; height: 4px; min-height: 0; margin: 6px 0 5px; background: rgba(255, 255, 255, 0.1); }
-/* One line kept whether it says anything or not, so the tiles line up and nothing moves as one is found. */
 /* The date at the tile's foot, so the dates of a row stand on one line whatever the names above them take. */
 .codex__first { flex: none; margin-top: auto; height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.78); white-space: nowrap; }
 .codex__tile.is-picked .codex__hit { background: rgba(124, 255, 196, 0.08); }

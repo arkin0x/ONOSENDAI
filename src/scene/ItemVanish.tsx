@@ -23,7 +23,7 @@ import type { Group, PerspectiveCamera } from 'three'
 import { hash01 } from '../lib/decode'
 import { vanishOpacity, vanishSparkle } from '../lib/ceremony'
 import type { Box } from '../lib/clip'
-import { itemBoxSize, trueScale, type ItemAnimation, type ItemModelRef } from '../lib/itemModel'
+import { itemBoxSize, trueScale, type ItemAnimation, type ItemWear } from '../lib/itemModel'
 import { MARK_RECEDE_FLOOR, recedeShare } from '../lib/markerSize'
 import type { ViewAxes } from '../lib/space'
 import { useItemModel } from '../hooks/useItemModel'
@@ -70,7 +70,7 @@ export function ItemVanish({ id, label, at, wears, region, axes, play, clear }: 
   id: string
   label: { text: string; color: string; sub: string; subColor: string }
   at: [number, number, number]
-  wears?: { model: ItemModelRef; animation: readonly ItemAnimation[] }
+  wears?: { model: ItemWear; animation: readonly ItemAnimation[] }
   region: Box | null
   axes: ViewAxes
   play: Vanishing

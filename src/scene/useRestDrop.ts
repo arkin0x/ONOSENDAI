@@ -13,7 +13,7 @@
  */
 
 import { useEffect, useRef, type MutableRefObject } from 'react'
-import type { Position } from '../lib/space'
+import { CONTINUOUS_SCALE_MIN, type Position } from '../lib/space'
 import { useShards } from '../store/useShards'
 import { REST_FLOOR, restDrop } from '../store/walkWalls'
 
@@ -40,6 +40,26 @@ export function useRestDrop(at: Position | null, plane: number | null, scaleExp:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   return drop
+}
+
+/**
+ * How far an avatar's drawn group goes up from where it is placed, in render
+ * cells along Cyberspace +Y: its `lift` (the icosahedron onto its lowest
+ * vertex) less its `drop` (useRestDrop), below the continuous range.
+ *
+ * From CONTINUOUS_SCALE_MIN up the avatar is placed at its true point inside
+ * its cell (lib/space.ts placeCentre), not at the cell's centre, so "the
+ * cell's floor, half a cell under its centre" is half a cell under the
+ * point, and the marker, shrunk to a sixteenth of a cell at 2^84
+ * (lib/avatar.ts spectatorScale), was drawn that far down: out of the bottom
+ * of its own cell wherever the point sat in the cell's lower half (owner,
+ * 2026-12-17: a fresh spawn zoomed to 2^84 drew the avatar outside the
+ * cursor's cube it stands in, and every block near looked far from it).
+ * There the floor of what is drawn is its own gibson's, nothing at that
+ * zoom, so the avatar stands where it is: 0, as it already was at 2^80.
+ */
+export function restShift(lift: number, drop: number, scaleExp: number): number {
+  return scaleExp >= CONTINUOUS_SCALE_MIN ? 0 : lift - drop
 }
 
 /** `now` eased toward `to` over `dt` seconds (REST_TAU_S). */

@@ -36,7 +36,7 @@ import { coordToXyz, type Plane } from 'cyberspace-core'
 import { planGoal, type GoalPlan } from '../lib/goalRoute'
 import type { Position } from '../lib/movePlan'
 import { starSpot } from '../lib/starred'
-import { samePosition, useCyberspace } from './useCyberspace'
+import { samePosition, useCyberspace, shownProof, shownPlan } from './useCyberspace'
 import { exitHyperspaceView, getStopIndex, useHyperspace } from './useHyperspace'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { setRideDestination } from './destination'
@@ -84,7 +84,7 @@ function quietAtAvatar(): boolean {
   // while nothing is moving you.
   if (customModesApply() && cs.exploreIndex === null && cs.spectate === null && cs.transit === null && !useHyperspace.getState().viewOwned) {
     const mode = currentPadMode()
-    if (mode === 'terrain' || mode === 'view' || mode === 'scan' || mode === 'hop') return cs.proof.status !== 'computing' && cs.plan === null
+    if (mode === 'terrain' || mode === 'view' || mode === 'scan' || mode === 'hop') return shownProof(cs).status !== 'computing' && shownPlan(cs) === null
   }
   return cs.atHead() && !cs.walking && !useHyperspace.getState().viewOwned
 }

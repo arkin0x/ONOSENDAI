@@ -73,7 +73,7 @@ import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { Stacked, useModalStack } from '../hud/modalStack'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import {
   expireUndo, nudgeStarred, renameChunk, setHudTarget, setWaypoint, undoRemove, unstarChunk, useStarredChunks, type ChunkGuide,
 } from '../store/starredChunks'
@@ -93,6 +93,7 @@ import { PlacesList, SaveHere } from './SavedPlaces'
 import { useHere } from './savedHere'
 import { viewThere } from './savedActs'
 import { useStarred } from '../store/useStarred'
+import { customModesApply } from '../store/modeOrder'
 
 const PLANE_NAME = ['dataspace', 'ideaspace'] as const
 
@@ -162,7 +163,7 @@ export function useFacing(on: boolean): Facing {
 
 /** Where your head is, and its plane: WALK's cursor while walking, else your chain's position. */
 function useHead(): { head: { x: bigint; y: bigint; z: bigint }; plane: number } {
-  const head = useCyberspace((s) => (s.walking ? s.cursor : s.position))
+  const head = useCyberspace(ownStand)
   const plane = useCyberspace((s) => s.headPlane)
   return { head, plane }
 }
@@ -190,7 +191,7 @@ export function TargetAct({ name, on, row, onPress }: { name: string; on: boolea
 
 /** VIEW, the eye: VIEW there, the cursor on it and HOP HERE ready. */
 export function ViewAct({ name, row, onPress }: { name: string; row?: boolean; onPress: () => void }): JSX.Element {
-  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title="VIEW there, the cursor on it: hold HOP HERE or Enter to hop there" />
+  return <Act icon={Eye} word="VIEW" row={row} onPress={onPress} label={`View ${name}`} title={`VIEW there, the cursor on it: hold HOP HERE or ${customModesApply() ? 'Space' : 'Enter'} to hop there`} />
 }
 
 function ListRow({ e, w, guide, here, onOpen }: { e: StarEntry; w: Where | null; guide: ChunkGuide | null; here: boolean; onOpen: () => void }): JSX.Element {

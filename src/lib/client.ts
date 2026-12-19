@@ -33,6 +33,8 @@
  * - A block layer (kind 33339, DECK-0009 §5.1) is not attributed: the DECK
  *   forbids a `client` tag on it, as on a sealed entry, and like one it says
  *   nothing public beyond the tags the DECK requires.
+ * - An Aurora entry (kind 3344, DECK-0010 §8.8.4) is not attributed: its
+ *   writer writes the DECK's tags and no others.
  */
 
 import type { EventTemplate } from './events'
@@ -44,10 +46,11 @@ export const CLIENT_TAG: [string, string] = ['client', CLIENT_NAME]
 
 /**
  * Auth events (NIP-42 relay auth, Blossom upload auth, NIP-98 HTTP auth), the NIP-17 seal and gift wrap, a sealed entry
- * (33335), a block layer (33339), and a blueprint record (33343) and card (3343): a record carries only its listed tags
- * and a reader drops one with any other (DECK-0010 §5.1, §5.4), and a card is checked the same way.
+ * (33335), a block layer (33339), a blueprint record (33343) and card (3343): a record carries only its listed tags
+ * and a reader drops one with any other (DECK-0010 §5.1, §5.4), and a card is checked the same way; an Aurora entry (3344)
+ * and a gravity well entry (3345, whose tags are exactly the spec's: §8.12.4).
  */
-const UNATTRIBUTED_KINDS = new Set([22242, 24242, 27235, 13, 1059, 33335, 33339, 33343, 3343])
+const UNATTRIBUTED_KINDS = new Set([22242, 24242, 27235, 13, 1059, 33335, 33339, 33343, 3343, 3344, 3345])
 
 /** Whether a template is the deletion of a sealed entry (kind 5 whose `k` is 33335, lib/sealed.ts sealedDeletionTemplate). */
 function deletesSealed(template: EventTemplate): boolean {

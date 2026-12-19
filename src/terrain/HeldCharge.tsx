@@ -17,14 +17,13 @@
  * model's motion). With reduced motion it holds still, ring and all. Hidden
  * with none left.
  *
- * The canvas is made once a visit and kept while the charges are owned, only
- * hidden for another slot, so its WebGL context is not made again on every
- * change of slot or every placing. It draws only while shown.
+ * Its scene is drawn in the one canvas every held thing shares (scene/
+ * heldStage.tsx HeldView), kept while it shows and a while after, so a change
+ * of slot and back makes nothing again. It draws only while shown.
  */
 
-import { Canvas, useThree } from '@react-three/fiber'
-import { heldDpr } from '../scene/renderBudget'
-import { useCanvasKept } from '../scene/canvasKeep'
+import { useThree } from '@react-three/fiber'
+import { HeldView } from '../scene/heldStage'
 import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
@@ -37,6 +36,8 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 /** The held canvas's field of view, degrees: a shard in hand (HeldShard.tsx) is drawn through the same lens. */
 export const HELD_FOV = 40
 const FOV = HELD_FOV
+/** The held view's lens, the eye at the origin looking down -z: the Charge's, a flare's, a shard's and the Genesis shard's. */
+export const HELD_CAMERA = { fov: HELD_FOV, near: 0.05, far: 40 } as const
 const HALF_TAN = Math.tan((FOV * Math.PI) / 360)
 /** How far in front of the eye it is held. */
 const DEPTH = 4
@@ -100,8 +101,6 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
   const still = useReducedMotion()
   const shard = useQuarryModel(true)
   const on = shown && left > 0
-  // Its canvas only while it shows, and a while after (scene/canvasKeep.ts): hidden, it held a WebGL context for nothing.
-  const kept = useCanvasKept(on)
   // The armed look is read now, so a charge placed draws it at once (scene/QuarryFx.tsx).
   useEffect(() => { void quarryArmedModel() }, [])
   // A dip each time one is placed (the count goes down): the carried block's dip, its two names taking turns so it
@@ -117,15 +116,12 @@ export function HeldCharge({ shown = true }: { shown?: boolean }): JSX.Element |
     <div className={`terrain-held terrain-held--charge${walking ? ' is-walking' : ''}`} aria-hidden style={on ? undefined : { visibility: 'hidden' }}>
       <div className={`terrain-held-charge__dip${dip ? (dip % 2 ? ' is-dip-a' : ' is-dip-b') : ''}`}>
         <div className="terrain-held-charge__sway">
-          <div className="terrain-held-charge__view">
-            {kept && (
-            <Canvas dpr={heldDpr()} frameloop="demand" gl={{ alpha: true, antialias: true, premultipliedAlpha: true }} camera={{ fov: FOV, near: 0.05, far: 40, position: [0, 0, 0] }} style={{ pointerEvents: 'none' }}>
-              <Pacer shown={on} still={still} />
-              <ShardLights />
-              <Held shard={shard} still={still} />
-            </Canvas>
-            )}
-          </div>
+          {/* Its scene in the shared held canvas, only while it shows and a while after (scene/canvasKeep.ts). */}
+          <HeldView shown={on} camera={HELD_CAMERA} className="terrain-held-charge__view">
+            <Pacer shown={on} still={still} />
+            <ShardLights />
+            <Held shard={shard} still={still} />
+          </HeldView>
         </div>
       </div>
     </div>

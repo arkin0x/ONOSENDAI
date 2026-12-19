@@ -136,14 +136,14 @@ import { useHotbarReturn } from '../store/hotbarPlace'
 import '../store/placeSession'
 import { useBuilder } from '../store/useBuilder'
 import { mainPlacing } from '../store/mainPlace'
-import { placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { placeToggleOff, placeToggleWay, togglePlacing } from '../store/placeToggle'
+import { PlaceNudgeButton, PlaceNudgePad } from './PlaceNudge'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { PersonEllipse } from './ui/PersonEllipse'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
-import { cursorMoveKeys, swappedMoveKeys, type CursorMoveKey } from './cursorMoves'
-import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
 import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -195,22 +195,28 @@ export function deployBarClass(pad: boolean, main = false): string {
 }
 
 /**
- * Over the cards' top right while placing from MAIN or VIEW's hotbar on a touch screen (owner, 2026-12-09: "lets
- * eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top right-aligned above the hide
- * panel ... the bag button [can] go left of the VIEW toggle button"): BAG, then VIEW, lit in VIEW, which takes what is
- * lined up across (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
+ * Over the cards while placing anything, in GO and in VIEW, on every screen but a short one on its side (owner,
+ * 2026-12-09: "lets eliminate the whole menu row altogether while placing. put the GO/VIEW toggle button top
+ * right-aligned above the hide panel ... the bag button [can] go left of the VIEW toggle button"; 2026-12-18: "This nudge
+ * button needs to be on the top left of the place panel in any place mode/for any place item"): NUDGE at the left
+ * (hud/PlaceNudge.tsx), BAG, then VIEW at the right, lit in VIEW, which takes what is lined up across
+ * (store/placeToggle.ts). The bottom row stands down meanwhile (styles.css "One placing layout").
  */
 function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
   // Read on every render of the bar, which re-renders with what is lined up and how it is going.
   const way = placeToggleWay()
+  const off = placeToggleOff()
   return (
-    <div className="deploybar__over" role="toolbar" aria-label="Bag and view">
+    <>
+    <PlaceNudgePad inView={inView} />
+    <div className="deploybar__over" role="toolbar" aria-label="Nudge, bag and view">
+      <PlaceNudgeButton />
       <DockBag />
       <button
         type="button"
         className={`terraindock__btn terraindock__btn--view chamfered${inView ? ' is-on' : ' terraindock__btn--go'}`}
         disabled={way === null}
-        title={way === 'view' ? 'View: the same piece, where you aimed' : way === 'go' ? 'Back to GO: the same piece, at your crosshair' : 'Place or cancel what is lined up first'}
+        title={way === 'view' ? 'View: the same piece, where you aimed' : way === 'go' ? 'Back to GO: the same piece, where it stands' : off ?? 'View'}
         aria-label={inView ? 'Back to GO' : 'View'}
         aria-pressed={inView}
         {...noCallout}
@@ -223,6 +229,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
         <span className="terraindock__word">{inView ? 'VIEW' : 'GO'}</span>
       </button>
     </div>
+    </>
   )
 }
 
@@ -233,7 +240,7 @@ function PlacingTop({ inView }: { inView: boolean }): JSX.Element {
  */
 export function usePlaceKey(on: boolean, main: { current: HTMLButtonElement | null }): void {
   useEffect(() => {
-    if (!on || typeof window === 'undefined') return
+    if (!on || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
     const down = (ev: KeyboardEvent): void => {
       if (ev.code !== 'KeyE' || ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return
       const t = ev.target as HTMLElement | null
@@ -557,8 +564,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
   const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
-  // Past the tour (only MAIN and VIEW): the MOVE card's arrows stand in NUDGE's swapped places (moveCard, below).
-  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))
   // EDIT: a shard you hid, being moved. Its old region (a string, so the bar
   // re-renders only when it changes) says whether the move leaves its bag,
@@ -846,15 +851,26 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so.
   const overMain = useCyberspace(mainPlacing)
-  // One layout for placing in MAIN and in VIEW on a touch screen (PlacingTop; styles.css "One placing layout"), not on a
-  // short one on its side (terrain/TerrainDock.tsx usePlacingLayout).
+  // One layout for placing anything, in MAIN and in VIEW, on every screen, a desktop with a mouse too (PlacingTop;
+  // styles.css "One placing layout"; owner, 2026-12-18: "PLACE should be the same for all things"): over MAIN, VIEW's
+  // placing session whatever lined it up (the hotbar, the bag, MAKE, a composer, the workshop, MOVE, EDIT, ADD, an aim
+  // into a chest), and the toggle's crossing between them. A short screen on its side keeps the old dock clear of the
+  // crosshair (terrain/placingLayout.ts usePlacingLayout), and the teaching list's BUILD mode keeps its own.
   const layoutFits = usePlacingLayout()
   const mainDock = useMainDock(overMain, layoutFits)
-  const placingLayout = layoutFits && (overMain || fromHotbar || crossing)
+  const placingLayout = layoutFits && (overMain || fromHotbar || quietSession || crossing)
   // Lined up from the hotbar in VIEW (PLACE HERE, store/hotbarPlace.ts): the same flow as from MAIN (owner, 2026-12-05:
-  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so.
-  const placeKey = overMain || fromHotbar
-  usePlaceKey(fromHotbar && !overMain, mainRef)
+  // "as uniform and good-ux and intuitive as possible"), so E presses the main button there too and says so; and in any
+  // VIEW placing session in the one layout, whatever lined it up (owner, 2026-12-18: "PLACE should be the same for all
+  // things").
+  const viewPlaceKey = fromHotbar || (quietSession && placingLayout)
+  // NUDGE open: E only zooms (owner, 2026-12-15), in GO as in VIEW (terrain/TerrainView.tsx), so HIDE prints no E.
+  const nudgeOpen = useNudge((n) => n.open)
+  const placeKey = (overMain || viewPlaceKey) && !nudgeOpen
+  usePlaceKey(viewPlaceKey && !overMain, mainRef)
+  // The cards' NUDGE pad open (hud/PlaceNudge.tsx), which prints VIEW's keys: the MOVE card prints none, so no key is
+  // printed twice on one screen.
+  const padKeys = nudgeOpen && placingLayout
   const drivable = useCyberspace((s) => s.canDrive() && !s.atHead())
   // A placement lined up again (useShards `placedLast`): how many are placed,
   // and the spot the last one landed on, where an identical copy is refused.
@@ -1012,13 +1028,14 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The nine keys stand as one 3 by 3 pad where the card's picture stands on the others, so the card is no taller than
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
-  // printed. FAR and NEAR print none: R and F fly up and down in VIEW now, as Space and C (owner, 2026-12-11), and W and
-  // S, which step FAR and NEAR with NUDGE open, fly while the cards are up (NUDGE shuts under them).
-  // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
-  const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
-  const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
-  // E zooms in VIEW, except while a placement from the hotbar is up, when it presses HIDE (usePlaceKey, above).
-  const zoomInKey = !overMain && !fromHotbar
+  // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
+  // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
+  // In NUDGE's places, so the two pads match: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone).
+  const moves = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
+  // E zooms in VIEW, except in the one placing layout (or from the hotbar), where it presses HIDE (usePlaceKey, above);
+  // and not with the cards' NUDGE pad open, which prints it there.
+  const zoomInKey = !overMain && !viewPlaceKey && !padKeys
+  const moveHints = !overMain && !padKeys
   // Never over MAIN, which stays at 2^0 (the row is hidden there too).
   const zoomBy = (d: 1 | -1 | 'reset') => (): void => {
     const cs = useCyberspace.getState()
@@ -1027,7 +1044,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const moveKey = (k: CursorMoveKey): JSX.Element => (
     <button key={k.cell} type="button" className={`dcard__btn dmove__key dmove__key--${k.cell} chamfered`} data-cell={k.cell} {...bind(() => stepCursor(k.cell))} disabled={stuck.split(' ').includes(k.cell)} title={overMain ? k.title.replace(/ \(.*\)$/, '') : k.title} aria-label={k.title.replace(/ \(.*\)$/, '')}>
       {k.glyph}
-      {!overMain && k.keyHint && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
+      {moveHints && k.keyHint && <span className="dmove__keyhint" aria-hidden>{k.keyHint}</span>}
     </button>
   )
   const moveCard: DeployCardSpec | null = reachOn ? {
@@ -1040,8 +1057,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
           <span className="dmove dmove--low">{moves.slice(3).map(moveKey)}</span>
           {/* Not over MAIN, which stays at 2^0 (store/useTerrain.ts enter): hidden in its place there. */}
           <span className={`dmove dmove--zoom${overMain ? ' dmove--away' : ''}`} aria-hidden={overMain || undefined}>
-            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={overMain ? 'Coarser scale' : 'Coarser scale (Q)'} aria-label="Coarser scale">
-              +{!overMain && <span className="dmove__keyhint" aria-hidden>Q</span>}
+            <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--out chamfered" {...bind(zoomBy(1))} disabled={overMain || scaleExp >= MAX_SCALE_EXP} title={moveHints ? 'Coarser scale (Q)' : 'Coarser scale'} aria-label="Coarser scale">
+              +{moveHints && <span className="dmove__keyhint" aria-hidden>Q</span>}
             </button>
             <button type="button" className="dcard__btn dmove__key dmove__zoom dmove__zoom--reset chamfered" {...bind(zoomBy('reset'))} disabled={overMain || scaleExp <= 0} title="Reset scale to 2^0" aria-label={`Scale 2^${scaleExp}. Reset to 2^0`}>
               2<sup>{scaleExp}</sup>
@@ -1263,11 +1280,13 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
                 ? [turnCard, heightCard, stepCard, roomCard, earthCard, spinCard]
                 : [heightCard, stepCard, roomCard]
   // While SELECT picks the endpoint, the other cards read the cursor, which is not where the portal goes: PORTAL alone,
-  // after MOVE, which steps that cursor.
+  // after MOVE, which steps that cursor, and STEP, how far it steps, as placing has them (owner, 2026-12-18: "When you
+  // pick where a portal leads it should just have the same controls as placing a shard or a portal in the first place.
+  // It should be consistent"). SELECT keeps the STEP it began with and gives it back after (store/portalDraft.ts).
   // MOVE leads in every one of them, AIM into a chest and SELECT included (review of #1149): with NUDGE down while the
   // cards are up, its arrows are the only way to step the cursor on a phone.
   const lead = moveCard ? [moveCard] : []
-  const cards = selecting && portalCards.length > 0 ? [...lead, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
+  const cards = selecting && portalCards.length > 0 ? [...lead, stepCard, portalCards[0]] : [...lead, ...ordered.filter((c): c is DeployCardSpec => c !== null), ...bagCardList]
 
   return (
     <>

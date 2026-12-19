@@ -49,6 +49,10 @@ const net = vi.hoisted(() => {
     refuseFirstAuth: new Set<string>(),
     /** Takes the first socket's EVENTs and never says OK. */
     swallowFirstEvent: new Set<string>(),
+    /** Challenges on connect, and until an AUTH closes a REQ, and refuses an EVENT, with "auth-required:" (NIP-42 as written). */
+    closesUntilAuthed: new Set<string>(),
+    /** Once signed in, still refuses: a REQ closed and an EVENT turned down with "restricted:" (a whitelist, a paid relay). */
+    refuseAfterAuth: new Set<string>(),
     hold: new Map<string, Ev[]>(),
   }
   const signer = { rejectFor: new Set<string>(), prompts: 0, mode: 'ok' as 'ok' | 'stall' | 'reject', ms: 0, waiting: [] as (() => void)[] }
@@ -84,6 +88,7 @@ const net = vi.hoisted(() => {
         // A new challenge per connection, as a real relay gives: the client keys what it has answered on it.
         if (rules.emptyUntilAuthed.has(this.url)) this.say(['AUTH', `challenge-${++challenges}`])
         if (rules.openChallenger.has(this.url)) this.say(['AUTH', `open-${++challenges}`])
+        if (rules.closesUntilAuthed.has(this.url)) this.say(['AUTH', `closes-${++challenges}`])
       }, 0)
     }
     say(msg: unknown[]): void { this.onmessage?.({ data: JSON.stringify(msg) }) }
@@ -95,6 +100,15 @@ const net = vi.hoisted(() => {
         if (msg[0] === 'AUTH' && rules.refuseFirstAuth.has(this.url) && firstSocket) { this.say(['OK', (msg[1] as { id: string }).id, false, 'restricted: try again later']); return }
         if (msg[0] === 'EVENT' && rules.swallowFirstEvent.has(this.url) && firstSocket) return
         if (msg[0] === 'AUTH') { this.authed = true; this.say(['OK', (msg[1] as { id: string }).id, true, '']); return }
+        if (msg[0] === 'REQ' && rules.closesUntilAuthed.has(this.url)) {
+          if (!this.authed) { this.say(['CLOSED', msg[1], 'auth-required: sign in to read']); return }
+          if (rules.refuseAfterAuth.has(this.url)) { this.say(['CLOSED', msg[1], 'restricted: members only']); return }
+        }
+        if (msg[0] === 'EVENT' && rules.closesUntilAuthed.has(this.url)) {
+          const id = (msg[1] as { id: string }).id
+          if (!this.authed) { this.say(['OK', id, false, 'auth-required: sign in to write']); return }
+          if (rules.refuseAfterAuth.has(this.url)) { this.say(['OK', id, false, 'restricted: members only']); return }
+        }
         if (msg[0] === 'REQ') {
           reqs.push({ url: this.url, at: Date.now() })
           if (rules.rechallengeOnReq.has(this.url) && !this.authed) this.say(['AUTH', `again-${++challenges}`])
@@ -209,6 +223,8 @@ beforeEach(() => {
   net.rules.openChallenger.clear()
   net.rules.refuseFirstAuth.clear()
   net.rules.swallowFirstEvent.clear()
+  net.rules.closesUntilAuthed.clear()
+  net.rules.refuseAfterAuth.clear()
   net.signer.rejectFor.clear()
   net.signer.prompts = 0
   net.signer.mode = 'ok'
@@ -822,5 +838,79 @@ describe('a read never waits on the signer before asking (the owner, 2026-11-24:
     expect(dials(CANON)).toBe(1)
     expect(told).toEqual([true])
     expect(signedIn(CANON)).toBe(true)
+  })
+})
+
+describe('a tap signs in where a relay asks (ACTIVATE, the owner, 2026-12-18: "cant we do relay auth from onosendai if their relay requires it?")', () => {
+  const K3 = (sk: Uint8Array): NostrEvent => finalizeEvent({ kind: 3, created_at: 5, tags: [['p', 'a'.repeat(64)]], content: '' }, sk) as unknown as NostrEvent
+
+  it('a relay that closes the read with auth-required: is signed in to, asked again, and its follow list read', async () => {
+    const relay = 'wss://nip42.follows.example/'
+    net.rules.closesUntilAuthed.add(relay)
+    const sk = generateSecretKey()
+    const list = K3(sk)
+    net.rules.hold.set(relay, [list as never])
+    const done = await within(8000, queryEachAt([relay], { kinds: [3], authors: [getPublicKey(sk)] }, 6000, { perRelay: true, deliberate: true }))
+    expect(done.value![0]).toMatchObject({ outcome: 'answered' })
+    expect(done.value![0].events.map((e) => e.id)).toEqual([list.id])
+    expect(net.signer.prompts).toBe(1)
+  })
+
+  it('the cause of #1330\'s "sign in there": once the signer said no at a relay, a read there is refused without asking it; a tap asks, signs in and reads', async () => {
+    const relay = 'wss://nip42.denied.example/'
+    net.rules.closesUntilAuthed.add(relay)
+    const sk = generateSecretKey()
+    const list = K3(sk)
+    net.rules.hold.set(relay, [list as never])
+    const filter = { kinds: [3], authors: [getPublicKey(sk)] }
+    net.signer.rejectFor.add('wss://nip42.denied.example')
+    const first = await within(8000, queryEachAt([relay], filter, 6000, { perRelay: true }))
+    expect(first.value![0]).toMatchObject({ outcome: 'refused' })
+    net.signer.rejectFor.clear()
+    const prompts = net.signer.prompts
+    // Without the tap: refused at once, the signer never asked (relay.ts heldBack, isDead). #1330 named this relay.
+    const plain = await within(8000, queryEachAt([relay], filter, 6000, { perRelay: true }))
+    expect(plain.value![0]).toMatchObject({ outcome: 'refused' })
+    expect(net.signer.prompts).toBe(prompts)
+    // With it: the signer is asked again, the relay signed in to, and the list read.
+    const tapped = await within(8000, queryEachAt([relay], filter, 6000, { perRelay: true, deliberate: true }))
+    expect(tapped.value![0]).toMatchObject({ outcome: 'answered' })
+    expect(tapped.value![0].events.map((e) => e.id)).toEqual([list.id])
+    expect(net.signer.prompts).toBe(prompts + 1)
+  })
+
+  it('a publish to a relay that answers auth-required: signs in and gets an OK, even after the signer once said no there', async () => {
+    const relay = 'wss://nip42.write.example/'
+    net.rules.closesUntilAuthed.add(relay)
+    const fresh = await within(20_000, publishMany([relay], anEvent(), undefined, { deliberate: true }))
+    expect(fresh.value).toEqual({ ok: true, accepted: [relay] })
+    expect(sent(relay)).toBe(1)
+    const other = 'wss://nip42.write.denied.example/'
+    net.rules.closesUntilAuthed.add(other)
+    net.signer.rejectFor.add('wss://nip42.write.denied.example')
+    expect((await within(20_000, publishMany([other], anEvent()))).value?.ok).toBe(false)
+    net.signer.rejectFor.clear()
+    const prompts = net.signer.prompts
+    // Without the tap the signer is not asked again, and nothing lands.
+    expect((await within(20_000, publishMany([other], anEvent()))).value?.ok).toBe(false)
+    expect(net.signer.prompts).toBe(prompts)
+    const tapped = await within(20_000, publishMany([other], anEvent(), undefined, { deliberate: true }))
+    expect(tapped.value).toEqual({ ok: true, accepted: [other] })
+    expect(net.signer.prompts).toBe(prompts + 1)
+  })
+
+  it('a relay that still refuses once signed in (a whitelist, a paid relay) is left out: the read and the publish go on with the others', async () => {
+    const paid = 'wss://nip42.paid.example/'
+    const open = 'wss://plain.open.example/'
+    net.rules.closesUntilAuthed.add(paid)
+    net.rules.refuseAfterAuth.add(paid)
+    const sk = generateSecretKey()
+    const list = K3(sk)
+    net.rules.hold.set(open, [list as never])
+    const read = await within(8000, queryEachAt([paid, open], { kinds: [3], authors: [getPublicKey(sk)] }, 6000, { perRelay: true, deliberate: true }))
+    expect(read.value!.find((a) => a.url === paid)).toMatchObject({ outcome: 'refused' })
+    expect(read.value!.find((a) => a.url === open)).toMatchObject({ outcome: 'answered' })
+    const wrote = await within(20_000, publishMany([paid, open], anEvent(), undefined, { deliberate: true }))
+    expect(wrote.value).toEqual({ ok: true, accepted: [open] })
   })
 })

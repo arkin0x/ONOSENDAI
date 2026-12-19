@@ -24,7 +24,7 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshBasicMaterial, type Mesh } from 'three'
-import { cellInReach, compilerInHand, headNow, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
+import { cellInReach, compilerInHand, headNow, podInHand, terrainSession, useTerrain, type TerrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { walkMenuCovering } from '../store/walkInput'
 import { modalUp } from '../hooks/useEscape'
@@ -37,6 +37,7 @@ import { knownNow } from '../store/knownBuildsNow'
 import { naturalOf } from '../lib/blueprint/nearMiss'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { terrainCursor } from './TerrainLayer'
+import { crossToy } from './toySpots'
 
 /** The preview's overlay: flat colour, depth tested, never writing depth, pulled a little toward the eye, never blooming. */
 export function makePreviewMaterial(): MeshBasicMaterial {
@@ -62,6 +63,8 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
   const st = useTerrain.getState()
   if (!s || !st.active || s.plane !== useCyberspace.getState().plane) return null
   if (st.sheet || walkMenuCovering() || modalUp()) return null
+  // The swarm pod in hand: its LAUNCH hold breaks nothing at the cross, so there is nothing to preview.
+  if (podInHand(st.inventory)) return null
   const hold = useSmashHold.getState()
   // From the swing to the shatter's main burst, the hammer's flash has the screen.
   if (hold.swingAt !== null && now >= hold.swingAt && now - hold.swingAt < SWING_MS + RESOLVE_AFTER_MS) return null
@@ -76,6 +79,8 @@ export function previewAim(out: PreviewAim, now: number, s: TerrainSession | nul
     bare = !compilerInHand()
     const hit = terrainCursor.hit
     if (bare || !hit || !reachable(s, hit.cell, inReach)) return null
+    // Over a prize toy SMASH opens it (smashRun.ts holdSmash): nothing behind it is shown as taken.
+    if (crossToy()) return null
     cell = hit.cell
   }
   out.field = s; out.x = cell[0]; out.y = cell[1]; out.z = cell[2]; out.bare = bare; out.version = s.version; out.known = knownNow()

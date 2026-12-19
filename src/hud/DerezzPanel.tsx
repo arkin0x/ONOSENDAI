@@ -12,8 +12,9 @@
  * not joking about the part that matters.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useCyberspace } from '../store/useCyberspace'
+import { usePortals } from '../store/usePortals'
 import { respawnPointOf } from '../lib/chainStop'
 import { confirmRespawn, respawnFailed } from './BrokenChain'
 import { Explanation } from './Explanation'
@@ -49,6 +50,9 @@ export function DerezzPanel(): JSX.Element {
   // chain this device ever moved), which is not what a derezz discards
   // (arkinox, 2026-10-10: "derezz shows the wrong count of actions").
   const actions = useCyberspace((s) => s.events.length)
+  // Going through a portal (Y works with the menu open, review of #1334) puts an armed confirm away.
+  const hopping = usePortals((s) => s.entering)
+  useEffect(() => { if (hopping) setArmed(false) }, [hopping])
 
   // A broken chain respawns the way the broken-chain notice does, so the
   // End of Chain entry goes into RECENT first (store respawnFromBrokenChain).

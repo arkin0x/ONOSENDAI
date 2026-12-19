@@ -5,13 +5,16 @@
  * | When | It shows |
  * |---|---|
  * | a portal is near (within APPROACH gibsons) | PORTAL · its name, the hop's time here and how far it leads |
- * | you stepped into it | its name alone (ENTER says what it is), the same second line, with ENTER: one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
- * | ENTER pressed | nothing: the HOP's own progress says how it goes |
+ * | you stepped into it | its name alone (USE says what it is), the same second line, with USE (or Y, hud/portalKey.ts): one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
+ * | USE pressed | nothing: the HOP's own progress says how it goes |
  * | you arrived through one | RETURN PORTAL with MAKE, which opens the BAG on SHARDS › MINE with the next portal leading back; ✕ skips it |
  *
  * The chip keeps one height in every state, so nothing below it jumps, and
  * each line is cut short rather than wrapped: the time leads the second line
  * so a phone cuts the distance, never the time (as the PORTAL card's foot).
+ *
+ * USE was ENTER (owner, 2026-12-17: "maybe change "ENTER" to "USE""), and Y presses it where there is a keyboard,
+ * printed on it as PLACE prints its E (hud/portalKey.ts; no keycap on a touch screen). The button keeps its size.
  */
 
 import { Orbit, Undo2 } from 'lucide-react'
@@ -24,6 +27,9 @@ import { useTerrain } from '../store/useTerrain'
 import { openBagOn } from '../terrain/openBag'
 import { useBagOpen } from '../terrain/bagOpen'
 import { ModalClose } from './ui/ModalClose'
+import { Key } from '../terrain/TerrainKey'
+import { SHARD_OFFER_KEY } from './shardOffer'
+import { usePortalCardDrawn } from './portalKey'
 
 /** The chip's second line: the hop's time on this machine (or ROUTE) first, then how far the destination is. */
 export function portalMeta(distance: bigint, eta: PortalEta): string {
@@ -35,8 +41,8 @@ export function portalMeta(distance: bigint, eta: PortalEta): string {
 
 /**
  * What the chip is called: PORTAL, and the destination's name when it has
- * one. With ENTER showing (`entering`), the name alone, so it has the room
- * ENTER takes; PORTAL still when it has no name.
+ * one. With USE showing (`entering`), the name alone, so it has the room
+ * USE takes; PORTAL still when it has no name.
  */
 export function portalTitle(label: string, entering = false): string {
   if (!label) return 'PORTAL'
@@ -72,6 +78,8 @@ export function PortalChip(): JSX.Element | null {
   const offer = usePortals((s) => s.offer)
   const entering = usePortals((s) => s.entering)
   const back = usePortals((s) => s.returnOffer)
+  // Y acts only on a card you can see (hud/portalKey.ts enterPortalByKey).
+  usePortalCardDrawn(!entering && offer !== null)
   if (entering) return null
   if (offer) {
     return (
@@ -81,7 +89,7 @@ export function PortalChip(): JSX.Element | null {
           <span className="hyperbar__label">{portalTitle(offer.to.label, true)}</span>
           <span className="hyperbar__meta">{portalMeta(offer.distance, offer.eta)}</span>
         </span>
-        <button className="hyperbar__end portalbar__enter" onClick={() => { void usePortals.getState().enter() }} title="Hop there">ENTER</button>
+        <button className="hyperbar__end portalbar__enter" onClick={() => { void usePortals.getState().enter() }} title="Hop there" aria-keyshortcuts={SHARD_OFFER_KEY}>USE<Key desktop>{SHARD_OFFER_KEY}</Key></button>
         <ModalClose className="portalbar__close" onClose={() => usePortals.getState().dismiss()} label="Not now" />
       </div>
     )

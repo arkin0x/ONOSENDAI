@@ -20,7 +20,7 @@ import { cloudHopsSold } from '../lib/hosaka'
 import { offerVerdict, type OfferVerdict } from '../lib/offer'
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
-import { hopHome, hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { hopHome, hopPlane, MAX_COMPUTE_HEIGHT, useCyberspace, shownProof, shownPlan } from './useCyberspace'
 
 interface OfferState {
   dismissedFor: string | null
@@ -243,7 +243,7 @@ export function useOfferView(hidden: boolean): OfferView | null {
   const atHead = useCyberspace((s) => hopHome(s))
   // A route being quoted or funded keeps the card up (its ESTIMATE is what started it);
   // anything running takes the screen.
-  const busy = useCyberspace((s) => (s.plan !== null && s.plan.status !== 'funding') || (s.plan === null && s.cloud.status !== 'idle') || s.proof.status === 'computing')
+  const busy = useCyberspace((s) => { const plan = shownPlan(s); return (plan !== null && plan.status !== 'funding') || (plan === null && s.cloud.status !== 'idle') || shownProof(s).status === 'computing' })
   const dismissedFor = useOffer((s) => s.dismissedFor)
   const requestedFor = useOffer((s) => s.requestedFor)
   // The card shows only for the cursor OFFLOAD was pressed for, so until the

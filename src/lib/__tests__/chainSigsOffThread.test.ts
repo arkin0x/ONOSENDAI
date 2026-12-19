@@ -144,13 +144,13 @@ describe('where it is used', () => {
     // A list read's `stream` rides along (ReadOptions.stream), and a tape read's `graceMs` stop
     // (relayGrace.test.ts); the checks are still only deferred when asked.
     // One relay's checked copies are shared with the rest of the question (relayShared.test.ts), never where the checks are deferred.
-    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\), \.\.\.\(opts\.late \? \{ lateWindow: opts\.late \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
+    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deliberate: opts\.deliberate, deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\), \.\.\.\(opts\.late \? \{ lateWindow: opts\.late \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
     expect(relay).toMatch(/opts\.onAnswer\?\.\(a\)\n\s*return a\n/)
     expect(relay).toMatch(/if \(!opts\.offThread\) \{\n\s*answers = await queryRelays\(relays, filter, maxWait, opts\)/)
     const chains = fs.readFileSync(path.join(SRC, 'lib/chains.ts'), 'utf8')
     // Both: every relay, even a hung one (CHAIN_READ, #556), and off the main thread.
     expect(chains).toMatch(/const CHAIN_READ = \{ evenHung: true, perRelay: true \}/)
-    expect(chains).toMatch(/gatherChain\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, onAnswers: opts\.onAnswers \}\)/)
+    expect(chains).toMatch(/query\(f, \{\n\s*\.\.\.CHAIN_READ, offThread: true, \.\.\.\(only \? \{ only \} : \{\}\),\n\s*onAnswers: \(answers\) => \{[^\n]*opts\.onAnswers\?\.\(answers\) \},/)
     // A catch-up's every question on both paths (chains.ts catchUpAsker): the first, the pages, a missing event by id.
     expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: silent\(FIRST_SILENT\), onAnswers: opts\.onAnswers \}/)
     // A page's answers go to onPageAnswers first (selfSync.ts compacts the canonical relay's), then onAnswers.

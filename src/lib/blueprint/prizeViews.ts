@@ -206,6 +206,12 @@ function imagesOf(g: { positions: ArrayLike<number>; colors: ArrayLike<number>; 
   return out
 }
 
+/** Pictures of a geometry made in code, not read from a shard (the Missile card's dart, lib/swarm/missileModel.ts), as prizeImages draws them. */
+export function geometryImages(g: Geometry, mode: PrizeMode, views: readonly PrizeView[], px = 256): Partial<Record<PrizeView, string>> {
+  if (typeof document === 'undefined' || !views.length) return {}
+  return imagesOf(g, mode, views, px)
+}
+
 /** How long the prize's placed pieces may take to arrive before its pictures are drawn without them. */
 export const PARTS_WAIT_MS = 6000
 

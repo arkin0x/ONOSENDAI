@@ -39,6 +39,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { viewHyperspace } from '../../store/useHyperspace'
 import { Earth } from '../Earth'
 import { EarthPatch } from '../EarthPatch'
+import { EarthHorizon } from '../EarthHorizon'
 import { EarthPin } from '../EarthPin'
 import { StopField } from '../StopField'
 import { StopCubes } from '../StopCubes'
@@ -67,7 +68,7 @@ const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }
 const EARTH = { x: 1n << 84n, y: 1n << 84n, z: 1n << 84n }
 
 const LAYERS: Array<[string, ComponentType<{ axes: ViewAxes }>]> = [
-  ['Earth', Earth], ['EarthPatch', EarthPatch], ['EarthPin', EarthPin], ['StopField', StopField], ['StopCubes', StopCubes],
+  ['Earth', Earth], ['EarthPatch', EarthPatch], ['EarthHorizon', EarthHorizon], ['EarthPin', EarthPin], ['StopField', StopField], ['StopCubes', StopCubes],
   ['StopBurst', StopBurst], ['WorldShards', WorldShards], ['PresenceAvatars', PresenceAvatars], ['TargetAvatars', TargetAvatars],
   ['Cursor', Cursor], ['SphereOfInterest', SphereOfInterest], ['AudioSpheres', AudioSpheres], ['ChestLooks', ChestLooks],
   ['GameRegionBox', GameRegionBox], ['SecretRegions', SecretRegions], ['WorldSeeds', WorldSeeds], ['StarredMarks', StarredMarks],

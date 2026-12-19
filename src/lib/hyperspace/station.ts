@@ -257,6 +257,92 @@ export function nearestPortToView(index: StopIndex, view: { x: bigint; y: bigint
   return { stop: stopAt(index, bestRow), at: bestAt, distance: isqrt(bestD2) }
 }
 
+/** One of the ports nearestPortsToView finds: its row, where it is, and its squared distance from the view in gibsons. */
+interface NearRow {
+  row: number
+  at: { x: bigint; y: bigint; z: bigint }
+  d2: bigint
+}
+
+/**
+ * The `k` ports nearest the view by straight-line distance, nearest first,
+ * ties to the lowest height: the fleet of numbered cubes round the NEAREST
+ * one (scene/StopCubes.tsx). `own` keeps a port the view stands on (the
+ * fleet always drew it); without it, as nearestPortToView, it is left out.
+ *
+ * The fleet used to be the stops beside the view in sorted order
+ * (nearestStops), the cube metric: the ones sharing the smallest aligned
+ * cube with the view, wherever in that cube they are. That is the pick the
+ * NEAREST label left on 2026-11-03 for the same reason: a port a gibson
+ * across a cube face loses to one at the far corner. At the owner's
+ * throwaway spawn (2026-12-17) the fleet's numbered cubes were the 5th and
+ * the 345th nearest ports (406 and 1,670 AU), and the 2nd to 4th (323 to
+ * 399 AU) were not among the 48 it took.
+ *
+ * Exact, in bigint, on the coordinate the cubes are drawn at. A best-first
+ * search from the whole space down: the cell nearest the view is opened
+ * first, split into its eight children while it holds more than a few rows,
+ * and a cell that cannot beat the k-th port found so far is never opened,
+ * so only cells round the view are read. Cells of landfalls alone are never
+ * split (holdsPort).
+ */
+export function nearestPortsToView(index: StopIndex, view: { x: bigint; y: bigint; z: bigint }, k: number, own = false): NearestPort[] {
+  if (k <= 0 || index.permCount === 0) return []
+  const { perm, heights } = index
+  const v = [view.x, view.y, view.z] as const
+  const best: NearRow[] = []
+  // Before `b` in the order: nearer, or as near and lower.
+  const before = (d2: bigint, row: number, b: NearRow): boolean => d2 < b.d2 || (d2 === b.d2 && heights[row] < heights[b.row])
+  const offer = (row: number, d2: bigint, at: NearRow['at']): void => {
+    if (best.length === k && !before(d2, row, best[k - 1])) return
+    let i = best.length
+    while (i > 0 && before(d2, row, best[i - 1])) i--
+    best.splice(i, 0, { row, d2, at })
+    if (best.length > k) best.pop()
+  }
+  // A cell is worth opening while it could hold a port as near as the k-th (a tie may be lower).
+  const worth = (min: bigint): boolean => best.length < k || min <= best[k - 1].d2
+
+  const root: SearchCell = { key: bigToBytes32(xyzToCoord(view.x, view.y, view.z, 1) >> 1n), level: 85, base: [0n, 0n, 0n], start: 0, end: index.permCount, min: 0n }
+  const queue: SearchCell[] = holdsPort(index, 0, index.permCount) ? [root] : []
+  while (queue.length > 0) {
+    let q = 0
+    for (let i = 1; i < queue.length; i++) if (queue[i].min < queue[q].min) q = i
+    const cell = queue[q]
+    queue[q] = queue[queue.length - 1]
+    queue.pop()
+    if (!worth(cell.min)) break
+    if (cell.end - cell.start <= SEARCH_LEAF_ROWS || cell.level === 0) {
+      for (let i = cell.start; i < cell.end; i++) {
+        const row = perm[i]
+        if (!kindIsPort(index, row)) continue
+        const at = xyzAt(index, row)
+        const d2 = dist2(at, view)
+        if (d2 === 0n && !own) continue
+        offer(row, d2, { x: at.x, y: at.y, z: at.z })
+      }
+      continue
+    }
+    const bit = cell.level - 1
+    for (let b = 0; b < 8; b++) {
+      const child = cell.key.slice()
+      const base = cell.base.slice()
+      for (let a = 0; a < 3; a++) {
+        const on = (b >> a) & 1
+        const j = 3 * bit + AXIS_LANE[a]
+        const byte = 31 - (j >> 3)
+        child[byte] = on ? child[byte] | (1 << (j & 7)) : child[byte] & ~(1 << (j & 7))
+        if (on) base[a] += 1n << BigInt(bit)
+      }
+      const min = cellMin2(v, base, bit)
+      if (!worth(min)) continue
+      const [start, end] = prefixRange(index, child, bit)
+      if (end > start && holdsPort(index, start, end)) queue.push({ key: child, level: bit, base, start, end, min })
+    }
+  }
+  return best.map((b) => ({ stop: stopAt(index, b.row), at: b.at, distance: isqrt(b.d2) }))
+}
+
 /** One aligned cell of the nearest-port search: its key, side 2^level, lowest corner, sorted run, and least squared distance from the view. */
 interface SearchCell {
   key: Uint8Array

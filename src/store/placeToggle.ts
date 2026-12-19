@@ -18,8 +18,12 @@
  *     gives me an error 'too close to you'. this should never happen"): where MAIN could not aim there, the placement
  *     stays lined up where it was.
  *
- * Only for the hotbar's own placement, and never while it is being sent or on a ride: anything else lined up keeps the
- * toggle off. Watching someone, or looking back along a chain, VIEW to GO comes back to your own head first.
+ * For anything lined up (owner, 2026-12-18: "PLACE should be the same for all things"): the hotbar's own, the bag's, what
+ * MAKE and the composers make, the workshop's PLACE IT, a MOVE, EDIT or ADD, a shard aimed into a chest, a seed, a
+ * portal. Each one's way back on CANCEL or DONE is in the placement and the stores around it (the workshop, the bag, the
+ * chest's composer), which the crossing never touches. Off, never a refusal, only while it is being sent, on a ride, or
+ * while SELECT picks a portal's far end (the cursor is the pick then, not the placement). Watching someone, or looking
+ * back along a chain, VIEW to GO comes back to your own head first.
  */
 
 import { useCyberspace } from './useCyberspace'
@@ -32,6 +36,8 @@ import { tourBuildsNothing } from './tourBuilds'
 import { mainPlacing, placeMainAt } from './mainPlace'
 import { linedUpHeld, useHotbarReturn } from './hotbarPlace'
 import { placeCrossing, setPlaceCrossing } from './placeCrossing'
+import { usePortalDraft } from './portalDraft'
+import { usePlacing } from './placeSession'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { shardDeployPoint, type Position } from '../lib/space'
 
@@ -42,9 +48,30 @@ export function placeToggleWay(): 'view' | 'go' | null {
   // On a ride there is no head of yours to walk from, and a ride cannot be ended: the toggle is off until it lands,
   // never a press that is refused (TERRAIN's "Wait until the ride lands", useTerrain.ts terrainRefusal).
   if (useCyberspace.getState().transit !== null) return null
-  if (!linedUpHeld()) return null
+  // SELECT picking where a portal leads: the cursor is the pick; CONFIRM or CANCEL first.
+  if (usePortalDraft.getState().selecting !== null) return null
   if (mainPlacing()) return 'view'
-  return useHotbarReturn.getState().on && useBuilder.getState().active ? 'go' : null
+  // VIEW's placing session, whatever lined it up (store/placeSession.ts): the hotbar's PLACE HERE, the bag, MAKE, MOVE.
+  const b = useBuilder.getState()
+  return b.active && b.quiet ? 'go' : null
+}
+
+/**
+ * A placement whose VIEW was opened for it from MAIN (store/placeSession.ts usePlacing `fromMain`: a MOVE, EDIT or ADD
+ * begun in MAIN) taken to GO: its session ends there, and with it that way back, which comes back with the session when
+ * it is taken to VIEW again, so CANCEL there still goes back to MAIN (review of #1348). Forgotten when it ends.
+ */
+let fromMainKept = false
+useShards.subscribe((s) => { if (s.pending === null && fromMainKept && !placeCrossing()) fromMainKept = false })
+
+/** Why the toggle is off now, in a few words for its tooltip, or null when it is on. */
+export function placeToggleOff(): string | null {
+  if (placeToggleWay() !== null) return null
+  const sh = useShards.getState()
+  if (sh.deployStatus === 'working') return 'Sending. It finishes where you placed it'
+  if (useCyberspace.getState().transit !== null) return 'Wait until the ride lands'
+  if (usePortalDraft.getState().selecting !== null) return 'Pick where the portal leads first'
+  return null
 }
 
 /** Where what is lined up lands now, on either side: the build cursor at the STEP in force (as the deploy reads it). */
@@ -83,6 +110,8 @@ export async function togglePlacing(): Promise<void> {
     else await toGo()
   } finally {
     setPlaceCrossing(null)
+    // Ended while it crossed (CANCEL or Esc as it waited, or the fallback's cancel): MAIN's way back goes with it.
+    if (useShards.getState().pending === null) fromMainKept = false
   }
 }
 
@@ -90,12 +119,16 @@ export async function togglePlacing(): Promise<void> {
  * VIEW's placing session on `at` exactly, as the hotbar's PLACE in VIEW opens it (hotbarPlace.ts placeHeldFromView), with
  * TERRAIN's way back kept for the way home. False if no session came.
  */
-function sessionInView(at: Position, plane: ReturnType<typeof buildPlane>, terrainFrom: ReturnType<typeof useViewToggle.getState>['terrainFrom']): boolean {
+function sessionInView(at: Position, plane: ReturnType<typeof buildPlane>, terrainFrom: ReturnType<typeof useViewToggle.getState>['terrainFrom'], held: boolean): boolean {
   useCyberspace.getState().aimView(at, plane)
   if (!useBuilder.getState().active) switchMode('build')
   if (!useBuilder.getState().active) return false
-  useViewToggle.setState({ fromMain: false, terrainFrom: null })
-  useHotbarReturn.setState({ on: true, terrainFrom })
+  // The hotbar's own placement goes home its way once it ends (hotbarPlace.ts backFromPlacing: VIEW, its hotbar, MAIN's
+  // way back). Anything else keeps the VIEW the toggle opened from MAIN, with its hotbar, and its own way back.
+  if (held) {
+    useViewToggle.setState({ fromMain: false, terrainFrom: null })
+    useHotbarReturn.setState({ on: true, terrainFrom })
+  }
   // The placement is the cursor itself from here (useCyberspace `buildExact`): no zoom moves it.
   useCyberspace.setState({ cursor: { ...at }, buildExact: true, buildSettle: null })
   return true
@@ -108,14 +141,18 @@ async function toView(): Promise<void> {
   const plane = cs.plane
   const terrainFrom = useTerrain.getState().from
   const p = useShards.getState().pending
+  const held = linedUpHeld()
   pressView()
   const came = await until(() => useCyberspace.getState().viewing() || !stillLined(p), 1500)
   if (!stillLined(p)) return
-  if (!came || !sessionInView(at, plane, terrainFrom)) {
+  if (!came || !sessionInView(at, plane, terrainFrom, held)) {
     // VIEW never came (MAIN still up: the cards stay over it, where they were); anywhere else, nothing is lined up.
     if (currentPadMode() === 'terrain') placeMainAt(at)
     else useShards.getState().cancelDeploy()
+    return
   }
+  // A MOVE, EDIT or ADD begun in MAIN: back to MAIN again when it ends here.
+  if (fromMainKept) { fromMainKept = false; usePlacing.setState({ fromMain: true }) }
 }
 
 /** VIEW to GO: VIEW's session stands down with the placement still lined up, MAIN, then its cards on the placed point. */
@@ -125,6 +162,8 @@ async function toGo(): Promise<void> {
   const plane = buildPlane(cs)
   const terrainFrom = useHotbarReturn.getState().terrainFrom
   const p = useShards.getState().pending
+  const held = useHotbarReturn.getState().on
+  fromMainKept = fromMainKept || usePlacing.getState().fromMain
   // The session off as its exit turns it off, but with the placement kept (useBuilder `exit` waits on what is lined up),
   // off first, so VIEW going is not read as the view ending under a live session.
   useHotbarReturn.setState({ on: false, terrainFrom: null })
@@ -141,5 +180,5 @@ async function toGo(): Promise<void> {
   if (!stillLined(p)) return
   if (came) { placeMainAt(at); return }
   // MAIN never came: VIEW's session again, the placement where it stood; with no VIEW either, nothing is lined up.
-  if (!useCyberspace.getState().viewing() || !sessionInView(at, plane, terrainFrom)) useShards.getState().cancelDeploy()
+  if (!useCyberspace.getState().viewing() || !sessionInView(at, plane, terrainFrom, held)) useShards.getState().cancelDeploy()
 }

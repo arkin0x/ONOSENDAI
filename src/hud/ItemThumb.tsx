@@ -29,7 +29,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { ShardModel } from 'sno-core/shards'
 import type { HiddenType } from '../lib/hidden'
 import type { HeldItem } from '../lib/inventory'
-import type { ItemModelRef } from '../lib/itemModel'
+import type { ItemWear } from '../lib/itemModel'
+import { heldWear } from '../lib/inventory'
 import { isPictureUri } from '../lib/itemPicture'
 import { useItemModel } from '../hooks/useItemModel'
 import { ItemIcon } from './ItemIcon'
@@ -48,7 +49,7 @@ interface Props {
   coin?: boolean
   shard?: ShardModel | null
   image?: string
-  model?: ItemModelRef | null
+  model?: ItemWear | null
   /** The frame's side in CSS pixels: THUMB_PX, but for a chest's contents squeezed into a narrow column (ItemRows CHEST_INLINE_PX). */
   size?: number
   /**
@@ -81,18 +82,19 @@ interface Props {
  * else its kind, a shard's model, a sound's file; a message carrying a Cashu token is the coin (`coin`, as the row
  * reads it), any other message the world's sealed letter (`picture`, #1156).
  */
-export function heldThumbProps(item: Pick<HeldItem, 'type' | 'key' | 'shard' | 'audio'>, coin = false): Pick<Props, 'type' | 'coin' | 'shard' | 'image' | 'model' | 'audio' | 'picture'> {
-  if (item.type === 'key') return { type: 'key', image: item.key?.image, model: item.key?.model }
+export function heldThumbProps(item: Pick<HeldItem, 'type' | 'key' | 'shard' | 'audio'> & Partial<Pick<HeldItem, 'event' | 'verified' | 'place'>>, coin = false): Pick<Props, 'type' | 'coin' | 'shard' | 'image' | 'model' | 'audio' | 'picture'> {
+  // Its look or its model (DECK-0004 §2.5), as the world draws it.
+  if (item.type === 'key') return { type: 'key', image: item.key?.image, model: heldWear(item) }
   return { type: item.type, coin, shard: item.type === 'shard' ? item.shard : undefined, audio: item.type === 'audio' ? item.audio : undefined, picture: item.type === 'message' && !coin }
 }
 
-function ModelThumb({ model, size, fallback }: { model: ItemModelRef; size: number; fallback: JSX.Element }): JSX.Element {
+function ModelThumb({ model, size, fallback }: { model: ItemWear; size: number; fallback: JSX.Element }): JSX.Element {
   const loaded = useItemModel(model)
   return loaded ? <ShardThumb shard={loaded.shard} size={size} /> : fallback
 }
 
 /** The model's picture once the frame has come near the visible part of its box; the fallback until then. Once near, it stays asked for. */
-function NearModelThumb({ model, size, fallback }: { model: ItemModelRef; size: number; fallback: JSX.Element }): JSX.Element {
+function NearModelThumb({ model, size, fallback }: { model: ItemWear; size: number; fallback: JSX.Element }): JSX.Element {
   const box = useRef<HTMLSpanElement>(null)
   const [near, setNear] = useState(false)
   useEffect(() => {

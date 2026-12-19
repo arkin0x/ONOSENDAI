@@ -3,8 +3,8 @@
  * 2026-12-02; PROPOSAL-v2.md 2.1 and 8 phase 6): there is no HOP mode, the
  * hop is an action inside VIEW.
  *
- * 1. The press (HOP HERE held on touch, Enter held on a keyboard: owner, 2026-12-03, "the hold-to-hop key should be
- *    ENTER and spacebar can be the forward key for VIEW mode") works the
+ * 1. The press (HOP HERE held on touch, Space held on a keyboard: owner, 2026-12-15, "Instead of Enter for HOP, hold
+ *    SPACE to HOP in VIEW mode"; Enter on the teaching list, as ruled 2026-12-03) works the
  *    route out once (store/useOffer.ts nextAction, the same call that named
  *    the old COMMIT button), so the panel already knows a free route from a
  *    paid one, and the bar starts to fill.
@@ -34,7 +34,7 @@
  */
 
 import { create } from 'zustand'
-import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace } from './useCyberspace'
+import { hopHome, hopLinedUp, hopPlane, samePosition, useCyberspace, shownProof, shownPlan } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { nextAction, useOffer } from './useOffer'
 import { bringCursorDown, bringCursorUp, bringingCursor } from '../lib/viewFly'
@@ -58,7 +58,7 @@ export function hopHoldProgress(elapsed: number): number {
 /** y = x^2 exactly as a CSS cubic-bezier: control points (1/3, 0) and (2/3, 1/3) make x(t) = t and y(t) = t^2. */
 export const HOP_HOLD_EASE = 'cubic-bezier(0.3333, 0, 0.6667, 0.3333)'
 
-/** Where the hold came from: Enter on a keyboard, or HOP HERE pressed (a finger or a mouse). */
+/** Where the hold came from: Space (Enter on the tour) on a keyboard, or HOP HERE pressed (a finger or a mouse). */
 export type HopVia = 'key' | 'pointer'
 /** How long the panel says HOP COMMITTED (or its reason) after the bar or a refusal, ms. */
 export const HOP_AFTER_MS = 1600
@@ -89,7 +89,7 @@ interface HopHoldState {
    * the avatar, a head check that failed: useCyberspace commit's own words), shown in place of HOP COMMITTED.
    */
   message: string | null
-  /** Enter or the button: the panel offers Shift+Enter only to a keyboard (HopHoldPanel). */
+  /** The key or the button: the panel offers Shift+Space (Shift+Enter on the tour) only to a keyboard (HopHoldPanel). */
   via: HopVia | null
 }
 
@@ -121,7 +121,7 @@ export const HOP_REFUSED_MS = 5000
 /** Why a hop from here cannot go now, or null when it can (read from the stores). */
 export function hopRefusal(): HopRefusal | null {
   const s = useCyberspace.getState()
-  if (s.proof.status === 'computing' || s.plan !== null) return 'busy'
+  if (shownProof(s).status === 'computing' || shownPlan(s) !== null) return 'busy'
   if (!hopHome(s)) return 'none'
   if (!hopLinedUp(s)) return 'home'
   const next = nextAction()
@@ -188,8 +188,8 @@ export function fillHopHold(): void {
 }
 
 /**
- * Shift+Enter (owner, 2026-12-03: first "Press enter to commit immediately", then Enter became the hold and Shift+Enter
- * the commit at once): the bar is taken as full now, through the same checks and the same commit a full bar makes
+ * Shift+Space past the tour, Shift+Enter on it (owner, 2026-12-03: first "Press enter to commit immediately", then Enter
+ * became the hold and Shift+Enter the commit at once; 2026-12-15, Space the hold): the bar is taken as full now, through the same checks and the same commit a full bar makes
  * (fillHopHold). Nothing when no hold is running. True when it went.
  */
 export function commitHopHoldNow(): boolean {
@@ -200,17 +200,17 @@ export function commitHopHoldNow(): boolean {
 }
 
 /**
- * Enter or HOP HERE pressed: the cursor comes to the view (lib/viewFly.ts bringCursorDown) and stays with it while
+ * Space or HOP HERE pressed: the cursor comes to the view (lib/viewFly.ts bringCursorDown) and stays with it while
  * held, then the hold starts on the cursor as brought (startHopHold). True when the bar started.
  */
 export function pressHopHold(now: number = Date.now(), via: HopVia = 'pointer'): boolean {
   // A move being proved, or a route stepping: the press says so (startHopHold) and the cursor stays where it is.
   const cs = useCyberspace.getState()
-  if (cs.proof.status !== 'computing' && cs.plan === null) bringCursorDown(via)
+  if (shownProof(cs).status !== 'computing' && shownPlan(cs) === null) bringCursorDown(via)
   return startHopHold(now, via)
 }
 
-/** Enter or HOP HERE let go: the cursor stays where it was left, and before a full bar nothing happens. */
+/** Space or HOP HERE let go: the cursor stays where it was left, and before a full bar nothing happens. */
 export function liftHopHold(via?: HopVia): void {
   bringCursorUp(via)
   releaseHopHold()
@@ -234,7 +234,7 @@ export function resetHopHold(): void {
 // viewing() reads the live state (get()), so the last answer is kept here rather than asked of `prev`.
 // The cursor moved while held (a key, a tap, a fly's landing), or the view turned to the other plane (P): the hold ends
 // at once with nothing sent, rather than a refusal at the end of a full bar.
-// A press still held (Enter or HOP HERE) that drags the cursor ends the bar the same way, and nothing starts it again.
+// A press still held (Space or HOP HERE) that drags the cursor ends the bar the same way, and nothing starts it again.
 let wasViewing = false
 useCyberspace.subscribe((s) => {
   const now = s.viewing()

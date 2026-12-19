@@ -47,6 +47,12 @@ vi.hoisted(() => {
   ;(globalThis as { window?: unknown }).window ??= globalThis
 })
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+// The old placing dock only where the app keeps it: a short screen on its side (terrain/placingLayout.ts
+// usePlacingLayout, '(max-height: 522px) and (orientation: landscape)'). The server cannot ask the screen, so the placing
+// VIEW is drawn twice, with the one placing layout and with the old dock, and a sideways size is given the old dock's.
+const dock = vi.hoisted(() => ({ old: false }))
+vi.mock('../../terrain/placingLayout', () => ({ usePlacingLayout: () => !dock.old }))
+const sideways = (w: number, h: number): boolean => h <= 522 && w > h
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
   publishMany: vi.fn(async () => ({ ok: true })),
@@ -78,7 +84,9 @@ import { RouteOverlay } from '../RouteOverlay'
 import { toggleRoutePlan, useRoutePlan } from '../../store/routePlan'
 import { useHopHold } from '../../store/hopHold'
 import { useViewFly, viewFollow } from '../../lib/viewFly'
-import { setFingerInput } from '../../hooks/useFingerInput'
+import { fingerInput, setFingerInput } from '../../hooks/useFingerInput'
+import { viewDockNow } from '../../hooks/useViewTouch'
+import { tapScene, usePad } from '../../store/usePad'
 import { useShards } from '../../store/useShards'
 import { useBuilder } from '../../store/useBuilder'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -115,8 +123,13 @@ let browser: Browser | null = null
 let markup = ''
 /** The same VIEW with the cursor home: HOP HERE and ROUTE hidden in their places, VIEW back in its slot. */
 let homeMarkup = ''
-/** The same VIEW while placing (#1105's quiet session, store/placeSession.ts): the cards up, the hotbar down. */
+/**
+ * The same VIEW while placing (#1105's quiet session, store/placeSession.ts), lined up from anywhere: the one placing
+ * layout (the cards over the hotbar, NUDGE, BAG and GO/VIEW over them, the row gone), and on a short screen on its side
+ * the old dock (the cards over the row, the hotbar down).
+ */
 let placingMarkup = ''
+let placingOldMarkup = ''
 /** The same VIEW with NUDGE open: the pad up over NUDGE, the fly buttons gone (owner, 2026-12-11). */
 let nudgeMarkup = ''
 
@@ -145,8 +158,12 @@ beforeAll(async () => {
   useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
   if (!useBuilder.getState().active || !useBuilder.getState().quiet) throw new Error('the placement is not a quiet session')
   // As App.tsx draws it while placing: no ChatDock (`!deploying`), the cards up.
-  placingMarkup = [TouchControls, ViewHotbar, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
+  const placingView = (): string => [TouchControls, ViewHotbar, ViewFlyButtons].map((c) => renderToString(createElement(c))).join('')
     + renderToString(createElement(DeployBar, { pad: true }))
+  placingMarkup = placingView()
+  dock.old = true
+  placingOldMarkup = placingView()
+  dock.old = false
   useShards.setState({ pending: null })
   if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
@@ -171,7 +188,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       ...pick('.terrain-placehere', () => 'PLACE HERE'),
       ...pick('.touchops > button', (e) => String(e.className).split(' ')[0]),
       ...pick('.terraindock__btn--bag', () => 'BAG'),
-      ...pick('.nudgebtn', () => 'NUDGE'),
+      ...pick('.nudgebtn', (e) => (e.closest('.deploybar__over') ? 'the cards\' NUDGE' : 'NUDGE')),
+      ...pick('.deploybar__over .terraindock__btn--view', () => 'GO/VIEW'),
       ...pick('.scanvisor', () => 'SCAN'),
       ...pick('.flyorb', (e) => String(e.className).split(' ')[1]),
       ...pick('.hamburger-menu', () => 'MENU'),
@@ -187,7 +205,8 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
       const e = document.querySelector(`.terraindock__plate--${k}`)
       plates[k] = e && shown(e) ? box(e, k) : undefined
     }
-    const row = document.querySelector('.terraindock--view')!.getBoundingClientRect()
+    // No row with the controls folded (the item 25 case below): the page's edge stands in.
+    const row = (document.querySelector('.terraindock--view') ?? document.body).getBoundingClientRect()
     // No hotbar while placing: its left edge is the row's then, as nothing stands there.
     const bar = document.querySelector('.terrain-viewbar .terrain-slot')?.getBoundingClientRect() ?? row
     // The cards' own buttons (PLACE / HIDE, CANCEL) and how far their content spills past the cards' box (clipped).
@@ -340,43 +359,46 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
   }
 
   // NUDGE open (owner, 2026-12-11): the fly buttons for W and S go from the row, which W and S no longer fly, and nothing
-  // else on it moves; the pad stands over NUDGE with its four swapped ("A little swap"): up (R), FAR (W), down (F) over
-  // left, NEAR (S), right, each with its icon and its key.
+  // else on it moves; the pad stands over NUDGE, 3 by 2 (owner, 2026-12-19, #1263's swap undone): FAR (W), up (R), NEAR (S)
+  // over left, down (F), right, each with its icon and its key.
   for (const [name, w, h] of [['1440 desktop', 1440, 900], ['1024 desktop', 1024, 768], ['1920 desktop', 1920, 1080]] as Array<[string, number, number]>) {
-    it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad swapped, its keys on it`, async () => {
+    it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad 3 by 2, its keys on it`, async () => {
       const shut = await measure(w, h, false, false)
       const open = await measure(w, h, false, false, nudgeMarkup)
       const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
       expect(at(shut, 'flyorb--fwd') && at(shut, 'flyorb--back'), 'the fly buttons with NUDGE shut').toBeTruthy()
       expect(open.boxes.some((b) => b.name.startsWith('flyorb--')), 'no fly buttons with NUDGE open').toBe(false)
-      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
+      for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'ROUTE', 'HOP HERE', 'touchops__cancel', 'slot 1', 'slot 4', 'slot 5', 'slot 9']) {
         const a = at(shut, n), b = at(open, n)
         expect(a && b, n).toBeTruthy()
         expect(Math.abs(a!.l - b!.l) + Math.abs(a!.t - b!.t) + Math.abs(a!.r - b!.r), `${n} moved`).toBeLessThanOrEqual(0.5)
       }
+      // PLACE HERE hides while NUDGE is open (owner, 2026-12-15); with NUDGE shut it stands in the row.
+      expect(at(shut, 'PLACE HERE'), 'PLACE HERE with NUDGE shut').toBeTruthy()
+      expect(at(open, 'PLACE HERE'), 'no PLACE HERE with NUDGE open').toBeUndefined()
       expect(overlaps(open.boxes)).toEqual([])
       // The pad's six: where each stands, what it wears and the key printed on it.
       const ctx = await browser!.newContext({ viewport: { width: w, height: h } })
       const tab = await ctx.newPage()
       await tab.route('**/*', (r) => r.abort())
       await tab.setContent(page(nudgeMarkup, false))
-      const keys = await tab.evaluate(() => Object.fromEntries(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => {
+      const keys = await tab.evaluate(() => Object.fromEntries(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => {
         const e = document.querySelector(`.touchpad.is-open .touchpad__key--${c}`)!
         const r = e.getBoundingClientRect()
         return [c, { x: Math.round(r.left), y: Math.round(r.top), svg: !!e.querySelector('svg'), text: (e.firstChild?.textContent ?? ''), key: e.querySelector('.touchpad__keyhint')?.textContent ?? '' }]
       })))
       await ctx.close()
-      // Top row up, FAR, down; under it left, NEAR, right; columns shared.
-      expect(keys.up.y).toBe(keys.away.y)
-      expect(keys.away.y).toBe(keys.down.y)
-      expect(keys.left.y).toBe(keys.toward.y)
-      expect(keys.toward.y).toBe(keys.right.y)
-      expect(keys.left.y).toBeGreaterThan(keys.up.y)
-      expect(keys.up.x).toBe(keys.left.x)
-      expect(keys.away.x).toBe(keys.toward.x)
-      expect(keys.down.x).toBe(keys.right.x)
-      expect(keys.up.x).toBeLessThan(keys.away.x)
-      expect(keys.away.x).toBeLessThan(keys.down.x)
+      // Top row FAR, up, NEAR; under it left, down, right; columns shared.
+      expect(keys.away.y).toBe(keys.up.y)
+      expect(keys.up.y).toBe(keys.toward.y)
+      expect(keys.left.y).toBe(keys.down.y)
+      expect(keys.down.y).toBe(keys.right.y)
+      expect(keys.left.y).toBeGreaterThan(keys.away.y)
+      expect(keys.away.x).toBe(keys.left.x)
+      expect(keys.up.x).toBe(keys.down.x)
+      expect(keys.toward.x).toBe(keys.right.x)
+      expect(keys.away.x).toBeLessThan(keys.up.x)
+      expect(keys.up.x).toBeLessThan(keys.toward.x)
       expect(keys.up).toMatchObject({ svg: false, text: '▲', key: 'R' })
       expect(keys.away).toMatchObject({ svg: true, key: 'W' })
       expect(keys.down).toMatchObject({ svg: false, text: '▼', key: 'F' })
@@ -386,9 +408,10 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     }, 30_000)
   }
 
-  // Placing in VIEW (review of #1109, rounds 3 to 5): the hotbar stands down, and the row and MENU stay exactly where
-  // they stood; NUDGE and SCAN stand down (owner, 2026-12-05), and the cards stand just over the row, on nothing, clear
-  // of the top, whole, the MOVE card's six arrows with them. A grid of phones on
+  // Placing in VIEW, on a short screen on its side (the old dock; review of #1109, rounds 3 to 5): the hotbar stands
+  // down, and the row and MENU stay exactly where they stood; NUDGE and SCAN stand down (owner, 2026-12-05), and the
+  // cards stand just over the row, on nothing, clear of the top, whole, the MOVE card's six arrows with them. Anywhere
+  // else, the one placing layout whatever lined the placement up (owner, 2026-12-18). A grid of phones on
   // their side (640 to 932 wide, 360 to 430 tall) with a finger and a mouse, phones upright, and desktops short and
   // tall with the menu's columns shut and open.
   const placingCases: Array<[string, number, number, boolean, boolean]> = []
@@ -420,12 +443,40 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
     ['1920 desktop', 1920, 1080, false, false],
   )
   for (const [name, w, h, touch, menu] of placingCases) {
-    it(`placing, ${name}: the row does not move, the cards on nothing and clear of the top, PLACE, CANCEL and the steps whole`, async () => {
+    const old = sideways(w, h)
+    it(old
+      ? `placing, ${name}, the old dock: the row does not move, the cards on nothing and clear of the top, PLACE, CANCEL and the steps whole`
+      : `placing, ${name}, the one placing layout: the hotbar under the cards, NUDGE, BAG and GO/VIEW over them, the row gone, PLACE, CANCEL and the steps whole`, async () => {
       const before = await measure(w, h, touch, menu)
-      const { boxes, cards } = await measure(w, h, touch, menu, placingMarkup)
+      const { boxes, cards } = await measure(w, h, touch, menu, old ? placingOldMarkup : placingMarkup)
       const named = (bs: Box[], n: string): Box | undefined => bs.find((b) => b.name === n)
       const deck = named(boxes, 'the cards')!
       expect(deck).toBeDefined()
+      if (!old) {
+        // The one placing layout for anything lined up in VIEW, as from its hotbar (owner, 2026-12-18: "PLACE should be
+        // the same for all things"): the hotbar where the row stood, the cards the house 8px over it, the row and VIEW's
+        // own NUDGE, SCAN and HOP HERE gone, and over the cards NUDGE at the left, BAG and GO/VIEW at the right.
+        const slots = boxes.filter((b) => b.name.startsWith('slot '))
+        expect(slots.length, 'the hotbar under the cards').toBe(9)
+        const barTop = Math.min(...slots.map((b) => b.t))
+        expect(barTop - deck.b, 'the gap over the hotbar').toBeGreaterThanOrEqual(4)
+        expect(barTop - deck.b, 'the gap over the hotbar').toBeLessThanOrEqual(12)
+        for (const n of ['touchops__cancel', 'touchops__commit', 'MENU', 'star', 'NUDGE', 'SCAN', 'HOP HERE', 'ROUTE', 'PLACE HERE']) expect(named(boxes, n), `${n} gone while placing`).toBeUndefined()
+        const nudge = named(boxes, 'the cards\' NUDGE'), bag = named(boxes, 'BAG'), toggle = named(boxes, 'GO/VIEW')
+        expect(nudge, 'the cards\' NUDGE').toBeDefined()
+        expect(bag, 'BAG over the cards').toBeDefined()
+        expect(toggle, 'GO/VIEW over the cards').toBeDefined()
+        expect(Math.abs(nudge!.l - deck.l), 'NUDGE at the cards\' left').toBeLessThanOrEqual(1)
+        expect(Math.abs(toggle!.r - deck.r), 'GO/VIEW at the cards\' right').toBeLessThanOrEqual(1)
+        expect(bag!.r, 'BAG left of GO/VIEW').toBeLessThanOrEqual(toggle!.l + 0.5)
+        for (const b of [nudge!, bag!, toggle!]) {
+          expect(Math.abs(deck.t - b.b - 6), `${b.name} 6px over the cards`).toBeLessThanOrEqual(1)
+          expect(b.b - b.t, `${b.name} tall`).toBeGreaterThanOrEqual(42)
+        }
+        expect(overlaps(boxes)).toEqual([])
+        expect(outside(boxes, w, menu)).toEqual([])
+        for (const corner of topCorners(w)) for (const b of [deck, nudge!, bag!, toggle!]) expect(overlaps([b, corner]), `${b.name} clear of ${corner.name}`).toEqual([])
+      } else {
       expect(named(boxes, 'slot 1')).toBeUndefined()
       // VIEW stands down in its place while a placement is lined up (#1194: hidden, its box kept, so nothing moves).
       expect(named(boxes, 'touchops__commit'), 'VIEW hidden in place while placing').toBeUndefined()
@@ -445,6 +496,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       expect(overlaps(boxes)).toEqual([])
       expect(outside(boxes, w, menu)).toEqual([])
       for (const corner of topCorners(w)) expect(overlaps([deck, corner])).toEqual([])
+      }
       // Wide enough for the cards (PLACE / HIDE and CANCEL side by side, the steps 3 across), and whole: PLACE and
       // CANCEL inside the cards at full size, the step keys tap-sized, nothing spilling out of the cards' box.
       expect(deck.r - deck.l, 'the cards\' width').toBeGreaterThanOrEqual(200)
@@ -459,7 +511,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
         expect(b.r - b.l, 'a step key wide').toBeGreaterThanOrEqual(36)
         expect(b.b - b.t, 'a step key tall').toBeGreaterThanOrEqual(36)
       }
-      expect(cards!.moves.map((m) => m.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => `arrow ${c}`))
+      expect(cards!.moves.map((m) => m.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
       for (const m of cards!.moves) {
         expect(m.inCard, `${m.name} inside its card`).toBe(true)
         expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)
@@ -489,6 +541,48 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       for (const f of cards!.faces) {
         expect(f.spill, `${f.name}: nothing clipped`).toBeLessThanOrEqual(1)
         expect(f.controls, `${f.name}: its controls in view`).toBe(true)
+      }
+    }, 30_000)
+  }
+})
+
+// The touch part of item 25 (owner, 2026-12-09): with a finger, a tap on the scene folded VIEW's controls, and folded,
+// VIEW fell back to the old layout with the star and ROUTE over CHAT. A tap folds nothing while VIEW's row is up, as a
+// mouse's click (#1206, #1212). Here the bottom is drawn as App draws it, the controls only while the pad is out and the
+// CONTROLS chip while it is folded, before and after a finger's tap through the same call App.tsx makes
+// (tapScene(!fingerInput() || viewDockNow()), pinned in viewTouch.test.tsx), at a phone upright and on its side and at
+// a tablet, each with a touch screen: the controls stay out, nothing moves, and the star, ROUTE and CHAT stand clear.
+describe.skipIf(!HAVE_CHROMIUM)('a finger\'s tap on the scene in VIEW folds nothing, in a real browser (item 25, touch)', () => {
+  const draw = (): string => {
+    const out = usePad.getState().open
+    return (out ? [TouchControls, ViewHotbar, ChatDock, ViewFlyButtons] : [ViewHotbar, ChatDock, ViewFlyButtons])
+      .map((c) => renderToString(createElement(c))).join('')
+      + (out ? '' : '<button class="chip touchhint" aria-label="Show controls">CONTROLS</button>')
+  }
+  const parts = ['CHAT', 'star', 'ROUTE'] as const
+  for (const [name, w, h] of [['a 390 phone', 390, 844], ['a phone on its side, 844x390', 844, 390], ['a 1024 tablet', 1024, 1366]] as Array<[string, number, number]>) {
+    it(`${name}: the controls stay out, nothing moves, and the star and ROUTE stay clear of CHAT`, async () => {
+      const finger = fingerInput()
+      setFingerInput(true)
+      usePad.getState().setOpen(true)
+      try {
+        const before = await measure(w, h, true, false, draw())
+        tapScene(!fingerInput() || viewDockNow())
+        expect(usePad.getState().open, 'the controls folded on a tap').toBe(true)
+        const after = await measure(w, h, true, false, draw())
+        for (const m of [before, after]) {
+          const shown = m.boxes.filter((b) => (parts as readonly string[]).includes(b.name))
+          expect(overlaps(shown)).toEqual([])
+          expect(overlaps(m.boxes)).toEqual([])
+          expect(shown.map((b) => b.name).sort()).toEqual([...parts].sort())
+        }
+        for (const n of parts) {
+          const a = before.boxes.find((b) => b.name === n)!, b = after.boxes.find((x) => x.name === n)!
+          expect(Math.abs(a.l - b.l) + Math.abs(a.t - b.t), `${n} moved`).toBeLessThanOrEqual(0.5)
+        }
+      } finally {
+        usePad.getState().setOpen(true)
+        setFingerInput(finger)
       }
     }, 30_000)
   }
@@ -740,7 +834,7 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
     }
   })
 
-  it('HOP HERE with a finger: a press mark in the corner where a mouse sees ↵, no HOLD word, and a bar along its foot that fills over the hold', () => {
+  it('HOP HERE with a finger: a press mark in the corner where a mouse sees SPACE (its key past the tour, owner 2026-12-15), no HOLD word, and a bar along its foot that fills over the hold', () => {
     setFingerInput(true)
     try {
       const hop = button(draw(), 'viewhop')
@@ -752,7 +846,8 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
       setFingerInput(false)
     }
     const hop = button(draw(), 'viewhop')
-    expect(hop).toContain('<kbd class="terrain-key">↵</kbd>')
+    expect(hop).toContain('<kbd class="terrain-key">SPACE</kbd>')
+    expect(hop).toContain('aria-keyshortcuts="Space"')
     expect(hop).not.toContain('viewhop__mark')
     expect(CSS).toContain('.viewhop.is-holding .viewhop__bar::after { animation: terrain-hold var(--hold-ms, 2000ms) var(--hold-ease, linear) forwards; }')
   })

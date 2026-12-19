@@ -20,7 +20,7 @@
 import { useEffect, useState } from 'react'
 import { Users, UserPlus } from 'lucide-react'
 import { addCrew, hintOnce, useAim, useShare } from '../store/terrainShare'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { usePresence } from '../store/usePresence'
 import { hideChoiceFor, outOfView, useHideChoice } from '../store/avatarHide'
 import { useTerrain } from '../store/useTerrain'
@@ -67,7 +67,7 @@ export function resetCrewOffers(): void {
 /** The nearest player within CREW_NEAR gibsons, not you, not in your Crew, not asked this visit, not out of view (hidden in the sector chip and not a target: store/avatarHide.ts outOfView); null when none. */
 export function nearbyToAsk(): string | null {
   const cs = useCyberspace.getState()
-  const at = cs.walking ? cs.cursor : cs.position
+  const at = ownStand(cs)
   const crew = useShare.getState().crew
   const hide = hideChoiceFor(cs.identity.pubkey)
   const shown = { targets: cs.targets, focus: cs.focusPubkey() }

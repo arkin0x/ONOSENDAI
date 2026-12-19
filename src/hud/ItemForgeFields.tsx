@@ -23,16 +23,25 @@
  * keeps no WebGL context.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { fromPayload, toPayload, type ShardModel } from 'sno-core/shards'
 import { primeRef } from '../lib/parts'
 import { ANIMATIONS, isModelAddress, type ItemAnimation } from '../lib/itemModel'
-import { useItemModel } from '../hooks/useItemModel'
+import { loadLookModel, useItemModel, type LoadedModel } from '../hooks/useItemModel'
+import { keepOwnTable } from '../lib/carried'
+import { lookRefusal } from '../lib/looks'
+import { sealedLookLimit } from '../lib/sealedLooks'
+import { withAuthoredConstrain } from '../lib/walkConstrain'
+import { chestModelOf, lookModelOf, type LookChoice } from '../store/useShards'
+import { useCyberspace } from '../store/useCyberspace'
+import { LookPicker } from './LookPicker'
 import { useThumbs } from '../store/useThumbs'
 import { ItemModelPreview } from '../scene/ItemModelPreview'
-import { FeedList } from './FeedList'
 import { Field, Switch } from './ui/Switch'
 import type { FeedObject } from 'sno-core/feed'
 import { nip19 } from 'nostr-tools'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { MAX_ITEM_NAME, type KeyItem } from '../lib/hidden'
 import { MAX_PICTURE_SIDE, MAX_PICTURE_URI, fitWithin, type PictureDim } from '../lib/itemPicture'
 import { shortHex } from '../lib/time'
@@ -91,24 +100,83 @@ const NO_MOTION: readonly ItemAnimation[] = []
 /** The thumbnail key a model's icon is drawn under (useThumbs). */
 const iconKey = (address: string): string => `item-model:${address}`
 
+const bytesOf = (s: string): number => new TextEncoder().encode(s).length
+
+/**
+ * A workshop model as an item's look (DECK-0004 §2.5): the pieces it places
+ * from your workshop carried inside it, in its table (store/useShards.ts
+ * chestModelOf), as a chest's look and contents carry them, and its WALK
+ * setting written as the bench shows it. Never posed: an item's look stands
+ * exactly as a model does. Throws with lookRefusal's words past `limit`.
+ */
+export function itemLookPayload(model: ShardModel, me: string | null, limit: number, refuse: (bytes: number, limit: number) => string | null = lookRefusal): string {
+  const payload = JSON.stringify(toPayload(withAuthoredConstrain(chestModelOf(model, me))))
+  const refusal = refuse(bytesOf(payload), limit)
+  if (refusal) throw new Error(refusal)
+  return payload
+}
+
+/** The look being forged, read and measured for its preview: its own payload, at any size up to `limit`, under your key. */
+function useForgedLook(look: string | undefined, me: string | null): LoadedModel | null {
+  const shard = useMemo(() => {
+    if (!look) return null
+    try {
+      const read = fromPayload(JSON.parse(look), `forge:${look.length}:${look.slice(-16)}`)
+      return read ? keepOwnTable(read, me) : null
+    } catch { return null }
+  }, [look, me])
+  const [model, setModel] = useState<LoadedModel | null>(null)
+  useEffect(() => {
+    setModel(null)
+    if (!shard) return
+    let live = true
+    void loadLookModel(shard).then((m) => { if (live) setModel(m) })
+    return () => { live = false }
+  }, [shard])
+  return model
+}
+
 /**
  * The item's name, sentence, public key, PICTURE and MODEL with its motions.
  * `onChange` takes an update of the item as it stands (a state setter fits).
  * `idPrefix` keeps the motion switches' ids apart from another composer's.
  */
-export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item' }: { item: KeyItem; onChange: (update: (k: KeyItem) => KeyItem) => void; idPrefix?: string }): JSX.Element {
+export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item', lookLimit = sealedLookLimit(), refuseLook = lookRefusal }: {
+  item: KeyItem
+  onChange: (update: (k: KeyItem) => KeyItem) => void
+  idPrefix?: string
+  /**
+   * The largest look payload this forge takes, in bytes: in a bag, what one
+   * sealed look holds (lib/sealedLooks.ts sealedLookLimit); in a chest, what a
+   * tag carries (lib/looks.ts MAX_LOOK_BYTES), since a chest seals no look of
+   * an item's on its own.
+   */
+  lookLimit?: number
+  /** The words for a look over `lookLimit`: inside a chest, that it is too large to go inside one (chestLookRefusal). */
+  refuseLook?: (bytes: number, limit: number) => string | null
+}): JSX.Element {
   // The PICTURE control: the hidden file input, and the sentence when a file
   // was refused (the previous picture, if any, stays).
   const fileRef = useRef<HTMLInputElement>(null)
   const [pictureNote, setPictureNote] = useState<string | null>(null)
   const npub = nip19.npubEncode(key.itemPubkey)
-  // MODEL: the feed open to pick from, the model in hand (a cube until it
-  // loads), and the icon being drawn from it.
+  // MODEL: the picker open (MINE or FEED, as a chest's look), the model in
+  // hand (a cube until it loads), and the icon being drawn from it. A FEED
+  // object is worn by address; one of your workshop models is carried in the
+  // item as its look (DECK-0004 §2.5), sealed in the bag with it.
+  const me = useCyberspace((s) => s.identity.pubkey) || null
   const [picking, setPicking] = useState(false)
-  const model = useItemModel(key.model)
+  const byAddress = useItemModel(key.look ? null : key.model)
+  const byLook = useForgedLook(key.look, me)
+  const model = key.look ? byLook : byAddress
+  const wearsOne = !!key.look || !!key.model
+  // The icon's name in the thumb queue: the model's address, or the look's own hash (two looks of one length and one
+  // ending never share a picture: review of #1325). Hashed once per look, never per render.
+  const lookHash = useMemo(() => (key.look ? bytesToHex(sha256(utf8ToBytes(key.look))) : null), [key.look])
+  const iconName = lookHash ? iconKey(`look:${key.itemPubkey}:${lookHash}`) : key.model ? iconKey(key.model.address) : null
   const [iconWanted, setIconWanted] = useState(false)
-  const iconUrl = useThumbs((s) => (key.model ? s.urls[iconKey(key.model.address)] : undefined))
-  const iconQueued = useThumbs((s) => (key.model ? s.queue.some((j) => j.key === iconKey(key.model!.address)) : false))
+  const iconUrl = useThumbs((s) => (iconName ? s.urls[iconName] : undefined))
+  const iconQueued = useThumbs((s) => (iconName ? s.queue.some((j) => j.key === iconName) : false))
   // A picture decodes later: it lands only on the item it was chosen for, and
   // never once these fields are gone (CANCEL), so a late one cannot dress the
   // next forge (review of #627).
@@ -142,13 +210,39 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
     try { primeRef(['a', o.address], JSON.parse(o.event.content)) } catch { /* fetched instead */ }
     setPicking(false)
     setIconWanted(false)
-    setKey((k) => ({ ...k, model: { address: o.address, ...(o.seen?.[0] ? { relay: o.seen[0] } : {}) } }))
+    setKey((k) => {
+      const next: KeyItem = { ...k, model: { address: o.address, ...(o.seen?.[0] ? { relay: o.seen[0] } : {}) } }
+      // A model or a look, never both (DECK-0004 §2.5).
+      delete next.look
+      return next
+    })
+  }
+  /** One of your workshop models, carried in the item as its look. */
+  const pickMine = (shardId: string): void => {
+    // The workshop's model, as the chest's look reads its MINE choice.
+    const shard = lookModelOf({ from: 'mine', shardId })
+    if (!shard) { setPictureNote('That model is no longer in your workshop.'); return }
+    let look: string
+    try { look = itemLookPayload(shard, me, lookLimit, refuseLook) } catch (err) { setPictureNote(err instanceof Error ? err.message : String(err)); return }
+    setPictureNote(null)
+    setPicking(false)
+    setIconWanted(false)
+    setKey((k) => {
+      const next: KeyItem = { ...k, look }
+      delete next.model
+      return next
+    })
+  }
+  const pick = (choice: LookChoice): void => {
+    if (choice.from === 'feed') pickModel(choice.object)
+    else if (choice.from === 'mine') pickMine(choice.shardId)
   }
   const removeModel = (): void => {
     setIconWanted(false)
     setKey((k) => {
       const next = { ...k }
       delete next.model
+      delete next.look
       delete next.animation
       return next
     })
@@ -164,10 +258,10 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
     })
   }
   const drawIcon = (): void => {
-    if (!model || !key.model) return
+    if (!model || !iconName) return
     setPictureNote(null)
     setIconWanted(true)
-    useThumbs.getState().request(iconKey(key.model.address), model.shard)
+    useThumbs.getState().request(iconName, model.shard)
   }
   // The drawn model, once it is in hand, fitted into the picture.
   useEffect(() => {
@@ -219,23 +313,20 @@ export function ItemForgeFields({ item: key, onChange: setKey, idPrefix = 'item'
         {key.image && <button className="chest__act" onClick={removePicture} title="Forge the item without a picture">REMOVE</button>}
       </div>
       {pictureNote && <span className="shards__compose-note shards__compose-note--warn" role="status">{pictureNote}</span>}
-      {/* MODEL: the SNO it wears in cyberspace, from the Shard Feed. */}
+      {/* MODEL: the SNO it wears in cyberspace, one of yours or one from the Shard Feed (the chest's picker). */}
       <div className="compose__row">
-        <button className="chest__act" aria-expanded={picking} onClick={() => setPicking((p) => !p)} title="A published SNO from the Shard Feed for the item to wear in cyberspace, in place of the cube">{key.model ? 'CHANGE MODEL' : 'MODEL'}</button>
-        {key.model && <button className="chest__act" onClick={removeModel} title="Show the item as the cube">REMOVE MODEL</button>}
+        <button className="chest__act" aria-expanded={picking} onClick={() => setPicking(true)} title="A model of yours, or one from the Shard Feed, for the item to wear in cyberspace in place of the cube">{wearsOne ? 'CHANGE MODEL' : 'MODEL'}</button>
+        {wearsOne && <button className="chest__act" onClick={removeModel} title="Show the item as the cube">REMOVE MODEL</button>}
       </div>
-      {picking && (
-        <div className="itemmodel__pick">
-          <FeedList onPick={pickModel} />
-        </div>
-      )}
-      {key.model && !picking && (
+      {/* A key's look carries the pieces a MINE model places from your workshop (itemLookPayload), so none is held back. */}
+      {picking && <LookPicker carriesPieces onPick={pick} onClose={() => setPicking(false)} />}
+      {wearsOne && (
         <div className="itemmodel">
           {model
             ? <ItemModelPreview model={model} animation={key.animation ?? NO_MOTION} />
-            : <span className="itemmodel__preview itemmodel__wait" title={key.model.address}>LOADING</span>}
+            : <span className="itemmodel__preview itemmodel__wait" title={key.model?.address}>LOADING</span>}
           <div className="itemmodel__side">
-            <span className="itemmodel__name" title={key.model.address}>{model?.shard.name ?? 'MODEL'}</span>
+            <span className="itemmodel__name" title={key.model?.address}>{model?.shard.name ?? 'MODEL'}</span>
             {ANIMATIONS.map((a) => (
               <Field key={a} id={`${idPrefix}-motion-${a}`} label={MOTION_LABEL[a].label} hint={MOTION_LABEL[a].hint}>
                 <Switch id={`${idPrefix}-motion-${a}`} checked={key.animation?.includes(a) ?? false} onCheckedChange={(v) => toggleMotion(a, v)} />

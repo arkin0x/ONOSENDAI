@@ -79,9 +79,10 @@ import { useTerrain } from '../../store/useTerrain'
 import { useChainUi } from '../../store/useChainUi'
 import { useHyperspace, ownHyperspaceView, viewHyperspace, exitHyperspaceView } from '../../store/useHyperspace'
 import { stepChain } from '../../store/useBuilder'
-import { currentPadMode, switchMode } from '../../store/padMode'
+import { currentPadMode, hotkeyMode, switchMode } from '../../store/padMode'
 import { resetModes } from '../../store/modeOrder'
-import { pressView, useViewToggle } from '../../store/viewToggle'
+import { pressView, returnToAvatar, useViewToggle, viewKey } from '../../store/viewToggle'
+import { strandedInHop, watchMainOrView } from '../../store/mainOrView'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { provedHop } from '../../store/fixtures/provedHop'
 
@@ -229,5 +230,81 @@ describe('RETURN TO AVATAR from a view restores the interface and the mode (owne
     // VIEW's slot recalls first when the cursor is off you (owner, 2026-12-07): either way MAIN is back at your head.
     if (currentPadMode() !== 'terrain') pressView()
     mainRestored()
+  })
+})
+
+/** Let the MAIN-or-VIEW watcher look (it checks on a microtask, after the change that set it off). */
+async function watcherLooks(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+/**
+ * Every way out of a look with the CHAIN chip stepped back under it, on the current v2 (owner, 2026-12-17 re-check of
+ * the 2026-12-14 report). The bar's RETURN and its Escape, the ride's look's RETURN, and V all go through one path
+ * (viewToggle returnToAvatar). And your own history left standing with MAIN shut and no look over it (Cyberspace TV
+ * started while MAIN looked back put it back that way) was the owner's screen exactly: the CHAIN chip, the crew, the fold
+ * arrow, CHAT and CONTROLS, no mode bar, and the old HOP pad under CONTROLS. The watcher brings that back to the latest
+ * and MAIN now (mainOrView hopInProgress, viewToggle viewOrMain).
+ */
+/** ENTRIES, and a plain look: a shard's place (GO TO IT, a card's location), the scene on it with no cursor. */
+const LOOKS: Array<[string, () => void]> = [...ENTRIES, ['plain look (a shard\'s place)', () => {
+  S().focusItem({ ...S().position, x: S().position.x + 5n }, S().plane, 'A SHARD', 4)
+  expect(S().focus?.drive).toBeFalsy()
+}]]
+
+describe('every way out of a view over your history restores MAIN (owner, 2026-12-14, re-checked 2026-12-17)', () => {
+  it.each(LOOKS)('%s, then a step back under it: V brings MAIN back (it did nothing)', (_name, enter) => {
+    enter()
+    useChainUi.setState({ explorerOpen: true })
+    stepChain(-1)
+    expect(S().exploreIndex).not.toBeNull()
+    // The old HOP's pad, no mode bar: what V used to leave as it was.
+    expect(currentPadMode()).toBe('hop')
+    viewKey(hotkeyMode)
+    mainRestored()
+  })
+
+  it.each(LOOKS)('%s, then a step back under it: RETURN TO AVATAR (the one path) brings MAIN back', (_name, enter) => {
+    enter()
+    useChainUi.setState({ explorerOpen: true })
+    stepChain(-1)
+    expect(returnToAvatar()).toBe('terrain')
+    mainRestored()
+  })
+
+  it('MAIN looking back, then MAIN shut under it (as Cyberspace TV starting there does): the watcher opens MAIN at the latest', async () => {
+    const stop = watchMainOrView(async () => {})
+    try {
+      await watcherLooks()
+      // MAIN's own history: the CHAIN chip's back one, MAIN standing (store/mainHistory.ts).
+      useChainUi.setState({ explorerOpen: true })
+      stepChain(-1)
+      expect(S().exploreIndex).toBe(1)
+      expect(currentPadMode()).toBe('terrain')
+      // TV's start ends MAIN quietly (store/useTv.ts leaveMain) and its stop puts the history back with no look.
+      // (Shut at once, as its first line does: the watcher looks after this turn.)
+      void useTerrain.getState().exit()
+      expect(useTerrain.getState().active).toBe(false)
+      expect(S().exploreIndex).toBe(1)
+      expect(S().focus).toBeNull()
+      // The owner's screen: the old HOP with history under it, which the watcher used to leave alone.
+      expect(strandedInHop()).toBe(true)
+      await watcherLooks()
+      mainRestored()
+    } finally { stop() }
+  })
+
+  it('a look ended over your history any way at all (focus gone, history kept): the watcher opens MAIN at the latest', async () => {
+    const stop = watchMainOrView(async () => {})
+    try {
+      await watcherLooks()
+      expect(pressView()).toBe('view')
+      useChainUi.setState({ explorerOpen: true })
+      stepChain(-1)
+      // A look's end that forgets the history under it, as RETURN did before #1280.
+      useCyberspace.setState({ focus: null })
+      await watcherLooks()
+      mainRestored()
+    } finally { stop() }
   })
 })

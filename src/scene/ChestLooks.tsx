@@ -149,7 +149,7 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
       const inside = openedContents(opened, me, w.key, w.chest.lockPubkey)
       // What the mute list hides is not drawn coming out, as it is not listed (ItemRows ChestBlock).
       const shown = inside?.filter((e) => !hidesThing(muted, { authors: [w.author ?? '', e.event.pubkey], ids: [e.id] }, me))
-      const loot = chestLoot({ look: look.kind, entries: shown, held: (e) => holdsEntry(items, e), itemsReady })
+      const loot = chestLoot({ look: look.kind, entries: shown, held: (e) => holdsEntry(items, e), itemsReady, ...(w.bagKeyHex ? { keyHex: w.bagKeyHex } : {}) })
       const frame = lookFrame(w, look, drawn, centre, scaleExp, axes, frames.current)
       out.push({ key: w.key, look, opened: isOpen, loot, text: itemMarkText(w), sub: author({ author: w.author ?? '', mine: w.mine }), centre, frame })
     }

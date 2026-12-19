@@ -13,6 +13,10 @@
  * - CANCEL leaves nothing in the chest and nothing in ITEMS.
  * - A finder who opens the chest gets the item as configured.
  * - EDIT/ADD on a chest of yours offers the same two ways.
+ * - MODEL offers the chest look's two sources (LookPicker): MINE, a model of
+ *   your workshop carried in the item as its look (DECK-0004 §2.5), and FEED,
+ *   a published object worn by address. Inside a chest the look rides in its
+ *   tag, so one too large for a tag is refused there, in words.
  *
  * Relays are mocked; no network. The Shard Feed and the model preview are
  * stand-ins, and the picture's canvas is a stub that hands back a tiny PNG.
@@ -58,7 +62,13 @@ vi.mock('../FeedList', () => ({
   FeedList: ({ onPick }: { onPick: (o: unknown) => void }) => <button onClick={() => onPick({ address: `33331:${'cd'.repeat(32)}:lantern`, event: { content: 'not json' }, seen: ['wss://relay.test'] })}>PICK LANTERN</button>,
 }))
 // The model, as if fetched; its preview stands in for the canvas (no WebGL here).
-vi.mock('../../hooks/useItemModel', () => ({ useItemModel: (ref: unknown) => (ref ? { shard: { id: 'lantern', name: 'Lantern', unit: 0 } } : null) }))
+vi.mock('../../hooks/useItemModel', () => ({
+  useItemModel: (ref: unknown) => (ref ? { shard: { id: 'lantern', name: 'Lantern', unit: 0 } } : null),
+  loadLookModel: async (shard: { name: string }) => ({ shard, extent: { centre: [0, 0, 0], half: [1, 1, 1], aroundY: 1, aroundX: 1, radius: 1 } }),
+}))
+// The picker (LookPicker) is a portal over the screen: here, in place. Its thumbnails draw nothing.
+vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (el: unknown) => el }))
+vi.mock('../ShardThumb', () => ({ ShardThumb: () => null }))
 vi.mock('../../scene/ItemModelPreview', () => ({ ItemModelPreview: ({ animation }: { animation: readonly string[] }) => <div role="img" aria-label={`preview ${animation.join(',')}`} /> }))
 // Radix reads its DOM node; the motion switches as plain buttons.
 vi.mock('../ui/Switch', () => ({
@@ -79,6 +89,9 @@ import { useInventory } from '../../store/useInventory'
 import { chestCopiesOf, chestCopyOf, useShards, type MyDeployment } from '../../store/useShards'
 import { useStash } from '../stash'
 import { ChestCompose } from '../ChestCompose'
+import { LookPicker, MISSING_PIECES, MISSING_PIECES_META, UNPUBLISHED_PIECES_META } from '../LookPicker'
+import { useWorkshop } from '../../store/useWorkshop'
+import type { ShardModel } from 'sno-core/shards'
 
 const S = () => useShards.getState()
 const C = () => useCyberspace.getState()
@@ -97,6 +110,7 @@ beforeEach(() => {
   useBuilder.setState({ itemDraft: null })
   useStash.getState().close()
   useStash.setState({ chestSaving: false })
+  useWorkshop.setState({ shards: [] })
   useInventory.setState({ owner: C().identity.pubkey, items: {}, storage: 'memory' })
   useCyberspace.setState({ live: false, position: CURSOR, anchor: CURSOR, cursor: CURSOR, spectate: null, exploreIndex: null, transit: null })
   vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here */ })
@@ -336,6 +350,130 @@ describe('+ ITEM: FROM MY ITEMS or FORGE NEW', () => {
     expect(options()).toEqual(was)
     await m.unmount()
     S().cancelDeploy()
+  })
+})
+
+describe('MODEL: a model of yours or one from the feed, as a chest\u2019s look (DECK-0004 §2.5)', () => {
+  /** A synthetic workshop model of about `n` points. */
+  const shardOf = (id: string, name: string, n: number): ShardModel => ({
+    id, name, unit: 0, extent: 64, mode: 'solid', up: false, spin: 0, updatedAt: 1,
+    vertices: Array.from({ length: n }, (_, i) => ({ p: [(i % 60) - 30, Math.floor(i / 60) % 60, Math.floor(i / 3600)] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] })),
+    faces: [[0, 1, 2]],
+  })
+
+  it('MINE lists your workshop models; the one picked rides in the item as its look, no model beside it; FEED wears one by address', async () => {
+    useWorkshop.setState({ shards: [shardOf('kit-piece', 'Kit Piece', 40)] })
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Shard Key')
+    await m.press('MODEL')
+    // The chest look's picker: MINE and FEED, MINE open with your models.
+    expect(m.buttons(/^MINE$/)).toHaveLength(1)
+    expect(m.buttons(/^FEED$/)).toHaveLength(1)
+    await m.press(/Kit Piece/)
+    // Picked: the picker is gone, the preview stands, and the item wears it.
+    expect(m.buttons(/^MINE$/)).toHaveLength(0)
+    expect(m.says('CHANGE MODEL')).toBe(true)
+    await m.press('switch chest-item-motion-spin-y')
+    await m.press(/^ADD$/)
+    const d = await sealIt(m)
+    const key = keyItemOf(openChest(d)[0].event)!
+    expect(key.model).toBeUndefined()
+    expect(JSON.parse(key.look!).name).toBe('Kit Piece')
+    expect(key.animation).toEqual(['spin-y'])
+    const tags = openChest(d)[0].event.tags
+    expect(tags.filter((t) => t[0] === 'look')).toHaveLength(1)
+    expect(tags.some((t) => t[0] === 'model')).toBe(false)
+    await m.unmount()
+
+    // FEED, picked after MINE, wears the object by address and drops the look.
+    useShards.setState({ mine: [] })
+    const e = await openPlaced()
+    await e.press('+ ITEM')
+    await e.press('FORGE NEW')
+    await type(e, 'Item name', 'Feed Key')
+    await e.press('MODEL')
+    await e.press(/Kit Piece/)
+    await e.press('CHANGE MODEL')
+    await e.press(/^FEED$/)
+    await e.press('PICK LANTERN')
+    await e.press(/^ADD$/)
+    const f = await sealIt(e)
+    const fed = keyItemOf(openChest(f)[0].event)!
+    expect(fed.look).toBeUndefined()
+    expect(fed.model).toEqual({ address: MODEL_ADDRESS, relay: 'wss://relay.test' })
+    await e.unmount()
+  })
+
+  /** A model of yours that places a glow of yours you never published (owner, 2026-12-18: a datashard with a glow). */
+  function withUnpublishedGlow(): ShardModel {
+    const me = C().identity.pubkey
+    const glowPiece: ShardModel = { ...shardOf('glow-piece', 'Core Glow', 2), mode: 'points', faces: [] }
+    const body: ShardModel = { ...shardOf('glow-ds', 'Glow Datashard', 40), parts: [{ ref: 0, at: [0, 4, 0], turn: [0, 0, 0], step: 0 }], refs: [['a', `33331:${me}:glow-piece`]] }
+    useWorkshop.setState({ shards: [body, glowPiece] })
+    return body
+  }
+  const rowOf = (m: Mounted, name: string): Host => m.buttons(name).find((b) => String(b.props.className).includes('objpick__row'))!
+
+  it('a key\u2019s forge takes a model that places a piece you never published, and carries the piece in the look', async () => {
+    withUnpublishedGlow()
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Glow Key')
+    await m.press('MODEL')
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(false)
+    expect(textOf(row)).not.toContain(UNPUBLISHED_PIECES_META)
+    await m.press(/Glow Datashard/)
+    expect(m.says('CHANGE MODEL')).toBe(true)
+    await m.press(/^ADD$/)
+    const d = await sealIt(m)
+    const look = JSON.parse(keyItemOf(openChest(d)[0].event)!.look!) as { refs: string[][]; objects: Record<string, { name: string }> }
+    expect(Object.values(look.objects).map((o) => o.name)).toEqual(['Core Glow'])
+    expect(look.refs[0][1]).not.toContain('glow-piece')
+    await m.unmount()
+  })
+
+  it('a key\u2019s forge holds back a model whose glow was deleted: its workshop address would stay in the look', async () => {
+    withUnpublishedGlow()
+    useWorkshop.getState().remove('glow-piece')
+    expect(useWorkshop.getState().shards.map((s) => s.id)).toEqual(['glow-ds'])
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Glow Key')
+    await m.press('MODEL')
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(true)
+    expect(row.props.title).toBe(MISSING_PIECES)
+    expect(textOf(row)).toContain(MISSING_PIECES_META)
+    await m.unmount()
+  })
+
+  it('a chest\u2019s picker still holds that model back, with the reason in its row as well as its tooltip', async () => {
+    withUnpublishedGlow()
+    // As the hide bar opens it for a chest's look (DeployBar): pieces are not carried there yet.
+    const m = await mount(<LookPicker onPick={() => undefined} onClose={() => undefined} />)
+    const row = rowOf(m, 'Glow Datashard')
+    expect(row.props.disabled).toBe(true)
+    expect(row.props.title).toBe('It places pieces you have not published')
+    expect(textOf(row)).toContain(UNPUBLISHED_PIECES_META)
+    await m.unmount()
+  })
+
+  it('inside a chest, a model too large for a tag is refused in words, and the item wears none', async () => {
+    useWorkshop.setState({ shards: [shardOf('big', 'Big Piece', 2400)] })
+    const m = await openPlaced()
+    await m.press('+ ITEM')
+    await m.press('FORGE NEW')
+    await type(m, 'Item name', 'Heavy Key')
+    await m.press('MODEL')
+    await m.press(/Big Piece/)
+    expect(m.says('too large to go inside a chest')).toBe(true)
+    expect(m.says('CHANGE MODEL')).toBe(false)
+    await m.unmount()
   })
 })
 

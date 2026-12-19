@@ -167,17 +167,42 @@ export async function readPages<F extends { limit?: number; until?: number }>(
   filter: F,
   page: number,
   maxPages: number,
+  opts?: {
+    /**
+     * One event kept per key, the newest (created_at, then the lower id): an addressable read's author (and `d`),
+     * so a flood of old versions is never held. Repeats are still told apart by id for the stop rule.
+     */
+    oneEach?: (e: NostrEvent) => string
+    /** Asked before each page: false stops the read where it is (not complete), e.g. a room left. */
+    alive?: () => boolean
+  },
 ): Promise<PagedRead> {
   const byId = new Map<string, NostrEvent>()
+  const byKey = new Map<string, NostrEvent>()
+  const seen = new Set<string>()
+  const keep = (e: NostrEvent): void => {
+    if (!opts?.oneEach) { byId.set(e.id, e); return }
+    const k = opts.oneEach(e)
+    const had = byKey.get(k)
+    if (!had || e.created_at > had.created_at || (e.created_at === had.created_at && e.id < had.id)) byKey.set(k, e)
+  }
+  const kept = (): NostrEvent[] => [...(opts?.oneEach ? byKey : byId).values()]
   let until: number | undefined = filter.until
   for (let n = 0; n < maxPages; n++) {
+    if (opts?.alive && !opts.alive()) return { events: kept(), trouble: null, complete: false, pages: n }
     const { events, trouble } = await ask({ ...filter, limit: page, ...(until === undefined ? {} : { until }) })
-    if (trouble) return { events: [...byId.values()], trouble, complete: false, pages: n, ...(until === undefined ? {} : { next: until }) }
+    if (trouble) return { events: kept(), trouble, complete: false, pages: n, ...(until === undefined ? {} : { next: until }) }
     let added = 0
-    for (const e of events) if (!byId.has(e.id)) { byId.set(e.id, e); added++ }
-    if (events.length < page) return { events: [...byId.values()], trouble: null, complete: true, pages: n + 1 }
-    if (added === 0) return { events: [...byId.values()], trouble: null, complete: false, pages: n + 1 }
-    until = events.map((e) => e.created_at).sort((a, b) => b - a)[page - 1]
+    for (const e of events) if (!seen.has(e.id)) { seen.add(e.id); keep(e); added++ }
+    if (events.length < page) return { events: kept(), trouble: null, complete: true, pages: n + 1 }
+    const next = events.map((e) => e.created_at).sort((a, b) => b - a)[page - 1]
+    // A full page ending in the very second it started from (its oldest the previous page's oldest): asking that
+    // second again brings the same page, so the next one starts a second earlier rather than stopping. Events in that
+    // one second beyond a full page are missed: paging by `until` counts whole seconds, and the spec has no finer
+    // cursor (a gap raised on the spec).
+    if (until !== undefined && next === until) { until -= 1; continue }
+    if (added === 0) return { events: kept(), trouble: null, complete: false, pages: n + 1 }
+    until = next
   }
-  return { events: [...byId.values()], trouble: null, complete: false, pages: maxPages }
+  return { events: kept(), trouble: null, complete: false, pages: maxPages }
 }

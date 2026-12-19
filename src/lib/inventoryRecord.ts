@@ -77,7 +77,8 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, withCharges, withCompiler, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
+import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
 
@@ -92,6 +93,12 @@ export const MAX_RECORD_CHARS = 40_000
 export const CHARGE = 'charge'
 /** The Compiler, as a tool. */
 export const COMPILER = 'compiler'
+/** The swarm pod, as a tool (DESIGN-2026-12-16 §1.1): owned once any device made it. An older client carries it through. */
+export const SWARM_POD = 'swarm_pod'
+/** Missiles, as an item: 10 a compile, 1 a launch. A preview's test missiles are never counted. */
+export const MISSILE = 'missile'
+/** Auroras, as an item: 1 a compile, never spent by placing (DECK-0010 §8.8). An older client carries it through. */
+export const AURORA = 'aurora'
 
 /** One device's own numbers. Only that device ever raises them. */
 export interface DeviceInventory {
@@ -374,20 +381,28 @@ export interface InventoryDelta {
   spend: Record<string, number>
   /** The Compiler made by hand (a preview's grant never counts). */
   compiler: boolean
+  /** The swarm pod made from its recipe (a preview's grant never counts). Absent counts as not. */
+  pod?: boolean
 }
 
 /** What changed from `prev` to `next`: the blocks and the charges up or down, and the Compiler made. */
 export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const out: InventoryDelta = { add: {}, spend: {}, compiler: next.compiler === 'made' && prev.compiler !== 'made' }
+  if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
-  for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, (next.counts[Number(id)] ?? 0) - (prev.counts[Number(id)] ?? 0))
+  // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
+  const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
+  for (const id of new Set([...Object.keys(prev.counts), ...Object.keys(next.counts)])) note(id, held(next, Number(id)) - held(prev, Number(id)))
   note(CHARGE, (next.charges ?? 0) - (prev.charges ?? 0))
+  // Missiles: only real ones; a preview's test missiles (Inventory.testMissiles) are never counted.
+  note(MISSILE, (next.missiles ?? 0) - (prev.missiles ?? 0))
+  note(AURORA, (next.auroras ?? 0) - (prev.auroras ?? 0))
   // Beacon flares, one item per colour (lib/flare/flareItem.ts): a lighting never changes the count, a compile adds one.
   for (const b of new Set([...Object.keys(prev.flares ?? {}), ...Object.keys(next.flares ?? {})])) note(flareItem(Number(b)), (next.flares?.[Number(b)] ?? 0) - (prev.flares?.[Number(b)] ?? 0))
   return out
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !Object.keys(d.add).length && !Object.keys(d.spend).length
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** `delta` on device `id`'s entry, at `nowS`: only ever raising its numbers. The Compiler's date the earlier of `madeAt` and what was there. */
 export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta, nowS: number, madeAt: number = nowS): InventoryRecord {
@@ -396,7 +411,8 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
   const s = { ...dev.s }
   for (const [k, n] of Object.entries(delta.add)) if (isItem(k) && n > 0) a[k] = (a[k] ?? 0) + n
   for (const [k, n] of Object.entries(delta.spend)) if (isItem(k) && n > 0) s[k] = (s[k] ?? 0) + n
-  const tools = delta.compiler ? { ...r.tools, [COMPILER]: Math.min(r.tools[COMPILER] ?? madeAt, madeAt) } : r.tools
+  let tools = delta.compiler ? { ...r.tools, [COMPILER]: Math.min(r.tools[COMPILER] ?? madeAt, madeAt) } : r.tools
+  if (delta.pod) tools = { ...tools, [SWARM_POD]: Math.min(r.tools[SWARM_POD] ?? nowS, nowS) }
   return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS) } }, tools }
 }
 
@@ -421,6 +437,9 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
     const n = heldOf(totals, k)
     if (n > 0) counts[Number(k)] = n
   }
+  // A preview's test cores ride on top of your own, as this device holds them (never in the record).
+  const testCores = testCoresOf(inv)
+  if (testCores > 0) counts[CORE_BLOCK] = (counts[CORE_BLOCK] ?? 0) + testCores
   let hotbar = inv.hotbar
   for (const id of Object.keys(counts).map(Number).sort((x, y) => x - y)) {
     // Only a kind newly held: one taken off the bar by hand stays off (the hotbar is this device's own).
@@ -436,6 +455,11 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (r.tools[COMPILER] !== undefined && out.compiler !== 'made') out = withCompiler(out, 'made')
   // The charges once any device had any, or this one shows them: on the bar the first time, then only the count (terrainDb.ts withCharges).
   if (out.charges !== undefined || knowsItem(r, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
+  // The swarm pod once any device made it (joining the bar the first time, terrainDb.ts withPod), and its missiles.
+  if (r.tools[SWARM_POD] !== undefined && out.pod !== 'made') out = withPod(out, 'made')
+  if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
+  // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
+  if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
   // Beacon flares, by colour, as the totals say.
   const flares: Record<number, number> = {}
   for (const k of Object.keys(totals)) {
@@ -466,6 +490,14 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
       if (out.charges !== undefined && out.charges !== heldOf(totals, CHARGE)) out = withCharges(out, heldOf(totals, CHARGE))
       continue
     }
+    if (k === MISSILE) {
+      out = withMissiles(out, heldOf(totals, MISSILE))
+      continue
+    }
+    if (k === AURORA) {
+      out = withAuroras(out, heldOf(totals, AURORA))
+      continue
+    }
     const fb = flareItemBlock(k)
     if (fb !== null) {
       const n = heldOf(totals, k)
@@ -477,7 +509,8 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
       continue
     }
     const id = Number(k)
-    const n = heldOf(totals, k)
+    // Singularity cores: your own as the totals say, a preview's test cores on top (never in the record).
+    const n = heldOf(totals, k) + (id === CORE_BLOCK ? testCoresOf(out) : 0)
     if ((out.counts[id] ?? 0) === n) continue
     const counts = { ...out.counts }
     if (n > 0) counts[id] = n

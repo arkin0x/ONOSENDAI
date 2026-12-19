@@ -25,7 +25,7 @@
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { Bomb, Boxes, ChevronRight, Cloud, CloudOff, Cpu, DraftingCompass, Hammer, Pickaxe, ScanSearch, Star, Timer } from 'lucide-react'
+import { Bomb, Boxes, ChevronRight, Cloud, CloudOff, Cpu, DraftingCompass, Hammer, Pickaxe, Rocket, ScanSearch, Star, Timer } from 'lucide-react'
 import { useCyberspace } from '../store/useCyberspace'
 import { WRITE_EVERY_MS, isDirty, localFor, miningRecordFor, nudgeMining, useMiningStats, type MiningStatus } from '../store/miningStats'
 import { currentStreak, dayNumber, daysActive, longestStreak, rarestMined, topMined, totalsOf } from '../lib/miningRecord'
@@ -182,6 +182,12 @@ export function MiningStats(): JSX.Element {
           <Tile value={num(c.charges)} label="Charges placed" />
           <Tile value={num(c.quarried)} label="Blocks quarried" />
         </Group>
+        {(c.missiles ?? 0) > 0 && (
+          <Group icon={<Rocket {...icon} />} title="Swarm Pod" pairs>
+            <Tile value={num(c.missiles)} label="Missiles launched" />
+            <Tile value={num(c.struck)} label="Blocks hit" />
+          </Group>
+        )}
         <Group icon={<Cpu {...icon} />} title="Compiles">
           <Tile value={num(c.compiles)} label="Compiles" />
           <Tile value={num(c.prizes)} label="Prizes taken" />

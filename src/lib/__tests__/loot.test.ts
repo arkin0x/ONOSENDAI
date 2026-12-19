@@ -149,10 +149,37 @@ describe('readPages (a list read past one page)', () => {
     expect(r).toMatchObject({ trouble: 'auth', complete: false, next: 8, pages: 1 })
   })
 
-  it('stops, not complete, at a full page that adds nothing (a page signed in one second)', async () => {
-    const ask = relay([ev('a', 5), ev('b', 5), ev('c', 5)])
+  it('a full page in one second steps a second back rather than stopping (what that second holds past a page is missed)', async () => {
+    const ask = relay([ev('a', 5), ev('b', 5), ev('c', 5), ev('d', 4), ev('e', 3)])
+    const r = await readPages(ask, {}, 2, 10)
+    expect(ask.mock.calls.map((c) => c[0].until)).toEqual([undefined, 5, 4, 3])
+    expect(r.complete).toBe(true)
+    // c, the third in second 5, is the spec's gap: a whole-second cursor cannot reach it.
+    expect(r.events.map((e) => e.id).sort()).toEqual(['a', 'b', 'd', 'e'])
+  })
+
+  it('a relay that ignores until: stops, not complete, once a full page adds nothing', async () => {
+    const ask = vi.fn(async () => ({ events: [ev('a', 9), ev('b', 8)] as never[], trouble: null }))
     const r = await readPages(ask, {}, 2, 10)
     expect(r.complete).toBe(false)
+    // The second page ends in the second it started from, so one more a second back; that one adds nothing.
+    expect(ask).toHaveBeenCalledTimes(3)
+  })
+
+  it('oneEach keeps only the newest per key while paging', async () => {
+    const e = (id: string, at: number, pubkey: string) => ({ id, created_at: at, pubkey }) as never
+    const all = [e('a2', 9, 'A'), e('b1', 8, 'B'), e('a1', 7, 'A'), e('a0', 6, 'A'), e('c0', 5, 'C')]
+    const r = await readPages(relay(all), {}, 2, 10, { oneEach: (x) => x.pubkey })
+    expect(r.complete).toBe(true)
+    expect(r.events.map((x) => x.id).sort()).toEqual(['a2', 'b1', 'c0'])
+  })
+
+  it('alive false stops the read before the next page, not complete', async () => {
+    const all = Array.from({ length: 20 }, (_, i) => ev(`e${i}`, 100 - i))
+    let pages = 0
+    const ask = relay(all)
+    const r = await readPages(async (f) => { pages++; return ask(f) }, {}, 5, 10, { alive: () => pages < 2 })
+    expect(r).toMatchObject({ complete: false, pages: 2 })
     expect(ask).toHaveBeenCalledTimes(2)
   })
 

@@ -114,7 +114,8 @@
  */
 
 import { create } from 'zustand'
-import { samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { placeCrossing, usePlaceCrossing } from './placeCrossing'
+import { cancelWaitingMoves, ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { copyLinedUp, movable, movingId, onSwitchHandBack, pendingCorner, placingCopy, positionOf, useShards, type DeployPending } from './useShards'
 import { useWorkshop } from './useWorkshop'
 import { deployPoint, placedStep, placedStepOf, shardDeployPoint } from '../lib/space'
@@ -260,7 +261,7 @@ function wholeCube(s: ReturnType<typeof useCyberspace.getState>): boolean {
 
 /** The build cursor sits on your avatar, in the plane your head shows: the pad's RECALL slot is WALK then (hud/TouchControls). */
 export function onAvatar(s: ReturnType<typeof useCyberspace.getState>): boolean {
-  return samePosition(placedCursor(s), s.position) && buildPlane(s) === s.plane
+  return samePosition(placedCursor(s), s.standing ?? s.position) && buildPlane(s) === s.plane
 }
 
 /**
@@ -332,6 +333,8 @@ export const useBuilder = create<BuilderState>((set, get) => ({
   },
 
   enter: (via = 'build') => {
+    // Into BUILD: a move of yours waiting on THE DRAIN is called off, as it is entering a VIEW.
+    cancelWaitingMoves()
     if (get().active) return
     // Region mode is a VIEW tool: BUILD ends it (arkinox, 2026-11-11).
     useRegion.getState().exit()
@@ -416,9 +419,9 @@ export const useBuilder = create<BuilderState>((set, get) => ({
       dropViewReturns()
       const v = useCyberspace.getState()
       v.clearPin()
-      v.focusOn(v.position, v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
+      v.focusOn(ownStand(v), v.plane, VIEW_FOCUS_LABEL, undefined, true, false, { view: true })
     }
-    else cs.focusOn(cs.position, cs.plane, BUILD_FOCUS_LABEL, undefined, true)
+    else cs.focusOn(ownStand(cs), cs.plane, BUILD_FOCUS_LABEL, undefined, true)
   },
 
   takeMessageDraft: () => {
@@ -742,9 +745,34 @@ export function addToRoom(eventId: string): void {
   useShards.setState({ deployInto: height })
 }
 
-// ADD's height lasts as long as the BUILD it started.
+// ADD's height lasts as long as the BUILD it started, the placement it lined up included. The GO/VIEW toggle over the
+// cards (store/placeToggle.ts) stands the session down for GO while the placement goes on over MAIN, its height with it:
+// the height is then that placement's, and goes when it ends there, placed (and DONE on AGAIN's copy) or canceled, so
+// the next placement in MAIN starts at its own height again (review of #1348). Back in VIEW, the session holds it again.
+let roomCrossed = false
 useBuilder.subscribe((s, prev) => {
-  if (prev.active && !s.active && useShards.getState().deployInto !== null) useShards.setState({ deployInto: null })
+  if (!prev.active && s.active) { roomCrossed = false; return }
+  if (!prev.active || s.active || useShards.getState().deployInto === null) return
+  if (placeCrossing()) roomCrossed = true
+  else useShards.setState({ deployInto: null })
+})
+useShards.subscribe((s, prev) => {
+  if (!roomCrossed || placeCrossing() || useBuilder.getState().active) return
+  if (s.pending !== null || prev.pending === null || s.deployStatus === 'working') return
+  roomCrossed = false
+  // A door sealed there: its own room takes what goes next (above), as a door sealed in MAIN always has.
+  const p = prev.pending
+  if (p.type === 'chest' && p.door && !p.move && s.deployStatus === 'done') return
+  if (s.deployInto !== null) useShards.setState({ deployInto: null })
+})
+// Ended while it crossed (CANCEL or Esc as GO waited for MAIN, or the toggle's own fallback cancel): nothing lined up
+// and no session once the crossing is over, so the height goes with it (review of #1348).
+usePlaceCrossing.subscribe((c, prev) => {
+  if (c.on || !prev.on || !roomCrossed || useBuilder.getState().active) return
+  const sh = useShards.getState()
+  if (sh.pending !== null || sh.deployStatus === 'working') return
+  roomCrossed = false
+  if (sh.deployInto !== null) useShards.setState({ deployInto: null })
 })
 
 // BUILD mode ending takes STEP with it, whatever is still lined up: a hide

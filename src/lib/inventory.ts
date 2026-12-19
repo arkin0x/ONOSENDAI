@@ -24,6 +24,7 @@ import type { NostrEvent } from './events'
 import type { ChestEntry, OpeningKey } from './chests'
 import type { AudioItem } from './audioItem'
 import { isGuideKey } from './commentSubjects'
+import { wearOf, type ItemWear } from './itemModel'
 import { KEY_KIND, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden, type HiddenType, type ItemBody, type KeyItem } from './hidden'
 
 /** What a key looks like as text, for COPY and PASTE across devices. */
@@ -54,6 +55,24 @@ export interface HeldPlace {
    * relay, and a comment would name the guide key in public.
    */
   guide?: true
+  /**
+   * The key of the bag it stood in when it was read (of the bag holding the
+   * chest, for one taken out of a chest), hex: what opens the sealed look its
+   * event names (DECK-0004 §2.5), so it is drawn in hand and in ITEMS as it
+   * was in the world, and sealed again when it is placed in another bag. A
+   * MOVE of the key keeps it, since the row keeps the event it was held as.
+   * Kept on this device only, like the rest; absent on rows held before it
+   * was kept.
+   */
+  keyHex?: string
+  /**
+   * The sealed looks (DECK-0004 §2.5) its event names that were never sent: a
+   * key of yours hidden while LOCAL and TAKEN. Its row may be deleted, or its
+   * key moved to another bag, and this is then the only copy: PLACE from
+   * ITEMS carries it into the bag, and sends it first when LIVE (review of
+   * #1325). Kept on this device only, like the rest.
+   */
+  lookObjects?: NostrEvent[]
 }
 
 /** The chest a taken item came out of. */
@@ -160,8 +179,17 @@ export function rowKeyOf(owner: string, id: string): string {
 }
 
 /** A found item's place, as the inventory keeps it. */
-export function placeOf(h: Pick<Hidden, 'lookupId' | 'bagId' | 'at' | 'plane' | 'height'> & Partial<Pick<Hidden, 'author'>>): HeldPlace {
-  return { lookupId: h.lookupId, bagId: h.bagId, at: { x: h.at.x.toString(), y: h.at.y.toString(), z: h.at.z.toString() }, plane: h.plane, height: h.height, ...(h.author ? { author: h.author } : {}) }
+/**
+ * What a held key wears (lib/itemModel.ts wearOf): its look, read under its
+ * signer when that was a fact and opened with the key of the bag it was found
+ * in (HeldPlace keyHex), else its model.
+ */
+export function heldWear(item: Pick<HeldItem, 'key'> & Partial<Pick<HeldItem, 'event' | 'verified' | 'place'>>): ItemWear | null {
+  return wearOf(item.key, item.verified && item.event ? item.event.pubkey : null, item.place?.keyHex)
+}
+
+export function placeOf(h: Pick<Hidden, 'lookupId' | 'bagId' | 'at' | 'plane' | 'height'> & Partial<Pick<Hidden, 'author' | 'keyHex'>>): HeldPlace {
+  return { lookupId: h.lookupId, bagId: h.bagId, at: { x: h.at.x.toString(), y: h.at.y.toString(), z: h.at.z.toString() }, plane: h.plane, height: h.height, ...(h.author ? { author: h.author } : {}), ...(h.keyHex ? { keyHex: h.keyHex } : {}) }
 }
 
 function row(owner: string, event: NostrEvent, body: ItemBody, verified: boolean, source: HeldSource, given: HeldPlace | null, from: HeldFrom | null, at: number): HeldItem {

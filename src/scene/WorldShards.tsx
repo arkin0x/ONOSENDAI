@@ -39,6 +39,7 @@ import { useBuildDimmed } from './BuildOccluders'
 import { useDrawReach } from './buildZoom'
 import { GhostGlow } from './PointBillboards'
 import { softModel } from './softPick'
+import { setNebulaFrontTargets } from './nebulaDraw'
 
 const REACH = GRID_RADIUS * 8
 /** Past this many doublings out from its unit, a shard of the usual size with no placed objects can never be seen (TapTarget farCullDoublings). */
@@ -318,6 +319,10 @@ export function WorldShards({ axes }: Props): JSX.Element | null {
   useEffect(() => { mounted.current = new Set(placed.map((w) => w.key)) }, [placed])
   // The shards drawn now, past the reach not among them: an OPEN chip for one no longer drawn goes (hud/shardOffer.ts).
   useEffect(() => { setDrawnShards(placed.filter((w) => nearEdge(w) <= reach).map((w) => w.key)) }, [placed, reach])
+  // How many there are for a nebula to lie over: with none, its front composite is not drawn (nebulaDraw).
+  const owner = useRef({})
+  useEffect(() => { setNebulaFrontTargets(owner.current, placed.reduce((n, w) => (nearEdge(w) <= reach ? n + 1 : n), 0)) }, [placed, reach])
+  useEffect(() => { const o = owner.current; return () => setNebulaFrontTargets(o, 0) }, [])
 
   if (placed.length === 0) return null
 
@@ -440,7 +445,7 @@ export function PlacedShard({ w, birth, moving = false, tappable = true, drawnRe
 export function tapPlaced(key: string, ray?: Ray, drawn?: Object3D | null, camera?: Camera): void {
   const s = useShards.getState()
   const w = s.drawnItems().find((d) => d.key === key)
-  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn, camera) : null)
+  const moved = shardTapMovesCursor(w ? aimOf(w, ray, drawn, camera) : null, w?.type === 'shard')
   if (w?.type === 'shard') { offerShard(key, w.shard?.name ?? ''); return }
   if (moved) return
   s.selectSecret(key)

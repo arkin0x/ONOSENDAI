@@ -34,6 +34,7 @@ import { isGuideAuthor } from '../tutorial/guideBags'
 import { cashuLabel, readCashuToken } from '../lib/cashu'
 import { BIG_CHEST_SIGNER_WORDS, chestSealer, openWithSecret, usesExtendedLength, openWithSigner, openerFor, readContents, requiresLabel, revealedIn, type ChestEntry, type Opener } from '../lib/chests'
 import { positionOf, useShards } from '../store/useShards'
+import { wearOf } from '../lib/itemModel'
 import { BagUnreadable, hiddenLabel, itemLineage, keyItemOf, type ChestItem, type Hidden } from '../lib/hidden'
 import { ItemThumb } from './ItemThumb'
 import { OpensWith } from './KeyListingRow'
@@ -61,6 +62,7 @@ import { hidesThing, type Muted } from '../lib/muteList'
 import { isGuideKey, subjectOfHidden } from '../lib/commentSubjects'
 import { KeyInfo, type KeyInfoSource } from './KeyItemInfo'
 import { useBlueprints } from '../store/useBlueprints'
+import { batchBlueprintUnlocks } from '../store/blueprintUnlock'
 import { finderView, readRecord } from '../lib/blueprint/format'
 import type { NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
@@ -139,10 +141,14 @@ function cardPlacer(entry: ChestEntry, place: HeldPlace | null): string | undefi
 /** A chest's contents taken: cards into BLUEPRINTS, everything else into ITEMS (useInventory take). */
 export function takeContents(entries: ChestEntry[], from: HeldFrom, place: HeldPlace | null): void {
   const rest: ChestEntry[] = []
-  for (const e of entries) {
-    if (e.body.type === 'blueprint') { if (e.body.blueprint) useBlueprints.getState().addFound(e.body.blueprint.record, cardPlacer(e, place)) }
-    else rest.push(e)
-  }
+  // Cards taken together are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+  const endBatch = batchBlueprintUnlocks()
+  try {
+    for (const e of entries) {
+      if (e.body.type === 'blueprint') { if (e.body.blueprint) useBlueprints.getState().addFound(e.body.blueprint.record, cardPlacer(e, place)) }
+      else rest.push(e)
+    }
+  } finally { endBatch() }
   if (rest.length > 0) useInventory.getState().take(rest, from, place)
 }
 
@@ -561,7 +567,7 @@ function ContentRow({ entry, from, place, size }: { entry: ChestEntry; from: Hel
     const key = entry.body.key
     if (type !== 'key' || !key) return null
     const hider = found?.author ?? place?.author ?? null
-    return { id: entry.id, event: entry.event, key, forger: entry.event.pubkey, verified: entry.verified, hider, guide: !!place?.guide || isGuideKey(hider), subject: found ? subjectOfHidden(found) : null }
+    return { id: entry.id, event: entry.event, key, forger: entry.event.pubkey, verified: entry.verified, hider, guide: !!place?.guide || isGuideKey(hider), subject: found ? subjectOfHidden(found) : null, ...(place?.keyHex ? { keyHex: place.keyHex } : {}) }
   }, [type, entry, found, place])
   const card = type === 'blueprint' ? entry.body.blueprint : undefined
   if (card) {
@@ -576,7 +582,7 @@ function ContentRow({ entry, from, place, size }: { entry: ChestEntry; from: Hel
   }
   return (
     <li className="chest__row chest__row--thumb" style={size ? ({ '--chamfer-size': `${size}px` } as CSSProperties) : undefined}>
-      <ItemThumb type={type} coin={coin} shard={type === 'shard' ? entry.body.shard : undefined} image={entry.body.key?.image} model={entry.body.key?.model} size={size} audio={type === 'audio' ? entry.body.audio : undefined} picture />
+      <ItemThumb type={type} coin={coin} shard={type === 'shard' ? entry.body.shard : undefined} image={entry.body.key?.image} model={wearOf(entry.body.key, entry.verified ? entry.event.pubkey : null, place?.keyHex)} size={size} audio={type === 'audio' ? entry.body.audio : undefined} picture />
       {type === 'chest' && entry.body.chest
         ? <ChestBlock id={entry.id} chest={entry.body.chest} author={entry.event.pubkey} verified={entry.verified} place={place} sealer={entry.verified ? entry.event.pubkey : undefined} inChest />
         : (

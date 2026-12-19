@@ -34,6 +34,7 @@ import { FLOATS_PER_VERTEX } from '../lib/terrain/mesh'
 import { MAX_SCALE, drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 import { tvCutaway } from './tvTerrainCamera'
+import { setNebulaFrontTargets } from './nebulaDraw'
 
 interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial } | null }
 
@@ -58,6 +59,8 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
   const fx = useMemo(() => new TvEditsFx(), [])
   const fxDirty = useRef(false)
   const fxPlace = useRef<{ axes: ViewAxes; zoom: number }>({ axes, zoom: 0 })
+  const nebulaOwner = useRef({})
+  useEffect(() => { const o = nebulaOwner.current; return () => setNebulaFrontTargets(o, 0) }, [])
   const placeFx = useMemo(() => (base: ChunkBase, out: Matrix4): void => { originMatrix(base, fxPlace.current.axes, fxPlace.current.zoom, out) }, [])
 
   useEffect(() => {
@@ -101,6 +104,8 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
     }
     if (fx.frame(tvTerrainEdits, performance.now())) fxDirty.current = true
     g.visible = built.current.size > 0 && zoom <= MAX_SCALE
+    // The chunks of blocks drawn, for a nebula to lie over (nebulaDraw setNebulaFrontTargets).
+    setNebulaFrontTargets(nebulaOwner.current, g.visible ? built.current.size : 0)
     if (!g.visible) return
     const layers = useLayers.getState()
     // Lit on the site by your Block shading; never on the stream (tvLighting).

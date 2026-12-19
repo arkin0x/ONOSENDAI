@@ -7,8 +7,9 @@
  * this.
  */
 
+import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { setDefaultShareDeps, NEAR_GIBSONS, VERDICT_MAX_AGE_MS, type ShareDeps } from './terrainShare'
-import { useCyberspace } from './useCyberspace'
+import { useCyberspace, ownStand } from './useCyberspace'
 import { useMutes } from './useMutes'
 import { usePresence } from './usePresence'
 import { CYBERSPACE_RELAY, publishOnceTo, queryAnyChecked } from '../lib/relay'
@@ -92,7 +93,7 @@ const layerCache = new LayerCache()
 function othersNear(): boolean {
   const cs = useCyberspace.getState()
   const me = cs.identity.pubkey
-  const at = cs.walking ? cs.cursor : cs.position
+  const at = ownStand(cs)
   const now = Math.floor(Date.now() / 1000)
   const far = BigInt(NEAR_GIBSONS)
   const abs = (v: bigint): bigint => (v < 0n ? -v : v)
@@ -102,7 +103,8 @@ function othersNear(): boolean {
 
 export function liveShareDeps(): ShareDeps {
   return {
-    live: () => useCyberspace.getState().live,
+    // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): LIVE switches, nothing publishes.
+    live: () => useCyberspace.getState().live && !swarmHeld(),
     me: () => useCyberspace.getState().identity.pubkey,
     publish: async (ev) => {
       const r = await publishOnceTo(CYBERSPACE_RELAY, ev)

@@ -4,6 +4,8 @@
  * lists, placing and the smash's rules can ask without loading TERRAIN.
  */
 
+import { MISSILE_COUNT } from '../swarm/swarmRules'
+
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
 /** The card's id in BLUEPRINTS: one per identity. */
@@ -24,6 +26,30 @@ export const FLARE_CARD_ID = 'game:beacon-flare'
  */
 export const FLARE_KEY_HEX = 'a00f4d3fbd73c051129fc2e3bccadec4700ef8858d061e81894b90680520f637'
 export const FLARE_LOOKUP = '73f4656914e4ef98631087ea652124a872ffd74a99106b49e462a89336b8d729'
+/** The swarm pod's card id in BLUEPRINTS: one per identity (owner, 2026-12-14). */
+export const POD_CARD_ID = 'game:swarm-pod'
+/** The missile's card id in BLUEPRINTS: one per identity. */
+export const MISSILE_CARD_ID = 'game:missile'
+/**
+ * The swarm pod recipe's key and lookup, and the missile recipe's (lib/blueprint/recipes.ts; DECK-0010 §8 entries
+ * owed): made with the spec's reference (decks/blueprints-reference.mjs) and checked by test against the real derivation.
+ */
+export const POD_KEY_HEX = '0a11c4a3c3ccf8a26f11b0052c00f01d2e98633fc3030cfab84183d6676d7be0'
+export const POD_LOOKUP = '11f9dfe72b4f154e3a4164cc76d3d311be0e85bb111fa660022351e98546baaf'
+export const MISSILE_KEY_HEX = '2cfd6f4babc465db642c975cfd16507997958dbfc588cd6108a013ce02b29530'
+export const MISSILE_LOOKUP = '7130c1f0776a53730dfb8961e1269a6d0078008679ee5e57d540eeea0f6b02ae'
+/** The Aurora's card id in BLUEPRINTS: one per identity (DECK-0010 §8.7). Its key and lookup: lib/aurora/auroraRecipe.ts. */
+export const AURORA_CARD_ID = 'game:aurora'
+/** What its prize is called. */
+export const AURORA_NAME = 'The Aurora'
+/** What the Aurora's blueprint says where DEPLOY would be. */
+export const AURORA_NO_DEPLOY = 'Everyone gets this one. Place the Aurora and it colours the sky of the room you are in.'
+/** What their prizes are called. */
+export const POD_NAME = 'The Swarm Pod'
+export const MISSILE_NAME = 'Missiles'
+/** What the pod's and the missile's blueprints say where DEPLOY would be. */
+export const POD_NO_DEPLOY = 'Everyone gets this one. The Swarm Pod fires missiles at whatever you aim at.'
+export const MISSILE_NO_DEPLOY = 'Everyone gets this one. Fifty missiles for the Swarm Pod.'
 /** What a game blueprint says where DEPLOY would be. */
 export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
@@ -35,11 +61,16 @@ export const GAME_CONSTRUCTION_SHEET = 'air-gapped. Build must not touch any oth
 /** Short, where the title block has room for a word or two. */
 export const GAME_CONSTRUCTION_SHORT = 'In the air'
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => (cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
+/** REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that it requires the Swarm Pod to operate"); none for the rest. */
+export const gameRequires = (cardId?: string): string | undefined => (cardId === MISSILE_CARD_ID ? POD_NAME : undefined)
 /** Whether a card is the game's own (never placed, never put in a chest). */
 export const isGameCard = (card: { source?: string }): boolean => card.source === 'game'
 /** What a game card says where DEPLOY would be: its own line. */
-export const gameNoDeploy = (card: { record?: { id?: string } }): string => (card.record?.id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : card.record?.id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : GAME_NO_DEPLOY)
+export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
+  const id = card.record?.id
+  return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
+}
 /** What the beacon flare's blueprint says there. */
 export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom centre sets the colour of the flare.'
 /** Whether a prize is a beacon flare. */
@@ -47,12 +78,41 @@ export const isFlarePrize = (p: { type: string; tool?: string }): p is { type: '
 
 /** Whether a prize is Quarry Charges (a tool from the Quarry Charge's recipe). */
 export const isQuarryPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'quarry-charge'
+/** Whether a prize is the swarm pod. */
+export const isPodPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'swarm-pod'
+/** Whether a prize is missiles. */
+export const isMissilePrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'missile'
+/** Whether a prize is the Aurora. */
+export const isAuroraPrize = (p: { type: string; tool?: string }): boolean => p.type === 'tool' && p.tool === 'aurora'
 /** What a tool prize is called. */
-export const toolName = (p: { type: string; tool?: string }): string => (isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : 'The Compiler')
+export const toolName = (p: { type: string; tool?: string }): string => (isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
 /** What a tool prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
+  if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
+  if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'
+  // What a compile makes now (MISSILE_COUNT), whatever count a card saved before the owner's 50 (2026-12-17) carries.
+  if (isMissilePrize(p)) return `${MISSILE_COUNT === 50 ? 'Fifty' : MISSILE_COUNT} missiles. They show on the Swarm Pod's slot.`
   if (!isQuarryPrize(p)) return 'A tool. It joins your hotbar: hold SMASH with it.'
   const n = p.count ?? 1
   return `${n === 7 ? 'Seven' : n} Quarry Charges. They join your hotbar: PLACE one and it clears the blocks round it.`
+}
+
+/**
+ * The tool blueprints, first in every list of blueprints and first among NEW BLUEPRINT chips raised together (owner,
+ * 2026-12-17: "tool blueprints should be prioritized over all others"), in this order. A tool blueprint is one of the
+ * game's own (gameBlueprint.ts GAME_GIFTS): its row key is `${owner}/${card id}`.
+ */
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, AURORA_CARD_ID]
+
+/** A card's place among the tools by its row key, or -1 for every other blueprint. */
+export function toolRank(rowKey: string): number {
+  return TOOL_CARD_ORDER.indexOf(rowKey.slice(rowKey.indexOf('/') + 1))
+}
+
+/** Tools first, in TOOL_CARD_ORDER; 0 between two others, so a stable sort keeps their order as it was. */
+export function toolsFirst(a: { rowKey: string }, b: { rowKey: string }): number {
+  const ra = toolRank(a.rowKey)
+  const rb = toolRank(b.rowKey)
+  return (ra < 0 ? TOOL_CARD_ORDER.length : ra) - (rb < 0 ? TOOL_CARD_ORDER.length : rb)
 }

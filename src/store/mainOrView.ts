@@ -10,7 +10,8 @@
  * hyperspace stop, RETURN with a goal's last mile set), so HOP HERE is ready there (viewToggle viewOrMain). WALK left
  * standing as a mode of its own goes to MAIN, which walks (strandedInWalk).
  *
- * In progress, and left alone: spectating, history, a ride or boarding, a plain look (GO TO IT, a tapped deployment:
+ * In progress, and left alone: spectating, history under a look (your own history alone is MAIN's, and comes back to
+ * the latest), a ride or boarding, a plain look (GO TO IT, a tapped deployment:
  * its RETURN ends it), a move being planned, proved or sent (HOSAKA's too), a deploy lined up or hiding, a portal
  * entering, a game, the workshop, and Cyberspace TV, tuning or on: TV started from MAIN leaves the old HOP standing at
  * your head until its first shot, and from VIEW a VIEW opened under TV would end it (store/useTv.ts, "any other view
@@ -35,7 +36,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
+import { savedChainLoaded, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof, shownPlan } from './useCyberspace'
 import { buildHeld, currentPadMode, enterTerrainMode } from './padMode'
 import { customModesApply } from './modeOrder'
 import { arrivalModePending } from './arrivalMode'
@@ -47,7 +48,7 @@ import { useNewcomer } from '../newcomer/useNewcomer'
 import { viewOrMain } from './viewToggle'
 import { useBuilder } from './useBuilder'
 import { useShards } from './useShards'
-import { useTerrain } from './useTerrain'
+import { lookingBack, useTerrain } from './useTerrain'
 import { useScan } from './useScan'
 import { useHyperspace } from './useHyperspace'
 import { usePortals } from './usePortals'
@@ -86,10 +87,14 @@ export const RETRY_MS = 1000
 /** Something under way that the old HOP's state belongs to: the watcher leaves it alone. */
 export function hopInProgress(): boolean {
   const cs = useCyberspace.getState()
-  if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null || cs.walking) return true
+  if (cs.spectate !== null || cs.transit !== null || cs.walking) return true
+  // History under a look is the look's (its RETURN ends both). Your own history with nothing else on screen is MAIN's
+  // alone (store/mainHistory.ts), never the old HOP's: MAIN shut under it (TV started there, a look ended over it) left
+  // no mode bar and no way back but a reload (owner, 2026-12-14). It goes back to the latest and MAIN (viewOrMain).
+  if (cs.exploreIndex !== null && !lookingBack(cs)) return true
   // A plain look (GO TO IT, a tapped deployment, a hyperspace stop's look): RETURN ends it, and then it is HOP.
   if (cs.focus !== null || useHyperspace.getState().viewOwned) return true
-  if (cs.plan !== null || cs.proof.status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return true
+  if (shownPlan(cs) !== null || shownProof(cs).status === 'computing' || cs.cloud.status !== 'idle' || moveUnderWay(cs)) return true
   const sh = useShards.getState()
   if (sh.pending !== null || sh.deployStatus === 'working') return true
   if (usePortals.getState().entering) return true
@@ -239,7 +244,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
       if (s.identity.pubkey !== prev.identity.pubkey) { readyFor = null; waitUntil = 0; setRefused(false) }
       // The cursor alone moving in HOP is a press under way (a key, a tap), not an end: only the state's own changes.
       if (s.focus !== prev.focus || s.walking !== prev.walking || s.spectate !== prev.spectate || s.exploreIndex !== prev.exploreIndex
-        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.cloud.status !== prev.cloud.status
+        || s.transit !== prev.transit || s.plan !== prev.plan || s.proof.status !== prev.proof.status || s.quietProof !== prev.quietProof || s.quietPlan !== prev.quietPlan || s.cloud.status !== prev.cloud.status
         || s.identity.pubkey !== prev.identity.pubkey || !samePosition(s.position, prev.position)) schedule()
     }),
     useBuilder.subscribe((b, prev) => { if (b.active !== prev.active) schedule() }),

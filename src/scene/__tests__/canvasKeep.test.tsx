@@ -34,8 +34,10 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { HeldCharge } from '../../terrain/HeldCharge'
 import { useTerrain } from '../../store/useTerrain'
+import { heldStageViews } from '../heldStage'
 
-const canvases = (m: Mounted): number => m.all().filter((h) => h.type === 'gl-canvas').length
+/** The held things' scenes kept in the one shared canvas (scene/heldStage.tsx): each was a canvas of its own. */
+const canvases = (_m: Mounted): number => heldStageViews().length
 
 /** A promise that waits on React's own timers, run under the fake clock. */
 async function run<T>(p: Promise<T>): Promise<T> {
@@ -91,11 +93,11 @@ describe('how long a hidden canvas keeps its context', () => {
     await run(h.unmount())
   })
 
-  it('the held Quarry Charge: its box always, its canvas only while it shows and a while after', async () => {
+  it('the held Quarry Charge: its box always, its scene in the shared canvas only while it shows and a while after', async () => {
     useTerrain.setState({ inventory: { ...useTerrain.getState().inventory, charges: 3 } })
     const slot = create(() => ({ shown: false }))
     const Held = (): JSX.Element | null => createElement(HeldCharge, { shown: slot((s) => s.shown) })
-    // Owned but another slot chosen: no canvas at all (it was one, hidden, the whole visit).
+    // Owned but another slot chosen: nothing kept at all (it was a canvas, hidden, the whole visit).
     const m = await run(mount(createElement(Held)))
     expect(m.all().some((h) => String(h.props.className ?? '').includes('terrain-held--charge'))).toBe(true)
     expect(canvases(m)).toBe(0)

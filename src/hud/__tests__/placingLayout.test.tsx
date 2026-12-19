@@ -1,19 +1,20 @@
 /**
- * placingLayout.test.tsx - the one placing layout on a touch screen (hud/DeployBar.tsx deploybar--placing, styles.css
+ * placingLayout.test.tsx - the one placing layout on every screen (hud/DeployBar.tsx deploybar--placing, styles.css
  * "One placing layout") measured in a real browser with the app's own stylesheet, GO (over MAIN) and VIEW, at 390x844,
  * 360x800, 412x915 and 1014x622 (the owner's window), as the owner asked on 2026-12-11:
  *   5. "MOVE: ... the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right
- *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, and past
- *      the tour in NUDGE's swapped places (#1263: up, FAR, down over left, NEAR, right); in VIEW
+ *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, past
+ *      the tour too (owner, 2026-12-19, #1263's swap undone); in VIEW
  *      the zoom beside the lower row, clear of every arrow; over MAIN the zoom hidden in its place;
  *   6. "Keep the place card categories as small icon buttons along the top": the pager one row of small icons over
  *      the cards, never the wide two-column list of names;
  *   8. "the hide button should be 3/4 and the cancel button should be 1/4 in terms of size on the right hand side";
  *   9. "We don't need the 'away from avatar' text+count": none on the MOVE card.
  *
- * The markup is the app's own, drawn on the server (no touch screen there, so the placing layout's class is put on the
- * bar in the page, as DeployBar puts it on a touch screen). Nothing is fetched. Skipped, saying so, where Playwright's
- * Chromium is not installed.
+ * The markup is the app's own, drawn on the server, which has the placing layout as every screen does but a short one on
+ * its side (terrain/TerrainDock.tsx usePlacingLayout); the detailed checks also put the class on the bar in the page, so
+ * they measure it whatever the markup says. Nothing is fetched. Skipped, saying so, where Playwright's Chromium is not
+ * installed.
  */
 
 import 'fake-indexeddb/auto'
@@ -54,6 +55,9 @@ import { useWorkshop } from '../../store/useWorkshop'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useViewToggle } from '../../store/viewToggle'
 import { endMainPlacing } from '../../store/mainPlace'
+import { useHotbarReturn } from '../../store/hotbarPlace'
+import { useNudge } from '../../store/nudge'
+import { MenuButton } from '../MenuButton'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { emptyInventory } from '../../lib/terrain/terrainDb'
 
@@ -66,7 +70,11 @@ const page = (body: string): string => '<!doctype html><html><head><meta name="v
   + `<style>${CHAMFER}\n${CSS}\nbody{background:#03070c}</style></head><body><div class="app">${body}</div></body></html>`
 
 let browser: Browser | null = null
-const scenes: Record<'main' | 'view', string> = { main: '', view: '' }
+/** The cards alone (the bar and the row over it, NUDGE's pad in it), NUDGE shut and open, in GO and in VIEW. */
+const cardsOnly: Record<string, string> = {}
+const cardsNow = (): string => renderToString(createElement(DeployBar, { pad: true }))
+const withNudge = (open: boolean): string => { useNudge.setState({ open }); try { return cardsNow() } finally { useNudge.setState({ open: false }) } }
+const scenes: Record<'main' | 'view' | 'viewBar', string> = { main: '', view: '', viewBar: '' }
 
 beforeAll(async () => {
   await placeSpawn()
@@ -82,6 +90,8 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (useShards.getState().pending?.type !== 'shard') throw new Error('GO: nothing lined up')
   scenes.main = [TouchControls, TerrainView].map((c) => renderToString(createElement(c))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['GO, NUDGE shut'] = withNudge(false)
+  cardsOnly['GO, NUDGE open'] = withNudge(true)
   useShards.getState().cancelDeploy()
   endMainPlacing()
   // VIEW opened from MAIN, the cursor three cells off, the same shard lined up: VIEW's placing session, its hotbar up.
@@ -95,6 +105,12 @@ beforeAll(async () => {
   useShards.getState().startDeployShard('lantern-1')
   if (!useBuilder.getState().active) throw new Error('VIEW: no placing session')
   scenes.view = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  cardsOnly['VIEW, NUDGE shut'] = withNudge(false)
+  cardsOnly['VIEW, NUDGE open'] = withNudge(true)
+  // The same, lined up from VIEW's hotbar (PLACE HERE, store/hotbarPlace.ts), where the placing layout is VIEW's too.
+  useHotbarReturn.setState({ on: true })
+  scenes.viewBar = [TouchControls, ViewHotbar].map((k) => renderToString(createElement(k))).join('') + renderToString(createElement(DeployBar, { pad: true }))
+  useHotbarReturn.setState({ on: false })
   useShards.getState().cancelDeploy()
   useBuilder.getState().exit()
   if (HAVE_CHROMIUM) browser = await chromium.launch()
@@ -103,8 +119,8 @@ afterAll(async () => { await browser?.close() })
 
 type Box = { name: string; l: number; t: number; r: number; b: number; shown: boolean }
 
-async function measure(scene: keyof typeof scenes, w: number, h: number) {
-  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
+async function measure(scene: keyof typeof scenes, w: number, h: number, touch = true) {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent(page(scenes[scene]))
@@ -134,6 +150,16 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
       track: box(bar.querySelector('.dcards__track')!, 'track'),
       tiles: [...pager.querySelectorAll('.dcards__tile')].map((e) => box(e, e.getAttribute('aria-label') ?? '')),
       names: [...pager.querySelectorAll('.dcards__tile-name')].filter((e) => getComputedStyle(e).display !== 'none').length,
+      // PLACE's E on HIDE, a desktop's key (styles.css .deploybar__deploy .terrain-key), and how far its words run past HIDE.
+      key: (() => { const k = bar.querySelector('.deploybar__deploy .terrain-key--desktop'); return k ? box(k, 'E') : null })(),
+      // The hotbar under the cards (MAIN's or VIEW's, whichever is shown), its slots' tops with it.
+      hotbar: (() => {
+        const shown = [...document.querySelectorAll('.terrain-hotbar')].map((e) => box(e, 'hotbar')).filter((b) => b.shown)
+        if (shown.length === 0) return null
+        const slots = [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((e) => box(e, 'slot')).filter((b) => b.shown)
+        const top = Math.min(...shown.map((b) => b.t), ...slots.map((b) => b.t))
+        return { ...shown[0], t: top }
+      })(),
     }
   })
   await ctx.close()
@@ -141,16 +167,17 @@ async function measure(scene: keyof typeof scenes, w: number, h: number) {
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO and VIEW', () => {
-  const sizes: Array<[number, number]> = [[390, 844], [390, 664], [360, 800], [360, 640], [412, 915], [1014, 622], [1440, 900]]
+  // [width, height, a finger]: the owner's 858x772 window with a mouse too (owner, 2026-12-18), where the column carries
+  // PLACE's E key.
+  const sizes: Array<[number, number, boolean]> = [[390, 844, true], [390, 664, true], [360, 800, true], [360, 640, true], [412, 915, true], [1014, 622, true], [1440, 900, true], [858, 772, false]]
   for (const scene of ['main', 'view'] as const) {
-    for (const [w, h] of sizes) {
-      const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}`
+    for (const [w, h, touch] of sizes) {
+      const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}${touch ? '' : ' with a mouse'}`
       it(`${where}: MOVE's arrows 3 by 2 as NUDGE's pad, no distance, HIDE 3/4 and CANCEL 1/4, the categories small icons on top`, async () => {
-        const m = await measure(scene, w, h)
-        // 5. Three on one row, three on the row right under it, column for column. Past the tour (as here) in NUDGE's
-        // swapped places (owner, 2026-12-11, #1263: up, FAR, down over left, NEAR, right), so the two pads match; the tour
-        // keeps FAR, up, NEAR over left, down, right.
-        expect(m.moves.map((k) => k.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+        const m = await measure(scene, w, h, touch)
+        // 5. Three on one row, three on the row right under it, column for column, in NUDGE's places: FAR, up, NEAR over
+        // left, down, right, past the tour (as here) as on the tour (owner, 2026-12-19, #1263's swap undone).
+        expect(m.moves.map((k) => k.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
         const [t1, t2, t3, b1, b2, b3] = m.moves
         for (const k of m.moves) {
           expect(k.shown, k.name).toBe(true)
@@ -207,6 +234,11 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         expect(m.cancel.r - m.cancel.l, 'a finger wide').toBeGreaterThanOrEqual(44)
         for (const by of m.sideSpill) expect(by, 'HIDE and CANCEL say all their words').toBeLessThanOrEqual(0)
         expect(m.hide.l - m.track.r, 'the cards up to the column').toBeLessThanOrEqual(8.5)
+        // A desktop's E on HIDE, whole inside it in the 66px column; a finger's screen prints none.
+        if (!touch && m.key?.shown) {
+          expect(m.key.l >= m.hide.l - 0.5 && m.key.r <= m.hide.r + 0.5 && m.key.t >= m.hide.t - 0.5 && m.key.b <= m.hide.b + 0.5, 'E inside HIDE').toBe(true)
+        }
+        if (touch) expect(m.key?.shown ?? false, 'no E on a finger\'s screen').toBe(false)
         // 6. The categories: one row of small icons along the top of the cards, no names, never the two-column list.
         expect(m.pager.shown).toBe(true)
         expect(m.pager.b, 'over the cards').toBeLessThanOrEqual(m.track.t + 0.5)
@@ -218,6 +250,129 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         }
       }, 30_000)
     }
+  }
+  // The cards stand over the hotbar, never on it (owner's 858x772 window; a 1280x720 laptop): its top at least 4px
+  // under the cards' bottom, the two overlapping across. In VIEW placing from its hotbar, where the hotbar stays under the
+  // cards (terrain/TerrainDock.tsx useViewBag).
+  for (const scene of ['main', 'viewBar'] as const) {
+    for (const [w, h] of [[858, 772], [1280, 720]] as const) {
+      it(`${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h} with a mouse: the cards 4px or more over the hotbar, not on it`, async () => {
+        const m = await measure(scene, w, h, false)
+        expect(m.hotbar, 'the hotbar shown').not.toBeNull()
+        expect(m.hotbar!.t - m.bar.b, `the gap over the hotbar (cards to ${Math.round(m.bar.b)}, hotbar from ${Math.round(m.hotbar!.t)})`).toBeGreaterThanOrEqual(4)
+        expect(m.hotbar!.r > m.bar.l && m.hotbar!.l < m.bar.r, 'the hotbar under the cards').toBe(true)
+      }, 30_000)
+    }
+  }
+})
+
+/**
+ * The layout the owner approved (#1202, carried onto v2 by #1266), pinned on every screen, a desktop with a mouse too
+ * (owner, 2026-12-18: "the VIEW/GO toggle is gone, and the bag icon is gone - they were both on top where I wanted
+ * them"; of the menu row, "it was supposed to be gone"): BAG and the GO/VIEW toggle over the cards, right-aligned;
+ * HIDE over CANCEL in the column right of the cards, never a row over them; the bottom row (menu, star, RECALL) gone
+ * while placing; and each category's icon centred in its button (owner, 2026-12-17: "they need to be centered").
+ * The bar's placing class comes from the markup itself here (terrain/TerrainDock.tsx usePlacingLayout on a server with
+ * no touch screen), never added by the test.
+ */
+/** The app's MENU button as App draws it, shut: over MAIN on the terrain's row, in VIEW on its own plate. */
+const menuButton = (terrainOn: boolean): string => renderToString(createElement(MenuButton, {
+  open: false, panelsOpen: false, setPanelsOpen: () => {}, covering: false, terrainOn, noHudNow: false, offerUp: false, spectating: false, veil: '', guard: () => {},
+}))
+
+describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO and VIEW', () => {
+  const screens: Array<{ w: number; h: number; touch: boolean }> = [{ w: 858, h: 772, touch: false }, { w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }]
+  // VIEW placing from its hotbar, and from anywhere else (the bag, MAKE, a composer, MOVE: owner, 2026-12-18: "PLACE
+  // should be the same for all things").
+  for (const where of ['main', 'viewBar', 'view'] as const) {
+    for (const { w, h, touch } of screens) {
+      it(`${where} at ${w}x${h}${touch ? ' (touch)' : ' (mouse)'}: NUDGE top left, BAG and GO/VIEW top right, HIDE and CANCEL on the right, no bottom row, icons centred`, async () => {
+        const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch })
+        const tab = await ctx.newPage()
+        await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
+        await tab.setContent(page(scenes[where] + menuButton(where === 'main')))
+        const m = await tab.evaluate(() => {
+          const box = (e: Element | null) => {
+            if (!e) return null
+            const r = e.getBoundingClientRect(); const cs = getComputedStyle(e)
+            let shown = cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0 && r.height > 0
+            for (let p = e.parentElement; shown && p; p = p.parentElement) if (getComputedStyle(p).display === 'none') shown = false
+            return { l: r.left, t: r.top, r: r.right, b: r.bottom, shown }
+          }
+          const bar = document.querySelector('.deploybar')!
+          const pager = bar.querySelector('.dcards__pager')!
+          return {
+            placing: bar.classList.contains('deploybar--placing'),
+            bar: box(bar)!,
+            over: box(document.querySelector('.deploybar__over')),
+            bag: box(document.querySelector('.deploybar__over .terraindock__btn--bag')),
+            nudge: box(document.querySelector('.deploybar__over .nudgebtn')),
+            viewNudge: [...document.querySelectorAll('.nudgebtn')].filter((e) => !e.closest('.deploybar__over')).map((e) => box(e)!.shown).some(Boolean),
+            hotbar: [...document.querySelectorAll('.terrain-hotbar .terrain-slot')].map((e) => box(e)!).filter((b) => b.shown).length,
+            toggle: box(document.querySelector('.deploybar__over .terraindock__btn--view')),
+            hide: box(bar.querySelector('.deploybar__deploy'))!,
+            cancel: box(bar.querySelector('.deploybar__cancel'))!,
+            track: box(bar.querySelector('.dcards__track'))!,
+            pager: box(pager)!,
+            row: [...document.querySelectorAll('.terraindock, .viewstar, .touchops__cancel, .hamburger-menu')].map((e) => ({ name: e.className, ...box(e)! })),
+            menu: document.querySelectorAll('.hamburger-menu').length,
+            // Against the button's own face: MOVE's tile stands flush with the left edge by design (#1266, item 6).
+            icons: [...pager.querySelectorAll('.dcards__tile')].map((tile) => {
+              const svg = tile.querySelector('.dcards__face svg'); const t = tile.querySelector('.dcards__face')!.getBoundingClientRect(); const i = svg?.getBoundingClientRect()
+              return { name: tile.getAttribute('aria-label') ?? '', off: i ? Math.max(Math.abs((i.left + i.right) / 2 - (t.left + t.right) / 2), Math.abs((i.top + i.bottom) / 2 - (t.top + t.bottom) / 2)) : 0 }
+            }),
+          }
+        })
+        await ctx.close()
+        expect(m.placing, 'the placing layout').toBe(true)
+        // BAG and GO/VIEW on top: over the cards, at the bar's right.
+        expect(m.over?.shown, 'the row over the cards').toBe(true)
+        expect(m.toggle?.shown, 'the GO/VIEW toggle').toBe(true)
+        expect(m.bag?.shown, 'the bag button').toBe(true)
+        expect(m.over!.b, 'over the cards').toBeLessThanOrEqual(m.bar.t + 1)
+        expect(Math.abs(m.over!.r - m.bar.r), 'right-aligned with the cards').toBeLessThanOrEqual(2)
+        expect(m.bag!.r, 'BAG left of the toggle').toBeLessThanOrEqual(m.toggle!.l + 0.5)
+        // NUDGE at the top left, VIEW's own yellow button (owner, 2026-12-18: "This nudge button needs to be on the top
+        // left of the place panel in any place mode/for any place item"), on the row over the cards; VIEW's own NUDGE
+        // over its hotbar gone meanwhile.
+        expect(m.nudge?.shown, 'the cards\' NUDGE').toBe(true)
+        expect(Math.abs(m.nudge!.l - m.bar.l), 'NUDGE at the cards\' left').toBeLessThanOrEqual(2)
+        expect(Math.abs(m.nudge!.t - m.toggle!.t), 'NUDGE on the toggle\'s row').toBeLessThanOrEqual(0.5)
+        expect(m.nudge!.r, 'NUDGE left of BAG').toBeLessThanOrEqual(m.bag!.l + 0.5)
+        expect(m.viewNudge, 'VIEW\'s own NUDGE gone').toBe(false)
+        // The hotbar under the cards, wherever the placement came from.
+        expect(m.hotbar, 'the hotbar under the cards').toBe(9)
+        // HIDE over CANCEL in the column right of the cards, never a row across their top.
+        expect(m.hide.l, 'HIDE right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
+        expect(m.cancel.l, 'CANCEL right of the cards').toBeGreaterThanOrEqual(m.track.r - 0.5)
+        expect(m.hide.b, 'HIDE over CANCEL').toBeLessThanOrEqual(m.cancel.t + 0.5)
+        expect(m.hide.l, 'HIDE right of the category row').toBeGreaterThanOrEqual(m.pager.r - 0.5)
+        // The bottom row stands down while placing, MENU with it (the app's own button, drawn into the page).
+        expect(m.menu, 'MENU in the page').toBe(1)
+        for (const e of m.row) expect(e.shown, `${e.name} hidden while placing`).toBe(false)
+        // Each category's icon centred in its button.
+        expect(m.icons.length).toBeGreaterThan(5)
+        for (const i of m.icons) expect(i.off, `${i.name}'s icon centred`).toBeLessThanOrEqual(1)
+      }, 60_000)
+    }
+  }
+})
+
+describe('no key printed twice over the cards (review of #1348)', () => {
+  // The keys printed on the cards and the row over them: the MOVE card's, the NUDGE pad's, and HIDE's E.
+  const keys = (html: string): { all: string[]; hide: boolean } => {
+    const all = [...html.matchAll(/class="(?:dmove__keyhint|touchpad__keyhint|terrain-key[^"]*)"[^>]*>([^<]+)</g)].map((m) => m[1].trim()).filter(Boolean)
+    const hide = /class="deploybar__deploy[^"]*"[\s\S]*?terrain-key[^>]*>E</.test(html.slice(0, html.indexOf('deploybar__cancel')))
+    return { all, hide }
+  }
+  for (const where of ['GO, NUDGE shut', 'GO, NUDGE open', 'VIEW, NUDGE shut', 'VIEW, NUDGE open']) {
+    it(`${where}: every printed key once, and E on HIDE only while NUDGE is shut`, () => {
+      const k = keys(cardsOnly[where])
+      expect(k.all.length - new Set(k.all).size, `printed twice: ${k.all.join(' ')}`).toBe(0)
+      expect(k.hide, 'E on HIDE').toBe(where.endsWith('shut'))
+      // With NUDGE open in VIEW, E zooms: the pad's − prints it.
+      if (where === 'VIEW, NUDGE open') expect(k.all).toContain('E')
+    })
   }
 })
 

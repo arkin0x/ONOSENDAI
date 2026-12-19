@@ -179,7 +179,7 @@ describe('/demo off the teaching list', () => {
     const hop = DEMO_SCRIPT.steps.filter((s) => s.wait === 'hop' || s.wait === 'own-hop')
     expect(hop.map((s) => s.id)).toEqual(['verify', 'chain'])
     // Every way on is named with its key (owner's UI rules: every shortcut gets a printed key hint).
-    for (const s of hop) expect(s.hint, s.id).toMatch(/hold HOP HERE \(or Enter\)/i)
+    for (const s of hop) expect(s.hint, s.id).toMatch(/hold HOP HERE \(or Space\)/i)
     expect(DEMO_SCRIPT.steps.find((s) => s.id === 'walk')!.hint).toBe('Tap VIEW (V or Tab).')
   })
 
@@ -188,7 +188,7 @@ describe('/demo off the teaching list', () => {
     for (const id of ['verify', 'chain', 'walk']) {
       expect(hintFor(at(id), false), id).toBe(at(id).hint)
       expect(hintFor(at(id), true), id).toBe(at(id).hintFinger)
-      expect(at(id).hintFinger, id).not.toMatch(/W A S D|Enter|\bTab\b|\(V/)
+      expect(at(id).hintFinger, id).not.toMatch(/W A S D|Enter|Space|\bTab\b|\(V/)
     }
     expect(hintFor(at('chain'), true)).toBe('Tap where to go, or use NUDGE. Then hold HOP HERE.')
     // A step with no touch words reads its one hint either way.

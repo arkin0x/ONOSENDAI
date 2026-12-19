@@ -51,6 +51,8 @@ import { ItemFeedPicker } from './ItemFeedPicker'
 import { lockFromListing } from '../lib/itemListing'
 import { ItemFace, ItemIcon } from './ItemIcon'
 import { ItemForgeFields } from './ItemForgeFields'
+import { MAX_LOOK_BYTES } from '../lib/looks'
+import { chestLookRefusal } from '../lib/sealedLooks'
 import { ShardFolders, modelEditedAt, modelName, modelRef, useNewestFirst } from './ShardFolders'
 import { ShardThumb } from './ShardThumb'
 import { SearchField } from './ui/SearchField'
@@ -179,7 +181,7 @@ function keypairsIn(contents: readonly ChestContent[]): Set<string> {
 
 /** What an item carries besides its name, in a word or two: its model and motions. */
 function itemSettings(key: KeyItem): string {
-  if (!key.model) return 'NO MODEL'
+  if (!key.model && !key.look) return 'NO MODEL'
   const motions = (key.animation ?? []).map((a) => (a === 'bob' ? 'BOB' : a === 'spin-y' ? 'ROTATE Y' : 'ROTATE X'))
   return ['MODEL', ...motions].join(' · ')
 }
@@ -623,7 +625,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
         <>
           {/* Its own heading, so its name is not read as the chest's. */}
           <span className="legend__label">NEW ITEM</span>
-          <ItemForgeFields item={forging} onChange={updateForging} idPrefix="chest-item" />
+          <ItemForgeFields item={forging} onChange={updateForging} idPrefix="chest-item" lookLimit={MAX_LOOK_BYTES} refuseLook={chestLookRefusal} />
           <div className="compose__row">
             <button className="chest__act" onClick={dropForge}>CANCEL</button>
             <button className="chest__act" disabled={!forging.name.trim()} onClick={() => add({ kind: 'key', key: { ...forging, name: forging.name.trim(), about: forging.about.trim() } })} title="Put the item in the chest">ADD</button>

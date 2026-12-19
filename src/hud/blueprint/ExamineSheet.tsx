@@ -41,7 +41,7 @@
  * Closed by the shared ✕, a tap outside or Escape (modalStack).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { ChevronRight, DraftingCompass, Eye, PencilRuler, RotateCcw } from 'lucide-react'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import {
@@ -96,6 +96,8 @@ export interface ExamineBlueprint {
   game?: boolean
   /** The game's own: what PRIZE names (gamePrizeName). */
   gamePrize?: string
+  /** The game's own: what its prize needs to work, a REQUIRES row (gameRequires: the missile's, the Swarm Pod). */
+  requires?: string
 }
 
 /** For a maker examining their own blueprint: the whole arrangement and the prize's real name, if it has one to give. */
@@ -220,10 +222,23 @@ function partsOf(view: FinderView): Array<[number, number]> {
 }
 
 
-export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void }): JSX.Element {
+/** Where the strip was scrolled, CSS pixels. */
+export interface StripScroll { left: number; top: number }
+
+/** Whose view the sheet shows: what a finder gets, or (your own blueprint) every block as you made it. */
+export type SheetView = 'finder' | 'maker'
+
+/**
+ * A sheet whose place is kept by its holder (the pinned blueprint, store/pinnedBlueprint.ts): where it opens, scrolled
+ * and in which view, and told of every scroll and every switch from then on.
+ */
+export interface KeptScroll { at: StripScroll | null; save: (at: StripScroll) => void; view?: SheetView; saveView?: (view: SheetView) => void }
+
+export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprint; maker?: ExamineMaker; onClose: () => void; keep?: KeptScroll }): JSX.Element {
   useModalStack(true, onClose)
   const reduced = useReducedMotion()
-  const [as, setAs] = useState<'finder' | 'maker'>('finder')
+  const [as, setAsHere] = useState<SheetView>(() => keep?.view ?? 'finder')
+  const setAs = (v: SheetView): void => { setAsHere(v); keep?.saveView?.(v) }
   const asMaker = !!maker && as === 'maker'
   // What a finder gets, whichever view is drawn: the settings and the meter always speak of it.
   const finder = bp.view
@@ -344,11 +359,68 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
     else runRef.current()
   }
 
-  /* ---------- the scroll hint, on touch screens until the first swipe ---------- */
-  const [hint, setHint] = useState(() => {
-    try { return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches } catch { return false }
-  })
-  const onScroll = (): void => { if (hint) setHint(false) }
+  /* ---------- the › on touch screens: a button that moves the strip on, shown while there is more to the right ---------- */
+  const [coarse, setCoarse] = useState(() => coarseNow())
+  useEffect(() => {
+    // A phone turned, DevTools' device mode switched on or off: the › follows the pointer the screen has now.
+    let mq: MediaQueryList | null = null
+    try { mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(COARSE_QUERY) : null } catch { mq = null }
+    if (!mq?.addEventListener) return
+    const on = (): void => setCoarse(coarseNow())
+    mq.addEventListener('change', on)
+    return () => mq?.removeEventListener('change', on)
+  }, [])
+  const [more, setMore] = useState(true)
+  // Once the strip has moved, the › stops nudging: the swipe has been found (the button stays while there is more). It
+  // stops where a nudge begins and ends (the keyframes' rest), at the end of the nudge under way, so it never snaps.
+  const [moved, setMoved] = useState(false)
+  const [still, setStill] = useState(false)
+  /* ---------- a kept scroll: put back on opening, and every move after it told ---------- */
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  // Where to land, until the strip is there or the player moves it: the strip may still be growing as it opens (a
+  // picture loading), so it is put back again as it grows, for a few seconds at most. Moves meanwhile are not kept, so
+  // a strip not yet long enough never overwrites where it was.
+  const landing = useRef<StripScroll | null>(keep?.at ?? null)
+  const settleLanding = (): void => { landing.current = null }
+  useLayoutEffect(() => {
+    const w = wrap.current
+    if (!w || !landing.current) return
+    let ro: ResizeObserver | null = null
+    const land = (): void => {
+      const at = landing.current
+      if (!at) { ro?.disconnect(); return }
+      w.scrollLeft = at.left
+      w.scrollTop = at.top
+      if (Math.abs(w.scrollLeft - at.left) < 1 && Math.abs(w.scrollTop - at.top) < 1) { landing.current = null; ro?.disconnect() }
+    }
+    land()
+    if (!landing.current) return
+    const sheet = (w as Partial<HTMLElement>).firstElementChild
+    if (typeof ResizeObserver !== 'undefined' && sheet instanceof Element) { ro = new ResizeObserver(land); ro.observe(sheet) }
+    const late = setTimeout(() => { landing.current = null; ro?.disconnect() }, LANDING_MS)
+    return () => { ro?.disconnect(); clearTimeout(late) }
+  }, [])
+  const onScroll = (): void => {
+    const w = wrap.current
+    if (!w) return
+    setMore(moreToRight(w))
+    if (w.scrollLeft > 0) setMoved(true)
+    if (!landing.current) keepRef.current?.save({ left: w.scrollLeft, top: w.scrollTop })
+  }
+  useEffect(() => {
+    const w = wrap.current
+    if (!w) return
+    setMore(moreToRight(w))
+    // A turned phone or a resized window changes how much of the strip is past its edge.
+    if (typeof ResizeObserver === 'undefined' || !(w instanceof Element)) return
+    const ro = new ResizeObserver(() => setMore(moreToRight(w)))
+    ro.observe(w)
+    return () => ro.disconnect()
+  }, [])
+  const hint = coarse && more
+  const pan = useMousePan(wrap)
+  const onNext = (): void => { settleLanding(); wrap.current?.scrollBy?.({ left: nextStep(wrap.current), behavior: reducedRef.current ? 'auto' : 'smooth' }) }
 
   /* ---------- the drawings ---------- */
   const paintIso = useCallback<Paint>((ctx, f) => {
@@ -431,7 +503,13 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               <button type="button" role="radio" aria-checked={asMaker} className={`bp-ex__asbtn${asMaker ? ' is-on' : ''}`} onClick={() => setAs('maker')} title="Every block and the prize, as you made it"><PencilRuler size={13} strokeWidth={2.25} aria-hidden /><b>MAKER:</b> everything</button>
             </div>
           )}
-          <div className="bp-ex__wrap" ref={wrap} onScroll={onScroll}>
+          <div className={`bp-ex__wrap${pan.panning ? ' is-panning' : ''}`} ref={wrap} onScroll={onScroll} {...pan.handlers}
+            // The player's own move ends a landing under way: from then on, where they scroll is what is kept.
+            onPointerDownCapture={() => { settleLanding(); pan.handlers.onPointerDownCapture() }}
+            onKeyDownCapture={() => { settleLanding(); pan.handlers.onKeyDownCapture() }}
+            onWheelCapture={settleLanding}
+            onTouchStartCapture={settleLanding}
+          >
             <div className={`bp-ex__sheet${asMaker ? ' bp-ex__sheet--maker' : ''}`} data-mark={asMaker ? "MAKER'S VIEW · EVERY BLOCK" : undefined}>
               {/* 1. Title and settings */}
               <section className="bp-ex__panel bp-ex__panel--title">
@@ -448,6 +526,7 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
                   <div><dt>MATERIALS</dt><dd>{materialsWords(finderShown, finderHidden)}</dd></div>
                   <div><dt>CONSTRUCTION</dt><dd>{bp.game ? GAME_CONSTRUCTION_SHEET : construction}</dd></div>
                   <div><dt>PRIZE</dt><dd>{prizeShort(bp.prize.reveal, !!prizeName, bp.gamePrize)}</dd></div>
+                  {bp.requires && <div><dt>REQUIRES</dt><dd>{bp.requires}</dd></div>}
                 </dl>
                 {/* Only while something is unknown to a finder: the same in FINDER and MAKER, so switching moves nothing. */}
                 {finderHidden > 0 && (
@@ -583,11 +662,122 @@ export function ExamineSheet({ bp, maker, onClose }: { bp: ExamineBlueprint; mak
               </section>
             </div>
           </div>
-          {hint && <div className="bp-ex__hint" aria-hidden><ChevronRight size={18} strokeWidth={2.25} /></div>}
+          {hint && <button type="button" className={`bp-ex__hint${still ? ' is-still' : ''}`} onClick={onNext} onAnimationIteration={() => { if (moved) setStill(true) }} aria-label="Move the sheet on to the right"><ChevronRight size={18} strokeWidth={2.25} aria-hidden /></button>}
         </div>
       </div>
     </Stacked>
   )
+}
+
+const COARSE_QUERY = '(pointer: coarse)'
+/** Whether the screen's main pointer is a finger now. */
+function coarseNow(): boolean {
+  try { return typeof window !== 'undefined' && window.matchMedia(COARSE_QUERY).matches } catch { return false }
+}
+
+/** The strip's scroll box, as the › reads it. */
+type Strip = Pick<HTMLElement, 'scrollLeft' | 'clientWidth' | 'scrollWidth'>
+
+/** True while the strip has more past its right edge (a strip not laid out yet counts as having more). */
+export function moreToRight(w: Strip): boolean {
+  if (!(w.scrollWidth > 0) || !(w.clientWidth > 0)) return true
+  return w.scrollLeft + w.clientWidth < w.scrollWidth - 8
+}
+
+/** How far one press of the › moves the strip: most of a screen, so the panel cut at the edge comes fully in. */
+export function nextStep(w: Strip): number {
+  return Math.max(160, Math.round((w.clientWidth || 0) * 0.8))
+}
+
+/** How far a mouse moves, CSS pixels, with its button down on the strip before it drags the strip, not clicks. */
+export const PAN_SLOP_PX = 4
+
+/** How long a kept scroll is put back while the strip grows as it opens, ms (ExamineSheet's `keep`). */
+export const LANDING_MS = 3000
+
+/** What a press on the strip needs of its event. */
+type PanEvent = Pick<PointerEvent, 'pointerId' | 'pointerType' | 'button' | 'buttons' | 'clientX' | 'clientY'> & { target: EventTarget | null; currentTarget: EventTarget | null }
+
+/** The strip's handlers for a mouse drag, and whether one is under way. */
+export interface MousePan {
+  panning: boolean
+  handlers: {
+    onPointerDownCapture: () => void
+    onKeyDownCapture: () => void
+    onPointerDown: (e: PanEvent) => void
+    onPointerMove: (e: PanEvent) => void
+    onPointerUp: (e: PanEvent) => void
+    onPointerCancel: (e: PanEvent) => void
+    onClickCapture: (e: { preventDefault: () => void; stopPropagation: () => void }) => void
+    onDragStart: (e: { preventDefault: () => void }) => void
+  }
+}
+
+/** Let go of any text a drag began to select. */
+function clearSelection(): void {
+  try { (typeof window !== 'undefined' ? window.getSelection?.() : null)?.removeAllRanges() } catch { /* nothing selected */ }
+}
+
+/**
+ * A mouse drags the strip as a finger swipes it (owner, 2026-12-17: "I can't drag"): the sheet hides its scrollbar,
+ * so without this a mouse had no way to move it sideways but a sideways wheel. A finger and a pen are the browser's
+ * own (its native scroll); a press on a button is the button's. A drag past PAN_SLOP_PX is not a click, selects no
+ * text (`panning` marks the strip for it, and what it began to select is let go), and never picks up a picture.
+ */
+export function useMousePan(wrap: { current: (Strip & { scrollTop: number }) | null }): MousePan {
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null)
+  const swallow = useRef(false)
+  const [panning, setPanning] = useState(false)
+  const end = (): void => { drag.current = null; setPanning(false) }
+  return {
+    panning,
+    handlers: {
+      // Any new press, or a key, disarms the click swallow: a drag whose click never came eats nothing later (REPLAY's Enter).
+      onPointerDownCapture: () => { swallow.current = false },
+      onKeyDownCapture: () => { swallow.current = false },
+      onPointerDown: (e) => {
+        const w = wrap.current
+        if (!w || e.pointerType !== 'mouse' || e.button !== 0) return
+        if ((e.target as Element | null)?.closest?.('button, a, input, select, textarea')) return
+        drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: w.scrollLeft, top: w.scrollTop, moved: false }
+      },
+      onPointerMove: (e) => {
+        const d = drag.current
+        const w = wrap.current
+        if (!d || !w || e.pointerId !== d.id) return
+        // The button came up where the strip never heard it (outside the window): the drag is over, and no click is owed.
+        if (typeof e.buttons === 'number' && (e.buttons & 1) === 0) { swallow.current = false; end(); return }
+        const dx = e.clientX - d.x
+        const dy = e.clientY - d.y
+        if (!d.moved) {
+          if (Math.hypot(dx, dy) < PAN_SLOP_PX) return
+          d.moved = true
+          // Marked at once, before the selection is let go, so no frame draws a selection (React's render follows).
+          ;(w as Partial<Element>).classList?.add('is-panning')
+          setPanning(true)
+          clearSelection()
+          try { (e.currentTarget as Element | null)?.setPointerCapture?.(d.id) } catch { /* not an active pointer */ }
+        }
+        w.scrollLeft = d.left - dx
+        w.scrollTop = d.top - dy
+      },
+      onPointerUp: (e) => {
+        const d = drag.current
+        if (!d || e.pointerId !== d.id) return
+        swallow.current = d.moved
+        end()
+      },
+      onPointerCancel: () => { swallow.current = false; end() },
+      onClickCapture: (e) => {
+        if (!swallow.current) return
+        swallow.current = false
+        e.preventDefault()
+        e.stopPropagation()
+      },
+      // A press on a picture would lift a copy of it and cancel the pointer: the strip is what a drag moves.
+      onDragStart: (e) => { e.preventDefault() },
+    },
+  }
 }
 
 /** A view along an axis, on its own canvas. */

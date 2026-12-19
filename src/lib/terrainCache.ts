@@ -35,7 +35,7 @@
  */
 
 import { DEFAULT_CELL_BITS } from 'cyberspace-core'
-import { postRun, setRunDropHandler, setRunResultHandler } from './workers'
+import { dropQueuedRuns, postRun, setRunDropHandler, setRunResultHandler } from './workers'
 import type { AxisName } from './space'
 import type { Plane } from 'cyberspace-core'
 import type { RunRequest, RunResponse } from '../workers/terrain.worker'
@@ -140,7 +140,7 @@ const pendingBlocks = new Set<string>()
 // when it is asked for, so folding its answer in builds no keys: writing the
 // three coordinates out again for the run's key alone was most of what an
 // answer cost (2026-10-20).
-const runsById = new Map<number, { key: string; keys: readonly string[] }>()
+const runsById = new Map<number, { key: string; keys: readonly string[]; owner?: object }>()
 const listeners = new Set<() => void>()
 let attached = false
 
@@ -207,9 +207,10 @@ function attachOnce(): void {
  *
  * `keys`, when given, is blockKey of each of the run's cells in order, from a
  * caller that already has them; it is kept, not copied. Without it they are
- * worked out here.
+ * worked out here. `owner`, when given, names who asked (a volume), so it can
+ * drop its asks not yet started when it moves on (dropRunsOf).
  */
-export function requestRun(spec: RunSpec, keys?: readonly string[]): void {
+export function requestRun(spec: RunSpec, keys?: readonly string[], owner?: object): void {
   attachOnce()
 
   const key = runKey(spec)
@@ -220,8 +221,17 @@ export function requestRun(spec: RunSpec, keys?: readonly string[]): void {
   for (const k of cellKeys) pendingBlocks.add(k)
 
   const id = ++nextRunId
-  runsById.set(id, { key, keys: cellKeys })
+  runsById.set(id, { key, keys: cellKeys, owner })
   postRun({ id, ...spec } as RunRequest)
+}
+
+/**
+ * Drops `owner`'s runs that no worker has started: their blocks go back to not
+ * asked for (the drop handler), so a read that still wants them asks again,
+ * in its own order.
+ */
+export function dropRunsOf(owner: object): void {
+  dropQueuedRuns((id) => runsById.get(id)?.owner === owner)
 }
 
 export function inflightRuns(): number {

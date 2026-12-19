@@ -22,6 +22,8 @@ import { actionEvent, hopEvent } from './chainFixtures'
 interface StandIn { url: string; events: NostrEvent[]; cap: number }
 let relays: StandIn[] = []
 const asked: Filter[] = []
+/** Which relays each plain question went to (query's `only`, else every one). */
+const askedOf: string[][] = []
 
 /** One relay: kind, author, ids, #A, #e and until, newest first, capped. */
 function answer(r: StandIn, f: Filter): NostrEvent[] {
@@ -33,7 +35,7 @@ function answer(r: StandIn, f: Filter): NostrEvent[] {
     .filter((e) => !f['#e'] || e.tags.some((t) => t[0] === 'e' && f['#e']!.includes(t[1])))
     .filter((e) => f.until === undefined || e.created_at <= f.until)
     .sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? 1 : -1))
-    .slice(0, r.cap)
+    .slice(0, Math.min(r.cap, f.limit ?? Infinity))
 }
 
 vi.mock('../relay', () => ({
@@ -41,10 +43,14 @@ vi.mock('../relay', () => ({
   signInOwed: () => false,
   CYBERSPACE_RELAY: 'wss://canonical.test',
   readRelaySet: () => relays.map((r) => r.url),
-  query: async (f: Filter) => {
+  query: async (f: Filter, opts: { only?: string[]; onAnswers?: (a: RelayAnswer[]) => void } = {}) => {
     asked.push(f)
+    const to = relays.filter((r) => !opts.only || opts.only.includes(r.url))
+    askedOf.push(to.map((r) => r.url))
+    const answers = to.map((r): RelayAnswer => ({ url: r.url, outcome: 'answered', events: answer(r, f) }))
+    opts.onAnswers?.(answers)
     const seen = new Map<string, NostrEvent>()
-    for (const r of relays) for (const e of answer(r, f)) seen.set(e.id, e)
+    for (const a of answers) for (const e of a.events) seen.set(e.id, e)
     return [...seen.values()]
   },
   queryEach: async (f: Filter): Promise<RelayAnswer[]> => {
@@ -54,7 +60,7 @@ vi.mock('../relay', () => ({
   subscribe: () => () => {},
 }))
 
-const { ChainGapError, askChainEvents, fetchChainEvents, MAX_CHAIN_PAGES } = await import('../chains')
+const { ChainGapError, askChainEvents, fetchChainEvents, PLAIN_MAX_PAGES } = await import('../chains')
 
 const sk = generateSecretKey()
 const pk = getPublicKey(sk)
@@ -78,6 +84,7 @@ const ids = (events: NostrEvent[]): string[] => events.map((e) => e.id)
 beforeEach(() => {
   relays = []
   asked.length = 0
+  askedOf.length = 0
 })
 
 describe('fetching a chain by its genesis', () => {
@@ -138,7 +145,8 @@ describe('fetching a chain by its genesis', () => {
   })
 
   it('a chain longer than the paging budget is reported as partial too', async () => {
-    const chain = chainOf(3 * (MAX_CHAIN_PAGES + 4))
+    // A plain read's budget (PLAIN_MAX_PAGES): more pages than MAX_CHAIN_PAGES, as they are link-sized (plainPageAsk).
+    const chain = chainOf(3 * (PLAIN_MAX_PAGES + 4))
     relays = one(chain)
     await expect(fetchChainEvents(pk)).rejects.toBeInstanceOf(ChainGapError)
   })
@@ -182,5 +190,28 @@ describe('fetching a chain by its genesis', () => {
     const answers = await askChainEvents(pk)
     expect(asked).toHaveLength(1)
     expect(answers[0]).toMatchObject({ outcome: 'answered', events: [] })
+  })
+})
+
+// Review of #1291: plain pages are link-sized, so there are more of them; each asks only the relays that sent some
+// of the chain, never one that holds none of it (or hung), and over two relays holding different stretches the
+// chain still comes whole.
+describe('a plain read in link-sized pages, over several relays', () => {
+  it('pages ask only the relays that sent some of the chain', async () => {
+    const chain = chainOf(400)
+    relays = [{ url: 'wss://holds.test', events: chain, cap: 500 }, { url: 'wss://empty.test', events: [], cap: 500 }]
+    const got = await fetchChainEvents(pk)
+    expect(chainHead(buildChain(got, pk))?.id).toBe(chain[400].id)
+    // The first questions (spawns, then the chain) every relay; the pages after them the holder alone.
+    expect(askedOf.length).toBeGreaterThan(2)
+    for (const to of askedOf.slice(2)) expect(to).toEqual(['wss://holds.test'])
+    for (const f of asked) if (!f.ids) expect(f.limit).toBeLessThanOrEqual(150)
+  })
+
+  it('one relay with the newest stretch, another with only the oldest: whole', async () => {
+    const chain = chainOf(400)
+    relays = [{ url: 'wss://new.test', events: [chain[0], ...chain.slice(200)], cap: 500 }, { url: 'wss://old.test', events: chain.slice(0, 201), cap: 500 }]
+    const got = await fetchChainEvents(pk)
+    expect(new Set(got.map((e) => e.id)).size).toBe(401)
   })
 })

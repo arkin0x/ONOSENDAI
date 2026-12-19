@@ -68,6 +68,8 @@ import { registerEscape } from '../../hooks/useEscape'
 import { useWorkshop } from '../useWorkshop'
 import { useFluidWalk } from '../fluidSwitch'
 import { padHold, walkPad, type PadKey } from '../../hud/TouchControls'
+import { forgetHoldLooks } from '../../terrain/holdLook'
+import { useTerrain } from '../useTerrain'
 import type { Position, ViewAxes } from '../../lib/space'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { withConstrain } from '../../lib/walkConstrain'
@@ -344,6 +346,70 @@ describe('a pad hold', () => {
       vi.advanceTimersByTime(WALK_HOLD_MS * 5)
       expect(moved(start)[2]).toBe(before - 3)
     }
+  })
+})
+
+describe('JUMP and DOWN in TERRAIN with a finger (terrain/holdLook.ts; owner, 2026-12-17)', () => {
+  /** The window as an event target, for the finger's lift, which the button hears on the window. */
+  const g = globalThis as unknown as { addEventListener?: unknown; removeEventListener?: unknown }
+  const touchOn = (id: number) => ({ ...pointer(), pointerId: id, pointerType: 'touch', clientY: 600, currentTarget: { setPointerCapture: vi.fn(), contains: () => false } }) as unknown as React.PointerEvent
+  const send = (t: EventTarget, type: string, id: number) => t.dispatchEvent(Object.assign(new Event(type), { pointerId: id, clientX: 0, clientY: 0 }))
+  let saved: { add: unknown; remove: unknown }
+  let win: EventTarget
+  beforeEach(() => {
+    saved = { add: g.addEventListener, remove: g.removeEventListener }
+    win = new EventTarget()
+    g.addEventListener = win.addEventListener.bind(win)
+    g.removeEventListener = win.removeEventListener.bind(win)
+    useTerrain.setState({ active: true })
+  })
+  afterEach(() => {
+    forgetHoldLooks()
+    useTerrain.setState({ active: false })
+    g.addEventListener = saved.add
+    g.removeEventListener = saved.remove
+  })
+
+  for (const cell of ['jump', 'down'] as const) {
+    it(`${cell.toUpperCase()}: sliding off (leave, a lost capture) holds on; the lift anywhere lets go`, () => {
+      walk()
+      face(0)
+      const h = padHold(pad(cell))
+      const e = touchOn(11)
+      h.onPointerDown(e)
+      expect(holding()).toBe(true)
+      expect(heldNow().vert).toBe(cell === 'jump' ? 1 : -1)
+      h.onPointerLeave(e)
+      h.onLostPointerCapture(e)
+      expect(holding()).toBe(true)
+      send(win, 'pointerup', 11)
+      expect(holding()).toBe(false)
+    })
+  }
+
+  it('a pointercancel lets go', () => {
+    walk()
+    face(0)
+    const h = padHold(pad('jump'))
+    h.onPointerDown(touchOn(12))
+    expect(holding()).toBe(true)
+    send(win, 'pointercancel', 12)
+    expect(holding()).toBe(false)
+  })
+
+  it('a mouse, and a finger outside TERRAIN, are as before: sliding off lets go', () => {
+    walk()
+    face(0)
+    const h = padHold(pad('jump'))
+    const mouse = { ...pointer(), pointerId: 1, pointerType: 'mouse' } as unknown as React.PointerEvent
+    h.onPointerDown(mouse)
+    h.onPointerLeave(mouse)
+    expect(holding()).toBe(false)
+    useTerrain.setState({ active: false })
+    const e = touchOn(13)
+    h.onPointerDown(e)
+    h.onPointerLeave(e)
+    expect(holding()).toBe(false)
   })
 })
 
@@ -757,7 +823,7 @@ describe('a hold publishes what the same taps publish', () => {
     expect(held).toEqual(tapped)
   })
 
-  it('FORWARD held, then RIGHT held with it on the pad for three beats: the same hops as a forward tap and four diagonal taps', async () => {
+  it('FORWARD held, then RIGHT held with it on the pad for three beats: the same hops as a forward tap and four diagonal taps (one, a turn no longer closing a segment)', async () => {
     const tapped = await run(() => {
       useWalk.getState().press('away')
       for (let k = 0; k < 4; k++) useWalk.getState().press('away', 1)
@@ -771,7 +837,8 @@ describe('a hold publishes what the same taps publish', () => {
       right.onPointerUp()
       fwd.onPointerUp()
     })
-    expect(tapped.ends).toEqual([[0, 0, -1], [4, 0, -5]])
+    // Movement anchoring D1: one straight hop to where you stopped, the line clear.
+    expect(tapped.ends).toEqual([[4, 0, -5]])
     expect(held).toEqual(tapped)
   })
 })
@@ -819,28 +886,28 @@ describe('the pad\'s DOWN under GRAVITY absorbs a bounce (review of #649)', () =
     expect(down().hold).toBeUndefined()
   })
 
-  // Absorbing a bounce is the keyboard's now (F; C is the CHAT past the tour): the pad's DOWN reads GRAVITY under gravity.
-  it('F held from early in the jump registers at the landing: it lands and stands, and nothing is made', () => {
+  // Absorbing a bounce is the keyboard's now (C, down past the tour since 2026-12-15; F is SMASH): the pad's DOWN reads GRAVITY under gravity.
+  it('C held from early in the jump registers at the landing: it lands and stands, and nothing is made', () => {
     useWalk.getState().press('up')
-    // The jump reaches the pad at about 775 ms; F goes down at 100, far before the window.
+    // The jump reaches the pad at about 775 ms; C goes down at 100, far before the window.
     frames(100)
     walkKeysReleased()
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     frames(800)
     expect(fallState()).toBeNull()
     expect(useWalk.getState().falling).toBe(false)
     expect(useCyberspace.getState().cursor).toEqual(start)
     expect(useWalk.getState()).toMatchObject({ queue: [], open: null, behind: 0 })
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
     expect(posted).toHaveLength(0)
   })
 
-  it('one early tap of F does not: the landing bounces', () => {
+  it('one early tap of C does not: the landing bounces', () => {
     useWalk.getState().press('up')
     frames(100)
     walkKeysReleased()
-    walkKeyDown(key('KeyF'))
-    walkKeyUp('KeyF')
+    walkKeyDown(key('KeyC'))
+    walkKeyUp('KeyC')
     frames(800)
     expect(fallState()).not.toBeNull()
     expect(fallState()!.v0).toBeGreaterThan(0)
@@ -933,12 +1000,12 @@ describe('GRAVITY with holds (review of #651)', () => {
     expect(fallState()).not.toBeNull()
   })
 
-  it('a held F absorbs every landing while held, read from the hold itself (no beats)', () => {
+  it('a held C absorbs every landing while held, read from the hold itself (no beats)', () => {
     begin(8)
     useWalk.getState().press('up')
     fallFrames(100)
     walkKeysReleased()
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     fallFrames(700)
     expect(fallState()).toBeNull()
     expect(useCyberspace.getState().cursor).toEqual(start)
@@ -948,18 +1015,18 @@ describe('GRAVITY with holds (review of #651)', () => {
     fallFrames(800)
     expect(fallState()).toBeNull()
     expect(useCyberspace.getState().cursor).toEqual(start)
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
   })
 
-  it('a held F let go: the next landing bounces again', () => {
+  it('a held C let go: the next landing bounces again', () => {
     begin(8)
     useWalk.getState().press('up')
     fallFrames(100)
     walkKeysReleased()
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     fallFrames(700)
     expect(fallState()).toBeNull()
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
     expect(holding()).toBe(false)
     useWalk.getState().press('up')
     for (let t = 0; t < 2000 && fallState() && fallState()!.v0 <= JUMP_SPEED + 1e-9; t += 16) fallFrames(16)
@@ -978,12 +1045,12 @@ describe('GRAVITY with holds (review of #651)', () => {
     expect(fallState()!.v0).toBeCloseTo(Math.sqrt(2 * WALK_GRAVITY * 13), 6)
   })
 
-  it('JUMP pressed while F is held: the two cancel, and nothing jumps', () => {
+  it('JUMP pressed while C is held: the two cancel, and nothing jumps', () => {
     begin(null)
     walkKeysReleased()
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     padHold(gpad('jump')).onPointerDown(pointer())
     expect(fallState()).toBeNull()
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
   })
 })

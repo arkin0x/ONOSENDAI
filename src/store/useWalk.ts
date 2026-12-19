@@ -8,15 +8,36 @@
  * set to where the step will land, so the press feels like a step and not
  * like a wait.
  *
- * Presses in one direction make one move, not one each (arkinox,
- * 2026-10-13). While you keep walking the same way, each press extends one
- * open segment and the view goes to its new end at once; the segment closes,
- * and is queued to be proved, when you turn, when you have been still for
- * WALK_SETTLE_MS, or when one more step would make it cost more than about
- * WALK_SEGMENT_BUDGET_MS of this machine's compute (segmentAffordable). A
- * hop's cost is path-independent (the per-axis LCA of its two ends), so the
- * one straight hop is never dearer than the steps it replaces, and a long
- * straight walk is a few hops instead of a proof per press.
+ * Presses make one move, not one each (arkinox, 2026-10-13). While you keep
+ * walking, each press extends one open segment, a straight hop from where the
+ * walk was last published to where you are, and the view goes to its new end
+ * at once. MOVEMENT ANCHORING (arkinox, RULED 2026-12-18, D1 and D3; until
+ * then a turn closed the segment too, an action every 1.3 to 1.8 s): the
+ * segment closes, and is queued to be proved, only
+ *
+ * | When | Where it closes |
+ * |---|---|
+ * | you have been still for WALK_SETTLE_MS (a stop) | where you stand |
+ * | it has been open ANCHOR_EVERY_MS (10 s) of walking | where you were at the step before |
+ * | the straight line from its start to the next step would cross a wall (store/walkWalls.ts sightLine, DECK-0003 §1.12) | at the last point the line still reached clear: the step before |
+ * | one more step would make it cost more than about WALK_SEGMENT_BUDGET_MS of this machine's compute (segmentAffordable), or past h12 (withinWalkHop) | the step before |
+ *
+ * A single step whose own line is not clear (a diagonal past a wall's corner,
+ * a stair's riser, off a ledge's edge) is published round the corner, one
+ * axis at a time (lib/walkAnchor.ts splitStep). A fall and a ride are
+ * published the same way at their end, as few hops as clear lines allow
+ * along the way they went (anchorPath). A hop's cost is path-independent
+ * (the per-axis LCA of its two ends), so the one straight hop is never dearer
+ * than the steps it replaces. Ten seconds of walking are never dropped:
+ *
+ * | Way out | What the walk owes |
+ * |---|---|
+ * | a mode switch, the pad's way back, TERRAIN (exit with land) | the switch is made at once, every time (#1202); the open segment closes where you stand and lands behind it (THE DRAIN), kept as THE TAIL until it has; your own screen keeps you where you stood meanwhile (store standing, ownStand), and the landing comes there |
+ * | BOARD (flushWalk) | lands first, then the boarding is signed from where you stand; only the BOARD button reads BOARDING meanwhile, as it does while the boarding itself is signed |
+ * | LOG OUT, another identity | kept as THE TAIL under the key that walked it, landed by its next WALK; nothing waits |
+ * | a VIEW, a spectation, history | kept as THE TAIL, landed by the next WALK from your head |
+ * | the page hidden or closed (flushOnHide) | the open segment closes and starts now, and is kept as THE TAIL in case the page goes first |
+ * | a portal | as before: it lands first, then the portal hop (store/usePortals.ts) |
  *
  * Closed segments queue. Each is proved from where the one before it will
  * land, naming that one's event as its previous, and they go down the store's
@@ -78,17 +99,17 @@
  *
  * | What happens | What the chain gets |
  * |---|---|
- * | a press walks you off a floor (higher than a step-down) | that press's segment closes where you step off, a normal hop, proved now; the fall starts there |
+ * | a press walks you off a floor (higher than a step-down), or a jump | the open segment closes where you leave the floor, a normal hop, proved now; the fall starts there |
  * | the fall | nothing: an animation on this device at WALK_GRAVITY, with the geometry the walls knew when it began |
- * | (A) it lands on a floor that holds you | one hop, from where it left off to the landing |
- * | (B) a press moves you in mid-air, the way you face as on the ground (a diagonal included) | one hop to that mid-air point; the fall goes on from there |
+ * | (A) it lands on a floor that holds you | as few hops as clear lines allow from where it left off, along the way it went (anchorPath; movement anchoring): one, while the straight line to the landing is clear |
+ * | (B) a press moves you in mid-air, the way you face as on the ground (a diagonal included) | nothing of its own: a point the fall went by, a hop's end only where the line past it is not clear |
  * | (C) it reaches the last gibson a hop can afford | one hop there, and you hover (Hard Mode Gravity only: see below) |
  * | (D) gravity goes off mid-fall | one hop to where you are, and you float |
  * | Up (Space, R, the pad's JUMP) standing | a jump of 5 (JUMP_HEIGHT): back where it left, nothing; anywhere else, as a fall |
  * | (F) a fresh JUMP press in the air: falling, after a jump, or in a bounce's arc | a double jump of 3 (DOUBLE_JUMP_HEIGHT) from where you are, never lowering the arc, once until the next landing (a bounce's included): nothing of its own, the arc just goes on; where it comes down is published as any fall's landing |
  * | Down, or a held Up off a floor | nothing: no flying |
  * | (E) a landing on a face with `bounce` (EXPERIMENTAL, lib/walkBounce.ts) | the landing's hop, only when it is somewhere new: one hop straight from the landing before it, however you steered in the air, while that hop is affordable (else the steer points, as (B)); the launch is the next arc of the same fall, so bouncing in place makes nothing. Down just before the landing absorbs it: it lands as (A) |
- * | riding a moving object (an `anim` that moves without turning: the ride, below) | nothing while in contact; ONE hop from the boarding spot when contact ends; nothing at all when STOP or a switch out of WALK cancels it (back on the boarding spot) |
+ * | riding a moving object (an `anim` that moves without turning: the ride, below) | nothing while in contact; from the boarding spot when contact ends, as few hops as clear lines allow along the way it carried you (one, unless the straight line crosses a still wall); nothing at all when STOP or a switch out of WALK cancels it (back on the boarding spot) |
  * | (E) a step up onto a fixed-height bounce pad, or any arrival onto a springboard (a level walk onto a flush pad included) | the walk segment closes there, a normal hop, and the launch is a jump from it: bouncing back onto the pad makes nothing more. A "reflect" pad does nothing on arrival, springboard or not: it fell from nowhere. Down just before absorbs it |
  *
  * NOTHING TO CATCH YOU (arkinox, 2026-11-22: "when you have gravity on, and
@@ -144,12 +165,14 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { AIM_CHANGED_MESSAGE, MAX_COMPUTE_HEIGHT, PLANE_WAITS_FALL, PLANE_WAITS_STEP, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace } from './useCyberspace'
+import { SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
+import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 import { STEP_DOWN_MAX, STEP_UP_MAX, bodyRise, standing, walkStep, type WalkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { planWalkMove, walkHeading, type Stepper, type WalkHeading } from '../lib/walkSlide'
-import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
+import { WALKER_HALF_WIDTH, anyBounce, bodyItems, bodySweep, sightLine, carEncloses, carMatrix, carMatrixAt, carMotion, carMove, carNear, carOf, carPrevMatrix, floorPad, movesWalkers, movingEncloses, movingNear, pushesAt, setWallTime, stepLimit, takeWallWait, wallBoxes, wallItemsAt, wallMotionGen, wallsBuilt, wallsMove, warmWalls, type Push, type WallItem, type WallSkip } from './walkWalls'
 import { worldNow } from '../lib/worldClock'
 import { longestCycle, wallClock } from '../lib/walkMotion'
 import { DOUBLE_JUMP_SPEED, JUMP_HEIGHT, JUMP_SPEED, WALK_GRAVITY, arcApex, arcHeight, arcPeak, arcSpeed, fallLimit, fallReach, jumpRise, launchSpeed, loadGravity, loadHardGravity, nothingCatches, canStillLand, reachedHeight, saveGravity, saveHardGravity, type FallLimit, type RescueBox } from './walkGravity'
@@ -163,6 +186,8 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { wellHold } from './wellHold'
+import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -197,12 +222,11 @@ export interface WalkSegment {
   /** Where it ends now: the view is here. */
   end: Position
   /**
-   * Fluid WALK (store/walkFluid.ts): the gibsons walked since `from`, in
-   * order. The segment grows while one straight hop stays within
-   * FLUID_LINE_SLACK of all of them (lib/fluidWalk.ts onLine), instead of
-   * while the heading stays the same. Absent in the step WALK.
+   * When it began, ms of the walk's own clock (lib/stallDt walkNow): it
+   * closes once it is ANCHOR_EVERY_MS old (lib/walkAnchor.ts, movement
+   * anchoring).
    */
-  cells?: Position[]
+  since: number
 }
 
 /**
@@ -225,6 +249,53 @@ export function segmentAffordable(from: Position, to: Position, plane: number): 
     if (Number.isFinite(ms)) return ms <= WALK_SEGMENT_BUDGET_MS
   }
   return Math.log2(heights.reduce((sum, h) => sum + 2 ** h, 0)) <= recommendedHopHeight() - Math.log2(HOP_AXIS_BUDGET_MS / WALK_SEGMENT_BUDGET_MS)
+}
+
+/**
+ * MOVEMENT ANCHORING (arkinox, RULED 2026-12-18; lib/walkAnchor.ts). The open
+ * segment is one hop from where the walk last published to where you are,
+ * and it grows with every step, whatever way you turn, while that one
+ * straight hop is still:
+ *
+ * | Still true | Else |
+ * |---|---|
+ * | younger than ANCHOR_EVERY_MS (10 s) of walking | it closes where you are: a movement action every 10 s while you keep moving |
+ * | clear of every wall that holds a walker (walkWalls sightLine; DECK-0003 §1.12, D3 line-of-sight anchors only) | it closes at the step before, the last place the straight line still reached clear: an early anchor before the line would cross a wall |
+ * | within the segment budget and under h12 (segmentAffordable, withinWalkHop) | it closes at the step before, as it always did |
+ *
+ * and it closes when you stop (WALK_SETTLE_MS still). Until 2026-12-18 a turn
+ * closed it too (the step WALK's heading, fluid WALK's FLUID_LINE_SLACK), and
+ * a walk published every 1.3 to 1.8 s. Nothing about how you walk changed:
+ * every step is still taken at once, through the walls, here; only how often
+ * a hop is published did.
+ */
+function segmentGrows(open: WalkSegment, next: Position, plane: number, items: readonly WallItem[]): boolean {
+  if (nowMs() - open.since >= ANCHOR_EVERY_MS) return false
+  if (!segmentAffordable(open.from, next, plane) || !withinWalkHop(open.from, next)) return false
+  return sightLine(open.from, next, items) === null
+}
+
+/**
+ * A new open segment for the step from `from` to `next`, the open one (if
+ * any) already closed. When the straight step is not clear itself (a
+ * diagonal past a wall's corner, a stair's riser climbed), it is published
+ * round the corner (lib/walkAnchor.ts splitStep): the corners are queued, and
+ * the segment opens at the last of them. `up` is the axis a way round climbs
+ * or drops along first (gravity's), so a stair is climbed and then stepped
+ * onto.
+ */
+function openSegment(from: Position, next: Position, along: AxisDirection, side: AxisDirection | null | undefined, items: readonly WallItem[], up: AxisName | null): void {
+  let start = from
+  if (sightLine(from, next, items) !== null) {
+    const legs = splitStep(from, next, (a, b) => sightLine(a, b, items) === null, up ?? 'y')
+    if (legs && legs.length > 1) {
+      const corners = legs.slice(0, -1)
+      const queue = [...useWalk.getState().queue, ...corners]
+      useWalk.setState({ queue, behind: queue.length })
+      start = corners[corners.length - 1]
+    } else if (!legs) noteAnchorMiss()
+  }
+  useWalk.setState({ open: { axis: along.axis, dir: along.dir, ...(side ? { side } : {}), from: { ...start }, end: { ...next }, since: nowMs() } })
 }
 
 /**
@@ -317,8 +388,12 @@ export interface WalkState {
    * before the player does anything.
    */
   enter: (opts?: { noFall?: boolean }) => void
-  /** Stop the walk and go back to HOP. The pad's way out, back to the mode WALK came from, is padMode `leaveWalk`. */
-  exit: () => void
+  /**
+   * Stop the walk and go back to HOP. The pad's way out, back to the mode WALK came from, is padMode `leaveWalk`.
+   * `land`: a mode switch (padMode, TERRAIN): what the walk owes lands behind it (THE DRAIN). Without it, what has not
+   * landed is dropped, as leaving WALK always did: a portal, a goal or the demo moves the chain on at once itself.
+   */
+  exit: (opts?: { land?: boolean }) => void
   /** Stop the walk where the chain is now, and stay in WALK. */
   stop: (message?: string | null) => void
   /**
@@ -391,6 +466,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     const cs = useCyberspace.getState()
     if (cs.walking) return
     forgetWaitingMove()
+    // A drain still landing what the last walk owed stops here; the tail it keeps is landed by this walk (resumeTail, below).
+    if (abortDrain() && moveBusy()) cs.cancel()
     // VIEW is a focus, and WALK is taken from your head: the view ends first,
     // which brings the cursor home. The zoom stays as it is (arkinox,
     // 2026-11-02: entering WALK must not reset the zoom to 2^0); without
@@ -409,16 +486,29 @@ export const useWalk = create<WalkState>((set, get) => ({
     dropFall()
     dropRide()
     dropWalkLanes()
-    set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
+    // What a page closed mid-walk, or a drain cut short, still owed this chain lands now (THE TAIL), so the reset
+    // below does not let it go first.
+    tailHeld = true
+    try {
+      set({ queue: [], open: null, running: null, handed: 0, behind: 0, from: 'hop' })
+      resumeTail()
+    } finally { tailHeld = false }
     refreshDown()
     if (get().gravity && !opts?.noFall) fallIfAirborne()
   },
 
-  exit: () => {
+  exit: (opts) => {
     if (!useCyberspace.getState().walking) return
     forgetWaitingMove()
+    // A mode switch, at once, every time (#1202): what the walk owes, closed
+    // where you stand, lands behind the switch (THE DRAIN), never before it.
+    const owed = opts?.land ? owedNow() : null
     get().stop()
-    useCyberspace.setState({ walking: false })
+    // You stay where you stood on your own screen (store standing): the avatar, the scene's anchor and the cursor
+    // there, as the walk drew you, until the drain lands there too. Others see your published head meanwhile.
+    const stood = owed ? { ...owed.targets[owed.targets.length - 1] } : null
+    useCyberspace.setState({ walking: false, ...(stood ? { standing: stood, anchor: { ...stood }, cursor: { ...stood } } : {}) })
+    if (owed) drainOwed(owed)
   },
 
   stop: (message = null) => {
@@ -462,6 +552,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
+    // Held by gravity wells (store/wellHold.ts): Up is their jump, Down nothing, and the level walk is fluid WALK's.
+    if (wellHold.active && get().gravity) { if (name === 'up') wellHold.jump?.(); return }
     const axes = cs.screenAxes ?? cs.axes()
     // Space and C, R and F go along the view's up (lib/walkKeys.ts).
     const dir = name === 'up' || name === 'down' ? verticalAlong(name, view, axes, down) : moveDirection(axes, name)
@@ -524,15 +616,16 @@ export const useWalk = create<WalkState>((set, get) => ({
     // wall is a heading of its own, so a long slide is one hop too.
     // A segment never grows across a line above h12: the press that crosses it is a step of its own, which a
     // 1-gibson step signs as one sidestep down the lanes (lib/walkSidestep.ts; arkinox, RULED 2026-12-06).
-    if (open && sameHeading(open, move.along, side) && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)) {
-      // On the same way: the open segment grows.
+    // Movement anchoring (segmentGrows): any way you turn, while one straight hop from where it began is young, clear and affordable.
+    if (open && segmentGrows(open, next, cs.plane, items)) {
       set({ open: { ...open, end: next } })
     } else {
-      // A turn, or one step more than a segment may cost: the open one goes to
-      // be proved and this step starts the next.
+      // Ten seconds of walking, a wall the straight line would cross, or one
+      // step more than a segment may cost: the open one goes to be proved and
+      // this step starts the next.
       if (open) closeOpen()
-      set({ open: { axis: move.along.axis, dir: sign, ...(side ? { side } : {}), from, end: next } })
-      if (open) pump()
+      openSegment(from, next, { axis: move.along.axis, dir: sign }, side, items, gravity ? g.axis : null)
+      pump()
     }
     // The view and the avatar go now; the proof catches up.
     useCyberspace.setState({ cursor: { ...next } })
@@ -602,7 +695,8 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     return { kind: 'moved', from: at, to: air.to }
   }
   if (fall) return airStep(fall, heading, true)
-  const gravity = useWalk.getState().gravity
+  // Held by gravity wells, a crossing is as with gravity off: walls alone (store/wellHold.ts).
+  const gravity = useWalk.getState().gravity && !wellHold.active
   const g = gravity ? down : WORLD_DOWN
   const { open } = useWalk.getState()
   const from = walkFrom()
@@ -644,24 +738,19 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
     if (gravity && !fall && !ride) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
     return { kind: 'moved', from, to: next }
   }
-  // Never across a line above h12, as for a press (lib/walkSidestep.ts).
-  const budget = open !== null && segmentAffordable(open.from, next, cs.plane) && withinWalkHop(open.from, next)
-  if (open && open.cells && budget && onLine(open.from, open.cells, next)) {
-    setOpen({ ...open, end: next, cells: [...open.cells, next] })
+  // Movement anchoring, as for a press (segmentGrows): never across a line above h12 (lib/walkSidestep.ts).
+  if (open && segmentGrows(open, next, cs.plane, items)) {
+    useWalk.setState({ open: { ...open, end: next } })
   } else {
     if (open) closeOpen()
-    setOpen({ axis: move.along.axis, dir: move.along.dir, ...(move.side ? { side: move.side } : {}), from, end: next, cells: [next] })
-    if (open) pump()
+    openSegment(from, next, move.along, move.side, items, gravity ? g.axis : null)
+    pump()
   }
   useCyberspace.setState({ cursor: { ...next } })
   armSettle()
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
-}
-
-function setOpen(open: WalkSegment): void {
-  useWalk.setState({ open })
 }
 
 /**
@@ -734,6 +823,8 @@ function closeOpen(): void {
   if (!open) return
   const next = [...queue, open.end]
   useWalk.setState({ open: null, queue: next, behind: next.length })
+  // Kept on this device at once, every segment (THE TAIL): a page that dies without a pagehide loses nothing walked.
+  saveTail()
 }
 
 /** The WALL chip, one per wall: a held key's repeats do not churn the one toast slot. */
@@ -787,6 +878,8 @@ interface Fall {
   plane: number
   /** Where its arc was launched from by a bounce (E), or null: the landing its next hop goes straight from. */
   launch: Position | null
+  /** Where its hops start (hopsOf): where it began, or the landing a bounce launched it from. */
+  start: Position
   /** The double jump (F) is spent: once per time in the air, back with every landing, a bounce's included. */
   doubled: boolean
   /** Where it comes to rest was asked while walls under it were still on their way: no rescue is given up on until it is asked again. */
@@ -902,6 +995,8 @@ export const GRAVITY_OFF_VOID = { label: 'GRAVITY OFF', meta: 'nothing below to 
 function gravityOffOverVoid(): boolean {
   const walk = useWalk.getState()
   if (walk.hardGravity || !walk.gravity) return false
+  // A gravity well reaching the walker: its core is ground to fall onto, so gravity stays on (store/wellHold.ts).
+  if (wellHold.active || wellHold.reaches?.()) return false
   saveGravity(false)
   useWalk.setState({ gravity: false })
   useToast.getState().show({ ...GRAVITY_OFF_VOID, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
@@ -994,9 +1089,10 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
   clearSettle()
   // Leaving a moving object (a jump, a step off, a launch): contact ends here, one hop to where the fall starts.
   if (ride) endRide(from)
+  // The walk up to here is closed and proved now, as ever: a fall dropped unresolved (a STOP, another device) never takes it with it.
   const hadOpen = useWalk.getState().open !== null
   if (hadOpen) closeOpen()
-  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
+  fall = { down: g, anchor: { ...from }, waypoints: [], h0: heightOf(from, g), t0: nowMs(), v0, top, bottom, lands, peak: arcPeak(v0, Number(top)), topN: 0, bottomN: 0, base: 0, topSince: 0, air: null, items, plane, launch: null, start: { ...from }, doubled: false, unsure: false, rescue: null, rescuedAt: Number.NEGATIVE_INFINITY, moving: items.some(wallsMove), gen: wallMotionGen() }
   syncFall(fall)
   walkFall.active = true
   walkFall.offset = 0
@@ -1014,7 +1110,7 @@ function beginFall(from: Position, v0: number, top: bigint, bottom: bigint, land
 function fallIfAirborne(v0 = 0): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
-  if (!cs.walking || fall || !walk.gravity) return
+  if (!cs.walking || fall || !walk.gravity || wellHold.active) return
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
@@ -1224,6 +1320,7 @@ function bounceOff(f: Fall, now: number): boolean {
   f.air = null
   f.items = items
   f.launch = final
+  f.start = final
   f.doubled = false
   f.unsure = false
   f.rescuedAt = Number.NEGATIVE_INFINITY
@@ -1252,10 +1349,14 @@ function bounceOff(f: Fall, now: number): boolean {
  * to where it left.
  */
 function hopsOf(f: Fall, final: Position): Position[] {
-  if (f.launch && (f.waypoints.length === 0 || segmentAffordable(f.launch, final, f.plane))) return samePosition(final, f.launch) ? [] : [{ ...final }]
-  const hops = f.waypoints.slice()
-  if (!samePosition(final, f.anchor)) hops.push({ ...final })
-  return hops
+  // Movement anchoring (lib/walkAnchor.ts anchorPath): from where the fall's hops start, each hop to the furthest point of the
+  // way it went (its mid-air points, then the landing) that one straight hop reaches affordably and clear of every wall
+  // (DECK-0003 §1.12, D3), so a jump onto a ledge is never one hop through the ledge's edge. A bounce's arc is still one hop
+  // straight from the landing it left, whenever that hop is affordable and clear; a plain fall's points are kept only where
+  // the line past them is not.
+  const items = f.items
+  const clear: Clear = (a, b) => segmentAffordable(a, b, f.plane) && sightLine(a, b, items) === null
+  return anchorPath(f.start, [...f.waypoints, final], clear, f.down.axis)
 }
 
 /**
@@ -1443,6 +1544,20 @@ function endFall(final: Position, hovering = false): void {
   pump()
 }
 
+/**
+ * Gravity wells take hold of the walker (store/walkFluid.ts): a fall ends where it is, one hop there, and contact
+ * with a moving object ends, as when gravity goes off (D). Their own step moves the walker from here.
+ */
+export function wellsTakeHold(): void {
+  if (fall) endFall(reachedPoint(fall, nowMs()))
+  else if (ride) endRide(bodyCell(ride))
+}
+
+/** Gravity wells let go of the walker: under gravity, off a floor, the fall begins, at `v0` gibsons a second up. */
+export function wellsLetGo(v0 = 0): void {
+  if (useWalk.getState().gravity) fallIfAirborne(v0)
+}
+
 /** Forget a fall not yet resolved: it has made nothing. */
 function dropFall(): void {
   fall = null
@@ -1504,6 +1619,13 @@ interface Ride {
   start: Position
   /** A long contact's waypoints, oldest first, held on this device (not queued, not published) until contact ends: each within the segment budget of the one before it, from `start`. */
   hops: Position[]
+  /**
+   * The whole gibsons the contact has been at, oldest first, at most
+   * RIDE_TRAIL_MAX (thinned by half past it): what its hops are pulled along
+   * when contact ends (endRide; lib/walkAnchor.ts anchorPath), so none goes
+   * through a still wall the ride carried you round.
+   */
+  trail: Position[]
   /** Where the contact's hop starts: the boarding spot, or the last waypoint. */
   anchor: Position
   /** The last whole gibson of the contact, which the hop from `anchor` could afford. */
@@ -1923,7 +2045,7 @@ function board(item: WallItem, at: Position, on = true): Ride {
   if (hadOpen) closeOpen()
   const mat = new Float64Array(16)
   const matOk = carMatrix(item, mat)
-  const r: Ride = { item, on, start: { ...at }, hops: [], anchor: { ...at }, last: { ...at }, held: null, q: [0, 0, 0], v: [0, 0, 0], mat, stand: BODY_STAND, t: wallClock.t, air: 0, pushed: -Infinity, matOk, lag: [0, 0, 0], cell: [0, 0, 0], stick: null }
+  const r: Ride = { item, on, start: { ...at }, hops: [], trail: [], anchor: { ...at }, last: { ...at }, held: null, q: [0, 0, 0], v: [0, 0, 0], mat, stand: BODY_STAND, t: wallClock.t, air: 0, pushed: -Infinity, matOk, lag: [0, 0, 0], cell: [0, 0, 0], stick: null }
   // It rides as high over the face under it as it stands now: a gibson over a floor at a shard's centre origin, half a gibson at a corner origin (BODY_STAND at most).
   // Boarded with that face already up in its body (it came up under you), it rides a gibson over it, put on top of it at once.
   const items = wallItemsAt(useCyberspace.getState().plane, at)
@@ -1945,6 +2067,9 @@ function board(item: WallItem, at: Position, on = true): Ride {
   return r
 }
 
+/** The most whole gibsons a ride keeps for its hops (Ride `trail`): past it, every other one goes. */
+const RIDE_TRAIL_MAX = 256
+
 /**
  * The ride moved you to `to`, still in contact. Past the segment budget, the
  * last affordable point is held as a waypoint (published only when contact
@@ -1954,6 +2079,8 @@ function board(item: WallItem, at: Position, on = true): Ride {
  */
 function carried(r: Ride, to: Position, plane: number): void {
   if (samePosition(to, r.last)) return
+  r.trail.push({ ...to })
+  if (r.trail.length > RIDE_TRAIL_MAX) r.trail = r.trail.filter((_, n) => n % 2 === 1 || n === r.trail.length - 1)
   for (let n = 0; n < r.hops.length; n++) {
     const from = n === 0 ? r.start : r.hops[n - 1]
     if (!segmentAffordable(from, to, plane)) continue
@@ -1982,11 +2109,16 @@ function endRide(final: Position): void {
   ride = null
   drawBody(null)
   useWalk.setState({ riding: false, rideHops: 0 })
-  // Past the segment budget, as a long ride's waypoints are: the last affordable point first.
-  carried(r, final, useCyberspace.getState().plane)
-  if (r.hops.length > 0 || !samePosition(final, r.anchor)) {
-    const next = [...useWalk.getState().queue, ...r.hops]
-    if (!samePosition(final, r.anchor)) next.push({ ...final })
+  const plane = useCyberspace.getState().plane
+  carried(r, final, plane)
+  // Movement anchoring (lib/walkAnchor.ts anchorPath): along the gibsons the contact was at, each hop as far as one
+  // straight hop reaches affordably and clear of every still wall (DECK-0003 §1.12, D3; the moving objects that carried
+  // you are left out, as stepLimit's skip leaves them), so a ride round a wall is never published through it.
+  const items = wallItemsAt(plane, r.start)
+  const clear: Clear = (a, b) => segmentAffordable(a, b, plane) && sightLine(a, b, items, 'moving') === null
+  const hops = anchorPath(r.start, r.trail, clear, down.axis)
+  if (hops.length > 0) {
+    const next = [...useWalk.getState().queue, ...hops]
     useWalk.setState({ queue: next, behind: next.length })
   }
   useCyberspace.setState({ cursor: { ...final } })
@@ -3196,19 +3328,26 @@ useCyberspace.subscribe((s, prev) => {
     // Off first, so nothing below comes back through here. The queue goes
     // and a step in flight is cancelled, but the cursor is left alone: it
     // belongs to whatever took the scene (a VIEW, a spectation, BUILD).
-    useCyberspace.setState({ walking: false })
+    // What the walk owed lands once you are back at your head (THE DRAIN, kept as THE TAIL meanwhile), and your own
+    // avatar stands where you stood until it has (`standing`), as after a mode switch: never back at the chain head.
+    const owed = owedOf(s)
     clearSettle()
+    const stood = owed ? { ...owed.targets[owed.targets.length - 1] } : null
+    useCyberspace.setState({ walking: false, ...(stood ? { standing: stood } : {}) })
     dropFall()
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
     if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
+    if (owed) drainOwed(owed)
     return
   }
   // An identity switch or a respawn is a different chain: nothing queued
   // belongs to it. A first move's spawn is not: it starts the chain the walk
   // is taking its first step on.
   if (s.identity.pubkey !== prev.identity.pubkey || (prev.events.length > 0 && s.genesisId !== prev.genesisId)) {
+    // A key switched or logged out of keeps what its walk owed (THE TAIL), for its next WALK: nothing waits on it here.
+    if (s.identity.pubkey !== prev.identity.pubkey) { const owed = owedOf(prev); if (owed) writeTail(owed) }
     useWalk.getState().stop()
     return
   }
@@ -3257,6 +3396,706 @@ export function planeHeldWhy(): string | null {
   return w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0 ? PLANE_WAITS_STEP : null
 }
 setPlaneGuard(planeHeldWhy)
+
+// ---------------------------------------------------------------------------
+// FLUSH: nothing walked is dropped when the walk ends (movement anchoring, 2026-12-18).
+
+/**
+ * Whether the walk has moves of yours not yet on the chain: the open segment
+ * (up to ANCHOR_EVERY_MS of walking, now that a walk publishes only on a
+ * stop, every 10 s and at walls), closed ones queued or on their way. A fall
+ * or a ride still in the air is not counted: it resolves on its own, and
+ * leaving WALK ends it as it always has.
+ */
+export function walkUnlanded(): boolean {
+  const w = useWalk.getState()
+  return useCyberspace.getState().walking && (w.open !== null || w.queue.length > 0 || w.running !== null || w.handed > 0)
+}
+
+/** How long BOARD's flush waits for the walk's last anchor to land, ms (a slow signer included), before boarding regardless. */
+export const WALK_FLUSH_MS = 20_000
+
+/**
+ * Close the open segment now and wait until everything the walk owes has
+ * landed (walkUnlanded false), the walk stopped (a refusal, STOP, an identity
+ * switch), or `ms` passed. True when nothing was left unlanded. What BOARD
+ * waits on, inside its own press (hud/HyperspacePanel.tsx boardFromAnywhere),
+ * THE DRAIN's landing included, so a BOARD just after leaving WALK boards from
+ * where you stood: a mode switch never waits (exit, THE DRAIN).
+ */
+export function flushWalk(ms: number = WALK_FLUSH_MS): Promise<boolean> {
+  const owing = (): boolean => walkUnlanded() || draining
+  if (!owing()) return Promise.resolve(true)
+  if (walkUnlanded()) useWalk.getState().settle()
+  return new Promise((resolve) => {
+    let finished = false
+    const finish = (): void => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      offWalk()
+      offCs()
+      drainWatchers.delete(look)
+      resolve(!owing())
+    }
+    const look = (): void => { if (!owing()) finish() }
+    const timer = setTimeout(finish, ms)
+    const offWalk = useWalk.subscribe(look)
+    const offCs = useCyberspace.subscribe(look)
+    drainWatchers.add(look)
+    look()
+  })
+}
+
+/**
+ * THE DRAIN: what the walk still owed when WALK was left by a mode switch
+ * (the mode button or ring, the pad's way back, TERRAIN), landed behind it. A mode toggle
+ * never refuses or waits (#1202): the switch is made at once, every time, and
+ * the walk's moves not yet on the chain, closed where you stood (exit), are
+ * proved, signed and published here afterwards, one after another, by the
+ * serial way a step takes when the lanes are empty (walkTo). They are kept as
+ * THE TAIL first, and the tail follows each landing, so a page closed
+ * meanwhile, a refusal, a declined signature or a move of your own that gets
+ * there first loses nothing: the next WALK on this chain lands what is left
+ * (resumeTail). Nothing is said on screen.
+ *
+ * | The drain meets | It |
+ * |---|---|
+ * | everything landed | drops the tail, done |
+ * | a step that did not land (refused, declined, cancelled) | stops; the tail keeps the rest |
+ * | WALK entered again | stops; WALK lands the rest from the tail (enter, resumeTail) |
+ * | a VIEW, BUILD, a spectation, history, the other plane | waits until you are back at your head in the plane it was walked in |
+ * | another identity or chain, or a move of the store's that does not settle | stops; the tail keeps the rest |
+ * | the head moved elsewhere (another move of yours, another device) | stops and drops the tail: it no longer follows on |
+ */
+interface Owed { pubkey: string; genesisId: string; plane: number; head: string; targets: Position[] }
+
+/** The drain running now, if any: a newer drain, or WALK entered, ends the one before. */
+let drainEpoch = 0
+let draining = false
+/** Told when a drain ends (flushWalk): its last landing comes before it is over. */
+const drainWatchers = new Set<() => void>()
+
+function drainOver(restore = true): void {
+  draining = false
+  const cs = useCyberspace.getState()
+  const st = cs.standing
+  if (st !== null) {
+    // Landed, it is where you stand already. Not landed (refused, another key, the tail keeps it): your own screen
+    // goes back to your chain head, where the chain still has you. WALK entered again takes over from the tail, and
+    // draws you where it walks.
+    const back = restore && !cs.walking && cs.atHead() && samePosition(cs.anchor, st) && !samePosition(st, cs.position)
+    useCyberspace.setState({
+      standing: null,
+      ...(back ? { anchor: { ...cs.position }, ...(samePosition(cs.cursor, st) ? { cursor: { ...cs.position } } : {}) } : {}),
+    })
+  }
+  for (const w of [...drainWatchers]) w()
+}
+
+/** How long a drain step waits for a move of the store's to finish (a cancel settling) before it looks again, ms. */
+const DRAIN_IDLE_WAIT_MS = 5_000
+
+// Held where you stood while the drain lands (store standing): what brings the scene home to your head (a landing,
+// RETURN out of a VIEW or BUILD, history left) brings it to where you stand instead, before anything is drawn.
+useCyberspace.subscribe((s) => {
+  const st = s.standing
+  if (st === null || s.walking || !draining || !s.atHead() || samePosition(s.anchor, st)) return
+  useCyberspace.setState({ anchor: { ...st }, ...(samePosition(s.cursor, s.position) ? { cursor: { ...st } } : {}) })
+})
+
+/** Whether the walk's moves are still landing behind a switch (THE DRAIN). */
+export function walkDraining(): boolean {
+  return draining
+}
+
+/**
+ * What the walk owes, with the open segment closed where you stand: the
+ * queue, in order, from the head it was walked from. Null when nothing.
+ */
+function owedNow(): Owed | null {
+  if (!walkUnlanded()) return null
+  clearSettle()
+  if (useWalk.getState().open !== null) closeOpen()
+  const cs = useCyberspace.getState()
+  const targets = useWalk.getState().queue.map((p) => ({ ...p }))
+  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return null
+  return { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets }
+}
+
+/** Whether the drain may take its next step: out of WALK, on the chain and plane it was walked in, at your head. */
+function drainMayGo(owed: Owed): boolean {
+  const cs = useCyberspace.getState()
+  return !cs.walking && cs.identity.pubkey === owed.pubkey && cs.genesisId === owed.genesisId &&
+    cs.headPlane === owed.plane && cs.plane === owed.plane && cs.atHead() && cs.spectate === null && cs.exploreIndex === null
+}
+
+/** Resolves true once nothing of the store's is working on a move, false after `ms` (null: no limit) or once `alive` goes false. */
+function moveIdle(ms: number | null, alive: () => boolean): Promise<boolean> {
+  if (!moveBusy()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const finish = (v: boolean): void => { if (timer !== null) clearTimeout(timer); off(); resolve(v) }
+    const timer = ms === null ? null : setTimeout(() => finish(false), ms)
+    const off = useCyberspace.subscribe(() => {
+      if (!alive()) finish(false)
+      else if (!moveBusy()) finish(true)
+    })
+  })
+}
+
+/** Land `owed` behind the switch (THE DRAIN). Kept as the tail first, so nothing is lost if it never gets to run. */
+function drainOwed(owed: Owed): void {
+  const my = ++drainEpoch
+  draining = true
+  writeTail(owed)
+  void runDrain(owed, my).finally(() => { if (my === drainEpoch) drainOver() })
+}
+
+/** Resolves true once `ready`, false once `gone` (or after `ms`, when given). */
+function storeUntil(ready: () => boolean, gone: () => boolean, ms: number | null = null): Promise<boolean> {
+  if (gone()) return Promise.resolve(false)
+  if (ready()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    const finish = (v: boolean): void => { if (timer !== null) clearTimeout(timer); off(); resolve(v) }
+    const timer = ms === null ? null : setTimeout(() => finish(false), ms)
+    const off = useCyberspace.subscribe(() => {
+      if (gone()) finish(false)
+      else if (ready()) finish(true)
+    })
+  })
+}
+
+async function runDrain(start: Owed, my: number): Promise<void> {
+  let owed = start
+  // This step's tries: passing failures, signer failures, and the remote signer's asks for it (DRAIN_STEP_ASKS at
+  // most), counted afresh for each step and each time the drain resumes.
+  let retry = 0
+  let signerRetry = 0
+  let asks = 0
+  // Quiet timed tries while parked (DRAIN_PARK_TRIES at most), counted afresh as the others are.
+  let parked = 0
+  const nextStep = (): void => { retry = 0; signerRetry = 0; asks = 0; parked = 0 }
+  const alive = (): boolean => my === drainEpoch && drainMayGo(owed)
+  // Another key, another chain, or WALK again: the drain is over, and the tail keeps what is left.
+  const over = (): boolean => {
+    const cs = useCyberspace.getState()
+    return my !== drainEpoch || cs.walking || cs.identity.pubkey !== owed.pubkey || cs.genesisId !== owed.genesisId
+  }
+  for (;;) {
+    // Away from your head (a VIEW, BUILD, a spectation, history) or in the other plane: it waits until you are back,
+    // however long that is, and you stand where you stood all the while. Only the drain being over ends the wait.
+    // Back from away (or from parked), the drain resumes: this step's tries are counted afresh.
+    if (!alive()) {
+      if (!(await storeUntil(alive, over))) return
+      nextStep()
+    }
+    if (over()) return
+    let cs = useCyberspace.getState()
+    // Your head moved on: a step of the lanes' that was on its way when WALK was left landed after all, and the drain
+    // goes on after it. Or a move of your own went ahead of it (afterDrainStep) to somewhere the walk does not pass:
+    // the rest of the walk, from a head that is gone, is let go (never signed on top of your move, never a fork),
+    // and you are drawn where your move landed (drainOver).
+    if (cs.prevEventId !== owed.head) {
+      const at = owed.targets.findIndex((p) => samePosition(p, cs.position))
+      if (at < 0) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
+      owed = { ...owed, head: cs.prevEventId!, targets: owed.targets.slice(at + 1) }
+      writeTail(owed)
+      nextStep()
+    }
+    const target = owed.targets[0]
+    if (!target) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
+    if (!(await moveIdle(DRAIN_IDLE_WAIT_MS, alive))) { if (over()) return; continue }
+    if (!alive()) continue
+    // A move of yours waiting on it or going ahead of it (afterDrainStep): it goes first, and the drain after.
+    if (drainShouldYield()) { await drainYieldOver(); continue }
+    // Waited: what it waited on may have moved your head (a move of yours landed). Looked at again from the top.
+    if (useCyberspace.getState().prevEventId !== owed.head) continue
+    // Another tab of this key took the tail over (this one was taken for closed): it lands it, and this tab stops.
+    if (!tailMine(owed)) return
+    // Never quiet over a move already under way: that one is yours, and shows.
+    if (moveBusy()) continue
+    cs = useCyberspace.getState()
+    const from = cs.position
+    const before = cs.prevEventId
+    // Quiet (store quietProof, quietPlan): what the HUD and the pad show stays what it was, so nothing dims, no STOP
+    // stands in VIEW's slot, and no word of the drain's proof is said. Put back as it was once the move is over.
+    const shown = cs.proof
+    const shownRoute = cs.plan
+    useCyberspace.setState({ quietProof: shown, quietPlan: shownRoute })
+    quietBy = my
+    const step = watchStep()
+    const abortsAt = quietStepAborts()
+    const askedAt = drainSignerAsks()
+    capSignerAsks(Math.max(0, DRAIN_STEP_ASKS - asks))
+    let stalled = false
+    try {
+      await cs.walkTo(target, alive)
+      // walkTo is back once the proof is under way: its landing (proof, signature, relays) is waited for here, with a
+      // backstop: a step that shows no progress for DRAIN_STALL_MS is let go, so nothing of yours waits behind it.
+      stalled = !(await stepSettles(my))
+      if (stalled) abortQuietStep()
+    } finally {
+      capSignerAsks(null)
+      asks += drainSignerAsks() - askedAt
+      step.off()
+      endQuiet(my, shown, shownRoute, before)
+    }
+    const now = useCyberspace.getState()
+    if (now.prevEventId === before || !samePosition(now.position, target)) {
+      if (over()) return
+      // Called off for a move of yours (afterDrainStep) or a plane switch: no failure, taken again after it.
+      if (quietStepAborts() !== abortsAt && !stalled) continue
+      // Left your head while it was checked (a VIEW, BUILD): tried again once you are back.
+      if (!alive()) { retry = 0; continue }
+      const said = step.said()
+      const verdict = stalled ? 'park' : drainVerdict(said, signerRetry, asks, retry)
+      if (verdict === 'declined') {
+        // You turned the signature down: the walk is let go, so it is never asked for again hours later.
+        dropTail(tailKey(owed.pubkey, owed.genesisId))
+        return
+      }
+      if (verdict === 'refused') return
+      if (verdict === 'park') {
+        // Nothing more to ask of the signer now (its asks spent, a stuck bunker, a step that hung): you keep standing
+        // where you stood, the tail keeps the walk, and the drain tries again on the next natural turn: once you have
+        // been away from your head and come back, or WALK again. A move of yours in the meantime goes ahead (above).
+        // And quietly on a timer, a few times (nothing said, no toast), so a walk parked in a tab left open still
+        // lands: never past a remote signer's two asks for the step (DRAIN_STEP_ASKS), which only a natural turn
+        // starts afresh.
+        const timed = asks < DRAIN_STEP_ASKS && parked < DRAIN_PARK_TRIES
+        const turned = await storeUntil(() => !alive() || useCyberspace.getState().prevEventId !== owed.head, over, timed ? DRAIN_PARK_RETRY_MS : null)
+        if (over()) return
+        if (!turned) { parked++; retry = 0; signerRetry = 0 }
+        continue
+      }
+      if (isSignerWord(said)) signerRetry++
+      await pause(Math.min(DRAIN_RETRY_MAX_MS, DRAIN_RETRY_MS * 2 ** retry), over)
+      retry++
+      continue
+    }
+    nextStep()
+    if (my !== drainEpoch) return
+    // The cursor left at your head (stop) follows you on, so HOP aims from where you stand; one aimed meanwhile stays.
+    if (samePosition(now.cursor, from)) useCyberspace.setState({ cursor: { ...now.position } })
+    owed = { ...owed, head: now.prevEventId!, targets: owed.targets.slice(1) }
+    if (owed.targets.length === 0) { dropTail(tailKey(owed.pubkey, owed.genesisId)); return }
+    writeTail(owed)
+  }
+}
+
+/**
+ * What one drain step came to, as the step itself said it: the signing
+ * failure it met (lastSigningFailure), else the words its proof or its route
+ * ended with, else null (cancelled, or nothing said). Undefined when it never
+ * got going (walkTo turned it away before a proof: another move under way,
+ * not at your head, the chain in doubt): that is "later", not a refusal.
+ * Never a leftover from before the step.
+ */
+function watchStep(): { said: () => string | null | undefined; off: () => void } {
+  const signedAt = lastSigningFailure().seq
+  let started = false
+  let ended = false
+  let words: string | null = null
+  const off = useCyberspace.subscribe((s, prev) => {
+    if (ended || (s.proof === prev.proof && s.plan === prev.plan)) return
+    if (s.proof.status === 'computing') { started = true; return }
+    if (!started) return
+    ended = true
+    const route = s.plan !== null && s.plan.status !== 'running' ? s.plan.message : null
+    words = s.proof.message ?? route
+  })
+  return {
+    said: () => {
+      const failed = lastSigningFailure()
+      if (failed.seq !== signedAt) return failed.message
+      return started ? words : undefined
+    },
+    off,
+  }
+}
+
+/**
+ * The signer not there, as opposed to saying no: its timeouts (a NIP-46 one
+ * is SIGNER_STUCK_MESSAGE, one on a big request bigSilenceWords), a head it
+ * could not confirm, and any signing failure that is not its explicit
+ * refusal (signerRefused): a request lost in transit, a reconnect that
+ * failed, a session gone. Tried again once at most, never a snap back.
+ */
+function isSignerWord(said: string | null | undefined): boolean {
+  if (said === SIGNER_GONE_MESSAGE || said === SIGNER_STUCK_MESSAGE || said === HEAD_UNCONFIRMED_SIGNER_MESSAGE) return true
+  if (typeof said !== 'string') return false
+  if (said.startsWith(BIG_SILENCE_START)) return true
+  return said.startsWith(SIGNING_FAILED_PREFIX) && !signerRefused(said)
+}
+/** How bigSilenceWords begins: a signer that did not answer a big request. */
+const BIG_SILENCE_START = bigSilenceWords('it').slice(0, bigSilenceWords('it').indexOf('.') + 1)
+
+/** How many remote signature requests one drain step may make, all its tries together: an Amber or bunker user is asked twice at most. */
+export const DRAIN_STEP_ASKS = 2
+
+/** What the drain does after a step that did not land (drainVerdict). */
+export type DrainVerdict = 'retry' | 'park' | 'declined' | 'refused'
+
+/**
+ * What the drain does after a step that did not land, from what the step
+ * itself said (watchStep), the signer's own failures and asks so far for it,
+ * and its tries:
+ * - `retry`: a passing failure, or a step that never got going, after a
+ *   while that doubles (DRAIN_RETRY_MS); the signer not there (isSignerWord:
+ *   its timeouts, SIGNER_STUCK_MESSAGE included, a request lost in transit,
+ *   a reconnect that failed) once.
+ * - `park`: nothing more to ask now (tries or the signer's asks spent,
+ *   DRAIN_STEP_ASKS): you keep standing, the tail keeps the walk, and the
+ *   drain goes again on the next natural turn, or quietly on a timer
+ *   (DRAIN_PARK_RETRY_MS). Never a snap back.
+ * - `declined`: the signer's explicit refusal (signerRefused): you turned
+ *   the signature down, and the walk is let go.
+ * - `refused`: a real refusal (the step does not hold): the tail keeps the
+ *   walk for the next WALK, and your screen goes back to the chain head.
+ */
+export function drainVerdict(said: string | null | undefined, signerRetries: number, asks: number, retries: number): DrainVerdict {
+  if (said === SIGNER_ASKS_SPENT_MESSAGE || said === `${SIGNING_FAILED_PREFIX}${SIGNER_ASKS_SPENT_MESSAGE}`) return 'park'
+  if (typeof said === 'string' && said.startsWith(SIGNING_FAILED_PREFIX) && signerRefused(said)) return 'declined'
+  // The signer on another account: a second ask would only be refused the same way. Parked until it is switched back.
+  if (typeof said === 'string' && signerOtherAccount(said)) return 'park'
+  if (isSignerWord(said)) return signerRetries >= 1 || asks >= DRAIN_STEP_ASKS ? 'park' : 'retry'
+  if (said !== undefined && !passing(said)) return 'refused'
+  if (asks >= DRAIN_STEP_ASKS || retries >= DRAIN_RETRY_LIMIT) return 'park'
+  return 'retry'
+}
+
+/** How long a parked drain waits before it quietly tries its step again on its own, ms (DRAIN_PARK_TRIES times at most). */
+export const DRAIN_PARK_RETRY_MS = 2 * 60 * 1000
+/** How many quiet timed tries a parked drain makes before only a natural turn (away and back, WALK again) wakes it. */
+export const DRAIN_PARK_TRIES = 3
+
+/** How long a drain step may show no progress at all (no change to its proof or its route) before it is let go, ms. */
+export const DRAIN_STALL_MS = 2 * 60 * 1000
+
+/**
+ * Resolves true once the drain's step is over (nothing of the store's busy on
+ * a move), or the drain itself is; false when the step shows no progress for
+ * DRAIN_STALL_MS (a signer that never answers, a proof that never comes).
+ */
+function stepSettles(my: number): Promise<boolean> {
+  if (!moveBusy()) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let timer = setTimeout(() => finish(false), DRAIN_STALL_MS)
+    const finish = (v: boolean): void => { clearTimeout(timer); off(); resolve(v) }
+    const off = useCyberspace.subscribe((s, prev) => {
+      if (my !== drainEpoch || !moveBusy()) { finish(true); return }
+      if (s.proof !== prev.proof || s.plan !== prev.plan) {
+        clearTimeout(timer)
+        timer = setTimeout(() => finish(false), DRAIN_STALL_MS)
+      }
+    })
+  })
+}
+
+/** Which drain made the store quiet (quietProof), so only it ends that. */
+let quietBy = -1
+
+/** The drain's move is over: what the HUD and the pad show is what they showed before it, and nothing of it is said. */
+function endQuiet(my: number, shown: ProofState, route: MovePlan | null, head: string | null): void {
+  if (quietBy !== my) return
+  quietBy = -1
+  const cs = useCyberspace.getState()
+  if (cs.quietProof === null) return
+  // A route from before the step is put back only from the head it was planned at: one the step landed under is
+  // for a head that is gone, and is cleared.
+  const keep = cs.prevEventId === head ? route : null
+  useCyberspace.setState({ quietProof: null, quietPlan: null, ...(moveBusy() ? {} : { proof: shown, plan: keep, pendingTarget: null }) })
+}
+
+/** The first wait before a drain step that failed for a passing reason is tried again, ms; it doubles each time up to DRAIN_RETRY_MAX_MS. */
+export const DRAIN_RETRY_MS = 2_000
+export const DRAIN_RETRY_MAX_MS = 60_000
+/** How many times a passing failure is tried again (about 8 minutes in all) before the tail keeps it for the next WALK. */
+export const DRAIN_RETRY_LIMIT = 12
+
+/**
+ * Whether a drain step failed for a reason that passes (the store's words for
+ * it, or none): the relays could not confirm the head, the chain was being
+ * read or caught up, another tab was saving, the signer did not answer in
+ * time (SIGNER_GONE_MESSAGE, once: drainTriesAgain). Anything else (a stuck
+ * bunker, a declined signature, a refusal, a proof that did not check) is not
+ * tried again.
+ */
+export function passing(message: string | null): boolean {
+  return message === null || PASSING_WORDS.has(message)
+}
+const PASSING_WORDS: ReadonlySet<string> = new Set([
+  HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE,
+  ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, OTHER_TAB_SAVING_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, WAITING_SIGNER_MESSAGE,
+  SIGNER_GONE_MESSAGE,
+])
+
+/** Resolves after `ms`, or as soon as `gone` (looked at on every store change). */
+function pause(ms: number, gone: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const finish = (): void => { clearTimeout(timer); off(); resolve() }
+    const timer = setTimeout(finish, ms)
+    const off = useCyberspace.subscribe(() => { if (gone()) finish() })
+  })
+}
+
+/** The drain stops where it is (WALK entered again): what it had not landed is in the tail. True when one was running. */
+function abortDrain(): boolean {
+  const was = draining
+  // A move of yours waiting on the drain's signature goes with it: entering WALK calls it off, as it does a move
+  // of yours under way (enter, cs.cancel).
+  cancelWaitingMoves()
+  drainEpoch++
+  capSignerAsks(null)
+  // Quiet no more: what comes next (WALK) shows its own steps.
+  if (quietBy !== -1) { quietBy = -1; useCyberspace.setState({ quietProof: null, quietPlan: null }) }
+  if (was) drainOver(false)
+  return was
+}
+
+/**
+ * The page put away (hidden, or closing): the open segment closes now, so its
+ * proof starts at once instead of after WALK_SETTLE_MS of stillness, and a
+ * tab that stays alive in the background lands it (THE TAIL, below, keeps
+ * what is still owed for the next visit, in case it does not).
+ */
+export function flushOnHide(): void {
+  if (!useCyberspace.getState().walking) return
+  if (useWalk.getState().open !== null) useWalk.getState().settle()
+  saveTail()
+}
+
+/**
+ * THE TAIL: what the walk still owed when the page was put away, when WALK
+ * was left (THE DRAIN keeps it as it lands), or when its key was switched or
+ * logged out of, kept on this device, so a page closed before its last
+ * anchor landed (a proof takes a moment; a closing page gives none), or a
+ * drain that could not finish, loses no movement. The next WALK on this
+ * chain, from where it stood, queues those anchors again and lands them
+ * (resumeTail), as if the page had stayed open. Each was a clear,
+ * affordable hop from the one before it when it was walked.
+ *
+ * One record, the newest, for one chain: its key, its spawn, its plane, the
+ * head it was walked from, and the anchors in order. Kept in localStorage
+ * because a closing page can still write that, and only that, for certain.
+ * Gone once it is resumed by WALK under its own key, once the walk or the
+ * drain that wrote it has landed everything, or when it is older than
+ * TAIL_RESUME_MS when WALK is entered. One record a key and chain (tailKey),
+ * stamped with the tab that wrote it and when: another tab of the same key
+ * leaves a tail alone while the tab that wrote it is alive (TAB_ALIVE_MS).
+ */
+export const TAIL_PREFIX = 'onosendai:walk-tail:'
+/** Where the tail of `pubkey`'s chain `genesisId` is kept: one record a key and chain, so one key's never overwrites another's. */
+export function tailKey(pubkey: string, genesisId: string): string {
+  return `${TAIL_PREFIX}${pubkey}:${genesisId}`
+}
+/**
+ * How long a tail outlives the tab that held it and still lands when WALK
+ * is entered, ms, counted from the last time that tab stamped it (it does so
+ * while alive, every TAB_BEAT_MS, and when it closes). Older, it is let go and
+ * the chain head stands: no move walked long ago comes back to be signed out
+ * of the blue. A tail this tab holds never ages out. It is on this device by
+ * being in localStorage.
+ */
+export const TAIL_RESUME_MS = 10 * 60 * 1000
+
+/** This page's own name, so another tab with the same key can tell a tail this page is still landing (TAB_ALIVE_MS). */
+export const TAB_ID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
+/** Where each tab with a tail says it is alive, and when it last said so. */
+export const TAB_BEAT_PREFIX = 'onosendai:walk-tab:'
+/** How often a tab with a tail of its own says it is alive, ms. */
+export const TAB_BEAT_MS = 5_000
+/**
+ * How long after it last said so a tab is taken as alive, ms: past a hidden
+ * tab's slowest timers (a browser runs them once a minute after a while), so a
+ * tab in the background is never taken for gone. A closed page says it is gone.
+ */
+export const TAB_ALIVE_MS = 90_000
+
+interface Tail { pubkey: string; genesisId: string; plane: number; head: string; targets: Array<[string, string, string]>; t: number; tab: string }
+
+/** The tails this page wrote (their keys) and has not let go: only those does its landing clear. */
+const written = new Set<string>()
+/** WALK entering, about to resume the tail: its reset of the queue is not the walk landing everything. */
+let tailHeld = false
+let beatTimer: ReturnType<typeof setInterval> | null = null
+
+function tailStorage(): Storage | null {
+  try { return typeof localStorage !== 'undefined' ? localStorage : null } catch { return null }
+}
+
+/** This tab says it is alive, and keeps saying so while it holds a tail or drains one. */
+function beat(): void {
+  try { tailStorage()?.setItem(TAB_BEAT_PREFIX + TAB_ID, String(Date.now())) } catch { /* nothing to say it with */ }
+  if (beatTimer === null && typeof setInterval === 'function') {
+    beatTimer = setInterval(() => {
+      if (written.size === 0 && !draining) { quietBeat(); return }
+      try { tailStorage()?.setItem(TAB_BEAT_PREFIX + TAB_ID, String(Date.now())) } catch { /* as above */ }
+      touchTails()
+    }, TAB_BEAT_MS)
+  }
+}
+
+/**
+ * This tab's tails are still this tab's, now: each is stamped with the time
+ * again, so a tail's age is from the last time the tab holding it was alive
+ * (a page that closes or dies stops stamping), never from when it was walked.
+ * A drain that waits an hour in VIEW never ages out from under its tab.
+ */
+function touchTails(): void {
+  const store = tailStorage()
+  if (!store) return
+  for (const key of written) {
+    try {
+      const raw = store.getItem(key)
+      if (raw === null) continue
+      const tail = JSON.parse(raw) as Tail
+      if (tail.tab !== TAB_ID) continue
+      tail.t = Date.now()
+      store.setItem(key, JSON.stringify(tail))
+    } catch { /* kept as it was */ }
+  }
+}
+
+/** Nothing of this tab's to land: it stops saying it is alive, and says it is gone. */
+function quietBeat(): void {
+  if (beatTimer !== null) { clearInterval(beatTimer); beatTimer = null }
+  try { tailStorage()?.removeItem(TAB_BEAT_PREFIX + TAB_ID) } catch { /* nothing to remove */ }
+}
+
+/** Whether tab `tab` (another page with the same key) is alive and landing its tail: it said so within TAB_ALIVE_MS. */
+function tabAlive(tab: string): boolean {
+  if (tab === TAB_ID) return true
+  let raw: string | null = null
+  try { raw = tailStorage()?.getItem(TAB_BEAT_PREFIX + tab) ?? null } catch { raw = null }
+  const at = raw === null ? NaN : Number(raw)
+  return Number.isFinite(at) && Date.now() - at < TAB_ALIVE_MS
+}
+
+function writeTail(owed: Owed): void {
+  const store = tailStorage()
+  if (!store || owed.targets.length === 0) return
+  const key = tailKey(owed.pubkey, owed.genesisId)
+  const tail: Tail = { pubkey: owed.pubkey, genesisId: owed.genesisId, plane: owed.plane, head: owed.head, targets: owed.targets.map((p) => [p.x.toString(), p.y.toString(), p.z.toString()]), t: Date.now(), tab: TAB_ID }
+  try { store.setItem(key, JSON.stringify(tail)); written.add(key); beat() } catch { /* full or refused: nothing kept, as before */ }
+}
+
+/** Whether the tail of `owed`'s chain on record is still this page's: another tab that took it over lands it, and this one stops. */
+function tailMine(owed: Owed): boolean {
+  let raw: string | null = null
+  try { raw = tailStorage()?.getItem(tailKey(owed.pubkey, owed.genesisId)) ?? null } catch { return true }
+  if (raw === null) return true
+  try { return (JSON.parse(raw) as Tail).tab === TAB_ID } catch { return true }
+}
+
+/** What the walk owes now, as `cs` has the chain (walkUnlanded): the queue and the open segment's end. */
+function owedOf(cs: { identity: { pubkey: string }; genesisId: string | null; prevEventId: string | null; headPlane: number }): Owed | null {
+  const w = useWalk.getState()
+  const targets = [...w.queue, ...(w.open ? [w.open.end] : [])].map((p) => ({ ...p }))
+  if (targets.length === 0 || !cs.genesisId || !cs.prevEventId) return null
+  return { pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId, targets }
+}
+
+/** Keep what the walk owes now (walkUnlanded), or nothing. */
+export function saveTail(): void {
+  if (!walkUnlanded()) return
+  const owed = owedOf(useCyberspace.getState())
+  if (owed) writeTail(owed)
+}
+
+function dropTail(key: string): void {
+  written.delete(key)
+  try { tailStorage()?.removeItem(key) } catch { /* nothing to drop */ }
+  if (written.size === 0 && !draining) quietBeat()
+}
+
+/** Tails no tab is landing and too old to land (TAIL_RESUME_MS), of any key: let go, so none piles up on this device. */
+function pruneTails(store: Storage): void {
+  const keys: string[] = []
+  const beats: string[] = []
+  try {
+    for (let n = 0; n < store.length; n++) {
+      const k = store.key(n)
+      if (k === null) continue
+      if (k.startsWith(TAIL_PREFIX)) keys.push(k)
+      else if (k.startsWith(TAB_BEAT_PREFIX) && k !== TAB_BEAT_PREFIX + TAB_ID) beats.push(k)
+    }
+  } catch { return }
+  for (const k of keys) {
+    let tail: Tail | null = null
+    try { tail = JSON.parse(store.getItem(k) ?? 'null') as Tail | null } catch { tail = null }
+    // A tab alive holds its own (this one included): never aged out from under it.
+    if (tail !== null && typeof tail.tab === 'string' && tabAlive(tail.tab)) continue
+    if (tail !== null && typeof tail.t === 'number' && Date.now() - tail.t <= TAIL_RESUME_MS) continue
+    dropTail(k)
+  }
+  // A tab that died without saying so (no pagehide) leaves its heartbeat: let go once it is past TAB_ALIVE_MS.
+  for (const k of beats) if (!tabAlive(k.slice(TAB_BEAT_PREFIX.length))) { try { store.removeItem(k) } catch { /* left */ } }
+}
+
+/**
+ * WALK entered: the tail kept for this key and chain, walked from where it
+ * stands now (its head, or one of the tail's own anchors that landed before
+ * the page closed), is queued again from there and lands, when it is recent
+ * (TAIL_RESUME_MS) and no other tab alive is landing it (TAB_ALIVE_MS).
+ * Anything else is let go, and the chain head stands.
+ */
+function resumeTail(): void {
+  const store = tailStorage()
+  if (!store) return
+  pruneTails(store)
+  const cs = useCyberspace.getState()
+  if (!cs.genesisId) return
+  const key = tailKey(cs.identity.pubkey, cs.genesisId)
+  let raw: string | null = null
+  try { raw = store.getItem(key) } catch { raw = null }
+  if (!raw) return
+  let tail: Tail
+  try { tail = JSON.parse(raw) as Tail } catch { dropTail(key); return }
+  if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
+  // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
+  if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
+  dropTail(key)
+  // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
+  // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
+  if (tail.tab !== TAB_ID && Date.now() - tail.t > TAIL_RESUME_MS) return
+  if (tail.pubkey !== cs.identity.pubkey || tail.genesisId !== cs.genesisId || tail.plane !== cs.headPlane || cs.plane !== cs.headPlane) return
+  let targets: Position[]
+  try { targets = tail.targets.map(([x, y, z]) => ({ x: BigInt(x), y: BigInt(y), z: BigInt(z) })) } catch { return }
+  const landed = cs.prevEventId === tail.head ? -1 : targets.findIndex((p) => samePosition(p, cs.position))
+  if (cs.prevEventId !== tail.head && landed < 0) return
+  const rest = targets.slice(landed + 1)
+  if (rest.length === 0) return
+  useWalk.setState({ queue: rest, behind: rest.length })
+  useCyberspace.setState({ cursor: { ...rest[rest.length - 1] } })
+  // This tab's now: another tab of the key sees it is being landed here.
+  writeTail({ pubkey: cs.identity.pubkey, genesisId: cs.genesisId, plane: cs.headPlane, head: cs.prevEventId!, targets: rest })
+  pump()
+}
+
+// The page that wrote the tail landed everything after all (it stayed open in the background): it is not owed any more.
+// Only the walk of the key that wrote it, and never while THE DRAIN carries it (it drops it itself).
+useWalk.subscribe(() => {
+  if (written.size === 0 || draining || tailHeld) return
+  const cs = useCyberspace.getState()
+  if (!cs.walking || !cs.genesisId || walkUnlanded()) return
+  const key = tailKey(cs.identity.pubkey, cs.genesisId)
+  if (written.has(key)) dropTail(key)
+})
+
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushOnHide() })
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  // Closing: this tab says it is gone, so another tab of the key may land what it kept. Back from the cache: alive again.
+  window.addEventListener('pagehide', () => {
+    flushOnHide()
+    // Its tails stamped now, the last time this tab was alive: they age from here.
+    touchTails()
+    try { tailStorage()?.removeItem(TAB_BEAT_PREFIX + TAB_ID) } catch { /* nothing to remove */ }
+  })
+  window.addEventListener('pageshow', (e) => { if ((e as PageTransitionEvent).persisted && (written.size > 0 || draining)) beat() })
+}
 
 /** Whether `ahead` events ahead (store/walkAhead.ts) shows the LOSING SYNC warning at all. */
 export function losingSync(ahead: number): boolean {

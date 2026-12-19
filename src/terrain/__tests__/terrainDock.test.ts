@@ -48,7 +48,8 @@ describe('the bottom row and the hotbar share one slot rhythm', () => {
     expect(rule('.terraindock__plate--chat')).toContain('grid-column: 2;')
     expect(rule('.terraindock__btn--star')).toContain('grid-column: 3;')
     expect(rule('.terraindock__cell--back')).toContain('grid-column: 4 / span 2;')
-    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 6;')
+    expect(rule('.terraindock__cell--stop')).toContain('grid-column: 5;')
+    expect(rule('.terraindock__btn--pinned')).toContain('grid-column: 6;')
     expect(rule('.terraindock__btn--bag')).toContain('grid-column: 7;')
     expect(rule('.terraindock__btn--view')).toContain('grid-column: 8 / span 2;')
     // The menu button and the chat chip stay the elements they were, moved onto the first two plates, no line of their own.
@@ -144,7 +145,8 @@ describe('a desktop: no key line, and no thumb buttons', () => {
     expect(CSS).not.toContain('.terrainkeys')
     const mouse = CSS.slice(CSS.indexOf('/* A desktop: no thumb buttons.'))
     // Not on a laptop with a touch screen as well: the row says so (TerrainDock.tsx touchCapable), and its fingers keep them.
-    expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad, .walkside) { display: none; }')
+    // The placing cards' NUDGE pad stays: a mouse opens it from NUDGE over the cards (hud/PlaceNudge.tsx).
+    expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) :is(.touchpad:not(.touchpad--place), .walkside) { display: none; }')
     expect(mouse).toContain('.app:has(.terraindock:not(.terraindock--touch)) .terrain-tools > :is(.terrain-act--place, .terrain-tools__slot--smash, .terrain-tools__slot--survey) { visibility: hidden; pointer-events: none; }')
     expect(mouse).not.toMatch(/terrain-tools__slot--air[^{]*\{[^}]*visibility: hidden/)
     // With a mouse there is no JUMP or DOWN to tuck the distance under: it keeps its cell beside PLACE's.

@@ -49,11 +49,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Quaternion, type Group, type Vector3 } from 'three'
-import { AvatarLerp, type Vec3 } from '../lib/avatarLerp'
+import { AVATAR_LERP_MS, AvatarLerp, glideMsFor, stepOf, walkStepsBetween, type Vec3 } from '../lib/avatarLerp'
 import { renderDirection, type Position } from '../lib/space'
 import { useCyberspace } from '../store/useCyberspace'
 import { REST_FLOOR } from '../store/walkWalls'
-import { easeRest, useRestDrop } from './useRestDrop'
+import { easeRest, restShift, useRestDrop } from './useRestDrop'
 import { drawnAvatars } from '../lib/targets'
 import { yawOnly } from '../lib/avatarEye'
 import { NO_MOVES, keepSeen, seeMove, seenOf, seenTurn, type SeenMoves } from '../lib/facing'
@@ -73,6 +73,18 @@ interface Props {
   center: [number, number, number]
   /** Their true position: a change of it is a move, and glides. */
   position: Position
+  /**
+   * When the action that put them at `position` was signed, unix seconds,
+   * when the caller knows it. A move that follows the one before it closely
+   * (a walk, which now publishes every 10 s while it keeps moving) glides over
+   * the time between the two, at an even pace (lib/avatarLerp.ts glideMsFor);
+   * left out, every move glides in AVATAR_LERP_MS, as before.
+   */
+  movedAt?: number | null
+  /** The type of the action that put them at `position` (lib/events.ts ActionType), when known: only a walk's glides at its pace. */
+  movedKind?: string | null
+  /** The longest that glide may take, ms: Cyberspace TV's screen time between two moves (lib/tv/director.ts MAX_STEP_S). */
+  glideCapMs?: number
   /** Where a position is drawn in the current render frame (lib/space placeCentre). */
   place: (p: Position) => Vec3
   /**
@@ -108,15 +120,21 @@ interface Props {
   rise?: { apply: (p: Vector3) => void }
 }
 
+
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
-export function OtherAvatar({ pubkey, color, center, position, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
+export function OtherAvatar({ pubkey, color, center, position, movedAt = null, movedKind = null, glideCapMs, place, turn, spawned = false, label, labelOpacity, tappable = true, size, keepShape = false, labelPx = 11, scaleExp, rise }: Props): JSX.Element {
   const drawn = useRef<Group>(null)
   const placed = useRef<Group>(null)
   const lerp = useRef(new AvatarLerp())
   const out = useRef<Vec3>([0, 0, 0])
   const last = useRef<Position>(position)
+  // When the move before this one was signed (movedAt), for the walk's glide.
+  const lastAt = useRef<number | null>(movedAt)
+  // The step the move before read as (stepOf): this one's is taken no coarser than it. Null before any: the first
+  // move's own step, so a walker zoomed out glides from its first move.
+  const lastStep = useRef<number | null>(null)
   const zoomWas = useRef(scaleExp)
   // The moves of theirs seen here (kept by pubkey across being drawn and
   // not, lib/facing.ts seenOf), and the turn the shape is easing into.
@@ -153,7 +171,17 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
     seen.current = spawned ? NO_MOVES : seeMove(seenOf(pubkey), old, position, useCyberspace.getState().axes())
     keepSeen(pubkey, seen.current)
     const was = place(old)
-    lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], performance.now())
+    // A walk's moves come every few seconds: each glides over the time since the one before (glideMsFor), else AVATAR_LERP_MS.
+    const since = movedAt !== null && lastAt.current !== null ? (movedAt - lastAt.current) * 1000 : null
+    lastAt.current = movedAt
+    // Only a walk-like move (a hop or sidestep, at a walk's speed or under) glides that slowly (glideMsFor), its speed
+    // in the walker's own steps, the step no coarser than the move before's (walkStepsBetween): a HOP whose length
+    // happens to be a large power of two never reads as a step or two of a walk.
+    const dx = position.x - old.x, dy = position.y - old.y, dz = position.z - old.z
+    const glide = glideMsFor(since, walkStepsBetween(dx, dy, dz, lastStep.current ?? undefined), movedKind)
+    lastStep.current = stepOf(dx, dy, dz)
+    const now = performance.now()
+    lerp.current.move([was[0] - center[0], was[1] - center[1], was[2] - center[2]], now, now, glideCapMs !== undefined ? Math.min(glide, Math.max(AVATAR_LERP_MS, glideCapMs)) : glide)
     // The height it leaves with, blended onto the new one as the glide goes (apply).
     dropFrom.current = dropNow.current
     glideLen.current = Math.hypot(was[0] - center[0], was[1] - center[1], was[2] - center[2])
@@ -197,7 +225,7 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       } else dropNow.current = easeRest(dropNow.current, dropTo.current, dropAt.current === null ? 0 : (now - dropAt.current) / 1000)
       dropAt.current = now
       const up = renderDirection(useCyberspace.getState().axes(), 'y')
-      const k = lift - dropNow.current
+      const k = restShift(lift, dropNow.current, zoom)
       g.position.x += up[0] * k
       g.position.y += up[1] * k
       g.position.z += up[2] * k
@@ -248,7 +276,7 @@ export function OtherAvatar({ pubkey, color, center, position, place, turn, spaw
       </group>
       {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}
-      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER + REST_FLOOR - lift, 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
+      <WorldLabel key={nameClear ? 'shape' : 'marker'} text={label} color={color} at={nameClear ? ORIGIN : [0, tv ? NAME_OVER_MARKER : NAME_OVER_MARKER - restShift(lift, REST_FLOOR, zoom), 0]} clear={nameClear} align="center" px={labelPx} opacity={labelOpacity} />
     </group>
   )
 }

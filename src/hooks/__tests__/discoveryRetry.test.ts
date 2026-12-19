@@ -53,7 +53,7 @@ vi.mock('../../store/useCyberspace', () => ({
 vi.mock('../../store/useTv', () => ({ useTv: Object.assign((sel: (s: { on: boolean }) => unknown) => sel({ on: false }), { getState: () => ({ on: false }) }) }))
 vi.mock('../../store/useShards', () => ({
   SCAN_MAX_HEIGHT: 12,
-  useShards: { getState: () => ({ setScanning: () => {}, freshOf: () => [], ownDoorAddresses: () => [], addDiscovered: (found: unknown[]) => items.added.push(found), ...shards }) },
+  useShards: { getState: () => ({ setScanning: () => {}, freshOf: () => [], ownDoorAddresses: () => [], scanAddresses: () => [], addDiscovered: (found: unknown[]) => items.added.push(found), ...shards }) },
 }))
 vi.mock('../../store/useSecrets', () => ({ useSecrets: { getState: () => ({ setCurrent: () => {}, recordPlace: async () => {}, hold: () => {} }) } }))
 vi.mock('../../store/useCeremony', () => ({ useCeremony: { getState: () => ({ mark: () => {} }) } }))

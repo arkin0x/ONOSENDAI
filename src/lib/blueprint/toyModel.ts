@@ -1,0 +1,56 @@
+/**
+ * toyModel.ts - which built-in model a game tool's prize toy stands as
+ * (scene/PrizeToys.tsx): the Quarry Charge's Tri-Pack, the Swarm Pod's Hex
+ * Hive (owner, 2026-12-17), the Aurora's Sky Projector (owner, 2026-12-18; lib/aurora/auroraModel.ts), or the Compiler. The missiles' toy is the swarm's
+ * own dart, made in code as their card's pictures are (lib/swarm/missileModel.ts;
+ * owner, 2026-12-17: "the missile model does not show up in the prize bubble"),
+ * so it is a geometry, not a shard (toyGeometryFor). The beacon flare's is drawn
+ * from its block (lib/flare/flareModel.ts), not read, so it is not chosen here.
+ */
+
+import type { ShardModel } from 'sno-core/shards'
+import { compilerModel } from './compilerModel'
+import { quarryModel } from './quarryModel'
+import { podModel } from './podModel'
+import { isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
+import { missileGeometry } from '../swarm/missileModel'
+import { isAuroraPrize } from './gameCard'
+import { auroraModel } from '../aurora/auroraModel'
+
+/** A toy made in code: triangles in render axes (as ShardMesh draws a shard's), each corner coloured (sRGB 0..1). */
+export interface ToyGeometry {
+  positions: Float32Array
+  colors: Float32Array
+  index: number[]
+}
+
+/** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
+export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
+  if (isMissilePrize(prize)) return null
+  // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
+  if (isAuroraPrize(prize)) return auroraModel
+  if (isPodPrize(prize)) return podModel
+  if (isQuarryPrize(prize)) return quarryModel
+  return compilerModel
+}
+
+/** The maker of a tool prize's toy geometry, made in code: the missiles' dart; null for the rest, whose toys are models. */
+export function toyGeometryFor(prize: { type: string; tool?: string }): (() => ToyGeometry) | null {
+  return isMissilePrize(prize) ? missileGeometry : null
+}
+
+/** A geometry's frame, as a shard's (scene/ThumbStage.tsx frameOfBounds): the centre of its box and the half diagonal. */
+export function geometryFrame(g: Pick<ToyGeometry, 'positions'>): { centre: [number, number, number]; reach: number } {
+  if (!g.positions.length) return { centre: [0, 0, 0], reach: 2 }
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < g.positions.length; i += 3) {
+    for (let a = 0; a < 3; a++) {
+      const v = g.positions[i + a]
+      if (v < min[a]) min[a] = v
+      if (v > max[a]) max[a] = v
+    }
+  }
+  const centre = [0, 1, 2].map((a) => (min[a] + max[a]) / 2) as [number, number, number]
+  const half = [0, 1, 2].map((a) => (max[a] - min[a]) / 2)
+  return { centre, reach: Math.max(0.5, Math.hypot(half[0], half[1], half[2])) }
+}

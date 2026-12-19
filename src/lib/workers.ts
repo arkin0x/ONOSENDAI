@@ -337,6 +337,24 @@ export function clearRunQueue(): void {
   runDropHandler?.(dropped)
 }
 
+/**
+ * Drop the queued runs `drop` picks: a volume that moved on drops what it
+ * asked for before and no one has started (terrainCache dropRunsOf), so its
+ * old asks never pile up ahead of its new ones. Runs already on a worker
+ * carry on, and their answers are kept.
+ */
+export function dropQueuedRuns(drop: (id: number) => boolean): void {
+  let kept = 0
+  let dropped: number[] | null = null
+  for (const run of runQueue) {
+    if (drop(run.id)) (dropped ??= []).push(run.id)
+    else runQueue[kept++] = run
+  }
+  if (!dropped) return
+  runQueue.length = kept
+  runDropHandler?.(dropped)
+}
+
 export function queuedRuns(): number {
   return runQueue.length
 }

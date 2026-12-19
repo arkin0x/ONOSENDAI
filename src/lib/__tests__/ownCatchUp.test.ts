@@ -524,14 +524,19 @@ describe('the hold on moves goes up only for a stretch, and comes down only when
 })
 
 describe('what stays as it was for everyone else', () => {
-  it('another chain read (a neighbor, a spectated chain, the look before publishing) pages from every read relay, as before', async () => {
+  // #1291: a plain read's pages go to the relays that sent some of the chain (never the dead one), link-sized.
+  it('another chain read (a neighbor, a spectated chain) pages from the read relays holding the chain, never a dead one', async () => {
     await tabletBehind(10, 1_200)
     const { fetchChainEvents } = await import('../chains')
     const before = net.asked.length
     await fetchChainEvents(S().identity.pubkey, S().genesisId, [])
     const pages = net.asked.slice(before).filter((q) => (Array.isArray(q.filter) ? q.filter : [q.filter]).some((f) => f.until !== undefined))
     expect(pages.length).toBeGreaterThan(0)
-    for (const p of pages) expect(p.relays).toEqual(ALL)
+    for (const p of pages) {
+      expect(p.relays).toContain(CANON)
+      expect(p.relays).not.toContain(DEAD)
+      for (const r of p.relays) expect(ALL).toContain(r)
+    }
   })
 
   it('rows read back are only those whose signature was checked', async () => {

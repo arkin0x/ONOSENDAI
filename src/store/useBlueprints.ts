@@ -39,6 +39,13 @@ import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
 import { setCardHeld } from '../lib/inventory'
+import { raiseBlueprintUnlock } from './blueprintUnlock'
+
+/** What a screen reader hears when a found blueprint is taken (as the game's own: gameBlueprint.ts COMPILER_FOUND). */
+export function foundWords(title?: string): string {
+  const name = title?.trim()
+  return name ? `You found the ${name} blueprint` : 'You found a blueprint'
+}
 
 interface BlueprintsState {
   owner: string
@@ -209,6 +216,9 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     get().remember([record])
     void persist((d) => writeCards(d, [card]))
     if (!again) noteMining({ type: 'blueprint', what: 'found' }, owner)
+    // Obtained for the first time: its NEW BLUEPRINT moment (hud/BlueprintUnlockChip.tsx; owner, 2026-12-16: every
+    // blueprint obtained has it). Not for one coming back after a delete.
+    if (!again) { try { raiseBlueprintUnlock({ rowKey, owner, found: foundWords(readRecord(record)?.title) }) } catch { /* no chip here */ } }
     scheduleVerify()
     return card
   },

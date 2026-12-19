@@ -45,13 +45,17 @@
  *     sound effect is as quiet as the message chime;
  *   - the same sound did not play within its gap (SFX_GAP_MS), so a run of
  *     quick bounces sounds as a run, not a pile.
- * The browser holds sound back until the page is touched; WALK is walked by
- * keys and taps, so by the first bounce it nearly always has been. Where it
- * is still held back, this asks for it (wantSound) and sounds only if it is
- * let out at once: a boing that came late would land after the bounce.
+ * The browser holds sound back until the page is touched, and again after a
+ * quiet spell ('suspended', or 'interrupted' on iOS Safari). Where it is held
+ * back, this asks for it (wantSound, for the first unlock) and the sound
+ * waits for the context to run (lib/audioWake whenRunning): it plays the
+ * moment it does, unless that is more than SFX_LATE_MS after it was asked
+ * for, when a boing would land after the bounce (owner, 2026-12-18: the
+ * first sound after a quiet spell was lost; it waited only 80 ms).
  */
 
 import { audioContext, wantSound } from './audioContext'
+import { SFX_LATE_MS, whenRunning } from './audioWake'
 import { onceEvery } from './buzz'
 import { isBroadcast } from './tv/broadcast'
 import { tvIsOn } from '../store/tvOn'
@@ -60,7 +64,7 @@ import { sfxOn } from '../store/sfxSwitch'
 import { RARE_FILES, playSfxFile, preloadSfxFiles, type RareSound, type SfxFileSound } from './sfxFiles'
 
 /** The sounds there are. */
-export type SfxName = 'bounce' | SfxFileSound
+export type SfxName = 'bounce' | 'blueprint' | SfxFileSound
 
 /**
  * A sound: scheduled at `t0` on the context's clock, with `strength`, 0 to
@@ -70,12 +74,9 @@ export type SfxVoice = (ac: AudioContext, t0: number, strength: number) => void
 
 /** The least time between two plays of the same sound, ms. */
 export const SFX_GAP_MS: Record<SfxName, number> = {
-  bounce: 150, mine: 60, place: 60, step: 180,
+  bounce: 150, blueprint: 1500, mine: 60, place: 60, step: 180,
   glowcore: 60, voidpearl: 60, auroric: 60, chronite: 60, gibsonite: 60, singularity: 60, relic: 60, genesis: 60,
 }
-
-/** How long a held-back context may take to be let out and still sound, ms. */
-const LATE_MS = 80
 
 /** The loudest a bounce gets: about the message chime's (lib/chime.ts, 0.08). */
 const BOUNCE_PEAK = 0.07
@@ -131,6 +132,54 @@ export const DEFAULT_BOUNCE: SfxVoice = (ac, t0, strength) => {
   }
 }
 
+/** The loudest a new blueprint's sound gets: the message chime's (lib/chime.ts, 0.08), a little under. */
+const BLUEPRINT_PEAK = 0.07
+
+/**
+ * A NEW BLUEPRINT (hud/BlueprintUnlockChip.tsx), on the clock of its picture (lib/blueprint/unlockReveal.ts): five
+ * soft ticks rising as its blocks come out of the smoke, then one bell of two notes a fourth apart as the light
+ * crosses it, ringing out for half a second. Under 1.3 s, our own, synthesised as the bounce is: no file. `strength`
+ * is not used.
+ */
+export const NEW_BLUEPRINT: SfxVoice = (ac, t0) => {
+  const soft = ac.createBiquadFilter()
+  soft.type = 'lowpass'
+  soft.frequency.setValueAtTime(5200, t0)
+  soft.Q.setValueAtTime(0.5, t0)
+  soft.connect(ac.destination)
+  // The blocks: D5 up a pentatonic step each, short and quiet, each a little louder than the last.
+  const ticks = [587.33, 659.25, 783.99, 880, 987.77]
+  ticks.forEach((freq, i) => {
+    const at = t0 + 0.1 + i * 0.1
+    const g = ac.createGain()
+    g.gain.setValueAtTime(0.0001, at)
+    g.gain.exponentialRampToValueAtTime(BLUEPRINT_PEAK * (0.28 + 0.06 * i), at + 0.005)
+    g.gain.exponentialRampToValueAtTime(0.0001, at + 0.085)
+    g.connect(soft)
+    const osc = ac.createOscillator()
+    osc.type = 'triangle'
+    osc.frequency.setValueAtTime(freq, at)
+    osc.connect(g)
+    osc.start(at)
+    osc.stop(at + 0.1)
+  })
+  // The light: D6 and G6 together, a quiet octave over the first for shine, let ring.
+  const bell = t0 + 0.64
+  for (const [freq, level, len] of [[1174.66, 1, 0.6], [1567.98, 0.7, 0.55], [2349.32, 0.22, 0.32]] as const) {
+    const g = ac.createGain()
+    g.gain.setValueAtTime(0.0001, bell)
+    g.gain.exponentialRampToValueAtTime(BLUEPRINT_PEAK * level, bell + 0.008)
+    g.gain.exponentialRampToValueAtTime(0.0001, bell + len)
+    g.connect(soft)
+    const osc = ac.createOscillator()
+    osc.type = 'sine'
+    osc.frequency.setValueAtTime(freq, bell)
+    osc.connect(g)
+    osc.start(bell)
+    osc.stop(bell + len + 0.02)
+  }
+}
+
 /** A recorded sound's voice (lib/sfxFiles.ts): one variant, `strength` its level; silent until the files have come. */
 const fileVoice = (sound: SfxFileSound): SfxVoice => (ac, t0, strength) => { playSfxFile(ac, t0, sound, strength) }
 
@@ -141,7 +190,7 @@ const rareVoice = (sound: RareSound): SfxVoice => (ac, t0, strength) => {
 
 /** Each sound's voice. Bounce: the shim above, until DECK-0003 gives shards sounds. */
 const VOICES = {
-  bounce: DEFAULT_BOUNCE, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
+  bounce: DEFAULT_BOUNCE, blueprint: NEW_BLUEPRINT, mine: fileVoice('mine'), place: fileVoice('place'), step: fileVoice('step'),
   ...Object.fromEntries(Object.keys(RARE_FILES).map((r) => [r, rareVoice(r as RareSound)])),
 } as Record<SfxName, SfxVoice>
 
@@ -167,16 +216,9 @@ function play(name: SfxName, strength: number = name === 'bounce' ? 0 : 1, now: 
     const ac = audioContext()
     if (!ac) return false
     const voice = VOICES[name]
-    if (ac.state === 'running') {
-      voice(ac, ac.currentTime, strength)
-      return true
-    }
-    // Held back: ask for sound (the next tap lets it out), and sound now only if it comes at once.
-    wantSound()
-    void ac.resume().then(() => {
-      if (ac.state === 'running' && performance.now() - now <= LATE_MS) voice(ac, ac.currentTime, strength)
-    }, () => { /* still held back */ })
-    return true
+    // Held back: ask for sound (the first unlock waits for a tap); the sound waits for the context, never lost.
+    if (ac.state !== 'running') wantSound()
+    return whenRunning(ac, (c, t0) => voice(c, t0, strength), { lateMs: SFX_LATE_MS, now, still: sfxAllowed })
   } catch {
     return false
   }

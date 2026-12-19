@@ -36,6 +36,7 @@
 
 import { audioContext } from '../audioContext'
 import { decodeAudio } from '../decodeAudio'
+import { wakeAudio, whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { useSfxSwitch } from '../../store/sfxSwitch'
 import { useSoundMutes } from '../../store/useSoundMutes'
@@ -47,9 +48,20 @@ function ctx(): AudioContext | null {
   try {
     const ac = audioContext()
     if (!ac) return null
-    if (ac.state === 'suspended') void ac.resume()
+    // Held back ('suspended', or 'interrupted' on iOS Safari): asked to run again (lib/audioWake).
+    wakeAudio(ac)
     return ac
   } catch { return null }
+}
+
+/**
+ * A one-shot sound, at `t` on the context's clock: now if the context runs, or the moment a held-back one runs
+ * again, never lost after a quiet spell; dropped if that is past SFX_LATE_MS, or a gate closed meanwhile (lib/audioWake).
+ */
+function soon(play: (ac: AudioContext, t: number) => void): void {
+  const ac = ctx()
+  if (!ac) return
+  try { whenRunning(ac, play, { still: sfxAllowed }) } catch { /* silent */ }
 }
 
 /** The recordings (public/audio/smash). */
@@ -62,6 +74,11 @@ export type SmashBuffers = Partial<Record<SmashFile, AudioBuffer>>
 
 const buffers: SmashBuffers = {}
 let loading: Promise<void> | null = null
+
+/** The recordings loaded so far (the swarm pod's impacts lay the boom and the crack too: lib/swarm/swarmSound.ts). */
+export function smashBuffersNow(): Readonly<SmashBuffers> {
+  return buffers
+}
 
 /** Where a recording is served from. */
 export function smashFileUrl(name: SmashFile): string {
@@ -152,8 +169,11 @@ const CRACKLES_MAX = 140
  * The hold's sounds from `t0`, for a hold of `ms`: the swish in, the hum and
  * whine from when the hammer is forward, the crackles, the rush of the
  * wind-up. A bare hand has no hammer to spark: it only hums, quieter.
+ * Laid out from a `t0` in the past (the hold began while the context was held
+ * back), it stays with the hammer: the swish and crackles before `skipBefore`
+ * are left out, not piled up at once.
  */
-export function scheduleCharge(ac: BaseAudioContext, out: AudioNode, t0: number, ms: number, bare = false): Charge {
+export function scheduleCharge(ac: BaseAudioContext, out: AudioNode, t0: number, ms: number, bare = false, skipBefore = -Infinity): Charge {
   const len = Math.max(0.05, ms / 1000)
   const from = t0 + readyMs(ms) / 1000, wind = t0 + windupFromMs(ms) / 1000, end = t0 + len
   const bus = ac.createGain()
@@ -161,7 +181,7 @@ export function scheduleCharge(ac: BaseAudioContext, out: AudioNode, t0: number,
   bus.connect(out)
   const oscs: OscillatorNode[] = [], srcs: AudioScheduledSourceNode[] = []
   // The hammer coming forward.
-  if (!bare) srcs.push(noise(ac, bus, t0, Math.max(0.08, from - t0), 380, 1500, 0.05, 'bandpass', 0.08))
+  if (!bare && from > skipBefore) srcs.push(noise(ac, bus, t0, Math.max(0.08, from - t0), 380, 1500, 0.05, 'bandpass', 0.08))
 
   // The hum: two saws a few cents apart, opening up as they rise, with a shiver that quickens.
   const hum = ac.createGain()
@@ -216,6 +236,7 @@ export function scheduleCharge(ac: BaseAudioContext, out: AudioNode, t0: number,
     for (let n = 0; n < CRACKLES_MAX && t < end; n++) {
       const c = (t - from) / span
       const dur = between(0.012, 0.045)
+      if (t < skipBefore) { t += between(0.4, 1.6) / (3 + 26 * c * c); continue }
       srcs.push(noise(ac, bus, t, dur, between(2800, 7500), between(1800, 5000), between(0.03, 0.09) * (0.5 + 0.8 * c), 'highpass', 0.001))
       // A snap now and then: a short falling chirp.
       if (Math.random() < 0.18) {
@@ -347,18 +368,30 @@ export function smashOut(ac: BaseAudioContext): AudioNode {
 }
 
 let charge: Charge | null = null
+/** Counts holds: a hold's sounds waiting for a held-back context start only if no humStop came meanwhile. */
+let holds = 0
 
-/** The hold begins: its sounds, for a hold of `ms`. */
+/**
+ * The hold begins: its sounds, for a hold of `ms`. While the browser holds the context back they wait for it (lib/audioWake),
+ * laid out from the moment the hold began so they stay with the hammer, for as long as the hold lasts.
+ */
 export function humStart(ms: number, bare = false): void {
   humStop()
   const ac = ctx()
   if (!ac) return
   preloadSmashSounds()
-  try { charge = scheduleCharge(ac, smashOut(ac), ac.currentTime, ms, bare) } catch { charge = null }
+  const hold = holds
+  try {
+    whenRunning(ac, (c, t, late) => {
+      if (late * 1000 >= ms) return
+      try { charge = scheduleCharge(c, smashOut(c), t - late, ms, bare, t) } catch { charge = null }
+    }, { lateMs: ms, still: () => hold === holds && sfxAllowed() })
+  } catch { charge = null }
 }
 
 /** The hold ends: cut for the swing, or, let go early (`letGo`), wound down. */
 export function humStop(letGo = false): void {
+  holds++
   const c = charge
   charge = null
   if (!c) return
@@ -367,24 +400,17 @@ export function humStop(letGo = false): void {
 
 /** The swing's whoosh. */
 export function whoosh(): void {
-  const ac = ctx()
-  if (!ac) return
-  try { scheduleWhoosh(ac, smashOut(ac), ac.currentTime) } catch { /* silent */ }
+  soon((ac, t) => scheduleWhoosh(ac, smashOut(ac), t))
 }
 
 /** The impact, for a smash of `blocks` blocks, and its tail. */
 export function impact(blocks = 1): void {
-  const ac = ctx()
-  if (!ac) return
-  try { scheduleImpact(ac, smashOut(ac), ac.currentTime, blocks, buffers) } catch { /* silent */ }
+  soon((ac, t) => scheduleImpact(ac, smashOut(ac), t, blocks, buffers))
 }
 
 /** One prize's chime: a bright pair of notes, `step` semitones up for each toy in turn. */
 export function prizeChime(step: number): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime
+  soon((ac, t) => {
     const base = 660 * Math.pow(2, (2 * step) / 12)
     const g = ac.createGain()
     g.gain.setValueAtTime(0.0001, t)
@@ -399,7 +425,7 @@ export function prizeChime(step: number): void {
       o.start(t + at)
       o.stop(t + at + 0.35)
     }
-  } catch { /* silent */ }
+  })
 }
 
 /*
@@ -437,7 +463,21 @@ export function fuseBeeps(times: readonly number[]): () => void {
   if (!ac) return () => {}
   preloadSmashSounds()
   const oscs: OscillatorNode[] = []
-  const t0 = ac.currentTime + 0.01
+  let stopped = false
+  // While the browser holds the context back the beeps wait for it (lib/audioWake), still on the fuse's clock: those
+  // already past are skipped, so the last beep still comes with the blast; once even the last is past, none sound.
+  const lateMs = times.length ? Math.max(...times) : 0
+  try { whenRunning(ac, (c, now, late) => { if (!stopped) layBeeps(c, now - late, now, times, oscs) }, { lateMs, still: sfxAllowed }) } catch { /* silent */ }
+  return () => {
+    stopped = true
+    for (const f of fuses) if (f.oscs === oscs) fuses.delete(f)
+    for (const o of oscs) { try { o.stop() } catch { /* already done */ } }
+  }
+}
+
+/** The fuse's beeps on `ac`, from `from` on its clock, leaving out any before `skipBefore`. */
+function layBeeps(ac: AudioContext, from: number, skipBefore: number, times: readonly number[], oscs: OscillatorNode[]): void {
+  const t0 = from + 0.01
   // The fuses already over are let go.
   for (const f of fuses) if (f.end < ac.currentTime) fuses.delete(f)
   const fuse = { oscs, end: t0 + (times.length ? times[times.length - 1] / 1000 : 0) + 0.1 }
@@ -445,6 +485,7 @@ export function fuseBeeps(times: readonly number[]): () => void {
     const out = smashOut(ac)
     times.forEach((ms, i) => {
       const t = t0 + ms / 1000
+      if (t < skipBefore) return
       const o = ac.createOscillator()
       o.type = 'square'
       o.frequency.setValueAtTime(1480 * Math.pow(2, Math.min(i, 24) / 60), t)
@@ -458,33 +499,23 @@ export function fuseBeeps(times: readonly number[]): () => void {
     })
   } catch { /* silent */ }
   fuses.add(fuse)
-  return () => {
-    fuses.delete(fuse)
-    for (const o of oscs) { try { o.stop() } catch { /* already done */ } }
-  }
 }
 
 /** The blast: the smash's impact for `blocks` blocks, under a deeper boom and a second, later break. */
 export function blastSound(blocks: number): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
+  soon((ac, t) => {
     const out = smashOut(ac)
-    const t = ac.currentTime
     scheduleImpact(ac, out, t, Math.max(64, blocks), buffers)
     sample(ac, out, buffers, 'boom', t + 0.02, 1, 0.62)
     sample(ac, out, buffers, 'shatter-big', t + 0.09, 0.7, 0.8)
     sample(ac, out, buffers, 'rubble-1', t + 0.35, 0.4, 0.75)
     noise(ac, out, t, 1.4, 900, 60, 0.5, 'lowpass', 0.01)
-  } catch { /* silent */ }
+  })
 }
 
 /** A drop collected: a soft rising pair of notes. */
 export function pickupSound(): void {
-  const ac = ctx()
-  if (!ac) return
-  try {
-    const t = ac.currentTime
+  soon((ac, t) => {
     const g = ac.createGain()
     g.gain.setValueAtTime(0.0001, t)
     g.gain.exponentialRampToValueAtTime(0.045, t + 0.008)
@@ -498,5 +529,5 @@ export function pickupSound(): void {
       o.start(t + at)
       o.stop(t + at + 0.18)
     }
-  } catch { /* silent */ }
+  })
 }

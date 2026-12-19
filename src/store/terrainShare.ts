@@ -38,7 +38,7 @@
  * co-builders count at its author's rank in the cells the author changed.
  *
  * THE GROUND'S REVISION (DECK-0009 §3.10, §7.5). Each layer's surveyed plane
- * is read against the ground of the revision it names (2, 3 or 4), and what a
+ * is read against the ground of the revision it names (2, 3, 4 or 5), and what a
  * cell nobody changed shows is the ground at the base revision: the first
  * counted survey by rank, then by its `surveyed` date. Every plane this
  * device writes names its chunk's own revision (the slot's) and the date
@@ -60,6 +60,7 @@
  */
 
 import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadcast'
+import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
 import { fieldRing } from '../terrain/fieldRing'
@@ -1436,7 +1437,8 @@ export const LEAVING_WAIT_MS = 8_000
  */
 export async function identityLeaving(owner: string, wasLive: boolean): Promise<void> {
   const s = session
-  if (!s || s.owner !== owner || !wasLive || s.closed) return
+  // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): nothing goes, as in LOCAL.
+  if (!s || s.owner !== owner || !wasLive || s.closed || swarmHeld()) return
   if (waitingTotal(s) === 0 && !s.republish) return
   s.leaving = true
   // A flush already under way (TERRAIN closing on the switch) stopped at the identity check: this one starts after it.
@@ -2453,6 +2455,37 @@ export function homeOwnerHere(key: string): boolean {
   const d = current()
   const me = d.me() || null
   return countedLayers(others, stackView(me, base), d.muted(), Math.floor(d.now() / 1000)).some((l) => l.author !== me && l.author !== s.owner && inHome(l.author, base))
+}
+
+/**
+ * Whose layer a cell shows, as the chunk was last drawn (the Stack's winner, §7): an author's pubkey, or null where it
+ * shows the base (nobody changed it) or the chunk has not been drawn. Your own blocks show as yours (the identity).
+ * The swarm pod asks it (store/useTerrain.ts strikeResists): someone else's block resists a missile.
+ */
+export function cellAuthor(key: string, cell: number): string | null {
+  const v = sessionFor()?.views.get(key)
+  if (!v) return null
+  const i = v.from[cell]
+  return i >= 0 ? v.layers[i]?.author ?? null : null
+}
+
+/**
+ * Whether a chunk is in someone else's home (§7.2), as far as this device can tell: any author whose layers it has
+ * read anywhere round you, other than those in `not` (you), whose 27-chunk home holds the chunk. The swarm pod's
+ * griefing rule C asks it (lib/swarm/swarmRules.ts GRIEF_RULE). A home whose owner has never built near is unknown here,
+ * and the strike lands as a standard take.
+ */
+export function othersHomeHere(key: string, not: readonly string[] = []): boolean {
+  const s = sessionFor()
+  const base = parseChunkKey(key)
+  if (!s || !base) return false
+  const seen = new Set<string>(not)
+  for (const c of s.others.values()) for (const l of c.layers) {
+    if (seen.has(l.author)) continue
+    seen.add(l.author)
+    if (inHome(l.author, base)) return true
+  }
+  return false
 }
 
 /**

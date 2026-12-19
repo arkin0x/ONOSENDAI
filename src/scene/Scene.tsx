@@ -50,11 +50,13 @@ import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, wal
 import { WalkEyeRig } from './walkEyeRig'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookBy } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookPointerDone, walkLookByPointer } from '../lib/walkLook'
 import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
+import { rollCamera, unrollCamera } from './wellRoll'
+import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
 import { orbitOffset } from '../workshop/benchAxes'
@@ -66,14 +68,16 @@ import { useTerrainVolume } from '../hooks/useTerrainVolume'
 import { useHyperspace } from '../store/useHyperspace'
 import { useWorkshop } from '../store/useWorkshop'
 import { terrainVolumeWanted, useLayers } from '../store/useLayers'
-import { useViewWindow } from '../hooks/useViewWindow'
+import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { useTargets } from '../hooks/useTargets'
 import { Avatar } from './Avatar'
 import { BlackSun } from './BlackSun'
+import { AuroraSky, AuroraStones } from './AuroraSky'
 import { CoveringBox } from './CoveringBox'
 import { CrossingFlash } from './CrossingFlash'
 import { Earth } from './Earth'
 import { EarthPatch } from './EarthPatch'
+import { EarthHorizon } from './EarthHorizon'
 import { SphereOfInterest } from './SphereOfInterest'
 import { EarthPin } from './EarthPin'
 import { interestSphere, sphereFrameDistance } from '../lib/hyperspace/interest'
@@ -202,15 +206,27 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  const volume = useTerrainVolume(win, axes, idle)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots)
   if (idle) return null
   return (
     <>
       {dots && <ShaderPointField volume={volume} win={win} />}
-      {/* Clouds where K is extreme, from the same volume (Settings > Nebulas). */}
-      {nebulas && <TerrainNebula volume={volume} win={win} />}
+      {/* Clouds where K is extreme (Settings > Nebulas). */}
+      {nebulas && <NebulaField axes={axes} />}
     </>
   )
+}
+
+/**
+ * The nebula's own window and volume, following the cursor while it moves (useViewWindow NEBULA_FOLLOW_MS), where
+ * the dots wait for it to stop; the same K, from the same cache. A component of its own, so following re-renders
+ * the nebula and nothing else.
+ */
+function NebulaField({ axes }: { axes: ViewAxes }): JSX.Element {
+  const win = useViewWindow(NEBULA_FOLLOW_MS)
+  const volume = useTerrainVolume(win, axes, false, true)
+  return <TerrainNebula volume={volume} win={win} />
 }
 
 /** The target and presence markers, which follow where you stand (useTargets): their own component, as TerrainField. */
@@ -255,6 +271,7 @@ export function World(): JSX.Element {
         {boxesOn && <Rooms axes={axes} />}
         <SectorBox axes={axes} />
         <Earth axes={axes} />
+        <EarthHorizon axes={axes} />
         <CyberspaceLattice axes={axes} />
         <TvLayer axes={axes} />
         {/* Beacon flares burning where TV looks (Flares.tsx). */}
@@ -273,10 +290,14 @@ export function World(): JSX.Element {
       <HiddenAudio axes={axes} />
       {/* At infinity, so it draws behind everything regardless of tree order. */}
       <BlackSun axes={axes} />
+      {/* The Aurora's sky over the room you stand in, behind everything (AuroraSky.tsx; DECK-0010 §8.8.9). */}
+      <AuroraSky axes={axes} />
       <TerrainField axes={axes} idle={fieldIdle} dots={dotsOn} nebulas={nebulasOn} />
       {boxesOn && <Rooms axes={axes} />}
       <SectorBox axes={axes} />
       <Earth axes={axes} />
+      {/* Hides what is past Earth's horizon from outside the planet, from 2^40 up (EarthHorizon.tsx). */}
+      <EarthHorizon axes={axes} />
       <CyberspaceLattice axes={axes} />
       <EarthPatch axes={axes} />
       <SphereOfInterest axes={axes} />
@@ -313,6 +334,10 @@ export function World(): JSX.Element {
       {/* What a smash compiled, waiting where the build stood (PrizeToys). */}
       <PrizeToys axes={axes} />
       {/* Beacon flares: the fuse while one is lit, then its plume (Flares.tsx). */}
+      {/* Each Aurora's stone at its coordinate (AuroraSky.tsx). */}
+      <AuroraStones axes={axes} />
+      {/* Each gravity well's dark core and faint ring, and the placing card's ghost (GravityWells.tsx; DECK-0010 §8.12). */}
+      <GravityWells axes={axes} />
       <Flares axes={axes} />
       {/* Each seed's bloom, grown here from its DNA and the blocks since it was planted (DECK-0008). */}
       <WorldSeeds axes={axes} />
@@ -985,7 +1010,7 @@ export function Rig(): JSX.Element {
     let held: { id: number; x: number; y: number } | null = null
     const down = (e: PointerEvent): void => {
       // The same pointer down again means its release was missed: a new drag.
-      if (held && e.pointerId !== held.id) { held = null; return }
+      if (held && e.pointerId !== held.id) { walkLookPointerDone(held.id); held = null; return }
       if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && e.button !== 0)) return
       held = { id: e.pointerId, x: e.clientX, y: e.clientY }
     }
@@ -993,12 +1018,13 @@ export function Rig(): JSX.Element {
       if (!held || e.pointerId !== held.id) return
       // A release this listener never heard (the button let go off the page)
       // must not leave a bare mouse turning the view.
-      if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && (e.buttons & 1) === 0)) { held = null; return }
-      walkLookBy(e.clientX - held.x, e.clientY - held.y)
+      if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && (e.buttons & 1) === 0)) { walkLookPointerDone(held.id); held = null; return }
+      // One finger turns at a time: a finger holding a TERRAIN button and dragging may be turning too (terrain/holdLook.ts).
+      walkLookByPointer(held.id, e.clientX - held.x, e.clientY - held.y)
       held.x = e.clientX
       held.y = e.clientY
     }
-    const up = (e: PointerEvent): void => { if (held && e.pointerId === held.id) held = null }
+    const up = (e: PointerEvent): void => { if (held && e.pointerId === held.id) { walkLookPointerDone(held.id); held = null } }
     surface.addEventListener('pointerdown', down)
     // On the document, as OrbitControls listens: the drag keeps turning when
     // it passes over the HUD, until the pointer lifts. In the capture phase,
@@ -1034,6 +1060,8 @@ export function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
+    // The camera as the rig left it, before a gravity well's turn of it (wellRoll.ts).
+    unrollCamera(state.camera)
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
     // to where you are go in over the next frames, not in one. The same tick
@@ -1599,6 +1627,8 @@ export function Rig(): JSX.Element {
     viewRig.pivot(c.object.position, c.target, smooth.current, !c.autoRotate)
     dollyEase.mark(c.object.position.distanceTo(c.target))
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
+    // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
+    rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
   })
 
   return (

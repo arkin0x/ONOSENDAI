@@ -53,7 +53,7 @@ import {
 import { airRefusal, cellInReach, headNow, lookGone, lookingBack, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
 import { AIM_COLORS, aimAt, sceneDraws, sharedKeys } from '../store/terrainShare'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
@@ -74,7 +74,9 @@ import { TapOccluder } from './TapOccluder'
 import { tapClaimNearer } from './TapTarget'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
+import { SwarmFx } from './SwarmFx'
 import { SmashKick } from './SmashKick'
+import { LaunchKick } from './LaunchKick'
 import { SmashPreview } from './SmashPreview'
 import { pickToy } from './toySpots'
 import { usePrizePick } from '../store/usePrizePick'
@@ -84,6 +86,7 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { ChunkFarCubes } from './ChunkFarCubes'
+import { setNebulaFrontTargets } from './nebulaDraw'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
 import { isQuarry, placeable } from '../lib/terrain/terrainDb'
@@ -330,6 +333,9 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   // No look centre once the field is gone from the scene: the chunks held for it go (one sync, only if there was one;
   // none waits on a timer, which would land on whatever field is there by then).
   useEffect(() => () => { lookGone(resetLook()) }, [])
+  // The chunks of blocks drawn, for a nebula to lie over (nebulaDraw setNebulaFrontTargets): none once they go.
+  const nebulaOwner = useRef({})
+  useEffect(() => { const o = nebulaOwner.current; return () => setNebulaFrontTargets(o, 0) }, [])
   useEffect(() => () => {
     for (const ms of meshes.current.values()) for (const m of ms) m.geometry.dispose()
     meshes.current.clear()
@@ -357,6 +363,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const zoom = drawnScale()
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
+    setNebulaFrontTargets(nebulaOwner.current, show ? meshes.current.size : 0)
     if (!s || !show) {
       if ((lookCentre(cs.plane) || lookPending()) && noteLook(null, headNow(), cs.plane, performance.now())) lookMoved()
       lookTold.current.target = null
@@ -776,6 +783,8 @@ const pressAir: AirScratch = { cell: [0, 0, 0], eye: [0, 0, 0] }
 const aheadCell: Cell = [0, 0, 0]
 /** The eye in the field's cells, for the body MAIN's placing never aims into (store/mainPlace.ts bodyNow). */
 const eyeNow: [number, number, number] = [0, 0, 0]
+/** Where the cross looks, unit, in the field's frame (terrainCursor `look`). */
+const lookNow: [number, number, number] = [0, 0, 1]
 const followCell: Cell = [0, 0, 0]
 
 /**
@@ -858,7 +867,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
     const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
     f.visible = on
-    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; useAirPlace.getState().setGhost('off'); return }
+    // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
+    if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
     fieldMatrix(s, axes, drawnScale(), f.matrix)
     f.matrixWorldNeedsUpdate = true
     // The cross, the mouse or a tap, cast into the blocks: in the field's frame, where a cell d is centred on d + 0.5.
@@ -885,6 +895,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     terrainCursor.ahead = airCellInto(aheadCell, from.x - 0.5, from.y - 0.5, from.z - 0.5, toward.x, toward.y, toward.z, airDistance) ? aheadCell : null
     eyeNow[0] = from.x - 0.5; eyeNow[1] = from.y - 0.5; eyeNow[2] = from.z - 0.5
     terrainCursor.eye = eyeNow
+    const lookLen = Math.hypot(toward.x, toward.y, toward.z) || 1
+    lookNow[0] = toward.x / lookLen; lookNow[1] = toward.y / lookLen; lookNow[2] = toward.z / lookLen
+    terrainCursor.look = lookNow
     const act = terrainInput.action
     const now = performance.now()
     if (act) {
@@ -912,16 +925,18 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       looked.current = now
       hidden.current = shardInFront(airDistance)
     } else if (!terrainCursor.hit && !terrainCursor.air) hidden.current = false
-    const hit = hidden.current ? null : terrainCursor.hit
+    // Over a prize toy the cross points at the toy, not the block behind it: no cell outlined, no ghost (a tap takes it).
+    const onToy = pickToy(from, toward) !== null
+    const hit = hidden.current || onToy ? null : terrainCursor.hit
     // The ghost: where PLACE would put the block in open air, dim red where it cannot go.
-    const air = hidden.current ? null : terrainCursor.air
+    const air = hidden.current || onToy ? null : terrainCursor.air
     gg.visible = !!air
     if (air) {
       gg.position.set(air.cell[0] + 0.5, air.cell[1] + 0.5, air.cell[2] + 0.5)
       // Asked again only when the cell, the eye's cell, where you stand or the blocks change (or every GHOST_RECHECK_MS).
       const g = ghostSeen.current
       const ex = Math.floor(air.eye![0] + 0.5), ey = Math.floor(air.eye![1] + 0.5), ez = Math.floor(air.eye![2] + 0.5)
-      const head = cs.walking ? cs.cursor : cs.position
+      const head = ownStand(cs)
       if (air.cell[0] !== g.cx || air.cell[1] !== g.cy || air.cell[2] !== g.cz || ex !== g.ex || ey !== g.ey || ez !== g.ez || head !== g.head || s.version !== g.version || now - g.at >= GHOST_RECHECK_MS) {
         g.cx = air.cell[0]; g.cy = air.cell[1]; g.cz = air.cell[2]; g.ex = ex; g.ey = ey; g.ez = ez; g.head = head; g.version = s.version; g.at = now
         g.bad = airRefusal(s, air) !== null
@@ -941,7 +956,7 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     } else {
       // Switched off where a ghost would stand (no block at the cross, one in hand): none drawn, and the stepper shows
       // its off state there, so a tap on it turns air placing back on (store/airSwitch.ts).
-      useAirPlace.getState().setGhost(!terrainCursor.hit && !hidden.current && !airPlacing() && heldPlaceable() !== null ? 'hidden' : 'off')
+      useAirPlace.getState().setGhost(!terrainCursor.hit && !hidden.current && !onToy && !airPlacing() && heldPlaceable() !== null ? 'hidden' : 'off')
     }
     o.visible = !!hit
     if (hit) {
@@ -1024,7 +1039,9 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
       <StarredChunkMarks axes={axes} />
       <SmashFx axes={axes} />
       <QuarryFx axes={axes} />
+      <SwarmFx axes={axes} />
       <SmashKick />
+      <LaunchKick />
       {/* What the blocks hide takes no tap, in every mode; in TERRAIN a tap on them mines (TapOccluder.tsx). */}
       <TapOccluder distance={(r) => (swallowed() ? 0 : blockOcclusion(terrainSession, axes, r))} claims={terrainClaims} />
     </>

@@ -20,8 +20,9 @@
  *   inventory bag modal").
  * - The prize strip's TAKE ALL (K) and the RECORD strip's RECORD and
  *   BACK (T), in the hint's slot. RECORD is its button only, the mouse
- *   freed. SMASH is held on R (owner, 2026-12-12: "Remap R to smash"); F is
- *   down, and its quick double press gravity (lib/walkKeys.ts).
+ *   freed. SMASH is held on F (owner, 2026-12-15: "F should be smash. C should
+ *   be down. R - unmapped."; it was R's from 2026-12-12); C is down, and its quick double press gravity
+ *   (hooks/useKeyboard.ts walkKeyDown).
  * - T or Esc goes back to the mode you came from (to the blueprint tool
  *   while recording one); the mode button goes on round the ring.
  *
@@ -30,24 +31,38 @@
  * key hints, the shared ✕, colons in copy.
  */
 
+import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
+import { HeldLaunchPanel } from './HeldLaunchPanel'
+import { SwarmTuningPanel } from './SwarmTuningPanel'
+import { SwarmProfileChips } from './SwarmProfileChips'
+import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
+import { useSwarm } from '../store/useSwarm'
+import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
+import { HeldGenesis, genesisInHand } from './HeldGenesis'
+import { DIP_MS, useThrottledBump } from './heldDip'
+import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
 import compilerHead from '../assets/compiler-head.png'
-import { SURVEY_WAITS, cardChunkHere, developOffered, headNow, offsetOf, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
+import podIcon from '../assets/swarm-pod.png'
+import auroraIcon from '../assets/aurora.png'
+import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { terrainCursor } from '../scene/TerrainLayer'
+import { crossToy } from '../scene/toySpots'
 import { DEVELOP_HOLD_MS, SURVEY_HOLD_MS, cancelSurveyHold, flashSurvey, startSurveyHold, switchSurveyHold, useSurveyHold } from './surveyHold'
+import { forgetHoldLooks, holdLook, holdLookHeld, holdLookLooking, holdLooks, type HoldLookPress } from './holdLook'
 import { HoldRing } from './HoldRing'
 import { virtualCursorOn } from '../hooks/virtualCursor'
-import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, watchMouseFree } from '../hooks/useMouseLock'
+import { claimMouseLock, closeAndRecapture, escFreedMouse, LOCKED_HINT, lockWanted, mouseLocked, recapture, useMouseLock, watchMouseFree } from '../hooks/useMouseLock'
 import { escapeTop, topEscape, useEscape } from '../hooks/useEscape'
 import { isShardOfferKey } from '../hud/shardOffer'
-import { openOfferByKey } from '../hud/ShardOfferChip'
+import { openOfferedByKey } from '../hud/blueprintUnlockKey'
 import { leaveTerrain } from '../store/padMode'
 import { customModesApply } from '../store/modeOrder'
 import { useTutorial } from '../store/useTutorial'
@@ -65,7 +80,8 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { COMPILER_ID, QUARRY_ID, isCompiler, isQuarry } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
+import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -102,6 +118,7 @@ import { closeSavedChunks, toggleSavedChunks, useSavedChunksUi } from './savedCh
 import { TerrainDock } from './TerrainDock'
 import { HotbarSlots, tapSlot } from './Hotbar'
 import { mainPlacing } from '../store/mainPlace'
+import { useNudge } from '../store/nudge'
 import { HudLine } from './HudLine'
 import { BagShards } from './BagShards'
 import { BagCodex } from './BagCodex'
@@ -146,6 +163,7 @@ export function surveyTarget(): string | null {
  * the world and never blooms. It sways while a walk is under way and dips
  * when a block is mined or placed. Hidden with an empty slot or none left.
  * A glowing block glows in hand, and tints the screen's edges (HeldGlow.tsx).
+ * The Genesis shard's cube is drawn as the placed block is instead (HeldGenesis.tsx).
  */
 export function HeldBlock(): JSX.Element | null {
   const inv = useTerrain((s) => s.inventory)
@@ -158,6 +176,9 @@ export function HeldBlock(): JSX.Element | null {
   const dip = useThrottledBump(inv.counts, DIP_MS)
   const glow = useHeldGlow(k ? k.id : null)
   if (!k) return null
+  // The Genesis shard: its gold strips reflect the sky, which a picture cannot, so its canvas draws it as the placed
+  // block is (HeldGenesis.tsx, mounted by TerrainView while you own one); here only its glow.
+  if (k.index === GOLD_TILE) return <>{glow && <HeldVignette look={glow} />}{glow && <HeldHalo look={glow} />}</>
   const face = (f: number): CSSProperties => ({ backgroundColor: k.color, backgroundImage: `url(${tileUrl(k, f)})` })
   return (
     <>
@@ -191,7 +212,8 @@ export const WHEEL_STEP = 40
  * else hears it here. While the ghost block shows (no block in reach, one in
  * hand, air placing on: lib/terrain/airPlace.ts, store/airSwitch.ts), the
  * wheel sets how far along the look it stands instead: up farther, down
- * nearer, a block a notch. Returns what stops it.
+ * nearer, a block a notch. While LAUNCH is held, it picks the swarm pod's
+ * profile: up SCATTER, down FOCUS (owner, 2026-12-18). Returns what stops it.
  */
 export function terrainWheel(on: EventTarget): () => void {
   let acc = 0
@@ -207,6 +229,12 @@ export function terrainWheel(on: EventTarget): () => void {
     const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1)
     // A mouse's notch is one slot, however many pixels it says; a trackpad's small deltas add up to one.
     acc = Math.abs(d) >= WHEEL_STEP ? Math.sign(d) * WHEEL_STEP : acc + d
+    // LAUNCH held: up picks SCATTER, down picks FOCUS (terrain/SwarmProfileChips.tsx), never the slot (which would end
+    // it). A pick, not a toggle, so a trackpad's momentum running on lands where it points, never on a random one.
+    if (useSwarm.getState().phase !== 'idle') {
+      if (Math.abs(acc) >= WHEEL_STEP) { useSwarmProfile.getState().choose(acc < 0 ? 'scatter' : 'focus'); acc = 0 }
+      return
+    }
     // The ghost at arm's length showing: the wheel moves it along the look. Air placing switched off (store/airSwitch.ts,
     // ghost 'hidden'), it never touches the distance: it picks slots, as it does when the look meets a block.
     const air = useAirPlace.getState()
@@ -225,28 +253,8 @@ export function terrainWheel(on: EventTarget): () => void {
   return () => on.removeEventListener('wheel', wheel)
 }
 
-/** The carried block's dip, ms (styles.css terrain-held-dip). */
-export const DIP_MS = 220
-
-/**
- * A number that goes up each time `value` changes, at most once each `ms`
- * (a change sooner is let pass): so an animation started on it plays out
- * whole, even under a stream of changes.
- */
-export function useThrottledBump<T>(value: T, ms: number): number {
-  const was = useRef(value)
-  const at = useRef(-Infinity)
-  const [n, setN] = useState(0)
-  useEffect(() => {
-    if (was.current === value) return
-    was.current = value
-    const t = performance.now()
-    if (t - at.current < ms) return
-    at.current = t
-    setN((v) => v + 1)
-  }, [value, ms])
-  return n
-}
+// The carried block's dip and its throttle, in a module of their own so HeldGenesis.tsx shares them without importing this file.
+export { DIP_MS, useThrottledBump } from './heldDip'
 
 /** A count's bump, ms (styles.css terrain-count-bump). */
 const BUMP_MS = 280
@@ -361,7 +369,12 @@ function BagResources(): JSX.Element {
   const flareBlocks = heldFlareBlocks(inv)
   const me = useCyberspace((s) => s.identity.pubkey)
   const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
-  const tools = compiler || charges || flareBlocks.length > 0
+  const pod = ownsPodOf(inv)
+  // The Aurora's tile once any are held (store/useAuroras.ts): those in the bag, the ones standing in a room not counted.
+  useAuroras((st) => st.version)
+  const auroraHeld = aurorasHeld(inv)
+  const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
+  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0
   return (
     <>
       {tools && (
@@ -380,6 +393,20 @@ function BagResources(): JSX.Element {
                 <Chamfer size={64}><img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Quarry Charge</span>
                 <span className="terrain-kind__count">{inv.charges}</span>
+              </button>
+            )}
+            {pod && (
+              <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">Swarm Pod</span>
+                <span className="terrain-kind__count">{missilesHeld(inv)}</span>
+              </button>
+            )}
+            {auroraHeld > 0 && (
+              <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">Aurora</span>
+                <span className="terrain-kind__count">{auroraFree}</span>
               </button>
             )}
             {flareBlocks.map((block) => {
@@ -655,7 +682,17 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const charge = useTerrain((s) => isQuarry(s.inventory.hotbar[s.inventory.slot]))
   const owns = useTerrain((s) => !!s.inventory.compiler)
   const ownsCharges = useTerrain((s) => s.inventory.charges !== undefined)
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{!charge && !compiler && <HeldBlock />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  const pod = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
+  const ownsPod = useTerrain((s) => ownsPodOf(s.inventory))
+  // The Genesis shard in hand (HeldGenesis.tsx): mounted from the first time you own one this visit, only hidden for
+  // another slot (or the last one placed), so its canvas is not made again on every pass of the wheel; it lets its
+  // canvas go after a while hidden (scene/canvasKeep.ts). After HeldBlock, which draws its glow (the halo and the
+  // edges' tint, added light): drawn before the block, the halo stays behind it, as with the carried cube.
+  const ownsNow = useTerrain((s) => (s.inventory.counts[GOLD_BLOCK_ID] ?? 0) > 0)
+  const [ownsGenesis, setOwnsGenesis] = useState(ownsNow)
+  useEffect(() => { if (ownsNow) setOwnsGenesis(true) }, [ownsNow])
+  const genesis = useTerrain((s) => genesisInHand(s.inventory))
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -703,14 +740,47 @@ export function terrainMouseLock(): () => void {
 }
 
 /**
+ * Whether a click with the mouse captured would take a block: one under the cross, in reach (the reach a click's mine
+ * asks, store/useTerrain.ts mine).
+ */
+export function blockToTake(): boolean {
+  const s = terrainSession
+  const hit = terrainCursor.hit
+  return !!s && !!hit && cellInReach(s, hit.cell)
+}
+
+/**
+ * Whether the left button held now is LAUNCH (owner, 2026-12-17: "holding left mouse button should act like F to
+ * activate the launch"): the mouse captured, the swarm pod the chosen slot, no block under the cross to take, no prize
+ * toy there (the click picks it: scene/toySpots.ts crossToy, the press's own pick), and no modifier held. Otherwise the click does
+ * what it always has.
+ */
+export function clickLaunches(e: Pick<MouseEvent, 'button' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
+  if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return false
+  return podInHand() && !blockToTake() && crossToy() === null
+}
+
+/**
  * The scene's pointer in TERRAIN, heard on `on` (the window, in capture)
  * alongside WALK's, which still looks on a drag: a tap or a click mines at
  * the point, the mouse's second button places, the mouse resting aims the
- * cursor (owner: "Tap to mine, place with a button"). A tap never folds the
- * controls here (usePad takeSceneTaps). Returns what stops it.
+ * cursor (owner: "Tap to mine, place with a button"). With the mouse captured
+ * and the swarm pod in hand, the left button held with no block to take is
+ * LAUNCH, as F is (clickLaunches): let go, or the mouse let go of, and it
+ * ends, as F's let-go does. A tap never folds the controls here (usePad
+ * takeSceneTaps). Returns what stops it.
  */
 export function terrainPointer(on: EventTarget): () => void {
   let press: { id: number; x: number; y: number; moved: number; t: number; canvas: HTMLCanvasElement } | null = null
+  /**
+   * The left button holding LAUNCH (clickLaunches), until it is let go of, or the launch ends some other way (F let
+   * go, another slot chosen, the window left): then a later release of the button ends nothing someone else started.
+   */
+  let launching = false
+  const stopLaunch = (): void => { if (!launching) return; launching = false; cancelSmashHold() }
+  const unwatch = useSwarm.subscribe((st) => { if (st.phase === 'idle') launching = false })
+  /** The left button up in a mouse event (`buttons`, which a release of either button, or a move, carries). */
+  const leftUp = (e: PointerEvent): boolean => e.pointerType === 'mouse' && ((e.buttons ?? 0) & 1) === 0
   const ndc = (c: HTMLCanvasElement, x: number, y: number): { x: number; y: number } => {
     const r = c.getBoundingClientRect()
     return { x: ((x - r.left) / r.width) * 2 - 1, y: -(((y - r.top) / r.height) * 2 - 1) }
@@ -739,6 +809,16 @@ export function terrainPointer(on: EventTarget): () => void {
     if (mainPlacing()) { terrainInput.swallowTap = true; return }
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
     if (e.pointerType === 'mouse' && mouseLocked()) {
+      // The swarm pod in hand and no block to take: held, the left button is F (smashRun.ts holdSmash: LAUNCH).
+      // Not a tap: nothing under the cross opens (a shard's card) as it fires.
+      // Its own only if it started one (not one F already holds).
+      if (clickLaunches(e)) {
+        terrainInput.swallowTap = true
+        const was = useSwarm.getState().phase
+        holdSmash()
+        launching = was === 'idle' && useSwarm.getState().phase !== 'idle'
+        return
+      }
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
       else if (e.button === 2) terrainInput.action = { kind: 'place', at: null }
       return
@@ -752,6 +832,9 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
+    // The left button let go while the other is still down: no pointerup for it (one comes only for the last button),
+    // only this move without it. LAUNCH ends.
+    if (launching && leftUp(e)) stopLaunch()
     // Captured, the mouse looks (hooks/useMouseLock.ts, as a drag does in WALK), and the cross aims.
     if (e.pointerType === 'mouse' && mouseLocked()) { terrainInput.hover = null; return }
     const c = onScene(e)
@@ -762,11 +845,18 @@ export function terrainPointer(on: EventTarget): () => void {
   }
   const up = (ev: Event): void => {
     const e = ev as PointerEvent
+    // Let go anywhere (on the scene or not): LAUNCH ends, as F's let-go ends it; also when this release is another
+    // button's, the left one let go before it (`buttons` no longer has it).
+    if (launching && leftUp(e)) { stopLaunch(); if (e.button === 0) return }
     const p = press
     if (!p || p.id !== e.pointerId) return
     if (p.moved <= TAP_SLOP && performance.now() - p.t < LONG_MS && !mainPlacing()) terrainInput.action = { kind: 'mine', at: ndc(p.canvas, p.x, p.y) }
     end()
   }
+  const cancel = (): void => { stopLaunch(); end() }
+  // The mouse let go of (Esc, another window): LAUNCH ends with it. Heard through useMouseLock's own record of the
+  // capture (hooks/useMouseLock.ts), which alone listens to the browser for it.
+  const unwatchLock = useMouseLock.subscribe((st, was) => { if (was.locked && !st.locked) stopLaunch() })
   const menu = (e: Event): void => { if (onScene(e)) e.preventDefault() }
   // The wheel's press starts the browser's autoscroll on mousedown: stopped there.
   const mid = (ev: Event): void => { if ((ev as MouseEvent).button === 1 && onScene(ev)) ev.preventDefault() }
@@ -775,10 +865,13 @@ export function terrainPointer(on: EventTarget): () => void {
   on.addEventListener('pointerdown', down, true)
   on.addEventListener('pointermove', move, true)
   on.addEventListener('pointerup', up, true)
-  on.addEventListener('pointercancel', end, true)
+  on.addEventListener('pointercancel', cancel, true)
   on.addEventListener('contextmenu', menu, true)
   return () => {
     end()
+    stopLaunch()
+    unwatch()
+    unwatchLock()
     // Leaving TERRAIN never leaves a press swallowed.
     terrainInput.swallowTap = false
     on.removeEventListener('mousedown', mid, true)
@@ -786,7 +879,7 @@ export function terrainPointer(on: EventTarget): () => void {
     on.removeEventListener('pointerdown', down, true)
     on.removeEventListener('pointermove', move, true)
     on.removeEventListener('pointerup', up, true)
-    on.removeEventListener('pointercancel', end, true)
+    on.removeEventListener('pointercancel', cancel, true)
     on.removeEventListener('contextmenu', menu, true)
   }
 }
@@ -895,6 +988,49 @@ export function fingerZone(x: number, y: number, survey: Box4, develop: Box4 | n
   return x >= survey.left - slop && x <= survey.right + slop && y >= survey.top - slop && y <= survey.bottom + slop ? 'survey' : 'off'
 }
 
+/** The last move's zone (surveyZone), kept for the other listener that hears the same move. */
+let zoneOf: { e: object; zone: 'survey' | 'develop' | 'off' | null } | null = null
+
+/**
+ * Where a finger at this move (`e`) is over SURVEY (`surveyEl`) and DEVELOP,
+ * as fingerZone reads it for the hold as it is now; null while no hold
+ * DEVELOP is offered on runs (only such a hold is followed past SURVEY's
+ * box). Worked out once per move: followFinger and surveyFinger both ask.
+ */
+export function surveyZone(e: { clientX: number; clientY: number }, surveyEl: HTMLElement): 'survey' | 'develop' | 'off' | null {
+  if (zoneOf?.e === e) return zoneOf.zone
+  const st = useSurveyHold.getState()
+  let zone: 'survey' | 'develop' | 'off' | null = null
+  if (st.since !== null && st.offer) {
+    const dev = typeof document !== 'undefined' ? document.querySelector<HTMLElement>('.terrain-act--develop') : null
+    zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null, st.mode)
+  }
+  zoneOf = { e, zone }
+  return zone
+}
+
+/**
+ * The finger that pressed SURVEY (or CARD) drags to look until it lifts
+ * (holdLook.ts; owner, 2026-12-17). Its lift ends the hold as SURVEY's own
+ * lift does, and a cancel as SURVEY's cancel. While DEVELOP is offered, a
+ * finger that has not begun to look chooses in their column as ever: sliding
+ * up and down switches between them (followFinger), turning nothing. Once it
+ * has left the column and looks, it only looks, and the hold stays the one it
+ * was (owner: "I'm still counted as holding that button"). A CARD press whose
+ * finger dragged past HOLD_LOOK_DRAG_PX opens no card as it lifts
+ * (lookedCard): it was a drag, not a tap; a sloppy tap still opens it.
+ * Called before the press starts its hold, so a missed lift's hold ends first.
+ * A mouse is left alone.
+ */
+export function surveyFinger(press: HoldLookPress, surveyEl: HTMLElement): boolean {
+  return holdLook(press, surveyEl, {
+    up: () => { stopFinger(); if (!releaseCard()) cancelSurveyHold() },
+    cancel: () => { stopFinger(); abandonCard(); cancelSurveyHold() },
+    choosing: (e) => { const z = surveyZone(e, surveyEl); return z === 'survey' || z === 'develop' },
+    looked: lookedCard,
+  })
+}
+
 /** The finger that pressed SURVEY, followed over the whole window while DEVELOP is offered (followFinger), or null. */
 let finger: { id: number; stop: () => void } | null = null
 
@@ -913,17 +1049,17 @@ export function stopFinger(): void {
  * unless complete), and a tap on CARD opens the card as ever. `surveyEl` is
  * SURVEY's button; DEVELOP's is found by its class while it shows.
  */
-export function followFinger(id: number, surveyEl: HTMLElement): void {
+export function followFinger(id: number, surveyEl: HTMLElement, keep: boolean = false): void {
   stopFinger()
   const move = (ev: Event): void => {
     const e = ev as PointerEvent
     if (e.pointerId !== id) return
-    const st = useSurveyHold.getState()
-    // Only a hold DEVELOP is offered on is followed past SURVEY's box: without it, SURVEY's own leave cancels, as ever.
-    if (st.since === null || !st.offer) return
-    const dev = document.querySelector<HTMLElement>('.terrain-act--develop')
-    const zone = fingerZone(e.clientX, e.clientY, surveyEl.getBoundingClientRect(), dev ? dev.getBoundingClientRect() : null, st.mode)
-    if (zone === 'off') { stopFinger(); abandonCard(); cancelSurveyHold(); return }
+    const zone = surveyZone(e, surveyEl)
+    if (zone === null) return
+    // A finger (`keep`, holdLook.ts) that has begun to look only looks: the hold stays the one it was, wherever it goes.
+    if (keep && holdLookLooking(id)) return
+    // Off both: a mouse cancels; a finger holds on, and looks from here, until it lifts.
+    if (zone === 'off') { if (keep) return; stopFinger(); abandonCard(); cancelSurveyHold(); return }
     switchSurveyHold(zone)
   }
   const up = (ev: Event): void => {
@@ -959,7 +1095,7 @@ export function followFinger(id: number, surveyEl: HTMLElement): void {
  * hold for that chunk, ring, glow and all, so surveying onward from your own
  * ground still works; let go before the end and nothing is surveyed.
  */
-let cardPress: { timer: ReturnType<typeof setTimeout> | null; surveying: boolean } | null = null
+let cardPress: { timer: ReturnType<typeof setTimeout> | null; surveying: boolean; looked?: boolean } | null = null
 
 /** CARD pressed (the button, or G). */
 export function pressCard(now: number = performance.now()): void {
@@ -984,12 +1120,19 @@ export function releaseCard(): boolean {
   cardPress = null
   if (press.timer !== null) clearTimeout(press.timer)
   if (press.surveying) { cancelSurveyHold(); return true }
+  // The finger dragged to look (surveyFinger): no tap, no card.
+  if (press.looked) return true
   const key = cardChunkHere()
   if (key) openSurveyCard(key)
   return true
 }
 
-/** A finger sliding off CARD, a lost focus or the fold: nothing opens and a survey hold it started is cancelled. */
+/** The finger on CARD has turned the view: its lift opens no card; held on, it still becomes SURVEY's hold. */
+export function lookedCard(): void {
+  if (cardPress) cardPress.looked = true
+}
+
+/** A finger sliding off CARD (with a mouse), a lost focus or the fold: nothing opens and a survey hold it started is cancelled. */
 export function abandonCard(): void {
   const press = cardPress
   if (!press) return
@@ -1024,9 +1167,9 @@ useCyberspace.subscribe(() => {
 
 /**
  * TERRAIN's keys that act on the blocks where you stand: in MAIN's history each comes back to the latest instead
- * (store/mainHistory.ts). R is SMASH (owner, 2026-12-12), and comes back as the SMASH button does.
+ * (store/mainHistory.ts). F is SMASH (owner, 2026-12-15), and comes back as the SMASH button does.
  */
-const HISTORY_BACK_CODES = new Set(['KeyR', 'KeyG', 'KeyQ', 'KeyE'])
+const HISTORY_BACK_CODES = new Set(['KeyF', 'KeyG', 'KeyQ', 'KeyE'])
 
 /**
  * TERRAIN's own keys, heard on `on` (the window, in capture) ahead of the rest:
@@ -1092,9 +1235,11 @@ export function terrainKeys(on: EventTarget): () => void {
     // Y (hud/shardOffer.ts SHARD_OFFER_CODE): the shard a click offered opens, with the mouse captured too, where the
     // OPEN chip cannot be clicked (hud/ShardOfferChip.tsx openOfferByKey). Nothing offered, or under a card, it is left alone.
     // Past the tour only: on the teaching list Y is still WALK's (store/padMode.ts MODE_HOTKEYS).
-    if (isShardOfferKey(e.code) && customModesApply() && openOfferByKey(e.repeat)) { take(); return }
+    // With no shard offered and a NEW BLUEPRINT chip up, that blueprint opens in the bag (hud/BlueprintUnlockChip.tsx
+    // openOfferedByKey: the shard first).
+    if (isShardOfferKey(e.code) && customModesApply() && openOfferedByKey(e.repeat)) { take(); return }
     if (st.sheet) return
-    // Looking back along your chain from MAIN (store/mainHistory.ts): R (SMASH), G (SURVEY), Q and E come back to the
+    // Looking back along your chain from MAIN (store/mainHistory.ts): F (SMASH), G (SURVEY), Q and E come back to the
     // latest, and only that. The next press acts, at your head. G with the survey card open is the card's (it closes,
     // below), never a way back.
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
@@ -1126,11 +1271,13 @@ export function terrainKeys(on: EventTarget): () => void {
     }
     // G held where DEVELOP is offered: Shift switches the hold to DEVELOP while it is down (the finger's slide up), and back on its release.
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && useSurveyHold.getState().since !== null && useSurveyHold.getState().offer && !useTutorial.getState().active) { take(); if (!e.repeat) switchSurveyHold('develop'); return }
-    // R held is SMASH, as F was (owner, 2026-12-12: "Remap R to smash"); F is WALK's down (lib/walkKeys.ts). RECORD is
-    // its button only.
-    if (e.code === 'KeyR') { take(); if (!e.repeat) holdSmash(); return }
+    // F held is SMASH (owner, 2026-12-15: "F should be smash"; R's from 2026-12-12, and R is nothing now); C is WALK's
+    // down (hooks/useKeyboard.ts). On the tour's TERRAIN steps too: SMASH has one key. RECORD is its button only.
+    if (e.code === 'KeyF') { take(); if (!e.repeat) holdSmash(); return }
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
-    if (e.code === 'KeyE') { take(); if (!e.repeat) terrainInput.action = { kind: 'place', at: null } }
+    // With NUDGE open over the cards, E only zooms (owner, 2026-12-15: "if the nudge panel is open, E should only reduce
+    // zoom, not activate PLACE"), and MAIN stays at 2^0: nothing is placed or sent (hud/PlaceNudge.tsx).
+    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null } }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
@@ -1141,7 +1288,7 @@ export function terrainKeys(on: EventTarget): () => void {
       if (code === 'Space') spaceHeld = false
       if (code === 'KeyG') { gHeld = false; gQuiet = false; abandonCard(); cancelSurveyHold() }
       if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-      if (code === 'KeyR') cancelSmashHold()
+      if (code === 'KeyF') cancelSmashHold()
       return
     }
     if (code === 'Space') spaceHeld = false
@@ -1153,9 +1300,10 @@ export function terrainKeys(on: EventTarget): () => void {
       if (!quiet && !releaseCard()) cancelSurveyHold()
     }
     if (code === 'ShiftLeft' || code === 'ShiftRight') switchSurveyHold('survey')
-    if (code === 'KeyR') cancelSmashHold()
+    if (code === 'KeyF') cancelSmashHold()
   }
-  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold() }
+  // The holds end, and the fingers on their buttons are forgotten (holdLook.ts): no lift may come back to this window.
+  const blur = (): void => { gHeld = false; gQuiet = false; spaceHeld = false; stopFinger(); abandonCard(); cancelSurveyHold(); cancelSmashHold(); forgetHoldLooks() }
   on.addEventListener('keydown', down, true)
   on.addEventListener('keyup', up, true)
   const win = typeof window !== 'undefined' ? window : null
@@ -1199,6 +1347,10 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   const smashing = useSmashHold((s) => s.since !== null)
   const smashMs = useSmashHold((s) => s.ms)
   const bare = useTerrain((s) => !isCompiler(s.inventory.hotbar[s.inventory.slot]))
+  // The swarm pod in hand: SMASH reads LAUNCH (store/useSwarm.ts), its bar the spin-up, full while firing.
+  const launching = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
+  const launchPhase = useSwarm((s) => s.phase)
+  const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const compiling = useCompiling()
   const here = usePrizesHere()
   const capturing = useBlueprintTool((s) => s.capturing)
@@ -1238,6 +1390,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <HoldRing />
         {/* What a smash at the cross would do, just over the ring's place, or beside it on a screen on its side (it stays put whether a ring is up or not). */}
         <SmashPreviewLabel />
+        <SwarmTuningPanel />
+        <SwarmProfileChips />
         {/* A smash that would waste recipe materials without compiling asks first (lib/blueprint/smashConfirm.ts). */}
         <SmashConfirm />
 
@@ -1269,25 +1423,30 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
           <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>
             <button
-              className={`terrain-act terrain-act--smash${smashing ? ' is-holding' : ''}${bare ? ' is-bare' : ''}`}
+              className={`terrain-act terrain-act--smash${smashing || (launching && launchPhase !== 'idle') ? ' is-holding' : ''}${bare && !launching ? ' is-bare' : ''}${launching ? ' is-launch' : ''}${launching && launchPhase === 'firing' ? ' is-firing' : ''}${launching && missilesLeft <= 0 ? ' is-out' : ''}`}
               aria-hidden={offering || undefined}
+              aria-disabled={(launching && missilesLeft <= 0) || undefined}
               tabIndex={offering ? -1 : undefined}
-              style={{ ['--hold-ms' as string]: `${smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
+              style={{ ['--hold-ms' as string]: `${launching ? LAUNCH_SPINUP_MS : smashMs || (bare ? BARE_HOLD_MS : COMPILER_HOLD_MS)}ms` }}
               {...noCallout}
               onPointerDown={(e) => {
                 e.preventDefault(); e.stopPropagation()
-                try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+                // A mouse lets go of the implicit capture, so sliding off cancels. A finger keeps the button till it
+                // lifts, turning the view as it drags (holdLook.ts); LAUNCH, SMASH's own hold, the same.
+                if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
                 // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                 if (backToLatest()) return
+                // Followed before the hold starts, so a missed lift's hold ends first (holdLook.ts).
+                holdLook(e, e.currentTarget, { up: cancelSmashHold })
                 holdSmash()
               }}
               onPointerUp={cancelSmashHold}
-              onPointerLeave={cancelSmashHold}
+              onPointerLeave={(e) => { if (!holdLookHeld(e.pointerId)) cancelSmashHold() }}
               onPointerCancel={cancelSmashHold}
-              title={bare ? 'Smash with bare hands (hold R)' : 'Smash with the Compiler (hold R)'}
-              aria-label="Hold to smash (hold R)"
+              title={launching ? 'Launch (hold F)' : bare ? 'Smash with bare hands (hold F)' : 'Smash with the Compiler (hold F)'}
+              aria-label={launching ? 'Hold to launch (hold F)' : 'Hold to smash (hold F)'}
             >
-              {bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}<Key>R</Key>
+              {launching ? <><Rocket size={15} strokeWidth={2.25} aria-hidden data-icon="launch" />LAUNCH</> : <>{bare ? <HandFist size={15} strokeWidth={2.25} aria-hidden data-icon="fist" /> : <Hammer size={15} strokeWidth={2.25} aria-hidden data-icon="hammer" />}{smashing ? 'Smashing' : 'SMASH'}</>}<Key>F</Key>
               <span className="terrain-act__bar" aria-hidden />
             </button>
             {/* DEVELOP, risen out of SURVEY into SMASH's place while a hold it is offered on runs (owner, 2026-11-28): the
@@ -1327,18 +1486,21 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
                 {...noCallout}
                 onPointerDown={(e) => {
                   e.preventDefault(); e.stopPropagation()
-                  // Let go of the implicit capture, so a finger sliding off the button leaves it and cancels.
-                  try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
+                  // A mouse lets go of the implicit capture, so sliding off the button leaves it and cancels. A finger
+                  // keeps the button till it lifts, turning the view as it drags (holdLook.ts, surveyFinger).
+                  if (!holdLooks(e)) try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not captured */ }
                   if (surveying) return
                   // In MAIN's history a press comes back to the latest, and only that (store/mainHistory.ts).
                   if (backToLatest()) return
+                  // A finger is followed before the hold starts, so a missed lift's hold ends first (surveyFinger).
+                  surveyFinger(e, e.currentTarget)
                   if (showCard) pressCard()
                   else holdSurvey()
                   // Where DEVELOP is offered, the finger is followed past SURVEY's box: up onto DEVELOP and back.
-                  followFinger(e.pointerId, e.currentTarget)
+                  followFinger(e.pointerId, e.currentTarget, holdLooks(e))
                 }}
                 onPointerUp={() => { stopFinger(); if (!releaseCard()) cancelSurveyHold() }}
-                onPointerLeave={() => { if (!useSurveyHold.getState().offer) { stopFinger(); abandonCard(); cancelSurveyHold() } }}
+                onPointerLeave={(e) => { if (!useSurveyHold.getState().offer && !holdLookHeld(e.pointerId)) { stopFinger(); abandonCard(); cancelSurveyHold() } }}
                 onPointerCancel={() => { stopFinger(); abandonCard(); cancelSurveyHold() }}
                 title={showCard ? 'Survey card (G). Hold to survey the next chunk ahead' : 'Survey this chunk (hold G)'}
                 aria-label={showCard ? 'Survey card (G)' : 'Hold to survey (hold G)'}
@@ -1354,6 +1516,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
 
         <TerrainCrew />
         <HotbarSlots after={<GravityChip />} />
+        {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
+        <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every
             button has its key on it (owner, 2026-12-03); the whole list is in the menu's Controls. */}
         <TerrainDock />

@@ -356,17 +356,17 @@ describe('the double jump', () => {
     walk()
     tap('Space')
     frame(100)
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     tap('Space')
     expect(fallState()!.doubled).toBe(true)
     fallOut()
     // Down still held, on the floor: JUMP is cancelled by it, as before.
     tap('Space')
     expect(fallState()).toBeNull()
-    walkKeyUp('KeyF')
+    walkKeyUp('KeyC')
   })
 
-  // R is SMASH past the tour (owner, 2026-12-12): Space alone is JUMP's key.
+  // R is nothing past the tour (owner, 2026-12-15; SMASH from 2026-12-12): Space alone is JUMP's key.
   it('Space and the pad\'s JUMP double jump', () => {
     world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
     walk()
@@ -436,12 +436,15 @@ describe('how high you reach now', () => {
     return at(start)
   }
 
-  it('a jump reaches a ledge 5 up, one hop onto it', async () => {
+  it('a jump reaches a ledge 5 up: up, then onto it (straight onto it crosses its edge, movement anchoring D3)', async () => {
     expect(reach(5, false)).toEqual([0, 5, -1])
     fallOut()
     expect(at(start)).toEqual([0, 5, -1])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: { ...start, y: start.y + 5n, z: start.z - 1n } })
+    expect(posted[0]).toMatchObject({ from: start, to: { ...start, y: start.y + 5n } })
+    await land()
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]).toMatchObject({ from: { ...start, y: start.y + 5n }, to: { ...start, y: start.y + 5n, z: start.z - 1n } })
   })
 
   it('a jump does not reach one 6 up', () => {
@@ -453,14 +456,17 @@ describe('how high you reach now', () => {
     expect(posted).toHaveLength(0)
   })
 
-  it('a double jump from the top of a jump reaches a ledge 7 up, one hop onto it, nothing more', async () => {
+  it('a double jump from the top of a jump reaches a ledge 7 up: up, then onto it, nothing more', async () => {
     expect(reach(7, true)).toEqual([0, 7, -1])
     fallOut()
     expect(at(start)).toEqual([0, 7, -1])
     await vi.waitFor(() => expect(posted).toHaveLength(1))
-    expect(posted[0]).toMatchObject({ from: start, to: { ...start, y: start.y + 7n, z: start.z - 1n } })
+    expect(posted[0]).toMatchObject({ from: start, to: { ...start, y: start.y + 7n } })
     await land()
-    expect(posted).toHaveLength(1)
+    await vi.waitFor(() => expect(posted).toHaveLength(2))
+    expect(posted[1]).toMatchObject({ from: { ...start, y: start.y + 7n }, to: { ...start, y: start.y + 7n, z: start.z - 1n } })
+    await land()
+    expect(posted).toHaveLength(2)
   })
 
   it('a double jump does not reach one 8 up', () => {

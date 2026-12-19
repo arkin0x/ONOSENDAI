@@ -183,9 +183,11 @@ describe('the held shard in MAIN', () => {
     expect(CSS).toContain('body:has(.deploybar--main) .terrain-held { visibility: hidden; }')
   })
 
-  it('is mounted beside the carried block, on its own demand canvas, made once and only hidden for another slot', () => {
+  it('is mounted beside the carried block, drawn on demand in the shared held canvas, made once and only hidden for another slot', () => {
     expect(VIEW).toContain('<HeldShard />')
-    expect(SRC).toContain('frameloop="demand"')
+    // The one canvas every held thing shares (scene/heldStage.tsx) draws on demand.
+    expect(SRC).toContain('<HeldView shown={on}')
+    expect(readFileSync(join(__dirname, '../../scene/heldStage.tsx'), 'utf8')).toContain("frameloop: 'demand'")
     expect(SRC).toContain("visibility: 'hidden'")
     expect(SRC).not.toMatch(/requestAnimationFrame/)
   })

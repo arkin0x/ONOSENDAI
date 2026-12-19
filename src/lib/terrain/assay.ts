@@ -265,14 +265,20 @@ export function chunkAssay(world: TerrainWorld, slot: ChunkSlot, ground: Around 
  * from `generated`, or it is one of your explicit cells, DECK-0009 §5.4): what
  * mining there carried was the base you were shown (store/useTerrain.ts
  * yieldOf), so it is the base's kind that is counted.
+ *
+ * A cell a swarm pod's missile destroyed (`destroyed`, as this device kept
+ * them: store/useTerrain.ts strike) is never counted: nothing came back from
+ * it, so you did not mine it (DESIGN-2026-12-16 §1.5). A block a strike
+ * loosened, that floats back to you as a drop, counts, as a Quarry Charge's do.
  */
-export function minedBlocks(own: Uint8Array, base: Uint8Array, generated: Uint8Array | null = null, explicit: ReadonlySet<number> | null = null): Uint32Array {
+export function minedBlocks(own: Uint8Array, base: Uint8Array, generated: Uint8Array | null = null, explicit: ReadonlySet<number> | null = null, destroyed: ReadonlySet<number> | null = null): Uint32Array {
   const mined = new Uint32Array(256)
   const other = generated && generated !== base ? generated : null
   for (let c = 0; c < CELLS; c++) {
     const b = base[c], o = own[c]
     if (b === 0 || o === b) continue
     if (other && o === other[c] && !explicit?.has(c)) continue
+    if (destroyed?.has(c)) continue
     mined[b]++
   }
   return mined
@@ -287,14 +293,14 @@ let keptMined = new WeakMap<ChunkSlot, { stamp: string; own: Uint8Array; generat
  * no blocks of your own there (you never surveyed or built in it).
  * `base` is the ground at `baseRevision` (store/useTerrain.ts groundFor).
  */
-export function chunkMined(slot: ChunkSlot, base: Uint8Array, baseRevision: number, explicit: ReadonlySet<number> | null = null): Uint32Array | null {
+export function chunkMined(slot: ChunkSlot, base: Uint8Array, baseRevision: number, explicit: ReadonlySet<number> | null = null, destroyed: ReadonlySet<number> | null = null): Uint32Array | null {
   const own = slot.own
   if (!own) return null
   const generated = (slot.revision ?? 2) === baseRevision ? null : slot.generated
-  const stamp = `${slot.revision ?? 2}|${baseRevision}|${slot.version}|${explicit ? explicit.size : '-'}`
+  const stamp = `${slot.revision ?? 2}|${baseRevision}|${slot.version}|${explicit ? explicit.size : '-'}|${destroyed ? destroyed.size : '-'}`
   const k = keptMined.get(slot)
   if (k && k.stamp === stamp && k.own === own && k.generated === generated) return k.mined
-  const mined = minedBlocks(own, base, generated, generated ? explicit : null)
+  const mined = minedBlocks(own, base, generated, generated ? explicit : null, destroyed && destroyed.size ? destroyed : null)
   keptMined.set(slot, { stamp, own, generated, mined })
   return mined
 }
@@ -342,7 +348,7 @@ export interface GroundFacts {
   meanK: number
   /**
    * Whether the chunk's revision reads hardness folded (DECK-0009 §3.9,
-   * revision 4): |K - 8| of its most extreme cube, 0 to 8, in place of K.
+   * revisions 4 and 5): |K - 8| of its most extreme cube, 0 to 8, in place of K.
    * Absent for revisions 2 and 3.
    */
   folded?: { maxHardness: number; meanHardness: number }
@@ -353,7 +359,7 @@ export interface GroundFacts {
 /** The highest terrain K: the hardness bar's full length (revisions 2 and 3). */
 export const HARDNESS_MAX = 16
 
-/** The highest folded hardness, |K - 8| (revision 4): the bar's full length there. */
+/** The highest folded hardness, |K - 8| (revisions 4 and 5): the bar's full length there. */
 export const FOLDED_HARDNESS_MAX = 8
 
 /**
@@ -364,13 +370,13 @@ export const FOLDED_HARDNESS_MAX = 8
 export const AVERAGE_HARDNESS = Math.round(MAXK_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
 
 /**
- * The average folded hardness of a chunk (revision 4: |K - 8| of its most
+ * The average folded hardness of a chunk (revisions 4 and 5: |K - 8| of its most
  * extreme cube), over every chunk: the sum of HARDNESS_AT_LEAST's exact
  * shares, rounded. 3.
  */
 export const AVERAGE_FOLDED_HARDNESS = Math.round(HARDNESS_AT_LEAST.slice(1).reduce((a, b) => a + b, 0))
 
-/** A hardness bar's full length and its average, for K (revisions 2 and 3) or folded hardness (revision 4). */
+/** A hardness bar's full length and its average, for K (revisions 2 and 3) or folded hardness (revisions 4 and 5). */
 export function hardnessScale(folded: boolean | undefined): { max: number; average: number } {
   return folded ? { max: FOLDED_HARDNESS_MAX, average: AVERAGE_FOLDED_HARDNESS } : { max: HARDNESS_MAX, average: AVERAGE_HARDNESS }
 }
@@ -378,7 +384,7 @@ export function hardnessScale(folded: boolean | undefined): { max: number; avera
 /**
  * The line under the hardness bar (owner, 2026-11-28: "Richer than the
  * average hardness of 10"): richer, about the same, or leaner than the
- * average chunk, on the scale the card shows (folded for revision 4: 3).
+ * average chunk, on the scale the card shows (folded for revisions 4 and 5: 3).
  */
 export function hardnessLine(max: number, folded = false): string {
   const { average } = hardnessScale(folded)

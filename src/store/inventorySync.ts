@@ -301,6 +301,9 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
   list.push(f)
   pending.set(me, list)
   flip()
+  // This store takes every change waiting before it, a batch held back (changeSoon) included.
+  const held = soon.get(me)
+  if (held) { clearTimeout(held.timer); soon.delete(me) }
   const run = async (): Promise<void> => {
     const seen = stored.get(me)?.raw ?? null
     let other = false
@@ -330,8 +333,41 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
   return p.catch(() => undefined)
 }
 
+/** How long a run of missile spends waits to be stored together, ms (owner, 2026-12-16: 20 a second). */
+export const SPEND_BATCH_MS = 250
+/** Per identity: a batch of changes shown at once but stored together after SPEND_BATCH_MS (changeSoon). */
+const soon = new Map<string, { timer: ReturnType<typeof setTimeout>; D: InventoryDeps }>()
+
+/**
+ * Change this identity's record as `change` does, shown at once, but stored together with the others of a run: one
+ * store (one kvUpdate) every SPEND_BATCH_MS at most, never one each. A barrage's missiles spend 20 a second.
+ */
+function changeSoon(me: string, f: Change, D: InventoryDeps = deps): void {
+  const list = pending.get(me) ?? []
+  list.push(f)
+  pending.set(me, list)
+  flip()
+  if (soon.has(me)) return
+  soon.set(me, { D, timer: setTimeout(() => { soon.delete(me); lastBatch.set(me, D.now()); void change(me, (l) => l, D) }, SPEND_BATCH_MS) })
+}
+/** When each identity's last batch was stored (D.now): an ordinary change soon after still waits (batching). */
+const lastBatch = new Map<string, number>()
+/** Whether a change for `me` joins a batch: one waits, or one was stored under SPEND_BATCH_MS ago. */
+const batching = (me: string, D: InventoryDeps): boolean => soon.has(me) || D.now() - (lastBatch.get(me) ?? -Infinity) < SPEND_BATCH_MS
+
+/** Every batch held back stored now (TERRAIN closing, the page hidden or going away): none is ever lost. */
+export function flushInventorySoon(): void {
+  for (const [me, { timer, D }] of [...soon]) { clearTimeout(timer); soon.delete(me); void change(me, (l) => l, D) }
+}
+
+/** Only missiles spent (a barrage's): a change that may wait for its batch. */
+const onlyMissileSpend = (d: InventoryDelta): boolean =>
+  !d.compiler && !d.pod && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
+
 /** Every store asked for so far has landed (tests, and before a write). */
 export async function inventorySettled(me?: string): Promise<void> {
+  // A batch held back counts as asked for: stored now.
+  flushInventorySoon()
   const list = me ? [chains.get(me)] : [...chains.values()]
   await Promise.all(list)
 }
@@ -386,7 +422,7 @@ function tellMerged(me: string): void {
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number): InventoryLocal {
-  const important = delta.compiler || (delta.add.charge ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
   return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0) }
 }
 
@@ -415,8 +451,11 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory): 
   const delta = deltaOf(prev, next)
   if (emptyDelta(delta)) return next
   const nowS = Math.floor(D.now() / 1000)
-  void change(owner, (l) => recordInto(l, delta, nowS), D)
-  const important = delta.compiler || (delta.add.charge ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
+  // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
+  if (onlyMissileSpend(delta) || (!important && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)
+  else void change(owner, (l) => recordInto(l, delta, nowS), D)
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
   const local = localFor(owner, D)
   return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
@@ -869,6 +908,9 @@ export function resetInventorySync(): void {
   pending.clear()
   view.clear()
   chains.clear()
+  for (const { timer } of soon.values()) clearTimeout(timer)
+  soon.clear()
+  lastBatch.clear()
   cancelTimer()
   if (verifyTimer) clearTimeout(verifyTimer)
   verifyTimer = null

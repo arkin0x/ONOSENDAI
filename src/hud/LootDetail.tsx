@@ -137,7 +137,7 @@ function openedItems(item: LootItem, discovered: ReturnType<typeof useShards.get
       text: d.text,
       key: d.key,
       chest: d.chest,
-      place: { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height },
+      place: { lookupId: d.lookupId, bagId: d.bagId, at: d.at, plane: d.plane, height: d.height, ...(d.keyHex ? { keyHex: d.keyHex } : {}) },
     })
   }
   return [...out.values()]
@@ -243,6 +243,11 @@ export function LootDetail(): JSX.Element | null {
           </span>
         )}
 
+        {/* An Aurora is read, but seen in the room's sky rather than listed (DECK-0010 §8.8). */}
+        {reading?.auroras ? (
+          <span className="shards__compose-note" role="status">{reading.auroras === 1 ? 'An Aurora, seen in this room\'s sky.' : `${reading.auroras} Auroras, seen in this room's sky.`}</span>
+        ) : null}
+
         {opened.length > 0 ? (
           <ul className="lootd__items">
             {opened.map((o) => (
@@ -270,7 +275,7 @@ export function LootDetail(): JSX.Element | null {
               </li>
             ))}
           </ul>
-        ) : (
+        ) : reading?.auroras ? null : (
           <p className="lootd__hidden">
             {item.hint
               ? `The hider hinted ${hintBoxLabel(item.hint)}; the bag is somewhere inside it, and a seeker tries ${searchLabel(hintSearchExponent(item.hint, item.height ?? 0))} to find it.`

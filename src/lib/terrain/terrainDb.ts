@@ -46,6 +46,9 @@ import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
 import type { KeptCharge } from './quarry'
 import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
 import { flaresHeld } from '../flare/flareGrant'
+import { aurorasGranted } from '../aurora/auroraGrant'
+import { previewHost } from '../blueprint/devGrant'
+import { CORE_BLOCK } from '../gravityWell/wellRules'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -168,6 +171,32 @@ export interface Inventory {
    * compile, never spent by a lighting. Absent until the first one.
    */
   flares?: Record<number, number>
+  /**
+   * The swarm pod (owner, 2026-12-14; DESIGN-2026-12-16 §1.1): 'made' when this identity compiled it, 'granted' when a
+   * preview build handed it one to test with (lib/swarm/swarmGrant.ts; production never does, and only 'made' is
+   * synced). Built once, never spent. On the bar as POD_ID: an older build reads that slot as 0 and leaves the pod in
+   * the bag (hotbarSlots.ts keptTools).
+   */
+  pod?: 'made' | 'granted'
+  /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
+  missiles?: number
+  /**
+   * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
+   * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
+   * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
+   */
+  auroras?: number
+  /**
+   * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
+   * on the production host (tidyInventory drops them there).
+   */
+  testMissiles?: number
+  /**
+   * How many of the Singularity cores in `counts` a preview build gave to test gravity wells with (withCoreGrant):
+   * never synced (lib/inventoryRecord.ts counts only the rest), spent on wells before real ones, and never read on the
+   * production host (tidyInventory takes them out of the counts there).
+   */
+  testCores?: number
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -197,6 +226,10 @@ export const HOTBAR_SLOTS = 9
 export const COMPILER_ID = 1000
 /** The Quarry Charges' place in the hotbar: never a block id either. */
 export const QUARRY_ID = 1001
+/** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
+export const POD_ID = 1002
+/** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
+export const AURORA_ID = 1003
 
 /**
  * `n` more blocks of kind `id` carried: a kind newly carried takes the first
@@ -222,12 +255,106 @@ export const isCompiler = (id: number): boolean => id === COMPILER_ID
 /** Whether a hotbar entry is the Quarry Charges. */
 export const isQuarry = (id: number): boolean => id === QUARRY_ID
 
+/** Whether a hotbar entry is the swarm pod. */
+export const isPod = (id: number): boolean => id === POD_ID
+/** Whether a hotbar entry is the Aurora. */
+export const isAurora = (id: number): boolean => id === AURORA_ID
+/** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
+export const aurorasHeld = (inv: Pick<Inventory, 'auroras'>): number => Math.max(0, inv.auroras ?? 0) + aurorasGranted()
+
+/** How many Singularity cores a preview build tops you up to on each load, the most one well takes (DECK-0010 §8.12.3). */
+export const CORE_GRANT = 32
+
+/** The Singularity cores in an inventory a preview build gave to test with (Inventory.testCores), never more than held. */
+export const testCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, Math.min(inv.testCores ?? 0, inv.counts[CORE_BLOCK] ?? 0))
+/** Your own Singularity cores in an inventory: those held less a preview's test cores. What the synced record counts. */
+export const realCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, (inv.counts[CORE_BLOCK] ?? 0) - testCoresOf(inv))
+
+/** How many Singularity cores a gravity well may take now: a preview's test cores alone while you hold any, else all. */
+export const wellCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => testCoresOf(inv) > 0 ? testCoresOf(inv) : inv.counts[CORE_BLOCK] ?? 0
+
+/** An inventory with its test cores never more than the cores held (none kept as none), the same one when already so. */
+export function withTestCoresClamped(inv: Inventory): Inventory {
+  if (inv.testCores === undefined) return inv
+  const t = testCoresOf(inv)
+  if (t > 0) return t === inv.testCores ? inv : { ...inv, testCores: t }
+  const { testCores: _t, ...rest } = inv
+  return rest
+}
+
+/**
+ * Singularity cores to test gravity wells with, on preview builds only (lib/blueprint/devGrant.ts previewHost: a Vercel
+ * preview build, localhost or a dev server; never the production host in any build, nor a production deployment's
+ * own address). Fewer than CORE_GRANT held: topped up to CORE_GRANT, on the bar, the cores added marked as test cores
+ * (never synced, so none follows your identity to production). Anywhere the grant is off, test cores are taken away.
+ * A well paid with them is a test well, kept on that preview only (store/wellTest.ts).
+ */
+export function withCoreGrant(given: Inventory): Inventory {
+  const inv = withTestCoresClamped(given)
+  if (previewHost()) {
+    const have = inv.counts[CORE_BLOCK] ?? 0
+    if (have >= CORE_GRANT) return inv
+    const add = CORE_GRANT - have
+    return { ...carriedInto(inv, CORE_BLOCK, add), testCores: testCoresOf(inv) + add }
+  }
+  if (inv.testCores === undefined) return inv
+  const { testCores: _t, ...rest } = inv
+  const left = realCoresOf(inv)
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return { ...rest, counts }
+}
+
+/**
+ * `n` Singularity cores taken out for a gravity well (store/useGravityWells.ts): test cores for a test well (`test`), else
+ * your own. Never a mix: a well placed while test cores are held takes those only (wellCoresOf caps it).
+ */
+export function coresSpent(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const take = Math.max(0, Math.min(n, test ? testCoresOf(inv) : realCoresOf(inv)))
+  const left = (inv.counts[CORE_BLOCK] ?? 0) - take
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return withTestCoresClamped({ ...inv, counts, ...(test ? { testCores: testCoresOf(inv) - take } : {}) })
+}
+
+/**
+ * `n` Singularity cores back from a well picked up: test cores from a test well (`test`), your own from any well of a
+ * bag, read on this device or from the relays. No test core ever becomes one of your own, nor one of yours a test core.
+ */
+export function coresBack(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const out = carriedInto(inv, CORE_BLOCK, n)
+  const testCores = testCoresOf(inv) + (test ? n : 0)
+  if (testCores > 0) return { ...out, testCores }
+  const { testCores: _t, ...rest } = out
+  return rest
+}
+
+/** Whether an inventory owns the swarm pod (made, or granted on a preview build). */
+export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'made' || (inv.pod === 'granted' && previewHost())
+
+/** Missiles an inventory holds for LAUNCH: its own, and test missiles on a preview build. */
+export function missilesHeld(inv: Pick<Inventory, 'missiles' | 'testMissiles'>): number {
+  return Math.max(0, inv.missiles ?? 0) + (previewHost() ? Math.max(0, inv.testMissiles ?? 0) : 0)
+}
+
+/** One missile spent: a test missile first, then a real one. Unchanged with none. */
+export function spentMissile(inv: Inventory): Inventory {
+  if (previewHost() && (inv.testMissiles ?? 0) > 0) return { ...inv, testMissiles: (inv.testMissiles ?? 0) - 1 }
+  if ((inv.missiles ?? 0) > 0) return { ...inv, missiles: (inv.missiles ?? 0) - 1 }
+  return inv
+}
+
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id)) return null
+  if (!id || isCompiler(id) || isPod(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
+  if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
   return (inv.counts[id] ?? 0) > 0 ? id : null
 }
 
@@ -246,7 +373,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -323,6 +450,69 @@ function withChargesIds(inv: Inventory, n: number): Inventory {
   return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
 }
 
+/**
+ * The swarm pod is yours (DESIGN-2026-12-16 §1.1). Made (or granted) for the first time it joins the bar right after
+ * the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty one (with
+ * none empty, the last that is not a tool is pushed off the bar; its blocks stay in the bag). Already yours, only how it came changes
+ * (made beats granted), its slot left as it is.
+ */
+export function withPod(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
+  const pod = inv.pod === 'made' ? 'made' : how
+  if (inv.pod === 'made' || inv.pod === 'granted') return inv.pod === pod ? inv : { ...inv, pod }
+  return shiftWithHeld(inv, (i) => withPodIds(i, pod))
+}
+
+function withPodIds(inv: Inventory, pod: 'made' | 'granted'): Inventory {
+  if (inv.hotbar.includes(POD_ID)) return { ...inv, pod }
+  // Right after the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty
+  // one, or, with none empty, the last that is not a tool pushed off the bar (its blocks stay in the bag).
+  let last = -1
+  inv.hotbar.forEach((id, i) => { if (isCompiler(id) || isQuarry(id)) last = i })
+  const at = Math.min(HOTBAR_SLOTS - 1, last + 1)
+  const slots = inv.hotbar.map((id, from) => ({ id, from }))
+  const free = slots.findIndex((_, i) => i >= at && slotEmpty(inv, i))
+  const after = free >= 0 ? [...slots.slice(at, free), ...slots.slice(free + 1)] : slots.slice(at)
+  // The chosen slot follows what it held; an empty one chosen, the pod is chosen.
+  const chosen = slotEmpty(inv, inv.slot) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [...slots.slice(0, at), { id: POD_ID, from: -1 }, ...after], chosen)
+  return { ...inv, pod, hotbar, slot: chosen < 0 ? at : slot }
+}
+
+/** The swarm pod off the bar and no longer yours (a preview's grant switched off, or a production page): its slot empties. */
+export function withoutPod(inv: Inventory): Inventory {
+  if (!inv.pod && !inv.hotbar.includes(POD_ID) && inv.testMissiles === undefined) return inv
+  const { pod: _pod, testMissiles: _test, ...rest } = inv
+  return { ...rest, hotbar: inv.hotbar.map((id) => (isPod(id) ? 0 : id)) }
+}
+
+/**
+ * The Auroras, `n` of them (0 or more). The first time any are held they join the bar in the first empty slot (or not
+ * at all with the bar full: they wait in the bag); after that only the count changes, and one taken off the bar by
+ * hand stays off. None held: the count goes, and so does the slot.
+ */
+export function withAuroras(inv: Inventory, n: number): Inventory {
+  const a = Math.max(0, Math.floor(n))
+  if (a === 0) {
+    if (inv.auroras === undefined && !inv.hotbar.includes(AURORA_ID)) return inv
+    const { auroras: _a, ...rest } = inv
+    void _a
+    return { ...rest, hotbar: inv.hotbar.map((h) => (h === AURORA_ID ? 0 : h)) }
+  }
+  if (inv.auroras !== undefined) return inv.auroras === a ? inv : { ...inv, auroras: a }
+  if (inv.hotbar.includes(AURORA_ID)) return { ...inv, auroras: a }
+  const free = freeSlot(inv)
+  if (free < 0) return { ...inv, auroras: a }
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = AURORA_ID
+  return { ...inv, auroras: a, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/** The missiles, `n` of them (0 or more): only the count; the pod's slot shows it. */
+export function withMissiles(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.missiles === m ? inv : { ...inv, missiles: m }
+}
+
 /** Everything one identity has kept. */
 export interface Kept {
   ops: OpRow[]
@@ -380,12 +570,30 @@ export function tidyInventory(v: unknown): Inventory {
   // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
   // is moved or pushed off the bar on reading.
   const flares = tidyFlares(v.flares)
-  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0 })
+  // The swarm pod, made or (on a preview build only) granted, its missiles and a preview's test missiles.
+  const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
+  const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
+  const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
+  const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
+  const testCores = previewHost() && givenCores > 0 ? givenCores : null
+  if (!previewHost() && givenCores > 0) {
+    const left = (counts[CORE_BLOCK] ?? 0) - givenCores
+    if (left > 0) counts[CORE_BLOCK] = left
+    else delete counts[CORE_BLOCK]
+  }
+  const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0 })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
   if (flares) out.flares = flares
   if (compiler) out.compiler = compiler
   if (charges !== null) out.charges = charges
+  if (pod) out.pod = pod
+  if (missiles !== null) out.missiles = missiles
+  if (testMissiles !== null) out.testMissiles = testMissiles
+  if (testCores !== null) out.testCores = testCores
+  if (auroras !== null) out.auroras = auroras
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out
@@ -696,4 +904,83 @@ export function foldChunk(db: IDBDatabase, owner: string, chunk: string, layer: 
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB fold failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB fold aborted'))
   })
+}
+
+/**
+ * The cells a swarm pod's strikes destroyed in one chunk (DESIGN-2026-12-16 §1.5), kept on this device only, never
+ * published: `<owner>|destroyed|<chunk>`, a list of cell indices. The survey card's "you mined" leaves them out
+ * (lib/terrain/assay.ts minedBlocks), since your layer cannot tell a mined cell from a destroyed one. On another device
+ * they read as mined, which costs nothing.
+ *
+ * Written as `{ cells, real: true }`: this build's. A strike made under a preview's swarm grant is tagged as well,
+ * `grant: true` (once a chunk's row has it, it keeps it): those cells are kept on the device too (owner, 2026-12-17: a
+ * reload keeps the craters) but must never be published. A bare list is an older preview build's, whose grant strikes
+ * were written too. Both hold a preview origin (anyDestroyedKept); a real strike's alone does not.
+ */
+export const destroyedKey = (owner: string, chunk: string): string => `${owner}|destroyed|${chunk}`
+
+/** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
+export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
+  const v = row?.value
+  const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
+  const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
+  return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
+}
+
+/** The destroyed cells kept for a chunk, or an empty list. */
+export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
+  return (await readDestroyedRow(db, owner, chunk)).cells
+}
+
+/**
+ * The preview grant's aiming wall, per identity (store/useTerrain.ts markWall): the cells it filled and the block it
+ * left in each, `<owner>|swarm-wall`, next to the copy in localStorage. Kept here so a reload never lets the wall be
+ * mined into blocks when localStorage was refused or cleared, and so the device stays held (anyDestroyedKept).
+ */
+export const swarmWallKey = (owner: string): string => `${owner}|swarm-wall`
+export type SwarmWallRow = Record<string, Array<[number, number]>>
+
+export async function readSwarmWall(db: IDBDatabase, owner: string): Promise<SwarmWallRow> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(swarmWallKey(owner))) as { value?: unknown } | undefined
+  const v = row?.value as { chunks?: unknown } | undefined
+  const out: SwarmWallRow = {}
+  if (!v || typeof v.chunks !== 'object' || !v.chunks) return out
+  for (const [chunk, cells] of Object.entries(v.chunks as Record<string, unknown>)) {
+    if (!Array.isArray(cells)) continue
+    out[chunk] = cells.filter((c): c is [number, number] => Array.isArray(c) && Number.isInteger(c[0]) && Number.isInteger(c[1]))
+  }
+  return out
+}
+
+/** Keep the wall's cells (all of them, as they now stand). The row stays, emptied, once a wall was ever built: it holds. */
+export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWallRow): Promise<void> {
+  return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
+}
+
+/**
+ * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
+ * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
+ * older preview build's bare list), or the grant's aiming wall. Then the device stays held even with localStorage
+ * cleared (review of 475faa81). A real strike's (tagged `real` alone) is no leftover.
+ */
+export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<boolean> {
+  const db = await openTerrainDb(timeoutMs)
+  try {
+    const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall')))
+    for (const k of keys) {
+      if (k.endsWith('|swarm-wall')) return true
+      const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
+      const v = row?.value
+      const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null
+      if (!tagged || tagged.real !== true || tagged.grant === true) return true
+    }
+    return false
+  } finally { db.close() }
+}
+
+/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
+  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
 }

@@ -158,13 +158,13 @@ export const DEMO_SCRIPT: DemoScript = {
       id: 'verify', chapter: 'nostr', title: 'Checked, not trusted',
       caption: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your browser just checked both: only your key could have made this event.',
       // HOP HERE held in VIEW, where the step stands you (tour-main-view PLAN.md 3.1): the cursor is set for you.
-      captionWaiting: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: hold HOP HERE (or Enter) to sign a hop, and the tour will check it.',
+      captionWaiting: 'An event\'s ID is the SHA-256 hash of its fields, and its signature is a Schnorr signature by your private key over that ID. Your cursor is set 3 gibsons up, right and forward: hold HOP HERE (or Space) to sign a hop, and the tour will check it.',
       scene: { target: 'keep', scale: 0 },
       panel: 'verify',
       wait: 'own-hop',
       gate: true,
       aim: { up: 3, right: 3, forward: 3, scale: 0 },
-      hint: 'Hold HOP HERE (or Enter) to make the hop.',
+      hint: 'Hold HOP HERE (or Space) to make the hop.',
       hintFinger: 'Hold HOP HERE to make the hop.',
     },
     {
@@ -187,7 +187,7 @@ export const DEMO_SCRIPT: DemoScript = {
       wait: 'hop',
       gate: true,
       gateUnlessHadHops: true,
-      hint: 'Move the cursor (W A S D), then hold HOP HERE (or Enter).',
+      hint: 'Move the cursor (W A S D), then hold HOP HERE (or Space).',
       hintFinger: 'Tap where to go, or use NUDGE. Then hold HOP HERE.',
     },
     {

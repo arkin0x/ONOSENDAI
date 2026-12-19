@@ -11,8 +11,9 @@
  * | 1 | MENU | App's own menu button, moved here in TERRAIN by styles.css; this row draws its plate |
  * | 2 | CHAT | ChatDock's folded chip, moved here likewise; this row draws its plate |
  * | 3 | the star: SAVED (T), gold while where you are is saved | terrain/savedChunksUi.ts (T, G + Space) |
- * | 4 and 5 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03); in VIEW the mode button stands here | hud/TouchControls.tsx |
- * | 6 | STOP, only while the walk is still being proved | the pad's STOP (store/useWalk.ts stopPressed) |
+ * | 4 | empty, kept so nothing moves: GO (was VIEW) is MAIN's only mode button (owner, 2026-12-03) | |
+ * | 5 | STOP, only while the walk is still being proved; VIEW's STOP and RESET in the same column | the pad's STOP (store/useWalk.ts stopPressed); hud/TouchControls.tsx |
+ * | 6 | the pinned blueprint (`), only while one is pinned | store/pinnedBlueprint.ts |
  * | 7 | BAG (I), out of the hotbar; VIEW's row has it in the same column | the inventory sheet (useTerrain setSheet) |
  * | 8 and 9 | GO, the mode you are in, lit; a tap goes to VIEW | store/viewToggle.ts: the pad's TERRAIN mode block is gone from MAIN |
  *
@@ -25,8 +26,7 @@
  * count or a gravity change renders only the part it changes, never the row.
  */
 
-import { useSyncExternalStore } from 'react'
-import { Backpack, Octagon, Star } from 'lucide-react'
+import { Backpack, Octagon, Pin, Star } from 'lucide-react'
 import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
@@ -35,12 +35,16 @@ import { pressView, useViewToggle } from '../store/viewToggle'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
 import { useHotbarReturn } from '../store/hotbarPlace'
+import { useShards } from '../store/useShards'
+import { usePlacingLayout } from './placingLayout'
 import { toggleSavedChunks, useSavedChunksUi } from './savedChunksUi'
 import { useHereSaved } from './savedHere'
 import { useRevealClass } from '../newcomer/useNewcomer'
 import { noCallout } from '../hooks/useRepeatable'
 import { Key } from './TerrainKey'
 import { useGuard } from '../hooks/useCover'
+import { closePinned, togglePinned, usePinnedBlueprint } from '../store/pinnedBlueprint'
+import { useBlueprints } from '../store/useBlueprints'
 
 /** STOP's slot: the walk still being proved (the pad's own rule, hud/TouchControls.tsx `stopping`). */
 function useStopping(): boolean {
@@ -74,8 +78,7 @@ function DockStop(): JSX.Element {
 /**
  * Columns 4 and 5, kept empty so nothing moves (owner, 2026-12-03: "there's a hop button at the bottom of the screen in
  * main mode. We don't need this. The view button is all we need"). The dim way back to the ring that stood here went:
- * VIEW is MAIN's only mode button. In VIEW these same columns are held empty too, for HOP HERE (hud/TouchControls.tsx
- * reservedSlot).
+ * VIEW is MAIN's only mode button. STOP stands in column 5 while the walk is proved (DockStop), over this cell.
  */
 function DockBack(): JSX.Element {
   return <span className="terraindock__cell terraindock__cell--back" aria-hidden />
@@ -116,10 +119,14 @@ export function useViewBag(): boolean {
   const building = useBuilder((b) => b.active)
   const scanning = useScan((s) => s.active)
   const layout = usePlacingLayout()
-  // Placing from VIEW's hotbar, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we
-  // show the hotbar in VIEW hide mode?"); another slot chosen swaps what is lined up (store/hotbarPlace.ts). A touch
-  // screen's one placing layout only (hud/DeployBar.tsx deploybar--placing): a desktop keeps its keys and its row.
-  const placingFromBar = useHotbarReturn((r) => r.on) && building && layout
+  // Placing in VIEW, its cards up: the hotbar stays under them, as MAIN's does (owner, 2026-12-09: "can we show the
+  // hotbar in VIEW hide mode?"), whatever lined the placement up (owner, 2026-12-18: "PLACE should be the same for all
+  // things"); from the hotbar, another slot chosen swaps what is lined up (store/hotbarPlace.ts). The one placing layout
+  // only (hud/DeployBar.tsx deploybar--placing), which every screen has but a short one on its side.
+  const fromBar = useHotbarReturn((r) => r.on)
+  const quiet = useBuilder((b) => b.quiet)
+  const lined = useShards((s) => s.pending !== null)
+  const placingFromBar = building && layout && (fromBar || (quiet && lined))
   return (fromMain && viewing && !building && !scanning) || placingFromBar
 }
 
@@ -146,6 +153,35 @@ export function DockBag(): JSX.Element {
     >
       <Backpack size={18} strokeWidth={2} aria-hidden />
       <Key desktop>I</Key>
+    </button>
+  )
+}
+
+/**
+ * The pinned blueprint (`), just left of BAG, there only while a blueprint is pinned (owner, 2026-12-17: "the pinned
+ * blueprint button can go left of the bag button under the hotbar when it is present"), lit while its sheet is up
+ * (store/pinnedBlueprint.ts). Column 6 is its own: STOP stands in column 5, pin or no pin (styles.css), so neither
+ * covers the other and nothing moves when the pin comes or goes, STOP up or not. MAIN's row and VIEW's alike
+ * (hud/TouchControls.tsx).
+ */
+export function DockPinned(): JSX.Element | null {
+  const rowKey = usePinnedBlueprint((s) => s.rowKey)
+  const open = usePinnedBlueprint((s) => s.open)
+  const held = useBlueprints((s) => !!rowKey && s.cards.some((c) => c.rowKey === rowKey && !c.archived))
+  if (!held) return null
+  return (
+    <button
+      type="button"
+      className={`terraindock__btn terraindock__btn--pinned chamfered${open ? ' is-on' : ''}`}
+      aria-pressed={open}
+      title="Pinned blueprint (`)"
+      aria-label="Pinned blueprint (`)"
+      aria-keyshortcuts="`"
+      {...noCallout}
+      onClick={(e) => { e.currentTarget.blur(); if (open) closePinned(); else togglePinned() }}
+    >
+      <Pin size={17} strokeWidth={2} aria-hidden />
+      <Key desktop>`</Key>
     </button>
   )
 }
@@ -191,29 +227,9 @@ export function touchCapable(): boolean {
 }
 const TOUCH = touchCapable()
 
-/** A phone on its side, short: the old placing dock at the left, clear of the crosshair at the centre (styles.css). */
-const SHORT_SIDEWAYS = '(max-height: 522px) and (orientation: landscape)'
-
-function sidewaysNow(): boolean {
-  try { return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(SHORT_SIDEWAYS).matches } catch { return false }
-}
-
-function onSideways(change: () => void): () => void {
-  let mq: MediaQueryList | null = null
-  try { mq = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(SHORT_SIDEWAYS) : null } catch { mq = null }
-  mq?.addEventListener?.('change', change)
-  return () => mq?.removeEventListener?.('change', change)
-}
-
-/**
- * Whether the one placing layout applies (owner, 2026-12-09: GO and VIEW alike, the menu row gone, BAG and GO/VIEW over
- * the cards, the hotbar under them; hud/DeployBar.tsx deploybar--placing): a touch screen, not a short one on its
- * side, where the centred cards would cover the crosshair (review of the layout PR) and the old left dock stays.
- */
-export function usePlacingLayout(): boolean {
-  const sideways = useSyncExternalStore(onSideways, sidewaysNow, () => false)
-  return TOUCH && !sideways
-}
+// Whether the one placing layout applies: its own module (terrain/placingLayout.ts), so the cards (hud/DeployBar.tsx)
+// and the hotbar under them (useViewBag, above) read the same answer, and a test can stand in for the screen in both.
+export { usePlacingLayout }
 
 /** MAIN's bottom row (see the file's head). */
 export function TerrainDock(): JSX.Element {
@@ -228,6 +244,7 @@ export function TerrainDock(): JSX.Element {
       <DockStar />
       <DockBack />
       <DockStop />
+      <DockPinned />
       <DockBag />
       <DockView veil={veil('pad.modes')} />
     </div>

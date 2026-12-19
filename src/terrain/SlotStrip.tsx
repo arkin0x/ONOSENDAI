@@ -26,12 +26,14 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
 import quarryIcon from '../assets/quarry-charge.png'
+import podIcon from '../assets/swarm-pod.png'
+import auroraIcon from '../assets/aurora.png'
 import compilerHead from '../assets/compiler-head.png'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
-import { isCompiler, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -121,7 +123,11 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
   if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
+  // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
+  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
+  // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
+  if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
@@ -132,6 +138,8 @@ export function slotWords(inv: Inventory, i: number): string {
   const id = inv.hotbar[i]
   if (isCompiler(id)) return 'the Compiler'
   if (isQuarry(id)) return 'the Quarry Charges'
+  if (isPod(id)) return 'the Swarm Pod'
+  if (isAurora(id)) return 'the Aurora'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)

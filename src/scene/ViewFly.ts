@@ -29,7 +29,7 @@
  *
  * The landing is off now (owner item 58, 2026-12-10; lib/viewFly.ts
  * viewFollow): the cursor stays where it was left however the view flies,
- * pans or zooms, and the view stays flown, like a pan. Enter or HOP HERE
+ * pans or zooms, and the view stays flown, like a pan. Space or HOP HERE
  * brings the cursor to where the landing would have put it (bringNow), and
  * keeps it there every frame while held (before), the camera never moving
  * for it. A zoom carries the view's centre to the new zoom (carryZoom)
@@ -67,7 +67,7 @@ import { alignedOrigin, samePosition, useCyberspace } from '../store/useCyberspa
 import { useBuilder } from '../store/useBuilder'
 import { useTv } from '../store/useTv'
 import { aimCentres, GRID_RADIUS, placeCentre, type AxisName, type Position, type ViewAxes } from '../lib/space'
-import { bringingCursor, canFly, flyAsked, flyDir, FlyGesture, flySight, landingOf, PINCH_SLOP_PX, setCursorBringer, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly, viewFollow } from '../lib/viewFly'
+import { bringingCursor, canFly, flyAsked, flyDir, FlyGesture, landingOf, PINCH_SLOP_PX, setCursorBringer, setFlyLander, setFlyLanding, setFlyStopper, takeSteer, useViewFly, viewFollow } from '../lib/viewFly'
 import { cursorGlide, ease, FlightPivot, nearShift, OFFSET_EPS, PanGesture, PIVOT_EASE_MS, sceneTouch, setViewCentre, setViewPanned, ViewOffset, type Vec3Out } from '../lib/viewCamera'
 import { ORBIT_MIN_DISTANCE } from './camera'
 
@@ -305,27 +305,25 @@ export class ViewRigOffset {
     }
 
     const dir = flies ? flyDir() : 0
-    // "Identical to the MAIN mode movement" (owner, 2026-12-04), and MAIN walks level: keyboard and mouse fly along the
-    // ground the camera faces, its yaw and never its pitch (W and S, and a fly button pressed with a mouse; looking
-    // straight down, the way the top of the screen points; review of #1118 round 2, B: the orb that says W goes where
-    // W goes). Touch flies along the line of sight, pitch and all, as before #1118 (owner, 2026-12-04, revised: touch
-    // has no Space or C, so on a phone you look down and fly to descend): a two- or three-finger fly, the pad's FAR and
-    // NEAR held, and a fly button pressed by a finger (lib/viewFly.ts flySight, per press). A and D (strafe) go along
-    // the camera's right laid level; Space and C (vert) straight up and down the view's up (render y, the compass up,
-    // as MAIN's Space and C). All of them one line, so a diagonal is no faster than a straight fly.
+    // Forward and back go where you look, pitch and all, from every input: W and S, the fly buttons (finger, mouse or
+    // pen), the pad's FAR and NEAR and a two- or three-finger fly (owner, 2026-12-15: "in VIEW mode, when NUDGE is
+    // closed, my forward and backward should go in the direction I'm looking. Right now it only goes forward/backward
+    // along the XZ plane"; W and S flew level since 2026-12-04, touch never did). With NUDGE open W and S step the
+    // cursor instead (hooks/useKeyboard.ts), as before. A and D (strafe) go along the camera's right laid level;
+    // Space, R and F (vert) straight up and down the view's up (render y, the compass up, as MAIN's). All of them one
+    // line, so a diagonal is no faster than a straight fly.
     const f = useViewFly.getState()
     const strafe = flies ? f.strafe : 0
     const vert = flies ? f.vert : 0
     this.flying = dir !== 0 || strafe !== 0 || vert !== 0
     if (this.flying) {
       move.set(0, 0, 0)
-      const sight = dir !== 0 && flySight(f)
-      if (sight) {
+      if (dir !== 0) {
         // The line of sight, pitch and all.
         look.copy(cam.target).sub(cam.position)
         if (look.lengthSq() > 0) move.addScaledVector(look.normalize(), dir)
       }
-      if ((dir !== 0 && !sight) || strafe !== 0) {
+      if (strafe !== 0) {
         // The ground the camera faces: its line of sight laid level, or straight down, the top of its screen laid level.
         look.copy(cam.target).sub(cam.position).setY(0)
         if (look.lengthSq() < 1e-6 * Math.max(1, cam.position.distanceToSquared(cam.target))) look.set(0, 1, 0).applyQuaternion(cam.quaternion).setY(0)
@@ -333,7 +331,7 @@ export class ViewRigOffset {
           look.normalize()
           // Right is the ground direction turned a quarter: forward x up.
           right.set(-look.z, 0, look.x)
-          move.addScaledVector(look, sight ? 0 : dir).addScaledVector(right, strafe)
+          move.addScaledVector(right, strafe)
         }
       }
       move.y += vert
@@ -368,7 +366,7 @@ export class ViewRigOffset {
     // the room immediately because my cursor appeared way off from where the
     // camera stopped"). Before the landing below is worked out from it.
     const moving = flies && viewOffset.moving
-    // A held Enter or HOP HERE has kept every frame of the fly (bring), so nothing is flown here: the view comes in all
+    // A held Space or HOP HERE has kept every frame of the fly (bring), so nothing is flown here: the view comes in all
     // the same, and the cursor with it, just ahead of the camera as a press brings it.
     if (this.wasMoving && !moving && flies && (viewOffset.flown || bringingCursor())) this.comeNear(cam)
     this.wasMoving = moving
@@ -396,7 +394,7 @@ export class ViewRigOffset {
       } else viewOffset.releaseFly()
       this.landing = null
     }
-    // Enter or HOP HERE held (lib/viewFly.ts bringCursorDown): the cursor stays with the view, so a fly drags it.
+    // Space or HOP HERE held (lib/viewFly.ts bringCursorDown): the cursor stays with the view, so a fly drags it.
     if (bringingCursor() && flies) this.bring()
     cursorGlide.share = viewOffset.glide
     // A zoom's frame has the flown view waiting to be framed again (carry): still flown, so nothing reading it blinks.
@@ -703,7 +701,7 @@ export class ViewRigOffset {
   }
 
   /**
-   * Enter or HOP HERE pressed (lib/viewFly.ts bringCursorDown): the cursor comes to where the view is, as the old
+   * Space or HOP HERE pressed (lib/viewFly.ts bringCursorDown): the cursor comes to where the view is, as the old
    * landing put it, the camera not moving. A coast still running stops just ahead of the camera first, as a pad
    * press stopped it (settle).
    */
@@ -757,7 +755,7 @@ export const viewRig = new ViewRigOffset()
 // BUILD entering lands an unlanded fly before it reads the cursor (useBuilder enter, review N6); RECALL too, going home.
 setFlyLander((home) => viewRig.landNow(home))
 setFlyStopper(() => viewRig.stopHere())
-// Enter's or HOP HERE's press brings the cursor to the view (owner item 58).
+// Space's or HOP HERE's press brings the cursor to the view (owner item 58).
 setCursorBringer(() => viewRig.bringNow())
 
 type Listening = Pick<EventTarget, 'addEventListener' | 'removeEventListener'>

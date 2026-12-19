@@ -542,7 +542,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Space', 'jump (you climb a block one higher by walking into it)'],
       ['Click / Q', 'mine'],
       ['Right click / E', 'place'],
-      ['R', 'smash (hold)'],
+      ['F', 'smash (hold)'],
       ['K', 'take every prize here (TAKE ALL)'],
       ['T (recording)', 'back to the blueprint tool'],
       ['Wheel click', 'air placement on or off'],
@@ -551,9 +551,9 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['G', 'survey the chunk here or ahead; open or close its survey card'],
       ['T or G + Space', 'SAVED: your saved chunks and places'],
       ['J', 'unlock the chunk you stay in (UNLOCK on CHUNK LOCK), also with the mouse captured'],
-      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip), also with the mouse captured'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked or a new blueprint (OPEN on its chip), or go through the portal you stand in (USE), also with the mouse captured'],
       ['Z', 'gravity on / off'],
-      ['C / F', 'down, with gravity off'],
+      ['C', 'down, with gravity off'],
       ['V / Tab', 'VIEW'],
       ['G held + Shift', 'DEVELOP instead of SURVEY, where offered'],
       ['T / Esc', 'back (on the tour); Esc also closes the bag, a card or a dialog'],
@@ -579,26 +579,26 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     title: 'Controls · VIEW',
     rows: [
       ['W A S D', 'fly the view forward, left, back, right (hold)'],
-      ['Space or R / F', 'fly the view up / down (hold)'],
-      ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, Space or R up, F down'],
+      ['R / F or C', 'fly the view up / down (hold)'],
+      ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
       ['Arrow keys', 'move the cursor one cell on screen'],
-      ['Enter', 'hold: HOP HERE, a full bar hops to the cursor'],
-      ['Shift + Enter', 'HOP HERE at once'],
+      ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
+      ['Shift + Space', 'HOP HERE at once'],
       ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],
       ['T', 'SAVED: your saved chunks and places'],
-      [SHARD_OFFER_KEY, 'open the shard you clicked (OPEN on its chip)'],
+      [SHARD_OFFER_KEY, 'open the shard you clicked or a new blueprint (OPEN on its chip), or go through the portal you stand in (USE)'],
     ],
-    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, Space or R flies it up and F down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, R flies it up and F or C down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Space hops at once. Enter opens the CHAT. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
     rows: [
       ['W A S D', 'walk: forward, left, back, right'],
       ['Shift', 'run (hold)'],
-      ['Space / R', 'jump (gravity on) or up a cell'],
-      ['C / F', 'down a cell, or absorb a bounce'],
+      ['Space', 'jump (gravity on) or up a cell'],
+      ['C', 'down a cell, or absorb a bounce'],
       ['Z', 'gravity on / off'],
       ['X', 'stop the walk, or leave WALK for the mode you came from'],
       ['Compass', 'click or tap, then ROT: rotate the world 90° (gravity follows)'],
@@ -644,8 +644,8 @@ const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   title: 'Controls · SCAN',
   rows: [
     ['W A S D', 'fly the view forward, left, back, right (hold)'],
-    ['R / F', 'fly the view up / down (hold)'],
-    ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F down'],
+    ['R / F or C', 'fly the view up / down (hold)'],
+    ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
     ['Arrow keys', 'move the cursor one cell on screen'],
     [', / .', 'scan height down / up'],
     ['Space', 'scan the purple cube'],
@@ -685,13 +685,17 @@ function Controls(): JSX.Element {
   // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
-  // Past the tour C opens the CHAT in MAIN and VIEW alike (owner, 2026-12-12): the canonical view is C's on the tour only.
-  const shared = pastTour ? SHARED_ROWS.map((r): [string, string] => (r[0] === 'C' ? ['C', 'open the CHAT'] : r)) : SHARED_ROWS
+  // Past the tour Enter opens the CHAT in MAIN and VIEW alike and Space held is HOP HERE (owner, 2026-12-15: "Enter should
+  // be Chat"; the VIEW rows say Space); C is down there (each mode's rows), so the canonical view is C's on the tour only.
+  const shared = pastTour
+    ? SHARED_ROWS.filter((r) => r[0] !== 'C').map((r): [string, string] => (r[0] === 'Enter (VIEW)' ? ['Enter', 'open the CHAT'] : r))
+    : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')
   const ringRows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
-  // Past the tour C is the CHAT's and F alone is down in MAIN, a quick double F switching gravity (owner, 2026-12-12).
-  const rows = pastTour && mode === 'terrain' ? ringRows.map((r): [string, string] => (r[0] === 'C / F' ? ['F', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
+  // Past the tour C is down in MAIN, a quick double C switching gravity (owner, 2026-12-15: "C should be down"; the double
+  // press was F's from 2026-12-12).
+  const rows = pastTour && mode === 'terrain' ? ringRows.map((r): [string, string] => (r[0] === 'C' ? ['C', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
 
   return (
     <section className="panel panel--controls">

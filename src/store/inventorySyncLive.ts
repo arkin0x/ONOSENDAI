@@ -5,11 +5,12 @@
  * writes (the page going hidden). Started once from App, beside MINING's.
  */
 
+import { swarmHeld, whenSwarmScanned } from '../lib/swarm/swarmGrant'
 import { CYBERSPACE_RELAY, publishMany, queryChecked, relaySet, subscribe } from '../lib/relay'
 import { useCyberspace } from './useCyberspace'
 import { tutorialRunFor } from './useTutorial'
 import { miningRecordFor } from './miningStats'
-import { identityChanged, nudgeInventory, schedule, setInventoryDeps, watchInventory, type InventoryDeps } from './inventorySync'
+import { flushInventorySoon, identityChanged, nudgeInventory, schedule, setInventoryDeps, watchInventory, type InventoryDeps } from './inventorySync'
 
 const sameRelay = (a: string, b: string): boolean => a.trim().toLowerCase().replace(/\/+$/, '') === b.trim().toLowerCase().replace(/\/+$/, '')
 /** A person may be reading the signer's prompt. */
@@ -22,7 +23,8 @@ export function startInventorySync(): void {
   started = true
   const deps: Partial<InventoryDeps> = {
     self: () => useCyberspace.getState().identity.pubkey,
-    live: () => useCyberspace.getState().live,
+    // Held on a preview that ever held the swarm grant (lib/swarm/swarmGrant.ts swarmHeld): LIVE switches, nothing publishes.
+    live: () => useCyberspace.getState().live && !swarmHeld(),
     tutorial: (me) => tutorialRunFor(me),
     crypto: () => {
       const c = useCyberspace.getState().selfCrypto()
@@ -44,6 +46,8 @@ export function startInventorySync(): void {
   }
   setInventoryDeps(deps)
 
+  // The preview's look for swarm leftovers held publishing until done (lib/swarm/swarmGrant.ts): LIVE goes on from there.
+  whenSwarmScanned(() => { if (useCyberspace.getState().live) { watchInventory(); schedule(); nudgeInventory('read') } })
   useCyberspace.subscribe((s, prev) => {
     if (s.identity.pubkey !== prev.identity.pubkey) identityChanged()
     // LIVE again: what LOCAL held back, and what the other devices did meanwhile.
@@ -52,10 +56,14 @@ export function startInventorySync(): void {
   })
 
   if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => nudgeInventory(document.visibilityState === 'hidden' ? 'hide' : 'read'))
+    document.addEventListener('visibilitychange', () => {
+      // A barrage's spends held back for their batch are stored before the page may go (inventorySync changeSoon).
+      if (document.visibilityState === 'hidden') flushInventorySoon()
+      nudgeInventory(document.visibilityState === 'hidden' ? 'hide' : 'read')
+    })
   }
   if (typeof window !== 'undefined') {
-    window.addEventListener('pagehide', () => nudgeInventory('hide'))
+    window.addEventListener('pagehide', () => { flushInventorySoon(); nudgeInventory('hide') })
     window.addEventListener('focus', () => nudgeInventory('read'))
   }
   // Anything left from the last visit, and the other devices' numbers, then theirs as they write.

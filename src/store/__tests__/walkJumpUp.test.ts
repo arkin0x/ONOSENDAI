@@ -13,8 +13,9 @@
  *
  * - gravity off, Space and the pad's JUMP step or push along the view's up,
  *   C and the pad's DOWN along its down, however the camera looks;
- * - R and F go where Space and C go, and W goes the way you face, as before;
- * - under GRAVITY Space and R are the jump they were, against gravity, with
+ * - R and F went where Space and C go, and on the teaching list still do; past the tour F is SMASH and R nothing
+ *   (owner, 2026-12-15), so neither steps; W goes the way you face, as before;
+ * - under GRAVITY Space is the jump it was, against gravity, with
  *   its arc and its fall: back where it left, nothing published.
  */
 import { provedFor } from '../fixtures/provedHop'
@@ -212,7 +213,7 @@ describe('the step WALK, gravity off', () => {
   ]
   for (const [name, pitch, yaw, roll] of LOOKS) {
     for (const [viewName, view] of [['the canonical view', canonicalQuaternion()], ['a tipped compass view', tippedView()]] as const) {
-      it(`${name}, ${viewName}: Space and JUMP go the view's up, F and DOWN its down`, () => {
+      it(`${name}, ${viewName}: Space and JUMP go the view's up, C and DOWN its down`, () => {
         walk(view)
         const screen = look(pitch, yaw, roll)
         const up = viewAxes(view).up
@@ -221,12 +222,12 @@ describe('the step WALK, gravity off', () => {
         const camDown: AxisDirection = { axis: camUp.axis, dir: camUp.dir === 1 ? -1 : 1 }
         const viewDownDir: AxisDirection = { axis: up.axis, dir: up.dir === 1 ? -1 : 1 }
         expect(stepOf('Space')).toEqual(along(up))
-        expect(stepOf('KeyF')).toEqual(along(viewDownDir))
-        // Where the camera's own down goes, when it differs, F no longer goes.
-        if (camDown.axis !== up.axis) expect(stepOf('KeyF')).not.toEqual(along(camDown))
-        // Past the tour R is SMASH and C the CHAT (owner, 2026-12-12): neither steps.
+        expect(stepOf('KeyC')).toEqual(along(viewDownDir))
+        // Where the camera's own down goes, when it differs, C no longer goes.
+        if (camDown.axis !== up.axis) expect(stepOf('KeyC')).not.toEqual(along(camDown))
+        // Past the tour F is SMASH and R nothing (owner, 2026-12-15): neither steps.
         expect(stepOf('KeyR')).toEqual([0, 0, 0])
-        expect(stepOf('KeyC')).toEqual([0, 0, 0])
+        expect(stepOf('KeyF')).toEqual([0, 0, 0])
         const before = rel()
         padTap('jump')
         expect(rel()).toEqual(before.map((v, i) => v + along(up)[i]))
@@ -237,11 +238,11 @@ describe('the step WALK, gravity off', () => {
     }
   }
 
-  it('looking up 60 degrees in the canonical view, by hand: Space +Y and F -Y (F went toward +Z before 2026-12-11), and W still flies the way you face (+Y)', () => {
+  it('looking up 60 degrees in the canonical view, by hand: Space +Y and C -Y (F, down until 2026-12-15, went toward +Z before 2026-12-11), and W still flies the way you face (+Y)', () => {
     walk()
     look(60)
     expect(stepOf('Space')).toEqual([0, 1, 0])
-    expect(stepOf('KeyF')).toEqual([0, -1, 0])
+    expect(stepOf('KeyC')).toEqual([0, -1, 0])
     // WASD as before: forward laid flat across the camera's up (-Z) is +Y.
     expect(stepOf('KeyW')).toEqual([0, 1, 0])
     expect(stepOf('KeyS')).toEqual([0, -1, 0])
@@ -249,16 +250,16 @@ describe('the step WALK, gravity off', () => {
     expect(stepOf('KeyA')).toEqual([-1, 0, 0])
   })
 
-  it('Space and F held together cancel, the view\'s up and down; R and C are no WALK keys past the tour', () => {
+  it('Space and C held together cancel, the view\'s up and down; R and F are no WALK keys past the tour', () => {
     walk()
     look(60)
     expect(walkKeyDown(key('KeyR'))).toBe(false)
-    expect(walkKeyDown(key('KeyC'))).toBe(false)
+    expect(walkKeyDown(key('KeyF'))).toBe(false)
     expect(rel()).toEqual([0, 0, 0])
-    // Space (+Y), then F with it: they cancel, nothing more; F let go, Space held is an up again.
+    // Space (+Y), then C with it: they cancel, nothing more; C let go, Space held is an up again.
     walkKeyDown(key('Space'))
     expect(rel()).toEqual([0, 1, 0])
-    walkKeyDown(key('KeyF'))
+    walkKeyDown(key('KeyC'))
     expect(rel()).toEqual([0, 1, 0])
     walkKeysReleased()
   })
@@ -312,13 +313,13 @@ describe('fluid WALK, gravity off', () => {
 
   for (const [name, pitch, roll] of [['looking up 60 degrees', 60, 0], ['looking down 60 degrees', -60, 0], ['rolled 60 degrees', 0, 60]] as const) {
     for (const [viewName, view] of [['the canonical view', canonicalQuaternion()], ['a tipped compass view', tippedView()]] as const) {
-      it(`${name}, ${viewName}: Space held pushes along the view's up, F its down`, () => {
+      it(`${name}, ${viewName}: Space held pushes along the view's up, C its down`, () => {
         walk(view)
         look(pitch, 0, roll)
         const up = viewAxes(view).up
         const flip = (d: AxisDirection): AxisDirection => ({ axis: d.axis, dir: d.dir === 1 ? -1 : 1 })
         onlyAlong(hold('Space'), up)
-        onlyAlong(hold('KeyF'), flip(up))
+        onlyAlong(hold('KeyC'), flip(up))
       })
     }
   }
@@ -370,11 +371,11 @@ describe('under GRAVITY nothing changes: Space jumps, against gravity, and comes
     }
   }
 
-  it('F under GRAVITY on the floor does nothing, as before (owner, 2026-12-12: "While gravity is on, pressing F does nothing")', () => {
+  it('C under GRAVITY on the floor does nothing, as before (owner, 2026-12-12, of F: "While gravity is on, pressing F does nothing"; C is down since 2026-12-15)', () => {
     floorUnder()
     walk(canonicalQuaternion(), true)
     look(-60)
-    tap('KeyF')
+    tap('KeyC')
     frames(300)
     expect(fallState()).toBeNull()
     expect(rel()).toEqual([0, 0, 0])

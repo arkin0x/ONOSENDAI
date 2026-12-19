@@ -15,10 +15,11 @@
 
 import { isStarred, placeSpot, starSpot, type StarSource, type StarSpot, type StarredPlace } from '../lib/starred'
 import { chunkKey, chunkOf } from '../lib/terrain/coords'
-import { useCyberspace } from '../store/useCyberspace'
+import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useStarredChunks } from '../store/starredChunks'
 import { useStarred } from '../store/useStarred'
 import type { SavedTab } from './savedChunksUi'
+import type { Position } from '../lib/space'
 
 /** Where you are, for SAVED: the coordinate as a spot to star, and the chunk it is in. */
 export interface Here {
@@ -27,14 +28,14 @@ export interface Here {
   chunk: string
 }
 
-type HereSource = StarSource & { walking: boolean }
+type HereSource = StarSource & { walking: boolean; standing?: Position | null }
 
 /**
  * The spot at the center of the screen while it is off your avatar, else the gibson you stand on (WALK's while
  * walking). Cheap enough for a store selector: its text is made once per place (lib/starred.ts).
  */
 export function hereSpot(s: HereSource = useCyberspace.getState()): StarSpot {
-  return starSpot(s) ?? placeSpot(s.walking ? s.cursor : s.position, s.headPlane)
+  return starSpot(s) ?? placeSpot(ownStand(s), s.headPlane)
 }
 
 /** hereSpot, and the chunk it is in. */

@@ -19916,7 +19916,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .saved-row--place .saved-row__text { gap: 5px; }
 /* The glyphs of a row that has a cairn (terrain/SavedGlyph.tsx): a strip under the row and its actions, the full
    width, one piece with them: six glyphs as a GlyphByte row, each one's byte under it, LOCAL, and the picture to
-   download at the right. One fixed height. White glyphs, as everywhere (hud/ui/Glyph.tsx). */
+   download at the right. One fixed height. In SAVED's own gold (owner, 2026-12-19: "white for the glyphs seems out of
+   place with the rest of the color scheme here"): the glyphs in the gold of the title and the lit tab, their rail and
+   the bytes a step dimmer, in the ochre of the sheet's lines, so the glyphs lead. */
 .saved-glyph {
   grid-column: 1 / -1;
   display: flex;
@@ -19925,7 +19927,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   height: 56px;
   margin-top: -4px;
   padding: 0 6px 0 12px;
-  color: #fff;
+  color: var(--sv-gold);
   background: linear-gradient(90deg, rgba(0, 0, 0, 0.34), rgba(0, 0, 0, 0.16));
   --chamfer: 8px;
   --chamfer-tl: 0px;
@@ -19935,11 +19937,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    whether it holds the bytes or, for a moment, "link copied". */
 .saved-glyph__row { position: relative; flex: none; display: flex; flex-direction: column; gap: 3px; margin: 0; padding: 0; color: inherit; font: inherit; text-align: left; background: none; border: 0; cursor: pointer; }
 .saved-glyph__row:disabled { cursor: default; }
+/* The rail under the glyphs and its start dot (hud/ui/Glyph.tsx GlyphRow draws them straight under the svg). */
+.saved-glyph .glyphrow > line { stroke: var(--sv-ochre); }
+.saved-glyph .glyphrow > circle { fill: var(--sv-ochre); }
 .saved-glyph__row:not(:disabled):hover code, .saved-glyph__row:focus-visible code { color: var(--sv-gold); }
 .saved-glyph__row:focus-visible { outline: 1px solid var(--sv-gold); outline-offset: 3px; }
 .saved-glyph__copied { padding-left: 10px; font-size: 10px; line-height: 11px; letter-spacing: 0.14em; text-transform: uppercase; white-space: nowrap; color: var(--sv-gold); }
 .saved-glyph__bytes { position: relative; display: block; height: 11px; }
-.saved-glyph__bytes code { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; line-height: 11px; letter-spacing: 0.04em; color: var(--sv-ink); }
+.saved-glyph__bytes code { position: absolute; top: 0; transform: translateX(-50%); font-family: var(--mono); font-size: 10px; line-height: 11px; letter-spacing: 0.04em; color: var(--sv-ochre); }
 .saved-glyph__local { flex: none; padding: 2px 4px; letter-spacing: 0.1em; color: var(--sv-dim); border-color: rgba(244, 230, 204, 0.4); }
 .saved-glyph__save {
   --cham-cut: 7px;

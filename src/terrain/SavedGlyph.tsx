@@ -51,7 +51,7 @@
  * its group, under the row's actions, so no button moves when it arrives.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { Download } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
@@ -151,10 +151,12 @@ const isOpen = (url: string): boolean => useGlyphsOpen.getState().open[url] === 
 export async function pressGlyphPlace(p: Pick<StarredPlace, 'input' | 'plane'>): Promise<void> {
   const url = placeGlyphUrl(p)
   if (!url) return
-  if (isOpen(url)) { setGlyphOpen(url, false); return }
   const stored = (): string | undefined => useStarred.getState().places.find((q) => q.input === p.input && q.plane === p.plane)?.glyph
-  loadCairns()
   const had = stored()
+  // Shown means the flag and a cairn to show: a place removed and saved again in the same visit has the flag and no
+  // cairn, and its GLYPH makes one, as on any row without.
+  if (isOpen(url) && had) { setGlyphOpen(url, false); return }
+  loadCairns()
   if (had) {
     setGlyphOpen(url, true)
     const k = knownCairn(url)
@@ -169,9 +171,10 @@ export async function pressGlyphPlace(p: Pick<StarredPlace, 'input' | 'plane'>):
 export async function pressGlyphChunk(key: string): Promise<void> {
   const url = chunkGlyphUrl(key)
   if (!url) return
-  if (isOpen(url)) { setGlyphOpen(url, false); return }
   loadCairns()
   const had = knownCairn(url)
+  // Shown means the flag and a cairn to show, as a place's.
+  if (isOpen(url) && had) { setGlyphOpen(url, false); return }
   if (had) {
     setGlyphOpen(url, true)
     if (!had.published) await glyphChunk(key)
@@ -197,13 +200,20 @@ const COPIED_MS = 1200
 /** The strip under a row: the cairn `id`'s six glyphs, their bytes, and the picture to download. `local`: not known to be on the canonical relay. */
 export function GlyphStrip({ id, local, name }: { id: string; local: boolean; name: string }): JSX.Element {
   const [saving, setSaving] = useState(false)
-  const [copied, setCopied] = useState(false)
+  // Which copy the line is saying "link copied" for (0: none): an earlier copy's timer never clears a later one's
+  // words (as hud/CairnRow.tsx guards its own), and the timer goes with the strip when it is hidden.
+  const [copied, setCopied] = useState(0)
+  const copies = useRef(0)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (timer.current !== null) clearTimeout(timer.current) }, [])
   const hex = glyphCardHex(id)
   const copy = (): void => {
+    const n = ++copies.current
     void copyText(glyphLink(id)).then((ok) => {
-      if (!ok) return
-      setCopied(true)
-      setTimeout(() => setCopied(false), COPIED_MS)
+      if (!ok || copies.current !== n) return
+      setCopied(n)
+      if (timer.current !== null) clearTimeout(timer.current)
+      timer.current = setTimeout(() => { timer.current = null; setCopied((c) => (c === n ? 0 : c)) }, COPIED_MS)
     })
   }
   const save = (): void => {
@@ -217,9 +227,9 @@ export function GlyphStrip({ id, local, name }: { id: string; local: boolean; na
   return (
     <div className="saved-glyph" role="group" aria-label={`Glyphs for ${name}: ${hex}`}>
       {/* A tap copies the /G/ link; the bytes' line says so for a moment, in its own place. Off while LOCAL. */}
-      <button type="button" className={`saved-glyph__row${copied ? ' is-copied' : ''}`} onClick={copy} disabled={local} aria-label={`Copy the link to the glyphs for ${name}`} title={local ? 'The link is ready once these glyphs are on the relay' : 'Copy a link that looks these glyphs up'}>
+      <button type="button" className={`saved-glyph__row${copied !== 0 ? ' is-copied' : ''}`} onClick={copy} disabled={local} aria-label={`Copy the link to the glyphs for ${name}`} title={local ? 'The link is ready once these glyphs are on the relay' : 'Copy a link that looks these glyphs up'}>
         <GlyphRow bytes={idBytes(id)} size={GLYPH_PX} />
-        {copied
+        {copied !== 0
           ? <span className="saved-glyph__bytes saved-glyph__copied" role="status">link copied</span>
           : (
             <span className="saved-glyph__bytes" aria-hidden>

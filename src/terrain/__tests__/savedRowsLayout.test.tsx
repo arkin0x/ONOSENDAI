@@ -88,7 +88,7 @@ let renaming = ''
 let browser: Browser | null = null
 
 type Box = { l: number; t: number; r: number; b: number; w: number; h: number }
-interface Item { row: Box; acts: Box[]; glyph: { strip: Box; parts: Box[]; bytes: Box[]; marks: Box; corners: string; white: boolean } | null; nameCut: boolean; picture: boolean; sub: boolean; chamfers: { row: string; acts: string[] }; lines: Array<{ c: string; on: boolean }> }
+interface Item { row: Box; acts: Box[]; glyph: { strip: Box; parts: Box[]; bytes: Box[]; marks: Box; corners: string; ink: { glyphs: string; rail: string; dot: string; bytes: string } } | null; nameCut: boolean; picture: boolean; sub: boolean; chamfers: { row: string; acts: string[] }; lines: Array<{ c: string; on: boolean }> }
 interface Seen { items: Item[]; others: Box[]; lis: Box[]; overflow: number; rowLine: string; plot: boolean }
 
 /** Every saved item's boxes: its row, its actions; the other rows (UNDO, rename); every row's li in order. */
@@ -112,7 +112,7 @@ async function look(html: string, w: number, h: number, shot: string | null, bod
           row: box(row),
           acts: acts.map(box),
           // The glyphs' strip: itself, its parts side by side (the glyphs with their bytes, LOCAL, the download mark), each byte, and the drawn row.
-          glyph: strip ? { strip: box(strip), parts: [...strip.children].map(box), bytes: [...strip.querySelectorAll('.saved-glyph__bytes code')].map(box), marks: box(strip.querySelector('svg.glyphrow')!), corners: corners(strip), white: getComputedStyle(strip.querySelector('svg.glyphrow')!).color === 'rgb(255, 255, 255)' } : null,
+          glyph: strip ? { strip: box(strip), parts: [...strip.children].map(box), bytes: [...strip.querySelectorAll('.saved-glyph__bytes code')].map(box), marks: box(strip.querySelector('svg.glyphrow')!), corners: corners(strip), ink: { glyphs: getComputedStyle(strip.querySelector('svg.glyphrow > g > g')!).stroke, rail: getComputedStyle(strip.querySelector('svg.glyphrow > line')!).stroke, dot: getComputedStyle(strip.querySelector('svg.glyphrow > circle')!).fill, bytes: getComputedStyle(strip.querySelector('.saved-glyph__bytes code')!).color } } : null,
           sub: !!row.querySelector('.saved-row__sub'),
           nameCut: name.scrollWidth > name.clientWidth + 1 || name.scrollHeight > name.clientHeight + 1,
           picture: getComputedStyle(pic).display !== 'none' && pic.classList.contains('chamfer'),
@@ -201,7 +201,7 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { resetStarredChunks(); setStarredDeps(null); await browser?.close() })
 
-/** A glyphs' strip: its parts inside it, side by side with room between; six bytes, each under its own glyph, none touching the next; the glyphs white. */
+/** A glyphs' strip: its parts inside it, side by side with room between; six bytes, each under its own glyph, none touching the next; all in SAVED's gold. */
 function checkStrip(g: NonNullable<Item['glyph']>): void {
   expect(g.parts.length).toBeGreaterThanOrEqual(2)
   for (const [i, p] of g.parts.entries()) {
@@ -215,7 +215,8 @@ function checkStrip(g: NonNullable<Item['glyph']>): void {
   const save = g.parts[g.parts.length - 1]
   expect(near(save.w, 44)).toBe(true)
   expect(near(save.h, 44)).toBe(true)
-  expect(g.white).toBe(true)
+  // SAVED's gold, never white (owner, 2026-12-19): the glyphs in the title's gold, the rail, its dot and the bytes in the dimmer ochre.
+  expect(g.ink).toEqual({ glyphs: 'rgb(255, 207, 74)', rail: 'rgb(211, 154, 60)', dot: 'rgb(211, 154, 60)', bytes: 'rgb(211, 154, 60)' })
   expect(g.bytes).toHaveLength(6)
   // A frame is 20px at a pitch of 27: each byte's middle is its frame's middle, the first 0.5 frames and the row's lead in.
   const pitch = (g.bytes[5].l + g.bytes[5].r - g.bytes[0].l - g.bytes[0].r) / 2 / 5

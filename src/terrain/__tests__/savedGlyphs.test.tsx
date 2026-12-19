@@ -268,6 +268,12 @@ describe('GLYPH on a saved place', () => {
       await new Promise((r) => setTimeout(r, 1300))
       expect(textOf(find(m, 'saved-glyph')[0])).not.toContain('link copied')
       expect(under(find(m, 'saved-glyph')[0]).filter((h) => h.type === 'code')).toHaveLength(6)
+      // Copied twice in a row: the first copy's timer does not cut the second's words short.
+      ;(copy.props.onClick as () => void)()
+      await new Promise((r) => setTimeout(r, 700))
+      ;(copy.props.onClick as () => void)()
+      await new Promise((r) => setTimeout(r, 700))
+      expect(textOf(find(m, 'saved-glyph')[0])).toContain('link copied')
       // GLYPH again hides the strip and keeps the cairn: gold, not pressed, and no relay is asked.
       await tap(m, /^Hide the glyphs for Old rig$/)
       expect(find(m, 'saved-glyph')).toEqual([])
@@ -504,6 +510,34 @@ describe('GLYPH on a saved place', () => {
         expect(textOf(find(m, 'saved-glyph')[0])).toContain('LOCAL')
       } finally { await m.unmount() }
     })
+  })
+
+  it('a place removed and saved again in the same visit, its strip left open: GLYPH is not dead, it makes the new place\'s cairn and shows it', async () => {
+    twoPlaces()
+    const w = world()
+    openSaved('places')
+    const m = await mount(createElement(SavedChunks))
+    try {
+      await tap(m, /^Make glyphs for Old rig$/)
+      expect(find(m, 'saved-glyph')).toHaveLength(1)
+      const place = useStarred.getState().places[0]
+      // Removed for good (UNDO's time over), then starred again: a new record, with no cairn.
+      useStarred.getState().remove(place)
+      useStarred.getState().add(placeSpot({ x: HEAD.x - 77000n, y: HEAD.y + 5n, z: HEAD.z }, 1), 7)
+      await settled()
+      expect(useStarred.getState().places[0]).toMatchObject({ input: place.input, plane: place.plane })
+      expect(useStarred.getState().places[0].glyph).toBeUndefined()
+      expect(find(m, 'saved-glyph')).toEqual([])
+      const act = m.all().find((h) => h.type === 'button' && /^Make glyphs for /.test(label(h)) && under(find(m, 'saved-item')[0]).includes(h))!
+      expect(act.props['aria-expanded']).toBe(false)
+      ;(act.props.onClick as () => void)()
+      await settled(30)
+      // The cairn this device already holds for the place is the one shown: none signed, none sent again.
+      expect(useStarred.getState().places[0].glyph).toBe(w.published[0].id)
+      expect(w.keys).toBe(1)
+      expect(w.published).toHaveLength(1)
+      expect(find(m, 'saved-glyph')).toHaveLength(1)
+    } finally { await m.unmount() }
   })
 
   it('a relay that will not take it: the glyphs are still the place\'s, marked LOCAL, and a toast says why; no row says it', async () => {

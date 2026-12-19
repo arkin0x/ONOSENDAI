@@ -4,7 +4,8 @@
  * view mode the star lets you bookmark a coordinate. We need to have both
  * things accessible"; terrain/SavedChunks.tsx draws the sheet).
  *
- * THE TWO ACTIONS AT THE TOP, side by side, half each (owner, 2026-12-03:
+ * THE TWO ACTIONS AT THE TOP, in a band of their own above the tabs (owner,
+ * 2026-12-19), side by side, half each (owner, 2026-12-03:
  * "the SAVE THIS CHUNK button should be 50%/50% with a SAVE THIS COORDINATE
  * button"), both always there, for where you are (terrain/savedActs.ts
  * hereOf: the spot at the center of the screen while it is off your avatar,
@@ -16,11 +17,17 @@
  *     nickname in place. REMOVE THIS COORD once it is saved, with UNDO.
  *   Saving shows the tab it went to.
  *
- * THE PLACES, newest first, one fixed height each, in CHUNKS' look: the
+ * THE PLACES, newest first, one fixed height each (a place with glyphs
+ * taller by their strip), in CHUNKS' look: the
  * plane, the name (nickname, else the label it was starred under), when, and
  * on the right the arrow and how many chunks away (lib/terrain/starredChunk.ts
  * whereAt, from the live camera). The place where you are wears the gold
- * outline. One action on the right, VIEW (owner, 2026-12-03; PLOT gone,
+ * outline. Two actions on the right, GLYPH then VIEW. GLYPH (owner, 2026-12-19;
+ * terrain/SavedGlyph.tsx) finds or makes the place's cairn, signed by a key of
+ * its own and never by you, keeps it with the place, and shows its six glyphs
+ * in a strip under the row (a tap on them copies their /G/ link) with a
+ * picture to download; pressed again it hides the strip, and later shows the
+ * same cairn again, never a new one. VIEW (owner, 2026-12-03; PLOT gone,
  * 2026-12-06: "Pressing the view button is what I wanted anyway and all you
  * have to do is hold hop to get there"; terrain/savedActs.ts): VIEW there, at
  * the zoom it was starred at, the cursor on it and HOP HERE ready (from MAIN,
@@ -34,7 +41,7 @@
  */
 
 import { useEffect, useState } from 'react'
-import { Check, MapPin, Star, Trash2, Undo2, X } from 'lucide-react'
+import { Box, Check, MapPin, Trash2, Undo2, X } from 'lucide-react'
 import { Chamfer } from '../hud/ui/Chamfer'
 import { useCyberspace } from '../store/useCyberspace'
 import { useStarred } from '../store/useStarred'
@@ -49,7 +56,8 @@ import { cardFor } from './surveyCard'
 import { showSavedTab } from './savedChunksUi'
 import { viewThere } from './savedActs'
 import { hereOf, useHere } from './savedHere'
-import { Arrow, ViewAct, rowDistance } from './SavedChunks'
+import { Arrow, GlyphAct, ViewAct, rowDistance } from './SavedChunks'
+import { GlyphStrip, placeGlyphUrl, pressGlyphPlace, useGlyph } from './SavedGlyph'
 
 type Head = { x: bigint; y: bigint; z: bigint }
 
@@ -120,7 +128,8 @@ export function SaveHere({ onAdded }: { onAdded: (key: string) => void }): JSX.E
   return (
     <div className="saved-heres" role="group" aria-label="Save where you are">
       <button type="button" className={`cham-btn saved-here${chunkSaved ? ' is-saved' : ''}`} onClick={saveChunk} aria-pressed={chunkSaved} title={chunkSaved ? 'Take this chunk off your saved chunks (UNDO follows)' : 'Save the chunk you are in, with its card'}>
-        <Star size={15} strokeWidth={2.25} fill={chunkSaved ? 'currentColor' : 'none'} aria-hidden />
+        {/* The box (owner, 2026-12-19: "the icon for save this chunk should be a lucide-box icon"). */}
+        <Box size={15} strokeWidth={2.25} aria-hidden />
         <span className="saved-here__words">{chunkSaved ? 'REMOVE THIS CHUNK' : 'SAVE THIS CHUNK'}</span>
         {flareOn('chunk')}
       </button>
@@ -130,6 +139,46 @@ export function SaveHere({ onAdded }: { onAdded: (key: string) => void }): JSX.E
         {flareOn('coord')}
       </button>
     </div>
+  )
+}
+
+/**
+ * One saved place: its row (a tap renames), GLYPH and VIEW in that order, and under them its glyphs once it has a
+ * cairn (terrain/SavedGlyph.tsx). The row says its name and when it was saved; the shortened axes that stood under the
+ * name are gone (owner, 2026-12-19: "the 3 sets of abbreviated numbers in the saved place row - this is useless,
+ * remove it to free up space"). The whole coordinate is still the row's hover text.
+ */
+function PlaceRow({ p, w, here, when, onRename, onView, onGlyph }: { p: StarredPlace; w: Where | null; here: boolean; when: string; onRename: () => void; onView: () => void; onGlyph: () => void }): JSX.Element {
+  const name = placeName(p)
+  const url = placeGlyphUrl(p)
+  const glyph = useGlyph(url)
+  // The cairn kept with the place; LOCAL unless this device holds that very event and knows the canonical relay has it.
+  const local = !!p.glyph && !(glyph.known?.event.id === p.glyph && glyph.known.published)
+  // GLYPH shows and hides the strip; the cairn stays the place's either way.
+  const shown = !!p.glyph && glyph.open
+  return (
+    <li className={`saved-item${shown ? ' has-glyph' : ''}`}>
+      <button type="button" className={`saved-row saved-row--place${here ? ' is-here' : ''}`} onClick={onRename} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
+        <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
+        <span className="saved-row__text">
+          <span className="saved-row__name">
+            <span className={`plane plane--${p.plane} viewat__plane`}>{p.plane === 0 ? 'D' : 'I'}</span>
+            <span className="saved-row__name-text">{name}</span>
+          </span>
+          <span className="saved-row__date">Saved {when}</span>
+        </span>
+        <span className="saved-row__where">
+          <Arrow w={w} />
+          <span className="saved-row__dist">{rowDistance(w)}</span>
+        </span>
+      </button>
+      {/* GLYPH, then VIEW as on a chunk's row (owner, 2026-12-19: "a GLYPH button left of the VIEW button"). */}
+      <span className="saved-acts saved-acts--two">
+        <GlyphAct name={name} kept={!!p.glyph} open={shown} busy={glyph.busy} disabled={!url || (glyph.anyBusy && !glyph.open)} onPress={onGlyph} />
+        <ViewAct name={name} row onPress={onView} />
+      </span>
+      {shown && p.glyph && <GlyphStrip id={p.glyph} local={local} name={name} />}
+    </li>
   )
 }
 
@@ -211,27 +260,16 @@ export function PlacesList({ head, plane, facing, naming, onNamed }: { head: Hea
           )
         }
         return (
-          <li key={keyOf(p)} className="saved-item">
-            <button type="button" className={`saved-row${p.input === here.input && p.plane === here.plane ? ' is-here' : ''}`} onClick={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }} title={`${p.input}\nRename, or remove`} aria-label={`${name}: ${rowDistance(w)}. Rename or remove it`}>
-              <Chamfer size={44}><MapPin size={20} strokeWidth={1.75} aria-hidden /></Chamfer>
-              <span className="saved-row__text">
-                <span className="saved-row__name">
-                  <span className={`plane plane--${p.plane} viewat__plane`}>{p.plane === 0 ? 'D' : 'I'}</span>
-                  <span className="saved-row__name-text">{name}</span>
-                </span>
-                <span className="saved-row__sub">{name !== p.label ? p.label : p.input}</span>
-                <span className="saved-row__date">Saved {starredWhen(p.at, now)}</span>
-              </span>
-              <span className="saved-row__where">
-                <Arrow w={w} />
-                <span className="saved-row__dist">{rowDistance(w)}</span>
-              </span>
-            </button>
-            {/* VIEW, as on a chunk's row (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
-            <span className="saved-acts">
-              <ViewAct name={name} row onPress={() => { settleNaming(); goToPlace(p) }} />
-            </span>
-          </li>
+          <PlaceRow
+            key={keyOf(p)}
+            p={p}
+            w={w}
+            here={p.input === here.input && p.plane === here.plane}
+            when={starredWhen(p.at, now)}
+            onRename={() => { settleNaming(); setDraft(p.nickname ?? ''); setEditing(keyOf(p)) }}
+            onView={() => { settleNaming(); goToPlace(p) }}
+            onGlyph={() => { settleNaming(); void pressGlyphPlace(p) }}
+          />
         )
       })}
     </ul>

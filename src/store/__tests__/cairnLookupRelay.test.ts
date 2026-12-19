@@ -5,6 +5,8 @@
  *   - wss://prefix.test answers id prefixes, as relay.onosendai.tech does
  *     (cyberspace-relay #56): nostr-tools hands its matches to
  *     `oninvalidevent`, and they are taken and checked there;
+ *   - an empty answer (khatru compares `ids` whole) is read in full unless
+ *     the relay is known to honour prefixes (relay.onosendai.tech);
  *   - wss://strfry.test refuses them (CLOSED, "filter item too small"), so it
  *     is read for all its cairns, unchecked, and the prefix matched on the
  *     page, only a match checked.
@@ -116,13 +118,41 @@ describe('looking glyphs up on the relays', () => {
     const r = await findGlyphs(prefix)
     expect(r?.matches.map((m) => m.event.id)).toEqual([onStrfryOnly.id])
     expect(r?.byPrefix).toEqual([])
-    // The relay that answered the prefix, with nothing, is taken at its word: only the refusing one is read in full.
-    expect(r?.scannedOn).toEqual(['wss://strfry.test'])
-    expect(net.reqs.some((q) => q.url === 'prefix.test' && q.filters.some((f) => !f.ids))).toBe(false)
+    // The prefix relay is not known to honour prefixes, so its empty answer is read in full too.
+    expect(r?.scannedOn).toEqual(['wss://prefix.test', 'wss://strfry.test'])
     // Paged until a page brought nothing new: the second, by `until`, only repeats the boundary second.
     const pages = net.reqs.filter((q) => q.url === 'strfry.test' && q.filters.some((f) => !f.ids))
     expect(pages.map((q) => q.filters[0].until)).toEqual([undefined, 1_795_000_200])
-    expect(r?.scanned).toBe(3)
+    expect(r?.scanned).toBe(5)
     expect(net.sent).toBe(0)
+  })
+
+  it('an empty answer from a relay that compares ids whole is read in full, and its matching cairn found', async () => {
+    net.reqs.length = 0
+    const onKhatru = sign(place('c3'), 1_795_000_400)
+    net.held.set('khatru.test', [onKhatru])
+    const live = setCairnDeps(null)
+    // khatru.test holds it, but answers the prefix with nothing (its id is not the prefix).
+    const prefix = (onKhatru.id as string).slice(0, 12)
+    const stubAsk = live.lookup.byPrefix
+    setCairnDeps({ lookup: { ...live.lookup, relays: () => ['wss://khatru.test'], byPrefix: async (urls, p, sig) => (await stubAsk(urls, p, sig)).map((a) => ({ ...a, events: [] })) } })
+    const r = await findGlyphs(prefix)
+    expect(r?.byPrefix).toEqual([])
+    expect(r?.scannedOn).toEqual(['wss://khatru.test'])
+    expect(r?.matches.map((m) => m.event.id)).toEqual([onKhatru.id])
+    expect(net.sent).toBe(0)
+  })
+
+  it('relay.onosendai.tech, known to honour prefixes, is taken at its word when it answers empty', async () => {
+    net.reqs.length = 0
+    const live = setCairnDeps(null)
+    setCairnDeps({ lookup: { ...live.lookup, relays: () => RELAYS, honoursPrefix: (u) => u === 'wss://prefix.test' } })
+    const prefix = (onStrfryOnly.id as string).slice(0, 12)
+    const r = await findGlyphs(prefix)
+    expect(r?.matches.map((m) => m.event.id)).toEqual([onStrfryOnly.id])
+    expect(r?.scannedOn).toEqual(['wss://strfry.test'])
+    expect(net.reqs.some((q) => q.url === 'prefix.test' && q.filters.some((f) => !f.ids))).toBe(false)
+    expect(live.lookup.honoursPrefix?.('wss://relay.onosendai.tech')).toBe(true)
+    expect(live.lookup.honoursPrefix?.('wss://prefix.test')).toBe(false)
   })
 })

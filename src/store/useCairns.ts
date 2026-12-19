@@ -21,8 +21,8 @@
  *
  * LOOKING ONE UP (the View panel's GLYPHS, hud/GlyphLookup.tsx, and
  * onosendai.tech/G/<hex>): each relay read is asked for the glyphs' bytes as
- * an id prefix, and a relay that does not answer that (strfry refuses
- * prefixes) is read for all its cairns, the prefix matched here
+ * an id prefix, and a relay where that finds nothing (strfry refuses
+ * prefixes, khatru answers nothing) is read for all its cairns, the prefix matched here
  * (lib/cairnLookup.ts). Every match is checked here and listed; nothing opens
  * without a tap. A lookup ends after LOOKUP_MS at most, with what it found;
  * a new one, or clearing the glyphs, stops the one under way.
@@ -362,6 +362,8 @@ const live: CairnDeps = {
     },
     byPrefix: askByPrefix,
     verify: verifyFresh,
+    // Its grain build answers id prefixes (cyberspace-relay #56): an empty answer there is no match.
+    honoursPrefix: (url) => norm(url) === norm(CYBERSPACE_RELAY),
   },
 }
 

@@ -11,15 +11,16 @@
  * is checked here: its id and signature (`verify`), then kind 1738, the id
  * starting with the prefix and the cairn's own rules (matchCairns).
  *
- * THEN, WHERE THE PREFIX WAS NOT ANSWERED, EVERY CAIRN. A relay that
- * refuses id prefixes (strfry: CLOSED, "filter item too small") or did not
- * answer in time is asked for kind 1738 alone, and the ids that start with
- * the prefix are kept here, on the page. A relay that answered the prefix
- * (its EOSE came) is taken at its word, matches or none, and not read in
- * full: one that compares `ids` whole (khatru) answers nothing and its cairns
- * are not found, the price of not reading every relay's every cairn on each
- * lookup. The pages come unchecked (lib/relay.ts queryEachUncheckedAt), and
- * only an event whose id starts with the prefix has its signature checked.
+ * THEN, WHERE THE PREFIX FOUND NOTHING, EVERY CAIRN. A relay that refuses
+ * id prefixes (strfry: CLOSED, "filter item too small"), did not answer in
+ * time, or answered with no match is asked for kind 1738 alone, and the ids
+ * that start with the prefix are kept here, on the page. An empty answer is
+ * not taken at its word: one that compares `ids` whole (khatru) answers
+ * nothing too. Only a relay that sent a match that checks out, or one known
+ * to honour prefixes (`honoursPrefix`: relay.onosendai.tech's grain build)
+ * that answered, is not read in full. The pages come unchecked (lib/relay.ts
+ * queryEachUncheckedAt), and only an event whose id starts with the prefix
+ * has its signature checked, so reading them is cheap.
  * Cairns are few (17 on the canonical relay on 2026-12-19, all since
  * 2026-11-08), so the newest PAGE_SIZE usually come in one answer; a relay
  * is read page by page, newest first, by `until`, until a page brings
@@ -59,6 +60,8 @@ export interface LookupDeps {
   page: (url: string, filter: PageFilter) => Promise<{ answered: boolean; events: unknown[] }>
   /** An event's id is its hash and its signature holds. */
   verify: (ev: NostrEvent) => boolean
+  /** A relay known to honour id prefixes: its empty answer to the prefix means no match. None when not given. */
+  honoursPrefix?: (url: string) => boolean
 }
 
 export interface LookupResult {
@@ -147,7 +150,7 @@ async function readRelay(url: string, p: string, deps: LookupDeps, into: ScanSta
   return { answered: true, capped: true }
 }
 
-/** Look `prefix` (lowercase hex, 12 or more) up on every relay: by the prefix, then in full where that was not answered. */
+/** Look `prefix` (lowercase hex, 12 or more) up on every relay: by the prefix, then in full where that found nothing. */
 export async function lookupCairns(prefix: string, deps: LookupDeps, opts: LookupOptions = {}): Promise<LookupResult> {
   const p = prefix.toLowerCase()
   const relays = [...new Set(deps.relays())]
@@ -173,8 +176,8 @@ export async function lookupCairns(prefix: string, deps: LookupDeps, opts: Looku
       if (matchCairns(checked, p).length > 0) foundOn.add(a.url)
       for (const ev of checked) if (!fromPrefix.has(ev.id)) fromPrefix.set(ev.id, ev)
     }
-    // Every cairn, on the relays that did not answer the prefix.
-    rest = relays.filter((url) => !answeredPrefix.has(url) && !foundOn.has(url))
+    // Every cairn, on the relays where the prefix found nothing, unless one known to honour prefixes answered.
+    rest = relays.filter((url) => !foundOn.has(url) && !(answeredPrefix.has(url) && deps.honoursPrefix?.(url) === true))
     await Promise.all(rest.map(async (url) => {
       const r = await readRelay(url, p, deps, scan, opts.pageSize ?? PAGE_SIZE, opts.maxPages ?? MAX_PAGES, signal).catch(() => ({ answered: false, capped: false }))
       if (signal?.aborted) return

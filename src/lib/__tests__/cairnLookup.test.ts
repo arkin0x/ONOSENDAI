@@ -71,9 +71,8 @@ describe('lookupCairns: the prefix first', () => {
     const r = await lookupCairns(prefix, d)
     expect(r.matches).toEqual([])
     expect(r.byPrefix).toEqual([])
-    // It answered the prefix, so it is not read in full as well.
-    expect(r.scannedOn).toEqual([])
-    expect(d.page).not.toHaveBeenCalled()
+    // Nothing that checks out came by the prefix, so the relay was read in full.
+    expect(r.scannedOn).toEqual(['wss://canon'])
   })
 
   it('checks a copy, so a verdict nostr-tools cached on the object (a symbol a spread copies) is not trusted', () => {
@@ -82,22 +81,44 @@ describe('lookupCairns: the prefix first', () => {
     expect(verifyFresh({ ...hit, content: 'changed' })).toBe(false)
   })
 
-  it('a relay that refuses the prefix or is silent on it is read in full, the prefix matched here; one that answered it, even with nothing, is not', async () => {
+  it('a relay that refuses the prefix, answers it empty, or is silent on it is read in full, the prefix matched here', async () => {
     const hit1 = cairn('aabbccddeeff01', 5)
     const hit2 = cairn('aabbccddeeff02', 6, 'https://example.com/')
     const miss = cairn('aabbccddee0001', 7)
-    const unseen = cairn('aabbccddeeff03', 8)
+    const onKhatru = cairn('aabbccddeeff03', 8)
     const d = deps(
-      { 'wss://strfry': relay([hit1, miss]), 'wss://khatru': relay([unseen]), 'wss://slow': relay([hit2]) },
+      { 'wss://strfry': relay([hit1, miss]), 'wss://khatru': relay([onKhatru]), 'wss://slow': relay([hit2]) },
       { 'wss://strfry': { outcome: 'refused', events: [] }, 'wss://khatru': { outcome: 'answered', events: [] }, 'wss://slow': { outcome: 'silent', events: [] } },
     )
     const r = await lookupCairns('aabbccddeeff', d)
-    expect(r.matches.map((m) => m.event.id)).toEqual([hit1.id, hit2.id])
-    expect(r.scanned).toBe(3)
-    expect(r.scannedOn).toEqual(['wss://strfry', 'wss://slow'])
-    expect(d.page.mock.calls.map((c) => c[0])).not.toContain('wss://khatru')
+    // The empty answer was not taken at its word: khatru's matching cairn is found by reading it in full.
+    expect(r.matches.map((m) => m.event.id)).toEqual([hit1.id, hit2.id, onKhatru.id])
+    expect(r.scanned).toBe(4)
+    expect(r.scannedOn).toEqual(['wss://strfry', 'wss://khatru', 'wss://slow'])
     expect(r.answered).toEqual(['wss://strfry', 'wss://khatru', 'wss://slow'])
     expect(r.silent).toEqual([])
+  })
+
+  it('only a relay known to honour prefixes is taken at its word when it answers empty', async () => {
+    const onOther = cairn('aabbccddeeff03', 8)
+    const d = deps(
+      { 'wss://canon': relay([cairn('aabbccddeeff04', 9)]), 'wss://khatru': relay([onOther]) },
+      { 'wss://canon': { outcome: 'answered', events: [] }, 'wss://khatru': { outcome: 'answered', events: [] } },
+    )
+    d.honoursPrefix = (url) => url === 'wss://canon'
+    const r = await lookupCairns('aabbccddeeff', d)
+    expect(r.scannedOn).toEqual(['wss://khatru'])
+    expect(d.page.mock.calls.map((c) => c[0])).not.toContain('wss://canon')
+    expect(r.matches.map((m) => m.event.id)).toEqual([onOther.id])
+  })
+
+  it('a known prefix relay that did not answer (refused or silent) is still read in full', async () => {
+    const hit = cairn('aabbccddeeff05', 9)
+    const d = deps({ 'wss://canon': relay([hit]) }, { 'wss://canon': { outcome: 'silent', events: [] } })
+    d.honoursPrefix = () => true
+    const r = await lookupCairns('aabbccddeeff', d)
+    expect(r.scannedOn).toEqual(['wss://canon'])
+    expect(r.matches.map((m) => m.event.id)).toEqual([hit.id])
   })
 
   it('both at once: one relay by the prefix, another in full, every match from both', async () => {

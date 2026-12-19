@@ -116,10 +116,16 @@ export class SpriteEngine {
   /** Each resident's base less the view's `at`, gibsons, x y z per slot. */
   private offsets = new Float64Array(0)
 
-  /** The request the worker is working on: its region set (the key string itself), lowest height and clock. */
+  /**
+   * One request at the worker at a time: its region set (the key string itself), lowest height and clock. A request
+   * wanted while it is out is only remembered, the latest over any before it, and sent when the answer is back. A view
+   * that moves faster than the worker answers would otherwise queue a job per region set, each worked out in full and
+   * then thrown away, and the worker would fall further behind the longer the view kept moving.
+   */
   private inFlightBoxes: string | null = null
   private inFlightLo = -1
   private inFlightClock = -1
+  private wanted: { lo: number; clock: number } | null = null
   private mtp: MtpBook
   private version = -1
   private clockSeen = -1
@@ -202,7 +208,13 @@ export class SpriteEngine {
 
   /** Ask the worker for the region set's residents and their targets from `lo` to the clock. */
   private request(lo: number, clock: number): void {
-    if (this.inFlightBoxes === this.boxesKey && this.inFlightLo === lo && this.inFlightClock === clock) return
+    if (this.inFlightBoxes !== null) {
+      // The worker is busy. The very request it has is not wanted twice; any other waits its turn, the latest only.
+      const same = this.inFlightBoxes === this.boxesKey && this.inFlightLo === lo && this.inFlightClock === clock
+      if (same) this.wanted = null
+      else if (this.wanted) { this.wanted.lo = lo; this.wanted.clock = clock } else this.wanted = { lo, clock }
+      return
+    }
     const heights: number[] = []
     const hashes: string[] = []
     for (let h = lo; h <= clock; h++) {
@@ -212,21 +224,33 @@ export class SpriteEngine {
       hashes.push(x)
     }
     const boxesKey = this.boxesKey
+    const plane = this.plane
+    this.wanted = null
     this.inFlightBoxes = boxesKey
     this.inFlightLo = lo
     this.inFlightClock = clock
     void this.compute({ plane: this.plane, boxes: this.boxes, heights, hashes }).then((answer) => {
-      if (this.inFlightBoxes === boxesKey && this.inFlightLo === lo && this.inFlightClock === clock) this.inFlightBoxes = null
-      // A region set the view has already left is dropped; its residents stay cached in the worker.
-      if (!answer || boxesKey !== this.boxesKey) return
-      this.residents = answer.residents
-      this.targets = answer.targets
-      this.h0 = lo
-      this.H = heights.length
-      this.dataKey = boxesKey
-      this.dataClock = clock
-      this.fill()
+      this.inFlightBoxes = null
+      const next = this.wanted
+      this.wanted = null
+      // An answer for a region set the view has since left is still the newest there is (one request at a time, so
+      // none can overtake another) and is shown until the next: a view that never stops moving is not left empty.
+      // Only another plane's is dropped. Its residents stay cached in the worker either way.
+      if (answer && plane === this.plane) this.apply(answer, boxesKey, lo, heights.length, clock)
+      // What was wanted meanwhile, as the view stands now. A worker that failed is asked again by the next frame,
+      // not here: the client holds it back for a while (client.ts).
+      if (next && answer) this.request(next.lo, next.clock)
     })
+  }
+
+  private apply(answer: SpritesResponse, boxesKey: string, lo: number, H: number, clock: number): void {
+    this.residents = answer.residents
+    this.targets = answer.targets
+    this.h0 = lo
+    this.H = H
+    this.dataKey = boxesKey
+    this.dataClock = clock
+    this.fill()
   }
 
   /** Ask for a missing header and the window below it, at most once per WANT_GAP_MS a height. */

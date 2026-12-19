@@ -232,7 +232,9 @@ export const SPRITE_VERTEX = /* glsl */ `
   varying float vInvDepth;
   varying float vKind;
   varying float vHalo;
-  varying float vSpread;
+  varying float vTight;
+  varying float vThin;
+  varying float vLift;
   varying float vCore;
 
   void main() {
@@ -278,7 +280,11 @@ export const SPRITE_VERTEX = /* glsl */ `
     vInvDepth = 1.0 / depth;
     vKind = kind;
     vHalo = aSeed.x;
-    vSpread = spread;
+    // Up close (softSize): the core tighter in its wider halo and brighter, the halo thinner as it spreads. The same
+    // for every texel of a light, so worked out here, once a corner.
+    vTight = pow(spread, -${CORE_TIGHT.toFixed(1)});
+    vThin = pow(spread, -${HALO_THIN.toFixed(1)});
+    vLift = min(${CORE_LIFT_MAX.toFixed(1)}, 1.0 + ${CORE_LIFT.toFixed(2)} * (spread - 1.0));
     gl_Position = projectionMatrix * mv;
   }
 `
@@ -297,7 +303,9 @@ export const SPRITE_FRAGMENT = /* glsl */ `
   varying float vInvDepth;
   varying float vKind;
   varying float vHalo;
-  varying float vSpread;
+  varying float vTight;
+  varying float vThin;
+  varying float vLift;
   varying float vCore;
 
   vec3 toSrgb(vec3 v) { return mix(v * 12.92, 1.055 * pow(max(v, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, v)); }
@@ -315,11 +323,10 @@ export const SPRITE_FRAGMENT = /* glsl */ `
     float edge = max(0.0, 1.0 - dl);
     if (edge <= 0.0) discard;
     float round = max(0.0, 1.0 - dh);
-    // Up close (softSize): the core tighter in its wider halo and brighter, the halo thinner as it spreads.
-    float s = max(vSpread, 1.0);
-    float tight = pow(s, -${CORE_TIGHT.toFixed(1)});
-    float thin = pow(s, -${HALO_THIN.toFixed(1)});
-    float lift = min(${CORE_LIFT_MAX.toFixed(1)}, 1.0 + ${CORE_LIFT.toFixed(2)} * (s - 1.0));
+    // Up close, from the vertex shader: the core's tightness, the halo's thinness, the core's lift.
+    float tight = vTight;
+    float thin = vThin;
+    float lift = vLift;
 
     float core = 0.0;   // lifted toward white
     float body = 0.0;   // the light's own colour
@@ -381,13 +388,18 @@ export const COMPOSITE_FRAGMENT = /* glsl */ `
   uniform float uLevel;
   uniform float uOn;
   varying vec4 vProj;
+  // Not a number, or without end: read from the bits (every exponent bit set), which no compiler may reason away.
+  // A comparison written to fail for such a value can be folded to "always passes" by a compiler that takes it that
+  // floats are always numbers (ANGLE over D3D does), and isnan with it.
+  bool unsound(float v) { return (floatBitsToUint(v) & 0x7f800000u) == 0x7f800000u; }
   void main() {
     if (uOn < 0.5) discard;
     vec4 c = texture2D(uSprites, gl_FragCoord.xy / uResolution);
     float m = max(c.r, max(c.g, c.b));
-    // Drawn only where the buffer holds light, and a number: written so that a texel that is not one (which is
-    // neither under nor over anything) is left out too, and never reaches the scene or its bloom (LIGHT_MOST).
-    if (!(m >= ${COMPOSITE_FLOOR} && m < ${LIGHT_MOST.toFixed(1)} && c.a > 0.0 && c.a < 1e6)) discard;
+    // Drawn only where the buffer holds light, and a number: a texel that is not one never reaches the scene or
+    // its bloom (LIGHT_MOST). Each channel by its bits, since the larger of a number and none may be the number.
+    if (unsound(c.r) || unsound(c.g) || unsound(c.b) || unsound(c.a)) discard;
+    if (m < ${COMPOSITE_FLOOR} || m >= ${LIGHT_MOST.toFixed(1)} || c.a <= 0.0 || c.a >= 1e6) discard;
     // The lights' own depth, their light over their depth: what stands in front of them hides them.
     float depth = (c.r + c.g + c.b) / c.a;
     float z = -vProj.x * depth + vProj.y;

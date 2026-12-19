@@ -42,16 +42,46 @@ export interface SpritesResponse {
 
 /** The most residents and targets kept between requests: generous, since each is a few hundred bytes. */
 // A view asks for up to some 33,000 regions at once (near.ts viewBoxes with a range) and a chunk's step adds a few
-// thousand: room for the view's own and a few chunks' walk before everything is worked out again.
+// thousand: half of each limit holds the view's own and a few chunks' walk (Aged lets go of the older half only).
 const MAX_REGIONS = 120_000
 const MAX_TARGETS = 100_000
 const MAX_K = 120_000
 
+/**
+ * A bounded map that lets go of the oldest, never of everything at once. Two halves: what was set or read lately,
+ * and what was before that. When the first is full the second is let go and the first takes its place, so whatever
+ * a request is using (read, and so moved to the first half) outlives the turn, and a full map costs a view only
+ * what it had not looked at for a while. A map emptied whole at its limit made the view work its whole region set
+ * out again, some hundreds of milliseconds, each time a walk crossed it.
+ */
+export class Aged<V> {
+  private young = new Map<string, V>()
+  private old = new Map<string, V>()
+  private half: number
+
+  constructor(most: number) { this.half = Math.max(1, Math.ceil(most / 2)) }
+
+  get size(): number { return this.young.size + this.old.size }
+
+  get(key: string): V | undefined {
+    const hit = this.young.get(key)
+    if (hit !== undefined) return hit
+    const was = this.old.get(key)
+    if (was !== undefined) { this.old.delete(key); this.set(key, was) }
+    return was
+  }
+
+  set(key: string, value: V): void {
+    if (this.young.size >= this.half && !this.young.has(key)) { this.old = this.young; this.young = new Map() }
+    this.young.set(key, value)
+  }
+}
+
 /** What the worker keeps between requests. */
 export class SpritesCache {
-  private regions = new Map<string, Sprite | null>()
-  private targets = new Map<string, Units>()
-  private kCache = new Map<string, number>()
+  private regions = new Aged<Sprite | null>(MAX_REGIONS)
+  private targets = new Aged<Units>(MAX_TARGETS)
+  private kCache = new Aged<number>(MAX_K)
 
   /** Terrain K, cached per cube of 8 (K is constant across one, terrainCache.ts says why). */
   readonly k: KReader = (x, y, z, plane) => {
@@ -59,7 +89,6 @@ export class SpritesCache {
     const hit = this.kCache.get(key)
     if (hit !== undefined) return hit
     const v = kAt(x, y, z, plane)
-    if (this.kCache.size >= MAX_K) this.kCache.clear()
     this.kCache.set(key, v)
     return v
   }
@@ -73,7 +102,6 @@ export class SpritesCache {
     const hit = this.regions.get(key)
     if (hit !== undefined) return hit
     const s = residentOf(n, bx, by, bz, plane, this.k)
-    if (this.regions.size >= MAX_REGIONS) this.regions.clear()
     this.regions.set(key, s)
     return s
   }
@@ -83,7 +111,6 @@ export class SpritesCache {
     const hit = this.targets.get(key)
     if (hit !== undefined) return hit
     const t = targetAt(s, h, hash, this.k)
-    if (this.targets.size >= MAX_TARGETS) this.targets.clear()
     this.targets.set(key, t)
     return t
   }

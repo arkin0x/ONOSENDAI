@@ -99,7 +99,12 @@ describe('the shaders', () => {
     expect(COMPOSITE_FLOOR).toBeLessThanOrEqual(0.0003)
     // One step of an sRGB screen at black is 1 / 255 / 12.92 in linear light.
     expect(COMPOSITE_FLOOR).toBeLessThanOrEqual(1 / 255 / 12.92 + 1e-9)
-    expect(COMPOSITE_FRAGMENT).toContain(`if (!(m >= ${COMPOSITE_FLOOR} && m < ${LIGHT_MOST.toFixed(1)} && c.a > 0.0 && c.a < 1e6)) discard;`)
+    expect(COMPOSITE_FRAGMENT).toContain(`if (m < ${COMPOSITE_FLOOR} || m >= ${LIGHT_MOST.toFixed(1)} || c.a <= 0.0 || c.a >= 1e6) discard;`)
+    // What is not a number is told by its bits, on every channel, before any comparison: a compiler that takes
+    // floats to be numbers always (ANGLE over D3D) may fold a comparison, or isnan, away.
+    expect(COMPOSITE_FRAGMENT).toContain('bool unsound(float v) { return (floatBitsToUint(v) & 0x7f800000u) == 0x7f800000u; }')
+    expect(COMPOSITE_FRAGMENT).toContain('if (unsound(c.r) || unsound(c.g) || unsound(c.b) || unsound(c.a)) discard;')
+    expect(COMPOSITE_FRAGMENT).not.toMatch(/if \(!\(/)
   })
 
   it('a tail shows only on a light that outruns its halo, and is never longer than 5 radii', () => {
@@ -138,10 +143,11 @@ describe('black squares (arkinox 2026-12-19: "black squares punched out of the n
     expect(SPRITE_FRAGMENT).toContain('left * sqrt(left)')
     // Every power left is of a number that is at least 1, or held at 0 or above.
     const powers = [...SPRITE_FRAGMENT.matchAll(/pow\((.{0,12})/g)].map((m) => m[1])
-    expect(powers.sort()).toEqual(['(max(v, vec3', 'max(v, vec3(', 's, -0.5);', 's, -0.6);'])
-    expect(SPRITE_FRAGMENT).toContain('float s = max(vSpread, 1.0);')
-    expect([...SPRITE_VERTEX.matchAll(/pow\(([^,]+),/g)].map((m) => m[1].trim())).toEqual(['over'])
+    expect(powers.sort()).toEqual(['(max(v, vec3', 'max(v, vec3('])
+    // What is the same for every texel of a light is worked out per corner, not per texel: of `over` and `spread`, both at least 1.
+    expect([...SPRITE_VERTEX.matchAll(/pow\(([^,]+),/g)].map((m) => m[1].trim())).toEqual(['over', 'spread', 'spread'])
     expect(SPRITE_VERTEX).toContain('float over = max(1.0, px / max(uKneePx, 1e-3));')
+    expect(SPRITE_VERTEX).toMatch(/float spread = min\(pow\(over, [0-9.]+\), [0-9.]+\);/)
     // No division by a bare varying or attribute.
     expect(SPRITE_FRAGMENT).not.toMatch(/\/ vLength/)
     // And what leaves is held between nothing and a limit.
@@ -281,7 +287,9 @@ describe('up close (arkinox 2026-12-19: "they kinda fade away and disappear inst
       lastLift = core.lift; lastCorePx = corePx; lastHaloFlux = flux
     }
     expect(coreAt(5).lift).toBe(2)
-    expect(SPRITE_FRAGMENT).toContain('float lift = min(2.0, 1.0 + 0.25 * (s - 1.0));')
+    expect(SPRITE_VERTEX).toContain('vLift = min(2.0, 1.0 + 0.25 * (spread - 1.0));')
+    expect(SPRITE_VERTEX).toContain('vTight = pow(spread, -0.6);')
+    expect(SPRITE_VERTEX).toContain('vThin = pow(spread, -0.5);')
   })
 
   it('it goes out only at the eye itself: whole from 0.3 cells of depth, and smoothly to nothing as the camera passes through', () => {

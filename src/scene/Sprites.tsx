@@ -143,7 +143,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
     () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(CLASS_MAX + 1) }), [])
   // How far each class is looked for at this zoom: what its sprites fade out toward.
-  useMemo(() => {
+  useLayoutEffect(() => {
     for (let n = 0; n <= CLASS_MAX; n++) fv.reach[n] = view ? classReach(n, view.width, view.range, view.near) : 0
   }, [fv, view])
   const last = useRef<number | null>(null)

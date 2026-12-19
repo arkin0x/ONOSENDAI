@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { kAt } from '../../terrain/generate'
 import { SpriteEngine } from '../engine'
-import { handleSprites, SpritesCache } from '../job'
+import { Aged, handleSprites, SpritesCache } from '../job'
 import { MtpBook, positionAt } from '../motion'
 import { viewBoxes, viewWidth } from '../near'
 import { spriteOfId } from '../id'
@@ -71,6 +71,98 @@ describe('SpriteEngine', () => {
     await tick()
     engine.frame(t)
     expect(compute).toHaveBeenCalledTimes(2)
+  })
+
+  it('one job at the worker at a time: many region sets wanted while one is out make exactly 2 jobs, that one and the latest', async () => {
+    const blocks = fixtureBlocks(970600)
+    const cache = new SpritesCache()
+    const done: Array<() => void> = []
+    const asked: string[] = []
+    const keyOf = (boxes: Array<{ n: number; x0: bigint }>): string => boxes.map((b) => `${b.n}:${b.x0}`).join('|')
+    const compute = vi.fn((req) => new Promise<ReturnType<typeof handleSprites>['answer']>((resolve) => {
+      asked.push(keyOf(req.boxes))
+      done.push(() => resolve(handleSprites({ ...req, type: 'sprites', id: 1 }, cache).answer))
+    }))
+    const engine = new SpriteEngine(blocks, compute)
+    const t = v0.positions[0].t_ms
+    const at = (i: number) => ({ ...view0, at: { ...view0.at, x: view0.at.x + BigInt(i) * 4096n } })
+    engine.setView(at(0))
+    engine.frame(t)
+    expect(compute).toHaveBeenCalledTimes(1)
+    // The view moves through 40 more region sets, a frame or several at each, before the first answer is back.
+    for (let i = 1; i <= 40; i++) { engine.setView(at(i)); engine.frame(t); engine.frame(t + 16) }
+    expect(compute).toHaveBeenCalledTimes(1)
+    done[0]()
+    await tick()
+    // The latest goes out at once, with no frame needed; none of the 39 between was ever sent.
+    expect(compute).toHaveBeenCalledTimes(2)
+    expect(asked[1]).toBe(keyOf(viewBoxes(at(40).at, view0.width)))
+    expect(asked[1]).not.toBe(asked[0])
+    // The first answer, though the view has left it, is the newest there is: its residents are held, not dropped.
+    expect(engine.frame(t).sprites.length).toBeGreaterThan(0)
+    for (let i = 0; i < 100; i++) engine.frame(t + i)
+    expect(compute).toHaveBeenCalledTimes(2)
+    done[1]()
+    await tick()
+    for (let i = 0; i < 100; i++) engine.frame(t + i)
+    expect(compute).toHaveBeenCalledTimes(2)
+  })
+
+  it('the view back where the job at the worker is for wants nothing more', async () => {
+    const blocks = fixtureBlocks(970600)
+    const done: Array<() => void> = []
+    const compute = vi.fn((req) => new Promise<ReturnType<typeof handleSprites>['answer']>((resolve) => {
+      done.push(() => resolve(handleSprites({ ...req, type: 'sprites', id: 1 }, new SpritesCache()).answer))
+    }))
+    const engine = new SpriteEngine(blocks, compute)
+    const t = v0.positions[0].t_ms
+    engine.setView(view0)
+    engine.frame(t)
+    engine.setView({ ...view0, at: { ...view0.at, x: view0.at.x + 4096n } })
+    engine.frame(t)
+    engine.setView(view0)
+    engine.frame(t)
+    done[0]()
+    await tick()
+    engine.frame(t)
+    expect(compute).toHaveBeenCalledTimes(1)
+  })
+
+  it('a worker that failed is asked again by a later frame, never in a loop of its own', async () => {
+    const blocks = fixtureBlocks(970600)
+    const compute = vi.fn(() => Promise.resolve(null))
+    const engine = new SpriteEngine(blocks, compute)
+    const t = v0.positions[0].t_ms
+    engine.setView(view0)
+    engine.frame(t)
+    engine.setView({ ...view0, at: { ...view0.at, x: view0.at.x + 4096n } })
+    engine.frame(t)
+    await tick()
+    await tick()
+    expect(compute).toHaveBeenCalledTimes(1)
+    engine.frame(t)
+    expect(compute).toHaveBeenCalledTimes(2)
+  })
+
+  it('the worker\'s cache lets go of its oldest half when full, never of everything, and keeps what is in use', () => {
+    const aged = new Aged<number>(8)
+    for (let i = 0; i < 4; i++) aged.set(`k${i}`, i)
+    // In use: read as the map fills and turns over.
+    for (let i = 4; i < 40; i++) {
+      aged.set(`k${i}`, i)
+      expect(aged.get('k0')).toBe(0)
+      expect(aged.size).toBeLessThanOrEqual(8)
+      expect(aged.size).toBeGreaterThan(0)
+      // The newest few are always there: a full map is never emptied.
+      expect(aged.get(`k${i}`)).toBe(i)
+      if (i > 4) expect(aged.get(`k${i - 1}`)).toBe(i - 1)
+    }
+    // What was not read for a while is gone.
+    expect(aged.get('k5')).toBeUndefined()
+    // A kept null (a region with no resident) is a hit, not a miss.
+    const none = new Aged<number | null>(4)
+    none.set('a', null)
+    expect(none.get('a')).toBeNull()
   })
 
   it('holds where the last glide ended when the glide in progress ends above the clock', async () => {

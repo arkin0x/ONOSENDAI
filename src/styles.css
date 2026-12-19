@@ -20433,6 +20433,145 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   pointer-events: none;
   max-width: min(320px, calc(100vw - var(--instruments-x) - var(--compass-reserve) - var(--hud-shift-l, 0px) - var(--hud-shift-r, 0px)));
 }
+/* ---------- Sprites: the OPEN chip's dot and a sprite's card (hud/SpriteOfferChip.tsx, hud/SpriteModal.tsx) ----------
+   A sprite is a light, so its mark is one: a dot of its own colour (--sprite, hud/spriteLook.ts) with a soft halo, the
+   ember the scene draws (scene/sprites/spriteLights.ts). On the chip it stands where a shard's pyramid does. */
+.spritedot {
+  flex: none;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff 0 28%, var(--sprite, #cfe9ff) 62%);
+  box-shadow: 0 0 6px 1px var(--sprite, #cfe9ff);
+}
+.statchip--sprite .spritedot { margin: 0 2px 0 1px; }
+/* The card: the house chamfer on a modal's card (as .modal__card.keylock), the line in the HUD's cyan, a breath of the
+   sprite's own colour behind its name. The card never scrolls itself (the chamfer's line would ride the scroll): the
+   box inside it does, so a phone reads all of it. */
+.modal__card.spritecard {
+  --chamfer: 16px;
+  --border-c: rgba(0, 229, 255, 0.55);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background:
+    radial-gradient(120px 70px at 34px 30px, color-mix(in srgb, var(--sprite, #cfe9ff) 22%, transparent), transparent 100%),
+    linear-gradient(180deg, rgba(0, 229, 255, 0.06), transparent 110px),
+    rgba(6, 14, 22, 0.98);
+  box-shadow: none;
+  color: #fff;
+}
+.spritecard__scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 18px 16px; }
+.spritecard__head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.spritedot--big {
+  width: 12px;
+  height: 12px;
+  margin: 0 4px 0 6px;
+  box-shadow: 0 0 10px 2px var(--sprite, #cfe9ff), 0 0 26px 8px color-mix(in srgb, var(--sprite, #cfe9ff) 45%, transparent);
+  animation: spritedot-breath 4s ease-in-out infinite;
+}
+@keyframes spritedot-breath { 0%, 100% { opacity: 0.72; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .spritedot--big { animation: none; } }
+.spritecard__titles { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.spritecard__badge { font-size: 8px; letter-spacing: 0.24em; color: var(--accent); }
+.spritecard__name { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: 0.06em; line-height: 1.15; color: #fff; text-transform: uppercase; }
+.spritecard__head > .modal-close { align-self: flex-start; }
+.spritecard__intro {
+  margin: 0 0 14px;
+  padding: 0 0 13px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid rgba(0, 229, 255, 0.18);
+}
+/* The rows: a label and its value on one line. Fixed heights, so the numbers that change as it glides move nothing.
+   Under them VIEW HOME and VIEW SPRITE, a pair of half-width buttons as every card's. */
+.spritecard__rows { margin: 0 0 12px; }
+.spritecard__rows > div {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 30px;
+  border-bottom: 1px solid rgba(0, 229, 255, 0.08);
+}
+.spritecard__rows > div:last-child { border-bottom: 0; }
+.spritecard__rows dt, .spritecard__genome dt { font-size: 8px; letter-spacing: 0.16em; text-transform: uppercase; color: #8fb4c4; }
+.spritecard__rows dd {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spritecard__copy { padding: 0; font: inherit; color: #fff; }
+.spritecard__view {
+  --chamfer: 6px;
+  --border-c: rgba(0, 229, 255, 0.5);
+  --fill: rgba(0, 229, 255, 0.07);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 9px;
+  border: 0;
+  font-family: inherit;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  color: #fff;
+  cursor: pointer;
+}
+.spritecard__acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
+.spritecard__view svg { color: var(--accent); }
+.spritecard__view:hover, .spritecard__view:focus-visible { --fill: rgba(0, 229, 255, 0.18); --border-c: var(--accent); outline: none; }
+.spritecard__view:disabled { opacity: 0.4; cursor: default; }
+/* How it is made: folded away under the rows, a plate that opens in place. */
+.spritecard__made { border-top: 1px solid rgba(0, 229, 255, 0.18); padding-top: 10px; }
+.spritecard__made > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  list-style: none;
+  font-size: 9px;
+  letter-spacing: 0.2em;
+  color: #fff;
+  cursor: pointer;
+}
+.spritecard__made > summary::-webkit-details-marker { display: none; }
+.spritecard__made > summary:focus-visible { outline: 1px dotted var(--accent); outline-offset: 2px; }
+.spritecard__chev { flex: none; color: var(--accent); transition: transform 140ms ease; }
+.spritecard__made[open] .spritecard__chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .spritecard__chev { transition: none; } }
+.spritecard__made p { margin: 6px 0 10px; font-size: 11.5px; line-height: 1.6; color: rgba(255, 255, 255, 0.9); }
+.spritecard__genome {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: rgba(0, 229, 255, 0.05);
+  border-left: 2px solid var(--sprite, var(--accent));
+}
+.spritecard__genome > div { min-width: 0; }
+.spritecard__genome dt { margin-bottom: 2px; }
+.spritecard__genome dd { margin: 0; font-size: 11px; font-variant-numeric: tabular-nums; color: #fff; overflow-wrap: anywhere; }
+.spritecard__genome > div:first-child { grid-column: 1 / -1; }
 /* The names, laid over what is under the row, from its left edge (.hudpanel: above every chip, nothing moves). The
    HUD plate, as the chips: the amber is the people icon's accent and the heading's, not a frame. The list scrolls
    inside the panel's height. */

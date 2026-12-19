@@ -32,6 +32,7 @@ import { viewHyperspace } from '../store/useHyperspace'
 import { useCoastline } from '../hooks/useCoastline'
 import { WorldLabel } from './WorldLabel'
 import { useDrawReach } from './buildZoom'
+import { GROUND_TAP } from './sprites/spriteTap'
 
 /** §9.7: 1 km = 1000 * 2^33 gibsons. */
 const GIBSONS_PER_KM = 1000n * (1n << 33n)
@@ -45,6 +46,8 @@ const GIBSONS_PER_KM = 1000n * (1n << 33n)
  * summary at any zoom this is visible at.
  */
 const RADIUS_KM = 6371n
+/** The body's mark among the scene's tap hits. */
+const GROUND = { tapPriority: GROUND_TAP }
 const RADIUS_GIBSONS = RADIUS_KM * GIBSONS_PER_KM
 
 /** §9.7: the mapping is centred on the half-axis point. */
@@ -185,6 +188,8 @@ export function Earth({ axes }: Props): JSX.Element | null {
             there once you zoom in, and the EARTH button is what still
             means the centre. */}
         <mesh
+          // Ground, as blocks are: a sprite's light in front of it keeps its own tap (sprites/spriteTap.ts).
+          userData={GROUND}
           onClick={(e) => {
             // Cyberspace TV is watching only: the globe takes no click.
             if (e.delta > 8 || useTv.getState().on) return

@@ -103,6 +103,7 @@ import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
+import { SpriteTrails } from './SpriteTrails'
 import { SecretRegions } from './SecretRegions'
 import { SpawnMarker } from './SpawnMarker'
 import { TutorialBoxMark, TutorialTarget } from './TutorialTarget'
@@ -217,6 +218,8 @@ function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; 
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
       {sprites && <Sprites axes={axes} />}
+      {/* Where each watched sprite has been since its WATCH (store/spriteWatch.ts): one faint line, with the sprites. */}
+      {sprites && <SpriteTrails axes={axes} />}
     </>
   )
 }

@@ -22,3 +22,12 @@ export function spriteCss(side: SpriteSide, hardness: number, hue: number): stri
 
 /** The side in a word (§3.4). */
 export const spriteSideName = (side: SpriteSide): string => (side === 'blue' ? 'Blue' : side === 'red' ? 'Red' : 'Pale')
+
+/** A count of gibsons, as a card says it. */
+export const gibsonsWords = (n: bigint | number): string => `${n.toLocaleString('en-US')} ${n === 1 || n === 1n ? 'gibson' : 'gibsons'}`
+
+/** How far a watched sprite has travelled since its mark, in words; while that is still being worked out, the card's own "Not known yet". */
+export const travelWords = (t: { gibsons: number | null } | undefined): string => (t && t.gibsons !== null ? gibsonsWords(t.gibsons) : 'Not known yet')
+
+/** The block a watched sprite was following at its mark, in words. */
+export const sinceWords = (t: { block: number } | undefined): string => (t && t.block >= 0 ? `block ${t.block.toLocaleString('en-US')}` : 'Not known yet')

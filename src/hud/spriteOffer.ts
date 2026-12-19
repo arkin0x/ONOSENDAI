@@ -109,10 +109,17 @@ export function closeSpriteCard(): void {
  * behind its chip any more. An open card stays: it is read from the id alone.
  */
 export function spritesListed(sprites: ReadonlyArray<{ id: string }> | null): void {
+  listedSink?.(sprites)
   const now = useSpriteOffer.getState().offer
   if (!now) return
   if (sprites) for (let i = 0; i < sprites.length; i++) if (sprites[i].id === now.id) return
   clearSpriteOffer()
+}
+
+/** Who else hears the scene's list (store/spriteWatch.ts, for the CODEX's seen sprites): lent here so this file stays light. */
+let listedSink: ((sprites: ReadonlyArray<{ id: string }> | null) => void) | null = null
+export function onSpritesListed(fn: ((sprites: ReadonlyArray<{ id: string }> | null) => void) | null): void {
+  listedSink = fn
 }
 
 // A shard offered by any road (its tap, a probe) takes the line.

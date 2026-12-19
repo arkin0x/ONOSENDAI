@@ -6,13 +6,16 @@
  * - each view along an axis shows the first block met, with its depth, in the
  *   sheet's layout (sun side at the bottom from above, on the left from +X);
  * - hasInterior: a sealed hollow or a buried block, never an open cup;
+ * - showsCutaway: every game blueprint gets its layers, the Missile Battery's as DECK-0010 §8.13 builds it;
  * - a tap names the front-most block under it;
  * - the compass turned to look from the sun puts the black sun at its centre.
  */
 import { describe, expect, it } from 'vitest'
-import { axisGrid, buriedCells, drawCompass, drawIso, enclosedEmpty, hasInterior, isoHit, isoLayout, isoOrder, isoPoint, SUN_CORE, type TileImages } from '../draw'
+import { axisGrid, buriedCells, drawCompass, drawIso, drawSection, enclosedEmpty, hasInterior, isoHit, isoLayout, isoOrder, isoPoint, showsCutaway, SUN_CORE, type TileImages } from '../draw'
 import { cellAt, cellIndex, fullView, type FinderView } from '../format'
 import { AURORA_RECIPE, GLOWCORE } from '../../aurora/auroraRecipe'
+import { GAME_GIFTS } from '../gameBlueprint'
+import { MISSILE_BATTERY_RECIPE } from '../recipes'
 
 type Call = { fn: string; args: unknown[]; state: Record<string, unknown> }
 
@@ -182,6 +185,40 @@ describe('hasInterior', () => {
     const v = solid([3, 2, 3], 1, (x, y, z) => x === 1 && y === 1 && z === 1)
     expect(enclosedEmpty(v).size).toBe(0)
     expect(hasInterior(v)).toBe(false)
+  })
+})
+
+describe('showsCutaway', () => {
+  it('every game blueprint shows its layers, a build with no inside among them (owner, 2026-12-19: "the missile battery blueprint is missing the layers cutaways")', () => {
+    expect(GAME_GIFTS.length).toBeGreaterThanOrEqual(7)
+    for (const gift of GAME_GIFTS) expect(showsCutaway(fullView(gift.recipe), true)).toBe(true)
+    // The battery, the Compiler and the Missile have no inside: every block shows from outside. Still shown, as games.
+    const battery = fullView(MISSILE_BATTERY_RECIPE)
+    expect(hasInterior(battery)).toBe(false)
+    expect(showsCutaway(battery, true)).toBe(true)
+  })
+
+  it('a player\'s build keeps the rule it had: the cutaway only when it has an inside', () => {
+    expect(showsCutaway(solid([2, 4, 2]))).toBe(false)
+    expect(showsCutaway(solid([2, 4, 2]), false)).toBe(false)
+    expect(showsCutaway(solid([3, 3, 3]))).toBe(true)
+  })
+
+  it('the Missile Battery\'s sections are its recipe (DECK-0010 §8.13): four layers, each four of one block, Cinderrock to Prismite', () => {
+    const v = fullView(MISSILE_BATTERY_RECIPE)
+    expect(v.size).toEqual([2, 4, 2])
+    // The spec's ids, written out here rather than taken from recipes.ts: Cinderrock 7, Basaltine 9, Frostshale 6, Prismite 8.
+    const want = [7, 9, 6, 8]
+    for (let y = 0; y < 4; y++) {
+      const drawn: number[] = []
+      const tiles: TileImages = { get: (id) => { drawn.push(id); return null } }
+      const { ctx, calls } = fakeCtx()
+      drawSection(ctx, v, y, { x: 0, y: 0, size: 40, tiles })
+      expect(drawn).toEqual([want[y], want[y], want[y], want[y]])
+      // Four filled squares, no smoke and no hollow mark: every cell of the layer is a block.
+      expect(calls.filter((c) => c.fn === 'strokeRect' && c.state.strokeStyle === 'rgba(234, 246, 255, 0.5)')).toHaveLength(4)
+      expect(calls.some((c) => c.fn === 'setLineDash')).toBe(false)
+    }
   })
 })
 

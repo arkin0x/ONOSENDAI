@@ -144,6 +144,10 @@ export const MOVED_PREFIXES: readonly string[] = [
   // on or off; unset, this device's older onosendai:showTrail choice, else the whole trail off and the last 1,000 on.
   'onosendai:chain-trail:',
   'onosendai:chain-trail-recent:',
+  // The milestone ladder per player (store/useLadder.ts): the rungs earned and when, the rewards granted, the BADGES panel last seen.
+  'onosendai:ladder:',
+  // Things made that leave no other mark (store/craftMarks.ts): the Missile Battery, with when it was first built.
+  'onosendai:craft-marks:',
 ]
 
 /**

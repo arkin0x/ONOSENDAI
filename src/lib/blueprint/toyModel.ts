@@ -4,7 +4,8 @@
  * Hive (owner, 2026-12-17), the Aurora's Sky Projector (owner, 2026-12-18; lib/aurora/auroraModel.ts), or the Compiler. The missiles' toy is the swarm's
  * own dart, made in code as their card's pictures are (lib/swarm/missileModel.ts;
  * owner, 2026-12-17: "the missile model does not show up in the prize bubble"),
- * so it is a geometry, not a shard (toyGeometryFor). The beacon flare's is drawn
+ * so it is a geometry, not a shard (toyGeometryFor); the Missile Battery's 400 stand as
+ * four darts, as its card shows them. The beacon flare's is drawn
  * from its block (lib/flare/flareModel.ts), not read, so it is not chosen here.
  */
 
@@ -12,8 +13,8 @@ import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from './compilerModel'
 import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
-import { isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
-import { missileGeometry } from '../swarm/missileModel'
+import { isBatteryPrize, isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
+import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
 import { isAuroraPrize } from './gameCard'
 import { auroraModel } from '../aurora/auroraModel'
 
@@ -34,8 +35,12 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
   return compilerModel
 }
 
-/** The maker of a tool prize's toy geometry, made in code: the missiles' dart; null for the rest, whose toys are models. */
-export function toyGeometryFor(prize: { type: string; tool?: string }): (() => ToyGeometry) | null {
+/**
+ * The maker of a tool prize's toy geometry, made in code: the missiles' dart, or the Missile Battery's four; null for
+ * the rest, whose toys are models.
+ */
+export function toyGeometryFor(prize: { type: string; tool?: string; count?: number }): (() => ToyGeometry) | null {
+  if (isBatteryPrize(prize)) return batteryGeometry
   return isMissilePrize(prize) ? missileGeometry : null
 }
 

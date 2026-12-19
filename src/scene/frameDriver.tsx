@@ -1,6 +1,8 @@
 /**
  * frameDriver.tsx: draws the main view, every frame the display offers, or no more
  * than 60 a second when nothing is moving, 30 on a touch screen (lib/frameGate.ts).
+ * The stream's page draws 30 a second, evenly spaced, always (lib/framePacer.ts,
+ * lib/tv/broadcast BROADCAST_FPS).
  *
  * The canvas is on frameloop "never" and this calls R3F's advance itself, from its
  * own requestAnimationFrame. So a frame is decided on the frame it would be drawn,
@@ -23,7 +25,8 @@ import { smashBusy } from '../lib/blueprint/shatter'
 import { advance, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { FrameGate, IDLE_FRAME_MS, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, sceneStamp } from '../lib/frameGate'
-import { isBroadcast } from '../lib/tv/broadcast'
+import { FramePacer } from '../lib/framePacer'
+import { broadcastFrameCap, isBroadcast } from '../lib/tv/broadcast'
 import { useBuilder } from '../store/useBuilder'
 import { useCeremony } from '../store/useCeremony'
 import { useCyberspace } from '../store/useCyberspace'
@@ -107,6 +110,9 @@ export function FrameDriver(): null {
     clock.autoStart = false
     clock.stop()
     const gate = new FrameGate(touchScreen() ? TOUCH_IDLE_FRAME_MS : IDLE_FRAME_MS)
+    // The stream's fixed rate, evenly spaced (lib/tv/broadcast BROADCAST_FPS): none off the stream.
+    const cap = broadcastFrameCap()
+    const pacer = cap === null ? null : new FramePacer(cap)
     const wake = (): void => gate.wake(performance.now())
     for (const name of WAKE_EVENTS) window.addEventListener(name, wake, { capture: true, passive: true })
     document.addEventListener('visibilitychange', wake)
@@ -134,6 +140,7 @@ export function FrameDriver(): null {
       last = t
       const busy = viewBusy()
       if (!gate.shouldDraw(t, busy)) return
+      if (pacer && !pacer.shouldDraw(t)) return
       const state = get()
       // Only full-rate frames say how fast the view can draw: an idle frame is slow on purpose (30 a second on a
       // touch screen, lib/frameGate.ts), and its gap would read as a slow GPU. Idle, the governor starts afresh.

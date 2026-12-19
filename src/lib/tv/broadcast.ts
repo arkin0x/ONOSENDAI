@@ -57,6 +57,14 @@
  *     so a phone showing the upright frame full width reads them as it
  *     reads the 16:9 one held upright; hud/TvStandby's NO SIGNAL, sized to
  *     the frame's width, already does.
+ *   - The view draws BROADCAST_FPS frames a second, evenly spaced, not every
+ *     frame the display offers (60 on the streamer's virtual display): the
+ *     encoder keeps 30, so the rest were GPU time thrown away, and on the
+ *     streamer's chip the page fell to about 25 new pictures a second and
+ *     the stream looked jumpy (lib/framePacer, scene/frameDriver; arkinox,
+ *     2026-12-19). fps=25 or fps=60 on the address, for testing; 60 draws
+ *     every display frame, as before. window.__tvFrames counts the frames
+ *     drawn, so the watchdog reads about 30 a second.
  */
 
 /** The query flag: /tv?broadcast=1. */
@@ -92,6 +100,25 @@ export function parseBroadcastText(search: string): BroadcastTextSize {
     return v !== null && Object.prototype.hasOwnProperty.call(BROADCAST_TEXT, v) ? (v as BroadcastTextSize) : 'normal'
   } catch {
     return 'normal'
+  }
+}
+
+/** The frames a second the stream's view draws: the encoder's rate (cyberspace-tv RESOLUTIONS). */
+export const BROADCAST_FPS = 30
+
+/** The query naming the stream's frame rate, for testing: /tv?broadcast=1&fps=25. */
+export const BROADCAST_FPS_PARAM = 'fps'
+
+/** The frame rates the address can ask for. 60 is every frame of a 60 Hz display: no cap. */
+export const BROADCAST_FPS_CHOICES = [25, 30, 60] as const
+
+/** The frame rate an address asks for; BROADCAST_FPS for none or one not in BROADCAST_FPS_CHOICES. */
+export function parseBroadcastFps(search: string): number {
+  try {
+    const v = Number(new URLSearchParams(search).get(BROADCAST_FPS_PARAM))
+    return (BROADCAST_FPS_CHOICES as readonly number[]).includes(v) ? v : BROADCAST_FPS
+  } catch {
+    return BROADCAST_FPS
   }
 }
 
@@ -134,6 +161,7 @@ export function parseBroadcastLayout(search: string): BroadcastLayout {
 let mode: boolean | null = null
 let text: BroadcastTextSize = 'normal'
 let layout: BroadcastLayout = 'landscape'
+let fps = BROADCAST_FPS
 /** The address the broadcast loaded on, kept: TV's own history writes cannot take the flag away from a reload. */
 let address = '/tv?broadcast=1'
 
@@ -149,6 +177,7 @@ export function isBroadcast(): boolean {
       address = window.location.pathname + window.location.search
       text = parseBroadcastText(window.location.search)
       layout = parseBroadcastLayout(window.location.search)
+      fps = parseBroadcastFps(window.location.search)
     }
   }
   return mode
@@ -161,6 +190,16 @@ export function isBroadcast(): boolean {
  */
 export function broadcastText(): number {
   return isBroadcast() ? BROADCAST_TEXT[text] : 1
+}
+
+/**
+ * The most frames a second the view draws: BROADCAST_FPS on the stream, or
+ * what its address asked for (fps=), read with the flag from the address the
+ * page loaded on; null for no cap, off the stream whatever the address says,
+ * and on it for fps=60, every frame of its 60 Hz display.
+ */
+export function broadcastFrameCap(): number | null {
+  return isBroadcast() && fps < 60 ? fps : null
 }
 
 /**
@@ -205,10 +244,11 @@ export function broadcastScale(px: number, frameW: number, refPx: number = px): 
 }
 
 /** For tests: set broadcast mode, or (null) read it from the address again. */
-export function setBroadcastForTest(on: boolean | null, size: BroadcastTextSize = 'normal', frame: BroadcastLayout = 'landscape'): void {
+export function setBroadcastForTest(on: boolean | null, size: BroadcastTextSize = 'normal', frame: BroadcastLayout = 'landscape', rate: number = BROADCAST_FPS): void {
   mode = on
   text = size
   layout = frame
+  fps = rate
   reloading = false
   address = '/tv?broadcast=1'
 }

@@ -38,6 +38,8 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY, kindId } from '../../lib/terrain/blocks'
 import { BLAST_SIDE, DROP_LIFE_MS, FUSE_MS, KEPT_STALE_MS, RESTORE_GRACE_MS, blastCells, cellKey, makeDrop, tidyDrops, tidyKeptCharges } from '../../lib/terrain/quarry'
 import { takeToy } from '../../lib/blueprint/smashRun'
+import { MISSILE_BATTERY_MARK, craftMarks } from '../craftMarks'
+import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../../lib/swarm/swarmRules'
 import { useBlueprints } from '../useBlueprints'
 import type { Position } from '../../lib/space'
 import type { RayHit } from '../../lib/terrain/raycast'
@@ -139,6 +141,17 @@ describe('the stack (DECK-0010 §8.6)', () => {
     expect(takeToy(`${A}/q/2`)).toBe(true)
     expect(T().inventory.charges).toBe(14)
     expect(T().inventory.hotbar.filter(isQuarry)).toHaveLength(1)
+  })
+
+  it('the Missile Battery\'s 400 are missiles, and the battery itself is marked for the ladder; a Missile\'s are not', async () => {
+    await openSurveyed()
+    const toy = (i: number, count: number) => ({ rowKey: `${A}/m/${i}`, owner: A, prize: { type: 'tool' as const, tool: 'missile' as const, count }, name: 'Missiles', maker: 'game', lookup: 'm', at: { x: '0', y: '0', z: '0', plane: 0 }, made: 0 })
+    useBlueprints.setState({ toys: [toy(1, MISSILE_COUNT), toy(2, MISSILE_BATTERY_COUNT)] })
+    expect(takeToy(`${A}/m/1`)).toBe(true)
+    expect(craftMarks(A)[MISSILE_BATTERY_MARK]).toBeUndefined()
+    expect(takeToy(`${A}/m/2`)).toBe(true)
+    expect(T().inventory.missiles).toBe(MISSILE_COUNT + MISSILE_BATTERY_COUNT)
+    expect(craftMarks(A)[MISSILE_BATTERY_MARK]).toBeGreaterThan(0)
   })
 })
 

@@ -3,14 +3,15 @@
  * centre from every side, the linear falloff and the world's gravity faded under it, wells adding up and cancelling,
  * the plane and the room's wall, the ramps (in and out over 2 s, a strength change a cross-fade), the solid core held
  * and stood on (walked round to its underside), a jump along up, the up eased and held under 1/16 g, and a frame of
- * the field, the step, the up and the wish allocating nothing.
+ * the field, the step, the up and the wish allocating nothing; and the static grip of a walker standing on a face
+ * (owner, 2026-12-19), held unless close to the core, sliding with a little hysteresis, the air unchanged.
  */
 
 import inspector from 'node:inspector'
 import { describe, expect, it } from 'vitest'
 import type { Position } from '../../space'
 import { NOW, RAMP_MS, STAND, W_OUT, WellField, easeUp, turnToward, vec3, type AppliedWell, type V3 } from '../wellField'
-import { wellBody, wellJump, wellScratch, wellStep, wishAcross, type WellBody, type WellStepEnv } from '../wellWalk'
+import { GRIP_KINETIC, GRIP_STATIC, gripRadius, wellBody, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellBody, type WellStepEnv } from '../wellWalk'
 import { UP_HOLD } from '../wellRules'
 
 const BASE: Position = { x: 3n << 12n, y: 2n << 12n, z: 7n << 12n }
@@ -354,6 +355,206 @@ describe('the up (§8.12.7)', () => {
     turnToward(up, Float64Array.of(0, -1, 0, 0.5))
     expect(len(up)).toBeCloseTo(1, 9)
     expect(up[1]).toBeCloseTo(0, 6)
+  })
+})
+
+describe('static grip on a face (owner, 2026-12-19: "under a certain threshold I shouldn\'t be moving")', () => {
+  const C = at(2000, 1000, 2000)
+  /**
+   * Steps of 1/60 s on a floor at height `y` (from the first well's centre), as the walk holds a block's face
+   * (store/walkFluid.ts wellSubstep): the point kept on it, the speed into it stopped, stood on (wellStandOn) while G
+   * presses the walker into it. `each` sees the body after every step.
+   */
+  function onFloor(b: WellBody, e: WellStepEnv, seconds: number, y = 0, each?: (b: WellBody) => void): void {
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      wellStep(b, e)
+      if (b.p[1] <= y) { b.p[1] = y; if (b.v[1] < 0) b.v[1] = 0 }
+      if (b.p[1] <= y + 1e-6 && wellScratch.G[1] < 0) wellStandOn(b, 1, -1)
+      easeUp(b.up, wellScratch.G, EASE)
+      each?.(b)
+    }
+  }
+  /** A walker standing still on the floor at (x, y, z). */
+  const standing = (x: number, y = 0, z = 0): WellBody => { const b = body(x, y, z); wellStandOn(b, 1, -1); return b }
+  const fromCentre = (b: WellBody): number => Math.hypot(b.p[0], b.p[1], b.p[2])
+
+  it('the grip radius: about the inner quarter at 1x, nearer at 0.5x, farther at 2x, the same share of every well', () => {
+    for (const cores of [1, 2, 4, 8, 16, 32]) {
+      const R = 32 * cores
+      expect(gripRadius(cores, 0.5) / R).toBeCloseTo(1 / 32 + (31 / 32) * (0.5 / 3.5), 9)
+      expect(gripRadius(cores, 1) / R).toBeCloseTo(1 / 32 + (31 / 32) * 0.25, 9)
+      expect(gripRadius(cores, 2) / R).toBeCloseTo(1 / 32 + (31 / 32) * 0.4, 9)
+    }
+    // 0.17 R, 0.27 R and 0.42 R; the slide stops a little farther out (GRIP_KINETIC).
+    expect(gripRadius(1, 0.5) / 32).toBeCloseTo(0.1696, 3)
+    expect(gripRadius(1, 1) / 32).toBeCloseTo(0.2734, 3)
+    expect(gripRadius(1, 2) / 32).toBeCloseTo(0.4188, 3)
+    for (const s of [0.5, 1, 2]) expect(gripRadius(1, s, GRIP_KINETIC)).toBeGreaterThan(gripRadius(1, s, GRIP_STATIC))
+  })
+
+  it('half the radius out from a 1x well, standing on the floor: not moved at all over 10 s (nor at 0.5x or 2x)', () => {
+    for (const s of [1, 0.5, 2]) {
+      const f = fieldOf([well('a', C, 1, s)])
+      const b = standing(16)
+      onFloor(b, env(f), 10)
+      expect(arr(b.p)).toEqual([16, 0, 0])
+      expect(len(b.v)).toBe(0)
+      expect(b.grounded).toBe(true)
+      expect(b.sliding).toBe(false)
+      // G still leans toward the core, and the up with it: only the walker's motion along the floor is held.
+      expect(wellScratch.G[0]).toBeLessThan(-0.2)
+      expect(b.up[0]).toBeGreaterThan(0.2)
+    }
+  })
+
+  it('0.15 of the radius out from a 1x well: pulled along the floor to the core', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    const b = standing(0.15 * 32)
+    onFloor(b, env(f), 0.1)
+    expect(b.sliding).toBe(true)
+    expect(b.p[0]).toBeLessThan(0.15 * 32)
+    onFloor(b, env(f), 3)
+    // Against the core, a core radius from its centre.
+    expect(fromCentre(b)).toBeCloseTo(1 + STAND, 3)
+  })
+
+  it('held just outside the grip radius, pulled just inside it, at every strength and size', () => {
+    for (const cores of [1, 8, 32]) for (const s of [0.5, 1, 2]) {
+      const f = fieldOf([well('a', C, cores, s)])
+      const r = gripRadius(cores, s)
+      const out = standing(r * 1.02)
+      onFloor(out, env(f), 10)
+      expect(out.p[0]).toBe(r * 1.02)
+      const inside = standing(r * 0.98)
+      onFloor(inside, env(f), 0.05)
+      expect(inside.sliding).toBe(true)
+      onFloor(inside, env(f), 3)
+      expect(fromCentre(inside)).toBeLessThan(r * 0.98 - 0.01 * 32 * cores)
+    }
+  })
+
+  it('hysteresis: across the edge of the grip, each walker either stays put or slides on in, never back and forth, never a jump', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    const r = gripRadius(1, 1)
+    let held = 0
+    let slid = 0
+    for (let i = 0; i <= 40; i++) {
+      const x = r * (0.96 + 0.002 * i)
+      const b = standing(x)
+      let flips = 0
+      let was = b.sliding
+      let last = fromCentre(b)
+      let lastSpeed = 0
+      onFloor(b, env(f), 10, 0, (bb) => {
+        // Standing on the core at last ends the slide (it is the core's then): not a flip.
+        if (bb.onCore) return
+        if (bb.sliding !== was) { flips++; was = bb.sliding }
+        // Never back out along the floor, and until it stands on the core the speed never jumps from one step to the next
+        // (about 2 gibsons a second a step at most: 1 g and the ground's own push).
+        const d = fromCentre(bb)
+        expect(d).toBeLessThanOrEqual(last + 1e-9)
+        last = d
+        const sp = len(bb.v)
+        expect(Math.abs(sp - lastSpeed)).toBeLessThan(2.5)
+        lastSpeed = sp
+      })
+      expect(flips).toBeLessThanOrEqual(1)
+      if (flips === 0) { expect(b.p[0]).toBe(x); held++ }
+      else { expect(fromCentre(b)).toBeCloseTo(1 + STAND, 3); slid++ }
+    }
+    // Both sides of the edge were tried.
+    expect(held).toBeGreaterThan(10)
+    expect(slid).toBeGreaterThan(10)
+  })
+
+  it('hysteresis: between the two radii, a walker standing stays standing and one sliding keeps sliding in', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    const band = (gripRadius(1, 1, GRIP_STATIC) + gripRadius(1, 1, GRIP_KINETIC)) / 2
+    const still = standing(band)
+    onFloor(still, env(f), 10)
+    expect(still.p[0]).toBe(band)
+    // Sliding outward through the band (as if it had been knocked): it keeps sliding, the pull turns it back, and in
+    // it goes to the core. No stop and start on the way.
+    const sliding = standing(band)
+    sliding.sliding = true
+    sliding.v[0] = 3
+    let stops = 0
+    onFloor(sliding, env(f), 4, 0, (bb) => { if (!bb.sliding && !bb.onCore) stops++ })
+    expect(stops).toBe(0)
+    expect(fromCentre(sliding)).toBeCloseTo(1 + STAND, 3)
+    // Past the kinetic radius, a slide stops at once and stays stopped.
+    const past = standing(gripRadius(1, 1, GRIP_KINETIC) * 1.05)
+    past.sliding = true
+    onFloor(past, env(f), 0.1)
+    expect(past.sliding).toBe(false)
+    const there = past.p[0]
+    onFloor(past, env(f), 10)
+    expect(past.p[0]).toBe(there)
+  })
+
+  it('walking on gripped ground: the walker goes where it is pushed, along the floor, and stops dead when let go', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    const b = standing(20)
+    const e = env(f)
+    onFloor(b, e, 0.5)
+    // Away from the core along +Z, across the leaning up: never lifted off the floor or dug into it.
+    wishAcross({ forward: vec3(0, 0, 1), right: vec3(1, 0, 0), up: b.up, fwd: 1, strafe: 0, speed: 6 }, e.wish)
+    onFloor(b, e, 1, 0, (bb) => { expect(bb.p[1]).toBe(0); expect(bb.grounded).toBe(true) })
+    expect(b.p[2]).toBeGreaterThan(4)
+    e.wish.fill(0)
+    onFloor(b, e, 1)
+    const there = arr(b.p)
+    onFloor(b, e, 5)
+    expect(arr(b.p)).toEqual(there)
+  })
+
+  it('the pull into the floor stays harmless: a core under the floor holds the walker firmer, never sliding it', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    for (const x of [0, 3, 8]) {
+      const b = standing(x, 6)
+      onFloor(b, env(f), 10, 6)
+      expect(arr(b.p)).toEqual([x, 6, 0])
+    }
+  })
+
+  it('in the air, the whole pull as before: the speed gained is G a step, grip or no grip', () => {
+    const f = fieldOf([well('a', C, 1, 1)])
+    // No slowing in the air, so the speed is the sum of G over the steps.
+    const e: WellStepEnv = { ...env(f), airDecel: 0 }
+    const b = body(16, 5, 0)
+    // A face it stood on long ago is no grip in the air.
+    b.contact[1] = -1
+    const sum = vec3()
+    const here = vec3()
+    for (let i = 0; i < 30; i++) {
+      f.gravityAt(b.p, 0, DOWN, here)
+      for (let j = 0; j < 3; j++) sum[j] += here[j] * e.g * e.dt
+      wellStep(b, e)
+      expect(b.grounded).toBe(false)
+    }
+    for (let j = 0; j < 3; j++) expect(b.v[j]).toBeCloseTo(sum[j], 9)
+    expect(b.v[0]).toBeLessThan(-5)
+    // Jumping off gripped ground: in the air the pull takes it toward the core at once.
+    const g = standing(16)
+    onFloor(g, env(f), 1)
+    expect(wellJump(g, 20)).toBe(true)
+    const vx = g.v[0]
+    wellStep(g, { ...env(f), airDecel: 0 })
+    expect(g.v[0] - vx).toBeCloseTo(wellScratch.G[0] * 66.67 / 60, 9)
+    expect(g.v[0] - vx).toBeLessThan(-0.4)
+  })
+
+  it('overlapping wells grip by their summed pull: each alone holds the walker, the two together (their fade of the world\'s gravity summed too) pull it in', () => {
+    const a = well('a', C, 1, 1)
+    const b2 = well('b', at(2000, 1000, 2001), 1, 1)
+    for (const one of [a, b2]) {
+      const w = standing(12)
+      onFloor(w, env(fieldOf([one], C)), 5)
+      expect(w.p[0]).toBe(12)
+    }
+    const both = standing(12)
+    onFloor(both, env(fieldOf([a, b2], C)), 0.5)
+    expect(both.p[0]).toBeLessThan(11)
   })
 })
 

@@ -74,9 +74,12 @@ export const COLUMNS: readonly Column[] = ['left', 'right']
  * (mergeOrder drops an id the defaults do not know), and the stored mode list (store/modeOrder.ts
  * `onosendai:modes:<pubkey>`) is left on disk untouched, just unread.
  * `tutorial` is the TUTORIAL panel (feedback 2026-11-11, item 17).
+ *
+ * `badges` is BADGES (hud/BadgesPanel.tsx; the milestone ladder, MILESTONE-LADDER-2026-12-11 decision 12): right after
+ * ITEMS. A saved order from before gets it there by mergeOrder (after ITEMS, wherever the player keeps it in the left column).
  */
 export const DEFAULT_ORDER = {
-  left: ['identity', 'items', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'],
+  left: ['identity', 'items', 'badges', 'games', 'agents', 'avatars', 'create', 'hidden', 'discovered', 'targets', 'links'],
   right: ['tutorial', 'position', 'scale', 'viewat', 'proof', 'cloud', 'chain', 'hyperspace', 'view', 'legend', 'controls', 'relays', 'derezz'],
 } as const satisfies Record<Column, readonly string[]>
 

@@ -5,7 +5,7 @@
  * page. Off it, none of that happens.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CONTEXT_WAIT_MS, RELOAD_MAX_WAIT_MS, RELOADS_FREE, broadcastText, countTvFrame, isBroadcast, markBroadcastPage, parseBroadcast, parseBroadcastText, recoverLostContext, reloadBroadcast, reloadWait, setBroadcastForTest } from '../broadcast'
+import { BROADCAST_FPS, CONTEXT_WAIT_MS, RELOAD_MAX_WAIT_MS, RELOADS_FREE, broadcastFrameCap, broadcastText, parseBroadcastFps, countTvFrame, isBroadcast, markBroadcastPage, parseBroadcast, parseBroadcastText, recoverLostContext, reloadBroadcast, reloadWait, setBroadcastForTest } from '../broadcast'
 
 type Win = { location: { pathname: string; search: string }; __tvFrames?: number; __tvCtxLost?: number }
 let win: Win
@@ -77,6 +77,40 @@ describe('the text size (arkinox, 2026-10-23)', () => {
     win.location = { pathname: '/', search: '?broadcast=1&text=xl' }
     setBroadcastForTest(null)
     expect(broadcastText()).toBe(1)
+  })
+})
+
+describe('the stream\'s frame rate', () => {
+  it('is 30 a second, the encoder\'s', () => {
+    expect(BROADCAST_FPS).toBe(30)
+    expect(broadcastFrameCap()).toBe(30)
+  })
+
+  it('can be asked for as 25, 30 or 60 on the address, and nothing else', () => {
+    expect(parseBroadcastFps('?broadcast=1&fps=25')).toBe(25)
+    expect(parseBroadcastFps('?broadcast=1&fps=30')).toBe(30)
+    expect(parseBroadcastFps('?broadcast=1&fps=60')).toBe(60)
+    for (const q of ['', '?broadcast=1', '?fps=24', '?fps=120', '?fps=0', '?fps=', '?fps=abc', '?fps=-30']) expect(parseBroadcastFps(q)).toBe(30)
+  })
+
+  it('is read from the address the page loaded on; 60 is no cap at all', () => {
+    win.location = { pathname: '/tv', search: '?broadcast=1&fps=25' }
+    setBroadcastForTest(null)
+    expect(broadcastFrameCap()).toBe(25)
+    win.location = { pathname: '/tv', search: '?broadcast=1&fps=60' }
+    setBroadcastForTest(null)
+    expect(broadcastFrameCap()).toBeNull()
+  })
+
+  it('caps nothing off the stream, whatever the address says', () => {
+    for (const search of ['', '?fps=30', '?fps=25']) {
+      win.location = { pathname: '/tv', search }
+      setBroadcastForTest(null)
+      expect(broadcastFrameCap()).toBeNull()
+    }
+    win.location = { pathname: '/', search: '?broadcast=1&fps=30' }
+    setBroadcastForTest(null)
+    expect(broadcastFrameCap()).toBeNull()
   })
 })
 

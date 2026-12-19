@@ -16405,8 +16405,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 10px 6px;
 }
-.bagshard { min-width: 0; }
-.bagshard__hit { width: 100%; min-width: 0; }
+/* A tile as tall as its row (the grid stretches it), so a name on more lines leaves every picture and slot line in the row in line. */
+.bagshard { min-width: 0; display: flex; }
+.bagshard__hit { flex: 1 1 auto; width: 100%; min-width: 0; }
 .bagshard__hit:disabled { cursor: default; opacity: 0.55; }
 .bagshard .chamfer { --chamfer-line: rgba(255, 255, 255, 0.3); }
 .bagshard.is-on .chamfer { --chamfer-line: var(--terrain); }
@@ -16414,9 +16415,12 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .bagshard.is-picked .chamfer { --chamfer-line: #fff; --chamfer-line-w: 2px; }
 .bagshard.is-picked .bagshard__hit { background: rgba(124, 255, 196, 0.08); }
 .bagshard__hit:focus-visible .chamfer { --chamfer-line: #fff; }
-.bagshard__name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* One line kept whether it says anything or not, so the tiles line up and nothing moves as a shard goes on the bar. */
-.bagshard__status { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
+/* The whole name, on as many lines as it needs (owner, 2026-12-19: "I actually need to see the full name of the shards
+   to select the right one"); never an ellipsis. */
+.bagshard__name { max-width: 100%; text-align: center; overflow-wrap: anywhere; }
+/* One line kept whether it says anything or not, at the tile's foot, so the tiles line up and nothing moves as a shard
+   goes on the bar. */
+.bagshard__status { flex: none; margin-top: auto; height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.08em; color: var(--terrain); white-space: nowrap; }
 .bagshards__more { grid-column: 1 / -1; height: 1px; }
 /* MINE and FEED: the first row of the bar, two chips of one width. */
 .bagshards__sources { padding-right: 0; -webkit-mask-image: none; mask-image: none; }
@@ -16462,7 +16466,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
 }
 .bagfeed .feed__tile { background: rgba(124, 255, 196, 0.03); border-color: rgba(124, 255, 196, 0.18); }
-.bagfeed .feed__name { color: #fff; }
+.bagfeed .feed__name { color: #fff; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 /* EXPLAIN in the bag: the bag's chamfered chip, not the round pill the menu's panels wear (house chamfer, ui/chamfer.css). */
 .bagfeed .explain { margin-top: 0; }
 .bagfeed .explain__pill.chamfered {
@@ -16711,10 +16715,12 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
     row-gap: 2px;
     align-items: center;
     justify-items: start;
-    height: 80px;
+    min-height: 80px;
     padding: 0;
     text-align: left;
   }
+  .bagshards .bagshard__hit > .bagshard__name { text-align: left; }
+  .bagshards .bagshard__hit > .bagshard__status { margin-top: 0; }
   .bagshards .bagshard__hit > .chamfer { grid-column: 1; grid-row: 1 / -1; }
   .bagshards .bagshard__hit > .bagshard__name { grid-column: 2; grid-row: 2; }
   .bagshards .bagshard__hit > .bagshard__status { grid-column: 2; grid-row: 3; }

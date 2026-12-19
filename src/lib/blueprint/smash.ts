@@ -42,10 +42,10 @@
 import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
-import { COMPILER_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { AURORA_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
+import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
+import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
-import { MISSILE_COUNT } from '../swarm/swarmRules'
+import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
 import type { NostrEvent } from '../events'
 
@@ -188,6 +188,9 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // lookups are never read.
   if (sameArrangement(a, SWARM_POD_RECIPE)) return { lookup: POD_LOOKUP, found: [{ prize: { type: 'tool', tool: 'swarm-pod' }, name: POD_NAME, maker: 'game', lookup: POD_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   if (sameArrangement(a, MISSILE_RECIPE)) return { lookup: MISSILE_LOOKUP, found: [{ prize: { type: 'tool', tool: 'missile', count: MISSILE_COUNT }, name: MISSILE_NAME, maker: 'game', lookup: MISSILE_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
+  // The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18), four missiles built as one, yields 400 missiles from the
+  // client's own copy; records under its lookup are never read.
+  if (sameArrangement(a, MISSILE_BATTERY_RECIPE)) return { lookup: BATTERY_LOOKUP, found: [{ prize: { type: 'tool', tool: 'missile', count: MISSILE_BATTERY_COUNT }, name: BATTERY_NAME, maker: 'game', lookup: BATTERY_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // The Aurora's recipe (DECK-0010 §8.7) yields one Aurora from the client's own copy; records under its lookup are never read.
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)

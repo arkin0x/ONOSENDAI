@@ -1,5 +1,5 @@
 /**
- * AuroraSky.tsx - the Aurora's sky over the room you stand in, and the small stone at each one's coordinate
+ * AuroraSky.tsx - the Aurora's sky over the room you stand in, and the machine standing at each one's coordinate
  * (DECK-0010 §8.8.9; owner's rulings of 2026-12-15).
  *
  * THE SKY. A dome around the camera, drawn first and behind everything (no depth, no fog), turned with the scene as
@@ -14,13 +14,17 @@
  * blooms, and the last pass shows it opaque. Its numbers are kept out of the scene's stamp (`userData.ambient`), so a
  * breathing sky never holds the view at full rate: it moves at the idle frame rate (scene/frameDriver.tsx).
  *
- * THE STONE. Each Aurora standing that you see the sky of or own: a small cut crystal at its coordinate in its colour,
- * in this plane and near, so PLACE can aim at yours to pick it up.
+ * THE MACHINE. Each Aurora standing that you see the sky of or own: the Sky Projector (owner, 2026-12-18;
+ * lib/aurora/auroraModel.ts) standing in its gibson, a lamp in the Aurora's own colour over its crystal, in this
+ * plane and near, so PLACE can aim at yours to pick it up. Until the model is read, the lamp alone.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { BackSide, Color, Group, Matrix4, Mesh, MeshBasicMaterial, OctahedronGeometry, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
+import type { ShardModel } from 'sno-core/shards'
+import { AURORA_BOX, useAuroraModel } from '../lib/aurora/auroraModel'
+import { ShardMesh } from './ShardMesh'
 import { holdAtBearing } from '../lib/bearing'
 import { renderDirection, type Position, type ViewAxes } from '../lib/space'
 import { reducedMotionNow } from '../lib/reducedMotion'
@@ -142,10 +146,17 @@ const near = (a: Position, b: Position): boolean => {
   return d(a.x, b.x) < STONE_NEAR && d(a.y, b.y) < STONE_NEAR && d(a.z, b.z) < STONE_NEAR
 }
 
-const STONE_GEOMETRY = new OctahedronGeometry(0.22, 0)
+/** How tall the machine stands in its gibson, its ribbons of light rising above that (as a Quarry Charge stands in its cell: scene/QuarryFx.tsx). */
+const STANDS = 0.92
+/** The model's scale in the gibson, and how far up its feet are lifted so they stand on the gibson's floor. */
+const SCALE = STANDS / (AURORA_BOX.max[1] - AURORA_BOX.min[1])
+const LIFT = -AURORA_BOX.min[1] * SCALE
+/** The lamp: a small cut light in the Aurora's own colour, over the dish, so each machine says whose sky it throws. */
+const LAMP_GEOMETRY = new OctahedronGeometry(0.07, 0)
+const LAMP_Y = STANDS + 0.12
 
-/** One stone: a small cut crystal in the Aurora's colour, at the middle of its gibson. */
-function Stone({ at, color, axes }: { at: Position; color: string; axes: ViewAxes }): JSX.Element {
+/** One machine: the Sky Projector standing in its gibson, its lamp in the Aurora's colour. */
+function Stone({ at, color, axes, model }: { at: Position; color: string; axes: ViewAxes; model: ShardModel | null }): JSX.Element {
   const group = useRef<Group>(null)
   const material = useMemo(() => new MeshBasicMaterial({ color: new Color(color).multiplyScalar(0.8), toneMapped: false, fog: false }), [color])
   useEffect(() => () => material.dispose(), [material])
@@ -159,7 +170,12 @@ function Stone({ at, color, axes }: { at: Position; color: string; axes: ViewAxe
   })
   return (
     <group ref={group} matrixAutoUpdate={false}>
-      <mesh geometry={STONE_GEOMETRY} material={material} position={[0.5, 0.5, 0.5]} scale={[1, 1.6, 1]} raycast={() => {}} />
+      {model && (
+        <group position={[0.5, LIFT, 0.5]} scale={SCALE}>
+          <ShardMesh shard={model} world lit />
+        </group>
+      )}
+      <mesh geometry={LAMP_GEOMETRY} material={material} position={[0.5, model ? LAMP_Y : 0.5, 0.5]} scale={[1, 1.6, 1]} raycast={() => {}} />
     </group>
   )
 }
@@ -173,9 +189,11 @@ export function AuroraStones({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const plane = useCyberspace((s) => s.anchorPlane)
   const muted = useMutes((s) => s.muted)
   const tutorial = useTutorial((s) => s.active)
+  // The machine's model, read once any Aurora stands here.
+  const model = useAuroraModel(standing.length > 0 && !tutorial)
   if (tutorial) return null
   const anchor = drawnAnchor()
   const shown = standing.filter((a) => a.plane === plane && near(a.at, anchor) && (a.owner === me || (!off.has(a.owner) && !muted.pubkeys.has(a.owner) && !muted.auroras?.has(auroraMuteKey(a.owner, lookupId)))))
   if (shown.length === 0) return null
-  return <>{shown.map((a) => <Stone key={a.owner} at={a.at} color={a.color} axes={axes} />)}</>
+  return <>{shown.map((a) => <Stone key={a.owner} at={a.at} color={a.color} axes={axes} model={model} />)}</>
 }

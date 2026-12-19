@@ -11,7 +11,9 @@
  * shown instead of a new one. Made in LOCAL, it is marked LOCAL and goes out
  * from here (PUBLISH) once you are LIVE.
  *
- * One height in every state, so nothing under it moves as a cairn is made.
+ * One height in every state, so nothing under it moves as a cairn is made:
+ * what went wrong is said on the same line, after the button, cut to fit
+ * with the whole sentence on hover and to a screen reader.
  */
 
 import { useEffect, useState } from 'react'
@@ -75,8 +77,8 @@ export function CairnRow({ coordHex }: { coordHex: string }): JSX.Element {
             {step ?? 'MAKE CAIRN'}
           </button>
         )}
+        {note && <span className="cairnrow__note" role="alert" title={note}>{note}</span>}
       </div>
-      {note && <p className="notice">{note}</p>}
     </div>
   )
 }

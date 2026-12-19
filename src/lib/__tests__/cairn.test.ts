@@ -181,7 +181,7 @@ describe('cairnPlace: which URLs are ONOSENDAI places', () => {
 })
 
 describe('the glyphs, typed or linked', () => {
-  it('parseGlyphHex takes 12 to 64 hex, in a run, in pairs, or as a /G/ link', () => {
+  it('parseGlyphHex takes 6 to 32 whole bytes of hex, in a run, in pairs, or as a /G/ link', () => {
     expect(parseGlyphHex('50e4e5e0ec93')).toBe('50e4e5e0ec93')
     expect(parseGlyphHex('  50 E4 e5 e0 ec 93 ')).toBe('50e4e5e0ec93')
     expect(parseGlyphHex('50:e4:e5:e0:ec:93')).toBe('50e4e5e0ec93')
@@ -192,7 +192,11 @@ describe('the glyphs, typed or linked', () => {
     expect(parseGlyphHex(SPEC_EXAMPLE.id)).toBe(SPEC_EXAMPLE.id)
   })
 
-  it('and nothing shorter than 6 bytes, longer than an id, or not hex', () => {
+  it('and nothing shorter than 6 bytes, longer than an id, ending in half a byte, or not hex', () => {
+    expect(parseGlyphHex('50e4e5e0ec933')).toBeNull()
+    expect(parseGlyphHex('50 e4 e5 e0 ec 93 3')).toBeNull()
+    expect(parseGlyphHex('/G/50e4e5e0ec933')).toBeNull()
+    expect(parseGlyphHex(SPEC_EXAMPLE.id.slice(0, 63))).toBeNull()
     expect(parseGlyphHex('50e4e5e0ec9')).toBeNull()
     expect(parseGlyphHex('')).toBeNull()
     expect(parseGlyphHex(SPEC_EXAMPLE.id + '0')).toBeNull()
@@ -205,6 +209,7 @@ describe('the glyphs, typed or linked', () => {
     expect(parseGlyphRoute('/g/50E4E5E0EC93/')).toEqual({ kind: 'prefix', hex: '50e4e5e0ec93' })
     expect(parseGlyphRoute(`/G/${SPEC_EXAMPLE.id}`)).toEqual({ kind: 'prefix', hex: SPEC_EXAMPLE.id })
     expect(parseGlyphRoute('/G/50e4e5')).toEqual({ kind: 'invalid', raw: '50e4e5' })
+    expect(parseGlyphRoute('/G/50e4e5e0ec933')).toEqual({ kind: 'invalid', raw: '50e4e5e0ec933' })
     expect(parseGlyphRoute('/G/')).toEqual({ kind: 'invalid', raw: '' })
     expect(parseGlyphRoute('/C/50e4e5e0ec93')).toBeNull()
     expect(parseGlyphRoute('/')).toBeNull()

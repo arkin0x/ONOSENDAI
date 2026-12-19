@@ -7,22 +7,25 @@
  * is kind 1738 with the place's /C/ link on the canonical site as its `r`,
  * signed by your signer. Its id is fixed the moment it is signed, so its 6
  * glyphs are too. One cairn per place and identity: a cairn of yours for the
- * same link, kept on this device or found on the relays, is shown again
- * instead of a new one.
+ * same link, kept on this device or (LIVE) found on the relays, is shown
+ * again instead of a new one.
  *   - LIVE: it goes to the relays, the canonical relay and the write relays
  *     your NIP-65 list names, and counts as made once the canonical relay
- *     took it, since that is where lookups find it.
- *   - LOCAL: it is signed and kept on this device, as moves are, and goes to
- *     the relays from the same row once you are LIVE. Its glyphs are shown,
- *     marked LOCAL, and nobody can look them up until then.
+ *     took it, since that is where lookups find it. One of yours found on
+ *     other relays but not on the canonical one is sent there, as it is.
+ *   - LOCAL: no relay is asked or told: it is signed and kept on this device,
+ *     as moves are, and goes to the relays from the same row once you are
+ *     LIVE. Its glyphs are shown, marked LOCAL, and nobody can look them up
+ *     until then.
  * Kept on this device per identity (localStorage), newest KEEP_MAX.
  *
  * LOOKING ONE UP (the View panel's GLYPHS, hud/GlyphLookup.tsx, and
  * onosendai.tech/G/<hex>): each relay read is asked for the glyphs' bytes as
- * an id prefix, and a relay where that finds nothing (strfry refuses
+ * an id prefix, and a relay that does not answer that (strfry refuses
  * prefixes) is read for all its cairns, the prefix matched here
  * (lib/cairnLookup.ts). Every match is checked here and listed; nothing opens
- * without a tap.
+ * without a tap. A lookup ends after LOOKUP_MS at most, with what it found;
+ * a new one, or clearing the glyphs, stops the one under way.
  */
 
 import { create } from 'zustand'
@@ -30,7 +33,7 @@ import type { Filter } from 'nostr-tools'
 import type { EventTemplate, NostrEvent } from '../lib/events'
 import { CAIRN_KIND, cairnTemplate, parseGlyphRoute, validateCairn } from '../lib/cairn'
 import { lookupCairns, verifyFresh, type LookupDeps, type LookupResult, type PrefixAnswer } from '../lib/cairnLookup'
-import { CYBERSPACE_RELAY, publishMany, queryEachAt, readRelaySet, relaySet, subscribeOne, type PublishResult } from '../lib/relay'
+import { CYBERSPACE_RELAY, publishMany, queryEachAt, queryEachUncheckedAt, readRelaySet, relaySet, subscribeOne, type PublishResult } from '../lib/relay'
 import { GENERAL_RELAYS } from '../lib/contacts'
 import { RELAY_LIST_KIND } from '../lib/inbox'
 import { writeRelaysOf } from '../lib/muteList'
@@ -78,12 +81,14 @@ export interface CairnDeps {
   self: () => string
   live: () => boolean
   sign: (template: EventTemplate) => Promise<NostrEvent>
-  /** Your own cairns for `url` on the relays. */
-  findOwn: (pubkey: string, url: string) => Promise<NostrEvent[]>
+  /** Your own cairns for `url` on the relays, and which of them the canonical relay sent. */
+  findOwn: (pubkey: string, url: string) => Promise<{ events: NostrEvent[]; onCanonical: string[] }>
   /** Send it out: ok only once the canonical relay took it. */
   publish: (event: NostrEvent) => Promise<PublishResult>
   /** Milliseconds. */
   now: () => number
+  /** How long a lookup may take, in all. */
+  lookupMs: number
   storage: Pick<Storage, 'getItem' | 'setItem'> | null
   lookup: LookupDeps
 }
@@ -139,9 +144,10 @@ const say = (err: unknown): string => (err instanceof Error ? err.message : Stri
 
 /**
  * Make the cairn for `url`, or bring back the one you have: kept here, else
- * found on the relays, else signed now. Sent to the relays while LIVE. A
- * cairn kept here but not yet on a relay (made in LOCAL, or refused) is sent
- * again, never signed again, so its glyphs never change.
+ * (LIVE) found on the relays, else signed now. Sent to the relays while LIVE.
+ * A cairn kept here but not yet on the canonical relay (made in LOCAL,
+ * refused, or found only elsewhere) is sent again, never signed again, so its
+ * glyphs never change.
  */
 export async function makeCairn(url: string, D: CairnDeps = deps): Promise<KnownCairn | null> {
   const me = D.self()
@@ -153,17 +159,21 @@ export async function makeCairn(url: string, D: CairnDeps = deps): Promise<Known
   const step = (s: MakeStep): void => useCairns.setState({ busy: { url, step: s }, note: null })
   const fail = (words: string): null => { useCairns.setState({ note: { url, words } }); return null }
   try {
-    if (!have) {
+    if (!have && D.live()) {
       step('checking')
-      const found = (await D.findOwn(me, url).catch(() => [] as NostrEvent[]))
+      const own = await D.findOwn(me, url).catch(() => ({ events: [] as NostrEvent[], onCanonical: [] as string[] }))
+      const found = own.events
         .filter((e) => e.kind === CAIRN_KIND && e.pubkey === me && validateCairn(e).url === url)
         .sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1))
       if (!mine()) return null
       if (found.length > 0) {
-        have = { event: found[0], published: true }
+        // The oldest, whose glyphs may already be out; sent on below unless the canonical relay holds it.
+        have = { event: found[0], published: own.onCanonical.includes(found[0].id) }
         remember(me, have, D)
-        return have
+        if (have.published) return have
       }
+    }
+    if (!have) {
       step('signing')
       let ev: NostrEvent
       try { ev = await D.sign(cairnTemplate(url, Math.floor(D.now() / 1000))) } catch (err) { return fail(`Your signer did not sign the cairn: ${say(err)}`) }
@@ -198,14 +208,34 @@ export function setLookupOpen(open: boolean): void {
   setLookup({ open })
 }
 
-/** Look up `hex` (12 to 64 lowercase hex); a newer search replaces an older one's answer. */
+/** The lookup under way: stopped by a newer one, by stopGlyphLookup, or after LOOKUP_MS. */
+let running: AbortController | null = null
+
+/**
+ * Look up `hex` (6 to 32 bytes, as lowercase hex): any lookup under way is stopped,
+ * and this one ends after `lookupMs` with what it has.
+ */
 export async function findGlyphs(hex: string, D: CairnDeps = deps): Promise<LookupResult | null> {
+  running?.abort()
+  const ctrl = new AbortController()
+  running = ctrl
   setLookup({ hex, status: 'searching', forHex: hex, result: null })
+  const timer = setTimeout(() => ctrl.abort(), D.lookupMs)
   let result: LookupResult | null = null
-  try { result = await lookupCairns(hex, D.lookup) } catch { result = null }
-  if (useCairns.getState().lookup.forHex !== hex) return result
-  setLookup({ status: 'done', result: result ?? { prefix: hex, matches: [], byPrefix: [], scannedOn: [], scanned: 0, answered: [], silent: D.lookup.relays(), capped: false } })
+  try { result = await lookupCairns(hex, D.lookup, { signal: ctrl.signal }) } catch { result = null } finally { clearTimeout(timer) }
+  // Stopped by a newer lookup or by hand: its answer is not shown.
+  if (running !== ctrl) return null
+  running = null
+  setLookup({ status: 'done', result: result ?? { prefix: hex, matches: [], byPrefix: [], scannedOn: [], scanned: 0, answered: [], silent: D.lookup.relays(), capped: false, cut: false } })
   return result
+}
+
+/** Stop the lookup under way, if any, and show nothing for it. */
+export function stopGlyphLookup(): void {
+  if (!running) return
+  running.abort()
+  running = null
+  setLookup({ status: 'idle', forHex: null, result: null })
 }
 
 /** The GLYPHS section's element, for opening it from a link. */
@@ -244,7 +274,7 @@ export function startGlyphRoute(loc: Pick<Location, 'pathname' | 'search' | 'has
   if (!route) return false
   try { history.replaceState(null, '', `/${loc.search}${loc.hash}`) } catch { /* no history here */ }
   if (route.kind === 'invalid') {
-    useToast.getState().show({ label: 'Not a cairn', meta: 'A /G/ link is 12 to 64 hex characters.', mark: 'place', ms: BRIEF_TOAST_MS })
+    useToast.getState().show({ label: 'Not a cairn', meta: 'A /G/ link is 6 to 32 bytes, as 12 to 64 hex characters.', mark: 'place', ms: BRIEF_TOAST_MS })
     return true
   }
   openGlyphLookup(route.hex, D)
@@ -259,6 +289,8 @@ const SIGN_PATIENCE_MS = 120_000
 const READ_MS = 8_000
 /** How long the prefix question waits on relays that honour it. */
 const PREFIX_MS = 6_000
+/** How long a whole lookup may take: the prefix question, then up to a few pages from each relay that did not answer it. */
+export const LOOKUP_MS = 25_000
 
 const norm = (url: string): string => url.trim().toLowerCase().replace(/\/+$/, '')
 
@@ -268,14 +300,24 @@ const norm = (url: string): string => url.trim().toLowerCase().replace(/\/+$/, '
  * (it compares `ids` whole): they are taken from there, and from `onevent`
  * for a whole id, all unchecked (lib/cairnLookup.ts checks them).
  */
-function askByPrefix(urls: string[], prefix: string): Promise<PrefixAnswer[]> {
+function askByPrefix(urls: string[], prefix: string, signal?: AbortSignal): Promise<PrefixAnswer[]> {
   const filter: Filter = { ids: [prefix], kinds: [CAIRN_KIND] }
   return Promise.all(urls.map((url) => new Promise<PrefixAnswer>((resolve) => {
     const got: unknown[] = []
     let done = false
     let sub: { close: () => void } | null = null
-    const end = (outcome: PrefixAnswer['outcome']): void => { if (done) return; done = true; clearTimeout(timer); sub?.close(); resolve({ url, outcome, events: got }) }
-    const timer = setTimeout(() => end('silent'), PREFIX_MS)
+    const stop = (): void => end('silent')
+    const end = (outcome: PrefixAnswer['outcome']): void => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
+      sub?.close()
+      resolve({ url, outcome, events: got })
+    }
+    const timer = setTimeout(stop, PREFIX_MS)
+    if (signal?.aborted) { stop(); return }
+    signal?.addEventListener('abort', stop, { once: true })
     sub = subscribeOne(url, filter, { onevent: (e) => { got.push(e) }, oninvalidevent: (e) => { got.push(e) }, oneose: () => end('answered'), onclose: () => end('refused') })
     if (done) sub.close()
   })))
@@ -298,8 +340,9 @@ const live: CairnDeps = {
   live: () => useCyberspace.getState().live,
   sign: (template) => useCyberspace.getState().signEvent(template, SIGN_PATIENCE_MS),
   findOwn: async (pubkey, url) => {
-    const answers = await queryEachAt(readRelaySet(), { kinds: [CAIRN_KIND], authors: [pubkey], '#r': [url] }, READ_MS)
-    return answers.flatMap((a) => a.events)
+    const answers = await queryEachAt([...new Set([...readRelaySet(), CYBERSPACE_RELAY])], { kinds: [CAIRN_KIND], authors: [pubkey], '#r': [url] }, READ_MS)
+    const canon = answers.find((a) => norm(a.url) === norm(CYBERSPACE_RELAY))
+    return { events: answers.flatMap((a) => a.events), onCanonical: (canon?.events ?? []).map((e) => e.id) }
   },
   publish: async (event) => {
     const to = [...relaySet()]
@@ -309,11 +352,12 @@ const live: CairnDeps = {
     return res
   },
   now: () => Date.now(),
+  lookupMs: LOOKUP_MS,
   storage: localStore(),
   lookup: {
     relays: () => readRelaySet(),
     page: async (url, filter) => {
-      const [a] = await queryEachAt([url], filter, READ_MS)
+      const [a] = await queryEachUncheckedAt([url], filter, READ_MS)
       return { answered: a?.outcome === 'answered', events: a?.events ?? [] }
     },
     byPrefix: askByPrefix,
@@ -332,5 +376,7 @@ export function setCairnDeps(next: Partial<CairnDeps> | null): CairnDeps {
 
 /** Tests: forget everything on screen. */
 export function resetCairns(): void {
+  running?.abort()
+  running = null
   useCairns.setState({ owner: '', known: {}, busy: null, note: null, lookup: LOOKUP_IDLE })
 }

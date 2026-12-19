@@ -342,7 +342,7 @@ export function ViewAtPanel(): JSX.Element {
     if (/^([a-z][a-z0-9+.-]*:\/\/[^/\s]+)?\/?g\//i.test(typed)) {
       const glyphs = parseGlyphHex(typed)
       if (glyphs) { setViewBad(false); setViewNote(null); openGlyphLookup(glyphs); return }
-      setViewBad(true); setViewNote('A /G/ link is 12 to 64 hex characters.'); return
+      setViewBad(true); setViewNote('A /G/ link is 6 to 32 bytes, as 12 to 64 hex characters.'); return
     }
     // A /C/ link, or its hex: a region opens as the link does, the address
     // and all (openCoordLink); a whole coordinate is the point, as typed hex is.

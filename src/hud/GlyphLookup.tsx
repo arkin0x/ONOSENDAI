@@ -27,7 +27,7 @@ import { formatAgo } from '../lib/time'
 import { useProfile } from '../hooks/useProfile'
 import { profileLabel } from '../store/useProfiles'
 import { openCoordLink } from '../store/useCoordRoute'
-import { findGlyphs, GLYPH_LOOKUP_ID, setLookupHex, setLookupOpen, useCairns } from '../store/useCairns'
+import { findGlyphs, GLYPH_LOOKUP_ID, LOOKUP_MS, setLookupHex, setLookupOpen, stopGlyphLookup, useCairns } from '../store/useCairns'
 import { Explanation } from './Explanation'
 import { Glyph, GlyphBlank } from './ui/Glyph'
 
@@ -127,8 +127,13 @@ export function GlyphLookup(): JSX.Element {
     next[active] = (next[active] ?? 0) ^ bit
     put(next)
   }
-  const clear = (): void => { put(Array(CAIRN_GLYPHS).fill(null) as Slots); setActive(0) }
-  const find = (): void => { if (typed && !searching) void findGlyphs(typed) }
+  // Clearing stops a lookup under way; FIND stops it, or (the glyphs changed since) starts the new one in its place.
+  const clear = (): void => { stopGlyphLookup(); put(Array(CAIRN_GLYPHS).fill(null) as Slots); setActive(0) }
+  const stops = searching && typed === forHex
+  const find = (): void => {
+    if (stops) stopGlyphLookup()
+    else if (typed) void findGlyphs(typed)
+  }
   const current = slots[active]
 
   const matches = result?.matches ?? []
@@ -205,15 +210,15 @@ export function GlyphLookup(): JSX.Element {
               autoCapitalize="off"
               aria-label="The glyphs as hex"
             />
-            <button className="avatars__go" type="submit" disabled={!typed || searching}>{searching ? 'FINDING' : 'FIND'}</button>
-            <button className="avatars__go viewat__dice" type="button" onClick={clear} disabled={searching || (text === '' && slots.every((s) => s === null))} title="Clear the glyphs" aria-label="Clear the glyphs">
+            <button className="avatars__go" type="submit" disabled={!typed && !stops}>{stops ? 'STOP' : 'FIND'}</button>
+            <button className="avatars__go viewat__dice" type="button" onClick={clear} disabled={!searching && text === '' && slots.every((s) => s === null)} title="Clear the glyphs" aria-label="Clear the glyphs">
               <X aria-hidden="true" />
             </button>
           </form>
           <div className="glyphlookup__result" aria-live="polite">
             {searching && <p className="starred__empty">Looking for {forHex} on your relays.</p>}
             {shownResult && matches.length === 0 && (
-              <p className="starred__empty">No cairn starts with {result.prefix} on {relayCount} {relayCount === 1 ? 'relay' : 'relays'}{result.capped ? ' (the newest cairns only)' : ''}.</p>
+              <p className="starred__empty">No cairn starts with {result.prefix} on {relayCount} {relayCount === 1 ? 'relay' : 'relays'}{result.cut ? ` (stopped after ${LOOKUP_MS / 1000} s)` : result.capped ? ' (the newest cairns only)' : ''}.</p>
             )}
             {shownResult && matches.length > 0 && (
               <>

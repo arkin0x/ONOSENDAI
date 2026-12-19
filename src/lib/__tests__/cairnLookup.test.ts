@@ -1,6 +1,6 @@
 /**
  * cairnLookup.test.ts: a lookup asks for the prefix first, checks what comes
- * back itself, and reads a relay in full where the prefix found nothing
+ * back itself, and reads a relay in full where the prefix was not answered
  * (lib/cairnLookup.ts). The relays are stubs; events are signed here with
  * throwaway keys, or made up where only the fallback reads them.
  */
@@ -31,7 +31,7 @@ function relay(events: NostrEvent[]): (filter: { limit: number; until?: number }
 
 type PageFn = ((f: { limit: number; until?: number }) => NostrEvent[]) | null
 
-function deps(relays: Record<string, PageFn>, prefix: Record<string, Omit<PrefixAnswer, 'url'>> = {}): LookupDeps & { page: ReturnType<typeof vi.fn>; byPrefix: ReturnType<typeof vi.fn> } {
+function deps(relays: Record<string, PageFn>, prefix: Record<string, Omit<PrefixAnswer, 'url'>> = {}): LookupDeps & { page: ReturnType<typeof vi.fn>; byPrefix: ReturnType<typeof vi.fn>; verify: ReturnType<typeof vi.fn> } {
   return {
     relays: () => Object.keys(relays),
     byPrefix: vi.fn(async (urls: string[]) => urls.map((url) => ({ url, ...(prefix[url] ?? { outcome: 'refused' as const, events: [] }) }))),
@@ -40,7 +40,8 @@ function deps(relays: Record<string, PageFn>, prefix: Record<string, Omit<Prefix
       const r = relays[url]
       return r ? { answered: true, events: r(filter) } : { answered: false, events: [] }
     }),
-    verify: verifyFresh,
+    // A made-up cairn (sig 's', cairn() above) stands for one that checks out; anything else is really checked.
+    verify: vi.fn((ev: NostrEvent) => ev.sig === 's' || verifyFresh(ev)),
   }
 }
 
@@ -54,7 +55,7 @@ describe('lookupCairns: the prefix first', () => {
     expect(r.byPrefix).toEqual(['wss://canon'])
     expect(r.scannedOn).toEqual([])
     expect(d.page).not.toHaveBeenCalled()
-    expect(d.byPrefix).toHaveBeenCalledWith(['wss://canon'], prefix)
+    expect(d.byPrefix).toHaveBeenCalledWith(['wss://canon'], prefix, undefined)
   })
 
   it('drops what the prefix path sends that does not check out: a bad signature, another prefix, another kind, not a cairn, not an event', async () => {
@@ -69,9 +70,10 @@ describe('lookupCairns: the prefix first', () => {
     const d = deps({ 'wss://canon': relay([]) }, { 'wss://canon': { outcome: 'answered', events: [forged, tampered, other, note, noR, ...junk] } })
     const r = await lookupCairns(prefix, d)
     expect(r.matches).toEqual([])
-    // Nothing that checks out came by the prefix, so the relay was read in full.
     expect(r.byPrefix).toEqual([])
-    expect(r.scannedOn).toEqual(['wss://canon'])
+    // It answered the prefix, so it is not read in full as well.
+    expect(r.scannedOn).toEqual([])
+    expect(d.page).not.toHaveBeenCalled()
   })
 
   it('checks a copy, so a verdict nostr-tools cached on the object (a symbol a spread copies) is not trusted', () => {
@@ -80,18 +82,20 @@ describe('lookupCairns: the prefix first', () => {
     expect(verifyFresh({ ...hit, content: 'changed' })).toBe(false)
   })
 
-  it('a relay that refuses the prefix, ignores it, or is silent on it is read in full, the prefix matched here', async () => {
+  it('a relay that refuses the prefix or is silent on it is read in full, the prefix matched here; one that answered it, even with nothing, is not', async () => {
     const hit1 = cairn('aabbccddeeff01', 5)
     const hit2 = cairn('aabbccddeeff02', 6, 'https://example.com/')
     const miss = cairn('aabbccddee0001', 7)
+    const unseen = cairn('aabbccddeeff03', 8)
     const d = deps(
-      { 'wss://strfry': relay([hit1, miss]), 'wss://khatru': relay([hit2, hit1]), 'wss://slow': relay([]) },
+      { 'wss://strfry': relay([hit1, miss]), 'wss://khatru': relay([unseen]), 'wss://slow': relay([hit2]) },
       { 'wss://strfry': { outcome: 'refused', events: [] }, 'wss://khatru': { outcome: 'answered', events: [] }, 'wss://slow': { outcome: 'silent', events: [] } },
     )
     const r = await lookupCairns('aabbccddeeff', d)
     expect(r.matches.map((m) => m.event.id)).toEqual([hit1.id, hit2.id])
     expect(r.scanned).toBe(3)
-    expect(r.scannedOn).toEqual(['wss://strfry', 'wss://khatru', 'wss://slow'])
+    expect(r.scannedOn).toEqual(['wss://strfry', 'wss://slow'])
+    expect(d.page.mock.calls.map((c) => c[0])).not.toContain('wss://khatru')
     expect(r.answered).toEqual(['wss://strfry', 'wss://khatru', 'wss://slow'])
     expect(r.silent).toEqual([])
   })
@@ -117,7 +121,29 @@ describe('lookupCairns: the prefix first', () => {
 })
 
 describe('lookupCairns: the fallback, read in full', () => {
-  it('pages back by `until` while a page comes back full, reading the boundary second again', async () => {
+  it('checks the signature of a page\'s prefix matches only, and drops a forged one', async () => {
+    const real = signed(URL_A, 10)
+    const prefix = real.id.slice(0, 12)
+    const forged = { ...real, id: prefix + 'e'.repeat(52), tags: [['r', 'https://evil.example/']], content: '' }
+    const others = [signed('https://example.com/', 5), signed('https://example.org/', 6), cairn('aa0001', 7)]
+    const d = deps({ 'wss://strfry': relay([real, forged, ...others]) })
+    const r = await lookupCairns(prefix, d)
+    expect(r.matches.map((m) => m.event.id)).toEqual([real.id])
+    expect(r.scanned).toBe(5)
+    expect(d.verify.mock.calls.map((c) => (c[0] as NostrEvent).id).sort()).toEqual([real.id, forged.id].sort())
+  })
+
+  it('a short page is not the end: a relay that caps `limit` below the ask is paged until a page brings nothing new', async () => {
+    const all = [cairn('aa0001', 10), cairn('aa0002', 9), cairn('aa0003', 8), cairn('aa0004', 7), cairn('aabbccddeeff', 6)]
+    const capsAtTwo = relay(all)
+    const d = deps({ 'wss://capped': (f) => capsAtTwo({ ...f, limit: Math.min(f.limit, 2) }) })
+    const r = await lookupCairns('aabbccddeeff', d, { pageSize: 500 })
+    expect(r.scanned).toBe(5)
+    expect(r.matches.map((m) => m.event.id)).toEqual([all[4].id])
+    expect(r.capped).toBe(false)
+  })
+
+  it('pages back by `until`, reading the boundary second again, until a page brings nothing new', async () => {
     // Seven cairns, two sharing the second at a page boundary.
     const all = [cairn('aa0001', 10), cairn('aa0002', 9), cairn('aa0003', 8), cairn('aabbccddeeff', 8), cairn('aa0005', 7), cairn('aa0006', 6), cairn('aa0007', 5)]
     const d = deps({ 'wss://one': relay(all) })
@@ -135,6 +161,32 @@ describe('lookupCairns: the fallback, read in full', () => {
     // Each page after the first reads its boundary second again: 2 + 1 + 1.
     expect(r.scanned).toBe(4)
     expect(r.capped).toBe(true)
+  })
+
+  it('a relay with fewer cairns than the cap is not said to be capped', async () => {
+    const all = [cairn('cc0001', 10), cairn('cc0002', 9), cairn('cc0003', 8)]
+    const r = await lookupCairns('aabbccddeeff', deps({ 'wss://one': relay(all) }), { pageSize: 2, maxPages: 3 })
+    expect(r.scanned).toBe(3)
+    expect(r.capped).toBe(false)
+  })
+
+  it('stopped, it ends at once with what it has, the relays still being read counted as not heard from', async () => {
+    const hit = cairn('aabbccddeeff', 5)
+    const ctrl = new AbortController()
+    const d = deps({ 'wss://quick': relay([hit]) })
+    d.page.mockImplementation(async (url: string, f: { limit: number; until?: number }) => {
+      if (url === 'wss://hung') return new Promise(() => {})
+      return { answered: true, events: relay([hit])(f) }
+    })
+    d.relays = () => ['wss://quick', 'wss://hung']
+    const run = lookupCairns('aabbccddeeff', d, { signal: ctrl.signal })
+    await vi.waitFor(() => expect(d.page.mock.calls.filter((c) => c[0] === 'wss://quick').length).toBeGreaterThanOrEqual(2))
+    ctrl.abort()
+    const r = await run
+    expect(r.cut).toBe(true)
+    expect(r.matches.map((m) => m.event.id)).toEqual([hit.id])
+    expect(r.silent).toEqual(['wss://hung'])
+    expect(r.answered).toEqual(['wss://quick'])
   })
 
   it('a relay that answers neither way is named, and the rest still count', async () => {

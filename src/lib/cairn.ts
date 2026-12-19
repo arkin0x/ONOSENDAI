@@ -171,11 +171,14 @@ export function matchCairns(events: Iterable<NostrEvent>, prefix: string): Cairn
 
 // -- what is typed, and the /G/ link ------------------------------------------
 
+/** 6 to 32 whole bytes as hex: an even count of 12 to 64 characters, since a glyph is a byte. */
+const WHOLE_BYTES = /^(?:[0-9a-f]{2}){6,32}$/
+
 /**
- * The id prefix in what was typed or pasted: 12 to 64 hex, as one run or in
- * bytes ("50 e4 e5 e0 ec 93", "50:e4:...", "50-e4-..."), or a /G/ link to
- * one (G/<hex>, /G/<hex>, or a whole URL), lowercased. Null when it is none
- * of those, or shorter than 6 bytes.
+ * The id prefix in what was typed or pasted: 6 to 32 whole bytes of hex, as
+ * one run or in bytes ("50 e4 e5 e0 ec 93", "50:e4:...", "50-e4-..."), or a
+ * /G/ link to one (G/<hex>, /G/<hex>, or a whole URL), lowercased. Null when
+ * it is none of those, shorter than 6 bytes, or ends in half a byte.
  */
 export function parseGlyphHex(text: string): string | null {
   const t = text.trim()
@@ -189,13 +192,13 @@ export function parseGlyphHex(text: string): string | null {
     return null
   }
   const hex = body.replace(/^0x/i, '').replace(/[\s:-]/g, '').toLowerCase()
-  return /^[0-9a-f]{12,64}$/.test(hex) ? hex : null
+  return WHOLE_BYTES.test(hex) ? hex : null
 }
 
 export type GlyphRoute = { kind: 'prefix'; hex: string } | { kind: 'invalid'; raw: string }
 
 /**
- * onosendai.tech/G/<12 to 64 hex>, a cairn's glyphs as a link (a sticker's
+ * onosendai.tech/G/<6 to 32 bytes of hex>, a cairn's glyphs as a link (a sticker's
  * QR code): the prefix to look up, `invalid` for /G/ with anything else, and
  * null for any other path. /g/ counts too.
  */
@@ -205,5 +208,5 @@ export function parseGlyphRoute(pathname: string): GlyphRoute | null {
   let raw = m[1]
   try { raw = decodeURIComponent(raw) } catch { /* as it is */ }
   const hex = raw.trim().replace(/\/+$/, '').toLowerCase()
-  return /^[0-9a-f]{12,64}$/.test(hex) ? { kind: 'prefix', hex } : { kind: 'invalid', raw }
+  return WHOLE_BYTES.test(hex) ? { kind: 'prefix', hex } : { kind: 'invalid', raw }
 }

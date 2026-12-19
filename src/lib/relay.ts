@@ -2194,6 +2194,17 @@ export function queryEachAt(relays: string[], filter: Filter, maxWait = MAX_WAIT
 }
 
 /**
+ * `queryEachAt` with no signature checked as the events land: for a read of
+ * many events of which the asker keeps a few (lib/cairnLookup.ts pages every
+ * cairn a relay holds for the ids that start with a prefix). Nothing here may
+ * be taken as signed by its pubkey until the asker has checked it, on a fresh
+ * copy (cairnLookup verifyFresh), since the pool marks these as verified.
+ */
+export function queryEachUncheckedAt(relays: string[], filter: Filter, maxWait = MAX_WAIT_MS): Promise<RelayAnswer[]> {
+  return queryRelays(relays, filter, maxWait, { deferChecks: true })
+}
+
+/**
  * Why the canonical relay gave a list nothing: it would not answer until this
  * visit signs in (`auth`), or it was not heard from at all (`unreachable`,
  * which also covers its other refusals). Null when it answered, or was not

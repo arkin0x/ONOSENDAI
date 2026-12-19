@@ -6,10 +6,11 @@
  *     (cyberspace-relay #56): nostr-tools hands its matches to
  *     `oninvalidevent`, and they are taken and checked there;
  *   - wss://strfry.test refuses them (CLOSED, "filter item too small"), so it
- *     is read for all its cairns and the prefix matched on the page.
+ *     is read for all its cairns, unchecked, and the prefix matched on the
+ *     page, only a match checked.
  *
- * Every event is signed here with a throwaway key; one forged copy shows an
- * unchecked event from the prefix path is never shown.
+ * Every event is signed here with a throwaway key; a forged copy on each
+ * shows an unchecked event, from either path, is never shown.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -81,7 +82,8 @@ const elsewhere = sign('https://example.com/', 1_795_000_300)
 // A forged copy of the first: its prefix, another URL, an id that is not its hash.
 const forged = { ...onPrefixRelay, id: (onPrefixRelay.id as string).slice(0, 12) + 'f'.repeat(52), content: '', tags: [['r', 'https://evil.example/']] }
 net.held.set('prefix.test', [onPrefixRelay, elsewhere, forged])
-net.held.set('strfry.test', [onStrfryOnly, elsewhere])
+const forgedOnStrfry = { ...onStrfryOnly, id: (onStrfryOnly.id as string).slice(0, 12) + 'e'.repeat(52), content: '', tags: [['r', 'https://evil.example/']] }
+net.held.set('strfry.test', [onStrfryOnly, elsewhere, forgedOnStrfry])
 
 afterEach(() => { setCairnDeps(null); resetCairns() })
 
@@ -114,8 +116,13 @@ describe('looking glyphs up on the relays', () => {
     const r = await findGlyphs(prefix)
     expect(r?.matches.map((m) => m.event.id)).toEqual([onStrfryOnly.id])
     expect(r?.byPrefix).toEqual([])
-    // An empty prefix answer is read in full too: "no match" and "prefixes ignored" look the same.
-    expect(r?.scannedOn.sort()).toEqual(['wss://prefix.test', 'wss://strfry.test'])
+    // The relay that answered the prefix, with nothing, is taken at its word: only the refusing one is read in full.
+    expect(r?.scannedOn).toEqual(['wss://strfry.test'])
+    expect(net.reqs.some((q) => q.url === 'prefix.test' && q.filters.some((f) => !f.ids))).toBe(false)
+    // Paged until a page brought nothing new: the second, by `until`, only repeats the boundary second.
+    const pages = net.reqs.filter((q) => q.url === 'strfry.test' && q.filters.some((f) => !f.ids))
+    expect(pages.map((q) => q.filters[0].until)).toEqual([undefined, 1_795_000_200])
+    expect(r?.scanned).toBe(3)
     expect(net.sent).toBe(0)
   })
 })

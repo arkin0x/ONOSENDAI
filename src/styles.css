@@ -1666,11 +1666,24 @@ body {
 
 /* CAIRN under LINK: one height in every state (MAKE CAIRN, its steps, the glyphs), so nothing below moves. */
 .cairnrow__local { margin-left: 6px; padding: 0 4px; font-size: 8px; vertical-align: 1px; }
-.cairnrow__body { display: flex; align-items: center; gap: 8px; min-height: 30px; }
-.cairnrow__glyphs { display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--fg); }
+.cairnrow__body { display: flex; align-items: center; gap: 8px; height: 30px; min-width: 0; }
+/* What went wrong, on the row's own line: cut to fit, never a second line. */
+.cairnrow__note {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-left: 6px;
+  border-left: 2px solid var(--danger);
+  font-size: 10px;
+  line-height: 26px;
+  color: var(--danger);
+}
+.cairnrow__glyphs { flex: none; display: inline-flex; align-items: center; gap: 10px; min-width: 0; color: var(--fg); }
 .cairnrow__glyphs code { display: inline; font-size: 10px; color: var(--dim); }
 .cairnrow__glyphs:hover code, .cairnrow__glyphs:focus-visible code { color: var(--accent); }
-.cairnrow__make { min-width: 96px; }
+.cairnrow__make { flex: none; min-width: 96px; }
 .cairnrow__link {
   flex: none;
   display: inline-flex;

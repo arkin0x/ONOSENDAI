@@ -5,11 +5,11 @@
 import { describe, expect, it } from 'vitest'
 import { spriteOfId } from '../../lib/sprites/id'
 import { MtpBook, positionAt } from '../../lib/sprites/motion'
-import { viewWidth } from '../../lib/sprites/near'
+import { viewBoxes, viewWidth } from '../../lib/sprites/near'
 import { newMark, pathNow, trailOf, type PathNow, type Trail } from '../../lib/sprites/watch'
 import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import type { SpriteTrail } from '../../store/spriteWatch'
-import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_STEPS, curvePoint, headAt, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
+import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
 
 const CLOCK = 970600
 const T0 = V.sprites[0].positions[0].t_ms as number
@@ -40,6 +40,23 @@ describe('which watched sprites a view draws trails of', () => {
     expect(trailInView(s, { at: { ...mid, x: s.bx - r }, plane: s.plane, width: viewWidth(0) })).toBe(true)
     expect(trailInView(s, { at: { ...mid, x: s.bx - r - 1n }, plane: s.plane, width: viewWidth(0) })).toBe(false)
     expect(trailInView(s, { at: { ...mid, x: s.bx + 32n + r }, plane: s.plane, width: viewWidth(0) })).toBe(false)
+  })
+
+  it('with the reach the sprite field looks by, a trail is drawn exactly where its sprite is', () => {
+    // The scene's own view at zoom 2^3 (scene/Sprites.tsx spriteView): class 5 is under a quarter of its width, and is
+    // drawn all the same while it is within the reach; the field's boxes say where.
+    const view = { at: mid, plane: s.plane, width: viewWidth(3), range: 9 * 8, near: 96 }
+    const boxes = viewBoxes(view.at, view.width, view.range, view.near)
+    expect(boxes.some((b) => b.n === s.n)).toBe(true)
+    expect(trailInView(s, view)).toBe(true)
+    expect(spriteDrawnIn(s, view)).toBe(true)
+    // Far past the reach: not in the field's box, and no trail.
+    const far = { ...view, at: { ...mid, x: mid.x + 4096n } }
+    expect(trailInView(s, far)).toBe(false)
+    // Every region the field's box holds, and none outside it, on one axis.
+    const b = boxes.find((x) => x.n === s.n)!
+    const side = 1n << BigInt(s.n)
+    for (let i = -1; i <= b.nx; i++) expect(trailInView({ ...s, bx: b.x0 + BigInt(i) * side, by: b.y0, bz: b.z0 }, view)).toBe(i >= 0 && i < b.nx)
   })
 
   it(`the newest watches first, at most ${MAX_TRAILS}, and none with no view`, () => {

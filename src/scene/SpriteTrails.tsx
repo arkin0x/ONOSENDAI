@@ -13,8 +13,9 @@
  * centripetal Catmull-Rom, TRAIL_STEPS pieces a glide: it passes through every point and never loops or overshoots),
  * and its light falls with age, so the eye follows the bright recent end back into the past.
  *
- * WHICH. The watched sprites within the view's range: in the view's plane, of a class this zoom draws (§10), their
- * home region meeting the view's box, the rule the engine draws sprites by. At most MAX_TRAILS, the newest watches
+ * WHICH. The watched sprites the sprite field itself draws in this view: in the view's plane, their home region in the
+ * engine's own boxes for the view (lib/sprites/near.ts viewBoxes, with the view's reach and near distances: a larger
+ * sprite is drawn from further off, and any within the near distance whatever the zoom). spriteDrawnIn is that rule. At most MAX_TRAILS, the newest watches
  * first. Shown whenever such a sprite is in view, with its card open or not: the card covers the scene on a phone,
  * so a trail drawn only behind it would never be seen, and VIEW SPRITE from the CODEX is how a watched sprite is
  * visited, so it cannot depend on where you stand either.
@@ -64,10 +65,7 @@ const SIDE: Record<Sprite['side'], -1 | 0 | 1> = { pale: 0, blue: -1, red: 1 }
 const AMBIENT = { ambientGeometry: true }
 const noRaycast = (): void => {}
 
-/**
- * Whether a watched sprite is within a view's range: the view's plane, a class the zoom draws (§10: its range at
- * least a quarter of the view's width), and its home region meeting the view's box, half the width each way.
- */
+/** Whether a watched sprite's trail is drawn in a view: exactly when the sprite field draws the sprite (spriteDrawnIn). */
 export function trailInView(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
   return spriteDrawnIn(s, view)
 }
@@ -80,7 +78,7 @@ export function trailInView(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>,
 export function spriteDrawnIn(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
   if (s.plane !== view.plane) return false
   const side = 1n << BigInt(s.n)
-  for (const b of viewBoxes(view.at, view.width)) {
+  for (const b of viewBoxes(view.at, view.width, view.range, view.near)) {
     if (b.n !== s.n) continue
     const inside = (v: bigint, lo: bigint, count: number): boolean => v >= lo && v < lo + BigInt(count) * side
     return inside(s.bx, b.x0, b.nx) && inside(s.by, b.y0, b.ny) && inside(s.bz, b.z0, b.nz)
@@ -260,6 +258,8 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
   useEffect(() => () => { geometry.dispose(); material.dispose() }, [geometry, material])
   const heads = useRef<Head[]>([])
   const frame = useRef<Frame | null>(null)
+  /** The buffer was written again since the last frame: that frame uploads the whole of it. */
+  const rewritten = useRef(false)
 
   // The buffer, written again when a trail changed (version) or the view did: never per frame.
   useLayoutEffect(() => {
@@ -279,6 +279,7 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     frame.current = f
     geometry.setDrawRange(0, w.count)
     position.clearUpdateRanges()
+    rewritten.current = true
     position.needsUpdate = true
     colour.needsUpdate = true
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -291,11 +292,14 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     const position = geometry.getAttribute('position') as BufferAttribute
     const array = position.array as Float32Array
     const s = Math.floor(worldNow() * 1000) - 1000 * LAG
-    // Only the last curves go to the GPU: each head's own few vertices, never the whole buffer.
+    // Only the last curves go to the GPU: each head's own few vertices, never the whole buffer. The one frame after
+    // the buffer was written again sends all of it (no ranges), or the new trails would never arrive.
+    const all = rewritten.current
+    rewritten.current = false
     position.clearUpdateRanges()
     for (const h of list) {
       writeHead(array, h, headAt(h, s), f)
-      position.addUpdateRange(h.vertex * 3, TRAIL_STEPS * 2 * 3)
+      if (!all) position.addUpdateRange(h.vertex * 3, TRAIL_STEPS * 2 * 3)
     }
     position.needsUpdate = true
   })

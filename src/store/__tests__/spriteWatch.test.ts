@@ -26,11 +26,13 @@ vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publi
 import { movesToKv } from '../../lib/kvStore'
 import { spriteOfId } from '../../lib/sprites/id'
 import { MtpBook } from '../../lib/sprites/motion'
-import { measure, newMark, pathNow, readSprites, type PathNow } from '../../lib/sprites/watch'
+import { MAX_SEEN, MAX_WATCHED, measure, newMark, pathNow, readSprites, writeSprites, type PathNow, type WatchMark } from '../../lib/sprites/watch'
+import type { SpriteBlocks } from '../../lib/sprites/engine'
+import { useTerrain } from '../useTerrain'
 import { fixtureBlocks, hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { useCyberspace } from '../useCyberspace'
 import {
-  SPRITES_PREFIX, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesDrawn, spritesFor, stepSpriteTravel,
+  NOT_KEPT, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesDrawn, spritesFor, stepSpriteTravel,
   unwatchSprite, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchSprite,
 } from '../spriteWatch'
 
@@ -41,6 +43,8 @@ const T0 = V.sprites[0].positions[0].t_ms as number
 const HOUR = 3_600_000
 const idOf = (i: number): string => V.sprites[i].id
 const nowOf = (id: string, t: number): PathNow => pathNow(spriteOfId(id)!, t, { clock: CLOCK, time, hash, mtp: new MtpBook(time) }) as PathNow
+/** No budget: a test of what is worked out, not of how it is paced. */
+const WHOLE = { ms: Infinity, turns: Infinity }
 const whoIs = (pubkey: string): void => useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey } })
 
 beforeEach(() => {
@@ -130,7 +134,7 @@ describe('travel and trails', () => {
     const n0 = nowOf(id, T0)
     watchSprite(id, { block: n0.k, units: n0.P }, T0)
     const off = showSpriteTravel()
-    stepSpriteTravel(T0 + 4 * HOUR)
+    stepSpriteTravel(T0 + 4 * HOUR, WHOLE)
     const want = measure(spriteOfId(id)!, newMark(T0, { block: n0.k, units: n0.P }), nowOf(id, T0 + 4 * HOUR), { clock: CLOCK, time, hash, mtp: new MtpBook(time) })
     expect(useSpriteTravel.getState().byId[id]).toEqual({ gibsons: Math.round(want.units! / 65536), block: 970520 })
     expect(spritesFor(ME).watched[id].upTo).toBe(want.mark.upTo)
@@ -140,7 +144,7 @@ describe('travel and trails', () => {
 
   it('nothing is worked out for a sprite nobody is shown', () => {
     watchSprite(idOf(3), null, T0)
-    stepSpriteTravel(T0 + HOUR)
+    stepSpriteTravel(T0 + HOUR, WHOLE)
     expect(useSpriteTravel.getState().byId).toEqual({})
     expect(spriteTrails().size).toBe(0)
   })
@@ -149,7 +153,7 @@ describe('travel and trails', () => {
     const a = idOf(3), b = idOf(4)
     for (const id of [a, b]) { const n = nowOf(id, T0); watchSprite(id, { block: n.k, units: n.P }, T0) }
     wantSpriteTrails([a])
-    stepSpriteTravel(T0 + 2 * HOUR)
+    stepSpriteTravel(T0 + 2 * HOUR, WHOLE)
     expect([...spriteTrails().keys()]).toEqual([a])
     const first = spriteTrails().get(a)!
     expect(first.trail!.whole).toBe(true)
@@ -157,11 +161,11 @@ describe('travel and trails', () => {
     const v1 = useSpriteTravel.getState().trails
     expect(v1).toBeGreaterThan(0)
     // The same glide a moment later: the same trail, nothing told again.
-    stepSpriteTravel(T0 + 2 * HOUR + 1000)
+    stepSpriteTravel(T0 + 2 * HOUR + 1000, WHOLE)
     expect(spriteTrails().get(a)).toBe(first)
     expect(useSpriteTravel.getState().trails).toBe(v1)
     // Blocks later: a longer one.
-    stepSpriteTravel(T0 + 4 * HOUR)
+    stepSpriteTravel(T0 + 4 * HOUR, WHOLE)
     expect(spriteTrails().get(a)!.trail!.points.length).toBeGreaterThan(first.trail!.points.length)
     expect(useSpriteTravel.getState().trails).toBeGreaterThan(v1)
     wantSpriteTrails([])
@@ -175,7 +179,7 @@ describe('travel and trails', () => {
     setSpriteWatchBlocks(blocks)
     watchSprite(id, { block: n0.k, units: n0.P }, T0)
     const off = showSpriteTravel()
-    stepSpriteTravel(T0 + 5 * HOUR)
+    stepSpriteTravel(T0 + 5 * HOUR, WHOLE)
     expect(useSpriteTravel.getState().byId[id]?.gibsons ?? null).toBe(null)
     expect(blocks.wanted.flat()).toContain(970540)
     off()
@@ -186,9 +190,171 @@ describe('travel and trails', () => {
     const n0 = nowOf(id, T0)
     watchSprite(id, { block: n0.k, units: n0.P }, T0)
     wantSpriteTrails([id])
-    stepSpriteTravel(T0 + 2 * HOUR)
+    stepSpriteTravel(T0 + 2 * HOUR, WHOLE)
     unwatchSprite(id)
     expect(useSpriteTravel.getState().byId[id]).toBeUndefined()
     expect(spriteTrails().has(id)).toBe(false)
+  })
+})
+
+/** A month of blocks of the test's own: ten minutes apart, so every block is a turn. */
+const H0 = 1_000_000
+const MONTH = 4400
+const LAG_MS = 21_600_000
+/** Headers go on below the month, as a page's do: the engine's search for a time steps down from the clock in doubles. */
+const LOW = H0 - 9000
+const longTime = (h: number): number | undefined => (h >= LOW && h <= H0 + MONTH ? 1_800_000_000 + (h - H0) * 600 : undefined)
+const longHash = (h: number): string | undefined => (h >= LOW && h <= H0 + MONTH ? (BigInt(h) * 0x9e3779b97f4a7c15n * 0x1000000000000000000000000000000000000000000000001n).toString(16).padStart(64, '0').slice(-64) : undefined)
+const longBlocks = (): SpriteBlocks => ({ clock: () => H0 + MONTH, time: longTime, hash: longHash, version: () => 1, want: () => {} })
+const longCtx = () => ({ clock: H0 + MONTH, time: longTime, hash: longHash, mtp: new MtpBook(longTime) })
+const wallAt = (h: number): number => longTime(h)! * 1000 + LAG_MS
+
+describe('a long way behind: one budget a pass', () => {
+  const THEN = wallAt(H0 + 30)
+  const NOW = wallAt(H0 + MONTH - 20)
+  const ids = [0, 1, 2, 3, 4, 5].map(idOf)
+  const watchAll = (): void => {
+    setSpriteWatchBlocks(longBlocks())
+    for (const id of ids) {
+      const n = pathNow(spriteOfId(id)!, THEN, longCtx()) as PathNow
+      if (!n || !('P' in n)) throw new Error('no place at the mark: ' + JSON.stringify(n))
+      watchSprite(id, { block: n.k, units: n.P }, THEN)
+    }
+  }
+  const allKnown = (): boolean => ids.every((id) => (useSpriteTravel.getState().byId[id]?.gibsons ?? null) !== null)
+
+  it('a month of turns for every watched sprite is summed over many passes, none past the budget, and comes to the same distance', () => {
+    watchAll()
+    const off = showSpriteTravel()
+    let passes = 0
+    let most = 0
+    // A clock that stands still: the cap on turns alone holds each pass.
+    while (!allKnown() && passes < 2000) {
+      stepSpriteTravel(NOW, { now: () => 0 })
+      most = Math.max(most, lastSpritePass().turns)
+      passes++
+    }
+    expect(allKnown()).toBe(true)
+    expect(lastSpritePass().behind).toBe(false)
+    expect(passes).toBeGreaterThan(100)
+    // All six share the one budget: a slice over at the most, never six budgets.
+    expect(most).toBeLessThanOrEqual(PASS_TURNS + 4)
+    for (const id of ids) {
+      const s = spriteOfId(id)!
+      const n0 = pathNow(s, THEN, longCtx()) as PathNow
+      const want = measure(s, newMark(THEN, { block: n0.k, units: n0.P }), pathNow(s, NOW, longCtx()) as PathNow, longCtx(), Infinity)
+      expect(want.units).not.toBe(null)
+      expect(useSpriteTravel.getState().byId[id].gibsons).toBe(Math.round(want.units! / 65536))
+    }
+    off()
+  }, 60_000)
+
+  it('the clock ends a pass too: 8 ms of it, with the clock looked at every few turns', () => {
+    watchAll()
+    const off = showSpriteTravel()
+    for (let pass = 0; pass < 12; pass++) {
+      // Every look at the clock finds a millisecond gone.
+      let t = 0
+      stepSpriteTravel(NOW, { now: () => t++ })
+      expect(lastSpritePass().turns).toBeLessThanOrEqual(PASS_MS * 4)
+      expect(lastSpritePass().turns).toBeGreaterThan(0)
+      expect(lastSpritePass().behind).toBe(true)
+    }
+    off()
+  })
+
+  it('an idle callback gives no more than it has, never over 8 ms, and little when it only ran for waiting too long', () => {
+    expect(idleBudget({ timeRemaining: () => 49 }).ms).toBe(PASS_MS)
+    expect(idleBudget({ timeRemaining: () => 3 }).ms).toBe(3)
+    expect(idleBudget({ timeRemaining: () => 0, didTimeout: true }).ms).toBeLessThanOrEqual(PASS_MS / 4)
+    expect(idleBudget().ms).toBeLessThan(PASS_MS)
+  })
+
+  it('the open card\'s sprite is summed first, then the rows in view, then the rest in turn', () => {
+    watchAll()
+    const off = showSpriteTravel()
+    firstSpriteTravel('card', [ids[4]])
+    firstSpriteTravel('codex', [ids[2]])
+    const known = (id: string): boolean => (useSpriteTravel.getState().byId[id]?.gibsons ?? null) !== null
+    let passes = 0
+    while (!known(ids[4]) && passes++ < 2000) stepSpriteTravel(NOW, { now: () => 0 })
+    expect(known(ids[4])).toBe(true)
+    expect(ids.filter(known)).toEqual([ids[4]])
+    while (!known(ids[2]) && passes++ < 2000) stepSpriteTravel(NOW, { now: () => 0 })
+    expect(ids.filter(known).sort()).toEqual([ids[2], ids[4]].sort())
+    // The others were each begun meanwhile (a look each pass has budget for), none finished.
+    while (!allKnown() && passes++ < 4000) stepSpriteTravel(NOW, { now: () => 0 })
+    expect(allKnown()).toBe(true)
+    off()
+  }, 60_000)
+})
+
+describe('a write the device refuses', () => {
+  const refuse = (): (() => void) => {
+    const real = localStorage.setItem
+    ;(localStorage as { setItem: unknown }).setItem = () => { throw new Error('QuotaExceededError') }
+    return () => { (localStorage as { setItem: unknown }).setItem = real }
+  }
+
+  it('WATCH refused: nothing is shown as watched that a reload would lose, and it is said the quiet way', () => {
+    const said: Array<string | null> = []
+    const say = useTerrain.getState().say
+    useTerrain.setState({ say: (m: string | null) => { said.push(m) } })
+    const back = refuse()
+    try {
+      watchSprite(idOf(1), null, T0)
+      expect(useSpriteWatch.getState().record.watched[idOf(1)]).toBeUndefined()
+      expect(spritesFor(ME).watched[idOf(1)]).toBeUndefined()
+      expect(said).toEqual([NOT_KEPT])
+    } finally { back(); useTerrain.setState({ say }) }
+    // And it works again once the device takes writes.
+    watchSprite(idOf(1), null, T0)
+    expect(useSpriteWatch.getState().record.watched[idOf(1)]).toBeDefined()
+  })
+
+  it('UNWATCH refused: it stays watched on screen, as it is in the store', () => {
+    watchSprite(idOf(1), null, T0)
+    const say = useTerrain.getState().say
+    useTerrain.setState({ say: () => {} })
+    const back = refuse()
+    try {
+      unwatchSprite(idOf(1))
+      expect(useSpriteWatch.getState().record.watched[idOf(1)]).toBeDefined()
+    } finally { back(); useTerrain.setState({ say }) }
+    expect(spritesFor(ME).watched[idOf(1)]).toBeDefined()
+  })
+
+  it('a sprite seen is not noted on screen either, and nothing is said of it', () => {
+    const said: Array<string | null> = []
+    const say = useTerrain.getState().say
+    useTerrain.setState({ say: (m: string | null) => { said.push(m) } })
+    const back = refuse()
+    try {
+      noteSpritesSeen([idOf(2)], 1000)
+      expect(useSpriteWatch.getState().record.seen[idOf(2)]).toBeUndefined()
+      expect(said).toEqual([])
+    } finally { back(); useTerrain.setState({ say }) }
+  })
+})
+
+describe('a record over its limits, read back', () => {
+  it('is trimmed to the newest watches and, of the seen, the watched and then the newest', () => {
+    const idN = (i: number): string => `${((i + 1) * 8).toString(16).padStart(64, '0')}:3`
+    const watched: Record<string, WatchMark> = {}
+    for (let i = 0; i < MAX_WATCHED + 6; i++) watched[idN(i)] = newMark(1000 + i, null)
+    const seen: Record<string, number> = {}
+    for (let i = 0; i < MAX_SEEN + 50; i++) seen[idN(i)] = 1 + ((i * 7919) % 100_000)
+    const r = readSprites(writeSprites({ watched, seen }))
+    expect(Object.keys(r.watched).length).toBe(MAX_WATCHED)
+    expect(r.watched[idN(MAX_WATCHED + 5)]).toBeDefined()
+    expect(r.watched[idN(0)]).toBeUndefined()
+    expect(Object.keys(r.seen).length).toBe(MAX_SEEN)
+    for (const id of Object.keys(r.watched)) expect(r.seen[id]).toBeDefined()
+    const dropped = Object.keys(seen).filter((id) => r.seen[id] === undefined).map((id) => seen[id])
+    const keptLoose = Object.keys(r.seen).filter((id) => !r.watched[id]).map((id) => seen[id])
+    expect(Math.max(...dropped)).toBeLessThanOrEqual(Math.min(...keptLoose))
+    // Within its limits it is as stored.
+    const small = { watched: { [idN(1)]: newMark(5, null) }, seen: { [idN(1)]: 5 } }
+    expect(readSprites(writeSprites(small))).toEqual(small)
   })
 })

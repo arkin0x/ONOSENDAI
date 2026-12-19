@@ -99,7 +99,7 @@ describe('the CODEX has a SPRITES section', () => {
   it('a watched sprite is a row: its kind, how far it has travelled since, and the block it was following then', async () => {
     watchAt(3)
     const m = await mount(createElement(CodexSprites))
-    stepSpriteTravel()
+    stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })
     await settled()
     expect(heads(m)[0]).toBe('WATCHING1')
     expect(rows(m).length).toBe(1)
@@ -185,6 +185,22 @@ describe('WATCH on the card', () => {
     await on.unmount()
   })
 
+  it('logged out, WATCH is there and dimmed, with nothing said about why, and a press keeps nothing', async () => {
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: '' } })
+    loadSprites()
+    openSpriteCard(idOf(3))
+    const m = await mount(createElement(SpriteModal))
+    await settled()
+    expect(m.buttons('WATCH').length).toBe(1)
+    expect(m.buttons('WATCH')[0].props.disabled).toBe(true)
+    expect(m.says('Log in')).toBe(false)
+    expect(m.all().filter((h) => has(h, 'spritecard__travel')).length).toBe(1)
+    expect(m.all().some((h) => h.props.role === 'status')).toBe(false)
+    await m.unmount()
+    closeSpriteCard()
+    useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: ME } })
+  })
+
   it('the open card: it is marked seen, WATCH keeps its block and place, the distance follows, UNWATCH takes it off', async () => {
     openSpriteCard(idOf(3))
     const m = await mount(createElement(SpriteModal))
@@ -193,7 +209,7 @@ describe('WATCH on the card', () => {
     await m.press('WATCH')
     const now = nowOf(idOf(3), NOW_MS)
     expect(spritesFor(ME).watched[idOf(3)]).toMatchObject({ at: NOW_MS, block: now.k, from: now.P })
-    stepSpriteTravel()
+    stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })
     await settled()
     expect(m.says('Traveled')).toBe(true)
     expect(m.says(`0 gibsons`)).toBe(true)

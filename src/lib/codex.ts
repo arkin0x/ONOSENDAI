@@ -47,10 +47,14 @@ export type CodexEntry =
   | { kind: 'famous'; id: string; name: string; height: number }
   | { kind: 'landfall'; id: string; name: string; height: number }
 
-/** The tiers' words (scene/nebulaPuffs.ts NEBULA_TIERS: faint haze, soft, bright, core). */
+/**
+ * The tiers' words, by how they look since nebula pass 2 (#1326; owner, 2026-12-16: "A light blue to a full blue. A
+ * light red or pink to a full red"; 2026-12-19: no whitish "bright" one): a light tint, the hue, a deep one, the full
+ * colour at the core. The ids stay as they were (nebulaId), so finds already recorded and pins still match.
+ */
 const NEBULA_NAMES: Record<NebulaSide, readonly [string, string, string, string]> = {
-  blue: ['Faint blue haze', 'Soft blue nebula', 'Bright blue nebula', 'Blue nebula core'],
-  red: ['Faint red haze', 'Soft red nebula', 'Bright red nebula', 'Red nebula core'],
+  blue: ['Light blue haze', 'Blue nebula', 'Deep blue nebula', 'Blue nebula core'],
+  red: ['Light red haze', 'Red nebula', 'Deep red nebula', 'Red nebula core'],
 }
 
 export const nebulaId = (side: NebulaSide, tier: number): string => `nebula:${side}:${tier}`
@@ -69,12 +73,18 @@ export const rareFirstKey = (block: number): string => `rare${block}`
 
 export const blockId = (height: number): string => `block:${height}`
 
-/** The famous blocks (living cyberspace, the codex: genesis, the halvings, 500,000), by height. */
+/**
+ * The famous blocks (living cyberspace, the codex: genesis, the halvings, 500,000; owner, 2026-12-19: "add the
+ * Hearthlight Christmas Village to the landmarks, and block 101"), by height. The village stands at block 525,100's
+ * landfall, the one nearest the North Pole.
+ */
 export const FAMOUS_BLOCKS: ReadonlyArray<Extract<CodexEntry, { kind: 'famous' }>> = ([
   [0, 'Genesis block'],
+  [101, 'Block 101'],
   [210_000, 'First halving'],
   [420_000, 'Second halving'],
   [500_000, 'Cyber City'],
+  [525_100, 'Hearthlight Christmas Village'],
   [630_000, 'Third halving'],
   [840_000, 'Fourth halving'],
 ] as const).map(([height, name]) => ({ kind: 'famous' as const, id: blockId(height), name, height }))

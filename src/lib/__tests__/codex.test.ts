@@ -27,17 +27,17 @@ describe('the entries', () => {
   it('GROUND: eight nebula tiers (blue then red, faint haze to core, as #1276 rules them) and the rare band, Glowcore to Genesis shard', () => {
     expect(NEBULA_ENTRIES.map((e) => e.id)).toEqual(['blue', 'red'].flatMap((s) => [1, 2, 3, 4].map((t) => `nebula:${s}:${t}`)))
     expect(NEBULA_ENTRIES.map((e) => e.name)).toEqual([
-      'Faint blue haze', 'Soft blue nebula', 'Bright blue nebula', 'Blue nebula core',
-      'Faint red haze', 'Soft red nebula', 'Bright red nebula', 'Red nebula core',
+      'Light blue haze', 'Blue nebula', 'Deep blue nebula', 'Blue nebula core',
+      'Light red haze', 'Red nebula', 'Deep red nebula', 'Red nebula core',
     ])
     expect(RARE_ENTRIES.map((e) => e.name)).toEqual(RARE_TIERS.map((t) => t.name))
     expect(RARE_ENTRIES[0]!.name).toBe('Glowcore')
     expect(RARE_ENTRIES.at(-1)!.name).toBe('Genesis shard')
   })
 
-  it('LANDMARKS: genesis, the four halvings and the Cyber City, by height', () => {
+  it('LANDMARKS: genesis, block 101, the four halvings, the Cyber City and the Hearthlight Christmas Village, by height', () => {
     expect(FAMOUS_BLOCKS.map((e) => [e.height, e.name])).toEqual([
-      [0, 'Genesis block'], [210_000, 'First halving'], [420_000, 'Second halving'], [500_000, 'Cyber City'], [630_000, 'Third halving'], [840_000, 'Fourth halving'],
+      [0, 'Genesis block'], [101, 'Block 101'], [210_000, 'First halving'], [420_000, 'Second halving'], [500_000, 'Cyber City'], [525_100, 'Hearthlight Christmas Village'], [630_000, 'Third halving'], [840_000, 'Fourth halving'],
     ])
   })
 

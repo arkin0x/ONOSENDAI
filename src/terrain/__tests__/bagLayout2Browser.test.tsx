@@ -4,7 +4,7 @@
  * 412x915, 844x390, 740x360 and 1280x800, on every tab and sub-tab: MINING (TOOLS over BLOCKS, both tools on the
  * hotbar), BLUEPRINTS, SHARDS, ITEMS on KEY ITEMS and on OTHER LOOT, MAKE.
  *
- * - No row of tabs wraps: the bag's own six, ITEMS' KEY ITEMS / OTHER LOOT, and every sub-tab strip.
+ * - No row of tabs wraps: the bag's own five, ITEMS' KEY ITEMS / OTHER LOOT, and every sub-tab strip.
  * - Every button under the bag's tabs (hud/ui/ChipTabs.tsx: SHARDS' MINE / FEED, ITEMS' KEY ITEMS / OTHER LOOT, KEY
  *   ITEMS' MINE / FEED, OTHER LOOT's kinds, BLUEPRINTS' lists) is SHARDS' 32px with 11px words, as wide as its words and
  *   its padding, no wider, and its words are whole.

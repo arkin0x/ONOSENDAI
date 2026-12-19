@@ -1,10 +1,10 @@
 /**
- * bagItemsLayout.test.tsx - the BAG with its six tabs, MINING, BLUEPRINTS, SHARDS, ITEMS, CODEX and MAKE (owner, 2026-12-05:
+ * bagItemsLayout.test.tsx - the BAG with its five tabs, MINING, BLUEPRINTS, SHARDS, ITEMS and MAKE (owner, 2026-12-05:
  * "I want the Bag modal to replace the BUILD overlay ... we need a unified 1 interface"; unified BAG plan, PR 5),
  * measured in a real browser with the app's own stylesheet at 360x800 and 412x915 phones, an 844x390 phone on its side
  * and a 1280x800 desktop:
  *
- * - the six worded tabs stand on one line, each word whole, and CREW and ADVANCED are icons on the title line beside
+ * - the five worded tabs stand on one line, each word whole, and CREW and ADVANCED are icons on the title line beside
  *   the ✕, inside the card;
  * - the card is on the screen, above the hotbar, and stands exactly where it stood whichever tab is shown (no jump);
  * - the line over the list (terrain/BagPick.tsx) is one height with nothing picked and with EQUIP and PLACE live in
@@ -274,23 +274,23 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 
-describe.skipIf(!HAVE_CHROMIUM)('the BAG with its six tabs in a real browser', () => {
+describe.skipIf(!HAVE_CHROMIUM)('the BAG with its five tabs in a real browser', () => {
   for (const [name, w, h, touch] of SIZES) {
-    it(`${name}: six worded tabs on one line, each word whole; CREW and ADVANCED icons beside the ✕; the card still across tabs, above the hotbar`, async () => {
+    it(`${name}: five worded tabs on one line, each word whole; CREW and ADVANCED icons beside the ✕; the card still across tabs, above the hotbar`, async () => {
       const seen: Measure[] = []
       for (const t of TABS) seen.push(await open(plain[t]!, w, h, touch, SHOTS && `${SHOTS}/after-${t}-${name}.png`))
       const first = seen[0]!
       for (const [i, m] of seen.entries()) {
         const t = TABS[i]
-        expect(m.tabs.map((x) => x.word), t).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
+        expect(m.tabs.map((x) => x.word), t).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
         expect(m.tabs.filter((x) => !x.fits).map((x) => x.word), `${t}: words cut`).toEqual([])
         expect(new Set(m.tabs.map((x) => x.top)).size, `${t}: one line`).toBe(1)
         for (const x of m.tabs) {
           expect(x.l, `${x.word} inside the card`).toBeGreaterThanOrEqual(m.card[0] - 0.5)
           expect(x.r, `${x.word} inside the card`).toBeLessThanOrEqual(m.card[2] + 0.5)
         }
-        // CREW and ADVANCED on the title line, inside the card, left of the ✕ and as tall as the line allows.
-        expect(m.icons.map((x) => x.word)).toEqual(['CREW', 'ADVANCED'])
+        // CODEX, CREW and ADVANCED on the title line, inside the card, left of the ✕ and as tall as the line allows.
+        expect(m.icons.map((x) => x.word)).toEqual(['CODEX', 'CREW', 'ADVANCED'])
         expect(m.close).not.toBeNull()
         for (const x of m.icons) {
           expect(x.box[2], `${x.word} left of the ✕`).toBeLessThanOrEqual(m.close![0])

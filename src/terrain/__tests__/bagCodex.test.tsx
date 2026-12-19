@@ -29,6 +29,8 @@ vi.mock('../../store/codexPinsLive', () => ({ startCodexPins: () => {} }))
 vi.mock('../../store/miningStats', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../store/miningStats')>()), nudgeMining: vi.fn() }))
 vi.mock('../../lib/contacts', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/contacts')>()), followsOf: vi.fn(async () => []) }))
 
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createElement } from 'react'
 import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useTerrain } from '../../store/useTerrain'
@@ -114,12 +116,17 @@ afterEach(() => {
   setPinDeps(null)
 })
 
-describe('the CODEX tab', () => {
-  it('is a worded tab in the bag, after ITEMS and before MAKE, and opens on GROUND with its three sections as chips', async () => {
+describe('the CODEX', () => {
+  it('is an icon button on the title line, left of CREW and ADVANCED (owner, 2026-12-19), not a worded tab, lit while shown, and opens on GROUND with its three sections as chips', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__tab')).map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))
-      expect(worded).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
+      expect(worded).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+      const icons = m.all().filter((h) => h.type === 'button' && has(h, 'terrain-sheet__icontab'))
+      expect(icons.map(textOf)).toEqual(['CODEX', 'CREW', 'ADVANCED'])
+      expect(icons[0]!.children.some((k) => typeof k !== 'string' && k.type === 'svg')).toBe(true)
+      expect(icons.filter((h) => has(h, 'is-on')).map(textOf)).toEqual(['CODEX'])
+      expect(icons[0]!.props['aria-selected']).toBe(true)
       const chips = m.all().filter((h) => h.type === 'button' && has(h, 'codex__section'))
       expect(chips.map(textOf)).toEqual(['GROUND', 'STATS', 'LANDMARKS'])
       // A lucide icon on each, no emoji anywhere.
@@ -135,7 +142,7 @@ describe('the CODEX tab', () => {
       expect(heads(m)).toEqual(['NEBULAS2 / 8', 'RARE BLOCKS1 / 8'])
       expect(tiles(m)).toHaveLength(16)
       const words = found(m).map((h) => textOf(h))
-      expect(words).toEqual(['Faint blue hazeDec 14, 2026', 'Red nebula coreDec 15, 2026', 'GlowcoreDec 14, 2026'])
+      expect(words).toEqual(['Light blue hazeDec 14, 2026', 'Red nebula coreDec 15, 2026', 'GlowcoreDec 14, 2026'])
       // Every found tile has the 80px chamfered picture.
       for (const t of found(m)) expect(t.children.length).toBe(1)
       expect(m.all().filter((h) => has(h, 'chamfer') && has(h, 'codex-frame')).every((h) => (h.props.style as Record<string, string>)['--chamfer-size'] === '80px')).toBe(true)
@@ -155,7 +162,7 @@ describe('the CODEX tab', () => {
         expect(inside.some((h) => h.type === 'button')).toBe(false)
         expect(inside.some((h) => has(h, 'is-dark'))).toBe(true)
       }
-      for (const name of ['Soft blue nebula', 'Blue nebula core', 'Voidpearl', 'Genesis shard', 'Relic shard']) expect(m.says(name), name).toBe(false)
+      for (const name of ['Blue nebula', 'Blue nebula core', 'Voidpearl', 'Genesis shard', 'Relic shard']) expect(m.says(name), name).toBe(false)
       for (const words of [/\bTap\b/, /\bHold\b/, /to pin/i, /coming soon/i, /SPRITES|SEEDS|ANIMALS/]) expect(m.all().map(textOf).join(' ')).not.toMatch(words)
     } finally { await m.unmount() }
   })
@@ -164,9 +171,9 @@ describe('the CODEX tab', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await section(m, 'LANDMARKS')
-      expect(heads(m)).toEqual(['FAMOUS BLOCKS1 / 6', 'LANDFALLS1'])
+      expect(heads(m)).toEqual(['FAMOUS BLOCKS1 / 8', 'LANDFALLS1'])
       expect(found(m).map((h) => textOf(h))).toEqual(['500,000Cyber CityDec 14, 2026', 'Block 873,402Dec 15, 2026'])
-      expect(dark(m)).toHaveLength(5)
+      expect(dark(m)).toHaveLength(7)
       expect(m.says('Genesis block')).toBe(false)
       expect(m.says('210,000')).toBe(false)
     } finally { await m.unmount() }
@@ -253,7 +260,7 @@ describe('LANDFALLS', () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await section(m, 'LANDMARKS')
-      expect(heads(m)).toEqual(['FAMOUS BLOCKS0 / 6', 'LANDFALLS300'])
+      expect(heads(m)).toEqual(['FAMOUS BLOCKS0 / 8', 'LANDFALLS300'])
       const shown = found(m)
       expect(shown).toHaveLength(LANDFALLS_SHOWN)
       expect(textOf(shown[0]!)).toMatch(/^Block 700,299/)
@@ -295,3 +302,16 @@ describe('the MINING record read on opening', () => {
   })
 })
 
+
+describe('the CODEX\'s list scrolls with no bar showing (owner, 2026-12-19: "it should be scrollable with no ugly scrollbars")', () => {
+  const css = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+  it('the bag is under the HUD\'s one rule for invisible scrollbars, Firefox, Chromium and WebKit alike', () => {
+    const rule = (re: RegExp): string => css.match(re)?.[1] ?? ''
+    const plain = rule(/\n([^{}]*\.hud, \.hud \*[^{}]*)\{\s*scrollbar-width: none;/)
+    expect(plain.split(',').map((x) => x.trim())).toEqual(expect.arrayContaining(['.terrain-sheet', '.terrain-sheet *']))
+    const webkit = rule(/\n([^{}]*\.hud::-webkit-scrollbar[^{}]*)\{\s*display: none;/)
+    expect(webkit.split(',').map((x) => x.trim())).toEqual(expect.arrayContaining(['.terrain-sheet::-webkit-scrollbar', '.terrain-sheet *::-webkit-scrollbar']))
+    // Still a scroller: wheel, touch and the keys move it.
+    expect(css).toMatch(/\.codex__scroll \{[^}]*overflow-y: auto;/)
+  })
+})

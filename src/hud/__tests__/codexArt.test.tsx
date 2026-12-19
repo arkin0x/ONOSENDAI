@@ -4,19 +4,19 @@
  * north-south axis to face a place on the far side, the sun's mark wherever +Z then points, always the same view for
  * the same place; a block with no place on Earth is all of cyberspace in the same view, its point where the
  * block's place is in the cube;
- * a nebula's colour is the scene's own (NEBULA_COLOURS), faint to core.
+ * a nebula's colour is the scene's own (nebulaColour), the weak haze's light tint to the core's full hue.
  */
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { createElement } from 'react'
 import { mount, type Host, type Mounted } from '../../test/elementRoot'
-import { CUBE_SUN_PAST, CodexArt, EQUATOR_INK, GLOBE_C, GLOBE_R, MERIDIAN_INK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaSwatch, sunMark } from '../CodexArt'
+import { CUBE_SUN_PAST, CodexArt, EQUATOR_INK, GLOBE_C, GLOBE_R, MERIDIAN_INK, cubeSpot, earthSpot, globePoint, gridPoint, nebulaOpacity, nebulaSwatch, sunMark } from '../CodexArt'
 import { DEFAULT_VIEW, FRONT_MIN, GLOBE_VIEWS, earthUnit, globeViewFor, viewName, viewOf, type Vec } from '../../lib/codexView'
 import { landfallEntry, NEBULA_ENTRIES } from '../../lib/codex'
 import { surfacePosition } from '../../lib/earthSurface'
 import { positionHex } from '../../lib/events'
-import { NEBULA_COLOURS } from '../../scene/nebulaPuffs'
+import { NEBULA_COLOURS, nebulaColour } from '../../scene/nebulaPuffs'
 
 const on = (lat: number, lon: number): string => positionHex(surfacePosition(lat, lon), 0)
 const cls = (h: Host): string => String(h.props.className ?? '')
@@ -280,16 +280,21 @@ describe('the cube of cyberspace in the same view', () => {
 })
 
 describe('a nebula\'s colour', () => {
-  const lin = (c: readonly number[]): number[] => c.map((v) => Math.round(255 * Math.min(1, Math.max(0, v)) ** (1 / 2.2)))
+  const enc = (v: number): number => Math.round(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055))
 
-  it('is NEBULA_COLOURS\' own: faint haze its faint, core its core, the two between by the square of the step', () => {
+  it('is the scene\'s own since nebula pass 2 (nebulaColour): the weak haze a light tint, deeper each tier, the core the full hue; never white', () => {
     for (const side of ['blue', 'red'] as const) {
-      const { faint, core } = NEBULA_COLOURS[side]
-      expect(nebulaSwatch(side, 1)).toEqual(lin(faint))
-      expect(nebulaSwatch(side, 4)).toEqual(lin(core))
-      // The shader's mix(faint, core, t * t): a third of the way is a ninth of the colour.
-      expect(nebulaSwatch(side, 2)).toEqual(lin(faint.map((f, i) => f + (core[i]! - f) / 9)))
-      expect(nebulaSwatch(side, 3)).toEqual(lin(faint.map((f, i) => f + (core[i]! - f) * 4 / 9)))
+      const sign = side === 'blue' ? -1 : 1
+      for (const tier of [1, 2, 3, 4]) expect(nebulaSwatch(side, tier)).toEqual(nebulaColour(tier, sign).map(enc))
+      expect(nebulaSwatch(side, 4)).toEqual(NEBULA_COLOURS[side].core.map(enc))
+      // Its hue's channel full at every tier, the others falling toward the core: never toward white.
+      const hue = side === 'blue' ? 2 : 0
+      const rest = (c: number[]): number => c.reduce((s, v, i) => (i === hue ? s : s + v), 0)
+      const sw = [2, 3, 4].map((t) => nebulaSwatch(side, t))
+      for (const c of sw) expect(c[hue]).toBe(255)
+      expect(rest(sw[0]!)).toBeGreaterThan(rest(sw[1]!))
+      expect(rest(sw[1]!)).toBeGreaterThan(rest(sw[2]!))
+      for (const t of [1, 2, 3, 4]) expect(Math.min(...nebulaSwatch(side, t)), `${side} ${t} not white`).toBeLessThan(200)
     }
   })
 
@@ -302,7 +307,7 @@ describe('a nebula\'s colour', () => {
         const [r, g, b] = nebulaSwatch(e.side, e.tier)
         expect(art.props['data-colour']).toBe(`${r},${g},${b}`)
         const bg = String((art.props.style as Record<string, string>).backgroundImage)
-        expect(bg.match(/rgba?\([^)]*\)/g)!.every((c) => c === `rgb(${r}, ${g}, ${b})`)).toBe(true)
+        expect(bg.match(/rgba?\([^)]*\)/g)!.every((c) => c === `rgba(${r}, ${g}, ${b}, ${nebulaOpacity(e.tier)})`)).toBe(true)
       } finally { await m.unmount() }
     }
   })

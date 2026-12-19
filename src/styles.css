@@ -8797,15 +8797,18 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 /* Invisible scrollbars on every HUD scroll container. The areas still scroll by
    wheel, trackpad and touch; on Windows the classic bar no longer takes width.
    Plain CSS, since this project does not use Tailwind: scrollbar-width covers
-   Firefox and current Chromium, the WebKit pseudo-element covers the rest. */
-.hud, .hud *, .modal, .modal *, .workshop, .workshop *, .instruments, .instruments * {
+   Firefox and current Chromium, the WebKit pseudo-element covers the rest.
+   The BAG (.terrain-sheet) stands outside .hud, under TERRAIN's own layer, so it
+   is named here too (owner, 2026-12-19: the CODEX showed a cut-off bar). */
+.hud, .hud *, .modal, .modal *, .workshop, .workshop *, .instruments, .instruments *, .terrain-sheet, .terrain-sheet * {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
 .hud::-webkit-scrollbar, .hud *::-webkit-scrollbar,
 .modal::-webkit-scrollbar, .modal *::-webkit-scrollbar,
 .workshop::-webkit-scrollbar, .workshop *::-webkit-scrollbar,
-.instruments::-webkit-scrollbar, .instruments *::-webkit-scrollbar {
+.instruments::-webkit-scrollbar, .instruments *::-webkit-scrollbar,
+.terrain-sheet::-webkit-scrollbar, .terrain-sheet *::-webkit-scrollbar {
   display: none;
   width: 0;
   height: 0;
@@ -16262,7 +16265,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 @media (hover: none), (pointer: coarse) {
   .terrain-sheet__tabkey { display: none; }
 }
-/* CREW and ADVANCED (BAG_SETTINGS): two icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
+/* CODEX, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
    when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
 .terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
 .terrain-sheet__icontab {
@@ -16353,12 +16356,14 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
   gap: 10px 6px;
 }
-.codex__tile { min-width: 0; }
+/* A tile as tall as its row (the grid stretches it), so a name on two lines leaves every picture and date in the row in line. */
+.codex__tile { min-width: 0; display: flex; }
 .codex__hit {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
   padding: 6px 2px;
@@ -16372,21 +16377,22 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   user-select: none;
 }
 .codex__tile.is-dark .codex__hit { cursor: default; }
+/* The whole name, on as many lines as it needs (owner, 2026-12-19: names cut off); never an ellipsis. */
 .codex__name {
   max-width: 100%;
-  height: 15px;
+  min-height: 15px;
   font-size: 11px;
   line-height: 15px;
   letter-spacing: 0.04em;
+  text-align: center;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 /* Not found: no name, only a dim bar in its place, as long as any. */
-.codex__name--dark { width: 46px; height: 4px; margin: 6px 0 5px; background: rgba(255, 255, 255, 0.1); }
+.codex__name--dark { width: 46px; height: 4px; min-height: 0; margin: 6px 0 5px; background: rgba(255, 255, 255, 0.1); }
 /* One line kept whether it says anything or not, so the tiles line up and nothing moves as one is found. */
-.codex__first { height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.78); white-space: nowrap; }
+/* The date at the tile's foot, so the dates of a row stand on one line whatever the names above them take. */
+.codex__first { flex: none; margin-top: auto; height: 14px; font-size: 10px; line-height: 14px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.78); white-space: nowrap; }
 .codex__tile.is-picked .codex__hit { background: rgba(124, 255, 196, 0.08); }
 .codex__hit:focus-visible { outline: none; }
 .codex__hit:focus-visible .chamfer { --chamfer-line: #fff; }

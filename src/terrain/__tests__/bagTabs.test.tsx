@@ -53,19 +53,19 @@ beforeEach(() => {
 afterEach(() => { useTerrain.setState({ sheet: false, inventory: emptyInventory() }) })
 
 describe('the bag\'s tabs', () => {
-  it('MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE in words (the owner\'s order, MAKE last), CREW and ADVANCED as icons on the title line; on MINING: the blocks and the sync line, no Crew, no key', async () => {
+  it('MINING | BLUEPRINTS | SHARDS | ITEMS | MAKE in words (the owner\'s order, MAKE last), CODEX, CREW and ADVANCED as icons on the title line; on MINING: the blocks and the sync line, no Crew, no key', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       const worded = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__tab'))
       // MAKE last, its B printed for a mouse (unified BAG plan, PR 6).
-      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'CODEX', 'MAKE'])
-      expect(String(worded[5]!.props.title)).toMatch(/\(B\)$/)
-      // CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
+      expect(worded.map((h) => [h.props.children].flat().filter((c) => typeof c === 'string').join(''))).toEqual(['MINING', 'BLUEPRINTS', 'SHARDS', 'ITEMS', 'MAKE'])
+      expect(String(worded[4]!.props.title)).toMatch(/\(B\)$/)
+      // CODEX, CREW and ADVANCED: a lucide icon each, their word for assistive tech and as the tooltip.
       const icons = tabs(m).filter((h) => cls(h).split(' ').includes('terrain-sheet__icontab'))
-      expect(icons.map(textOf)).toEqual(['CREW', 'ADVANCED'])
+      expect(icons.map(textOf)).toEqual(['CODEX', 'CREW', 'ADVANCED'])
       for (const b of icons) {
         expect((b.children[0] as Host).type).toBe('svg')
-        expect(String(b.props.title)).toMatch(/^(Crew|Advanced): /)
+        expect(String(b.props.title)).toMatch(/^(Codex|Crew|Advanced): /)
       }
       expect(selected(m)).toEqual(['MINING'])
       // No line of words over the tiles: the BLOCKS heading, then the blocks (no Compiler or charges held here: no TOOLS).

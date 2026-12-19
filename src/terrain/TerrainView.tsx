@@ -33,7 +33,7 @@
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Backpack, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -456,26 +456,26 @@ function lent(tab: LentTab): () => JSX.Element | null {
  * order is the owner's (2026-12-05 evening: "So, MINING, BLUEPRINTS, SHARDS, ITEMS"), MAKE (hud/BagMake.tsx) last:
  * the blocks and tools (MINING; its id stays 'resources', never shown), the blueprints, the shards, the items. The
  * first four fill a slot (`fills`): SHARDS, ITEMS and BLUEPRINTS draw EQUIP and PLACE over their list
- * (terrain/BagPick.tsx), and MINING's tap equips. CODEX (terrain/BagCodex.tsx; owner, 2026-12-14: "the codex lives as
- * a tab in the Bag") comes after what you have, before MAKE: what you have found.
+ * (terrain/BagPick.tsx), and MINING's tap equips. CODEX is not among them: it is an icon on the title line (BAG_ICON_TABS).
  */
-export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'codex' | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
+export const BAG_TABS: ReadonlyArray<{ id: FillTab | 'make'; word: string; Panel: () => JSX.Element | null; fills: boolean }> = [
   { id: 'resources', word: 'MINING', Panel: BagResources, fills: true },
   { id: 'blueprints', word: 'BLUEPRINTS', Panel: lent('blueprints'), fills: true },
   { id: 'shards', word: 'SHARDS', Panel: BagShards, fills: true },
   { id: 'items', word: 'ITEMS', Panel: lent('items'), fills: true },
-  { id: 'codex', word: 'CODEX', Panel: BagCodex, fills: false },
   { id: 'make', word: 'MAKE', Panel: lent('make'), fills: false },
 ]
 
 /**
- * The block settings few will need, the Crew and the builder key, as two icon tabs on the title line beside the ✕ (the
- * plan's two icon-only tabs, there rather than at the row's end so the four worded tabs keep their room): their words
- * in the tooltip and the accessible name.
+ * The CODEX (terrain/BagCodex.tsx; owner, 2026-12-14: "the codex lives as a tab in the Bag"; 2026-12-19: "the codex tab
+ * should instead be a button up where the red line is drawn"), then the block settings few will need, the Crew and the
+ * builder key, as icon tabs on the title line beside the ✕ (the plan's icon-only tabs, there rather than at the row's
+ * end so the worded tabs keep their room): their words in the tooltip and the accessible name.
  */
-export const BAG_SETTINGS: ReadonlyArray<{ id: Extract<BagTab, 'crew' | 'advanced'>; word: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
-  { id: 'crew', word: 'CREW', Icon: Users, Panel: CrewPanel },
-  { id: 'advanced', word: 'ADVANCED', Icon: SlidersHorizontal, Panel: ShareLine },
+export const BAG_ICON_TABS: ReadonlyArray<{ id: Extract<BagTab, 'codex' | 'crew' | 'advanced'>; word: string; title: string; Icon: typeof Users; Panel: () => JSX.Element | null }> = [
+  { id: 'codex', word: 'CODEX', title: 'Codex: what you have found', Icon: BookOpen, Panel: BagCodex },
+  { id: 'crew', word: 'CREW', title: 'Crew: who builds with you', Icon: Users, Panel: CrewPanel },
+  { id: 'advanced', word: 'ADVANCED', title: 'Advanced: your builder key', Icon: SlidersHorizontal, Panel: ShareLine },
 ]
 
 export function InventorySheet(): JSX.Element | null {
@@ -534,7 +534,7 @@ function chooseCompiler(slot?: number): void {
 }
 
 /**
- * The bag, open: the title line (BAG, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
+ * The bag, open: the title line (BAG, CODEX, CREW and ADVANCED, the ✕), the five tabs and the tab shown, its own sub-tabs
  * first, right under them. The card keeps its height whichever tab is shown (styles.css), so nothing jumps. It opens on MINING, or
  * for an empty slot tapped on the tab last used to fill one, or from the menu on ITEMS or BLUEPRINTS
  * (terrain/bagOpen.ts). While it is open nothing of the HUD shows but the hotbar, which stays on top, under the card
@@ -566,7 +566,7 @@ function BagCard(): JSX.Element {
     if (top > 0) { const el = listScroller(body.current); if (el) el.scrollTop = top }
   }, [])
   const shown = BAG_TABS.find((t) => t.id === tab)
-  const Panel = shown?.Panel ?? BAG_SETTINGS.find((t) => t.id === tab)?.Panel ?? BagResources
+  const Panel = shown?.Panel ?? BAG_ICON_TABS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
     <div className="terrain-sheet" role="dialog" aria-modal="true" aria-label="Bag" onPointerDown={(e) => { if (e.target === e.currentTarget) closeBagByHand() }}>
       <div className="terrain-sheet__card terrain-sheet__card--bag">
@@ -574,9 +574,9 @@ function BagCard(): JSX.Element {
           <Backpack size={16} strokeWidth={2} aria-hidden />
           {/* BAG over its tabs, so MINING is not said twice (review of #1097). */}
           <h2>BAG</h2>
-          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Bag settings">
-            {BAG_SETTINGS.map(({ id, word, Icon }) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={word === 'CREW' ? 'Crew: who builds with you' : 'Advanced: your builder key'} onClick={() => showTab(id)}>
+          <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex and settings">
+            {BAG_ICON_TABS.map(({ id, word, title, Icon }) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
                 <Icon size={15} strokeWidth={2} aria-hidden />
                 <span className="sr-only">{word}</span>
               </button>

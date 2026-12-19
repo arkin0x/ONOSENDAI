@@ -3,8 +3,8 @@
  * from what the entry is, with no file to fetch (terrain/BagCodex.tsx; the profile's pins, hud/ProfileView.tsx).
  *
  * - A nebula tier: a soft cloud in the tier's own colour, read straight from the scene's (scene/nebulaPuffs.ts
- *   NEBULA_COLOURS, faint haze to core, so a change there is a change here), with more puffs toward the core. No
- *   colour of its own.
+ *   nebulaColour, the weak haze's light tint to the core's full hue, so a change there is a change here), with more
+ *   puffs toward the core. No colour of its own.
  * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
  * - A landfall on Earth: the globe in the CODEX's view (lib/codexView.ts; from above at 45 degrees off +Z, north up),
@@ -24,23 +24,31 @@ import { xyzOfHex } from '../lib/coordFast'
 import { axesToLatLon } from '../lib/hyperspace/landfall'
 import { SHAPE_BOTTOM, SHAPE_CENTRE, SHAPE_DIVISIONS, SHAPE_SUN, SHAPE_TOP, axisUnit } from '../lib/cyberspaceShape'
 import { DEFAULT_VIEW, earthUnit, globeViewFor, viewName, viewOf, type CodexView, type Vec } from '../lib/codexView'
-import { NEBULA_COLOURS } from '../scene/nebulaPuffs'
+import { nebulaColour } from '../scene/nebulaPuffs'
 import { Swatch } from '../terrain/Swatch'
 import { Chamfer } from './ui/Chamfer'
 
-/** A linear colour (0 to 1) as sRGB 0 to 255, near enough for a picture. */
+/** A linear channel (0 to 1) as sRGB 0 to 255, the screen's curve, as the scene's output is encoded. */
 function srgb(c: readonly number[]): [number, number, number] {
-  return c.map((v) => Math.round(255 * Math.min(1, Math.max(0, v)) ** (1 / 2.2))) as [number, number, number]
+  const enc = (v: number): number => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+  return c.map((v) => Math.round(255 * enc(Math.min(1, Math.max(0, v))))) as [number, number, number]
 }
 
 /**
- * A nebula tier's colour (1 faint haze to 4 core) as sRGB 0 to 255: NEBULA_COLOURS' faint and core, and the two
- * between them by the square of the step, as the scene's shader blends them (scene/nebulaPuffs.ts). Nothing of its own.
+ * A nebula tier's colour (1 the weak haze to 4 the core) as sRGB 0 to 255: the scene's own (scene/nebulaPuffs.ts
+ * nebulaColour, nebula pass 2, #1326): the weak haze a light tint of its hue, deeper each tier, the core the full hue.
+ * Never white. Nothing of its own.
  */
 export function nebulaSwatch(side: 'blue' | 'red', tier: number): [number, number, number] {
-  const { faint, core } = NEBULA_COLOURS[side]
-  const t = (Math.min(4, Math.max(1, tier)) - 1) / 3
-  return srgb(faint.map((f, i) => f + (core[i]! - f) * t * t))
+  return srgb(nebulaColour(Math.min(4, Math.max(1, tier)), side === 'blue' ? -1 : 1))
+}
+
+/**
+ * How much of a tier's cloud shows: the weak haze is faint (the scene draws it at a fraction of the others' light,
+ * nebulaPuffs.ts WEAK_LIGHT), the rest whole. A tile keeps enough of the haze to tell it from a dark silhouette.
+ */
+export function nebulaOpacity(tier: number): number {
+  return tier <= 1 ? 0.5 : 1
 }
 
 /** Where a cloud's puffs sit (percent), and how far each reaches: the same lumpy cloud for every tier. */
@@ -54,7 +62,7 @@ const PUFFS: ReadonlyArray<readonly [number, number, number]> = [
 
 function NebulaArt({ side, tier, found }: { side: 'blue' | 'red'; tier: number; found: boolean }): JSX.Element {
   const [r, g, b] = nebulaSwatch(side, tier)
-  const c = found ? `rgb(${r}, ${g}, ${b})` : 'rgba(150, 168, 190, 0.2)'
+  const c = found ? `rgba(${r}, ${g}, ${b}, ${nebulaOpacity(tier)})` : 'rgba(150, 168, 190, 0.2)'
   const layers = PUFFS.slice(0, 1 + tier).map(([x, y, reach]) => `radial-gradient(circle at ${x}% ${y}%, ${c} 0, transparent ${reach}%)`)
   return <span className={`codex-art codex-art--nebula${found ? '' : ' is-dark'}`} data-colour={found ? `${r},${g},${b}` : undefined} style={{ backgroundImage: layers.join(', ') } as CSSProperties} />
 }

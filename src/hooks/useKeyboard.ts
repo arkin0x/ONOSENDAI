@@ -45,6 +45,7 @@
  */
 
 import { rideUnderWay } from '../store/rideRun'
+import { rideScreenOn } from '../store/rideScreen'
 import { recentreView } from '../hud/RecentreButton'
 import { useEffect } from 'react'
 import { escapeTop, modalUp } from './useEscape'
@@ -631,11 +632,12 @@ export function useKeyboard(): void {
       // need a keyboard shortcut for SAVED modal ... I suggest T"; terrain/savedActs.ts savedByKey). TERRAIN's own keys
       // leave T to this past the tour, unless a blueprint is recording (terrain/TerrainView.tsx terrainKeys).
       if (event.code === 'KeyT' && customModesApply()) {
-        // In MAIN and VIEW it is SAVED; caught anywhere else (the old HOP for a moment, WALK left by a portal) it is MAIN.
+        // In MAIN and VIEW it is SAVED, and on the ride screen, whose row has the star (hud/RideDock.tsx); caught anywhere
+        // else (the old HOP for a moment, WALK left by a portal) it is MAIN.
         event.preventDefault()
         if (event.repeat) return
         const now = currentPadMode()
-        if (now === 'terrain' || now === 'view' || now === 'scan') savedByKey()
+        if (now === 'terrain' || now === 'view' || now === 'scan' || rideScreenOn()) savedByKey()
         else enterTerrainMode()
         return
       }

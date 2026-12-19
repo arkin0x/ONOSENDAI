@@ -8,9 +8,14 @@
  *   ride alike; in VIEW the hotbar and NUDGE's bar stand on top of it (styles.css "The ride screen").
  * - CANCEL takes two presses (owner: "maybe cancel should be 2 presses"): the first lights it as CANCEL? for
  *   CONFIRM_MS, the second within that time cancels; otherwise it goes back as it was. No words beside it.
- * - RideRow (the ride screen only): MAIN's bottom row on its nine columns, MENU, CHAT, the pinned blueprint, BAG and
- *   VIEW where MAIN has them; the star's and STOP's columns are held empty, so nothing moves when the ride lands and
+ * - RideRow (the ride screen only): MAIN's bottom row on its nine columns, MENU, CHAT, the star (SAVED, T), the pinned
+ *   blueprint, BAG and VIEW where MAIN has them; STOP's column is held empty, so nothing moves when the ride lands and
  *   MAIN's row comes back. VIEW (V) opens VIEW over the ride; I opens the bag.
+ * - RideHotbar (the ride screen only): the hotbar, its nine slots over the plate exactly where VIEW over the ride has
+ *   them, so the ride screen is every mode's HUD (owner, 2026-12-19: "old controls instead of new ones") and VIEW opened
+ *   from it moves nothing. A slot is chosen (1 to 9) and an empty one opens the bag, as in VIEW; nothing places from
+ *   here, so there is no PLACE HERE: VIEW over the ride places. MAIN's SMASH, SURVEY, PLACE, JUMP and DOWN wait for the
+ *   landing, as MAIN does: each one would move or extend the chain the ride's proof is bound to.
  *
  * The words are the ride bar's as they were (hud/HyperspaceBar.tsx), but boarded with no ride yet, which says BOARDED
  * and no instruction line.
@@ -27,7 +32,9 @@ import { pressView } from '../store/viewToggle'
 import { useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { abortRide } from './HyperspacePanel'
-import { DockPinned } from '../terrain/TerrainDock'
+import { DockPinned, DockStar } from '../terrain/TerrainDock'
+import { HotbarSlots, tapSlot } from '../terrain/Hotbar'
+import { slotKey } from '../terrain/terrainInput'
 import { closeBagByHand } from '../terrain/openBag'
 import { modalUp } from '../hooks/useEscape'
 import { noCallout } from '../hooks/useRepeatable'
@@ -167,13 +174,21 @@ function RideView(): JSX.Element {
   )
 }
 
-/** I opens and shuts the bag on the ride screen, as in MAIN and VIEW (terrain/Hotbar.tsx). */
+/** I opens and shuts the bag on the ride screen, and 1 to 9 choose a slot, as in MAIN and VIEW (terrain/Hotbar.tsx). */
 function useBagKey(): void {
   useEffect(() => {
     const down = (ev: KeyboardEvent): void => {
-      if (ev.code !== 'KeyI' || ev.metaKey || ev.ctrlKey || ev.altKey || useWorkshop.getState().open) return
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || useWorkshop.getState().open) return
       const t = ev.target as HTMLElement | null
       if (t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      const slot = slotKey(ev.code)
+      if (slot !== null) {
+        if (document.querySelector('[aria-modal="true"]')) return
+        ev.preventDefault(); ev.stopImmediatePropagation()
+        if (!ev.repeat) tapSlot(slot, true)
+        return
+      }
+      if (ev.code !== 'KeyI') return
       const sheet = useTerrain.getState().sheet
       if (!sheet && (modalUp() || document.querySelector('[aria-modal="true"]'))) return
       ev.preventDefault(); ev.stopImmediatePropagation()
@@ -184,13 +199,24 @@ function useBagKey(): void {
   }, [])
 }
 
+/** The ride screen's hotbar, over the plate where VIEW over the ride has it (see the file's head). */
+function RideHotbar(): JSX.Element {
+  return (
+    <div className="terrain-viewbar ridebar">
+      <div className="terrain-viewline" aria-hidden />
+      <HotbarSlots view />
+    </div>
+  )
+}
+
 /** The ride screen's bottom row (see the file's head). */
 function RideRow(): JSX.Element {
   useBagKey()
   return (
-    <div className="terraindock ridedock" role="toolbar" aria-label="Menu, chat, bag and view">
+    <div className="terraindock ridedock" role="toolbar" aria-label="Menu, chat, saved, bag and view">
       <span className="terraindock__plate terraindock__plate--menu chamfered" aria-hidden />
       <span className="terraindock__plate terraindock__plate--chat chamfered" aria-hidden />
+      <DockStar />
       <DockPinned />
       <RideBag />
       <RideView />
@@ -205,6 +231,7 @@ export function RideDock({ covered = false }: { covered?: boolean }): JSX.Elemen
   return (
     <>
       <RidePlate />
+      {screen === 'home' && <RideHotbar />}
       {screen === 'home' && <RideRow />}
     </>
   )

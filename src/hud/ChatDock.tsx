@@ -319,8 +319,8 @@ export function ChatDock(): JSX.Element {
   }, [open, tight])
 
   // The star and GOAL beside it, one centered group (arkinox, 2026-10-14).
-  // The ride screen keeps CHAT on its plate: the star and GOAL are a look's, and the ride's own look is no place to save or
-  // aim (hud/RideDock.tsx).
+  // The ride screen keeps CHAT on its plate: its row has MAIN's own star (SAVED) in the star's column, and GOAL would aim a
+  // route the ride cannot take (hud/RideDock.tsx).
   const rideHome = useRideScreen() === 'home'
   const starHere = !open && chip === 'star' && !building && !rideHome
   if (starHere && !viewDock) return <StarGoalGroup guardRef={guardRef} />

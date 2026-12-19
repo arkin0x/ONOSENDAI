@@ -23217,7 +23217,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (hover: hover) and (pointer: fine) {
   .app:has(.rideplate) { --ride-gap: 8px; --ride-h: 48px; }
 }
-.app:has(.rideplate):has(.terraindock--view) { --hotbar-bottom: calc(var(--ride-bottom) + var(--ride-h) + var(--ride-gap)); }
+.app:has(.rideplate):is(:has(.terraindock--view), :has(.ridedock)) { --hotbar-bottom: calc(var(--ride-bottom) + var(--ride-h) + var(--ride-gap)); }
+/* The ride screen's hotbar (hud/RideDock.tsx RideHotbar): VIEW's bar on VIEW's measures, over the plate, so VIEW opened
+   from the ride moves no slot. With the bag open the card ends over it, as over MAIN's and VIEW's. */
+.app:has(.ridedock) .ridebar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
+.app:has(.ridedock) .ridebar .terrain-viewline { position: absolute; min-height: 0; pointer-events: none; }
+.app:has(.ridedock) .ridebar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
+.app--bag:has(.ridebar) .terrain-bagroom--alone .terrain-sheet { padding-bottom: calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 10px); }
 .ridedock__view { grid-column: 8 / span 2; color: #e6fbff; }
 .ridedock__view .terrain-key { position: static; }
 .rideplate {

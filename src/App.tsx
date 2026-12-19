@@ -102,7 +102,7 @@ import { VersionChip } from './hud/VersionChip'
 import { startVersionGate, useVersionGate } from './lib/versionGate'
 import { HosakaPulse } from './hud/HosakaPulse'
 import { RideDock } from './hud/RideDock'
-import { useRideScreen } from './store/rideScreen'
+import { padShows, useRideScreen } from './store/rideScreen'
 import { useOfferView } from './store/useOffer'
 import { useDiscovery } from './hooks/useDiscovery'
 import { Hud } from './hud/Hud'
@@ -487,7 +487,7 @@ export default function App(): JSX.Element {
   // Mid-ride past the tour the screen is MAIN's shell (hud/RideDock.tsx, store/rideScreen.ts): no old pad on the ride
   // screen and no CONTROLS chip; VIEW over the ride draws VIEW's row as any VIEW does.
   const rideScreen = useRideScreen()
-  const showPad = padOpen && !menuCrowded && !oldPadHeld && rideScreen !== 'home'
+  const showPad = padShows({ open: padOpen, menuCrowded, held: oldPadHeld, ride: rideScreen })
   // No HUD on (below), hidden or back for a moment: read by the scene tap, which then never folds the controls.
   const noHudOnRef = useRef(false)
 

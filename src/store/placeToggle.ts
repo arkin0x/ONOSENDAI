@@ -38,6 +38,7 @@ import { linedUpHeld, useHotbarReturn } from './hotbarPlace'
 import { placeCrossing, setPlaceCrossing } from './placeCrossing'
 import { usePortalDraft } from './portalDraft'
 import { usePlacing } from './placeSession'
+import { rideUnderWay } from './rideRun'
 import { buildAt, buildPlane, buildStepOf } from '../lib/buildCursor'
 import { shardDeployPoint, type Position } from '../lib/space'
 
@@ -46,8 +47,9 @@ export function placeToggleWay(): 'view' | 'go' | null {
   const sh = useShards.getState()
   if (placeCrossing() || sh.pending === null || sh.deployStatus === 'working' || tourBuildsNothing()) return null
   // On a ride there is no head of yours to walk from, and a ride cannot be ended: the toggle is off until it lands,
-  // never a press that is refused (TERRAIN's "Wait until the ride lands", useTerrain.ts terrainRefusal).
-  if (useCyberspace.getState().transit !== null) return null
+  // never a press that is refused (TERRAIN's "Wait until the ride lands", useTerrain.ts terrainRefusal). Any ride of
+  // yours, a ride proved here or HOSAKA's included (store/rideRun.ts rideUnderWay): VIEW over the ride places, GO waits.
+  if (rideUnderWay(useCyberspace.getState())) return null
   // SELECT picking where a portal leads: the cursor is the pick; CONFIRM or CANCEL first.
   if (usePortalDraft.getState().selecting !== null) return null
   if (mainPlacing()) return 'view'
@@ -69,7 +71,7 @@ export function placeToggleOff(): string | null {
   if (placeToggleWay() !== null) return null
   const sh = useShards.getState()
   if (sh.deployStatus === 'working') return 'Sending. It finishes where you placed it'
-  if (useCyberspace.getState().transit !== null) return 'Wait until the ride lands'
+  if (rideUnderWay(useCyberspace.getState())) return 'Wait until the ride lands'
   if (usePortalDraft.getState().selecting !== null) return 'Pick where the portal leads first'
   return null
 }

@@ -64,6 +64,15 @@ function subscribe(onChange: () => void): () => void {
   return () => { for (const off of offs) off() }
 }
 
+/**
+ * Whether App draws the old pad (hud/TouchControls.tsx): open, not under the menu on a phone, not held for MAIN or VIEW
+ * (store/mainOrView.ts oldPadHeld), and never on the ride screen, whose HUD is MAIN's and VIEW's (hud/RideDock.tsx; owner,
+ * 2026-12-19: "old controls instead of new ones"). In VIEW over the ride the pad is VIEW's own. Pure.
+ */
+export function padShows(p: { open: boolean; menuCrowded: boolean; held: boolean; ride: RideScreen }): boolean {
+  return p.open && !p.menuCrowded && !p.held && p.ride !== 'home'
+}
+
 /** rideScreenNow, for React. */
 export function useRideScreen(): RideScreen {
   return useSyncExternalStore(subscribe, rideScreenNow, rideScreenNow)

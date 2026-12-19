@@ -62,6 +62,7 @@ import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAu
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
+import { auroraModelNow, useAuroraModel } from '../../lib/aurora/auroraModel'
 import { ITEM_ORANGE, isItemBlueprint } from '../../lib/blueprint/itemMark'
 import type { HeldEntry } from '../../lib/terrain/hotbarSlots'
 import { useBagOpen } from '../../terrain/bagOpen'
@@ -408,6 +409,7 @@ export function BlueprintRow({ card, views, fresh = false, focused = false, onAr
 function prizeModel(toy: ToyRow): ReturnType<typeof fromPayload> | null {
   if (isQuarryPrize(toy.prize)) return quarryModelNow()
   if (isPodPrize(toy.prize)) return podModelNow()
+  if (isAuroraPrize(toy.prize)) return auroraModelNow()
   if (isFlarePrize(toy.prize)) return flareModel(toy.prize.block)
   if (toy.prize.type !== 'sno') return null
   const s = fromPayload(toy.prize.payload, toy.rowKey)
@@ -420,7 +422,9 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const quarry = useQuarryModel(isQuarryPrize(toy.prize))
   // The Swarm Pod's Hex Hive the same way (podModel.ts).
   const pod = usePodModel(isPodPrize(toy.prize))
-  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod])
+  // And the Aurora's Sky Projector (lib/aurora/auroraModel.ts).
+  const aurora = useAuroraModel(isAuroraPrize(toy.prize))
+  const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod, aurora])
   const [refusal, setRefusal] = useState<string | null>(null)
   const tool = toy.prize.type === 'tool'
   return (

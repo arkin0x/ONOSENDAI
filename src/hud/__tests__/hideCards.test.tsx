@@ -239,8 +239,8 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     lineUp()
     const cardEls = tree(() => DeployBar({ pad: true }))
     const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
-    // In NUDGE's swapped places past the tour (owner, 2026-12-11, "A little swap"): up, FAR, down over left, NEAR, right.
-    expect(keys.map((k) => k.props['data-cell'])).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+    // In NUDGE's places (owner, 2026-12-19, #1263's swap undone): FAR, up, NEAR over left, down, right.
+    expect(keys.map((k) => k.props['data-cell'])).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
     // NUDGE's pad prints the keys that step each with it open: R and F up and down (as Space and C), W and S FAR and NEAR.
     expect(padHints).toEqual({ up: 'R', away: 'W', down: 'F', left: '←', toward: 'S', right: '→' })
     // The cards shut NUDGE, so there R and F fly and W and S fly: up and down print the arrow keys, FAR and NEAR nothing.
@@ -369,8 +369,8 @@ describe('STEP zooms out at the zoom while placing (review of #1149: NUDGE\'s + 
 
 describe('the MOVE card in AIM into a chest and in portal SELECT (review of #1149: no way to step the cursor there)', () => {
   const sixIn = (): string[] => all(tree(() => DeployBar({ pad: true })), 'dmove__key').filter((k) => k.props['data-cell']).map((k) => k.props['data-cell'] as string)
-  // NUDGE's swapped places past the tour (owner, 2026-12-11).
-  const order = ['up', 'away', 'down', 'left', 'toward', 'right']
+  // NUDGE's places (owner, 2026-12-19): FAR, up, NEAR over left, down, right.
+  const order = ['away', 'up', 'toward', 'left', 'down', 'right']
   afterEach(() => { portal.on = false; usePortalDraft.setState({ selecting: null }) })
 
   it('AIM into a chest: the MOVE card first, its six arrows stepping the cursor', () => {

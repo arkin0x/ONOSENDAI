@@ -3,8 +3,8 @@
  * "One placing layout") measured in a real browser with the app's own stylesheet, GO (over MAIN) and VIEW, at 390x844,
  * 360x800, 412x915 and 1014x622 (the owner's window), as the owner asked on 2026-12-11:
  *   5. "MOVE: ... the layout should be 3x2: forward (into screen), up, backward (out of screen), then the next row right
- *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, and past
- *      the tour in NUDGE's swapped places (#1263: up, FAR, down over left, NEAR, right); in VIEW
+ *      below it: left, down, right" (as VIEW's NUDGE pad): FAR, up and NEAR straight over left, down and right, past
+ *      the tour too (owner, 2026-12-19, #1263's swap undone); in VIEW
  *      the zoom beside the lower row, clear of every arrow; over MAIN the zoom hidden in its place;
  *   6. "Keep the place card categories as small icon buttons along the top": the pager one row of small icons over
  *      the cards, never the wide two-column list of names;
@@ -175,10 +175,9 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
       const where = `${scene === 'main' ? 'GO' : 'VIEW'}, ${w}x${h}${touch ? '' : ' with a mouse'}`
       it(`${where}: MOVE's arrows 3 by 2 as NUDGE's pad, no distance, HIDE 3/4 and CANCEL 1/4, the categories small icons on top`, async () => {
         const m = await measure(scene, w, h, touch)
-        // 5. Three on one row, three on the row right under it, column for column. Past the tour (as here) in NUDGE's
-        // swapped places (owner, 2026-12-11, #1263: up, FAR, down over left, NEAR, right), so the two pads match; the tour
-        // keeps FAR, up, NEAR over left, down, right.
-        expect(m.moves.map((k) => k.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'])
+        // 5. Three on one row, three on the row right under it, column for column, in NUDGE's places: FAR, up, NEAR over
+        // left, down, right, past the tour (as here) as on the tour (owner, 2026-12-19, #1263's swap undone).
+        expect(m.moves.map((k) => k.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
         const [t1, t2, t3, b1, b2, b3] = m.moves
         for (const k of m.moves) {
           expect(k.shown, k.name).toBe(true)

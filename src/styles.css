@@ -10676,16 +10676,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
     "pin     earth cube"
     "zoomout hub   zoomin";
 }
-/* NUDGE's pad in VIEW past the tour (TouchControls.tsx arrowKeys): up and down, R and F, take the top corners, and
-   FAR and NEAR, W and S, the middle column (owner, 2026-12-11: "R and F should probably change to up and down icons,
-   while the up and down icons should change to the icons R and F are currently using. A little swap"). */
-.touchpad.touchpad--swap:not(.touchpad--scale) {
-  grid-template-areas:
-    "pin     earth  cube"
-    "up      away   down"
-    "left    toward right"
-    "zoomout hub    zoomin";
-}
+/* NUDGE's pad keeps these places in VIEW past the tour too: FAR, up, NEAR over left, down, right (owner, 2026-12-19:
+   "i like the nudge and movement arrow pad when it was "forward up backward / left down right" in a 3x2 pad. lets
+   change it back"; #1263's swap undone, the keys printed on each staying with its move). */
 /* No colour of its own, which is what the cube key has always looked like in
    practice (see the note on --cube): these are the same kind of control, one
    frames the whole space and the other the planet, and the glyph tells them
@@ -22589,8 +22582,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The Swarm Pod's slot and tile: the Hex Hive launcher, a picture drawn once from the pod's own model
    (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs; owner, 2026-12-17), as the Quarry Charge's and the Compiler's are. */
 .terrain-slot__pod-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
-/* The Aurora's slot and bag tile (store/useAuroras.ts): its Sparkles, glowing a little in the night's violet. */
-.terrain-slot__aurora, .terrain-kind__aurora { display: inline-flex; color: #b9b2ff; filter: drop-shadow(0 0 4px rgba(90, 76, 255, 0.85)); pointer-events: none; }
+/* The Aurora's slot and bag tile: the Sky Projector, a picture drawn once from its own model (assets/aurora.png, by
+   scripts/aurora-icon.mjs; owner, 2026-12-18), as the pod's is. */
+.terrain-slot__aurora-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+.slotstrip__slot .terrain-slot__aurora-art { width: 18px; height: 18px; margin: 0; }
+.terrain-kind__aurora-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
+.terrain-slot--aurora.is-out .terrain-slot__aurora-art,
+.terrain-kind--aurora.is-out .terrain-kind__aurora-art { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .slotstrip__slot .terrain-slot__pod-art { width: 18px; height: 18px; margin: 0; }
 .terrain-kind__pod-art { width: 58px; height: 58px; object-fit: contain; pointer-events: none; }
 .terrain-slot--quarry.is-out .terrain-slot__pod-art,

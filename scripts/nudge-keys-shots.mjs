@@ -90,7 +90,7 @@ check(await chatOpen(), 'VIEW: C opens the CHAT')
 check(Math.abs(cFly.up) < 0.05 && cFly.cursorStayed, 'VIEW: C flies nothing and steps nothing')
 await closeChat()
 
-// NUDGE open (Z): the fly buttons go, the pad stands swapped.
+// NUDGE open (Z): the fly buttons go, the pad stands 3x2 (FAR, up, NEAR over left, down, right).
 await page.keyboard.press('KeyZ')
 await settle(page, 800)
 check(await visible('.touchpad.is-open'), 'NUDGE open: the pad is up')
@@ -101,8 +101,8 @@ const pad = await page.evaluate(() => Object.fromEntries(['up', 'away', 'down', 
   return [c, { x: Math.round(r.left), y: Math.round(r.top), key: e.querySelector('.touchpad__keyhint')?.textContent ?? '' }]
 })))
 console.log(JSON.stringify(pad))
-check(pad.up.y === pad.away.y && pad.away.y === pad.down.y && pad.up.x < pad.away.x && pad.away.x < pad.down.x, 'the pad\'s top row: up, FAR, down')
-check(pad.left.y === pad.toward.y && pad.toward.y === pad.right.y && pad.toward.x === pad.away.x, 'under it: left, NEAR, right')
+check(pad.away.y === pad.up.y && pad.up.y === pad.toward.y && pad.away.x < pad.up.x && pad.up.x < pad.toward.x, 'the pad\'s top row: FAR, up, NEAR')
+check(pad.left.y === pad.down.y && pad.down.y === pad.right.y && pad.down.x === pad.up.x, 'under it: left, down, right')
 check(pad.up.key === 'R' && pad.down.key === 'F' && pad.away.key === 'W' && pad.toward.key === 'S', 'keys: R on up, F on down, W on FAR, S on NEAR')
 await page.screenshot({ path: `${OUT}/2-view-nudge-open.png` })
 await page.screenshot({ path: `${OUT}/2b-view-nudge-open-pad.png`, clip: { x: Math.max(0, pad.up.x - 80), y: Math.max(0, pad.up.y - 120), width: 760, height: 460 } })

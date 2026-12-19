@@ -27,6 +27,8 @@ import { KEEPS_LOOK, modalUp, useEscape } from '../hooks/useEscape'
 import { modeCardOpen } from '../hooks/useMouseLock'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTv } from '../store/useTv'
+import { SpriteOfferChip } from './SpriteOfferChip'
+import { useSpriteOffer } from './spriteOffer'
 
 /** Open the offered shard's card, the chip away. */
 export function openOfferedShard(): void {
@@ -93,10 +95,13 @@ export function ShardOfferChip(): JSX.Element | null {
   )
 }
 
-/** The OPEN chip on its own line at the foot of the stack; nothing at all while nothing is offered, so no gap is left. */
+/** The OPEN chip on its own line at the foot of the stack (a shard's, or a sprite's); nothing at all while nothing is offered, so no gap is left. */
 export function ShardOfferLine(): JSX.Element | null {
   const offered = useShardOffer((s) => s.offer !== null)
-  return offered ? <div className="shardoffer-line"><ShardOfferChip /></div> : null
+  // A sprite's offer stands on the same line, in the shard's place: one or the other (hud/spriteOffer.ts).
+  const sprite = useSpriteOffer((s) => s.offer !== null)
+  if (offered) return <div className="shardoffer-line"><ShardOfferChip /></div>
+  return sprite ? <div className="shardoffer-line"><SpriteOfferChip /></div> : null
 }
 
 /**

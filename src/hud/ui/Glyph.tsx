@@ -64,6 +64,14 @@ export function GlyphBlank({ size = 20, className }: { size?: number; className?
   )
 }
 
+/** A GlyphRow's pitch, in frames. */
+export const GLYPH_PITCH = 1.35
+
+/** Where glyph `i`'s middle is in a GlyphRow of `size`, in pixels from the row's left edge: for words set under each glyph. */
+export function glyphRowCentre(i: number, size: number): number {
+  return (0.5 + i * GLYPH_PITCH + 0.4 + 0.13 + lineFor(size)) * size
+}
+
 /**
  * A row of glyphs as the reference renderer draws it (drawRow): left to
  * right at a pitch of 1.35 frames, the underline 0.22 of a frame under them,
@@ -71,7 +79,7 @@ export function GlyphBlank({ size = 20, className }: { size?: number; className?
  * dot, 0.13 across its radius, at its left end. `size` is one frame's width.
  */
 export function GlyphRow({ bytes, size = 20, className }: { bytes: readonly number[]; size?: number; className?: string }): JSX.Element {
-  const pitch = 1.35
+  const pitch = GLYPH_PITCH
   const n = bytes.length
   const line = lineFor(size)
   const underY = 1.22

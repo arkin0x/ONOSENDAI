@@ -252,6 +252,13 @@ export function nebulaFrontTargets(): number {
 /** The page's own colour behind the canvas, linear. */
 const PAGE = new Color(BG)
 
+/**
+ * What an 8-bit frame's faint light is lifted to, so it never reads darker than the page round it: the page's own
+ * colour, and inside a strong nebula the sky over it, in the middle of the screen and at its corners (the 8-bit
+ * composite's floor, below). Kept here for whatever else lays faint light into an 8-bit frame (sprites/spriteLights).
+ */
+export const pageFloor = { mid: PAGE.clone(), edge: PAGE.clone() }
+
 /** Fog distances that never darken anything: where the scene has no fog. */
 const NO_FOG = 1e9
 
@@ -471,6 +478,8 @@ export function disposeNebulaRig(rig: NebulaRig): void {
   rig.skyHue = 1
   rig.veil = 1
   rig.sky.setRGB(0, 0, 0)
+  pageFloor.mid.copy(PAGE)
+  pageFloor.edge.copy(PAGE)
   rig.gpu?.target.dispose()
   for (const m of rig.gpu?.levels ?? []) m.dispose()
   rig.gpu?.composite.dispose()
@@ -633,6 +642,8 @@ export function drawNebulaBuffer(
     rig.floorEdge.setRGB(PAGE.r + s.r * SKY_EDGE, PAGE.g + s.g * SKY_EDGE, PAGE.b + s.b * SKY_EDGE)
     ;(g.composite.uniforms.uFloor.value as Color).copy(rig.floor)
     ;(g.composite.uniforms.uFloorEdge.value as Color).copy(rig.floorEdge)
+    pageFloor.mid.copy(rig.floor)
+    pageFloor.edge.copy(rig.floorEdge)
   }
   // Worked out only when the outermost level changes: a number handed back from a call is boxed (and the frame
   // allocates nothing; nor does any call below take a fraction worked out here).

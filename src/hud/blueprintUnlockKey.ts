@@ -1,5 +1,6 @@
 /**
- * blueprintUnlockKey.ts - the offer's key (Y), for what it opens: the shard on offer first, as before; with none, the
+ * blueprintUnlockKey.ts - the offer's key (Y), for what it opens: the shard on offer first, as before (or the sprite
+ * offered in its place, hud/spriteOffer.ts); with none, the
  * blueprint on the NEW BLUEPRINT chip (hud/BlueprintUnlockChip.tsx openUnlockByKey); the portal's USE (hud/portalKey.ts),
  * the newest offer first.
  *
@@ -10,6 +11,7 @@
  */
 
 import { openOfferByKey } from './ShardOfferChip'
+import { openSpriteOfferByKey } from './spriteOffer'
 
 let unlockOpener: ((repeat: boolean) => boolean) | null = null
 
@@ -69,6 +71,7 @@ export function lendPortalOpener(open: (repeat: boolean) => boolean, newest: () 
  */
 export function openOfferedByKey(repeat: boolean): boolean {
   const portal = (): boolean => portalOpener?.(repeat) ?? false
-  const others = (): boolean => openOfferByKey(repeat) || (unlockOpener?.(repeat) ?? false)
+  // A sprite's offer stands where a shard's would (one or the other is on the OPEN line: hud/spriteOffer.ts).
+  const others = (): boolean => openOfferByKey(repeat) || openSpriteOfferByKey(repeat) || (unlockOpener?.(repeat) ?? false)
   return portalFirst() ? portal() || others() : others() || portal()
 }

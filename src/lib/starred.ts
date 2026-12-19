@@ -41,6 +41,26 @@ export interface StarredPlace extends RecentView {
    * the scene. Shown in place of `label` everywhere the place is shown.
    */
   nickname?: string
+  /**
+   * Its cairn (lib/cairn.ts, kind 1738), when SAVED's GLYPH made or found
+   * one: the cairn's event id, 64 lowercase hex. Its first 6 bytes are the
+   * place's glyphs, and the whole id names the one event, so the glyphs are
+   * shown again without asking a relay. Kept with the place so it travels
+   * wherever the place does. The cairn is signed by a key of its own, never
+   * yours, so the id says nothing about who saved the place.
+   */
+  glyph?: string
+}
+
+/** A cairn's event id as a place keeps it: 64 lowercase hex. */
+export function isGlyphRef(v: unknown): v is string {
+  return typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
+}
+
+/** The place with `id` as its cairn; anything that is not an event id takes the cairn away. */
+export function withGlyph(p: StarredPlace, id: string | null): StarredPlace {
+  const { glyph: _old, ...rest } = p
+  return isGlyphRef(id) ? { ...rest, glyph: id } : rest
 }
 
 /** The longest nickname kept, in characters: enough for a name, short enough for a row. */
@@ -238,9 +258,14 @@ function valid(p: unknown): p is StarredPlace {
   )
 }
 
-/** A list as this app can use it, from whatever was stored. */
+/**
+ * A list as this app can use it, from whatever was stored. A place kept
+ * before places had a cairn reads as it always did, with none; a `glyph`
+ * that is not an event id is dropped alone, never the place with it.
+ */
 export function cleanPlaces(raw: unknown): StarredPlace[] {
-  return Array.isArray(raw) ? raw.filter(valid).slice(0, MAX_STARRED) : []
+  if (!Array.isArray(raw)) return []
+  return raw.filter(valid).slice(0, MAX_STARRED).map((p) => (p.glyph === undefined || isGlyphRef(p.glyph) ? p : withGlyph(p, null)))
 }
 
 /**

@@ -10,6 +10,11 @@
  *
  * The well's ghost stands at the aimed cell while the card is open (scene/GravityWells.tsx). The shared close mark
  * and Esc shut it; nothing is placed until PLACE. No instruction text.
+ *
+ * Only a fresh press works its buttons (hooks/usePressGuard.ts useFreshPress; owner, 2026-12-19: "when you let go of
+ * place, you end up hitting the gravity well modal confirmation button"): the card opens while the finger is still on
+ * the tools' PLACE, and that finger's lift is never a choice or a PLACE here. On a phone the card stands clear over
+ * the tools' PLACE (styles.css .wellplace).
  */
 
 import { useEffect, useState } from 'react'
@@ -17,6 +22,7 @@ import { CircleLetterG } from './ui/CircleLetterG'
 import { ModalClose } from './ui/ModalClose'
 import { Choice } from './deploy/DeployCards'
 import { useEscape } from '../hooks/useEscape'
+import { useFreshPress } from '../hooks/usePressGuard'
 import { useTerrain, headNow } from '../store/useTerrain'
 import { cancelWellPlacing, placeWell, useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
 import { STRENGTHS, pool, stepsWithin, type Strength } from '../lib/gravityWell/wellRules'
@@ -47,6 +53,8 @@ export function WellPlaceCard(): JSX.Element | null {
     return () => { useGravityWells.setState({ cardShown: false }) }
   }, [open])
   useEscape('chip', open, cancelWellPlacing)
+  // The press that opened it (PLACE, still held) never presses anything on it: a click needs a press begun on it since.
+  useFreshPress('.wellplace', open)
   if (!placing) return null
   const chosen = steps.includes(cores) ? cores : most
   const kept = held - chosen

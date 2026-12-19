@@ -1,17 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { HalfFloatType, Mesh, PerspectiveCamera, UnsignedByteType, Vector2 } from 'three'
-import { ONE_GLOW_PX, SpriteField, STILL_LIGHT, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
+import { ease, FADE_S, ONE_GLOW_CELLS, ONE_GLOW_PX, SMALL_BODY, SMALL_LEAST, smallShare, RANGE_FADE_FROM, rangeFade, SpriteField, STILL_LIGHT, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
 import {
   drawSpriteBuffer, GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, SPRITE_LAYER, spriteColour, spriteGeometry,
   MAX_TAILS, TAIL_FROM, TAIL_MAX,
 } from '../spriteLights'
-import { spriteView, SPRITES_MAX_SCALE } from '../../Sprites'
+import { spriteView, SPRITES_MAX_SCALE, SPRITES_NEAR_GIBSONS, SPRITES_RANGE_CELLS } from '../../Sprites'
+import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, regionCount, viewBoxes } from '../../../lib/sprites/near'
 import type { ViewAxes } from '../../../lib/space'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 const out = () => ({ head: new Float32Array(MAX_INSTANCES * 3), tail: new Float32Array(MAX_INSTANCES * 4), look: new Float32Array(MAX_INSTANCES * 4), seed: new Float32Array(MAX_INSTANCES * 2) })
 const view = (over: Partial<FieldView> = {}): FieldView => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: IDENTITY, eye: [0, 0, 20], pxPerUnit: 800, ...over })
-const MOVING = { reduced: false, tails: true }
+/** The rules below are checked with sprites coming and going at once; the fades have their own tests. */
+const MOVING = { reduced: false, tails: true, fadeS: 0 }
 
 function sprite(i: number, lights: number, side: FieldSprite['side'] = 'blue'): FieldSprite {
   const idBytes = Uint8Array.from({ length: 33 }, (_, k) => (i * 37 + k * 11) & 255)
@@ -136,7 +138,7 @@ describe('a frame of sprites', () => {
       for (let i = 0; i < 120; i++) {
         f.centre[0] = 0.5 + (speed * i) / 60
         f.units[0] = f.centre[0] * 65536
-        field.fill(f, view(), i / 60, 1 / 60, { reduced: false, tails }, o)
+        field.fill(f, view(), i / 60, 1 / 60, { reduced: false, tails, fadeS: 0 }, o)
       }
       return { field, lag: Math.hypot(o.tail[0] - o.head[0], o.tail[1] - o.head[1], o.tail[2] - o.head[2]) }
     }
@@ -168,7 +170,7 @@ describe('a frame of sprites', () => {
   })
 
   it('with reduced motion sprites glide only: no flock, no stir, no breath, no tails, no streak', () => {
-    const still = { reduced: true, tails: true }
+    const still = { reduced: true, tails: true, fadeS: 0 }
     const many = sprite(9, 8), one = sprite(10, 1), far = sprite(11, 5)
     const field = new SpriteField()
     const o = out()
@@ -234,6 +236,144 @@ describe('a frame of sprites', () => {
   })
 })
 
+describe('coming and going (arkinox 2026-12-19: "id like to see them fade into view")', () => {
+  const FADES = { reduced: false, tails: true }
+  const light = (o: ReturnType<typeof out>, k = 0): number => o.tail[k * 4 + 3]
+
+  it('the curves: an ease with no step at either end, and all of a sprite to 0.6 of its reach, none at the reach', () => {
+    expect(FADE_S).toBeGreaterThanOrEqual(0.6)
+    expect(FADE_S).toBeLessThanOrEqual(1)
+    expect([ease(-1), ease(0), ease(0.5), ease(1), ease(2)]).toEqual([0, 0, 0.5, 1, 1])
+    expect(RANGE_FADE_FROM).toBe(0.6)
+    expect([rangeFade(0), rangeFade(0.6), rangeFade(1), rangeFade(3)]).toEqual([1, 1, 0, 0])
+    expect(rangeFade(0.8)).toBeCloseTo(0.5, 9)
+    // Never a step: no two points a hundredth of the way apart differ by more than a twentieth, and it only falls.
+    for (let x = 0; x < 1.2; x += 0.01) {
+      expect(rangeFade(x) - rangeFade(x + 0.01)).toBeGreaterThanOrEqual(0)
+      expect(rangeFade(x) - rangeFade(x + 0.01)).toBeLessThan(0.05)
+      expect(ease(x + 0.01) - ease(x)).toBeLessThan(0.02)
+    }
+  })
+
+  it('a sprite that comes into the list starts from nothing and is whole after FADE_S, never brighter in one frame than the fade allows', () => {
+    const f = frameOf([{ s: sprite(60, 1, 'pale'), at: [0.5, 0.5, 0.5], rho: 1 }])
+    const field = new SpriteField()
+    const o = out()
+    const still = { ...FADES, reduced: true }
+    field.fill(f, view(), 0, 0, still, o)
+    expect(light(o)).toBe(0)
+    let last = 0
+    const frames = Math.round(FADE_S * 60)
+    for (let i = 1; i <= frames + 2; i++) {
+      field.fill(f, view(), i / 60, 1 / 60, still, o)
+      const now = light(o) / STILL_LIGHT
+      expect(now).toBeGreaterThanOrEqual(last)
+      // The ease's steepest is 1.5 times a straight line's.
+      expect(now - last).toBeLessThanOrEqual((1.5 / frames) * 1.01 + 1e-6)
+      if (i === Math.round(frames / 2)) expect(now).toBeCloseTo(0.5, 1)
+      last = now
+    }
+    expect(last).toBeCloseTo(1, 6)
+    expect(field.fading).toBe(0)
+  })
+
+  it('a sprite fades out toward the end of its class\'s reach and back in as it nears, over time, never in a step', () => {
+    const s = sprite(61, 1, 'pale')
+    const f = Object.assign(frameOf([{ s, at: [0.5, 0.5, 0.5], rho: 1 }]), { cls: Uint8Array.of(3) })
+    const reach = new Float64Array(16).fill(32)
+    const v = view({ reach, eye: [0, 0, 40] })
+    const field = new SpriteField()
+    const o = out()
+    const still = { ...FADES, reduced: true }
+    const at = (x: number, frames: number): number => {
+      f.centre[0] = 0.5 + x
+      let n = 0
+      for (let i = 0; i < frames; i++) n = field.fill(f, v, 0, 1 / 60, still, o)
+      return n > 0 ? light(o) / STILL_LIGHT : 0
+    }
+    expect(at(0, 120)).toBeCloseTo(1, 6)
+    // Whole to 0.6 of the reach; half its fade at 0.8; nothing at the reach and past it, and then not drawn at all.
+    expect(at(0.6 * 32, 120)).toBeCloseTo(1, 6)
+    expect(at(0.8 * 32, 120)).toBeCloseTo(ease(0.5), 5)
+    expect(at(32, 120)).toBe(0)
+    expect(field.instances).toBe(0)
+    // Back inside in one jump of the view: it comes up over FADE_S, not at once.
+    expect(at(0, 1)).toBeLessThan(0.01)
+    expect(at(0, 23)).toBeLessThan(0.6)
+    expect(at(0, 60)).toBeCloseTo(1, 6)
+  })
+
+  it('when the budget swaps one sprite for another the two cross: one fades out as the other fades in, and the light they share never drops out', () => {
+    // 49 sprites of one light in a row: the budget takes the nearest 48.
+    const list = Array.from({ length: 49 }, (_, i) => ({ s: sprite(100 + i, 1, 'pale'), at: [0.5 + i * 3, 0.5, 0.5] as [number, number, number], rho: 1 }))
+    const f = frameOf(list)
+    const field = new SpriteField()
+    const o = out()
+    const still = { ...FADES, reduced: true }
+    const v0 = view({ eye: [0, 0, 30] })
+    for (let i = 0; i < 90; i++) field.fill(f, v0, 0, 1 / 60, still, o)
+    expect(field.sprites).toBe(MAX_SPRITES)
+    expect(field.levelOf('s100')).toBe(1)
+    expect(field.levelOf('s148')).toBe(0)
+    // The eye goes to the far end of the row: the first sprite is now the farthest and the last comes into the budget.
+    const v1 = view({ eye: [150, 0, 30] })
+    const frames = Math.round(FADE_S * 60)
+    let sawBoth = false
+    for (let i = 1; i <= frames + 2; i++) {
+      field.fill(f, v1, 0, 1 / 60, still, o)
+      const out_ = field.levelOf('s100'), in_ = field.levelOf('s148')
+      if (i <= frames) {
+        // Straight lines that cross: together always one whole sprite's worth, and 49 are drawn while they do.
+        expect(out_ + in_).toBeCloseTo(1, 5)
+        expect(out_).toBeCloseTo(1 - i / frames, 5)
+        if (i < frames) { expect(field.sprites).toBe(MAX_SPRITES + 1); expect(field.fading).toBe(2); sawBoth = true }
+      }
+    }
+    expect(sawBoth).toBe(true)
+    expect(field.levelOf('s100')).toBe(0)
+    expect(field.levelOf('s148')).toBe(1)
+    expect(field.sprites).toBe(MAX_SPRITES)
+    expect(field.fading).toBe(0)
+  })
+
+  it('a sprite changing from its flock to one glow is both while it changes, the two adding to one sprite', () => {
+    const s = sprite(62, 5)
+    const f = frameOf([{ s, at: [0.5, 0.5, 0.5], rho: 0.5 }])
+    const field = new SpriteField()
+    const o = out()
+    const still = { ...FADES, reduced: true }
+    for (let i = 0; i < 90; i++) field.fill(f, view({ eye: [0, 0, 50] }), 0, 1 / 60, still, o)
+    expect(field.instances).toBe(5)
+    expect(light(o)).toBeCloseTo(1, 6)
+    // Further off, under 4 pixels: the glow comes up as the five lights go down.
+    const far = view({ eye: [0, 0, 120] })
+    const frames = Math.round(FADE_S * 60)
+    for (let i = 1; i < frames; i++) {
+      expect(field.fill(f, far, 0, 1 / 60, still, o)).toBe(6)
+      expect(o.seed[1]).toBe(KIND_GLOW)
+      expect(light(o, 0) / GLOW_LIGHT + light(o, 1)).toBeCloseTo(1, 5)
+    }
+    for (let i = 0; i < 3; i++) field.fill(f, far, 0, 1 / 60, still, o)
+    expect(field.instances).toBe(1)
+    expect(light(o)).toBeCloseTo(GLOW_LIGHT, 6)
+  })
+
+  it('never more instances than there is room for, however many are going out at once', () => {
+    // 60 swarms of 8: 32 flocks and 16 glows in the budget; then the eye jumps so that every one of them changes place.
+    const list = Array.from({ length: 96 }, (_, i) => ({ s: sprite(100 + i, 8), at: [0.5 + i * 2, 0.5, 0.5] as [number, number, number], rho: 1 }))
+    const f = frameOf(list)
+    const field = new SpriteField()
+    const o = out()
+    for (let i = 0; i < 90; i++) field.fill(f, view({ eye: [0, 0, 6] }), i / 60, 1 / 60, FADES, o)
+    for (let i = 0; i < 90; i++) {
+      const n = field.fill(f, view({ eye: [190, 0, 6] }), 2 + i / 60, 1 / 60, FADES, o)
+      expect(n).toBeLessThanOrEqual(MAX_INSTANCES)
+    }
+    expect(field.sprites).toBe(MAX_SPRITES)
+    expect(field.lights).toBe(MAX_LIGHTS)
+  })
+})
+
 describe('what the engine is asked', () => {
   const axes: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
   it('the low corner of the cell the window is centred on, and 19 cells of width', () => {
@@ -241,9 +381,96 @@ describe('what the engine is asked', () => {
     expect(v.at).toEqual({ x: 1002n, y: 1997n, z: 2996n })
     expect(v.plane).toBe(1)
     expect(v.width).toBe(19)
+    // And out to three chunks, in gibsons at this zoom.
+    expect(SPRITES_RANGE_CELLS).toBe(96)
+    expect(v.range).toBe(96)
+    expect(v.near).toBe(96)
     const z4 = spriteView({ x: 1003n, y: 2001n, z: 3007n }, 4, axes, 1, 0, 1, 0)!
     expect(z4.at).toEqual({ x: 992n + 16n, y: 2000n, z: 2992n - 16n })
     expect(z4.width).toBe(19 * 16)
+    expect(z4.range).toBe(96 * 16)
+  })
+
+  it('each class is looked for out to four of its own ranges or three chunks, whichever is further, and no further than 96 cells', () => {
+    expect([REACH_RANGES, REACH_MIN_CELLS, SPRITES_NEAR_GIBSONS]).toEqual([4, 3, 96])
+    // The closest zoom: every class three chunks off.
+    expect([3, 4, 5, 6, 15].map((n) => classReach(n, 19, 96, 96))).toEqual([96, 96, 96, 96, 96])
+    // Without the three chunks for all: the smallest a chunk off, the next two.
+    expect([3, 4, 5, 6, 15].map((n) => classReach(n, 19, 96))).toEqual([32, 64, 96, 96, 96])
+    // With no range asked, §10 as written: half the view's width, and only its own classes.
+    expect([3, 9, 15].map((n) => classReach(n, 19))).toEqual([10, 10, 10])
+    expect([3, 4, 5].map((n) => classReach(n, 19 * 2))).toEqual([0, 19, 19])
+    // Zoom 2^4: a class-7 sprite 512 gibsons off (32 cells); a legend 96 cells off.
+    expect(classReach(7, 19 * 16, 96 * 16, 96)).toBe(512)
+    expect(classReach(15, 19 * 16, 96 * 16, 96)).toBe(96 * 16)
+  })
+
+  it('zoomed out, a homebody within three chunks is still drawn, to the zoom where three chunks are three cells (arkinox 2026-12-19: sprites 64 times rarer)', () => {
+    // §10 alone drops class 3 from zoom 2^1 and class 4 from 2^2.
+    for (let e = 1; e <= 5; e++) {
+      const v = spriteView({ x: 0n, y: 0n, z: 0n }, e, axes, 0, 0, 0, 0)!
+      expect(2 ** 3 * 4).toBeLessThan(v.width)
+      expect(classReach(3, v.width, v.range, v.near)).toBe(96)
+      expect(classReach(4, v.width, v.range, v.near)).toBe(96)
+      expect(viewBoxes(v.at, v.width, v.range, v.near).map((b) => b.n)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    }
+    // At zoom 2^6 three chunks are a cell and a half: under three cells, not drawn; class 6 (4 x 64 gibsons, four cells) is.
+    const v6 = spriteView({ x: 0n, y: 0n, z: 0n }, 6, axes, 0, 0, 0, 0)!
+    expect([3, 4, 5].map((n) => classReach(n, v6.width, v6.range, v6.near))).toEqual([0, 0, 0])
+    expect(classReach(6, v6.width, v6.range, v6.near)).toBe(256)
+    // Every class §10 draws is still drawn, at least half the view off, at every zoom.
+    for (let e = 0; e <= 12; e++) {
+      const v = spriteView({ x: 0n, y: 0n, z: 0n }, e, axes, 0, 0, 0, 0)!
+      for (const n of classesForWidth(v.width)) expect(classReach(n, v.width, v.range, v.near)).toBeGreaterThanOrEqual(v.width / 2)
+    }
+  })
+
+  it('the regions asked for hold every one within reach, and stay the same set until the view leaves its chunk', () => {
+    const at = { x: 5_000_000n, y: 7_000_000n, z: 9_000_016n }
+    const key = (p: typeof at): string => viewBoxes(p, 19, 96, 96).map((b) => `${b.n}:${b.x0},${b.y0},${b.z0},${b.nx},${b.ny},${b.nz}`).join('|')
+    // Anywhere in the chunk (32 gibsons a side): one set.
+    const chunk = { x: (at.x >> 5n) << 5n, y: (at.y >> 5n) << 5n, z: (at.z >> 5n) << 5n }
+    const first = key(chunk)
+    for (const d of [1n, 8n, 17n, 31n]) expect(key({ x: chunk.x + d, y: chunk.y + 31n - d, z: chunk.z + d })).toBe(first)
+    expect(key({ x: chunk.x + 32n, y: chunk.y, z: chunk.z })).not.toBe(first)
+    // And it holds every region within the class's reach of any place in the chunk.
+    for (const d of [0n, 31n]) {
+      const p = { x: chunk.x + d, y: chunk.y + d, z: chunk.z + d }
+      for (const b of viewBoxes(p, 19, 96, 96)) {
+        const side = 1n << BigInt(b.n)
+        const r = BigInt(classReach(b.n, 19, 96, 96))
+        expect(b.x0).toBeLessThanOrEqual(((p.x - r) >> BigInt(b.n)) << BigInt(b.n))
+        expect(b.x0 + BigInt(b.nx) * side).toBeGreaterThan(p.x + r)
+        expect(b.z0 + BigInt(b.nz) * side).toBeGreaterThan(p.z + r)
+      }
+    }
+    // The cost, in regions: bounded at every zoom.
+    for (let e = 0; e <= 12; e++) {
+      const v = spriteView(at, e, axes, 0, 0, 0, 0)!
+      expect(viewBoxes(v.at, v.width, v.range, v.near).reduce((a, b) => a + regionCount(b), 0)).toBeLessThan(34_000)
+    }
+    // With no range, §10's own boxes, as before.
+    expect(viewBoxes(at, 19).reduce((a, b) => a + regionCount(b), 0)).toBeLessThan(400)
+  })
+
+  it('a body smaller than any §10 draws is smaller and fainter, and one glow however near', () => {
+    expect([SMALL_BODY, SMALL_LEAST, ONE_GLOW_CELLS]).toEqual([0.2, 0.25, 0.1])
+    expect([smallShare(1), smallShare(0.2)]).toEqual([1, 1])
+    expect(smallShare(0.1)).toBeCloseTo(Math.SQRT1_2, 9)
+    expect(smallShare(0.001)).toBe(0.5)
+    // A homebody of 5 lights at zoom 2^4 (cells of 16 gibsons), right in front of the camera: one glow, half size, half light.
+    const s = sprite(70, 5)
+    const o = out()
+    const field = new SpriteField()
+    expect(field.fill(frameOf([{ s, at: [8, 8, 8], rho: 0.5 }]), view({ cell: 16, eye: [0, 0, 3] }), 0, 0, MOVING, o)).toBe(1)
+    expect(o.seed[1]).toBe(KIND_GLOW)
+    const share = smallShare(0.5 / 16)
+    expect(share).toBe(0.5)
+    expect(o.tail[3]).toBeCloseTo(GLOW_LIGHT * share, 6)
+    expect(o.look[3]).toBeCloseTo(glowRadius(0.5 / 16) * share, 6)
+    // The same body at the closest zoom is its flock, whole.
+    expect(new SpriteField().fill(frameOf([{ s, at: [0.5, 0.5, 0.5], rho: 0.5 }]), view({ eye: [0, 0, 3] }), 0, 0, MOVING, o)).toBe(5)
+    expect(o.tail[3]).toBe(1)
   })
 
   it('nothing past the zoom where even a legend is under a quarter of the view', () => {
@@ -302,9 +529,9 @@ describe('drawing the buffer', () => {
     expect(composite.material).toBe(rig.composite)
     expect(rig.drawnFor).toBe(cam)
     expect((rig.lights.uniforms.uFog.value as Vector2).toArray()).toEqual([30, 90])
-    // A light's halo is never wider than 1.8% of the buffer's size, however near the camera it comes.
+    // Past 1.8% of the buffer's size a light's halo grows slower (softSize): the knee, in the buffer's pixels.
     expect(rig.lights.uniforms.uHalfHeight.value).toBe(422)
-    expect(rig.lights.uniforms.uMaxPx.value).toBeCloseTo(0.018 * Math.sqrt(390 * 844), 6)
+    expect(rig.lights.uniforms.uKneePx.value).toBeCloseTo(0.018 * Math.sqrt(390 * 844), 6)
     // The same size again makes no new buffer.
     const target = rig.target
     drawSpriteBuffer(rig, g as never, cam, lights, composite, 12, null)

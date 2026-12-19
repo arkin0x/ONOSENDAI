@@ -49,6 +49,7 @@ import { useSurveyHold } from './surveyHold'
 import { ItemThumb } from '../hud/ItemThumb'
 import { CardSpin } from '../scene/CardSpin'
 import { Stacked, useModalStack } from '../hud/modalStack'
+import { useFreshPress } from '../hooks/usePressGuard'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 
 /** How near (gibsons) prizes count as here, for the strip and TAKE ALL. */
@@ -158,6 +159,9 @@ export function PrizeCard(): JSX.Element | null {
   const toy = useBlueprints((s) => s.toys.find((t) => t.rowKey === key) ?? null)
   const close = (): void => usePrizePick.getState().select(null)
   useModalStack(!!toy, close)
+  // PLACE and SMASH open it on their pointerdown with a toy at the cross (scene/TerrainLayer.tsx, lib/blueprint/smashRun.ts):
+  // that finger's lift never takes the prize (hooks/usePressGuard.ts useFreshPress; owner, 2026-12-19).
+  useFreshPress('.prize-card', !!toy)
   // The Quarry Charge's model is read on first use: drawn once it is in (quarryModel.ts).
   const quarry = useQuarryModel(!!toy && isQuarryPrize(toy.prize))
   // The Swarm Pod's Hex Hive the same way (podModel.ts).

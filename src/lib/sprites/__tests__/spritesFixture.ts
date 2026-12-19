@@ -2,7 +2,7 @@
  * spritesFixture.ts: what the sprites tests share.
  *
  * The DECK-0011 vectors, copied from the cyberspace spec (decks/sprites-vectors.json
- * of draft PR #145, commit 6ae89b9, written by decks/sprites-reference.py),
+ * of draft PR #145, commit 02bb414, written by decks/sprites-reference.py),
  * and the real Bitcoin blocks 970,400 to 970,619 they were written from: the
  * hashes and header times of DECK-0008's vectors, as sno-core vendors them
  * (the same blocks, byte for byte, as the spec's decks/seeds-vectors.json).

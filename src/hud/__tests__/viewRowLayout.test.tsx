@@ -359,10 +359,10 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
   }
 
   // NUDGE open (owner, 2026-12-11): the fly buttons for W and S go from the row, which W and S no longer fly, and nothing
-  // else on it moves; the pad stands over NUDGE with its four swapped ("A little swap"): up (R), FAR (W), down (F) over
-  // left, NEAR (S), right, each with its icon and its key.
+  // else on it moves; the pad stands over NUDGE, 3 by 2 (owner, 2026-12-19, #1263's swap undone): FAR (W), up (R), NEAR (S)
+  // over left, down (F), right, each with its icon and its key.
   for (const [name, w, h] of [['1440 desktop', 1440, 900], ['1024 desktop', 1024, 768], ['1920 desktop', 1920, 1080]] as Array<[string, number, number]>) {
-    it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad swapped, its keys on it`, async () => {
+    it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad 3 by 2, its keys on it`, async () => {
       const shut = await measure(w, h, false, false)
       const open = await measure(w, h, false, false, nudgeMarkup)
       const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
@@ -382,23 +382,23 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const tab = await ctx.newPage()
       await tab.route('**/*', (r) => r.abort())
       await tab.setContent(page(nudgeMarkup, false))
-      const keys = await tab.evaluate(() => Object.fromEntries(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => {
+      const keys = await tab.evaluate(() => Object.fromEntries(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => {
         const e = document.querySelector(`.touchpad.is-open .touchpad__key--${c}`)!
         const r = e.getBoundingClientRect()
         return [c, { x: Math.round(r.left), y: Math.round(r.top), svg: !!e.querySelector('svg'), text: (e.firstChild?.textContent ?? ''), key: e.querySelector('.touchpad__keyhint')?.textContent ?? '' }]
       })))
       await ctx.close()
-      // Top row up, FAR, down; under it left, NEAR, right; columns shared.
-      expect(keys.up.y).toBe(keys.away.y)
-      expect(keys.away.y).toBe(keys.down.y)
-      expect(keys.left.y).toBe(keys.toward.y)
-      expect(keys.toward.y).toBe(keys.right.y)
-      expect(keys.left.y).toBeGreaterThan(keys.up.y)
-      expect(keys.up.x).toBe(keys.left.x)
-      expect(keys.away.x).toBe(keys.toward.x)
-      expect(keys.down.x).toBe(keys.right.x)
-      expect(keys.up.x).toBeLessThan(keys.away.x)
-      expect(keys.away.x).toBeLessThan(keys.down.x)
+      // Top row FAR, up, NEAR; under it left, down, right; columns shared.
+      expect(keys.away.y).toBe(keys.up.y)
+      expect(keys.up.y).toBe(keys.toward.y)
+      expect(keys.left.y).toBe(keys.down.y)
+      expect(keys.down.y).toBe(keys.right.y)
+      expect(keys.left.y).toBeGreaterThan(keys.away.y)
+      expect(keys.away.x).toBe(keys.left.x)
+      expect(keys.up.x).toBe(keys.down.x)
+      expect(keys.toward.x).toBe(keys.right.x)
+      expect(keys.away.x).toBeLessThan(keys.up.x)
+      expect(keys.up.x).toBeLessThan(keys.toward.x)
       expect(keys.up).toMatchObject({ svg: false, text: '▲', key: 'R' })
       expect(keys.away).toMatchObject({ svg: true, key: 'W' })
       expect(keys.down).toMatchObject({ svg: false, text: '▼', key: 'F' })
@@ -511,7 +511,7 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
         expect(b.r - b.l, 'a step key wide').toBeGreaterThanOrEqual(36)
         expect(b.b - b.t, 'a step key tall').toBeGreaterThanOrEqual(36)
       }
-      expect(cards!.moves.map((m) => m.name)).toEqual(['up', 'away', 'down', 'left', 'toward', 'right'].map((c) => `arrow ${c}`))
+      expect(cards!.moves.map((m) => m.name)).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'].map((c) => `arrow ${c}`))
       for (const m of cards!.moves) {
         expect(m.inCard, `${m.name} inside its card`).toBe(true)
         expect(m.r - m.l, `${m.name} wide`).toBeGreaterThanOrEqual(36)

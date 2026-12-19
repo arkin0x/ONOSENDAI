@@ -539,9 +539,9 @@ export function TouchControls(): JSX.Element {
   // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, R, F and C fly the camera (with NUDGE
   // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
   // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down (C down too), and W and S FAR and NEAR
-  // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, and the four swap places (styles.css
-  // .touchpad--swap; owner, 2026-12-11: "A little swap"). The tour's BUILD and SCAN, and /demo, keep the letters, which
-  // still step the cursor there, and R and F on FAR and NEAR.
+  // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, each in its own place: FAR, up, NEAR over
+  // left, down, right (owner, 2026-12-19, #1263's swap undone). The tour's BUILD and SCAN, and /demo, keep the letters,
+  // which still step the cursor there, and R and F on FAR and NEAR.
   const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
   // The six arrows are the MOVE card's too (hud/cursorMoves.tsx): one list, one step (store/cursorStep.ts stepCursor).
@@ -842,7 +842,7 @@ export function TouchControls(): JSX.Element {
 
   return (
     <>
-      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${arrowKeys && !walking ? ' touchpad--swap' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
+      <div ref={padRef} className={`touchpad touchpad--mode-${mode}${terrainOn ? ' touchpad--terrain' : ''}${atHead ? '' : ' touchpad--scale'}${viewDock ? ` touchpad--nudge${nudgeOpen && nudgeShown ? ' is-open' : ''}` : ''}`} role="group" aria-label={walking ? 'Walk' : 'Move cursor and change scale'}>
         {/* The purple cube: the scale key taken to its end, 2^84, in one press.
             It changes the scale and nothing else, so whatever you are looking
             at stays what you are looking at, only seen from the top of the

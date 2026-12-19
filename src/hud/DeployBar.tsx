@@ -143,8 +143,7 @@ import { DockBag, usePlacingLayout } from '../terrain/TerrainDock'
 import { PersonEllipse } from './ui/PersonEllipse'
 import { canStepCursor, stepCursor } from '../store/cursorStep'
 import type { MoveName } from '../lib/moves'
-import { cursorMoveKeys, swappedMoveKeys, type CursorMoveKey } from './cursorMoves'
-import { MAIN_VIEW_MODES, useEffectiveModes } from '../store/modeOrder'
+import { cursorMoveKeys, type CursorMoveKey } from './cursorMoves'
 import { Key } from '../terrain/TerrainKey'
 import { useWorkshop } from '../store/useWorkshop'
 import { ItemIcon } from './ItemIcon'
@@ -565,8 +564,6 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // The main button, for Ctrl+Enter (pressMain); none while HOSAKA's ask has its row.
   const mainRef = useRef<HTMLButtonElement | null>(null)
   const pending = useShards((s) => s.pending)
-  // Past the tour (only MAIN and VIEW): the MOVE card's arrows stand in NUDGE's swapped places (moveCard, below).
-  const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const shard = useShards((s) => (s.pending?.type === 'shard' ? s.pendingShard() : null))
   // EDIT: a shard you hid, being moved. Its old region (a string, so the bar
   // re-renders only when it changes) says whether the move leaves its bag,
@@ -1033,9 +1030,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
   // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
   // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
-  // Past the tour in NUDGE's swapped places (owner, 2026-12-11: up, FAR, down over left, NEAR, right), so the two pads match.
-  const sixKeys = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
-  const moves = pastTour ? swappedMoveKeys(sixKeys) : sixKeys
+  // In NUDGE's places, so the two pads match: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone).
+  const moves = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
   // E zooms in VIEW, except in the one placing layout (or from the hotbar), where it presses HIDE (usePlaceKey, above);
   // and not with the cards' NUDGE pad open, which prints it there.
   const zoomInKey = !overMain && !viewPlaceKey && !padKeys

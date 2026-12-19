@@ -104,28 +104,28 @@ export const LADDER_RUNGS: readonly LadderRung[] = withArt([
     trigger: { kind: 'any', of: [{ kind: 'stat', stat: 'mined', min: 1 }, { kind: 'stat', stat: 'collected', min: 1 }] },
     reward: { card: QUARRY_CARD_ID },
   },
-  { id: 'quarry-charge', title: 'QUARRY CHARGE', goal: 'Compile the Quarry Charge blueprint.', trigger: { kind: 'crafted', item: 'charge' } },
+  { id: 'quarry-charge', title: 'QUARRY CHARGE', goal: 'Compile the Quarry Charge blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'charge' } },
   { id: 'charge-placed', title: 'FIRST BLAST', goal: 'Place a Quarry Charge.', trigger: { kind: 'stat', stat: 'charges', min: 1 } },
   { id: 'glowcore', title: 'GLOWCORE', goal: 'Find a Glowcore.', trigger: { kind: 'held', block: GLOWCORE } },
-  { id: 'compiler', title: 'COMPILER', goal: 'Compile the Compiler blueprint.', trigger: { kind: 'crafted', item: 'compiler' } },
+  { id: 'compiler', title: 'COMPILER', goal: 'Compile the Compiler blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'compiler' } },
   { id: 'auroric', title: 'AURORIC', goal: 'Find an Auroric.', trigger: { kind: 'held', block: AURORIC } },
-  { id: 'aurora', title: 'AURORA', goal: 'Compile the Aurora blueprint.', trigger: { kind: 'crafted', item: 'aurora' } },
+  { id: 'aurora', title: 'AURORA', goal: 'Compile the Aurora blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'aurora' } },
   { id: 'aurora-placed', title: 'NEW SKY', goal: 'Place an Aurora.', trigger: { kind: 'placed', what: 'aurora' } },
   // The flare questline (owner, 2026-12-19): make a Beacon Flare, then light it.
-  { id: 'flare', title: 'FLARE', goal: 'Compile the Beacon Flare blueprint.', trigger: { kind: 'crafted', item: 'flare' } },
+  { id: 'flare', title: 'FLARE', goal: 'Compile the Beacon Flare blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'flare' } },
   { id: 'flare-lit', title: 'FLARE LIT', goal: 'Place a Beacon Flare and let it go off.', trigger: { kind: 'placed', what: 'flare' } },
   { id: 'singularity', title: 'SINGULARITY', goal: 'Find a Singularity core.', trigger: { kind: 'held', block: SINGULARITY_CORE } },
   { id: 'gravity-well', title: 'GRAVITY WELL', goal: 'Place a gravity well.', trigger: { kind: 'placed', what: 'well' } },
   { id: 'chronite', title: 'CHRONITE', goal: 'Find a Chronite.', trigger: { kind: 'held', block: CHRONITE } },
   {
-    id: 'swarm-pod', title: 'SWARM POD', goal: 'Compile the Swarm Pod blueprint.',
+    id: 'swarm-pod', title: 'SWARM POD', goal: 'Compile the Swarm Pod blueprint by building its block pattern and smashing it.',
     trigger: { kind: 'crafted', item: 'swarm_pod' },
     reward: { card: MISSILE_CARD_ID },
   },
-  { id: 'missiles', title: 'MISSILES', goal: 'Compile the Missile blueprint.', trigger: { kind: 'crafted', item: 'missile' } },
+  { id: 'missiles', title: 'MISSILES', goal: 'Compile the Missile blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'missile' } },
   { id: 'first-launch', title: 'FIRST LAUNCH', goal: 'Fire a missile from the Swarm Pod.', trigger: { kind: 'stat', stat: 'missiles', min: 1 } },
   // The battery's own craft, not its 400 missiles (store/craftMarks.ts): no reward (its blueprint comes with the Missile's).
-  { id: 'missile-battery', title: 'MISSILE BATTERY', goal: 'Compile the Missile Battery blueprint.', trigger: { kind: 'crafted', item: 'missile_battery' } },
+  { id: 'missile-battery', title: 'MISSILE BATTERY', goal: 'Compile the Missile Battery blueprint by building its block pattern and smashing it.', trigger: { kind: 'crafted', item: 'missile_battery' } },
   // The builder's goals (owner, 2026-12-19: "new goals: create a shard in the workshop (something with at least a few
   // verts; place a shard in cyberspace; forge an item and put it somewhere; seal a room to that item; build something in
   // that room"). No rewards. Read from the workshop's mark and your deployments (lib/ladder/worldFacts.ts).

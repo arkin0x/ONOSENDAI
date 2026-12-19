@@ -4,12 +4,12 @@
  * built it. While the ladder runs, an edit that grows a workshop shard into a real shape (grewIntoShape: one already in
  * the list, SHAPE_MIN_POINTS distinct points now and fewer before) marks `shard` for the identity on screen
  * (store/craftMarks.ts), once, with its first time. An import, a paste or a copy adds a shard new to the list and marks
- * nothing. Device-local; nothing is published.
+ * nothing; a kit import's UPDATE or OVERWRITE of one in the list marks nothing either (worldFacts.ts grewIntoShape). Device-local; nothing is published.
  */
 
 import { useWorkshop } from './useWorkshop'
 import { useCyberspace } from './useCyberspace'
-import { noteCraft } from './craftMarks'
+import { craftMarks, noteCraft } from './craftMarks'
 import { SHARD_MARK, grewIntoShape } from '../lib/ladder/worldFacts'
 
 let watching: (() => void) | null = null
@@ -20,7 +20,9 @@ export function watchShardMaking(): () => void {
   const stop = useWorkshop.subscribe((s, p) => {
     if (s.shards === p.shards) return
     const me = useCyberspace.getState().identity.pubkey
-    if (me && grewIntoShape(p.shards, s.shards)) noteCraft(me, SHARD_MARK)
+    // Marked once, kept: nothing more to look at on any later edit.
+    if (!me || craftMarks(me)[SHARD_MARK] !== undefined) return
+    if (grewIntoShape(p.shards, s.shards)) noteCraft(me, SHARD_MARK)
   })
   watching = () => { stop(); watching = null }
   return watching

@@ -14,7 +14,8 @@ import type { BadgeArt } from './rungs'
 /** How a locked badge looks: 'dim', its own picture greyed at half light (option B), or 'padlock', locked.svg (option A). */
 export const LOCKED_LOOK: 'dim' | 'padlock' = 'dim'
 
-const URLS = import.meta.glob<string>('../../assets/badges/*.svg', { eager: true, query: '?url', import: 'default' })
+// Files of their own, never inlined into the main bundle as data URIs (`no-inline`): the 24 load only when drawn.
+const URLS = import.meta.glob<string>('../../assets/badges/*.svg', { eager: true, query: '?url&no-inline', import: 'default' })
 
 /** A pictogram's URL by its file's name (a rung id, or `locked`), or null when there is none. */
 export function badgeArtUrl(name: string): string | null {

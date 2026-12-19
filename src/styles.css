@@ -1032,21 +1032,21 @@ body {
   --fold-ease-in: cubic-bezier(0.16, 1, 0.3, 1);
   --fold-glide: cubic-bezier(0.65, 0, 0.35, 1);
 }
-.instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-.instruments--arriving .instruments__group:not(.instruments__group--return) > * {
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   translate: calc(-100% - var(--instruments-x) - var(--hud-shift-l, 0px) - 24px) 0;
   opacity: 0;
 }
 /* Nothing on a chip on its way out or in takes a tap, its own buttons included. */
-.instruments--leaving .instruments__group:not(.instruments__group--return) *,
-.instruments--arriving .instruments__group:not(.instruments__group--return) * { pointer-events: none !important; }
-.instruments--leaving .instruments__group:not(.instruments__group--return) > * {
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return), .foldrow > .nextchip-wrap) *,
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return), .foldrow > .nextchip-wrap) * { pointer-events: none !important; }
+.instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   transition:
     translate var(--fold-slide) var(--fold-ease-out) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-in calc(var(--chip-i, 0) * var(--fold-step));
 }
-.instruments--arriving .instruments__group:not(.instruments__group--return) > * { transition: none; }
-.instruments--entering .instruments__group:not(.instruments__group--return) > * {
+.instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { transition: none; }
+.instruments--entering :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) {
   transition:
     translate var(--fold-slide) var(--fold-ease-in) calc(var(--chip-i, 0) * var(--fold-step)),
     opacity var(--fold-slide) ease-out calc(var(--chip-i, 0) * var(--fold-step));
@@ -1080,7 +1080,7 @@ body {
 /* A finger's 44 by 44 to tap, the plate drawn its own size: 7px over it, in the stack's 8px gap, the rest under it. */
 .chipfold::after { content: ''; position: absolute; inset: -7px -2px -11px; }
 .instruments--leaving .chipfold,
-.instruments--arriving .chipfold { translate: 0 var(--fold-dy, 0px); }
+.instruments--arriving .chipfold { translate: var(--fold-dx, 0px) var(--fold-dy, 0px); }
 .instruments--leaving .chipfold { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
@@ -1160,10 +1160,10 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   /* A fade instead of the slide and the glide. */
-  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-  .instruments--arriving .instruments__group:not(.instruments__group--return) > * { translate: none; }
-  .instruments--leaving .instruments__group:not(.instruments__group--return) > *,
-  .instruments--entering .instruments__group:not(.instruments__group--return) > * { transition: opacity 180ms ease; }
+  .instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+  .instruments--arriving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { translate: none; }
+  .instruments--leaving :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap),
+  .instruments--entering :is(.instruments__group:not(.instruments__group--return) > *, .foldrow > .nextchip-wrap) { transition: opacity 180ms ease; }
   /* The working bars jump to their place, no glide. */
   .instruments--leaving .instruments__group--return > *,
   .instruments--arriving .instruments__group--return > * { translate: none; }
@@ -21128,14 +21128,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    onto the stick's resting ring, which keeps its place. The arrow keeps its line under the stack, just right of the
    ring's column. Folded, it is alone at the top and stays in the corner. */
 @media (max-height: 520px) {
-  .app:has(.terrainview) .instruments > .chipfold:not(.chipfold--out) {
+  .app:has(.terrainview) .instruments > :is(.chipfold, .foldrow:has(> .chipfold)):not(.chipfold--out, :has(> .chipfold--out)) {
     margin-left: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
   }
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .shardoffer-line,
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .blockchip-line,
-  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out)) > .bpunlock-line {
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
     margin-left: var(--offer-indent);
   }
@@ -22380,11 +22380,15 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .instruments:has(.flarelist) { visibility: hidden; }
 /* The Aurora list (hud/AuroraChip.tsx) the same way. */
 .instruments:has(.auroralist) { visibility: hidden; }
+/* NEXT's goal card (hud/NextChip.tsx) the same way: the arrow beside it and the NEW BLUEPRINT line under it hidden too,
+   so the card never lies over a notice or a line. */
+.instruments:has(.nextcard) { visibility: hidden; }
 .instruments:has(.explorer__chiprow ~ .explorer__body) :is(.explorer__toggle--compact, .explorer__chiprow ~ .explorer__body),
 .instruments:has(.presence--drop) :is(.statchip--presence, .presence--drop),
 .instruments:has(.nowplaying__drop) :is(.statchip--audio, .nowplaying__drop),
 .instruments:has(.flarelist) :is(.statchip--flare, .flarelist),
 .instruments:has(.auroralist) :is(.statchip--aurora, .auroralist),
+.instruments:has(.nextcard) :is(.nextchip-wrap, .nextchip, .nextcard),
 .instruments:has(.livechip__drop) :is(.statchip--live, .livechip__drop),
 .instruments:has(.hudnotices__rest) .hudnotices,
 .instruments:has(.linescrub .explorer__body) .linescrub,
@@ -22827,54 +22831,77 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
 
-/* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "a small "NEXT" chip with a blue dot"): one
- * 44px line like every chip in the stack, the house chamfer in cyan, a blue dot and the word NEXT in white, nothing
- * else. One fixed size: the word's box is four glyphs wide and one line high, so its decode moves nothing (owner rule: no
- * layout jumps). The decode flares the line white once; it eases back. Open, it stays lit while its card is up. */
-.nextchip-wrap { position: relative; display: flex; pointer-events: none; }
+/* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
+ * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text
+ * in size, color, etc. the blue dot should be on the top right like the fold chip's dot when something is active").
+ * The fold row (App.tsx): NEXT, then the arrow, the status row's 6px gap between. NEXT is the arrow's plate (.chipfold,
+ * .chipfold__plate: 26px, a 6px chamfer, the HUD plate's line and glass, the same hover, press and focus), the word in
+ * the CHAIN chip's letters (.explorer__toggle--compact: 9px mono, line-height 1, 0.16em, white, the dark edge; the
+ * weight a button's own, as CHAIN's), and the arrow's pip (.chipfold__pip) in the house cyan on its top right. The
+ * word's box is four glyphs wide, so its decode moves nothing; the line flares white once and eases back. Stood aside
+ * (BUILD, region mode, a game) it keeps its room unseen, so the arrow never moves for them. */
+.foldrow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+}
+.nextchip-wrap { position: relative; display: flex; flex: none; pointer-events: none; }
+.nextchip-wrap.is-away { visibility: hidden; }
 .nextchip {
-  pointer-events: auto;
-  display: inline-flex;
+  position: relative;
+  flex: none;
+  display: flex;
   align-items: center;
-  gap: 9px;
   box-sizing: border-box;
-  height: var(--row-h, 44px);
-  padding: 0 14px 0 13px;
+  height: 26px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  background: none;
   font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
+  font-size: 9px;
+  line-height: 1;
+  letter-spacing: 0.16em;
   color: #fff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
-  background: linear-gradient(100deg, rgba(0, 229, 255, 0.12), rgba(0, 229, 255, 0) 70%), var(--hudplate-fill);
-  backdrop-filter: blur(8px);
-  --chamfer: var(--hudplate-chamfer);
-  --border-c: rgba(0, 229, 255, 0.5);
+  white-space: nowrap;
   cursor: pointer;
-  transition: --border-c 700ms ease-out;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
-.nextchip:hover, .nextchip.is-open { --border-c: rgba(0, 229, 255, 0.9); }
-.nextchip:active { background: var(--hudplate-press); }
-.nextchip:focus-visible { outline: none; --border-w: 2px; --border-c: #fff; }
-.nextchip.is-decoding { --border-c: #fff; transition: none; }
-.nextchip__dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent, #00e5ff);
-  box-shadow: 0 0 0 2px rgba(0, 229, 255, 0.18), 0 0 8px rgba(0, 229, 255, 0.85);
+/* A finger's 44 to tap, as the arrow's: 7px over the plate, 11px under it, 2px either side (the row's gap is 6px). */
+.nextchip::after { content: ''; position: absolute; inset: -7px -2px -11px; }
+.nextchip__plate { position: absolute; inset: 0; --chamfer: 6px; transition: --border-c 700ms ease-out; }
+.nextchip.is-open .nextchip__plate { --border-c: var(--accent, #00e5ff); }
+.nextchip.is-decoding .nextchip__plate { --border-c: #fff; transition: none; }
+.nextchip:active .nextchip__plate { --fill: var(--hudplate-press); }
+.nextchip:focus-visible { outline: none; }
+.nextchip:focus-visible .nextchip__plate { --border-w: 2px; --border-c: #fff; }
+@media (hover: hover) and (pointer: fine) {
+  .nextchip:hover .nextchip__plate { --border-c: var(--accent, #00e5ff); }
 }
 .nextchip__word {
+  position: relative;
   display: block;
-  width: calc(4 * (1ch + 0.18em));
-  height: 16px;
-  line-height: 16px;
+  width: calc(4 * (1ch + 0.16em));
   overflow: hidden;
-  white-space: nowrap;
   text-align: left;
 }
-@media (prefers-reduced-motion: reduce) { .nextchip { transition: none; } }
+.nextchip__pip {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  rotate: 45deg;
+  background: var(--accent, #00e5ff);
+  box-shadow: 0 0 6px var(--accent, #00e5ff), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+/* Its card open, the rest of the stack is out of sight: "One chip open" above. */
+@media (prefers-reduced-motion: reduce) { .nextchip__plate { transition: none; } }
 
 /* The NEXT card (hud/NextChip.tsx GoalCard): laid over what is under the chip (.hudpanel, as XOR BITS' grid), never
  * pushing it. The badge's medal on the left at the card size, the name on the title line with the shared ✕, the

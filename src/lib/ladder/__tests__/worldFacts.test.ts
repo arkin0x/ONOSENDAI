@@ -22,6 +22,9 @@ describe('a real shape', () => {
     expect(distinctPoints({ vertices: [...pts(7), ...pts(7)] })).toBe(7)
     expect(distinctPoints({ vertices: [{ p: [0, 0, 0], c: [0, 0, 0] }, { p: [0, 0, 0], t: [60, 0, 0], c: [0, 0, 0] }] })).toBe(2)
     expect(distinctPoints(null)).toBe(0)
+    // Counted no further than asked: a big shard is not walked to its end.
+    expect(distinctPoints({ vertices: pts(500) }, SHAPE_MIN_POINTS)).toBe(SHAPE_MIN_POINTS)
+    expect(distinctPoints({ vertices: pts(500) })).toBe(500)
   })
   it('grewIntoShape: an edit of a shard in the list past the line; never a shard new to the list, nor one already past it', () => {
     const a = shard('a', 4)
@@ -31,6 +34,17 @@ describe('a real shape', () => {
     expect(grewIntoShape([a], [shard('a', 7)])).toBe(false)
     const same = [a]
     expect(grewIntoShape(same, same)).toBe(false)
+  })
+  it('grewIntoShape: a kit import\'s UPDATE or OVERWRITE of a shard in the list (the same id, a new import mark) is not making one', () => {
+    const mark = (from: string, at: number) => ({ lastImport: { from, local: 'l' + from, core: 'c' + from, at } })
+    // Never imported before, now updated from a kit.
+    expect(grewIntoShape([shard('a', 2)], [{ ...shard('a', 40), ...mark('kit', 2) }])).toBe(false)
+    // Imported before, updated again from a newer kit.
+    expect(grewIntoShape([{ ...shard('a', 2), ...mark('kit1', 1) }], [{ ...shard('a', 40), ...mark('kit2', 2) }])).toBe(false)
+    // The same import mark carried through an edit of yours: an edit, counted.
+    const m = mark('kit', 1)
+    expect(grewIntoShape([{ ...shard('a', 2), ...m }], [{ ...shard('a', 8), ...m }])).toBe(true)
+    expect(grewIntoShape([{ ...shard('a', 2), ...mark('kit', 1) }], [{ ...shard('a', 8), ...mark('kit', 1) }])).toBe(true)
   })
 })
 
@@ -61,9 +75,15 @@ describe('worldFacts', () => {
     expect(worldFacts(ME, [row({ type: 'chest', chest: { lockPubkey: ITEM } })], [held]).placed.has('room')).toBe(false)
     expect(worldFacts(ME, [row({ type: 'chest', chest: { lockPubkey: THEM, door: 3 } })], [held]).placed.has('room')).toBe(false)
   })
-  it('BUILD IN A ROOM: one of your shards in a room behind one of your doors', () => {
+  it('BUILD IN A ROOM: one of your shards in your sealed room, a door of yours locked to an item you forged', () => {
     const door = row({ eventId: 'door1', type: 'chest', chest: { lockPubkey: ITEM, door: 3 } })
-    expect(worldFacts(ME, [door, row({ room: { doorId: 'door1' } })], []).placed.has('in-room')).toBe(true)
+    const key = row({ type: 'key', key: { itemPubkey: ITEM } })
+    expect(worldFacts(ME, [key, door, row({ room: { doorId: 'door1' } })], []).placed.has('in-room')).toBe(true)
+    // Held in ITEMS as forged by you serves as well.
+    const held: HeldRow = { owner: ME, author: ME, verified: true, source: 'forged', key: { itemPubkey: ITEM } }
+    expect(worldFacts(ME, [door, row({ room: { doorId: 'door1' } })], [held]).placed.has('in-room')).toBe(true)
+    // A door of yours locked to an item you did not forge is not your sealed room.
+    expect(worldFacts(ME, [door, row({ room: { doorId: 'door1' } })], []).placed.has('in-room')).toBe(false)
     expect(worldFacts(ME, [door, row({ room: { doorId: 'other' } })], []).placed.has('in-room')).toBe(false)
     expect(worldFacts(ME, [door, row({ type: 'message', room: { doorId: 'door1' } })], []).placed.has('in-room')).toBe(false)
     expect(worldFacts(ME, [row({ room: { doorId: 'door1' } })], []).placed.has('in-room')).toBe(false)

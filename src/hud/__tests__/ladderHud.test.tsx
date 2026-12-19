@@ -7,6 +7,8 @@
  * blueprint by name; a rung's art, when it has one, is its picture.
  */
 
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { NEXT_WORD, NextChip, openBadges } from '../NextChip'
@@ -56,7 +58,9 @@ describe('the NEXT chip', () => {
     const m = await show(<NextChip />)
     const chip = chipOf(m)!
     expect(textOf(withClass(m, 'nextchip__word')[0])).toBe(NEXT_WORD)
-    expect(withClass(m, 'nextchip__dot')).toHaveLength(1)
+    // The blue diamond on its top right corner, where the fold arrow carries its amber one; the arrow's plate under it.
+    expect(withClass(m, 'nextchip__pip')).toHaveLength(1)
+    expect(withClass(m, 'nextchip__plate')[0].props.className).toBe('nextchip__plate hudplate chamfered')
     // On screen the chip says only NEXT: the goal's name is in its accessible name, the screen reader's line is empty.
     expect(textOf(chip)).toBe('NEXT')
     expect(m.says('QUARRY CHARGE')).toBe(false)
@@ -73,21 +77,31 @@ describe('the NEXT chip', () => {
     await settled()
     expect(textOf(chipOf(m)!)).toBe(first)
   })
-  it('stands aside in the tutorial, the /demo tour and BUILD', async () => {
+  it('stands aside in the tutorial, the /demo tour and BUILD, unseen but keeping its room, so the arrow never moves', async () => {
     at({})
     const m = await show(<NextChip />)
-    expect(withClass(m, 'nextchip')).toHaveLength(1)
+    const wrap = (): Host => withClass(m, 'nextchip-wrap')[0]
+    expect(wrap().props.className).toBe('nextchip-wrap')
     for (const [on, off] of [
       [() => useTutorial.setState({ active: true }), () => useTutorial.setState({ active: false })],
       [() => useDemo.setState({ active: true }), () => useDemo.setState({ active: false })],
       [() => useBuilder.setState({ active: true }), () => useBuilder.setState({ active: false })],
     ] as const) {
+      await tapChip(m)
+      expect(withClass(m, 'nextcard')).toHaveLength(1)
       on()
       await new Promise((r) => setTimeout(r, 5))
-      expect(withClass(m, 'nextchip')).toHaveLength(0)
+      // Still laid out (the same chip, its room kept), but hidden (styles.css .is-away), out of the tab order and the
+      // screen reader's reach, and its card closed.
+      expect(withClass(m, 'nextchip')).toHaveLength(1)
+      expect(String(wrap().props.className)).toContain('is-away')
+      expect(wrap().props['aria-hidden']).toBe(true)
+      expect(chipOf(m)!.props.tabIndex).toBe(-1)
+      expect(withClass(m, 'nextcard')).toHaveLength(0)
       off()
       await new Promise((r) => setTimeout(r, 5))
-      expect(withClass(m, 'nextchip')).toHaveLength(1)
+      expect(wrap().props.className).toBe('nextchip-wrap')
+      expect(chipOf(m)!.props.tabIndex).toBeUndefined()
     }
   })
   it('a rung earned on screen: the word decodes, same length all the way, then rests on NEXT', async () => {
@@ -125,7 +139,7 @@ describe('the NEXT card', () => {
     // The goal's pictogram, at the card's size.
     expect(m.all().filter((h) => h.type === 'img').map((h) => h.props.width)).toEqual([64])
     expect(textOf(withClass(m, 'nextcard__name')[0])).toBe('QUARRY CHARGE')
-    expect(textOf(withClass(m, 'nextcard__goal')[0])).toBe('Compile the Quarry Charge blueprint.')
+    expect(textOf(withClass(m, 'nextcard__goal')[0])).toBe('Compile the Quarry Charge blueprint by building its block pattern and smashing it.')
     expect(m.buttons('OPEN BADGES')).toHaveLength(1)
     // The shared ✕ on its title line.
     expect(withClass(m, 'modal-close')).toHaveLength(1)
@@ -305,5 +319,46 @@ describe('a badge\'s picture (the art slot)', () => {
     expect(drawn).toContain(64)
     // The padlock badge (option A) ships too, one constant away.
     expect(badgeArtUrl('locked')).toBeTruthy()
+  })
+})
+
+describe('NEXT on the fold arrow\'s row (owner, 2026-12-19: "same size vertically as the fold chip ... sit left of the fold chip ... match the CHAIN text")', () => {
+  const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
+  const APP = readFileSync(fileURLToPath(new URL('../../App.tsx', import.meta.url)), 'utf8')
+  /** One rule's declarations, by its exact selector, as a map. */
+  const rule = (sel: string): Record<string, string> => {
+    const at = CSS.indexOf(`\n${sel} {`)
+    expect(at, sel).toBeGreaterThanOrEqual(0)
+    const body = CSS.slice(CSS.indexOf('{', at) + 1, CSS.indexOf('}', at))
+    return Object.fromEntries(body.split(';').map((d) => d.replace(/\/\*[\s\S]*?\*\//g, '').trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]))
+  }
+  it('is rendered left of the arrow, on one row, and folds away with the chips', () => {
+    const row = APP.slice(APP.indexOf('<div className="foldrow">'))
+    expect(row.indexOf('<NextChip />')).toBeGreaterThan(0)
+    expect(row.indexOf('<NextChip />')).toBeLessThan(row.indexOf('<ChipFold '))
+    expect(row.slice(0, row.indexOf('<NextChip />'))).toContain("chipPhase !== 'hidden'")
+    // Not under the status row any more.
+    expect(APP.match(/<NextChip \/>/g)).toHaveLength(1)
+  })
+  it('is the arrow\'s height and chamfer, and its words are the CHAIN chip\'s', () => {
+    const next = rule('.nextchip')
+    const fold = rule('.chipfold')
+    const chain = rule('.explorer__toggle--compact')
+    expect(next.height).toBe(fold['--cf-h'])
+    expect(rule('.nextchip__plate')['--chamfer']).toBe(rule('.chipfold__plate')['--chamfer'])
+    for (const k of ['font-family', 'font-size', 'line-height', 'letter-spacing', 'color', 'text-shadow']) expect(next[k], k).toBe(chain[k])
+    expect(next['font-weight']).toBe(chain['font-weight'])
+  })
+  it('wears the arrow\'s pip on its top right, in cyan', () => {
+    const pip = rule('.nextchip__pip')
+    const fold = rule('.chipfold__pip')
+    for (const k of ['position', 'top', 'right', 'width', 'height', 'rotate', 'pointer-events']) expect(pip[k], k).toBe(fold[k])
+    expect(pip.background).toContain('--accent')
+  })
+  it('with its card open, every other chip, the arrow and the lines under it are out of sight', () => {
+    // The owner's 2026-12-05 rule (styles.css "One chip open"): the stack hidden, the open chip and its card kept.
+    const block = CSS.slice(CSS.indexOf('/* ---------- One chip open'), CSS.indexOf('/* ---------- The CHAIN explorer\'s scrubber'))
+    expect(block).toContain('.instruments:has(.nextcard) { visibility: hidden; }')
+    expect(block).toContain('.instruments:has(.nextcard) :is(.nextchip-wrap, .nextchip, .nextcard),')
   })
 })

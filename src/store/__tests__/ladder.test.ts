@@ -36,6 +36,7 @@ import { useShards, type MyDeployment } from '../useShards'
 import { useInventory } from '../useInventory'
 import { freshShard, useWorkshop } from '../useWorkshop'
 import { watchShardMaking } from '../shardMark'
+import { withImportMark } from '../../lib/importKeep'
 import { SHARD_MARK } from '../../lib/ladder/worldFacts'
 
 const pic = 'data:image/png;base64,iVBORw0KGgo='
@@ -167,6 +168,10 @@ describe('the ladder reads what the client already holds', () => {
       expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
       useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(5) }] })
       expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
+      // A kit import's UPDATE (or OVERWRITE) of it, the same id with a new import mark: not making one.
+      useWorkshop.setState({ shards: [...before, withImportMark({ ...blank, vertices: pts(30) }, 'kit')] })
+      expect(craftMarks(pk)[SHARD_MARK]).toBeUndefined()
+      useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(5) }] })
       useWorkshop.setState({ shards: [...before, { ...blank, vertices: pts(8) }] })
       expect(craftMarks(pk)[SHARD_MARK]).toBeGreaterThan(0)
       expect(gatherFacts(pk).crafted.has(SHARD_MARK)).toBe(true)

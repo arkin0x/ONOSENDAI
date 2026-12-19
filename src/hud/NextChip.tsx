@@ -1,10 +1,15 @@
 /**
- * NextChip.tsx - NEXT: the milestone ladder's goal now, at the top of the top-left chip stack (MILESTONE-LADDER-2026-12-11
+ * NextChip.tsx - NEXT: the milestone ladder's goal now, left of the fold arrow under the top-left chip stack (MILESTONE-LADDER-2026-12-11
  * part 3; the rungs are lib/ladder/rungs.ts, the record store/useLadder.ts).
  *
- * WHAT IT SHOWS (owner, 2026-12-19: "I'd like the chip in the HUD to be a small "NEXT" chip with a blue dot"). A blue
- * dot and the word NEXT, nothing else: no name, no sentence, no count (owner rule: no instruction text in the HUD). One
- * fixed size whatever the goal is, so nothing moves when it changes.
+ * WHAT IT SHOWS (owner, 2026-12-19: "I'd like the chip in the HUD to be a small "NEXT" chip with a blue dot"; then, on
+ * the preview: "i want the next chip to be the same size vertically as the fold chip and I want the next chip to sit left
+ * of the fold chip. the text should match the CHAIN text in size, color, etc. the blue dot should be on the top right like
+ * the fold chip's dot when something is active"). The word NEXT on the fold arrow's plate (its height, its 6px chamfer,
+ * the HUD plate's line and glass), in the CHAIN chip's letters (9px mono, 0.16em, white with the dark edge), and a small
+ * blue diamond on its top right corner where the arrow carries its amber one. Nothing else: no name, no sentence, no
+ * count (owner rule: no instruction text in the HUD). The diamond shows whenever the chip does, since the chip is only
+ * there while a goal is. One fixed size whatever the goal is, so nothing moves when it changes.
  *
  * THE CARD ("Tapping it opens it up into a full goal detail: picture, name, directions, with a small button to "open
  * badges" which takes you to the badges spot"). A tap opens a compact card under the chip, laid over what is under it
@@ -14,16 +19,22 @@
  * opening it closes the CHAIN explorer, NEARBY and the rest, and theirs close it. Only a press that began on the
  * card's button presses it (hud/freshPress.ts), so the tap that opened the card never also opens the Bag.
  *
- * WHERE. Right under the status row, in its group (App.tsx; hud/InstrumentStack.tsx), above the notice line: the
- * stack's first line under the row, which a notice coming or going never moves. It folds away with the row and the other
- * chips under the fold arrow.
+ * WHERE. On the fold arrow's row, left of it (App.tsx .foldrow): the stack's last line but the OPEN, HYPERSPACE and
+ * blueprint lines under the arrow. It folds away with the chips: it slides off the left with them (the last of them)
+ * while the arrow glides up and left into the corner (hud/ChipFold.tsx prepareMove), and comes back the same way. While
+ * the card is open every other chip in the stack is out of sight, as with every panel opened from the stack (styles.css
+ * "One chip open"), so the card never lies over a notice or the NEW BLUEPRINT line under the arrow.
+ *
+ * KEEPS ITS ROOM, unseen, in BUILD, region mode and a game (the times it steps aside most often), so the arrow beside it
+ * never moves as they come and go (owner rule: no layout jumps). Its room goes only when there is no goal (every rung
+ * earned, or no identity yet), and folded.
  *
  * THE MOMENT. A rung earned with the chip on screen: the word decodes (lib/decode.ts decodeText, as KEY FOUND's words
  * resolve), the line flaring once; the chip's size holds. No toast, nothing near the reticle. Under reduced motion the
  * word simply stays. A screen reader hears the badge earned and the next goal.
  *
- * HIDDEN in the tutorial (it keeps the chips its steps name: decision 10 is open), the /demo tour, BUILD, region mode
- * and a game; on TV and in the no-HUD mode the whole stack is. Once every rung is earned it is gone for good.
+ * HIDDEN in the tutorial and the /demo tour (the arrow is not offered there either, so neither is its row), BUILD,
+ * region mode and a game; on TV and in the no-HUD mode the whole stack is. Once every rung is earned it is gone for good.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -107,7 +118,9 @@ export function NextChip(): JSX.Element | null {
   const reduced = useReducedMotion()
   const rungs = ladderRungs()
   const goal = currentRung(rungs, progress)
-  const shown = !!owner && !!goal && !away
+  // A goal to show: the chip keeps its room. Not stood aside: it is seen and takes a tap.
+  const present = !!owner && !!goal
+  const shown = present && !away
   const open = useStatusPanelOpen('next') && shown
   const [frame, setFrame] = useState(0)
   const [heard, setHeard] = useState('')
@@ -145,21 +158,23 @@ export function NextChip(): JSX.Element | null {
     return () => { live = false }
   }, [decode, playing, goal, rungs])
 
-  if (!shown || !goal) return null
+  if (!present || !goal) return null
   const t = playing && decode ? (performance.now() - decode.at) / TEXT_DECODE_MS : 1
   const word = t >= 1 ? NEXT_WORD : decodeText(NEXT_WORD, t, seedOf(goal.id), frame)
   return (
-    <div ref={wrap} className={`nextchip-wrap${open ? ' is-open' : ''}`}>
+    <div ref={wrap} className={`nextchip-wrap${open ? ' is-open' : ''}${shown ? '' : ' is-away'}`} aria-hidden={shown ? undefined : true}>
       <button
         type="button"
-        className={`nextchip chamfered${playing ? ' is-decoding' : ''}${open ? ' is-open' : ''}`}
+        className={`nextchip${playing ? ' is-decoding' : ''}${open ? ' is-open' : ''}`}
         onClick={() => setStatusPanel('next', !open)}
         aria-expanded={open}
+        tabIndex={shown ? undefined : -1}
         title="Next badge"
         aria-label={`Next badge: ${goal.title}`}
       >
-        <span className="nextchip__dot" aria-hidden />
+        <span className="nextchip__plate hudplate chamfered" aria-hidden />
         <span className="nextchip__word" aria-hidden>{word}</span>
+        <span className="nextchip__pip" aria-hidden />
         <span className="sr-only" role="status">{heard}</span>
       </button>
       {open && <GoalCard goal={goal} />}

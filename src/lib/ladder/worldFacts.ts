@@ -9,7 +9,7 @@
  * | `shard` placed | your deployments (store/useShards.ts `mine`, the bag rows encrypted to their places): a shard row whose object you signed. Another's published shard placed by reference does not count |
  * | `item` placed | a key row (FORGE AN ITEM makes a keypair item and hides it at the build cursor) whose item event you signed: forged by you. One found and hidden again keeps its forger's signature and does not count |
  * | `room` sealed | a door row (a chest with a `door` height) locked to an item you forged: one still placed (the key rows above), or one held in ITEMS as forged by you |
- * | `in-room` | a shard row of yours standing in a room (`room.doorId`) whose door is one of your door rows |
+ * | `in-room` | a shard row of yours standing in a room (`room.doorId`) whose door is one of your sealed doors: locked to an item you forged, as `room` |
  *
  * A REAL SHAPE: a fresh shard (store/useWorkshop.ts freshShard) has no points at all, and one stamp of the smallest
  * shape puts down a few, so a shard counts once it holds at least SHAPE_MIN_POINTS distinct positions: a cube's worth.
@@ -19,6 +19,7 @@
  */
 
 import type { ShardModel } from 'sno-core/shards'
+import { lastImportOf } from '../importKeep'
 
 /** Distinct point positions a shard needs to count as made (a cube's eight corners). */
 export const SHAPE_MIN_POINTS = 8
@@ -27,30 +28,42 @@ export const SHAPE_MIN_POINTS = 8
 export const SHARD_MARK = 'shard'
 
 /** How many distinct positions a shard's points stand at (whole units and ticks; colour ignored). */
-export function distinctPoints(shard: Pick<ShardModel, 'vertices'> | null | undefined): number {
+export function distinctPoints(shard: Pick<ShardModel, 'vertices'> | null | undefined, stopAt = Infinity): number {
   if (!shard || !Array.isArray(shard.vertices)) return 0
   const at = new Set<string>()
   for (const v of shard.vertices) {
     if (!v || !Array.isArray(v.p)) continue
     const t = v.t ?? [0, 0, 0]
     at.add(`${v.p[0]},${v.p[1]},${v.p[2]}|${t[0]},${t[1]},${t[2]}`)
+    // Enough said: a big shard is not walked to its end.
+    if (at.size >= stopAt) break
   }
   return at.size
 }
 
-/** Whether a shard holds a real shape (SHAPE_MIN_POINTS distinct positions). */
-export const realShape = (shard: Pick<ShardModel, 'vertices'> | null | undefined): boolean => distinctPoints(shard) >= SHAPE_MIN_POINTS
+/** Whether a shard holds a real shape (SHAPE_MIN_POINTS distinct positions), counting no further than that. */
+export const realShape = (shard: Pick<ShardModel, 'vertices'> | null | undefined): boolean => distinctPoints(shard, SHAPE_MIN_POINTS) >= SHAPE_MIN_POINTS
+
+/** Whether two import marks (lib/importKeep.ts) are the same import, or both none. */
+function sameImport(a: ReturnType<typeof lastImportOf>, b: ReturnType<typeof lastImportOf>): boolean {
+  if (!a || !b) return a === b
+  return a.from === b.from && a.local === b.local && a.core === b.core && a.at === b.at
+}
 
 /**
  * Whether an edit grew a workshop shard into a real shape: a shard already in the list before, without one then, with
  * one now. A shard new to the list (an import, a paste, a copy, another tab's) is not counted: only one built up here.
+ * Nor is a kit import's UPDATE or OVERWRITE of one already in the list (store/useShardImport.ts replaceShard, the same
+ * id): it leaves a new import mark (lib/importKeep.ts lastImportOf), and an import is not making one.
  */
 export function grewIntoShape(before: readonly Pick<ShardModel, 'id' | 'vertices'>[], after: readonly Pick<ShardModel, 'id' | 'vertices'>[]): boolean {
   if (before === after) return false
   const was = new Map(before.map((s) => [s.id, s]))
   return after.some((s) => {
     const prev = was.get(s.id)
-    return !!prev && prev !== s && !realShape(prev) && realShape(s)
+    if (!prev || prev === s) return false
+    if (!sameImport(lastImportOf(prev as ShardModel), lastImportOf(s as ShardModel))) return false
+    return !realShape(prev) && realShape(s)
   })
 }
 
@@ -90,7 +103,8 @@ export function worldFacts(me: string, mine: readonly DeployedRow[], held: reado
   for (const h of held) if (h.owner === me && h.key?.itemPubkey && (h.source === 'forged' || (h.author === me && h.verified))) forged.add(h.key.itemPubkey)
   const doors = own.filter((d) => d.type === 'chest' && typeof d.chest?.door === 'number')
   if (doors.some((d) => forged.has(d.chest!.lockPubkey))) placed.add('room')
-  const doorIds = new Set(doors.map((d) => d.eventId))
+  // Your sealed rooms: doors locked to an item you forged, as SEAL A ROOM counts them.
+  const doorIds = new Set(doors.filter((d) => forged.has(d.chest!.lockPubkey)).map((d) => d.eventId))
   if (shards.some((d) => !!d.room && doorIds.has(d.room.doorId))) placed.add('in-room')
   return { shardMade, placed }
 }

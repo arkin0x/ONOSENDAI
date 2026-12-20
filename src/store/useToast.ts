@@ -15,8 +15,8 @@ export interface Toast {
   id: string
   label: string
   meta: string
-  /** What stands as the chip's glyph: the cloud provider's mark, a yellow star, the Builder's wrench, WALK's footprints, or a pin for a /C/ link, a goal flag for GOAL, a crossed-out person for a signer on another account, a ban sign for a block or mute (store/useMutes.ts), a hide's spinner, tick or warning (store/deployToast.ts). */
-  mark: 'hosaka' | 'star' | 'build' | 'walk' | 'place' | 'goal' | 'signer' | 'block' | 'hiding' | 'hidden' | 'unhidden'
+  /** What stands as the chip's glyph: the cloud provider's mark, a yellow star, the Builder's wrench, WALK's footprints, or a pin for a /C/ link, a goal flag for GOAL, a crossed-out person for a signer on another account, a ban sign for a block or mute (store/useMutes.ts), a drive for this device's own storage (store/useCyberspace.ts sayStoreStuck), a hide's spinner, tick or warning (store/deployToast.ts). */
+  mark: 'hosaka' | 'star' | 'build' | 'walk' | 'place' | 'goal' | 'signer' | 'block' | 'device' | 'hiding' | 'hidden' | 'unhidden'
   /** How long it stays up once on screen; TOAST_MS when not given. */
   ms?: number
   /**

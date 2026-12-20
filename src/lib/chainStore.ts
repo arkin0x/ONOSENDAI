@@ -615,8 +615,13 @@ interface Track {
   stuckSaid: boolean
   /** When the save in flight runs past its own patience, for a long one (a whole chain after a catch-up); 0 for an ordinary save. */
   longUntil: number
-  /** Commits that ran out of time since the last that answered: each may still land, and the next commit then finds its head (run). */
-  maybeLanded: Array<{ headId: string; length: number; events: readonly NostrEvent[] }>
+  /**
+   * Commits that ran out of time since the last that landed: each may still land, and the next commit then finds its
+   * head (run). Only the head and length, never the events: a long hang on a long chain would keep a copy of the whole
+   * chain's list per try (review of #1369, N1). Kept through an error answer: a commit that timed out before it opened
+   * its transaction may land after one (N3).
+   */
+  maybeLanded: Array<{ headId: string; length: number }>
 }
 
 const tracks = new Map<string, Track>()
@@ -736,7 +741,6 @@ function commitAnswered(pubkey: string, t: Track): void {
   if (t.stuckTimer) { clearTimeout(t.stuckTimer); t.stuckTimer = null }
   t.released = false
   t.longUntil = 0
-  t.maybeLanded = []
   if (t.stuckSaid) { t.stuckSaid = false; stuckHandler?.(pubkey, false) }
 }
 
@@ -854,14 +858,15 @@ async function run(pubkey: string, t: Track): Promise<void> {
     try {
       const result = await callEventDb('commitChain', [TAB_ID, commit], patienceMs)
       laneSince('commit', commitFrom)
-      const late = result.status === 'lost' && result.record ? t.maybeLanded.find((m) => m.headId === result.record!.headId && m.length === result.record!.length) : undefined
+      const late = result.status === 'lost' ? lateLanding(t, result.record, w.events) : null
       commitAnswered(pubkey, t)
       if (late) {
         // Not another tab: a commit of this tab that ran out of time landed after all, and this one was made from
         // before it. It is what has committed now, and the save is made again from there.
-        t.committed = late.events.map((e) => e.id)
+        t.maybeLanded = []
+        t.committed = late.map((e) => e.id)
         t.committedIds = new Set(t.committed)
-        t.committedFrom = late.events
+        t.committedFrom = late
         t.unacked = unackedOf(t.committed, t.acked)
         for (const id of t.blind) if (t.committedIds.has(id)) t.blind.delete(id)
         for (const id of t.mustLand) if (t.committedIds.has(id)) t.mustLand.delete(id)
@@ -903,6 +908,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       }
       // Either way `committed` is now exactly the ids of this save's events (commitFor).
       t.committedFrom = w.events
+      t.maybeLanded = []
       for (const r of commit.rows) if (r.acked) t.acked.add(r.event.id)
       for (const id of commit.acks) { t.acked.add(id); t.unacked.delete(id) }
       if (!added) t.unacked = unackedOf(t.committed, t.acked)
@@ -923,7 +929,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       // noted for the next commit (above), and what waits goes out without it, as when it stops answering.
       const timedOut = name === 'TimeoutError'
       if (timedOut) {
-        t.maybeLanded.push({ headId: commit.headId, length: commit.length, events: w.events })
+        t.maybeLanded.push({ headId: commit.headId, length: commit.length })
         if (!t.released) releaseStuck(pubkey, t)
       } else commitAnswered(pubkey, t)
       console.warn(`[chain] a save could not be written (${name ?? 'error'}): the chain stays in this tab, and it is tried again`)
@@ -1019,6 +1025,17 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
     const settle = (landed: boolean): void => { clearTimeout(timer); resolve(landed) }
     t.landers.set(id, [...(t.landers.get(id) ?? []), settle])
   })
+}
+
+/**
+ * The events of this tab's own commit that ran out of time and landed after all, when the record a lost commit met is
+ * its head: cut from the newest save (`events`), which carries it on. Null for anything else, another tab's win.
+ */
+function lateLanding(t: Track, record: { headId: string; length: number } | null, events: readonly NostrEvent[]): readonly NostrEvent[] | null {
+  if (!record || record.length < 1 || record.length > events.length) return null
+  if (!t.maybeLanded.some((m) => m.headId === record.headId && m.length === record.length)) return null
+  if (events[record.length - 1].id !== record.headId) return null
+  return events.slice(0, record.length)
 }
 
 /** Whether an action waits on the store: signed after a blind look, not committed, not lost (mustLand). */

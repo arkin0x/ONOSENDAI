@@ -109,6 +109,74 @@ describe('a commit that ran out of time and landed after all (gate review of #13
   })
 })
 
+describe('a commit that ran out of time and did not land, or landed after an error (review of #1369, N2, N3)', () => {
+  type Call = (o: string, a: unknown[], p?: number) => Promise<unknown>
+  async function setUp() {
+    const cs = await import('../chainStore')
+    const client = await import('../eventDb/client')
+    cs.noteCommitted(pk, [], [])
+    cs.setRowsPatience({ retry: 60_000, stuck: 60_000 })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const a = Array.from({ length: 5 }, (_, i) => action(i))
+    const save = (events: NostrEvent[]): void => cs.saveRows(pk, { events, isPublished: () => true, nip01Of: () => 1, held: false, stats: {}, savedAt: 1 })
+    save(a.slice(0, 2))
+    await cs.chainRowsSettled()
+    return { cs, client, a, save, real: client.callEventDb as unknown as Call }
+  }
+  /** Another tab's commit, straight to the rows: `events` from the head both tabs had (`keep`). */
+  async function otherTabCommits(events: NostrEvent[], keep: number): Promise<void> {
+    const { withEventDb } = await import('../eventDb/connection')
+    const { commitChain } = await import('../eventDb/chainRows')
+    const r = await withEventDb((db) => commitChain(db, { pubkey: pk, expectHead: events[keep - 1].id, keep, rows: events.slice(keep).map((event) => ({ event, nip01: 1, acked: false })), acks: [], length: events.length, headId: events[events.length - 1].id, spawnId: events[0].id, savedAt: 1, held: false, stats: {} }))
+    expect(r.status).toBe('ok')
+  }
+
+  it('one that never landed, then another tab wins: taken back, nothing of the other tab adopted as this tab\'s own', async () => {
+    const { cs, client, a, save, real } = await setUp()
+    let first = true
+    vi.spyOn(client, 'callEventDb').mockImplementation((async (op: string, args: unknown[], p?: number) => {
+      if (op === 'commitChain' && first) { first = false; throw Object.assign(new Error('late'), { name: 'TimeoutError' }) }
+      return real(op, args, p)
+    }) as never)
+    save(a.slice(0, 3))
+    await cs.chainRowsSettled()
+    const other = action(99)
+    await otherTabCommits([...a.slice(0, 2), other], 2)
+    save(a.slice(0, 4))
+    await cs.chainRowsSettled()
+    expect(cs.takingBack(pk)).toBe(true)
+    expect(cs.chainLost(pk, a[3].id)).toBe(true)
+    expect(cs.committedHead(pk)).toEqual({ headId: a[1].id, length: 2 })
+  })
+
+  it('one that times out, a plain error, then the first lands: the next commit still finds it as this tab\'s own', async () => {
+    const { cs, client, a, save, real } = await setUp()
+    let calls = 0
+    let landA: (() => Promise<unknown>) | null = null
+    vi.spyOn(client, 'callEventDb').mockImplementation((async (op: string, args: unknown[], p?: number) => {
+      if (op !== 'commitChain') return real(op, args, p)
+      calls++
+      // A: out of time before it opened its transaction; it lands later, when the test says.
+      if (calls === 1) { landA = () => real(op, args, p); throw Object.assign(new Error('late'), { name: 'TimeoutError' }) }
+      // B: a plain failure.
+      if (calls === 2) throw Object.assign(new Error('broken'), { name: 'UnknownError' })
+      return real(op, args, p)
+    }) as never)
+    save(a.slice(0, 3))
+    await cs.chainRowsSettled()
+    save(a.slice(0, 4))
+    await cs.chainRowsSettled()
+    expect(calls).toBe(2)
+    await landA!()
+    // C: made from before A, it meets A's head.
+    save(a.slice(0, 5))
+    await cs.chainRowsSettled()
+    expect(cs.takingBack(pk)).toBe(false)
+    expect(cs.chainLost(pk, a[4].id)).toBe(false)
+    expect(cs.committedHead(pk)).toEqual({ headId: a[4].id, length: 5 })
+  })
+})
+
 describe('a WALK step\'s commit adds its row to what is committed (owner\'s diag, 2026-12-03)', () => {
   it('appends, a commit that replaces, and the moves let go early are all as when the whole list was built again', async () => {
     const cs = await import('../chainStore')

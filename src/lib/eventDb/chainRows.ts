@@ -79,6 +79,16 @@ const placesFrom = (pubkey: string, n: number): IDBKeyRange => IDBKeyRange.bound
  * they sit past the record's length, and nothing that reads the chain sees them.
  */
 export const placesBelow = (pubkey: string, length: number): IDBKeyRange => IDBKeyRange.bound([pubkey, 0], [pubkey, Math.max(0, length - 1)])
+/**
+ * The places from `from` that a commit of `length` actions will cover, or null when it covers none past `from`.
+ * A commit takes its places out of what held them before only here: places past its length are past the record's
+ * length once it lands, where nothing that reads the chain looks (placesBelow), and a later commit that grows into
+ * them takes them then, one place each. Never the whole old chain in one strict transaction: a respawn from
+ * another device over a 12,314-action chain (2026-12-19) rewrote 12,314 rows a round trip at a time, past the
+ * worker's patience on a phone, so the commit was given up and run again on the main thread, the store stopped
+ * answering, and a reload cut it short: the old chain came back, and with it the respawn, at every load.
+ */
+const placesCovered = (pubkey: string, from: number, length: number): IDBKeyRange | null => (length > from ? IDBKeyRange.bound([pubkey, from], [pubkey, length - 1]) : null)
 
 /**
  * A row taking its place in a chain: the row that is here when there is one.
@@ -149,11 +159,11 @@ export async function commitChain(db: IDBDatabase, c: ChainCommit, now = Date.no
     let changed = false
     if (wantsChange && !already) {
       const stay = new Set(c.rows.map((r) => r.event.id))
-      // Everything from the first place that changes. With no record yet that is
-      // nothing, unless a move into rows was cut short before it switched; past
-      // the record's length, only rows of a batched commit that did not finish
-      // (commitInBatches), which this commit's places replace.
-      const old = await request(events.index('byChain').getAllKeys(placesFrom(c.pubkey, record ? c.keep : 0))) as string[]
+      // From the first place that changes, to this commit's length (placesCovered). With no record yet that is
+      // nothing, unless a move into rows was cut short before it switched; past the record's length, rows of a
+      // batched commit that did not finish (commitInBatches), or of a longer chain this one replaced.
+      const covered = placesCovered(c.pubkey, record ? c.keep : 0, c.length)
+      const old = covered ? await request(events.index('byChain').getAllKeys(covered)) as string[] : []
       await stripPlaces(events, old.filter((id) => !stay.has(id)))
       for (let i = 0; i < c.rows.length; i++) {
         const had = await request(events.get(c.rows[i].event.id)) as EventRow | undefined
@@ -243,9 +253,9 @@ async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Pr
     const record = await request(chains.get(c.pubkey)) as ChainRecord | undefined
     if ((record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== c.keep) return { status: 'lost', record: record ?? null }
     const ids = c.rows.map((r) => r.event.id)
-    const held = await request(events.index('byChain').getAllKeys(placesFrom(c.pubkey, c.keep))) as string[]
+    const held = await request(events.index('byChain').getAllKeys(placesCovered(c.pubkey, c.keep, c.length)!)) as string[]
     const stay = new Set(ids)
-    // Rows of an earlier attempt that this one does not hold: out of the chain.
+    // Rows of an earlier attempt, or of a longer chain before, that this one does not hold: out of its places.
     await stripPlaces(events, held.filter((id) => !stay.has(id)))
     const placedNow = await request(events.index('byChain').getAllKeys(IDBKeyRange.bound([c.pubkey, c.keep], [c.pubkey, c.keep + ids.length - 1]))) as string[]
     for (let k = 0; k < ids.length; k++) if (placedNow[k] !== ids[k]) throw new Error(`a batched commit's row is not at its place: ${k}`)

@@ -441,8 +441,9 @@ describe('a respawn from another device over a long chain in rows (2026-12-19)',
     const old = await longChain(1_200, 'old')
     const fresh = Array.from({ length: 30 }, (_, i) => action(50_000 + i, 'new'))
     const writes = await writesOf(async () => expect((await commitIt(commit({ events: fresh, keep: 0, expectHead: old[old.length - 1].id }))).status).toBe('ok'))
-    // 30 new rows, and the 30 old rows whose places they take: not 1,200 rewritten in one strict transaction.
-    expect(writes).toBeLessThanOrEqual(60)
+    // 30 new rows, the 30 old rows whose places they take, and the first place dropped (placesCleared): not 1,200
+    // rewritten in one strict transaction.
+    expect(writes).toBeLessThanOrEqual(61)
     expect(ids((await read())!.events)).toEqual(ids(fresh))
     expect(await withEventDb((db) => chainHead(db, pk))).toMatchObject({ headId: fresh[29].id, length: 30 })
   })
@@ -462,6 +463,20 @@ describe('a respawn from another device over a long chain in rows (2026-12-19)',
     const rows = await withEventDb((db) => getRows(db, ids(old)))
     expect(rows).toHaveLength(old.length)
     expect(rows.every((r) => r.chainOf === undefined)).toBe(true)
+  })
+
+  it('a cut takes the place of the action it is cut at, always, and of all it drops when they are few', { timeout: 120_000 }, async () => {
+    const chain = await longChain(1_200, 'old')
+    // Cut at 1,100: a hundred places dropped, all taken out.
+    expect((await commitIt(commit({ events: chain.slice(0, 1_100), keep: 1_100, expectHead: chain[1_199].id }))).status).toBe('ok')
+    let rows = await withEventDb((db) => getRows(db, ids(chain.slice(1_100))))
+    expect(rows.every((r) => r.chainOf === undefined)).toBe(true)
+    // Cut at 50: over a thousand dropped. The action it is cut at loses its place; the rest stay behind the length.
+    const writes = await writesOf(async () => expect((await commitIt(commit({ events: chain.slice(0, 50), keep: 50, expectHead: chain[1_099].id }))).status).toBe('ok'))
+    expect(writes).toBeLessThanOrEqual(1)
+    rows = await withEventDb((db) => getRows(db, [chain[50].id]))
+    expect(rows[0].chainOf).toBeUndefined()
+    expect(ids((await read())!.events)).toEqual(ids(chain.slice(0, 50)))
   })
 
   it('the old chain taken back after a respawn (the other device\'s respawn lost) reads back whole', { timeout: 120_000 }, async () => {

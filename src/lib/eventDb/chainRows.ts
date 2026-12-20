@@ -90,6 +90,23 @@ export const placesBelow = (pubkey: string, length: number): IDBKeyRange => IDBK
  */
 const placesCovered = (pubkey: string, from: number, length: number): IDBKeyRange | null => (length > from ? IDBKeyRange.bound([pubkey, from], [pubkey, length - 1]) : null)
 
+/** The most places past a commit's length that it takes out of the chain it cuts short, all of them (placesCleared). */
+const CUT_CLEARED_MAX = 500
+
+/**
+ * The places a commit takes out of what held them, from `from`: every place it covers (placesCovered), and of the
+ * places a shorter chain drops (from its length to the record's), the first always and all of them when they are
+ * few. The first dropped place is where a chain is cut at an action that failed its check (a forged signature, a
+ * damaged row): that row never keeps a place, however long the chain. A cut of up to CUT_CLEARED_MAX places is taken
+ * out exactly. More than that is a respawn over a long chain, whose old places past the new length stay behind the
+ * record's length, unread (placesCovered), so the commit stays as small as the new chain.
+ */
+const placesCleared = (pubkey: string, from: number, length: number, recordLength: number): IDBKeyRange | null => {
+  const dropped = recordLength - length
+  const end = dropped <= 0 ? length : dropped <= CUT_CLEARED_MAX ? recordLength : length + 1
+  return end > from ? IDBKeyRange.bound([pubkey, from], [pubkey, end - 1]) : null
+}
+
 /**
  * A row taking its place in a chain: the row that is here when there is one.
  * A flag always describes the bytes beside it. When the row's bytes differ from
@@ -159,10 +176,10 @@ export async function commitChain(db: IDBDatabase, c: ChainCommit, now = Date.no
     let changed = false
     if (wantsChange && !already) {
       const stay = new Set(c.rows.map((r) => r.event.id))
-      // From the first place that changes, to this commit's length (placesCovered). With no record yet that is
-      // nothing, unless a move into rows was cut short before it switched; past the record's length, rows of a
-      // batched commit that did not finish (commitInBatches), or of a longer chain this one replaced.
-      const covered = placesCovered(c.pubkey, record ? c.keep : 0, c.length)
+      // From the first place that changes, to this commit's length, and what a cut drops (placesCleared). With no
+      // record yet that is nothing, unless a move into rows was cut short before it switched; past the record's
+      // length, rows of a batched commit that did not finish (commitInBatches), or of a longer chain this one replaced.
+      const covered = placesCleared(c.pubkey, record ? c.keep : 0, c.length, record?.length ?? 0)
       const old = covered ? await request(events.index('byChain').getAllKeys(covered)) as string[] : []
       await stripPlaces(events, old.filter((id) => !stay.has(id)))
       for (let i = 0; i < c.rows.length; i++) {

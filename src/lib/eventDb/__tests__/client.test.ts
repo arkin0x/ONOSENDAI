@@ -230,6 +230,26 @@ describe('the order calls run in', () => {
     await second
   })
 
+  it('on the main thread, a call that never answers runs out of time by name, and the lane moves on (2026-12-19)', async () => {
+    vi.unstubAllGlobals()
+    const { c, ran, release } = await heldClient()
+    const first = c.callEventDb('budget', [], 60)
+    const second = c.callEventDb('budget', [], 60)
+    await expect(first).rejects.toMatchObject({ name: 'TimeoutError' })
+    // The next in the lane gets its turn, and its own patience from then.
+    await settle()
+    expect(ran).toEqual([1, 2])
+    release.get(2)!()
+    expect(await second).toBe(2)
+    // The first answering late does nothing: its caller has heard already.
+    release.get(1)!()
+    await settle()
+    const third = c.callEventDb('budget', [], 60)
+    await settle()
+    release.get(3)!()
+    expect(await third).toBe(3)
+  })
+
   it('what a failed worker had not answered runs here oldest first, one at a time', async () => {
     FakeWorker.behaviour = 'quiet'
     const { c, ran, release } = await heldClient()

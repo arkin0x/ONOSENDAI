@@ -71,6 +71,44 @@ describe('a save that waits for its commit', () => {
   })
 })
 
+describe('a commit that ran out of time and landed after all (gate review of #1369, 7)', () => {
+  it('is found by the next commit as this tab\'s own: no take-back, no fork, and the chain goes on from it', async () => {
+    const cs = await import('../chainStore')
+    const client = await import('../eventDb/client')
+    cs.noteCommitted(pk, [], [])
+    cs.setRowsPatience({ retry: 60_000, stuck: 60_000 })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const a = Array.from({ length: 4 }, (_, i) => action(i))
+    const save = (events: NostrEvent[]): void => cs.saveRows(pk, { events, isPublished: () => true, nip01Of: () => 1, held: false, stats: {}, savedAt: 1 })
+    save(a.slice(0, 2))
+    await cs.chainRowsSettled()
+    // The next commit lands, but its caller hears only that it ran out of time (lib/eventDb/client.ts runHere).
+    const real = client.callEventDb
+    let timedOut = 0
+    vi.spyOn(client, 'callEventDb').mockImplementation((async (op: string, args: unknown[], patience?: number) => {
+      const answered = await (real as (o: string, a: unknown[], p?: number) => Promise<unknown>)(op, args, patience)
+      if (op === 'commitChain' && timedOut === 0) { timedOut++; throw Object.assign(new Error('late'), { name: 'TimeoutError' }) }
+      return answered
+    }) as never)
+    save(a.slice(0, 3))
+    await cs.chainRowsSettled()
+    expect(timedOut).toBe(1)
+    expect(cs.committedHead(pk)).toEqual({ headId: a[1].id, length: 2 })
+    // The store is let go meanwhile: a move asked about goes out without it.
+    expect(cs.chainStuck(pk)).toBe(true)
+    // The next save is made from before the late one: its commit finds that head, this tab's own.
+    save(a.slice(0, 4))
+    await cs.chainRowsSettled()
+    expect(cs.takingBack(pk)).toBe(false)
+    expect(cs.chainLost(pk, a[3].id)).toBe(false)
+    expect(cs.chainHeld(pk)).toBe(false)
+    expect(cs.chainStuck(pk)).toBe(false)
+    expect(cs.committedHead(pk)).toEqual({ headId: a[3].id, length: 4 })
+    const read = await cs.readRows(pk)
+    expect(read && read !== 'unreadable' && read !== 'timeout' ? read.events.map((e) => e.id) : null).toEqual(a.map((e) => e.id))
+  })
+})
+
 describe('a WALK step\'s commit adds its row to what is committed (owner\'s diag, 2026-12-03)', () => {
   it('appends, a commit that replaces, and the moves let go early are all as when the whole list was built again', async () => {
     const cs = await import('../chainStore')

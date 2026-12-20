@@ -3342,13 +3342,14 @@ function takeBackLost(pubkey: string, attempt: number): void {
 
 /**
  * Said, quietly, when this device's store stopped answering a commit (lib/chainStore.ts onChainStuck): moves go to
- * the relays without it until it answers again. Until 2026-12-20 it held every move, unsent, behind a sticky CHAIN
- * HELD with RELOAD (a player's report: "randomly stops publishing moves"). Nothing waits on it now, so it is a passing
- * line, no RELOAD.
+ * the relays without it until it answers again, and the chip goes then. Until 2026-12-20 it held every move, unsent,
+ * behind a sticky CHAIN HELD with RELOAD (a player's report: "randomly stops publishing moves"). Nothing waits on it
+ * now, so it is a passing chip: no RELOAD, no instruction.
  */
-const STORE_STUCK_META = 'Moves go to the relays without it. It keeps trying.'
+const STORE_STUCK_LABEL = 'SAVING LOCALLY PAUSED'
+const STORE_STUCK_META = 'Moves still go to the relays.'
 function sayStoreStuck(): void {
-  useToast.getState().show({ label: 'STORE NOT ANSWERING', meta: STORE_STUCK_META, mark: 'block' })
+  useToast.getState().show({ label: STORE_STUCK_LABEL, meta: STORE_STUCK_META, mark: 'device' })
 }
 onChainStuck((pubkey, stuck) => {
   if (useCyberspace.getState().identity.pubkey !== pubkey) return
@@ -6267,8 +6268,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // because the last one was (loadLive).
       live: loadLive(signer.pubkey),
     })
-    // CHAIN HELD for a store that stopped answering is about the identity it was
-    // said for: it goes with it, and comes back with it while still so.
+    // The word for a store that stopped answering (sayStoreStuck) is about the
+    // identity it was said for: it goes with it, and comes back with it while still so.
     if (useToast.getState().toast?.meta === STORE_STUCK_META) useToast.getState().dismiss()
     if (chainStuck(signer.pubkey)) sayStoreStuck()
     // Before the save below: until IndexedDB has been read, that save must not

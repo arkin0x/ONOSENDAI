@@ -55,10 +55,24 @@ function armTimers(): void {
   }
 }
 
-function runHere(request: EventDbRequest): Promise<EventDbResponse> {
+/**
+ * An op on the main thread, within `patienceMs` of when it starts (its turn in its lane), as the worker's calls are
+ * (armTimers). Past that it answers TimeoutError and its lane moves on: IndexedDB that hangs here (2026-12-19: a
+ * commit that never answered held every move after it until a reload) costs a caller its patience, never the page.
+ * The op itself is not stopped, and what it answers late is dropped: every op is safe to run twice, and a commit
+ * that lands late is one the next commit finds (lib/chainStore.ts run, `maybeLanded`).
+ */
+function runHere(request: EventDbRequest, patienceMs: number = WORKER_PATIENCE_MS): Promise<EventDbResponse> {
   const lane = laneOf(request.op)
-  if (lane === 'now') return answer(request)
-  const next = hereQueues[lane].then(() => answer(request))
+  const limited = (): Promise<EventDbResponse> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<EventDbResponse>((resolve) => {
+      timer = setTimeout(() => resolve({ call: request.call, ok: false, name: 'TimeoutError', message: `${request.op} did not answer in ${patienceMs} ms` }), patienceMs)
+    })
+    return Promise.race([answer(request), late]).finally(() => clearTimeout(timer))
+  }
+  if (lane === 'now') return limited()
+  const next = hereQueues[lane].then(limited)
   hereQueues[lane] = next
   return next
 }
@@ -74,7 +88,7 @@ function giveUp(why: string): void {
   waiting.clear()
   for (const w of orphans) {
     if (w.timer) clearTimeout(w.timer)
-    void runHere(w.request).then(w.settle)
+    void runHere(w.request, w.patienceMs).then(w.settle)
   }
 }
 
@@ -125,7 +139,7 @@ export function callEventDb<K extends EventDbOp>(op: K, args: Parameters<EventDb
   const request: EventDbRequest = { call: ++calls, op, args }
   return new Promise<EventDbResponse>((settle) => {
     const w = started()
-    if (!w) { void runHere(request).then(settle); return }
+    if (!w) { void runHere(request, patienceMs).then(settle); return }
     waiting.set(request.call, { request, settle, timer: null, patienceMs })
     armTimers()
     try {
@@ -156,7 +170,7 @@ export async function probeWhereItRuns(patienceMs = PROBE_PATIENCE_MS): Promise<
     if (await within(callEventDb('probeStore', []).catch(() => false))) return true
     giveUp('failed the store probe')
   }
-  return within(runHere({ call: ++calls, op: 'probeStore', args: [] }).then((r) => r.ok && r.value === true))
+  return within(runHere({ call: ++calls, op: 'probeStore', args: [] }, patienceMs).then((r) => r.ok && r.value === true))
 }
 
 /** Hear what other tabs committed: this tab's own writes are left out. The returned function stops listening. */

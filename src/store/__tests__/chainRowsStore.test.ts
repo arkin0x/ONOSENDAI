@@ -1934,7 +1934,7 @@ describe('follow-ups of #574', () => {
     await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 10_000, interval: 20 })
   })
 
-  it('a move held for a store that stopped answering is said, with RELOAD, and the word goes when the commit answers', { timeout: 30_000 }, async () => {
+  it('a move whose commit stops answering goes to the relays after stuckMs, said quietly, and the word goes when the commit answers', { timeout: 30_000 }, async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { published: chain.map((e) => e.id) })
     const a = await openTab()
@@ -1946,10 +1946,18 @@ describe('follow-ups of #574', () => {
     const held = await holdStore('onosendai:events', 'chains')
     putBack.push(() => { void held.letGo() })
     const m = await signMove(a)
-    await vi.waitFor(() => expect(toast.getState().toast).toMatchObject({ label: 'CHAIN HELD', meta: 'This device\'s store stopped answering. Moves wait here, unsent.', sticky: true, reload: true }), { timeout: 5_000, interval: 20 })
-    expect(sent.map((x) => x.id)).not.toContain(m)
+    // 2026-12-19: a store that hung held every move, unsent, behind a sticky CHAIN HELD until a reload. Now the move
+    // goes out once the store has had stuckMs, and the chip passes, with no RELOAD.
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 5_000, interval: 20 })
+    expect(toast.getState().toast).toMatchObject({ label: 'STORE NOT ANSWERING', meta: 'Moves go to the relays without it. It keeps trying.' })
+    expect(toast.getState().toast?.sticky).toBeFalsy()
+    expect(toast.getState().toast?.reload).toBeFalsy()
+    expect(a.rows.chainStuck(pk)).toBe(true)
+    // The next move does not wait on the store at all while it is stuck.
+    const n = await signMove(a)
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(n), { timeout: 5_000, interval: 20 })
     await held.letGo()
-    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 10_000, interval: 20 })
+    await vi.waitFor(() => expect(a.rows.chainStuck(pk)).toBe(false), { timeout: 10_000, interval: 20 })
     expect(toast.getState().toast).toBeNull()
   })
 
@@ -2139,7 +2147,7 @@ describe('follow-ups of #576', () => {
     expect(sent.map((x) => x.id)).not.toContain(m)
   })
 
-  it('CHAIN HELD for a store that stopped answering goes with its identity, and comes back with it', { timeout: 30_000 }, async () => {
+  it('the word for a store that stopped answering goes with its identity, and comes back with it', { timeout: 30_000 }, async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { published: chain.map((e) => e.id) })
     const a = await openTab()
@@ -2151,7 +2159,7 @@ describe('follow-ups of #576', () => {
     const held = await holdStore('onosendai:events', 'chains')
     putBack.push(() => { void held.letGo() })
     await signMove(a)
-    const said = { label: 'CHAIN HELD', meta: 'This device\'s store stopped answering. Moves wait here, unsent.' }
+    const said = { label: 'STORE NOT ANSWERING', meta: 'Moves go to the relays without it. It keeps trying.' }
     await vi.waitFor(() => expect(toast.getState().toast).toMatchObject(said), { timeout: 5_000, interval: 20 })
     await a.S().useNsec(nip19.nsecEncode(generateSecretKey()))
     expect(toast.getState().toast?.meta).not.toBe(said.meta)

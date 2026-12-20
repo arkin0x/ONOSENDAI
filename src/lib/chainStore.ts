@@ -386,6 +386,9 @@ function heldByVerdict(read: ChainRead): void {
  * proves nothing, and the relays are asked as ever.
  */
 export async function rowsHead(pubkey: string): Promise<ChainHeadAnswer | null | 'unreadable'> {
+  // A store that stopped answering (releaseStuck) is not waited on before every move: unread, the relays decide, as
+  // for any record that cannot be read, and the move goes out without its commit's answer.
+  if (tracks.get(pubkey)?.stuckSaid === true) return 'unreadable'
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<'unreadable'>((resolve) => { timer = setTimeout(() => resolve('unreadable'), readPatienceMs) })
   const look = (async (): Promise<ChainHeadAnswer | null | 'unreadable'> => {
@@ -599,10 +602,11 @@ interface Track {
   /**
    * Actions signed after a look that ran out of time: nobody compared them with
    * another tab's head, so only their commit can say they won. They wait for its
-   * answer, however long, and stay signed and queued meanwhile, never sent blind.
+   * answer, stay signed and queued meanwhile, for stuckMs at most: past that the
+   * store has stopped answering, and they go out blind (releaseStuck).
    */
   mustLand: Set<string>
-  /** Said once those have waited stuckMs: the store has stopped answering (onChainStuck). */
+  /** Said once those have waited stuckMs: the store has stopped answering, and moves go out without it until a commit answers (releaseStuck, onChainStuck). */
   stuckTimer: ReturnType<typeof setTimeout> | null
   stuckSaid: boolean
 }
@@ -712,7 +716,8 @@ export function onChainResave(handler: (pubkey: string) => boolean): void { resa
 
 /**
  * What the store says when actions that must land have waited stuckMs for a
- * commit that does not answer (true), and when one does answer again (false).
+ * commit that does not answer (true: they have gone out without it, and the
+ * moves after them go too), and when one does answer again (false).
  * Installed by the store.
  */
 let stuckHandler: ((pubkey: string, stuck: boolean) => void) | null = null
@@ -954,13 +959,18 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
   if (t.committedIds.has(id)) return Promise.resolve(true)
   if (t.takingBack) return Promise.resolve(false)
   if (!t.running) { t.blind.add(id); return Promise.resolve(true) }
-  // Signed after a look that ran out of time: no patience, only the commit's answer lets it go.
-  // Held, not hidden: past stuckMs the person is told, once, until a commit answers.
+  // The store stopped answering (stuckMs past, no commit answered since): nothing waits on it any more. The relays
+  // are the safer place for a move then, as for a refused write; a commit that answers later still says whether it lost.
+  if (t.stuckSaid) { t.blind.add(id); t.mustLand.delete(id); return Promise.resolve(true) }
+  // Signed after a look that ran out of time: only the commit's answer lets it go, for stuckMs at most. Past that the
+  // store has stopped answering: what waits goes out (releaseStuck), and the person is told, quietly, once, until a
+  // commit answers. Never held for good: a device whose store hangs (2026-12-19, "CHAIN HELD ... Moves wait here,
+  // unsent." until a reload) kept every move after it off the relays.
   const patient = !t.mustLand.has(id)
   if (!patient && !t.stuckTimer && !t.stuckSaid) {
     t.stuckTimer = setTimeout(() => {
       t.stuckTimer = null
-      if ([...t.mustLand].some((m) => !t.committedIds.has(m) && !t.lost.has(m))) { t.stuckSaid = true; stuckHandler?.(pubkey, true) }
+      if ([...t.mustLand].some((m) => !t.committedIds.has(m) && !t.lost.has(m))) releaseStuck(pubkey, t)
     }, stuckMs)
   }
   return new Promise((resolve) => {
@@ -975,6 +985,26 @@ export function chainLanded(pubkey: string, id: string): Promise<boolean> {
     const settle = (landed: boolean): void => { clearTimeout(timer); resolve(landed) }
     t.landers.set(id, [...(t.landers.get(id) ?? []), settle])
   })
+}
+
+/**
+ * The store has not answered a commit for stuckMs: every move waiting on it goes out now, let go as one that did not
+ * land in time is (`blind`: a commit that answers later and loses still holds the chain and says so), and so does
+ * every move after it until a commit answers (chainLanded). The chain in hand and the spare key are untouched.
+ */
+function releaseStuck(pubkey: string, t: Track): void {
+  t.stuckSaid = true
+  for (const id of t.mustLand) if (!t.committedIds.has(id) && !t.lost.has(id)) t.blind.add(id)
+  t.mustLand.clear()
+  console.warn('[chain] the store stopped answering: moves go out to the relays without it until it answers again')
+  const waiting = [...t.landers]
+  t.landers.clear()
+  for (const [id, settles] of waiting) {
+    if (t.lost.has(id)) { for (const s of settles) s(false); continue }
+    t.blind.add(id)
+    for (const s of settles) s(true)
+  }
+  stuckHandler?.(pubkey, true)
 }
 
 /** About as much as one localStorage key takes (browsers allow some 5 million characters a site): larger is never even serialized. */

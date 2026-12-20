@@ -260,10 +260,11 @@ describe('a fresh device takes in a chain from the relays', () => {
     relays.confirm = chain
     const head = await signMove(a)
     expect(a.S().events).toHaveLength(41)
-    // Long past the stuck patience: the move went out, and nothing said CHAIN HELD.
+    // Long past the stuck patience: the move went out, and nothing said the store stopped answering.
     await vi.waitFor(() => expect(sent.map((e) => e.id)).toContain(head), { timeout: 8_000, interval: 50 })
     await tick(1_500)
-    expect((await toast())?.meta ?? '').not.toMatch(/stopped answering/)
+    expect((await toast())?.label ?? '').not.toBe('SAVING LOCALLY PAUSED')
+    expect(a.rows.chainStuck(pk)).toBe(false)
     // The move is in the spare key (a save this small goes whole; past 200, only unsent moves: chainStoreMarker.test.ts).
     a.rows.flushRowsToTail()
     const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]

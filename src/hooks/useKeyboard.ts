@@ -361,6 +361,11 @@ const flyHeld = new Set<string>()
  * 5 and 6): their repeats neither fly nor step until they come up and are pressed again.
  */
 const flyDead = new Set<string>()
+/**
+ * E went down as VIEW's zoom, and is held: its repeats zoom on. The E that pressed PLACE HERE (terrain/Hotbar.tsx, which
+ * keeps that press from here) is still down as the cards come up, and its repeats must not zoom what it just lined up.
+ */
+let zoomInHeld = false
 /** Space was VIEW's (HOP HERE's hold) on its way down: its keyup is no press of a focused button. */
 let spaceTaken = false
 
@@ -429,6 +434,7 @@ const stepHeld = new Set<string>()
 /** The window lost focus: no keyup will come for a held flying key. */
 function flyKeysReleased(): void {
   clearFlyKeys()
+  zoomInHeld = false
   // A held Space's (or Enter's) hop: no keyup will come, so the hold ends with nothing sent, and the cursor stays where it
   // was left.
   hopKey = null
@@ -944,6 +950,10 @@ export function useKeyboard(): void {
 
       if (event.code === 'KeyQ' || event.code === 'KeyE') {
         event.preventDefault()
+        if (event.code === 'KeyE') {
+          if (event.repeat && !zoomInHeld && useShards.getState().pending) return
+          zoomInHeld = true
+        }
         store.adjustScale(event.code === 'KeyQ' ? 1 : -1)
         return
       }
@@ -1029,6 +1039,7 @@ export function useKeyboard(): void {
     const onKeyUp = (event: KeyboardEvent) => {
       if (isEnter(event)) chatByEnter = false
       if (event.code === 'Space') spaceHeldOutside = false
+      if (event.code === 'KeyE') zoomInHeld = false
       walkKeyUp(event.code, event.shiftKey)
       walkMetaRelease(event)
       // A flying key let go: its part of VIEW's fly stops.

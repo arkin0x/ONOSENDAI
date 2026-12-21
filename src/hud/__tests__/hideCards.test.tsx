@@ -280,18 +280,17 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
-  it('the − key prints E only where E zooms: on the old dock, never in the one placing layout, where E is HIDE (review of #1348)', () => {
+  it('the + prints Q and the − prints E wherever the cards are up in VIEW, whatever lined it up (owner, 2026-12-20)', () => {
     setFingerInput(false)
     lineUp()
-    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
-    // The one placing layout, whatever lined it up: E presses HIDE, so the − prints none.
-    expect(hint()).toBeUndefined()
-    dock.old = true
+    const hints = (): unknown[] => all(tree(() => DeployBar({ pad: true })), 'dmove__zoom').map((k) => under(k).find((c) => has(c, 'dmove__keyhint'))?.props.children)
+    expect(hints()).toEqual(['Q', undefined, 'E'])
     try {
-      // The old dock (a short screen on its side): E zooms, and says so; from the hotbar, E is HIDE again.
-      expect(hint()).toBe('E')
+      // From the hotbar (PLACE HERE), and on the old dock (a short screen on its side) too.
       useHotbarReturn.setState({ on: true })
-      expect(hint()).toBeUndefined()
+      expect(hints()).toEqual(['Q', undefined, 'E'])
+      dock.old = true
+      expect(hints()).toEqual(['Q', undefined, 'E'])
     } finally {
       dock.old = false
       useHotbarReturn.setState({ on: false, terrainFrom: null })

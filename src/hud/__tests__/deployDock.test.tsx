@@ -8,11 +8,9 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
-import { deployBarClass, usePlaceKey } from '../DeployBar'
-import { mountHook, settle } from '../../test/hookRoot'
+import { describe, expect, it } from 'vitest'
+import { deployBarClass } from '../DeployBar'
 import { CardValue } from '../deploy/DeployCards'
-import { useNudge } from '../../store/nudge'
 
 const BAR = readFileSync(join(__dirname, '..', 'DeployBar.tsx'), 'utf8')
 const APP = readFileSync(join(__dirname, '..', '..', 'App.tsx'), 'utf8')
@@ -83,76 +81,14 @@ describe('the dock rules', () => {
 })
 
 describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
-  it('E presses the main button, with its E printed, whether the cards came up over MAIN, from PLACE HERE in VIEW, or any VIEW placing session in the one layout', () => {
-    expect(BAR).toContain('const viewPlaceKey = fromHotbar || (quietSession && placingLayout)')
-    expect(BAR).toContain('const placeKey = (overMain || viewPlaceKey) && !nudgeOpen')
-    // No key printed twice (review of #1348): VIEW's E on the MOVE card's zoom only where E zooms, and none of the MOVE
-    // card's keys while the cards' NUDGE pad, which prints them, is open; HIDE's E gone while NUDGE is open.
-    expect(BAR).toContain('const zoomInKey = !overMain && !viewPlaceKey && !padKeys')
+  it('E presses the main button over MAIN, with its E printed; in VIEW E is the zoom\'s (owner, 2026-12-20)', () => {
+    expect(BAR).toContain('const placeKey = overMain && !nudgeOpen')
+    // No key printed twice (review of #1348): none of the MOVE card's keys while the cards' NUDGE pad, which prints them,
+    // is open, or over MAIN; HIDE's E gone while NUDGE is open.
     expect(BAR).toContain('const moveHints = !overMain && !padKeys')
     // E in GO with NUDGE open places nothing (owner, 2026-12-15: with NUDGE open E only zooms).
     expect(readFileSync(join(__dirname, '..', '..', 'terrain', 'TerrainView.tsx'), 'utf8')).toContain("if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null }")
     expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
     expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
-    // VIEW's own E (zoom) gives way only while a placement is up in VIEW; over MAIN, MAIN's E already presses it.
-    expect(BAR).toContain('usePlaceKey(viewPlaceKey && !overMain, mainRef)')
-    expect(BAR).toMatch(/window\.addEventListener\('keydown', down, true\)/)
-  })
-
-  it('usePlaceKey: E clicks the main button, ahead of VIEW\'s zoom; not with a modifier, not while typing, not a repeat, and only while on', async () => {
-    const keys: Array<(e: unknown) => void> = []
-    vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void, cap?: boolean) => { if (t === 'keydown' && cap) keys.push(f) }, removeEventListener: (_t: string, f: (e: unknown) => void) => { const i = keys.indexOf(f); if (i >= 0) keys.splice(i, 1) } })
-    let clicks = 0
-    const button = { disabled: false, click: () => { clicks++ } } as unknown as HTMLButtonElement
-    const main = { current: button }
-    let stopped = 0
-    const press = (more: Record<string, unknown> = {}): void => { for (const f of [...keys]) f({ code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => {}, stopImmediatePropagation: () => { stopped++ }, ...more }) }
-    try {
-      const h = mountHook((on: boolean) => usePlaceKey(on, main), true as boolean)
-      await settle()
-      press()
-      expect(clicks).toBe(1)
-      expect(stopped).toBe(1)
-      press({ ctrlKey: true })
-      press({ repeat: true })
-      press({ target: { closest: () => ({}) } })
-      press({ code: 'KeyQ' })
-      expect(clicks).toBe(1)
-      ;(button as unknown as { disabled: boolean }).disabled = true
-      press()
-      expect(clicks).toBe(1)
-      ;(button as unknown as { disabled: boolean }).disabled = false
-      await h.render(false)
-      press()
-      expect(clicks).toBe(1)
-      expect(keys).toHaveLength(0)
-      await h.unmount()
-    } finally {
-      vi.unstubAllGlobals()
-    }
-  })
-  // Owner, 2026-12-15: "when in view mode, if the nudge panel is open, E should only reduce zoom, not activate PLACE".
-  it('usePlaceKey: with NUDGE open, E is left to VIEW\'s zoom: no click, nothing stopped', async () => {
-    const keys: Array<(e: unknown) => void> = []
-    vi.stubGlobal('window', { addEventListener: (t: string, f: (e: unknown) => void, cap?: boolean) => { if (t === 'keydown' && cap) keys.push(f) }, removeEventListener: (_t: string, f: (e: unknown) => void) => { const i = keys.indexOf(f); if (i >= 0) keys.splice(i, 1) } })
-    let clicks = 0
-    let stopped = 0
-    const main = { current: { disabled: false, click: () => { clicks++ } } as unknown as HTMLButtonElement }
-    const press = (): void => { for (const f of [...keys]) f({ code: 'KeyE', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, target: null, preventDefault: () => {}, stopImmediatePropagation: () => { stopped++ } }) }
-    try {
-      const h = mountHook((on: boolean) => usePlaceKey(on, main), true as boolean)
-      await settle()
-      useNudge.setState({ open: true })
-      press()
-      expect(clicks).toBe(0)
-      expect(stopped).toBe(0)
-      useNudge.setState({ open: false })
-      press()
-      expect(clicks).toBe(1)
-      await h.unmount()
-    } finally {
-      useNudge.setState({ open: false })
-      vi.unstubAllGlobals()
-    }
   })
 })

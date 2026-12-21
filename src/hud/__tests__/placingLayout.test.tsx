@@ -366,12 +366,12 @@ describe('no key printed twice over the cards (review of #1348)', () => {
     return { all, hide }
   }
   for (const where of ['GO, NUDGE shut', 'GO, NUDGE open', 'VIEW, NUDGE shut', 'VIEW, NUDGE open']) {
-    it(`${where}: every printed key once, and E on HIDE only while NUDGE is shut`, () => {
+    it(`${where}: every printed key once, and E on HIDE only in GO with NUDGE shut, on a zoom − in VIEW`, () => {
       const k = keys(cardsOnly[where])
       expect(k.all.length - new Set(k.all).size, `printed twice: ${k.all.join(' ')}`).toBe(0)
-      expect(k.hide, 'E on HIDE').toBe(where.endsWith('shut'))
-      // With NUDGE open in VIEW, E zooms: the pad's − prints it.
-      if (where === 'VIEW, NUDGE open') expect(k.all).toContain('E')
+      expect(k.hide, 'E on HIDE').toBe(where === 'GO, NUDGE shut')
+      // In VIEW E zooms: the MOVE card's − prints it, or the pad's while NUDGE is open.
+      if (where.startsWith('VIEW')) expect(k.all).toEqual(expect.arrayContaining(['Q', 'E']))
     })
   }
 })

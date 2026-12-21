@@ -148,8 +148,8 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     expect(S().deployHeight).toBe(HEIGHT)
     expect(bar.says('North Door')).toBe(true)
     expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
-    // E printed on it in VIEW's one placing layout, as from the hotbar (hud/DeployBar.tsx viewPlaceKey).
-    await bar.press(/^HIDE(E)?$/)
+    // No E printed on it in VIEW, where E zooms (hud/DeployBar.tsx placeKey).
+    await bar.press(/^HIDE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'behind it')).toBe(true))
     expect(S().mine.find((d) => d.text === 'behind it')?.room).toEqual({ doorId: door.eventId })
     await bar.unmount()

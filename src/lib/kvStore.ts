@@ -150,6 +150,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:craft-marks:',
   // The sprites you WATCH and those you have seen, per player (store/spriteWatch.ts): each mark's time, block and place, each first sighting's time.
   'onosendai:sprites:',
+  // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
+  'onosendai:codex-past:',
 ]
 
 /**

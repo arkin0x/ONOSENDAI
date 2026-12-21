@@ -22,7 +22,8 @@ const BASE = process.argv[2] ?? 'http://localhost:5391'
 const OUT = process.argv[3] ?? 'ship-shots'
 fs.mkdirSync(OUT, { recursive: true })
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
-const SIZES = [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'desktop', w: 1440, h: 900, touch: false }].filter((s) => !process.env.SIZE || s.name === process.env.SIZE)
+// `quick` sizes are for the look alone (the speed plate clear of the hotbar in a short window and on a phone on its side): no cruise is timed.
+const SIZES = [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'desktop', w: 1440, h: 900, touch: false }, { name: 'short', w: 1280, h: 620, touch: false, quick: true }, { name: 'side', w: 844, h: 390, touch: true, quick: true }].filter((s) => !process.env.SIZE || process.env.SIZE.split(',').includes(s.name))
 const problems = []
 const notes = []
 let sent = 0
@@ -81,9 +82,10 @@ for (const size of SIZES) {
   const slotSel = `.terrain-slot--ship`
   if (!(await page.locator(slotSel).count())) problems.push(`${s}: no ship slot drawn`)
   else if (size.touch) await page.locator(slotSel).first().tap()
-  else await page.keyboard.press(`Digit${slot + 1}`)
+  else await page.locator(slotSel).first().click()
   await page.waitForTimeout(1500)
   st = await state()
+  if (st.seated === 'skiff') notes.push(`${s}: a real ${size.touch ? 'tap' : 'click'} on the slot sat you down`)
   if (st.seated !== 'skiff') {
     // On a machine this busy a tap can last long enough to be a long press (the slot's menu): say so, and press the slot's own handler.
     notes.push(`${s}: the tap did not sit (a long press on a slow frame?): ${JSON.stringify({ seated: st.seated, slot: st.slot })}; pressing the slot's handler instead`)
@@ -93,10 +95,14 @@ for (const size of SIZES) {
     st = await state()
   }
   if (st.seated !== 'skiff') problems.push(`${s}: the slot did not sit: ${JSON.stringify(st)}`)
-  if (!(await page.locator('.ship-throttle').count())) problems.push(`${s}: seated, and no throttle`)
+  // A thumb gets the lever; a mouse gets the throttle chip beside the hotbar (checked below).
+  if (size.touch && !(await page.locator('.ship-throttle').count())) problems.push(`${s}: seated, and no throttle`)
   if (await page.locator('.walkstick-home').count()) problems.push(`${s}: seated, and the MOVE stick still there`)
   if (await page.locator('.terrain-held').count() && await page.locator('.terrain-held:visible').count()) notes.push(`${s}: something is drawn in the hand while seated`)
   await page.screenshot({ path: `${OUT}/2-seated-stopped-${s}.png` })
+  // With a mouse: the throttle chip beside the hotbar, on its own as well.
+  if (!size.touch) { if (await page.locator('.terrain-shipkeys').count()) { const c = await box('.terrain-shipkeys'); notes.push(`${s}: throttle chip ${JSON.stringify(c)}`); await page.locator('.terrain-shipkeys').first().screenshot({ path: `${OUT}/2b-throttle-chip-${s}.png` }) } else problems.push(`${s}: seated with a mouse, and no throttle chip`) }
+  const bar = await box('.terrain-hotbar'); if (bar) notes.push(`${s}: hotbar top ${Math.round(bar.y)} of ${size.h}`)
   const thr = await box('.ship-throttle')
   const slotNow = await box('.walkstick-slot')
   if (stickBox && slotNow && (Math.abs(stickBox.x - slotNow.x) > 0.5 || Math.abs(stickBox.y - slotNow.y) > 0.5 || Math.abs(stickBox.width - slotNow.width) > 0.5)) problems.push(`${s}: the pad's box moved on sitting down: ${JSON.stringify(stickBox)} to ${JSON.stringify(slotNow)}`)
@@ -135,7 +141,7 @@ for (const size of SIZES) {
   const a0 = await state()
   const t0 = Date.now()
   let most = 0
-  const frames = await page.evaluate(() => new Promise((res) => { const out = []; let last = performance.now(); const t0 = last; const f = (t) => { out.push(t - last); last = t; if (t - t0 < 8000) requestAnimationFrame(f); else res(out) }; requestAnimationFrame(f) }))
+  const frames = await page.evaluate((ms) => new Promise((res) => { const out = []; let last = performance.now(); const t0 = last; const f = (t) => { out.push(t - last); last = t; if (t - t0 < ms) requestAnimationFrame(f); else res(out) }; requestAnimationFrame(f) }), size.quick ? 2500 : 8000)
   const a1 = await state()
   most = Math.max(most, a1.ahead)
   const secs = (Date.now() - t0) / 1000
@@ -146,7 +152,7 @@ for (const size of SIZES) {
   // frames a second the ground covered is the frames' own time, not the clock's.
   const flown = frames.reduce((sum, ms) => sum + Math.min(250, ms), 0) / 1000
   notes.push(`${s}: of those ${secs.toFixed(1)} s the walk counted ${flown.toFixed(1)} s (${(went / Math.max(0.1, flown)).toFixed(1)} g/s over them)`)
-  if (went < 24 * flown * 0.7 || went > 24 * secs * 1.1) problems.push(`${s}: the cruise went ${went.toFixed(0)} g in ${secs.toFixed(1)} s (${flown.toFixed(1)} s counted)`)
+  if (!size.quick && (went < 24 * flown * 0.7 || went > 24 * secs * 1.1)) problems.push(`${s}: the cruise went ${went.toFixed(0)} g in ${secs.toFixed(1)} s (${flown.toFixed(1)} s counted)`)
   if (a1.seated !== 'skiff' || a1.step !== 2) problems.push(`${s}: the cruise ended on its own: ${JSON.stringify(a1)}`)
   await page.screenshot({ path: `${OUT}/3-cruising-${s}.png` })
 
@@ -166,9 +172,10 @@ for (const size of SIZES) {
 
   // The same slot tapped again: out, the stick back.
   if (size.touch) await page.locator(slotSel).first().tap()
-  else await page.keyboard.press(`Digit${slot + 1}`)
+  else await page.locator(slotSel).first().click()
   await page.waitForTimeout(2500)
   st = await state()
+  if (!st.seated) notes.push(`${s}: a real ${size.touch ? 'tap' : 'click'} on the slot got you out`)
   if (st.seated) {
     notes.push(`${s}: the second tap did not get out (a long press on a slow frame?); pressing the slot's handler instead`)
     await page.keyboard.press('Escape')

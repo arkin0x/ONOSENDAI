@@ -9,8 +9,9 @@
  * lights and numbers change.
  */
 
-import { useEffect, useMemo } from 'react'
-import { useFrame, useThree } from '@react-three/fiber'
+import { useEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import type { PerspectiveCamera } from 'three'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { buildCockpit } from '../../lib/ships/look/cockpit'
 import { FIRST_SHIP_LOOK, type ShipLook } from '../../lib/ships/look/firstShip'
@@ -23,13 +24,35 @@ interface Props {
   look?: ShipLook
 }
 
+/**
+ * How much of the screen's height the controls along its bottom take: from the hotbar's top edge down (the bottom row
+ * is under it). The speed plate is kept above that line at every size (owner's review, 2026-12-21: on a desktop the
+ * hotbar covered the plate's burn bar and sat on its number).
+ */
+function bottomControlsShare(): number {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return 0
+  const bar = document.querySelector('.terrain-hotbar')
+  const h = window.innerHeight
+  if (!bar || !(h > 0)) return 0
+  const top = bar.getBoundingClientRect().top
+  return top > 0 && top < h ? (h - top) / h : 0
+}
+
 export function ShipCockpit({ state, look = FIRST_SHIP_LOOK }: Props): JSX.Element {
   const cockpit = useMemo(() => buildCockpit(look), [look])
   useEffect(() => () => cockpit.dispose(), [cockpit])
   const still = useReducedMotion()
-  const width = useThree((s) => s.size.width)
-  const height = useThree((s) => s.size.height)
-  useEffect(() => { if (height > 0) cockpit.layout(width / height) }, [cockpit, width, height])
-  useFrame((_, dt) => { cockpit.update(state, dt, still) })
+  // Asked every frame, since the camera's angle and the controls along the bottom can change with no resize; it costs
+  // nothing when nothing changed. The controls' top edge is read from the page twice a second.
+  const clear = useRef({ at: -1, share: 0 })
+  useFrame((three, dt) => {
+    const { width, height } = three.size
+    const now = three.clock.elapsedTime
+    if (now - clear.current.at > 0.5 || clear.current.at < 0) clear.current = { at: now, share: bottomControlsShare() }
+    const cam = three.camera as PerspectiveCamera
+    const tan = cam.isPerspectiveCamera ? Math.tan((cam.fov * Math.PI) / 360) : 0
+    if (height > 0) cockpit.layout(width / height, { tanHalfFov: tan, clearBottom: clear.current.share })
+    cockpit.update(state, dt, still)
+  })
   return <primitive object={cockpit.group} />
 }

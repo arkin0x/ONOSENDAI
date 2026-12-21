@@ -68,7 +68,7 @@ interface Dress {
    * eye covers the whole screen with almost nothing, and one seen along its face lies across the view like fog; both
    * cost a blend on every pixel for no picture.
    */
-  panes: 'far' | 'all'
+  panes: 'far' | 'all' | 'none'
 }
 
 const DRESS: Record<CockpitDirection, Dress> = {
@@ -76,7 +76,7 @@ const DRESS: Record<CockpitDirection, Dress> = {
   seat: {
     landscape: { eye: [0, 0.36, 0], dip: 0.03, plate: PLATE },
     portrait: { eye: [0, 0.4, 0.2], dip: 0.1, plate: PLATE_UPRIGHT },
-    wings: 3.6, tint: 0.006, frame: 0.03, panes: 'far',
+    wings: 3.6, tint: 0, frame: 0, panes: 'none',
   },
   // Sat back against the core: the canopy's frame closes round the view.
   cage: {
@@ -124,10 +124,13 @@ const HULL_VERT = /* glsl */ `
 ${RIG}
 ${LIGHTS}
 attribute float aShade;
+attribute float aLift;
+uniform float uLift;
 varying vec2 vUv;
 varying vec3 vLight;
 void main() {
-  vec4 p = uRig * vec4(position, 1.0);
+  // The bar's top goes up with the plate when the plate is lifted clear of the screen's bottom controls.
+  vec4 p = uRig * vec4(position + vec3(0.0, aLift * uLift, 0.0), 1.0);
   vUv = uv;
   // The pilot's own shadow: what is right under the eye is dark, so the floor never glares.
   vLight = shipLight(position, normal, aShade) * mix(0.3, 1.0, smoothstep(0.8, 2.8, length(p.xyz)));
@@ -264,7 +267,7 @@ function geometryOf(f: ShipFaces): BufferGeometry {
 }
 
 /** The see-through faces worth drawing from `eye`: every wing face, and the canopy's panes that are away from the eye and turned to it. */
-function farPanes(f: ShipFaces, eye: readonly [number, number, number]): ShipFaces {
+function farPanes(f: ShipFaces, eye: readonly [number, number, number], none = false): ShipFaces {
   const out: ShipFaces = { positions: [], normals: [], uvs: [], cell: [], shade: [], kind: [], index: [] }
   const faces = f.positions.length / 12
   for (let i = 0; i < faces; i++) {
@@ -273,7 +276,7 @@ function farPanes(f: ShipFaces, eye: readonly [number, number, number]): ShipFac
     c[0] -= eye[0]; c[1] -= eye[1]; c[2] += eye[2]
     const far = Math.hypot(c[0], c[1], c[2])
     const square = Math.abs(c[0] * f.normals[i * 12] + c[1] * f.normals[i * 12 + 1] + c[2] * f.normals[i * 12 + 2]) / Math.max(far, 1e-6)
-    if (f.kind[i * 4] === 10 && (far < 1.3 || square < 0.45)) continue
+    if (f.kind[i * 4] === 10 && (none || far < 1.3 || square < 0.45)) continue
     const base = out.positions.length / 3
     for (let k = 0; k < 4; k++) {
       const v = i * 4 + k
@@ -355,13 +358,21 @@ export interface CockpitOptions {
   tune?: { eye?: readonly [number, number, number]; dip?: number; plateAt?: readonly [number, number, number]; plateTilt?: number; plateWidth?: number }
 }
 
+/** What the plate is kept clear of (Cockpit.layout). */
+export interface CockpitView { tanHalfFov: number; clearBottom: number }
+
 export interface CockpitStats { draws: number; triangles: number }
 
 export interface Cockpit {
   /** Add this to the scene; where it stands does not matter, it is drawn in the eye's own space. */
   group: Group
-  /** Tell it the screen's shape: wider than tall or not. Cheap; call on every resize, or every frame. */
-  layout(aspect: number): void
+  /**
+   * Tell it the screen's shape: wider than tall or not. Cheap; call on every resize, or every frame. `view` says what
+   * the plate must stay clear of: the tangent of half the camera's upright angle, and how much of the screen's height
+   * the controls along its bottom take (0 to 1, the hotbar's top edge in the app). The plate and the bar it stands on
+   * are lifted until the whole plate, burn bar and all, is above that line.
+   */
+  layout(aspect: number, view?: CockpitView): void
   /** A frame: `dt` seconds since the last, `still` for a person who asked for less motion. */
   update(state: ShipFlightState, dt: number, still: boolean): void
   stats(): CockpitStats
@@ -389,10 +400,18 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
   }
   const shared = { uRig: { value: rig }, atlas: { value: atlas as Texture }, ...lights }
 
-  const hullMat = new ShaderMaterial({ vertexShader: HULL_VERT, fragmentShader: HULL_FRAG, uniforms: shared, transparent: true, blending: NoBlending })
+  const uLift = { value: 0 }
+  const hullMat = new ShaderMaterial({ vertexShader: HULL_VERT, fragmentShader: HULL_FRAG, uniforms: { ...shared, uLift }, transparent: true, blending: NoBlending })
   const hullFaces = meshShip(ahead, seat, 'solid', move)
   addBar(hullFaces, [-0.5, PLATE.at[1] - PLATE.width * 0.25 - 0.05, PLATE.at[2] - 0.05], [0.5, PLATE.at[1] - PLATE.width * 0.25 + 0.01, PLATE.at[2] + 0.05])
-  const hull = new Mesh(geometryOf(hullFaces), hullMat)
+  const hullGeo = geometryOf(hullFaces)
+  // The bar is the last twelve corners; the ones along its top are the ones that rise with the plate.
+  const barTop = PLATE.at[1] - PLATE.width * 0.25 + 0.01
+  const count = hullFaces.positions.length / 3
+  const lifts = new Float32Array(count)
+  for (let v = count - 12; v < count; v++) if (Math.abs(hullFaces.positions[v * 3 + 1] - barTop) < 1e-6) lifts[v] = 1
+  hullGeo.setAttribute('aLift', new Float32BufferAttribute(lifts, 1))
+  const hull = new Mesh(hullGeo, hullMat)
 
   const glassMat = new ShaderMaterial({
     vertexShader: GLASS_VERT, fragmentShader: GLASS_FRAG,
@@ -402,7 +421,7 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
   })
   const panes = meshShip(ahead, seat, 'clear', move)
-  const glass = new Mesh(geometryOf(dress.panes === 'far' ? farPanes(panes, dress.landscape.eye) : panes), glassMat)
+  const glass = new Mesh(geometryOf(dress.panes === 'all' ? panes : farPanes(panes, dress.landscape.eye, dress.panes === 'none')), glassMat)
 
   // The lights: a strip along the top of each rail (the Rustband blocks ahead of the seat), and the core's ring in the pane.
   const strips: ShipFaces = { positions: [], normals: [], uvs: [], cell: [], shade: [], kind: [], index: [] }
@@ -473,6 +492,7 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
 
   let pose = dress.landscape
   let posed: Pose | null = null
+  let posedTan = 0, posedClear = 0
   const shown: PlateFace = { speed: '', burn: -1, on: false }
   // The frame's own motion, eased: roll, tilt, swing, and the push back.
   let roll = 0, tilt = 0, swing = 0, slide = 0, rise = 0, press = 0, lastShare = 0, clock = 0, spin = 0, seen = false
@@ -480,16 +500,36 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
 
   return {
     group,
-    layout(aspect) {
+    layout(aspect, view) {
       const base = aspect < 1 ? dress.portrait : dress.landscape
-      if (base === posed) return
-      posed = base
+      const tan = view && view.tanHalfFov > 0 ? view.tanHalfFov : 0
+      const clear = view ? Math.round(clampTo(view.clearBottom, 0, 0.5) * 500) / 500 : 0
+      if (base === posed && tan === posedTan && clear === posedClear) return
+      posed = base; posedTan = tan; posedClear = clear
       const t = opts.tune
       pose = t ? { eye: t.eye ?? base.eye, dip: t.dip ?? base.dip, plate: { at: t.plateAt ?? base.plate.at, tilt: t.plateTilt ?? base.plate.tilt, width: t.plateWidth ?? base.plate.width } } : base
       plateWidth = pose.plate.width
       place.makeRotationX(-pose.plate.tilt)
       place.scale(new Vector3(plateWidth, plateWidth, 1))
-      place.setPosition(pose.plate.at[0], pose.plate.at[1], pose.plate.at[2])
+      // How far up the plate must go for its bottom edge to stand above the controls: found in the frame at rest (the
+      // eye's place and the dip, none of the motion), twice over since the dip turns a lift into a little depth.
+      let lift = 0
+      if (tan > 0 && clear > 0) {
+        const want = -1 + 2 * (clear + 0.025)
+        const cd = Math.cos(pose.dip), sd = Math.sin(pose.dip)
+        const half = plateWidth * 0.25 * Math.cos(pose.plate.tilt), back = plateWidth * 0.25 * Math.sin(pose.plate.tilt)
+        for (let i = 0; i < 3; i++) {
+          // The plate's bottom edge, from the eye: seat space, then the eye's place, then the dip (a turn about X by -dip).
+          const y = pose.plate.at[1] + lift - half - pose.eye[1], z = pose.plate.at[2] + back + pose.eye[2]
+          const ey = y * cd + z * sd, ez = -y * sd + z * cd
+          const depth = Math.max(0.1, -ez)
+          const now = ey / (depth * tan)
+          if (now >= want) break
+          lift += ((want - now) * depth * tan) / cd
+        }
+      }
+      uLift.value = lift
+      place.setPosition(pose.plate.at[0], pose.plate.at[1] + lift, pose.plate.at[2])
     },
     update(state, dt, still) {
       if (!posed) this.layout(2)

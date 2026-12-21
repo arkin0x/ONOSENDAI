@@ -23433,7 +23433,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* The ship's slot in the hotbar: its mark in white; while you sit in it the slot's line glows. */
 .terrain-slot__ship-mark { color: #fff; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7)); }
-.terrain-slot__ship-art { width: 100%; height: 100%; object-fit: contain; }
+.terrain-slot__ship-art { width: 34px; height: 34px; margin: -6px 0 -3px; object-fit: contain; pointer-events: none; }
+.slotstrip__slot .terrain-slot__ship-art { width: 18px; height: 18px; margin: 0; }
+.terrain-kind--ship .terrain-slot__ship-art { width: 58px; height: 58px; margin: 0; }
 .terrain-slot.is-seated { box-shadow: 0 0 10px rgba(var(--terrain-mode-rgb), 0.75), inset 0 0 8px rgba(var(--terrain-mode-rgb), 0.35); }
 
 /* The cockpit (terrain/ShipCockpit.tsx): over the scene, under every control, taking no touch. The plain frame until

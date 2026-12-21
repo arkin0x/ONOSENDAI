@@ -70,6 +70,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
+import { MelodyBar } from './hud/melody/MelodyBar'
 import { SlotPulse } from './terrain/SlotPulse'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
@@ -800,6 +801,8 @@ export default function App(): JSX.Element {
       <TerrainView covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
+      {/* The music bar OPEN brings up on a chest or a door that opens to a melody (hud/melody/MelodyBar.tsx). */}
+      <MelodyBar />
       {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
       <SlotPulse />
       {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}

@@ -152,6 +152,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:sprites:',
   // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
   'onosendai:codex-past:',
+  // The melodies you made or played open, per player (store/melodyKept.ts): each lock's key, and the notes of your own.
+  'onosendai:melodies:',
 ]
 
 /**

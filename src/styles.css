@@ -15927,6 +15927,25 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   letter-spacing: 0.04em;
   text-align: center;
 }
+/* The name of what is in the hotbar slot just tapped (terrain/SlotName.tsx; owner, 2026-12-21): the one line's plate and
+   words, placed by its reckoning, for a moment; it takes no tap. Over the bag while that is open (250, its hotbar 260). */
+.slotname {
+  position: fixed;
+  z-index: 6;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+.app--bag > .slotname { z-index: 261; }
+.slotname .hudline__text { overflow-wrap: anywhere; }
+.slotname__text { opacity: 0; animation: slotname-show 1900ms linear both; }
+@keyframes slotname-show {
+  0% { opacity: 0; }
+  7%, 86% { opacity: 1; }
+  100% { opacity: 0; }
+}
 /* The reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with it"), drawn so it stands out from
    what is behind it, two ways by the browser's engine (lib/reticleEngine.ts sets the root's class at boot):
    - the blend, everywhere but where the threshold is opted into (WebKit first: Safari on the Mac, every browser on an
@@ -22142,7 +22161,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    terrain/TerrainView.tsx, terrain/Hotbar.tsx). */
 .app:has(section.chatdock) :is(
   .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs, .scanorbs,
-  .terrain-tools, .terrain-hotbar, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
+  .terrain-tools, .terrain-hotbar, .slotname, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
   .deploybar, .deploybar__over, .routeov, .viewaim
 ) {
   opacity: 0 !important;

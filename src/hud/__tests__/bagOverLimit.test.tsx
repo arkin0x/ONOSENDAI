@@ -99,8 +99,8 @@ describe('a bag too full for the shard (owner, 2026-11-16)', () => {
     expect(bar.says('TOO LARGE')).toBe(true)
     const button = deployButton(bar.all())
     expect(button).toBeDefined()
-    // No E printed on it in VIEW, where E zooms (hud/DeployBar.tsx placeKey).
-    expect(textOf(button)).toBe('HIDE')
+    // SPACE printed on it in VIEW (hud/DeployBar.tsx placeKey).
+    expect(textOf(button)).toBe('HIDESPACE')
     expect(button.props.disabled).toBe(true)
     // The status line says what to do, the whole sentence its tooltip; a tap on it flips to HEIGHT.
     expect(bar.says('BAG FULL')).toBe(true)

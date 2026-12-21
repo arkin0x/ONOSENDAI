@@ -829,7 +829,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // at your head, and not while hiding (store/buildStep.ts stepOpen).
   const building = useBuilder((s) => s.active)
   // Up over MAIN (store/mainPlace.ts): PLACE's E presses the main button, and it says so. In VIEW E is the zoom's, Q's
-  // pair, whatever lined the placement up, and prints on the MOVE card's − (owner, 2026-12-20: "in the place Move
+  // pair, whatever lined the placement up, printed on the MOVE card's − (owner, 2026-12-20: "in the place Move
   // category card - Q zooms out but E doesnt zoom in"): MAIN has no zoom for E to take, and in VIEW Space places.
   const overMain = useCyberspace(mainPlacing)
   // One layout for placing anything, in MAIN and in VIEW, on every screen, a desktop with a mouse too (PlacingTop;
@@ -842,7 +842,8 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   const placingLayout = layoutFits && (overMain || fromHotbar || quietSession || crossing)
   // NUDGE open: E only zooms (owner, 2026-12-15), in GO as in VIEW (terrain/TerrainView.tsx), so HIDE prints no E.
   const nudgeOpen = useNudge((n) => n.open)
-  const placeKey = overMain && !nudgeOpen
+  // The key printed on the main button: E over MAIN, SPACE in VIEW, NUDGE open or shut (hooks/useKeyboard.ts, its Space).
+  const placeKey = !overMain ? 'SPACE' : nudgeOpen ? null : 'E'
   // The cards' NUDGE pad open (hud/PlaceNudge.tsx), which prints VIEW's keys: the MOVE card prints none, so no key is
   // printed twice on one screen.
   const padKeys = nudgeOpen && placingLayout
@@ -1283,7 +1284,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             <button
               ref={mainRef}
               className="deploybar__deploy chamfered"
-              aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}
+              aria-keyshortcuts={placeKey === 'SPACE' ? 'Space Control+Enter' : placeKey ?? 'Control+Enter'}
               disabled={selecting ? working || selfLoop : empty || working || here || !!lookRefusal || tooBig || portalTooBig || pasteBad}
               aria-busy={working || undefined}
               title={selecting ? (selfLoop ? 'Move the cursor off the portal to pick where it leads' : 'Lead the portal here') : pasteBad ? 'Not a coordinate: paste its 64 hex or a /C/ link' : portalTooBig ? PORTAL_TOO_BIG : lookRefusal ?? (meter?.objectRefusal ? OBJECT_TOO_BIG_LINE : tooBig ? bagTooBigLine(bagRows.length > 0, sealingId !== null) : placing ? 'Place it here, then fill it' : here ? 'The last one is here. Move, or change how it goes out, to place another' : route === 'cloud' ? 'Its key is computed by HOSAKA' : localEst)}
@@ -1292,7 +1293,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
             >
               {working && <LoaderCircle className="deploybar__spin" size={12} strokeWidth={2.5} aria-hidden />}
               {selecting ? 'CONFIRM' : placing ? <>{verb}<GoArrow /></> : empty ? `${pending.type.toUpperCase()} IS EMPTY` : here && !working ? 'PLACED HERE' : verb}
-              {placeKey && !working && <Key desktop>E</Key>}
+              {placeKey && !working && <Key desktop>{placeKey}</Key>}
             </button>
             {/* Once hiding, it finishes where it was placed: CANCEL would only pretend. Except while a seed's work is mining (DECK-0008 §7).
                 After a placement it is DONE (owner, 2026-12-02), at the same width: back where the deploy came from. */}

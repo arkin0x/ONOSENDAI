@@ -111,7 +111,7 @@ describe('the MOVE card\'s zoom in VIEW', () => {
       expect(printed(button(OUT), 'dmove__keyhint')).toBe('Q')
       expect(printed(button(IN), 'dmove__keyhint')).toBe('E')
       expect(String(button(IN).props.title)).toContain('(E)')
-      expect(printed(button('deploybar__deploy'), 'terrain-key')).toBe('')
+      expect(printed(button('deploybar__deploy'), 'terrain-key')).toBe('SPACE')
       tapHost(button(OUT))
       expect(S().scaleExp).toBe(3)
       tapHost(button(IN))
@@ -125,7 +125,7 @@ describe('the MOVE card\'s zoom in VIEW', () => {
       expect(S().scaleExp).toBe(0)
       w.key('KeyE', { type: 'keyup' })
       expect(deploy).not.toHaveBeenCalled()
-      // Space still places it.
+      // Space places it, as HIDE prints.
       w.key('Space')
       expect(deploy).toHaveBeenCalledTimes(1)
     })
@@ -142,12 +142,29 @@ describe('the MOVE card\'s zoom in VIEW', () => {
     expect(S().scaleExp).toBe(1)
   })
 
+  it('a chest: Space is PLACE CHEST, as the button that prints it, and a held Space only places it', async () => {
+    const placeChest = vi.fn()
+    const real = useShards.getState().placeChest
+    useShards.setState({ placeChest, pending: { type: 'chest', name: '', lock: null, requires: '', contents: [] } as never })
+    on = await mount(createElement('div', null, createElement(DeployBar, { pad: true }), createElement(Keys)))
+    try {
+      expect(printed(button('deploybar__deploy'), 'terrain-key')).toBe('SPACE')
+      w.key('Space')
+      w.key('Space', { repeat: true })
+      expect(placeChest).toHaveBeenCalledTimes(1)
+      expect(deploy).not.toHaveBeenCalled()
+    } finally {
+      useShards.setState({ placeChest: real })
+    }
+  })
+
   it('NUDGE open over the cards: its pad prints Q and E, the card neither, and the keys do the same', async () => {
     await cards()
     useNudge.setState({ open: true })
     await settled()
     expect(printed(button(IN), 'dmove__keyhint')).toBe('')
     expect(printed(button('touchpad__key--zoomin'), 'touchpad__keyhint')).toBe('E')
+    expect(printed(button('deploybar__deploy'), 'terrain-key')).toBe('SPACE')
     w.key('KeyE')
     expect(S().scaleExp).toBe(1)
     expect(deploy).not.toHaveBeenCalled()

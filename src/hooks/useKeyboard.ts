@@ -55,7 +55,7 @@ import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
 import { useGame } from '../store/useGame'
 import { useDemo } from '../store/useDemo'
-import { useShards } from '../store/useShards'
+import { placingChest, useShards } from '../store/useShards'
 import { stepChain, useBuilder, walkChain } from '../store/useBuilder'
 import { useChat } from '../store/useChat'
 import { nextAction, useOffer } from '../store/useOffer'
@@ -846,7 +846,11 @@ export function useKeyboard(): void {
       // deploying, Space places the shard at the cursor instead of moving.
       if (event.code === 'Space') {
         event.preventDefault()
-        if (useShards.getState().pending) { void useShards.getState().deploy(); return }
+        const sh = useShards.getState()
+        // As the cards' main button, which prints SPACE in VIEW: a chest or a door not placed yet is placed (PLACE CHEST,
+        // which fills after), anything else goes.
+        if (placingChest(sh.pending)) { if (!event.repeat) sh.placeChest(); return }
+        if (sh.pending) { void sh.deploy(); return }
         // In the tour's VIEW Space flies the view forward (owner, 2026-12-03), and HOP HERE is Enter held (above); past
         // the tour Space held in VIEW is HOP HERE (above).
         if (flies) { useViewFly.getState().setKey(1); return }

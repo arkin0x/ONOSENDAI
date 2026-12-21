@@ -140,7 +140,7 @@ describe('Ctrl+Enter, the bar\'s main button', () => {
     useWorkshop.setState({ shards: [model] })
     useShards.getState().startDeployShard(model.id)
     for (const store of [useShards, useCyberspace] as const) Object.assign(store.getInitialState(), store.getState())
-    expect(renderToStaticMarkup(<DeployBar />)).toMatch(/class="deploybar__deploy chamfered" aria-keyshortcuts="Control\+Enter"/)
+    expect(renderToStaticMarkup(<DeployBar />)).toMatch(/class="deploybar__deploy chamfered" aria-keyshortcuts="Space Control\+Enter"/)
   })
 
   it('the bar\'s keys are not its own walking or with the workshop open', () => {

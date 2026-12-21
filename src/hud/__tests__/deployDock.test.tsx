@@ -81,14 +81,13 @@ describe('the dock rules', () => {
 })
 
 describe('one placing flow from MAIN and from VIEW (owner, 2026-12-05: "as uniform and good-ux and intuitive as possible")', () => {
-  it('E presses the main button over MAIN, with its E printed; in VIEW E is the zoom\'s (owner, 2026-12-20)', () => {
-    expect(BAR).toContain('const placeKey = overMain && !nudgeOpen')
+  it('E presses the main button over MAIN, with its E printed; in VIEW Space does, and E is the zoom\'s (owner, 2026-12-20)', () => {
+    expect(BAR).toContain("const placeKey = !overMain ? 'SPACE' : nudgeOpen ? null : 'E'")
     // No key printed twice (review of #1348): none of the MOVE card's keys while the cards' NUDGE pad, which prints them,
     // is open, or over MAIN; HIDE's E gone while NUDGE is open.
     expect(BAR).toContain('const moveHints = !overMain && !padKeys')
     // E in GO with NUDGE open places nothing (owner, 2026-12-15: with NUDGE open E only zooms).
     expect(readFileSync(join(__dirname, '..', '..', 'terrain', 'TerrainView.tsx'), 'utf8')).toContain("if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null }")
-    expect(BAR).toContain("aria-keyshortcuts={placeKey ? 'E' : 'Control+Enter'}")
-    expect(BAR).toContain('{placeKey && !working && <Key desktop>E</Key>}')
+    expect(BAR).toContain('{placeKey && !working && <Key desktop>{placeKey}</Key>}')
   })
 })

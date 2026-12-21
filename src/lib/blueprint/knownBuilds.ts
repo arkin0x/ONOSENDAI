@@ -20,6 +20,7 @@
  * you follow, then everyone else, newest first).
  */
 
+import { SHIP_KINDS } from '../ships/shipDef'
 import type { BlueprintCard } from './blueprintDb'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
 import { keyOf } from './keyClient'
@@ -48,6 +49,8 @@ export const GAME_BUILDS: ReadonlyArray<KnownBuild> = [
   { name: POD_NAME, arrangement: SWARM_POD_RECIPE },
   { name: MISSILE_NAME, arrangement: MISSILE_RECIPE },
   { name: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
+  // A ship's, one per kind (lib/ships/shipDef.ts).
+  ...SHIP_KINDS.map((k) => ({ name: k.name, arrangement: k.recipe })),
 ]
 
 /** Prize kinds this client opens and shows (an absent kind is a found card's sealed prize: opened at the smash). */

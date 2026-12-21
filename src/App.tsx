@@ -38,7 +38,7 @@ import { useShardOffer } from './hud/shardOffer'
 import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
 import { useSpriteOffer } from './hud/spriteOffer'
 import { SpriteModal } from './hud/SpriteModal'
-import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
+import { MutedChip, NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
@@ -631,9 +631,9 @@ export default function App(): JSX.Element {
           <InstrumentStack folded={chipPhase === 'hidden'} groups={{
             // The status row, one line at the top (owner, 2026-12-03: the decluttered phone): the chain chip, which
             // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
-            // small count chip. During the tutorial only the chips a step names (feedback item 3).
+            // small count chip. During the tutorial only the chips a step names (feedback item 3), and MUTE ALL's way back while it is on.
             row: tutorialActive
-              ? (keepsChip('chain') ? <ChainExplorer quiet beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
+              ? (keepsChip('chain') ? <ChainExplorer quiet beside={<>{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></>} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></div>)
               : <>
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}

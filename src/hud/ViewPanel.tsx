@@ -19,7 +19,7 @@
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
  * (hud/PortraitFovSetting.tsx), then Open cyberspace links here
- * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows, and Mute all while it is on. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -512,7 +512,10 @@ export function ViewPanel(): JSX.Element {
   const grouped = new Set(SETTINGS_GROUPS.flatMap((g) => g.rows))
   const ungrouped = rows.filter((r) => !grouped.has(r.id)).map((r) => r.id)
   const all = ungrouped.length ? [...SETTINGS_GROUPS, { id: 'other', title: 'Other', rows: ungrouped }] : SETTINGS_GROUPS
-  const groups = plain ? all.filter((g) => g.id === 'interface') : all
+  // The newcomer view: Interface alone, and Mute all under Effects while it is on, so it can be turned off there too.
+  const groups = plain
+    ? all.filter((g) => g.id === 'interface' || (g.id === 'effects' && muteAll)).map((g) => (g.id === 'effects' ? { ...g, rows: ['view-mute-all'] } : g))
+    : all
 
   return (
     <section className="panel panel--view">
@@ -614,8 +617,11 @@ export function ViewPanel(): JSX.Element {
         avatar out of the way while you walk in first person, where the
         camera sits inside it. Sound effects plays the game's short sounds,
         like the boing when you bounce on a shard; turn it off for quiet. It
-        is kept for each identity you sign in as. MUTE ALL in NOW PLAYING
-        silences these sounds too.
+        is kept for each identity you sign in as. Mute all silences these
+        sounds and all hidden audio, whoever is signed in on this device, but
+        not TV. It is the same switch as MUTE ALL in NOW PLAYING. While it is
+        on and nothing plays, a crossed-out speaker stays with the chips at
+        the top left: tap it to turn Mute all off.
         In Sync, Sync hidden list is the one switch here that reaches the relay.
         Your list of hidden things is saved to the relay, encrypted so only
         you can read it. Any device signed in as you shows the same list and

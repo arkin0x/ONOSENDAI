@@ -8,6 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 
@@ -35,12 +36,13 @@ vi.mock('zustand', async (importOriginal) => {
   return { ...real, create: (init?: Parameters<typeof real.create>[0]) => (init === undefined ? live : live(init)) }
 })
 
-import { NowPlayingChip } from '../NowPlaying'
+import { MutedChip, NowPlayingChip } from '../NowPlaying'
 import { ViewPanel } from '../ViewPanel'
 import { sfxAllowed } from '../../lib/sfx'
 import { useHiddenAudio, worldKey } from '../../store/useHiddenAudio'
 import { useTvMusic } from '../../store/useTvMusic'
 import { useSoundMutes } from '../../store/useSoundMutes'
+import { useNewcomer } from '../../newcomer/useNewcomer'
 
 type Pressable = ReactElement<{ id?: string; 'aria-label'?: string; onClick?: () => void; onCheckedChange?: (on: boolean) => void; children?: ReactNode }>
 
@@ -102,5 +104,34 @@ describe('MUTE ALL, where nothing plays', () => {
     expect(sfxAllowed()).toBe(true)
     findIn(ViewPanel, (el) => el.props.id === 'view-mute-all' && !!el.props.onCheckedChange)!.props.onCheckedChange!(true)
     expect(useSoundMutes.getState().master).toBe(true)
+  })
+
+  it('the newcomer view has the switch while it is on, though it shows Interface alone', () => {
+    const was = useNewcomer.getState().record
+    const muteRow = (): Pressable | null => findIn(ViewPanel, (el) => el.props.id === 'view-mute-all' && !!el.props.onCheckedChange)
+    const heads = (): string[] => [...renderToString(createElement(ViewPanel)).matchAll(/class="view__subhead"[^>]*>([^<]*)</g)].map((m) => m[1]!)
+    useNewcomer.setState({ record: { ...was, choice: 'newcomer' } })
+    try {
+      expect(heads()).toEqual(['Interface'])
+      expect(muteRow()).toBeNull()
+      useSoundMutes.setState({ master: true })
+      expect(heads()).toEqual(['Interface', 'Effects'])
+      expect(findIn(ViewPanel, (el) => el.props.id === 'view-sfx')).toBeNull()
+      muteRow()!.props.onCheckedChange!(false)
+      expect(sfxAllowed()).toBe(true)
+      expect(heads()).toEqual(['Interface'])
+    } finally {
+      useNewcomer.setState({ record: was })
+    }
+  })
+
+  it('the tutorial\'s row has the chip while MUTE ALL is on, and only then', () => {
+    expect(renderToString(createElement(MutedChip))).toBe('')
+    useSoundMutes.setState({ master: true })
+    expect(renderToString(createElement(MutedChip))).toContain('aria-label="Unmute all"')
+    // Both of its rows: with CHAIN's chip, and before a step names it.
+    const app = readFileSync(new URL('../../App.tsx', import.meta.url), 'utf8')
+    const row = app.slice(app.indexOf('row: tutorialActive'), app.indexOf('<NoticeLine />'))
+    expect(row.match(/<MutedChip \/>/g)).toHaveLength(2)
   })
 })

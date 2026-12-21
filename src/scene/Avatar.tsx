@@ -52,6 +52,10 @@
  * behind, a faint outline stands where you really are. No tap target: the
  * camera is in it.
  *
+ * VIEW behind you (owner, 2026-12-21; store/followView.ts) is WALK seen from
+ * outside: once the camera is clear of you the whole avatar is drawn, the
+ * icosahedron too, turned the way you look, "Hide avatar in WALK" or not.
+ *
  * The outline never comes to you (arkinox, 2026-10-13). It eases from one
  * proven step to the next while the chain is behind, which keeps it behind
  * the eye, but the step that catches the chain up lands where the camera is,
@@ -98,6 +102,7 @@ import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
+import { useFollowView } from '../store/followView'
 
 /**
  * How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls; the
@@ -119,6 +124,8 @@ export function Avatar(): JSX.Element | null {
   // The View panel's "Hide avatar in WALK": the camera is inside you, and
   // with it on nothing of you is drawn around it.
   const hiddenInWalk = useLayers((s) => s.walkAvatarHidden)
+  // VIEW behind you (store/followView.ts), the camera out of you: all of you is drawn, and a tap on you opens your card.
+  const outside = useFollowView((s) => s.outside) && walking
   const ghost = useRef(new WalkGhost())
   // Settings > Chain settling: the outline is drawn only while it is on.
   const settleShown = useChainSettleShown()
@@ -304,9 +311,9 @@ export function Avatar(): JSX.Element | null {
           ghost and the deploy box's walls at 10, so they lie over it on every
           frame rather than by distance (review of #494). */}
       <group ref={drawn}>
-        {!(walking && hiddenInWalk) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking} dim={dim} />}
+        {!(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
       </group>
-      {!walking && <TapTarget measure={drawn} yields occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
+      {(!walking || outside) && <TapTarget measure={drawn} yields occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
     </group>
     </>
   )

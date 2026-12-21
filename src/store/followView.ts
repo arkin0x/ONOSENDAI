@@ -1,0 +1,101 @@
+/**
+ * followView.ts - VIEW behind you (owner, 2026-12-21: "VIEW should open behind you always"; ships/THIRD-PERSON.md).
+ *
+ * VIEW has two faces (owner, 2026-12-21: "when you're in GO mode, you can tap VIEW and it will zoom out behind you, but
+ * you'll keep your jump/down/movement/throttle controls. If you drag on the screen in VIEW mode, it'll change the VIEW
+ * button to RECALL and hide the movement controls and show you the nudge/scan buttons; pressing RECALL it will return you
+ * to the 3rd person mode and restore the VIEW button"):
+ *
+ * - **Behind you** (`on`): what VIEW opened from GO is. GO goes on underneath, whole: the walk, its controls, its walls,
+ *   its fall, what it publishes and when. Only the picture is another: the camera stands behind you
+ *   (scene/followCam.ts) and the tools rest (they are first person's). The pad's mode is still 'terrain'
+ *   (store/padMode.ts currentPadMode), because that is what moves you.
+ * - **Free**: VIEW as it always was (useCyberspace viewHere), once the camera leaves you (store/viewToggle.ts
+ *   openFreeView). GO ends there as VIEW has always ended it, so whatever you were moving has stopped first.
+ *
+ * | The mode button says | A press |
+ * |---|---|
+ * | GO, first person | VIEW, behind you |
+ * | VIEW, behind you | GO |
+ * | RECALL, free | VIEW, behind you |
+ *
+ * Turning: the captured mouse turns you, as in GO. A finger's drag on the scene is the way out, so on a phone the stick
+ * pushed sideways turns you (steerNow; in GO it steps sideways) and LOOK turns and tilts, as it does in GO.
+ *
+ * Nothing here moves you, and nothing is published by going in, out or between them.
+ *
+ * Only past the tour and outside /demo: their steps teach VIEW as a look at a place, and still open it so.
+ */
+
+import { create } from 'zustand'
+import { FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN } from '../lib/followSettings'
+import { customModesApply } from './modeOrder'
+import { useCyberspace } from './useCyberspace'
+import { useDemo } from './useDemo'
+import { useTerrain } from './useTerrain'
+import { setStickSteers, stickAgain, stickSteer } from './walkHold'
+
+interface FollowView {
+  /** VIEW is open behind you. Kept while you look back along your chain from GO, and there again when you are back. */
+  on: boolean
+  /** The camera is out of your avatar, so the whole of it is drawn (scene/followCam.ts writes it). */
+  outside: boolean
+}
+
+export const useFollowView = create<FollowView>(() => ({ on: false, outside: false }))
+
+/** The wheel's and the pinch's share of the distance (FOLLOW_DISTANCE), kept from one VIEW to the next. */
+export const followZoom = { value: 1 }
+
+/** RECALL asked: the next frame of the walk takes the camera from where it is to behind you, not through your eyes (scene/Scene.tsx). */
+export const followRecall = { asked: false }
+
+/** GO, at your own head: the only place VIEW opens behind you from. */
+function inGo(): boolean {
+  const cs = useCyberspace.getState()
+  return useTerrain.getState().active && cs.walking && cs.atHead()
+}
+
+/** Whether the camera is behind you now, and you still at the controls. */
+export function following(): boolean {
+  return useFollowView.getState().on && inGo()
+}
+
+/** Whether VIEW pressed now opens behind you. */
+export function followOffered(): boolean {
+  return inGo() && customModesApply() && !useDemo.getState().active
+}
+
+/** VIEW behind you. `recalled`: from a free VIEW, whose camera comes back from where it is. Returns whether it is. */
+export function openFollow(recalled = false): boolean {
+  if (!followOffered()) return false
+  followRecall.asked = recalled
+  if (!useFollowView.getState().on) useFollowView.setState({ on: true })
+  return true
+}
+
+/** Back to first person, still in GO. */
+export function closeFollow(): void {
+  if (useFollowView.getState().on) useFollowView.setState({ on: false })
+}
+
+/** The wheel or a pinch by `share` (over 1 is out). False when that is past the farthest VIEW stays with you. */
+export function zoomFollow(share: number): boolean {
+  if (!(share > 0)) return true
+  const to = followZoom.value * share
+  if (to > FOLLOW_ZOOM_MAX) return false
+  followZoom.value = Math.max(FOLLOW_ZOOM_MIN, to)
+  return true
+}
+
+/** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you (store/walkHold.ts stickHold). */
+export function steerNow(): number {
+  return following() ? stickSteer() : 0
+}
+setStickSteers(following)
+// The stick held through a press of the mode button goes on as what it now is.
+useFollowView.subscribe((s, was) => { if (s.on !== was.on) stickAgain() })
+
+// GO ended (any way at all), or the tour began: there is nobody to follow.
+useTerrain.subscribe((t) => { if (!t.active) closeFollow() })
+useDemo.subscribe((d) => { if (d.active) closeFollow() })

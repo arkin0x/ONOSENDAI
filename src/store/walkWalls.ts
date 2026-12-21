@@ -804,6 +804,7 @@ export function bodySweep(base: Position, q: readonly number[], d: readonly numb
     if (!regionReached(w, cell)) continue
     // A moving shard whose walls never come within reach of the segment, through their whole motion, is passed by before they are moved to now (setWallTime's broad phase holds).
     const held = entries.get(w.key)
+    if (builtOnly && (!held || held.first)) continue
     if (held && !held.first && held.movers.length > 0 && !sweptNear(held, cell, pad) && !reachNear(held, cell, pad)) continue
     const e = entryFor(w)
     if (e.first) { waited = true; continue }
@@ -835,6 +836,21 @@ export function bodySweep(base: Position, q: readonly number[], d: readonly numb
     best = { s: h.s, n: [h.n[0], h.n[1], -h.n[2]], by }
   }
   return best
+}
+
+/** While a camera asks (cameraSweep): only walls already built are asked. */
+let builtOnly = false
+
+/**
+ * How far along `d` (0 to 1) from `base` plus `q` (as bodySweep) the first face of a placed shard, a chest or a door is,
+ * or null: what VIEW's camera behind you keeps in front of (scene/followRoom.ts; the field's blocks it reads for itself).
+ * A look only. It has nothing built, and so spends none of the walls' budgets, and it leaves no wait behind
+ * (takeWallWait): the walls you meet are the same whether a camera asked or not.
+ */
+export function cameraSweep(plane: number, base: Position, q: readonly number[], d: readonly number[]): number | null {
+  const was = waited
+  builtOnly = true
+  try { return bodySweep(base, q, d, shardWallItems(plane))?.s ?? null } finally { builtOnly = false; waited = was }
 }
 
 /**

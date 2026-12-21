@@ -104,7 +104,7 @@ import { nudgeOwnClick, shutNudge, toggleNudge, useNudge } from '../store/nudge'
 import { usePlacingLayout } from '../terrain/placingLayout'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
-import { mainReachable, notePadMode, pressView, toggleScanVisor, useViewToggle } from '../store/viewToggle'
+import { mainReachable, notePadMode, pressView, recallsBehind, toggleScanVisor, useViewToggle } from '../store/viewToggle'
 import { HOP_HOLD_EASE, HOP_HOLD_MS, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { mainPlacing } from '../store/mainPlace'
 import { toggleRoutePlan, useRoutePlan } from '../store/routePlan'
@@ -120,6 +120,7 @@ import { useUiHints } from '../store/useUiHints'
 import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { moveUnderWay } from '../lib/buildCursor'
 import { useTerrain } from '../store/useTerrain'
+import { useDemo } from '../store/useDemo'
 import { backToLatest, useMainHistory } from '../store/mainHistory'
 import { useWalk } from '../store/useWalk'
 import { onAvatar, useBuilder } from '../store/useBuilder'
@@ -639,7 +640,11 @@ export function TouchControls(): JSX.Element {
   // the cursor where the view flew (scene/ViewFly.ts follows), so there the view counts as before.
   const cursorStays = !viewFollow.cursor && !building
   const cursorHome = !armed && (cursorStays || (!viewAway && !flown))
-  const recallInViewSlot = viewFromMain && !walking && !cursorHome
+  // Past the tour the slot is RECALL's in every free VIEW, wherever its cursor and camera are (owner, 2026-12-21: a drag
+  // "will change the VIEW button to RECALL"): it takes the camera back behind you, where the button is VIEW and one press
+  // is GO (store/followView.ts). A placement's cards keep the rule above.
+  const touring = useDemo((s) => s.active)
+  const recallInViewSlot = viewFromMain && !walking && (!cursorHome || (!building && !touring && recallsBehind()))
   const stopInView = !recallInViewSlot && (computing || stopping || !resting || (regionActive && regionGrown))
   const viewOnButton = (
     <button
@@ -771,6 +776,7 @@ export function TouchControls(): JSX.Element {
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
+        : viewing && recallsBehind() ? 'Recall: the camera back behind you (X)'
         : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
         : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
       {...noCallout}

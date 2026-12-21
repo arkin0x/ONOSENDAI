@@ -21,20 +21,37 @@
  * later VIEW from the ring never claims to go back to MAIN. Going back to
  * MAIN keeps the mode TERRAIN was entered from (useTerrain `from`): a VIEW in
  * between is not where TERRAIN came from.
+ *
+ * Since 2026-12-21 VIEW opened from MAIN is behind you (owner: "VIEW should
+ * open behind you always"; store/followView.ts): MAIN goes on underneath, with
+ * its controls, and VIEW again is first person. A drag on the scene lets go
+ * of you, and VIEW is from then on the one described above (openFreeView): the
+ * walk stopped, NUDGE and SCAN shown. In a free VIEW the mode button is RECALL,
+ * always, and takes the camera back behind you (recallBehindYou).
+ *
+ * | Asked for | VIEW |
+ * |---|---|
+ * | the mode button, V, Tab in MAIN; ?mode=view; RECALL, X, V, Tab in a free VIEW | behind you |
+ * | a drag, a zoom far out, an arrow key, SCAN (N), something lined up to place, the cards' GO/VIEW toggle, ?mode=region | free, at your avatar |
+ * | a saved place, GOAL, a link, Earth, a stop, a target | free, there |
+ * | the tutorial's and /demo's steps | free, with the buttons they teach |
  */
 
 import { create } from 'zustand'
-import { buildHeld, currentPadMode, enterTerrainMode, recall, switchMode, type PadMode } from './padMode'
+import { buildHeld, currentPadMode, enterTerrainMode, recall, setRecallBehind, switchMode, type PadMode } from './padMode'
 import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
-import { lookingBack, useTerrain } from './useTerrain'
+import { lookingBack, terrainRefusal, useTerrain } from './useTerrain'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useScan } from './useScan'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow, ownStand, shownPlan, shownProof } from './useCyberspace'
 import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
-import { setDemoPadHooks } from './useDemo'
+import { setDemoPadHooks, useDemo } from './useDemo'
+import { closeFollow, following, followOffered, openFollow, useFollowView } from './followView'
+import { useRegion } from './useRegion'
+import { useShards } from './useShards'
 
 interface ViewToggle {
   /** True while the VIEW on screen was opened from MAIN's VIEW button (or V there). */
@@ -58,9 +75,45 @@ function backInMain(): void {
 }
 
 /**
- * The VIEW button, MAIN's and the lit one in VIEW, and V: from MAIN into VIEW
- * (remembering MAIN), from a VIEW opened that way back to MAIN. Returns the mode the pad is in
- * afterwards. Where TERRAIN will not open again (the teaching list off a
+ * VIEW free of you, at your avatar (the file's head): from MAIN, first person or behind you, whatever you were moving
+ * stopped first as MAIN ends (padMode toHop). From behind you the zoom stays the one on screen, so the camera goes on
+ * from where it was (scene/Scene.tsx). Anywhere else nothing changes. Returns the mode the pad is in afterwards: still
+ * MAIN when it could not leave yet (a moving object's steps landing: padMode rideOff).
+ */
+export function openFreeView(): PadMode {
+  if (currentPadMode() !== 'terrain') return currentPadMode()
+  const from = useTerrain.getState().from
+  switchMode('view', following() ? { keepZoom: true } : undefined)
+  if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: true, terrainFrom: from })
+  return currentPadMode()
+}
+
+/** Past the tour and outside /demo a free VIEW's mode button is RECALL, and RECALL is the way back behind you. */
+export function recallsBehind(): boolean {
+  return customModesApply() && !useDemo.getState().active
+}
+
+/**
+ * RECALL in a free VIEW: MAIN again with VIEW behind you, SCAN's visor off (a scan under way keeps running). The walk
+ * hangs where you stand until you press (noFall), so RECALL still moves nobody and publishes nothing. False where MAIN
+ * would not open (a ride, somebody watched) or something is being placed or a region picked: RECALL is what it was.
+ */
+function recallBehindYou(): boolean {
+  if (!recallsBehind() || useBuilder.getState().active || useRegion.getState().active || terrainRefusal() !== null) return false
+  if (currentPadMode() === 'scan') useScan.getState().exit(true)
+  if (currentPadMode() !== 'view') return false
+  const { fromMain } = useViewToggle.getState()
+  useCyberspace.getState().clearPin()
+  if (!enterTerrainMode({ noFall: true })) return false
+  if (fromMain) backInMain()
+  return openFollow(true)
+}
+setRecallBehind(recallBehindYou)
+
+/**
+ * The VIEW button, MAIN's and the lit one in VIEW, and V: from MAIN into VIEW behind you (store/followView.ts; free
+ * where that is not offered), from behind you back to first person, from a free VIEW opened from MAIN back to MAIN.
+ * Returns the mode the pad is in afterwards: behind you that is still MAIN's. Where TERRAIN will not open again (the teaching list off a
  * blocks step), the VIEW is just a VIEW: its BACK goes.
  */
 export function pressView(): string {
@@ -76,10 +129,9 @@ export function pressView(): string {
   if (currentPadMode() === 'scan') useScan.getState().exit(true)
   const cur = currentPadMode()
   if (cur === 'terrain') {
-    const from = useTerrain.getState().from
-    switchMode('view')
-    if (currentPadMode() === 'view') useViewToggle.setState({ fromMain: true, terrainFrom: from })
-    return currentPadMode()
+    if (useFollowView.getState().on) { closeFollow(); return cur }
+    if (openFollow()) return cur
+    return openFreeView()
   }
   if (cur === 'view' && useViewToggle.getState().fromMain) {
     if (enterTerrainMode()) backInMain()
@@ -119,6 +171,8 @@ export function viewSlotRecalls(): boolean {
   if (!useViewToggle.getState().fromMain && !mainReachable()) return false
   const b = useBuilder.getState()
   if (b.active && !b.quiet) return false
+  // Past the tour a free VIEW is RECALL's, wherever its cursor and camera are (owner, 2026-12-21).
+  if (!b.active && recallsBehind()) return true
   const cursorOff = !samePosition(cs.cursor, ownStand(cs))
   if (!viewFollow.cursor && !b.active) return cursorOff
   const f = useViewFly.getState()
@@ -153,13 +207,16 @@ export function viewKey(hotkey: (to: ModeId) => boolean): void {
   // is no move under way: V and Tab leave VIEW as before and the fly goes with it (hooks/useKeyboard.ts).
   if ((cur === 'view' || cur === 'scan') && viewSlotRecalls()) {
     if (viewSlotStops()) return
-    if (!flyAsked(useViewFly.getState())) { recall(); return }
+    if (recallsBehind() || !flyAsked(useViewFly.getState())) { recall(); return }
   }
   if (cur === 'view' || cur === 'scan') { pressView(); return }
   // A look with the CHAIN chip stepped back under it (VIEW, a block view, the ride's look): the pad is the old HOP's
   // there, and V did nothing, so GO could not be reached (owner, 2026-12-14). V goes back as from any VIEW: RETURN TO
   // AVATAR, MAIN.
   if (cur === 'hop' && lookOverHistory()) { returnToAvatar(); return }
+  // Behind you and back, mid-step too: nothing of the walk ends, so there is no rest to wait for (hotkeyMode's guards),
+  // only what is being placed, which is PLACE's or CANCEL's to end first.
+  if (cur === 'terrain' && (useFollowView.getState().on || followOffered())) { if (!useShards.getState().pending) pressView(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }
@@ -175,7 +232,7 @@ export function toggleScanVisor(): boolean {
   if (scan.active) { scan.exit(true); return useScan.getState().active }
   const cur = currentPadMode()
   if (cur === 'terrain') {
-    if (pressView() !== 'view') return false
+    if (openFreeView() !== 'view') return false
   }
   useScan.getState().enter()
   return useScan.getState().active
@@ -260,10 +317,10 @@ export function lineUpHop(target: Position, plane: Plane): boolean {
  */
 export function openViewAt(position: Position, plane: Plane, label: string, scaleExp?: number, how?: ViewHow): void {
   const fromMain = currentPadMode() === 'terrain'
-  if (fromMain) pressView()
+  if (fromMain) openFreeView()
   useCyberspace.getState().viewAt(position, plane, label, scaleExp, how)
   if (!fromMain) claimMainView()
 }
 
 // The tour's pad (store/useDemo.ts setDemoPadHooks): handed in from here, so useDemo never loads padMode.
-setDemoPadHooks({ mode: currentPadMode, pressView: () => { pressView() } })
+setDemoPadHooks({ mode: currentPadMode, pressView: () => { openFreeView() } })

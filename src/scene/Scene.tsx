@@ -30,7 +30,7 @@ import { EffectComposer } from '@react-three/postprocessing'
 import { WorldBloom, resolveColourOnly } from './worldBloom'
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { Quaternion, Spherical, Vector3, type Fog, type PerspectiveCamera } from 'three'
+import { BackSide, Quaternion, Spherical, Vector3, type Fog, type Mesh, type PerspectiveCamera } from 'three'
 import { applyLensShift, lensShift, stepShift, uncoveredBand, type Cover } from '../lib/coverBand'
 import { readCovers, setCoverWatch } from '../hooks/useCover'
 import { useBuilder } from '../store/useBuilder'
@@ -48,14 +48,23 @@ import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
 import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
+import { followCam } from './followCam'
+import { FollowRoom } from './followRoom'
+import { FollowDrag } from '../lib/followDrag'
+import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
+import { avatarReach } from '../lib/avatar'
+import { followRecall, following, followZoom, steerNow, useFollowView, zoomFollow } from '../store/followView'
+import { openFreeView } from '../store/viewToggle'
+import { holding } from '../store/walkHold'
+import { lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { useAvatars } from '../store/useAvatars'
 import { tryEyeFor } from '../store/tryEye'
-import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookPointerDone, walkLookByPointer } from '../lib/walkLook'
+import { clearWalkLook, lookRadPerPx, takeWalkFace, takeWalkLook, takeWalkLookRad, takeWalkTurn, walkLookPointerDone, walkLookByPointer, walkSteerBy } from '../lib/walkLook'
 import { readClock } from '../lib/worldClock'
 import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
-import { rollCamera, unrollCamera } from './wellRoll'
+import { rollCamera, walkerUp, unrollCamera } from './wellRoll'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -406,7 +415,12 @@ function ScreenAxes(): null {
     // toward the viewer, exactly what `out` means here. Deriving out as "the
     // axis the other two did not claim" kept its original sign, so R and F
     // pushed the wrong way once an orbit flipped that axis.
-    state.camera.matrixWorld.extractBasis(right.current, up.current, out.current)
+    // Behind you in VIEW (scene/followCam.ts) it is your eye's camera the keys go by, never the one behind.
+    if (followCam.headValid) {
+      right.current.set(1, 0, 0).applyQuaternion(followCam.head)
+      up.current.set(0, 1, 0).applyQuaternion(followCam.head)
+      out.current.set(0, 0, 1).applyQuaternion(followCam.head)
+    } else state.camera.matrixWorld.extractBasis(right.current, up.current, out.current)
     // WALK's facing, unsnapped, for a forward or backward press's diagonal
     // and wall slide (lib/walkSlide.ts); read before levelScreenAxes lays
     // the basis flat in place.
@@ -530,7 +544,7 @@ function HeadlampRig(): null {
   const controls = useThree((s) => s.controls) as unknown as { target: Vector3; maxDistance: number } | null
   useFrame((state) => {
     // Lines fade out right at the eye, except in WALK, where the eye is on the avatar and that is how far anything is (scene/nearFade.ts).
-    lineFade.on.value = useCyberspace.getState().walking ? 0 : 1
+    lineFade.on.value = useCyberspace.getState().walking && !followCam.applied ? 0 : 1
     if (!controls) return
     // A stopped VIEW fly brings the target in close; the reach fades in after it rather than stepping (ViewFly.ts reachOwed).
     headlampUniforms.uHeadlampReach.value = headlampReach(state.camera.position.distanceTo(controls.target) + viewRig.reachOwed, controls.maxDistance)
@@ -738,6 +752,15 @@ function spendCoast(c: Coasting): void {
   c.enableDamping = damping
 }
 
+/** RECALL's camera as it stood when it was pressed, kept until the frame's end, when your eye is known (followCam.ts recall). */
+const recallFrom = { asked: false, near: false, pos: new Vector3(), quat: new Quaternion() }
+/** Your up this frame, for the camera behind you. */
+const followUp = new Vector3(0, 1, 0)
+/** How far off the black behind a cut-away block stands, in cells: past any tunnel, short of the sky. */
+const ROCK_FAR = 60
+/** The black behind takes no taps. */
+const noTap = (): void => {}
+
 /** Exported for the test that the black sun stands on the reticle at load (scene/__tests__/blackSunCentred.test.tsx). */
 export function Rig(): JSX.Element {
   const view = useCyberspace((s) => s.view)
@@ -799,6 +822,16 @@ export function Rig(): JSX.Element {
   const eyeMix = useRef(0)
   const eyeVec = useMemo(() => new Vector3(), [])
   const eyeFwd = useMemo(() => new Vector3(), [])
+  // VIEW behind you (followCam.ts): the room behind, the drag that lets go of you and what is left of it for the
+  // free camera, the pose the last frame drew (for the free camera to go on from) and the way you faced (for RECALL).
+  const room = useMemo(() => new FollowRoom(), [])
+  const leaveDrag = useMemo(() => new FollowDrag(), [])
+  const carried = useRef<{ id: number; x: number; y: number; dx: number; dy: number } | null>(null)
+  const behind = useRef<{ pos: Vector3; aim: Vector3; distance: number; valid: boolean }>({ pos: new Vector3(), aim: new Vector3(), distance: 0, valid: false })
+  const leaveShift = useRef(new Vector3())
+  const faced = useRef<{ view: Quaternion; look: Vector3 } | null>(null)
+  const pinchFrom = useRef<number | null>(null)
+  const rockRef = useRef<Mesh>(null)
 
   // The camera always travels with the cursor (lib/cameraFollow.ts): it moves
   // by exactly what the follow point moves, so the angle you chose stays and
@@ -1016,13 +1049,36 @@ export function Rig(): JSX.Element {
   const surface = useThree((s) => (s.events.connected as HTMLElement | null | undefined | false) || s.gl.domElement)
   useEffect(() => {
     let held: { id: number; x: number; y: number } | null = null
+    // Where the pointer that may let go of you last was: a captured mouse says only how far it moved.
+    let at = { x: 0, y: 0 }
     const down = (e: PointerEvent): void => {
+      carried.current = null
+      // Behind you in VIEW a drag on the scene lets go of you (owner, 2026-12-21); it never turns you.
+      if (following()) { leaveDrag.down(e.pointerId, e.clientX, e.clientY, e.pointerType === 'mouse'); at = { x: e.clientX, y: e.clientY }; return }
       // The same pointer down again means its release was missed: a new drag.
       if (held && e.pointerId !== held.id) { walkLookPointerDone(held.id); held = null; return }
       if (!useCyberspace.getState().walking || (e.pointerType === 'mouse' && e.button !== 0)) return
       held = { id: e.pointerId, x: e.clientX, y: e.clientY }
     }
     const move = (e: PointerEvent): void => {
+      const c = carried.current
+      if (c && c.id === e.pointerId) {
+        // The drag that let go of you goes on as the free camera's orbit, with no second press.
+        if (e.pointerType === 'mouse' && e.buttons === 0) { carried.current = null; return }
+        c.dx += e.clientX - c.x; c.dy += e.clientY - c.y
+        c.x = e.clientX; c.y = e.clientY
+        return
+      }
+      if (following()) {
+        const locked = e.pointerType === 'mouse' && mouseLocked()
+        if (e.pointerType === 'mouse' && e.buttons === 0) { leaveDrag.clear(); return }
+        const dx = locked ? e.movementX ?? 0 : e.clientX - at.x, dy = locked ? e.movementY ?? 0 : e.clientY - at.y
+        if (!locked) at = { x: e.clientX, y: e.clientY }
+        if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0)) return
+        // The right button's drag is the free camera's pan, which hears it for itself (ViewFly.ts).
+        if (openFreeView() !== 'terrain' && (e.buttons & 2) === 0) carried.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }
+        return
+      }
       if (!held || e.pointerId !== held.id) return
       // A release this listener never heard (the button let go off the page)
       // must not leave a bare mouse turning the view.
@@ -1032,7 +1088,12 @@ export function Rig(): JSX.Element {
       held.x = e.clientX
       held.y = e.clientY
     }
-    const up = (e: PointerEvent): void => { if (held && e.pointerId === held.id) { walkLookPointerDone(held.id); held = null } }
+    const up = (e: PointerEvent): void => {
+      if (carried.current?.id === e.pointerId) carried.current = null
+      // A click with the mouse free, no drag: the mouse is captured again, as a click in GO does (terrain/TerrainView.tsx).
+      if (leaveDrag.up(e.pointerId) && e.type === 'pointerup' && e.pointerType === 'mouse' && e.button === 0 && following() && lockWanted() && !mouseLocked()) recapture()
+      if (held && e.pointerId === held.id) { walkLookPointerDone(held.id); held = null }
+    }
     surface.addEventListener('pointerdown', down)
     // On the document, as OrbitControls listens: the drag keeps turning when
     // it passes over the HUD, until the pointer lifts. In the capture phase,
@@ -1068,8 +1129,18 @@ export function Rig(): JSX.Element {
   useFrame((state, dt) => {
     const c = controls.current
     if (!c) return
-    // The camera as the rig left it, before a gravity well's turn of it (wellRoll.ts).
+    // Your eye's camera, from behind you in VIEW (followCam.ts), then as the rig left it, before a gravity well's
+    // turn of it (wellRoll.ts).
+    followCam.restore(state.camera)
     unrollCamera(state.camera)
+    if (following()) {
+      // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
+      // camera is, and let go of you past the farthest.
+      const spread = panGesture.pinching ? panGesture.spreadNow : 0
+      if (panGesture.panning && panGesture.fingers === 2) openFreeView()
+      else if (spread > 0 && pinchFrom.current) { if (!zoomFollow(pinchFrom.current / spread)) openFreeView() }
+      pinchFrom.current = spread > 0 ? spread : null
+    } else pinchFrom.current = null
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
     // to where you are go in over the next frames, not in one. The same tick
@@ -1084,7 +1155,9 @@ export function Rig(): JSX.Element {
     // Anything pressed on the scene is already turning the camera: the
     // button's drag (a resting thumb's wobble) is drained and not spent
     // (ViewFly.ts steerToSpend; arkinox, 2026-11-12).
-    const steer = steerToSpend()
+    const drag = carried.current
+    const steer = steerToSpend() ?? (drag && (drag.dx !== 0 || drag.dy !== 0) ? { dx: drag.dx, dy: drag.dy } : null)
+    if (drag) { drag.dx = 0; drag.dy = 0 }
     if (steer) {
       steerVec.copy(c.object.position).sub(c.target)
       steerSph.setFromVector3(steerVec)
@@ -1430,6 +1503,30 @@ export function Rig(): JSX.Element {
       c.enableRotate = !s.walking
       clearWalkLook()
       walkLook.current = null
+      const b = behind.current
+      leaveShift.current.set(0, 0, 0)
+      if (!s.walking && b.valid && continuous !== null) {
+        // The camera let go of you: it goes on from where it stands behind you, as an orbit round you.
+        c.object.position.copy(smooth.current).add(b.pos)
+        eyeShift.current.copy(b.aim)
+        leaveShift.current.copy(b.aim).sub(eyeVec)
+        const d = Math.min(Math.max(b.distance, ORBIT_MIN_DISTANCE), outLimit)
+        eye.current = { from: b.distance, to: d, t0: performance.now(), mixFrom: 1 }
+        outTo.current = d
+      } else if (s.walking && followRecall.asked) {
+        // RECALL: you, facing as you did, and the camera back behind you from where it is, or there at once from afar.
+        const f = faced.current
+        if (f && f.view === s.view) walkLook.current = f.look.clone()
+        const away = sideVec.copy(c.object.position).sub(aimAt.set(tx, ty, tz))
+        smooth.current.set(tx, ty, tz)
+        eye.current.t0 = -Infinity
+        recallFrom.pos.copy(c.object.position)
+        recallFrom.quat.copy(state.camera.quaternion)
+        recallFrom.near = continuous !== null && away.length() <= FOLLOW_RECALL_GLIDE
+        recallFrom.asked = true
+      }
+      if (!s.walking) b.valid = false
+      followRecall.asked = false
     }
     if (eye.current) {
       const t = (performance.now() - eye.current.t0) / AVATAR_LERP_MS
@@ -1453,6 +1550,9 @@ export function Rig(): JSX.Element {
         const [lx, ly] = takeWalkLook(handDt)
         if (lx !== 0 || ly !== 0) along.copy(orbitOffset(along, lx, ly, lookRadPerPx(state.size.width)))
         // LOOK's drags (hud/WalkLookSphere.tsx), already in radians.
+        // The stick pushed sideways behind you in VIEW (store/followView.ts): it turns you, gently at first.
+        const st = steerNow()
+        if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
         const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
       }
@@ -1486,6 +1586,7 @@ export function Rig(): JSX.Element {
         now: performance.now(),
       }, eyeVec)
       eyeShift.current.copy(eyeVec).multiplyScalar(eyeMix.current)
+      if (!s.walking) eyeShift.current.addScaledVector(leaveShift.current, lerpRemaining(t))
       // The body's turn for Avatar.tsx, from the same heading: your heading, never the look up or down.
       walkBody.copy(eyeRig.body)
       c.object.position.copy(smooth.current).add(eyeShift.current).addScaledVector(along.normalize(), d)
@@ -1625,7 +1726,7 @@ export function Rig(): JSX.Element {
     // Exactly CAMERA_NEAR again at the usual orbit, and in TV, whose shots are its own.
     const near = cameraNear(tvOn ? 0 : orbit)
     const rigCamera = state.camera as PerspectiveCamera
-    if (rigCamera.isPerspectiveCamera && rigCamera.near !== near && (near === CAMERA_NEAR || Math.abs(rigCamera.near - near) > near * 0.05)) {
+    if (!s.walking && rigCamera.isPerspectiveCamera && rigCamera.near !== near && (near === CAMERA_NEAR || Math.abs(rigCamera.near - near) > near * 0.05)) {
       rigCamera.near = near
       rigCamera.updateProjectionMatrix()
     }
@@ -1637,9 +1738,63 @@ export function Rig(): JSX.Element {
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
+    // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
+    const b = behind.current
+    b.valid = false
+    if (s.walking) {
+      if (walkLook.current) {
+        const f = (faced.current ??= { view: s.view, look: new Vector3() })
+        f.view = s.view
+        f.look.copy(walkLook.current)
+      }
+      const on = following()
+      if (recallFrom.asked) {
+        recallFrom.asked = false
+        if (on) followCam.recall(recallFrom.near ? recallFrom.pos.sub(state.camera.position) : null, recallFrom.quat)
+      }
+      room.frame(s.axes(), s.plane, s.cursor, [gx, gy, gz])
+      followCam.apply(state.camera, {
+        on,
+        dt: handDt,
+        shift: continuous,
+        up: walkerUp(followUp),
+        body: avatarReach(tryEyeFor(s.focusPubkey()) ?? useAvatars.getState().shards[s.focusPubkey()] ?? null) / 2 ** s.scaleExp,
+        zoom: followZoom.value,
+        slidesIn: false,
+        free: room.free,
+      })
+      if (followCam.applied && followUp.y > 0.999) {
+        b.valid = true
+        b.distance = followCam.distance
+        b.pos.copy(state.camera.position).sub(smooth.current)
+        b.aim.set(0, 0, -1).applyQuaternion(state.camera.quaternion).multiplyScalar(b.distance).add(b.pos)
+      }
+    } else followCam.reset()
+    // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
+    const reach = 0.6 * avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null) + 0.25
+    const was2 = useFollowView.getState().outside
+    const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
+    if (outside !== was2) useFollowView.setState({ outside })
+    const nearNow = followCam.applied ? followCam.near : near
+    if (rigCamera.isPerspectiveCamera && rigCamera.near !== nearNow && (nearNow === CAMERA_NEAR || Math.abs(rigCamera.near - nearNow) > nearNow * 0.02)) {
+      rigCamera.near = nearNow
+      rigCamera.updateProjectionMatrix()
+    }
+    // The camera inside a block (no room even for the nearest): black behind everything near, where the sky would show
+    // through ground that is only ever drawn from its outside.
+    const rock = rockRef.current
+    if (rock) {
+      rock.visible = followCam.applied && room.inBlock(state.camera.position)
+      if (rock.visible) rock.position.copy(state.camera.position)
+    }
   })
 
   return (
+    <>
+    <mesh ref={rockRef} name="follow-rock" visible={false} frustumCulled={false} renderOrder={-1000} raycast={noTap}>
+      <sphereGeometry args={[ROCK_FAR, 16, 12]} />
+      <meshBasicMaterial color="#000000" side={BackSide} fog={false} toneMapped={false} />
+    </mesh>
     <OrbitControls
       ref={controls as never}
       makeDefault
@@ -1653,6 +1808,7 @@ export function Rig(): JSX.Element {
       autoRotate={tutorialSpin}
       autoRotateSpeed={0.6}
     />
+    </>
   )
 }
 

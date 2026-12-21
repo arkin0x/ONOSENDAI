@@ -83,6 +83,7 @@ import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../stor
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 import { toggleNudge, useNudge } from '../store/nudge'
+import { VIEW_ARROW_KEYS } from './viewArrows'
 import { viewDockNow } from './useViewTouch'
 import { toggleRoutePlan } from '../store/routePlan'
 import { isShardOfferKey } from '../hud/shardOffer'
@@ -322,13 +323,7 @@ export const VIEW_FLY_KEYS: Readonly<Record<string, { axis: 'key' | 'strafe' | '
   KeyC: { axis: 'vert', dir: -1, step: 'down' },
 }
 
-/** The arrow keys in VIEW past the tour: the cursor one cell on screen, as the pad's four arrows, NUDGE open or shut. */
-export const VIEW_ARROW_KEYS: Readonly<Record<string, MoveName>> = {
-  ArrowUp: 'up',
-  ArrowDown: 'down',
-  ArrowLeft: 'left',
-  ArrowRight: 'right',
-}
+export { VIEW_ARROW_KEYS }
 
 /** The tour's Space (forward) or Shift (back) let go in VIEW: the fly that key drove stops, unless W or S holds it. */
 export function tourFlyUp(dir: 1 | -1): void {

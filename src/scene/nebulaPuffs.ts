@@ -584,6 +584,7 @@ export const PUFF_VERTEX = /* glsl */ `
   uniform vec2 uFog;
   uniform float uFogLate;
   uniform vec2 uDistance;
+  uniform vec2 uFarHold;
   uniform float uFarKeep;
   uniform float uFade;
   uniform vec3 uNearFade;
@@ -620,6 +621,9 @@ ${CHUNK_MASK_HEAD}
     // Farther than the volume round you, darker with distance (owner, 2026-12-16: a dark fade that keeps the hue): the
     // far levels' cloud, dense as the near one, would otherwise fill the sky with as much light as the cloud beside you.
     fade *= pow(min(1.0, uDistance.x / max(rim, 1e-3)), uDistance.y);
+    // With levels past the usual four (terrain/farTerrain.ts nebulaExtraLevels): from where the cloud used to end, it
+    // darkens more slowly, so a cloud a long way off still shows, dimly. With none, uFarHold.x is beyond anything.
+    fade *= pow(max(1.0, rim / uFarHold.x), uFarHold.y);
     // A far level going out while you are inside a strong nebula, and coming back as you leave it (nebulaDraw INSIDE).
     fade *= uFade;
     // Inside a chunk that holds blocks, CHUNK_DIM of it, eased across the chunk's wall and in time (nebulaChunkMask):

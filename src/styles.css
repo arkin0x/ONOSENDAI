@@ -19638,10 +19638,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-row.is-prized .survey-row__name { color: var(--sv-amber); font-weight: 700; text-shadow: 0 0 8px rgba(255, 181, 71, 0.35); }
 .survey-row.is-prized .chamfer { --chamfer-line: var(--sv-amber); }
 
+/* Its two sentences at the two ends of one line, or, where they do not both fit, one under the other, each whole (owner,
+   2026-12-21: side by side they each broke in two). */
 .survey-card__foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 3px 10px;
   margin: 14px 0 0;
   padding-top: 8px;
   border-top: 1px dashed var(--sv-rule);

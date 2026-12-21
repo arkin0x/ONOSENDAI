@@ -15,11 +15,11 @@
  * spatial audio), Movement (gravity, hard mode gravity, fluid walk, optimize
  * chain), Interface (look sphere, ask before a wasted smash, no HUD, XOR
  * BITS), Effects (headlamp, glow, hide avatar,
- * sound effects) and Sync (sync hidden list). Interface also holds the
+ * sound effects, mute all) and Sync (sync hidden list). Interface also holds the
  * screen's two ways, SHOW EVERYTHING and NEWCOMER VIEW
  * (hud/NewcomerSetting.tsx), and last the portrait field of view slider
  * (hud/PortraitFovSetting.tsx), then Open cyberspace links here
- * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows. Each row is a title and a gray line under it, in
+ * (hud/CyberspaceLinksSetting.tsx; not in the newcomer view); in the newcomer view only Interface shows, and Mute all while it is on. Each row is a title and a gray line under it, in
  * the style the trail switch had; its switch keeps the id it always had, so a
  * link that opens Settings at a row (hud/settingsLink.ts) still finds it.
  *
@@ -62,6 +62,7 @@ import { useMiningStats } from '../store/miningStats'
 import { useInventorySync } from '../store/inventorySync'
 import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
+import { toggleMasterMute, useSoundMutes } from '../store/useSoundMutes'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
 import { chainTrail, chainTrailRecent } from '../store/trailSwitch'
@@ -102,6 +103,10 @@ export const SPATIAL_AUDIO_HINT = 'See spatial audio sources and fade perimeters
 /** The Sound effects row (owner, 2026-11-24): every sound through lib/sfx.ts obeys it. */
 export const SFX_TITLE = 'Sound effects'
 export const SFX_HINT = 'Short game sounds, like the boing when you bounce.'
+
+/** The Mute all row: NOW PLAYING's MUTE ALL (store/useSoundMutes), here so it can be undone with the chips folded away (owner, 2026-12-21). */
+export const MUTE_ALL_TITLE = 'Mute all'
+export const MUTE_ALL_HINT = 'Sound effects and hidden audio, not TV.'
 
 /** The Chain settling row (owner, 2026-12-02): the outline and boxes drawn as your moves land on your chain, off by default. */
 export const CHAIN_SETTLE_TITLE = 'Chain settling'
@@ -166,7 +171,7 @@ export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: r
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', CHAIN_TRAIL_RECENT_ROW, 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, SPRITES_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
   { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
-  { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx'] },
+  { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx', 'view-mute-all'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
 ]
 
@@ -199,6 +204,7 @@ export function ViewPanel(): JSX.Element {
   const starredStatus = useStarredChunks((s) => s.status)
   const starredNote = useStarredChunks((s) => s.note)
   const sfxOn = useSfxOn()
+  const muteAll = useSoundMutes((s) => s.master)
   const chainSettle = useChainSettleShown()
   const smashAsk = useSmashAsking()
   const noHudOn = useNoHud()
@@ -405,6 +411,14 @@ export function ViewPanel(): JSX.Element {
       on: sfxOn,
       set: (v) => setSfxOn(v),
     },
+    // MUTE ALL, the same switch as NOW PLAYING's: this device's own, and the one way back when the chips are folded.
+    {
+      id: 'view-mute-all',
+      title: MUTE_ALL_TITLE,
+      hint: MUTE_ALL_HINT,
+      on: muteAll,
+      set: (v) => { if (v !== useSoundMutes.getState().master) toggleMasterMute() },
+    },
     // TERRAIN asks before a smash that will not compile and would break rare
     // recipe materials or a game recipe built wrong (lib/blueprint/smashConfirm.ts;
     // owner's lost Glowcore, 2026-11-28). On by default, kept per identity in
@@ -499,7 +513,10 @@ export function ViewPanel(): JSX.Element {
   const grouped = new Set(SETTINGS_GROUPS.flatMap((g) => g.rows))
   const ungrouped = rows.filter((r) => !grouped.has(r.id)).map((r) => r.id)
   const all = ungrouped.length ? [...SETTINGS_GROUPS, { id: 'other', title: 'Other', rows: ungrouped }] : SETTINGS_GROUPS
-  const groups = plain ? all.filter((g) => g.id === 'interface') : all
+  // The newcomer view: Interface alone, and Mute all under Effects while it is on, so it can be turned off there too.
+  const groups = plain
+    ? all.filter((g) => g.id === 'interface' || (g.id === 'effects' && muteAll)).map((g) => (g.id === 'effects' ? { ...g, rows: ['view-mute-all'] } : g))
+    : all
 
   return (
     <section className="panel panel--view">
@@ -605,8 +622,11 @@ export function ViewPanel(): JSX.Element {
         avatar out of the way while you walk in first person, where the
         camera sits inside it. Sound effects plays the game's short sounds,
         like the boing when you bounce on a shard; turn it off for quiet. It
-        is kept for each identity you sign in as. MUTE ALL in NOW PLAYING
-        silences these sounds too.
+        is kept for each identity you sign in as. Mute all silences these
+        sounds and all hidden audio, whoever is signed in on this device, but
+        not TV. It is the same switch as MUTE ALL in NOW PLAYING. While it is
+        on and nothing plays, a crossed-out speaker stays with the chips at
+        the top left: tap it to turn Mute all off.
         In Sync, Sync hidden list is the one switch here that reaches the relay.
         Your list of hidden things is saved to the relay, encrypted so only
         you can read it. Any device signed in as you shows the same list and

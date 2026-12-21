@@ -10,7 +10,7 @@
  * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
  * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
  * (Look sphere in WALK, Ask before a wasted smash, No HUD, XOR BITS), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
- * effects, kept per identity in IndexedDB; owner, 2026-11-24) and
+ * effects, kept per identity in IndexedDB; owner, 2026-11-24, mute all) and
  * Sync (Sync hidden list). Each drives the flag its old control drove and is
  * remembered the same way. The old controls are gone: no chips under Movement proof, no
  * trail switch in Proof chain, no checkbox in the Region keys list.
@@ -129,6 +129,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-glow', 'Glow', 'Light and fog that objects cast.'],
   ['view-block-shading', 'Block shading', 'Darker caves and corners.'],
   ['view-sfx', 'Sound effects', 'Short game sounds, like the boing when you bounce.'],
+  ['view-mute-all', 'Mute all', 'Sound effects and hidden audio, not TV.'],
   ['view-hides-sync', 'Sync hidden list', 'Your hidden things on every device signed in as you.'],
   ['view-mining-sync', 'Sync mining stats', 'Your MINING stats on every device signed in as you.'],
   ['view-inventory-sync', 'Sync inventory', 'Your TERRAIN blocks, Compiler and Quarry Charges on every device signed in as you.'],
@@ -141,7 +142,7 @@ const GROUPS: Array<[string, string[]]> = [
   ['Protocol visualization', ['view-chain-trail', 'view-chain-trail-recent', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-sprites', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
   ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
   ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
-  ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx']],
+  ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx', 'view-mute-all']],
   ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],
 ]
 

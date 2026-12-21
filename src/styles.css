@@ -19922,6 +19922,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   white-space: nowrap;
   cursor: pointer;
 }
+/* A phone: closer letters, so REMOVE THIS CHUNK is whole in its half. */
+@media (max-width: 430px) { .saved-here { gap: 5px; padding: 0 6px; letter-spacing: 0.03em; } }
 .saved-here > svg { flex: none; color: var(--sv-gold); }
 .saved-here__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }

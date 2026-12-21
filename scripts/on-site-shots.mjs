@@ -1,8 +1,9 @@
 /**
  * on-site-shots.mjs: TAKE and OPEN where a thing is, and from the next h12 (store/onSite.ts), at 390x844 with a finger
  * and 1440x900 with a mouse. Each card is shot with your chain's head beside the thing and then one h12 away, VIEW on
- * the thing both times, and every button on it is measured: none may move. Then the buttons are pressed for real, from
- * afar (nothing may happen) and from beside it.
+ * the thing both times, and every button and line on it is measured: none may move. What the card says is read too: "Too
+ * far away" in place of what it requires, and a Cashu token nowhere on a letter's card from afar. Then the buttons are
+ * pressed for real, from afar (nothing may happen) and from beside it.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
  * load. Usage: start the dev server, then node scripts/on-site-shots.mjs [http://localhost:5317/] [out dir]
@@ -64,12 +65,16 @@ try {
       const other = chestAt('Sea Chest', a4, [keyAt(ch.forgeKey('Tide Key'), a4), letter('Look up.', a4)])
       const door = chestAt('Cellar Door', a3, dr.roomEntries(dr.newDoorSecret()), [['door', '3']])
       const key = find(keyAt(wind, a2), a2, { type: 'key', key: wind })
+      const token = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'a', C: '02aa' }] }], unit: 'sat' })).replace(/=+$/, '')
+      const drinks = `For whoever climbs up here. cashu:${token}`
+      const money = find(letter(drinks, at(1, 0, 6)), at(1, 0, 6), { type: 'message', text: drinks })
+      window.__token = token
       inv.getState().holdForged(keyAt(lock, p), lock, { lookupId: 'l', bagId: 'b', at: { x: `${p.x}`, y: `${p.y}`, z: `${p.z}` }, plane, height: 4 })
-      sh.getState().addDiscovered([chest, other, door, key])
+      sh.getState().addDiscovered([chest, other, door, key, money])
       window.__home = p
       // Your chain's head beside them, or in the next h12, the view left where it is.
-      window.__stand = (here) => cs.setState({ position: here ? p : { ...p, x: p.x + 4096n }, headPlane: plane, selfCheck: { pubkey: cs.getState().identity.pubkey, status: 'none' } })
-      return { chest: chest.eventId, other: other.eventId, door: door.eventId, key: key.eventId }
+      window.__stand = (here) => cs.setState({ position: here ? p : { ...p, x: p.x + 4096n }, headPlane: plane })
+      return { chest: chest.eventId, other: other.eventId, door: door.eventId, key: key.eventId, money: money.eventId }
     })
     await page.waitForTimeout(500)
     await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
@@ -77,13 +82,16 @@ try {
     await page.evaluate(async () => { const cs = window.__store.getState(); cs.viewAt({ ...window.__home }, cs.headPlane, 'VIEW', 0) })
     await page.waitForTimeout(1500)
     const card = (id) => page.evaluate((id) => { window.__shards.getState().setNearbyOpen(false); window.__shards.getState().selectSecret(id) }, id)
-    const boxes = () => page.evaluate(() => [...document.querySelectorAll('.modal button, [role="dialog"] button')].map((b) => { const r = b.getBoundingClientRect(); return `${b.textContent.trim()}@${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}` }))
-    const both = async (what) => {
+    const boxes = () => page.evaluate(() => [...document.querySelectorAll('.modal button, .modal a, .modal .item__meta, .modal .cashucard__note, .modal .secret__creator')].map((b) => (b.matches('button, a') ? b : { textContent: b.className, getBoundingClientRect: () => b.getBoundingClientRect() })).map((b) => { const r = b.getBoundingClientRect(); return `${b.textContent.trim()}@${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.width)}x${Math.round(r.height)}` }))
+    /** The words on screen: not what is laid out unseen. */
+    const words = () => page.evaluate(() => [...document.querySelectorAll('.modal')].map((m) => m.innerText).join('\n'))
+    const both = async (what, read) => {
       const seen = {}
       for (const here of [true, false]) {
         await page.evaluate((h) => window.__stand(h), here)
         await page.waitForTimeout(700)
         seen[here] = await boxes()
+        if (read) read(here, await words(), await page.evaluate(() => document.querySelector('.modal')?.outerHTML.includes(window.__token) ?? false))
         await page.screenshot({ path: `${OUT}/${name}-${what}-${here ? 'here' : 'away'}.png` })
       }
       say(seen[true].length > 0 && JSON.stringify(seen[true]) === JSON.stringify(seen[false]), `[${name}] ${what}: ${seen[true].length} buttons, none moved`)
@@ -95,9 +103,13 @@ try {
       return { chest: open(ids.chest), other: open(ids.other), door: open(ids.door), held: Object.keys(window.__inventory.getState().items).length }
     }, ids)
 
+    const lines = (what) => (here, text) => say(text.includes('Too far away') === !here && text.includes('REQUIRES') === here, `[${name}] ${what} ${here ? 'here says what it requires' : 'away says it is too far'}`)
     await card(ids.key); await both('key')
-    await card(ids.door); await both('door')
-    await card(ids.chest); await both('chest')
+    await card(ids.door); await both('door', lines('door'))
+    await card(ids.chest); await both('chest', lines('chest'))
+    await card(ids.money); await page.waitForTimeout(1500)
+    await page.evaluate(() => { const b = [...document.querySelectorAll('.modal button')].find((x) => /^METADATA/.test(x.textContent)); if (b && !document.querySelector('.eventdata')) b.click() })
+    await both('token', (here, text, token) => say(token === here && text.includes('For whoever climbs up here.') && text.includes('21 sats'), `[${name}] letter ${here ? 'here: the token is on its card' : 'away: its words and amount, the token nowhere'}`))
     const was = JSON.stringify(await state())
     await press(/^OPEN$/)
     await card(ids.key); await page.waitForTimeout(400); await press(/^TAKE$/)

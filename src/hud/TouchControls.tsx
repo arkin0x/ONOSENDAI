@@ -538,9 +538,9 @@ export function TouchControls(): JSX.Element {
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
   // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, R, F and C fly the camera (with NUDGE
   // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
-  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down (C down too), and W and S FAR and NEAR
-  // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, each in its own place: FAR, up, NEAR over
-  // left, down, right (owner, 2026-12-19, #1263's swap undone). The tour's BUILD and SCAN, and /demo, keep the letters,
+  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There W and S step up and down (C down too), and R and F FAR and NEAR, into
+  // the screen and out of it (owner, 2026-12-20), so up and down print W and S and FAR and NEAR R and F, each in its own
+  // place: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone). The tour's BUILD and SCAN, and /demo, keep the letters,
   // which still step the cursor there, and R and F on FAR and NEAR.
   const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)

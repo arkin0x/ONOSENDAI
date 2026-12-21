@@ -11,7 +11,8 @@
  * Chat. Instead of Enter for HOP, hold SPACE to HOP in VIEW mode ... SPACE should still do up in GO mode"):
  * - MAIN (GO): WALK's W A S D, Space up, C down (a quick double C switches GRAVITY, as F's did from 2026-12-12),
  *   F held is SMASH (terrain/TerrainView.tsx, heard first), R does nothing, Enter opens the CHAT.
- * - VIEW: W A S D fly, R up, F and C down (with NUDGE open, or a shard lined up, each steps the cursor a cell), the arrows step the cursor,
+ * - VIEW: W A S D fly, R up, F and C down (with a shard lined up each steps it a cell the same way), the arrows step the cursor,
+ *   with NUDGE open W S A D step it up, down, left and right, R and F into the screen and out of it (NUDGE_STEPS),
  *   Space held is HOP HERE (Shift+Space at once), Enter opens the CHAT.
  * The teaching list keeps its own: Enter held is HOP HERE and Space flies forward in VIEW, R and F are FAR and NEAR
  * off WALK, C is the black sun's view, and SMASH is F there too.
@@ -304,8 +305,8 @@ export function walkCancel(): void {
  * VIEW's flying keys past the tour (owner, 2026-12-04: "WASD should move the camera forward left backward right
  * respectively, and SPACE should move UP and C should move DOWN. This is identical to the MAIN mode movement"; R and F
  * up and down as Space and C, owner, 2026-12-11), and
- * what each steps the cursor by with NUDGE open (owner, 2026-12-04: "if you open it, WASDC Space will move 1 unit at a
- * time instead of continuous"): the pad's own six arrows, W its FAR and S its NEAR (hud/TouchControls.tsx pad).
+ * what each steps what is lined up by while placing (placingInView): W FAR and S NEAR, R up and F down. With NUDGE open and
+ * nothing lined up they step the cursor by NUDGE_STEPS instead.
  * Space is no flying key now: it holds HOP HERE (owner, 2026-12-15: "hold SPACE to HOP in VIEW mode because R/F
  * already do up/down so we don't need SPACE to do up in VIEW mode"), NUDGE open or shut.
  */
@@ -316,10 +317,26 @@ export const VIEW_FLY_KEYS: Readonly<Record<string, { axis: 'key' | 'strafe' | '
   KeyD: { axis: 'strafe', dir: 1, step: 'right' },
   // R and F are screen-up and screen-down (owner, 2026-12-11: "R and F should do screen-UP and screen-DOWN just like
   // Space and C (respectively) in both modes, Go and View"; 2026-12-15: "R/F already do up/down"). C is down again
-  // (owner, 2026-12-15: "C should be down"), as F. FAR and NEAR are W and S with NUDGE open.
+  // (owner, 2026-12-15: "C should be down"), as F.
   KeyR: { axis: 'vert', dir: 1, step: 'up' },
   KeyF: { axis: 'vert', dir: -1, step: 'down' },
   KeyC: { axis: 'vert', dir: -1, step: 'down' },
+}
+
+/**
+ * What VIEW's flying keys step the cursor by with NUDGE open (owner, 2026-12-04: "if you open it, WASDC Space will move
+ * 1 unit at a time instead of continuous"), each the pad's arrow that prints it (hud/cursorMoves.tsx VIEW_PAD_KEYS): W up,
+ * S down, R into the screen (FAR) and F out of it (NEAR) (owner, 2026-12-20: "R should go into the screen, and F should
+ * come out of the screen"), C down as S.
+ */
+export const NUDGE_STEPS: Readonly<Record<string, MoveName>> = {
+  KeyW: 'up',
+  KeyS: 'down',
+  KeyA: 'left',
+  KeyD: 'right',
+  KeyR: 'away',
+  KeyF: 'toward',
+  KeyC: 'down',
 }
 
 /** The arrow keys in VIEW past the tour: the cursor one cell on screen, as the pad's four arrows, NUDGE open or shut. */
@@ -385,7 +402,7 @@ export function viewKeysApply(): boolean {
 
 /**
  * Whether a placement is lined up in VIEW's keys (the placing cards up in VIEW): W A S D, R, F and C move it, a STEP a
- * press as NUDGE's open pad and the MOVE card's six arrows do, never the camera (owner, 2026-12-18: "when i'm trying to
+ * press as the cards' own NUDGE pad and the MOVE card's six arrows do, never the camera (owner, 2026-12-18: "when i'm trying to
  * place a shard in VIEW mode, my WASDRF moves the camera instead of the object in view flight mode"). Nothing lined up,
  * they fly again.
  */
@@ -798,9 +815,10 @@ export function useKeyboard(): void {
         flyDead.delete(event.code)
         if (nudging) {
           // A shard lined up under a dialog, a modal or the bag: no hidden moves behind it.
-          if (placingInView() && (modalUp() || useTerrain.getState().sheet || placingCovered())) return
+          const placing = placingInView()
+          if (placing && (modalUp() || useTerrain.getState().sheet || placingCovered())) return
           stepHeld.add(event.code)
-          store.moveCursor(moveDirection(axes, flyKey.step))
+          store.moveCursor(moveDirection(axes, placing ? flyKey.step : NUDGE_STEPS[event.code]))
           return
         }
         if (flyHeld.has(event.code)) return
@@ -929,8 +947,8 @@ export function useKeyboard(): void {
       // R and F travel along the axis perpendicular to the screen, which is
       // otherwise unreachable without rotating the view first. FAR and NEAR,
       // one cell at a time (arkinox, 2026-11-11: "R = FAR, F = NEAR again"), on the teaching list only: past the tour
-      // they are VIEW's screen-up and screen-down (owner, 2026-12-11; VIEW_FLY_KEYS, answered above), FAR and NEAR are
-      // W and S with NUDGE open, and in MAIN F is SMASH and R nothing (owner, 2026-12-15: "F should be smash ... R -
+      // they are VIEW's screen-up and screen-down (owner, 2026-12-11; VIEW_FLY_KEYS, answered above), FAR and NEAR
+      // again with NUDGE open (NUDGE_STEPS, above), and in MAIN F is SMASH and R nothing (owner, 2026-12-15: "F should be smash ... R -
       // unmapped"): neither moves a cursor there.
       if (event.code === 'KeyR' || event.code === 'KeyF') {
         event.preventDefault()

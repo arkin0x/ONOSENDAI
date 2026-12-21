@@ -595,7 +595,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     rows: [
       ['W A S D', 'fly the view forward, left, back, right (hold)'],
       ['R / F or C', 'fly the view up / down (hold)'],
-      ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
+      ['NUDGE open', 'the same keys step the cursor one cell instead: W up, A left, S or C down, D right, R into the screen, F out of it'],
       ['Arrow keys', 'move the cursor one cell on screen'],
       ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
       ['Shift + Space', 'HOP HERE at once'],
@@ -605,7 +605,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['T', 'SAVED: your saved chunks and places'],
       [SHARD_OFFER_KEY, 'open the shard or sprite you clicked or a new blueprint (OPEN on its chip), or go through the portal you stand in (USE)'],
     ],
-    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, R flies it up and F or C down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Space hops at once. Enter opens the CHAT. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, R flies it up and F or C down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S up and down, R and F into the screen and out of it; the arrow keys always do. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Space hops at once. Enter opens the CHAT. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -660,7 +660,7 @@ const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   rows: [
     ['W A S D', 'fly the view forward, left, back, right (hold)'],
     ['R / F or C', 'fly the view up / down (hold)'],
-    ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
+    ['NUDGE open', 'the same keys step the cursor one cell instead: W up, A left, S or C down, D right, R into the screen, F out of it'],
     ['Arrow keys', 'move the cursor one cell on screen'],
     [', / .', 'scan height down / up'],
     ['Space', 'scan the purple cube'],

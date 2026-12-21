@@ -1032,7 +1032,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
   // any other.
   // Their keys are printed with a mouse in VIEW (the arrow keys, Q and E); over MAIN those keys walk, so nothing is
   // printed. FAR and NEAR print none. While the cards are up in VIEW, W and S step FAR and NEAR, A and D left and right,
-  // R up, F and C down, as NUDGE's open pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
+  // R up, F and C down, as the cards' own NUDGE pad does (owner, 2026-12-18; hooks/useKeyboard.ts placingInView).
   // In NUDGE's places, so the two pads match: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone).
   const moves = cursorMoveKeys((_letter, arrow) => arrow, { away: '', toward: '' })
   // E zooms in VIEW, except in the one placing layout (or from the hotbar), where it presses HIDE (usePlaceKey, above);

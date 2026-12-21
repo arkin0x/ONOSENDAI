@@ -241,8 +241,9 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
     // In NUDGE's places (owner, 2026-12-19, #1263's swap undone): FAR, up, NEAR over left, down, right.
     expect(keys.map((k) => k.props['data-cell'])).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
-    // NUDGE's pad prints the keys that step each with it open: R and F up and down (as Space and C), W and S FAR and NEAR.
-    expect(padHints).toEqual({ up: 'R', away: 'W', down: 'F', left: '←', toward: 'S', right: '→' })
+    // NUDGE's pad prints the keys that step each with it open: W and S up and down, R and F into the screen
+    // and out of it (owner, 2026-12-20).
+    expect(padHints).toEqual({ up: 'W', away: 'R', down: 'S', left: '←', toward: 'F', right: '→' })
     // The cards shut NUDGE, so there R and F fly and W and S fly: up and down print the arrow keys, FAR and NEAR nothing.
     const cardHints: Record<string, unknown> = { up: '↑', away: undefined, down: '↓', left: '←', toward: undefined, right: '→' }
     for (const key of keys) {

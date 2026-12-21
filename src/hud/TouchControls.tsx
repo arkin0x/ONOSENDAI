@@ -763,7 +763,7 @@ export function TouchControls(): JSX.Element {
   const cancelButton = (inViewSlot: boolean): JSX.Element => (
     <button
       key={inViewSlot ? 'recall-view' : 'cancel'}
-      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-keyless' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
       aria-hidden={recallAway || undefined}
       tabIndex={recallAway ? -1 : undefined}
       title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
@@ -797,8 +797,9 @@ export function TouchControls(): JSX.Element {
         // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
         ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
         : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
-      {viewDock && !plain && !walking && !xIsScale && <Key desktop>X</Key>}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
+          while X is the 2^x's (is-keyless), so the icon and the word never move. */}
+      {viewDock && !plain && !walking && <Key desktop>X</Key>}
     </button>
   )
 

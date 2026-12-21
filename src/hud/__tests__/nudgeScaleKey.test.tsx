@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
+import { readFileSync } from 'node:fs'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -94,14 +95,17 @@ afterEach(async () => {
 })
 
 const button = (cls: string): Host => on!.all().find((h) => h.type === 'button' && wears(h, cls))!
-/** Where X is printed: on the 2^x, on RECALL, both or neither. */
-const xOn = (): { scale: boolean; recall: boolean } => ({ scale: printed(button('touchpad__hub'), 'touchpad__keyhint') === 'X', recall: printed(button('touchops__cancel'), 'terrain-key') === 'X' })
+/** Where X is printed: on the 2^x, on RECALL, both or neither. RECALL's box is always there, unseen (is-keyless) while X is not its. */
+const xOn = (): { scale: boolean; recall: boolean } => ({ scale: printed(button('touchpad__hub'), 'touchpad__keyhint') === 'X', recall: printed(button('touchops__cancel'), 'terrain-key') === 'X' && !wears(button('touchops__cancel'), 'is-keyless') })
 const away = (): boolean => S().cursor.x !== S().position.x
 
 describe('X in VIEW with NUDGE open', () => {
   it('sets the scale back to 2^0 as a tap on the 2^x does, which prints it, and leaves the cursor where it is', async () => {
     expect(xOn()).toEqual({ scale: true, recall: false })
     expect(String(button('touchpad__hub').props.title)).toContain('(X)')
+    // RECALL keeps the box's room, so opening NUDGE moves nothing on it (review of #1379).
+    expect(printed(button('touchops__cancel'), 'terrain-key')).toBe('X')
+    expect(readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')).toContain('.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }')
     expect(String(button('touchops__cancel').props.title)).not.toContain('(X)')
     tapHost(button('touchpad__hub'))
     expect(S().scaleExp).toBe(0)

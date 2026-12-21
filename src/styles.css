@@ -22381,6 +22381,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: var(--warn, #ffb020);
 }
 .touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* X is the 2^x's while NUDGE is open (store/nudgeReset.ts): its box keeps its room. */
+.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }
 /* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
 .app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
 

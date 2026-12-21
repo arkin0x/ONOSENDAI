@@ -84,6 +84,7 @@ import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../stor
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
 import { toggleNudge, useNudge } from '../store/nudge'
+import { resetScale, xResetsScale } from '../store/nudgeReset'
 import { viewDockNow } from './useViewTouch'
 import { toggleRoutePlan } from '../store/routePlan'
 import { isShardOfferKey } from '../hud/shardOffer'
@@ -870,6 +871,9 @@ export function useKeyboard(): void {
       if (event.code === 'KeyX') {
         event.preventDefault()
         if (store.walking) { walkCancel(); return }
+        // In VIEW with NUDGE open, X sets the scale back to 2^0 (owner, 2026-12-20), unless there is something to stop,
+        // a region or a placement, which keep the X below (store/nudgeReset.ts).
+        if (xResetsScale()) { resetScale(); return }
         // In region mode, X resets the cursor to where region mode started and
         // collapses the region to that one cell at the zoom you are now at
         // (store/useRegion.ts; arkinox, 2026-11-11).

@@ -21992,7 +21992,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app .touchpad .touchpad__key--region.chamfered.is-on { --border-c: rgba(255, 225, 77, 0.75); --fill: rgba(255, 225, 77, 0.2); }
 .app .touchpad .touchpad__key.is-zoomhint.chamfered { --border-c: var(--accent, #00e5ff); }
 /* The key's letter, a little larger on the bigger key, clear of the cut corner. */
-.app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
+.app .touchpad :is(.touchpad__key, .touchpad__hub).chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
 
 /* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it

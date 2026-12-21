@@ -115,7 +115,7 @@ async function findOne(pk: string): Promise<string> {
   const record = { ...cardOf(`${maker}/${COMPILER_CARD_ID}`).record, id: fresh() }
   useBlueprintUnlock.setState({ queue: useBlueprintUnlock.getState().queue.filter((u) => u.owner !== maker) })
   await as(pk)
-  return useBlueprints.getState().addFound(record, maker)!.rowKey
+  return useBlueprints.getState().addFound(record, maker, { id: 'c'.repeat(64), place: null })!.rowKey
 }
 const seenReady = (pk: string): void => useItemsSeen.setState({ owner: pk, ready: true, seen: { through: { keys: 0, loot: 0, blueprints: 0 }, ids: [] } as never })
 
@@ -731,12 +731,12 @@ describe('every blueprint obtained raises it, a found card too', () => {
     const pk = fresh()
     await as(pk)
     resetBlueprintUnlocks()
-    const card = useBlueprints.getState().addFound(record, 'someone')
+    const card = useBlueprints.getState().addFound(record, 'someone', { id: 'c'.repeat(64), place: null })
     expect(card?.source).toBe('found')
     expect(waiting()).toEqual([card!.rowKey])
     expect(useBlueprintUnlock.getState().queue[0]).toMatchObject({ owner: pk, found: `You found the ${title} blueprint`, played: false })
     // Held already: TAKE A COPY again adds nothing and raises nothing.
-    expect(useBlueprints.getState().addFound(record, 'someone')).toBeNull()
+    expect(useBlueprints.getState().addFound(record, 'someone', { id: 'c'.repeat(64), place: null })).toBeNull()
     expect(waiting()).toHaveLength(1)
     // Its chip, as any other.
     const m = await mount(createElement(Stack))
@@ -748,7 +748,7 @@ describe('every blueprint obtained raises it, a found card too', () => {
     resetBlueprintUnlocks()
     useBlueprints.setState({ owner: '', loadedFor: '', cards: [] })
     await as(pk)
-    expect(useBlueprints.getState().addFound(record, 'someone')).toBeNull()
+    expect(useBlueprints.getState().addFound(record, 'someone', { id: 'c'.repeat(64), place: null })).toBeNull()
     const again = await mount(createElement(Stack))
     expect(waiting()).toEqual([])
     expect(chip(again)).toBeUndefined()

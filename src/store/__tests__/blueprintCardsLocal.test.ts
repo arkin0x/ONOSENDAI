@@ -285,7 +285,7 @@ describe('taking a card (DECK-0010 §7.4)', () => {
 
   it('a card its own creator left has no "left here by"', () => {
     const record = signedRecord()
-    B().addFound(record, creator)
+    B().addFound(record, creator, { id: 'c'.repeat(64), place: null })
     expect(B().cards[0].leftBy).toBeUndefined()
   })
 })

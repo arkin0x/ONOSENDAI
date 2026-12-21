@@ -286,7 +286,7 @@ export function BlueprintRow({ item, onView }: { item: NearbyItem; onView: (item
         <WhichWay item={item} />
       </div>
       <span className="nearby__acts">
-        <span className="nearby__door"><TakeCopy record={card.record} placer={item.author} /></span>
+        <span className="nearby__door"><TakeCopy record={card.record} placer={item.author} from={{ id: item.key, place: item }} /></span>
         <CardButton item={item} />
         <button className="avatars__go nearby__view" onClick={() => onView(item)} title="Fly to it">VIEW<GoArrow /></button>
       </span>

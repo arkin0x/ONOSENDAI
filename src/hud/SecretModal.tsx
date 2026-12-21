@@ -47,7 +47,7 @@ import { isGuideAuthor } from '../tutorial/guideBags'
 import { profileLabel } from '../store/useProfiles'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMarkOpened } from '../hooks/useHiddenState'
-import { editable, movable as movableDep, muteSubject, rowLoss, useShards, worldItemHidden, type WorldItem } from '../store/useShards'
+import { editable, movable as movableDep, muteSubject, ownWorldItem, rowLoss, useShards, worldItemHidden, type WorldItem } from '../store/useShards'
 import { useInventory } from '../store/useInventory'
 import { addToRoom, editPlaced, movePlaced } from '../store/useBuilder'
 import { DeleteDoorCard, DoorOwnerBlock } from './DoorOwner'
@@ -139,7 +139,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
         </div>
       )}
       <div className="secret__actions bp-place__acts">
-        <TakeCopy record={card.record} placer={placer} />
+        <TakeCopy record={card.record} placer={placer} from={{ id: item.key, place: item }} />
         <button className="secret__act" onClick={() => setExamining(true)} title="Every clue it gives, on one drafting sheet"><DraftingCompass size={ICON} strokeWidth={2.25} aria-hidden />EXAMINE</button>
       </div>
       {examining && (
@@ -180,7 +180,8 @@ export function SecretModal(): JSX.Element | null {
   const selected = useShards((s) => s.selectedSecret)
   // Subscribed so a block or a mute re-reads the item below and closes the card.
   useMutes((s) => s.muted)
-  const item = useShards((s) => (s.selectedSecret ? s.secretByEvent(s.selectedSecret) : null))
+  // One of yours behind a door shut here opens from PLACED BY YOU too: opening the door asks for you to be there, taking yours down never did.
+  const item = useShards((s) => (s.selectedSecret ? s.secretByEvent(s.selectedSecret) ?? ownWorldItem(s.selectedSecret) : null))
   const author = item?.author ?? ''
   const close = useCallback((): void => useShards.getState().selectSecret(null), [])
   // A selection that no longer resolves (deleted, scrolled out) closes itself.

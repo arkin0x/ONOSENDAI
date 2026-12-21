@@ -150,6 +150,7 @@ import { BAG_SAFE_BYTES, bagSizeRefusal, signedBytes } from '../lib/bagSize'
 import { addsEntries, bagBytes, heldBy, planUnderCap, referenceFor, sealFor, withReferences, type FitCandidate } from '../lib/bagFit'
 import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, roomEntries, roomKey, roomKeyOf, roomLookupId, roomOf, type OwnDoor } from '../lib/doors'
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
+import { onSite } from './onSite'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
 import { CHEST_LOOK_NOT_SENT_MOVE, inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_FETCHED, KEY_LOOK_NOT_SENT, KEY_LOOK_NOT_SENT_MOVE, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
@@ -2245,7 +2246,8 @@ interface ShardsState {
    * TAKE on found items, by event id (arkinox, 2026-10-26: "i want to TAKE
    * them"): every keypair item among them that is still found here goes into
    * ITEMS, once. One only Cyberspace TV showed is held as watched, so it
-   * opens nothing by itself, as before. Returns what was new.
+   * opens nothing by itself, as before. Only what is where you are (store/onSite.ts).
+   * Returns what was new.
    */
   takeFound: (eventIds: string[]) => HeldItem[]
   /**
@@ -3932,7 +3934,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (cyber().identity.pubkey !== owner) return
       const door = m.doorAsFound(doorId)
       if (!door) return
-      m.openDoorNow(door, secret)
+      m.openDoorNow(door, secret, { placing: true })
       // Fetched as OPEN fetches it, so another device's entries come too. Filed only between writes
       // (quietBags): a late answer never lands in the middle of a placement, a SEAL or a rewrite. Waited
       // for up to ROOM_FILL_WAIT_MS, so the button that opened it is not held by a slow relay; what you
@@ -6989,8 +6991,9 @@ export const useShards = create<ShardsState>((set, get) => {
       // What a reload opened again was found before: no second ceremony.
     },
 
-    takeFound: (eventIds) => {
+    takeFound: (asked) => {
       const { discovered } = get()
+      const eventIds = asked.filter((id) => onSite(id, null))
       const me = cyber().identity.pubkey
       const muted = useMutes.getState().muted
       // What the mute list hides is neither listed nor taken (review of #464, S5).
@@ -7002,7 +7005,7 @@ export const useShards = create<ShardsState>((set, get) => {
       try {
         for (const id of eventIds) {
           const h = discovered[id]
-          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author)
+          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author, { id, place: h })
         }
       } finally { endBatch() }
       const playedIds = playedFinds(me)
@@ -7150,7 +7153,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (!inItsBag(d)) continue
       // In a room whose door you closed (CLOSE), or one of yours not opened here yet: not shown, until OPEN.
       if (shut?.(d.eventId)) continue
-      out.push({ key: d.eventId, type: d.type, at: positionOf(d), plane: d.plane, height: d.height, mine: true, author: me, shard: d.shard, text: d.text, keyItem: d.key, chest: d.chest, audio: d.audio, ...(d.blueprint ? { blueprint: d.blueprint } : {}), createdAt: d.createdAt, lookupId: d.lookupId, bagId: d.bagId, bagKeyHex: d.keyHex, target: itemTargetOf(d.inner, d.ref), event: d.inner as NostrEvent, ...keptLineage(d) })
+      out.push(rowInWorld(d, me))
     }
     for (const h of Object.values(state.discovered)) {
       if (seen.has(h.eventId)) continue
@@ -7160,6 +7163,28 @@ export const useShards = create<ShardsState>((set, get) => {
     return oneVersionEach(out)
   }
 })
+
+/** One of this identity's deployments as the world lists it. */
+function rowInWorld(d: MyDeployment, me: string): WorldItem {
+  return { key: d.eventId, type: d.type, at: positionOf(d), plane: d.plane, height: d.height, mine: true, author: me, shard: d.shard, text: d.text, keyItem: d.key, chest: d.chest, audio: d.audio, ...(d.blueprint ? { blueprint: d.blueprint } : {}), createdAt: d.createdAt, lookupId: d.lookupId, bagId: d.bagId, bagKeyHex: d.keyHex, target: itemTargetOf(d.inner, d.ref), event: d.inner as NostrEvent, ...keptLineage(d) }
+}
+
+const shutRows = new WeakMap<MyDeployment, WorldItem>()
+
+/**
+ * A deployment of yours the world leaves out because it stands behind a door shut here (closedRoomTest), for its card
+ * alone (hud/SecretModal.tsx), so it can be moved and deleted from PLACED BY YOU without going there to open the door
+ * (store/onSite.ts). Null for anything else. One object per row, as a store selector needs.
+ */
+export function ownWorldItem(eventId: string): WorldItem | null {
+  const s = useShards.getState()
+  const me = useCyberspace.getState().identity.pubkey
+  const d = s.mine.find((m) => m.eventId === eventId)
+  if (!d || !inItsBag(d) || !closedRoomTest(s, me, { unopened: true })?.(eventId)) return null
+  const item = shutRows.get(d) ?? rowInWorld(d, me)
+  shutRows.set(d, item)
+  return item
+}
 
 /**
  * The world's items as last built (worldItems, drawnItems), with what they

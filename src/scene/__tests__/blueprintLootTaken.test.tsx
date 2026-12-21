@@ -116,7 +116,7 @@ describe('blueprints over an opened chest', () => {
     const m = await mount(createElement(ChestLooks, { axes: AXES }))
     expect(loot(m.all())).toHaveLength(3)
     // What TAKE A COPY does (ItemRows TakeCopy): the record into BLUEPRINTS, ITEMS untouched.
-    expect(useBlueprints.getState().addFound(hat, author)).not.toBeNull()
+    expect(useBlueprints.getState().addFound(hat, author, { id: 'c'.repeat(64), place: null })).not.toBeNull()
     await settled()
     expect(loot(m.all()).map((o) => o.ids[0])).toEqual([note.id, cardWreath.id])
     await m.unmount()

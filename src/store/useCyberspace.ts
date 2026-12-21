@@ -2284,6 +2284,19 @@ let awaitingHydration: NostrEvent[] = []
 /** Bumped by every hydrateChain: a late answer to an older read is not taken. */
 let hydrateTicket = 0
 
+/** Moves as a saved chain's read begins and ends: neither changes the store by itself (chainStand). */
+let chainReads = 0
+const chainReadWatchers = new Set<() => void>()
+function noteChainRead(): void {
+  chainReads++
+  for (const w of [...chainReadWatchers]) w()
+}
+export const chainRead = (): number => chainReads
+export function onChainRead(listener: () => void): () => void {
+  chainReadWatchers.add(listener)
+  return () => { chainReadWatchers.delete(listener) }
+}
+
 /** The small key every save of a chain writes beside it: what foldOtherTabs compares before reading the chain. */
 function chainMarkKeyFor(pubkey: string): string {
   return `${CHAIN_KEY}-mark:${pubkey}`
@@ -3859,6 +3872,7 @@ function hydrateChain(pubkey: string): void {
   entry.done = read.catch(() => { /* the chain in hand stands */ }).finally(() => {
     if (hydration !== entry) return
     hydration = null
+    noteChainRead()
     mark('onosendai:chain-read')
     const s = useCyberspace.getState()
     if (s.identity.pubkey !== pubkey) { awaitingHydration = []; return }
@@ -3873,6 +3887,7 @@ function hydrateChain(pubkey: string): void {
     confirmHeldOnLoad(pubkey)
   })
   hydration = entry
+  noteChainRead()
 }
 
 /** Identities whose held moves were confirmed with the relays on this page (confirmHeldOnLoad). */
@@ -9969,6 +9984,21 @@ export function shownPlan(s: Pick<CyberspaceState, 'plan'> & { quietProof?: Proo
 
 export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
   return s.walking ? s.cursor : s.standing ?? s.position
+}
+
+/**
+ * Where your chain stands (its head, or where a rejected proof stops it), whatever the screen shows: a WALK counts as
+ * its moves land. Null while there is no telling: the saved chain is still being read, or could not be and the relays
+ * have not answered, or none is in hand and the relays have not said there is none. With no chain at all you stand at
+ * your spawn.
+ */
+export function chainStand(): { at: Position; plane: Plane } | null {
+  const s = useCyberspace.getState()
+  const me = s.identity.pubkey
+  if (hydration?.pubkey === me) return null
+  if (rowsDown.has(me) && !(s.chainSync?.pubkey === me && s.chainSync.status === 'done')) return null
+  if (s.events.length === 0 && !(s.selfCheck.pubkey === me && s.selfCheck.status === 'none')) return null
+  return { at: s.position, plane: s.headPlane }
 }
 
 /**

@@ -48,6 +48,7 @@ import { bagsQuiet, positionOf, useShards } from './useShards'
 import { openedByHand, rememberOpened, shutInSession } from './useOpenedChests'
 import { belowPending, closeArriving, closedByMe, recordsOfRoom, refreshClosedDoors, roomShut, writeClosed, type ClosedRecord } from './closedDoors'
 import { doorSecret, doorSecretOnlySaid, keepDoorSecret } from './doorSecrets'
+import { onSite } from './onSite'
 import { lookupLock, noteRoomKey } from './useKeyring'
 
 export { doorSecret, doorSecretOnlySaid, keepDoorSecret, resetDoorSecrets } from './doorSecrets'
@@ -153,9 +154,15 @@ function ownSecret(chest: NonNullable<Hidden['chest']>, opener: Opener): string 
  * spec says, the secret only said (doorSecretOnlySaid), so OPEN stays on it for
  * whoever comes to hold its key (ownOpenOwed): its room is never lost to this door's
  * secret.
+ *
+ * False, and nothing opened, when you are not where the door is (store/onSite.ts).
+ * Not asked of a door that is open already, of a reload's reopening (`quiet`), of a
+ * room of your own you just placed something into (`placing`), or of a door of the
+ * room of one that was asked already (`sibling`).
  */
-export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet: true }): void {
+export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet?: true; placing?: true; sibling?: true }): boolean {
   const me = useCyberspace.getState().identity.pubkey
+  if (!how && !openAlready(me, door) && !onSite(door.eventId, door)) return false
   // OPEN opens the room: every door of it closed with CLOSE, here or not, is closed no longer.
   if (!how?.quiet) openRoomRecords(me, door)
   keepDoorSecret(me, door.eventId, secretHex)
@@ -177,6 +184,12 @@ export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet: true
   // A fresh record, so what you hid in a room of your own, shown only once it is opened here, is drawn now
   // (useShards worldOf). A reload's quiet reopening of a room open already changes nothing, so draws nothing again.
   if (opened || !how?.quiet) useShards.setState({ discovered: { ...useShards.getState().discovered } })
+  return true
+}
+
+/** Whether a door is open here by its own seal: not only because another door of its room was, nor closed since with CLOSE. */
+function openAlready(me: string, door: Hidden): boolean {
+  return !!door.chest && openedByHand(me, door.eventId, door.chest.lockPubkey) && !doorSecretOnlySaid(me, door.eventId)
 }
 
 /**
@@ -223,7 +236,7 @@ export async function fillRoom(door: Hidden, secretHex: string, mark?: (items: H
 /** Both: the door open, then its room. `quiet`: a reload's reopening, which opens no door you closed. */
 export async function enterRoom(door: Hidden, secretHex: string, mark?: (items: Hidden[]) => void, how?: { quiet: true; before?: () => Promise<void> }): Promise<OpenedRoom | null> {
   if (door.chestId) throw new Error('A door found inside a chest does not open a room.')
-  openDoorNow(door, secretHex, how ? { quiet: true } : undefined)
+  if (!openDoorNow(door, secretHex, how ? { quiet: true } : undefined)) return null
   return fillRoom(door, secretHex, mark, how?.before ? { before: how.before } : undefined)
 }
 
@@ -319,12 +332,13 @@ export async function closeDoor(door: Hidden): Promise<{ closed: string[]; kept:
  * the close (§3.7.5). A door inside the room stays closed until its own OPEN, and
  * one not found here at the close starts closed when it comes (fillRoom, `below`).
  * The room is then fetched as it is now (fillRoom), with no reveal of its own: the
- * card's caller plays the short one. The secret, or null when none is kept.
+ * card's caller plays the short one. The secret, or null when none is kept, or when
+ * you are not where the door is (store/onSite.ts).
  */
 export function reopenClosedDoor(door: Hidden): string | null {
   const me = useCyberspace.getState().identity.pubkey
   const secret = doorSecret(me, door.eventId)
-  if (!secret || !door.chest) return null
+  if (!secret || !door.chest || !onSite(door.eventId, door)) return null
   const room = doorsOfRoom(door)
   // Which of the room this close shut, before OPEN opens them.
   const shut = room.filter((d) => !!d.chest && closedByMe(me, d.eventId, d.chest.lockPubkey) && doorSecret(me, d.eventId) === secret)
@@ -333,7 +347,7 @@ export function reopenClosedDoor(door: Hidden): string | null {
     // secret is never kept as this door's own.
     const owner = room.find((d) => d.eventId !== door.eventId && !!d.chest && doorSecret(me, d.eventId) === secret && !doorSecretOnlySaid(me, d.eventId))
     openRoomRecords(me, door)
-    if (owner) openDoorNow(owner, secret)
+    if (owner) openDoorNow(owner, secret, { sibling: true })
     rememberOpened(me, door.eventId, door.chest.lockPubkey, [])
   } else openDoorNow(door, secret)
   // The rest of the room this close shut, a door of yours you never opened by hand included.

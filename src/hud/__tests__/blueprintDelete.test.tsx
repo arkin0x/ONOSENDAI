@@ -412,7 +412,7 @@ describe('DELETE FOREVER', () => {
   it('recordsFor (what a smash asks) no longer returns it; UNDO brings it back', async () => {
     const card = found('Pocket Cipher', SEEN_SINCE + 4)
     hold([])
-    expect(B().addFound(card.record)).toBeTruthy()
+    expect(B().addFound(card.record, undefined, { id: 'c'.repeat(64), place: null })).toBeTruthy()
     const rowKey = `${me}/${card.record.id}`
     B().archive(rowKey, true)
     expect((await B().recordsFor(card.lookup)).map((r) => r.id)).toEqual([card.record.id])
@@ -426,7 +426,7 @@ describe('DELETE FOREVER', () => {
   it('MINING is untouched by a delete, and finding the same blueprint again later brings it back without counting twice', () => {
     const card = found('Pocket Cipher', SEEN_SINCE + 4)
     hold([])
-    B().addFound(card.record)
+    B().addFound(card.record, undefined, { id: 'c'.repeat(64), place: null })
     B().addMade({ lookup: 'ab'.repeat(32), record: record('Mine', sk, 'ab'.repeat(32)), secret: { cells: '', key: '00'.repeat(32), size: [2, 1, 1] }, prizeKind: 'sno' })
     const rowKey = `${me}/${card.record.id}`
     B().archive(rowKey, true)
@@ -436,7 +436,7 @@ describe('DELETE FOREVER', () => {
     expect('refused' in B().remove(rowKey)).toBe(false)
     expect(totals()).toEqual(before)
     // Found again: it comes back (no tombstone), and MINING counted it once already.
-    expect(B().addFound(card.record)).toBeTruthy()
+    expect(B().addFound(card.record, undefined, { id: 'c'.repeat(64), place: null })).toBeTruthy()
     expect(B().gone.has(rowKey)).toBe(false)
     expect(totals()).toEqual(before)
   })

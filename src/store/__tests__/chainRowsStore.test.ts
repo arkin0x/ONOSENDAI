@@ -820,6 +820,21 @@ describe('the first draw', () => {
     expect(second.useCyberspace.getState().events).toHaveLength(6)
   })
 
+  it('where you stand is not told until the read has landed, not even with the relays saying there is no chain; then it is the head, and who asked hears (store/onSite.ts)', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    store.useCyberspace.setState({ selfCheck: { pubkey: pk, status: 'none' } })
+    let heard: unknown = null
+    store.onChainRead(() => { heard = store.chainStand() })
+    expect(store.chainStand()).toBeNull()
+    await store.savedChainLoaded()
+    expect(store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+    expect(heard).toEqual({ at: at(5), plane: home.plane })
+  })
+
   it('a move pressed before the read lands waits for it, and signs from the real head', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain)

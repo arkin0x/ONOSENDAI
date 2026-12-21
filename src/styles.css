@@ -11728,9 +11728,9 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__row > .buildbar__acts { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 /* Each its own width whatever else is on the row, so BUILD stands still as RETURN TO AVATAR comes and goes. */
 .buildbar__row > .buildbar__acts > .buildbar__act { flex: none; min-width: 96px; }
-.buildbar__row > .buildbar__home {
 /* The narrowest phone: room for RETURN TO AVATAR beside it. */
 @container buildbar (max-width: 240px) { .buildbar__row > .buildbar__acts > .buildbar__act { min-width: 80px; } }
+.buildbar__row > .buildbar__home {
   flex: none;
   margin-left: auto;
   height: 30px;

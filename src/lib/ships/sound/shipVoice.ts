@@ -98,6 +98,9 @@ function gritCurve(): Float32Array<ArrayBuffer> {
   return c
 }
 
+/** The core's third voice over its low note: two octaves and a hair, so it beats, and a small speaker can sound it. */
+const CORE_TOP = 4.01
+
 const clamp = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo)
 
 /** Build a ship's voice on `ac`, sounding into `dest`. Silent until enter(). */
@@ -115,7 +118,7 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const bus = gain(1)
   const seat = gain(0)
   const comp = keep(ac.createDynamicsCompressor())
-  comp.threshold.value = -20; comp.knee.value = 10; comp.ratio.value = 8; comp.attack.value = 0.004; comp.release.value = 0.18
+  comp.threshold.value = -9; comp.knee.value = 4; comp.ratio.value = 12; comp.attack.value = 0.003; comp.release.value = 0.15
   const out = gain(def.level)
   bus.connect(seat); seat.connect(comp); comp.connect(out); out.connect(dest)
 
@@ -123,27 +126,27 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const brown = loop(noiseBuffer(ac, 3.1, true, 0xc0de))
 
   // CORE: the fifth, swirled from ear to ear by one slow oscillator, and the glassy ring over it.
-  const c1 = osc('sine', def.coreHz), c2 = osc('sine', def.coreHz * def.coreInterval), c3 = osc('triangle', def.coreHz * 2.005)
-  const coreSum = gain(1), c2g = gain(0.6), c3g = gain(0.22)
-  const coreAmp = gain(0.7), corePan = pan(), coreTone = filter('lowpass', 600, 0.5), coreOut = gain(0.2)
+  const c1 = osc('sine', def.coreHz), c2 = osc('sine', def.coreHz * def.coreInterval), c3 = osc('triangle', def.coreHz * CORE_TOP)
+  const coreSum = gain(1), c2g = gain(0.6), c3g = gain(0.9)
+  const coreAmp = gain(0.7), corePan = pan(), coreTone = filter('lowpass', 600, 0.5), coreOut = gain(0.03)
   const swirl = osc('sine', def.swirl[0]), swirlAmp = gain(0.3), swirlPan = gain(0.55)
   c1.connect(coreSum); c2.connect(c2g); c2g.connect(coreSum); c3.connect(c3g); c3g.connect(coreSum)
   coreSum.connect(coreAmp); coreAmp.connect(coreTone); coreTone.connect(corePan); corePan.connect(coreOut); coreOut.connect(bus)
   swirl.connect(swirlAmp); swirlAmp.connect(coreAmp.gain); swirl.connect(swirlPan); swirlPan.connect(corePan.pan)
   const ringA = filter('bandpass', def.coreHz * def.ring[0], 28), ringB = filter('bandpass', def.coreHz * def.ring[1], 28)
-  const ringOut = gain(0.6), ringAmp = gain(0.6)
+  const ringOut = gain(3), ringAmp = gain(0.6)
   white.connect(ringA); white.connect(ringB); ringA.connect(ringAmp); ringB.connect(ringAmp); ringAmp.connect(ringOut); ringOut.connect(corePan)
   swirlAmp.connect(ringAmp.gain)
 
   // ENGINE: two saws and their fundamental, through the lowpass the throttle opens.
   const e1 = osc('sawtooth', def.engineHz), e2 = osc('sawtooth', def.engineHz * 1.007), e3 = osc('sine', def.engineHz)
-  const engTone = filter('lowpass', 150, 1.6), engOut = gain(0.05), engLow = gain(0.04)
+  const engTone = filter('lowpass', 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
   e1.connect(engTone); e2.connect(engTone); engTone.connect(engOut); engOut.connect(bus); e3.connect(engLow); engLow.connect(bus)
 
   // RAILS: air over the hull, and the rails' thin metal note.
   const air = filter('bandpass', 400, 0.8), airOut = gain(0)
   const rail = filter('bandpass', def.railHz, 30), railOut = gain(0)
-  brown.connect(air); air.connect(airOut); airOut.connect(bus); white.connect(rail); rail.connect(railOut); railOut.connect(bus)
+  white.connect(air); air.connect(airOut); airOut.connect(bus); white.connect(rail); rail.connect(railOut); railOut.connect(bus)
 
   // AFTERBURNER, held: noise driven into a soft clip, fluttering.
   const burnTone = filter('lowpass', 500, 0.9), burnDrive = gain(2.2), burnGrit = keep(ac.createWaveShaper()), burnOut = gain(0)
@@ -153,12 +156,12 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   flutter.connect(flutterAmp); flutterAmp.connect(burnOut.gain)
 
   // ROOM: the cockpit's own quiet.
-  const roomTone = filter('lowpass', 240, 0.5), roomOut = gain(0.5), vent = filter('bandpass', 1100, 0.6), ventOut = gain(0.012)
+  const roomTone = filter('lowpass', 240, 0.5), roomOut = gain(0.025), vent = filter('bandpass', 1100, 0.6), ventOut = gain(0.03)
   brown.connect(roomTone); roomTone.connect(roomOut); roomOut.connect(bus); white.connect(vent); vent.connect(ventOut); ventOut.connect(bus)
 
   // STRAIN and THRUSTERS.
   const strainTone = filter('bandpass', 180, 9), strainOut = gain(0), strainPan = pan()
-  brown.connect(strainTone); strainTone.connect(strainOut); strainOut.connect(strainPan); strainPan.connect(bus)
+  white.connect(strainTone); strainTone.connect(strainOut); strainOut.connect(strainPan); strainPan.connect(bus)
   const sideTone = filter('bandpass', 1500, 1.4), sideOut = gain(0), sidePan = pan()
   const bellyTone = filter('bandpass', 760, 1.4), bellyOut = gain(0)
   white.connect(sideTone); sideTone.connect(sideOut); sideOut.connect(sidePan); sidePan.connect(bus)
@@ -211,27 +214,27 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       const drive = 0.6 * s + 0.4 * a
       const push = Math.max(0, a - s)
       const coreHz = def.coreHz * (1 + 0.42 * drive + 0.2 * b) * (1 + 0.025 * lift)
-      set(c1.frequency, coreHz, t, 0.09); set(c2.frequency, coreHz * def.coreInterval, t, 0.09); set(c3.frequency, coreHz * 2.005, t, 0.09)
+      set(c1.frequency, coreHz, t, 0.09); set(c2.frequency, coreHz * def.coreInterval, t, 0.09); set(c3.frequency, coreHz * CORE_TOP, t, 0.09)
       set(swirl.frequency, def.swirl[0] + def.swirl[1] * drive + 5 * b, t, 0.2)
       set(coreTone.frequency, 600 + 1900 * drive + 800 * b, t, 0.1)
-      set(coreOut.gain, 0.2 + 0.1 * drive, t, 0.1)
+      set(coreOut.gain, 0.03 + 0.05 * drive + 0.03 * b, t, 0.1)
       set(ringA.frequency, coreHz * def.ring[0], t, 0.09); set(ringB.frequency, coreHz * def.ring[1], t, 0.09)
-      set(ringOut.gain, 0.6 + 1.3 * drive, t, 0.12)
+      set(ringOut.gain, 3 + 7 * drive, t, 0.12)
 
       const engHz = def.engineHz * (1 + (def.engineRise - 1) * drive + 0.5 * b)
       set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * 1.007, t, 0.07); set(e3.frequency, engHz, t, 0.07)
       set(e2.detune, 34 * strain, t, 0.08)
-      set(engTone.frequency, 150 + 1500 * Math.pow(drive, 1.5) + 1100 * push + 1900 * b, t, 0.045)
-      set(engOut.gain, 0.05 + 0.15 * drive + 0.12 * push + 0.06 * b, t, 0.045)
-      set(engLow.gain, 0.04 + 0.13 * drive, t, 0.06)
+      set(engTone.frequency, 320 + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
+      set(engOut.gain, 0.02 + 0.1 * drive + 0.2 * push + 0.05 * b, t, 0.03)
+      set(engLow.gain, 0.008 + 0.03 * drive, t, 0.06)
 
-      set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, 1.1 * s * s, t, 0.12)
-      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 1.6 * Math.pow(s, 1.5), t, 0.12)
+      set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, 0.24 * Math.pow(s, 1.3), t, 0.12)
+      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9), t, 0.12)
 
-      set(burnTone.frequency, 500 + 1500 * b, t, 0.08); set(burnOut.gain, 0.34 * b, t, 0.06); set(flutterAmp.gain, 0.07 * b, t, 0.06)
-      set(roomOut.gain, 0.5 - 0.15 * b, t, 0.2)
+      set(burnTone.frequency, 500 + 1500 * b, t, 0.08); set(burnOut.gain, 0.16 * b, t, 0.06); set(flutterAmp.gain, 0.035 * b, t, 0.06)
+      set(roomOut.gain, 0.025 - 0.008 * b, t, 0.2)
 
-      set(strainTone.frequency, 170 + 430 * strain, t, 0.06); set(strainOut.gain, 2.4 * strain, t, 0.05); set(strainPan.pan, -0.6 * turn, t, 0.05)
+      set(strainTone.frequency, 170 + 430 * strain, t, 0.06); set(strainOut.gain, 1.1 * strain, t, 0.05); set(strainPan.pan, -0.8 * turn, t, 0.05)
       // A thruster fires on the side the ship is pushed from.
       set(sideOut.gain, 0.2 * Math.abs(strafe), t, 0.02); set(sidePan.pan, strafe > 0 ? -0.7 : 0.7, t, 0.02)
       set(bellyOut.gain, 0.2 * Math.abs(lift), t, 0.02); set(bellyTone.frequency, lift >= 0 ? 760 : 560, t, 0.02)
@@ -239,13 +242,13 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       // The afterburner lights and lets go as sounds of their own, once each.
       if (!burning && b > 0.12) {
         burning = true
-        sweep(t, 150, 38, 0.42, 0.5)
-        breath(t, 320, 3400, 0.3, 0.5, 0.9, 0.008)
-        sweep(t + 0.02, low, high * 2, 0.5, 0.07, 'triangle')
+        sweep(t, 150, 38, 0.42, 0.32)
+        breath(t, 320, 3400, 0.3, 0.3, 0.9, 0.008)
+        sweep(t + 0.02, low, high * 2, 0.5, 0.05, 'triangle')
       } else if (burning && b < 0.05) {
         burning = false
-        sweep(t, 240, 52, 0.7, 0.22)
-        breath(t, 2600, 240, 0.95, 0.3, 0.8, 0.03)
+        sweep(t, 240, 52, 0.7, 0.12)
+        breath(t, 2600, 240, 0.95, 0.16, 0.8, 0.03)
       }
     },
     enter(when) {
@@ -255,15 +258,15 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       // The canopy seals, the core spins up from far below its note, and the two notes say the ship is yours.
       seat.gain.cancelScheduledValues(t); seat.gain.setValueAtTime(Math.max(0.0001, seat.gain.value), t); seat.gain.exponentialRampToValueAtTime(1, t + 1.1)
       for (const o of glide) { o.detune.cancelScheduledValues(t); o.detune.setValueAtTime(-1700, t); o.detune.linearRampToValueAtTime(0, t + 1.0) }
-      sweep(t, 110, 44, 0.16, 0.4); breath(t, 900, 300, 0.12, 0.3, 1.5, 0.004)
-      chime(t + 0.75, low, 0.14); chime(t + 0.93, high, 0.12)
+      sweep(t, 110, 44, 0.16, 0.25); breath(t, 900, 300, 0.12, 0.2, 1.5, 0.004)
+      chime(t + 0.75, low, 0.1); chime(t + 0.93, high, 0.09)
     },
     exit(when) {
       if (stopped) return 0
       const t = Math.max(when ?? ac.currentTime, ac.currentTime)
       burning = false
-      chime(t, high, 0.12); chime(t + 0.16, low, 0.12)
-      breath(t + 0.1, 3000, 700, 0.5, 0.12, 0.7, 0.05)
+      chime(t, high, 0.09); chime(t + 0.16, low, 0.09)
+      breath(t + 0.1, 3000, 700, 0.5, 0.08, 0.7, 0.05)
       for (const o of glide) { o.detune.cancelScheduledValues(t); o.detune.setValueAtTime(0, t); o.detune.linearRampToValueAtTime(-1900, t + 1.0) }
       seat.gain.cancelScheduledValues(t); seat.gain.setValueAtTime(1, t); seat.gain.setTargetAtTime(0, t + 0.25, 0.16)
       return 1.4

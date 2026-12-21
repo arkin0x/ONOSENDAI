@@ -19,9 +19,11 @@
  * is the app's thin wrapper). Every vertex is given in the eye's own space and the shaders never read the camera's
  * place in the world, so the cockpit cannot lag the camera or wobble against it, whatever order a frame runs in. It
  * clears the depth buffer before its first draw and draws last, over everything; the hull writes the bloom's
- * untagged alpha 0 as rock does (terrain/terrainMaterial.ts), so only its lights bloom.
+ * untagged alpha 0 as rock does (terrain/terrainMaterial.ts), so only its lights bloom. Tiles are written as the
+ * terrain writes them, with no colour step of their own, so a block in the cockpit is the colour of the same block
+ * in the world.
  *
- * Cost: four draws, under 500 triangles, two small textures (the terrain atlas, made here once, and the plate's
+ * Cost: four draws, under 300 triangles, one texture read a pixel (the light is worked out at the corners), two small textures (the terrain atlas, made here once, and the plate's
  * canvas, redrawn only when a number on it changes). A frame writes a handful of uniforms and allocates nothing.
  */
 
@@ -61,6 +63,12 @@ interface Dress {
   /** The canopy: how strong its panes' tint and their frames are. */
   tint: number
   frame: number
+  /**
+   * Which of the canopy's panes are drawn: only those away from the eye and facing it, or all. A pane right at the
+   * eye covers the whole screen with almost nothing, and one seen along its face lies across the view like fog; both
+   * cost a blend on every pixel for no picture.
+   */
+  panes: 'far' | 'all'
 }
 
 const DRESS: Record<CockpitDirection, Dress> = {
@@ -68,19 +76,19 @@ const DRESS: Record<CockpitDirection, Dress> = {
   seat: {
     landscape: { eye: [0, 0.36, 0], dip: 0.03, plate: PLATE },
     portrait: { eye: [0, 0.4, 0.2], dip: 0.1, plate: PLATE_UPRIGHT },
-    wings: 3.6, tint: 0.035, frame: 0.1,
+    wings: 3.6, tint: 0.006, frame: 0.03, panes: 'far',
   },
   // Sat back against the core: the canopy's frame closes round the view.
   cage: {
     landscape: { eye: [0, 0.1, -0.42], dip: 0, plate: PLATE },
     portrait: { eye: [0, 0.2, -0.42], dip: 0, plate: PLATE },
-    wings: 2.2, tint: 0.1, frame: 0.85,
+    wings: 2.2, tint: 0.03, frame: 0.5, panes: 'all',
   },
   // Low on the rails: they run out almost edge on, like a sled's runners.
   sled: {
     landscape: { eye: [0, -0.2, 0.25], dip: -0.03, plate: PLATE },
     portrait: { eye: [0, -0.12, 0.25], dip: -0.03, plate: PLATE },
-    wings: 3.0, tint: 0.02, frame: 0.12,
+    wings: 3.0, tint: 0.004, frame: 0.03, panes: 'far',
   },
 }
 
@@ -94,24 +102,9 @@ const RIG = /* glsl */ `
 uniform mat4 uRig;
 `
 
-const HULL_VERT = /* glsl */ `
-${RIG}
-attribute float aShade;
-varying vec2 vUv;
-varying float vShade;
-varying vec3 vP;
-varying vec3 vN;
-varying float vNear;
-void main() {
-  vec4 p = uRig * vec4(position, 1.0);
-  vUv = uv; vShade = aShade; vP = position; vN = normal;
-  // The pilot's own shadow: what is right under the eye is dark, so the floor never glares.
-  vNear = length(p.xyz);
-  gl_Position = projectionMatrix * p;
-}`
-
 // The light the ship makes for itself: the core behind the seat (violet white, breathing) and the engine behind
 // that (Magmaflow's yellow, only on the afterburner). Both are behind the eye, so they graze the faces in view.
+// Worked out at each corner, not each pixel: a face is flat and a cell wide, and the screen is the cost here.
 const LIGHTS = /* glsl */ `
 uniform vec3 uCoreAt;
 uniform float uCore;
@@ -120,74 +113,71 @@ vec3 shipLight(vec3 p, vec3 n, float shade) {
   vec3 toCore = uCoreAt - p;
   float d2 = dot(toCore, toCore);
   float facing = max(dot(n, normalize(toCore)), 0.0) * 0.75 + 0.25;
-  vec3 core = vec3(0.78, 0.66, 1.0) * uCore * facing * 2.2 / (1.0 + d2 * 0.55);
+  vec3 core = vec3(0.78, 0.66, 1.0) * uCore * facing * 0.8 / (1.0 + d2 * 0.55);
   vec3 toFire = uCoreAt + vec3(0.0, 0.0, 1.5) - p;
   float f2 = dot(toFire, toFire);
-  vec3 fire = vec3(1.0, 0.62, 0.16) * uBurn * (max(dot(n, normalize(toFire)), 0.0) * 0.7 + 0.3) * 5.0 / (1.0 + f2 * 0.3);
-  return vec3(0.2 + 0.36 * shade) + core + fire;
+  vec3 fire = vec3(1.0, 0.62, 0.16) * uBurn * (max(dot(n, normalize(toFire)), 0.0) * 0.7 + 0.3) * 1.1 / (1.0 + f2 * 0.3);
+  return vec3(0.12 + 0.22 * shade) + core + fire;
+}`
+
+const HULL_VERT = /* glsl */ `
+${RIG}
+${LIGHTS}
+attribute float aShade;
+varying vec2 vUv;
+varying vec3 vLight;
+void main() {
+  vec4 p = uRig * vec4(position, 1.0);
+  vUv = uv;
+  // The pilot's own shadow: what is right under the eye is dark, so the floor never glares.
+  vLight = shipLight(position, normal, aShade) * mix(0.3, 1.0, smoothstep(0.8, 2.8, length(p.xyz)));
+  gl_Position = projectionMatrix * p;
 }`
 
 const HULL_FRAG = /* glsl */ `
 uniform sampler2D atlas;
-${LIGHTS}
 varying vec2 vUv;
-varying float vShade;
-varying vec3 vP;
-varying vec3 vN;
-varying float vNear;
+varying vec3 vLight;
 void main() {
   vec4 tile = texture2D(atlas, vUv);
-  float em = 1.0 - tile.a;
-  vec3 col = tile.rgb * mix(shipLight(vP, vN, vShade) * mix(0.3, 1.0, smoothstep(0.7, 2.0, vNear)), vec3(1.0 + 0.6 * em), step(0.35, em));
+  float lit = step(tile.a, 0.65);
+  vec3 col = tile.rgb * mix(vLight, vec3(1.6 - 0.6 * tile.a), lit);
   // Alpha 0: a face to the world's bloom, as rock is. A glowing texel blooms.
-  gl_FragColor = vec4(min(col, vec3(1.0)), step(0.35, em));
+  gl_FragColor = vec4(min(col, vec3(1.0)), lit);
 }`
 
 const GLASS_VERT = /* glsl */ `
 ${RIG}
+${LIGHTS}
 attribute float aShade;
 attribute float aKind;
 attribute vec2 aCell;
 varying vec2 vUv;
 varying vec2 vCell;
-varying float vShade;
-varying float vKind;
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vEye;
-varying vec3 vFace;
+varying float vWing;
+varying vec3 vLight;
 void main() {
-  vec4 p = uRig * vec4(position, 1.0);
-  vEye = p.xyz; vFace = mat3(uRig) * normal;
-  vUv = uv; vCell = aCell; vShade = aShade; vKind = aKind; vP = position; vN = normal;
-  gl_Position = projectionMatrix * p;
+  vUv = uv; vCell = aCell;
+  // Rimeglass (10) is nearly clear, a pane with a frame and a few flecks; Canopy glass (14), the wings, is tinted.
+  vWing = step(12.0, aKind);
+  vLight = shipLight(position, normal, aShade);
+  gl_Position = projectionMatrix * uRig * vec4(position, 1.0);
 }`
 
 const GLASS_FRAG = /* glsl */ `
 uniform sampler2D atlas;
 uniform float uTint;
 uniform float uFrame;
-${LIGHTS}
 varying vec2 vUv;
 varying vec2 vCell;
-varying float vShade;
-varying float vKind;
-varying vec3 vP;
-varying vec3 vN;
-varying vec3 vEye;
-varying vec3 vFace;
+varying float vWing;
+varying vec3 vLight;
 void main() {
   vec4 tile = texture2D(atlas, vUv);
-  vec3 col = tile.rgb * shipLight(vP, normalize(vN), vShade);
-  // A pane's frame, only on the panes away from the eye: the near one's would be a bar across the view.
-  float edge = smoothstep(0.84, 0.94, max(abs(vCell.x - 0.5), abs(vCell.y - 0.5)) * 2.0) * smoothstep(0.9, 1.4, length(vEye));
-  float lum = dot(tile.rgb, vec3(0.3, 0.6, 0.1));
-  // Rimeglass (10) is nearly clear, a pane with a frame and a few flecks; Canopy glass (14), the wings, is tinted.
-  float wing = step(12.0, vKind);
-  // A pane seen along its own face would lie across the view like fog: it thins to nothing there.
-  float square = smoothstep(0.4, 0.85, abs(dot(normalize(vFace), normalize(vEye))));
-  float a = mix((uTint + edge * uFrame + smoothstep(0.9, 0.97, lum) * uTint * 2.0) * square, 0.5 + edge * 0.2, wing);
-  gl_FragColor = vec4(min(col, vec3(1.0)), a);
+  float edge = smoothstep(0.84, 0.94, max(abs(vCell.x - 0.5), abs(vCell.y - 0.5)) * 2.0);
+  float fleck = smoothstep(0.9, 0.97, dot(tile.rgb, vec3(0.3, 0.6, 0.1)));
+  float a = mix(uTint + edge * uFrame + fleck * uTint * 2.0, 0.38 + edge * 0.2, vWing);
+  gl_FragColor = vec4(min(tile.rgb * vLight, vec3(1.0)), a);
 }`
 
 const LIGHT_VERT = /* glsl */ `
@@ -218,24 +208,26 @@ void main() {
     float cell = fract(y * 32.0);
     float bar = step(0.18, cell) * step(abs(vUv.x - 0.5), 0.36);
     float lit = step(y, uSpeed) * step(0.004, uSpeed);
-    vec3 warm = mix(vec3(0.96, 0.44, 0.0), vec3(1.0, 0.82, 0.25), uBurn);
+    vec3 warm = mix(vec3(0.9, 0.24, 0.0), vec3(1.0, 0.6, 0.1), uBurn);
     float chase = 1.0 + uBurn * 0.5 * sin(y * 46.0 - uTime * 21.0);
-    vec3 col = warm * bar * mix(0.13, 1.0, lit) * chase;
+    vec3 col = warm * bar * mix(0.05, 0.8, lit) * chase;
     float tick = 0.0;
     for (int i = 0; i < ${MAX_STEP_MARKS}; i++) {
-      if (i < uStepCount) tick = max(tick, step(abs(y - uSteps[i]), 0.008));
+      if (i < uStepCount) tick = max(tick, step(abs(y - uSteps[i]), 0.005));
     }
-    col = mix(col, vec3(0.62), tick);
-    float asked = step(abs(y - uAsked), 0.011) * step(0.004, uAsked);
-    col = mix(col, vec3(1.0), asked);
-    gl_FragColor = vec4(col, max(max(lit * bar * 0.5, asked), tick * 0.3));
+    // A step's tick is a thin grey line across the strip; the speed asked for is a wide white one.
+    col = mix(col, vec3(0.12), tick * step(abs(vUv.x - 0.5), 0.36));
+    float asked = step(abs(y - uAsked), 0.012) * step(0.004, uAsked);
+    col = mix(col, vec3(0.9), asked);
+    // What is lit writes a little alpha, so the world's bloom gives it a glow and no more.
+    gl_FragColor = vec4(col, max(lit * bar * 0.3, asked * 0.5));
   } else {
     vec2 q = vUv * 2.0 - 1.0;
     float r = length(q);
     float ang = atan(q.y, q.x) + uSpin;
     float ring = smoothstep(0.1, 0.0, abs(r - 0.56));
     float arms = (0.5 + 0.5 * sin(ang * 2.0 + r * 9.0)) * smoothstep(1.0, 0.56, r) * step(0.56, r);
-    vec3 col = (vec3(1.0) * ring + vec3(0.42, 0.26, 0.8) * arms) * uCore * 0.16 + vec3(1.0, 0.62, 0.16) * uBurn * arms * 0.12;
+    vec3 col = (vec3(1.0) * ring + vec3(0.42, 0.26, 0.8) * arms) * uCore * 0.05 + vec3(1.0, 0.62, 0.16) * uBurn * arms * 0.04;
     gl_FragColor = vec4(col, 0.0);
   }
 }`
@@ -255,7 +247,8 @@ varying vec2 vUv;
 void main() {
   vec4 c = texture2D(face, vUv);
   if (c.a < 0.5) discard;
-  gl_FragColor = vec4(c.rgb, 0.0);
+  // The view's last step brightens what is written as it turns light into screen colour; the plate's own colours are undone first, so they show as drawn.
+  gl_FragColor = vec4(pow(c.rgb, vec3(2.2)), 0.0);
 }`
 
 function geometryOf(f: ShipFaces): BufferGeometry {
@@ -268,6 +261,28 @@ function geometryOf(f: ShipFaces): BufferGeometry {
   g.setAttribute('aKind', new Float32BufferAttribute(f.kind, 1))
   g.setIndex(f.index)
   return g
+}
+
+/** The see-through faces worth drawing from `eye`: every wing face, and the canopy's panes that are away from the eye and turned to it. */
+function farPanes(f: ShipFaces, eye: readonly [number, number, number]): ShipFaces {
+  const out: ShipFaces = { positions: [], normals: [], uvs: [], cell: [], shade: [], kind: [], index: [] }
+  const faces = f.positions.length / 12
+  for (let i = 0; i < faces; i++) {
+    const c = [0, 0, 0]
+    for (let k = 0; k < 4; k++) for (let a = 0; a < 3; a++) c[a] += f.positions[(i * 4 + k) * 3 + a] / 4
+    c[0] -= eye[0]; c[1] -= eye[1]; c[2] += eye[2]
+    const far = Math.hypot(c[0], c[1], c[2])
+    const square = Math.abs(c[0] * f.normals[i * 12] + c[1] * f.normals[i * 12 + 1] + c[2] * f.normals[i * 12 + 2]) / Math.max(far, 1e-6)
+    if (f.kind[i * 4] === 10 && (far < 1.3 || square < 0.45)) continue
+    const base = out.positions.length / 3
+    for (let k = 0; k < 4; k++) {
+      const v = i * 4 + k
+      out.positions.push(f.positions[v * 3], f.positions[v * 3 + 1], f.positions[v * 3 + 2]); out.normals.push(f.normals[v * 3], f.normals[v * 3 + 1], f.normals[v * 3 + 2])
+      out.uvs.push(f.uvs[v * 2], f.uvs[v * 2 + 1]); out.cell.push(f.cell[v * 2], f.cell[v * 2 + 1]); out.shade.push(f.shade[v]); out.kind.push(f.kind[v])
+    }
+    for (let k = 0; k < 6; k++) out.index.push(f.index[i * 6 + k] - i * 4 + base)
+  }
+  return out
 }
 
 /** A thin bar of Umberslate from one corner to the other (render axes, cells from the seat): what the plate stands on. */
@@ -386,7 +401,8 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
     // Blended over what is behind, leaving the bloom's tag (alpha) as it was, as the terrain's see-through pass does.
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
   })
-  const glass = new Mesh(geometryOf(meshShip(ahead, seat, 'clear', move)), glassMat)
+  const panes = meshShip(ahead, seat, 'clear', move)
+  const glass = new Mesh(geometryOf(dress.panes === 'far' ? farPanes(panes, dress.landscape.eye) : panes), glassMat)
 
   // The lights: a strip along the top of each rail (the Rustband blocks ahead of the seat), and the core's ring in the pane.
   const strips: ShipFaces = { positions: [], normals: [], uvs: [], cell: [], shade: [], kind: [], index: [] }
@@ -451,7 +467,9 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
   const meshes = [hull, glass, light, ...(plate ? [plate] : [])]
   meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; group.add(m) })
   // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first of them.
-  hull.onBeforeRender = (renderer: WebGLRenderer) => { renderer.clearDepth() }
+  // The mask is opened first: whatever drew last may have left depth writes off (a see-through thing does), and a
+  // clear with them off clears nothing.
+  hull.onBeforeRender = (renderer: WebGLRenderer) => { renderer.state.buffers.depth.setMask(true); renderer.clearDepth() }
 
   let pose = dress.landscape
   let posed: Pose | null = null
@@ -519,7 +537,7 @@ export function buildCockpit(look: ShipLook = FIRST_SHIP_LOOK, opts: CockpitOpti
       const marks = lightUniforms.uSteps.value
       let n = 0
       for (const s of steps) { if (n < MAX_STEP_MARKS && s > 0 && state.topSpeed > 0) marks[n++] = Math.min(1, s / state.topSpeed) }
-      lightUniforms.uStepCount.value = n
+      lightUniforms.uStepCount.value = state.seated ? n : 0
 
       if (plateCtx && plateTex) {
         const speed = Math.abs(state.speed)

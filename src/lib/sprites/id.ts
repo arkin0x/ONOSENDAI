@@ -1,49 +1,76 @@
 /**
  * id.ts - a sprite's text id and its bookmark (DECK-0011 §4).
  *
- * The id is `<base>:<n>`: the 64 lowercase hex of the home region's base
- * coordinate (which carries the plane), a colon, and the class in decimal,
- * no sign and no leading zeros. It is valid when n is 3 to 15 and the base's
- * low n bits are zero on every axis; it names a sprite when, also, the
- * region's roll passes. A bookmark stores the text id and nothing else.
+ * A resident's id is `<base>:<n>`: the 64 lowercase hex of its region's base
+ * coordinate (which carries the plane), a colon, and the class in decimal, no
+ * sign and no leading zeros. It is valid when n is 3 or 4 and the base's low n
+ * bits are zero on every axis. A traveller's is `<base>:<n>.<j>`: its home
+ * cell's base, the class 10 to 15, a full stop and the lane 0 to 7, valid when
+ * the base's low 7 bits are zero. An id names a sprite when, also, the roll
+ * passes. It says where the sprite's home is: for a traveller, never where it
+ * is now.
+ *
+ * Ids of the first draft's classes 5 to 15 (`<base>:<n>`) are no longer valid,
+ * and nearly every one of classes 3 and 4 names nobody now (§4.3). What a
+ * reader still shows of those is gone.ts.
  */
 
 import type { Plane } from 'cyberspace-core'
 import { xyzOfHex } from '../coordFast'
-import { CLASS_MAX, CLASS_MIN } from './constants'
+import { CLASS_MAX, CLASS_MIN, HOME_BITS } from './constants'
 import { residentOf, type KReader, type Sprite } from './resident'
+import { isCurrent, travellerOf } from './traveller'
 
-/** A valid id taken apart: class, base and plane. */
+/** A valid id taken apart: class, base and plane, and a traveller's lane (absent for a resident). */
 export interface SpriteRef {
   n: number
+  lane?: number
   bx: bigint
   by: bigint
   bz: bigint
   plane: Plane
 }
 
-const ID = /^([0-9a-f]{64}):([1-9][0-9]*)$/
+const ID = /^([0-9a-f]{64}):(([1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?)$/
 
-/** The parts of a valid text id, or null for anything else (§4: lowercase hex, decimal class 3 to 15, a base aligned to 2^n). */
+/** The parts of a valid text id, or null for anything else (§4). */
 export function parseSpriteId(text: string): SpriteRef | null {
   const m = ID.exec(text)
   if (!m) return null
-  const n = Number(m[2])
-  if (n < CLASS_MIN || n > CLASS_MAX) return null
+  const n = Number(m[3])
+  const lane = m[4] === undefined ? undefined : Number(m[4])
+  if (lane === undefined ? n < CLASS_MIN || n > CLASS_MAX : !isCurrent(n, lane)) return null
   const xyz = xyzOfHex(m[1])
   if (!xyz) return null
-  const mask = (1n << BigInt(n)) - 1n
-  if ((xyz.x & mask) !== 0n || (xyz.y & mask) !== 0n || (xyz.z & mask) !== 0n) return null
-  return { n, bx: xyz.x, by: xyz.y, bz: xyz.z, plane: xyz.plane }
+  const mask = (1n << BigInt(lane === undefined ? n : HOME_BITS)) - 1n
+  if (((xyz.x | xyz.y | xyz.z) & mask) !== 0n) return null
+  const at = { bx: xyz.x, by: xyz.y, bz: xyz.z, plane: xyz.plane }
+  return lane === undefined ? { n, ...at } : { n, lane, ...at }
 }
 
-/** The sprite a text id names, or null: invalid, or a valid id of an empty region (a reader says so, rather than drawing anything). */
+/** The sprite a text id names, or null: invalid, or a valid id of an empty home (a reader says so, rather than drawing anything). */
 export function spriteOfId(text: string, k?: KReader): Sprite | null {
   const ref = parseSpriteId(text)
-  return ref ? residentOf(ref.n, ref.bx, ref.by, ref.bz, ref.plane, k) : null
+  if (!ref) return null
+  return ref.lane === undefined ? residentOf(ref.n, ref.bx, ref.by, ref.bz, ref.plane, k) : travellerOf(ref.n, ref.lane, ref.bx, ref.by, ref.bz, ref.plane, k)
 }
 
-/** The shareable bookmark (§4, non-normative): ONOSENDAI's https form, the base in the path and the class as `?sprite=`. */
+/** The sprites ids name, kept for the page: what an id names never changes. */
+const known = new Map<string, Sprite | null>()
+const MAX_KNOWN = 2000
+
+/** `spriteOfId`, kept: for whoever asks the same ids again and again (the CODEX, WATCH). */
+export function knownSprite(id: string): Sprite | null {
+  let s = known.get(id)
+  if (s === undefined) {
+    s = spriteOfId(id)
+    if (known.size >= MAX_KNOWN) known.clear()
+    known.set(id, s)
+  }
+  return s
+}
+
+/** The shareable bookmark (§4.3, non-normative): ONOSENDAI's https form, the base in the path and the rest as `?sprite=` (`3`, or `12.5`). */
 export function spriteBookmarkUrl(id: string, origin = 'https://www.onosendai.tech'): string | null {
   const m = ID.exec(id)
   if (!m || !parseSpriteId(id)) return null

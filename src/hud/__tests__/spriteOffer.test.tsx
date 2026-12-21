@@ -41,7 +41,7 @@ import { SpriteOfferChip, useSpriteOfferWatch } from '../SpriteOfferChip'
 import { awayWords, SPRITE_INTRO, SpriteCardView, SpriteModal, spriteViewScale } from '../SpriteModal'
 import { spriteCss, spriteSideName } from '../spriteLook'
 import { spriteDetail, spriteDetailNow, spriteFamilyName, spriteOfId } from '../../lib/sprites'
-import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
+import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { escapeTop, modalUp, pointerEscapeOpen, registerEscape, topEscape } from '../../hooks/useEscape'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useShards } from '../../store/useShards'
@@ -49,8 +49,8 @@ import { useTv } from '../../store/useTv'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
 
-// DECK-0011 §11's class-3 example: the drifter homebody in the cube of 8 at (312, 24, 0) in dataspace.
-const C3 = V.sprites[0]
+// DECK-0011 §11's class-3 example: the drifter homebody in the cube of 8 at (16, 745024, 0) in dataspace.
+const C3 = V.sprites[1]
 const DRIFTER: string = C3.id
 const offerOf = (id: string): SpriteOffer => { const s = spriteOfId(id)!; return { id, family: s.family, side: s.side, hardness: s.hardness, hue: s.hue } }
 const A = offerOf(DRIFTER)
@@ -279,8 +279,8 @@ describe('any other tap on the scene takes the offer away', () => {
 
 describe('the card', () => {
   const ctx = { wallMs: NOW_MS, clock: 970600, time, hash }
-  // The vectors' first sighting: a reader at (316, 28, 4), in the gibson the drifter is in at NOW_MS.
-  const you = { position: { x: 316n, y: 28n, z: 4n }, plane: 0 as const }
+  // The vectors' first sighting: a reader at (20, 745026, 5), in the gibson the drifter is in at NOW_MS.
+  const you = { position: { x: 20n, y: 745026n, z: 5n }, plane: 0 as const }
   const rowsOf = (all: Host[], cls: string): Record<string, string> => {
     const out: Record<string, string> = {}
     for (const dl of all.filter((h) => h.type === 'dl' && h.props.className === cls)) {
@@ -310,14 +310,14 @@ describe('the card', () => {
     expect(rowsOf(m.all(), 'spritecard__rows')).toEqual({
       Kind: 'Drifter, class 3 homebody',
       Range: '8 gibsons wide, 1 cube',
-      Lights: '3, size 130 of 255',
+      Lights: '8, size 3 of 255',
       Color: 'Pale, from ordinary ground',
-      Home: '316, 28, 4',
-      Now: '316, 28, 4',
+      Home: '20, 745028, 4',
+      Now: '20, 745026, 5',
       Distance: '0 gibsons from you, in sight',
       Block: 'Gliding, following block 970,520',
       // Short, and the whole id is what a tap copies.
-      Id: '00000000…0804d800:3',
+      Id: '00000000…20108000:3',
     })
     const copy = m.all().filter((h) => String(h.props.className ?? '').includes('spritecard__copy'))
     expect(String(copy[0].props.title)).toContain(DRIFTER)
@@ -327,19 +327,19 @@ describe('the card', () => {
     expect(made.props.open).toBeUndefined()
     expect(textOf((made.children as Host[]).find((c) => c.type === 'summary')!)).toBe('HOW IT IS MADE')
     const words = textOf(made)
-    expect(words).toContain('rolled 1,451,887 and needed less than 8,388,608: a 1 in 512 chance')
-    expect(words).toContain('terrain K 8, which is hardness 0: ordinary ground')
+    expect(words).toContain('rolled 1,505 and needed less than 4,096: a 1 in 1,048,576 chance')
+    expect(words).toContain('terrain K 5, which is hardness 3: ordinary ground')
     expect(words).toContain('the plain odds and makes it pale')
     expect(words).toContain('Each Bitcoin block throws it a new target')
     expect(rowsOf(m.all(), 'spritecard__genome')).toEqual({
-      Genome: '0016276f6b…6fc9f518',
-      Lights: '3',
-      Size: '130 of 255',
+      Genome: '000005e1b0…28614ff0',
+      Lights: '8',
+      Size: '3 of 255',
       Hue: `${d.sprite.hue} of 255`,
-      Reach: '235 of 255',
-      Seeks: 'hardness 0',
-      Season: '105 133 176 / 1392 2011 394 / 1 1 2',
-      Lineage: '8',
+      Reach: '202 of 255',
+      Seeks: 'hardness 3',
+      Season: '77 8 74 / 510 1446 1804 / 1 2 1',
+      Lineage: '37',
       Block: '970,520',
       Hash: `${hash(970520)!.slice(0, 6)}…${hash(970520)!.slice(-10)}`,
       Target: [0, 1, 2].map((a) => C3.base[a] + Math.floor(d.step!.target[a] / 65536)).join(', '),
@@ -349,7 +349,7 @@ describe('the card', () => {
   })
 
   it('every vector sprite: its kind, range, colour and ground as the engine has them; no long dash anywhere', async () => {
-    for (const v of V.sprites) {
+    for (const v of MOVERS as typeof V.sprites) {
       const d = spriteDetail(v.id, null, { ...ctx, wallMs: v.positions[0].t_ms })!
       const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
       const rows = rowsOf(m.all(), 'spritecard__rows')
@@ -364,6 +364,25 @@ describe('the card', () => {
     }
   })
 
+  it('a traveller is told in its own words: its home point, the current it rides, and the block that moves it', async () => {
+    const v = V.travellers[2]
+    const d = spriteDetail(v.id, null, { ...ctx, wallMs: v.positions[1].t_ms })!
+    const m = await mount(createElement(SpriteCardView, { detail: d, yourPlane: 0, onClose: () => {}, onView: () => {} }))
+    const rows = rowsOf(m.all(), 'spritecard__rows')
+    expect(rows.Kind).toBe('Drifter, class 12 far ranger')
+    expect(rows.Range).toBe('4,096 gibsons wide, 128 chunks')
+    const words = textOf(m.all().find((h) => h.type === 'details')!)
+    expect(words).toContain('one of 48 that run through all of cyberspace')
+    expect(words).toContain(`rolled ${v.roll.toLocaleString('en-US')} for current 12.2 and needed less than ${v.threshold.toLocaleString('en-US')}: a 1 in 4,096 chance`)
+    const made = rowsOf(m.all(), 'spritecard__genome')
+    expect(made.Current).toBe('12.2')
+    expect(made.Block).toBe('970,520')
+    expect(Object.keys(made)).not.toContain('Seeks')
+    expect(Object.keys(made)).not.toContain('Season')
+    expect(Object.keys(made)).not.toContain('Reach')
+    await m.unmount()
+  })
+
   it('VIEW on its home and on where it is now; the close mark and a tap outside close it', async () => {
     const d = spriteDetail(DRIFTER, you, ctx)!
     const viewed: unknown[] = []
@@ -373,8 +392,8 @@ describe('the card', () => {
     expect(views.map(textOf)).toEqual(['VIEW HOME', 'VIEW SPRITE'])
     ;(views[0].props.onClick as () => void)()
     ;(views[1].props.onClick as () => void)()
-    expect(viewed).toEqual([[{ x: 316n, y: 28n, z: 4n }, true], [{ x: 316n, y: 28n, z: 4n }, false]])
-    expect(viewed).toEqual([[d.middle, true], [d.now!.at, false]])
+    expect(viewed).toEqual([[{ x: 20n, y: 745028n, z: 4n }, true], [{ x: 20n, y: 745026n, z: 5n }, false]])
+    expect(viewed).toEqual([[d.homePoint, true], [d.now!.at, false]])
     ;(m.all().find((h) => h.props.className === 'modal-close')!.props.onClick as () => void)()
     ;(m.all().find((h) => h.props.role === 'dialog')!.props.onPointerDown as () => void)()
     expect(onClose).toHaveBeenCalledTimes(2)
@@ -392,11 +411,11 @@ describe('the card', () => {
   })
 
   it('how far, in words; and the zoom a VIEW opens at draws its class', () => {
-    // §11: (325, 28, 4) is past a homebody's sight.
-    const d = spriteDetail(DRIFTER, { position: { x: 325n, y: 28n, z: 4n }, plane: 0 }, ctx)!
+    // §11: (29, 745026, 5) is past a homebody's sight.
+    const d = spriteDetail(DRIFTER, { position: { x: 29n, y: 745026n, z: 5n }, plane: 0 }, ctx)!
     expect(awayWords(d, 0)).toBe('9 gibsons from you')
     expect(awayWords(d, 1)).toBe('In dataspace, the other plane')
-    expect(awayWords(spriteDetail(DRIFTER, { position: { x: 317n, y: 28n, z: 4n }, plane: 0 }, ctx)!, 0)).toBe('1 gibson from you, in sight')
+    expect(awayWords(spriteDetail(DRIFTER, { position: { x: 21n, y: 745026n, z: 5n }, plane: 0 }, ctx)!, 0)).toBe('1 gibson from you, in sight')
     // Far away (a sprite opened from the CODEX): said as the app says a distance, short enough for the row.
     const far = { ...d, away: { gibsons: 999_999n, inSight: false } }
     expect(awayWords(far, 0)).toBe('999,999 gibsons from you')
@@ -404,17 +423,18 @@ describe('the card', () => {
     expect(awayWords({ ...d, away: { gibsons: 10_625_283_610_620_162_130_452_231n, inSight: false } }, 0).length).toBeLessThan(30)
     // 150 million AU or so: the app's figure, with its thousands marked.
     expect(awayWords({ ...d, away: { gibsons: (17_500n * 149_597_870_700n) << 33n, inSight: false } }, 0)).toBe('17,500 AU from you')
-    expect([3, 4, 8, 15].map(spriteViewScale)).toEqual([0, 1, 5, 12])
+    // A resident's region about eight cells across; a traveller close, at a zoom that draws it.
+    expect([3, 4, 10, 11, 12, 13, 14, 15].map(spriteViewScale)).toEqual([0, 1, 0, 0, 1, 1, 2, 2])
   })
 
   it('mounted in the app: nothing until a card is asked for, then the sprite by its id from the page\'s own blocks; Escape closes it', async () => {
-    useCyberspace.setState({ position: { x: 316n, y: 28n, z: 4n }, headPlane: 0 } as never)
+    useCyberspace.setState({ position: { x: 20n, y: 745026n, z: 5n }, headPlane: 0 } as never)
     const m = await mount(createElement(SpriteModal))
     expect(m.all().length).toBe(0)
     openSpriteCard(DRIFTER)
     await settled()
-    // §11: at 1791502986000 ms its centre is [264236, 283084, 283988].
-    expect(spriteDetailNow(DRIFTER, you)!.now!.units).toEqual([264236, 283084, 283988])
+    // §11: at 1791502986000 ms its centre is [277996, 184737, 354021].
+    expect(spriteDetailNow(DRIFTER, you)!.now!.units).toEqual([277996, 184737, 354021])
     expect(m.says('Gliding, following block 970,520')).toBe(true)
     expect(m.says('0 gibsons from you, in sight')).toBe(true)
     expect(topEscape()?.layer).toBe('modal')

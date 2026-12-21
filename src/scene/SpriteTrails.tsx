@@ -33,7 +33,7 @@
  */
 
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, LineBasicMaterial, type LineSegments } from 'three'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import type { ViewAxes } from '../lib/space'
@@ -41,15 +41,15 @@ import { LAG } from '../lib/sprites/constants'
 import type { SpriteView } from '../lib/sprites/engine'
 import { ease } from '../lib/sprites/fixed'
 import { glideF } from '../lib/sprites/motion'
-import { classReach, viewBoxes } from '../lib/sprites/near'
+import { viewBoxes } from '../lib/sprites/near'
 import type { Sprite } from '../lib/sprites/resident'
 import { TRAIL_TURNS } from '../lib/sprites/watch'
 import { worldNow } from '../lib/worldClock'
-import { spriteTrails, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchedSprite, type SpriteTrail } from '../store/spriteWatch'
+import { spriteTrails, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchedCentre, watchedSprite, type SpriteTrail } from '../store/spriteWatch'
 import { useCyberspace } from '../store/useCyberspace'
 import { rangeFade } from './sprites/spriteField'
 import { spriteColour } from './sprites/spriteLights'
-import { spriteView } from './Sprites'
+import { reachOf, spriteView } from './Sprites'
 
 /** The most trails drawn at once. */
 export const MAX_TRAILS = 8
@@ -70,18 +70,32 @@ const SIDE: Record<Sprite['side'], -1 | 0 | 1> = { pale: 0, blue: -1, red: 1 }
 const AMBIENT = { ambientGeometry: true }
 const noRaycast = (): void => {}
 
-/** Whether a watched sprite's trail is drawn in a view: exactly when the sprite field draws the sprite (spriteDrawnIn). */
-export function trailInView(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
-  return spriteDrawnIn(s, view)
+/** As much of a sprite as saying whether a view draws it reads. */
+type Placed = Pick<Sprite, 'kind' | 'n' | 'bx' | 'by' | 'bz' | 'plane'>
+
+/** Whether a watched sprite's trail is drawn in a view: exactly when the sprite field draws the sprite (spriteDrawnIn). `P`: its centre now, for a traveller. */
+export function trailInView(s: Placed, view: SpriteView, P?: ArrayLike<number> | null): boolean {
+  return spriteDrawnIn(s, view, P)
 }
+
+/** A traveller's trail is made ready this much before it is near enough to show, gibsons: a pass of the store is up to a second away, and a class 15 goes 27 in one. */
+export const TRAIL_ROOM = 64
 
 /**
  * THE ONE RULE, whether the sprite field draws a sprite in a view: read from the field's own boxes (lib/sprites/near.ts
  * viewBoxes, what the engine lists its residents from), never restated here, so a trail is shown exactly when its
  * sprite is. When the field's reach or zoom rule changes, this is the one place to follow it.
+ *
+ * A traveller's home says nothing of where it is, so it is asked by its centre now, `P` (sprite units from its home's
+ * base): within its reach of the view, and TRAIL_ROOM more, where it has no light yet. Not known, not drawn.
  */
-export function spriteDrawnIn(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'>, view: SpriteView): boolean {
+export function spriteDrawnIn(s: Placed, view: SpriteView, P?: ArrayLike<number> | null): boolean {
   if (s.plane !== view.plane) return false
+  if (s.kind === 'traveller') {
+    const reach = reachOf(s.n, view)
+    if (!P || !(reach > 0)) return false
+    return Math.hypot(Number(s.bx - view.at.x) + P[0] / 65536, Number(s.by - view.at.y) + P[1] / 65536, Number(s.bz - view.at.z) + P[2] / 65536) <= reach + TRAIL_ROOM
+  }
   const side = 1n << BigInt(s.n)
   for (const b of viewBoxes(view.at, view.width, view.range, view.near)) {
     if (b.n !== s.n) continue
@@ -92,10 +106,10 @@ export function spriteDrawnIn(s: Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'
 }
 
 /** The watched sprites to draw trails of in a view: those in its range, the newest watches first, at most MAX_TRAILS. */
-export function trailsFor(watched: Readonly<Record<string, { at: number }>>, view: SpriteView | null, spriteOf: (id: string) => Pick<Sprite, 'n' | 'bx' | 'by' | 'bz' | 'plane'> | null = watchedSprite): string[] {
+export function trailsFor(watched: Readonly<Record<string, { at: number }>>, view: SpriteView | null, spriteOf: (id: string) => Placed | null = watchedSprite, centreOf: (id: string) => ArrayLike<number> | null = watchedCentre): string[] {
   if (!view) return []
   return Object.entries(watched)
-    .filter(([id]) => { const s = spriteOf(id); return s !== null && trailInView(s, view) })
+    .filter(([id]) => { const s = spriteOf(id); return s !== null && trailInView(s, view, s.kind === 'traveller' && s.plane === view.plane ? centreOf(id) : null) })
     .sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : 1))
     .slice(0, MAX_TRAILS)
     .map(([id]) => id)
@@ -158,7 +172,7 @@ interface Frame {
  * How much of a trail shows for where its sprite is: the field's own share (spriteField rangeFade of the sprite's
  * distance from the middle of the view's centre cell over its class's reach), 1 with no reach given.
  */
-export function trailFade(s: Pick<Sprite, 'n'>, base: readonly [number, number, number], P: ArrayLike<number>, f: Frame): number {
+export function trailFade(s: { n: number }, base: readonly [number, number, number], P: ArrayLike<number>, f: Frame): number {
   const R = f.reach ? f.reach(s.n) : 0
   if (!(R > 0)) return 1
   const half = f.cell / 2
@@ -179,17 +193,39 @@ function place(out: Float32Array, o: number, base: readonly [number, number, num
  * ending at the sprite), the two points before the sprite (sprite units; the same twice when there is only one), and
  * the glide's ends and times.
  */
-interface Head { vertex: number; base: [number, number, number]; before: Float64Array; A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number; m1: number }
+interface Head {
+  vertex: number; base: [number, number, number]; before: Float64Array; A: ArrayLike<number>; B: ArrayLike<number> | null; m0: number; m1: number
+  /** A traveller's: its lines are straight, and its light is told again every frame, since it is in and out of reach in seconds. */
+  straight?: boolean
+  /** Where its whole trail starts in the buffer, how many points it has, its class, its colour at full light, and the share of it last written. */
+  first: number; n: number; cls: number; rgb: [number, number, number]; fade: number
+}
 
 const point = [0, 0, 0]
+
+/** The point `u` of the way from a to b in a straight line, into `point`. */
+function between(a: ArrayLike<number>, ao: number, b: ArrayLike<number>, bo: number, u: number): void {
+  for (let k = 0; k < 3; k++) point[k] = a[ao + k] + (b[bo + k] - a[ao + k]) * u
+}
+
+/** A trail's light, all of it, for a share `fade` of its colour. */
+export function inkTrail(colour: Float32Array, h: Pick<Head, 'first' | 'n' | 'rgb'>, fade: number): void {
+  for (let g = 0; g < h.n; g++) for (let j = 0; j < TRAIL_STEPS; j++) for (let e = 0; e < 2; e++) {
+    const o = (h.first + (g * TRAIL_STEPS + j) * 2 + e) * 3
+    // The way along: glide g of n from its oldest point, the sprite at the end of the last.
+    const l = trailLight((g + (j + e) / TRAIL_STEPS) / h.n) * fade
+    colour[o] = h.rgb[0] * l; colour[o + 1] = h.rgb[1] * l; colour[o + 2] = h.rgb[2] * l
+  }
+}
 
 /**
  * A trail's last curve, from its newest point to the sprite at `P`, into the buffer: the inner ends of its
  * TRAIL_STEPS segments and the head itself. Its first vertex (the newest point) never moves.
  */
-export function writeHead(position: Float32Array, h: Pick<Head, 'vertex' | 'base' | 'before'>, P: ArrayLike<number>, f: Frame): void {
+export function writeHead(position: Float32Array, h: Pick<Head, 'vertex' | 'base' | 'before' | 'straight'>, P: ArrayLike<number>, f: Frame): void {
   for (let j = 1; j <= TRAIL_STEPS; j++) {
     if (j === TRAIL_STEPS) { point[0] = P[0]; point[1] = P[1]; point[2] = P[2] }
+    else if (h.straight) between(h.before, 3, P, 0, j / TRAIL_STEPS)
     else curvePoint(point, 0, h.before, 0, h.before, 3, P, 0, P, 0, j / TRAIL_STEPS)
     place(position, (h.vertex + 2 * j - 1) * 3, h.base, point, 0, f)
     if (j < TRAIL_STEPS) place(position, (h.vertex + 2 * j) * 3, h.base, point, 0, f)
@@ -200,7 +236,8 @@ export function writeHead(position: Float32Array, h: Pick<Head, 'vertex' | 'base
  * Write `list`'s trails into the buffers as line segments; returns how many vertices, and each trail's head. A trail
  * is the smooth curve through its points in order and on to where the sprite is: TRAIL_STEPS segments a glide, the
  * last glide's (to the sprite, moved per frame) at the end. With no turn passed since the mark, it is the one glide
- * from the mark to the sprite.
+ * from the mark to the sprite. A traveller's lines are straight, as its way is: they are hundreds or thousands of
+ * gibsons long, and a curve through their ends would miss the sprite's real path by a long way.
  */
 export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Float32Array, colour: Float32Array): { count: number; heads: Head[] } {
   const heads: Head[] = []
@@ -209,12 +246,11 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
     const s = t.sprite
     const base: [number, number, number] = [Number(s.bx - f.at.x), Number(s.by - f.at.y), Number(s.bz - f.at.z)]
     const fade = trailFade(s, base, t.now.P, f)
-    const [r, g, b] = trailColour(s).map((x) => x * fade)
+    const straight = s.kind === 'traveller'
+    const first = v
     const pts = t.trail ? t.trail.points : t.from
     const n = pts.length / 3
     if (v + n * TRAIL_STEPS * 2 > position.length / 3) break
-    // The way along: point i of n, the sprite the n-th.
-    const ink = (o: number, way: number): void => { const l = trailLight(way / n); colour[o] = r * l; colour[o + 1] = g * l; colour[o + 2] = b * l }
     const at = (i: number): number => Math.min(n - 1, Math.max(0, i)) * 3
     // The glides between its points: each a curve through its neighbours, the sprite standing after the newest.
     for (let i = 0; i + 1 < n; i++) {
@@ -225,10 +261,10 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
           if (u === 0) place(position, v * 3, base, pts, i * 3, f)
           else if (u === 1) place(position, v * 3, base, pts, (i + 1) * 3, f)
           else {
-            curvePoint(point, 0, pts, at(i - 1), pts, i * 3, pts, (i + 1) * 3, last ? t.now.P : pts, last ? 0 : (i + 2) * 3, u)
+            if (straight) between(pts, i * 3, pts, (i + 1) * 3, u)
+            else curvePoint(point, 0, pts, at(i - 1), pts, i * 3, pts, (i + 1) * 3, last ? t.now.P : pts, last ? 0 : (i + 2) * 3, u)
             place(position, v * 3, base, point, 0, f)
           }
-          ink(v * 3, i + u)
           v++
         }
       }
@@ -236,9 +272,9 @@ export function writeTrails(list: readonly SpriteTrail[], f: Frame, position: Fl
     // The glide in progress: from the newest point to the sprite itself.
     const before = new Float64Array(6)
     for (let k = 0; k < 3; k++) { before[k] = pts[at(n - 2) + k]; before[3 + k] = pts[(n - 1) * 3 + k] }
-    const head: Head = { vertex: v, base, before, A: t.now.A, B: t.now.B, m0: t.now.m0, m1: t.now.m1 }
+    const head: Head = { vertex: v, base, before, A: t.now.A, B: t.now.B, m0: t.now.m0, m1: t.now.m1, straight, first, n, cls: s.n, rgb: trailColour(s), fade }
     place(position, v * 3, base, pts, (n - 1) * 3, f)
-    for (let j = 0; j < TRAIL_STEPS; j++) { ink((v + 2 * j) * 3, n - 1 + j / TRAIL_STEPS); ink((v + 2 * j + 1) * 3, n - 1 + (j + 1) / TRAIL_STEPS) }
+    inkTrail(colour, head, fade)
     writeHead(position, head, t.now.P, f)
     v += TRAIL_STEPS * 2
     heads.push(head)
@@ -258,10 +294,18 @@ export function headUploads(position: { clearUpdateRanges(): void; addUpdateRang
 
 const scratch: [number, number, number] = [0, 0, 0]
 
-/** Where a head is at sprite time `s` (ms): the glide's own arithmetic (DECK-0011 §5.5), resting at its end once it is over. */
-export function headAt(h: Pick<Head, 'A' | 'B' | 'm0' | 'm1'>, s: number, out: [number, number, number] = scratch): [number, number, number] {
+/**
+ * Where a head is at sprite time `s` (ms): the glide's own arithmetic (DECK-0011 §5.5), resting at its end once it is
+ * over. A traveller's with the fraction not rounded, as the field draws it (lib/sprites/travellerEngine.ts).
+ */
+export function headAt(h: Pick<Head, 'A' | 'B' | 'm0' | 'm1' | 'straight'>, s: number, out: [number, number, number] = scratch): [number, number, number] {
   if (!h.B || !(h.m1 > h.m0)) { out[0] = h.A[0]; out[1] = h.A[1]; out[2] = h.A[2]; return out }
-  const e = s >= h.m1 ? 65536 : s <= h.m0 ? 0 : ease(glideF(s, h.m0, h.m1))
+  if (h.straight) {
+    const f = Math.min(1, Math.max(0, (s - h.m0) / (h.m1 - h.m0))), u = f * f * (3 - 2 * f)
+    for (let a = 0; a < 3; a++) out[a] = h.A[a] + (h.B[a] - h.A[a]) * u
+    return out
+  }
+  const e = s >= h.m1 ? 65536 : s <= h.m0 ? 0 : ease(glideF(Math.floor(s), h.m0, h.m1))
   for (let a = 0; a < 3; a++) out[a] = h.A[a] + Math.floor(((h.B[a] - h.A[a]) * e) / 65536)
   return out
 }
@@ -283,7 +327,16 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
   // anchor.x/y/z stand in for the anchor, whose identity changes with every landing.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const view = useMemo(() => spriteView(anchor, scaleExp, axes, right, up, out, plane), [anchor.x, anchor.y, anchor.z, scaleExp, axes, right, up, out, plane])
-  const ids = useMemo(() => (owner === me ? trailsFor(watched, view) : []), [owner, me, watched, view])
+  // A watched traveller comes and goes by itself: whether one is near is asked again every second while any is watched.
+  const travellers = useMemo(() => owner === me && Object.keys(watched).some((id) => watchedSprite(id)?.kind === 'traveller'), [owner, me, watched])
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (!travellers) return
+    const t = setInterval(() => setTick((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [travellers])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const ids = useMemo(() => (owner === me ? trailsFor(watched, view) : []), [owner, me, watched, view, tick])
   const key = ids.join(',')
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { wantSpriteTrails(ids) }, [key])
@@ -315,13 +368,14 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
       axis: [AXIS[axes.right.axis], AXIS[axes.up.axis], AXIS[axes.out.axis]],
       dir: [axes.right.dir, axes.up.dir, axes.out.dir],
       at: view.at,
-      reach: (n) => classReach(n, view.width, view.range, view.near),
+      reach: (n) => reachOf(n, view),
     }
     const w = writeTrails(list, f, position.array as Float32Array, colour.array as Float32Array)
     heads.current = w.heads
     frame.current = f
     geometry.setDrawRange(0, w.count)
     position.clearUpdateRanges()
+    colour.clearUpdateRanges()
     rewritten.current = true
     position.needsUpdate = true
     colour.needsUpdate = true
@@ -334,12 +388,25 @@ export function SpriteTrails({ axes }: { axes: ViewAxes }): JSX.Element | null {
     if (!f || list.length === 0) return
     const position = geometry.getAttribute('position') as BufferAttribute
     const array = position.array as Float32Array
-    const s = Math.floor(worldNow() * 1000) - 1000 * LAG
+    const s = worldNow() * 1000 - 1000 * LAG
     // Only the last curves go to the GPU: each head's own few vertices, never the whole buffer. The one frame after
     // the buffer was written again sends all of it (no ranges), or the new trails would never arrive.
     const all = rewritten.current
     rewritten.current = false
-    for (const h of list) writeHead(array, h, headAt(h, s), f)
+    const colour = geometry.getAttribute('color') as BufferAttribute
+    if (!all) colour.clearUpdateRanges()
+    for (const h of list) {
+      const P = headAt(h, s)
+      writeHead(array, h, P, f)
+      if (!h.straight) continue
+      // A traveller is in and out of reach in seconds: its trail's light goes with its own.
+      const fade = trailFade({ n: h.cls }, h.base, P, f)
+      if (Math.abs(fade - h.fade) < 0.004 && (fade > 0 || h.fade === 0)) continue
+      h.fade = fade
+      inkTrail(colour.array as Float32Array, h, fade)
+      if (!all) colour.addUpdateRange(h.first * 3, h.n * TRAIL_STEPS * 2 * 3)
+      colour.needsUpdate = true
+    }
     headUploads(position, list, all)
   })
 

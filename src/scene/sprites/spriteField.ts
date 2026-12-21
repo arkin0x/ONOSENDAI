@@ -14,6 +14,8 @@
  * - nothing comes or goes at once: a sprite fades in and out over FADE_S, by
  *   its distance toward the end of its class's reach and by time, and one the
  *   budget swaps for another fades out as the other fades in;
+ * - one the engine says is not to be seen (SpriteFrame show: outside
+ *   cyberspace, or about to be elsewhere) goes out the same way;
  * - at most MAX_TAILS lights with a comet tail, in the same order.
  *
  * A frame allocates nothing. Lists are made again only when the engine hands
@@ -65,8 +67,12 @@ export interface FieldFrame {
   sprites: readonly FieldSprite[]
   /** Centre, gibsons from the view's `at` gibson's low corner, x y z per slot. */
   centre: ArrayLike<number>
-  /** Centre exactly, sprite units from the home region's base: the same wherever the view is, so a centre's own movement is read from it. */
+  /** Centre exactly, sprite units from its home's base: the same wherever the view is, so a centre's own movement is read from it (from `drawn`, where there is one). */
   units: ArrayLike<number>
+  /** The centre as it is drawn, in the same units: a traveller's is not rounded to its glide's steps, which would tremble in its speed as in its place. */
+  drawn?: ArrayLike<number>
+  /** 0 for a sprite that is to go out where it is; every one is to be seen when absent. */
+  show?: ArrayLike<number>
   /** Body radius, gibsons. */
   rho: ArrayLike<number>
   /** Class n per slot, for the reach it fades out by (FieldView reach); none when absent. */
@@ -203,7 +209,8 @@ export class SpriteField {
     if (frame.sprites !== this.source) this.adopt(frame.sprites)
     const frameNo = ++this.frameNo
     const count = Math.min(frame.count, this.list.length)
-    const { centre, units, rho } = frame
+    const { centre, rho, show } = frame
+    const units = frame.drawn ?? frame.units
     const H = out.head, T = out.tail, L = out.look, S = out.seed
     const inv = 1 / v.cell
     const a0 = v.axis[0], a1 = v.axis[1], a2 = v.axis[2]
@@ -264,6 +271,7 @@ export class SpriteField {
         }
       }
       // In the budget: the nearest and largest that show at all.
+      if (show && !show[i]) want = 0
       const fits = want > 0 && shown < MAX_SPRITES
       if (fits) shown++
       const target = fits ? want : 0

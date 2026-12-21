@@ -3,21 +3,26 @@
  * sprite's path from its mark to now, measured against the engine's own positions for the DECK-0011 vectors' sprites
  * and blocks (970,400 to 970,619).
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+// Living sprites are rarer than a test can look for by the hundred: these made-up ids are taken as such.
+const made = vi.hoisted(() => new Set<string>())
+vi.mock('../id', async (orig) => { const real = await orig() as typeof import('../id'); return { ...real, knownSprite: (id: string) => (made.has(id) ? ({ id } as never) : real.knownSprite(id)) } })
+
 import { spriteOfId } from '../id'
 import { MtpBook, positionAt, targetAt } from '../motion'
 import {
-  MAX_SEEN, MAX_WATCHED, NO_SPRITES, TRAIL_TURNS, gibsonsOf, isMissing, measure, mergeSeen, newMark, pathNow, readSprites, trailOf, turnFrom, withMark, withSeen, withWatch,
+  MAX_SEEN, MAX_WATCHED, NO_SPRITES, TRAIL_TURNS, gibsonsOf, roomToWatch, watchedLiving, isMissing, measure, mergeSeen, newMark, pathNow, readSprites, trailOf, turnFrom, withMark, withSeen, withWatch,
   withoutWatch, writeSprites, type PathCtx, type PathNow, type WatchMark,
 } from '../watch'
-import { hash, spriteVectors as V, time } from './spritesFixture'
+import { hash, MOVERS, spriteVectors as V, time } from './spritesFixture'
 
 const CLOCK = 970600
 /** The vectors' first wall time (its sprites follow block 970,520 then), and a while later. */
 const T0 = V.sprites[0].positions[0].t_ms as number
 const HOUR = 3_600_000
 const ctx = (over: Partial<PathCtx> = {}): PathCtx => ({ clock: CLOCK, time, hash, mtp: new MtpBook(over.time ?? time), ...over })
-const idOf = (i: number): string => V.sprites[i].id
+const idOf = (i: number): string => MOVERS[i].id
 const nowOf = (id: string, t: number, c = ctx()): PathNow => pathNow(spriteOfId(id)!, t, c) as PathNow
 const markAt = (id: string, t: number): WatchMark => { const n = nowOf(id, t); return newMark(t, { block: n.k, units: n.P }) }
 
@@ -72,6 +77,7 @@ describe('the record', () => {
   it(`no more than ${MAX_WATCHED} are watched at once`, () => {
     let r = NO_SPRITES
     const ids = Array.from({ length: MAX_WATCHED + 1 }, (_, i) => `${(i * 8).toString(16).padStart(64, '0')}:3`)
+    for (const id of ids) made.add(id)
     for (const id of ids) r = withWatch(r, id, mark)
     expect(Object.keys(r.watched).length).toBe(MAX_WATCHED)
   })
@@ -81,6 +87,7 @@ describe('the record', () => {
     expect(withSeen(r, [A], 200)).toBe(r)
     let full = withWatch(NO_SPRITES, A, { ...mark, at: 1000 })
     const ids = Array.from({ length: MAX_SEEN }, (_, i) => `${((i + 1) * 8).toString(16).padStart(64, '0')}:3`)
+    for (const id of ids) made.add(id)
     ids.forEach((id, i) => { full = withSeen(full, [id], 10 + i) })
     expect(Object.keys(full.seen).length).toBe(MAX_SEEN)
     expect(full.seen[A]).toBe(1)
@@ -98,6 +105,39 @@ describe('the record', () => {
     expect(mergeSeen(a, NO_SPRITES)).toBe(a)
   })
 
+  it('those that are gone are kept whatever the limits, and count toward neither (DECK-0011 §4.3)', () => {
+    // An old record: 24 watched of the first draft's classes, all gone.
+    const old = Array.from({ length: MAX_WATCHED }, (_, i) => `${(i + 1).toString(16).padStart(24, '0')}${'0'.repeat(40)}:${5 + (i % 11)}`)
+    const watched = Object.fromEntries(old.map((id, i) => [id, { ...mark, at: 1000 + i, upTo: 970530, sum: 65536 * i }]))
+    let r = readSprites(JSON.stringify({ v: 1, watched, seen: Object.fromEntries(old.map((id) => [id, 5])) }))
+    expect(Object.keys(r.watched).length).toBe(MAX_WATCHED)
+    expect(watchedLiving(r.watched)).toBe(0)
+    const more = Array.from({ length: MAX_WATCHED + 1 }, (_, i) => `${((i + 9000) * 8).toString(16).padStart(64, '0')}:3`)
+    for (const id of more) made.add(id)
+    for (const id of more) { expect(roomToWatch(r)).toBe(id !== more[MAX_WATCHED]); r = withWatch(r, id, { ...mark, at: 9000 }) }
+    expect(Object.keys(r.watched).length).toBe(2 * MAX_WATCHED)
+    // Read back, more living ones than the limit: a living one goes, never a gone one, though they are all older.
+    const over = { ...r.watched, [more[MAX_WATCHED]]: { ...mark, at: 9999 } }
+    const back = readSprites(JSON.stringify({ watched: over, seen: r.seen }))
+    for (const id of old) expect(back.watched[id]).toEqual(watched[id])
+    expect(watchedLiving(back.watched)).toBe(MAX_WATCHED)
+    // And seen: 400 more of the living, and every gone one is there still.
+    let s = back
+    const many = Array.from({ length: MAX_SEEN + 20 }, (_, i) => `${((i + 20_000) * 8).toString(16).padStart(64, '0')}:3`)
+    many.forEach((id, i) => { made.add(id); s = withSeen(s, [id], 100 + i) })
+    for (const id of old) expect(s.seen[id]).toBe(5)
+    // Taken off by the player, it goes.
+    expect(withoutWatch(s, old[0]).watched[old[0]]).toBeUndefined()
+  })
+
+  it('a traveller\'s id survives a write and a read; a lane or a class there never was does not', () => {
+    const t = V.travellers[3].id as string
+    const r = withWatch(NO_SPRITES, t, mark)
+    expect(readSprites(writeSprites(readSprites(writeSprites(r))))).toEqual(r)
+    const base = t.slice(0, 64)
+    expect(readSprites(JSON.stringify({ watched: { [`${base}:13.8`]: mark, [`${base}:9.1`]: mark, [`${base}:16`]: mark }, seen: {} }))).toEqual(NO_SPRITES)
+  })
+
   it('a mark is replaced only for a sprite still watched', () => {
     const r = withWatch(NO_SPRITES, A, mark)
     expect(withMark(r, A, { ...mark, upTo: 970525, sum: 7 }).watched[A].sum).toBe(7)
@@ -108,15 +148,19 @@ describe('the record', () => {
 describe('a watched sprite\'s path', () => {
   it('a turn is a block whose median time past is below the next one\'s; none at the clock', () => {
     const c = ctx()
-    const v = turnFrom(970520, c) as number
+    const s = { kind: 'resident' } as const
+    const v = turnFrom(s, 970520, c) as number
     expect(v).toBeGreaterThanOrEqual(970520)
     expect(c.mtp.get(v + 1)).not.toBe(c.mtp.get(v))
     for (let h = 970520; h < v; h++) expect(c.mtp.get(h)).toBe(c.mtp.get(v))
-    expect(turnFrom(CLOCK, c)).toBe(null)
+    expect(turnFrom(s, CLOCK, c)).toBe(null)
+    // A traveller's are told by the steady clock.
+    const t = turnFrom({ kind: 'traveller' }, 970520, c) as number
+    expect(c.mtp.beats.ms(t + 1)).toBeGreaterThan(c.mtp.beats.ms(t)!)
   })
 
   it('where it is now is the engine\'s own centre', () => {
-    for (const v of V.sprites) {
+    for (const v of MOVERS as typeof V.sprites) {
       for (const p of v.positions) {
         const n = nowOf(v.id, p.t_ms)
         expect(n.P).toEqual(p.P)
@@ -125,8 +169,8 @@ describe('a watched sprite\'s path', () => {
     }
   })
 
-  for (const i of [0, 2, 3, 5]) {
-    it(`class ${V.sprites[i].class}: the distance is the length of the path the engine walks it along`, () => {
+  for (const i of [0, 2, 3, 4, 7, 9]) {
+    it(`class ${MOVERS[i].class}: the distance is the length of the path the engine walks it along`, () => {
       const id = idOf(i)
       const s = spriteOfId(id)!
       const mark = markAt(id, T0)
@@ -185,7 +229,7 @@ describe('a watched sprite\'s path', () => {
     const m = measure(s, newMark(T0, null), nowOf(id, T0 + HOUR), ctx())
     const known = measure(s, markAt(id, T0), nowOf(id, T0 + HOUR), ctx())
     expect(m.mark.from).toEqual(markAt(id, T0).from)
-    expect(m.mark.block).toBe(970520)
+    expect(m.mark.block).toBe(markAt(id, T0).block)
     expect(m.units).toBe(known.units)
   })
 

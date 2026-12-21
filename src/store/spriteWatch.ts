@@ -7,12 +7,20 @@
  * for ever, DECK-0011 §4), when WATCH was pressed, the block it was following then and where it was.
  *
  * KEPT PER IDENTITY IN INDEXEDDB, as the other per-npub records (store/useLadder.ts, store/craftMarks.ts): one record
- * per pubkey, `onosendai:sprites:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). Every change
+ * per pubkey, `onosendai:sprites2:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). Every change
  * starts from the record as stored, so another tab's WATCH is never written over; nothing is ever deleted but a watch
  * the player takes off themselves.
  *
+ * THE RECORD BEFORE. Until 2026-12-21 it was `onosendai:sprites:<pubkey>`. A build from then, still open in another tab,
+ * keeps only the ids it knows, so it would drop every traveller the next time it saved. So the record moved to a name of
+ * its own: the first look copies the old one in, and the old one is left as it is, never written and never removed.
+ *
+ * GONE (lib/sprites/watch.ts, DECK-0011 §4.3). Most sprites watched or seen before that day are no longer there. Their
+ * entries stay as they were, with the distance they had reached: they are not measured, draw no trail, and do not count
+ * toward MAX_WATCHED.
+ *
  * SEEN. A sprite is seen when the scene drew it within its own sight of the middle of your view (DECK-0011 §8.1's
- * distance, 2^n gibsons, from where you are looking), or you tapped it or opened its card. Its first time is kept.
+ * distance, 2^n gibsons for a resident and 192 for a traveller, from where you are looking), or you tapped it or opened its card. Its first time is kept.
  * A codex record, never a game verdict: the chain's own sightings (§8.2) are not read here.
  *
  * TRAVEL. How far each watched sprite has gone since its mark, and its trail, are worked out here in idle time, once a
@@ -33,7 +41,7 @@ import { kvGet, kvSet } from '../lib/kvStore'
 import { worldNow } from '../lib/worldClock'
 import { seedBlocks } from '../lib/sprites/blocks'
 import type { SpriteBlocks } from '../lib/sprites/engine'
-import { spriteOfId } from '../lib/sprites/id'
+import { knownSprite } from '../lib/sprites/id'
 import { MtpBook, targetAt, type Units } from '../lib/sprites/motion'
 import type { Sprite } from '../lib/sprites/resident'
 import { sightCheck } from '../lib/sprites/sight'
@@ -46,7 +54,9 @@ import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
 
 /** The record's prefix; the pubkey follows. */
-export const SPRITES_PREFIX = 'onosendai:sprites:'
+export const SPRITES_PREFIX = 'onosendai:sprites2:'
+/** Where the record was before travellers: read once, to copy it in, and never written. */
+export const OLD_SPRITES_PREFIX = 'onosendai:sprites:'
 
 interface SpriteWatchState {
   /** Whose record this is: the identity on screen. */
@@ -56,9 +66,17 @@ interface SpriteWatchState {
 
 export const useSpriteWatch = create<SpriteWatchState>(() => ({ owner: '', record: NO_SPRITES }))
 
-/** `pubkey`'s record as stored. */
+/** `pubkey`'s record as stored: the old one's until this one is first written. */
 export function spritesFor(pubkey: string): SpriteRecord {
-  return pubkey ? readSprites(kvGet(SPRITES_PREFIX + pubkey)) : NO_SPRITES
+  return pubkey ? readSprites(kvGet(SPRITES_PREFIX + pubkey) ?? kvGet(OLD_SPRITES_PREFIX + pubkey)) : NO_SPRITES
+}
+
+/** Copy the old record in, the first time. A device that will not keep it is asked again the next time; until then the old one is read. */
+function copyOld(pubkey: string): void {
+  if (!pubkey || kvGet(SPRITES_PREFIX + pubkey) !== null) return
+  const old = kvGet(OLD_SPRITES_PREFIX + pubkey)
+  if (old === null) return
+  try { kvSet(SPRITES_PREFIX + pubkey, writeSprites(readSprites(old))) } catch { /* storage full */ }
 }
 
 const me = (): string => useCyberspace.getState().identity.pubkey
@@ -94,6 +112,7 @@ function notKept(): void {
 /** Read the identity on screen's record again (the app's start, another identity, another tab's change). */
 export function loadSprites(): void {
   const owner = me()
+  copyOld(owner)
   const was = useSpriteWatch.getState()
   const stored = owner ? mergeSeen(spritesFor(owner), was.owner === owner ? was.record : NO_SPRITES) : NO_SPRITES
   useSpriteWatch.setState({ owner, record: stored })
@@ -206,19 +225,14 @@ export const useSpriteTravel = create<TravelState>(() => ({ byId: {}, trails: 0 
 
 const travel = new Map<string, SpriteTravel>()
 const trails = new Map<string, SpriteTrail>()
-const sprites = new Map<string, Sprite | null>()
 const targets = new Map<string, Units>()
 let trailsDirty = false
 
 /** The trails worked out, by sprite id (read by scene/SpriteTrails.tsx when `useSpriteTravel`'s `trails` moves). */
 export const spriteTrails = (): ReadonlyMap<string, SpriteTrail> => trails
 
-/** The sprite an id names, kept. */
-export function watchedSprite(id: string): Sprite | null {
-  let s = sprites.get(id)
-  if (s === undefined) { s = spriteOfId(id); sprites.set(id, s) }
-  return s
-}
+/** The sprite an id names, kept: null for one that is gone. */
+export const watchedSprite = (id: string): Sprite | null => knownSprite(id)
 
 let blocks: SpriteBlocks | null = null
 let mtp: MtpBook | null = null
@@ -255,6 +269,8 @@ function ctx(): PathCtx | null {
 /** How often headers are asked for again, and how many heights at a time from the first one missing. */
 const WANT_GAP_MS = 15_000
 const WANT_SPAN = 96
+/** ... and how far below it: a traveller's clock reads the 23 headers under a height (DECK-0011 §5.8). */
+const WANT_BELOW = 23
 let wantedAt = -Infinity
 
 function want(height: number, clock: number): void {
@@ -264,7 +280,7 @@ function want(height: number, clock: number): void {
   const b = blocks
   if (!b) return
   const heights: number[] = []
-  for (let h = Math.max(0, height - 12); h <= Math.min(clock, height + WANT_SPAN); h++) if (b.time(h) === undefined || b.hash(h) === undefined) heights.push(h)
+  for (let h = Math.max(0, height - WANT_BELOW); h <= Math.min(clock, height + WANT_SPAN); h++) if (b.time(h) === undefined || b.hash(h) === undefined) heights.push(h)
   if (heights.length > 0) b.want(heights)
 }
 
@@ -318,7 +334,8 @@ const settledIds = new Set<string>()
 function passOrder(watched: Readonly<Record<string, unknown>>): string[] {
   const out: string[] = []
   const had = new Set<string>()
-  const add = (id: string): void => { if (watched[id] && !had.has(id)) { had.add(id); out.push(id) } }
+  // One that is gone has no path to work out: what it had travelled stands in its mark.
+  const add = (id: string): void => { if (watched[id] && !had.has(id) && watchedSprite(id)) { had.add(id); out.push(id) } }
   for (const id of first.card) add(id)
   for (const id of first.codex) add(id)
   for (const id of trailIds) add(id)
@@ -426,6 +443,15 @@ let queued = false
 
 function wanted(): boolean { return showing > 0 || trailIds.size > 0 }
 
+/** Where a watched sprite's centre is now, sprite units from its home's base, or null while that is not known (scene/SpriteTrails.tsx, of a traveller). */
+export function watchedCentre(id: string): Units | null {
+  const s = watchedSprite(id)
+  const c = s && ctx()
+  const p = s && c ? pathNow(s, Math.floor(worldNow() * 1000), c) : null
+  if (p && isMissing(p)) { want(p.missing, (c as PathCtx).clock); return null }
+  return p ? p.P : null
+}
+
 /** What a pass may spend of an idle callback: what the browser has left, never more than PASS_MS, and little when it only ran because it waited too long. */
 export function idleBudget(idle?: Idle): PassBudget {
   if (!idle) return { ms: PASS_MS / 2 }
@@ -500,7 +526,6 @@ export function startSpriteWatch(): void {
 export function resetSpriteWatchForTest(): void {
   travel.clear()
   trails.clear()
-  sprites.clear()
   targets.clear()
   trailsDirty = false
   showing = 0

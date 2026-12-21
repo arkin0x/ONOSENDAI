@@ -10,19 +10,23 @@
  * - DRIFTERS, NEBULA FLOCKS, CORE SPRITES: every sprite you have seen, the CODEX's own tiles: its picture (its
  *   lights, in its colour), its name and the day you first saw it. A watched one carries the binoculars.
  *
+ * GONE: one that the rules of 2026-12-21 left without a home (DECK-0011 §4.3) keeps its place in both lists, after the
+ * others, dim and marked GONE: a row with how far it had got and the day you began to watch, a tile with the day you
+ * first saw it.
+ *
  * A row or a tile tapped opens the sprite's card (hud/SpriteModal.tsx), over the bag. A family with none seen is its
  * heading and its count alone, as LANDFALLS before a first landfall.
  */
 
 import { memo, useEffect, useMemo, useRef } from 'react'
 import { heightWords } from '../lib/codex'
-import { spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
+import { goneTravel, spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
 import { spriteClassName, spriteFamilyName, spriteRangeWords } from '../lib/sprites/detail'
 import { useCyberspace } from '../store/useCyberspace'
 import { firstSpriteTravel, loadSprites, showSpriteTravel, useSpriteTravel, useSpriteWatch, type SpriteTravel } from '../store/spriteWatch'
 import { dateWords } from '../hud/MiningPanel'
 import { SpriteArt } from '../hud/SpriteArt'
-import { sinceWords, travelWords } from '../hud/spriteLook'
+import { gibsonsWords, sinceWords, travelWords } from '../hud/spriteLook'
 import { openSpriteCard } from '../hud/spriteOffer'
 
 /** The first letter a capital: a row's value begins its line. */
@@ -88,16 +92,18 @@ export function CodexSprites(): JSX.Element {
 
 function WatchingRow({ row, travel }: { row: WatchRow; travel: SpriteTravel | undefined }): JSX.Element {
   const s = row.sprite
+  const gone = row.gone
+  const got = gone ? goneTravel(row.mark) : null
   return (
-    <li className="codexwatch__row" data-sprite={row.id}>
+    <li className={`codexwatch__row${gone ? ' is-gone' : ''}`} data-sprite={row.id}>
       <button type="button" className="codexwatch__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(row.id) }}>
         <SpriteArt sprite={s} watched />
         <span className="codexwatch__words">
           <span className="codexwatch__name">{spriteFamilyName(s.family)}</span>
           <span className="codexwatch__kind">Class {s.n} {spriteClassName(s.n).toLowerCase()}, {spriteRangeWords(s.n)}</span>
           <span className="codexwatch__facts">
-            <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{travelWords(travel)}</span></span>
-            <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{capital(sinceWords(travel ?? row.mark))}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Traveled</span><span className="codexwatch__value">{gone ? (got === null ? 'Not known' : gibsonsWords(got)) : travelWords(travel)}</span></span>
+            <span className="codexwatch__fact"><span className="codexwatch__label">Since</span><span className="codexwatch__value">{gone ? dateWords(Math.floor(row.mark.at / 1000)) ?? '' : capital(sinceWords(travel ?? row.mark))}</span></span>
           </span>
         </span>
       </button>
@@ -110,7 +116,7 @@ const SpriteTileView = memo(SpriteTileOf, (a, b) => a.tile.id === b.tile.id && a
 
 function SpriteTileOf({ tile }: { tile: SpriteTile }): JSX.Element {
   return (
-    <li className={`codex__tile${tile.watched ? ' is-pinned' : ''}`}>
+    <li className={`codex__tile${tile.watched ? ' is-pinned' : ''}${tile.gone ? ' is-gone' : ''}`}>
       <button type="button" className="codex__hit" onClick={(ev) => { ev?.currentTarget?.blur?.(); openSpriteCard(tile.id) }}>
         <SpriteArt sprite={tile.sprite} watched={tile.watched} />
         <span className="codex__name">{tile.name}</span>

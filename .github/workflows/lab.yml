@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tests-lab
+  group: tests-lab-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   lab:

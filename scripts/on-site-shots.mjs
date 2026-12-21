@@ -111,7 +111,7 @@ try {
     await page.evaluate(() => { const b = [...document.querySelectorAll('.modal button')].find((x) => /^METADATA/.test(x.textContent)); if (b && !document.querySelector('.eventdata')) b.click() })
     await both('token', (here, text, token) => say(token === here && text.includes('For whoever climbs up here.') && text.includes('21 sats'), `[${name}] letter ${here ? 'here: the token is on its card' : 'away: its words and amount, the token nowhere'}`))
     const was = JSON.stringify(await state())
-    await press(/^OPEN$/)
+    await card(ids.chest); await page.waitForTimeout(400); await press(/^OPEN$/)
     await card(ids.key); await page.waitForTimeout(400); await press(/^TAKE$/)
     await card(ids.door); await page.waitForTimeout(400); await press(/^OPEN$/)
     say(JSON.stringify(await state()) === was, `[${name}] pressed from the next h12: nothing opened or taken ${was}`)

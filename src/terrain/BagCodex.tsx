@@ -34,7 +34,8 @@ import {
 } from '../lib/codex'
 import { totalsOf } from '../lib/miningRecord'
 import { useCyberspace } from '../store/useCyberspace'
-import { useCodexFinds, readCodexFinds, stopCodexFinds } from '../store/codexFinds'
+import { useCodexFinds, readCodexFinds, showPastFinds, stopCodexFinds } from '../store/codexFinds'
+import { readPastRides, stopPastRides } from '../store/codexPast'
 import { loadPins, togglePin, useCodexPins } from '../store/codexPins'
 import { startCodexPins } from '../store/codexPinsLive'
 import { miningRecordFor, nudgeMining, useMiningStats } from '../store/miningStats'
@@ -74,6 +75,13 @@ export function BagCodex(): JSX.Element {
     if (me) void readCodexFinds(me, useCyberspace.getState().actions())
     return () => stopCodexFinds()
   }, [me, events])
+  // The blocks your earlier chains arrived at, before this one's spawn: from the relay, once (store/codexPast.ts).
+  const spawnId = events[0]?.id
+  const spawnAt = events[0]?.created_at
+  useEffect(() => {
+    if (me && spawnId && spawnAt !== undefined) void readPastRides(me, { id: spawnId, createdAt: spawnAt }, () => showPastFinds(me))
+    return () => stopPastRides()
+  }, [me, spawnId, spawnAt])
   // Your pins, as your profile says (a read, never a signature): again on going LIVE, so PIN comes on there.
   useEffect(() => { startCodexPins(); void loadPins() }, [me, live])
   // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as STATS does. Only

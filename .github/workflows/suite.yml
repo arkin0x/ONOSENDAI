@@ -55,7 +55,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      # With Playwright's own list of system fonts, then the generic fonts as on the server the layout tests came from.
+      # With Playwright's own list of system fonts, then the fonts the layout tests are written for (.github/suite/fonts.conf: letters as wide as real devices draw them).
       - name: Install Chromium and fonts
         run: |
           fc-match monospace

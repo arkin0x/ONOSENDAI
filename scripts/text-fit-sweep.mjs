@@ -2,7 +2,7 @@
  * text-fit-sweep.mjs: every main screen, drawn with text as wide as people's phones and computers draw it, and read for
  * words that do not fit (2026-12-21: the server's own font is a sixth narrower than any real device's, and hid them).
  *
- * At 360x740, 390x844, 844x390 and 1440x900 it opens the HUD in GO, VIEW, SCAN, MAIN and placing, the bag's tabs, the
+ * At 360x740, 390x844, 844x390 and 1440x900 it opens the HUD in MAIN (GO), VIEW, SCAN and placing, the bag's tabs, the
  * survey card, the item, chest and key cards, the composers, the menu with Settings, chat, the blueprint tool, the
  * windows from the menu and the tutorial's steps, saves a picture of each, and prints per picture, for words on screen:
  *   cut    clipped by a box of its own or one round it (a "..." included), sideways or down
@@ -18,7 +18,7 @@
  *   SIZE=390x844[,...]  only these sizes    ONLY=bag,menu  only states whose name holds one of these
  *   FONT=narrow         the old 0.5 em font, to compare
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -116,7 +116,7 @@ function audit() {
 const report = []
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-async function session(size, mint) {
+async function session(size, mint, warming = false) {
   const [w, h] = size.split('x').map(Number)
   const touch = w < 1000
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, isMobile: touch, hasTouch: touch, deviceScaleFactor: 1 })
@@ -141,7 +141,8 @@ async function session(size, mint) {
   }, [pk, ns, mint])
   page.setDefaultTimeout(20_000)
   await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-  await page.waitForSelector(mint ? '.tutorial-modal' : '.touchops__commit', { timeout: 120_000 }).catch(() => console.log(`${size}: the app did not come up`))
+  await page.waitForSelector(mint ? '.tutorial-modal' : '.terrain-hotbar, .touchops__commit', { timeout: 120_000 }).catch(() => console.log(`${size}: the app did not come up`))
+  if (warming) return { ctx, page }
   await sleep(6000)
   if (await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().live)) throw new Error('not LOCAL: stopping')
 
@@ -231,10 +232,25 @@ async function seed(page) {
   })
 }
 
+/**
+ * Every module the states ask for, loaded once in a page thrown away: the first time a cold dev server meets a new
+ * package it reloads every page open, and what was on screen is gone.
+ */
+async function warm() {
+  const S = await session(SIZES[0], false, true)
+  const wanted = [...new Set([...readFileSync(fileURLToPath(import.meta.url), 'utf8').matchAll(/import\('(\/src\/[^']+)'\)/g)].map((m) => m[1]))]
+  for (let i = 0; i < 3; i++) {
+    await S.page.evaluate(async (list) => { for (const m of list) await import(/* @vite-ignore */ m).catch(() => {}) }, wanted).catch(() => {})
+    await sleep(6000)
+  }
+  await S.ctx.close()
+}
+
 const goMain = async () => (await import('/src/store/padMode.ts')).enterTerrainMode()
 const goHop = async () => { const p = await import('/src/store/padMode.ts'); const c = (await import('/src/store/useCyberspace.ts')).useCyberspace; if (p.currentPadMode() === 'terrain') p.leaveTerrain(); c.getState().cancel?.() }
 const tab = async ([t, chip]) => { (await import('/src/terrain/openBag.ts')).openBagOn(t, { ...(t === 'items' && chip ? { chip } : {}), ...(t === 'shards' && chip ? { source: chip } : {}) }) }
 
+await warm()
 for (const size of SIZES) {
   // Someone who has played for a while.
   if (!only || only.some((o) => !o.startsWith('tutorial'))) {
@@ -250,12 +266,12 @@ for (const size of SIZES) {
     await page.keyboard.press('d')
     await state('view-moved', null)
     await state('scan', async () => { (await import('/src/store/useScan.ts')).useScan.getState().enter?.() }, { wait: 2500, after: async () => { (await import('/src/store/useScan.ts')).useScan.getState().exit?.() } })
-    await page.evaluate(goHop); await sleep(600)
+    await page.evaluate(goHop).catch(() => {}); await sleep(600)
     console.log(size, 'seeded:', (await seed(page)).join(', '))
     await state('chat', async () => { (await import('/src/store/useChat.ts')).useChat.getState().setOpen(true) }, { after: async () => { (await import('/src/store/useChat.ts')).useChat.getState().setOpen(false) } })
 
     // MAIN, its chunk surveyed with rare blocks in it, a hotbar with a shard in hand.
-    await page.evaluate(goMain); await sleep(5000)
+    await page.evaluate(goMain).catch(() => {}); await sleep(5000)
     console.log(size, 'chunk:', JSON.stringify(await page.evaluate(async () => {
       const t = await import('/src/store/useTerrain.ts')
       const s = t.terrainSession; if (!s) return 'no field'
@@ -287,7 +303,7 @@ for (const size of SIZES) {
     await shut()
     await state('survey-card', async () => { (await import('/src/terrain/surveyCard.ts')).openSurveyCard(window.__chunk) }, { scroll: '.survey-card *, .survey-card' })
     await shut()
-    await page.evaluate(goHop); await sleep(1000)
+    await page.evaluate(goHop).catch((e) => console.log(size, 'GO:', e.message.split('\n')[0])); await sleep(1000)
 
     for (const [name, how] of [['message', 'openMessage'], ['cashu', 'openCashu'], ['key', 'openKey'], ['audio', 'openAudio'], ['seed', 'openSeed'], ['bags', 'openBags']]) {
       await state(`make-${name}`, async (how) => { (await import('/src/hud/stash.ts')).useStash.getState()[how]() }, { arg: how, scroll: '.modal__card, .modal__card *' })
@@ -302,7 +318,7 @@ for (const size of SIZES) {
       door: async () => { (await import('/src/store/useShards.ts')).useShards.getState().startPlaceDoor() },
     }
     for (const [name, how] of Object.entries(placing)) {
-      await state(`place-${name}`, async (src) => { const b = (await import('/src/store/useBuilder.ts')).useBuilder; if (!b.getState().active) b.getState().enter('build'); await new Promise((r) => setTimeout(r, 500)); await (0, eval)(`(${src})`)() }, { arg: how.toString(), wait: 2000 })
+      await state(`place-${name}`, async (src) => { await (0, eval)(`(${src})`)() }, { arg: how.toString(), wait: 2000 })
       const n = await page.evaluate(() => document.querySelectorAll('.dcards__tile[data-card]').length)
       if (name === 'message' || name === 'door') for (let i = 0; i < n; i++) await state(`place-${name}-card${i}`, (i) => { document.querySelectorAll('.dcards__tile[data-card]')[i]?.click() }, { arg: i, wait: 700 })
       if (name === 'message' || name === 'shard' || name === 'key') {
@@ -329,7 +345,7 @@ for (const size of SIZES) {
       await page.evaluate(async () => { const s = (await import('/src/store/useShards.ts')).useShards; s.setState({ deployAsk: null, deployStatus: 'idle' }); s.getState().cancelDeploy?.(false); const b = (await import('/src/store/useBuilder.ts')).useBuilder.getState(); if (b.active) b.exit() }).catch(() => {})
       await sleep(500)
     }
-    await page.evaluate(goHop); await sleep(600)
+    await page.evaluate(goHop).catch(() => {}); await sleep(600)
 
     await state('menu', async () => {
       const l = (await import('/src/store/usePanelLayout.ts')).usePanelLayout

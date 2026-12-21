@@ -50,6 +50,15 @@ export function generateChunk(base: ChunkBase, revision: GroundRevision): Promis
   return p.then((g) => ({ ...g, blocks: g.blocks.slice() }))
 }
 
+/**
+ * A chunk's ground for a far copy (store/farBuild.ts): the one kept if it is, else made and NOT kept, so making far
+ * chunks' copies never pushes the grounds round you out of GROUNDS_KEPT. The blocks are the caller's own.
+ */
+export function generateChunkLoose(base: ChunkBase, revision: GroundRevision): Promise<GroundAnswer> {
+  const p = grounds.get(`${chunkKey(base)}|${revision}`)
+  return p ? p.then((g) => ({ ...g, blocks: g.blocks.slice() })) : field.generateChunk(base, revision)
+}
+
 /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
 export function meshChunkAsync(blocks: Uint8Array, borders: Borders): Promise<ChunkMesh> {
   return field.meshChunkAsync(blocks, borders)

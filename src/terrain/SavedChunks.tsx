@@ -39,7 +39,11 @@
  * under the row, equally wide, one piece with it (owner, 2026-12-06;
  * styles.css, the 480px query).
  *
- * THE VIEW, a tap on a row. Where it is: the distance in chunks and gibsons,
+ * THE VIEW, a tap on a row. Where it is: near which block of the hyperspace
+ * line (owner, 2026-12-21: 'put "near block X" right below the "where it is"
+ * line. tapping that should open the hyperspace chip to that block'), the
+ * station of the chunk's centre as the View panel's STATION finds one
+ * (hud/useNearStation.ts); then the distance in chunks and gibsons,
  * the way from where you look, the height above or below you, and a small
  * top-down locator with the way you look at the top, you in the middle, the
  * chunk as a gold star (at the rim, pointing out, when it is further than
@@ -72,7 +76,7 @@
  */
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, SquareAsterisk, Star, Trash2, Undo2, X } from 'lucide-react'
+import { ChevronLeft, Check, Crosshair, Eye, MapPin, Navigation2, Pencil, RadioTower, ScrollText, SquareAsterisk, Star, Trash2, Undo2, X, Zap } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { Plane } from 'cyberspace-core'
 import { ModalClose } from '../hud/ui/ModalClose'
@@ -97,7 +101,8 @@ import { backToList, closeSavedChunks, showSavedTab, useSavedChunksUi, type Save
 import { PlacesList, SaveHere } from './SavedPlaces'
 import { useHere } from './savedHere'
 import { GlyphStrip, chunkGlyphUrl, closeGlyphs, pressGlyphChunk, useGlyph } from './SavedGlyph'
-import { viewThere } from './savedActs'
+import { openBlockChip, viewThere } from './savedActs'
+import { useNearStation } from '../hud/useNearStation'
 import { useStarred } from '../store/useStarred'
 import { customModesApply } from '../store/modeOrder'
 
@@ -338,6 +343,20 @@ function WhereItIs({ w, plane, sun }: { w: Where | null; plane: number; sun: num
   )
 }
 
+/** The block nearest a saved chunk; its line keeps its height while the hyperspace line is still syncing. */
+function NearBlock({ chunk }: { chunk: string }): JSX.Element | null {
+  const c = useMemo(() => parseChunkKey(chunk), [chunk])
+  const centre = useMemo(() => (c ? chunkCentre(c) : null), [c])
+  const { near, wait } = useNearStation(centre, (c?.plane ?? 0) as Plane)
+  if (!c) return null
+  return (
+    <button type="button" className="saved-near" disabled={near === null} onClick={() => { if (near !== null) openBlockChip(near.height) }} title={near === null ? undefined : `Open block ${near.height} in HYPERSPACE: it is h${near.distance} from this chunk`}>
+      <Zap size={13} strokeWidth={2.25} aria-hidden />
+      <span className="saved-near__words">near block {near === null ? `(${wait})` : near.height}</span>
+    </button>
+  )
+}
+
 function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null; plane: number; guide: ChunkGuide | null; sun: number | null }): JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(e.n ?? '')
@@ -375,6 +394,7 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
         )}
       </div>
       <h3 className="survey-card__section"><span>WHERE IT IS</span><span className="survey-card__rule" aria-hidden /></h3>
+      <NearBlock chunk={e.c} />
       <WhereItIs w={w} plane={plane} sun={sun} />
       {/* TARGET and VIEW, in that order, the same words and icons as the rows (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
       <div className="saved-actions saved-actions--main" role="group" aria-label="Target or view it">

@@ -19885,6 +19885,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 1px solid rgba(255, 207, 74, 0.55);
   cursor: pointer;
 }
+/* The block nearest the chunk, under WHERE IT IS: a finger's height, the words where the facts start. */
+.saved-near {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0 0 4px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.saved-near > svg { flex: none; color: var(--sv-gold); }
+.saved-near__words { text-decoration: underline; text-decoration-color: rgba(255, 207, 74, 0.55); text-underline-offset: 4px; }
+.saved-near:disabled { cursor: default; color: var(--sv-dim); }
+.saved-near:disabled .saved-near__words { text-decoration: none; }
+.saved-near:focus-visible { outline: 1px solid var(--sv-gold); outline-offset: 2px; }
 .saved-where { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
 .saved-where__facts { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .saved-where__big { font-size: 20px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }

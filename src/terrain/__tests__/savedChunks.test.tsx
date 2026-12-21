@@ -8,7 +8,7 @@
  *
  * - the survey card's star: the rare-find prompt, star and unstar with UNDO,
  *   one fixed line whatever it says, its card kept with the star;
- * - MINING's SAVED CHUNKS button and the list: name, finds, date, distance;
+ * - SAVED CHUNKS opened from the star on the bottom row, and the list: name, finds, date, distance;
  * - the arrows from where the live camera looks, turning with it alone;
  * - a chunk's view: where it is, TARGET and VIEW in that order, SET WAYPOINT
  *   on and off, RENAME, REMOVE with UNDO in its place;
@@ -196,13 +196,13 @@ describe('the survey card\'s star', () => {
 })
 
 describe('SAVED CHUNKS', () => {
-  it('the CODEX\'s STATS button says how many and opens the list', async () => {
+  it('the star on the bottom row (T) opens the list; the CODEX\'s STATS has no button for it (owner, 2026-12-21)', async () => {
     starChunk(at(0, 0, 3), snap())
     starChunk(at(2, 0, 0), snap())
     const m = await mount(createElement(MiningStats))
     try {
-      expect(m.says('SAVED CHUNKS (2)')).toBe(true)
-      await m.press('SAVED CHUNKS (2)')
+      expect(m.all().filter((h) => h.type === 'button' && textOf(h).includes('SAVED CHUNKS'))).toEqual([])
+      toggleSavedChunks()
       expect(useSavedChunksUi.getState()).toEqual({ open: true, view: null, tab: 'chunks' })
     } finally {
       await m.unmount()

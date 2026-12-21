@@ -19721,27 +19721,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 }
 .survey-star__undo { margin-left: auto; }
 
-/* MINING's SAVED CHUNKS: one wide chamfered button over the stats. */
-.mining__saved {
-  --cham-line: rgba(255, 207, 74, 0.6);
-  --cham-fill: linear-gradient(90deg, rgba(42, 30, 8, 0.96), rgba(12, 10, 6, 0.96));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  margin-bottom: 10px;
-  padding: 0 12px;
-  color: #ffe08a;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-align: left;
-  cursor: pointer;
-}
-.mining__saved-label { flex: 1 1 auto; }
-
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 /* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
 .saved-card { width: min(504px, 100%); }

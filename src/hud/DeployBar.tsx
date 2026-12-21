@@ -116,7 +116,7 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel } from '../store/useShards'
+import { CARDS_LOCAL_NOTE, cardsStayLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel, claimableText, doorsBeside, type MyDeployment } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { useNudge } from '../store/nudge'
 import { cancelPortalSelect, confirmPortalSelect } from '../store/usePortals'
@@ -127,6 +127,7 @@ import { MAX_RIDDLE_LENGTH } from '../lib/hidden'
 import { BAG_SAFE_BYTES } from '../lib/bagSize'
 import { lookTagsSize, sealedLookLimit } from '../lib/sealedLooks'
 import { findCashuToken } from '../lib/cashu'
+import { tuneLine } from './melody/tuneLine'
 import { AXIS_BITS, SECTOR_HEIGHT, SECTOR_HINT, isSectorHint, searchExponent } from '../lib/hint'
 import { MAX_SCALE_EXP, deployPoint, type Position } from '../lib/space'
 import { buildAt, buildPlane, buildStepOf, moveStepOf } from '../lib/buildCursor'
@@ -952,6 +953,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     bagRefusal: meter?.refusal ? { line: bagTooBigLine(bagRows.length > 0, sealingId !== null), detail: meter.refusal } : null,
     placedHere: here && !working,
     roomName: sealing?.name ?? null,
+    guessable: sealing && pending.type === 'message' && claimableText(pending.text) && byMelody(mine, sealing.eventId) ? tuneLine(findCashuToken(pending.text) !== null ? 'sats' : 'nfts') : null,
     outsideStuck: leftOutOf && avoid.has(height) ? (height === leftOutOf.height ? leftOutOf.name : ownDoors(mine, me).find((d) => d.plane === plane && d.height === height && inRoom(d.at, d.height, cursor))?.name ?? leftOutOf.name) : null,
     chestName: intoChest ? chestName ?? '' : null,
     cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : null,
@@ -1581,6 +1583,12 @@ function Pow({ e }: { e: number }): JSX.Element {
   return <>2<sup>{e}</sup></>
 }
 
+
+/** Whether a room of yours opens to a melody, by this door of it or another. */
+function byMelody(mine: readonly MyDeployment[], doorId: string): boolean {
+  const door = mine.find((m) => m.eventId === doorId)
+  return !!door && [door, ...doorsBeside(mine, door)].some((d) => !!d.chest?.melody)
+}
 
 /**
  * The bag's cards (lib/hidden.ts BagSettings), for every kind of thing, after

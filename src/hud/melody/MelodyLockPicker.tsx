@@ -23,6 +23,7 @@ import type { KeptMelody } from '../../store/melodyKept'
 import type { ChestLock } from '../../store/useShards'
 import { MelodyMarks, MelodyPads } from './MelodyPads'
 import { playbackTimes, usePlayback } from './usePlayback'
+import { tuneLine } from './tuneLine'
 
 /** The label a melody lock carries in the draft, and the `requires` line it suggests. */
 export const MELODY_REQUIRES = 'a melody'
@@ -31,8 +32,6 @@ const WAITING = 8
 /** How long after the last note it is played back. */
 export const PLAY_BACK_AFTER_MS = 1500
 
-export const SATS_LINE = 'A tune can be guessed. Sats are safer behind a key item.'
-export const NFTS_LINE = 'A tune can be guessed. NFTs are safer behind a key item.'
 export const PUBLIC_LINE = 'This song is public. Others may know it.'
 
 export function MelodyLockPicker({ lock, kept, holds, onLock }: {
@@ -100,7 +99,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
       </div>
     )
   }
-  const line = holds === 'sats' ? SATS_LINE : holds === 'nfts' ? NFTS_LINE : notes.length >= MIN_NOTES && songs.has(melodyText(notes)) ? PUBLIC_LINE : null
+  const line = holds ? `${tuneLine(holds).risk} ${tuneLine(holds).safer}` : notes.length >= MIN_NOTES && songs.has(melodyText(notes)) ? PUBLIC_LINE : null
   return (
     <div className="lock__melody">
       <div className="lock__melody-head">

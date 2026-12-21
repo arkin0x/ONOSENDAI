@@ -55,7 +55,7 @@ import { useShards } from '../../../store/useShards'
 import { ChestCompose } from '../../ChestCompose'
 import { ChestBlock } from '../../ItemRows'
 import { MelodyBar } from '../MelodyBar'
-import { PUBLIC_LINE, SATS_LINE } from '../MelodyLockPicker'
+import { PUBLIC_LINE } from '../MelodyLockPicker'
 import { playbackTimes } from '../usePlayback'
 
 const TUNE = [72, 79, 73, 88]
@@ -211,7 +211,7 @@ describe('MELODY in the LOCK block', () => {
     const token = `cashuA${btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'a', C: '02aa' }] }], unit: 'sat' })).replace(/=+$/, '')}`
     const rich = await compose(token)
     await press(rich, TUNE)
-    expect(all(rich)).toContain(SATS_LINE)
+    expect(all(rich)).toContain('A tune can be guessed. Sats are safer behind a key item.')
     expect(all(rich)).not.toContain(PUBLIC_LINE)
   })
 })

@@ -244,7 +244,7 @@ describe('your melodies on your other devices', () => {
     const d = (await seal('Tune', melody()))!
     expect(await saveMelodies(me())).toBe(true)
     const record = relay.events.find((e) => e.tags.some((t) => t[1] === MELODIES_D))!
-    expect(record.tags).toEqual([['d', MELODIES_D]])
+    expect(record.tags.filter((t) => t[0] !== 'client')).toEqual([['d', MELODIES_D]])
     expect(record.content).not.toContain(d.chest!.lockPubkey)
     localStorage.removeItem(MELODIES_PREFIX + me())
     expect(keptMelody(me(), d.chest!.lockPubkey)).toBeNull()

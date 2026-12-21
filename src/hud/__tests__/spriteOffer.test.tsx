@@ -442,8 +442,8 @@ describe('the card', () => {
     await settled()
     expect(useSpriteCard.getState().id).toBeNull()
     expect(m.all().length).toBe(0)
-    // An id that names no sprite opens nothing.
-    openSpriteCard(`${'0'.repeat(64)}:3`)
+    // A text that never was a sprite's id opens nothing (one that is gone has a card of its own: bagCodexSprites.test.tsx).
+    openSpriteCard(`${'0'.repeat(64)}:2`)
     await settled()
     expect(useSpriteCard.getState().id).toBeNull()
     await m.unmount()

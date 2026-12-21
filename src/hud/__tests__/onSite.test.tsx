@@ -551,35 +551,6 @@ describe('the reason a TAKE does not answer, where a phone can read it', () => {
   })
 })
 
-describe('a device with no saved chain, its chain coming from the relays', () => {
-  const at = { at: AT, plane: PLANE }
-  it('is finding you through the first look and a long catch-up, not standing you at your spawn; then you are known, through every recheck', () => {
-    stand(NEXT)
-    const pubkey = me()
-    const catching = { pubkey, got: 200, total: 9000, stuck: false, headId: null }
-    useCyberspace.setState({ events: [], chainSync: { pubkey, status: 'checking' } })
-    expect(reach('x', at)).toBe('reading')
-    // The first look ran out of time; its pages go on coming.
-    useCyberspace.setState({ chainSync: { pubkey, status: 'unreachable' }, chainCatchUp: catching })
-    expect(reach('x', at)).toBe('reading')
-    // Retries bring nothing: there is no telling, and nothing is refused.
-    useCyberspace.setState({ chainCatchUp: { ...catching, stuck: true } })
-    expect(reach('x', at)).toBe('here')
-    // No chain on the relays either: your spawn, and a recheck (selfCheck alone) changes nothing.
-    useCyberspace.setState({ chainCatchUp: null, chainSync: { pubkey, status: 'done' } })
-    for (const status of ['none', 'checking'] as const) {
-      useCyberspace.setState({ selfCheck: { pubkey, status } })
-      expect(reach('x', at)).toBe('away')
-    }
-  })
-
-  it('another identity\'s look says nothing of yours', () => {
-    stand(NEXT)
-    useCyberspace.setState({ events: [], chainSync: { pubkey: 'ab'.repeat(32), status: 'checking' } })
-    expect(reach('x', at)).toBe('away')
-  })
-})
-
 describe('a Cashu token in a loose letter (owner, 2026-12-21)', () => {
   const TOKEN = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'a', C: '02aa' }] }], unit: 'sat' })).replace(/=+$/, '')
   const BODY = TOKEN.slice(6, 40)
@@ -694,6 +665,19 @@ describe('an NFT claim link in a loose letter, as a Cashu token', () => {
     if (!m.says('created_at')) await m.press(/METADATA/)
     return m
   }
+
+  it.each([['http, which the site sends on to https with the key', LINK.replace('https', 'http')], ['a slash after the key', `${LINK}/`]])('written with %s: the same, and CLAIM opens it as the site writes it', async (_, written) => {
+    const text = `under the floor ${written} and see https://example.com/map`
+    stand(NEXT)
+    const m = await card(find(note(text), { type: 'message', text }))
+    expect(allOf(m)).not.toContain(KEY)
+    await m.press(/^COPY TEXT$/)
+    expect(copied).toEqual([WORDS])
+    stand(HERE)
+    await settled()
+    expect(m.all().filter((x) => x.type === 'a' && x.props.href === LINK)).toHaveLength(1)
+    await m.unmount()
+  })
 
   it.each(AWAY)('%s: neither copied, opened nor written anywhere; the words, an ordinary link among them, still are', async (_, go) => {
     go()

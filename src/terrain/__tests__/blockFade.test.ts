@@ -199,7 +199,9 @@ describe('the edge of the blocks held round you', () => {
     expect(edgeShare(90)).toBeCloseTo(EDGE_DIM)
     expect(EDGE_DIM).toBeLessThanOrEqual(0.6)
     const made = field()
-    expect(made.material.fragmentShader).toContain(`${EDGE_DIM.toFixed(2)} * smoothstep(edgeNear, edgeFar, min(max(edgeD.x, max(edgeD.y, edgeD.z)), max(edgeL.x, max(edgeL.y, edgeL.z))))`)
+    // EDGE_DIM as a uniform now: it is less while the blocks' far copies stand past the band (terrain/farTerrain.ts FAR_EDGE_DIM), and EDGE_DIM unless told.
+    expect(made.material.fragmentShader).toContain('edgeDim * smoothstep(edgeNear, edgeFar, min(max(edgeD.x, max(edgeD.y, edgeD.z)), max(edgeL.x, max(edgeL.y, edgeL.z))))')
+    expect(made.material.uniforms.edgeDim.value).toBe(EDGE_DIM)
     made.dispose()
   })
 

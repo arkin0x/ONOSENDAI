@@ -173,6 +173,15 @@ export function ballOf(top: number, radius: number): number {
 export const FAR_DIM = 1.5
 
 /**
+ * The far levels the cloud was tuned with (hooks/useNebulaFar.ts NEBULA_FAR_LEVELS): out to their reach everything is
+ * as it was. With more (terrain/farTerrain.ts nebulaExtraLevels: flying a ship, the cloud is a landmark a long way
+ * off), FAR_DIM alone would leave a cloud 500 cells away at a five-hundredth of its light, so from the old reach on
+ * the darkening is slower by this power: its light falls as the square root of the distance from there.
+ */
+export const FAR_HOLD_LEVELS = 4
+export const FAR_HOLD_POWER = FAR_DIM - 0.5
+
+/**
  * Far puffs, all far levels together, past which only a share of them is
  * drawn (uFarKeep: FAR_BUDGET over their number, each puff kept or not by
  * its own seed, so the same ones every frame). A distant cloud is a few
@@ -298,6 +307,8 @@ export function puffMaterial(scale: number, radius: number): ShaderMaterial {
       uFade: { value: 1 },
       // Darker past the volume's own radius, as (radius / distance from your cursor) to this power (FAR_DIM).
       uDistance: { value: new Vector2(radius, FAR_DIM) },
+      // Where the slower darkening of the levels past the usual four begins, and its power (FAR_HOLD_POWER); none to start.
+      uFarHold: { value: new Vector2(NO_FOG, 0) },
       // The scene's fog (near, far), straight out from the camera; none, far beyond anything, where the scene has none.
       uFog: { value: new Vector2(NO_FOG, NO_FOG * 2) },
       // 1: the composites lay the fog on after their shoulder (a half-float buffer); 0: each puff takes it (8-bit).
@@ -660,7 +671,9 @@ export function drawNebulaBuffer(
   // frame: the walking flag flips at once while the camera takes several to arrive.
   const k = walk <= 0 ? 0 : walk >= 1 ? 1 : walk
   const fogNear = fog ? fog.near : NO_FOG
-  const fogFar = fog ? Math.max(fog.far, fogNear + 1e-3) : NO_FOG * 2
+  // With levels past the usual four the cloud's own fog ends where its outermost level does: the scene's (black at 300
+  // in WALK) would hide all of them. Up close it is the scene's, as ever.
+  const fogFar = fog ? Math.max(fog.far, top > FAR_HOLD_LEVELS ? rig.radius * 2 ** top : 0, fogNear + 1e-3) : NO_FOG * 2
   // What every level's material shares (levelMaterial), set once for them all.
   // Written field by field: a fraction handed to a call that is not inlined is boxed, every frame.
   const pu = g.puffs.uniforms
@@ -693,6 +706,9 @@ export function drawNebulaBuffer(
       if (!m) m = g.levels[level] = levelMaterial(g.puffs, g.scale, rig.radius)
       if (mesh.material !== m) mesh.material = m
       shellOf(level, top, rig.radius, m.uniforms.uShell.value as Vector4, rig.inside)
+      const hold = m.uniforms.uFarHold.value as Vector2
+      hold.x = top > FAR_HOLD_LEVELS ? rig.radius * 2 ** FAR_HOLD_LEVELS : NO_FOG
+      hold.y = top > FAR_HOLD_LEVELS ? FAR_HOLD_POWER : 0
       const k1 = level === 0 ? 1 : share
       if (m.uniforms.uFarKeep.value !== k1) m.uniforms.uFarKeep.value = k1
       const f1 = level === 0 ? 1 : farLight

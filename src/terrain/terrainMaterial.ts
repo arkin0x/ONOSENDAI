@@ -504,6 +504,8 @@ uniform float lampReach;
 /** The band of drops, as in the vertex shader; TV's is too far to reach. */
 uniform float edgeNear;
 uniform float edgeFar;
+/** How much the blocks dim toward the fog across the band (FieldReach edgeDim). */
+uniform float edgeDim;
 varying vec3 vRel;
 varying vec3 vLookRel;
 /** GLOW in Settings: 1 lets the glowing texels feed the world bloom. */
@@ -616,7 +618,7 @@ void main() {
   // Dimmed toward the fog across the band before the block drops (edgeShare): Chebyshev from the nearer of you and the look centre, as the chunks are held.
   vec3 edgeD = abs(vRel);
   vec3 edgeL = abs(vLookRel);
-  float fog = max(smoothstep(fogNear, fogFar, gib), ${EDGE_DIM.toFixed(2)} * smoothstep(edgeNear, edgeFar, min(max(edgeD.x, max(edgeD.y, edgeD.z)), max(edgeL.x, max(edgeL.y, edgeL.z)))));
+  float fog = max(smoothstep(fogNear, fogFar, gib), edgeDim * smoothstep(edgeNear, edgeFar, min(max(edgeD.x, max(edgeD.y, edgeD.z)), max(edgeL.x, max(edgeL.y, edgeL.z)))));
   col = mix(col, bg, fog);
   // Rock writes the world's untagged colour (alpha 0): the world bloom passes it by, as it passes a shard's face.
   // A glowing texel writes alpha 1 while GLOW is on, and blooms.
@@ -640,6 +642,8 @@ export interface FieldReach {
   fogColor: Color
   /** The shards' headlamp reach in render units, or null with the headlamp off. */
   lampReach: number | null
+  /** How much the blocks dim toward the fog across the band before they drop: EDGE_DIM when absent; less while their far copies stand past it (terrain/farTerrain.ts FAR_EDGE_DIM). */
+  edgeDim?: number
   /** You, your gibson's centre in cs offsets from the field's origin, as doubles: the blocks drop out from EDGE_NEAR to EDGE_FAR blocks from here. Only differences from it reach the GPU. */
   youCell: readonly [number, number, number]
   /** The look centre's gibson's centre likewise (terrain/lookCentre.ts), or null (none): the blocks drop out by the nearer of the two. */
@@ -754,6 +758,8 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       // No edge until setReach gives one (TV never does).
       edgeNear: { value: 1e9 },
       edgeFar: { value: 2e9 },
+      // How much the blocks dim across the band (EDGE_DIM; less while far copies stand past it: FieldReach edgeDim).
+      edgeDim: { value: EDGE_DIM },
       // Every chunk in, unless its own (forChunk) says otherwise.
       appear: { value: 1 },
       // The Genesis shard's gold: the hyperspace blocks' shared sky (scene/goldEnv.ts).
@@ -820,6 +826,7 @@ export function makeTerrainMaterial(opts: { cutaway?: CutawayUniforms } = {}): T
       u.lampReach.value = r.lampReach === null ? -1 : Math.max(1e-3, r.lampReach)
       const [edgeNear, edgeFar] = fieldEdge()
       u.edgeNear.value = edgeNear; u.edgeFar.value = edgeFar
+      u.edgeDim.value = r.edgeDim ?? EDGE_DIM
       const youMoved = r.youCell[0] !== you[0] || r.youCell[1] !== you[1] || r.youCell[2] !== you[2]
       if (youMoved) { you[0] = r.youCell[0]; you[1] = r.youCell[1]; you[2] = r.youCell[2] }
       const l = r.lookCell ?? you

@@ -254,6 +254,11 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
  */
 const builtAlready = new WeakMap<NostrEvent[], ActionEvent[]>()
 
+/** A chain the store has held, parsed: as it parsed it when it did (a chain just retired, store/codexFinds.ts), else built. Leaves the current chain's memo as it is. */
+export function parsedActions(events: NostrEvent[]): ActionEvent[] {
+  return builtAlready.get(events) ?? buildChain(events)
+}
+
 /**
  * The parse of `from`, when the store holds one (parsedChain, builtAlready),
  * noted for `to`: the same chain with the actions `ids` slimmed (lib/slimEvent.ts

@@ -718,6 +718,20 @@ export async function readKept(db: IDBDatabase, owner: string, chunks: readonly 
  * surveyed row of the same chunk: a claim never changes (§3.10a rule 3), and
  * such a row can only be an earlier build's survey over the plot.
  */
+/**
+ * One chunk's layer and log for an identity, and nothing else: read only, with no effect on anything kept or in
+ * memory (readKept also reads the inventory and notes the slots). For a far chunk's copy (store/farBuild.ts), which
+ * is drawn and never built in.
+ */
+export async function readChunkKept(db: IDBDatabase, owner: string, chunk: string): Promise<{ layer: Layer | null; ops: OpRow[] }> {
+  const tx = db.transaction([OPS, LAYERS], 'readonly')
+  const [ops, row] = await Promise.all([
+    request(tx.objectStore(OPS).index(BY_OWNER_CHUNK).getAll([owner, chunk])) as Promise<OpRow[]>,
+    request(tx.objectStore(LAYERS).get(chunkRowKey(owner, chunk))) as Promise<LayerRow | undefined>,
+  ])
+  return { layer: row && isLayer(row.layer) ? row.layer : null, ops: ops.sort((a, b) => a.seq - b.seq) }
+}
+
 export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; nextSeq: number }> {
   const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
   const [rows, develops, inv, slots, last] = await Promise.all([

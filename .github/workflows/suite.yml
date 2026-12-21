@@ -55,10 +55,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      # With Playwright's own list of system fonts, which the layout tests measure text in.
-      - run: npx --no-install playwright install --with-deps chromium
-      # The browser tests skip themselves without a browser, so make sure it is there and starts.
-      - run: node --input-type=module -e "import { chromium } from 'playwright'; const b = await chromium.launch(); console.log('chromium', b.version()); await b.close()"
+      # With Playwright's own list of system fonts, then the generic fonts as on the server the layout tests came from.
+      - name: Install Chromium and fonts
+        run: |
+          fc-match monospace
+          npx --no-install playwright install --with-deps chromium
+          fc-match monospace
+          node .github/suite/browser.mjs
+          mkdir -p ~/.config/fontconfig && cp .github/suite/fonts.conf ~/.config/fontconfig/fonts.conf && fc-cache
+          fc-match monospace
+          node .github/suite/browser.mjs
       - run: node .github/suite/shard.mjs ${{ matrix.shard }}/$SHARDS
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

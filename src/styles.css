@@ -20424,6 +20424,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* NOW PLAYING's audio mark in the Bitcoin orange it wore as a pill; MUTE ALL on, the chip's line in the speaker's amber. */
 .statchip--audio svg { color: #f7931a; }
 .statchip.is-muted { --border-c: rgba(255, 181, 71, 0.7); }
+/* MUTE ALL on with nothing playing: the speaker alone, as wide as the mark and the count (13px, the gap, 2ch, the padding),
+   so audio starting or stopping moves no chip beside it. */
+.statchip--unmute { min-width: max(var(--row-h), calc(31px + 5px + 2ch)); }
 .statchip.is-fresh { --border-c: rgba(255, 138, 31, 0.7); }
 .statchip.is-open { --border-c: var(--accent, #00e5ff); }
 .statchip.is-arrival { --border-c: rgba(255, 176, 32, 0.9); }
@@ -20435,6 +20438,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    going never resizes the others. */
 .statusrow--tight { gap: 3px; }
 .statusrow--tight .statchip { min-width: 40px; padding: 0 5px; gap: 3px; }
+.statusrow--tight .statchip--unmute { min-width: max(40px, calc(23px + 3px + 2ch)); }
 .statusrow--tight .explorer__toggle--compact { padding: 0 7px; gap: 4px; }
 .statusrow--tight .explorer__bar { width: 18px; }
 /* OPEN and a shard's name, after a tap on the shard (hud/ShardOfferChip.tsx; owner, 2026-12-05): the stack's last

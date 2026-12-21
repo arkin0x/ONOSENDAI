@@ -21,6 +21,8 @@
  * - A rare block: you mined one (your MINING record, store/miningStats.ts; its date is the record's first of that
  *   kind, `rare<id>`, kept from the first one mined after the codex shipped).
  * Only the chain up to its first break counts (events.ts: a verifier treats the chain as invalid from there).
+ * EVERY chain of yours counts, not only the one you are on: a derezz keeps what you found (owner, 2026-12-21;
+ * store/codexPast.ts keeps the earlier chains' finds).
  * Nothing here is published: the chain is already public and the MINING record is yours, encrypted.
  *
  * PINS. An entry pinned shows on your profile (store/codexPins.ts): a list of entry ids in your kind 0 under
@@ -175,18 +177,28 @@ export function readFinds(finds: ChainFinds, actions: readonly ActionEvent[], fr
     const neb = k === null ? null : nebulaOfK(k)
     if (neb) note(nebulaId(neb.side, neb.tier), a.createdAt)
     if (a.type === 'hyperjump' && a.toHeight !== undefined) {
+      const here: Arrival = { height: a.toHeight, first: a.createdAt, landfall: a.plane === 0, coordHex: a.coordHex }
       const was = out.arrivals[a.toHeight]
-      const fell = a.plane === 0
-      if (!was) out.arrivals[a.toHeight] = { height: a.toHeight, first: a.createdAt, landfall: fell, coordHex: a.coordHex }
-      else {
-        // The landfall's place wins; between two of a kind, the earlier.
-        const takeHere = (fell && !was.landfall) || (fell === was.landfall && a.createdAt < was.first)
-        out.arrivals[a.toHeight] = { height: a.toHeight, first: Math.min(was.first, a.createdAt), landfall: was.landfall || fell, coordHex: takeHere ? a.coordHex : was.coordHex }
-      }
-      note(blockId(a.toHeight), was ? Math.min(was.first, a.createdAt) : a.createdAt)
+      out.arrivals[a.toHeight] = was ? joinArrival(was, here) : here
+      note(blockId(a.toHeight), a.createdAt)
     }
   }
   return out
+}
+
+/** Two arrivals at one block as one: the earlier time, and the landfall's place; between two of a kind, the earlier's. */
+function joinArrival(was: Arrival, here: Arrival): Arrival {
+  const takeHere = (here.landfall && !was.landfall) || (here.landfall === was.landfall && here.first < was.first)
+  return { height: was.height, first: Math.min(was.first, here.first), landfall: was.landfall || here.landfall, coordHex: takeHere ? here.coordHex : was.coordHex }
+}
+
+/** `finds` with what other chains of the same identity proved (store/codexPast.ts): the earliest first of each. How far `finds` was read stays its own. */
+export function joinFinds(finds: ChainFinds, others: Pick<ChainFinds, 'firsts' | 'arrivals'>): ChainFinds {
+  const firsts = { ...finds.firsts }
+  for (const [id, at] of Object.entries(others.firsts)) firsts[id] = Math.min(firsts[id] ?? at, at)
+  const arrivals = { ...finds.arrivals }
+  for (const a of Object.values(others.arrivals)) arrivals[a.height] = arrivals[a.height] ? joinArrival(arrivals[a.height]!, a) : a
+  return { ...finds, firsts, arrivals }
 }
 
 /** Whether `finds` were read from this chain (its first `count` actions end with `lastId`), so only the rest is new. */

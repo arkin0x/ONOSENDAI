@@ -1,0 +1,124 @@
+/**
+ * nebula-far-probe.mjs: the nebulas as landmarks a long way off
+ * (terrain/farTerrain.ts nebulaExtraLevels; owner, 2026-12-21, flying out
+ * past surveyed ground). It finds the strongest cloud near block 101 from the
+ * coordinates alone (a block of 128 gibsons whose three coarse nibbles of
+ * terrain K are all at one end: lib/nebulaField.ts), stands you D blocks from
+ * its middle looking at it, with a small patch of surveyed ground under you,
+ * and shoots the picture. Run it with FAR=0 and FAR=16 to compare.
+ *
+ * LOCAL only: a throwaway identity, every non-localhost request refused,
+ * every socket answered here.
+ *
+ *   PLAYWRIGHT_BROWSERS_PATH=/data/claude/ms-playwright \
+ *   FAR=16 D=450 node scripts/nebula-far-probe.mjs http://localhost:5392/ <out dir> <label>
+ */
+import { mkdirSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const URL = process.argv[2] ?? 'http://localhost:5392/'
+const OUT = process.argv[3] ?? 'far-terrain'
+const LABEL = process.argv[4] ?? 'shot'
+const PHONE = process.env.PHONE === '1'
+const FAR = Number(process.env.FAR ?? 16)
+/** How far from the cloud's middle you stand, in blocks. */
+const D = Number(process.env.D ?? 450)
+mkdirSync(OUT, { recursive: true })
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+try {
+  const ctx = await browser.newContext(PHONE
+    ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true }
+    : { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  let sent = 0
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => {
+      let m
+      try { m = JSON.parse(String(raw)) } catch { return }
+      if (!Array.isArray(m)) return
+      if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
+      else if (m[0] === 'COUNT') ws.send(JSON.stringify(['COUNT', m[1], { count: 0 }]))
+      else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id, true, ''])) }
+    })
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(120_000)
+  page.on('pageerror', (e) => console.log(`${LABEL} page error: ${e.message}`))
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|program|GLSL|WebGL/i.test(m.text())) console.log(`${LABEL} console: ${m.text().slice(0, 600)}`) })
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  await page.goto(`${URL}?far=${FAR}`)
+  await page.waitForTimeout(12000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+  })
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 1500 }).catch(() => {})
+  const found = await page.evaluate(async (D) => {
+    const { coordPlace } = await import('/src/lib/coordRoute.ts')
+    const { BLOCK_101_ROOT } = await import('/src/demo/script.ts')
+    const { terrainNibble } = await import('/src/lib/nebulaField.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+    const { position, plane } = coordPlace(BLOCK_101_ROOT)
+    // The 128-gibson blocks round block 101, nearest first: one whose 2^11, 2^9 and 2^7 nibbles are all 4 (red) or all 0 (blue).
+    const b0 = [position.x >> 7n, position.y >> 7n, position.z >> 7n]
+    let best = null
+    const memo = new Map()
+    const nib = (x, y, z, bits) => { const k = `${x >> BigInt(bits)},${y >> BigInt(bits)},${z >> BigInt(bits)},${bits}`; let v = memo.get(k); if (v === undefined) { v = terrainNibble(x, y, z, plane, bits); memo.set(k, v) } return v }
+    for (let r = 0; r <= 40 && !best; r++) {
+      for (let dy = -3; dy <= 3 && !best; dy++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
+        const x = (b0[0] + BigInt(dx)) << 7n, y = (b0[1] + BigInt(dy)) << 7n, z = (b0[2] + BigInt(dz)) << 7n
+        if (x < 0n || y < 0n || z < 0n) continue
+        const a = nib(x, y, z, 11)
+        if (a !== 4 && a !== 0) continue
+        const b = nib(x, y, z, 9)
+        if (b !== a) continue
+        const c = nib(x, y, z, 7)
+        if (c !== a) continue
+        best = { x, y, z, side: a === 4 ? 'red' : 'blue', blocksFrom101: r * 128 }
+        break
+      }
+    }
+    if (!best) return { error: 'no cloud found' }
+    const mid = { x: best.x + 64n, y: best.y + 64n, z: best.z + 64n }
+    // Stand D blocks short of the cloud's middle along +Z, the way the walk looks at first, level with it.
+    const p = { x: mid.x, y: mid.y, z: mid.z - BigInt(D) }
+    cs.setState({ position: p, cursor: { ...p }, anchor: { ...p }, scaleExp: 0, plane, anchorPlane: plane, headPlane: plane })
+    return { side: best.side, blocksFrom101: best.blocksFrom101, cloud: { x: String(mid.x), y: String(mid.y), z: String(mid.z) }, you: { x: String(p.x), y: String(p.y), z: String(p.z) }, plane }
+  }, D)
+  console.log(`${LABEL}: ${JSON.stringify(found)}`)
+  await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
+  for (let i = 0; i < 40 && !(await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)); i++) await page.waitForTimeout(1000)
+  // A patch of surveyed ground under you: 5 by 5, one layer down.
+  await page.evaluate(async () => {
+    const t = await import('/src/store/useTerrain.ts')
+    const { chunkKey, chunkOf } = await import('/src/lib/terrain/coords.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    const s = t.terrainSession
+    if (!s) return
+    const at = t.headNow()
+    const c = chunkOf(at.x, at.y, at.z, cs.plane)
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+      const key = chunkKey({ x: c.x + 32n * BigInt(dx), y: c.y - 32n, z: c.z + 32n * BigInt(dz), plane: cs.plane })
+      s.surveyedKeys.add(key); s.revisions.set(key, { revision: 5, surveyed: 1 })
+    }
+    s.version++
+    await t.syncTerrain()
+  })
+  const facing = await page.evaluate(async () => { const f = (await import('/src/store/walkFluid.ts')).walkLookDirection(); return f.valid ? [f.forward.x.toFixed(2), f.forward.y.toFixed(2), f.forward.z.toFixed(2)] : null })
+  // The nebula's far levels are worked out off the page: given time on a loaded machine.
+  await page.waitForTimeout(45000)
+  const levels = await page.evaluate(async () => { let far = 0, top = 0; window.__scene?.traverse((o) => { const l = o.userData?.nebulaLevel; if (typeof l === 'number' && o.isMesh) { top = Math.max(top, l); if (l > 0) far += o.geometry?.instanceCount ?? 0 } }); return { top, far, extra: (await import('/src/terrain/farTerrain.ts')).nebulaExtraLevels() } })
+  console.log(`${LABEL}: facing ${JSON.stringify(facing)}, nebula ${JSON.stringify(levels)}`)
+  await page.screenshot({ path: `${OUT}/${LABEL}.png` })
+  console.log(`${LABEL}: events answered at the socket (none reached a relay): ${sent}`)
+} finally {
+  await browser.close()
+}

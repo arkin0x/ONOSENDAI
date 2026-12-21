@@ -10350,6 +10350,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .chat__line.is-mine .chat__who { color: var(--accent, #00e5ff); }
 
+.chat__line > :first-child { flex: none; }
 .chat__body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 
 .chat__meta {

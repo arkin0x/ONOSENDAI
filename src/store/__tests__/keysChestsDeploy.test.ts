@@ -38,6 +38,7 @@ import { placeOf } from '../../lib/inventory'
 import { openChestHere } from '../../hud/ItemRows'
 import { CHEST_KIND, KEY_KIND, MESSAGE_KIND, chestItemOf, keyItemOf, type Hidden } from '../../lib/hidden'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { useShards } from '../useShards'
 
@@ -88,6 +89,7 @@ describe('hiding a key', () => {
     const key = forgeKey('Found Key')
     const inner = { id: 'ab'.repeat(32), pubkey: 'cd'.repeat(32), created_at: 1, kind: KEY_KIND, tags: [['name', 'Found Key'], ['item', key.itemPubkey]], content: key.secretHex, sig: '' }
     const find: Hidden = { eventId: inner.id, inner, keyHex: 'aa'.repeat(32), bagId: 'bag', lookupId: 'lookup', author: inner.pubkey, at: { x: 1n, y: 2n, z: 3n }, plane: 0, height: 4, createdAt: 1, type: 'key', key }
+    standAt(find.at)
     S().addDiscovered([find])
     S().addDiscovered([find])
     expect(S().discovered[inner.id]).toBeDefined()

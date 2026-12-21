@@ -2289,6 +2289,30 @@ let awaitingHydration: NostrEvent[] = []
 /** Bumped by every hydrateChain: a late answer to an older read is not taken. */
 let hydrateTicket = 0
 
+/** Identities whose saved chain's read has ended on this page, taken in or not; the read starting over takes one off. */
+const readEnded = new Set<string>()
+/** Identities the relays have answered for since that read began, a chain or none: kept through every recheck (applySelfCheck). */
+const relaysTold = new Set<string>()
+
+/** This identity's saved chain was read and taken in: said to whoever asks where you stand (chainStand). */
+function noteRead(pubkey: string): void {
+  dbRead.add(pubkey)
+  noteChainRead()
+}
+
+/** Moves as what chainStand answers may have changed with no change in the store. */
+let chainReads = 0
+const chainReadWatchers = new Set<() => void>()
+function noteChainRead(): void {
+  chainReads++
+  for (const w of [...chainReadWatchers]) w()
+}
+export const chainRead = (): number => chainReads
+export function onChainRead(listener: () => void): () => void {
+  chainReadWatchers.add(listener)
+  return () => { chainReadWatchers.delete(listener) }
+}
+
 /** The small key every save of a chain writes beside it: what foldOtherTabs compares before reading the chain. */
 function chainMarkKeyFor(pubkey: string): string {
   return `${CHAIN_KEY}-mark:${pubkey}`
@@ -3853,6 +3877,8 @@ function endLoad(pubkey: string): void {
 function hydrateChain(pubkey: string): void {
   awaitingHydration = []
   dbRead.delete(pubkey)
+  readEnded.delete(pubkey)
+  relaysTold.delete(pubkey)
   const ticket = ++hydrateTicket
   if (!chainDbAvailable()) { hydration = null; return }
   const epoch = chainEpoch
@@ -3864,6 +3890,7 @@ function hydrateChain(pubkey: string): void {
   entry.done = read.catch(() => { /* the chain in hand stands */ }).finally(() => {
     if (hydration !== entry) return
     hydration = null
+    readEnded.add(pubkey)
     mark('onosendai:chain-read')
     const s = useCyberspace.getState()
     if (s.identity.pubkey !== pubkey) { awaitingHydration = []; return }
@@ -3873,11 +3900,13 @@ function hydrateChain(pubkey: string): void {
     const waiting = awaitingHydration
     awaitingHydration = []
     if (waiting.length > 0) s.adoptChain(waiting)
+    noteChainRead()
     if (rowsWanted() && inRows(pubkey)) void foldStaleBuild(pubkey)
     if (storeTrial()) sayTrial(pubkey)
     confirmHeldOnLoad(pubkey)
   })
   hydration = entry
+  noteChainRead()
 }
 
 /** Identities whose held moves were confirmed with the relays on this page (confirmHeldOnLoad). */
@@ -3925,7 +3954,7 @@ async function hydrateFromOldStores(pubkey: string, entry: { pubkey: string }, t
   }
   if (useCyberspace.getState().identity.pubkey !== pubkey) return false
   // A respawn while the read was out is a new chain, never one to replace.
-  if (chainEpoch !== epoch) { dbRead.add(pubkey); return true }
+  if (chainEpoch !== epoch) { noteRead(pubkey); return true }
   return takeStoredChain(pubkey, kept, null)
 }
 
@@ -4012,7 +4041,7 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
     return
   }
   if (read !== null) {
-    if (chainEpoch !== epoch) { noteCommitted(pubkey, read.events.map((e) => e.id), read.published); dbRead.add(pubkey); return }
+    if (chainEpoch !== epoch) { noteCommitted(pubkey, read.events.map((e) => e.id), read.published); noteRead(pubkey); return }
     if (takeRows(pubkey, read, null)) entry.dirty = true
     return
   }
@@ -4206,19 +4235,19 @@ async function takeRowsBack(pubkey: string, entry: { dirty: boolean }, ticket: n
  */
 function takeStoredChain(pubkey: string, kept: StoredChain | null, blindSince: number | null): boolean {
   const s = useCyberspace.getState()
-  if (kept === null) { dbRead.add(pubkey); return true }
+  if (kept === null) { noteRead(pubkey); return true }
   // The usual case, a chain that fits localStorage: nothing kept that is
   // not in hand, and the chain is not rebuilt a second time.
   const have = new Set(s.events.map((e) => e.id))
-  if (kept.events.every((e) => have.has(e?.id))) { dbRead.add(pubkey); return true }
+  if (kept.events.every((e) => have.has(e?.id))) { noteRead(pubkey); return true }
   const fromDb = chainFrom(pubkey, kept, true)
-  if (!fromDb) { dbRead.add(pubkey); return true }
+  if (!fromDb) { noteRead(pubkey); return true }
   const inHand: LoadedChain | null = s.events.length === 0
     ? null
     : { version: 2, events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: s.chain, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0, unchecked: [] }
   const movedSince = blindSince !== null && (chainAt.get(pubkey)?.at ?? 0) > blindSince
   if (inHand && movedSince && !holdsAll(inHand, fromDb) && !holdsAll(fromDb, inHand)) return takeParted(pubkey, kept, fromDb, have)
-  if (furtherCopy(inHand, fromDb) !== fromDb) { dbRead.add(pubkey); return true }
+  if (furtherCopy(inHand, fromDb) !== fromDb) { noteRead(pubkey); return true }
   putInHand(pubkey, fromDb, have)
   return true
 }
@@ -4252,7 +4281,7 @@ function takeParted(pubkey: string, kept: StoredChain, fromDb: LoadedChain, have
   if (rowsWanted() && inRows(pubkey)) void setAsideRows(pubkey, { events: kept.events, published: kept.published, stats: kept.stats, held: kept.held, savedAt: kept.savedAt ?? 0 })
   else setAsideStoredChain(pubkey, kept)
   console.warn('[chain] IndexedDB answered late with a branch that parted ways with unpublished moves made meanwhile; the chain in hand stays, and that branch is kept aside in IndexedDB')
-  dbRead.add(pubkey)
+  noteRead(pubkey)
   return true
 }
 
@@ -4288,7 +4317,7 @@ function putInHand(pubkey: string, fromDb: LoadedChain, have: Set<string>): void
     ...(following ? { anchor: d.position, anchorPlane: d.headPlane, ...(s.walking ? {} : { cursor: d.position }), exploreIndex: null } : {}),
   })
   noteInHand(pubkey, fromDb)
-  dbRead.add(pubkey)
+  noteRead(pubkey)
   // What localStorage did not have is checked like the rest, off the main thread.
   startSignatureCheck(pubkey, fromDb.unchecked.filter((e) => !(have.has(e.id) && sameBytes(inHand.get(e.id), e)) && !coveredAsIs(e)))
 }
@@ -7767,7 +7796,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // A verified or provisional chain adopts it (§3.2, your other device);
       // a held one raises the prompt instead. adoptChain makes that call.
       get().adoptChain(verdict.events)
+      relaysTold.add(pubkey)
+      noteChainRead()
       return
+    }
+    if (verdict.status === 'none') {
+      relaysTold.add(pubkey)
+      noteChainRead()
     }
     if (verdict.status === 'none' && get().held && !get().chainConflict) {
       // The relays answered and there is no other chain: this one is the
@@ -9974,6 +10009,27 @@ export function shownPlan(s: Pick<CyberspaceState, 'plan'> & { quietProof?: Proo
 
 export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
   return s.walking ? s.cursor : s.standing ?? s.position
+}
+
+/**
+ * Where your chain stands (its head, or where a rejected proof stops it), whatever the screen shows: a WALK counts as
+ * its moves land, and with no chain you stand at your spawn. `reading` until this device's saved chain has been read,
+ * and with none saved while the relays are first asked for one or a long one comes in, a page at a time (selfSync.ts).
+ * `unknown` only when either failed, until the relays answer: what they said once holds through every recheck.
+ */
+export function chainStand(): { at: Position; plane: Plane } | 'reading' | 'unknown' {
+  const s = useCyberspace.getState()
+  const me = s.identity.pubkey
+  if (chainDbAvailable() && !(dbRead.has(me) && !rowsDown.has(me))) {
+    if (!readEnded.has(me)) return 'reading'
+    if (!relaysTold.has(me) && !relaysConfirmed.has(me)) return 'unknown'
+  }
+  if (s.events.length === 0) {
+    if (s.chainCatchUp?.pubkey === me) return s.chainCatchUp.stuck ? 'unknown' : 'reading'
+    // Only a page's first look is `checking` here: a recheck never is.
+    if (s.chainSync?.pubkey === me && s.chainSync.status === 'checking') return 'reading'
+  }
+  return { at: s.position, plane: s.headPlane }
 }
 
 /**

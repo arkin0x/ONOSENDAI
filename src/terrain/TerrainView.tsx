@@ -285,6 +285,33 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
   return <span key={bump} className={`terrain-slot__count${bump ? ' is-bump' : ''}`}>{n ?? ''}</span>
 }
 
+/**
+ * In a ship, with a mouse: the throttle beside the hotbar, where GRAVITY stands on foot (gravity is held off in the
+ * seat). A pip a step, lit up to the one you are on, amber on the afterburner, and each key printed by what it does
+ * (hooks/useKeyboard.ts walkKeyDown). Hidden with a finger, as GRAVITY is: the lever is the throttle there
+ * (hud/ShipThrottle.tsx).
+ */
+export function ShipKeysChip(): JSX.Element | null {
+  const kind = useShip((s) => s.seated)
+  const step = useShip((s) => s.step)
+  const burn = useShip((s) => s.burn)
+  if (!kind) return null
+  return (
+    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+      <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={i < step || burn ? 'is-lit' : ''} />)}</span>
+      THROTTLE<Key>W</Key><Key>S</Key>
+      <span className="terrain-shipkeys__gap" />BURN<Key>SHIFT</Key>
+      <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
+    </span>
+  )
+}
+
+/** Beside the hotbar with a mouse: the ship's throttle while you sit in one, else GRAVITY. */
+function ShipOrGravityChip(): JSX.Element {
+  const seated = useShip((s) => s.seated !== null)
+  return seated ? <ShipKeysChip /> : <GravityChip />
+}
+
 /** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
 export function GravityChip(): JSX.Element {
   const gravity = useWalk((w) => w.gravity)
@@ -715,8 +742,7 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
   // A ship in the chosen slot holds nothing in the hand; seated, its cockpit is drawn over the scene (ShipCockpit.tsx).
   const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
-  const seated = useShip((s) => s.seated !== null)
-  return active ? <>{seated && <ShipCockpit />}{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1539,7 +1565,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         </div>
 
         <TerrainCrew />
-        <HotbarSlots after={<GravityChip />} />
+        <HotbarSlots after={<ShipOrGravityChip />} />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

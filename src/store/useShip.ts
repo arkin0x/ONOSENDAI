@@ -281,7 +281,11 @@ useTerrain.subscribe((t) => {
 
 useCyberspace.subscribe((s, prev) => {
   if (!useShip.getState().seated) return
-  if (!s.walking || !s.atHead() || s.identity.pubkey !== prev.identity.pubkey || s.genesisId !== prev.genesisId) exitShip()
+  // Another chain (a derez), never a first chain being born: a newcomer's spawn is signed with their first move, which
+  // a first flight is, and that takes nobody out of the seat.
+  // (WALK's own rule: store/useWalk.ts.)
+  const derez = prev.events.length > 0 && s.genesisId !== prev.genesisId
+  if (!s.walking || !s.atHead() || s.identity.pubkey !== prev.identity.pubkey || derez) exitShip()
 })
 
 /** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */

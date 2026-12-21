@@ -875,7 +875,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
-    if (isCompiler(id) || isPod(id) || isShip(id)) {
+    // A ship in hand places nothing, and never changes the slot under you (store/useShip.ts: another slot is the way out).
+    if (isShip(id)) return false
+    if (isCompiler(id) || isPod(id)) {
       // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
       const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }

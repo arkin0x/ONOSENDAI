@@ -50,16 +50,18 @@ export interface ShipSound {
 
 /** What LOOK gives a kind of ship: all optional, so a ship flies with none of it (a plain frame, no sound). */
 export interface ShipLook {
-  /** The cockpit, drawn over the scene while seated: reads shipFlight itself. */
-  Cockpit?: () => JSX.Element | null
+  /** It has a cockpit of its own, drawn in the scene (scene/ShipCockpitLayer.tsx): no plain frame over it. */
+  cockpit?: boolean
   sound?: ShipSound
+  /** The ship as a model made in code, in render axes, the nose toward -Z: its prize toy and its cards' pictures. */
+  geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }
   /** The hotbar's picture (an image URL). */
   icon?: string
 }
 
 const looks = new Map<string, ShipLook>()
 
-/** LOOK's parts for the ship kind `id` (wired in src/lib/ships/looks.ts). */
+/** LOOK's parts for the ship kind `id` (wired in lib/ships/looks.ts). */
 export function registerShipLook(id: string, look: ShipLook): void {
   looks.set(id, { ...(looks.get(id) ?? {}), ...look })
 }

@@ -182,3 +182,25 @@ describe('a thumb on the throttle', () => {
     expect(half).toBeCloseTo(-0.5, 6)
   })
 })
+
+describe('the two halves of the Skiff', () => {
+  it('the look side\'s blocks are the recipe\'s, block for block', async () => {
+    const { FIRST_SHIP_BLOCKS, FIRST_SHIP_SEAT, FIRST_SHIP_CORE } = await import('../look/firstShip')
+    const min = [0, 1, 2].map((a) => Math.min(...FIRST_SHIP_BLOCKS.map((b) => b[a])))
+    const [sx, , sz] = SKIFF.recipe.size
+    const cells = new Uint16Array(SKIFF.recipe.cells.length)
+    for (const [x, y, z, id] of FIRST_SHIP_BLOCKS) cells[(x - min[0]) + (z - min[2]) * sx + (y - min[1]) * sx * sz] = id
+    expect(Array.from(cells)).toEqual(Array.from(SKIFF.recipe.cells))
+    // The seat is the empty cell in front of the core.
+    const at = (p: readonly [number, number, number]): number => SKIFF.recipe.cells[(p[0] - min[0]) + (p[2] - min[2]) * sx + (p[1] - min[1]) * sx * sz]
+    expect(at(FIRST_SHIP_CORE)).toBe(SINGULARITY_CORE)
+    expect(at(FIRST_SHIP_SEAT)).toBe(0)
+  })
+
+  it('the flight is handed to the look in its own shape, a turn to the right as its negative', async () => {
+    const { toLookState } = await import('../looks')
+    const { makeShipFlightState } = await import('../look/shipFlightState')
+    const out = toLookState(makeShipFlightState(1), { seated: true, kind: 'skiff', step: 2, speed: 20, asked: 24, top: 64, burn: 0.5, yawRate: 1.5, pitchRate: 0.2, strafe: -1, lift: 1, reverse: false }, SKIFF.steps)
+    expect(out).toEqual({ seated: true, step: 2, speed: 20, speedAsked: 24, topSpeed: 64, burn: 0.5, yawRate: -1.5, pitchRate: 0.2, strafe: -1, lift: 1, steps: SKIFF.steps })
+  })
+})

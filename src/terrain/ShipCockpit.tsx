@@ -1,9 +1,10 @@
 /**
- * ShipCockpit.tsx - the inside of the ship you sit in, over the scene and
- * under every control: LOOK's cockpit for the kind when it has one
- * (lib/ships/flight.ts shipLook), else a plain frame, four chamfered corners
- * and nothing more. It takes no touch: looking, the throttle and every
- * button work through it.
+ * ShipCockpit.tsx - the plain cockpit, for a ship kind with none of its own:
+ * four chamfered corners over the scene, under every control, taking no
+ * touch. A kind's own cockpit is drawn in the scene instead
+ * (scene/ShipCockpitLayer.tsx, lib/ships/looks.ts), and then this draws
+ * nothing. It is mounted for as long as TERRAIN is, so the ships' voices are
+ * let go when TERRAIN closes.
  */
 
 import { useEffect } from 'react'
@@ -17,15 +18,14 @@ export function ShipCockpit(): JSX.Element | null {
   // TERRAIN gone: every kind's sound lets go.
   useEffect(() => () => { for (const k of SHIP_KINDS) { try { shipLook(k.id).sound?.dispose() } catch { /* nothing held */ } } }, [])
   if (!kind) return null
-  const Cockpit = shipLook(kind.id).Cockpit
+  // Its own cockpit is in the scene (scene/ShipCockpitLayer.tsx): nothing over it here.
+  if (shipLook(kind.id).cockpit) return null
   return (
     <div className="ship-cockpit" data-ship={kind.id} aria-hidden>
-      {Cockpit ? <Cockpit /> : (
-        <svg className="ship-cockpit__frame" viewBox="0 0 100 100" preserveAspectRatio="none">
-          <path d="M0 0 H100 V100 H0 Z M4 9 L10 4 H90 L96 9 V80 L86 93 H14 L4 80 Z" fillRule="evenodd" />
-          <path className="ship-cockpit__line" d="M4 9 L10 4 H90 L96 9 V80 L86 93 H14 L4 80 Z" />
-        </svg>
-      )}
+      <svg className="ship-cockpit__frame" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <path d="M0 0 H100 V100 H0 Z M4 9 L10 4 H90 L96 9 V80 L86 93 H14 L4 80 Z" fillRule="evenodd" />
+        <path className="ship-cockpit__line" d="M4 9 L10 4 H90 L96 9 V80 L86 93 H14 L4 80 Z" />
+      </svg>
     </div>
   )
 }

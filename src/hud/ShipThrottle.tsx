@@ -9,7 +9,7 @@
  * |---|---|
  * | the lever | a chamfered plate with a notch a step (stationary at the foot, the kind's steps above it) and the afterburner's cell at the top; the handle stands on the step you are on |
  * | a thumb (lib/ships/throttleDrag.ts) | lands anywhere on the lever and drags: a notch up or down a step, past the top for the afterburner while held, sideways for the side thrusters. One thumb flies it; the other looks, and has JUMP and DOWN for the vertical thrusters, as in WALK |
- * | a mouse or keys | no dragging: the keys are printed on it instead, W and S a step, SHIFT the afterburner, A and D the side thrusters, X all stop (hooks/useKeyboard.ts walkKeyDown) |
+ * | a mouse or keys | TERRAIN draws no walk pad there: the throttle is the chip beside the hotbar, with its keys printed (terrain/TerrainView.tsx ShipKeysChip; hooks/useKeyboard.ts walkKeyDown) |
  *
  * It stands on the walk pad's box, the same width, rising above it; nothing
  * else moves when you sit down or get out.
@@ -69,7 +69,8 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  if (!kind) return null
+  // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip).
+  if (!kind || !finger) return null
   const n = kind.steps.length
   const H = heightFor(n)
 
@@ -93,7 +94,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   }
 
   const y = burn ? BURN_Y : reverse ? stepY(0, n) + 16 : stepY(step, n)
-  const cls = `ship-throttle${finger ? '' : ' ship-throttle--keys'}${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}`
+  const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}`
   return (
     <div
       className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
@@ -118,16 +119,6 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
       <div className="ship-throttle__handle" style={{ transform: `translate(${side * SIDE_PX}px, ${y - 11}px)` }} aria-hidden>
         <svg viewBox="-28 -11 56 22"><polygon points="-21,-10 21,-10 27,-4 27,4 21,10 -21,10 -27,4 -27,-4" /><line x1={-10} y1={0} x2={10} y2={0} /></svg>
       </div>
-      {!finger && (
-        <>
-          <span className="ship-throttle__cap ship-throttle__cap--shift" style={{ top: BURN_Y - 9 }} aria-hidden>SHIFT</span>
-          <span className="ship-throttle__cap ship-throttle__cap--w" style={{ top: stepY(n - 1, n) - 9 }} aria-hidden>W</span>
-          <span className="ship-throttle__cap ship-throttle__cap--s" style={{ top: stepY(1, n) - 9 }} aria-hidden>S</span>
-          <span className="ship-throttle__cap ship-throttle__cap--x" style={{ top: stepY(0, n) - 9 }} aria-hidden>X</span>
-          <span className="ship-throttle__cap ship-throttle__cap--a" style={{ top: stepY(2, n) - 9 }} aria-hidden>A</span>
-          <span className="ship-throttle__cap ship-throttle__cap--d" style={{ top: stepY(2, n) - 9 }} aria-hidden>D</span>
-        </>
-      )}
       <span className="ship-throttle__word" aria-hidden>THROTTLE</span>
     </div>
   )

@@ -23387,7 +23387,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   -webkit-touch-callout: none;
 }
 .ship-throttle.is-terrain { --stick-rgb: var(--terrain-mode-rgb); }
-.ship-throttle--keys { pointer-events: none; }
 .walkstick-slot { position: relative; }
 .ship-throttle__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .ship-throttle__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--stick-rgb), 0.7); stroke-width: 1.5; }
@@ -23428,29 +23427,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: #fff;
   text-shadow: 0 0 3px #000, 0 1px 3px #000;
 }
-/* A mouse or keys: each key printed beside what it moves. */
-.ship-throttle__cap {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  box-sizing: border-box;
-  font-size: 9px;
-  font-weight: 700;
-  color: #fff;
-  text-shadow: 0 1px 2px #000;
-  background: linear-gradient(rgba(var(--stick-rgb), 0.18), rgba(var(--stick-rgb), 0.18)), rgba(6, 14, 22, 0.82);
-  border: 1px solid rgba(var(--stick-rgb), 0.55);
-}
-.ship-throttle__cap--shift { left: 100%; margin-left: -10px; }
-.ship-throttle__cap--w,
-.ship-throttle__cap--s,
-.ship-throttle__cap--x { left: 100%; margin-left: -10px; }
-.ship-throttle__cap--a { left: 18px; }
-.ship-throttle__cap--d { right: 18px; }
 @media (prefers-reduced-motion: reduce) {
   .ship-throttle__handle, .ship-throttle__notch, .ship-throttle__burn path { transition: none; }
 }
@@ -23466,3 +23442,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .ship-cockpit__frame { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ship-cockpit__frame path { fill: rgba(4, 9, 15, 0.62); }
 .ship-cockpit__frame .ship-cockpit__line { fill: none; stroke: rgba(var(--terrain-mode-rgb), 0.55); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* In a ship with a mouse: the throttle chip beside the hotbar, in GRAVITY's place and plate (terrain/TerrainView.tsx
+ * ShipKeysChip). Never a button: the keys are the control. */
+.terrain-shipkeys { cursor: default; color: #fff; gap: 6px; }
+.terrain-shipkeys__pips { display: inline-flex; gap: 3px; align-items: flex-end; margin-right: 6px; }
+.terrain-shipkeys__pips span { width: 5px; height: 8px; background: rgba(255, 255, 255, 0.22); }
+.terrain-shipkeys__pips span:nth-child(2) { height: 11px; }
+.terrain-shipkeys__pips span:nth-child(n+3) { height: 14px; }
+.terrain-shipkeys__pips span.is-lit { background: #7cffc4; box-shadow: 0 0 5px rgba(124, 255, 196, 0.8); }
+.terrain-shipkeys.is-burn .terrain-shipkeys__pips span { background: #ffb03c; box-shadow: 0 0 6px rgba(255, 154, 60, 0.9); }
+.terrain-shipkeys__gap { display: inline-block; width: 10px; }

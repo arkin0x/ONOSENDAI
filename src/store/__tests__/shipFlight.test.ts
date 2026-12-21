@@ -507,6 +507,20 @@ describe('the ways out', () => {
     expect(useShip.getState().seated).toBeNull()
   })
 
+  it('a first chain being born under you (a newcomer\'s spawn, signed with their first move) is not a derez: still seated', async () => {
+    terrain()
+    walk()
+    await wallsBuilt()
+    const { genesisId, events } = useCyberspace.getState()
+    expect(events.length).toBeGreaterThan(0)
+    // As a newcomer stands before their first move: no chain yet.
+    useCyberspace.setState({ genesisId: '', events: [] })
+    expect(enterShip(SKIFF)).toBe(true)
+    setThrottle(1)
+    useCyberspace.setState({ genesisId, events })
+    expect(useShip.getState()).toMatchObject({ seated: SKIFF, step: 1 })
+  })
+
   it('another identity: out', async () => {
     await seated()
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: 'f'.repeat(64) } })

@@ -232,11 +232,11 @@ export const AURORA_GIFT: GameGift = {
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
-/** A ship's card pictures: its recipe as built, until LOOK's model is its prize (lib/ships/shipToy.ts). */
+/** A ship's card pictures: the look side's model of it (lib/ships/looks.ts), or its recipe as cubes (lib/ships/shipToy.ts). */
 async function drawShip(kind: ShipKind): Promise<Pictures> {
   try {
-    const [{ shipToyGeometry }, { geometryImages }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews')])
-    return geometryImages(shipToyGeometry(kind), 'render', ['iso', 'z', 'y', 'x'])
+    const [{ shipToyGeometry }, { geometryImages }, { shipLook }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews'), import('../ships/flight'), import('../ships/looks')])
+    return geometryImages((shipLook(kind.id).geometry ?? (() => shipToyGeometry(kind)))(), 'render', ['iso', 'z', 'y', 'x'])
   } catch { return {} }
 }
 

@@ -37,9 +37,13 @@ export const FAR_REACH_TOUCH = 8
 export const FAR_CHOICES: readonly number[] = [0, 8, 16, 24]
 /** The most `?far=` may ask for. */
 export const FAR_REACH_MAX = 32
-/** The most rectangles drawn at once: 2 triangles each. */
-export const FAR_QUADS_TOUCH = 12_000
-export const FAR_QUADS_MOUSE = 48_000
+/**
+ * The most rectangles drawn at once, 2 triangles each. Generated ground comes to about 257 rectangles a chunk
+ * (lib/terrain/__tests__/farLod.test.ts measures it), against about 14,000 for the chunk in full: a touch screen's
+ * cap is about 155 chunks' copies, the triangles of three chunks in full; a mouse's about 470.
+ */
+export const FAR_QUADS_TOUCH = 40_000
+export const FAR_QUADS_MOUSE = 120_000
 /** How many chunks' copies the page remembers: 512 bytes each and its rectangles. */
 export const LODS_KEPT = 4096
 /** Over what share of the reach the copies darken to the dark they end at, from where the real blocks end. */

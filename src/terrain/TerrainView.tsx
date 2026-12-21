@@ -558,8 +558,8 @@ function BagCard(): JSX.Element {
   // A tile held or dragged onto the hotbar (terrain/bagDrag.ts): the page's listeners while open, any drag put down on close.
   useBagDragGuards()
   // An open window, as every dialog is (hooks/useEscape.ts): Tab and the mode keys stand down behind it, and Esc closes
-  // what is on top first (a card opened from a row, a row's ACTIONS, the Crew picker, what is picked, a search's text,
-  // then the bag), from a focused field too. Closed by hand it gives the menu back when it came from there.
+  // what is on top first (a card opened from a row, a row's ACTIONS, the Crew picker, what is picked, then the
+  // bag), from a focused field too. Closed by hand it gives the menu back when it came from there.
   useEscape('modal', true, closeBagByHand)
   // An action going out into the world (PLACE, VIEW on where an item was found) puts it away, as it does every window.
   useLeftWith(true, shutBag)

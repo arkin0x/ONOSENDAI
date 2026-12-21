@@ -13634,12 +13634,12 @@ a.feed__act { text-decoration: none; }
 .scanorbs__bar > span { display: block; height: 100%; background: var(--scan); }
 /* VIEW with its pad folded (a tap on the scene folds it; SCAN stays on): no row, so the controls stand where v2 stood
    them, in the fly buttons' dock over the menu button (.flyorbs), which the fly buttons leave in SCAN. Up, the height
-   and down in a 112px column, SCAN to its right, the status line under the column, the pay terms under that; moved
+   and down in a 120px column (SCAN HEIGHT 13 whole at 0.6 em a letter), SCAN to its right, the status line under the column, the pay terms under that; moved
    up by the HOSAKA mark as the dock is. The chat starts past the dock as v2 has it (above, by .flyorbs, and below).
    A phone on its side had the dock beside the menu button, where CHAT, the star and GOAL stand now (they cover the
    fly buttons there today), so there they keep the hotbar's band, free in SCAN, as on VIEW's row, the status line and
    the pay terms right of them. */
-:root { --scanorbs-col: 112px; --scanorbs-gap: 8px; --scanorbs-w: calc(var(--scanorbs-col) + var(--scanorbs-gap) + var(--menu-size)); }
+:root { --scanorbs-col: 120px; --scanorbs-gap: 8px; --scanorbs-w: calc(var(--scanorbs-col) + var(--scanorbs-gap) + var(--menu-size)); }
 @media (min-height: 521px) {
   .app:not(:has(.terraindock--view)) .scanorbs {
     z-index: 100;

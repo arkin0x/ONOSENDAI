@@ -673,6 +673,25 @@ const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   hint: 'SCAN looks for things hidden at the scan height in the purple cube at the cursor, with VIEW\'s keys to move about. Up to your device limit it is free; above it HOSAKA computes it for the price shown, and only the SCAN button pays.',
 }
 
+/** The keys while something is being placed in VIEW past the tour: they step it, and the zoom and X keep their own (hooks/useKeyboard.ts placingInView). */
+const PLACE_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · PLACE',
+  rows: [
+    ['W A S D', 'move it one step: into the screen, left, out of it, right, NUDGE open or shut'],
+    ['R / F or C', 'move it one step up / down'],
+    ['Arrow keys', 'move it one step on screen'],
+    ['Q / E', 'scale step out / in (zoom)'],
+    [', / .', 'step finer / coarser'],
+    ['Space', 'place it, or press the option in the focus ring'],
+    ['Ctrl + Enter', 'place it (the main button)'],
+    ['Z', 'turn it a quarter about Y'],
+    ['PageUp / PageDown', 'placing cards: card before / after'],
+    ['- / =', 'placing cards: focus ring to the option before / after'],
+    ['X', 'bring it back to your avatar, still placing'],
+  ],
+  hint: 'Placing in VIEW, the movement keys move what you are placing, never the camera, and Q and E zoom. Space places it. X, or RECALL on the pad, brings it back to your avatar; Esc is CANCEL.',
+}
+
 /** VIEW's keys in the tour and /demo, which keep the cursor keys and the Space and Shift flies they taught. */
 const VIEW_TOUR_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
   title: 'Controls · VIEW',
@@ -691,7 +710,7 @@ const VIEW_TOUR_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. Space and the fly buttons fly the view forward the way the camera faces, and Shift flies it back; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
 }
 
-function Controls(): JSX.Element {
+export function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
   // A placing session past the tour shows VIEW's keys (store/placeSession.ts).
@@ -701,11 +720,13 @@ function Controls(): JSX.Element {
   const mode = padMode(walking, building, viewing, scanning, terrain)
   // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
-  const { title, rows: modeRows, hint } = mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
+  // Something lined up in VIEW has its own keys, and SCAN's N does nothing there (review of #1379).
+  const placing = useShards((s) => s.pending !== null) && pastTour && mode === 'view'
+  const { title, rows: modeRows, hint } = placing ? PLACE_ROWS : mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
   // Past the tour Enter opens the CHAT in MAIN and VIEW alike and Space held is HOP HERE (owner, 2026-12-15: "Enter should
   // be Chat"; the VIEW rows say Space); C is down there (each mode's rows), so the canonical view is C's on the tour only.
   const shared = pastTour
-    ? SHARED_ROWS.filter((r) => r[0] !== 'C').map((r): [string, string] => (r[0] === 'Enter (VIEW)' ? ['Enter', 'open the CHAT'] : r))
+    ? SHARED_ROWS.filter((r) => r[0] !== 'C' && !(placing && r[0] === 'N')).map((r): [string, string] => (r[0] === 'Enter (VIEW)' ? ['Enter', 'open the CHAT'] : r))
     : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')

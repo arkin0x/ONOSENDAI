@@ -3895,6 +3895,11 @@ export const useShards = create<ShardsState>((set, get) => {
     return { chest: { name: draft.name.trim(), lockPubkey: draft.lock.pubkey, senderPubkey: sealed.senderPubkey, requires: draft.requires.trim(), payload: sealed.payload }, forged, entries: signed }
   }
 
+  /** After a chest or door of yours with a new melody stands: the melody goes to your other devices, in its own time (store/melodySync.ts). */
+  function melodyMade(owner: string, made: boolean): void {
+    if (made && cyber().live) void import('./melodySync').then((m) => m.saveMelodies(owner))
+  }
+
   /** The key a melody lock at a chest's or a door's place is made with (DECK-0004 §3.8.7): its region's, at its bag's height; behind a door, never the room's. */
   async function locationKeyOf(d: MyDeployment): Promise<Uint8Array> {
     return d.room ? (await regionKeyOffThread(positionOf(d), d.height, MAX_COMPUTE_HEIGHT)).key : hexToBytes(d.keyHex)
@@ -4529,6 +4534,7 @@ export const useShards = create<ShardsState>((set, get) => {
     for (const id of leaving) delete discovered[id]
     if (cyber().identity.pubkey === stage.owner) set({ discovered })
     await commitRows(stage.owner, mine)
+    melodyMade(stage.owner, stage.moved.some((r) => !!r.chest?.melody && stage.rows.every((o) => o.chest?.lockPubkey !== r.chest?.lockPubkey)))
     for (const o of stage.objects) forgetReference(fresh.find((f) => f.inner.id === o.next.id)?.ref ?? [])
     // What is kept by a re-signed chest's id follows it: a door's room (its secret already did, stageMove), and its open card.
     for (const [from, to] of stage.renamed) {
@@ -5190,7 +5196,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (d.sealed) return d.sealed
       const cs = cyber()
       const opener = openerFor(d.chest, hiderKeys(useInventory.getState().items, get().mine, cs.identity.pubkey), cs.identity.pubkey, lookupLock)
-      if (!opener) return 'Opening the chest needs the key it is sealed to, which this device does not hold.'
+      if (!opener) return d.chest.melody ? 'This device does not have its melody. Play it open here first.' : 'Opening the chest needs the key it is sealed to, which this device does not hold.'
       try {
         return opener.by === 'key' ? openWithSecret(d.chest, opener.key.secretHex) : await openWithSigner(d.chest, cs.decryptSealed)
       } catch (err) {
@@ -5228,6 +5234,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const sealed = await sealChest({ ...draft, lock: ready.lock }, positionOf(d), d.plane, createdAt)
         // Its look, and everything else it carried, stay as they were.
         await replaceChest(d, { ...sealed.chest, ...(d.chest.look ? { look: d.chest.look } : {}), ...(ready.melody ? { melody: ready.melody } : {}) }, sealed.entries)
+        melodyMade(d.inner.pubkey, !!ready.melody)
         // A key forged inside it is not held until it is taken out (arkinox, 2026-11-06).
         return null
       } catch (err) {
@@ -5373,6 +5380,7 @@ export const useShards = create<ShardsState>((set, get) => {
         remember([...signed.values()].map((v) => v.inner.id))
         if (stage) await finishMove(stage)
         for (const [old, was] of signed) retargetRoom(old, was.inner.id, me)
+        melodyMade(me, !!ready.melody)
         if (landed < bags.size) return 'One of this room\u2019s doors did not go out, and still names the old room. Nothing behind it is lost: EDIT it again when a relay is reachable.'
         // Last, and only now: the old room bag (§3.7.7 step 4), then the sealed
         // entries it named, emptied first (spec §7.6 Retracting). What moved
@@ -6632,6 +6640,7 @@ export const useShards = create<ShardsState>((set, get) => {
           item,
         ]
         commitRows(cs.identity.pubkey, mine)
+        melodyMade(owner, byMelody)
         // The row as kept: its lookup id must be sha256 of its key (spec
         // §7.2, rooms too), or a stranger looks where it is not. Checked on
         // what was stored, not on what was meant to be.

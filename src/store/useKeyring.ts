@@ -62,6 +62,7 @@ import { saveLocks, useSecrets, type CurrentKey, type HeldKey } from './useSecre
 import { useShards } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { doorSecret } from './doorSecrets'
+import { melodyKeyFor } from './melodyKept'
 
 /** Measured time per slice of derivation, in milliseconds: well inside a phone's frame. */
 export const SLICE_MS = 6

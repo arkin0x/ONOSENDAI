@@ -90,14 +90,19 @@ import { doorAsFound } from '../store/rooms'
 import { REGION_REQUIRES, RegionLockPicker } from './RegionLockPicker'
 import { RoomLockSelect } from './RoomLockSelect'
 import { needWorkshop } from '../store/workshopStorage'
+import { MELODY_REQUIRES, MelodyLockPicker } from './melody/MelodyLockPicker'
+import { melodySealing } from '../store/melodySeal'
+import { keptMelody } from '../store/melodyKept'
+import { resumeAudio } from '../lib/audioContext'
 
-/** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room. */
-type LockMode = 'item' | 'person' | 'region' | 'room'
+/** What opens it, as the LOCK block offers (arkinox, 2026-11-10): a key item, a person, a region, a room; a melody (owner, 2026-12-21). */
+type LockMode = 'item' | 'person' | 'region' | 'room' | 'melody'
 const LOCK_MODES: Array<[LockMode, string, string]> = [
   ['item', 'KEY ITEM', 'Whoever holds the item opens it'],
   ['person', 'PERSON', 'Only that person opens it'],
   ['region', 'REGION', 'Whoever carries the region’s key opens it'],
   ['room', 'ROOM', 'Whoever opened the room opens it'],
+  ['melody', 'MELODY', 'Whoever plays its melody beside it opens it'],
 ]
 
 /** A chest's lock as the composer shows it, when a region or room key you carry is what it asks for (DECK-0004 §3.8). */
@@ -167,6 +172,12 @@ function keyOf(c: ChestContent): KeyItem | null {
   if (c.kind !== 'sealed' || c.type !== 'key') return null
   const e = c.entry as { kind?: unknown; content?: unknown; tags?: unknown }
   return e.kind === KEY_KIND && typeof e.content === 'string' && Array.isArray(e.tags) ? keyItemOf(e as Parameters<typeof keyItemOf>[0]) : null
+}
+
+/** What of value the contents hold, which whoever opens the chest can take at once: a Cashu token before an NFT link. */
+export function holdsValue(contents: readonly ChestContent[]): 'sats' | 'nfts' | null {
+  const texts = contents.flatMap((c) => (c.kind === 'message' ? [c.text] : c.kind === 'sealed' && c.type === 'message' && typeof (c.entry as { content?: unknown }).content === 'string' ? [(c.entry as { content: string }).content] : []))
+  return texts.some((t) => findCashuToken(t) !== null) ? 'sats' : texts.some((t) => hasNftLink(t)) ? 'nfts' : null
 }
 
 /** The keypairs a chest's contents already hold: an item added, or one kept as sealed. */
@@ -274,6 +285,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       // A region or room you carry whose lock it is (DECK-0004 §3.8).
       const carried = held ? undefined : keyringEntry(c.lockPubkey)
       if (carried) return { name: c.name, requires: c.requires, contents: [], lock: carriedLock(c.lockPubkey, carried) }
+      if (c.melody) return { name: c.name, requires: c.requires, contents: [], lock: { pubkey: c.lockPubkey, label: MELODY_REQUIRES, kind: 'melody' } }
       return { name: c.name, requires: c.requires, contents: [], lock: { pubkey: c.lockPubkey, label: held ? held.name : c.lockPubkey === me ? 'a person' : c.requires || 'its lock' } }
     }
     return pending ? { name: pending.name, lock: pending.lock, requires: pending.requires, contents: pending.contents } : { name: '', lock: null, requires: '', contents: [] }
@@ -300,6 +312,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const [person, setPerson] = useState(keptItem?.label === 'a person' ? nip19.npubEncode(keptItem.pubkey) : '')
   // REGION's lock, computed by its picker; ROOM's choice, by room bag `d`.
   const [regionLock, setRegionLock] = useState<ChestLock | null>(kept?.kind === 'region' ? kept : null)
+  // MELODY's lock: the tune it is to open to, or the one it stands under (hud/melody/MelodyLockPicker.tsx).
+  const [melodyLock, setMelodyLock] = useState<ChestLock | null>(kept?.kind === 'melody' ? kept : null)
   const [roomId, setRoomId] = useState(kept?.kind === 'room' ? kept.room?.lookupId ?? '' : '')
   // The room keys you carry, for ROOM: read again as the keyring changes.
   const keyringVersion = useKeyring((s) => s.version)
@@ -372,13 +386,14 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
     return l ? { pubkey: l.pubkey, label: room.kind === 'room' && room.name ? `the room ${room.name}` : 'a room', kind: 'room', room: { lookupId: room.lookupId } } : null
   }, [room, roomId, kept])
   const lock: ChestLock | null = mode === 'region' ? regionLock
+    : mode === 'melody' ? melodyLock
     : mode === 'room' ? roomLock
       : mode === 'person' ? parsePerson(person)
         : heldLock?.key ? { pubkey: heldLock.key.itemPubkey, label: heldLock.name } : feedLock ?? parseLock(pasted)
   // The hider's label of what opens it starts as the lock's own name until typed over.
   useEffect(() => {
     if (requiresTouched) return
-    setRequires(mode === 'region' ? REGION_REQUIRES : mode === 'room' ? 'the key of a room' : heldLock ? `the ${heldLock.name}` : feedLock && mode === 'item' ? `the ${feedLock.label}` : lock?.label === 'a person' ? 'being the one it was sealed for' : '')
+    setRequires(mode === 'melody' ? MELODY_REQUIRES : mode === 'region' ? REGION_REQUIRES : mode === 'room' ? 'the key of a room' : heldLock ? `the ${heldLock.name}` : feedLock && mode === 'item' ? `the ${feedLock.label}` : lock?.label === 'a person' ? 'being the one it was sealed for' : '')
   }, [mode, heldLock, feedLock, lock?.label, requiresTouched])
   // Locked to the room it stands in: whoever reaches it has opened that room already.
   const lockedInOwnRoom = mode === 'room' && !!room && room.kind === 'room' && !!standsIn && roomOfKey(room.doorId) === standsIn
@@ -434,7 +449,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
     if (!editing) useShards.getState().keepChestDraft({ name: name.trim(), lock, requires: requires.trim(), contents })
     // lock is derived from these three
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, name, requires, contents, lockKeyId, feedLock, pasted, mode, person, regionLock, roomLock])
+  }, [editing, name, requires, contents, lockKeyId, feedLock, pasted, mode, person, regionLock, roomLock, melodyLock])
 
   // Placing: the deploy's own state, shown here while the bar is out of the way.
   const deployStatus = useShards((s) => s.deployStatus)
@@ -484,8 +499,8 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
           <span className="legend__label">LOCK · WHAT OPENS IT</span>
           <span className="lock__note">THIS PLACE · always</span>
           <div className="compose__row" role="radiogroup" aria-label="What opens it">
-            {LOCK_MODES.filter(([m]) => m !== 'room' || rooms.length > 0 || mode === 'room').map(([m, label, title]) => (
-              <button key={m} className={`chest__act ${mode === m ? 'is-on' : ''}`} role="radio" aria-checked={mode === m} onClick={() => { setMode(m); setLockTouched(true) }} title={title}>{label}</button>
+            {LOCK_MODES.filter(([m]) => (m === 'room' ? rooms.length > 0 || mode === 'room' : m !== 'melody' || melodySealing() || mode === 'melody')).map(([m, label, title]) => (
+              <button key={m} className={`chest__act ${mode === m ? 'is-on' : ''}`} role="radio" aria-checked={mode === m} onClick={() => { if (m === 'melody') resumeAudio(); setMode(m); setLockTouched(true) }} title={title}>{label}</button>
             ))}
           </div>
         </div>
@@ -528,6 +543,9 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       )}
       {fields && mode === 'room' && (
         <RoomLockSelect rooms={rooms} value={room?.lookupId ?? roomId} keptLabel={!room && kept?.kind === 'room' ? kept.label : null} onPick={(id) => { setLockTouched(true); setRoomId(id) }} />
+      )}
+      {fields && mode === 'melody' && (
+        <MelodyLockPicker lock={melodyLock} kept={kept?.kind === 'melody' && kept.pubkey ? keptMelody(me, kept.pubkey) : null} holds={holdsValue(contents)} onLock={(l) => { setLockTouched(true); setMelodyLock(l) }} />
       )}
       {fields && lockedInOwnRoom && <span className="chest__status" role="status">This {isDoor ? 'door' : 'chest'} stands in that room. Whoever opens the room opens it.</span>}
       {fields && <input className="avatars__input" value={requires} onChange={(e) => { setRequires(e.target.value.slice(0, MAX_ITEM_NAME)); setRequiresTouched(true) }} placeholder="What opens it, for those who cannot" maxLength={MAX_ITEM_NAME} aria-label="Requires" title={`Shown to anyone who finds the ${isDoor ? 'door' : 'chest'} without its key`} />}
@@ -654,7 +672,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
         <div className="shards__actions">
           <button className="avatars__go" onClick={cancel} disabled={working}>CANCEL</button>
           {!editing && <button className="avatars__go" onClick={move} disabled={working || midAdd} title={midAdd ? MID_ADD : 'Back to the hide bar, to place it somewhere else'}>MOVE</button>}
-          <button className="avatars__go" disabled={!ready || working} onClick={seal} title={midAdd ? MID_ADD : refusal ?? (!lock ? 'Pick what opens it' : !isDoor && contents.length === 0 ? 'Put something in it first' : editing ? 'Seal it again where it stands' : undefined)}>
+          <button className="avatars__go" disabled={!ready || working} onClick={seal} title={midAdd ? MID_ADD : refusal ?? (!lock ? (mode === 'melody' ? 'Play at least three notes' : 'Pick what opens it') : !isDoor && contents.length === 0 ? 'Put something in it first' : editing ? 'Seal it again where it stands' : undefined)}>
             {working ? (deployNote && !editing ? `${deployNote.toUpperCase()}…` : 'SEALING…') : editing ? 'SAVE' : live && !holdsCard ? 'SEAL & PUBLISH' : 'SEAL (LOCAL)'}
           </button>
         </div>

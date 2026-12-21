@@ -1664,6 +1664,38 @@ body {
 .glyph, .glyphrow { display: block; flex: none; overflow: visible; }
 .glyph--blank { color: var(--dim); opacity: 0.6; }
 
+/* The View panel's STATION (hud/StationLine.tsx): one line, one height in every state, so nothing under it moves. */
+.stationline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+/* The menu stacked in one column (a phone) is wider: room for a larger size. */
+@media (max-width: 1100px) { .stationline { font-size: 10px; } }
+.stationline:disabled { cursor: default; }
+.stationline.is-moving { opacity: 0.5; }
+.stationline:not(:disabled):hover .stationline__words, .stationline:focus-visible .stationline__words { color: var(--accent); }
+.stationline:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.stationline__trip { flex: none; font-weight: 700; color: var(--dim); }
+.stationline__trip--walk, .stationline__trip--ride { color: var(--ok); }
+.stationline__trip--far, .stationline__trip--no-ride { color: #ffb547; }
+
 /* CAIRN under LINK: one height in every state (MAKE CAIRN, its steps, the glyphs), so nothing below moves. */
 .cairnrow__local { margin-left: 6px; padding: 0 4px; font-size: 8px; vertical-align: 1px; }
 .cairnrow__body { display: flex; align-items: center; gap: 8px; height: 30px; min-width: 0; }

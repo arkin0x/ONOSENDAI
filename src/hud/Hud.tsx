@@ -13,6 +13,7 @@ import { coordLink, placeHex, typedCoordRoute } from '../lib/coordRoute'
 import { openCoordLink } from '../store/useCoordRoute'
 import { parseGlyphHex } from '../lib/cairn'
 import { openGlyphLookup } from '../store/useCairns'
+import { StationLine } from './StationLine'
 import { CairnRow } from './CairnRow'
 import { GlyphLookup } from './GlyphLookup'
 import { useCyberspace, type CyberspaceState } from '../store/useCyberspace'
@@ -388,6 +389,8 @@ export function ViewAtPanel(): JSX.Element {
         <h2>View</h2>
         <PlaneTag plane={plane} />
       </header>
+      {/* The block to ride to for this place, and whether the trip can be made (hud/StationLine.tsx). */}
+      <StationLine position={position} plane={plane} />
       <PlaceReadout position={position} plane={plane} sector={sector} coordHex={coordHex} linkHex={coordHex} />
       {/* The place's link in a cairn, as 6 glyphs (hud/CairnRow.tsx). */}
       <CairnRow coordHex={coordHex} />

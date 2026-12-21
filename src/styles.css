@@ -16360,27 +16360,37 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-sheet__tabkey { display: none; }
 }
 /* CODEX, BADGES, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
-   when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
+   when chosen; a finger's reach round each, down to the worded tabs and no farther. Their words are the tooltip and the accessible name. The plate
+   lies under the icon as its own piece (.terrain-sheet__iconplate), so BADGES' dot stands whole on its corner. */
 .terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
 .terrain-sheet__icontab {
-  --chamfer: 6px;
-  --border-c: rgba(124, 255, 196, 0.3);
-  --fill: rgba(124, 255, 196, 0.03);
   position: relative;
+  isolation: isolate;
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 26px;
   padding: 0;
   border: 0;
+  background: none;
   color: #fff;
   cursor: pointer;
 }
-.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px; }
-.terrain-sheet__icontab.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
-.terrain-sheet__icontab:focus-visible { --border-w: 2px; --border-c: #fff; }
+.terrain-sheet__iconplate {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.03);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px -4px; }
+.terrain-sheet__icontab.is-on { color: var(--terrain); }
+.terrain-sheet__icontab.is-on .terrain-sheet__iconplate { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); }
+.terrain-sheet__icontab:focus-visible { outline: none; }
+.terrain-sheet__icontab:focus-visible .terrain-sheet__iconplate { --border-w: 2px; --border-c: #fff; }
 @media (hover: hover) and (pointer: fine) {
-  .terrain-sheet__icontab:not(.is-on):hover { --border-c: rgba(124, 255, 196, 0.6); }
+  .terrain-sheet__icontab:not(.is-on):hover .terrain-sheet__iconplate { --border-c: rgba(124, 255, 196, 0.6); }
 }
 .terrain-sheet__icontabs + .modal-close { margin-left: 4px; }
 /* Words for assistive tech (and a test's press) where a picture says it on screen. */

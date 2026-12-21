@@ -585,3 +585,78 @@ describe('a Cashu token in a loose letter (owner, 2026-12-21)', () => {
     await none.unmount()
   })
 })
+
+describe('an NFT claim link in a loose letter, as a Cashu token', () => {
+  const KEY = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8'
+  const LINK = `https://nonfungible.cash/claim/6fa4292bb0367fd9330d289a9c002d99#${KEY}`
+  const TEXT = `under the floor ${LINK} and see https://example.com/map`
+  const WORDS = 'under the floor and see https://example.com/map'
+  const copied: string[] = []
+  beforeEach(() => {
+    copied.length = 0
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { copied.push(t) } } })
+    return () => { vi.unstubAllGlobals(); useLootView.setState({ selected: null }) }
+  })
+  const letter = (yours = false): Hidden => {
+    const e = note(TEXT)
+    const h = find(e, { type: 'message', text: TEXT })
+    return yours ? { ...h, author: me(), inner: { ...e, pubkey: me() } } : h
+  }
+  /** Everything on screen a user could read or follow: words and every attribute. */
+  const allOf = (m: Awaited<ReturnType<typeof mount>>): string => JSON.stringify(m.all().map((h) => [textOf(h), Object.entries(h.props).filter(([, v]) => typeof v === 'string')]))
+  async function card(h: Hidden): Promise<Awaited<ReturnType<typeof mount>>> {
+    S().addDiscovered([h])
+    useShards.setState({ selectedSecret: h.eventId })
+    const m = await mount(<SecretModal />)
+    if (!m.says('created_at')) await m.press(/METADATA/)
+    return m
+  }
+
+  it.each(AWAY)('%s: neither copied, opened nor written anywhere; the words, an ordinary link among them, still are', async (_, go) => {
+    go()
+    const m = await card(letter())
+    expect(allOf(m)).not.toContain(KEY)
+    const [claim] = m.buttons(/^CLAIM$/)
+    const [copy] = m.buttons(/^COPY LINK$/)
+    for (const b of [claim, copy]) expect(b.props).toMatchObject({ disabled: true, title: TOO_FAR })
+    ;(copy.props.onClick as () => void)()
+    await m.press(/^COPY TEXT$/)
+    expect(copied).toEqual([WORDS])
+    expect(m.says(WORDS)).toBe(true)
+    // In the status's place, which says to look on the site.
+    const says = m.all().filter((h) => h.type === 'span' && 'data-off' in h.props && !h.props['data-off']).map(textOf)
+    expect(says).toEqual([TOO_FAR])
+    await m.unmount()
+  })
+
+  it('here, or yours from anywhere: opened and copied', async () => {
+    for (const [h, go] of [[letter(), () => stand(HERE)], [letter(true), () => stand(NEXT)]] as const) {
+      go()
+      copied.length = 0
+      const m = await card(h)
+      await m.press(/^COPY LINK$/)
+      expect(copied).toEqual([LINK])
+      expect(m.all().filter((x) => x.type === 'a' && x.props.href === LINK)).toHaveLength(1)
+      await m.unmount()
+      useShards.setState({ discovered: {}, selectedSecret: null })
+    }
+  })
+
+  it('the bag\'s list copies a letter whole, so its COPY is off from afar; a letter with an ordinary link is copied from anywhere', async () => {
+    const plain = note('see https://example.com/map')
+    S().addDiscovered([letter(), find(plain, { type: 'message', text: 'see https://example.com/map' })])
+    useLootView.setState({ selected: { bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: 'ab'.repeat(32), createdAt: T, height: 3, bytes: 1, riddle: null, sector: null, hint: null } as never })
+    stand(NEXT)
+    const m = await mount(<LootDetail />)
+    expect(allOf(m)).not.toContain(KEY)
+    const [off] = m.buttons(/^COPY$/).filter((b) => b.props.disabled)
+    expect(m.buttons(/^COPY$/)).toHaveLength(2)
+    expect(off.props.title).toBe(TOO_FAR)
+    ;(off.props.onClick as () => void)()
+    expect(copied).toEqual([])
+    const on = m.buttons(/^COPY$/).find((b) => !b.props.disabled)!
+    ;(on.props.onClick as () => void)()
+    expect(copied).toEqual(['see https://example.com/map'])
+    await m.unmount()
+  })
+})

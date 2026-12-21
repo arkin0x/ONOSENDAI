@@ -54,8 +54,9 @@ export function shownEvent(ev: NostrEvent): { event: NostrEvent; hidden: boolean
     return masked ? { event: { ...ev, tags }, hidden: true, which: 'audio' } : { event: ev, hidden: false }
   }
   if (ev.kind === MESSAGE_KIND && typeof ev.content === 'string') {
-    if (!hasNftLink(ev.content)) return { event: ev, hidden: false }
-    return { event: { ...ev, content: maskNftKeys(ev.content, HIDDEN_SECRET) }, hidden: true, which: 'nft' }
+    if (!hasNftLink(ev.content) && !ev.tags.some((t) => t.some(hasNftLink))) return { event: ev, hidden: false }
+    const mask = (s: string): string => maskNftKeys(s, HIDDEN_SECRET)
+    return { event: { ...ev, content: mask(ev.content), tags: ev.tags.map((t) => t.map(mask)) }, hidden: true, which: 'nft' }
   }
   if (ev.kind !== KEY_KIND) return { event: ev, hidden: false }
   let hidden = false

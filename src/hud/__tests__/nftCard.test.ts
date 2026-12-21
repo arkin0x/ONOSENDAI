@@ -30,7 +30,7 @@ async function cardAfter(answer: object | 'fail' | 404): Promise<string> {
     return new Response(JSON.stringify(answer), { status: 200 })
   }) as unknown as typeof fetch
   await infoOf(ID, '/nft-link', fetchFn)
-  return renderToString(createElement(NftCard, { link: findNftLinks(LINK)[0], api: '/nft-link' }))
+  return renderToString(createElement(NftCard, { link: findNftLinks(LINK)[0], api: '/nft-link', from: null }))
 }
 
 const fetchSpy = vi.fn()

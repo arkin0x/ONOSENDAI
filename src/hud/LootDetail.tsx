@@ -34,7 +34,7 @@ import { onSite, useReach } from '../store/onSite'
 import { titleAt } from './ui/TooFar'
 import { useLootView } from '../store/useLootView'
 import { profileLabel } from '../store/useProfiles'
-import { findHidden, useShards, positionOf } from '../store/useShards'
+import { claimableText, findHidden, useShards, positionOf } from '../store/useShards'
 import { useMutes } from '../store/useMutes'
 import type { Muted } from '../lib/muteList'
 import { BlockButton } from './BlockButton'
@@ -145,10 +145,10 @@ function openedItems(item: LootItem, discovered: ReturnType<typeof useShards.get
   return [...out.values()]
 }
 
-/** COPY on a shard or a letter. A letter's text is copied whole, so one with a Cashu token answers only where the letter is (store/onSite.ts). */
+/** COPY on a shard or a letter. A letter's text is copied whole, so one with a Cashu token or an NFT claim link answers only where the letter is (store/onSite.ts). */
 function CopyItem({ o, copied, onCopy }: { o: OpenedItem; copied: boolean; onCopy: () => void }): JSX.Element {
   const reached = useReach(o.eventId, o.place)
-  const at = o.coin ? reached : 'here'
+  const at = claimableText(o.text) ? reached : 'here'
   return (
     <button className="secret__act lootd__view" onClick={onCopy} disabled={at !== 'here'} title={titleAt(at, o.type === 'shard' ? 'Copy this model into your workshop' : 'Copy the text')}>
       {copied ? 'COPIED' : 'COPY'}
@@ -199,7 +199,7 @@ export function LootDetail(): JSX.Element | null {
   }
   // A shard copies into your workshop as a model; a message copies its text.
   const copy = (o: OpenedItem): void => {
-    if (o.coin && !onSite(o.eventId, o.place)) return
+    if (claimableText(o.text) && !onSite(o.eventId, o.place)) return
     if (o.type === 'shard' && o.shard) void useWorkshop.getState().takeShard(o.shard, fetchRef)
     else if (o.text) void navigator.clipboard?.writeText(o.text)
     setCopied(o.eventId)

@@ -3059,6 +3059,7 @@ select.avatars__input option:checked {
 }
 
 .nftcard__act:hover { background: rgba(176, 124, 255, 0.18); }
+.nftcard__act:disabled { opacity: 0.45; cursor: default; background: rgba(176, 124, 255, 0.08); }
 
 .nftcard__act.is-on {
   color: #05070d;

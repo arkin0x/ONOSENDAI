@@ -55,7 +55,7 @@ export function MessageText({ text, words, tags, from }: { text: string; words: 
       {rest && words(rest)}
       {tokens.map((t, i) => <CashuCard key={i} token={t} from={from} />)}
       {/* Keyed by place and id, never by the link, which holds the key: a card's state never carries over to another link (review of #440). */}
-      {links.map((l, i) => <NftCard key={`${i}:${l.id}`} link={l} picture={picture} />)}
+      {links.map((l, i) => <NftCard key={`${i}:${l.id}`} link={l} picture={picture} from={from} />)}
     </>
   )
 }

@@ -21,6 +21,12 @@
  * own switch as it was. TV's row
  * speaker is TV's own mute, as a tap on the row is.
  *
+ * MUTE ALL on where nothing plays, the chip stays, a crossed-out speaker
+ * with no count, and its tap turns MUTE ALL off (owner, 2026-12-21: muted
+ * where there was audio, then gone from there, every sound effect was silent
+ * and nothing on screen could undo it). Settings > Effects has the same
+ * switch, for when the chips are folded away.
+ *
  * TAP FOR SOUND stands in the same place while the browser holds sound back
  * and something hidden here is waiting to be heard. Its tap, or any tap,
  * lets it out (lib/audioContext).
@@ -108,7 +114,16 @@ export function NowPlayingChip(): JSX.Element | null {
   useEffect(() => { if (none) setStatusPanel('audio', false) }, [none])
   useEffect(() => () => setStatusPanel('audio', false), [])
   useEscape('chip', open && !none, () => setOpen(false))
-  if (none) return null
+  if (none) {
+    // Nothing plays but MUTE ALL is on, over the sound effects too: its way back, one tap, no list to open.
+    return master ? (
+      <div className="statchip-wrap" role="status">
+        <button type="button" className="statchip statchip--audio chamfered is-muted" onClick={() => toggleMasterMute()} aria-label="Unmute all" title="Unmute all (not TV)">
+          <VolumeX size={15} aria-hidden />
+        </button>
+      </div>
+    ) : null
+  }
   // MUTE ALL while any hidden audio is listed, or while it is on, so it can be turned off; never for TV alone.
   const showAll = master || rows.some((r) => r.key !== 'tv')
   const go = (r: PlayingRow): void => {

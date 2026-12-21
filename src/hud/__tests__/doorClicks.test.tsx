@@ -179,7 +179,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     ;(higher.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
     ;(higher.props.onPointerUp as () => void)()
     expect(S().deployHeight).toBe(HEIGHT + 1)
-    await bar.press(/^HIDE(E)?$/)
+    await bar.press(/^HIDESPACE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'left out')).toBe(true))
     expect(S().mine.find((d) => d.text === 'left out')?.room).toBeUndefined()
     expect(S().mine.find((d) => d.text === 'left out')?.lookupId).not.toBe(door.lookupId)

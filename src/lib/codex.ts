@@ -20,6 +20,7 @@
  *   An arrival in dataspace (plane 0) is a landfall; in ideaspace, a port.
  * - A rare block: you mined one (your MINING record, store/miningStats.ts; its date is the record's first of that
  *   kind, `rare<id>`, kept from the first one mined after the codex shipped).
+ * - A material, shown under GROUND after the blocks it is made from: you crafted one (its date, `made<id>`).
  * Only the chain up to its first break counts (events.ts: a verifier treats the chain as invalid from there).
  * EVERY chain of yours counts, not only the one you are on: a derezz keeps what you found (owner, 2026-12-21;
  * store/codexPast.ts keeps the earlier chains' finds).
@@ -33,6 +34,7 @@ import { terrainK } from 'cyberspace-core'
 import { xyzOfHex } from './coordFast'
 import type { ActionEvent } from './events'
 import { RARE_TIERS } from './sfxFiles'
+import { KINDS, isMade } from './terrain/blocks'
 
 export type CodexSection = 'ground' | 'sprites' | 'stats' | 'landmarks'
 
@@ -50,6 +52,7 @@ export type NebulaSide = 'blue' | 'red'
 export type CodexEntry =
   | { kind: 'nebula'; id: string; name: string; side: NebulaSide; tier: 1 | 2 | 3 | 4 }
   | { kind: 'rare'; id: string; name: string; block: number; tier: number }
+  | { kind: 'made'; id: string; name: string; block: number }
   | { kind: 'famous'; id: string; name: string; height: number }
   | { kind: 'landfall'; id: string; name: string; height: number }
 
@@ -76,6 +79,12 @@ export const RARE_ENTRIES: ReadonlyArray<Extract<CodexEntry, { kind: 'rare' }>> 
 
 /** The MINING record's first (store/miningStats.ts) for a rare block kind: when the first one was mined. */
 export const rareFirstKey = (block: number): string => `rare${block}`
+
+/** The materials (DECK-0009's made blocks), found when crafted. */
+export const MADE_ENTRIES: ReadonlyArray<Extract<CodexEntry, { kind: 'made' }>> = KINDS.filter((k) => isMade(k.id)).map((k) => ({ kind: 'made', id: `made:${k.id}`, name: k.name, block: k.id }))
+
+/** The MINING record's first for a material: when it was first crafted. */
+export const madeFirstKey = (block: number): string => `made${block}`
 
 export const blockId = (height: number): string => `block:${height}`
 
@@ -107,7 +116,7 @@ export function landfallEntry(height: number): Extract<CodexEntry, { kind: 'land
 
 /** The entry a pin names, or null when this client has none by that id. */
 export function entryById(id: string): CodexEntry | null {
-  const fixed = [...NEBULA_ENTRIES, ...RARE_ENTRIES].find((e) => e.id === id)
+  const fixed = [...NEBULA_ENTRIES, ...RARE_ENTRIES, ...MADE_ENTRIES].find((e) => e.id === id)
   if (fixed) return fixed
   const m = /^block:(\d{1,9})$/.exec(id)
   if (!m) return null
@@ -218,7 +227,7 @@ export function landfallsOf(finds: ChainFinds): Arrival[] {
 export const PIN_FIELD = 'onosendai_codex'
 /** The most entries pinned at once. */
 export const MAX_PINS = 12
-const PIN_ID = /^(?:nebula:(?:blue|red):[1-4]|rare:\d{1,3}|block:\d{1,9})$/
+const PIN_ID = /^(?:nebula:(?:blue|red):[1-4]|(?:rare|made):\d{1,3}|block:\d{1,9})$/
 
 /** The pinned ids a kind 0's content names, known ones only, each once, at most MAX_PINS. */
 export function pinsOf(content: Record<string, unknown> | null): string[] {

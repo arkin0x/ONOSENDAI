@@ -12,6 +12,7 @@
  */
 
 import { KINDS, UNKNOWN_KIND, type BlockKind } from './blocks'
+import { materialPicture, materialTile } from '../materials/materialPictures'
 
 type Px = [number, number, number, number]
 type Rgb = [number, number, number]
@@ -33,6 +34,9 @@ function mulberry32(seed: number): () => number { let a = seed >>> 0; return () 
 export function makeTile(kind: BlockKind, face: number): Px[] {
   // The previews key their art by id, which is the DECK's: an unknown kind gets the plain tile.
   const art = kind === UNKNOWN_KIND ? 0 : kind.id
+  // A material's is its own, the same on every side (lib/materials/materialPictures.ts).
+  const made = materialTile(art)
+  if (made) return made
   const base = hex(kind.color), acc = hex(kind.edge), s = art * 7 + face * 131
   const out: Px[] = new Array(256)
   const put = (x: number, y: number, c: readonly number[], e = 0): void => { out[y * 16 + x] = [c[0], c[1], c[2], e] }
@@ -329,8 +333,8 @@ export function tileUrl(kind: BlockKind, face = 1): string {
   const key = `${kind.index}:${face}`
   const had = urls.get(key)
   if (had !== undefined) return had
-  let url = ''
-  try {
+  let url = materialPicture(kind.id) ?? ''
+  if (!url) try {
     const canvas = document.createElement('canvas')
     canvas.width = TILE; canvas.height = TILE
     const ctx = canvas.getContext('2d')

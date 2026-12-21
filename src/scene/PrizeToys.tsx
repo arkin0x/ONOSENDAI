@@ -125,7 +125,7 @@ function useToyModel(toy: ToyRow): ShardModel | null {
 /** A toy made in code, not read from a shard (toyModel.ts toyGeometryFor: the missiles' dart), made once per toy. */
 function useToyGeometry(toy: ToyRow): ToyGeometry | null {
   return useMemo(() => {
-    if (toy.prize.type !== 'tool') return null
+    if (toy.prize.type === 'sno') return null
     const make = toyGeometryFor(toy.prize)
     return make ? make() : null
   }, [toy])

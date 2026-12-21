@@ -51,6 +51,14 @@ export const FLARE_LOOKS: Readonly<Record<number, FlareLook>> = {
   40: { color: '#ffe600', rare: false }, // Ferrovein
   41: { color: '#6f9dff', rare: false }, // Cobaltine
   8: { color: '#8f45ff', rare: false }, // Prismite
+  // The materials: each its picture's own colour.
+  64: { color: '#93a1b0', rare: false }, // Hullplate
+  65: { color: '#e4f2ff', rare: false }, // Chromeblade
+  66: { color: '#3560a8', rare: false }, // Darkglass
+  67: { color: '#a9b5c1', rare: false }, // Strut
+  68: { color: '#3f74ff', rare: false }, // Coil
+  69: { color: '#ff6a1f', rare: false }, // Thruster
+  70: { color: '#ffb52e', rare: false }, // Lens
   // The rare band, commonest first.
   42: { color: '#00e5ff', rare: true, fx: 'heartbeat' }, // Glowcore
   193: { color: '#b48cff', accent: '#0a0614', rare: true, fx: 'void' }, // Voidpearl

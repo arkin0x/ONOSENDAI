@@ -44,6 +44,8 @@ import { MineCancelled, mineInWorker, type AvatarMiner } from '../lib/avatarWork
 import { attributed } from '../lib/client'
 import { positionHex, type NostrEvent } from '../lib/events'
 import { publishMany, relaySet, subscribe } from '../lib/relay'
+import { isMade } from '../lib/terrain/blocks'
+import { MATERIALS_RELEASED } from '../lib/materials/released'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { useCyberspace } from './useCyberspace'
@@ -245,7 +247,8 @@ export function lightFlare(block: number, at: Position, plane: Plane, deps: Ligh
   bump({ own: f })
   fizzOut()
   try { stopFizz = sounds.fizz() } catch { stopFizz = null }
-  void mine(f, deps)
+  // A material's flare names a block the live app does not know yet: it burns here alone.
+  void mine(f, isMade(block) && !MATERIALS_RELEASED ? { ...deps, live: false } : deps)
   return null
 }
 

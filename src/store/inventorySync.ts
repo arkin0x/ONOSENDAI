@@ -92,6 +92,7 @@ import {
   type DeviceInventory, type InventoryDelta, type InventoryRecord,
 } from '../lib/inventoryRecord'
 import { emptyInventory, type Inventory, type OwnEntry } from '../lib/terrain/terrainDb'
+import { isMade } from '../lib/terrain/blocks'
 import type { PublishResult } from '../lib/relay'
 
 /** At most one write in this long, however much changes. */
@@ -420,9 +421,12 @@ function tellMerged(me: string): void {
   for (const f of merged) { try { f(me) } catch { /* one listener failing never stops the sync */ } }
 }
 
+/** Whether a change gained something crafted: kept at once and sent sooner than a block mined. */
+const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
+
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number): InventoryLocal {
-  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = gainedCrafted(delta)
   return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0) }
 }
 
@@ -451,7 +455,7 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory): 
   const delta = deltaOf(prev, next)
   if (emptyDelta(delta)) return next
   const nowS = Math.floor(D.now() / 1000)
-  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = gainedCrafted(delta)
   // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
   // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
   if (onlyMissileSpend(delta) || (!important && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)

@@ -57,7 +57,7 @@ import { FLARE_RECIPE, fitsGuide, flareOf } from '../flare/flareRecipe'
 import { arrangementFrom, fitsIsolated, gather, type Cell, type Gathered } from './arrangement'
 import { cellAt, type Arrangement } from './format'
 import { CINDERROCK, COMPILER_RECIPE, GLOWCORE, QUARRY_CHARGE_RECIPE, sameArrangement } from './recipes'
-import { blockName } from '../terrain/blocks'
+import { KINDS, blockName, isMade } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
 
 type Read = (x: number, y: number, z: number) => number
@@ -427,8 +427,8 @@ function article(name: string): string {
   return `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`
 }
 
-/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock. */
-export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK])
+/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock, and anything crafted. */
+export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK, ...KINDS.map((k) => k.id).filter(isMade)])
 
 /**
  * The rare recipe materials among the blocks a smash would delete, by name, once each: only blocks someone placed

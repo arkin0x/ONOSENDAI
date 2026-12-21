@@ -1,0 +1,39 @@
+/**
+ * hiddenRecipes.ts - game recipes this app can recognise but does not know.
+ *
+ * This repo is public, so a recipe written here is a recipe everyone has. One that must be found is held as its lookup
+ * alone: the hash a smash makes anyway of what was built (DECK-0010 §3.4, 500,000 slow rounds). The lookup says whether
+ * a build is right and never what it is. The recipe is on the blueprint's card, sealed in a place in cyberspace.
+ *
+ * So the prize comes from this list as any game recipe's does (DECK-0010 §6.1): from the app's own copy, never from a
+ * record, and whether or not the builder holds the card.
+ *
+ * ADDING ONE. Seal the blueprint in the BLUEPRINT tool while LOCAL: LIVE, its record goes to the relays with every
+ * block shown. The record's `d` tag is the lookup to write here. Hide the card. Never write the recipe, or a test that
+ * builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a ship's light
+ * colour) each choice is a lookup of its own, so `prizes` holds one line for each.
+ *
+ * WHAT IT DOES NOT HIDE. The name and the prize are here to read, and guesses can be tested offline against the lookup.
+ * A recipe needs far more ways it could have been built than anyone can try: see ideation/MATERIALS-SPEC-DRAFT.md.
+ */
+
+import type { Prize } from './format'
+
+export interface HiddenRecipe {
+  /** What the smash preview and the prize call it, whatever the found card's title says. */
+  title: string
+  /** What each lookup yields. */
+  prizes: Readonly<Record<string, Prize>>
+}
+
+/** None yet: the Skiff will be the first. */
+let recipes: readonly HiddenRecipe[] = []
+
+/** The hidden recipe a lookup is, and its prize; null for every other build. */
+export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } | null {
+  for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return { title: r.title, prize: r.prizes[lookup] }
+  return null
+}
+
+/** For tests: other recipes in the list's place. */
+export function setHiddenRecipesForTest(list: readonly HiddenRecipe[]): void { recipes = list }

@@ -34,6 +34,7 @@ import { NO_PROGRESS, currentRung, evaluate, mergeProgress, readProgress, reward
 import { totalsOf as miningTotals } from '../lib/miningRecord'
 import { knowsItem, totalsOf as inventoryTotals } from '../lib/inventoryRecord'
 import { realCoresOf } from '../lib/terrain/terrainDb'
+import { isMade } from '../lib/terrain/blocks'
 import { giftByCard, grantGiftReward } from '../lib/blueprint/gameBlueprint'
 import type { PrizeView } from '../lib/blueprint/format'
 import { useCyberspace } from './useCyberspace'
@@ -110,7 +111,8 @@ export function gatherFacts(me: string): LadderFacts {
       if (mine > 0) held[id] = Math.max(held[id] ?? 0, mine)
     }
   }
-  const collected = Object.values(held).reduce((a, n) => a + (n > 0 ? n : 0), 0)
+  // Blocks the ground gave: a material crafted from some of them is not another one.
+  const collected = Object.entries(held).reduce((a, [id, n]) => a + (n > 0 && !isMade(Number(id)) ? n : 0), 0)
   // Made from their recipes: a tool's date (never a preview's grant) and every named item ever added or spent.
   const rec = inventoryRecordFor(me)
   const crafted = new Set<string>(Object.keys(rec.tools ?? {}))

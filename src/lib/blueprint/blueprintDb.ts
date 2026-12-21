@@ -61,7 +61,7 @@ export interface BlueprintCard {
    * What its prize is, where this device knows it: the maker knows (MINE), and the game knows its own. A found card's
    * prize is sealed until it is built, so it is absent there. 'tool' or 'item' marks an item blueprint (itemMark.ts).
    */
-  prizeKind?: 'sno' | 'tool' | 'item'
+  prizeKind?: 'sno' | 'tool' | 'item' | 'block'
   /**
    * A held card whose record reveals every block: whether those blocks were checked against its lookup (their key made
    * in the worker, the prize never opened): true they are the blueprint's, false they are not (a record that lies),

@@ -73,6 +73,7 @@ export const EMIT: Readonly<Record<string, { level: number; color: string }>> = 
   Chronite: { level: 14, color: '#ffe08a' },
   'Singularity core': { level: 14, color: '#ffffff' },
   'Genesis shard': { level: 14, color: '#ffc23a' },
+  Lens: { level: 13, color: '#ffb52e' },
 }
 
 /**

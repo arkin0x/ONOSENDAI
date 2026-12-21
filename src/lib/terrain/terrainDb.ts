@@ -958,6 +958,12 @@ export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWall
   return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
 }
 
+/** Left once a preview held a material, or the blocks given to make them: this device stays held (anyDestroyedKept) with localStorage cleared. */
+const MADE_HELD = '|made-held'
+export function writeMadeHeld(db: IDBDatabase, owner: string): Promise<void> {
+  return putMany(db, META, [{ key: `${owner}${MADE_HELD}`, value: true }])
+}
+
 /**
  * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
  * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
@@ -968,9 +974,9 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   const db = await openTerrainDb(timeoutMs)
   try {
     const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
-      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall')))
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)))
     for (const k of keys) {
-      if (k.endsWith('|swarm-wall')) return true
+      if (k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)) return true
       const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
       const v = row?.value
       const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null

@@ -258,13 +258,20 @@ export function takeToy(rowKey: string): boolean {
   // (review of #952): a tool goes into that inventory, a shard into that identity's ITEMS.
   const me = useCyberspace.getState().identity.pubkey
   if (toy.owner !== me) { useTerrain.getState().say(NOT_YOURS_LINE); return false }
-  // A tool goes into TERRAIN's inventory: only once it is this identity's, read from the device (fieldLoaded), or the read
+  // A tool, or a material's blocks, goes into TERRAIN's inventory: only once it is this identity's, read from the device (fieldLoaded), or the read
   // landing after would overwrite it (review of #960).
   const field = terrainSession
-  if (toy.prize.type === 'tool' && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
+  const forBag = toy.prize.type !== 'sno'
+  if (forBag && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
-  const memoryOnly = toy.prize.type === 'tool' && field?.kept === 'memory'
-  if (toy.prize.type === 'tool' && toy.prize.tool === 'beacon-flare') {
+  const memoryOnly = forBag && field?.kept === 'memory'
+  if (toy.prize.type === 'block') {
+    const { block } = toy.prize
+    const n = toolCount(toy.prize)
+    useTerrain.getState().carry(block, n)
+    noteMining({ type: 'craft', kind: block }, me)
+    useTerrain.getState().say(`+${n} ${blockName(block)}${slotWord(useTerrain.getState().inventory.hotbar.indexOf(block))}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'beacon-flare') {
     // One flare in the colour it was built with, kept for good (lib/flare/flareItem.ts).
     useTerrain.getState().gainFlare(toy.prize.block)
     useTerrain.getState().say(`${blockName(toy.prize.block)} Beacon Flare${slotWord(useTerrain.getState().inventory.hotbar.indexOf(flareSlotOf(toy.prize.block)))}.`)

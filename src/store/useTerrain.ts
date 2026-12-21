@@ -67,15 +67,17 @@ import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
-import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
+import { EMPTY, blockName, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
+import { MATERIALS_RELEASED, materialsOn } from '../lib/materials/released'
+import { materialsGranted, withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
-import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
+import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
@@ -432,6 +434,9 @@ export function blastReady(s: TerrainSession, cells: ReadonlyArray<readonly [num
   }
   return true
 }
+
+/** PLACE with a material where they are not on yet. */
+export const MATERIALS_NOT_YET = 'Materials cannot be placed yet.'
 
 /** The plain words for PLACE with the charges chosen and none left. */
 export const NO_CHARGES = 'No Quarry Charges left: compile more.'
@@ -798,7 +803,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nobody else's mining sounds. The rare files are asked for again here (a no-op once they have come), for sound
     // switched on after TERRAIN opened.
     preloadSfx(true)
-    sfx.play(rareSoundOf(was) ?? 'mine')
+    sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
     if (was <= EMPTY || was === 255) return true
     get().carry(was)
     return true
@@ -917,6 +922,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       saveInventory(withCharges(inv, (inv.charges ?? 0) - 1))
       return true
     }
+    // Held back from the live app until the owner's word (lib/materials/released.ts).
+    if (isMade(id) && !materialsOn()) { get().say(MATERIALS_NOT_YET); return false }
     // Stored and shared as every placed block is: one change in your layer, whether or not it touches another block.
     const change = s.world.setCs(dx, dy, dz, id)
     if (!change) return false
@@ -929,7 +936,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     count('placed')
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
     // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
-    sfx.play('place')
+    sfx.play(isMade(id) ? 'madePlace' : 'place')
     return true
   },
 
@@ -1581,7 +1588,21 @@ export function flushSpends(): void {
   if (s?.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
 }
 
+/**
+ * On a preview, a device that holds a material (or was given blocks to make them) publishes nothing of its own from then
+ * on (lib/swarm/swarmGrant.ts swarmHeld): no made block, and no block a preview gave, reaches the relays the live app
+ * reads. Nothing on production, which makes none, nor once they are released.
+ */
+function holdMade(inv: Inventory, s: TerrainSession | null): void {
+  if (!previewHost() || !(materialsGranted() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => isMade(Number(id)))))) return
+  if (s && madeHeld.has(s)) return
+  if (s?.db) { madeHeld.add(s); keep(writeMadeHeld(s.db, s.owner)) }
+  markSwarmHeld()
+}
+const madeHeld = new WeakSet<TerrainSession>()
+
 function saveInventory(given: Inventory, soon = false): void {
+  holdMade(given, terrainSession)
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
   // A preview's test cores never more than the cores held (terrainDb.ts withTestCoresClamped): none of yours read as one.
   const inv = withTestCoresClamped(given.held ? attachHeld(given, given.held) : given)
@@ -1739,6 +1760,11 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       inventory = withCoreGrant(inventory)
       // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
       if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
+      // A preview build's ingredients for the materials (lib/materials/materialGrant.ts), recorded as gains so a merge keeps
+      // them: the device is held first, so the record never leaves it.
+      holdMade(inventory, s)
+      const kit = withMaterialKit(inventory)
+      if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
       useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).

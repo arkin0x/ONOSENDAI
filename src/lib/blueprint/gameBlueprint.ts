@@ -46,6 +46,9 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
+import { unlocked, type UnlockRule } from './unlockRules'
+import { MATERIAL_GIFTS } from '../materials/materialGifts'
+import { materialsOn } from '../materials/released'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -79,6 +82,8 @@ export interface GameGift {
    * holds the Missile's blueprint. Asked only before it is granted.
    */
   due?: (owner: string, counts: Readonly<Record<number, number>>) => boolean
+  /** What earns it, as a rule (unlockRules.ts), in place of `types` and `due`: how a new recipe states its own condition. */
+  unlock?: UnlockRule
   /** What a screen reader hears when it arrives. */
   found: string
   draw: () => Promise<Pictures>
@@ -195,7 +200,7 @@ export const MISSILE_GIFT: GameGift = {
 export const BATTERY_FOUND = 'You found the Missile Battery blueprint'
 
 /** Whether `owner` holds the Missile's blueprint, archived or not: what makes the Missile Battery's due. */
-export const holdsMissileCard = (owner: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${MISSILE_CARD_ID}`)
+export const holdsMissileCard = (owner: string): boolean => holdsGameCard(owner, MISSILE_CARD_ID)
 
 /**
  * The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four
@@ -234,6 +239,9 @@ export const AURORA_GIFT: GameGift = {
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
 
+/** Every gift given on this page: the game's, and the materials' where they can be made. */
+export const gameGifts = (): readonly GameGift[] => (materialsOn() ? [...GAME_GIFTS, ...MATERIAL_GIFTS] : GAME_GIFTS)
+
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
  * with no pictures of a prize that has them (its model not read: offline, or a deploy mid-session) is dated just
@@ -266,8 +274,10 @@ export const compilerRecord = (views: Pictures): Promise<RecordEvent> => giftRec
 
 /** Whether `counts` holds at least one block of a type in the gift's recipe. */
 export const holdsTypeOf = (gift: GameGift, counts: Readonly<Record<number, number>>): boolean => gift.types.some((id) => (counts[id] ?? 0) > 0)
-/** Whether a gift is due for `owner` holding `counts`: its own rule (due), or else a block of its recipe held. */
-export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
+/** Whether `owner` holds the game's blueprint `cardId`, archived or not. */
+const holdsGameCard = (owner: string, cardId: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${cardId}`)
+/** Whether a gift is due for `owner` holding `counts`: its own rule (unlock, or due), or else a block of its recipe held. */
+export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c) }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
 /** Whether `counts` holds at least one block of a type in the Compiler's recipe. */
 export const holdsRecipeType = (counts: Readonly<Record<number, number>>): boolean => holdsTypeOf(COMPILER_GIFT, counts)
 
@@ -300,7 +310,7 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
     // Still the same identity, and still not granted, after the pictures were drawn.
     const now = useBlueprints.getState()
     if (now.owner !== owner || now.cards.some((c) => c.rowKey === rowKey)) return false
-    now.addGame({ lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
+    now.addGame({ prizeKind: gift.prize.type, lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
     // Its moment: the NEW BLUEPRINT chip, which stays until it is opened or put away (store/blueprintUnlock.ts; owner, 2026-12-16).
     try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found }) } catch { /* no chip here */ }
     return true
@@ -325,7 +335,7 @@ export async function grantGiftReward(gift: GameGift, owner: string, draw: () =>
 }
 
 /** The game's gift whose card id is `cardId`, or null. */
-export const giftByCard = (cardId: string): GameGift | null => GAME_GIFTS.find((g) => g.cardId === cardId) ?? null
+export const giftByCard = (cardId: string): GameGift | null => gameGifts().find((g) => g.cardId === cardId) ?? null
 
 /**
  * A game card already granted, drawn with an older look of its prize (the
@@ -381,7 +391,7 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
     const release = holdBlueprintUnlocks()
     const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
-    void (async () => { try { for (const g of GAME_GIFTS) await grantGiftIfDue(g, me, counts, draw) } finally { clearTimeout(giveUp); release() } })()
+    void (async () => { try { for (const g of gameGifts()) await grantGiftIfDue(g, me, counts, draw) } finally { clearTimeout(giveUp); release() } })()
   }
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })

@@ -58,7 +58,21 @@ export const KINDS: readonly BlockKind[] = [
   { id: 195, index: 21, name: 'Chronite', color: '#202836', edge: '#ffe08a', glow: true },
   { id: 196, index: 22, name: 'Singularity core', color: '#000000', edge: '#ffffff', glow: true },
   { id: 197, index: 23, name: 'Genesis shard', color: '#fff4d6', edge: '#ffc23a', glow: true },
+  // The materials (owner, 2026-12-21): made, never in the ground, compiled from blocks (lib/materials/materialRecipes.ts).
+  { id: 64, index: 24, name: 'Hullplate', color: '#4a535e', edge: '#9aa6b3' },
+  { id: 65, index: 25, name: 'Chromeblade', color: '#c9d6e2', edge: '#ffffff' },
+  { id: 66, index: 26, name: 'Darkglass', color: '#0b1526', edge: '#8fb6e6', clear: true },
+  { id: 67, index: 27, name: 'Strut', color: '#4e5964', edge: '#aab6c2' },
+  { id: 68, index: 28, name: 'Coil', color: '#16244f', edge: '#4f80ff' },
+  { id: 69, index: 29, name: 'Thruster', color: '#2a1a14', edge: '#ff6a1f' },
+  { id: 70, index: 30, name: 'Lens', color: '#3a2808', edge: '#ffb52e', glow: true },
 ]
+
+/**
+ * Whether an id is in DECK-0009's made range (64 to 191): something players make, so never part of the ground. Whatever
+ * counts what the ground gave (the survey card, blocks mined, blocks collected) leaves these out.
+ */
+export const isMade = (id: number): boolean => id >= 64 && id <= 191
 
 /** A block this client has no kind for (a later revision's id): a neutral look that says it is unknown (DECK §2.3). */
 export const UNKNOWN_KIND: BlockKind = { id: 255, index: KINDS.length, name: 'Unknown block', color: '#3a3f4a', edge: '#9aa3b5' }

@@ -2860,6 +2860,7 @@ select.avatars__input option:checked {
 }
 
 .cashucard__act:hover { background: rgba(247, 147, 26, 0.18); }
+.cashucard__act:disabled { opacity: 0.45; cursor: default; background: rgba(247, 147, 26, 0.08); }
 
 .cashucard__act.is-on {
   color: #05070d;
@@ -12563,6 +12564,10 @@ a.feed__act { text-decoration: none; }
 /* A found keypair item: its line, then TAKE at the row's end. */
 .keyline { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .chest__status { font-size: 9px; line-height: 1.4; color: var(--warn); }
+/* A line, or "Too far away" in its place (hud/ui/TooFar.tsx): one over the other, the taller keeping the space. */
+.ortoofar { display: grid; }
+.ortoofar > span { grid-area: 1 / 1; min-width: 0; }
+.ortoofar > [data-off] { visibility: hidden; }
 /* Under OPEN: which key you carry fits (DECK-0004 §3.8). */
 .chest__fits { font-size: 9px; line-height: 1.4; color: var(--ok); }
 /* The chest's card: OPEN or CLOSE across the card, under what opens it (tutorial feedback 2026-11-12, item 3). */

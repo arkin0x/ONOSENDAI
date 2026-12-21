@@ -50,6 +50,7 @@ import { ChestLooks } from '../ChestLooks'
 import { takeContents } from '../../hud/ItemRows'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt, fromYours } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { rememberOpened, useOpenedChests } from '../../store/useOpenedChests'
 import { useShards } from '../../store/useShards'
@@ -89,6 +90,7 @@ function loot(all: Host[]): LootObject[] {
 beforeEach(() => {
   const me = useCyberspace.getState().identity.pubkey
   const here = { x: (1n << 60n) + 9n, y: 1n << 59n, z: 1n << 58n }
+  standAt(here)
   useCyberspace.setState({ anchor: { ...here }, anchorPlane: 0, scaleExp: 0 })
   useInventory.setState({ owner: me, items: {}, storage: 'memory' })
   useBlueprints.setState({ owner: me, cards: [], fresh: new Set() })
@@ -116,7 +118,7 @@ describe('blueprints over an opened chest', () => {
     const m = await mount(createElement(ChestLooks, { axes: AXES }))
     expect(loot(m.all())).toHaveLength(3)
     // What TAKE A COPY does (ItemRows TakeCopy): the record into BLUEPRINTS, ITEMS untouched.
-    expect(useBlueprints.getState().addFound(hat, author, { id: 'c'.repeat(64), place: null })).not.toBeNull()
+    expect(useBlueprints.getState().addFound(hat, author, fromYours())).not.toBeNull()
     await settled()
     expect(loot(m.all()).map((o) => o.ids[0])).toEqual([note.id, cardWreath.id])
     await m.unmount()

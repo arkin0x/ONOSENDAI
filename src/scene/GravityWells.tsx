@@ -235,7 +235,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
         res[1] = state.gl.domElement.height
       }
     }
-    // Close to the core, on it or about to be, its rim and ring fade out: the ground underfoot is dark, and the ring is
+    // Close to the core, on it or about to be, its rim and ring fade out: the ground fromYours is dark, and the ring is
     // the bent light a well shows from outside.
     const away = d / rc
     const outside = away >= NEAR_TO ? 1 : away <= NEAR_FROM ? 0 : (away - NEAR_FROM) / (NEAR_TO - NEAR_FROM)

@@ -47,7 +47,7 @@ import { isGuideAuthor } from '../tutorial/guideBags'
 import { profileLabel } from '../store/useProfiles'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMarkOpened } from '../hooks/useHiddenState'
-import { editable, movable as movableDep, muteSubject, ownWorldItem, rowLoss, useShards, worldItemHidden, type WorldItem } from '../store/useShards'
+import { editable, movable as movableDep, muteSubject, rowLoss, useShards, worldItemHidden, type WorldItem } from '../store/useShards'
 import { useInventory } from '../store/useInventory'
 import { addToRoom, editPlaced, movePlaced } from '../store/useBuilder'
 import { DeleteDoorCard, DoorOwnerBlock } from './DoorOwner'
@@ -81,6 +81,7 @@ import { Metadata } from './Metadata'
 import { AudioCard } from './AudioCard'
 import { BlockButton, MuteItemButton } from './BlockButton'
 import { useMutes } from '../store/useMutes'
+import { useReach } from '../store/onSite'
 import { ModalClose } from './ui/ModalClose'
 import { LetterCard } from './LetterCard'
 import { AuthorLine } from './AuthorLine'
@@ -180,8 +181,7 @@ export function SecretModal(): JSX.Element | null {
   const selected = useShards((s) => s.selectedSecret)
   // Subscribed so a block or a mute re-reads the item below and closes the card.
   useMutes((s) => s.muted)
-  // One of yours behind a door shut here opens from PLACED BY YOU too: opening the door asks for you to be there, taking yours down never did.
-  const item = useShards((s) => (s.selectedSecret ? s.secretByEvent(s.selectedSecret) ?? ownWorldItem(s.selectedSecret) : null))
+  const item = useShards((s) => (s.selectedSecret ? s.secretByEvent(s.selectedSecret) : null))
   const author = item?.author ?? ''
   const close = useCallback((): void => useShards.getState().selectSecret(null), [])
   // A selection that no longer resolves (deleted, scrolled out) closes itself.
@@ -303,6 +303,8 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
   // A nonfungible.cash claim link is the same: COPY LINK is on its card.
   const coin = item.type === 'message' && findCashuToken(item.text) !== null
   const nft = item.type === 'message' && hasNftLink(item.text)
+  // Someone else's token is had only where the letter is: METADATA's event hides it from afar too.
+  const tokenHere = useReach(item.key, item) === 'here' || !coin
   const words = coin || nft ? textWithoutToken(textWithoutNftLinks(item.text)) : item.text ?? ''
   // A shard copies into your workshop as a model; a message copies its text.
   const copy = (): void => {
@@ -345,7 +347,7 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
 
         {item.type === 'message' ? (
           // The sealed letter: the seal cracks, the page unfolds, the words decode, every time it opens (LetterCard).
-          <LetterCard item={item} author={author} mine={mine} />
+          <LetterCard item={item} author={author} mine={mine} from={{ id: item.key, place: item }} />
         ) : item.type === 'key' && item.keyItem ? (
           <div className="secret__shard"><KeyLine id={item.key} name={item.keyItem.name} author={author} /></div>
         ) : item.type === 'chest' && item.chest ? (
@@ -553,7 +555,7 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
             </dl>
           )}
           {item.event && (
-            <EventData event={item.event}>
+            <EventData event={item.event} withholdToken={!tokenHere}>
               {/* Keyed by the row, so a test result never carries over to another item. */}
               {wire && <WireData key={wire.eventId} dep={wire} />}
             </EventData>

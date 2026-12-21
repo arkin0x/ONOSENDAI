@@ -18,7 +18,7 @@ const LINK = `https://nonfungible.cash/claim/${ID}#${KEY}`
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
 
 function render(text: string, tags?: string[][]): { html: string; visible: string } {
-  const html = renderToString(createElement(MessageText, { text, tags, words: (t: string) => createElement('blockquote', { className: 'words' }, t) }))
+  const html = renderToString(createElement(MessageText, { text, from: null, tags, words: (t: string) => createElement('blockquote', { className: 'words' }, t) }))
   return { html, visible: html.replace(/<[^>]*>/g, ' ') }
 }
 

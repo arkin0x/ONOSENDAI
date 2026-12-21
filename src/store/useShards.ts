@@ -3934,7 +3934,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (cyber().identity.pubkey !== owner) return
       const door = m.doorAsFound(doorId)
       if (!door) return
-      m.openDoorNow(door, secret, { placing: true })
+      m.openDoorNow(door, secret)
       // Fetched as OPEN fetches it, so another device's entries come too. Filed only between writes
       // (quietBags): a late answer never lands in the middle of a placement, a SEAL or a rewrite. Waited
       // for up to ROOM_FILL_WAIT_MS, so the button that opened it is not held by a slow relay; what you
@@ -7153,7 +7153,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (!inItsBag(d)) continue
       // In a room whose door you closed (CLOSE), or one of yours not opened here yet: not shown, until OPEN.
       if (shut?.(d.eventId)) continue
-      out.push(rowInWorld(d, me))
+      out.push({ key: d.eventId, type: d.type, at: positionOf(d), plane: d.plane, height: d.height, mine: true, author: me, shard: d.shard, text: d.text, keyItem: d.key, chest: d.chest, audio: d.audio, ...(d.blueprint ? { blueprint: d.blueprint } : {}), createdAt: d.createdAt, lookupId: d.lookupId, bagId: d.bagId, bagKeyHex: d.keyHex, target: itemTargetOf(d.inner, d.ref), event: d.inner as NostrEvent, ...keptLineage(d) })
     }
     for (const h of Object.values(state.discovered)) {
       if (seen.has(h.eventId)) continue
@@ -7163,28 +7163,6 @@ export const useShards = create<ShardsState>((set, get) => {
     return oneVersionEach(out)
   }
 })
-
-/** One of this identity's deployments as the world lists it. */
-function rowInWorld(d: MyDeployment, me: string): WorldItem {
-  return { key: d.eventId, type: d.type, at: positionOf(d), plane: d.plane, height: d.height, mine: true, author: me, shard: d.shard, text: d.text, keyItem: d.key, chest: d.chest, audio: d.audio, ...(d.blueprint ? { blueprint: d.blueprint } : {}), createdAt: d.createdAt, lookupId: d.lookupId, bagId: d.bagId, bagKeyHex: d.keyHex, target: itemTargetOf(d.inner, d.ref), event: d.inner as NostrEvent, ...keptLineage(d) }
-}
-
-const shutRows = new WeakMap<MyDeployment, WorldItem>()
-
-/**
- * A deployment of yours the world leaves out because it stands behind a door shut here (closedRoomTest), for its card
- * alone (hud/SecretModal.tsx), so it can be moved and deleted from PLACED BY YOU without going there to open the door
- * (store/onSite.ts). Null for anything else. One object per row, as a store selector needs.
- */
-export function ownWorldItem(eventId: string): WorldItem | null {
-  const s = useShards.getState()
-  const me = useCyberspace.getState().identity.pubkey
-  const d = s.mine.find((m) => m.eventId === eventId)
-  if (!d || !inItsBag(d) || !closedRoomTest(s, me, { unopened: true })?.(eventId)) return null
-  const item = shutRows.get(d) ?? rowInWorld(d, me)
-  shutRows.set(d, item)
-  return item
-}
 
 /**
  * The world's items as last built (worldItems, drawnItems), with what they

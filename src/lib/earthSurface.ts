@@ -267,7 +267,7 @@ export function graticuleStep(windowDeg: number, minLines = 6): number {
  * which is the last height the planet is drawn at and where you stand in a
  * hall and place things on its floor. It used to start fading at 2^34, the
  * spec's human scale, on the idea that metre scale is where the view stops
- * being about places; standing at a venue with the ground gone underfoot
+ * being about places; standing at a venue with the ground gone fromYours
  * said otherwise. Below 2^32 it fades, zero at and below 2^30, which is
  * where the microscopic begins.
  */

@@ -3,9 +3,9 @@
  * take or open a chest or door you must be inside the same h12"; store/onSite.ts).
  *
  * What would fail silently without these: a chest opened from VIEW; a door's secret kept from afar; a key taken off a
- * list; the camera, a WALK's cursor or a spectated avatar standing in for you; the other plane counting; and, the
- * other way, a chest you opened or carry shutting, your own things out of your hands, or play stopped while the chain
- * loads. Each way is driven through the store call it ends in, then through the buttons. No network.
+ * list; the camera, a WALK's cursor or a spectated avatar standing in for you; the other plane counting; everything
+ * answering while the chain loads; and, the other way, a chest you opened or carry shutting, or your own work asking
+ * for a trip. Each way is driven through the store call it ends in, then through the buttons. No network.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -50,18 +50,22 @@ import { ROOM_BAG_SETTINGS, newDoorSecret, roomEntries, roomKey, roomLookupId } 
 import { recordTemplate, sheetShape } from '../../lib/blueprint/format'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
-import { mount, settled } from '../../test/elementRoot'
+import { mount, settled, textOf } from '../../test/elementRoot'
 import { closeDoor, doorSecret, fillRoom, openDoorNow, reopenClosedDoor, resetDoorSecrets, resetReopens } from '../../store/rooms'
-import { chainStand, useCyberspace } from '../../store/useCyberspace'
+import { useCyberspace } from '../../store/useCyberspace'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useInventory } from '../../store/useInventory'
-import { onSite, sameH12, whereabouts } from '../../store/onSite'
+import { useLootView } from '../../store/useLootView'
+import { onSite, reach, sameH12 } from '../../store/onSite'
 import { takeAndVanish } from '../../store/useOpenCeremony'
 import { openedByHand, resetOpenedChests } from '../../store/useOpenedChests'
 import { closedByMe, resetClosedDoors } from '../../store/closedDoors'
-import { ownWorldItem, useShards, type MyDeployment } from '../../store/useShards'
-import { ChestBlock, ChestContents, KeyLine, TOO_FAR, TakeCopy, openChestHere, takeContents } from '../ItemRows'
+import { useShards, type MyDeployment } from '../../store/useShards'
+import { ChestBlock, ChestContents, KeyLine, TakeCopy, openChestHere, takeContents } from '../ItemRows'
+import { EventData } from '../EventData'
+import { LootDetail } from '../LootDetail'
 import { SecretModal } from '../SecretModal'
+import { TOO_FAR } from '../ui/TooFar'
 
 const hider = generateSecretKey()
 const T = 1_800_000_000
@@ -78,12 +82,18 @@ const I = () => useInventory.getState()
 const C = () => useCyberspace.getState()
 const me = (): string => C().identity.pubkey
 
-/** Your chain's head stands here: known, as a chain in hand or none on the relays has it. */
+/** Your chain's head stands here. */
 function stand(at: Position, plane: Plane = PLANE): void {
-  useCyberspace.setState({ position: at, headPlane: plane, plane, selfCheck: { pubkey: me(), status: 'none' } })
+  useCyberspace.setState({ position: at, headPlane: plane, plane })
 }
 
-/** Three places that are not where the thing is, each a gibson or a plane away from counting. */
+/** A device that keeps a chain, not read yet: an IndexedDB that has not answered (chainRowsStore.test.ts has the read, landed and failed). */
+function reading(on: boolean): void {
+  if (on) (globalThis as { indexedDB?: unknown }).indexedDB = {}
+  else delete (globalThis as { indexedDB?: unknown }).indexedDB
+}
+
+/** Two places that are not where the thing is, each a gibson or a plane away from counting. */
 const AWAY: Array<[string, () => void]> = [
   ['in the next h12', () => stand(NEXT)],
   ['in the other plane', () => stand(AT, 0)],
@@ -126,6 +136,7 @@ function hat(): NostrEvent {
 const start = useCyberspace.getState()
 beforeEach(() => {
   relay.events = []
+  reading(false)
   for (const k of ['onosendai:door-secrets', 'onosendai:door-secrets-only-said', 'onosendai:chests-opened', 'onosendai:doors-closed']) localStorage.removeItem(k)
   resetDoorSecrets()
   resetOpenedChests()
@@ -170,16 +181,27 @@ describe('you are where your chain stands', () => {
     expect(onSite('x', { at: AT, plane: PLANE })).toBe(false)
   })
 
-  it('and until that is known nothing is refused', async () => {
-    stand(NEXT)
-    for (const status of ['checking', 'found'] as const) {
-      useCyberspace.setState({ events: [], selfCheck: { pubkey: me(), status } as never })
-      expect(chainStand()).toBeNull()
-      expect(onSite('x', { at: AT, plane: PLANE })).toBe(true)
+  it('a recheck of the relays changes nothing (lib/selfSync.ts), with no chain too', () => {
+    for (const status of ['checking', 'found', 'none'] as const) {
+      useCyberspace.setState({ events: [], selfCheck: { pubkey: me(), status } })
+      stand(NEXT)
+      expect(reach('x', { at: AT, plane: PLANE })).toBe('away')
+      stand(HERE)
+      expect(reach('x', { at: AT, plane: PLANE })).toBe('here')
     }
+  })
+
+  it('while the saved chain is read nothing of anyone else\'s answers, standing beside it or not', async () => {
     const lock = forgeKey('Key')
     const c = chestOf(lock, [note('in')])
     S().addDiscovered([c])
+    stand(NEXT)
+    reading(true)
+    expect(reach(c.eventId, null)).toBe('reading')
+    expect(await open(c, lock)).toBeNull()
+    stand(HERE)
+    expect(await open(c, lock)).toBeNull()
+    reading(false)
     expect(await open(c, lock)).toHaveLength(1)
   })
 })
@@ -201,12 +223,17 @@ describe('a key, in the world or on any list', () => {
     expect(I().items).toEqual({})
     expect(S().discovered[e.id]).toBeDefined()
   })
-  it('of your own is picked up the same way: here, not from afar', () => {
+  it('loose beside you is taken, though a chest opened far away holds the same one; and out of that chest, only there', async () => {
     const e = keyEvent(key)
-    useShards.setState({ mine: [{ eventId: e.id, type: 'key', key, inner: e, lookupId: 'l', bagId: 'b', at: { x: `${AT.x}`, y: `${AT.y}`, z: `${AT.z}` }, plane: PLANE, height: 3, createdAt: T } as never] })
+    const lock = forgeKey('Far Lock')
+    const far = { ...chestOf(lock, [e], NEXT), lookupId: 'd'.repeat(64) }
+    S().addDiscovered([find(e, { type: 'key', key }), far])
     stand(NEXT)
-    expect(S().takeFound([e.id])).toEqual([])
+    const inside = (await open(far, lock))!
+    expect(S().discovered[e.id].chestId).toBeUndefined()
     stand(HERE)
+    takeContents(inside, { chestId: far.eventId, chestName: '' }, placeOf(far))
+    expect(I().items).toEqual({})
     expect(S().takeFound([e.id])).toHaveLength(1)
   })
 })
@@ -279,7 +306,7 @@ describe('a chest', () => {
       useInventory.setState({ items: { [row.id]: row } })
       stand(NEXT)
       expect(await openChestHere({ id: middle.eventId, chest: middle.chest!, author: middle.author, place, sealer: middle.author }, byKey(lock))).toHaveLength(1)
-      expect(whereabouts(deep.eventId, place)).toBe('with you')
+      expect(onSite(deep.eventId, place)).toBe(true)
       const inside = (await openChestHere({ id: deep.eventId, chest: deep.chest!, author: deep.author, place, sealer: deep.author }, byKey(lock)))!
       takeContents(inside, { chestId: deep.eventId, chestName: '' }, place)
       expect(I().has(inside[0].id)).toBe(true)
@@ -320,12 +347,6 @@ describe('a door', () => {
     stand(HERE)
     expect(reopenClosedDoor(door)).toBe(secret)
     expect(isOpen(door)).toBe(true)
-  })
-
-  it('of yours opens for what you just placed in its room, wherever you placed it from', async () => {
-    const { door, secret } = await doorOf(lock)
-    stand(NEXT)
-    expect(openDoorNow(door, secret, { placing: true })).toBe(true)
   })
 })
 
@@ -398,23 +419,169 @@ describe('the buttons', () => {
   })
 })
 
-describe('your own things behind a door of yours that is shut', () => {
-  it('open their card, to move or delete, without the door; the world still leaves them out', async () => {
-    const { door } = await doorOf(forgeKey('Mine'))
-    const at = { x: `${AT.x}`, y: `${AT.y}`, z: `${AT.z}` }
-    const row = (e: NostrEvent, more: object): MyDeployment => ({ eventId: e.id, inner: { ...e, pubkey: me() }, lookupId: 'l', bagId: 'b', at, plane: PLANE, height: 3, createdAt: T, relays: [], published: true, keyHex: 'aa'.repeat(32), ...more } as never)
-    const letter = note('mine')
-    useShards.setState({ mine: [row(door.inner as NostrEvent, { type: 'chest', chest: door.chest }), row(letter, { type: 'message', text: 'mine', room: { doorId: door.eventId } })] })
+describe('your own work answers from anywhere, before your chain is read too', () => {
+  const lock = forgeKey('Mine')
+  /** The same thing, signed by you, in a bag of yours. */
+  const yours = (h: Hidden): Hidden => ({ ...h, author: me(), inner: { ...h.inner!, pubkey: me() } })
+  const row = (h: Hidden): MyDeployment => ({ ...h, at: { x: `${h.at.x}`, y: `${h.at.y}`, z: `${h.at.z}` }, relays: [], published: true } as never)
+
+  it.each([['this device placed', true], ['this device only found, as another device of yours placed it', false]])('a chest, a door and a key %s', async (_, placed) => {
+    const c = yours(chestOf(lock, [note('in')]))
+    const { door: d, secret } = await doorOf(lock)
+    const door = yours(d)
+    const k = forgeKey('Loose')
+    const e = keyEvent(k)
+    const key = yours(find(e, { type: 'key', key: k }))
+    if (placed) useShards.setState({ mine: [c, door, key].map(row) })
+    else useShards.setState({ discovered: { [c.eventId]: c, [door.eventId]: door, [e.id]: key } })
     stand(NEXT)
-    expect(S().secretByEvent(letter.id)).toBeNull()
-    expect(ownWorldItem(letter.id)).toMatchObject({ key: letter.id, mine: true, text: 'mine' })
-    expect(ownWorldItem(letter.id)).toBe(ownWorldItem(letter.id))
-    // Only those: the door itself is in the world, and nothing else is yours.
-    expect(ownWorldItem(door.eventId)).toBeNull()
-    expect(ownWorldItem('0'.repeat(64))).toBeNull()
-    useShards.setState({ selectedSecret: letter.id })
-    const card = await mount(<SecretModal />)
-    expect(card.buttons(/^DELETE$/)).toHaveLength(1)
-    await card.unmount()
+    reading(true)
+    const inside = (await open(c, lock))!
+    expect(inside).toHaveLength(1)
+    takeContents(inside, { chestId: c.eventId, chestName: '' }, placeOf(c))
+    expect(I().has(inside[0].id)).toBe(true)
+    expect(S().takeFound([e.id])).toHaveLength(1)
+    expect(openDoorNow(door, secret)).toBe(true)
+    await closeDoor(door)
+    expect(reopenClosedDoor(door)).toBe(secret)
+  })
+
+  it('a chest by its row alone, under the new id an edit gave it', () => {
+    stand(NEXT)
+    expect(onSite('0'.repeat(64), { at: AT, plane: PLANE, author: me() })).toBe(true)
+    expect(onSite('0'.repeat(64), { at: AT, plane: PLANE, author: 'ab'.repeat(32) })).toBe(false)
+  })
+
+  it('but not what is in someone else\'s chest, a thing you signed among it, nor an unsigned claim to be yours', async () => {
+    const e = keyEvent(forgeKey('Lent'))
+    const c = chestOf(lock, [e])
+    S().addDiscovered([c])
+    await open(c, lock)
+    const { discovered } = S()
+    useShards.setState({ discovered: { ...discovered, [e.id]: { ...discovered[e.id], inner: { ...e, pubkey: me() } } } })
+    stand(NEXT)
+    expect(onSite(e.id, null)).toBe(false)
+    const posing = { ...chestOf(lock, []), chestId: c.eventId, claim: true as const }
+    useShards.setState({ discovered: { ...discovered, [posing.eventId]: { ...posing, inner: { ...posing.inner!, pubkey: me() } } } })
+    expect(onSite(posing.eventId, null)).toBe(false)
+  })
+})
+
+describe('the line of a chest you could open', () => {
+  const lock = forgeKey('Brass Key')
+  /** The words shown on the row's line, and all it lays out. */
+  async function line(c: Hidden): Promise<{ shown: string; laid: string[] }> {
+    const m = await mount(<ChestBlock id={c.eventId} chest={c.chest!} author={c.author} verified place={placeOf(c)} />)
+    const parts = m.all().filter((h) => h.type === 'span' && 'data-off' in h.props)
+    const whole = m.all().find((h) => h.type === 'span' && h.props.className === 'item__meta')!
+    await m.unmount()
+    return { shown: textOf(parts.find((h) => !h.props['data-off']) ?? whole), laid: parts.map(textOf) }
+  }
+
+  it('says it is too far instead of what it requires, both laid out so nothing moves; and only when the key is held and the place known', async () => {
+    const c = chestOf(lock, [note('in')])
+    S().addDiscovered([c])
+    stand(NEXT)
+    // Not held: what it requires is what is in the way.
+    expect((await line(c)).shown).toMatch(/^REQUIRES/)
+    hold(lock)
+    const away = await line(c)
+    expect(away.shown).toMatch(/^Too far away · hidden by /)
+    stand(HERE)
+    const here = await line(c)
+    expect(here.shown).toMatch(/^REQUIRES/)
+    expect(here.laid).toEqual(away.laid)
+    stand(NEXT)
+    reading(true)
+    expect((await line(c)).shown).toMatch(/^REQUIRES/)
+  })
+})
+
+describe('a Cashu token in a loose letter (owner, 2026-12-21)', () => {
+  const TOKEN = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.example', proofs: [{ id: '00ad', amount: 21, secret: 'a', C: '02aa' }] }], unit: 'sat' })).replace(/=+$/, '')
+  const BODY = TOKEN.slice(6, 40)
+  const copied: string[] = []
+  beforeEach(() => {
+    copied.length = 0
+    vi.stubGlobal('navigator', { clipboard: { writeText: async (t: string) => { copied.push(t) } } })
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    return () => { vi.unstubAllGlobals(); useLootView.setState({ selected: null }) }
+  })
+  const letter = (yours = false): Hidden => {
+    const text = `for the drinks cashu:${TOKEN}`
+    const e = note(text)
+    const h = find(e, { type: 'message', text })
+    return yours ? { ...h, author: me(), inner: { ...e, pubkey: me() } } : h
+  }
+  /** Everything on the letter's card, METADATA open, a user could read or follow: its words and every attribute. */
+  const allOf = (m: Awaited<ReturnType<typeof mount>>): string => JSON.stringify(m.all().map((h) => [textOf(h), Object.entries(h.props).filter(([, v]) => typeof v === 'string')]))
+  async function card(h: Hidden): Promise<Awaited<ReturnType<typeof mount>>> {
+    S().addDiscovered([h])
+    useShards.setState({ selectedSecret: h.eventId })
+    const m = await mount(<SecretModal />)
+    // It stays as it was last left, from card to card.
+    if (!m.says('created_at')) await m.press(/METADATA/)
+    return m
+  }
+
+  it.each(AWAY)('%s: neither copied, opened, linked nor written anywhere; the words, the amount and why still are', async (_, go) => {
+    go()
+    const m = await card(letter())
+    expect(allOf(m)).not.toContain(BODY)
+    const [copy] = m.buttons(/^COPY TOKEN$/)
+    const [wallet] = m.buttons(/^OPEN IN WALLET$/)
+    for (const b of [copy, wallet]) expect(b.props).toMatchObject({ disabled: true, title: TOO_FAR })
+    ;(copy.props.onClick as () => void)()
+    await m.press(/^COPY TEXT$/)
+    expect(copied).toEqual(['for the drinks'])
+    expect(m.all().filter((h) => String(h.props.href ?? '').startsWith('cashu:'))).toEqual([])
+    expect(m.says('for the drinks')).toBe(true)
+    expect(m.says('21 sats')).toBe(true)
+    expect(m.says('The token is hidden here')).toBe(true)
+    await m.unmount()
+  })
+
+  it('here, or yours from anywhere: copied, opened, and in the event', async () => {
+    for (const [h, go] of [[letter(), () => stand(HERE)], [letter(true), () => stand(NEXT)]] as const) {
+      go()
+      copied.length = 0
+      const m = await card(h)
+      await m.press(/^COPY TOKEN$/)
+      expect(copied).toEqual([TOKEN])
+      expect(m.all().filter((x) => x.props.href === `cashu:${TOKEN}`)).toHaveLength(1)
+      expect(m.says(TOKEN)).toBe(true)
+      expect(m.says('The token is hidden here')).toBe(false)
+      await m.unmount()
+      useShards.setState({ discovered: {}, selectedSecret: null })
+    }
+  })
+
+  it('the bag\'s list copies a letter whole, so its COPY is off from afar; one with no token is copied from anywhere', async () => {
+    const plain = note('no money here')
+    S().addDiscovered([letter(), find(plain, { type: 'message', text: 'no money here' })])
+    useLootView.setState({ selected: { bagId: 'f'.repeat(64), lookupId: 'e'.repeat(64), author: 'ab'.repeat(32), createdAt: T, height: 3, bytes: 1, riddle: null, sector: null, hint: null } as never })
+    stand(NEXT)
+    const m = await mount(<LootDetail />)
+    const offs = (): boolean[] => m.buttons(/^COPY$/).map((b) => !!b.props.disabled).sort()
+    expect(offs()).toEqual([false, true])
+    expect(allOf(m)).not.toContain(BODY)
+    const off = m.buttons(/^COPY$/).find((b) => b.props.disabled)!
+    expect(off.props.title).toBe(TOO_FAR)
+    ;(off.props.onClick as () => void)()
+    expect(copied).toEqual([])
+    stand(HERE)
+    await settled()
+    expect(offs()).toEqual([false, false])
+    await m.unmount()
+  })
+
+  it('every token in the event is hidden, in a tag too, and an event with none is left as it is', async () => {
+    const e = { ...note(`${TOKEN} and ${TOKEN}`), tags: [['title', TOKEN]] }
+    const m = await mount(<EventData event={e} withholdToken />)
+    expect(allOf(m)).not.toContain(BODY)
+    await m.unmount()
+    const none = await mount(<EventData event={note('words')} withholdToken />)
+    expect(none.says('will not verify')).toBe(false)
+    await none.unmount()
   })
 })

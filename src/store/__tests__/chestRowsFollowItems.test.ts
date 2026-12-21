@@ -36,8 +36,8 @@ vi.mock('../useCyberspace', () => ({
     getState: () => ({ identity: { pubkey: ME, npub: '' } }),
     subscribe: () => () => undefined,
   },
-  // Not known here, so TAKE asks nothing of where you stand (store/onSite.ts).
-  chainStand: () => null,
+  // No telling where you stand here, so TAKE is never refused for it (store/onSite.ts).
+  chainStand: () => 'unknown',
 }))
 
 type Mod = typeof import('../useInventory')

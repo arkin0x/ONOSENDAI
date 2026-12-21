@@ -43,6 +43,7 @@ import { holdsEntry } from '../../lib/inventory'
 import { takeContents } from '../../hud/ItemRows'
 import { startPlaceBlueprint } from '../../lib/blueprint/place'
 import { useCyberspace } from '../useCyberspace'
+import { standAt, fromYours } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { useBlueprints } from '../useBlueprints'
 import { CARDS_LOCAL_BAG, CARDS_LOCAL_NOTE, cardsStayLocal, useShards } from '../useShards'
@@ -73,6 +74,7 @@ function cardOf(record: NostrEvent): BlueprintCard {
 }
 
 beforeEach(() => {
+  standAt({ x: 5n, y: 6n, z: 7n })
   sent.length = 0
   vi.mocked(publishMany).mockClear()
   useShards.setState({ mine: [], discovered: {}, deleted: {}, pending: null, placedLast: null, deployHeight: 0, deployStatus: 'idle', deployError: null })
@@ -257,6 +259,9 @@ describe('placing a card, blueprints live (cyberspace-relay #52, 2026-11-27)', (
   })
 })
 
+/** The chest the cards below are taken out of, where you stand. */
+const HERE = { lookupId: 'e'.repeat(64), bagId: 'f'.repeat(64), at: { x: '5', y: '6', z: '7' }, plane: 0 as const, height: 0 }
+
 describe('taking a card (DECK-0010 §7.4)', () => {
   it('TAKE copies the record into BLUEPRINTS with who left it, never into ITEMS, and the card stays found', () => {
     const record = signedRecord()
@@ -282,7 +287,7 @@ describe('taking a card (DECK-0010 §7.4)', () => {
     const entries = readContents([signedCard(record), message as never], placer)
     expect(entries.map((e) => e.body.type)).toEqual(['blueprint', 'message'])
     expect(holdsEntry({}, entries[0])).toBe(false)
-    takeContents(entries, { chestId: 'chest', chestName: 'Vault' }, null)
+    takeContents(entries, { chestId: 'chest', chestName: 'Vault' }, HERE)
     expect(B().cards.map((c) => [c.record.id, c.leftBy])).toEqual([[record.id, placer]])
     expect(Object.values(useInventory.getState().items).map((i) => i.type)).toEqual(['message'])
     // Held now: the chest lists it as taken.
@@ -300,7 +305,7 @@ describe('taking a card (DECK-0010 §7.4)', () => {
 
   it('a card its own creator left has no "left here by"', () => {
     const record = signedRecord()
-    B().addFound(record, creator, { id: 'c'.repeat(64), place: null })
+    B().addFound(record, creator, fromYours())
     expect(B().cards[0].leftBy).toBeUndefined()
   })
 })

@@ -9,6 +9,11 @@
  * redeemed, where it was minted, its memo, and two ways to take it: COPY
  * TOKEN for any wallet, OPEN IN WALLET for a wallet app on this device. The
  * token's text itself is never drawn. A message without a token is unchanged.
+ *
+ * Out of someone else's letter in the world the token is had only where the
+ * letter is (owner, 2026-12-21; store/onSite.ts): from afar the card says all
+ * it says, and COPY TOKEN and OPEN IN WALLET are dimmed, the token in neither.
+ * An interface rule: whoever holds the region key can read the letter itself.
  */
 
 import { useState } from 'react'
@@ -20,6 +25,8 @@ import { NftCard } from './NftCard'
 import { useCashu } from './useCashu'
 import { cashuCardModel } from './cashuCardModel'
 import { Explanation } from './Explanation'
+import { onSite, useReach, type TakenFrom } from '../store/onSite'
+import { OrTooFar, titleAt } from './ui/TooFar'
 import { ItemIcon } from './ItemIcon'
 
 /**
@@ -34,8 +41,10 @@ import { ItemIcon } from './ItemIcon'
  * item-picture rule (lib/itemPicture pictureOf, a data URI that fetches
  * nothing), and its card shows it. With several links, which picture goes
  * with which is not said, so none is shown.
+ *
+ * `from` is the letter in the world, or null for one in your ITEMS.
  */
-export function MessageText({ text, words, tags }: { text: string; words: (text: string) => JSX.Element; tags?: string[][] }): JSX.Element {
+export function MessageText({ text, words, tags, from }: { text: string; words: (text: string) => JSX.Element; tags?: string[][]; from: TakenFrom | null }): JSX.Element {
   const tokens = cashuTokensAsWritten(text)
   const links = findNftLinks(text)
   if (tokens.length === 0 && links.length === 0) return words(text)
@@ -44,7 +53,7 @@ export function MessageText({ text, words, tags }: { text: string; words: (text:
   return (
     <>
       {rest && words(rest)}
-      {tokens.map((t, i) => <CashuCard key={i} token={t} />)}
+      {tokens.map((t, i) => <CashuCard key={i} token={t} from={from} />)}
       {/* Keyed by place and id, never by the link, which holds the key: a card's state never carries over to another link (review of #440). */}
       {links.map((l, i) => <NftCard key={`${i}:${l.id}`} link={l} picture={picture} />)}
     </>
@@ -56,8 +65,10 @@ export function MessageText({ text, words, tags }: { text: string; words: (text:
  * `token` is the token exactly as written in the message, which is what COPY
  * TOKEN copies and OPEN IN WALLET opens.
  */
-export function CashuCard({ token }: { token: string }): JSX.Element {
+export function CashuCard({ token, from }: { token: string; from: TakenFrom | null }): JSX.Element {
   const view = useCashu(token)
+  const reached = useReach(from?.id ?? '', from?.place ?? null)
+  const at = from ? reached : 'here'
   const [copy, setCopy] = useState<'idle' | 'copied' | 'failed'>('idle')
   const card = cashuCardModel(view)
 
@@ -68,9 +79,13 @@ export function CashuCard({ token }: { token: string }): JSX.Element {
   // The bare token, never a `cashu:` link: a wallet's receive screen takes
   // the token itself, and cashuTokensAsWritten has already left the prefix off.
   const copyToken = (): void => {
+    if (from && !onSite(from.id, from.place)) return
     if (!navigator.clipboard) { flash('failed'); return }
     navigator.clipboard.writeText(token).then(() => flash('copied'), () => flash('failed'))
   }
+
+  const wallet = <><Wallet size={14} strokeWidth={2.25} aria-hidden />OPEN IN WALLET</>
+  const how = 'OPEN IN WALLET needs a Cashu wallet app installed on this device. COPY TOKEN works with any Cashu wallet: paste the token into its receive screen.'
 
   return (
     <section className={`cashucard cashucard--${card.tone}`} aria-label="Cashu token">
@@ -92,16 +107,15 @@ export function CashuCard({ token }: { token: string }): JSX.Element {
       )}
 
       <div className="cashucard__acts">
-        <button type="button" className={`cashucard__act ${copy === 'copied' ? 'is-on' : ''}`} onClick={copyToken} title="Copy the token, to paste into any Cashu wallet's receive screen">
+        <button type="button" className={`cashucard__act ${copy === 'copied' ? 'is-on' : ''}`} onClick={copyToken} disabled={at !== 'here'} title={titleAt(at, "Copy the token, to paste into any Cashu wallet's receive screen")}>
           <Copy size={14} strokeWidth={2.25} aria-hidden />
           {copy === 'copied' ? 'COPIED' : copy === 'failed' ? 'COULD NOT COPY' : 'COPY TOKEN'}
         </button>
-        <a className="cashucard__act" href={cashuWalletHref(token)} title="Open the token in a Cashu wallet app on this device">
-          <Wallet size={14} strokeWidth={2.25} aria-hidden />
-          OPEN IN WALLET
-        </a>
+        {at === 'here'
+          ? <a className="cashucard__act" href={cashuWalletHref(token)} title="Open the token in a Cashu wallet app on this device">{wallet}</a>
+          : <button type="button" className="cashucard__act" disabled title={titleAt(at, 'Open the token in a Cashu wallet app on this device')}>{wallet}</button>}
       </div>
-      <p className="cashucard__note">OPEN IN WALLET needs a Cashu wallet app installed on this device. COPY TOKEN works with any Cashu wallet: paste the token into its receive screen.</p>
+      <p className="cashucard__note">{from ? <OrTooFar at={at}>{how}</OrTooFar> : how}</p>
 
       <Explanation>
         A Cashu token is bitcoin written down as text. Whoever has the text can redeem it into a Cashu wallet, and the mint, the service that issued it, pays out once: the first wallet to redeem it gets the sats, and after that the token holds nothing. The status above comes from asking the mint whether the token has been spent. Asking only reads; it never redeems or moves anything. The token itself is not shown here because it is a long block of letters that means nothing to read; COPY TOKEN and OPEN IN WALLET hand it over whole.

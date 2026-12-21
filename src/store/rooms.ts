@@ -156,11 +156,10 @@ function ownSecret(chest: NonNullable<Hidden['chest']>, opener: Opener): string 
  * secret.
  *
  * False, and nothing opened, when you are not where the door is (store/onSite.ts).
- * Not asked of a door that is open already, of a reload's reopening (`quiet`), of a
- * room of your own you just placed something into (`placing`), or of a door of the
- * room of one that was asked already (`sibling`).
+ * Not asked of a door that is open already, of a reload's reopening (`quiet`), or of
+ * a door of the room of one that was asked already (`sibling`).
  */
-export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet?: true; placing?: true; sibling?: true }): boolean {
+export function openDoorNow(door: Hidden, secretHex: string, how?: { quiet?: true; sibling?: true }): boolean {
   const me = useCyberspace.getState().identity.pubkey
   if (!how && !openAlready(me, door) && !onSite(door.eventId, door)) return false
   // OPEN opens the room: every door of it closed with CLOSE, here or not, is closed no longer.

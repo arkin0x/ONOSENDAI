@@ -22,8 +22,8 @@
  * published. An opened door has CLOSE instead (arkinox, 2026-11-01), local
  * too: the door shuts and its room dissolves (store/rooms closeDoor), and its
  * OPEN then needs no key, its secret being kept here. TAKE and OPEN answer
- * only where the thing is (store/onSite.ts); elsewhere they stand in their
- * place, dimmed. An item's picture stands where its kind's icon would, in every
+ * only where the thing is, your own anywhere (store/onSite.ts); elsewhere they
+ * stand in their place, dimmed. An item's picture stands where its kind's icon would, in every
  * row that draws one (ItemFace); the key line itself is the words.
  */
 
@@ -44,7 +44,7 @@ import { holdsEntry, holdsItem, openingKeys, type HeldFrom, type HeldItem, type 
 import { carriedLabel } from '../lib/keyringLocks'
 import { useKeyringLookup } from '../store/useKeyring'
 import { useCyberspace } from '../store/useCyberspace'
-import { onSite, useOnSite, type TakenFrom } from '../store/onSite'
+import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
 import { useInventory } from '../store/useInventory'
 import { forgetRefusal, openedByHand, openedContents, openedKey, readRefused, refuseRead, rememberOpened, useOpenedChests } from '../store/useOpenedChests'
 import { celebrateClose, celebrateOpen, celebrateReopen, takeAndVanish } from '../store/useOpenCeremony'
@@ -70,10 +70,8 @@ import { finderView, readRecord } from '../lib/blueprint/format'
 import type { NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
+import { OrTooFar, TOO_FAR, titleAt } from './ui/TooFar'
 import { ItemIcon } from './ItemIcon'
-
-/** The title of a TAKE or an OPEN that does not answer from where you are. */
-export const TOO_FAR = 'Too far away'
 
 /** Whether this identity holds a copy of this blueprint record, in BLUEPRINTS. */
 export function useHoldsCard(recordId: string | undefined): boolean {
@@ -130,10 +128,10 @@ export function BlueprintLine({ title, maker, placer }: { title?: string; maker:
  */
 export function TakeCopy({ record, placer, from }: { record: NostrEvent; placer?: string | null; from: TakenFrom }): JSX.Element {
   const held = useHoldsCard(record.id)
-  const here = useOnSite(from.id, from.place)
+  const at = useReach(from.id, from.place)
   const take = (): void => { useBlueprints.getState().addFound(record, placer ?? undefined, from) }
   return (
-    <button className={`chest__act chest__act--take bp-place__take${held ? ' is-on' : ''}`} onClick={take} disabled={held || !here} title={held ? 'It is in your BLUEPRINTS' : here ? 'Copy it into your BLUEPRINTS' : TOO_FAR}>
+    <button className={`chest__act chest__act--take bp-place__take${held ? ' is-on' : ''}`} onClick={take} disabled={held || at !== 'here'} title={held ? 'It is in your BLUEPRINTS' : titleAt(at, 'Copy it into your BLUEPRINTS')}>
       {held ? 'IN BLUEPRINTS' : 'TAKE A COPY'}
     </button>
   )
@@ -187,7 +185,7 @@ export function KeyLine({ id, name, author, actionsIn }: { id?: string; name: st
   const inner = useShards((s) => (id ? s.discovered[id]?.inner ?? s.mine.find((d) => d.eventId === id)?.inner : undefined))
   const held = useInventory((s) => (id ? holdsItem(s.items, id, itemLineage(inner), inner?.pubkey, undefined, inner ? keyItemOf(inner)?.itemPubkey : null) : false))
   const found = useShards((s) => (id ? !!s.discovered[id] || s.mine.some((d) => d.eventId === id && !!d.key && !!d.inner) : false))
-  const here = useOnSite(id ?? '', null)
+  const at = useReach(id ?? '', null)
   return (
     <span className="keyline">
       <span className="item__line">
@@ -196,7 +194,7 @@ export function KeyLine({ id, name, author, actionsIn }: { id?: string; name: st
       </span>
       {/* In a DISCOVERED NEARBY row, TAKE is drawn beside VIEW (actionsIn), not beside the name. */}
       {id && found && !held && (() => {
-        const take = <button className="chest__act chest__act--take" onClick={() => takeAndVanish(id, prefersReducedMotion())} disabled={!here} title={here ? 'Put it in your ITEMS' : TOO_FAR}>TAKE</button>
+        const take = <button className="chest__act chest__act--take" onClick={() => takeAndVanish(id, prefersReducedMotion())} disabled={at !== 'here'} title={titleAt(at, 'Put it in your ITEMS')}>TAKE</button>
         return actionsIn !== undefined ? actionsIn && createPortal(take, actionsIn) : take
       })()}
     </span>
@@ -482,21 +480,24 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const locked = !closedHere && !(entries || rereading || canClose)
   const offerOpen = closedHere || (opener && (!entries || owed) && (!canClose || owed))
   // Opened before and only to be read again: from anywhere. Any other OPEN answers where the chest is.
-  const here = useOnSite(id, place)
-  const tooFar = !here && !(handOpened && !owed)
+  const reached = useReach(id, place)
+  const at: Reach = handOpened && !owed ? 'here' : reached
+  const notOpen = closedHere || locked
   const acts = (
     <>
       {canClose && (
         <button className="chest__act" onClick={() => void shut()} disabled={busy} title="Close it here. Nothing is sent.">CLOSE</button>
       )}
       {offerOpen && (
-        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || tooFar} title={tooFar ? TOO_FAR : closedHere ? 'Open it again here. Its secret is kept on this device.' : `Decrypt it here with ${opensWith}`}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
+        <button className="chest__act" onClick={() => void open()} disabled={busy || rereading || at !== 'here'} title={titleAt(at, closedHere ? 'Open it again here. Its secret is kept on this device.' : `Decrypt it here with ${opensWith}`)}>{busy || rereading ? 'OPENING' : 'OPEN'}</button>
       )}
       {actionsIn !== undefined && door && !opener && !handOpened && !closedHere && (
         <button className="chest__act" disabled title={`Requires ${requiresLabel(chest)}`}>OPEN</button>
       )}
     </>
   )
+  const line = (words: string): JSX.Element => <>{words} · hidden by {who}{!verified && <> · <Unsigned /></>}</>
+  const says = closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${requiresLabel(chest)}`
   return (
     <div className="chest">
       <div className="chest__head">
@@ -504,7 +505,8 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
           {/* The card names it above its look (SecretModal); every list names it here. */}
           {named && <span className="item__name" title={chest.name}>{chest.name}</span>}
           <span className="item__meta" title={opensWith ? `Opens with ${opensWith}` : 'The hider’s label of what opens it'}>
-            {closedHere ? 'CLOSED' : !locked ? 'OPEN' : `REQUIRES: ${requiresLabel(chest)}`} · hidden by {who}{!verified && <> · <Unsigned /></>}
+            {/* What opens it is in hand and only the distance is in the way: the line says that instead. */}
+            {offerOpen && notOpen ? <OrTooFar at={at} far={line(TOO_FAR)}>{line(says)}</OrTooFar> : line(says)}
           </span>
         </span>
         {actionsIn !== undefined ? actionsIn && createPortal(acts, actionsIn) : !actsBelow && acts}
@@ -550,13 +552,13 @@ export function ChestContents({ entries, from, place, size }: { entries: ChestEn
   const cards = useBlueprints((s) => s.cards)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const takeable = useMemo(() => takeableOf(entries, items), [entries, items, cards])
-  const here = useOnSite(from.chestId, place)
+  const at = useReach(from.chestId, place)
   if (takeable.length === 0) return <span className="chest__status" role="status">Everything here is in your ITEMS</span>
   return (
     <ul className="chest__contents">
-      {takeable.map((e) => <ContentRow key={e.id} entry={e} from={from} place={place} size={size} here={here} />)}
+      {takeable.map((e) => <ContentRow key={e.id} entry={e} from={from} place={place} size={size} at={at} />)}
       <li className="chest__all">
-        <button className="chest__act chest__act--take" onClick={() => takeContents(takeable, from, place)} disabled={!here} title={here ? 'Copy everything here into your ITEMS, and any blueprints into your BLUEPRINTS' : TOO_FAR}>TAKE ALL</button>
+        <button className="chest__act chest__act--take" onClick={() => takeContents(takeable, from, place)} disabled={at !== 'here'} title={titleAt(at, 'Copy everything here into your ITEMS, and any blueprints into your BLUEPRINTS')}>TAKE ALL</button>
       </li>
     </ul>
   )
@@ -570,7 +572,7 @@ export function ChestContents({ entries, from, place, size }: { entries: ChestEn
  * (owner, 2026-11-15), the chamfered picture at the Shard Feed's size, the
  * name on one line, UNSIGNED as a chip, TAKE under the words on the right.
  */
-function ContentRow({ entry, from, place, size, here }: { entry: ChestEntry; from: HeldFrom; place: HeldPlace | null; size?: number; here: boolean }): JSX.Element {
+function ContentRow({ entry, from, place, size, at }: { entry: ChestEntry; from: HeldFrom; place: HeldPlace | null; size?: number; at: Reach }): JSX.Element {
   // One shard per model (arkinox, 2026-10-11): a model already held, under any name, reads TAKEN too.
   const held = useInventory((s) => holdsEntry(s.items, entry))
   const { label, coin } = entryLabel(entry)
@@ -608,7 +610,7 @@ function ContentRow({ entry, from, place, size, here }: { entry: ChestEntry; fro
         )}
       <span className="chest__row-acts">
         {info && <KeyInfo info={info} />}
-        <button className={`chest__act chest__act--take ${held ? 'is-on' : ''}`} onClick={take} disabled={held || !here} title={held ? 'Already in your ITEMS' : here ? 'Copy it into your ITEMS' : TOO_FAR}>{held ? 'TAKEN' : 'TAKE'}</button>
+        <button className={`chest__act chest__act--take ${held ? 'is-on' : ''}`} onClick={take} disabled={held || at !== 'here'} title={held ? 'Already in your ITEMS' : titleAt(at, 'Copy it into your ITEMS')}>{held ? 'TAKEN' : 'TAKE'}</button>
       </span>
     </li>
   )

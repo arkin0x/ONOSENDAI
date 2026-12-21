@@ -7,10 +7,16 @@
  * - the chain a derezz retires, as it is retired (store/codexFinds.ts bankChain): its landmarks at once, its nebula
  *   tiers in the background. Moves never published count too: they are on no relay.
  * - your rides before the current chain's spawn, asked of the main relay while the CODEX is open (readPastRides): the
- *   famous blocks first, in one small question, then every ride, newest first, RIDES_A_PAGE at a time. Each page is
- *   kept as it lands with the place reached, so a read cut off goes on from there, and once done it is never asked
- *   again: after the next derezz only what is newer. Nothing at startup, and never a whole chain: a 12,000-action one
- *   holds a handful of rides.
+ *   famous blocks first, one ride each, then every ride, newest first, a page at a time. Once done it is never asked
+ *   again: after the next derezz only what is newer. Nothing at startup, and never a whole chain.
+ *
+ * A SLOW LINK goes on from where it got to, every time. A page is small at first and grows while pages come whole
+ * (FIRST_PAGE to RIDES_A_PAGE); a question lasts as long as the relay keeps sending (PAGE_SILENT); and one cut off
+ * keeps the rides that did come, with the place they reached, so a single ride landed is a step made.
+ *
+ * HOW MUCH. A ride is about 30 KB, its openings with it. On 2026-12-21 the relay held 64 rides by 29 players, 13 of
+ * them (0.4 MB) the most by one, so everyone's come in one opening. RIDES_AN_OPENING bounds it for a player with
+ * hundreds: about 3 MB each time the CODEX opens, the rest at the next. The famous blocks are outside that bound.
  *
  * NOT CHECKED for a ride read from the relay: whether its chain broke before it (that takes the whole chain). It is
  * your own signed hyperjump all the same. Nor are an earlier chain's nebula tiers read from the relay: those need the
@@ -21,17 +27,23 @@
  */
 
 import type { Filter } from 'nostr-tools/filter'
-import { FAMOUS_BLOCKS, emptyFinds, joinFinds, readFinds, type Arrival, type ChainFinds } from '../lib/codex'
+import { FAMOUS_BLOCKS, blockId, emptyFinds, joinFinds, readFinds, type Arrival, type ChainFinds } from '../lib/codex'
 import { ACTION_KIND, parseAction, type ActionEvent, type NostrEvent } from '../lib/events'
 import { kvGet, kvSet } from '../lib/kvStore'
-import { CYBERSPACE_RELAY, queryAny } from '../lib/relay'
+import { CYBERSPACE_RELAY, answersWhole, queryEach, type UntilSilent } from '../lib/relay'
+import { mergeAnswers } from '../lib/relayOutcome'
 
 /** The record's prefix; the pubkey follows. */
 export const CODEX_PAST_PREFIX = 'onosendai:codex-past:'
-/** Rides asked for at once: a ride is about 30 KB, its openings with it. */
-export const RIDES_A_PAGE = 40
-/** How long the main relay is given for one page. */
+/** Rides asked for at once: the first page, doubled after each that came whole, up to the most. */
+export const FIRST_PAGE = 4
+export const RIDES_A_PAGE = 32
+/** The most rides read in one opening of the CODEX, about 3 MB; the next opening goes on from there. */
+export const RIDES_AN_OPENING = 100
+/** How long the main relay is given to connect. */
 const PAGE_WAIT_MS = 10_000
+/** A question lasts while the relay is still sending: it ends once nothing at all has come for this long. */
+const PAGE_SILENT: UntilSilent = { silenceMs: 20_000, stallMs: 30_000 }
 
 /** The kept record: the finds, and how far the relay has been read (unix seconds). */
 interface PastRecord {
@@ -39,8 +51,8 @@ interface PastRecord {
   arrivals: Record<number, Arrival>
   /** Every ride up to here has been read. */
   readTo: number
-  /** A read under way: up to `top`, with everything newer than `until` in. */
-  reading: { top: number; until: number } | null
+  /** A read under way: up to `top`, with every ride newer than `until` in; `famous` once each famous block was asked after. */
+  reading: { top: number; until: number; famous: boolean } | null
 }
 
 const EMPTY: PastRecord = { firsts: {}, arrivals: {}, readTo: 0, reading: null }
@@ -53,7 +65,7 @@ function readRecord(raw: string | null): PastRecord {
     const r = JSON.parse(raw) as Partial<PastRecord> | null
     const firsts = Object.fromEntries(Object.entries(r?.firsts ?? {}).filter(([, at]) => isTime(at)))
     const arrivals = Object.fromEntries(Object.entries(r?.arrivals ?? {}).filter(([, a]) => isTime(a?.height) && isTime(a.first) && typeof a.coordHex === 'string' && typeof a.landfall === 'boolean'))
-    const reading = r?.reading && isTime(r.reading.top) && isTime(r.reading.until) ? r.reading : null
+    const reading = r?.reading && isTime(r.reading.top) && isTime(r.reading.until) ? { top: r.reading.top, until: r.reading.until, famous: r.reading.famous === true } : null
     return { firsts, arrivals, readTo: isTime(r?.readTo) ? r.readTo : 0, reading }
   } catch {
     return EMPTY
@@ -102,59 +114,76 @@ export function landmarksOf(actions: readonly ActionEvent[]): ChainFinds {
   return readFinds(emptyFinds(), actions, 0, actions.length, () => null)
 }
 
-/** One question to the main relay: what came, and whether it answered whole. */
+/** One question to the main relay: what came, in the order it came, and whether the relay answered in full. */
 export type AskRides = (filter: Filter) => Promise<{ events: NostrEvent[]; whole: boolean }>
 const askMain: AskRides = async (filter) => {
-  let whole = false
-  const events = await queryAny([CYBERSPACE_RELAY], filter, PAGE_WAIT_MS, { offThread: true, onAnswers: (_answers, w) => { whole = w } })
-  return { events, whole }
+  const answers = await queryEach(filter, PAGE_WAIT_MS, { only: [CYBERSPACE_RELAY], offThread: true, untilSilent: PAGE_SILENT })
+  return { events: mergeAnswers(answers), whole: answersWhole(answers) }
 }
 
 /** Bumped on every new read, so a read overtaken stops. */
 let run = 0
 
-/** The CODEX closed: a read under way stops; what it read is kept, and the next goes on from there. */
+/** The CODEX closed: a read under way asks nothing more; what it read is kept, and the next goes on from there. */
 export function stopPastRides(): void {
   run++
 }
 
 /**
  * Read `pubkey`'s rides on the chains before the one that began with `spawn`, and keep the blocks they arrived at;
- * `onKept` after each answer that is kept. A question that fails, or is not answered whole, ends the read: the next
- * time the CODEX opens goes on from the last page that was.
+ * `onKept` after each answer that brought any. It ends when every ride is in, when an answer brings nothing and was
+ * not in full (the link is gone), or after RIDES_AN_OPENING; the next time the CODEX opens goes on from there.
  */
 export async function readPastRides(pubkey: string, spawn: { id: string; createdAt: number }, onKept: () => void, ask: AskRides = askMain): Promise<void> {
   const mine = ++run
   const top = spawn.createdAt
   const start = recordFor(pubkey)
   if (start.readTo >= top) return
-  const seen = new Set<string>()
-  /** One question's rides, kept: how many were new and the oldest one's time, or null when the read ends here. */
-  const page = async (extra: Partial<Filter>, until: number): Promise<{ fresh: number; oldest: number } | null> => {
+  /** One question's rides, kept whatever else happens; null when it failed. */
+  const page = async (extra: Partial<Filter>): Promise<{ events: NostrEvent[]; whole: boolean } | null> => {
     let got: Awaited<ReturnType<AskRides>>
     try {
-      got = await ask({ kinds: [ACTION_KIND], authors: [pubkey], ...extra, until, ...(start.readTo > 0 ? { since: start.readTo } : {}), limit: RIDES_A_PAGE })
+      got = await ask({ kinds: [ACTION_KIND], authors: [pubkey], ...(start.readTo > 0 ? { since: start.readTo } : {}), ...extra })
     } catch { return null }
-    if (mine !== run) return null
-    const news = got.events.filter((e) => e.pubkey === pubkey && !seen.has(e.id))
-    for (const e of news) seen.add(e.id)
-    const rides = news.map((e) => parseAction(e)).filter((a): a is ActionEvent => a?.type === 'hyperjump' && a.genesisId !== spawn.id && a.fromHeight !== a.toHeight)
+    const events = got.events.filter((e) => e.pubkey === pubkey)
+    const rides = events.map((e) => parseAction(e)).filter((a): a is ActionEvent => a?.type === 'hyperjump' && a.genesisId !== spawn.id && a.fromHeight !== a.toHeight)
     if (rides.length > 0) { keepPast(pubkey, landmarksOf(rides)); onKept() }
-    return got.whole ? { fresh: news.length, oldest: news.reduce((t, e) => Math.min(t, e.created_at), until) } : null
+    return { events, whole: got.whole }
   }
-  let until = top
-  if (start.reading?.top === top) until = start.reading.until
-  else {
-    if (!await page({ '#B': FAMOUS_BLOCKS.map((e) => String(e.height)) }, top)) return
-    // Asked again among all the rides below, whose pages end where nothing new comes.
-    seen.clear()
+  const resumed = start.reading?.top === top ? start.reading : null
+  let until = resumed?.until ?? top
+  let famous = resumed?.famous ?? false
+  const reached = (): void => save(pubkey, { ...recordFor(pubkey), reading: { top, until, famous } })
+
+  // The famous blocks first, what is missed most: the newest ride to each not known yet, each a question of its own, so
+  // one that fails holds up no other. The rest of the read finds the first visit's date.
+  if (!famous) {
+    let asked = true
+    for (const { height } of FAMOUS_BLOCKS) {
+      if (recordFor(pubkey).firsts[blockId(height)] !== undefined) continue
+      const got = await page({ '#B': [String(height)], until: top, limit: 1 })
+      if (mine !== run) return
+      if (!got || (!got.whole && got.events.length === 0)) asked = false
+    }
+    famous = asked
+    if (famous) reached()
   }
-  for (;;) {
-    const got = await page({ '#A': ['hyperjump'] }, until)
-    if (!got) return
-    if (got.fresh === 0) break
-    until = got.oldest
-    save(pubkey, { ...recordFor(pubkey), reading: { top, until } })
+
+  let limit = FIRST_PAGE
+  for (let read = 0; read < RIDES_AN_OPENING;) {
+    const got = await page({ '#A': ['hyperjump'], until, limit })
+    if (!got || mine !== run) return
+    const times = got.events.map((e) => e.created_at)
+    if (times.length === 0) {
+      if (got.whole) save(pubkey, { ...recordFor(pubkey), readTo: top, reading: null })
+      return
+    }
+    read += times.length
+    // Cut off, what came is the newest of the page: a relay sends newest first (NIP-01 `limit`; the main relay does).
+    const oldest = Math.min(...times)
+    // From the oldest one's second again, where another ride may share it; past it when the page held no other second.
+    until = oldest < Math.max(...times) ? oldest : oldest - 1
+    reached()
+    limit = got.whole ? Math.min(RIDES_A_PAGE, limit * 2) : Math.max(1, Math.floor(limit / 2))
   }
-  save(pubkey, { ...recordFor(pubkey), readTo: top, reading: null })
 }

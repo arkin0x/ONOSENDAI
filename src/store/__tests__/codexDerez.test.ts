@@ -22,9 +22,9 @@ import { nip19 } from 'nostr-tools'
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { derezzNow } from '../../hud/DerezzPanel'
 import type { Filter } from 'nostr-tools/filter'
-import { blockId, emptyFinds, landfallsOf, nebulaId } from '../../lib/codex'
+import { FAMOUS_BLOCKS, blockId, emptyFinds, landfallsOf, nebulaId } from '../../lib/codex'
 import { enterHyperspaceTemplate, hyperjumpTemplate, spawnTemplate, type NostrEvent } from '../../lib/events'
-import { RIDES_A_PAGE, forgetCodexPast, readPastRides, stopPastRides, withPast, type AskRides } from '../codexPast'
+import { RIDES_A_PAGE, RIDES_AN_OPENING, forgetCodexPast, readPastRides, stopPastRides, withPast, type AskRides } from '../codexPast'
 import { bankChain, forgetCodexFinds, readCodexFinds, showPastFinds, startCodexFinds, useCodexFinds } from '../codexFinds'
 import { useCyberspace } from '../useCyberspace'
 
@@ -112,17 +112,23 @@ describe('a derezz', () => {
   })
 })
 
-/** A relay holding `events`: newest first, up to the limit, by author, tag and time; every question asked is noted. */
-function relayOf(events: readonly NostrEvent[], asked: Filter[], whole: (n: number) => boolean = () => true): AskRides {
+/**
+ * A relay holding `events`: newest first, up to the limit, by author, tag and time; every question asked is noted.
+ * `link` says how many of an answer's events arrive for the nth question (all of them, and the answer in full, by default).
+ */
+function relayOf(events: readonly NostrEvent[], asked: Filter[], link: (n: number, f: Filter) => number = () => Infinity): AskRides {
   return async (f) => {
     asked.push(f)
     const has = (e: NostrEvent, name: string, want?: string[]): boolean => !want || e.tags.some((t) => t[0] === name && want.includes(t[1]!))
     const hit = events
       .filter((e) => f.authors!.includes(e.pubkey) && f.kinds!.includes(e.kind) && has(e, 'A', f['#A']) && has(e, 'B', f['#B']) && e.created_at <= f.until! && e.created_at >= (f.since ?? 0))
       .sort((a, b) => b.created_at - a.created_at)
-    return { events: hit.slice(0, f.limit), whole: whole(asked.length) }
+      .slice(0, f.limit)
+    const lands = link(asked.length, f)
+    return { events: hit.slice(0, lands), whole: lands === Infinity }
   }
 }
+const pastBlocks = (me: string): number => Object.keys(withPast(me, emptyFinds()).arrivals).length
 
 describe('visits lost before this, read back from the relay', () => {
   const T = 1_765_000_000
@@ -143,42 +149,80 @@ describe('visits lost before this, read back from the relay', () => {
     expect(landfallsOf(finds).map((a) => a.height)).toEqual([700_001])
     // Rides alone are asked for, never a chain; the famous blocks first.
     expect(asked.every((f) => f['#B'] || f['#A']?.join() === 'hyperjump')).toBe(true)
-    expect(asked[0]!['#B']).toContain('500000')
+    expect(asked.findIndex((f) => !f['#B'])).toBe(FAMOUS_BLOCKS.length)
     const n = asked.length
     forgetCodexPast()
     await readPastRides(me, spawnAt(T + 30_000), () => {}, relayOf(held, asked))
     expect(asked).toHaveLength(n)
     // After the next derezz, only what is newer.
     await readPastRides(me, spawnAt(T + 40_000), () => {}, relayOf(held, asked))
+    expect(asked.length).toBeGreaterThan(n)
     expect(asked.slice(n).every((f) => f.since === T + 30_000)).toBe(true)
   })
 
-  it('many rides are read a page at a time, and a read cut off goes on from the page it reached', async () => {
+  it('a slow link: each answer cut off after its first ride still brings them all, and a step is made even when one ride lands an opening', async () => {
     const me = getPublicKey(sk)
-    const held = rideChain(sk, T, Array.from({ length: RIDES_A_PAGE * 2 + 5 }, (_, i) => 600_000 + i))
+    // The review's case: 60 later rides, and a famous block from before them all.
+    const held = [...rideChain(sk, T, [500_000]), ...rideChain(sk, T + 1_000, Array.from({ length: 60 }, (_, i) => 600_000 + i))]
     const asked: Filter[] = []
-    // The relay fails after the famous question and one page.
-    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked, (n) => n < 3))
-    expect(asked).toHaveLength(3)
-    const reached = asked[2]!.until!
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked, () => 1))
+    expect(pastBlocks(me)).toBe(61)
+
+    // Worse: after the famous blocks, one ride lands and then the link is gone, every time.
+    localStorage.clear()
     forgetCodexPast()
-    asked.length = 0
-    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked))
-    expect(asked[0]!.until).toBe(reached)
-    expect(Object.keys(withPast(me, emptyFinds()).arrivals)).toHaveLength(RIDES_A_PAGE * 2 + 5)
+    let before = 0
+    for (let opening = 1; opening <= 61; opening++) {
+      let paged = 0
+      await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked, (_n, f) => (f['#B'] ? Infinity : paged++ === 0 ? 1 : 0)))
+      if (opening === 1) expect(withPast(me, emptyFinds()).firsts[blockId(500_000)]).toBe(T + 60)
+      if (before < 61) expect(pastBlocks(me), `opening ${opening}`).toBeGreaterThan(before)
+      before = pastBlocks(me)
+      forgetCodexPast()
+    }
+    expect(before).toBe(61)
   })
 
-  it('the current chain\'s own rides are left to the chain\'s read, another key\'s never count, and closing the CODEX stops it', async () => {
+  it('a famous block whose question fails holds up no other, and is asked again next time', async () => {
+    const me = getPublicKey(sk)
+    const held = rideChain(sk, T, [0, 101, 500_000])
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, [], (_n, f) => (f['#B']?.[0] === '101' || !f['#B'] ? 0 : Infinity)))
+    expect(Object.keys(withPast(me, emptyFinds()).firsts).sort()).toEqual([blockId(0), blockId(500_000)].sort())
+    const asked: Filter[] = []
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked, (_n, f) => (f['#B'] ? Infinity : 0)))
+    expect(asked.some((f) => f['#B']?.[0] === '101')).toBe(true)
+    expect(withPast(me, emptyFinds()).firsts[blockId(101)]).toBe(T + 120)
+  })
+
+  it('hundreds of rides come over several openings, RIDES_AN_OPENING or so at a time, a page never over RIDES_A_PAGE; the famous one at once', async () => {
+    const me = getPublicKey(sk)
+    const held = [...rideChain(sk, T, [500_000]), ...rideChain(sk, T + 1_000, Array.from({ length: 249 }, (_, i) => 600_000 + i))]
+    const asked: Filter[] = []
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked))
+    const first = pastBlocks(me)
+    expect(first).toBeGreaterThan(RIDES_AN_OPENING / 2)
+    expect(first).toBeLessThan(RIDES_AN_OPENING + RIDES_A_PAGE)
+    expect(withPast(me, emptyFinds()).firsts[blockId(500_000)]).toBe(T + 60)
+    expect(Math.max(...asked.map((f) => f.limit!))).toBe(RIDES_A_PAGE)
+    for (let i = 0; i < 3; i++) await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked))
+    expect(pastBlocks(me)).toBe(250)
+    const n = asked.length
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(held, asked))
+    expect(asked).toHaveLength(n)
+  })
+
+  it('the current chain\'s own rides are left to the chain\'s read, another key\'s never count, and closing the CODEX ends the asking', async () => {
     const me = getPublicKey(sk)
     const mine = rideChain(sk, T, [500_000])
     const theirs = rideChain(generateSecretKey(), T, [0])
-    const all: AskRides = async () => ({ events: [...mine, ...theirs], whole: true })
-    await readPastRides(me, { id: mine[0]!.id, createdAt: T + 90 }, () => {}, all)
+    let n = 0
+    await readPastRides(me, { id: mine[0]!.id, createdAt: T + 90 }, () => {}, async () => (n++ < 9 ? { events: [...mine, ...theirs], whole: true } : { events: [], whole: true }))
     expect(withPast(me, emptyFinds()).firsts).toEqual({})
     const asked: Filter[] = []
-    const relay = relayOf(rideChain(sk, T + 100, [101]), asked)
+    const relay = relayOf(rideChain(sk, T + 100, [0]), asked)
+    // Closed while the first answer was on its way: what it brought is kept, and nothing more is asked.
     await readPastRides(me, spawnAt(T + 900), () => {}, async (f) => { const r = await relay(f); stopPastRides(); return r })
     expect(asked).toHaveLength(1)
-    expect(withPast(me, emptyFinds()).firsts).toEqual({})
+    expect(Object.keys(withPast(me, emptyFinds()).firsts)).toEqual([blockId(0)])
   })
 })

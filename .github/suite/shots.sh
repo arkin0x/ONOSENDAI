@@ -9,7 +9,8 @@ read -ra args <<<"${ARGS:-}"
 read -ra settings <<<"${SETTINGS:-}"
 for s in "${settings[@]}"; do [[ "$s" =~ ^[A-Z][A-Z0-9_]*= ]] || fail "settings look like ONLY=group SIZE=phone, not $s"; done
 
-links=$(ls /sys/class/net)
+# /proc/net is this namespace's own; /sys still shows the machine's.
+links=$(tail -n +3 /proc/net/dev | cut -d: -f1 | xargs)
 if [ "$links" != lo ] || (exec 3<>/dev/tcp/1.1.1.1/443) 2>/dev/null; then fail "the network is open ($links): not running, so nothing can reach a relay"; fi
 echo 'Network: loopback only. No relay or any other host can be reached.'
 

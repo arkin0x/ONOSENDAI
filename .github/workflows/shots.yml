@@ -57,7 +57,7 @@ jobs:
             ~/.cache/ms-playwright
             ~/.local/share/fonts/suite
           key: chromium-fonts-${{ runner.os }}-${{ hashFiles('app/package-lock.json', 'ci/.github/suite/browser.sh') }}
-      - run: bash ../ci/.github/suite/browser.sh
+      - run: bash ../ci/.github/suite/browser.sh fonts-shots.conf
         working-directory: app
       # A network namespace of its own with only loopback up: the script, the dev server and the browser are all inside.
       - name: Take the pictures

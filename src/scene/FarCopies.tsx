@@ -5,8 +5,11 @@
  * chunks and how far are terrain/farTerrain.ts's rules; what a copy is, is
  * lib/terrain/farLod.ts.
  *
- * One mesh, one material, opaque, made again only when the set of chunks
- * changes: you cross into another chunk, a copy comes or changes, a chunk's
+ * One mesh, one material, opaque. Its buffers are written only where the set
+ * of chunks changed: a chunk that stays drawn keeps its place in them, one
+ * that leaves is flattened where it lies, one that comes is added at the end,
+ * and the whole is packed again only when half of it is dead or you have gone
+ * FAR_REBASE_CHUNKS from where its numbers are counted from. The set changes when: you cross into another chunk, a copy comes or changes, a chunk's
  * real blocks come onto the screen or leave it, the reach is set. Each
  * rectangle is flat colour, the block's own, shaded by which way it faces.
  * No texture, no light map, no blending.
@@ -50,6 +53,10 @@ export const FAR_PICK_EVERY_MS = 250
 export const FAR_WANT_MAX = 256
 /** How fast you must travel, blocks a second, for the way you go to count in what is picked first. */
 export const FAR_HEADING_MIN = 4
+/** How far, in chunks, you may go from the chunk the buffers' numbers are counted from before they are written afresh from where you are. */
+export const FAR_REBASE_CHUNKS = 48
+/** Dead rectangles (left by chunks gone) under which the buffers are never packed again. */
+export const FAR_PACK_MIN = 2048
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1). */
 const FLOATS = 10
 
@@ -137,6 +144,9 @@ function buffers(capacity: number, material: ShaderMaterial): Buffers {
   return { mesh, capacity }
 }
 
+/** Where a drawn chunk's rectangles lie in the buffers, and what they were written from. */
+interface Segment { start: number; count: number; quads: Uint8Array; cells: boolean }
+
 interface Candidate { key: string; off: readonly [number, number, number]; kept: KeptLod; cells: boolean; rank: number; quads: Uint8Array }
 
 /** What the copies were picked for: picked again when any of it changes. */
@@ -149,7 +159,11 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   buf.current ??= buffers(1024, material)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
   const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, lods: -1, full: -1, reach: -1, near: -1, max: -1, at: 0, shared: -1 })
-  const ref = useRef<readonly number[]>([0, 0, 0])
+  /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
+  const base = useRef<[number, number, number] | null>(null)
+  const segs = useRef(new Map<string, Segment>())
+  const used = useRef(0)
+  const dead = useRef(0)
   const where = useRef<{ head: unknown; field: unknown; you: [number, number, number]; chunk: [number, number, number]; chunkKey: string }>({ head: null, field: null, you: [0, 0, 0], chunk: [NaN, NaN, NaN], chunkKey: '' })
   const placed = useRef<{ anchor: unknown; zoom: number; axes: unknown; chunk: unknown; field: unknown }>({ anchor: null, zoom: NaN, axes: null, chunk: null, field: null })
   /** Where you were and when, for the way you travel. */
@@ -182,6 +196,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       // Another field (identity, plane, far away): none of the old one's copies stand.
       farLods.clear(); offsets.current.clear()
       p.field = s; p.version = -1; p.ref = ''; placed.current.anchor = null
+      base.current = null; segs.current.clear(); used.current = 0; dead.current = 0
     }
     const now = performance.now()
     const head = headNow()
@@ -215,7 +230,6 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       const t0 = performance.now()
       p.ref = w.chunkKey; p.look = lookKey; p.reach = reach; p.near = near; p.max = max; p.version = s.version; p.full = fullShownChanges(); p.shared = others; p.at = now
       const shared = sharedKeys()
-      ref.current = c
       // The chunks the field holds: each one's copy from its real blocks, made again when they change.
       const held = new Map<string, ChunkSlot>()
       for (const slot of s.world.chunks.values()) {
@@ -259,35 +273,75 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         total += q
       }
       list.length = n
-      if (total > b.capacity) {
+      // Counted from a chunk that stays put while you fly: only what changed is written.
+      let bs = base.current
+      let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > FAR_REBASE_CHUNKS
+      if (whole) bs = base.current = [c[0], c[1], c[2]]
+      const sg = segs.current
+      const wanted = new Map<string, Candidate>()
+      for (const k of list) wanted.set(k.key, k)
+      // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
+      let leaving = 0, coming = 0
+      for (const [key, seg] of sg) { const k = wanted.get(key); if (!k || k.quads !== seg.quads || k.cells !== seg.cells) leaving += seg.count }
+      for (const k of list) { const seg = sg.get(k.key); if (!seg || seg.quads !== k.quads || seg.cells !== k.cells) coming += quadCount(k.quads) }
+      if (!whole && dead.current + leaving > Math.max(FAR_PACK_MIN, used.current / 2)) whole = true
+      const need = whole ? total : used.current + coming
+      if (need > b.capacity) {
         let capacity = b.capacity
-        while (capacity < total) capacity *= 2
+        while (capacity < need) capacity *= 2
         b.mesh.removeFromParent(); b.mesh.geometry.dispose()
         b = buf.current = buffers(capacity, material)
         h.add(b.mesh)
         placed.current.anchor = null
+        whole = true
       }
-      write(b, list, c)
-      b.mesh.geometry.setDrawRange(0, total * 6)
+      let lo = Infinity, hi = 0, written = 0
+      if (whole) {
+        sg.clear()
+        let at = 0
+        for (const k of list) { const n2 = writeChunk(b, k, bs!, at); sg.set(k.key, { start: at, count: n2, quads: k.quads, cells: k.cells }); at += n2 }
+        used.current = at; dead.current = 0
+        lo = 0; hi = at; written = at
+      } else {
+        for (const [key, seg] of [...sg]) {
+          const k = wanted.get(key)
+          if (k && k.quads === seg.quads && k.cells === seg.cells) continue
+          flatten(b, seg.start, seg.count)
+          lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count)
+          dead.current += seg.count
+          sg.delete(key)
+        }
+        for (const k of list) {
+          if (sg.has(k.key)) continue
+          const at = used.current
+          const n2 = writeChunk(b, k, bs!, at)
+          sg.set(k.key, { start: at, count: n2, quads: k.quads, cells: k.cells })
+          used.current = at + n2
+          lo = Math.min(lo, at); hi = Math.max(hi, at + n2); written += n2
+        }
+      }
+      if (hi > lo) upload(b, lo, hi)
+      b.mesh.geometry.setDrawRange(0, used.current * 6)
+      farStats.written = written; farStats.whole = whole ? farStats.whole + 1 : farStats.whole; farStats.picks++
       const keys = new Set(list.map((k) => k.key))
       farDrawn.keys = keys; farDrawn.version++
       p.lods = farLods.changes
       farStats.chunks = list.length; farStats.quads = total; farStats.triangles = total * 2; farStats.missing = missing.length; farStats.kept = farLods.size
-      farStats.bytes = total * (4 * FLOATS * 4 + 6 * 4)
+      farStats.bytes = used.current * (4 * FLOATS * 4 + 6 * 4)
       farStats.buildMs = performance.now() - t0
     }
     h.visible = b.mesh.geometry.drawRange.count > 0
     if (!h.visible) return
-    // The copies' frame: the field's, from the corner of the chunk you stand in, placed again when the anchor, zoom, axes or that chunk change.
+    // The copies' frame: the field's, from the corner of the chunk their numbers are counted from, placed again when the anchor, zoom, axes or that chunk change.
+    const r = base.current ?? c
     const a = drawnAnchor()
     const pl = placed.current
-    if (a !== pl.anchor || zoom !== pl.zoom || axes !== pl.axes || c !== pl.chunk || s !== pl.field) {
-      pl.anchor = a; pl.zoom = zoom; pl.axes = axes; pl.chunk = c; pl.field = s
-      fieldMatrix(s, axes, zoom, b.mesh.matrix, [32 * c[0], 32 * c[1], 32 * c[2]])
+    if (a !== pl.anchor || zoom !== pl.zoom || axes !== pl.axes || r !== pl.chunk || s !== pl.field) {
+      pl.anchor = a; pl.zoom = zoom; pl.axes = axes; pl.chunk = r; pl.field = s
+      fieldMatrix(s, axes, zoom, b.mesh.matrix, [32 * r[0], 32 * r[1], 32 * r[2]])
       b.mesh.matrixWorldNeedsUpdate = true
     }
     const u = material.uniforms
-    const r = ref.current
     ;(u.uYou.value as Vector3).set(you[0] - 32 * r[0], you[1] - 32 * r[1], you[2] - 32 * r[2])
     const l = look ?? you
     ;(u.uLook.value as Vector3).set(l[0] - 32 * r[0], l[1] - 32 * r[1], l[2] - 32 * r[2])
@@ -316,31 +370,44 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
 const corner: number[] = new Array<number>(12)
 const rgb: number[] = [0, 0, 0]
 
-/** Every picked chunk's rectangles written into the buffers, in blocks from the corner of chunk `c`. */
-function write(b: Buffers, list: readonly Candidate[], c: readonly number[]): void {
+/** One chunk's rectangles written into the buffers from rectangle `start` on, in blocks from the corner of chunk `c`; how many. */
+function writeChunk(b: Buffers, k: Candidate, c: readonly number[], start: number): number {
   const geo = b.mesh.geometry
-  const pos = (geo.getAttribute('position') as BufferAttribute), centre = (geo.getAttribute('aCentre') as BufferAttribute), colour = (geo.getAttribute('aColour') as BufferAttribute), hash = (geo.getAttribute('aHash') as BufferAttribute)
-  const P = pos.array as Float32Array, C = centre.array as Float32Array, K = colour.array as Float32Array, H = hash.array as Float32Array
-  let v = 0
-  for (const k of list) {
-    const ox = 32 * (k.off[0] - c[0]), oy = 32 * (k.off[1] - c[1]), oz = 32 * (k.off[2] - c[2])
-    const gx = k.off[0] * (32 / LOD_CELL), gy = k.off[1] * (32 / LOD_CELL), gz = k.off[2] * (32 / LOD_CELL)
-    const q = k.quads, n = quadCount(q)
-    for (let i = 0; i < n; i++) {
-      const o = i * QUAD_BYTES
-      quadCorners(q, i, corner)
-      lodColour(q[o + 6], q[o], rgb)
-      const cx = q[o + 1], cy = q[o + 2], cz = q[o + 3]
-      // A cell of a held chunk carries its group's hash; a whole chunk's rectangle is always drawn.
-      const hv = k.cells ? edgeHash(gx + cx, gy + cy, gz + cz) : -1
-      const mx = ox + (cx + 0.5) * LOD_CELL, my = oy + (cy + 0.5) * LOD_CELL, mz = oz + (cz + 0.5) * LOD_CELL
-      for (let j = 0; j < 4; j++, v++) {
-        P[v * 3] = ox + corner[j * 3]; P[v * 3 + 1] = oy + corner[j * 3 + 1]; P[v * 3 + 2] = oz + corner[j * 3 + 2]
-        C[v * 3] = mx; C[v * 3 + 1] = my; C[v * 3 + 2] = mz
-        K[v * 3] = rgb[0]; K[v * 3 + 1] = rgb[1]; K[v * 3 + 2] = rgb[2]
-        H[v] = hv
-      }
+  const P = geo.getAttribute('position').array as Float32Array, C = geo.getAttribute('aCentre').array as Float32Array, K = geo.getAttribute('aColour').array as Float32Array, H = geo.getAttribute('aHash').array as Float32Array
+  const ox = 32 * (k.off[0] - c[0]), oy = 32 * (k.off[1] - c[1]), oz = 32 * (k.off[2] - c[2])
+  const gx = k.off[0] * (32 / LOD_CELL), gy = k.off[1] * (32 / LOD_CELL), gz = k.off[2] * (32 / LOD_CELL)
+  const q = k.quads, n = quadCount(q)
+  let v = start * 4
+  for (let i = 0; i < n; i++) {
+    const o = i * QUAD_BYTES
+    quadCorners(q, i, corner)
+    lodColour(q[o + 6], q[o], rgb)
+    const cx = q[o + 1], cy = q[o + 2], cz = q[o + 3]
+    // A cell of a held chunk carries its group's hash; a whole chunk's rectangle is always drawn.
+    const hv = k.cells ? edgeHash(gx + cx, gy + cy, gz + cz) : -1
+    const mx = ox + (cx + 0.5) * LOD_CELL, my = oy + (cy + 0.5) * LOD_CELL, mz = oz + (cz + 0.5) * LOD_CELL
+    for (let j = 0; j < 4; j++, v++) {
+      P[v * 3] = ox + corner[j * 3]; P[v * 3 + 1] = oy + corner[j * 3 + 1]; P[v * 3 + 2] = oz + corner[j * 3 + 2]
+      C[v * 3] = mx; C[v * 3 + 1] = my; C[v * 3 + 2] = mz
+      K[v * 3] = rgb[0]; K[v * 3 + 1] = rgb[1]; K[v * 3 + 2] = rgb[2]
+      H[v] = hv
     }
   }
-  for (const a of [pos, centre, colour, hash]) { a.clearUpdateRanges(); a.addUpdateRange(0, v * a.itemSize); a.needsUpdate = true }
+  return n
+}
+
+/** A chunk gone from the set: its rectangles flattened to nothing where they lie (every corner at one point, always drawn nowhere). */
+function flatten(b: Buffers, start: number, count: number): void {
+  const P = b.mesh.geometry.getAttribute('position').array as Float32Array, H = b.mesh.geometry.getAttribute('aHash').array as Float32Array
+  P.fill(0, start * 12, (start + count) * 12)
+  H.fill(-1, start * 4, (start + count) * 4)
+}
+
+/** The rectangles from `lo` to `hi` sent to the GPU: one range an attribute. */
+function upload(b: Buffers, lo: number, hi: number): void {
+  const geo = b.mesh.geometry
+  for (const name of ['position', 'aCentre', 'aColour', 'aHash']) {
+    const a = geo.getAttribute(name) as BufferAttribute
+    a.clearUpdateRanges(); a.addUpdateRange(lo * 4 * a.itemSize, (hi - lo) * 4 * a.itemSize); a.needsUpdate = true
+  }
 }

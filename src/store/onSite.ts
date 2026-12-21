@@ -26,8 +26,9 @@
  * Not asked: reading, what this identity opened before (it stays open), and a
  * game's own key and gate, which ask for your place in the game (store/useGame.ts).
  *
- * Nothing but your own answers while your saved chain is being read, and only
- * when that read failed is there no telling, and nothing refused.
+ * Nothing but your own answers while your chain is on its way, from this device
+ * or, with none saved here, from the relays; only when that failed is there no
+ * telling, and nothing refused.
  */
 
 import { useSyncExternalStore } from 'react'

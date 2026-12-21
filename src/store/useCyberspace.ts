@@ -10013,8 +10013,9 @@ export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'positi
 
 /**
  * Where your chain stands (its head, or where a rejected proof stops it), whatever the screen shows: a WALK counts as
- * its moves land, and with no chain you stand at your spawn. `reading` until this device's saved chain has been read.
- * `unknown` only when that read failed, until the relays answer: what they said once holds through every recheck.
+ * its moves land, and with no chain you stand at your spawn. `reading` until this device's saved chain has been read,
+ * and with none saved while the relays are first asked for one or a long one comes in, a page at a time (selfSync.ts).
+ * `unknown` only when either failed, until the relays answer: what they said once holds through every recheck.
  */
 export function chainStand(): { at: Position; plane: Plane } | 'reading' | 'unknown' {
   const s = useCyberspace.getState()
@@ -10022,6 +10023,11 @@ export function chainStand(): { at: Position; plane: Plane } | 'reading' | 'unkn
   if (chainDbAvailable() && !(dbRead.has(me) && !rowsDown.has(me))) {
     if (!readEnded.has(me)) return 'reading'
     if (!relaysTold.has(me) && !relaysConfirmed.has(me)) return 'unknown'
+  }
+  if (s.events.length === 0) {
+    if (s.chainCatchUp?.pubkey === me) return s.chainCatchUp.stuck ? 'unknown' : 'reading'
+    // Only a page's first look is `checking` here: a recheck never is.
+    if (s.chainSync?.pubkey === me && s.chainSync.status === 'checking') return 'reading'
   }
   return { at: s.position, plane: s.headPlane }
 }

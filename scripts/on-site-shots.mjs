@@ -6,7 +6,7 @@
  * pressed for real, from afar (nothing may happen) and from beside it.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
- * load. Usage: start the dev server, then node scripts/on-site-shots.mjs [http://localhost:5317/] [out dir]
+ * load. Usage: start the dev server, then node scripts/on-site-shots.mjs [http://localhost:5317/] [out dir] [390x844,1440x900]
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -19,7 +19,7 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
-]
+].filter((s) => !process.argv[4] || process.argv[4].split(',').includes(s.name))
 let bad = 0
 const say = (ok, words) => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'BAD '} ${words}`) }
 
@@ -103,8 +103,8 @@ try {
       return { chest: open(ids.chest), other: open(ids.other), door: open(ids.door), held: Object.keys(window.__inventory.getState().items).length }
     }, ids)
 
-    const lines = (what) => (here, text) => say(text.includes('Too far away') === !here && text.includes('REQUIRES') === here, `[${name}] ${what} ${here ? 'here says what it requires' : 'away says it is too far'}`)
-    await card(ids.key); await both('key')
+    const lines = (what, words = 'REQUIRES') => (here, text) => say(text.includes('Too far away') === !here && text.includes(words) === here, `[${name}] ${what} ${here ? `here says ${words}` : 'away says it is too far'}`)
+    await card(ids.key); await both('key', lines('key', 'forged by'))
     await card(ids.door); await both('door', lines('door'))
     await card(ids.chest); await both('chest', lines('chest'))
     await card(ids.money); await page.waitForTimeout(1500)
@@ -120,12 +120,12 @@ try {
     await card(ids.chest); await page.waitForTimeout(400); await press(/^OPEN$/)
     say((await state()).chest, `[${name}] pressed beside it: the chest opened`)
     await page.waitForTimeout(2500)
-    await card(ids.chest); await page.waitForTimeout(800); await both('chest-opened')
+    await card(ids.chest); await page.waitForTimeout(800); await both('chest-opened', lines('opened chest', 'OPEN · hidden by'))
     const held = (await state()).held
     await press(/^TAKE ALL$/)
     say((await state()).held === held, `[${name}] TAKE ALL from the next h12: nothing taken`)
     await page.evaluate(() => { window.__shards.getState().selectSecret(null); window.__shards.getState().setNearbyOpen(true) })
-    await page.waitForTimeout(800); await both('nearby')
+    await page.waitForTimeout(800); await both('nearby', lines('nearby key', 'forged by'))
     await page.evaluate(() => { window.__stand(true); window.__shards.getState().setNearbyOpen(false) })
     await card(ids.key); await page.waitForTimeout(500); await press(/^TAKE$/)
     say((await state()).held === held + 1, `[${name}] pressed beside it: the key taken`)

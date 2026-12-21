@@ -70,7 +70,7 @@ import { finderView, readRecord } from '../lib/blueprint/format'
 import type { NostrEvent } from '../lib/events'
 import { BlueprintModel } from './blueprint/BlueprintModel'
 import { Chamfer, THUMB_PX } from './ui/Chamfer'
-import { OrTooFar, TOO_FAR, titleAt } from './ui/TooFar'
+import { OrTooFar, titleAt } from './ui/TooFar'
 import { ItemIcon } from './ItemIcon'
 
 /** Whether this identity holds a copy of this blueprint record, in BLUEPRINTS. */
@@ -110,14 +110,20 @@ export function BlueprintGrid(): JSX.Element {
   return <span className="bp-row__grid chamfer-clip" aria-hidden="true" />
 }
 
-/** A card's words: its title, BLUEPRINT, who made it, and who left it here when that is someone else (DECK-0010 §7.2). */
-export function BlueprintLine({ title, maker, placer }: { title?: string; maker: string; placer?: string | null }): JSX.Element {
+/**
+ * A card's words: its title, BLUEPRINT, who made it, and who left it here when that is someone else (DECK-0010 §7.2).
+ * `from`, beside a TAKE A COPY: why that does not answer from where you are stands in place of who, until it is held.
+ */
+export function BlueprintLine({ title, maker, placer, from }: { title?: string; maker: string; placer?: string | null; from?: TakenFrom & { record: string } }): JSX.Element {
+  const at = useReach(from?.id ?? '', from?.place ?? null)
+  const held = useHoldsCard(from?.record)
   const by = useWho(maker)
   const left = useWho(placer ?? '')
+  const who = <><BlueprintKind />{' · '}by {by}{placer && placer !== maker && <> · left here by {left}</>}</>
   return (
     <span className="item__line">
       {title && <span className="item__name" title={title}>{title}</span>}
-      <span className="item__meta"><BlueprintKind />{' · '}by {by}{placer && placer !== maker && <> · left here by {left}</>}</span>
+      <span className="item__meta">{from && !held ? <OrTooFar at={at} why={(words) => <><BlueprintKind />{' · '}{words}</>}>{who}</OrTooFar> : who}</span>
     </span>
   )
 }
@@ -186,14 +192,15 @@ export function KeyLine({ id, name, author, actionsIn }: { id?: string; name: st
   const held = useInventory((s) => (id ? holdsItem(s.items, id, itemLineage(inner), inner?.pubkey, undefined, inner ? keyItemOf(inner)?.itemPubkey : null) : false))
   const found = useShards((s) => (id ? !!s.discovered[id] || s.mine.some((d) => d.eventId === id && !!d.key && !!d.inner) : false))
   const at = useReach(id ?? '', null)
+  const offerTake = !!id && found && !held
   return (
     <span className="keyline">
       <span className="item__line">
         <span className="item__name" title={name}>{name}</span>
-        <span className="item__meta">forged by {who}{held && <> · <span className="item__held" title="It is in your ITEMS">IN YOUR ITEMS</span></>}</span>
+        <span className="item__meta">{offerTake ? <OrTooFar at={at}>forged by {who}</OrTooFar> : <>forged by {who}</>}{held && <> · <span className="item__held" title="It is in your ITEMS">IN YOUR ITEMS</span></>}</span>
       </span>
       {/* In a DISCOVERED NEARBY row, TAKE is drawn beside VIEW (actionsIn), not beside the name. */}
-      {id && found && !held && (() => {
+      {id && offerTake && (() => {
         const take = <button className="chest__act chest__act--take" onClick={() => takeAndVanish(id, prefersReducedMotion())} disabled={at !== 'here'} title={titleAt(at, 'Put it in your ITEMS')}>TAKE</button>
         return actionsIn !== undefined ? actionsIn && createPortal(take, actionsIn) : take
       })()}
@@ -483,6 +490,9 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const reached = useReach(id, place)
   const at: Reach = handOpened && !owed ? 'here' : reached
   const notOpen = closedHere || locked
+  // Open, with something in it still to take: that answers where the chest is, and the line above the list says so for all of it.
+  useBlueprints((s) => s.cards)
+  const takes = !!shown && takeableOf(shown, items).length > 0
   const acts = (
     <>
       {canClose && (
@@ -506,7 +516,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
           {named && <span className="item__name" title={chest.name}>{chest.name}</span>}
           <span className="item__meta" title={opensWith ? `Opens with ${opensWith}` : 'The hider’s label of what opens it'}>
             {/* What opens it is in hand and only the distance is in the way: the line says that instead. */}
-            {offerOpen && notOpen ? <OrTooFar at={at} far={line(TOO_FAR)}>{line(says)}</OrTooFar> : line(says)}
+            {(offerOpen && notOpen) || takes ? <OrTooFar at={takes ? reached : at} why={line}>{line(says)}</OrTooFar> : line(says)}
           </span>
         </span>
         {actionsIn !== undefined ? actionsIn && createPortal(acts, actionsIn) : !actsBelow && acts}

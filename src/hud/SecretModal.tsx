@@ -127,7 +127,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
           <BlueprintModel view={view} size={CARD_MODEL_PX} label={`${card.title}: ${shown} of ${total} blocks shown, the rest as smoke`} />
         </Chamfer>
       </div>
-      <div className="bp-place__who"><BlueprintLine maker={card.record.pubkey} placer={placer} /></div>
+      <div className="bp-place__who"><BlueprintLine maker={card.record.pubkey} placer={placer} from={{ id: item.key, place: item, record: card.record.id }} /></div>
       <dl className="secret__facts bp-place__facts">
         <div><dt>Materials</dt><dd>{materialsWords(shown, total - shown)}</dd></div>
         <div><dt>Construction</dt><dd>{constructionWords(read.sheet.lock, read.sheet.height)}</dd></div>

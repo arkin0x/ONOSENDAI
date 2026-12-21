@@ -61,11 +61,11 @@ import { takeAndVanish } from '../../store/useOpenCeremony'
 import { openedByHand, resetOpenedChests } from '../../store/useOpenedChests'
 import { closedByMe, resetClosedDoors } from '../../store/closedDoors'
 import { useShards, type MyDeployment } from '../../store/useShards'
-import { ChestBlock, ChestContents, KeyLine, TakeCopy, openChestHere, takeContents } from '../ItemRows'
+import { BlueprintLine, ChestBlock, ChestContents, KeyLine, TakeCopy, openChestHere, takeContents } from '../ItemRows'
 import { EventData } from '../EventData'
 import { LootDetail } from '../LootDetail'
 import { SecretModal } from '../SecretModal'
-import { TOO_FAR } from '../ui/TooFar'
+import { FINDING_YOU, TOO_FAR } from '../ui/TooFar'
 
 const hider = generateSecretKey()
 const T = 1_800_000_000
@@ -478,7 +478,7 @@ describe('the line of a chest you could open', () => {
     return { shown: textOf(parts.find((h) => !h.props['data-off']) ?? whole), laid: parts.map(textOf) }
   }
 
-  it('says it is too far instead of what it requires, both laid out so nothing moves; and only when the key is held and the place known', async () => {
+  it('says it is too far instead of what it requires, all laid out so nothing moves; only when the key is held; and that it is finding you while your chain is read', async () => {
     const c = chestOf(lock, [note('in')])
     S().addDiscovered([c])
     stand(NEXT)
@@ -493,7 +493,90 @@ describe('the line of a chest you could open', () => {
     expect(here.laid).toEqual(away.laid)
     stand(NEXT)
     reading(true)
-    expect((await line(c)).shown).toMatch(/^REQUIRES/)
+    const wait = await line(c)
+    expect(wait.shown).toMatch(/^Finding you · hidden by /)
+    expect(wait.laid).toEqual(away.laid)
+  })
+})
+
+describe('the reason a TAKE does not answer, where a phone can read it', () => {
+  const lock = forgeKey('Brass Key')
+  /** What the row's line shows, in each state: here, away, and while your chain is read. */
+  async function says(el: JSX.Element): Promise<string[]> {
+    const out: string[] = []
+    let laid: string[] | null = null
+    for (const go of [() => stand(HERE), () => stand(NEXT), () => reading(true)]) {
+      go()
+      const m = await mount(el)
+      const parts = m.all().filter((h) => h.type === 'span' && 'data-off' in h.props)
+      out.push(...parts.filter((h) => !h.props['data-off']).map(textOf))
+      laid ??= parts.map(textOf)
+      expect(parts.map(textOf)).toEqual(laid)
+      await m.unmount()
+      reading(false)
+    }
+    return out
+  }
+
+  it('a key: in place of who forged it, and only while it is there to take', async () => {
+    const k = forgeKey('Wind Key')
+    const e = keyEvent(k)
+    S().addDiscovered([find(e, { type: 'key', key: k })])
+    const row = <KeyLine id={e.id} name="Wind Key" author={e.pubkey} />
+    expect(await says(row)).toEqual([expect.stringMatching(/^forged by /), TOO_FAR, FINDING_YOU])
+    stand(HERE)
+    S().takeFound([e.id])
+    expect(await says(row)).toEqual([])
+  })
+
+  it('a blueprint card: in place of who made it, until it is held', async () => {
+    const record = hat()
+    const from = { id: 'x', place: { at: AT, plane: PLANE }, record: record.id }
+    const row = <BlueprintLine title="Hat" maker={record.pubkey} from={from} />
+    expect(await says(row)).toEqual([expect.stringMatching(/^BLUEPRINT · by /), `BLUEPRINT · ${TOO_FAR}`, `BLUEPRINT · ${FINDING_YOU}`])
+    stand(HERE)
+    useBlueprints.getState().addFound(record, undefined, from)
+    expect(await says(row)).toEqual([])
+  })
+
+  it('what is in an open chest: once, in the chest\'s line above the list, until nothing is left to take', async () => {
+    const c = chestOf(lock, [note('one'), note('two')])
+    S().addDiscovered([c])
+    const inside = (await open(c, lock))!
+    const row = <ChestBlock id={c.eventId} chest={c.chest!} author={c.author} verified place={placeOf(c)} />
+    expect(await says(row)).toEqual([expect.stringMatching(/^OPEN · hidden by /), expect.stringMatching(/^Too far away · hidden by /), expect.stringMatching(/^Finding you · hidden by /)])
+    stand(HERE)
+    takeContents(inside, { chestId: c.eventId, chestName: '' }, placeOf(c))
+    expect(await says(row)).toEqual([])
+  })
+})
+
+describe('a device with no saved chain, its chain coming from the relays', () => {
+  const at = { at: AT, plane: PLANE }
+  it('is finding you through the first look and a long catch-up, not standing you at your spawn; then you are known, through every recheck', () => {
+    stand(NEXT)
+    const pubkey = me()
+    const catching = { pubkey, got: 200, total: 9000, stuck: false, headId: null }
+    useCyberspace.setState({ events: [], chainSync: { pubkey, status: 'checking' } })
+    expect(reach('x', at)).toBe('reading')
+    // The first look ran out of time; its pages go on coming.
+    useCyberspace.setState({ chainSync: { pubkey, status: 'unreachable' }, chainCatchUp: catching })
+    expect(reach('x', at)).toBe('reading')
+    // Retries bring nothing: there is no telling, and nothing is refused.
+    useCyberspace.setState({ chainCatchUp: { ...catching, stuck: true } })
+    expect(reach('x', at)).toBe('here')
+    // No chain on the relays either: your spawn, and a recheck (selfCheck alone) changes nothing.
+    useCyberspace.setState({ chainCatchUp: null, chainSync: { pubkey, status: 'done' } })
+    for (const status of ['none', 'checking'] as const) {
+      useCyberspace.setState({ selfCheck: { pubkey, status } })
+      expect(reach('x', at)).toBe('away')
+    }
+  })
+
+  it('another identity\'s look says nothing of yours', () => {
+    stand(NEXT)
+    useCyberspace.setState({ events: [], chainSync: { pubkey: 'ab'.repeat(32), status: 'checking' } })
+    expect(reach('x', at)).toBe('away')
   })
 })
 

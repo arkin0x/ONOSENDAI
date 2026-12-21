@@ -281,7 +281,7 @@ export function BlueprintRow({ item, onView }: { item: NearbyItem; onView: (item
     <li className="secrets__row nearby__row bp-row">
       <BlueprintThumb record={card.record} />
       <div className="nearby__body">
-        <BlueprintLine title={card.title} maker={card.record.pubkey} placer={item.author} />
+        <BlueprintLine title={card.title} maker={card.record.pubkey} placer={item.author} from={{ id: item.key, place: item, record: card.record.id }} />
         {when && <span className="nearby__meta"><span className="nearby__when" title={item.createdAt ? formatAgo(item.createdAt) : undefined}>{when}</span></span>}
         <WhichWay item={item} />
       </div>

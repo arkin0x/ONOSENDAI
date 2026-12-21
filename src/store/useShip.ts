@@ -1,0 +1,297 @@
+/**
+ * useShip.ts - sitting in a ship and its throttle (owner, 2026-12-21:
+ * "getting in and out of a ship will be a simple tapping the hotbar slot for
+ * where that ship is equipped ... the ship exposes a new throttle UI ...
+ * the listed throttle continue moving you at that speed without any input").
+ *
+ * A ship is WALK with a throttle (RULED 2026-12-21: "exactly the same as walk
+ * movement mechanically speaking and protocol wise. just faster with automove
+ * settings"). This store only says what is asked: which ship, which throttle
+ * step, the afterburner, back thrust. lib/ships/drive.ts carries it to fluid
+ * WALK (store/walkFluid.ts), which moves, collides, anchors and publishes
+ * exactly as it does on foot.
+ *
+ * | Asked | What flies |
+ * |---|---|
+ * | a throttle step | forward along the whole look at the step's speed, with nothing held, until the step changes |
+ * | the afterburner held | the kind's top speed while it is held; let go, back to the step it was on |
+ * | back thrust held | backward at the thrusters' speed while held |
+ * | A and D, Space and C, the pad's JUMP and DOWN, the throttle's side push | the side and vertical thrusters, at the thrusters' speed, on top of the cruise |
+ *
+ * GRAVITY is held off while seated and given back on getting out (store/useWalk.ts shipGravityHold): a ship flies as
+ * WALK does with gravity off, held by walls alone, so it neither falls nor is taken by a gravity well.
+ *
+ * THE WAYS OUT. Nobody is left seated without a way out, or cruising unseen:
+ *
+ * | What happens | The ship |
+ * |---|---|
+ * | its slot tapped again (or its number key) | out |
+ * | another slot chosen, its slot emptied or moved off, the ship no longer yours (a grant taken away) | out |
+ * | TERRAIN left, WALK ended, a VIEW, a spectation, history: anything that takes your head or the hotbar away | out |
+ * | a derez or another identity | out |
+ * | the device goes offline | out |
+ * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
+ * | the walk stops (a step that did not land, STOP) or meets a grid line this machine cannot cross | the throttle goes to zero; still seated |
+ * | a reload | not seated: the seat is never saved |
+ */
+
+import { create } from 'zustand'
+import { shipDrive, resetShipDrive } from '../lib/ships/drive'
+import { shipFlight, shipLook } from '../lib/ships/flight'
+import type { ShipKind } from '../lib/ships/shipDef'
+import type { Position } from '../lib/space'
+import { walkFacing } from '../lib/walkEye'
+import { useCyberspace } from './useCyberspace'
+import { shipGravityHold, useWalk } from './useWalk'
+import { shipInHand, useTerrain } from './useTerrain'
+import { fluidMotion } from './walkFluid'
+import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
+import { walkInputOpen } from './walkInput'
+import { BRIEF_TOAST_MS, useToast } from './useToast'
+
+export interface ShipState {
+  /** The ship you sit in, or null. */
+  seated: ShipKind | null
+  /** The throttle's step: an index into the kind's steps, 0 stationary. */
+  step: number
+  /** The afterburner held. */
+  burn: boolean
+  /** Back thrust held. */
+  reverse: boolean
+}
+
+export const useShip = create<ShipState>(() => ({ seated: null, step: 0, burn: false, reverse: false }))
+
+/** GRAVITY as it was when you sat down (or as switched since): given back on getting out. */
+let gravityWas = false
+
+/** GRAVITY as you chose it: the walk's own, or in a ship (where it is held off) the choice kept for getting out. */
+export function gravityChoice(): boolean {
+  return useShip.getState().seated ? gravityWas : useWalk.getState().gravity
+}
+
+/** What the store asks, written to the drive. */
+function apply(): void {
+  const s = useShip.getState()
+  const k = s.seated
+  if (!k) return
+  shipDrive.cruise = s.reverse ? -k.thrust : s.burn ? k.burn : k.steps[s.step] ?? 0
+  shipDrive.thrust = k.thrust
+  shipDrive.accel = k.accel
+  shipDrive.decel = k.decel
+}
+
+/**
+ * Whether the step from `from` to `to` crosses a grid line WALK cannot cross on this machine: WALK would stop there
+ * (store/useCyberspace.ts walkCrosses, the commit's own planner), so the ship holds before it.
+ */
+export function shipLineHolds(from: Position, to: Position): boolean {
+  return !useCyberspace.getState().walkCrosses(from, to)
+}
+
+/** Whether a ship can be sat in now: TERRAIN open, walking, at your own head. */
+export function canSit(): boolean {
+  const cs = useCyberspace.getState()
+  return useTerrain.getState().active && cs.walking && cs.atHead()
+}
+
+/** Sit in the ship `kind` (the one in the chosen slot). True when seated. */
+export function enterShip(kind: ShipKind): boolean {
+  if (useShip.getState().seated) exitShip()
+  if (!canSit() || shipInHand()?.id !== kind.id) return false
+  // Nothing held on foot is flown on: a W still down would otherwise be read as a push.
+  holdReleaseAll()
+  gravityWas = useWalk.getState().gravity
+  shipGravityHold(true)
+  resetShipDrive()
+  shipDrive.seated = true
+  useShip.setState({ seated: kind, step: 0, burn: false, reverse: false })
+  apply()
+  last.at = null
+  last.valid = false
+  writeFlight(0)
+  try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
+  startFrames()
+  return true
+}
+
+/** Get out. The walk goes on from where you are, on foot: what it owes lands as any walk's does. */
+export function exitShip(): void {
+  const kind = useShip.getState().seated
+  if (!kind) return
+  resetShipDrive()
+  useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
+  shipGravityHold(false, gravityWas)
+  stopFrames()
+  writeFlight(0)
+  try { shipLook(kind.id).sound?.exit() } catch { /* nothing to do */ }
+}
+
+/** The ship in the chosen slot: out if you sit in it, else in. What a tap on its slot does (terrain/Hotbar.tsx tapSlot). */
+export function toggleShip(): void {
+  const kind = shipInHand()
+  const seated = useShip.getState().seated
+  if (seated && (!kind || kind.id === seated.id)) { exitShip(); return }
+  if (kind) enterShip(kind)
+}
+
+/** The throttle to step `n` (kept inside the kind's steps). The afterburner and back thrust are let go. */
+export function setThrottle(n: number): void {
+  const s = useShip.getState()
+  if (!s.seated) return
+  const step = Math.max(0, Math.min(s.seated.steps.length - 1, Math.round(n)))
+  if (step === s.step && !s.burn && !s.reverse) return
+  useShip.setState({ step, burn: false, reverse: false })
+  apply()
+}
+
+/** One step up or down. */
+export function stepThrottle(by: 1 | -1): void {
+  const s = useShip.getState()
+  if (s.seated) setThrottle(s.step + by)
+}
+
+/** The afterburner held or let go: let go, the throttle is the step it was on. */
+export function holdBurn(on: boolean): void {
+  const s = useShip.getState()
+  if (!s.seated || s.burn === on) return
+  useShip.setState({ burn: on, reverse: on ? false : s.reverse })
+  apply()
+}
+
+/** Back thrust held or let go. */
+export function holdReverse(on: boolean): void {
+  const s = useShip.getState()
+  if (!s.seated || s.reverse === on) return
+  useShip.setState({ reverse: on, burn: on ? false : s.burn })
+  apply()
+}
+
+/** The throttle's side push, -1 (left) to 1 (right): a phone's thumb. */
+export function pushSide(x: number): void {
+  shipDrive.side = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
+}
+
+/** All stop: the throttle to zero, everything held let go. Still seated. */
+export function allStop(): void {
+  const s = useShip.getState()
+  if (!s.seated) return
+  shipDrive.side = 0
+  if (s.step !== 0 || s.burn || s.reverse) { useShip.setState({ step: 0, burn: false, reverse: false }); apply() }
+}
+
+/** What a ship that met a grid line it cannot cross says (the toast's second line). */
+export const SHIP_LINE_MESSAGE = 'A grid line this device cannot cross. HOP takes you over it.'
+
+// The drive's questions and news, answered here (lib/ships/drive.ts imports nothing).
+shipDrive.wall = (from, to) => shipLineHolds(from, to)
+shipDrive.onStop = () => allStop()
+shipDrive.onWall = () => {
+  const moving = useShip.getState().step !== 0 || useShip.getState().burn || useShip.getState().reverse
+  allStop()
+  if (moving) useToast.getState().show({ label: 'SHIP STOPPED', meta: SHIP_LINE_MESSAGE, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
+}
+shipDrive.onGravity = (on) => {
+  gravityWas = on
+  useToast.getState().show({ label: 'GRAVITY', meta: on ? 'ON WHEN YOU GET OUT' : 'OFF', mark: 'walk', ms: BRIEF_TOAST_MS })
+}
+
+// ---------------------------------------------------------------------------
+// The flight as LOOK reads it (lib/ships/flight.ts), written every frame while seated.
+
+const last = { at: null as number | null, valid: false, pitch: 0, fx: 0, fy: 0, fz: 0, rx: 0, ry: 0, rz: 0 }
+let frame: number | null = null
+
+/** One frame: the flight state, the sound, and the throttle let go when WALK's input closes. */
+export function tickShip(now: number = performance.now()): void {
+  const s = useShip.getState()
+  if (!s.seated) return
+  const dt = last.at === null ? 0 : Math.min(0.25, Math.max(0, (now - last.at) / 1000))
+  last.at = now
+  // A modal or the menu up: nothing flies under it, and nothing flies on when it closes.
+  if (!walkInputOpen()) allStop()
+  writeFlight(dt)
+  try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
+}
+
+function writeFlight(dt: number): void {
+  const s = useShip.getState()
+  const k = s.seated
+  const f = shipFlight
+  if (!k) {
+    f.seated = false; f.kind = ''; f.step = 0; f.speed = 0; f.asked = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    return
+  }
+  const m = fluidMotion()
+  f.seated = true
+  f.kind = k.id
+  f.step = s.step
+  f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
+  f.asked = s.reverse ? 0 : s.burn ? k.burn : k.steps[s.step] ?? 0
+  f.top = k.burn
+  const toward = s.burn ? 1 : 0
+  const ease = k.burnEase > 0 && dt > 0 ? dt / k.burnEase : 1
+  f.burn = toward === 1 ? Math.min(1, f.burn + ease) : Math.max(0, f.burn - ease)
+  f.strafe = Math.max(-1, Math.min(1, heldLevel().strafe + shipDrive.side))
+  f.lift = heldNow().vert
+  f.reverse = s.reverse
+  // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
+  // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
+  const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
+  const fw = walkFacing.forward, rt = walkFacing.right
+  const pitch = walkFacing.valid ? Math.asin(Math.max(-1, Math.min(1, fw[up.axis] * up.dir))) : 0
+  if (dt > 0 && walkFacing.valid && last.valid) {
+    // Right swings toward the old back when turning right: the old forward's share of the new right, negated.
+    const sin = -(rt.x * last.fx + rt.y * last.fy + rt.z * last.fz)
+    const cos = rt.x * last.rx + rt.y * last.ry + rt.z * last.rz
+    f.yawRate = Math.atan2(sin, cos) / dt
+    f.pitchRate = (pitch - last.pitch) / dt
+  } else { f.yawRate = 0; f.pitchRate = 0 }
+  last.valid = walkFacing.valid
+  // The level forward (the nose's pitch taken out), so a pitch alone reads as no yaw.
+  const lv = { x: fw.x, y: fw.y, z: fw.z }
+  lv[up.axis] = 0
+  const ln = Math.hypot(lv.x, lv.y, lv.z) || 1
+  last.fx = lv.x / ln; last.fy = lv.y / ln; last.fz = lv.z / ln
+  last.rx = rt.x; last.ry = rt.y; last.rz = rt.z
+  last.pitch = pitch
+}
+
+function startFrames(): void {
+  if (frame !== null || typeof requestAnimationFrame === 'undefined') return
+  const loop = (): void => {
+    frame = useShip.getState().seated ? requestAnimationFrame(loop) : null
+    tickShip()
+  }
+  frame = requestAnimationFrame(loop)
+}
+
+function stopFrames(): void {
+  if (frame !== null && typeof cancelAnimationFrame !== 'undefined') cancelAnimationFrame(frame)
+  frame = null
+}
+
+// ---------------------------------------------------------------------------
+// The ways out (the table above).
+
+useTerrain.subscribe((t) => {
+  const seated = useShip.getState().seated
+  if (seated && (!t.active || shipInHand(t.inventory)?.id !== seated.id)) exitShip()
+})
+
+useCyberspace.subscribe((s, prev) => {
+  if (!useShip.getState().seated) return
+  if (!s.walking || !s.atHead() || s.identity.pubkey !== prev.identity.pubkey || s.genesisId !== prev.genesisId) exitShip()
+})
+
+/** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */
+export function shipPageAway(): void { allStop() }
+/** The device went offline: out, on foot, where WALK's own offline handling takes over. */
+export function shipOffline(): void { exitShip() }
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('blur', shipPageAway)
+  window.addEventListener('pagehide', shipPageAway)
+  window.addEventListener('offline', shipOffline)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') shipPageAway() })
+}

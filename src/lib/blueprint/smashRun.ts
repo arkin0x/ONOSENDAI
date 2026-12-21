@@ -38,6 +38,7 @@ import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { shipKind } from '../ships/shipDef'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -274,6 +275,14 @@ export function takeToy(rowKey: string): boolean {
     useTerrain.getState().gainPod()
     const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
     useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ship') {
+    // Built once, like the pod: made again while off the bar, it comes back to the bar.
+    const kind = shipKind(toy.prize.ship)
+    if (!kind) { useTerrain.getState().say('This prize could not be read.'); return false }
+    const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
+    useTerrain.getState().gainShip(kind)
+    const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
+    useTerrain.getState().say(had ? `You already have ${kind.name}${slotWord(at)}.` : `${kind.name}${slotWord(at)}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
     // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
     useTerrain.getState().gainAurora()

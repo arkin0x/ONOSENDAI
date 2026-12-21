@@ -362,7 +362,7 @@ export function flushInventorySoon(): void {
 
 /** Only missiles spent (a barrage's): a change that may wait for its batch. */
 const onlyMissileSpend = (d: InventoryDelta): boolean =>
-  !d.compiler && !d.pod && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
+  !d.compiler && !d.pod && !d.tools?.length && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
 
 /** Every store asked for so far has landed (tests, and before a write). */
 export async function inventorySettled(me?: string): Promise<void> {
@@ -422,7 +422,7 @@ function tellMerged(me: string): void {
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number): InventoryLocal {
-  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = delta.compiler || !!delta.pod || !!delta.tools?.length || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
   return { ...l, rec: withDelta(l.rec, l.device, delta, nowS, madeAt ?? nowS), real: l.real + 1, own: l.own + (important ? 1 : 0) }
 }
 
@@ -451,7 +451,7 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory): 
   const delta = deltaOf(prev, next)
   if (emptyDelta(delta)) return next
   const nowS = Math.floor(D.now() / 1000)
-  const important = delta.compiler || !!delta.pod || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
+  const important = delta.compiler || !!delta.pod || !!delta.tools?.length || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_'))
   // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
   // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
   if (onlyMissileSpend(delta) || (!important && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)

@@ -70,11 +70,13 @@ import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
+import { shipGranted } from '../lib/ships/shipGrant'
+import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
 import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -264,6 +266,8 @@ export interface TerrainState {
   gainCharges: (n: number) => void
   /** The swarm pod is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
   gainPod: () => void
+  /** A ship of this kind is yours (made from its recipe: lib/blueprint/smash.ts): built once; made again while off the bar, it comes back to the first empty slot. */
+  gainShip: (kind: ShipKind) => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
   /** `n` more missiles (a compile of their recipe gives 10): a count shown on the pod's slot. */
@@ -357,6 +361,23 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
   return out
 }
 
+/**
+ * Every kind of ship to fly on a preview build (lib/ships/shipGrant.ts): granted while the grant is on, taken away
+ * where it is off (production always). A ship made from its recipe is never touched.
+ */
+export function grantedShips(inv: Inventory): Inventory {
+  if (!shipGranted()) return withoutGrantedShips(inv)
+  let out = inv
+  for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
+  return out
+}
+
+/** The kind of ship in the chosen slot, when you own it; else null (store/useShip.ts sits in it). */
+export function shipInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'ships'> = useTerrain.getState().inventory): ShipKind | null {
+  const k = shipByItem(inv.hotbar[inv.slot] ?? 0)
+  return k && ownsShip(inv, k.id) ? k : null
+}
+
 /** Whether the swarm pod is the chosen slot: SMASH reads LAUNCH (store/useSwarm.ts). */
 export function podInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'pod'> = useTerrain.getState().inventory): boolean {
   return isPod(inv.hotbar[inv.slot]) && ownsPod(inv)
@@ -381,7 +402,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
-  if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
+  if (isCompiler(id) || isQuarry(id) || isPod(id) || isShip(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -854,9 +875,9 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     }
     // PLACE with the Compiler in hand places the first block you carry, its slot chosen, rather than a word about
     // choosing one (owner, 2026-12-05: no line explaining a dead end a button can fix).
-    if (isCompiler(id) || isPod(id)) {
+    if (isCompiler(id) || isPod(id) || isShip(id)) {
       // Never Singularity cores: they open the well's card, which only cores chosen in the hand do (DECK-0010 §8.12.3).
-      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
+      const at = inv.hotbar.findIndex((h, i) => i !== inv.slot && !!h && !isCompiler(h) && !isQuarry(h) && !isPod(h) && !isShip(h) && h !== CORE_BLOCK && (inv.counts[h] ?? 0) > 0)
       if (at < 0) { get().say('Nothing to place: mine a block.'); return false }
       inv = { ...inv, slot: at }
       id = inv.hotbar[at]
@@ -1046,6 +1067,15 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const had = inv.pod === 'made' || inv.pod === 'granted'
     let next = withPod(inv, 'made')
     if (had && !next.hotbar.some(isPod)) next = backOnBar(next, POD_ID)
+    if (next !== inv) saveInventory(next)
+  },
+
+  gainShip: (kind) => {
+    const inv = get().inventory
+    const had = ownsShip(inv, kind.id)
+    let next = withShip(inv, kind, 'made')
+    // Made again while off the bar: back on, in the first empty slot (as the pod, above).
+    if (had && !next.hotbar.includes(kind.itemId)) next = backOnBar(next, kind.itemId)
     if (next !== inv) saveInventory(next)
   },
 
@@ -1734,6 +1764,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       else if (!compilerGranted() && inventory.compiler === 'granted') inventory = withoutCompiler(inventory)
       // A preview build's swarm pod and test missiles (lib/swarm/swarmGrant.ts), the same way: never on production.
       inventory = grantedSwarm(inventory, owner)
+      // A preview build's ships to fly (lib/ships/shipGrant.ts), the same way: never on production.
+      inventory = grantedShips(inventory)
       // A preview build's Singularity cores to test gravity wells with (terrainDb.ts withCoreGrant): topped up to 32 on each
       // load, never synced. Production never grants, and takes any away.
       inventory = withCoreGrant(inventory)

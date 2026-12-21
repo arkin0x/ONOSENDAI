@@ -1,0 +1,69 @@
+/**
+ * flight.ts - a ship's flight as LOOK reads it (the contract between the two
+ * builders, onosendai/ships/DESIGN.md): one plain object, written every frame
+ * while you sit in a ship and once more as you get out. The cockpit and the
+ * sound read it in their own frames; nothing here re-renders anything.
+ *
+ * Every speed is gibsons a second. Turn rates are radians a second.
+ */
+
+export interface ShipFlight {
+  /** In the ship now. */
+  seated: boolean
+  /** The ship kind's id (lib/ships/shipDef.ts), '' when not seated. */
+  kind: string
+  /** The throttle's step, 0 stationary. */
+  step: number
+  /** How fast it goes now: the length of its velocity. */
+  speed: number
+  /** How fast it is asked to go forward: the step's speed, or the top speed while the afterburner is held. */
+  asked: number
+  /** The afterburner's top speed. */
+  top: number
+  /** The afterburner, 0 off to 1 fully on, eased. */
+  burn: number
+  /** Turning: positive to the right. */
+  yawRate: number
+  /** Positive nose up. */
+  pitchRate: number
+  /** Side thrust, -1 left to 1 right. */
+  strafe: number
+  /** Vertical thrust, -1 down to 1 up. */
+  lift: number
+  /** Back thrust held. */
+  reverse: boolean
+}
+
+export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false }
+
+/** The sound a kind of ship makes (LOOK's): FLIGHT calls these, never the other way round. */
+export interface ShipSound {
+  /** You sat down. */
+  enter(): void
+  /** Every frame while seated, `dt` seconds since the last. */
+  update(f: ShipFlight, dt: number): void
+  /** You got out. */
+  exit(): void
+  /** TERRAIN is gone: let go of everything. */
+  dispose(): void
+}
+
+/** What LOOK gives a kind of ship: all optional, so a ship flies with none of it (a plain frame, no sound). */
+export interface ShipLook {
+  /** The cockpit, drawn over the scene while seated: reads shipFlight itself. */
+  Cockpit?: () => JSX.Element | null
+  sound?: ShipSound
+  /** The hotbar's picture (an image URL). */
+  icon?: string
+}
+
+const looks = new Map<string, ShipLook>()
+
+/** LOOK's parts for the ship kind `id` (wired in src/lib/ships/looks.ts). */
+export function registerShipLook(id: string, look: ShipLook): void {
+  looks.set(id, { ...(looks.get(id) ?? {}), ...look })
+}
+
+export function shipLook(id: string): ShipLook {
+  return looks.get(id) ?? {}
+}

@@ -188,6 +188,7 @@ import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
 import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
+import { shipDrive } from '../lib/ships/drive'
 
 /**
  * The first count of events ahead (store/walkAhead.ts) at which the LOSING
@@ -421,6 +422,27 @@ export interface WalkState {
   settle: () => void
 }
 
+/**
+ * GRAVITY held off while you sit in a ship (store/useShip.ts), and given back when you get out, without changing what
+ * this device saved (as the tutorial's blocks cards hold it: tutorial/terrainRoute.ts). A ship flies as WALK does
+ * with gravity off: the way you look, held by walls alone. `hold`: off now, a fall or a ride ended where it is, as
+ * the switch ends them. Not `hold`, with `back` true: on again, and a walker in the air falls, as the switch does.
+ */
+export function shipGravityHold(hold: boolean, back = false): void {
+  if (hold) {
+    if (!useWalk.getState().gravity) return
+    useWalk.setState({ gravity: false })
+    if (!useCyberspace.getState().walking) return
+    if (fall) endFall(reachedPoint(fall, nowMs())); else if (ride) endRide(bodyCell(ride))
+    return
+  }
+  if (!back || useWalk.getState().gravity) return
+  useWalk.setState({ gravity: true })
+  if (!useCyberspace.getState().walking) return
+  refreshDown()
+  fallIfAirborne()
+}
+
 /** Why WALK stopped when the plane on screen changed before a step was signed: nothing was sent. */
 export const WALK_AIM_CHANGED_MESSAGE = 'WALK stopped: the plane on screen changed before that step was signed, so it was not sent. Step again to walk on from here.'
 
@@ -444,6 +466,8 @@ export const useWalk = create<WalkState>((set, get) => ({
   from: 'hop',
 
   setGravity: (on) => {
+    // In a ship gravity is held off (shipGravityHold): the switch is kept for when you get out, and nothing falls now.
+    if (shipDrive.seated && shipDrive.onGravity) { saveGravity(on); shipDrive.onGravity(on); return }
     if (get().gravity === on) return
     saveGravity(on)
     set({ gravity: on })
@@ -519,6 +543,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // Whatever is held stops walking too (review of #651): a STOP, or a step
     // that did not land, is never walked on by a held key or pad key.
     holdReleaseAll()
+    // Nor flown on by a ship's throttle (lib/ships/drive.ts): it goes to zero.
+    shipDrive.onStop?.()
     // A fall not yet resolved has made nothing: it goes with the queue. So
     // does a ride: you are back where the chain has you, the boarding spot.
     dropFall()

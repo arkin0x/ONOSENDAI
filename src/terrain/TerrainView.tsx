@@ -80,7 +80,11 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip } from '../lib/terrain/terrainDb'
+import { SHIP_KINDS } from '../lib/ships/shipDef'
+import { ShipFace } from './ShipFace'
+import { ShipCockpit } from './ShipCockpit'
+import { useShip } from '../store/useShip'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -236,6 +240,8 @@ export function terrainWheel(on: EventTarget): () => void {
       if (Math.abs(acc) >= WHEEL_STEP) { useSwarmProfile.getState().choose(acc < 0 ? 'scatter' : 'focus'); acc = 0 }
       return
     }
+    // In a ship the wheel never picks a slot: that would get you out mid flight (store/useShip.ts). Its slot's tap does.
+    if (useShip.getState().seated) { acc = 0; return }
     // The ghost at arm's length showing: the wheel moves it along the look. Air placing switched off (store/airSwitch.ts,
     // ghost 'hidden'), it never touches the distance: it picks slots, as it does when the look meets a block.
     const air = useAirPlace.getState()
@@ -375,7 +381,8 @@ function BagResources(): JSX.Element {
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
-  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0
+  const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
+  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
   return (
     <>
       {tools && (
@@ -403,6 +410,13 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
             )}
+            {ships.map((k) => (
+              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} aria-label={`${k.name}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><ShipFace id={k.itemId} size={40} /></Chamfer>
+                <span className="terrain-kind__name">{k.name.replace(/^The /, '')}</span>
+                <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
+              </button>
+            ))}
             {auroraHeld > 0 && (
               <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
@@ -699,7 +713,10 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const [ownsGenesis, setOwnsGenesis] = useState(ownsNow)
   useEffect(() => { if (ownsNow) setOwnsGenesis(true) }, [ownsNow])
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  // A ship in the chosen slot holds nothing in the hand; seated, its cockpit is drawn over the scene (ShipCockpit.tsx).
+  const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
+  const seated = useShip((s) => s.seated !== null)
+  return active ? <>{seated && <ShipCockpit />}{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1252,7 +1269,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); tapSlot(slot); return }
+    if (slot !== null) { take(); tapSlot(slot, false, e.repeat); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.

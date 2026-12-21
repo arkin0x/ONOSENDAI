@@ -46,6 +46,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
+import { SHIP_KINDS, type ShipKind } from '../ships/shipDef'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -231,8 +232,28 @@ export const AURORA_GIFT: GameGift = {
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
+/** A ship's card pictures: its recipe as built, until LOOK's model is its prize (lib/ships/shipToy.ts). */
+async function drawShip(kind: ShipKind): Promise<Pictures> {
+  try {
+    const [{ shipToyGeometry }, { geometryImages }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews')])
+    return geometryImages(shipToyGeometry(kind), 'render', ['iso', 'z', 'y', 'x'])
+  } catch { return {} }
+}
+
+/**
+ * A ship's blueprint (owner, 2026-12-21; lib/ships/shipDef.ts): one per kind, shown once you hold one of the kind's
+ * unlock blocks (the Skiff's: a Singularity core, its crown block, as the Swarm Pod's is its Chronite).
+ */
+export const shipGift = (kind: ShipKind): GameGift => ({
+  cardId: kind.cardId, title: kind.name, text: `${kind.name}: a ship you fly. Tap its slot to get in, and again to get out.`,
+  recipe: kind.recipe, keyHex: kind.keyHex, lookup: kind.lookup, prize: { type: 'tool', tool: 'ship', ship: kind.id },
+  types: kind.unlock, found: `You found the ${kind.name.replace(/^The /, '')} blueprint`, lookAt: 1_795_000_007,
+  draw: () => drawShip(kind),
+})
+export const SHIP_GIFTS: readonly GameGift[] = SHIP_KINDS.map(shipGift)
+
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT, ...SHIP_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

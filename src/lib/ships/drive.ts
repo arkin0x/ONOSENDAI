@@ -1,0 +1,57 @@
+/**
+ * drive.ts - the seam between a ship and fluid WALK (owner, RULED 2026-12-21:
+ * "ship movement should be exactly the same as walk movement mechanically
+ * speaking and protocol wise. just faster with automove settings").
+ *
+ * A ship moves nothing itself. Seated, it tells fluid WALK (store/walkFluid.ts)
+ * what to hold and how fast, and the walk does the rest as it always does:
+ * the smooth position, the walls, the crossings, the open segment, the
+ * anchors, the proofs. This file is that message, with no imports, so the
+ * walk's modules can read it without loading the ship's.
+ *
+ * | Field | Read by | What it changes while `seated` |
+ * |---|---|---|
+ * | cruise, burn | walkFluid wishNow | forward along the whole look at this many gibsons a second, with nothing held |
+ * | thrust | walkFluid wishNow | the side and vertical thrusters' speed: WALK's own strafe and JUMP / DOWN holds, and the throttle's side push |
+ * | side | walkFluid wishNow | the throttle's side push, -1 to 1 (a phone's thumb) |
+ * | accel, decel | walkFluid substep | how fast the speed picks up and drops, gibsons a second per second |
+ * | seated | fluidSwitch fluidOn | the walk is fluid, whatever the Settings switch says (a ship has no step WALK) |
+ * | wall | walkFluid substep | a grid line this machine cannot cross: met as a wall, before the step is taken |
+ * | onStop | useWalk stop | the walk stopped (a step that did not land, STOP): the throttle goes to zero |
+ *
+ * Not seated, nothing here is read and WALK is exactly what it was.
+ */
+
+export interface DrivePoint { x: bigint; y: bigint; z: bigint }
+
+export const shipDrive = {
+  /** In a ship now. */
+  seated: false,
+  /** Forward speed asked, gibsons a second: the throttle step's, the afterburner's top while held, negative for back thrust. */
+  cruise: 0,
+  /** The side and vertical thrusters' speed, gibsons a second. */
+  thrust: 0,
+  /** The throttle's own side push, -1 (left) to 1 (right). */
+  side: 0,
+  /** Gibsons a second per second. */
+  accel: 0,
+  decel: 0,
+  /** Whether the one-gibson step from `from` to `to` crosses a line this machine cannot cross (store/useShip.ts). */
+  wall: null as ((from: DrivePoint, to: DrivePoint) => boolean) | null,
+  /** A step met such a line. */
+  onWall: null as (() => void) | null,
+  /** The walk stopped. */
+  onStop: null as (() => void) | null,
+  /** GRAVITY switched while seated (it is held off in a ship): the choice to go back to on getting out. */
+  onGravity: null as ((on: boolean) => void) | null,
+}
+
+/** Everything back to "no ship": for getting out, and for tests. */
+export function resetShipDrive(): void {
+  shipDrive.seated = false
+  shipDrive.cruise = 0
+  shipDrive.thrust = 0
+  shipDrive.side = 0
+  shipDrive.accel = 0
+  shipDrive.decel = 0
+}

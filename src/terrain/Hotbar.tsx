@@ -28,7 +28,9 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import { create } from 'zustand'
 import { ArrowLeftRight, Eraser } from 'lucide-react'
 import { useTerrain } from '../store/useTerrain'
-import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld } from '../lib/terrain/terrainDb'
+import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld } from '../lib/terrain/terrainDb'
+import { shipByItem } from '../lib/ships/shipDef'
+import { toggleShip, useShip } from '../store/useShip'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -73,7 +75,7 @@ export function sayInView(words: string): void {
  * up, a slot holding anything but a shard does nothing, crossed out in its place (owner, 2026-12-11: "id prefer it
  * ignore or cross out non-shards"). The number keys come here too.
  */
-export function tapSlot(i: number, _view = false): void {
+export function tapSlot(i: number, view = false, repeat = false): void {
   if (placingOverBar() && slotOffWhilePlacing(useTerrain.getState().inventory, i)) return
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
@@ -83,6 +85,11 @@ export function tapSlot(i: number, _view = false): void {
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
   useTerrain.getState().selectSlot(i)
+  // A ship's slot (store/useShip.ts; owner, 2026-12-21: "getting in and out of a ship will be a simple tapping the hotbar
+  // slot"): the tap that chooses it sits you in it, and a tap on it while you sit gets you out. Never from VIEW or with
+  // the bag open (the tap picks a slot there), and never a held key's repeats.
+  const t = useTerrain.getState()
+  if (!view && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
 }
 
 /**
@@ -145,14 +152,18 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e
   const flareName = flareBlock !== null ? `${blockName(flareBlock)} Beacon Flare` : ''
-  const label = isCompiler(id) ? `The Compiler, slot ${i + 1}`
+  const ship = shipByItem(id)
+  const seated = useShip((s) => !!ship && s.seated?.id === ship.id)
+  const label = ship ? `${ship.name}, slot ${i + 1}${seated ? ': you are in it' : ''}`
+    : isCompiler(id) ? `The Compiler, slot ${i + 1}`
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+  const title = ship && !offInView ? `${ship.name}: ${seated ? 'tap to get out' : 'tap to get in'} (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : offInView && tool ? `${ship ? ship.name : isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
@@ -179,6 +190,8 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   if (flareBlock !== null) cls.push('terrain-slot--flare')
   if (e) cls.push('terrain-slot--held')
   if (i === inv.slot) cls.push('is-on')
+  if (ship) cls.push('terrain-slot--ship')
+  if (seated) cls.push('is-seated')
   if ((id && !tool && n === 0) || ((isQuarry(id) || isPod(id) || aurora || flareBlock !== null) && left === 0) || thing?.missing) cls.push('is-out')
   if (crossed) cls.push('is-view-off')
   if (menuOpen) cls.push('is-menu')

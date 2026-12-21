@@ -33,7 +33,9 @@ import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
-import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry, isShip, type Inventory } from '../lib/terrain/terrainDb'
+import { shipByItem } from '../lib/ships/shipDef'
+import { ShipFace } from './ShipFace'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
 import { FlareFace } from '../hud/flare/FlareFace'
@@ -125,6 +127,7 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
   if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
+  if (isShip(id)) return <ShipFace id={id} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
@@ -139,6 +142,7 @@ export function slotWords(inv: Inventory, i: number): string {
   if (isCompiler(id)) return 'the Compiler'
   if (isQuarry(id)) return 'the Quarry Charges'
   if (isPod(id)) return 'the Swarm Pod'
+  if (isShip(id)) return shipByItem(id)?.name ?? 'a ship'
   if (isAurora(id)) return 'the Aurora'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'

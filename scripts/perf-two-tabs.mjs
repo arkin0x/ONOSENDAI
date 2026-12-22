@@ -107,6 +107,7 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
   const watch = async (act, ms) => {
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU })
     const js0 = await script()
+    if (process.env.PROFILE) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start') }
     const got = await page.evaluate(async ([act, ms]) => {
       const t = await import('/src/store/useTerrain.ts'), { strike } = await import('/src/lib/blueprint/smashRun.ts'), { useQuarry } = await import('/src/store/useQuarry.ts'), sw = await import('/src/store/useSwarm.ts')
       const { terrainCursor } = await import('/src/lib/terrain/terrainCursor.ts')
@@ -136,6 +137,14 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
       return { cleared: before - count(), floats: blocks(), launched, call: Math.round(call), floated, first: w[0] ?? null, stored, writes: w.length, left: waits(), frames: f.length, middle: Math.round(f[f.length >> 1]), p95: Math.round(f[Math.floor(f.length * 0.95)]), longest: Math.round(f[f.length - 1]), over50: f.filter((x) => x > 50).length, tasks: long.length, longestTask: Math.round(Math.max(0, ...long)), blocked: Math.round(long.reduce((a, b) => a + b, 0)) }
     }, [act, ms])
     got.script = Math.round(await script() - js0)
+    if (process.env.PROFILE) {
+      const { profile: p } = await cdp.send('Profiler.stop'), self = new Map(), by = new Map(p.nodes.map((n) => [n.id, n])), up = new Map(), all = new Map()
+      for (const n of p.nodes) for (const c of n.children ?? []) up.set(c, n.id)
+      const name = (n) => `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').pop().split('?')[0]}:${n.callFrame.lineNumber + 1}`
+      p.samples.forEach((id, i) => { const ms = p.timeDeltas[i] / 1000, n = by.get(id); self.set(name(n), (self.get(name(n)) ?? 0) + ms); const seen = new Set(); for (let x = id; x !== undefined; x = up.get(x)) { const k = name(by.get(x)); if (!seen.has(k)) { seen.add(k); all.set(k, (all.get(k) ?? 0) + ms) } } })
+      const top = (m, n) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => `${Math.round(v)} ${k}`).join('\n  ')
+      console.log(`${kind} ${act} ${CPU}x self\n  ${top(self, 28)}\n total\n  ${top(new Map([...all].filter(([k]) => /chunkStore|useTerrain|terrainDb|useSwarm|useQuarry|terrainShare|layer\.ts/.test(k))), 40)}`)
+    }
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
     return got
   }

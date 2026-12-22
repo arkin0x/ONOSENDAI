@@ -32,7 +32,7 @@ import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import { onSite, type TakenFrom } from './onSite'
 import {
-  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys, addToysNew,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
@@ -79,7 +79,9 @@ interface BlueprintsState {
   /** Prizes won: shown, and on the device. `show` false: on the device only (their owner is not the identity on screen). */
   addToys: (toys: ToyRow[], show?: boolean) => void
   /** Prizes won, on the device at once and not shown yet: addToys shows them, and writes nothing a second time. `after`: not before this (its blocks stored). */
-  keepToys: (toys: ToyRow[], after?: Promise<unknown>) => void
+  keepToys: (toys: ToyRow[], after?: Promise<unknown>) => Promise<boolean>
+  /** Prizes of a smash whose page went before it stored them (lib/blueprint/smashLeft.ts): each stored once, whatever was stored or given already. False when that is not known, or storage failed. */
+  addLeft: (owner: string, toys: ToyRow[]) => Promise<boolean>
   /** Take a waiting prize out of BUILT, here and on this device: true for the one caller, of every tab, that may give it. Then toyGiven, or returnToy. */
   claimToy: (rowKey: string) => Promise<boolean>
   /** A claimed prize is given and what it gave is stored: its row goes. */
@@ -389,6 +391,16 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     // Given while its write waited: it has no row, and gets none.
     const done = after ? after.then(() => { const left = toys.filter((t) => !answered.has(t.rowKey)); return left.length ? storeToys(left) : true }) : storeToys(toys)
     for (const t of toys) keeping.set(t.rowKey, done)
+    return done
+  },
+
+  addLeft: async (owner, toys) => {
+    const noted = toys.map(notedOf)
+    if (noted.includes('unread')) return false
+    const left = toys.filter((t, i) => noted[i] === 'no' && !answered.has(t.rowKey) && !keeping.has(t.rowKey))
+    if (left.length && !await onDb((d) => addToysNew(d, left)).then(() => true, () => false)) return false
+    if (left.length && get().owner === owner) await get().load(owner)
+    return true
   },
 
   addToys: (toys, show = true) => {

@@ -55,6 +55,8 @@ export interface CellEdit {
   allowed?: () => boolean
   /** The group it is one of: one refused refuses all of it, in every chunk. */
   group?: number
+  /** Written in the same step as the change, and only with it: nothing where it was refused. */
+  also?: (meta: IDBObjectStore) => void
 }
 export interface ChunkEdits {
   chunk: string
@@ -147,6 +149,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
       }
       for (const p of plans) {
         for (const r of p.rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
+        list[plans.indexOf(p)].edits.forEach((e, k) => { if (!p.no.has(k)) e.also?.(meta) })
         if (p.rows.length) { wrote.add(p.chunk); meta.put({ key: shareRowKey(owner, p.chunk), value: p.next }) }
         out.refused.set(p.chunk, p.no)
         out.chunks.set(p.chunk, { ops: [...p.log, ...p.rows], stamp: stampOf(p.row), share: p.rows.length ? p.next : p.share })

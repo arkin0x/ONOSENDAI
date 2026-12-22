@@ -59,18 +59,20 @@ const cells = await one.evaluate(async () => {
 console.log('placed', JSON.stringify(cells))
 const two = await open('second')
 await two.waitForTimeout(4000)
+await two.bringToFront()
 const at = Date.now() + 2500
 const strike = (page) => page.evaluate(async ([cell, at]) => {
   const { strike } = await import('/src/lib/blueprint/smashRun.ts'), { useTerrain } = await import('/src/store/useTerrain.ts'), { useBlueprints } = await import('/src/store/useBlueprints.ts')
   const said = [], stop = useTerrain.subscribe((s, p) => { if (s.message !== p.message && s.message) said.push(s.message) })
   await new Promise((r) => setTimeout(r, at - Date.now()))
   await strike(cell, false)
-  await new Promise((r) => setTimeout(r, 500)); stop()
+  stop()
   return { said, prizes: useBlueprints.getState().toys.length }
 }, [cells.cells[0], at])
+const said = two.waitForFunction(() => document.body.innerText.includes('Another tab changed this.'), null, { timeout: 60_000, polling: 100 }).then(() => two.screenshot({ path: `${OUT}/second-390x844.png` }), () => console.log('never drawn'))
 const got = await Promise.all([strike(one), strike(two)])
+await said
 console.log('first', JSON.stringify(got[0]), 'second', JSON.stringify(got[1]))
 await one.bringToFront(); await one.screenshot({ path: `${OUT}/first-390x844.png` })
-await two.bringToFront(); await two.screenshot({ path: `${OUT}/second-390x844.png` })
 await browser.close()
 process.exit(got[0].prizes + got[1].prizes === 1 ? 0 : 1)

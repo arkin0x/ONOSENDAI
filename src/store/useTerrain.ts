@@ -342,7 +342,7 @@ export interface TerrainState {
    * All or nothing: a refusal in plain words when any cell is out of reach or in a chunk you cannot build in, with
    * nothing changed at all, no chunk claimed. `before` runs once nothing refuses, the blocks still there.
    */
-  clear: (cells: ReadonlyArray<readonly [number, number, number]>, before?: () => void) => string | null
+  clear: (cells: ReadonlyArray<readonly [number, number, number]>, before?: () => void, also?: CellEdit['also']) => string | null
   setSheet: (open: boolean) => void
   say: (message: string | null) => void
 }
@@ -1266,7 +1266,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return out
   },
 
-  clear: (cells, before) => {
+  clear: (cells, before, also) => {
     const s = terrainSession
     if (!s) return 'Nothing to clear here.'
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
@@ -1286,7 +1286,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (change) { changes.push(change); noteDug(s.owner, change.chunk) }
     }
     // All of it or none: a group another tab took a block of meanwhile is no longer the group that was struck.
-    const first = recordMany(s, changes, undefined, true)
+    const first = recordMany(s, changes, undefined, true, also)
     if (first) takenFirst.set(cells, first)
     return null
   },
@@ -1575,8 +1575,9 @@ function record(s: TerrainSession, change: Change, bag?: PendingChange['bag']): 
  * #943), and each chunk past FOLD_AT folded once. `bag`: what each did to the
  * bag. Resolves to the places of those another tab had been before (`whole`:
  * all of them, when one was); null where nothing is stored, and none can be.
+ * `also` is written in the same step (chunkStore.ts CellEdit).
  */
-function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: number) => PendingChange['bag'], whole = false): Promise<ReadonlySet<number>> | null {
+function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: number) => PendingChange['bag'], whole = false, also?: CellEdit['also']): Promise<ReadonlySet<number>> | null {
   if (!changes.length) return null
   unsandbox(s, changes)
   const made = new Map<string, PendingChange[]>()
@@ -1604,6 +1605,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
         ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
+        ...(also && i === 0 ? { also } : {}),
         allowed: () => {
           if (p.paid) return false
           const owed = p.bag && p.bag[1] < 0 ? s.debt?.get(id) ?? 0 : 0

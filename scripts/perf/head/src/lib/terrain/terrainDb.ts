@@ -894,6 +894,38 @@ export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops:
   })
 }
 
+/** A smash whose answer is not known yet, written in the same step as its blocks go: a page gone before the prize is stored leaves this, and the next one works the answer out (lib/blueprint/smashLeft.ts). */
+export interface SmashNote {
+  id: string
+  owner: string
+  size: [number, number, number]
+  cells: Uint16Array
+  /** The arrangement's low corner, and where its prize waits: cyberspace gibsons (decimal strings). */
+  lo: { x: string; y: string; z: string }
+  at: { x: string; y: string; z: string; plane: number }
+  made: number
+  /** The returns kept for it (holdReturns), which a prize replaces. */
+  returns?: string
+}
+const smashKey = (owner: string, id: string): string => `${owner}|smash|${id}`
+const smashRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|smash|`, `${owner}|smash|\uffff`)
+export function putSmash(meta: IDBObjectStore, n: SmashNote): void { meta.put({ key: smashKey(n.owner, n.id), value: n }) }
+export function readSmashes(db: IDBDatabase, owner: string): Promise<SmashNote[]> {
+  return inMeta(db, (store) => {
+    const out: SmashNote[] = []
+    const rows = store.getAll(smashRange(owner))
+    rows.onsuccess = () => { for (const r of rows.result as Array<{ value: SmashNote }>) out.push(r.value) }
+    return out
+  })
+}
+/** A smash answered: its note goes, and with `won` the returns kept for it in the same step. */
+export function settleSmash(db: IDBDatabase, n: SmashNote, won: boolean): Promise<void> {
+  return inMeta(db, (store) => {
+    store.delete(smashKey(n.owner, n.id))
+    if (won && n.returns) store.delete(returnsKey(n.owner, n.returns))
+  })
+}
+
 /**
  * Returns kept by `before` or earlier whose answer never came (the page closed first), floated: their drops become
  * rows in the same transaction. `mine` names those this page still works on. Gives the drops floated, and when the
@@ -902,10 +934,16 @@ export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops:
 export function floatOldReturns(db: IDBDatabase, owner: string, before: number, now: number, mine: ReadonlySet<string>): Promise<{ drops: Drop[]; next: number | null }> {
   return inMeta(db, (store) => {
     const out: { drops: Drop[]; next: number | null } = { drops: [], next: null }
+    // Those of a smash still to be answered wait for it.
+    const asked = new Set<string | undefined>()
+    const notes = store.getAll(smashRange(owner))
+    notes.onsuccess = () => { for (const n of notes.result as Array<{ value: SmashNote }>) asked.add(n.value.returns) }
     const rows = store.getAll(returnsRange(owner))
     rows.onsuccess = () => {
       for (const r of rows.result as Array<{ key: string; value?: Partial<ReturnsRow> }>) {
-        if (mine.has(r.key.slice(returnsKey(owner, '').length))) continue
+        const key = r.key.slice(returnsKey(owner, '').length)
+        if (mine.has(key)) continue
+        if (asked.has(key)) { out.next = Math.min(out.next ?? now, now); continue }
         const at = typeof r.value?.at === 'number' ? r.value.at : 0
         if (at > before) { out.next = Math.min(out.next ?? at, at); continue }
         for (const d of tidyDrops(r.value?.drops, now)) { store.put({ key: dropRowKey(owner, d), value: d }); out.drops.push(d) }

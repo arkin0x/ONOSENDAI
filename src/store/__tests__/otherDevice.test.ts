@@ -12,8 +12,8 @@ import { generateSecretKey, nip19 } from 'nostr-tools'
 interface Disk { ls: Map<string, string>; idb: IDBFactory }
 const h = vi.hoisted(() => {
   type Ev = { id: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string; sig: string }
-  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. */
-  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false }
+  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. `full`: this device's storage takes no change of a block, or nothing at all. */
+  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false, full: false as false | 'changes' | 'all', opens: true }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
   page.addEventListener ??= () => {}
@@ -58,6 +58,22 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object>()), MATERIALS_RELEASED: true, materialsOn: () => true, materialsSwitched: () => false }))
 
+vi.mock('../../lib/terrain/chunkStore', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/chunkStore')>()
+  const refuse = (all: boolean): void => { if (h.state.full === 'all' || (h.state.full && !all)) throw new Error('storage is full') }
+  return {
+    ...real,
+    writeEdits: async (...a: Parameters<typeof real.writeEdits>) => { refuse(false); return real.writeEdits(...a) },
+    foldStored: async (...a: Parameters<typeof real.foldStored>) => { refuse(true); return real.foldStored(...a) },
+    mergeRow: async (...a: Parameters<typeof real.mergeRow>) => { refuse(true); return real.mergeRow(...a) },
+  }
+})
+// Storage that opens is waited for however busy this machine is: a slow one has tests of its own.
+vi.mock('../../lib/terrain/terrainDb', async (orig) => {
+  const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
+  return { ...real, openTerrainDb: (ms?: number) => real.openTerrainDb(h.state.opens ? 60_000 : ms) }
+})
+
 const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 const newDisk = (sk = generateSecretKey()): Disk => ({ ls: new Map([['onosendai:nsec', nip19.nsecEncode(sk)]]), idb: new IDBFactory() })
 let shut: (() => Promise<void>) | null = null
@@ -71,6 +87,7 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   h.state.only = only
   h.state.silent = silent
   h.state.ahead = ahead
+  h.state.opens = stored
   // Not `stored`: the terrain database never answers when it is opened, so this visit keeps nothing.
   const never = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => (/terrain/i.test(name) ? {} : t.open(name, v)) : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
   ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: never })
@@ -139,7 +156,7 @@ function cells(app: App): { air: Cell; ground: Cell } {
 }
 const GRIDSTONE = 1, GLOWCORE = 42, GENESIS = 197, HULLPLATE = 64
 let one: Disk, two: Disk
-beforeEach(() => { h.events.length = 0; h.state.unchecked = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
+beforeEach(() => { h.events.length = 0; h.state.unchecked = false; h.state.full = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
 afterEach(async () => { await shut?.(); shut = null })
 
 /** Device one carries 5 of a block and builds with 2: one where air was, one where ground was. */
@@ -708,6 +725,58 @@ it('given on one device, while the other was away and built something else in th
   expect(app.held(GRIDSTONE)).toBe(had + 5)
   expect(app.held(GLOWCORE)).toBeLessThanOrEqual(5)
 }, 180_000)
+
+it('two tabs take the same blocks, one of them more than one at once and refused: the others stand, and are given once', async () => {
+  let app = await boot(one)
+  app.T().carry(GLOWCORE, 5 - app.held(GLOWCORE))
+  const at: Cell[] = []
+  for (let i = 0; i < 3; i++) { const { air } = cells(app); used.add(`${air}`); at.push(air); place(app, air, GLOWCORE) }
+  const a = await boot(two, 60), closeA = shut!
+  shut = null
+  const b = await boot(two, 61)
+  await a.hear(); await b.hear()
+  for (const c of at) { await shows(a, c, GLOWCORE); await shows(b, c, GLOWCORE) }
+  expect(mine(a, at[0])).toBe(true)
+  // A smash there, all or nothing, in the same moment.
+  expect(b.T().clear(at)).toBe(null)
+  for (const x of [a, b]) { await shows(x, at[0], 0); await shows(x, at[1], GLOWCORE); await shows(x, at[2], GLOWCORE) }
+  for (let i = 0; i < 2; i++) { await b.hear(); await b.send(); await a.hear(); await a.send() }
+  for (const x of [a, b]) expect(at.map((c) => x.w.blockCs(...c))).toEqual([0, GLOWCORE, GLOWCORE])
+  await closeA()
+  app = await boot(one, 180)
+  await app.hear()
+  await shows(app, at[0], 0)
+  expect(at.map((c) => mine(app, c))).toEqual([false, true, true])
+  expect(app.held(GLOWCORE)).toBe(5)
+}, 180_000)
+
+describe('storage takes nothing for a while', () => {
+  it.each([['no change of a block', 'changes', false], ['no change of a block, the relay silent', 'changes', true], ['nothing', 'all', false]] as const)('%s: a block mined meanwhile is given once, and gone once it is stored', async (_, full, silent) => {
+    const { air } = await seenOnTwo()
+    let app = await boot(two, 120, null, silent)
+    await shows(app, air, GLOWCORE)
+    if (!silent) await app.hear()
+    const had = app.held(GLOWCORE)
+    h.state.full = full
+    expect(mine(app, air)).toBe(true)
+    for (let i = 0; i < 3; i++) {
+      await app.hear(); await app.send()
+      expect([app.w.blockCs(...air), mine(app, air)]).toEqual([0, false])
+    }
+    // Your other device is told only once it is stored.
+    expect(app.T().waiting).toBeGreaterThan(0)
+    h.state.full = false
+    await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(had + 1), { timeout: 30_000, interval: 200 })
+    await vi.waitFor(async () => { await app.hear(); await app.send(); expect(app.share.useShare.getState().words).toBe('Shared with everyone here.') }, { timeout: 30_000, interval: 500 })
+    expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([0, had + 1])
+    for (const [disk, t] of [[one, 300], [two, 400]] as const) {
+      app = await boot(disk, t)
+      await app.hear()
+      await shows(app, air, 0)
+      expect([mine(app, air), app.held(GLOWCORE)]).toEqual([false, had + 1])
+    }
+  }, 180_000)
+})
 
 it('a charge and missiles over a border between chunks, blocks of both devices: each given once', async () => {
   const border = (app: App): Cell[] => {

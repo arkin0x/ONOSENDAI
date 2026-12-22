@@ -80,7 +80,7 @@ import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
 import { META } from '../lib/terrain/terrainDb'
-import { KNEW_NOT, keptShare, mergeRow, owedList, owedRowKey, shareRowKey, type KeptShare, type Owed, type Taken } from '../lib/terrain/chunkStore'
+import { KNEW_NOT, keptShare, mergeRow, noteEdit, owedList, owedRowKey, shareRowKey, type CellEdit, type KeptShare, type Owed, type Taken } from '../lib/terrain/chunkStore'
 import type { CachedVerdict, ChunkWrite, LayerCacheLike, Verdict } from '../lib/terrain/layerCache'
 import { chunkCacheRecord } from '../lib/terrain/chunkCacheStats'
 import type { NostrEvent } from '../lib/events'
@@ -235,6 +235,8 @@ export interface ShareHost {
   adopt: (owner: string, key: string, cells: ReadonlyMap<number, number>) => Promise<void>
   /** Blocks mined earlier that turned out to be yours (settleOwed), into the bag: kind to count. */
   give?: (owner: string, blocks: ReadonlyMap<number, number>) => void
+  /** The changes in a chunk that storage has not taken yet, in the order they were made. */
+  unstored?: (key: string) => readonly CellEdit[]
   /**
    * Your blocks in a chunk move to another revision's ground, kept on the
    * device: a layer started from your other keys' layers (§5.6) named their
@@ -1271,8 +1273,10 @@ async function letGoNow(s: Session, key: string): Promise<void> {
   const taken = row.taken.filter(([c, v, at]) => said(c) === v || (at > old && said(c) === null))
   const kept = new Map(taken.map(([c, v]) => [c, v]))
   const explicit = new Set(row.explicit)
+  // A change storage has not taken yet is left alone: settled once it has, before the chunk goes out (publishChunk).
+  const open = new Set((host?.unstored?.(key) ?? []).map((e) => e.cell))
   const lastSaid = (c: number): number => theirs.find((l) => l.planes.find((p) => p.plane === s.plane)?.changed.includes(c))?.createdAt ?? 0
-  const say0 = taken.filter(([c, v, at]) => said(c) === v && slot.own![c] === slot.generated![c] && !explicit.has(c) && lastSaid(c) <= at).map(([c]) => c)
+  const say0 = taken.filter(([c, v, at]) => said(c) === v && slot.own![c] === slot.generated![c] && !explicit.has(c) && !open.has(c) && lastSaid(c) <= at).map(([c]) => c)
   const newer = theirs.filter((l) => l.createdAt > row.createdAt)
   const published = row.plaintext ? publishedCells(s, key, slot.generated, slot.revision ?? 2) : null
   const mine = newer.length ? published : null
@@ -1280,7 +1284,7 @@ async function letGoNow(s: Session, key: string): Promise<void> {
   const blocks: LetGo[] = []
   if (mine) for (const l of newer) for (const c of l.planes.find((p) => p.plane === s.plane)?.changed ?? []) {
     const v = said(c), own = slot.own[c]
-    if (v === null || v === own || kept.get(c) === v || (own === slot.generated[c] && !explicit.has(c))) continue
+    if (v === null || v === own || open.has(c) || kept.get(c) === v || (own === slot.generated[c] && !explicit.has(c))) continue
     if (mine.get(c) !== own) continue
     if (own > 0 && !gone.has(c)) blocks.push([c, own, Math.floor(current().now() / 1000), l.id.slice(0, 16)])
     gone.set(c, slot.generated[c])
@@ -1290,7 +1294,7 @@ async function letGoNow(s: Session, key: string): Promise<void> {
   const now = Math.floor(current().now() / 1000)
   for (const l of theirs) for (const c of l.planes.find((p) => p.plane === s.plane)?.changed ?? []) {
     const v = said(c), own = slot.own[c]
-    if (v === null || v <= 0 || v === own || v === slot.generated[c] || gone.has(c) || kept.get(c) === v || knew.get(c) === v) continue
+    if (v === null || v <= 0 || v === own || open.has(c) || v === slot.generated[c] || gone.has(c) || kept.get(c) === v || knew.get(c) === v) continue
     if ((own === slot.generated[c] && !explicit.has(c)) || published?.get(c) === own) continue
     if (own <= 0 || own === slot.generated[c]) { gone.set(c, slot.generated[c]); continue }
     if (knew.has(KNEW_NOT[0])) continue
@@ -1538,6 +1542,14 @@ export interface CellChange {
   ground: number
   /** What another device of yours says of the cell as it is changed (saidByYourOthers): a block, or null where none says anything. */
   theirs?: number | null
+  /** What it took out of the cell (takenBy), as noted with it. */
+  taken?: Taken | null
+}
+
+/** What a change took out of its cell, to be remembered (ShareRow.taken): a block of yours, or one another device of yours says is there. */
+export function takenBy(c: CellChange): Taken | null {
+  const out = c.shownBefore
+  return out > 0 && c.ownAfter !== out && (c.theirs === out || (c.ownBefore === out && out !== c.ground)) ? [c.cell, out, Math.floor(current().now() / 1000)] : null
 }
 
 /** What your other devices say of a chunk's cells at this moment, for the changes about to be made there. */
@@ -1586,7 +1598,6 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
     const uncarried = new Set<number>()
     const taken = new Map(row.taken.map((t) => [t[0], t]))
     const knew = new Map(row.knew)
-    const at = Math.floor(current().now() / 1000)
     let touched = false
     for (const change of changes) {
       if (!change) continue
@@ -1596,19 +1607,16 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
       else set.delete(change.cell)
       if (theirs !== null) knew.set(change.cell, theirs)
       else knew.delete(change.cell)
-      const out = change.shownBefore
-      if (out > 0 && change.ownAfter !== out && (theirs === out || (change.ownBefore === out && out !== change.ground))) taken.set(change.cell, [change.cell, out, at])
+      const took = change.taken === undefined ? takenBy({ ...change, theirs }) : change.taken
+      if (took) taken.set(change.cell, took)
       uncarried.add(change.cell)
     }
     const explicit = touched ? [...set] : row.explicit
     const carried = touched ? row.carried.filter((c) => !uncarried.has(c)) : row.carried
     const next: ShareRow = { ...row, dirty: true, explicit, carried, taken: touched ? [...taken.values()] : row.taken, knew: touched ? [...knew] : row.knew }
-    if (!stored) saveRow(s, key, next)
-    else {
-      // The cells are stored with the changes; what is remembered of them goes in here.
-      if (touched) saveRow(s, key, { ...row, taken: next.taken, knew: next.knew })
-      s.rows.set(key, next)
-    }
+    // Stored with the changes themselves, all of it: a change refused leaves nothing behind.
+    if (stored) s.rows.set(key, next)
+    else saveRow(s, key, next)
     if ((s.waiting.get(key) ?? 0) >= (near() ? BATCH_NEAR : BATCH_ALONE)) void flush('batch', [key])
     else arm(s)
     say(s)
@@ -2083,7 +2091,7 @@ async function hearFirst(s: Session, key: string, base: ChunkBase): Promise<void
 }
 
 /** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. */
-export async function rereadRow(key: string, after?: (explicit: Set<number>) => void): Promise<void> {
+export async function rereadRow(key: string): Promise<void> {
   const s = sessionFor()
   const d = db()
   if (!s || !d || !s.rows.has(key)) return
@@ -2091,10 +2099,10 @@ export async function rereadRow(key: string, after?: (explicit: Set<number>) => 
     const [mine, pub] = await readRow(d, s.owner, key)
     const have = s.rows.get(key)
     if (!have || s.closed) return
-    const explicit = new Set(mine.explicit)
-    after?.(explicit)
+    const now = { explicit: new Set(mine.explicit), carried: new Set(mine.carried), taken: new Map(mine.taken.map((t) => [t[0], t])), knew: new Map(mine.knew) }
+    for (const e of host?.unstored?.(key) ?? []) noteEdit(e, now)
     // Whether it waits stays this tab's own: the tab that changed it shares it.
-    s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...explicit], carried: mine.carried, taken: mine.taken, knew: mine.knew })
+    s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...now.explicit], carried: [...now.carried], taken: [...now.taken.values()], knew: [...now.knew] })
   } catch { /* as this tab has it */ }
 }
 
@@ -2115,6 +2123,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f.slot(key)?.own) { s.waiting.delete(key); return }
   if (await owesIn(s, key)) throw new Held('Sharing again soon.')
   const folded = (await host!.fold(key)) ?? undefined
+  // A change over what another device of yours says, not stored yet: it may still be refused, and your other device would have let go by then.
+  if (host?.unstored?.(key).some((e) => typeof e.noted?.theirs === 'number')) throw new Held('Sharing again soon.')
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0

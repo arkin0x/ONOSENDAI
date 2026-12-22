@@ -94,7 +94,7 @@ import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/ai
 import {
   aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidByYourOthers, shownFromCopy, cellAuthor, othersHomeHere,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -1615,7 +1615,8 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     // What it was, for the layer: setting a cell to its ground over someone else's block is written as a change (DECK-0009 §5.4).
     const notes = noted.get(change.chunk) ?? []
     if (!said.has(change.chunk)) said.set(change.chunk, saidByYourOthers(change.chunk))
-    const note = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell], theirs: said.get(change.chunk)!(change.cell) } : undefined
+    const note: Parameters<typeof noteChange>[1] = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell], theirs: said.get(change.chunk)!(change.cell) } : undefined
+    if (note) note.taken = takenBy(note)
     notes.push(note)
     noted.set(change.chunk, notes)
     if (!knew.has(change.chunk)) knew.set(change.chunk, explicitKnown(change.chunk))
@@ -1627,7 +1628,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       edit: {
         cell: change.cell, id, before: ownBefore, explicit: explicit?.has(change.cell),
         ...(owe ? { owe } : {}),
-        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
+        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note), noted: { theirs: note.theirs ?? null, taken: note.taken ?? null } } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
         ...(also && i === 0 ? { also } : {}),
@@ -2024,9 +2025,7 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
         // Claimed in another tab meanwhile.
         if (kept.claim && !s.surveyedKeys.has(slot.key)) { s.surveyedKeys.add(slot.key); s.revisions.set(slot.key, kept.claim) }
       }
-      await rereadRow(slot.key, (explicit) => {
-        for (const { state, edit } of s.pending.get(slot.key) ?? []) if (state && edit?.explicitAfter) { if (edit.explicitAfter(explicit.has(edit.cell))) explicit.add(edit.cell); else explicit.delete(edit.cell) }
-      })
+      await rereadRow(slot.key)
     }
     // What your published layer names here is read first: the revision it names is the chunk's (§3.10). Changes kept
     // from before wait to be published again only where you are, never round the look centre.
@@ -2607,6 +2606,7 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; return s ? foldKey(s, key, true) : undefined },
   redisplay,
+  unstored: (key) => (terrainSession?.pending.get(key) ?? []).flatMap((p) => (p.state && p.edit ? [p.edit] : [])),
   give: (owner, blocks) => {
     if (terrainSession?.owner !== owner) return
     // As mining carries them (mine): the extension marker is carried as nothing.

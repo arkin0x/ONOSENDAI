@@ -63,12 +63,25 @@ export interface CellEdit {
   explicitAfter?: (was: boolean) => boolean
   /** Owed for what it took, once your other devices were heard (terrainShare.ts settleOwed): written with it. */
   owe?: Owed
+  /** What is remembered of the cell once it is stored, and never without it: what your other devices said of it (null: nothing), and what was taken out of it. */
+  noted?: { theirs: number | null; taken: Taken | null }
   /** Asked as it is written: false refuses it, whatever is stored. */
   allowed?: () => boolean
   /** The group it is one of: one refused refuses all of it, in every chunk. */
   group?: number
   /** Written in the same step as the change, and only with it: nothing where it was refused. */
   also?: (meta: IDBObjectStore) => void
+}
+/** What a stored change does to what is kept of its chunk for sharing: the same over the row in storage and over the one a tab holds. */
+export function noteEdit(e: CellEdit, to: { explicit: Set<number>; carried: Set<number>; taken: Map<number, Taken>; knew: Map<number, number> }): void {
+  if (!e.explicitAfter) return
+  if (e.explicitAfter(to.explicit.has(e.cell))) to.explicit.add(e.cell)
+  else to.explicit.delete(e.cell)
+  to.carried.delete(e.cell)
+  if (!e.noted) return
+  if (e.noted.theirs !== null) to.knew.set(e.cell, e.noted.theirs)
+  else to.knew.delete(e.cell)
+  if (e.noted.taken) to.taken.set(e.cell, e.noted.taken)
 }
 export interface ChunkEdits {
   chunk: string
@@ -131,6 +144,7 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
         const under = ground ? layerCells(row?.layer, revision) : null
         const now = new Map(log.map((o) => [o.cell, o.id]))
         const explicit = new Set(share.explicit), carried = new Set(share.carried)
+        const taken = new Map(share.taken.map((t) => [t[0], t])), knew = new Map(share.knew)
         const no = new Set<number>(), rows: OpRow[] = [], owe: Owed[] = []
         let shared = false
         edits.forEach((e, k) => {
@@ -144,13 +158,11 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
           if (e.owe) owe.push(e.owe)
           if (e.explicitAfter) {
             shared = true
-            if (e.explicitAfter(explicit.has(e.cell))) explicit.add(e.cell)
-            else explicit.delete(e.cell)
-            carried.delete(e.cell)
+            noteEdit(e, { explicit, carried, taken, knew })
           }
           rows.push({ rowKey: '', owner, chunk, seq: 0, cell: e.cell, id: e.id, t })
         })
-        return { chunk, log, row, share, no, rows, owe, next: shared ? { ...share, dirty: true, explicit: [...explicit], carried: [...carried], n: share.n + 1 } : { ...share, n: share.n + 1 } }
+        return { chunk, log, row, share, no, rows, owe, next: shared ? { ...share, dirty: true, explicit: [...explicit], carried: [...carried], taken: [...taken.values()], knew: [...knew], n: share.n + 1 } : { ...share, n: share.n + 1 } }
       }
       const not = new Set<number>()
       let plans = list.map((l, i) => plan(l, i, not))

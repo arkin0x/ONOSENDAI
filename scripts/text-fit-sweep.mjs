@@ -15,7 +15,7 @@
  * Nothing reaches a relay: every request but this machine's is refused and every socket is answered here.
  *
  * Usage: start the dev server, then node scripts/text-fit-sweep.mjs [address] [folder]
- *   SIZE=390x844[,...]  only these sizes    ONLY=bag,menu  only states whose name holds one of these
+ *   SIZE=390x844[,...]  these sizes (any)   ONLY=bag,menu  only states whose name holds one of these
  *   FLAT=1              no scene and no blur: a big window drawn in software waits on them, the words do not
  *   FONT=narrow         the old 0.5 em font, to compare
  */
@@ -29,7 +29,7 @@ const OUT = process.argv[3] ?? 'shots'
 mkdirSync(OUT, { recursive: true })
 const NARROW = process.env.FONT === 'narrow'
 const only = process.env.ONLY?.split(',')
-const SIZES = ['360x740', '390x844', '844x390', '1440x900'].filter((s) => !process.env.SIZE || process.env.SIZE.split(',').includes(s))
+const SIZES = process.env.SIZE?.split(',') ?? ['360x740', '390x844', '844x390', '1440x900']
 
 const { FONTCONFIG_FILE: _drop, ...env } = process.env
 const browser = await chromium.launch({
@@ -143,7 +143,7 @@ async function session(size, mint, warming = false) {
   }, [pk, ns, mint])
   page.setDefaultTimeout(20_000)
   await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 120_000 })
-  await page.waitForSelector(mint ? '.tutorial-modal' : '.terrain-hotbar, .touchops__commit', { timeout: 120_000 }).catch(() => console.log(`${size}: the app did not come up`))
+  await page.waitForSelector(mint ? '.tutorial-modal' : '.terrain-hotbar, .touchops__commit', { state: 'attached', timeout: 120_000 }).catch(() => console.log(`${size}: the app did not come up`))
   if (warming) return { ctx, page }
   if (process.env.FLAT) await page.addStyleTag({ content: '*, *::before, *::after { backdrop-filter: none !important }' })
   await sleep(6000)
@@ -268,6 +268,10 @@ for (const size of SIZES) {
     await state('view', async () => { const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); c.cancel?.(); c.viewHere() })
     await page.keyboard.press('d')
     await state('view-moved', null)
+    // The tutorial's box over VIEW: with the cursor moved (HOP HERE), then with NUDGE's pad open.
+    const box = async (on) => { const t = (await import('/src/store/useTutorial.ts')).useTutorial; t.setState({ active: on, index: t.getState().script.steps.findIndex((s) => s.id === 'survey'), minimized: false, explaining: on, done: false }) }
+    for (const pad of ['', '-nudge']) await state(`view-tutorial${pad}`, box, { arg: true, after: pad ? null : async () => { document.querySelector('.nudgebtn:not(.is-on)')?.click() } })
+    await page.evaluate(box, false).catch(() => {})
     await state('scan', async () => { (await import('/src/store/useScan.ts')).useScan.getState().enter?.() }, { wait: 2500, after: async () => { (await import('/src/store/useScan.ts')).useScan.getState().exit?.() } })
     await page.evaluate(goHop).catch(() => {}); await sleep(600)
     console.log(size, 'seeded:', (await seed(page)).join(', '))
@@ -291,6 +295,9 @@ for (const size of SIZES) {
       return here.key
     }).catch((e) => e.message)))
     await state('main', null, { wait: 2500 })
+    // The tutorial's blocks steps over MAIN and its cross, each with EXPLAIN open too.
+    for (const id of ['survey', 'mine', 'place-blocks']) for (const explaining of [false, true]) await state(`main-tutorial-${id}${explaining ? '-explain' : ''}`, async ([id, explaining]) => { const t = (await import('/src/store/useTutorial.ts')).useTutorial; t.setState({ active: true, index: t.getState().script.steps.findIndex((s) => s.id === id), minimized: false, explaining, done: false }) }, { arg: [id, explaining], wait: 900 })
+    await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.setState({ active: false, explaining: false }) }).catch(() => {})
     await state('main-says', async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().say('No relay answered, so only blueprints on this device were checked. No blueprint matches. The blocks are spent.') }, { wait: 500 })
     await state('main-smash', async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().say(null); (await import('/src/terrain/smashHold.ts')).startSmashHold([0, 0, 0], 600000, false, () => {}) }, { wait: 500, after: async () => { (await import('/src/terrain/smashHold.ts')).cancelSmashHold() } })
     await state('main-shard', async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSlot?.(3) })

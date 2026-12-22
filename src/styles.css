@@ -14618,17 +14618,36 @@ html.tv-broadcast body { overflow: hidden; }
 @media (max-width: 600px) { .straylight-id__key { font-size: 16px; } }
 /* The identity step has the key's warning, the key and its buttons, and nothing in the scene to look at:
    its coach may take a little over half the screen, so SHOW MY KEY and COPY KEY are not below the fold on a phone. */
-/* A phone on its side: a third of the screen is 137px, and the box's own rows left none of it for the step's words
-   (2026-12-22: the title was cut in half and the sentence under it was out of sight on every step). The tag and its two
-   buttons stand beside the words, the progress line lies on the box's top edge, and the words have those rows. */
+/* A phone on its side: a third of the screen is 137px (108px with a browser's bars), and the box's own rows left none
+   of it for the step's words (2026-12-22: the title was cut in half and the sentence under it was out of sight on every
+   step). The tag and its two buttons stand beside the words, the progress line lies on the box's top edge, the rows
+   stand closer, and the words have what that frees: the title and two lines on a screen 310px tall. Never on the cross:
+   the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
+   Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
+   and from 740px wide it leaves MOVE's ring clear as well. */
 @media (orientation: landscape) and (max-height: 520px) {
-  .demo.tutorial:not(.demo--min) { max-height: 48vh; max-height: 48dvh; }
-  .demo.tutorial > .demo__head { position: absolute; top: 10px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo.tutorial {
+    --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
+    --coach-w: min(460px, calc(100vw - var(--coach-r) - 8px), max(400px, calc(100vw - var(--coach-r) - 124px)));
+    left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
+    transform: none;
+    width: var(--coach-w);
+  }
+  /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
+  .app:has(.terraindock--view) .demo.tutorial {
+    --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
+    --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
+    left: var(--coach-l);
+  }
+  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
   .demo.tutorial > .demo__head > .demo__chapter { display: none; }
-  .demo.tutorial > .demo__head > .modal-close { margin-left: 0; }
   .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
   .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
-  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; }
+  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
+  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
@@ -18898,6 +18917,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* A name takes a second line before it is cut. */
 .bp-land__name { max-width: 100%; text-align: center; margin-top: 4px; font-size: 12px; font-weight: 700; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* PLACE and PUT IN A CHEST stand on the tile's foot: beside a name of two lines, a row's buttons keep one height. */
+.bp-land__by:has(+ .bp-land__go) { margin-bottom: auto; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
 .bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
 .bp-land__chest { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 30px; padding: 0 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: rgba(234, 246, 255, 0.86); text-shadow: inherit; background: rgba(2, 10, 24, 0.9); border: 1px solid rgba(120, 200, 255, 0.35); border-radius: 3px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
@@ -18990,10 +19011,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
 .bpt-tile { --c-cut: 8px; display: flex; flex-direction: column; align-items: stretch; padding: 8px 6px 6px; min-width: 0; }
 .bpt-tile.is-on { --c-line: #7cffc4; --c-fill: #082a24; }
-.bpt-tile__hit { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bpt-tile__hit { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
 .bpt-tile__name { max-width: 100%; text-align: center; font-size: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* A fixed height, never a minimum: choosing a tile (Prize, and the two lines of an unpublished one's note) never grows it. */
-.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
+.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; margin-top: auto; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
 .bpt-tile.is-on .bpt-tile__status { color: #7cffc4; letter-spacing: 0.1em; }
 .bpt-tile__line { display: inline-flex; align-items: center; gap: 3px; }
 .bpt-tile__note { display: block; max-width: 100%; font-size: 8px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.8); }

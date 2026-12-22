@@ -16,6 +16,7 @@
  *
  *   node scripts/ship-graphics-cost.mjs http://localhost:5400/ <out dir>      ONLY=ground,over,nebula  SKIFF=full|simple
  */
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -234,7 +235,7 @@ async function open(browser, given = null) {
   page.setDefaultTimeout(180_000)
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.addInitScript(hooks)
-  const sk = given ?? generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  const sk = given ?? new Uint8Array(createHash('sha256').update('far-fade-strip cost').digest()); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   // The resolution stays where a phone starts: the governor hears nothing, from its first frame.
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })

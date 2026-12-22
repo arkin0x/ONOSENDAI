@@ -17274,6 +17274,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   width: 2px;
   background: var(--terrain);
 }
+@media (max-width: 380px) { .crew-group__head { gap: 6px; padding-right: 8px; } }
 .crew-group__title { font-size: 10px; font-weight: 700; letter-spacing: 0.16em; color: var(--terrain); white-space: nowrap; }
 .crew-group__sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #fff; opacity: 0.75; }
 .crew-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

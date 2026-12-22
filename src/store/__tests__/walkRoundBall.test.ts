@@ -1,8 +1,7 @@
 /**
  * walkRoundBall.test.ts - walking all the way round a ball with a gravity well at its middle (DECK-0010 §8.12.7;
- * lib/gravityWell/wellWalk.ts wellStep): the walker never stands still with the key held, is never let go, and stands
- * on the underside without drifting. Before 2026-12-22 one lap in five stopped dead on a steep side: in the corner of
- * a step, the way on is down into the ground and out off the riser behind, and the step never let it leave the riser.
+ * store/walkFluid.ts pushOff): the walker never stands still with the key held, is never let go, and stands on the
+ * underside without drifting. Before 2026-12-22 one lap in five came to a dead stop on a steep side.
  */
 import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'

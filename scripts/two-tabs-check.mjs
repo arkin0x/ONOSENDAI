@@ -45,7 +45,7 @@ const log = (...x) => console.log(`${((Date.now() - T0) / 1000).toFixed(1)}s`, .
 
 // BROWSER=firefox or webkit: the same cases there, but for those that need Chromium to limit the storage.
 const BROWSER = process.env.BROWSER ?? 'chromium'
-const browser = await playwright[BROWSER].launch(BROWSER === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : BROWSER === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true, 'webgl.disabled': false } } : {})
+const browser = await playwright[BROWSER].launch(BROWSER === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : BROWSER === 'firefox' ? { headless: false, env: { ...process.env, DISPLAY: ':99', LIBGL_ALWAYS_SOFTWARE: '1' }, firefoxUserPrefs: { 'webgl.force-enabled': true, 'webgl.disabled': false } } : {})
 console.log(`${BROWSER} ${browser.version()}`)
 const results = []
 const ok = (name, pass, detail = '') => { results.push({ name, pass }); log(`${pass ? 'PASS' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`) }

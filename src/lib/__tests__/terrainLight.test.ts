@@ -215,7 +215,7 @@ describe('determinism', () => {
 
   it('gives the worker answer the page would work out', () => {
     const direct = computeLight(around, null, tables).slice()
-    const { answer } = handleBlocks({ type: 'light', id: 1, around: around.map((b) => (b ? b.slice() : null)), skyTop: null })
+    const { answer } = handleBlocks({ type: 'light', id: 1, around: around.map((b) => (b ? b.slice() : null)), skyTop: null, crafted: false })
     expect(answer.type).toBe('light')
     if (answer.type === 'light') expect(Buffer.from(answer.light).equals(Buffer.from(direct))).toBe(true)
   })

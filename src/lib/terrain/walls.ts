@@ -28,7 +28,7 @@ import { NEIGHBOURS, type ChunkSlot, type TerrainWorld } from './world'
 import { Cells, crafted, fieldSide, PAD } from '../materials/craft/cells'
 import { chunkField, placeOf, slotHasCraft } from '../materials/craft/field'
 import { BOXES_CUBE, cubeAt, planOf, type Plan } from '../materials/craft/limit'
-import { solidBoxes, type SolidBox } from '../materials/craft/solid'
+import { solidBoxes } from '../materials/craft/solid'
 
 /** Whether a cell's block is a wall that fills it. A crafted piece is a shape of its own (craftWallItems). */
 const fills = (id: number): boolean => solid(id) && !crafted(id)

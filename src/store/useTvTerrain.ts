@@ -705,9 +705,9 @@ function looksFor(ring: ReadonlyArray<ChunkBase>, centre: ChunkBase, asOf: (b: C
 /** Ask for a chunk's mesh as of tape time `t`: stacked, bordered, meshed in the worker. `look` is how its crafted pieces are drawn, once it is known to hold any. */
 function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number, look: CraftLook | undefined): string {
   // Crafted pieces' shapes follow the cells round them, so every neighbour counts.
-  const key = look ? `${lightKeyOf(r, a, t)}#${look}` : meshKeyOf(r, a, t)
+  const key = look ? `C#${keyOver(r, a, t, AROUND)}#${look}` : meshKeyOf(r, a, t)
   const now = performance.now()
-  if (meshes.has(key) || (look && key.includes('#?')) || !missed.ready(key, now)) return key
+  if (meshes.has(key) || (look && key.includes('#?#')) || !missed.ready(key, now)) return key
   const had = jobs.get(key)
   if (had) { had.pri = Math.min(had.pri, pri); had.touched = now; return key }
   const base = a.base
@@ -754,14 +754,18 @@ let passTable: Uint8Array | null = null
 
 /** A chunk's light key as of tape time: its own signature, its 26 neighbours' and the chunks over its sky ('?' for one not read). */
 export function lightKeyOf(r: TvTerrainReader, a: ChunkAsOf, t: number): string {
-  const sig = (o: readonly [number, number, number]): string => {
+  return `L#${keyOver(r, a, t, AROUND)}#${keyOver(r, a, t, SKY)}`
+}
+
+/** The signatures as of tape time of the chunks at `offsets` from a chunk, '?' for one not read. */
+function keyOver(r: TvTerrainReader, a: ChunkAsOf, t: number, offsets: ReadonlyArray<readonly [number, number, number]>): string {
+  return offsets.map((o) => {
     const n = step(a.base, o)
     if (!chunkInSpace(n)) return '0'
     const na = r.asOf(n, t)
     if (!na) return '?'
     return na.surveyed || na.cells ? na.signature : '0'
-  }
-  return ['L', ...AROUND.map(sig), ...SKY.map(sig)].join('#')
+  }).join('#')
 }
 
 /** Ask for a chunk's light as of tape time `t`: from its blocks and its 26 neighbours', and the columns above, worked out in the worker. */

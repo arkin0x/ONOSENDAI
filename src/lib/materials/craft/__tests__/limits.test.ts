@@ -33,6 +33,17 @@ const corners = (f: CraftField): number => { const p = buildCraft(f, see); retur
 /** The longest one chunk's shapes may take here, on a busy machine: well under a second on a phone's worker once warm. */
 const MOST_MS = 6000
 
+/** What the facets of a piece enclose, each turned outward: the cells inside, when it is closed. */
+function volume(p: { floats: Float32Array; indices: ArrayLike<number> }): number {
+  const at = (i: number): number[] => [0, 1, 2].map((a) => p.floats[p.indices[i] * FLOATS + a])
+  let six = 0
+  for (let t = 0; t < p.indices.length; t += 3) {
+    const [u, v, w] = [at(t), at(t + 1), at(t + 2)]
+    six += u[0] * (v[1] * w[2] - v[2] * w[1]) + u[1] * (v[2] * w[0] - v[0] * w[2]) + u[2] * (v[0] * w[1] - v[1] * w[0])
+  }
+  return six / 6
+}
+
 describe('one chunk', () => {
   it('a corner is 48 bytes, so the most a chunk can hold is 12.5 MB', () => {
     expect(4 * FLOATS + SIGNED + BYTES).toBe(48)
@@ -77,17 +88,16 @@ describe('one chunk', () => {
     expect((p.solid.bytes.length) / BYTES).toBeLessThanOrEqual(askOf(f, see).plain)
     // Every corner on a cell's own corner, and every facet turned outward: the volume inside comes to the cells it stands for.
     expect(p.solid.floats.filter((_, i) => i % FLOATS < 3).every(Number.isInteger)).toBe(true)
-    const at = (i: number): number[] => [0, 1, 2].map((a) => p.solid.floats[p.solid.indices[i] * FLOATS + a])
-    let six = 0
-    for (let t = 0; t < p.solid.indices.length; t += 3) {
-      const [u, v, w] = [at(t), at(t + 1), at(t + 2)]
-      six += u[0] * (v[1] * w[2] - v[2] * w[1]) + u[1] * (v[2] * w[0] - v[0] * w[2]) + u[2] * (v[0] * w[1] - v[1] * w[0])
-    }
-    let n = 0
-    for (let i = 0; i < f.blocks.length; i++) { const x = i % 48, z = Math.floor(i / 48) % 48, y = Math.floor(i / 2304); if ([x, y, z].every((q) => q >= 8 && q < 40) && f.blocks[i]) n++ }
     // The hangar runs on into the next chunks, whose own cubes close it there.
-    expect(six / 6).toBeGreaterThan(0)
-    expect(n).toBeGreaterThan(1000)
+    expect(volume(p.solid)).toBeGreaterThan(0)
+  })
+
+  it('asked for plain, a lone block of them holds exactly the cells it stands for', () => {
+    const m = new Map<string, number>()
+    for (let x = 3; x < 12; x++) for (let y = 5; y < 11; y++) for (let z = 2; z < 19; z++) m.set(`${x},${y},${z}`, HULL)
+    const [f] = chunksOf(m), p = buildCraft({ ...f, look: 'plain' }, see)
+    if (!p || p === 'blocks') throw new Error('not drawn')
+    expect(volume(p.solid)).toBeCloseTo(9 * 6 * 17, 3)
   })
 
   it('past the limit even plain, its cells are left to the ordinary block mesh', () => {
@@ -104,7 +114,7 @@ describe('the whole view', () => {
   const spent = (m: Map<number, CraftAsk>): number => [...craftLooks(m)].reduce((n, [k, l]) => n + (l === 'blocks' ? 0 : l === 'plain' ? m.get(k)!.plain : m.get(k)!.near), 0)
 
   it('stays under its own limit with every chunk of the field full, the nearest drawn whole', () => {
-    const m = new Map(Array.from({ length: 125 }, (_, k) => [k, ask(k)] as const)), looks = craftLooks(m)
+    const m = new Map(Array.from({ length: 125 }, (_, k) => [k, ask(k, null, 90_000)] as const)), looks = craftLooks(m)
     expect(spent(m)).toBeLessThanOrEqual(CORNERS_VIEW)
     expect(looks.get(0)).toBe('near')
     expect(looks.get(124)).toBe('blocks')

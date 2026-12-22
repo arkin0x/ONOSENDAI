@@ -21,6 +21,7 @@ import type { NostrEvent } from '../../lib/events'
 import { chunkRegionKeyOf } from '../../lib/tv/terrainReader'
 import type { Beat, Shot } from '../../lib/tv/director'
 import { setTvTerrainDeps, startTvTerrain, stopTvTerrain, tvTerrainIdle, tvTerrainTick, useTvTerrain, type TvTerrainFrame } from '../useTvTerrain'
+import { useLayers } from '../useLayers'
 import { handleBlocks, type BlocksRequest } from '../../lib/terrain/blocksJob'
 import { buildCraft } from '../../lib/materials/craft/build'
 import { chunkField, placeOf } from '../../lib/materials/craft/field'
@@ -52,7 +53,8 @@ async function layer(base: ChunkBase, blocks: Uint8Array): Promise<NostrEvent> {
 }
 afterEach(() => { stopTvTerrain(); setTvTerrainDeps(null) })
 
-it('a piece is the game\'s own, lit by a block in a chunk that only touches its own at an edge', async () => {
+it.each([['lit', true], ['not lit, as on the stream', false]])('a piece is the game\'s own, joined to what stands in a chunk that only touches its own at an edge: %s', async (_, lit) => {
+  useLayers.setState({ blockShading: lit })
   const here = own(at(31, 31, 10), STRUT), there = own(at(0, 0, 10), 42)
   const events = [await layer(BASE, here), await layer(EDGE, there), finalizeEvent({ kind: 3333, created_at: 990, tags: [['A', 'hop']], content: '' }, sk) as unknown as NostrEvent]
   setTvTerrainDeps({

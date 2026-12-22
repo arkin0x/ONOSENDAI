@@ -174,7 +174,7 @@ describe('K: TAKE ALL from the keyboard', () => {
     try { refused() } finally { undo() }
     // All clear: now it takes.
     expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(true)
-    expect(useBlueprints.getState().toys).toHaveLength(0)
+    await vi.waitFor(() => expect(useBlueprints.getState().toys).toHaveLength(0))
   })
 })
 

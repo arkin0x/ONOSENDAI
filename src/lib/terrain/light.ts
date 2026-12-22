@@ -45,6 +45,7 @@
 
 import { KINDS } from './blocks'
 import { CHROME, crafted, GLASS, HULL } from '../materials/craft/cells'
+import { materialsOn } from '../materials/released'
 
 /** The full level. */
 export const MAX_LIGHT = 15
@@ -74,8 +75,7 @@ export const EMIT: Readonly<Record<string, { level: number; color: string }>> = 
   Chronite: { level: 14, color: '#ffe08a' },
   'Singularity core': { level: 14, color: '#ffffff' },
   'Genesis shard': { level: 14, color: '#ffc23a' },
-  Lens: { level: 13, color: '#ffb52e' },
-  Thruster: { level: 8, color: '#ff6a1f' },
+  ...(materialsOn() ? { Lens: { level: 13, color: '#ffb52e' }, Thruster: { level: 8, color: '#ff6a1f' } } : {}),
 }
 
 /**

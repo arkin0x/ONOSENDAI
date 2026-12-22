@@ -259,6 +259,9 @@ const unstored = new Map<string, InventoryLocal>()
 const pending = new Map<string, Change[]>()
 /** The stored record with them applied, while it and they are the same. */
 const view = new Map<string, { base: InventoryLocal; n: number; local: InventoryLocal }>()
+/** The text a store has just put down and how many of the waiting changes are in it, until they leave `pending`: a read
+ *  between the two never counts them twice. */
+const landing = new Map<string, { raw: string; n: number }>()
 /** Each identity's stores, one after another. */
 const chains = new Map<string, Promise<unknown>>()
 
@@ -283,7 +286,8 @@ function baseFor(me: string, D: InventoryDeps): InventoryLocal {
 /** This identity's side: the stored record with this tab's changes not stored yet applied. The third argument is kept for callers; nothing is stored by reading. */
 export function localFor(me: string, D: InventoryDeps = deps, _create = true): InventoryLocal {
   const base = baseFor(me, D)
-  const list = pending.get(me)
+  const landed = landing.get(me)
+  const list = pending.get(me)?.slice(landed && landed.raw === stored.get(me)?.raw ? landed.n : 0)
   if (!list?.length) return base
   const v = view.get(me)
   if (v && v.base === base && v.n === list.length) return v.local
@@ -319,10 +323,13 @@ function change(me: string, f: Change, D: InventoryDeps = deps): Promise<void> {
       // A record that does not read is kept aside, never written over.
       if (raw && !read) unread = raw
       const start = read ?? (raw === null ? { ...fallback } : fresh())
-      return JSON.stringify(todo.reduce((l, g) => g(l), start))
+      const next = JSON.stringify(todo.reduce((l, g) => g(l), start))
+      landing.set(me, { raw: next, n: upto })
+      return next
     })
     if (unread) try { D.storage?.setItem(`${recordKey(me)}:unread:${D.now()}`, unread) } catch { /* full */ }
     list.splice(0, upto)
+    landing.delete(me)
     unstored.delete(me)
     view.delete(me)
     flip()
@@ -909,6 +916,7 @@ export function resetInventorySync(): void {
   made = null
   stored.clear()
   unstored.clear()
+  landing.clear()
   pending.clear()
   view.clear()
   chains.clear()

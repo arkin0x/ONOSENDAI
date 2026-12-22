@@ -139,7 +139,7 @@ describe('where it is used', () => {
     expect(relay).not.toMatch(/deferChecks: true[^\n]*late:(?! checkedLate\()/)
     // In askOne, a late event is kept only from the subscription's onevent (after the pool's
     // verifyEvent) or another relay's checked copy (receivedEvent), as an in-time one is: take().
-    expect(relay).toMatch(/const take = \(e: NostrEvent\): void => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(lateOpen\) \{ if \(!events\.has\(e\.id\)\) events\.set\(e\.id, e\); return \}/)
+    expect(relay).toMatch(/const take = \(e: NostrEvent\): void => \{\n(?:\s*\/\/[^\n]*\n)*\s*if \(lateOpen\) \{ if \(!events\.has\(e\.id\)\) \{ events\.set\(e\.id, e\); arrivals\?\.count\(e\) \} return \}/)
     expect(relay.match(/events\.set\(/g)).toHaveLength(2)
     // A list read's `stream` rides along (ReadOptions.stream), and a tape read's `graceMs` stop
     // (relayGrace.test.ts); the checks are still only deferred when asked.

@@ -37,6 +37,8 @@ import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
 import { DROPS_MOST, dropBlocks, salvagedCells } from '../../terrain/quarry'
+import { writeEdits } from '../../terrain/chunkStore'
+import { putBlocks } from '../../../store/__tests__/fixtures/putBlocks'
 import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
 
 let run = 0
@@ -65,16 +67,15 @@ function build(a: Arrangement): Array<[number, number, number]> {
   const room: Array<[number, number, number]> = []
   for (let x = -2; x <= a.size[0] + 1; x++) for (let y = -2; y <= a.size[1] + 1; y++) for (let z = -2; z <= a.size[2] + 1; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
   expect(T().clear(room)).toBeNull()
-  const out: Array<[number, number, number]> = []
+  const out: Array<[number, number, number]> = [], put: Array<[number, number, number, number]> = []
   for (let x = 0; x < a.size[0]; x++) for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) {
     const id = a.cells[cellIndex(a.size, x, y, z)]
     if (!id) continue
-    s.world.setCs(O[0] + x, O[1] + y, O[2] + z, id)
     // Placed by you: in your own layer too, which is what mining it carries.
-    const at = s.world.locate(O[0] + x, O[1] + y, O[2] + z)
-    at.slot!.own![at.cell] = id
+    put.push([O[0] + x, O[1] + y, O[2] + z, id])
     out.push([O[0] + x, O[1] + y, O[2] + z])
   }
+  putBlocks(s, writeEdits, put)
   return out
 }
 

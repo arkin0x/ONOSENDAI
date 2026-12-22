@@ -6,8 +6,7 @@
  * what is stored is read and written in ONE transaction, and what a tab brings is only what it changed.
  *
  * - writeEdits: a change goes in when the cell is still, as stored, what the tab took it for. Changed by another tab
- *   meanwhile, it is refused, and the tab puts its bag right: a block mined in both comes into the bag once, and a
- *   block placed where the other had placed one goes back into it.
+ *   meanwhile, it is refused, and the tab puts its bag right.
  * - foldStored: the log as stored over the layer as stored, whichever tab wrote them.
  * - mergeRow: the share row, only what the tab changed in it.
  *

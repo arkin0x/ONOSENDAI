@@ -1,7 +1,7 @@
 /**
  * twoTabs.test.ts: one device with the app open in two tabs, in the same chunk (lib/terrain/chunkStore.ts). Each tab is
- * the app loaded for itself; they share one storage, one localStorage and one relay. What either builds stays, and
- * nothing is paid twice, whichever writes first, with the note between the tabs or without it, and with storage slow.
+ * the app loaded for itself; they share one storage, one localStorage and one relay. What either builds
+ * stays, whichever writes first, with the note between the tabs or without it, and with storage slow.
  */
 
 import 'fake-indexeddb/auto'
@@ -146,7 +146,7 @@ const emptied = async (t: Tab): Promise<void> => { for (const c of [A, B, C, D])
 beforeEach(() => { h.events.length = 0; h.sent.length = 0 })
 afterEach(async () => { for (const close of open.splice(0)) await close(); globalThis.BroadcastChannel = Channel })
 
-describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])('%s', (_, id) => {
+describe.each([['one kind', 42], ['another kind', 197], ['a third kind', 64]])('%s of block', (_, id) => {
   describe.each([['the note comes', true], ['no note comes', false]])('%s', (__, notes) => {
     /** Two tabs, the first with `n` of it in the bag, and both on the same chunk. */
     async function two(n: number, before?: (t: Tab) => void): Promise<{ disk: Disk; one: Tab; two: Tab }> {
@@ -166,7 +166,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       return [cells.map((c) => t.at(c)), t.held(id)]
     }
 
-    it('placed in one tab stays when the other, opened before, builds elsewhere: both orders', async () => {
+    it('blocks from both tabs stay, in either order', async () => {
       const { disk, one, two: other } = await two(3)
       expect(one.place(A, id)).toBe(true)
       await one.settle()
@@ -176,7 +176,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A, B, C])).toEqual([[id, id, id], 0])
     }, 120_000)
 
-    it('both in the same moment, storage slow', async () => {
+    it('blocks from both tabs stay, in the same moment', async () => {
       const { disk, one, two: other } = await two(2)
       const go = await slowStorage(disk)
       expect(one.place(A, id)).toBe(true)
@@ -185,7 +185,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A, B])).toEqual([[id, id], 0])
     }, 120_000)
 
-    it('mined in both before either knows: in the bag once', async () => {
+    it('both tabs mine one block', async () => {
       const { disk, one, two: other } = await two(1, (t) => { t.place(A, id) })
       const go = await slowStorage(disk)
       expect([one.mine(A), other.mine(A)]).toEqual([true, true])
@@ -193,7 +193,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A])).toEqual([[0], 1])
     }, 120_000)
 
-    it('mined in both, and built with at once in both: one stands', async () => {
+    it('both tabs mine one block and build with it', async () => {
       const { disk, one, two: other } = await two(1, (t) => { t.place(A, id) })
       const go = await slowStorage(disk)
       expect([one.mine(A), other.mine(A), one.place(B, id), other.place(C, id)]).toEqual([true, true, true, true])
@@ -203,7 +203,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(stand[0]).toBe(0)
     }, 120_000)
 
-    it('placed in both in one cell: one stands, the other is back in the bag', async () => {
+    it('both tabs build in one cell', async () => {
       const { disk, one, two: other } = await two(2)
       const go = await slowStorage(disk)
       expect([one.place(A, id), other.place(A, id)]).toEqual([true, true])
@@ -211,7 +211,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A])).toEqual([[id], 1])
     }, 120_000)
 
-    it('a blast in one and mining in the other: carried once', async () => {
+    it('a blast in one, mining in the other', async () => {
       const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
       const go = await slowStorage(disk)
       expect(one.mine(A)).toBe(true)
@@ -223,7 +223,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A, B])).toEqual([[0, 0], 1])
     }, 120_000)
 
-    it.each([['still floating', false], ['picked up already', true]])('its drops, %s: only what the other had not taken', async (_what, picked) => {
+    it.each([['still floating', false], ['picked up already', true]])('the drops of that blast, %s', async (_what, picked) => {
       const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
       const go = await slowStorage(disk)
       expect(one.mine(A)).toBe(true)
@@ -241,7 +241,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A, B])).toEqual([[0, 0], picked ? 2 : 1])
     }, 120_000)
 
-    it('a group struck in both: one of them has it, whole', async () => {
+    it('both tabs strike one group', async () => {
       const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
       const go = await slowStorage(disk)
       const cells: Cell[] = [A, B], again: Cell[] = [A, B]
@@ -252,7 +252,7 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       expect(await after(disk, [A, B])).toEqual([[0, 0], 0])
     }, 120_000)
 
-    it('a block of the group mined in the other tab first: nothing of the group goes', async () => {
+    it('a group in one, mining in the other', async () => {
       const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
       const go = await slowStorage(disk)
       expect(one.mine(A)).toBe(true)

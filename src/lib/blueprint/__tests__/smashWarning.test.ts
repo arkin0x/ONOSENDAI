@@ -5,6 +5,7 @@
  *
  * Every case runs over the game's own list (knownBuilds.ts gameBuilds) and every gift, so a recipe added later is
  * tested here without a line changed, and the last block fails when a recipe is written that the list does not hold.
+ * smashWarningMaterials.test.ts runs all of it again with the materials on, so their recipes are among them.
  */
 
 import 'fake-indexeddb/auto'
@@ -21,7 +22,7 @@ if (typeof localStorage === 'undefined') {
 }
 
 import type { BlueprintCard } from '../blueprintDb'
-import { GAME_GIFTS } from '../gameBlueprint'
+import { gameGifts } from '../gameBlueprint'
 import { GAME_BUILDS, gameBuilds, heldBuildsOf, knownName, toldRecipes, type KnownBuild } from '../knownBuilds'
 import { arrangementFrom, connected } from '../arrangement'
 import { cellAt, recordTemplate, sheetShape, type Arrangement } from '../format'
@@ -37,11 +38,17 @@ import * as keyClient from '../keyClient'
 type B = readonly [number, number, number, number]
 type Read = (x: number, y: number, z: number) => number
 
+/** The names that are said of many, and one of them; every other name is its own word for one. */
+const ONE_OF: Readonly<Record<string, string>> = { Missiles: 'Missile' }
+const oneOf = (name: string): string => { const n = name.replace(/^The /, ''); return ONE_OF[n] ?? n }
+
 /** Every game recipe: the list the preview names builds from, and one flare standing for the flares. */
-const RECIPES: ReadonlyArray<{ name: string; recipe: Arrangement }> = [
-  ...gameBuilds().map((b) => ({ name: b.name, recipe: b.arrangement })),
-  { name: 'The Beacon Flare', recipe: flareRecipeOf(40) },
+const RECIPES: ReadonlyArray<{ name: string; one: string; recipe: Arrangement }> = [
+  ...gameBuilds().map((b) => ({ name: b.name, one: oneOf(b.name), recipe: b.arrangement })),
+  { name: 'The Beacon Flare', one: 'Beacon Flare', recipe: flareRecipeOf(40) },
 ]
+/** Whether a recipe is one kind of block and nothing else (a Strut: three Ferrovein), so any wall of that block has it all over. */
+const plain = (a: Arrangement): boolean => new Set(a.cells.filter((id) => id !== 0)).size === 1
 
 /** A block no game recipe uses anywhere, so putting it in is always wrong. */
 const ODD = 60
@@ -160,8 +167,8 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     }
     // The recipe's own shape, all of one of its blocks: a player's plain build.
     for (const id of new Set(ids)) {
-      const plain = right.map((b) => [b[0], b[1], b[2], id] as const)
-      expect(nearMiss(world(plain).read, [plain[0][0], plain[0][1], plain[0][2]])).toBeNull()
+      const same = right.map((b) => [b[0], b[1], b[2], id] as const)
+      expect(nearMiss(world(same).read, [same[0][0], same[0][1], same[0][2]])).toBeNull()
     }
     expect(box).toBeGreaterThan(0)
   })
@@ -175,8 +182,7 @@ const inARow = (a: Arrangement, n: number, axis = 0): B[] => Array.from({ length
 })).flat()
 
 describe('several of one recipe built touching each other', () => {
-  it.each(RECIPES)('$name: two against each other, any way they touch, are said to be two, from every block', ({ name, recipe }) => {
-    const short = name.replace(/^The /, '').replace(/s$/, '')
+  it.each(RECIPES.filter((r) => !plain(r.recipe)))('$name: two against each other, any way they touch, are said to be two, from every block', ({ one: short, recipe }) => {
     let seen = 0
     for (const axis of [0, 1, 2]) {
       const two = inARow(recipe, 2, axis)
@@ -229,9 +235,9 @@ describe('several of one recipe built touching each other', () => {
 
   it('two different recipes, any two there are: both are named, from every block, in the air and on the ground', () => {
     const touch = (a: ReadonlyArray<B>, b: ReadonlyArray<B>): boolean => a.some((p) => b.some((q) => [0, 1, 2].every((i) => Math.abs(p[i] - q[i]) <= 1)))
-    const short = (name: string): string => name.replace(/^The /, '').replace(/s$/, '')
     let seen = 0
     for (const [i, a] of RECIPES.entries()) for (const b of RECIPES.slice(i + 1)) {
+      if (plain(a.recipe) && plain(b.recipe)) continue
       // Against each other on the first side where the two do touch, either one first.
       const pair = [0, 1, 2].flatMap((axis) => [[a, b], [b, a]].map(([p, q]) => {
         const first = blocksOf(p.recipe)
@@ -242,7 +248,7 @@ describe('several of one recipe built touching each other', () => {
       const both = pair.flat()
       // Every block of a small pair; of a big one, some all over it.
       const hits = both.filter((_, n) => both.length <= 24 || n % Math.ceil(both.length / 12) === 0)
-      const words = new RegExp(`Not air gapped: an? (${short(a.name)} build and an? ${short(b.name)}|${short(b.name)} build and an? ${short(a.name)}) build touching each other`)
+      const words = new RegExp(`Not air gapped: an? (${a.one} build and an? ${b.one}|${b.one} build and an? ${a.one}) build touching each other`)
       const air = hits.map((h) => said(world(both), h)), land = hits.map((h) => said(world(both, floor), h))
       for (const s of [...air, ...land]) {
         expect(s.label, `${a.name} and ${b.name}`).toBe('NOT AIR GAPPED')
@@ -254,6 +260,35 @@ describe('several of one recipe built touching each other', () => {
       expect(land[0].line).toMatch(/touching each other and the ground\.$/)
     }
     expect(seen).toBeGreaterThan(RECIPES.length)
+  })
+
+  it('a wall, a floor, a pillar or a corner of one block is never asked about, though a recipe of that block alone is all over it', () => {
+    for (const { recipe } of RECIPES.filter((r) => plain(r.recipe))) {
+      const id = recipe.cells.find((c) => c !== 0)!, own = blocksOf(recipe)
+      const box = (x: number, y: number, z: number): B[] => Array.from({ length: x * y * z }, (_, i) => [i % x, Math.floor(i / x) % y, Math.floor(i / (x * y)), id] as const)
+      const built = [box(2, 3, 1), box(3, 3, 1), box(8, 3, 1), box(9, 3, 1), box(2, 3, 2), box(4, 2, 1), box(3, 1, 3), box(1, 4, 1), box(1, 5, 1), box(1, 6, 1), box(5, 1, 1), box(1, 3, 1).concat([[1, 0, 0, id]]), box(1, 3, 1).concat([[1, 0, 0, id], [2, 0, 0, id]]), inARow(recipe, 2, 1)]
+      for (const b of built) {
+        expect(b.length).toBeGreaterThan(own.length)
+        for (const w of [world(b), world(b, floor)]) for (const h of b) for (const bare of [false, true]) {
+          const s = said(w, h, [], bare)
+          expect([s.asks, s.line], `${b.length} blocks`).toEqual([null, null])
+          expect(s.label).not.toMatch(/AIR GAPPED|TURNED/)
+        }
+      }
+    }
+  })
+
+  it('a recipe of one block alone counts beside a build that has a pattern, once: two of it there are a wall', () => {
+    for (const r of RECIPES.filter((q) => plain(q.recipe))) {
+      const columns = (n: number): B[] => [...blocksOf(MISSILE_RECIPE), ...inARow(r.recipe, n).map(([x, y, z, id]) => [x + 1, y, z, id] as const)]
+      for (const h of columns(1)) expect(said(world(columns(1)), h).line).toMatch(new RegExp(`(a ${r.one} build and a Missile|a Missile build and a ${r.one}) build touching each other\\.$`))
+      for (const h of columns(2)) expect(said(world(columns(2)), h).line ?? '').not.toMatch(/builds? touching/)
+    }
+  })
+
+  it("says one of each by its own word, whatever letter it ends in", () => {
+    for (const b of gameBuilds()) expect(b.one, b.name).toBe(oneOf(b.name))
+    expect(gameBuilds().filter((b) => /s$/.test(b.name)).map((b) => b.one).sort()).toEqual(gameBuilds().some((b) => b.name === 'Lens') ? ['Lens', 'Missile'] : ['Missile'])
   })
 
   it('a missile column against a Quarry Charge: the whole question and the line after; and two columns with it', () => {
@@ -440,7 +475,7 @@ describe('a recipe added later is covered', () => {
   const covered = (a: Arrangement): boolean => sameArrangement(a, FLARE_RECIPE) || knownName(a) !== null
 
   it("every gift's recipe is in the game's list", () => {
-    for (const g of GAME_GIFTS) expect(covered(g.recipe), g.title).toBe(true)
+    for (const g of gameGifts()) expect(covered(g.recipe), g.title).toBe(true)
   })
 
   it('every recipe written anywhere in src/lib is in it too', async () => {

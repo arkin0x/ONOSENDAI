@@ -10,7 +10,7 @@ import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 const [BASE = 'http://localhost:5173/', OUT = 'shots'] = process.argv.slice(2)
 fs.mkdirSync(OUT, { recursive: true })
-const { things, shots } = JSON.parse(fs.readFileSync(new URL('./made-up-scene.json', import.meta.url)))
+const { shapes, things, shots } = JSON.parse(fs.readFileSync(new URL('./made-up-scene.json', import.meta.url)))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const t0 = Date.now(); const log = (...a) => console.log(String(Math.round((Date.now() - t0) / 1000)).padStart(4), ...a)
 const SIZES = { wide: { width: 1440, height: 900, dsf: 1 }, phone: { width: 390, height: 844, dsf: 1.5 } }
@@ -43,18 +43,24 @@ try {
     }).catch((e) => log('setup', String(e).slice(0, 200)))
     await page.addStyleTag({ content: 'body *{visibility:hidden!important} .scene-view, .scene-view *{visibility:visible!important}' })
     await sleep(3000)
-    for (const { name, from, dir, pin, looks = ['clean'] } of shots) {
-      await page.evaluate(async ({ things, from }) => {
+    for (const { name, from, dir, pin, set, looks = ['clean'] } of shots) {
+      await page.evaluate(async ({ shapes, things: all, set, from }) => {
         const { fromPayload } = await import('/node_modules/sno-core/dist/shards.js')
         const s = window.__store.getState(), p = s.position
         window.__shards.setState({ discovered: [] })
+        // Everything the app draws of its own, seen with no shard about, stays out of the picture: the grid's lines, room boxes, your spawn.
+        const bare = async () => { for (let k = 0; k < 6; k++) { await new Promise((r) => setTimeout(r, 700)); window.__scene.traverse((o) => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite) o.layers.disableAll() }) } }
+        if (!window.__store.getState().walking) (await import('/src/store/padMode.ts')).enterWalk({ noFall: true })
+        await bare()
+        const models = shapes.map((q, i) => fromPayload(q, 'x' + i))
+        const things = all.filter((t) => (t.set ?? null) === set).map((t) => ({ ...t, model: models[t.shape] }))
         window.__n = (window.__n ?? 0) + 1
-        const items = things.map((t, i) => ({ eventId: (0x7000 + window.__n * 1000 + i).toString(16).padStart(64, '0'), bagId: 'made-up', lookupId: 'made-up' + window.__n, author: s.identity.pubkey, at: { x: p.x + BigInt(t.at[0] - from[0]), y: p.y + BigInt(t.at[1] - from[1]), z: p.z + BigInt(t.at[2] - from[2]) }, plane: s.plane, height: t.height, createdAt: 1792700000, type: 'shard', shard: fromPayload(t.payload, 'x' + i) }))
+        const items = things.map((t, i) => ({ eventId: (0x7000 + window.__n * 1000 + i).toString(16).padStart(64, '0'), bagId: 'made-up', lookupId: 'made-up' + window.__n, author: s.identity.pubkey, at: { x: p.x + BigInt(t.at[0] - from[0]), y: p.y + BigInt(t.at[1] - from[1]), z: p.z + BigInt(t.at[2] - from[2]) }, plane: s.plane, height: t.height, createdAt: 1792700000, type: 'shard', shard: t.model }))
         window.__shards.getState().addDiscovered(items)
-      }, { things, from })
+      }, { shapes, things, set: set ?? null, from })
       await page.evaluate(async ({ dir, pin }) => {
         const cam = window.__camera
-        cam.matrixAutoUpdate = true; window.__fogFixed = undefined
+        delete cam.updateMatrixWorld; delete cam.updateWorldMatrix; for (const k of ['x', 'y', 'z']) Object.defineProperty(cam.position, k, { value: 0, writable: true, enumerable: true, configurable: true }); window.__fogFixed = undefined
         const m = await import('/src/store/padMode.ts')
         if (!window.__store.getState().walking) m.enterWalk({ noFall: true })
         if (dir) (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: dir[0], y: dir[1], z: dir[2] })
@@ -67,7 +73,11 @@ try {
         // The walker's own gibson is the render origin, its middle at 0: pin.at is measured from the scene's origin.
         const at = cam.position.clone().set(pin.at[0] - pin.from[0] - 0.5, pin.at[1] - pin.from[1] - 0.5, -(pin.at[2] - pin.from[2] - 0.5))
         const f = pin.ahead, m = cam.matrix.clone().lookAt(g, g.clone().set(f[0], f[1], -f[2]), g.clone().set(0, 1, 0)).setPosition(at)
-        cam.matrixAutoUpdate = false; cam.matrix.copy(m); cam.matrixWorldNeedsUpdate = true; window.__fogFixed = pin.fog
+        const inv = m.clone().invert()
+        // The rig moves the camera every frame; what is drawn is this.
+        cam.updateMatrixWorld = cam.updateWorldMatrix = function () { this.matrixWorld.copy(m); this.matrixWorldInverse.copy(inv) }
+        for (const k of ['x', 'y', 'z']) { const v = at[k]; Object.defineProperty(cam.position, k, { get: () => v, set() {}, enumerable: true, configurable: true }) }
+        window.__fogFixed = pin.fog
       }, { ...pin, from })
       for (const look of looks) {
         await page.evaluate(async (look) => { const L = (await import('/src/store/useLayers.ts')).useLayers; const on = look === 'full'; for (const k of ['dots', 'boxes', 'nebulas', 'sprites', 'hxWalls']) L.getState().setLayer(k, on) }, look)

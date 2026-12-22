@@ -1335,10 +1335,13 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
       b.store.useCyberspace.setState({ live: false })
     }
     relays.answer = [...(arrived ? [eventOf(a, x)] : []), ...(other ? [eventOf(b, y)] : [])]
+    const nm = (i: string): string => i === x ? 'x' : i === y ? 'y' : me.chain.some((e) => e.id === i) ? 'b' : i.slice(0, 4)
+    const see = async (w: string): Promise<string> => w + JSON.stringify({ rows: (await rowIds()).map(nm).join(''), A: a.S().events.map((e) => nm(e.id)).join(''), B: b.S().events.map((e) => nm(e.id)).join(''), askA: a.rows.askingRelays(me.pk), askB: b.rows.askingRelays(me.pk), asideA: (await asideIds(a)).map(nm), spare: spareIds().map(nm), ta: a.toast()?.label, tb: b.toast()?.label, mb: b.S().proof.message, asked: relays.asked, cA: a.S().chainConflict?.kind })
+    const said = [await see('before ')]
     room()
-    await save(b)
-    expect(await rowIds()).toContain(y)
-    await save(a)
+    saveAnAnswer(b); await b.rows.chainRowsSettled(); said.push(await see('b settled ')); await tick(100); said.push(await see('b +100 '))
+    await save(a); said.push(await see('a saved ')); await tick(2500); said.push(await see('end '))
+    if (!other) throw new Error(said.join(' || '))
     if (arrived && other) {
       await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
       return
@@ -1462,4 +1465,45 @@ describe('a line that was set aside is never sent', () => {
     expect(isAside(me.pk, y[0])).toBe(false)
     expect(c.S().forkNotice).toBeNull()
   })
+})
+
+describe('REV93', () => {
+  const out = async (name: string, o: unknown): Promise<void> => { throw new Error(`REV ${name} ${JSON.stringify(o)}`) }
+  const save = async (t: Tab): Promise<void> => { saveAnAnswer(t); await t.rows.chainRowsSettled(); await tick(150) }
+  const toasts = (): string[] => (console.warn as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]).slice(0, 130)).filter((s) => /fork|set aside|cannot tell|same place/.test(s))
+  const state = async (t: Tab, x: string, y: string): Promise<unknown> => { const n = (id: string): string => (id === x ? 'x' : id === y ? 'y' : id === me.chain[5].id ? 'base' : id.slice(0, 6)); return { head: n(t.S().prevEventId), held: t.rows.chainHeld(me.pk), asking: t.rows.askingRelays(me.pk), fork: t.S().actions()[0]?.fork !== undefined, conflict: t.S().chainConflict?.kind ?? null, toast: t.toast()?.label ?? null, rows: (await rowIds()).slice(6).map(n), sent: sent.map(n), aside: (await asideIds(t)).map(n) } }
+
+
+  // LATE: x's note stays unreadable, to its own tab too. FULL: localStorage takes no new record from the first move on. FULL AFTER: only once x has its record.
+  for (const mode of ['late', 'full', 'full after', 'control'] as const) for (const [what, xok, yout] of [['x answered, y waits', true, false], ['x unanswered and never arrived, y out', false, true], ['x answered, y out too', true, true]] as const) it(`U ${mode}: ${what}`, async () => {
+    let X!: NostrEvent, Y!: NostrEvent
+    const full = (): void => { hooks.beforeSet = (k) => { if (localStorage.getItem(k) === null) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') } }
+    if (mode === 'full') full()
+    const { a, b, x: [x], y: [y], room } = await twoLines(1, 1)
+    X = eventOf(a, x); Y = eventOf(b, y)
+    if (mode === 'full after') full()
+    saveAnAnswer(a); saveAnAnswer(b)
+    relays.ok = xok
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(400)
+    a.store.useCyberspace.setState({ live: false })
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x) || v.includes(`"id":"${x}"`))
+    relays.ok = true
+    if (yout) { goLive(b); await vi.waitFor(() => expect(b.S().published[y]).toBe('ok'), SOON); b.store.useCyberspace.setState({ live: false }) }
+    relays.answer = [...(xok ? [X] : []), ...(yout ? [Y] : [])]
+    room()
+    await save(b)
+    if (mode !== 'late') hooks.late = null
+    const spareBefore = Object.keys(spareIds()).length
+    await save(a)
+    await tick(2_500)
+    const now = await state(a, x, y)
+    const inSpare = spareIds().map((id) => (id === x ? 'x' : id === y ? 'y' : '?'))
+    const toast = a.toast()
+    hooks.late = null; hooks.beforeSet = null
+    const c = await openTab()
+    await c.rows.chainRowsSettled(); await tick(1_500)
+    await out(`U ${mode} | ${what}`, { spareBefore, now, meta: toast?.meta, inSpare, reload: await state(c, x, y) })
+  }, 40_000)
 })

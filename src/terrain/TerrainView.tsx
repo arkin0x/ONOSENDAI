@@ -385,7 +385,7 @@ function BagResources(): JSX.Element {
           <BagSection word={MINING_TOOLS} status={refusal} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
-              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps(COMPILER, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps({ ...COMPILER, art: compilerArt(inv) }, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
                 <Chamfer size={64}><img className="compiler-art" src={compilerArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
@@ -529,7 +529,7 @@ function tileToSlot(id: number, slot?: number): void {
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
 /** What the Compiler's tile carries when it is picked up. */
-const COMPILER: BagLoad = { kind: 'compiler' }
+const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
 
 /**
   * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be

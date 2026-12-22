@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, keepInHand, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
+import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -4335,12 +4335,9 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, in
   }
   const choice = lineOf(pubkey, read.events, tail, state)
   if (choice.kind === 'ask') {
-    // Nothing signed, sent or set aside until the relays have answered, and the rows as they are in hand meanwhile. But
-    // a move of this tab that no store had room for is nowhere else: then the line in hand stays there.
-    if (here.length === 0 || writeTail(pubkey, here, inHand, (id) => status[id] === 'ok')) {
-      takeStoredChain(pubkey, read, blindSince)
-      endTakeBack(pubkey, read)
-    } else keepInHand(pubkey)
+    // The rows as they are, and nothing signed, sent or set aside until the relays have answered.
+    takeStoredChain(pubkey, read, blindSince)
+    endTakeBack(pubkey, read)
     void askWhichWentOut(pubkey, choice.shared, choice.moves, 0)
     return false
   }

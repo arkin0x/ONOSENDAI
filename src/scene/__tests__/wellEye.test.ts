@@ -71,10 +71,10 @@ function camera(rig: WalkEyeRig, p: V3, up: V3, look: V3, now: number): { at: V3
   return { at, up: own }
 }
 
-/** How far from the ball's middle its skin is along `u`: the flat faces lie a little under R. */
 const ball = roundBall(R)
 const corners = ball.vertices.map((q) => { const t = (q as { t?: V3 }).t ?? [0, 0, 0]; return [q.p[0] + t[0] / 120, q.p[1] + t[1] / 120, -(q.p[2] + t[2] / 120)] as V3 })
 const flats = ball.faces.map((f) => f.map((i) => corners[i]) as [V3, V3, V3])
+/** How far from the ball's middle its skin is along `u`: the flat faces lie a little under R. */
 function skin(u: V3): number {
   for (const [a, b, c] of flats) {
     const sub = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], x = (p: V3, q: V3): V3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]

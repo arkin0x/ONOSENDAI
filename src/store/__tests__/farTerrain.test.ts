@@ -479,21 +479,22 @@ describe('spectating someone far from you', () => {
     const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
     await until(() => { go(); return sig() !== undefined && tvTerrainIdle() })
     subs[0].open()
-    let before = sig()
+    /** The newest layer is drawn, counted as of now. */
+    const shows = (): boolean => sig()?.split('|').includes(events[0].id) === true && farReaderForTest()!.asOf(BASE, clock / 1000)!.layers.some((l) => l.id === events[0].id)
     // Heard, and away before it was read: read on coming back, though the relay does not tell of it again.
-    events.splice(0, 1, await layer(BASE, 1200, 7))
+    events.splice(0, 1, await layer(BASE, clock / 1000, 7))
     subs[0].heard(events[0])
     for (let i = 0; i < 5; i++) { go(320n); if (i === 1) subs[1].open(); await settle() }
-    await until(() => { go(); return sig() !== undefined && sig() !== before })
-    before = sig()
+    expect(farReaderForTest()!.counts(BASE, events[0].id)).toBe(false)
+    await until(() => { go(); return shows() })
     // Heard while your own field draws it, which then stops.
     subs.at(-1)!.open()
     go(0n, (k) => k === chunkKey(BASE))
-    events.splice(0, 1, await layer(BASE, 1300, 8))
+    events.splice(0, 1, await layer(BASE, clock / 1000, 8))
     subs.at(-1)!.heard(events[0])
     for (let i = 0; i < 20; i++) { go(0n, (k) => k === chunkKey(BASE)); await settle() }
     expect(sig()).toBeUndefined()
-    await until(() => { go(); return sig() !== undefined && sig() !== before })
+    await until(() => { go(); return shows() })
   }, 60_000)
 
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {

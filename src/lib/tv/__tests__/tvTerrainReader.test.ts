@@ -533,13 +533,21 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     s.unknown = true
     await reader.readAgain([BASE])
     expect(ids()).toEqual(both)
-    // A newer version of one, not decided either, and the other missing from the answer: both stay as they were.
+    // A newer version of one, not decided either, and the other missing from an answer that may be cut off: both stay.
     o.failMoves = true
     const newer = await layerOf(a, { createdAt: 1200, set: [[airCells[2], 8]] })
+    const first = events.find((e) => e.kind === LAYER_KIND && e.pubkey === a.builderPk)!
     events.splice(2, 2, newer)
+    const { lookupId } = chunkRegionKeyOf(BASE)
+    const filler = Array.from({ length: TV_RELAY_CAP }, (_, i) => ({ ...newer, id: `f${i}`, pubkey: 'f'.repeat(64), created_at: 9_000, tags: [['d', lookupId]] }))
+    events.push(...filler)
     await reader.readAgain([BASE])
     expect(ids()).toEqual(both)
-    // The whole answer: the newer one, and the other is gone.
+    // Its list complete: the one no longer in it goes, the other stays as it was until its newer version is decided.
+    events.splice(events.length - filler.length, filler.length)
+    await reader.readAgain([BASE])
+    expect(ids()).toEqual([first.id])
+    // The whole answer: the newer one.
     o.failMoves = false
     s.unknown = false
     for (let i = 0; i < 100; i++) await tick()
@@ -579,7 +587,11 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     for (let i = 0; i < 12; i++) { await reader.readAgain([next]); await tick() }
     // News twelve times, and of the six tries one that it brought forward.
     expect(asks() - was).toBe(13)
-    for (let i = 0; i < 2_400; i++) { if (i % 20 === 10) reader.relayBack(); await tick(); if (asks() - was === 18) break }
+    // The connection comes back a few times while it still has tries: they come sooner, and are no more.
+    for (let i = 0; i < 300; i++) { if (i % 100 === 10) reader.relayBack(i === 10 ? [BASE] : []); await tick() }
+    expect(asks() - was).toBeLessThan(18)
+    expect(asks() - was).toBeGreaterThan(14)
+    await many()
     expect(asks() - was).toBe(18)
     // Known at last, and then never asked for again.
     events.push(moveOf(c, 1050))
@@ -633,6 +645,59 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     s.down = false
     for (let i = 0; i < 10; i++) await tick()
     expect(s.asked).toHaveLength(asked + 1)
+  })
+
+  /** The far focus's tick for a viewer who arrives while the relay is down: what is not read is wanted, and what is due asked for. */
+  async function arriving() {
+    const r = relay([])
+    const s = { now: START, down: true, asked: [] as number[] }
+    const reader = new TvTerrainReader({ ...r.deps, now: () => s.now, query: async (f) => { s.asked.push(s.now - START); if (s.down) throw new Error('no answer'); return r.deps.query(f) } }, farReaderLimits(false))
+    const ring = neighbourhood(BASE)
+    reader.pin(ring)
+    const unread = (): ChunkBase[] => ring.filter((b) => !reader.has(b))
+    const tick = async (skip?: (key: string) => boolean): Promise<void> => {
+      s.now += 500
+      void reader.prepare(unread())
+      reader.readDue(skip)
+      await new Promise<void>((done) => setImmediate(done))
+    }
+    return { s, reader, unread, tick }
+  }
+
+  it('one never read follows the same pauses when its first read fails, and is read within seconds once the relay is back', async () => {
+    for (const luck of [0, 0.999]) {
+      const random = vi.spyOn(Math, 'random').mockImplementation(() => luck)
+      try {
+        const { s, reader, unread, tick } = await arriving()
+        for (let i = 0; i < 1_200; i++) await tick()
+        // Two questions for the 27 chunks as they arrive, then one after each pause.
+        expect(s.asked.length).toBe(luck ? 8 : 7)
+        s.down = false
+        reader.relayBack()
+        // Those your own field draws are read too: what is drawn beside them needs them.
+        for (let i = 0; i < 10; i++) await tick(() => true)
+        expect(unread()).toHaveLength(0)
+        const done = s.asked.length
+        for (let i = 0; i < 1_200; i++) await tick()
+        expect(s.asked).toHaveLength(done)
+      } finally { random.mockRestore() }
+    }
+  }, 60_000)
+
+  it('one whose first read was only half answered is asked for again', async () => {
+    const a = who()
+    const events = [moveOf(a, 950), await layerOf(a, { createdAt: 1000, set: [[airCells[0], 8]] })]
+    const o = { failMoves: true }
+    const r = relay(events, o)
+    r.valid.add(a.builderPk)
+    let now = START
+    const reader = new TvTerrainReader({ ...r.deps, now: () => now }, farReaderLimits(false))
+    reader.pin([BASE])
+    await reader.prepare([BASE])
+    expect(reader.asOf(BASE, 2000)!.layers).toHaveLength(0)
+    o.failMoves = false
+    for (let i = 0; i < 25; i++) { now += 500; reader.readDue(); do await new Promise<void>((go) => setImmediate(go)); while (reader.batchesInFlight().now > 0) }
+    expect(reader.asOf(BASE, 2000)!.layers).toHaveLength(1)
   })
 
   it('is never asked for twice at once, nor after the end', async () => {

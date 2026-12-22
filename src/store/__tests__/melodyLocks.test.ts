@@ -200,6 +200,48 @@ describe('changing one of yours, with no playing', () => {
     expect(keptMelody(me(), now.chest!.lockPubkey)?.gaps).toEqual(GAPS)
   })
 
+  /** The chest as a newer app would have signed it, with these tags after its lock. */
+  const newer = async (d: MyDeployment, more: string[][]): Promise<MyDeployment> => {
+    const tags = d.inner.tags.flatMap((t) => (t[0] === 'lock' ? [t, ...more] : [t]))
+    const inner = await C().signEvent({ kind: d.inner.kind, created_at: d.inner.created_at, content: d.inner.content, tags })
+    const next: MyDeployment = { ...d, eventId: inner.id, inner, chest: chestItemOf(inner)! }
+    useShards.setState({ mine: [next] })
+    return next
+  }
+
+  it('sealed again elsewhere, its new melody stands where the old one did, and what a newer app wrote comes along', async () => {
+    const d = await newer((await seal('Tune', melody()))!, [['x-later', 'one', 'two'], ['look', 'a kind of its own', 'ajar']])
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    S().startMoveChest(d.eventId)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const now = named('Tune')
+    expect(now.chest!.lockPubkey).not.toBe(d.chest!.lockPubkey)
+    expect(now.inner.tags.map((t) => t[0])).toEqual(d.inner.tags.map((t) => t[0]))
+    const but = (x: MyDeployment) => x.inner.tags.filter((t) => !['C', 'lock', 'melody'].includes(t[0]))
+    expect(but(now)).toEqual(but(d))
+    expect(await played(now, TUNE)).toEqual(['inside'])
+  })
+
+  it('one with a second lock moves only where its melody still works: elsewhere it is refused, and no new lock is made', async () => {
+    const d = await newer((await seal('Tune', melody()))!, [['lock', '1'.repeat(64), '2'.repeat(64)]])
+    const kept = localStorage.getItem(MELODIES_PREFIX + me())
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    S().startMoveChest(d.eventId)
+    await S().deploy()
+    expect(S().deployError).toBe(MELODY_STAYS)
+    expect(chests()).toEqual([d])
+    expect(localStorage.getItem(MELODIES_PREFIX + me())).toBe(kept)
+    S().cancelDeploy()
+    goTo({ ...CURSOR, x: CURSOR.x + 1n })
+    S().startMoveChest(d.eventId)
+    S().setDeployHeight(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    expect(named('Tune').inner.tags.slice(1)).toEqual(d.inner.tags.slice(1))
+    expect(await played(named('Tune'), TUNE)).toEqual(['inside'])
+  })
+
   it('MOVE out of its region is refused where its notes are not kept, and nothing changes', async () => {
     const d = (await seal('Tune', melody()))!
     localStorage.removeItem(MELODIES_PREFIX + me())

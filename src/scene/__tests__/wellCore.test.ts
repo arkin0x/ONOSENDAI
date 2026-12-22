@@ -54,7 +54,8 @@ describe('the mesh', () => {
       }
       const inset = (1 - deepest) * rc
       expect(inset).toBeLessThan(rc <= 32 ? 0.01 : 0.02)
-      expect(inset).toBeLessThanOrEqual(coreMeshInset(coreQuads(rc)) * rc * 1.0001)
+      // Its own measure of itself is right (the mesh keeps single precision).
+      expect(inset).toBeCloseTo(coreMeshInset(coreQuads(rc)) * rc, 4)
     }
     // The 40 by 20 ball it replaces was a fifth of a gibson inside a core of 32.
     expect((1 - Math.cos(Math.PI / 40) * Math.cos(Math.PI / 40)) * 32).toBeGreaterThan(0.19)
@@ -110,15 +111,15 @@ describe('the marks', () => {
       expect(leastShare(rc, MARK_CELL, GRAIN_JITTER)).toBeGreaterThan(CELL_LEAST)
       if (rc >= ROSE_SMALL[0]) expect(leastShare(rc, ROSE_CELL, ROSE_JITTER)).toBeGreaterThan(CELL_LEAST)
     }
-    expect(WELL_SURFACE).toContain(`* ${CELL_LEAST} > L * 1.05 + aa) return;`)
+    expect(WELL_SURFACE).toContain(`* ${CELL_LEAST} > L * 1.06 + aa) return;`)
     expect(WELL_SURFACE).toContain(`* ${CELL_LEAST} > 1.5 + aa) return;`)
   })
 
   it('each stays inside its own cell, so no edge of the lattice ever cuts one: cores of every size that show them', () => {
     for (const rc of [2.5, 3, 3.5, 4, 5, 6, 8, 11, 16, 23, 32, 64, 128]) {
-      // Its long arm and the dark seat round it (5% of the arm).
-      expect(leastRoom(rc, MARK_CELL, GRAIN_JITTER)).toBeGreaterThan(GRAIN_REACH[1] * 1.05)
-      expect(leastRoom(rc, MARK_CELL, STAR_JITTER)).toBeGreaterThan(STAR_REACH[1] * 1.05)
+      // Its long arm and the dark seat round it (6% of the arm).
+      expect(leastRoom(rc, MARK_CELL, GRAIN_JITTER)).toBeGreaterThan(GRAIN_REACH[1] * 1.06)
+      expect(leastRoom(rc, MARK_CELL, STAR_JITTER)).toBeGreaterThan(STAR_REACH[1] * 1.06)
       if (rc >= ROSE_SMALL[0]) expect(leastRoom(rc, ROSE_CELL, ROSE_JITTER)).toBeGreaterThan(ROSE_REACH)
     }
   })

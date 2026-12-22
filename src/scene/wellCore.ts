@@ -5,7 +5,7 @@
  *
  * | Part | What |
  * |---|---|
- * | the mesh | a cube pressed onto the unit sphere, its faces cut evenly by angle, finer for a larger core (coreGeometry): the drawn ball is never more than about a hundredth of a gibson inside the one you stand on, and its outline is round, at a radius of 1 or of 128 |
+ * | the mesh | a cube pressed onto the unit sphere, its faces cut evenly by angle and each quad along its shorter diagonal, finer for a larger core (coreGeometry): the drawn ball is never a hundredth of a gibson inside the one you stand on, and its outline is round, at a radius of 1 or of 128 |
  * | the silver | the polished mirror (scene/silverEnv.ts) and the one live reflection (scene/wellMirror.ts), as before |
  * | the surface | marks that belong to the metal (WELL_SURFACE below), measured in gibsons on the ball itself, so they pass under a walker at exactly the walker's speed whatever the ball's size (owner, 2026-12-22: "the speckles move much slower than you do walking, so it makes you feel like youre not moving ... we need some texture when near the surface that shows how fast youre moving") |
  */
@@ -23,13 +23,32 @@ export function coreQuads(rc: number): number {
   return CORE_MESH_STEPS[CORE_MESH_STEPS.length - 1].quads
 }
 
+/** The way out of the ball at a face's corner `i`, `j` of `n` quads a side, in the face's own axes (out, across, up): even by angle, so a quad at a face's corner is nearly as large as one at its middle. */
+function faceWay(n: number, i: number, j: number): [number, number, number] {
+  const u = Math.tan(((i / n) * 2 - 1) * (Math.PI / 4))
+  const v = Math.tan(((j / n) * 2 - 1) * (Math.PI / 4))
+  const l = Math.hypot(1, u, v)
+  return [1 / l, u / l, v / l]
+}
+
+/** Whether quad `i`, `j` is cut from its low corner to its high one: the shorter of its two diagonals (toward a face's corner a quad leans, and one diagonal is the longer). */
+const cutLowHigh = (n: number, i: number, j: number): boolean => (i * 2 + 1 - n) * (j * 2 + 1 - n) >= 0
+
 /**
- * How far inside the true sphere the mesh's deepest point is, as a share of the radius: the middle of a quad's
- * diagonal, the quad (pi / 2) / quads across.
+ * How far inside the true sphere the mesh's deepest point is, as a share of the radius: the middle of the longest
+ * diagonal any quad is cut along.
  */
 export function coreMeshInset(quads: number): number {
-  const a = Math.PI / 2 / quads
-  return 1 - Math.cos((a * Math.SQRT2) / 2)
+  let deepest = 1
+  for (let j = 0; j < quads; j++) {
+    for (let i = 0; i < quads; i++) {
+      const low = cutLowHigh(quads, i, j)
+      const a = faceWay(quads, low ? i : i + 1, j)
+      const b = faceWay(quads, low ? i + 1 : i, j + 1)
+      deepest = Math.min(deepest, Math.hypot(a[0] + b[0], a[1] + b[1], a[2] + b[2]) / 2)
+    }
+  }
+  return 1 - deepest
 }
 
 const made = new Map<number, BufferGeometry>()
@@ -55,21 +74,23 @@ export function coreGeometry(rc: number): BufferGeometry {
     const base = f * side * side
     for (let j = 0; j <= n; j++) {
       for (let i = 0; i <= n; i++) {
-        // Even by angle: a quad at a face's corner is nearly as large as one at its middle.
-        const u = Math.tan(((i / n) * 2 - 1) * (Math.PI / 4))
-        const v = Math.tan(((j / n) * 2 - 1) * (Math.PI / 4)) * sign
-        const l = Math.hypot(1, u, v)
-        pos[p + an] = sign / l
-        pos[p + au] = u / l
-        pos[p + av] = v / l
+        const w = faceWay(n, i, j)
+        pos[p + an] = sign * w[0]
+        pos[p + au] = w[1]
+        pos[p + av] = sign * w[2]
         p += 3
       }
     }
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const a = base + j * side + i
-        index[q++] = a; index[q++] = a + 1; index[q++] = a + side + 1
-        index[q++] = a; index[q++] = a + side + 1; index[q++] = a + side
+        if (cutLowHigh(n, i, j)) {
+          index[q++] = a; index[q++] = a + 1; index[q++] = a + side + 1
+          index[q++] = a; index[q++] = a + side + 1; index[q++] = a + side
+        } else {
+          index[q++] = a; index[q++] = a + 1; index[q++] = a + side
+          index[q++] = a + 1; index[q++] = a + side + 1; index[q++] = a + side
+        }
       }
     }
   }

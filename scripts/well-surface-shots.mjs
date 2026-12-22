@@ -19,7 +19,8 @@ const W = 390, H = 844
 // The app's own field of view on a portrait screen (lib/tv/broadcast.ts portraitFov of scene/camera.ts FOV 55).
 const FOV = (Math.atan(Math.tan((55 * Math.PI) / 360) / (W / H)) * 360) / Math.PI
 const WALK = 9.5 // gibsons a second (lib/fluidWalk.ts FLUID_WALK_SPEED)
-const EYE = Number(process.env.EYE ?? 1.6)
+// The WALK camera's height over a core you stand on, gibsons, as the app has it (scripts/well-surface-walk-shots.mjs reads 0.875).
+const EYE = Number(process.env.EYE ?? 0.875)
 let failed = 0
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++ }
 

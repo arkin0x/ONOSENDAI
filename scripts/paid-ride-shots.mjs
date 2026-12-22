@@ -47,6 +47,11 @@ try {
     const press = (at) => opts.hasTouch ? at.tap() : at.click()
     await page.goto(URL)
     await page.waitForTimeout(9000)
+    // The tour once before anything is set up: what it loads the first time can make the dev server load the page again.
+    await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().start() })
+    await page.waitForTimeout(8000)
+    await page.goto(URL)
+    await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
     await page.evaluate(async () => {
       const tu = (await import('/src/store/useTutorial.ts')).useTutorial
@@ -122,13 +127,16 @@ try {
     say(await dialog.count() === 0 && aside.kept && aside.signed === before.signed, `[${name}] the X gives nothing up`)
     // On the tour taken again: the same question, over its card, both buttons in reach.
     await page.evaluate(async () => {
-      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-      ;(await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true })
-      await new Promise((r) => setTimeout(r, 0))
-      window.shotsStep = () => { const { position: p } = cs.getState(); cs.setState({ cursor: { ...p, x: p.x + 1n } }); void cs.getState().commit() }
+      (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true })
     })
     await page.waitForTimeout(5000)
-    await page.evaluate(() => window.shotsStep())
+    say(await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().active), `[${name}] the tour is on`)
+    await page.evaluate(async () => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      const { position: p } = cs.getState()
+      cs.setState({ cursor: { ...p, x: p.x + 1n } })
+      void cs.getState().commit()
+    })
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
     await shot('5-tour')

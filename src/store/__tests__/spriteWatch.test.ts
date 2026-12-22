@@ -27,17 +27,17 @@ vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publi
 const made = vi.hoisted(() => new Set<string>())
 vi.mock('../../lib/sprites/id', async (orig) => { const real = await orig() as typeof import('../../lib/sprites/id'); return { ...real, knownSprite: (id: string) => (made.has(id) ? ({ id } as never) : real.knownSprite(id)) } })
 
-import { movesToKv } from '../../lib/kvStore'
+import { fingerprint, movesToKv } from '../../lib/kvStore'
 import { spriteOfId } from '../../lib/sprites/id'
 import { MtpBook } from '../../lib/sprites/motion'
-import { MAX_SEEN, MAX_WATCHED, measure, newMark, pathNow, readSprites, writeSprites, type PathNow, type WatchMark } from '../../lib/sprites/watch'
+import { MAX_WATCHED, measure, newMark, pathNow, readSprites, writeSprites, type PathNow, type WatchMark } from '../../lib/sprites/watch'
 import type { SpriteBlocks } from '../../lib/sprites/engine'
 import { useTerrain } from '../useTerrain'
 import { fixtureBlocks, hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { useCyberspace } from '../useCyberspace'
 import {
-  NOT_KEPT, OLD_SPRITES_PREFIX, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesDrawn, spritesFor, stepSpriteTravel,
-  unwatchSprite, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchSprite,
+  NOT_KEPT, OLD_SPRITES_PREFIX, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesFor, stepSpriteTravel,
+  unseenSprite, unwatchSprite, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchSprite,
 } from '../spriteWatch'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
@@ -113,12 +113,12 @@ describe('the record from before travellers (`onosendai:sprites:`)', () => {
   it('is copied in the first time, and is itself never written again', () => {
     localStorage.setItem(OLD_SPRITES_PREFIX + ME, old)
     loadSprites()
-    expect(readSprites(localStorage.getItem(SPRITES_PREFIX + ME))).toEqual(readSprites(old))
+    expect(readSprites(localStorage.getItem(SPRITES_PREFIX + ME))).toEqual({ ...readSprites(old), old: fingerprint(old) })
     watchSprite(idOf(5), null, T0)
     unwatchSprite(idOf(1))
     expect(localStorage.getItem(OLD_SPRITES_PREFIX + ME)).toBe(old)
     expect(Object.keys(spritesFor(ME).watched).sort()).toEqual([gone, idOf(5)].sort())
-    // Once copied it is not read again: an old tab's later save changes nothing here.
+    // Merged again when its text changes, which takes nothing away here.
     localStorage.setItem(OLD_SPRITES_PREFIX + ME, '{}')
     loadSprites()
     expect(spritesFor(ME).watched[gone]).toBeDefined()
@@ -151,22 +151,17 @@ describe('seen', () => {
     expect(spritesFor(ME).seen[idOf(4)]).toBe(500)
   })
 
-  it('a sprite the scene draws is seen once it is within its own sight of the middle of the view, and not from further', async () => {
-    vi.useFakeTimers()
-    try {
-      const near = spriteOfId(idOf(0))!
-      const far = spriteOfId(idOf(1))!
-      vi.setSystemTime(T0)
-      // The view's middle: inside one class-3 sprite's cube, and far from the other's.
-      useCyberspace.setState({ anchor: { x: near.bx + 2n, y: near.by + 2n, z: near.bz + 2n }, anchorPlane: near.plane })
-      const world = await import('../../lib/worldClock')
-      world.setClockOffset(0)
-      spritesDrawn([near, far])
-      await vi.advanceTimersByTimeAsync(1500)
-      const seen = spritesFor(ME).seen
-      expect(seen[near.id]).toBeDefined()
-      expect(seen[far.id]).toBeUndefined()
-    } finally { vi.useRealTimers() }
+  it('a sprite is still to be seen until it is, for the identity on screen, and for nobody when there is none', () => {
+    expect(unseenSprite(idOf(4))).toBe(true)
+    noteSpritesSeen([idOf(4)], 500)
+    expect(unseenSprite(idOf(4))).toBe(false)
+    whoIs(OTHER)
+    expect(unseenSprite(idOf(4))).toBe(false)
+    loadSprites()
+    expect(unseenSprite(idOf(4))).toBe(true)
+    whoIs('')
+    loadSprites()
+    expect(unseenSprite(idOf(4))).toBe(false)
   })
 })
 
@@ -441,25 +436,28 @@ describe('a write the device refuses', () => {
   })
 })
 
-describe('a record over its limits, read back', () => {
-  it('is trimmed to the newest watches and, of the seen, the watched and then the newest', () => {
+describe('nothing found is dropped', () => {
+  it('a record with more watches than can be made at once, and thousands seen, reads back whole', () => {
     const idN = (i: number): string => `${((i + 1) * 8).toString(16).padStart(64, '0')}:3`
-    for (let i = 0; i < MAX_SEEN + 50; i++) made.add(idN(i))
     const watched: Record<string, WatchMark> = {}
-    for (let i = 0; i < MAX_WATCHED + 6; i++) watched[idN(i)] = newMark(1000 + i, null)
+    for (let i = 0; i < MAX_WATCHED + 6; i++) { made.add(idN(i)); watched[idN(i)] = newMark(1000 + i, null) }
     const seen: Record<string, number> = {}
-    for (let i = 0; i < MAX_SEEN + 50; i++) seen[idN(i)] = 1 + ((i * 7919) % 100_000)
-    const r = readSprites(writeSprites({ watched, seen }))
-    expect(Object.keys(r.watched).length).toBe(MAX_WATCHED)
-    expect(r.watched[idN(MAX_WATCHED + 5)]).toBeDefined()
-    expect(r.watched[idN(0)]).toBeUndefined()
-    expect(Object.keys(r.seen).length).toBe(MAX_SEEN)
-    for (const id of Object.keys(r.watched)) expect(r.seen[id]).toBeDefined()
-    const dropped = Object.keys(seen).filter((id) => r.seen[id] === undefined).map((id) => seen[id])
-    const keptLoose = Object.keys(r.seen).filter((id) => !r.watched[id]).map((id) => seen[id])
-    expect(Math.max(...dropped)).toBeLessThanOrEqual(Math.min(...keptLoose))
-    // Within its limits it is as stored.
-    const small = { watched: { [idN(1)]: newMark(5, null) }, seen: { [idN(1)]: 5 } }
-    expect(readSprites(writeSprites(small))).toEqual(small)
+    for (let i = 0; i < 3000; i++) seen[idN(i)] = 1 + i
+    expect(readSprites(writeSprites({ watched, seen }))).toEqual({ watched, seen })
+  })
+
+  it('what another tab wrote over is put back, and a watch it took off stays off', () => {
+    watchSprite(idOf(0), null, T0)
+    watchSprite(idOf(1), null, T0)
+    const before = localStorage.getItem(SPRITES_PREFIX + ME)!
+    noteSpritesSeen([idOf(4)], 500)
+    // The other tab read before that, took a watch off, and wrote last.
+    const theirs = readSprites(before)
+    const { [idOf(1)]: _gone, ...left } = theirs.watched
+    localStorage.setItem(SPRITES_PREFIX + ME, writeSprites({ ...theirs, watched: left, off: { [idOf(1)]: T0 } }))
+    loadSprites()
+    const now = readSprites(localStorage.getItem(SPRITES_PREFIX + ME))
+    expect(now.seen[idOf(4)]).toBe(500)
+    expect(Object.keys(now.watched)).toEqual([idOf(0)])
   })
 })

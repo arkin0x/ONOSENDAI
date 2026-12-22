@@ -57,7 +57,7 @@ export function spriteOfId(text: string, k?: KReader): Sprite | null {
 
 /** The sprites ids name, kept for the page: what an id names never changes. */
 const known = new Map<string, Sprite | null>()
-const MAX_KNOWN = 2000
+const MAX_KNOWN = 20_000
 
 /** `spriteOfId`, kept: for whoever asks the same ids again and again (the CODEX, WATCH). */
 export function knownSprite(id: string): Sprite | null {

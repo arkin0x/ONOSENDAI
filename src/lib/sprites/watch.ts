@@ -25,8 +25,13 @@
  *
  * GONE. The rules changed on 2026-12-21 (DECK-0011 §4.3) and nearly every
  * sprite watched or seen before then names nobody now. Its entry stays, with
- * the distance it had reached, until the player takes it off: a gone one is
- * never dropped by a limit and never counts toward one.
+ * the distance it had reached, until the player takes it off, and never
+ * counts toward MAX_WATCHED.
+ *
+ * NOTHING FOUND IS EVER DROPPED (owner, 2026-12-22). MAX_WATCHED only says
+ * when one more may be watched: a record read or merged with more keeps them
+ * all. The seen have no limit: one is about 85 characters (sizes in the
+ * test, "a hundred hours").
  *
  * The distance travelled is the length of that line, summed once: a mark
  * keeps the last turn it was summed to (`upTo`) and the length to there
@@ -57,13 +62,16 @@ export interface WatchMark {
 export interface SpriteRecord {
   watched: Readonly<Record<string, WatchMark>>
   seen: Readonly<Record<string, number>>
+  /** Which text of the record from before travellers is merged in (its fingerprint); absent: none yet (store/spriteWatch.ts). */
+  old?: string
+  /** The watches the player took off, each with its mark's time, so that no other copy of the record brings one back. */
+  off?: Readonly<Record<string, number>>
 }
 
 export const NO_SPRITES: SpriteRecord = { watched: {}, seen: {} }
 
-/** The most sprites watched at once, and the most kept as seen (the oldest go first). Those that are gone are over and above both. */
+/** The most sprites that can be watched at once. Those that are gone are over and above it. */
 export const MAX_WATCHED = 24
-export const MAX_SEEN = 400
 
 const whole = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -93,11 +101,16 @@ export function readSprites(raw: string | null): SpriteRecord {
       if (mark) watched[id] = mark
     }
   }
-  const seen: Record<string, number> = {}
-  if (o.seen && typeof o.seen === 'object') {
-    for (const [id, t] of Object.entries(o.seen as Record<string, unknown>)) if (isSpriteIdEver(id) && whole(t) && t > 0) seen[id] = Math.floor(t)
-  }
-  return capped({ watched, seen })
+  const seen = readTimes(o.seen)
+  const off = readTimes(o.off)
+  return { watched, seen, ...(typeof o.old === 'string' ? { old: o.old } : {}), ...(Object.keys(off).length > 0 ? { off } : {}) }
+}
+
+/** Sprite ids, each with a time. */
+function readTimes(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (v && typeof v === 'object') for (const [id, t] of Object.entries(v as Record<string, unknown>)) if (isSpriteIdEver(id) && whole(t) && t > 0) out[id] = Math.floor(t)
+  return out
 }
 
 /** Whether an id still names a sprite. */
@@ -113,29 +126,9 @@ export function watchedLiving(watched: SpriteRecord['watched']): number {
 /** Whether one more sprite can be watched. */
 export const roomToWatch = (r: SpriteRecord): boolean => Object.keys(r.watched).length < MAX_WATCHED || watchedLiving(r.watched) < MAX_WATCHED
 
-/**
- * A record within its limits, however it was stored (an older build, a hand, two tabs at once): the newest MAX_WATCHED
- * living watches, and of the living seen the watched ones and then the newest, MAX_SEEN in all; and every one that is
- * gone. The same object when it is within them. (Who is gone is asked only of a record past a limit.)
- */
-function capped(r: SpriteRecord): SpriteRecord {
-  let { watched, seen } = r
-  const over = <T>(all: Readonly<Record<string, T>>, most: number, order: (a: [string, T], b: [string, T]) => number): Readonly<Record<string, T>> => {
-    const entries = Object.entries(all)
-    if (entries.length <= most) return all
-    const alive = entries.filter(([id]) => living(id))
-    if (alive.length <= most) return all
-    const drop = new Set(alive.sort(order).slice(most).map(([id]) => id))
-    return Object.fromEntries(entries.filter(([id]) => !drop.has(id)))
-  }
-  watched = over(watched, MAX_WATCHED, (a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : 1))
-  seen = over(seen, MAX_SEEN, (a, b) => Number(!!watched[b[0]]) - Number(!!watched[a[0]]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
-  return watched === r.watched && seen === r.seen ? r : { watched, seen }
-}
-
 /** A record as it is stored. */
 export function writeSprites(r: SpriteRecord): string {
-  return JSON.stringify({ v: 1, watched: r.watched, seen: r.seen })
+  return JSON.stringify({ v: 1, watched: r.watched, seen: r.seen, old: r.old, off: r.off })
 }
 
 /** A new mark, made at wall time `at`: where the sprite was and the block it followed, when the reader knows. */
@@ -149,12 +142,12 @@ export function withWatch(r: SpriteRecord, id: string, mark: WatchMark): SpriteR
   return withSeen({ ...r, watched: { ...r.watched, [id]: mark } }, [id], Math.floor(mark.at / 1000))
 }
 
-/** `r` with `id` no longer watched. It stays seen. */
+/** `r` with `id` no longer watched, and that kept (`off`). It stays seen. */
 export function withoutWatch(r: SpriteRecord, id: string): SpriteRecord {
   if (!r.watched[id]) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { ...r, watched }
+  return { ...r, watched, off: { ...r.off, [id]: r.watched[id].at } }
 }
 
 /** `r` with a watched sprite's mark replaced (its path summed further). Not watched: `r` as it was. */
@@ -162,25 +155,23 @@ export function withMark(r: SpriteRecord, id: string, mark: WatchMark): SpriteRe
   return r.watched[id] ? { ...r, watched: { ...r.watched, [id]: mark } } : r
 }
 
-/**
- * `r` with `ids` seen at `now` (Unix seconds): one seen before keeps its first time. Past MAX_SEEN the oldest go,
- * never a watched one, and never one that is gone. The same object back when nothing is new.
- */
+/** `r` with `ids` seen at `now` (Unix seconds): one seen before keeps its first time. The same object back when nothing is new. */
 export function withSeen(r: SpriteRecord, ids: readonly string[], now: number): SpriteRecord {
   const fresh = ids.filter((id) => r.seen[id] === undefined && isSpriteIdEver(id))
   if (fresh.length === 0) return r
   const seen: Record<string, number> = { ...r.seen }
   for (const id of fresh) seen[id] = now
-  if (Object.keys(seen).length > MAX_SEEN) {
-    const alive = Object.entries(seen).filter(([id]) => living(id))
-    const oldest = alive.filter(([id]) => !r.watched[id] && !fresh.includes(id)).sort((a, b) => a[1] - b[1]).slice(0, Math.max(0, alive.length - MAX_SEEN))
-    for (const [id] of oldest) delete seen[id]
-  }
   return { ...r, seen }
 }
 
-/** Two records of one identity as one (another tab's): each sprite seen in either, at the earlier time. `a`'s watched list stands. */
-export function mergeSeen(a: SpriteRecord, b: SpriteRecord): SpriteRecord {
+/**
+ * `a` with everything of `b`, another copy of the same identity's record (the one from before travellers, another
+ * tab's, one made while the database was out of reach): each sprite seen in either, at the earlier time, and each
+ * watched in either, by the earlier mark and of one mark the reading further along. A watch taken off in `a` is not
+ * brought back by the mark it was taken off with. `old` marks which text of the old record `b` was. The same object
+ * back when nothing changes.
+ */
+export function mergeRecords(a: SpriteRecord, b: SpriteRecord, old: string | undefined = a.old): SpriteRecord {
   let seen: Record<string, number> | null = null
   for (const [id, t] of Object.entries(b.seen)) {
     const had = a.seen[id]
@@ -188,7 +179,16 @@ export function mergeSeen(a: SpriteRecord, b: SpriteRecord): SpriteRecord {
     seen ??= { ...a.seen }
     seen[id] = t
   }
-  return seen ? { ...a, seen } : a
+  let watched: Record<string, WatchMark> | null = null
+  for (const [id, m] of Object.entries(b.watched)) {
+    if ((a.off?.[id] ?? 0) >= m.at) continue
+    const had = a.watched[id]
+    if (had && (had.at < m.at || (had.at === m.at && had.upTo >= m.upTo && (had.from !== null || m.from === null)))) continue
+    watched ??= { ...a.watched }
+    watched[id] = m
+  }
+  if (!seen && !watched && old === a.old) return a
+  return { ...a, watched: watched ?? a.watched, seen: seen ?? a.seen, ...(old !== undefined ? { old } : {}) }
 }
 
 // ---- the path ----------------------------------------------------------------------------

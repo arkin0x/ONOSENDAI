@@ -33,7 +33,7 @@ export type GoneSprite = { kind: 'gone'; id: string; n: number; /** Its home's b
   Pick<SpriteBase, 'side' | 'family' | 'lights' | 'size' | 'hue' | 'boidSeed'>
 
 const kept = new Map<string, GoneSprite | null>()
-const MAX_KEPT = 2000
+const MAX_KEPT = 20_000
 
 /** What the sprite of `id` looked like, or null for a text that was never a sprite's id. Kept. */
 export function goneSprite(id: string): GoneSprite | null {

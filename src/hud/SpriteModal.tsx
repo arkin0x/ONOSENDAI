@@ -36,6 +36,7 @@ import { useEscape } from '../hooks/useEscape'
 import { spriteDetailNow, type SpriteDetail } from '../lib/sprites'
 import { CURRENTS, T_CLASS_MIN } from '../lib/sprites/constants'
 import type { Position } from '../lib/space'
+import { worldNow } from '../lib/worldClock'
 import { shortHex } from '../lib/time'
 import { shortAxis } from '../lib/viewAt'
 import { goneTravel } from '../lib/codexSprites'
@@ -93,6 +94,14 @@ function view(d: SpriteDetail, at: Position, home: boolean): void {
   if (useTerrain.getState().sheet) useTerrain.getState().setSheet(false)
   useCyberspace.getState().viewAt(at, d.plane, `${d.name}${home ? ' home' : ''}`.toUpperCase(), spriteViewScale(d.cls))
   closeSpriteCard()
+}
+
+/** How far ahead VIEW SPRITE aims, ms: a class 15 is 18 gibsons on each second, and leaves a phone's screen in about two. */
+const VIEW_AHEAD_MS = 2000
+
+/** Where VIEW SPRITE goes, pressed now: where the sprite will be as the view opens, so that it is just arriving there. */
+export function viewSpriteAt(id: string, shown: Position, nowMs: number = Math.floor(worldNow() * 1000)): Position {
+  return spriteDetailNow(id, null, nowMs + VIEW_AHEAD_MS)?.now?.at ?? spriteDetailNow(id, null, nowMs)?.now?.at ?? shown
 }
 
 /** A card's WATCH: whether this sprite is watched, its travel since, and whether one more can be (lib/sprites/watch.ts roomToWatch). */
@@ -310,9 +319,7 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
     room,
     toggle: () => { if (mark) unwatchSprite(id); else watchSprite(id, detail.now ? { block: detail.now.block, units: detail.now.units } : null) },
   }
-  // VIEW SPRITE goes to where it is at the press: the card's own reading is up to a second old, and a fast one is 25
-  // gibsons on by then.
-  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, home ? at : spriteDetailNow(id, null)?.now?.at ?? at, home)} watch={watch} />
+  return <SpriteCardView detail={detail} yourPlane={plane} onClose={closeSpriteCard} onView={(at, home) => view(detail, home ? at : viewSpriteAt(id, at), home)} watch={watch} />
 }
 
 export function SpriteModal(): JSX.Element | null {

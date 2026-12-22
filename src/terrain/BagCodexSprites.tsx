@@ -18,7 +18,7 @@
  * heading and its count alone, as LANDFALLS before a first landfall.
  */
 
-import { memo, useEffect, useMemo, useRef } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { heightWords } from '../lib/codex'
 import { goneTravel, spriteGroups, watchRows, type SpriteTile, type WatchRow } from '../lib/codexSprites'
 import { spriteClassName, spriteFamilyName, spriteRangeWords } from '../lib/sprites/detail'
@@ -80,13 +80,32 @@ export function CodexSprites(): JSX.Element {
             <span className="codex__count">{heightWords(g.tiles.length)}</span>
           </h3>
           {g.tiles.length > 0 && (
-            <ul className="codex__grid">
-              {g.tiles.map((t) => <SpriteTileView key={t.id} tile={t} />)}
-            </ul>
+            <SpriteGrid tiles={g.tiles} />
           )}
         </section>
       ))}
     </div>
+  )
+}
+
+/** Tiles made at a time. Nothing seen is ever dropped, so a family can run to thousands: the rest are made as you scroll to them. */
+const TILES_AT_ONCE = 120
+
+function SpriteGrid({ tiles }: { tiles: readonly SpriteTile[] }): JSX.Element {
+  const [shown, setShown] = useState(TILES_AT_ONCE)
+  const end = useRef<HTMLLIElement | null>(null)
+  const more = shown < tiles.length && typeof IntersectionObserver !== 'undefined'
+  useEffect(() => {
+    if (!more || !end.current) return
+    const near = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setShown((n) => n + TILES_AT_ONCE) }, { rootMargin: '1200px 0px' })
+    near.observe(end.current)
+    return () => near.disconnect()
+  }, [more, shown])
+  return (
+    <ul className="codex__grid">
+      {(more ? tiles.slice(0, shown) : tiles).map((t) => <SpriteTileView key={t.id} tile={t} />)}
+      {more && <li ref={end} aria-hidden="true" />}
+    </ul>
   )
 }
 

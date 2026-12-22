@@ -47,6 +47,8 @@ import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
+import { SpriteNotice } from './sprites/spriteNotice'
+import { noteDrawn } from './spriteNotices'
 import { behindEarth } from './StopField'
 import { mouseLocked } from '../hooks/useMouseLock'
 import { useTerrain } from '../store/useTerrain'
@@ -162,6 +164,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  const notice = useMemo(() => new SpriteNotice(), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
     tail: (geometry.getAttribute('aTail') as InstancedBufferAttribute).array as Float32Array,
@@ -236,6 +239,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       OPTIONS.reduced = reducedMotionNow()
       OPTIONS.tails = dev ? dev.tails : true
       n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
+      noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
     }
     if (n > 0 || geometry.instanceCount > 0) {
       const g = geometry.attributes as Record<string, InstancedBufferAttribute>

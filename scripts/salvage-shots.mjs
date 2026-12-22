@@ -119,6 +119,20 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
   await page.evaluate(async () => { (await import('/src/terrain/SalvageCard.tsx')).useSalvageCard.setState({ open: false }); (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false) })
   await page.waitForTimeout(1000)
 
+  // Salvage I's blueprint, which came by itself with the Compiler made; no later one with it.
+  let cards = []
+  for (let i = 0; i < 60 && !cards.length; i++) {
+    cards = await page.evaluate(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().cards.map((c) => c.rowKey).filter((k) => k.includes('game:salvage')))
+    await page.waitForTimeout(500)
+  }
+  console.log(`${size.name}: Salvage blueprints held: ${cards.map((k) => k.split('/').pop())}`)
+  if (cards.length !== 1 || !cards[0].endsWith('game:salvage-1')) problems.push(`${size.name}: Salvage blueprints held: ${cards}`)
+  await page.evaluate(async (focus) => { (await import('/src/terrain/openBag.ts')).openBagOn('blueprints', { focus }) }, cards[0] ?? null)
+  await page.waitForTimeout(3000)
+  await shot('10-blueprint')
+  await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false) })
+  await page.waitForTimeout(1000)
+
   // The prize a compiled Salvage leaves in the air.
   await page.evaluate(async () => {
     const { salvageGeometry } = await import('/src/lib/salvage/salvageModel.ts'); salvageGeometry(3)

@@ -152,9 +152,10 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
   await tab.addScriptTag({ content: `window.__plan = ${planLine.toString()};\nwindow.__read = ${readLine.toString()};` })
   const out: Placed[] = []
   for (const words of [ONE, TWO]) {
-    out.push(await tab.evaluate(({ words, html, sel, gap }) => {
+    out.push(await tab.evaluate(({ words, html, main, sel, gap }) => {
       document.querySelector('.hudline')?.remove()
       const app = document.querySelector('.app')!
+      const before = app.innerHTML
       app.insertAdjacentHTML('beforeend', html)
       const line = app.querySelector('.hudline') as HTMLElement
       const probe = line.querySelector('.hudline__probe') as HTMLElement
@@ -179,8 +180,8 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
       // Held while the cards are up: the cards close, and the words are placed (and must show whole).
       const held = spot === 'hold'
       const deckEl = [...document.querySelectorAll(sel.deck)].find(shown) ?? null
-      const put = deckEl ? { parent: deckEl.parentNode!, next: deckEl.nextSibling } : null
-      if (held && deckEl) { deckEl.remove(); spot = apply() }
+      // The cards closed, MAIN is back as it was: its own controls, not NUDGE, which only stands there while placing.
+      if (held && deckEl) { for (const n of [...app.children]) if (n !== line) n.remove(); app.insertAdjacentHTML('afterbegin', main); spot = apply() }
       const text = seen.getBoundingClientRect()
       const whole = seen.scrollHeight <= seen.clientHeight + 1 && seen.scrollWidth <= seen.clientWidth + 1 && text.height > 0
       const d = held ? null : deckEl?.getBoundingClientRect() ?? null
@@ -201,9 +202,9 @@ async function place(scene: string, w: number, h: number, touch: boolean, shot: 
         whole,
         vh: window.innerHeight,
       }
-      if (held && deckEl && put) put.parent.insertBefore(deckEl, put.next)
+      if (held && deckEl) app.innerHTML = before
       return result
-    }, { words, html: lineHtml(words), sel: { under: HUD_LINE_UNDER, deck: HUD_LINE_DECK }, gap: HUD_LINE_GAP - 0.5 }))
+    }, { words, html: lineHtml(words), main: scenes.main!, sel: { under: HUD_LINE_UNDER, deck: HUD_LINE_DECK }, gap: HUD_LINE_GAP - 0.5 }))
     if (shot) await tab.screenshot({ path: `${shot}-${words === ONE ? 'one' : 'two'}.png` })
   }
   await ctx.close()
@@ -232,6 +233,8 @@ const shotAt = (name: string): string | null => (SHOTS ? `${SHOTS}/line-${name}`
 
 describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
   const cases: Array<[string, string, number, number, boolean]> = [
+    ['main', 'main-360x740', 360, 740, true],
+    ['main', 'main-390x844', 390, 844, true],
     ['main', 'main-568x320', 568, 320, true],
     ['main', 'main-844x390', 844, 390, true],
     ['view', 'view-568x320', 568, 320, true],

@@ -77,7 +77,7 @@ import {
   coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, isCompiler, isQuarry, openTerrainDb, placeable, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
-import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk } from '../lib/terrain/chunkStore'
+import { foldStored, onChunkNote, readChunk, writeEdits, type CellEdit, type ChunkEdits, type EditsKept, type FoldAsk, type Owed } from '../lib/terrain/chunkStore'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
@@ -92,9 +92,9 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
-  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
+  aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
+  drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -539,7 +539,9 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
  */
 function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = slot.own[cell]
-  // The common case first: a cell you changed gives your own block.
+  // One you placed on another device of yours, in a cell this one never changed or is about to let go of: yours here too.
+  if (slot.generated && shownFromYourOtherDevice(slot.key, cell) && !keepsCell(slot, cell)) return shown
+  // The common case: a cell you changed gives your own block.
   if (!slot.generated || yours !== slot.generated[cell]) return yours
   const base = shownRevision(slot.key)
   // Open ground (DECK-0009 §3.10a rule 5): never a block of a generated ground, only one placed. The ground under your
@@ -548,6 +550,22 @@ function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: num
   // A base at your own revision gives your own block.
   if (base === (slot.revision ?? 2)) return yours
   return shownFromBase(slot.key, cell) && !explicitCells(slot.key).has(cell) ? shown : yours
+}
+
+/** Whether this device changed a cell and stands by it: not where a newer word of another device of yours is about to replace it (terrainShare.ts letGo). */
+const keepsCell = (slot: ChunkSlot & { own: Uint8Array }, cell: number): boolean =>
+  (slot.own[cell] !== slot.generated?.[cell] || explicitCells(slot.key).has(cell)) && !aboutToLetGo(slot.key, cell)
+
+/** What is owed for blocks being taken, until their change is recorded (recordMany). */
+const owing = new Map<string, Owed>()
+
+/** What taking a block gives now: yieldOf, but nothing yet for one that may be yours from another device, settled once the relay has answered (terrainShare.ts owesShown). */
+function takeYield(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
+  const yours = yieldOf(slot, cell, shown)
+  owing.delete(`${slot.key}|${cell}`)
+  if (!slot.generated || keepsCell(slot, cell) || !owesShown(slot.key, cell)) return yours
+  owing.set(`${slot.key}|${cell}`, [cell, shown, Math.max(yours, 0)])
+  return EMPTY
 }
 
 /** The revision a chunk's ground is generated at for a base (§3.10a): open ground generates nothing, so under a plot the ground a survey would reveal now is made, never drawn (composeView draws the plot empty). */
@@ -851,7 +869,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return !!gone
     }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
-    const yours = yieldOf(at.slot, at.cell, id)
+    const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
     if (!change) return false
     // What it carries as: its own id, a later revision's too (blocks.ts kindId). Only the extension marker is carried as nothing.
@@ -1204,7 +1222,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Written now: a chunk shown to you becomes yours with it.
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
-      const yours = yieldOf(at.slot, at.cell, id)
+      // One destroyed gives nothing, whoever's it was.
+      const yours = loose && !left ? takeYield(at.slot, at.cell, id) : yieldOf(at.slot, at.cell, id)
       const natural = s.world.naturalCs(c[0], c[1], c[2])
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
@@ -1253,7 +1272,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
-      const yours = yieldOf(at.slot, at.cell, id)
+      const yours = takeYield(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
@@ -1586,6 +1605,8 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const full = new Set<string>()
   const noted = new Map<string, Array<Parameters<typeof noteChange>[1]>>()
   const knew = new Map<string, Set<number> | null>()
+  const said = new Map<string, (cell: number) => number | null>()
+  const owes: Array<[string, PendingChange]> = []
   const group = groups++
   changes.forEach((change, i) => {
     const slot = s.world.slotByKey(change.chunk)
@@ -1593,17 +1614,21 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     if (slot?.own) slot.own[change.cell] = change.id
     // What it was, for the layer: setting a cell to its ground over someone else's block is written as a change (DECK-0009 §5.4).
     const notes = noted.get(change.chunk) ?? []
-    const note = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell] } : undefined
+    if (!said.has(change.chunk)) said.set(change.chunk, saidByYourOthers(change.chunk))
+    const note: Parameters<typeof noteChange>[1] = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell], theirs: said.get(change.chunk)!(change.cell) } : undefined
+    if (note) note.taken = takenBy(note)
     notes.push(note)
     noted.set(change.chunk, notes)
     if (!knew.has(change.chunk)) knew.set(change.chunk, explicitKnown(change.chunk))
     const explicit = knew.get(change.chunk)
     const id = change.id
+    const owe = owing.get(`${change.chunk}|${change.cell}`)
     const p: PendingChange = {
       seq: s.nextSeq++, change, state: s.db ? 'flight' : 'lost', bag: bag?.(i),
       edit: {
         cell: change.cell, id, before: ownBefore, explicit: explicit?.has(change.cell),
-        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
+        ...(owe ? { owe } : {}),
+        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note), noted: { theirs: note.theirs ?? null, taken: note.taken ?? null } } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
         ...(also && i === 0 ? { also } : {}),
@@ -1618,6 +1643,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       },
     }
     all.push(p)
+    if (owe) owes.push([change.chunk, p])
     const list = s.pending.get(change.chunk) ?? []
     list.push(p)
     s.pending.set(change.chunk, list)
@@ -1629,7 +1655,13 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     // What the next change in this batch finds in the same cell.
     if (note && explicit) { if (explicitAfter(explicit.has(change.cell), note)) explicit.add(change.cell); else explicit.delete(change.cell) }
   })
+  owing.clear()
   const stored = s.db ? store(s, made) : null
+  if (owes.length) void stored?.then(() => {
+    // Settled once stored: those storage did not take yet, when it does.
+    for (const [chunk, p] of owes) if (p.state === 'lost') (s.landing ??= []).push([[p], () => { void oweStored([chunk]) }])
+    return oweStored([...new Set(owes.filter(([, p]) => !p.state).map(([chunk]) => chunk))])
+  })
   for (const [chunk, notes] of noted) noteChanges(chunk, notes, !!stored)
   useTerrain.setState({ waiting: countWaiting(s) })
   if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldFull(s, chunk)
@@ -1755,7 +1787,8 @@ function readKeptDestroyed(s: TerrainSession, db: IDBDatabase, chunk: string, se
   destroyedReads.set(s, reads)
   const had = reads.get(chunk)
   if (had) return had
-  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => undefined)
+  // One that fails is read again the next time it is asked for.
+  const p = readDestroyedRow(db, s.owner, chunk).then((k) => { for (const c of k.cells) set.add(c); if (k.grant) grantedOf(s).add(chunk) }, () => { reads.delete(chunk) })
   reads.set(chunk, p)
   return p
 }
@@ -1769,7 +1802,7 @@ function noteDestroyed(s: TerrainSession, chunk: string, cells: readonly number[
   const set = all.get(chunk) ?? new Set<number>()
   for (const c of cells) set.add(c)
   all.set(chunk, set)
-  // Read what was kept before the first write, so nothing kept is written over (its grant tag included).
+  // Read what was kept too, for the card; the write itself keeps it (writeDestroyed), its grant tag included.
   const db = s.db
   if (!db) return
   void readKeptDestroyed(s, db, chunk, set)
@@ -1782,9 +1815,8 @@ export async function destroyedIn(key: string, s: TerrainSession | null = terrai
   const all = destroyedOf.get(s) ?? new Map<string, Set<number>>()
   destroyedOf.set(s, all)
   const had = all.get(key)
-  if (had) return had
-  const set = new Set<number>()
-  all.set(key, set)
+  const set = had ?? new Set<number>()
+  if (!had) all.set(key, set)
   // Read with its grant tag: a later strike in the chunk keeps the row tagged (review of 6ff6703e).
   if (s.db) await readKeptDestroyed(s, s.db, key, set)
   return set
@@ -1993,9 +2025,7 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
         // Claimed in another tab meanwhile.
         if (kept.claim && !s.surveyedKeys.has(slot.key)) { s.surveyedKeys.add(slot.key); s.revisions.set(slot.key, kept.claim) }
       }
-      await rereadRow(slot.key, (explicit) => {
-        for (const { state, edit } of s.pending.get(slot.key) ?? []) if (state && edit?.explicitAfter) { if (edit.explicitAfter(explicit.has(edit.cell))) explicit.add(edit.cell); else explicit.delete(edit.cell) }
-      })
+      await rereadRow(slot.key)
     }
     // What your published layer names here is read first: the revision it names is the chunk's (§3.10). Changes kept
     // from before wait to be published again only where you are, never round the look centre.
@@ -2576,6 +2606,12 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; return s ? foldKey(s, key, true) : undefined },
   redisplay,
+  unstored: (key) => (terrainSession?.pending.get(key) ?? []).flatMap((p) => (p.state && p.edit ? [p.edit] : [])),
+  give: (owner, blocks) => {
+    if (terrainSession?.owner !== owner) return
+    // As mining carries them (mine): the extension marker is carried as nothing.
+    for (const [id, n] of blocks) if (kindId(id) !== 255) useTerrain.getState().carry(kindId(id), n)
+  },
   adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)

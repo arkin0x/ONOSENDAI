@@ -8,8 +8,8 @@
  *   - START and LATER sit on the same row, side by side (they once parted between about 436 and 525px: START beside
  *     the sentence, LATER alone under it);
  *   - the gift sits beside the sentence, never on a row of its own (it once did at 320px);
- *   - the sentence takes at most three lines from 360px up (four on a 320px phone, where the chip is 164px), two on a
- *     desktop;
+ *   - the sentence takes at most three lines from 390px up, four at 360px and five on a 320px phone, where the chip is
+ *     164px (one fewer each until 2026-12-21, measured with letters narrower than any phone's), two on a desktop;
  *   - nothing spills out of the chip.
  * Nothing is fetched: the page is set from a string. With TUTBOX_SHOTS=1 each width is also saved as a picture
  * (onosendai/screenshots-tutbox/layout-*.png). Skipped, saying so, where Playwright's Chromium is not installed.
@@ -83,7 +83,7 @@ describe('the tutorial toast, laid out', () => {
   })
 
   for (const w of WIDTHS) {
-    it.skipIf(!HAVE_CHROMIUM)(`${w}px wide: START and LATER on one row, the gift beside the sentence, at most three lines`, async () => {
+    it.skipIf(!HAVE_CHROMIUM)(`${w}px wide: START and LATER on one row, the gift beside the sentence, in few lines`, async () => {
       const ctx = await browser!.newContext({ viewport: { width: w, height: heightFor(w) }, deviceScaleFactor: 2 })
       const p = await ctx.newPage()
       try {
@@ -108,8 +108,8 @@ describe('the tutorial toast, laid out', () => {
         // The gift on the sentence's row (its first line), left of it.
         expect(r.gift.y).toBeLessThan(r.text.y + r.text.h)
         expect(r.gift.x + r.gift.w).toBeLessThanOrEqual(r.text.x)
-        // At most two lines on a desktop, three on a phone (the owner's 390px), four on the narrowest (a 164px chip at 320).
-        expect(r.lines).toBeLessThanOrEqual(w >= 1024 ? 2 : w >= 360 ? 3 : 4)
+        // At most two lines on a desktop, three on a phone (the owner's 390px), four at 360, five at 320 (a 164px chip).
+        expect(r.lines).toBeLessThanOrEqual(w >= 1024 ? 2 : w >= 390 ? 3 : w >= 360 ? 4 : 5)
         // Nothing out of the chip, nor the chip out of the screen.
         for (const b of [r.gift, r.text, r.start, r.later]) {
           expect(b.x).toBeGreaterThanOrEqual(r.chip.x - 0.5)

@@ -11,7 +11,6 @@
 import { Quaternion, Vector3 } from 'three'
 import { wellField } from '../wellHold'
 import { lentNow, setShipWellsForTest, shipTouched, takeShipTurn } from '../shipWells'
-import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -75,9 +74,6 @@ const identityOriginal = useCyberspace.getState().identity
 type V3 = [number, number, number]
 function rel(start: Position, p: Position = useCyberspace.getState().cursor): V3 {
   return [Number(p.x - start.x), Number(p.y - start.y), Number(p.z - start.z)]
-}
-function done(req: (typeof posted)[number]) {
-  return { type: 'done' as const, id: req.id, mode: req.mode as 'hop' | 'sidestep', elapsedMs: 5, ...provedFor(req), terrainK: 3, lca: { x: 1, y: 0, z: 0 }, totalOps: 4 }
 }
 
 /** A closed box from `lo` to `hi`, in gibsons from the shard's origin (as walkFluid.test.ts builds them). */

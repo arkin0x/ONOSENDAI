@@ -16,6 +16,9 @@
  * by the same workers and the same cache as before; what was asked for a place you have left and nobody has begun is
  * dropped. It never waits for you to stop.
  *
+ * In a ship they dim as it picks up speed, all by one number (lib/ships/dotDim.ts): at speed their rows line up and seem to
+ * slide sideways.
+ *
  * Every pow, division and smoothstep here is guarded: one pixel that is not a number is a black square on a phone.
  */
 
@@ -27,6 +30,8 @@ import type { AxisName, Position, ViewAxes } from '../lib/space'
 import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { dropRunsOf, isKeyPending, onTerrainData, readKey, requestRun, type RunSpec } from '../lib/terrainCache'
 import { leadCells, RING_RADIUS, RING_SIZE, slotDelay, TerrainRing } from '../lib/terrainRing'
+import { DotDim } from '../lib/ships/dotDim'
+import { shipFlight } from '../lib/ships/flight'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useCyberspace } from '../store/useCyberspace'
 import { FIELD_DOTS_ORDER, TERRAIN_COLOR_GLSL } from './ShaderPointField'
@@ -131,6 +136,8 @@ ${TERRAIN_COLOR_GLSL}
 
 const fragmentShader = /* glsl */ `
   uniform float uTime;
+  // How much of the dots a ship's speed leaves: 1, down to a twenty-fifth.
+  uniform float uShip;
 
   varying vec3 vColour;
   varying float vAlpha;
@@ -144,7 +151,8 @@ const fragmentShader = /* glsl */ `
     float alpha = (1.0 - smoothstep(1.0 - edge, 1.0, dist * 2.0)) * clamp(vAlpha, 0.0, 1.0);
     if (!(alpha >= 0.02)) discard;
     vec3 colour = vColour + vPulse * 0.15 * (1.0 - dist * 2.0) * (0.5 + 0.5 * sin(uTime * 3.0));
-    gl_FragColor = vec4(clamp(colour, 0.0, 64.0), alpha);
+    // Last, so what is drawn at all is the same at any speed: no dot drops out before the others.
+    gl_FragColor = vec4(clamp(colour, 0.0, 64.0), alpha * clamp(uShip, 0.0, 1.0));
   }
 `
 
@@ -307,6 +315,7 @@ export function dotMaterial(look: DotLook): ShaderMaterial {
       uSpread: { value: SPREAD_S },
       uAppear: { value: 0 },
       uTime: { value: 0 },
+      uShip: { value: 1 },
       uDpr: { value: 1 },
       // A known dot is ShaderPointField's, number for number.
       uFarPx: { value: 1.3 },
@@ -375,6 +384,7 @@ export function FollowDots({ axes, look }: Props): JSX.Element {
   }, [places])
 
   const material = useMemo(() => dotMaterial(look), [look])
+  const dim = useMemo(() => new DotDim(), [])
   useEffect(() => () => material.dispose(), [material])
   useEffect(() => {
     material.uniforms.uEase.value = reduced ? EASE_REDUCED_S : EASE_S
@@ -397,6 +407,7 @@ export function FollowDots({ axes, look }: Props): JSX.Element {
     const ring = dots.drawn
     const u = material.uniforms
     feedDots(u, dots, now, state.clock.elapsedTime)
+    u.uShip.value = dim.step(shipFlight.seated ? shipFlight.speed : null, now)
     // The dots swell round the cursor. In WALK that is you, taken where you are rather than cell by cell.
     if (s.walking) (u.uFocus.value as Vector3).copy(u.uCentre.value as Vector3)
     else {

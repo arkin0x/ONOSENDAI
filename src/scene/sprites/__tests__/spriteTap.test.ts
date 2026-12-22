@@ -1,5 +1,6 @@
 /**
- * spriteTap.test.ts - the one tap target of every sprite light
+ * spriteTap.test.ts - the one tap target of every sprite light, for a finger
+ * (a mouse's click is sprites/spritePress.ts, scene/__tests__/spriteClick.test.tsx)
  * (scene/sprites/spriteTap.ts), the last in line for a tap: asked with a
  * tap's own ray it answers with the light under it; its click takes the
  * sprite only when nothing else under the tap would (a shard, a hyperjump
@@ -12,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Mesh, PerspectiveCamera, Raycaster, Vector2, type Intersection, type Object3D } from 'three'
 import type { FieldSprite } from '../spriteField'
-import { PICK_NEAR, PICK_PAD_MAIN_MOUSE, PICK_PAD_MAIN_TOUCH, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
+import { PICK_NEAR, PICK_PAD_MAIN_TOUCH, PICK_PAD_TOUCH } from '../spritePick'
 import { PASS_FADE } from '../spriteLights'
 import { GROUND_TAP, SPRITE_TAP, spriteTakesPress, spriteTapJudge, spriteTapTarget, type SpriteTapEvent, type SpriteTapSource } from '../spriteTap'
 import { BLOCKS_TAPS } from '../../TapOccluder'
@@ -35,10 +36,10 @@ const sprite = (id: string): FieldSprite => ({ id, idBytes: new Uint8Array(33), 
 const press = (pointerType: string): Event => ({ type: 'pointerdown', pointerType }) as unknown as Event
 
 /** A scene of lights at these places, each its own sprite, and the target that answers for them. */
-function scene(places: Array<[number, number, number]>, opts: { main?: boolean; locked?: boolean } = {}) {
+function scene(places: Array<[number, number, number]>, opts: { main?: boolean } = {}) {
   const cam = camera()
   const event = { current: null as Event | null }
-  const mode = { main: opts.main ?? false, locked: opts.locked ?? false }
+  const mode = { main: opts.main ?? false }
   const head = new Float32Array(places.length * 3), look = new Float32Array(places.length * 4)
   places.forEach((p, i) => head.set(p, i * 3))
   const sprites = places.map((_, i) => sprite(`s${i}`))
@@ -49,7 +50,7 @@ function scene(places: Array<[number, number, number]>, opts: { main?: boolean; 
   const src: SpriteTapSource = {
     count: () => n, head, look, matrix: () => IDENTITY, spriteOf: (k) => sprites[k] ?? null,
     view: () => ({ camera: cam, size: { height: H }, raycaster: ray, internal: { lastEvent: event } }),
-    main: () => mode.main, locked: () => mode.locked, hidden: () => hidden.now,
+    main: () => mode.main, hidden: () => hidden.now,
   }
   const target = spriteTapTarget(src)
   const mesh = new Mesh()
@@ -75,7 +76,7 @@ function scene(places: Array<[number, number, number]>, opts: { main?: boolean; 
    */
   const tap = (x: number, y: number, others: Array<{ object: { userData?: Record<string, unknown> }; distance: number }> = [], over: { delta?: number; pointer?: string } = {}): boolean => {
     taken.mockClear(); claimed.mockClear(); stop.mockClear()
-    event.current = press(over.pointer ?? 'mouse')
+    event.current = press(over.pointer ?? 'touch')
     cast(x, y)
     event.current = { type: 'click' } as unknown as Event
     const hits = cast(x, y)
@@ -111,21 +112,25 @@ describe("the sprites' tap target, asked with a tap's ray", () => {
   it('a tap on nothing answers nothing, and forgets the last sprite', () => {
     const t = scene([[0, 0, 0]])
     expect(t.cast(0, 0).length).toBe(1)
-    expect(t.cast(PICK_PAD_MOUSE + 6, 0)).toEqual([])
+    expect(t.cast(PICK_PAD_TOUCH + 6, 0)).toEqual([])
     expect(t.target.picked()).toBe(null)
   })
 
-  it("a finger gets a fingertip's allowance, a mouse its own: as the press said", () => {
+  it("a finger gets a fingertip's allowance, and a pen; a mouse's press and its click are not this target's", () => {
     const t = scene([[0, 0, 0]])
-    const between = (PICK_PAD_MOUSE + PICK_PAD_TOUCH) / 2
-    expect(t.cast(between, 0)).toEqual([])
-    t.event.current = press('touch')
-    expect(t.cast(between, 0).length).toBe(1)
-    // The click that follows says nothing of its pointer on some browsers: the press's word stands.
-    t.event.current = { type: 'click' } as unknown as Event
-    expect(t.cast(between, 0).length).toBe(1)
+    for (const pointer of ['touch', 'pen']) {
+      t.event.current = press(pointer)
+      expect(t.cast(PICK_PAD_TOUCH - 2, 0).length).toBe(1)
+      // The click that follows says nothing of its pointer on some browsers: the press's word stands.
+      t.event.current = { type: 'click' } as unknown as Event
+      expect(t.cast(PICK_PAD_TOUCH - 2, 0).length).toBe(1)
+    }
     t.event.current = press('mouse')
-    expect(t.cast(between, 0)).toEqual([])
+    expect(t.cast(0, 0)).toEqual([])
+    t.event.current = { type: 'click' } as unknown as Event
+    expect(t.cast(0, 0)).toEqual([])
+    expect(t.tap(0, 0, [], { pointer: 'mouse' })).toBe(false)
+    expect(t.tap(0, 0)).toBe(true)
   })
 
   it('a wheel turn is a zoom, never a tap; and past the ray\'s reach there is no hit', () => {
@@ -138,13 +143,13 @@ describe("the sprites' tap target, asked with a tap's ray", () => {
   })
 
   it('with no light drawn it reads nothing at all', () => {
-    const view = vi.fn(), matrix = vi.fn(), main = vi.fn(), locked = vi.fn()
-    const target = spriteTapTarget({ count: () => 0, head: [], look: [], matrix, spriteOf: () => null, view, main, locked })
+    const view = vi.fn(), matrix = vi.fn(), main = vi.fn()
+    const target = spriteTapTarget({ count: () => 0, head: [], look: [], matrix, spriteOf: () => null, view, main })
     const hits: Intersection[] = []
     target.raycast.call(new Mesh(), new Raycaster(), hits)
     expect(hits).toEqual([])
     expect(target.picked()).toBe(null)
-    for (const f of [view, matrix, main, locked]) expect(f).not.toHaveBeenCalled()
+    for (const f of [view, matrix, main]) expect(f).not.toHaveBeenCalled()
     expect(spriteTakesPress({ x: 0, y: 0 }, new Raycaster(), [Object.assign(new Mesh(), { userData: target.userData })], 100)).toBe(false)
     for (const f of [view, matrix]) expect(f).not.toHaveBeenCalled()
   })
@@ -253,14 +258,14 @@ describe('a sprite is the last thing a tap is for', () => {
       return t.taken.mock.calls.length
     }
     const [x1] = t.screen([6, 0, 0])
-    // Pressed on empty space (the captured mouse mined a block there), the click's ray on a light: nothing.
-    t.event.current = press('mouse'); t.cast(120, 120)
+    // Pressed on empty space, the click's ray on a light: nothing.
+    t.event.current = press('touch'); t.cast(120, 120)
     expect(fire(0, 0)).toBe(0)
     // Pressed on one sprite, let go on another: nothing.
-    t.event.current = press('mouse'); t.cast(x1, 0)
+    t.event.current = press('touch'); t.cast(x1, 0)
     expect(fire(0, 0)).toBe(0)
     // Pressed and let go on the same one: taken.
-    t.event.current = press('mouse'); t.cast(0, 0)
+    t.event.current = press('touch'); t.cast(0, 0)
     expect(fire(1, 1)).toBe(1)
   })
 })
@@ -305,6 +310,8 @@ describe('MAIN: a tap is mining', () => {
     const src = readFileSync(join(process.cwd(), 'src/scene/TerrainLayer.tsx'), 'utf8')
     expect(src.split('spriteTakesPress(').length - 1).toBe(1)
     expect(src).toContain("act.kind === 'mine' && spriteTakesPress(act.at, ray,")
+    // A mouse's was judged as it landed: never asked for Q, E and the captured press, which have no place.
+    expect(src).toContain("if (act.at !== null && act.kind === 'mine' && spritePressTook()) hit = null")
   })
 
   it('a real tap on the light itself is the sprite\'s and mines nothing behind it; a block in front of the light is mined', () => {
@@ -387,7 +394,6 @@ describe('MAIN: a tap is mining', () => {
     t.event.current = press('touch')
     const off = (PICK_PAD_MAIN_TOUCH + PICK_PAD_TOUCH) / 2
     expect(PICK_PAD_MAIN_TOUCH).toBeLessThan(PICK_PAD_TOUCH)
-    expect(PICK_PAD_MAIN_MOUSE).toBeLessThan(PICK_PAD_MOUSE)
     expect(t.cast(off, 0)).toEqual([])
     expect(spriteTakesPress(at, t.ray, objects(t), 25)).toBe(false)
     expect(t.cast(PICK_PAD_MAIN_TOUCH - 2, 0).length).toBe(1)
@@ -395,15 +401,5 @@ describe('MAIN: a tap is mining', () => {
     // Out of MAIN that fingertip is the sprite's.
     t.mode.main = false
     expect(t.cast(off, 0).length).toBe(1)
-  })
-
-  it('with the mouse captured the press mines at the cross: the sprite takes nothing, press or click', () => {
-    const t = scene([[0, 0, 0]], { main: true, locked: true })
-    expect(t.cast(0, 0)).toEqual([])
-    expect(t.tap(0, 0)).toBe(false)
-    expect(spriteTakesPress({ x: 0, y: 0 }, t.ray, objects(t), 25)).toBe(false)
-    // Captured out of MAIN (WALK) the cross taps it, as it taps a shard.
-    t.mode.main = false
-    expect(t.tap(0, 0)).toBe(true)
   })
 })

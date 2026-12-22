@@ -124,6 +124,22 @@ describe('the camera behind you', () => {
     expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
   })
 
+  it('says it is away on every frame of the way back that is not drawn from your eye, at 20 to 120 frames a second', () => {
+    for (const fps of [20, 30, 60, 120]) {
+      const r = rig()
+      for (let i = 0; i < fps; i++) r.step({ dt: 1 / fps })
+      let away = 0
+      for (let i = 0; i < fps; i++) {
+        r.step({ dt: 1 / fps, on: false })
+        // What the tools rest by (store/followView.ts `away`): never false while the picture is another's than your eye's.
+        expect(r.f.applied).toBe(r.cam.position.distanceTo(r.eye) > 0)
+        if (r.f.applied) away++
+      }
+      expect(away / fps).toBeGreaterThan(0.3)
+      expect(r.f.applied).toBe(false)
+    }
+  })
+
   it('gives your eye its own camera back exactly, and says it to the keys', () => {
     const r = rig()
     r.look.setFromAxisAngle(UP, 0.7)

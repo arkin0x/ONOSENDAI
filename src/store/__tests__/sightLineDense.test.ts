@@ -38,7 +38,7 @@ import { useWorkshop } from '../useWorkshop'
 import { clearWalls, sightLine, wallItemsAt, wallsBuilt } from '../walkWalls'
 import { withConstrain } from '../../lib/walkConstrain'
 import { canonicalQuaternion, type Position } from '../../lib/space'
-import { leastOf } from '../../test/leastOf'
+import { afterFirst } from '../../test/leastOf'
 
 type V3 = [number, number, number]
 const worldItemsOriginal = useShards.getState().worldItems
@@ -125,7 +125,7 @@ describe('sightLine in a dense build', () => {
       return (process.memoryUsage().heapUsed - before) / 2_000
     }
     // The three bigint differences it starts from are all it makes: nothing for any of the 342 pillars.
-    expect(await leastOf(made, 256)).toBeLessThan(256)
+    expect(await afterFirst(made, 256)).toBeLessThan(256)
   })
 
   it('a pillar on the diagonal blocks it, as the float pass-by never hides a wall', async () => {

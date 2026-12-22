@@ -28,7 +28,7 @@ import { COMPILER_RECIPE, GRIDSTONE, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE 
 import { KINDS } from '../../terrain/blocks'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import { cellAt } from '../format'
-import { leastOf } from '../../../test/leastOf'
+import { afterFirst } from '../../../test/leastOf'
 
 type B = readonly [number, number, number, number]
 const FROSTSHALE_ID = KINDS.find((k) => k.name === 'Frostshale')!.id
@@ -252,7 +252,7 @@ describe('known builds: order, newest record, kinds, refresh', () => {
     }
     try {
       // 20,000 frames: a few KB of profiler noise at most; a Set and a sort per frame would be megabytes.
-      expect(await leastOf(kb, 64)).toBeLessThan(64)
+      expect(await afterFirst(kb, 64)).toBeLessThan(64)
     } finally { s.disconnect() }
   })
 

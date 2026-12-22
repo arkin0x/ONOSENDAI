@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three'
 import { claimScreenAxes, viewAxes, type ViewAxes } from '../../lib/space'
 import { opaqueOrder, sortWithoutBoxing, transparentOrder, type Sortable } from '../../lib/sortNoAlloc'
-import { leastOf } from '../../test/leastOf'
+import { afterFirst, leastOf } from '../../test/leastOf'
 
 /** A budget per sort of 200 objects: its working copy of about 3 KB, and room for noise. */
 const SORT_BUDGET_KB = 8
@@ -100,7 +100,7 @@ describe('three\'s render orders, unboxed', () => {
     // Warmed up first: what is measured is running code and not its compile.
     await kbPerSort(transparentOrder)
     await kbPerSort(reversePainterSortStable)
-    expect(await leastOf(() => kbPerSort(transparentOrder), SORT_BUDGET_KB)).toBeLessThan(SORT_BUDGET_KB)
+    expect(await afterFirst(() => kbPerSort(transparentOrder), SORT_BUDGET_KB)).toBeLessThan(SORT_BUDGET_KB)
     expect(await kbPerSort(reversePainterSortStable)).toBeGreaterThan(SORT_BUDGET_KB)
   })
 })
@@ -159,7 +159,7 @@ describe('claiming the screen\'s axes', () => {
   it('allocates only its answer: three small objects and their wrapper', async () => {
     const [r, u, o] = vectors(1)[0]
     for (let i = 0; i < 2000; i++) claimScreenAxes(r, u, o, local)
-    const kb = await leastOf(() => allocatedKb(() => { for (let i = 0; i < 1000; i++) claimScreenAxes(r, u, o, local) }), 400)
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 1000; i++) claimScreenAxes(r, u, o, local) }), 400)
     // 160 bytes a call or so, where the closures and arrays it replaced took about 700.
     expect(kb).toBeLessThan(400)
   })

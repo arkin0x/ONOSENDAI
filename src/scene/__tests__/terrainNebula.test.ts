@@ -31,7 +31,7 @@ import { BG } from '../../lib/palette'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { mountSkyUnderlay, paintSkyUnderlay, retireSkyUnderlay, showSkyUnderlay, skyGradient, unmountSkyUnderlay } from '../nebulaSkyUnderlay'
-import { leastOf } from '../../test/leastOf'
+import { afterFirst } from '../../test/leastOf'
 
 const R = 9
 const N = R * 2 + 1
@@ -1212,7 +1212,7 @@ describe('a frame of the nebula', () => {
     // which is V8's own cost for a few hundred frames after load, not the frame's.
     for (let i = 0; i < 6000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state)
     await allocatedKb(() => {})
-    const kb = await leastOf(() => allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state) }), (64 * 4000) / 1024)
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 4000; i++) drawNebulaBuffer(rig, gl, camera, i, list, composite, 40, 0, front, fog, state) }), (64 * 4000) / 1024)
     const perFrame = (kb * 1024) / 4000
     expect(perFrame).toBeLessThan(64)
   })

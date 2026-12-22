@@ -2,22 +2,36 @@
 // Swarm Pod barrage, on a phone's screen, at full speed and slowed four times. The blocks are put in storage first and read
 // back by the app itself, the same in both. LOCAL, a throwaway key, every socket answered here, no other host.
 import { chromium } from 'playwright'
-import { cpSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { cpSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { getPublicKey, nip19 } from 'nostr-tools'
-const BASE = process.argv[2] ?? 'http://localhost:5341', OUT = process.argv[3] ?? 'shots', ROUNDS = Number(process.env.ROUNDS ?? 3)
+const OUT = process.argv[3] ?? 'shots', ROUNDS = Number(process.env.ROUNDS ?? 3)
 mkdirSync(OUT, { recursive: true })
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const sk = new Uint8Array(32).fill(9), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
 const all = [], errors = []
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const files = (d, at = '') => readdirSync(join(d, at)).flatMap((n) => statSync(join(d, at, n)).isDirectory() ? files(d, join(at, n)) : [join(at, n)])
-// The dev server finds its modules on a first visit and loads the page again: done before anything is measured.
-{
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+// Two copies of the app, each with a dev server of its own, so no file changes under a running one.
+const PORT = { v2: 5711, head: 5712 }, servers = []
+for (const kind of ['v2', 'head']) {
+  const dir = `/tmp/perf-${kind}`
+  mkdirSync(join(dir, 'node_modules'), { recursive: true })
+  for (const n of readdirSync('.')) if (!['node_modules', '.git', 'shots', 'dist'].includes(n)) cpSync(n, join(dir, n), { recursive: true })
+  for (const n of readdirSync('node_modules')) if (n !== '.vite') symlinkSync(resolve('node_modules', n), join(dir, 'node_modules', n))
+  for (const f of files(`scripts/perf/${kind}`)) cpSync(`scripts/perf/${kind}/${f}`, join(dir, f))
+  const p = spawn('node_modules/.bin/vite', ['--port', String(PORT[kind]), '--strictPort', '--host', '127.0.0.1'], { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] })
+  servers.push(p)
+}
+process.on('exit', () => { for (const p of servers) p.kill() })
+await new Promise((r) => setTimeout(r, 12_000))
+// A dev server finds its modules on a first visit and loads the page again: done before anything is measured.
+for (const kind of ['v2', 'head']) {
   const ctx = await browser.newContext(), page = await ctx.newPage()
   await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
   for (let i = 0; i < 6; i++) {
-    await page.goto(BASE, { waitUntil: 'load', timeout: 240_000 }).catch(() => {})
+    await page.goto(`http://127.0.0.1:${PORT[kind]}/`, { waitUntil: 'load', timeout: 240_000 }).catch(() => {})
     await page.waitForTimeout(8000)
     const ok = await page.evaluate(async () => { for (const m of ['store/useTutorial.ts', 'newcomer/useNewcomer.ts', 'store/padMode.ts', 'hooks/useMenuOpen.ts', 'store/useTerrain.ts', 'store/useQuarry.ts', 'store/useSwarm.ts', 'lib/blueprint/smashRun.ts', 'lib/terrain/terrainDb.ts', 'lib/terrain/layer.ts', 'terrain/terrainInput.ts']) await import(`/src/${m}`); (await import('/src/store/padMode.ts')).enterTerrainMode(); await new Promise((r) => setTimeout(r, 15_000)); return true }).catch((e) => { console.log('warming', String(e.message).slice(0, 90)); return false })
     if (ok) break
@@ -25,8 +39,6 @@ const files = (d, at = '') => readdirSync(join(d, at)).flatMap((n) => statSync(j
   await ctx.close()
 }
 for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['head', 'v2'] : ['v2', 'head']) for (const CPU of [1, 4]) {
-  for (const f of files(`scripts/perf/${kind}`)) cpSync(`scripts/perf/${kind}/${f}`, f)
-  await new Promise((r) => setTimeout(r, 3000))
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { if (LOCAL.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
@@ -38,7 +50,7 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
     for (const P of [WebGL2RenderingContext.prototype, WebGLRenderingContext.prototype]) for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'blitFramebuffer', 'clear']) if (P[n]) P[n] = function () {}
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
   }, [pk, ns])
-  await page.goto(BASE, { waitUntil: 'load' })
+  await page.goto(`http://127.0.0.1:${PORT[kind]}/`, { waitUntil: 'load' })
   await page.waitForTimeout(9000)
   const enter = async () => { for (let i = 0; ; i++) try { return await enterOnce() } catch (e) { if (i > 3) throw e; await page.waitForTimeout(9000) } }
   const enterOnce = () => page.evaluate(async () => {
@@ -130,5 +142,6 @@ for (const act of ['smash', 'barrage']) for (const CPU of [1, 4]) for (const kin
   lines.push(`${act} at ${CPU}x ${kind}: ` + ['cleared', 'floats', 'launched', 'call', 'floated', 'stored', 'left', 'middle', 'p95', 'longest', 'over50', 'longestTask', 'blocked', 'script'].map((k) => `${k} ${mid(r.map((x) => x[k]))} (${r.map((x) => x[k]).join(' ')})`).join(', '))
 }
 console.log(lines.join('\n'))
+for (const p of servers) p.kill()
 writeFileSync(`${OUT}/perf.json`, JSON.stringify(all, null, 1)); writeFileSync(`${OUT}/perf.txt`, lines.join('\n') + '\n')
 process.exit(errors.length ? 1 : 0)

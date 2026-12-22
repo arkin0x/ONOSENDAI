@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  FEATS, NO_FEATS, NO_NUMBERS, afterBlast, afterSurvey, afterSweep, earnedAt, earnedTier, evaluateFeats, featsEarned, featsUnseen,
+  FEATS, NO_FEATS, NO_NUMBERS, afterBlast, afterSurvey, afterSweep, earnedAt, elsewhereOf, earnedTier, evaluateFeats, featsEarned, featsUnseen,
   mergeFeats, readFeats, tierKey, tierOf, withMarks, writeFeats, type FeatFacts, type FeatProgress,
 } from '../feats/feats'
 import { RARE_BAND, rareKindsIn, sweptBy } from '../feats/ground'
@@ -117,6 +117,26 @@ describe('DEMOLITION', () => {
     expect(begun.n.blast0).toBe(0)
     const m = mergeFeats(begun, NO_FEATS)
     expect(m).toMatchObject({ begun: true, n: { blast0: 0, blasts: 1 } })
+  })
+})
+
+describe('DEMOLITION on two devices', () => {
+  it('each device starts from its own charges, so the two never count the same charge', () => {
+    const demolition = FEATS.find((f) => f.id === 'demolition')!
+    // Phone A placed 50 and then set off 30 more; phone B placed 0 before, and sets off 20. 50 + 30 placed on A, 20 on B.
+    const devices = { a: { c: { charges: 80 } }, b: { c: { charges: 20 } } }
+    const stats = { charges: 100 }
+    // On B: the first goes off with 1 placed here; then 19 more.
+    let b = afterBlast(NO_FEATS, 1)
+    for (let i = 0; i < 19; i++) b = afterBlast(b, 2 + i)
+    expect(b.n).toMatchObject({ blast0: 0, blasts: 20 })
+    expect(demolition.value({ ...facts(b, stats), elsewhere: elsewhereOf(devices, 'b') })).toBe(100)
+    // On A: started at 50, 30 gone off since.
+    let a = afterBlast(NO_FEATS, 51)
+    for (let i = 0; i < 29; i++) a = afterBlast(a, 52 + i)
+    expect(demolition.value({ ...facts(a, stats), elsewhere: elsewhereOf(devices, 'a') })).toBe(100)
+    // A device that has not seen one go off reads the charges placed everywhere.
+    expect(demolition.value({ ...facts(NO_FEATS, stats), elsewhere: elsewhereOf(devices, '') })).toBe(100)
   })
 })
 

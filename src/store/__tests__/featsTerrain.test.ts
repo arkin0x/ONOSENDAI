@@ -32,7 +32,7 @@ import { miningRecordFor, onMining, resetMiningStats, setMiningDeps, type Mining
 import { featsFor, resetFeatsForTest, startFeats } from '../useFeats'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
-import { rareKindsIn } from '../../lib/feats/ground'
+import { rareKindsIn, sweptBy } from '../../lib/feats/ground'
 import { totalsOf } from '../../lib/miningRecord'
 import { useQuarry } from '../useQuarry'
 import { isQuarry } from '../../lib/terrain/terrainDb'
@@ -136,6 +136,29 @@ describe('FEATS hears TERRAIN', () => {
     expect(featsFor(A).n.sweeps).toBe(1)
     // A sweep is never written to MINING's record.
     expect(Object.keys(totalsOf(miningRecordFor(A)).c)).not.toContain('sweeps')
+  })
+
+  it('a block the player placed does not stand in the way: the sweep counts when the last ground block goes, and not again when the placed one is taken down', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    const keep = aGroundBlock(key)
+    const ground = slot.generated![keep.cell]
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
+    // A pillar to stand on, of a kind the ground did not put there, in another cell.
+    const pillar = keep.cell === 0 ? 1 : 0
+    const placed = slot.generated![pillar] === 1 ? 2 : 1
+    slot.own![pillar] = placed; slot.blocks![pillar] = placed
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+    // Taking the pillar down is not the ground's block going: no second sweep.
+    expect(sweptBy(slot, pillar, placed)).toBe(false)
+    // And a ground block still standing anywhere means it is not swept yet.
+    const g = { generated: [3, 3, 0, 5], revision: 2, own: [0, 3, 7, 0] }
+    expect(sweptBy(g, 0, 3)).toBe(false)
+    expect(sweptBy({ ...g, own: [0, 0, 7, 0] }, 1, 3)).toBe(true)
+    expect(sweptBy({ ...g, own: [0, 0, 7, 0], revision: 0 }, 1, 3)).toBe(false)
+    expect(sweptBy({ ...g, own: [0, 0, 7, 0] }, 2, 7)).toBe(false)
   })
 
   /** A Quarry Charge placed as the game places it, on the ground at (6, y, 6). */

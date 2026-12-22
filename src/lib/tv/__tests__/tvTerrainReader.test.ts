@@ -470,9 +470,9 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     await reader.readAgain([BASE])
     expect(reader.asOf(BASE, 2000)!.layers).toHaveLength(0)
     const first = layerAsks()
-    for (let i = 0; i < 1_200; i++) await tick()
-    expect(layerAsks() - first).toBeGreaterThanOrEqual(5)
-    expect(layerAsks() - first).toBeLessThanOrEqual(6)
+    // Seven and a half minutes: five of its six tries, however the pauses fall.
+    for (let i = 0; i < 900; i++) await tick()
+    expect(layerAsks() - first).toBe(5)
     // One that lands next door is read at once, whatever this one waits for.
     const before = layerAsks()
     await reader.readAgain([other])

@@ -127,16 +127,17 @@ const GHOST_OPACITY = 0.3
 /**
  * Your whole avatar in WALK, for a gravity well's reflection alone (scene/wellMirror.ts; owner, 2026-12-20: "why doesnt my
  * avatar show up in the gravity well reflection?"): from outside you are whole, whatever is drawn of you for the eye
- * inside you. `own` is that body, left out of the reflection. Mounted only while a well stands in the room.
+ * inside you. `own` is that body, left out of the reflection. In a ship's seat it is the ship. Mounted only while a well
+ * stands in the room.
  */
-function MirrorBody({ pubkey, own }: { pubkey: string; own: { readonly current: Group | null } }): JSX.Element {
+function MirrorBody({ own, children }: { own: { readonly current: Group | null }; children: JSX.Element }): JSX.Element {
   const whole = useRef<Group>(null)
   useEffect(() => {
     const offWhole = whole.current ? showOnlyInMirror(whole.current) : null
     const offOwn = own.current ? keepOutOfMirror(own.current) : null
     return () => { offWhole?.(); offOwn?.() }
   }, [own])
-  return <group ref={whole} visible={false}><AvatarShape pubkey={pubkey} color="#ff2323" /></group>
+  return <group ref={whole} visible={false}>{children}</group>
 }
 
 /** Scratch for the lift's direction, so a frame allocates nothing. */
@@ -252,7 +253,12 @@ export function Avatar(): JSX.Element | null {
   const wasWalking = useRef(false)
   const lift = useAvatarLift(pubkey)
   const worn = useAvatars((s) => s.shards[pubkey] ?? null)
-  const aboard = ship !== null && !spectating && (!walking || outside)
+  const seated = ship !== null && !spectating
+  const aboard = seated && (!walking || outside)
+  // From inside, a gravity well's reflection shows you as others see you (MirrorBody).
+  const mirrored = walking && !outside && wellHere
+  // Where the pilot's eye is over your feet: the ship is drawn round it.
+  const pilotEye = (): number => walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift
 
   useFrame(({ camera }, dt) => {
     const g = group.current
@@ -348,9 +354,10 @@ export function Avatar(): JSX.Element | null {
           {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
         </group>
         {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
-        {walking && !outside && wellHere && <MirrorBody pubkey={pubkey} own={forEye} />}
+        {mirrored && !seated && <MirrorBody own={forEye}><AvatarShape pubkey={pubkey} color="#ff2323" /></MirrorBody>}
       </group>
-      {aboard && <ShipOutside id={ship.id} eye={walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift} />}
+      {aboard && <ShipOutside id={ship.id} eye={pilotEye()} />}
+      {mirrored && seated && <MirrorBody own={forEye}><ShipOutside id={ship.id} eye={pilotEye()} fromSeat /></MirrorBody>}
       {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>
     </>

@@ -17,6 +17,7 @@ import { buildCockpit, type Cockpit } from '../../lib/ships/look/cockpit'
 import { FIRST_SHIP_LOOK, type ShipLook } from '../../lib/ships/look/firstShip'
 import type { ShipFlightState } from '../../lib/ships/look/shipFlightState'
 import { makeSenses } from '../../lib/ships/look/senses'
+import { keepOutOfViews } from '../portalRegistry'
 
 interface Props {
   /** The flight, written by the flight side every frame; read here, never written. */
@@ -44,6 +45,8 @@ function bottomControlsShare(): number {
 export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JSX.Element {
   const cockpit = useMemo(() => (build ? build() : buildCockpit(look)), [build, look])
   useEffect(() => () => cockpit.dispose(), [cockpit])
+  // It is drawn where the camera is, whichever camera that is: a portal's view and a gravity well's reflection have none of it.
+  useEffect(() => keepOutOfViews(cockpit.group), [cockpit])
   const still = useReducedMotion()
   const senses = useMemo(() => makeSenses(), [])
   // Asked every frame, since the camera's angle and the controls along the bottom can change with no resize; it costs

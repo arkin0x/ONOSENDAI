@@ -31,6 +31,7 @@ import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useCyberspace } from '../store/useCyberspace'
 import { FIELD_DOTS_ORDER, TERRAIN_COLOR_GLSL } from './ShaderPointField'
 import type { DotLook } from './dotLooks'
+import { discView } from './pointDisc'
 
 /** Seconds a dot takes to ease from the waiting look to its own, and the most it may wait before it starts. */
 const EASE_S = 0.9
@@ -66,6 +67,7 @@ const vertexShader = /* glsl */ `
   uniform float uAppear;
   uniform float uTime;
   uniform float uDpr;
+  uniform float uViewShare;
   uniform float uFarPx;
   uniform float uNearPx;
   uniform float uKSpread;
@@ -117,6 +119,11 @@ ${TERRAIN_COLOR_GLSL}
     vPulse = own * strong;
     vAlpha = clamp(mix(uWaitAlpha, has, own) * fade, 0.0, 1.0);
     vPx = px > 0.0 ? px * uDpr : 0.0;
+    // In a picture smaller than the screen, smaller by as much, and fainter under a pixel, as ShaderPointField's.
+    float seen = vPx * uViewShare;
+    vPx = max(seen, min(vPx, 1.0));
+    float share = seen / max(vPx, 0.0001);
+    vAlpha *= share * share;
 
     // Nothing to see: off the screen, so it is never rasterised.
     if (!(vAlpha >= 0.02)) {
@@ -308,6 +315,7 @@ export function dotMaterial(look: DotLook): ShaderMaterial {
       uAppear: { value: 0 },
       uTime: { value: 0 },
       uDpr: { value: 1 },
+      uViewShare: discView,
       // A known dot is ShaderPointField's, number for number.
       uFarPx: { value: 1.3 },
       uNearPx: { value: 7.5 },

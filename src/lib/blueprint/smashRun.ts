@@ -43,8 +43,11 @@ import { bytesToHex, type NostrEvent } from '../events'
 import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
-import { readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
+import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { shipOpen, shipReleased } from '../ships/released'
+import { shipKind } from '../ships/shipDef'
+import { tankBuilt } from '../../store/shipFuel'
 import { blockName } from '../terrain/blocks'
 import { flareRecipeOf } from '../flare/flareRecipe'
 import { sameArrangement } from './recipes'
@@ -271,6 +274,9 @@ export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back 
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 
+/** A prize this version knows of but has nowhere to keep: it is not taken. */
+export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
+
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
@@ -292,6 +298,14 @@ export function takeToy(rowKey: string): Promise<boolean> {
 }
 const taking = new Map<string, Promise<boolean>>()
 
+/**
+ * Whether this version can give `prize`: one it can read (format.ts isPrize), a ship of a kind it knows. One it cannot
+ * is never claimed: claimed, it would give nothing and its row would be gone.
+ */
+export function canGive(prize: Prize): boolean {
+  return isPrize(prize) && (prize.type !== 'tool' || prize.tool !== 'ship' || !!shipKind(prize.ship))
+}
+
 async function takeNow(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
   const toy = bp.toys.find((t) => t.rowKey === rowKey)
@@ -309,6 +323,10 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  // A prize this version cannot give waits where it is and is never spent: a tool it has no name for (an older tab, a
+  // deploy rolled back), a ship of a kind it does not know, or one whose kind is not open on this page.
+  const ship = toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? shipKind(toy.prize.ship) : null
+  if (!canGive(toy.prize) || (ship && !shipOpen(ship.id))) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.
@@ -333,6 +351,17 @@ async function takeNow(rowKey: string): Promise<boolean> {
       useTerrain.getState().gainPod()
       const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
       useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ship') {
+      // Built once, like the pod: made again while off the bar, it comes back to the bar.
+      const kind = ship
+      if (!kind) return
+      const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
+      useTerrain.getState().gainShip(kind)
+      // The Glowcore it was built round is a tank of fuel, a second one built too (store/shipFuel.ts); this prize taken twice is one.
+      // Not where only the grant opens the kind: that ship is the grant's, and nothing of it goes into the record.
+      if (shipReleased(kind.id)) tankBuilt(me, kind, toy.rowKey)
+      const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
+      useTerrain.getState().say(had ? `You already have ${kind.name}${slotWord(at)}.` : `${kind.name}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()

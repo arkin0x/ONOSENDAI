@@ -1,0 +1,119 @@
+/**
+ * shipReleased.test.ts - a kind of ship has one word that lets it out (lib/ships/released.ts), both written off.
+ *
+ * Closed, its recipe is any unknown build: the smash gives what it gives for a build nobody ever listed, nothing names
+ * it, and no blueprint of it is given or counted. Out, or on a device that holds the grant, its recipe yields the ship.
+ * Either way a hidden recipe's record never leaves the device. No real hidden recipe is built here: a stand-in is
+ * listed in its place.
+ */
+
+import '../../../test/materialsOn'
+import { afterEach, describe, expect, it } from 'vitest'
+import { arrangementFrom } from '../../blueprint/arrangement'
+import { gameGifts, SHIP_GIFTS } from '../../blueprint/gameBlueprint'
+import { hiddenRecipeOf, isHiddenLookup, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
+import { keyOf } from '../../blueprint/keyClient'
+import { gameBuilds, knownName } from '../../blueprint/knownBuilds'
+import { neverSent } from '../../blueprint/neverSent'
+import { compile, type SmashDeps } from '../../blueprint/smash'
+import { COIL, HULLPLATE, STRUT } from '../../materials/materialRecipes'
+import { materialsOn } from '../../materials/released'
+import { SAILFIN_RELEASED, SKIFF_RELEASED, setShipReleasedForTest, shipOpen, shipReleased } from '../released'
+import { BLUEPRINT_SHIPS, SAILFIN, SHIP_KINDS, SKIFF, shipByCard } from '../shipDef'
+import { setShipGrantForTest } from '../shipGrant'
+
+const SKIFF_LOOKUP = '06b068d717d87fb5185396abe77ea387c12c74641f1af7eb3aad045cd9f23293'
+const deps = (): SmashDeps => ({
+  known: async () => [], relay: async () => [], remember: () => {},
+  me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null,
+})
+// A stand-in for a hidden ship's recipe: the real one is never written here (lib/blueprint/hiddenRecipes.ts).
+const standIn = arrangementFrom([{ at: [0, 0, 0], id: COIL }, { at: [0, 1, 0], id: HULLPLATE }, { at: [1, 1, 0], id: STRUT }, { at: [1, 2, 0], id: STRUT }])!
+
+afterEach(() => { setShipReleasedForTest(); setShipGrantForTest(false) })
+
+describe('each ship\'s word', () => {
+  it('is written off for both, and nothing else lets a ship out but the grant', () => {
+    expect(materialsOn()).toBe(true)
+    expect([SAILFIN_RELEASED, SKIFF_RELEASED]).toEqual([false, false])
+    for (const k of SHIP_KINDS) expect([k.id, shipReleased(k.id), shipOpen(k.id)]).toEqual([k.id, false, false])
+    expect(shipOpen('nosuchship')).toBe(false)
+    setShipGrantForTest(true)
+    for (const k of SHIP_KINDS) expect([k.id, shipReleased(k.id), shipOpen(k.id)]).toEqual([k.id, false, true])
+    setShipGrantForTest(false)
+    setShipReleasedForTest(SAILFIN.id)
+    expect([shipOpen(SAILFIN.id), shipOpen(SKIFF.id)]).toEqual([true, false])
+  })
+})
+
+describe('the Skiff, listed by its lookup alone', () => {
+  it('closed: the lookup answers nothing, as any lookup nobody listed; its record is still never sent', () => {
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
+    expect(hiddenRecipeOf('e'.repeat(64))).toBeNull()
+    expect(isHiddenLookup(SKIFF_LOOKUP)).toBe(true)
+    expect(neverSent(SKIFF_LOOKUP)).toBe(true)
+  })
+
+  it('out, or with the grant: the lookup yields the ship, and its record is never sent then either', () => {
+    const ship = { title: SKIFF.name, prize: { type: 'tool', tool: 'ship', ship: SKIFF.id } }
+    setShipGrantForTest(true)
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toEqual(ship)
+    setShipGrantForTest(false)
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
+    setShipReleasedForTest(SKIFF.id)
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toEqual(ship)
+    expect(neverSent(SKIFF_LOOKUP)).toBe(true)
+    // The Sailfin's word says nothing about the Skiff.
+    setShipReleasedForTest(SKIFF.id, false)
+    setShipReleasedForTest(SAILFIN.id)
+    expect(hiddenRecipeOf(SKIFF_LOOKUP)).toBeNull()
+  })
+
+  it('closed, a build of a listed ship\'s recipe is smashed exactly as a build nobody listed: the same answer, nothing named', async () => {
+    const { lookup } = await keyOf(standIn)
+    try {
+      setHiddenRecipesForTest([])
+      const unlisted = await compile(standIn, deps())
+      setHiddenRecipesForTest([{ title: 'The Test Ship', prizes: { [lookup]: { type: 'tool', tool: 'ship', ship: SKIFF.id } } }])
+      expect(await compile(standIn, deps())).toEqual(unlisted)
+      expect(unlisted.found).toEqual([])
+      expect(knownName(standIn, [])).toBeNull()
+      expect(neverSent(lookup)).toBe(true)
+      // Out: the ship, from the app's own copy.
+      setShipReleasedForTest(SKIFF.id)
+      expect((await compile(standIn, deps())).found).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: SKIFF.id }, name: 'The Test Ship', maker: 'game', lookup, record: null }])
+      // And with the grant alone.
+      setShipReleasedForTest()
+      setShipGrantForTest(true)
+      expect((await compile(standIn, deps())).found).toHaveLength(1)
+    } finally { setHiddenRecipesForTest([]) }
+  }, 120_000)
+})
+
+describe('a ship whose recipe the code holds', () => {
+  it('closed: the game gives, lists and counts no blueprint of it, and knows no build of it; out, it does', () => {
+    const shipGifts = (): string[] => gameGifts().filter((g) => shipByCard(g.cardId)).map((g) => g.cardId)
+    const shipBuilds = (): number => gameBuilds().filter((b) => BLUEPRINT_SHIPS.some((k) => k.recipe === b.arrangement)).length
+    expect(shipGifts()).toEqual([])
+    expect(shipBuilds()).toBe(0)
+    const closed = gameGifts().length
+    for (const k of BLUEPRINT_SHIPS) setShipReleasedForTest(k.id)
+    expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
+    expect(shipBuilds()).toBe(BLUEPRINT_SHIPS.length)
+    expect(gameGifts().length).toBe(closed + BLUEPRINT_SHIPS.length)
+    setShipReleasedForTest()
+    setShipGrantForTest(true)
+    expect(shipGifts()).toEqual(SHIP_GIFTS.map((g) => g.cardId))
+  })
+
+  it('closed, its recipe built is smashed as an unknown build; out, it yields the ship', async () => {
+    for (const k of BLUEPRINT_SHIPS) {
+      expect((await compile(k.recipe, deps())).found, k.id).toEqual([])
+      expect(knownName(k.recipe, []), k.id).toBeNull()
+      setShipReleasedForTest(k.id)
+      expect((await compile(k.recipe, deps())).found, k.id).toEqual([{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }])
+      expect(knownName(k.recipe, []), k.id).toBe(k.name)
+      setShipReleasedForTest()
+    }
+  }, 120_000)
+})

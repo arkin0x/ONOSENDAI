@@ -6,6 +6,7 @@
 
 import { BUILT_IN, SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
+import { BLUEPRINT_SHIPS, shipByCard, shipOfPrize } from '../ships/shipDef'
 import { materialByCard } from '../materials/materialRecipes'
 import { blockName } from '../terrain/blocks'
 
@@ -93,7 +94,7 @@ const materialPrizeName = (cardId?: string): string | null => {
   return m && blocksName({ type: 'block', block: m.id, count: m.count })
 }
 /** PRIZE on a game blueprint (owner's wording, 2026-11-28): the Compiler's is "The Compiler", the Quarry Charge's "7 Quarry Charges". */
-export const gamePrizeName = (cardId?: string): string => materialPrizeName(cardId) ?? (salvageOfCard(cardId) ? salvageName(salvageOfCard(cardId)) : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
+export const gamePrizeName = (cardId?: string): string => materialPrizeName(cardId) ?? (salvageOfCard(cardId) ? salvageName(salvageOfCard(cardId)) : shipByCard(cardId) ? shipByCard(cardId)!.name : cardId === QUARRY_CARD_ID ? '7 Quarry Charges' : cardId === FLARE_CARD_ID ? 'A Beacon Flare' : cardId === POD_CARD_ID ? POD_NAME : cardId === MISSILE_CARD_ID ? `${MISSILE_COUNT} Missiles` : cardId === BATTERY_CARD_ID ? `${MISSILE_BATTERY_COUNT} Missiles` : cardId === AURORA_CARD_ID ? AURORA_NAME : 'The Compiler')
 /**
  * REQUIRES on a game blueprint: what its prize needs to work (owner, 2026-12-17: the missile's "should clearly say that
  * it requires the Swarm Pod to operate"), the Missile Battery's too, its prize being missiles, and each Salvage the one before it; none for the rest.
@@ -106,11 +107,14 @@ export const MATERIAL_NO_DEPLOY = 'Everyone gets this one. A material to build w
 /** What a game card says where DEPLOY would be: its own line. */
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
+  if (shipByCard(id)) return SHIP_NO_DEPLOY
   const salvage = salvageOfCard(id)
   if (salvage) return salvageWhat(salvage)
   if (materialByCard(id)) return MATERIAL_NO_DEPLOY
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
 }
+/** What a ship's blueprint says there. */
+export const SHIP_NO_DEPLOY = 'Everyone gets this one. Tap its slot to get in, and again to get out.'
 /** What the beacon flare's blueprint says there. */
 export const FLARE_NO_DEPLOY = 'Everyone gets this one. The block in the bottom centre sets the colour of the flare.'
 /** Whether a prize is a beacon flare. */
@@ -133,9 +137,10 @@ export const isBlockPrize = (p: { type: string }): p is { type: 'block'; block: 
 /** What a prize of blocks is called: "8 Hullplate", or its name alone for one. */
 export const blocksName = (p: { type: 'block'; block: number; count?: number }): string => ((p.count ?? 1) === 1 ? blockName(p.block) : `${p.count} ${blockName(p.block)}`)
 /** What a tool prize is called. */
-export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
+export const toolName = (p: { type: string; tool?: string; tier?: number }): string => (shipOfPrize(p) ? shipOfPrize(p)!.name : isSalvagePrize(p) ? salvageName(p.tier) : isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
 /** What a tool or a block prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; tier?: number; count?: number }): string {
+  if (shipOfPrize(p)) return `${shipOfPrize(p)!.name}. It joins your hotbar: tap its slot to get in, and again to get out.`
   if (isBlockPrize(p)) return 'A material: blocks to build with.'
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isSalvagePrize(p)) return `It goes in your bag. ${salvageWhat(p.tier)}`
@@ -155,7 +160,7 @@ export function toolWhat(p: { type: string; tool?: string; tier?: number; count?
  * the Missile's. A tool blueprint is one of the game's own (gameBlueprint.ts GAME_GIFTS): its row key is
  * `${owner}/${card id}`.
  */
-export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, BATTERY_CARD_ID, AURORA_CARD_ID, ...Object.values(SALVAGE_CARD_IDS)]
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, BATTERY_CARD_ID, AURORA_CARD_ID, ...BLUEPRINT_SHIPS.map((k) => k.cardId), ...Object.values(SALVAGE_CARD_IDS)]
 
 /** A card's place among the tools by its row key, or -1 for every other blueprint. */
 export function toolRank(rowKey: string): number {

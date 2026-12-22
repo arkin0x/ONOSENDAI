@@ -9,7 +9,7 @@
 
 import { useMemo } from 'react'
 import { EARTH } from '../lib/palette'
-import { targetColor, type CyberTarget } from '../lib/targets'
+import { STARRED_CHUNK_TARGET, targetColor, type CyberTarget } from '../lib/targets'
 import { usePresence } from '../store/usePresence'
 import { useCyberspace } from '../store/useCyberspace'
 import { useMutes } from '../store/useMutes'
@@ -123,7 +123,7 @@ export function useTargets(): CyberTarget[] {
     if ((spectating || focused) && headPlane === plane && !youDrawn) out.push({ id: 'you', label: 'YOU', color: YOU, at: position })
     // The saved chunk you set as the HUD TARGET: its centre, in gold, in its own plane only.
     const chunk = chunkTarget ? parseChunkKey(chunkTarget) : null
-    if (chunk && chunk.plane === plane) out.push({ id: 'starred-chunk', label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
+    if (chunk && chunk.plane === plane) out.push({ id: STARRED_CHUNK_TARGET, label: (chunkLabel || 'SAVED CHUNK').toUpperCase(), color: STAR_GOLD, at: chunkCentre(chunk) })
     // Ideaspace has no physical mapping, so there is no planet in it to point at.
     if (plane === 0) {
       out.push({

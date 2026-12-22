@@ -97,6 +97,8 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { ChunkFarCubes } from './ChunkFarCubes'
+import { FarCopies } from './FarCopies'
+import { FAR_EDGE_DIM, farOn, noteFullShown } from '../terrain/farTerrain'
 import { setNebulaFrontTargets } from './nebulaDraw'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
@@ -111,6 +113,7 @@ import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
+import { shipDrive } from '../lib/ships/drive'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -293,6 +296,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
     const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current, lookAtCell.current)
     for (const m of ms) m.visible = on
+    // Its far copy is drawn cell by cell only once all its real blocks are on screen (terrain/farTerrain.ts).
+    noteFullShown(slot, on && ms.length > 0 && appearFor(slot).value >= 1)
     // Coming in from when it is first seen.
     if (on && appearing.current.get(slot) === null) appearing.current.set(slot, performance.now())
   }
@@ -502,6 +507,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       r.fogNear = 1e9; r.fogFar = 2e9
     }
     r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
+    // With far copies past the band the blocks dim less across it: no black box waits there (terrain/farTerrain.ts).
+    r.edgeDim = farOn() ? FAR_EDGE_DIM : undefined
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
     craftEyeV.copy(eyePoint(state.camera)).applyMatrix4(lookInverse)
@@ -523,7 +530,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (since === null) continue
         const t = Math.min(1, (now - since) / APPEAR_MS)
         appearFor(slot).value = t * t * (3 - 2 * t)
-        if (t >= 1) appearing.current.delete(slot)
+        if (t >= 1) { appearing.current.delete(slot); showChunk(slot) }
       }
     }
     const st = useTerrain.getState()
@@ -567,7 +574,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (terrainSession !== s || s.world.chunks.get(slot.off.join(',')) !== slot) return
         const old = meshes.current.get(slot)
         if (old) { for (const o of old) { g.remove(o); o.geometry.dispose() } meshes.current.delete(slot) }
-        if (m.quads === 0 && !m.craft) return
+        if (m.quads === 0 && !m.craft) { noteFullShown(slot, false); return }
         const made2: Mesh[] = []
         const lit = lights.current.get(slot)
         // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
@@ -948,8 +955,12 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || toolsRest()
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
-    if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
-    const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
+    // In a ship (lib/ships/drive.ts; owner, 2026-12-21: SMASH, PLACE and SURVEY "arent useful while flying anyway"): the
+    // same. No block outline, no ghost, no reach marks, and a press that reached here (a tap on the scene, a key) is
+    // dropped, so nothing is mined or placed from the cockpit by accident.
+    const flying = shipDrive.seated
+    if (lookingBackNow || flying) { terrainInput.action = null; terrainCursor.ahead = null }
+    const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
     if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }
@@ -1123,6 +1134,8 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
     <>
       <Chunks axes={axes} />
       {/* Past where the chunks are drawn in full, a dark grey box for each with blocks, fading in as its blocks drop out. */}
+      {/* Terrain far away, as simplified copies in one draw (terrain/farTerrain.ts): where one stands, no box does. */}
+      <FarCopies axes={axes} />
       <ChunkFarCubes axes={axes} />
       <Marks axes={axes} />
       {/* Your saved chunks: their gold outlines near you, and the beacon over the one you set as a waypoint. */}

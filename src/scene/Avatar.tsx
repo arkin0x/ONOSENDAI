@@ -106,6 +106,11 @@ import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
 import { useFollowView } from '../store/followView'
+import { useShip } from '../store/useShip'
+import { ShipOutside } from './ships/ShipOutside'
+import { walkEyeLocal } from '../lib/avatarEye'
+import { spectatorScale } from '../lib/avatar'
+import { useAvatars } from '../store/useAvatars'
 import { mouseLocked } from '../hooks/useMouseLock'
 import { useGravityWells } from '../store/useGravityWells'
 import { keepOutOfMirror, showOnlyInMirror } from './wellMirror'
@@ -147,6 +152,8 @@ export function Avatar(): JSX.Element | null {
   const hiddenInWalk = useLayers((s) => s.walkAvatarHidden)
   // VIEW behind you (store/followView.ts), the camera out of you: all of you is drawn, and a tap on you opens your card.
   const outside = useFollowView((s) => s.outside) && walking
+  // The ship you sit in, in your avatar's place, whenever it is seen from outside (scene/ships/ShipOutside.tsx).
+  const ship = useShip((s) => s.seated)
   const ghost = useRef(new WalkGhost())
   // Settings > Chain settling: the outline is drawn only while it is on.
   const settleShown = useChainSettleShown()
@@ -244,6 +251,8 @@ export function Avatar(): JSX.Element | null {
   const dropNow = useRef(REST_FLOOR)
   const wasWalking = useRef(false)
   const lift = useAvatarLift(pubkey)
+  const worn = useAvatars((s) => s.shards[pubkey] ?? null)
+  const aboard = ship !== null && !spectating && (!walking || outside)
 
   useFrame(({ camera }, dt) => {
     const g = group.current
@@ -336,11 +345,12 @@ export function Avatar(): JSX.Element | null {
           frame rather than by distance (review of #494). */}
       <group ref={drawn}>
         <group ref={forEye}>
-          {!(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
+          {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
         </group>
         {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
         {walking && !outside && wellHere && <MirrorBody pubkey={pubkey} own={forEye} />}
       </group>
+      {aboard && <ShipOutside id={ship.id} eye={walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift} />}
       {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>
     </>

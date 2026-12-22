@@ -1223,6 +1223,12 @@ export interface CyberspaceState {
    */
   walkLane: (target: Position) => 'taken' | 'full' | 'serial'
   /**
+   * Whether WALK makes the one-gibson step from `from` to `to` itself: false at a grid line this machine cannot cross
+   * (above its sidestep ceiling, or one only HOSAKA computes), where a WALK step stops the walk (commit, below). Asked
+   * before the step is taken by a ship (store/useShip.ts), which holds there as at a wall instead.
+   */
+  walkCrosses: (from: Position, to: Position) => boolean
+  /**
    * WALK is on (store/useWalk.ts owns the queue). The cursor is the walk's
    * predicted head then, so nothing else may move it: the pad and the keys
    * go through the walk, and a tap on a cell does nothing.
@@ -7220,6 +7226,14 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   walkLane: (target) => walkLane(target),
+  walkCrosses: (from, to) => {
+    // Within WALK's hop, the common case: no planning.
+    if (stepHeight(from, to) <= walkCeiling()) return true
+    // The planner's own answer, with the ceilings a WALK step is committed with.
+    const ceilings = walkCeilings(cloudCeilings(), walkCeiling())
+    const step = nextStep(from, to, ceilings)
+    return step === null || (step.source !== 'infeasible' && planSummary(from, to, ceilings).cloudSteps === 0)
+  },
 
   walking: false,
   standing: null,

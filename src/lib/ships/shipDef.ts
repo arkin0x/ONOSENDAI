@@ -1,0 +1,137 @@
+/**
+ * shipDef.ts - what a kind of ship is (owner, 2026-12-21: "crafting a tiny
+ * spaceship as a new tool item ... the ship model decides what throttle
+ * speeds it has preset/available. Then, pushing the throttle all the way
+ * forward (run threshold) puts on the afterburners and you reach your max
+ * speed for that ship while you hold it down").
+ *
+ * A kind owns everything that makes it that ship: its blueprint (the block
+ * arrangement that compiles into it), its throttle steps, its afterburner's
+ * top speed, how hard it pushes and brakes, and its thrusters. A second ship
+ * is one more entry in SHIP_KINDS and a cockpit (LOOK's, by the same id).
+ * Nothing else in the app names a ship.
+ *
+ * Every speed is gibsons a second. WALK walks 9.5 and runs 12.5
+ * (lib/fluidWalk.ts), so the slowest step beats a run (owner, 2026-12-21:
+ * "my 5/10/25 was a total guess. Please use numbers that are appropriate").
+ * The reasoning for the Skiff's numbers is onosendai/ships/DESIGN.md.
+ */
+
+import type { Arrangement } from '../blueprint/format'
+import type { ShipPower } from './fuel'
+
+export interface ShipKind {
+  /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
+  id: string
+  /** What it is called. */
+  name: string
+  /** Its place on the hotbar: never a block id, never another tool's (lib/terrain/terrainDb.ts). */
+  itemId: number
+  /** Its blueprint's card id in BLUEPRINTS. */
+  cardId: string
+  /**
+   * The arrangement that compiles into it, with its key and lookup (PBKDF2-SHA256, checked by test against the real
+   * derivation). Left out for a ship whose recipe this code does not hold: a hidden one is known here by its lookup
+   * alone (lib/blueprint/hiddenRecipes.ts), and it is nobody's blueprint until it is found.
+   */
+  recipe?: Arrangement
+  keyHex?: string
+  lookup?: string
+  /** The block types that show its blueprint: the first time you hold one. */
+  unlock: readonly number[]
+  /** The throttle's steps, gibsons a second, the first always 0 (stationary). A step holds its speed with nothing held. */
+  steps: readonly number[]
+  /** The afterburner's top speed, gibsons a second: only while it is held. */
+  burn: number
+  /** How fast the speed picks up and drops, gibsons a second per second. */
+  accel: number
+  decel: number
+  /** The side, vertical and back thrusters' speed, gibsons a second. */
+  thrust: number
+  /** How long the afterburner takes to come on and go off, seconds (what the cockpit and the sound follow). */
+  burnEase: number
+  /** What it runs on (lib/ships/fuel.ts): a Singularity core never runs out, which is also what saying nothing means; a Glowcore is a tank that does. */
+  power?: ShipPower
+}
+
+/** The Singularity core (lib/terrain/blocks.ts id 196). */
+export const SINGULARITY_CORE = 196
+
+/**
+ * The Skiff. Its recipe is hidden in the world and is not in this code (owner, 2026-12-22: "a ship blueprint exists for
+ * a player only once they've found it"): it is known by its lookup alone, in the list of hidden recipes, and is
+ * nobody's blueprint until they hold its found card. The old recipe of 46 blocks is gone for good and makes nothing.
+ */
+export const SKIFF: ShipKind = {
+  id: 'skiff',
+  name: 'The Skiff',
+  itemId: 1100,
+  cardId: 'game:ship-skiff',
+  // Nothing held shows it: it is found.
+  unlock: [],
+  steps: [0, 16, 24, 32],
+  burn: 64,
+  accel: 48,
+  decel: 64,
+  thrust: 12,
+  burnEase: 0.35,
+}
+
+/**
+ * The Sailfin, the starter ship (owner, 2026-12-22): light and lively on a cyan Glowcore, two round engines and a blade
+ * of a fin. Slower than the Skiff everywhere (cruising 14, 18 and 22, the afterburner 36: its fastest step is under
+ * the Skiff's second), but quicker to turn its speed up and down, and its afterburner comes on more softly. Its side
+ * thrusters are a little weaker. It is the one ship that runs out: a Glowcore is its tank (lib/ships/fuel.ts).
+ *
+ * Its recipe is not here yet: until its blueprint is given (shown by crafting any of the materials it uses), it is
+ * held only where ships are granted for trying (lib/ships/shipGrant.ts).
+ */
+export const SAILFIN: ShipKind = {
+  id: 'sailfin',
+  name: 'The Sailfin',
+  itemId: 1101,
+  cardId: 'game:ship-sailfin',
+  unlock: [],
+  steps: [0, 14, 18, 22],
+  burn: 36,
+  accel: 60,
+  decel: 72,
+  thrust: 10,
+  burnEase: 0.5,
+  power: 'glowcore',
+}
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first. */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF]
+
+/** A kind whose recipe this code holds: one with a blueprint to show and to build. */
+export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
+const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex && !!k.lookup
+
+/**
+ * The kinds whose blueprint this code can show and build: those whose recipe it holds. None today: the Skiff's is
+ * hidden, and the Sailfin's is not given yet.
+ */
+export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = SHIP_KINDS.filter(hasRecipe)
+
+/** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
+export const SHIP_ID_BASE = 1100
+export const SHIP_ID_END = 1200
+
+/** The kind with this id, or null. */
+export const shipKind = (id: string | null | undefined): ShipKind | null => SHIP_KINDS.find((k) => k.id === id) ?? null
+/** The kind on the hotbar as `itemId`, or null. */
+export const shipByItem = (itemId: number): ShipKind | null => SHIP_KINDS.find((k) => k.itemId === itemId) ?? null
+/** The kind whose blueprint is `cardId`, or null. */
+export const shipByCard = (cardId: string | undefined): ShipKind | null => SHIP_KINDS.find((k) => k.cardId === cardId) ?? null
+/** Whether a hotbar entry is a ship. */
+export const isShipItem = (itemId: number): boolean => itemId >= SHIP_ID_BASE && itemId < SHIP_ID_END && shipByItem(itemId) !== null
+/** The fastest any ship cruises on a throttle step, gibsons a second: what other players' screens glide (lib/avatarLerp.ts). */
+export const SHIP_CRUISE_MAX = Math.max(...SHIP_KINDS.map((k) => Math.max(...k.steps)))
+
+/** A ship as a prize: only ever a game recipe's (lib/blueprint/format.ts Prize). */
+export const isShipPrize = (p: { type: string; tool?: string; ship?: unknown }): p is { type: 'tool'; tool: 'ship'; ship: string } => p.type === 'tool' && p.tool === 'ship' && typeof p.ship === 'string'
+/** The kind a prize is, or null. */
+export const shipOfPrize = (p: { type: string; tool?: string; ship?: unknown }): ShipKind | null => (isShipPrize(p) ? shipKind(p.ship) : null)
+/** The ship's name in the synced inventory's tools (lib/inventoryRecord.ts): `ship_<id>`. */
+export const shipToolName = (k: ShipKind): string => `ship_${k.id}`

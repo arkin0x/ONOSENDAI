@@ -172,7 +172,7 @@ const STEPS: Record<Seen, Seen[]> = {
   confirmed: [],
 }
 
-const RUNS = Number(process.env.SPARE_RUNS ?? 120)
+const RUNS = Number(process.env.SPARE_RUNS ?? 160)
 it('every move goes only from state to state as it may, none is lost, and only a fork the relays have is one', async () => {
   const seedOf = Number(process.env.SPARE_SEED ?? Date.now() % 4294967296) >>> 0
   let state = seedOf
@@ -186,7 +186,10 @@ it('every move goes only from state to state as it may, none is lost, and only a
     world.held.clear(); world.handed.clear(); world.up = true; world.looks = 0; world.asked = 0
     const ops = world.ops = [] as string[]
     const bad = world.bad = [] as string[]
-    const mode = (['', 'respawn', 'device'] as const)[run % 3]
+    const mode = (['', 'respawn', 'device', 'device, all told'] as const)[run % 4]
+    // Another device moves; `all told`: every tab hears of it at once, and its version is kept each time.
+    const device = mode.startsWith('device')
+    const told = mode === 'device, all told'
     me = identity()
     world.pk = me.pk
     await seed(me)
@@ -211,7 +214,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const records = new Set(spareMoves(me.pk).map((e) => e.id))
       const of = moveStates(me.pk, (id) => acked.has(id))
       for (const id of all.keys()) {
-        const seen: Seen = rows.has(id) || records.has(id) || keys.includes(id) ? ((of(id) as string) === 'sent' ? 'handed' : of(id)) as Seen : 'gone'
+        const seen: Seen = rows.has(id) || records.has(id) || keys.includes(id) ? of(id) as Seen : 'gone'
         const was = last.get(id)
         if (was?.seen === seen) continue
         last.set(id, { seen, looks: world.looks, chose })
@@ -260,7 +263,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     await look()
     for (let n = 0; n < 10; n++) {
       // On the second device's runs, it moves early on: with the first one's moves still in doubt.
-      const r = mode === 'device' && n === 1 ? 0.99 : rnd()
+      const r = device && n === 1 ? 0.99 : rnd()
       const t = tabs[Math.floor(rnd() * tabs.length)]
       const which = tabs.indexOf(t)
       if (!t || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
@@ -281,7 +284,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
         const held = [...world.held.values()] as NostrEvent[]
         const followed = new Set(held.map((e) => e.tags.find((g) => g[3] === 'previous')?.[1]))
         // It may not have heard of the newest: then the relays have a fork.
-        const tip = rnd() < 0.3 ? me.chain[5] : held.filter((e) => !followed.has(e.id)).at(-1)!
+        const tip = !told && rnd() < 0.3 ? me.chain[5] : held.filter((e) => !followed.has(e.id)).at(-1)!
         const home = coordToXyz(hexToCoord(me.pk))
         const to = { x: home.x + 5n, y: home.y, z: home.z + BigInt(n + 1) }
         const theirs = finalizeEvent(hopTemplate({ createdAt: Math.floor(Date.now() / 1000), genesisId: me.chain[0].id, previousId: tip.id, prevCoordHex: positionHex({ ...to, z: to.z - 1n }, home.plane), to, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }), me.sk) as NostrEvent
@@ -289,9 +292,9 @@ it('every move goes only from state to state as it may, none is lost, and only a
         all.set(theirs.id, theirs)
         ops.push(`DEVICE+${name(theirs.id)}on${name(tip.id)}`)
         for (const u of tabs) {
-          if (rnd() < 0.3) continue
+          if (!told && rnd() < 0.3) continue
           u.S().adoptChain([...world.held.values()] as NostrEvent[])
-          if (u.S().chainConflict?.kind === 'branch' && rnd() < 0.7) { ops.push(`CHOSE${tabs.indexOf(u)}`); chose++; u.S().resolveBranchConflict('relay') }
+          if (u.S().chainConflict?.kind === 'branch' && (told || rnd() < 0.7)) { ops.push(`CHOSE${tabs.indexOf(u)}`); chose++; u.S().resolveBranchConflict('relay') }
           await settle(u)
         }
       }

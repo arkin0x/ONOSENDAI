@@ -123,6 +123,7 @@ import { PortalMirrors } from './PortalMirrors'
 import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
+import { ShipsAhead } from './ships/ShipsAhead'
 import { shipThumb, useShip } from '../store/useShip'
 import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
@@ -350,6 +351,8 @@ export function World(): JSX.Element {
       <TerrainLayer axes={axes} />
       {/* The cockpit of the ship you sit in (store/useShip.ts), drawn last, over the world. */}
       <ShipCockpitLayer />
+      {/* The ships in your hotbar, made ready while you are doing nothing, so the first sit-down does not stand still. */}
+      <ShipsAhead />
       {/* A far focus (spectating someone, or VIEW away from your field): the blocks round it as of now, where your own field holds none (FarTerrain). */}
       <FarTerrain axes={axes} />
       {/* In first person, a wall at each nearby 2^X line above h12, in its hX box's colour and named by its height (Settings > hX boundaries). */}

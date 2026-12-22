@@ -16,6 +16,7 @@
  * - a newcomer mid-tour has MAIN and VIEW, as every player has.
  */
 
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 

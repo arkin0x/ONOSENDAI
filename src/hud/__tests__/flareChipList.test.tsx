@@ -57,7 +57,7 @@ beforeEach(() => {
   useCyberspace.setState({ identity: { pubkey: ME, npub: '' }, scaleExp: 5 })
   useStatusPanel.setState({ open: null })
 })
-afterEach(() => { vi.useRealTimers(); useFlares.setState({ live: [], own: null }) })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); useFlares.setState({ live: [], own: null }) })
 
 describe('a flare\'s time left', () => {
   it('is mm:ss from 10:00 down to 0:00, worked from created_at, not from when it was heard', () => {
@@ -76,6 +76,8 @@ describe('a flare\'s time left', () => {
 
 describe('the flare chip, opened', () => {
   it('lists every flare burning, newest first, with its colour and time left; the face opens the profile, the row spectates, the zoom stays', async () => {
+    // The clock stands still: on a slow machine the first draw took over a second, and 7:55 read 7:54.
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000)
     const now = Math.floor(Date.now() / 1000)
     useFlares.setState({ live: [flare(C, now - 20, 197), flare(B, now - 125, 42)] })
     const m = await mount(<FlareChip />)

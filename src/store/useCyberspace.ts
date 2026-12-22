@@ -2096,6 +2096,15 @@ function spawnInHand(s: { genesisId: string; events: NostrEvent[] }): NostrEvent
 }
 export function setMarkFlusher(fn: (() => void) | null): void { markFlusher = fn }
 function flushPublishMarksNow(): void { markFlusher?.() }
+/**
+ * The same with no save, for when the rows were just read and may be another tab's: noted as read and then saved over,
+ * the chain in hand would replace that tab's moves in them, with nothing set aside. The save after the fold has these too.
+ */
+function flushMarksUnsaved(pubkey: string): void {
+  const outer = foldingStored.has(pubkey)
+  foldingStored.add(pubkey)
+  try { flushPublishMarksNow() } finally { if (!outer) foldingStored.delete(pubkey) }
+}
 
 function saveChain(events: NostrEvent[], published: Record<string, PublishStatus>, stats: ChainStats, held?: boolean): void {
   const pubkey = events[0]?.pubkey
@@ -3280,7 +3289,7 @@ export const OTHER_TAB_FIRST_MESSAGE = 'Another tab of yours moved first. This m
  * nothing of this tab's was taken back.
  */
 function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; message: string | null } {
-  flushPublishMarksNow()
+  flushMarksUnsaved(pubkey)
   noteCommitted(pubkey, read.events.map((e) => e.id), read.published)
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey) return { taken: false, message: null }
@@ -3374,6 +3383,7 @@ async function foldRowsOfOtherTabs(pubkey: string): Promise<string | null> {
   const read = await readRows(pubkey)
   if (read === null || read === 'unreadable' || read === 'timeout') return null
   if (useCyberspace.getState().identity.pubkey !== pubkey) return null
+  flushMarksUnsaved(pubkey)
   noteCommitted(pubkey, read.events.map((e) => e.id), read.published)
   markedHead.set(pubkey, read.headId)
   // Moves another tab set aside and has not written over yet are not taken in (reconcileWithRows).
@@ -4257,6 +4267,7 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, in
   // What was set aside since is out of it already.
   const here = inHand.filter((e) => !held.has(e.id) && !known.has(e.id))
   // Of a move of this tab that has no record, this tab knows whether it went out.
+  if (here.length > 0) flushMarksUnsaved(pubkey)
   const status = useCyberspace.getState().published
   noteWentOut(pubkey, here.map((e) => e.id), (id) => status[id] === 'ok')
   const tail = kept.concat(here)
@@ -4368,7 +4379,6 @@ async function askWhichWentOut(pubkey: string, shared: NostrEvent[], ids: string
  * rows, the spare key and what is in hand. Nothing is signed or sent until then; rows that cannot be read are read again.
  */
 async function chooseAgain(pubkey: string, attempt: number): Promise<void> {
-  flushPublishMarksNow()
   const read = await readRows(pubkey)
   // Another identity since: the load of this one chooses.
   if (useCyberspace.getState().identity.pubkey !== pubkey || !askingRelays(pubkey)) return

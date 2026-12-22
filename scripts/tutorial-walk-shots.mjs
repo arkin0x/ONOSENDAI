@@ -252,7 +252,7 @@ async function walk(name) {
    * A chest close up at 1440x900 takes the runner's software graphics ten seconds a frame and more, card or no card
    * (PACE=1 measures it), so on a desktop the window is made small (`is` wide) while one is open that near.
    */
-  const near = async (is) => { if (finger || process.env.PACE) return; size.viewport = is ? { width: is, height: 500 } : { ...FULL }; await page.setViewportSize(size.viewport); await sleep(1500) }
+  const near = async (is) => { if (finger || process.env.PACE) return; size.viewport = is ? { width: is, height: is > 1100 ? 400 : 500 } : { ...FULL }; await page.setViewportSize(size.viewport); await sleep(1500) }
   const FULL = { ...size.viewport }
   /** PACE=1: how the page keeps up, as frames drawn in five seconds and the longest wait between two. Says when it cannot answer at all. */
   const pace = async (what) => {

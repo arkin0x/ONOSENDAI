@@ -9,32 +9,53 @@
  * IndexedDB's quota is a share of the disk.
  *
  * One record per shard, keyed by its id: a save writes only the shards that
- * changed. Each record holds the shard as the same JSON string localStorage
- * held, so what is read back is byte for byte what was written (migration
- * verifies exactly that) and a record that does not parse is one shard
- * skipped, never the library.
+ * changed. Each record holds the shard as a JSON string, so what is read back
+ * is byte for byte what was written (migration verifies exactly that) and a
+ * record that does not parse is one shard skipped, never the library. Since
+ * workshop schema 3 the JSON holds colours as whole numbers 0..255 and the
+ * record says so (`colours: 'bytes'`, lib/workshopColours.ts); a record
+ * without it holds floats 0..1, as localStorage did and every build before.
  *
- *   shards      { id, seq, updatedAt, json }   seq keeps the list's order
- *   tombstones  { id, at }                     when a shard was deleted here
- *   meta        { key, value }                 'migrated': when, how many, and
- *                                              a fingerprint of the localStorage
- *                                              copy it came from
+ *   shards         { id, seq, updatedAt, json, colours? }   seq keeps the list's order
+ *   tombstones     { id, at }                     when a shard was deleted here
+ *   meta           { key, value }                 'migrated': when, how many, and
+ *                                                 a fingerprint of the localStorage
+ *                                                 copy it came from; 'colours':
+ *                                                 when the colours became bytes
+ *   shardsSchema2  { id, seq, updatedAt, json }   every record exactly as it was
+ *                                                 before its colours became bytes
+ *                                                 (convertColours); written once,
+ *                                                 never read by the app, kept until
+ *                                                 a later schema removes it
  *
  * A tombstone is what lets a later merge from localStorage (lib comments at
  * mergeLocal) tell a shard deleted here from one this database never had.
  *
  * Nothing here knows about zustand; store/workshopStorage.ts owns when to
  * read and write. Nothing here ever deletes a record except commit(), which
- * deletes exactly the ids it is handed.
+ * deletes exactly the ids it is handed, and convertColours(), which empties
+ * the backup store before filling it, only while no conversion has ever
+ * landed (so it holds nothing the shards do not).
  */
 
 import { getMeta, openDatabase, request, META_STORE } from './idb'
+import { BYTES, bytesJson, coloursToBytes, parseStored, snapped, type StoredColours } from './workshopColours'
 
 export const WORKSHOP_DB = 'onosendai:workshop'
-export const DB_VERSION = 1
+/**
+ * 2 (workshop schema 3) added the backup store. A tab of an older build holds
+ * version 1, lets go when this one upgrades (store/workshopStorage.ts watch),
+ * and can never open the database again: a bundle that would read colours as
+ * floats cannot write them.
+ */
+export const DB_VERSION = 2
 export const SHARDS_STORE = 'shards'
 export const TOMBSTONES_STORE = 'tombstones'
+/** Every shard as it was before its colours became bytes (convertColours). */
+export const BACKUP_STORE = 'shardsSchema2'
 export const MIGRATED_KEY = 'migrated'
+/** Set in the transaction that turned the colours into bytes, and only when every shard read back the same. */
+export const COLOURS_KEY = 'colours'
 
 /** How long opening may take before the workshop decides without it. */
 export const OPEN_TIMEOUT_MS = 8000
@@ -46,8 +67,10 @@ export interface ShardRecord {
   seq: number
   /** The shard's own updatedAt (0 when it has none), beside the JSON so a merge can compare without parsing. */
   updatedAt: number
-  /** The shard, exactly as localStorage held it: JSON.stringify of the model. */
+  /** The shard as JSON: JSON.stringify of the model, its colours as `colours` says. */
   json: string
+  /** 'bytes': the JSON's colours are whole numbers 0..255 (lib/workshopColours.ts). Absent: floats 0..1, as before schema 3. */
+  colours?: StoredColours
 }
 
 export interface MigratedMeta {
@@ -75,7 +98,7 @@ const STRICT = { durability: 'strict' } as IDBTransactionOptions
 const RELAXED = { durability: 'relaxed' } as IDBTransactionOptions
 
 export function openWorkshopDb(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<IDBDatabase> {
-  const opening = openDatabase(WORKSHOP_DB, DB_VERSION, [[SHARDS_STORE, 'id'], [TOMBSTONES_STORE, 'id'], [META_STORE, 'key']])
+  const opening = openDatabase(WORKSHOP_DB, DB_VERSION, [[SHARDS_STORE, 'id'], [TOMBSTONES_STORE, 'id'], [META_STORE, 'key'], [BACKUP_STORE, 'id']])
   // As the folders and the held items do: a blocked upgrade or a browser that
   // never answers must not hold the app, and a connection that arrives late
   // is closed so it does not block the next open.
@@ -258,6 +281,10 @@ function pagedRows(os: IDBObjectStore, onStep: (() => void) | undefined, done: (
  *
  * Returns the JSON each carried id is expected to hold afterwards (the
  * winner, whichever side it was), and which ids were written.
+ *
+ * localStorage holds colours as floats; what is written here holds them as
+ * bytes (lib/workshopColours.ts bytesJson), as every write since schema 3
+ * does, and that is the JSON compared and expected.
  */
 export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], moved: boolean, onStep?: () => void): Promise<{ expected: Map<string, string>; written: string[] }> {
   return new Promise((resolve, reject) => {
@@ -290,19 +317,25 @@ export function mergeLocal(db: IDBDatabase, entries: readonly LocalEntry[], move
         }
         for (const e of entries) {
           const h = have.get(e.id)
+          // Only an entry that is written is converted: a rescue checks a whole list most of which stays as it is.
+          const stored = (): { json: string; colours?: StoredColours } => bytesJson(e.json)
+          let s: { json: string; colours?: StoredColours }
           if (h) {
-            const takeLocal = e.updatedAt > h.updatedAt || (!asMoved && e.updatedAt === h.updatedAt && e.json !== h.json)
+            if (e.updatedAt < h.updatedAt || (e.updatedAt === h.updatedAt && asMoved)) { expected.set(e.id, h.json); continue }
+            s = stored()
+            const takeLocal = e.updatedAt > h.updatedAt || s.json !== h.json
             if (!takeLocal) { expected.set(e.id, h.json); continue }
-            shards.put({ id: e.id, seq: h.seq, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord).onsuccess = step
+            shards.put({ id: e.id, seq: h.seq, updatedAt: e.updatedAt, ...s } satisfies ShardRecord).onsuccess = step
           } else {
             const at = deletedAt.get(e.id)
             // Deleted here after this version was written: the delete stands.
             if (asMoved && at !== undefined && e.updatedAt <= at) continue
-            shards.put({ id: e.id, seq: base + e.index, updatedAt: e.updatedAt, json: e.json } satisfies ShardRecord).onsuccess = step
+            s = stored()
+            shards.put({ id: e.id, seq: base + e.index, updatedAt: e.updatedAt, ...s } satisfies ShardRecord).onsuccess = step
             if (at !== undefined) tombs.delete(e.id)
           }
           written.push(e.id)
-          expected.set(e.id, e.json)
+          expected.set(e.id, s.json)
         }
       }
     })
@@ -344,6 +377,171 @@ export function verifyAndMark(db: IDBDatabase, expected: ReadonlyMap<string, str
     tx.onerror = () => reject(tx.error ?? new Error('IndexedDB verify failed'))
     tx.onabort = () => reject(tx.error ?? new Error('IndexedDB verify aborted'))
   })
+}
+
+/** What COLOURS_KEY holds once the colours are bytes. */
+export interface ColoursMeta {
+  at: number
+  /** Records in the library when it was converted. */
+  count: number
+  /** Of those, the ones turned into bytes here (the rest were bytes already, or did not parse and were left as they are). */
+  converted: number
+  /** Records left exactly as they were because their JSON does not parse, or they are not records at all. */
+  asIs: number
+}
+
+export async function readColoursMark(db: IDBDatabase): Promise<ColoursMeta | null> {
+  const v = await getMeta(db, COLOURS_KEY) as ColoursMeta | undefined
+  return v && typeof v === 'object' && typeof v.at === 'number' ? v : null
+}
+
+export type ColoursResult =
+  | { result: 'done'; meta: ColoursMeta }
+  | { result: 'already' }
+  | { result: 'mismatch'; bad: string[] }
+
+/** Field by field, a record's own fields other than its JSON and its form: these must come through the conversion untouched. */
+function sameOutside(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+  keys.delete('json')
+  keys.delete('colours')
+  for (const k of keys) if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false
+  return true
+}
+
+/**
+ * Workshop schema 3: the library's colours as whole numbers (owner ruling
+ * 2026-12-02, lib/workshopColours.ts), in ONE readwrite transaction over the
+ * shards, the backup store and meta, so nothing else writes in between and
+ * either all of it lands or none of it does:
+ *
+ *   1. COLOURS_KEY already there (another tab, an earlier load): nothing.
+ *   2. Every record, exactly as it is, into BACKUP_STORE. Then each record in
+ *      floats is written in bytes; one in bytes already, or whose JSON does not
+ *      parse, is left as it is.
+ *   3. Every record read back, each against its copy in the backup: the same
+ *      ids, the same seq and updatedAt and every other field; the colours equal
+ *      to the original's after round(x * 255) / 255 (snapped, worked out apart
+ *      from the conversion); everything else in the shard identical. A record
+ *      left as it is must be identical whole.
+ *   4. All of them pass: COLOURS_KEY is put, and the transaction commits. Any
+ *      one fails: the transaction is aborted, so the shards, the backup and
+ *      meta are exactly as they were, and the ids that failed are returned.
+ *
+ * A tab closed or a page reloaded at any point before the commit leaves the
+ * database as it was (an uncommitted transaction never lands), and the next
+ * load runs this again from the start. Rejects with the transaction's error
+ * (QuotaExceededError when the backup does not fit), the database untouched.
+ *
+ * Read a page at a time inside the transaction, each next page asked inside
+ * the last one's answer, so a library of tens of megabytes is never held at
+ * once. `onStep(done, total)` hears each page: the first pass counts 0..total,
+ * the check total..2 * total.
+ */
+export function convertColours(db: IDBDatabase, onStep?: (done: number, total: number) => void, pageSize = READ_PAGE, now: number = Date.now()): Promise<ColoursResult> {
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction
+    try { tx = db.transaction([SHARDS_STORE, BACKUP_STORE, META_STORE], 'readwrite', STRICT) } catch (e) { reject(e); return }
+    const shards = tx.objectStore(SHARDS_STORE)
+    const backup = tx.objectStore(BACKUP_STORE)
+    const metas = tx.objectStore(META_STORE)
+    let out: ColoursResult | null = null
+    let total = 0
+    let done = 0
+    let converted = 0
+    let asIs = 0
+    const bad: string[] = []
+    const keyOf = (r: unknown): IDBValidKey => (r as { id: IDBValidKey }).id
+    const after = (k: IDBValidKey | null): IDBKeyRange | null => (k === null ? null : IDBKeyRange.lowerBound(k, true))
+    const fail = (e: unknown): void => { if (!out) reject(e); try { tx.abort() } catch { /* already over */ } }
+
+    // 2: back up and convert, a page at a time.
+    const convertFrom = (k: IDBValidKey | null): void => {
+      const req = shards.getAll(after(k), pageSize)
+      req.onsuccess = () => {
+        try {
+          const rows = req.result as unknown[]
+          for (const r of rows) {
+            backup.put(r)
+            // Bytes already: nothing to do. Not a record, or a form this build does not know: left exactly as it is.
+            if (isRecord(r) && r.colours === BYTES) continue
+            if (!isRecord(r) || r.colours !== undefined) { asIs++; continue }
+            let raw: unknown
+            try { raw = JSON.parse(r.json) } catch { asIs++; continue }
+            shards.put({ ...r, json: JSON.stringify(coloursToBytes(raw)), colours: BYTES } satisfies ShardRecord)
+            converted++
+          }
+          done += rows.length
+          onStep?.(done, total * 2)
+          if (rows.length === pageSize) convertFrom(keyOf(rows[rows.length - 1]))
+          else checkFrom(null)
+        } catch (e) { fail(e) }
+      }
+    }
+
+    // 3: read every record back beside its backup, a page of each at a time (the same keys, so the same pages).
+    const checkFrom = (k: IDBValidKey | null): void => {
+      const nowReq = shards.getAll(after(k), pageSize)
+      const wasReq = backup.getAll(after(k), pageSize)
+      wasReq.onsuccess = () => {
+        try {
+          const nowRows = nowReq.result as unknown[]
+          const wasRows = wasReq.result as unknown[]
+          const n = Math.max(nowRows.length, wasRows.length)
+          for (let i = 0; i < n; i++) {
+            const a = nowRows[i] as Record<string, unknown> | undefined
+            const b = wasRows[i] as Record<string, unknown> | undefined
+            const id = String((a ?? b)?.id)
+            if (!a || !b || a.id !== b.id) { bad.push(id); continue }
+            if (!sameRecordAfter(a, b)) bad.push(id)
+          }
+          done += nowRows.length
+          onStep?.(Math.min(done, total * 2), total * 2)
+          if (nowRows.length === pageSize || wasRows.length === pageSize) { checkFrom(keyOf((nowRows.length ? nowRows : wasRows)[(nowRows.length ? nowRows : wasRows).length - 1])); return }
+          // 4: the switch, or nothing at all.
+          if (bad.length) { out = { result: 'mismatch', bad }; tx.abort(); return }
+          const meta: ColoursMeta = { at: now, count: total, converted, asIs }
+          metas.put({ key: COLOURS_KEY, value: meta })
+          out = { result: 'done', meta }
+        } catch (e) { fail(e) }
+      }
+    }
+
+    // 1: already done?
+    const mark = metas.get(COLOURS_KEY)
+    mark.onsuccess = () => {
+      const had = (mark.result as { value?: ColoursMeta } | undefined)?.value
+      if (had && typeof had.at === 'number') { out = { result: 'already' }; return }
+      // Nothing in the backup can be worth keeping without the mark: no conversion ever landed, so the shards are the originals.
+      backup.clear()
+      const count = shards.count()
+      count.onsuccess = () => {
+        try {
+          total = count.result
+          onStep?.(0, total * 2)
+          convertFrom(null)
+        } catch (e) { fail(e) }
+      }
+    }
+    tx.oncomplete = () => (out ? resolve(out) : reject(new Error('the colour conversion ended without an answer')))
+    // A failed request aborts the transaction (QuotaExceededError among them): onabort answers.
+    tx.onabort = () => (out?.result === 'mismatch' ? resolve(out) : reject(tx.error ?? new Error('the colour conversion was aborted')))
+  })
+}
+
+/**
+ * Whether record `a` (read back) is record `b` (its backup) after the
+ * conversion. Never through the converter itself: the colours are compared
+ * with `snapped`, worked out on its own.
+ */
+function sameRecordAfter(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (!isRecord(b) || b.colours !== undefined) return JSON.stringify(a) === JSON.stringify(b)
+  let was: unknown
+  try { was = JSON.parse(b.json) } catch { return JSON.stringify(a) === JSON.stringify(b) }
+  if (!isRecord(a) || a.colours !== BYTES || !sameOutside(a as unknown as Record<string, unknown>, b as unknown as Record<string, unknown>)) return false
+  let got: unknown
+  try { got = parseStored(a.json, a.colours) } catch { return false }
+  return JSON.stringify(got) === JSON.stringify(snapped(was))
 }
 
 /** A fresh generation id for a mark. */

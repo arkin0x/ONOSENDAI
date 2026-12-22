@@ -17,6 +17,8 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
+import { paidRideHere } from '../store/paidRide'
+import { useTwoPress } from './twoPress'
 
 /**
  * RETURN from the ride's look: the look ends, and past the tour you land in MAIN, or in VIEW with HOP HERE ready when
@@ -77,6 +79,18 @@ export function HyperspaceBar(): JSX.Element | null {
   const cloudStatus = useCyberspace((s) => s.cloud.status)
   const cloudProgress = useCyberspace((s) => s.cloud.progress)
   const riding = useHosakaRiding()
+  // Kept or let go meanwhile: `paid` below is read again.
+  useCyberspace((s) => s.cloud.job)
+  // One gesture whatever the stage: stop any pool, forget the boarding. The
+  // wire needs nothing, the next ordinary hop cancels it there (§3.3).
+  const exit = (): void => {
+    abortRide()
+    useCyberspace.getState().cancelTransit()
+  }
+  // With a paid ride kept, EXIT stands where its CANCEL was: a double tap on CANCEL must not leave the line as well, so
+  // it asks a second time. Any other EXIT and CANCEL is one press, as ever.
+  const paid = transit !== null && progress === null && !riding && paidRideHere() !== null
+  const twice = useTwoPress(exit, undefined, paid)
   if (riding) {
     const meta = cloudStatus === 'awaiting_payment' ? 'AWAITING PAYMENT'
       : cloudStatus === 'verifying' ? 'CHECKING THE PROOF HERE'
@@ -109,13 +123,6 @@ export function HyperspaceBar(): JSX.Element | null {
       ? `BLOCK ${progress.done}/${progress.total}${eta}`
       : `PRICE ${progress.price.attempts}/~${progress.price.expected}${eta}`
 
-  // One gesture whatever the stage: stop any pool, forget the boarding. The
-  // wire needs nothing, the next ordinary hop cancels it there (§3.3).
-  const exit = (): void => {
-    abortRide()
-    useCyberspace.getState().cancelTransit()
-  }
-
   return (
     <div className="hyperbar" role="status">
       <span className="hyperbar__glyph" aria-hidden="true">◆</span>
@@ -123,7 +130,7 @@ export function HyperspaceBar(): JSX.Element | null {
         <span className="hyperbar__label">{label}</span>
         <span className="hyperbar__meta">{meta}</span>
       </span>
-      <button className="hyperbar__end" onClick={exit}>{progress !== null ? 'CANCEL' : 'EXIT'}</button>
+      <button className="hyperbar__end" onClick={paid ? twice.press : exit}>{progress !== null ? 'CANCEL' : paid && twice.armed ? 'EXIT?' : 'EXIT'}</button>
     </div>
   )
 }

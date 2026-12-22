@@ -44,7 +44,7 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, mayLeaveRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, markViewedStop, ownHyperspaceView, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
@@ -307,6 +307,9 @@ export async function startRide(): Promise<void> {
     useRideRun.setState({ error: rideIssue })
     return
   }
+  // A paid ride kept for where you stand would be wasted by this one: asked first (store/paidRide.ts).
+  const may = useCyberspace.getState().proof.status === 'computing' ? true : mayLeaveRide()
+  if (may !== true && !(await may)) return
   // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
   const planned = await afterDrainStep(planRide)
   // Another RIDE may have started while this one waited on THE DRAIN.

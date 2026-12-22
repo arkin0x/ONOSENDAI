@@ -716,8 +716,9 @@ export interface HosakaClient {
   /**
    * Buys a ride's proof: signed, priced, keyed by rideBody, so a lost answer
    * and a second tap on the same ride name the job the first one made.
+   * `onSent`: the signed order is on its way, so from here on it may be charged.
    */
-  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal) => Promise<HosakaJob>
+  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void) => Promise<HosakaJob>
   /** Reads with the poll token; no signature, so a bunker is never prompted per poll. */
   getJob: (jobId: string, pollToken: string, signal?: AbortSignal) => Promise<HosakaJob>
   /**
@@ -743,6 +744,8 @@ interface RequestInit {
   auth?: boolean
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** Called as the request leaves, once signed: an abort before it means HOSAKA never heard of it. */
+  onSent?: () => void
 }
 
 export function createHosaka(opts: HosakaClientOptions): HosakaClient {
@@ -811,6 +814,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     const timer = setTimeout(() => timeout.abort(), REQUEST_TIMEOUT_MS)
 
     let res: Response
+    init.onSent?.()
     try {
       res = await doFetch(url, {
         method: init.method,
@@ -882,7 +886,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    * included. `identity` names the job for its key when that is not the body
    * itself (a region key is its cube, whichever point inside was asked about).
    */
-  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>): Promise<HosakaJob> => {
+  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void): Promise<HosakaJob> => {
     const key = idempotencyKeyFor(action, identity ?? body)
     /**
      * The job a 409 names: its key already holds a job made from a different
@@ -902,7 +906,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     }
     const once = async (): Promise<HosakaJob> => {
       try {
-        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal })
+        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal, onSent })
         lastAnswerEchoed = job !== null && typeof job === 'object' && job.idempotency_key === key
         return job
       } catch (err) {
@@ -959,7 +963,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     submitRegionKey: (at, height, signal) => submitPriced('region_key', regionKeyBody(at, height), signal, regionKeyIdentity(at, height)),
     rideQuote: (fromHeight, toHeight, signal) =>
       request<HosakaRideQuote>('/api/v1/ride/quote', { method: 'POST', body: { from_height: fromHeight, to_height: toHeight }, signal }),
-    submitRide: (previousEventId, fromHeight, toHeight, signal) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal),
+    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent),
     getJob,
     startJob: (jobId, signal) => request<HosakaJob>(`/api/v1/jobs/${jobId}/start`, { method: 'POST', auth: true, signal }),
     claimDeposit,

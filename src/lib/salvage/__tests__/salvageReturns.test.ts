@@ -51,6 +51,7 @@ import { openTerrainDb, SURVEYED } from '../../terrain/terrainDb'
 import { BLAST_SIDE, DROP_LIFE_MS, type Drop } from '../../terrain/quarry'
 import { COMPILER_RECIPE } from '../../blueprint/recipes'
 import { cellIndex } from '../../blueprint/format'
+import { MATERIAL_RECIPES } from '../../materials/materialRecipes'
 
 const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 /** The most a Quarry Charge leaves floating. */
@@ -286,6 +287,69 @@ describe('a big smash', () => {
     await t.strike(t.build([18, 14, 18], [4, 4, 4], () => 1), false)
     expect(blocksOf(t.drops())).toBe(48)
     expect(t.drops()).toHaveLength(48)
+  }, 60_000)
+})
+
+describe('crafted materials in a smash that makes nothing', () => {
+  const SEVEN = [...new Set(MATERIAL_RECIPES.map((m) => m.id))]
+  const tally = (ds: readonly Drop[]): Record<number, number> => ds.reduce<Record<number, number>>((n, d) => ({ ...n, [d.id]: (n[d.id] ?? 0) + (d.n ?? 1) }), {})
+
+  it.each([[1, 16], [2, 32], [3, 48]])('Salvage %i: %i of 64 come back as themselves, no kind more than was put in, and none counts as salvaged ground', async (tier, n) => {
+    expect(SEVEN).toHaveLength(7)
+    const t = await tab()
+    t.fit(tier)
+    t.stand(-26)
+    const had = { ...t.T().inventory.counts }
+    const put: Record<number, number> = {}
+    const at = t.build([4, 4, 4], [4, 4, 4], (x, y, z) => { const id = SEVEN[(x + 4 * y + 16 * z) % 7]; put[id] = (put[id] ?? 0) + 1; return id })
+    await t.strike(at, false)
+    expect(t.useBlueprints.getState().toys).toEqual([])
+    const back = tally(t.drops())
+    expect(Object.values(back).reduce((a, b) => a + b, 0)).toBe(n)
+    for (const [id, k] of Object.entries(back)) expect(k, `material ${id}`).toBeLessThanOrEqual(put[Number(id)] ?? 0)
+    await settle()
+    t.Q().collectDrops([...t.drops()])
+    await settle(200)
+    const bag = (x: Tab): Record<number, number> => Object.fromEntries(SEVEN.map((id) => [id, (x.T().inventory.counts[id] ?? 0) - (had[id] ?? 0)]).filter(([, k]) => k))
+    expect(bag(t)).toEqual(back)
+    const { inventoryRecordFor } = await import('../../../store/inventorySync'), { salvageProgress } = await import('../salvage')
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
+    const later = await tab(A, { ...HEAD, x: HEAD.x - 26n })
+    await settle(200)
+    expect([later.drops(), bag(later)]).toEqual([[], back])
+  }, 60_000)
+
+  it('a material\'s recipe with one block wrong: the share of its own blocks, and no material; built right, nothing comes back', async () => {
+    const t = await tab()
+    t.fit(3)
+    t.stand(-26)
+    const { recipe, id: made } = MATERIAL_RECIPES[0]
+    const [w, hh, d] = recipe.size
+    const struck = async (wrong: boolean): Promise<Record<number, number>> => {
+      const put: Record<number, number> = {}
+      let first: [number, number, number] | null = null
+      const lo = [6, 6, 6]
+      t.build(lo, [w, hh, d], (x, y, z) => {
+        let b = recipe.cells[cellIndex(recipe.size, x, y, z)]
+        if (b && !first) { first = [lo[0] + x, lo[1] + y, lo[2] + z]; if (wrong) b = SEVEN[6] }
+        if (b) put[b] = (put[b] ?? 0) + 1
+        return b
+      })
+      await t.strike(first!, false)
+      return put
+    }
+    const put = await struck(true)
+    expect(t.useBlueprints.getState().toys).toEqual([])
+    const back = tally(t.drops()), all = Object.values(put).reduce((a, b) => a + b, 0), got = Object.values(back).reduce((a, b) => a + b, 0)
+    expect([Math.floor(all * 0.75), Math.ceil(all * 0.75)]).toContain(got)
+    for (const [id, k] of Object.entries(back)) expect(k).toBeLessThanOrEqual(put[Number(id)] ?? 0)
+    if (!put[made]) expect(back[made]).toBeUndefined()
+    await settle()
+    t.Q().collectDrops([...t.drops()])
+    await settle(200)
+    await struck(false)
+    expect(t.useBlueprints.getState().toys).toHaveLength(1)
+    expect(t.drops()).toEqual([])
   }, 60_000)
 })
 

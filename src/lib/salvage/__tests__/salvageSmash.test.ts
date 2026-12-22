@@ -36,6 +36,7 @@ import { cellIndex, type Arrangement } from '../../blueprint/format'
 import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '../../blueprint/recipes'
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
+import { DROPS_MOST, dropBlocks, salvagedCells } from '../../terrain/quarry'
 import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
 
 let run = 0
@@ -113,19 +114,27 @@ describe('a smash of the ground', () => {
     const back = drops()
     const gone = [...before.keys()].filter((k) => { const [x, y, z] = k.split(',').map(Number); return s.world.blockCs(x, y, z) === EMPTY })
     expect(gone.length).toBeGreaterThan(0)
-    expect(Math.abs(back.length - gone.length * share)).toBeLessThanOrEqual(1)
+    // A big smash's drops stand for several blocks each, never more of them than a Quarry Charge leaves.
+    const n0 = back.reduce((n, d) => n + dropBlocks(d), 0)
+    expect(Math.abs(n0 - gone.length * share)).toBeLessThanOrEqual(1)
+    expect(back.length).toBeLessThanOrEqual(DROPS_MOST)
     expect(new Set(back.map((d) => d.key)).size).toBe(back.length)
     const o = s.world.origin
-    for (const d of back) expect(gone).toContain(`${BigInt(d.x) - o.x},${BigInt(d.y) - o.y},${BigInt(d.z) - o.z}`)
+    // Every block it counts was one that went, none twice: natural ground, so all of them.
+    const cells = back.flatMap(salvagedCells).map((c) => `${BigInt(c.x) - o.x},${BigInt(c.y) - o.y},${BigInt(c.z) - o.z}`)
+    expect(cells).toHaveLength(n0)
+    expect(new Set(cells).size).toBe(n0)
+    const went = new Set(gone)
+    expect(cells.every((c) => went.has(c))).toBe(true)
     // In the bag only once picked up, and each of them counts.
     const held = (): number => Object.values(T().inventory.counts).reduce((n, c) => n + c, 0)
     const n = held()
-    expect(useQuarry.getState().collectDrops(back)).toBe(back.length)
-    expect(held() - n).toBe(back.length)
-    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: Math.min(CELLS_NEEDED, back.length), rooms: 1 })
+    expect(useQuarry.getState().collectDrops(back)).toBe(n0)
+    await vi.waitFor(() => expect(held() - n).toBe(n0), 10_000)
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: Math.min(CELLS_NEEDED, n0), rooms: 1 })
     await done
     expect(drops()).toEqual([])
-  })
+  }, 20_000)
 
   it('a bare hand, and a Compiler with no Salvage, bring back nothing', async () => {
     fitted(0)
@@ -141,16 +150,16 @@ describe('a smash of the ground', () => {
     await strike(ground(), false)
     const kept = drops().map((d) => ({ ...d }))
     expect(kept.length).toBeGreaterThan(0)
-    expect(kept.some((d) => d.salvaged)).toBe(true)
+    expect(kept.flatMap(salvagedCells).length).toBeGreaterThan(0)
     await T().exit()
     setTerrainSession(null)
     useTerrain.setState({ active: false, loading: false })
     useQuarry.setState({ drops: [], owner: '', version: 0 })
     await T().enter()
-    await vi.waitFor(() => expect(drops()).toHaveLength(kept.length), { timeout: 3000 })
+    await vi.waitFor(() => expect(drops()).toHaveLength(kept.length), { timeout: 10_000 })
     const by = (a: { key: string }, b: { key: string }): number => (a.key < b.key ? -1 : 1)
     expect([...drops()].sort(by)).toEqual(kept.sort(by))
-  })
+  }, 20_000)
 })
 
 describe('a smash of a construction', () => {
@@ -171,7 +180,9 @@ describe('a smash of a construction', () => {
     expect(useBlueprints.getState().toys).toEqual([])
     expect(drops()).toHaveLength(3)
     expect(drops().every((d) => d.salvaged === undefined)).toBe(true)
+    const n = T().inventory.counts[GRIDSTONE] ?? 0
     useQuarry.getState().collectDrops(drops())
+    await vi.waitFor(() => expect(T().inventory.counts[GRIDSTONE]).toBe(n + 3), 10_000)
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
   }, 15_000)
 })
@@ -210,7 +221,8 @@ describe('the preview\'s ?salvage=', () => {
     await strike(ground(), false)
     expect(drops().length).toBeGreaterThan(0)
     useQuarry.getState().collectDrops(drops())
+    await vi.waitFor(() => expect(Object.keys(T().inventory.counts).length).toBeGreaterThan(0), 10_000)
     expect(T().inventory.salvage).toBeUndefined()
     expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
-  })
+  }, 15_000)
 })

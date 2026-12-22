@@ -4,7 +4,7 @@
  * lists, placing and the smash's rules can ask without loading TERRAIN.
  */
 
-import { SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
+import { BUILT_IN, SALVAGE_SHARES, SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
@@ -70,9 +70,12 @@ export const SALVAGE_KEYS: Readonly<Record<SalvageTier, { key: string; lookup: s
 }
 /** The tier a Salvage's card is, or 0 for every other card. */
 export const salvageOfCard = (cardId?: string): 0 | SalvageTier => SALVAGE_TIERS.find((t) => SALVAGE_CARD_IDS[t] === cardId) ?? 0
-/** What a tier does on each tool, in plain words: the pod's is its chance for each missile (DECK-0010 §8.11), so the two are said apart. */
+/**
+ * What a tier does on each tool it goes on, in plain words: the pod's is its chance for each missile (DECK-0010 §8.11),
+ * so the two are said apart. The pod has a Salvage I of its own, so a Salvage I speaks of the Compiler alone.
+ */
 export const salvageWhat = (tier: SalvageTier): string =>
-  `On the Compiler, ${SALVAGE_SHARES[tier] * 100}% of a smash comes back. On the Swarm Pod, ${SALVAGE_SHARES[tier] * 100}% of missiles bring back a block.`
+  `On the Compiler, ${SALVAGE_SHARES[tier] * 100}% of a smash comes back.${tier > BUILT_IN.pod ? ` On the Swarm Pod, ${SALVAGE_SHARES[tier] * 100}% of missiles bring back a block.` : ''}`
 /** What a game blueprint says where DEPLOY would be. */
 export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */

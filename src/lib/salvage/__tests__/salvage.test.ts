@@ -6,9 +6,10 @@
 import { describe, expect, it } from 'vitest'
 import * as OLD from './fixtures/recordBeforeSalvage'
 import { MAX_RECORD_CHARS, decodeRecord, emptyRecord, encodeRecord, foldIdle, inventoryFrom, mergeRecords, planRecord, totalsOf, withDelta, type InventoryRecord } from '../../inventoryRecord'
-import { emptyInventory } from '../../terrain/terrainDb'
+import { dropRowKey, emptyInventory } from '../../terrain/terrainDb'
+import { DROPS_MOST, dropBlocks, joinDrops, joinNear, packDrops, salvagedCells, tidyDrops, type Drop } from '../../terrain/quarry'
 import { CELLS_NEEDED, ROOMS_NEEDED, SALVAGE_SHARES, fitName, isSalvageCounter, madeName, nextFit, salvageAdds, salvagePick, salvageProgress, salvageState, type SalvagedAt } from '../salvage'
-import { SALVAGE_KEYS } from '../../blueprint/gameCard'
+import { SALVAGE_KEYS, salvageWhat } from '../../blueprint/gameCard'
 import { SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, GIBSONITE } from '../../blueprint/recipes'
 import { keyOf } from '../../blueprint/keyClient'
 import { bytesToHex } from '../../events'
@@ -79,6 +80,34 @@ describe('two devices at once', () => {
     const r = mergeRecords(onA, gain(made, B, { [fitName(2, 'pod')]: NOW + 3 }))
     expect(state(r).tier).toEqual({ compiler: 1, pod: 2 })
     expect(state(r).unused[3]).toBe(1)
+  })
+
+  it('a III stays on the tool it is on when another II is made, though the other device had put it on the other tool first', () => {
+    const one = gain(made, A, { [madeName(3, 'c')]: NOW, [fitName(1, 'compiler')]: NOW + 1 })
+    for (const [stays, loses] of [['compiler', 'pod'], ['pod', 'compiler']] as const) {
+      const here = gain(gain(one, A, { [fitName(2, stays)]: NOW + 3 }), A, { [fitName(3, stays)]: NOW + 8 })
+      const there = gain(gain(one, B, { [fitName(2, loses)]: NOW + 5 }), B, { [fitName(3, loses)]: NOW + 6 })
+      for (const r of orders(here, there, one)) {
+        expect(state(r).tier[stays]).toBe(3)
+        const more = state(gain(r, C, { [madeName(2, 'later')]: NOW + 60 }))
+        expect(more.tier[stays]).toBe(3)
+        expect(more.tier[loses]).toBe(2)
+      }
+    }
+  })
+
+  it('another one made never takes anything off a tool, whatever was fitted before it', () => {
+    const fits = [fitName(1, 'compiler'), fitName(2, 'compiler'), fitName(2, 'pod'), fitName(3, 'compiler'), fitName(3, 'pod')]
+    let seed = 7
+    const roll = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    for (let i = 0; i < 3000; i++) {
+      const names: Names = {}
+      for (let k = roll(5); k >= 0; k--) names[madeName((1 + roll(3)) as 1 | 2 | 3, `m${k}`)] = NOW + roll(20)
+      for (const f of fits) if (roll(4)) names[f] = NOW + roll(20)
+      const was = salvageState(names)
+      const now = salvageState({ ...names, [madeName((1 + roll(3)) as 1 | 2 | 3, 'new')]: NOW + 20 + roll(5) })
+      for (const tool of ['compiler', 'pod'] as const) expect(now.tier[tool]).toBeGreaterThanOrEqual(was.tier[tool])
+    }
   })
 
   it('the same prize taken in two tabs is one Salvage; two prizes on two devices are two', () => {
@@ -180,6 +209,56 @@ describe('what comes back', () => {
     let got = 0
     for (let i = 0; i < 20_000; i++) got += salvagePick(5, 0.25).length
     expect(got / 100_000).toBeCloseTo(0.25, 1)
+  })
+})
+
+describe('drops that stand for several blocks (lib/terrain/quarry.ts)', () => {
+  const O = { x: 10n ** 24n, y: 5n * 10n ** 23n, z: 7n * 10n ** 23n }
+  /** `n` blocks of kinds 1 to `kinds`, one in three placed (so not counted), from `dx`. */
+  const blocks = (n: number, kinds: number, dx = 0) => Array.from({ length: n }, (_, i) => ({ at: [dx + (i % 16), Math.floor(i / 256), Math.floor(i / 16) % 16] as const, carry: 1 + (i % kinds), salvaged: i % 3 !== 0 }))
+  const where = (b: ReturnType<typeof blocks>[number]): string => `${O.x + BigInt(b.at[0])},${O.y + BigInt(b.at[1])},${O.z + BigInt(b.at[2])},0`
+  const byKind = (ds: readonly Drop[]): Record<number, number> => { const out: Record<number, number> = {}; for (const d of ds) out[d.id] = (out[d.id] ?? 0) + dropBlocks(d); return out }
+  const cellsOf = (ds: readonly Drop[]): string[] => ds.flatMap(salvagedCells).map((c) => `${c.x},${c.y},${c.z},${c.plane}`).sort()
+  const same = (ds: readonly Drop[], bs: ReturnType<typeof blocks>): void => {
+    const want: Record<number, number> = {}
+    for (const b of bs) want[b.carry] = (want[b.carry] ?? 0) + 1
+    expect(byKind(ds)).toEqual(want)
+    expect(cellsOf(ds)).toEqual(bs.filter((b) => b.salvaged).map(where).sort())
+  }
+
+  it('never more than 343, every block and every counted cell still there, whatever the kinds', () => {
+    for (const [n, kinds] of [[1, 1], [343, 5], [344, 1], [344, 254], [3072, 1], [3072, 7], [4096, 254]] as const) {
+      const bs = blocks(n, kinds)
+      const ds = packDrops(bs, O, 0, 1000)
+      expect(ds.length).toBeLessThanOrEqual(DROPS_MOST)
+      if (n <= DROPS_MOST) expect(ds).toHaveLength(n)
+      same(ds, bs)
+      // Kept and read back whole.
+      same(tidyDrops(JSON.parse(JSON.stringify(ds)), 1000), bs)
+    }
+  })
+
+  it('ten big smashes: what floats stays at 343, a kind that is new there has its own, and nothing is lost', () => {
+    let floating: Drop[] = []
+    const all: ReturnType<typeof blocks> = []
+    for (let i = 0; i < 10; i++) {
+      const bs = blocks(3072, i < 5 ? 4 : 6, 16 * i).map((b) => ({ ...b, at: [b.at[0], b.at[1], b.at[2]] as const }))
+      all.push(...bs)
+      const { add, joins } = joinNear(packDrops(bs, O, 0, 1000 + i), floating)
+      const was = new Set(joins.map((j) => j.was))
+      floating = [...floating.filter((d) => !was.has(d)), ...joins.map((j) => joinDrops(j.was, j.more, j.expires)), ...add]
+      expect(floating.length).toBeLessThanOrEqual(DROPS_MOST + (i < 5 ? 0 : 2))
+      expect(new Set(floating.map((d) => dropRowKey('me', d))).size).toBe(floating.length)
+      same(floating, all)
+    }
+  })
+})
+
+describe('its words', () => {
+  it('Salvage I speaks of the Compiler alone: the Swarm Pod has its own; II and III of both', () => {
+    expect(salvageWhat(1)).toBe('On the Compiler, 25% of a smash comes back.')
+    expect(salvageWhat(2)).toBe('On the Compiler, 50% of a smash comes back. On the Swarm Pod, 50% of missiles bring back a block.')
+    expect(salvageWhat(3)).toMatch(/On the Swarm Pod, 75%/)
   })
 })
 

@@ -39,13 +39,14 @@ import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
-import { addCharge, addDrops, carriedInto, carryDrops, keepOnlyDrops, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
-import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, exactOffset, keptStale, makeDrop, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
+import { addCharge, addDrops, carriedInto, carryDrops, floatOldReturns, holdReturns, landDrops, letGoDrops, letGoReturns, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
+import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, HOME_RADIUS, JOIN_REACH, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, dropBlocks, dropPlace, exactOffset, homeDistance, joinDrops, joinNear, keptStale, makeDrop, salvagedCells, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
 import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
 import { sfx } from '../lib/sfx'
 import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
 import { noteMining } from './miningStats'
 import { noteInventory } from './inventorySync'
+import type { Inventory } from '../lib/terrain/terrainDb'
 
 /** One charge burning: where it stands in cyberspace, whose it is, and when it was placed. */
 export interface ArmedCharge {
@@ -100,8 +101,9 @@ export interface QuarryState {
   /**
    * Collect these drops themselves (store/quarryHoming.ts, as each arrives): carried, and gone. Only those still among
    * the drops count, so a drop already taken by the walk is never carried twice. `flying`: one pickup sound at most every
-   * PICKUP_GAP_MS, for a stream. Returns how many. Each call writes the inventory and the drops left in one transaction,
-   * never one without the other: mining saves the inventory on its own, so a later write of the drops could leave a
+   * PICKUP_GAP_MS, for a stream. Returns how many blocks left the air; they are in the bag once storage says their rows
+   * were still there (another tab may have carried them first), a moment later. Each call writes the inventory and lets
+   * the drops' rows go in one transaction, never one without the other: mining saves the inventory on its own, so a later write of the drops could leave a
    * crash with a drop both carried and kept. So a stream is batched by its caller (store/quarryHoming.ts BATCH_MS),
    * holding the drops back from memory and storage alike, never by changing memory now and writing later.
    */
@@ -214,10 +216,112 @@ function putOff(c: ArmedCharge): void {
 /** The database a field of this identity keeps its drops in, while it is on screen. */
 const dbOf = (owner: string): IDBDatabase | null => (terrainSession?.owner === owner ? terrainSession.db : null)
 
+/**
+ * The drops known to have a row in storage. One of these is carried only while its row is there (take): gone, another
+ * tab carried it. Any other is this page's alone (no storage here, or a write that failed), carried from memory.
+ */
+const stored = new WeakSet<Drop>()
+const noteStored = (drops: readonly Drop[]): void => { for (const d of drops) stored.add(d) }
+
 /** Keep new drops, one row each (never published). A failed write keeps them in memory for this page. */
 function keepDrops(owner: string, made: readonly Drop[]): void {
   const db = dbOf(owner)
-  if (db && made.length) void addDrops(db, owner, made).catch(() => { /* kept in memory */ })
+  if (db && made.length) void addDrops(db, owner, made).then(() => noteStored(made), () => { /* kept in memory */ })
+}
+
+/** `f` with the database of an identity: its field's own, or, its field closed by now, one opened for this. */
+function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
+  const db = dbOf(owner)
+  return db ? f(db) : openTerrainDb().then((own) => f(own).finally(() => own.close()))
+}
+
+/** Drops found in storage for `owner`, put among those floating unless they are there, or were collected here. */
+function showDrops(owner: string, found: readonly Drop[]): void {
+  const st = useQuarry.getState()
+  if (terrainSession?.owner !== owner || st.owner !== owner) return
+  noteStored(found)
+  const have = new Set(st.drops.map(dropId))
+  const gone = collected.get(owner)
+  const add = found.filter((d) => !have.has(dropId(d)) && !gone?.has(dropId(d)))
+  if (!add.length) return
+  useQuarry.setState({ drops: [...st.drops, ...add], version: st.version + 1 })
+  schedulePrune()
+  collectWhereYouAre(null)
+}
+
+/* ---- What a smash brings back (Salvage: lib/blueprint/smashRun.ts) ---- */
+
+/** A smash's returns waiting for its answer: whose, what, and whether they are written down. */
+export interface HeldReturns { owner: string; key: string; drops: Drop[]; saved: boolean }
+/** The returns this page is working out the answer for, by key. */
+const answering = new Set<string>()
+/** How long returns wait for their answer before another page takes it for never coming (their page closed), ms. */
+export const RETURNS_WAIT_MS = 20_000
+
+/** Write a smash's returns down before its answer is known: the page closed meanwhile, they float when it opens again. */
+export function holdBack(owner: string, drops: Drop[]): HeldReturns {
+  const held: HeldReturns = { owner, key: newKey(), drops, saved: false }
+  answering.add(held.key)
+  void withDb(owner, (db) => holdReturns(db, owner, held.key, drops, Date.now())).then(() => { held.saved = true }, () => { /* in memory only */ })
+  return held
+}
+
+/** The answer: it compiled, so nothing comes back. */
+export function forgetReturns(held: HeldReturns): void {
+  void withDb(held.owner, (db) => letGoReturns(db, held.owner, held.key)).catch(() => { /* none kept */ }).finally(() => answering.delete(held.key))
+}
+
+/** The drops of the field on screen that a smash's blocks join: near its middle, and not about to fly to you. */
+function floatingNear(s: TerrainSession, at: Spot): Drop[] {
+  const st = useQuarry.getState()
+  if (st.owner !== s.owner) return []
+  const now = Date.now()
+  const o = s.world.origin
+  const x = Number(at.x - o.x), y = Number(at.y - o.y), z = Number(at.z - o.z)
+  const [bx, by, bz] = offsetOf(s, headNow())
+  return st.drops.filter((d) => {
+    if (d.test || d.plane !== at.plane || d.expires <= now) return false
+    const p = dropPlace(d, o)
+    if (Math.abs(p.x - x) > JOIN_REACH || Math.abs(p.y - y) > JOIN_REACH || Math.abs(p.z - z) > JOIN_REACH) return false
+    return homeDistance(p.x - bx - 0.5, p.y - by - 1, p.z - bz - 0.5) > HOME_RADIUS + 1
+  })
+}
+
+/**
+ * What a smash round `at` brought back floats, for whoever struck: joined to what floats there (lib/terrain/quarry.ts
+ * joinNear), kept as a blast's drops are. Their field gone from the screen (another identity's there, TERRAIN left),
+ * they are kept all the same, and float when that identity is next here. `held`: written down until now (holdBack).
+ */
+export function floatReturns(owner: string, drops: Drop[], at: Spot, held?: HeldReturns): void {
+  if (!drops.length) return
+  const s = terrainSession
+  const here = s?.owner === owner
+  const { add, joins } = here ? joinNear(drops, floatingNear(s, at)) : { add: drops, joins: [] }
+  const joined = joins.map((j) => joinDrops(j.was, j.more, j.expires))
+  if (here) {
+    const st = useQuarry.getState()
+    const was = new Set(joins.map((j) => j.was))
+    const others = st.owner === owner ? (was.size ? st.drops.filter((d) => !was.has(d)) : st.drops) : []
+    useQuarry.setState({ owner, drops: [...others, ...joined, ...add], version: st.version + 1 })
+  }
+  void withDb(owner, (db) => landDrops(db, owner, add, joins, (d) => stored.has(d), held && { key: held.key, saved: () => held.saved })).then(() => {
+    noteStored(add); noteStored(joined)
+    // Back on screen while they were written: shown now, or read with the rest of its drops.
+    if (!here) showDrops(owner, add)
+  }, () => { /* kept in memory */ }).finally(() => { if (held) answering.delete(held.key) })
+  if (!here) return
+  schedulePrune()
+  collectWhereYouAre(null)
+}
+
+/** Returns whose page closed before the answer: floated, now for those kept long enough, later for the rest. */
+function floatLeftReturns(s: TerrainSession, db: IDBDatabase, show: boolean): void {
+  const now = Date.now()
+  void floatOldReturns(db, s.owner, now - RETURNS_WAIT_MS, now, answering).then(({ drops, next }) => {
+    if (terrainSession !== s) return
+    if (show && drops.length) showDrops(s.owner, drops)
+    if (next !== null) setTimeout(() => { if (terrainSession === s && s.db) floatLeftReturns(s, s.db, true) }, Math.max(0, next + RETURNS_WAIT_MS - Date.now()) + 50)
+  }, () => { /* read next time */ })
 }
 
 /** Let drops go from storage (evaporated, or found collected), their rows alone. */
@@ -285,37 +389,53 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   const s = terrainSession
   if (!st.drops.length || !s || s.owner !== st.owner || !fieldLoaded(s)) return 0
   const now = Date.now()
-  const got = new Map<number, number>()
   const left: Drop[] = []
   const taken: Drop[] = []
+  // A preview test drop is picked up, carrying nothing (lib/terrain/quarry.ts Drop.test).
+  const real: Drop[] = []
   for (const d of st.drops) {
-    // A preview test drop is picked up, carrying nothing (lib/terrain/quarry.ts Drop.test).
-    if (d.expires > now && match(d)) { if (!d.test) got.set(d.id, (got.get(d.id) ?? 0) + 1); taken.push(d) }
+    if (d.expires > now && match(d)) { if (!d.test) real.push(d); taken.push(d) }
     else left.push(d)
   }
   if (!taken.length) return 0
-  if (!got.size) {
+  if (!real.length) {
     useQuarry.setState({ drops: left, version: st.version + 1 })
     pickupSound()
     return 0
   }
-  let n = 0
-  const before = useTerrain.getState().inventory
-  let inv = before
-  for (const [id, count] of got) { inv = carriedInto(inv, id, count); n += count }
-  // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
-  // Salvaged blocks of natural ground count toward the next Salvage recipe (lib/salvage/salvage.ts).
-  inv = noteInventory(s.owner, before, inv, taken.filter((d) => d.salvaged && !d.test))
+  const n = real.reduce((sum, d) => sum + dropBlocks(d), 0)
   const gone = collected.get(st.owner) ?? new Map<string, number>()
   for (const d of taken) gone.set(dropId(d), d.expires)
   collected.set(st.owner, gone)
-  useTerrain.setState({ inventory: inv })
   useQuarry.setState({ drops: left, version: st.version + 1 })
-  // Carried and gone in one transaction (terrainDb.ts carryDrops), so a crash never leaves a drop both: the inventory
-  // and the rows of the drops carried alone, never every drop still floating (with thousands left over, writing them
-  // all at every pickup was most of what made the frames drop: owner, 2026-12-03). A stream of flying drops is carried
-  // in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
-  if (s.db) void carryDrops(s.db, st.owner, inv, taken).catch(() => { /* kept in memory */ })
+  /** These in the bag: the inventory they leave, as recorded for sync. */
+  let given = false
+  const give = (drops: readonly Drop[]): Inventory => {
+    given = true
+    const got = new Map<number, number>()
+    for (const d of drops) got.set(d.id, (got.get(d.id) ?? 0) + dropBlocks(d))
+    const before = useTerrain.getState().inventory
+    let inv = before
+    for (const [id, count] of got) inv = carriedInto(inv, id, count)
+    // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
+    // Salvaged blocks of natural ground count toward the next Salvage recipe (lib/salvage/salvage.ts).
+    inv = noteInventory(s.owner, before, inv, drops.flatMap(salvagedCells))
+    useTerrain.setState({ inventory: inv })
+    return inv
+  }
+  // Carried and gone in one transaction (terrainDb.ts carryDrops), so a crash never leaves a drop both, and of two tabs
+  // holding it one carries it: the rows of these drops alone, never every drop still floating (with thousands left over,
+  // writing them all at every pickup was most of what made the frames drop: owner, 2026-12-03). A stream of flying
+  // drops is carried in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
+  if (!s.db) give(real)
+  else void carryDrops(s.db, st.owner, real, (rows) => {
+    // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
+    if (terrainSession !== s) return null
+    const there = real.flatMap((d, i) => (rows[i] ? tidyDrops([rows[i]], now) : stored.has(d) ? [] : [d]))
+    return there.length ? give(there) : null
+  }).catch(() => { if (terrainSession === s && !given) give(real) }).then(() => {
+    if (!given && terrainSession !== s) for (const d of real) gone.delete(dropId(d))
+  })
   const t = performance.now()
   // A rare block among them (lib/sfxFiles.ts RARE_TIERS): its blast's tier sound in place of the pickup, once a blast
   // (blastTierSound), one sound for the pickup, never both, as mining one (store/useTerrain.ts mine). A stream's gap
@@ -492,6 +612,8 @@ quarryHooks.fieldReady.push((s) => {
   if (useQuarry.getState().owner !== owner) useQuarry.setState({ owner, drops: [], version: useQuarry.getState().version + 1 })
   const db = s.db
   if (!db) return
+  // First, in a transaction before the read's: what a smash was bringing back when its page closed.
+  floatLeftReturns(s, db, false)
   void readDrops(db, owner).then((raw) => {
     if (terrainSession !== s || useQuarry.getState().owner !== owner) return
     const now = Date.now()
@@ -500,14 +622,16 @@ quarryHooks.fieldReady.push((s) => {
     if (gone) for (const [k, expires] of gone) if (expires <= now) gone.delete(k)
     const read = tidyDrops(raw, now)
     const kept = gone ? read.filter((d) => !gone.has(dropId(d))) : read
-    // Drops made on this page before the read landed stay with what was kept.
+    noteStored(kept)
+    // Drops made on this page before the read landed stay with what was kept, and those storage never had.
     const before = new Set(mine)
-    const fresh = useQuarry.getState().drops.filter((d) => !before.has(d))
+    const found = new Set(kept.map(dropId))
+    const fresh = useQuarry.getState().drops.filter((d) => (!before.has(d) || !stored.has(d)) && !found.has(dropId(d)))
     const drops = [...kept, ...fresh]
     useQuarry.setState({ drops, version: useQuarry.getState().version + 1 })
-    // What is stored follows: every row the tidy let go (evaporated, malformed, or collected while the read was under
-    // way) is deleted, so nothing lingers in storage past its ten minutes; what floats here stays.
-    void keepOnlyDrops(db, owner, drops).catch(() => { /* tidied again next time */ })
+    // What is stored follows: every row the tidy lets go (evaporated, malformed, or collected while the read was under
+    // way) is deleted, so nothing lingers in storage past its ten minutes; what floats, here or in another tab, stays.
+    void letGoDrops(db, owner, (row) => { const [d] = tidyDrops([row], now); return !d || !!gone?.has(dropId(d)) }).catch(() => { /* tidied again next time */ })
     schedulePrune()
     collectWhereYouAre(null)
   }, () => { /* none kept, or none readable: none */ })

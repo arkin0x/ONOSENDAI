@@ -14,7 +14,8 @@
  * - What is on which tool is never stored: it is worked out from those two (salvageState), so no merge can lose a tier
  *   or make one. Two devices that put the one Salvage II on different tools before either synced: the earlier fitting
  *   stands (a tie: the Compiler), and the other takes the next Salvage II made. A Salvage III whose tool lost its II is
- *   back in the bag.
+ *   back in the bag. A fitting counts from when it could first hold (the tier under it on, one made for it), so another
+ *   Salvage made later never takes one off the tool it is on.
  * - What counts toward the next recipe is in the picking device's own numbers (`a`), which only that device raises:
  *   the cells as hashes, CELLS_PER_ITEM to an item (`sc<device>_<n>`), and the rooms, one item each (`sr<hash>`).
  *   A cell counts once ever, on any device, so a block put back in its hole and blasted again counts for nothing.
@@ -74,25 +75,31 @@ export interface SalvageState {
 
 /**
  * What is on which tool, from the names alone: tier by tier, a tool with the tier before may take this one, the
- * earliest fittings first, never more than were made.
+ * earliest fittings first, never more than were made. A fitting is as old as the latest of its own date, the tier
+ * under it on that tool and the Salvage it takes: one that waited for a Salvage made later never goes before one that
+ * was on by then (review of #1413).
  */
 export function salvageState(names: Readonly<Record<string, number>> | undefined): SalvageState {
-  const made: Record<SalvageTier, number> = { 1: 0, 2: 0, 3: 0 }
+  const made: Record<SalvageTier, number[]> = { 1: [], 2: [], 3: [] }
   const fits: Record<SalvageTier, Array<{ tool: SalvageTool; at: number }>> = { 1: [], 2: [], 3: [] }
   for (const [k, at] of Object.entries(names ?? {})) {
     const m = MADE.exec(k)
-    if (m) { made[Number(m[1]) as SalvageTier]++; continue }
+    if (m) { made[Number(m[1]) as SalvageTier].push(at); continue }
     const f = FIT.exec(k)
     if (f) fits[Number(f[1]) as SalvageTier].push({ tool: f[2] as SalvageTool, at })
   }
   const tier: SalvageState['tier'] = { ...BUILT_IN }
   const unused: SalvageState['unused'] = { 1: 0, 2: 0, 3: 0 }
+  /** Since when each tool has its tier. */
+  const since: Record<SalvageTool, number> = { compiler: 0, pod: 0 }
   for (const t of SALVAGE_TIERS) {
-    const on = fits[t].filter((f) => tier[f.tool] === t - 1).sort((x, y) => x.at - y.at || (x.tool < y.tool ? -1 : 1)).slice(0, made[t])
-    for (const f of on) tier[f.tool] = t
-    unused[t] = made[t] - on.length
+    made[t].sort((x, y) => x - y)
+    const on = fits[t].filter((f) => tier[f.tool] === t - 1).map((f) => ({ tool: f.tool, at: Math.max(f.at, since[f.tool]) }))
+      .sort((x, y) => x.at - y.at || (x.tool < y.tool ? -1 : 1)).slice(0, made[t].length)
+    on.forEach((f, i) => { tier[f.tool] = t; since[f.tool] = Math.max(f.at, made[t][i]) })
+    unused[t] = made[t].length - on.length
   }
-  return { tier, unused, any: made[1] + made[2] + made[3] > 0 }
+  return { tier, unused, any: made[1].length + made[2].length + made[3].length > 0 }
 }
 
 /** The tier that can go on `tool` now: the next one up, when one is made and on nothing; or null. */
@@ -137,7 +144,8 @@ const ROOM_ITEM = /^sr[0-9a-f]{8}$/
 export const isSalvageCounter = (k: string): boolean => CELL_ITEM.test(k) || ROOM_ITEM.test(k)
 
 const cellMark = (me: string, c: SalvagedAt): number => 1 + (parseInt(hashHex(`${me}|cell|${c.x},${c.y},${c.z},${c.plane}`).slice(0, 8), 16) % (CELL_BASE - 1))
-const roomItem = (me: string, c: SalvagedAt): string => `sr${hashHex(`${me}|room|${BigInt(c.x) >> ROOM_BITS},${BigInt(c.y) >> ROOM_BITS},${BigInt(c.z) >> ROOM_BITS}`).slice(0, 8)}`
+const roomOf = (c: SalvagedAt): string => `${BigInt(c.x) >> ROOM_BITS},${BigInt(c.y) >> ROOM_BITS},${BigInt(c.z) >> ROOM_BITS}`
+const roomItem = (me: string, room: string): string => `sr${hashHex(`${me}|room|${room}`).slice(0, 8)}`
 
 /** The hashes one item holds, lowest first; a part that is 0 holds none (what a folded device had not written: inventorySync.ts mergeIn). */
 function marksOf(n: number): number[] {
@@ -160,6 +168,9 @@ export function salvagedSets(r: Adds): { cells: Set<number>; rooms: Set<string> 
   return { cells, rooms }
 }
 
+/** Whether anything is still counted: all there is to ask for is reached at CELLS_NEEDED and ROOMS_NEEDED. */
+export const salvageCounting = (r: Adds): boolean => { const p = salvageProgress(r); return p.cells < CELLS_NEEDED || p.rooms < ROOMS_NEEDED }
+
 const progress = new WeakMap<Adds, { cells: number; rooms: number }>()
 /** How far along the next recipes are: blocks and rooms counted, each no further than what is asked. */
 export function salvageProgress(r: Adds): { cells: number; rooms: number } {
@@ -180,19 +191,24 @@ export function salvageProgress(r: Adds): { cells: number; rooms: number } {
 export function salvageAdds(r: Adds, id: string, me: string, picked: readonly SalvagedAt[]): Record<string, number> {
   const add: Record<string, number> = {}
   if (!picked.length) return add
-  const p = salvageProgress(r)
-  if (p.cells >= CELLS_NEEDED && p.rooms >= ROOMS_NEEDED) return add
+  if (!salvageCounting(r)) return add
   const { cells, rooms } = salvagedSets(r)
   const mine = r.devices[id]?.a ?? {}
   const name = (n: number): string => `sc${id.slice(0, 6)}_${n.toString(36)}`
   let n = 0
   while (mine[name(n + 1)] !== undefined) n++
   let held = mine[name(n)] ?? 0
+  // A big smash is thousands of cells of one room: each room's hash is worked out once.
+  const roomsSeen = new Set<string>()
   for (const c of picked) {
     if (rooms.size < ROOMS_NEEDED) {
-      const room = roomItem(me, c)
-      if (!rooms.has(room)) { rooms.add(room); add[room] = 1 }
-    }
+      const at = roomOf(c)
+      if (!roomsSeen.has(at)) {
+        roomsSeen.add(at)
+        const room = roomItem(me, at)
+        if (!rooms.has(room)) { rooms.add(room); add[room] = 1 }
+      }
+    } else if (cells.size >= CELLS_NEEDED) break
     if (cells.size >= CELLS_NEEDED) continue
     const mark = cellMark(me, c)
     if (cells.has(mark)) continue

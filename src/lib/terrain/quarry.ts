@@ -138,6 +138,123 @@ export interface Drop {
   test?: boolean
   /** Brought back by Salvage out of natural ground: it counts toward the next Salvage recipe when picked up (lib/salvage/salvage.ts). */
   salvaged?: true
+  /** How many blocks it stands for, all of its kind (packDrops, joinDrops); absent for one. */
+  n?: number
+  /** For one that stands for several: the cells of those `salvaged`, as offsets from its own, three numbers each. */
+  cells?: number[]
+}
+
+/** How many blocks a drop stands for. */
+export const dropBlocks = (d: Pick<Drop, 'n'>): number => d.n ?? 1
+
+/** The cells of a drop's blocks that count toward the next Salvage recipe, where each was. */
+export function salvagedCells(d: Drop): Array<{ x: string; y: string; z: string; plane: number }> {
+  if (!d.cells) return d.salvaged ? [d] : []
+  const x = BigInt(d.x), y = BigInt(d.y), z = BigInt(d.z)
+  const out: Array<{ x: string; y: string; z: string; plane: number }> = []
+  for (let i = 0; i < d.cells.length; i += 3) out.push({ x: `${x + BigInt(d.cells[i])}`, y: `${y + BigInt(d.cells[i + 1])}`, z: `${z + BigInt(d.cells[i + 2])}`, plane: d.plane })
+  return out
+}
+
+/** The most one smash floats: as many as a Quarry Charge can leave. More blocks than that share their drops. */
+export const DROPS_MOST = BLAST_SIDE ** 3
+/** How near a smash's middle a drop already floating must be for its blocks to join it, in gibsons on each axis. */
+export const JOIN_REACH = 16
+
+/**
+ * A smash's blocks as drops (`at` in cells from `origin`, `carry` the kind each gives), at most `most` of them: a block
+ * each when they fit, else each drop stands for several of its kind that were near it, with their count. Every kind
+ * has at least one, and its share of the rest.
+ */
+export function packDrops(blocks: ReadonlyArray<{ at: readonly [number, number, number]; carry: number; salvaged: boolean }>, origin: { x: bigint; y: bigint; z: bigint }, plane: number, now: number, most = DROPS_MOST): Drop[] {
+  const kinds = new Map<number, typeof blocks[number][]>()
+  for (const b of blocks) { const l = kinds.get(b.carry); if (l) l.push(b); else kinds.set(b.carry, [b]) }
+  const out: Drop[] = []
+  const spare = Math.max(0, most - kinds.size)
+  for (const [id, list] of kinds) {
+    const drops = blocks.length <= most ? list.length : 1 + Math.floor(((list.length - 1) * spare) / (blocks.length - kinds.size))
+    for (let i = 0; i < drops; i++) {
+      const from = Math.floor((i * list.length) / drops), to = Math.floor(((i + 1) * list.length) / drops)
+      const host = list[(from + to) >> 1].at
+      const d = makeDrop(origin.x + BigInt(host[0]), origin.y + BigInt(host[1]), origin.z + BigInt(host[2]), plane, id, now)
+      if (to - from === 1) { if (list[from].salvaged) d.salvaged = true }
+      else {
+        d.n = to - from
+        const cells: number[] = []
+        for (let j = from; j < to; j++) if (list[j].salvaged) { const { at } = list[j]; cells.push(at[0] - host[0], at[1] - host[1], at[2] - host[2]) }
+        if (cells.length) d.cells = cells
+      }
+      out.push(d)
+    }
+  }
+  return out
+}
+
+/** `d` with the blocks of `more` (its kind) in it too, evaporating at `expires`: every count and every counted cell kept. */
+export function joinDrops(d: Drop, more: readonly Drop[], expires: number): Drop {
+  let n = dropBlocks(d)
+  const cells = d.cells ? [...d.cells] : d.salvaged ? [0, 0, 0] : []
+  const x = BigInt(d.x), y = BigInt(d.y), z = BigInt(d.z)
+  for (const m of more) {
+    n += dropBlocks(m)
+    const own = m.cells ?? (m.salvaged ? [0, 0, 0] : [])
+    if (!own.length) continue
+    const dx = Number(BigInt(m.x) - x), dy = Number(BigInt(m.y) - y), dz = Number(BigInt(m.z) - z)
+    for (let i = 0; i < own.length; i += 3) cells.push(own[i] + dx, own[i + 1] + dy, own[i + 2] + dz)
+  }
+  return { key: d.key, x: d.x, y: d.y, z: d.z, plane: d.plane, id: d.id, expires, n, ...(cells.length ? { cells } : {}) }
+}
+
+/** Blocks that join a drop already floating: `was` becomes itself with `more` in it, evaporating at `expires`. */
+export interface DropJoin { was: Drop; more: Drop[]; expires: number }
+
+/**
+ * A smash's drops where others float (`near`): new ones while no more than `most` float there in all, the rest joined
+ * to what floats, of their own kind. One joined floats its ten minutes again. A kind with nothing there to join keeps
+ * one drop of its own.
+ */
+export function joinNear(fresh: readonly Drop[], near: readonly Drop[], most = DROPS_MOST, rand: () => number = Math.random): { add: Drop[]; joins: DropJoin[] } {
+  let over = near.length + fresh.length - most
+  if (over <= 0 || !near.length || !fresh.length) return { add: [...fresh], joins: [] }
+  // One a cell and kind, so two joined in one moment never share a row (terrainDb.ts dropRowKey).
+  const hosts = new Map<number, Map<string, DropJoin>>()
+  for (const d of near) {
+    let l = hosts.get(d.id)
+    if (!l) hosts.set(d.id, (l = new Map()))
+    if (!l.has(d.key)) l.set(d.key, { was: d, more: [], expires: 0 })
+  }
+  const lists = new Map([...hosts].map(([id, m]) => [id, [...m.values()]] as const))
+  const own = new Map<number, Drop[]>()
+  const add: Drop[] = []
+  // In no order, so the ones that stay are spread over the smash.
+  const order = [...fresh]
+  for (let i = order.length - 1; i > 0; i--) { const j = Math.min(i, Math.floor(rand() * (i + 1))); [order[i], order[j]] = [order[j], order[i]] }
+  const turn = new Map<number, number>()
+  for (const d of order) {
+    const list = lists.get(d.id)
+    if (over > 0 && list) {
+      const at = turn.get(d.id) ?? 0
+      turn.set(d.id, at + 1)
+      const j = list[at % list.length]
+      j.more.push(d)
+      // A moment before the new ones, so a new drop in the same cell keeps a row of its own.
+      j.expires = Math.max(j.expires, j.was.expires, d.expires - 1)
+      over--
+      continue
+    }
+    const l = own.get(d.id)
+    if (l) l.push(d)
+    else own.set(d.id, [d])
+  }
+  // Kinds with nothing to join: as few of their own as it takes.
+  for (const l of own.values()) {
+    const keep = Math.max(1, l.length - Math.max(0, over))
+    over -= l.length - keep
+    const extra: Drop[][] = Array.from({ length: keep }, () => [])
+    for (let i = keep; i < l.length; i++) extra[i % keep].push(l[i])
+    for (let i = 0; i < keep; i++) add.push(extra[i].length ? joinDrops(l[i], extra[i], l[i].expires) : l[i])
+  }
+  return { add, joins: [...lists.values()].flat().filter((j) => j.more.length > 0) }
 }
 
 /** A cell's key: where a drop floats, and where a body is. */
@@ -165,7 +282,9 @@ export function tidyDrops(v: unknown, now: number): Drop[] {
     if (typeof x !== 'string' || typeof y !== 'string' || typeof z !== 'string' || !INT.test(x) || !INT.test(y) || !INT.test(z)) continue
     if ((plane !== 0 && plane !== 1) || !Number.isInteger(id) || (id as number) < 1 || (id as number) > 254) continue
     if (typeof expires !== 'number' || !Number.isFinite(expires) || expires <= now || expires > now + DROP_LIFE_MS) continue
-    out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires, ...(d.salvaged === true ? { salvaged: true as const } : {}) })
+    const n = Number.isSafeInteger(d.n) && (d.n as number) > 1 ? (d.n as number) : 1
+    const cells = Array.isArray(d.cells) && d.cells.length > 0 && d.cells.length % 3 === 0 && d.cells.length <= 3 * n && d.cells.every((c) => Number.isSafeInteger(c)) ? d.cells : null
+    out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires, ...(d.salvaged === true ? { salvaged: true as const } : {}), ...(n > 1 ? { n } : {}), ...(cells ? { cells } : {}) })
   }
   return out
 }

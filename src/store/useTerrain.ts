@@ -312,9 +312,10 @@ export interface TerrainState {
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
-   * All or nothing: a refusal in plain words when any cell is out of reach or in a chunk you cannot build in.
+   * All or nothing: a refusal in plain words when any cell is out of reach or in a chunk you cannot build in, with
+   * nothing changed at all, no chunk claimed. `before` runs once nothing refuses, the blocks still there.
    */
-  clear: (cells: ReadonlyArray<readonly [number, number, number]>) => string | null
+  clear: (cells: ReadonlyArray<readonly [number, number, number]>, before?: () => void) => string | null
   setSheet: (open: boolean) => void
   say: (message: string | null) => void
 }
@@ -381,7 +382,8 @@ export const salvageTierNow = (tool: SalvageTool, inv: Inventory = useTerrain.ge
 
 /**
  * What mining each of these cells (cs offsets) would carry now (0 for nothing), and whether it is natural ground
- * nobody changed: asked before a smash clears them, for what Salvage brings back (lib/blueprint/smash.ts dropStep).
+ * nobody changed: asked as a smash goes ahead (clear's `before`), for what Salvage brings back (lib/blueprint/smash.ts
+ * dropStep). Reads only: a cell of a chunk that is not yours gives nothing, and nothing is claimed for asking.
  */
 export function yieldsAt(cells: ReadonlyArray<readonly [number, number, number]>): Array<{ at: [number, number, number]; carry: number; natural: boolean }> {
   const s = terrainSession
@@ -389,7 +391,7 @@ export function yieldsAt(cells: ReadonlyArray<readonly [number, number, number]>
   return cells.flatMap((c) => {
     const id = s.world.blockCs(c[0], c[1], c[2])
     const at = s.world.locate(c[0], c[1], c[2])
-    if (id <= EMPTY || !surveyShown(s, at.slot) || sandboxed(s, c)) return []
+    if (id <= EMPTY || !isYours(at.slot) || sandboxed(s, c)) return []
     const yours = yieldOf(at.slot, at.cell, id)
     const carry = yours > EMPTY ? kindId(yours) : 0
     return [{ at: [c[0], c[1], c[2]] as [number, number, number], carry: carry === 255 ? 0 : carry, natural: s.world.naturalCs(c[0], c[1], c[2]) }]
@@ -602,6 +604,18 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
   return mayDevelop({ view: othersSurveys(key), authorClaims: authorClaims(key), inOwnHome: inOwnHome(s, key) })
 }
 
+/** Whether a chunk is yours already. */
+const isYours = (slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } => !!slot?.own
+
+/** Whether you can build in a chunk: yours already, or shown to you as surveyed, so the first change makes it yours (surveyShown). Changes nothing. */
+function mayBuild(s: TerrainSession, slot: ChunkSlot | null): boolean {
+  if (!slot) return false
+  if (slot.own) return true
+  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
+  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
+  return !homeWaiting(s, slot)
+}
+
 /**
  * A chunk someone else surveyed (drawn for you, DECK-0009 §7.5) becomes
  * yours to build in at once, with no SURVEY: your blocks start from the
@@ -612,11 +626,8 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
  * ground the owner revealed. True when the chunk is (now) yours to build in.
  */
 function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } {
-  if (!slot) return false
-  if (slot.own) return true
-  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
-  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
-  if (homeWaiting(s, slot)) return false
+  if (isYours(slot)) return true
+  if (!slot?.generated || !mayBuild(s, slot)) return false
   // Your first claim takes the base you are shown (§3.10, §3.10a rule 2): a plot someone developed is developed in your layer too,
   // over open ground; ground someone surveyed is surveyed at its revision. Kept from now on.
   const open = othersRevision(slot.key) === OPEN_GROUND
@@ -1226,7 +1237,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return out
   },
 
-  clear: (cells) => {
+  clear: (cells, before) => {
     const s = terrainSession
     if (!s) return 'Nothing to clear here.'
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
@@ -1234,9 +1245,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
-    for (const sl of slots) if (!surveyShown(s, sl)) return 'Survey this chunk first.'
+    for (const sl of slots) if (!mayBuild(s, sl)) return 'Survey this chunk first.'
     // The preview grant's sandbox (the aiming wall) is smashed into nothing (review of #1301, H2).
     if (cells.some((c) => sandboxed(s, c))) return 'Nothing to smash.'
+    // Nothing refuses it any more: only now does a chunk shown to you become yours (review of #1413).
+    for (const sl of slots) surveyShown(s, sl)
+    before?.()
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)

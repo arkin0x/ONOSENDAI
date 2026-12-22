@@ -18,10 +18,11 @@ import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
-import { useQuarry } from '../../store/useQuarry'
-import { SALVAGE_SHARES, salvageName } from '../salvage/salvage'
+import { floatReturns, forgetReturns, holdBack } from '../../store/useQuarry'
+import { inventoryRecordFor } from '../../store/inventorySync'
+import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
 import { salvageGranted } from '../salvage/salvageGrant'
-import { makeDrop, type Drop } from '../terrain/quarry'
+import { packDrops, type Drop } from '../terrain/quarry'
 import { holdLaunch, releaseLaunch, useSwarm } from '../../store/useSwarm'
 import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
@@ -41,7 +42,7 @@ import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
-import { addDrops, isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -175,41 +176,37 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural, knownNow())
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
   const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
-  // What Salvage on the Compiler brings back (smash.ts dropStep), worked out before the blocks go: a bare hand has none.
+  // What Salvage on the Compiler brings back (smash.ts dropStep): a bare hand has none. Worked out once nothing refuses
+  // the smash, just before its blocks go, so one that is refused changes nothing (review of #1413).
   const share = bare ? 0 : SALVAGE_SHARES[salvageTierNow('compiler')]
-  const back = share ? dropStep(yieldsAt(g.smash), share) : []
+  let back: Drop[] = []
   const o = s.world.origin
-  // They float where they stood, as a Quarry Charge's drops do: ten minutes, kept on this device, carried when you come near.
-  const bringBack = (owner: string): void => {
-    if (!back.length) return
-    const now = Date.now()
-    const drops = back.map((b): Drop => ({
-      ...makeDrop(o.x + BigInt(b.at[0]), o.y + BigInt(b.at[1]), o.z + BigInt(b.at[2]), s.plane, b.carry, now),
-      ...(b.natural && !salvageGranted() ? { salvaged: true as const } : {}),
-    }))
-    // The field they are kept through gone (TERRAIN left, or another identity's on screen): straight to storage, to
-    // float there when this identity is next in TERRAIN.
-    if (terrainSession?.owner === owner) useQuarry.getState().addLoose(owner, drops)
-    else if (s.db) void addDrops(s.db, owner, drops).catch(() => { /* no storage here */ })
+  const before = (): void => {
+    if (!share) return
+    // Natural ground counts toward the next Salvage recipe, while there is one to come (lib/salvage/salvage.ts).
+    const counts = !salvageGranted() && salvageCounting(inventoryRecordFor(s.owner))
+    back = packDrops(dropStep(yieldsAt(g.smash), share).map((b) => ({ at: b.at, carry: b.carry, salvaged: counts && b.natural })), o, s.plane, Date.now())
   }
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it
   // compiles (DECK-0010 §4.3); what compiles is the gather's arrangement.
-  const refused = useTerrain.getState().clear(g.smash)
+  const refused = useTerrain.getState().clear(g.smash, before)
   if (refused) { useTerrain.getState().say(refused); return }
   noteMining({ type: 'smash', bare, blocks: g.smash.length }, s.owner)
   const centre: [number, number, number] = [0, 0, 0]
   for (const c of g.smash) for (let a = 0; a < 3; a++) centre[a] += c[a] + 0.5
   for (let a = 0; a < 3; a++) centre[a] /= g.smash.length
+  const waits = g.isolated && !!g.arrangement
+  const held = waits && back.length ? holdBack(s.owner, back) : null
   const struck = performance.now()
   const id = useSmashFx.getState().start({ blocks: g.blocks, centre, struck })
   impact(g.blocks.length)
   try { navigator.vibrate?.([24, 30, 40]) } catch { /* no buzz here */ }
   const striker = from?.me ?? owner0
-  // Loose ground, or a build that touches something: it can compile nothing, so what Salvage saves is there at once. A
-  // construction waits for its answer: a smash that compiles returns nothing.
-  const waits = g.isolated && !!g.arrangement
-  if (!waits) bringBack(s.owner)
   const at = { x: o.x + BigInt(Math.floor(centre[0])), y: o.y + BigInt(Math.floor(centre[1])), z: o.z + BigInt(Math.floor(centre[2])) }
+  // Loose ground, or a build that touches something: it can compile nothing, so what Salvage saves floats at once, as a
+  // Quarry Charge's drops do. A construction waits for its answer, since a smash that compiles returns nothing: until
+  // then its returns are written down, so a page closed or an identity changed meanwhile loses none.
+  if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
   let found: Found[] = []
   let offline = false
   let unknown = 0
@@ -222,7 +219,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // The prizes are the identity's that struck: one switched away from while it compiled gets none, and the new one none
   // of its (review of #952). Prizes are kept per identity, not per field, so a change of place alone keeps them (#960).
   // Compiled into something, one this client cannot open included: nothing comes back.
-  if (waits && !found.length && !unknown) bringBack(s.owner)
+  if (held) { if (found.length || unknown) forgetReturns(held); else floatReturns(s.owner, back, { ...at, plane: s.plane }, held) }
   if (useCyberspace.getState().identity.pubkey !== striker) {
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(SWITCHED_LINE)

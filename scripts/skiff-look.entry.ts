@@ -88,7 +88,7 @@ function main(): void {
       { at: [0.9, 0.6, -6.5], yaw: -2.6, power: 0.3, burn: 0, fade: 0.45 },
       { at: [-0.5, -3.2, -5], yaw: 0.9, roll: 0.3, power: 0, burn: 0, plain: true },
       { at: [4.5, 0.2, -16], yaw: -1.9, roll: -0.2, power: 0, burn: 0, plain: true },
-      { at: [1.4, -3.6, -6], yaw: 2.2, roll: 0.25, power: 0, burn: 0, plain: true, fade: 0.45 },
+      { at: [2.9, -0.9, -7], yaw: 2.2, roll: 0.25, power: 0, burn: 0, plain: true, fade: 0.45 },
     ]
     let draws = 0, triangles = 0
     for (const sh of SHIPS) {

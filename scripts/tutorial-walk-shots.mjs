@@ -197,22 +197,27 @@ async function walk(name) {
       const inside = !at.behind && at.x > 0 && at.y > 0 && at.x < size.viewport.width && at.y < size.viewport.height
       if (i === 0) check(inside, `the chest is on screen (${Math.round(at.x)}, ${Math.round(at.y)})`)
       // Its middle first, then up its front, as a player's next tries go.
-      if (inside) await tapAt({ x: at.x, y: at.y - 14 * (i % 4) })
+      // A mouse MAIN holds turns the head as it moves, so it is left still: the look goes to the chest, and the cross clicks it.
+      if (await page.evaluate(() => !!document.pointerLockElement)) { await faceCourse(h, 'FINISH_CHEST'); await sleep(900); await page.mouse.down(); await sleep(60); await page.mouse.up() }
+      else if (inside) await tapAt({ x: at.x, y: at.y - 14 * (i % 4) })
       await sleep(1500)
       const chip = page.locator('.statchip--offer:visible, [class*="offer"] button:visible').first()
       if (i > 2 && await chip.isVisible().catch(() => false)) console.log(`${name}: a chip offers it: ${await chip.textContent()}`)
     }
     if (!check(await want.isVisible().catch(() => false), `a tap on the chest shows ${words}`)) { await shot(`stuck-${which}-${String(words).replace(/\W/g, '')}`); return }
     await shot(`chest-${which}-${String(words).replace(/\W/g, '')}`)
-    await want.click()
+    await press(want)
   }
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
+  const held = () => page.evaluate(() => !!document.pointerLockElement)
+  /** Press a card's button; with the mouse held, as the drawn triangle over a card presses it (hooks/virtualCursor.ts): a made-up click. */
+  const press = async (b) => { if (await held()) await b.evaluate((e) => e.click()); else await b.click() }
   /** Close the chest's window: its ✕, or a tap beside it where TAKE ALL left it scrolled down and the ✕ is off the top (a sideways phone). */
   const closeChest = async () => {
     await sleep(1200)
     if (!(await page.locator('.modal--top').first().isVisible().catch(() => false))) return
     const x = await seen('.modal--top .modal-close')
-    if (x?.clear) await tapAt(x); else await tapAt({ x: 24, y: size.viewport.height / 2 })
+    if (x?.clear && await held()) await press(page.locator('.modal--top .modal-close').first()); else if (x?.clear) await tapAt(x); else await tapAt({ x: 24, y: size.viewport.height / 2 })
     await sleep(800)
     check(!(await page.locator('.modal--top').first().isVisible().catch(() => false)), `the chest's window closes (${x?.clear ? 'its X' : 'a tap beside it'})`)
   }
@@ -238,7 +243,7 @@ async function walk(name) {
     await part('take', async () => {
       await arrive('take')
       if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
-      else await button(/^TAKE ALL$/).click()
+      else await press(button(/^TAKE ALL$/))
       await closeChest()
       await onward('take')
     })
@@ -357,13 +362,13 @@ async function walk(name) {
       await shot('16-finish-facing')
       await chest('finish', /^OPEN$/)
       await sleep(1500)
-      if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await button(/^TAKE ALL$/).click(); else await chest('finish', /^TAKE ALL$/)
+      if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await press(button(/^TAKE ALL$/)); else await chest('finish', /^TAKE ALL$/)
       await closeChest()
       await onward('finish')
     })
     await part('workshop', async () => {
       await arrive('workshop')
-      if (!finger && await page.evaluate(() => !!document.pointerLockElement)) console.log(`${name}: the mouse is still caught on the workshop card`)
+      if (!finger && await page.evaluate(() => !!document.pointerLockElement)) { check(/Esc/.test((await tut(page)).note ?? ''), 'the mouse is held, and the card says Esc'); await page.keyboard.press('Escape'); await sleep(800); if (await page.evaluate(() => !!document.pointerLockElement)) await page.evaluate(() => document.exitPointerLock()); await sleep(500) }
       await tap('.tutorial__action')
       await sleep(3000)
       await shot('17-workshop-open')

@@ -311,7 +311,9 @@ export const FINISH: TutorialStep = {
   id: 'finish',
   title: 'You made it!',
   caption: 'Another chest, with pieces to build a course of your own. OPEN it and TAKE them.',
-  hint: 'Tap the chest to OPEN it, then again to TAKE ALL.',
+  // The mouse is held by MAIN's look: the cross is what clicks.
+  hint: 'Look at the chest and click to OPEN it, then again to TAKE ALL.',
+  hintFinger: 'Tap the chest to OPEN it, then again to TAKE ALL.',
   scene: { target: 'keep' },
   // Framed as the welcome chest is, once the player is in VIEW (in MAIN the eye is theirs).
   effect: 'finish-shot',

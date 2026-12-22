@@ -52,5 +52,7 @@ export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
 export const KEEP_HOLDING = 'Nearly! Keep holding until the bar is full.'
 /** Said on a hop step while the player stands in MAIN, where there is no HOP HERE. */
 export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word} first, then hold ${CONTROLS.hop.word}.`
+/** Said on the workshop step while MAIN holds the mouse: its button needs the pointer (hooks/useMouseLock.ts, Esc frees it). */
+export const FREE_MOUSE = 'Press Esc to free your mouse, then OPEN WORKSHOP.'
 /** Said on a step that goes back to MAIN while the cursor is off the avatar. */
 export const RECALL_FIRST = `Tap ${CONTROLS.recall.word} to bring your cursor back, then ${CONTROLS.view.word}.`

@@ -16,6 +16,7 @@
  *   step before that picks up where the player can go on.
  */
 
+import { useMouseLock } from '../../hooks/useMouseLock'
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
@@ -57,7 +58,7 @@ import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } fro
 import { PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
-import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING } from '../controls'
+import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, FREE_MOUSE } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
@@ -798,6 +799,17 @@ describe('facing the box', () => {
     expect(walkFacePending()).toBe(true)
     tut().next()
     expect(walkFacePending()).toBe(false)
+  })
+})
+
+describe('the workshop card while MAIN holds the mouse', () => {
+  it('says how to free it, for as long as it is held', async () => {
+    useMouseLock.setState({ locked: true })
+    tut().start({ at: 'workshop' })
+    await settle()
+    expect(tut().stepNote).toBe(FREE_MOUSE)
+    useMouseLock.setState({ locked: false })
+    expect(tut().stepNote).toBe(null)
   })
 })
 

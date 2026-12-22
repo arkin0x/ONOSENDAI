@@ -55,7 +55,7 @@ import type { Position } from '../lib/space'
 import { holdGuideBags, setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
-import { CONTROLS, FINER_KEY, HOP_FROM_MAIN, KEEP_HOLDING, PAD_ARROWS } from './controls'
+import { CONTROLS, FINER_KEY, FREE_MOUSE, HOP_FROM_MAIN, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
 import { inMain, lineUpInView, watchShortHolds } from './mainView'
 import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
@@ -63,6 +63,7 @@ import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
 import { setMenuOpen } from '../hooks/useMenuOpen'
+import { useMouseLock } from '../hooks/useMouseLock'
 import { usePanelLayout } from '../store/usePanelLayout'
 import { useAgentInviteCopies } from '../store/agentInvite'
 import { assignToFolder, createFolderPath } from '../store/useShardFolders'
@@ -847,11 +848,17 @@ registerTutorialEffect('open-workshop', () => {
 registerTutorialEffect('workshop-step', () => {
   setUp = false
   copyTutorialShards()
-  return useWorkshop.subscribe((s, prev) => {
+  // MAIN holds the mouse to look with, and OPEN WORKSHOP is pressed with the pointer: the way to it is said while it is held.
+  const { index } = useTutorial.getState()
+  const say = (): void => useTutorial.getState().noteStep(index, useMouseLock.getState().locked ? FREE_MOUSE : null)
+  say()
+  const offMouse = useMouseLock.subscribe((s, prev) => { if (s.locked !== prev.locked) say() })
+  const offWorkshop = useWorkshop.subscribe((s, prev) => {
     if (!s.open || prev.open || setUp) return
     setUp = true
     tutorialWorkshop(false)
   })
+  return () => { offMouse(); offWorkshop() }
 })
 
 /**

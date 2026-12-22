@@ -43,7 +43,7 @@ import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
 import { useTutorialStage } from './director'
 import { courseToWorld, PLOT_STAND } from './course'
-import { CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, ownEyesNote, viewNextNote } from './controls'
+import { backToChestNote, CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, ownEyesNote, viewNextNote } from './controls'
 import { touchCapable } from '../terrain/TerrainDock'
 import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 
@@ -335,9 +335,9 @@ export function saysOwnEyes(index: number): boolean {
 const COURSE_AHEAD: [number, number, number] = [0, 1, 20]
 
 /** MAIN's view turned toward `at` from where you stand (lib/walkLook.ts faceWalkToward); false when you stand on it. */
-export function faceToward(at: Position): boolean {
+export function faceToward(at: Position, up = 0): boolean {
   const p = useCyberspace.getState().position
-  const dir = { x: Number(at.x - p.x), y: Number(at.y - p.y), z: Number(at.z - p.z) }
+  const dir = { x: Number(at.x - p.x), y: Number(at.y - p.y) + up, z: Number(at.z - p.z) }
   if (dir.x === 0 && dir.y === 0 && dir.z === 0) return false
   faceWalkToward(dir)
   return walkFacePending()
@@ -365,5 +365,39 @@ const faceOnce = (aim: (layout: TutorialLayout) => Position) => (): (() => void)
   return () => { off(); if (faced && walkFacePending()) faceWalkToward(null) }
 }
 registerTutorialEffect('face-box', faceOnce((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) }))
+/** Gibsons the cursor can stand from the player with the first chest still in sight: past them the view has gone with it. */
+const CHEST_IN_SIGHT = 2
+/** A chest's body stands above the middle of its cell. */
+const CHEST_UP = 0.6
+
+/**
+ * The way back to the first chest (OPEN, TAKE): in VIEW a tap beside it takes the cursor, and the view, to whatever is
+ * behind it, and TAKE has no SKIP. So with the view gone the card says RECALL, behind you it says VIEW, and through your
+ * own eyes the look goes to the chest, where a tap or a click opens it too.
+ */
+export function keepChestInSight(): () => void {
+  const { index } = useTutorial.getState()
+  let wasOwn = false
+  const look = (): void => {
+    const own = ownEyes()
+    const layout = useTutorialStage.getState().layout
+    if (own && !wasOwn && layout) {
+      const c = chestCell(layout)
+      faceToward(toWorld(layout.frame, c.f, c.r, c.u), CHEST_UP)
+    }
+    wasOwn = own
+    if (saysOwnEyes(index)) return
+    const { cursor, position } = useCyberspace.getState()
+    const gone = inView() && [cursor.x - position.x, cursor.y - position.y, cursor.z - position.z].some((d) => Math.abs(Number(d)) > CHEST_IN_SIGHT)
+    useTutorial.getState().noteStep(index, gone ? backToChestNote(touchCapable()) : null)
+    useTutorial.getState().highlightStep(index, gone ? CONTROLS.recall.at : null)
+  }
+  look()
+  // Once the press is over: RECALL passes through MAIN on its way behind you (whenOwnEyes).
+  let live = true
+  const off = onModes(() => queueMicrotask(() => { if (live) look() }))
+  return () => { live = false; off() }
+}
+
 /** The gravity step the same, down the course's line: the way out of VIEW can leave the look on open space, and the run comes next. */
 registerTutorialEffect('face-course', faceOnce((layout) => courseToWorld(layout.frame, COURSE_AHEAD)))

@@ -58,7 +58,7 @@ import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
 import { CONTROLS, FINER_KEY, FREE_MOUSE, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
-import { hopFromMain, inMain, lineUpInView, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
+import { hopFromMain, inMain, keepChestInSight, lineUpInView, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
 import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
@@ -510,7 +510,11 @@ function shotEffect(shotOf: (layout: TutorialLayout, at: Position) => TutorialSh
   }
 }
 
-registerTutorialEffect('chest-shot', shotEffect(welcomeChestShot))
+const chestShotEffect = shotEffect(welcomeChestShot)
+registerTutorialEffect('chest-shot', () => {
+  const offs = [chestShotEffect(), keepChestInSight()]
+  return () => { for (const off of offs) off() }
+})
 const finishShot = shotEffect(finishChestShot)
 registerTutorialEffect('finish-shot', () => {
   const { index } = useTutorial.getState()

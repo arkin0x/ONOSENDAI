@@ -207,7 +207,7 @@ const source = (path: string): string => readFileSync(new URL(`../../${path}`, i
 const tutorialSays = (): string[] => [
   ...TUTORIAL_SCRIPT.steps.flatMap((s) => [s.caption, s.captionFinger, s.captionDone, s.hint, s.hintFinger, s.explain]),
   controls.KEEP_HOLDING, controls.HOP_FROM_BEHIND,
-  ...[true, false].flatMap((touch) => [controls.hopFromMainNote(touch), controls.viewNextNote(touch), controls.ownEyesNote(touch)]), controls.FREE_MOUSE,
+  ...[true, false].flatMap((touch) => [controls.hopFromMainNote(touch), controls.viewNextNote(touch), controls.ownEyesNote(touch), controls.backToChestNote(touch)]), controls.FREE_MOUSE,
   ...[true, false].flatMap((touch) => [alreadyNote('you', touch), alreadyNote('someone', touch), outOfBlocks(touch), pickABlock(touch), ...BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Thing', 1, touch).note)]),
 ].filter((t): t is string => !!t)
 const demoSays = (): string[] => DEMO_SCRIPT.steps.flatMap((s) => { const w = s as { caption?: string; hint?: string; explain?: string }; return [w.caption, w.hint, w.explain] }).filter((t): t is string => !!t)

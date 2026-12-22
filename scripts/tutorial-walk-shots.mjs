@@ -199,10 +199,10 @@ async function walk(name) {
       if (which === 'finish') { await faceCourse(h, 'FINISH_CHEST'); await sleep(900) }
       const inside = !at.behind && at.x > 0 && at.y > 0 && at.x < size.viewport.width && at.y < size.viewport.height
       if (i === 0) check(inside, `the chest is on screen (${Math.round(at.x)}, ${Math.round(at.y)})`)
-      // Its middle first, then up its front, as a player's next tries go.
+      // Up its front, as a player's next tries go.
       // A mouse MAIN holds turns the head as it moves, so it is left still: the look goes to the chest, and the cross clicks it.
       if (await page.evaluate(() => !!document.pointerLockElement)) { await page.mouse.down(); await sleep(60); await page.mouse.up() }
-      else if (inside) await tapAt({ x: at.x, y: at.y - 14 * (i % 4) })
+      else if (inside) await tapAt({ x: at.x, y: at.y - (which === 'finish' ? [0, 14, 28, 42] : [28, 14, 42, 0])[i % 4] })
       await sleep(1500)
       const chip = page.locator('.statchip--offer:visible, [class*="offer"] button:visible').first()
       if (i > 2 && await chip.isVisible().catch(() => false)) console.log(`${name}: a chip offers it: ${await chip.textContent()}`)
@@ -263,7 +263,27 @@ async function walk(name) {
     })
     await part('take', async () => {
       await arrive('take')
-      if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
+      if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) {
+        // As a tap beside the chest leaves it: the cursor, and the view, off at the course. Then back the way the card says.
+        await run(page, `const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace; const c = cs.getState().cursor; cs.setState({ cursor: { ...c, x: c.x + 30n } })`)
+        await sleep(2500)
+        await shot('04-take-wandered')
+        check(/RECALL/.test((await tut(page)).note ?? ''), 'the view gone from the chest, the card says RECALL')
+        await tap('.touchops__recall')
+        await sleep(1500)
+        await shot('04-take-behind')
+        check(/tap VIEW|press V/i.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW')
+        if (finger) await tap('.terraindock__btn--viewing'); else await page.keyboard.press('KeyV')
+        await sleep(2500)
+        await shot('04-take-facing')
+        for (let i = 0; i < 6 && !(await button(/^TAKE ALL$/).isVisible().catch(() => false)); i++) {
+          const at = { x: size.viewport.width / 2, y: size.viewport.height / 2 }
+          if (finger) await tapAt({ x: at.x, y: at.y - 12 * (i % 3) }); else { await page.mouse.down(); await sleep(60); await page.mouse.up() }
+          await sleep(1500)
+        }
+        if (check(await button(/^TAKE ALL$/).isVisible().catch(() => false), 'facing the chest, a tap on it shows TAKE ALL')) await press(button(/^TAKE ALL$/))
+        else await chest('chest', /^TAKE ALL$/)
+      }
       else await press(button(/^TAKE ALL$/))
       await closeChest()
       await onward('take')

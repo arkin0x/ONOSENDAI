@@ -59,7 +59,7 @@ import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } fro
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
-import { CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, FREE_MOUSE, ownEyesNote, viewNextNote } from '../controls'
+import { CONTROLS, backToChestNote, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, FREE_MOUSE, ownEyesNote, viewNextNote } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
@@ -732,6 +732,31 @@ describe('HOP HERE kept ready on a hop step', () => {
     await settle(20)
     expect(following()).toBe(false)
     expect(tut().done).toBe(true)
+  })
+
+  it('a tap beside the first chest took the view away: RECALL, then VIEW, bring them back facing it', async () => {
+    runHere([{ ...TUTORIAL_SCRIPT.steps.find((s) => s.id === 'take')!, home: undefined }])
+    standInView()
+    await settle(0)
+    expect(tut().stepNote).toBe(null)
+    // One gibson over: the chest is still there to see.
+    useCyberspace.setState({ cursor: { ...HEAD, x: HEAD.x + 1n } })
+    await settle(0)
+    expect(tut().stepNote).toBe(null)
+    useCyberspace.setState({ cursor: { ...HEAD, x: HEAD.x + 30n } })
+    await settle(0)
+    expect(tut().stepNote).toBe(backToChestNote(false))
+    expect(tut().stepHighlight).toBe(CONTROLS.recall.at)
+    recall()
+    await settle(20)
+    expect(following()).toBe(true)
+    expect(tut().stepNote).toBe(ownEyesNote(false))
+    faceWalkToward(null)
+    pressView()
+    await settle(20)
+    expect(tut().stepNote).toBe(null)
+    expect(tut().stepHighlight).toBe(null)
+    expect(walkFacePending()).toBe(true)
   })
 
   it('a tap, by finger or by Space, is answered; holding again clears it; a full bar never says it', async () => {

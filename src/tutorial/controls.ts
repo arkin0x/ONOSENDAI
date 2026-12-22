@@ -62,3 +62,5 @@ export const FREE_MOUSE = 'Press Esc to free your mouse, then OPEN WORKSHOP.'
 export const viewNextNote = (touch: boolean): string => (touch ? `Now tap ${CONTROLS.view.word}.` : `Now press ${CONTROLS.view.key} for ${CONTROLS.view.word}.`)
 /** Said where the player's own eyes are needed (the tools rest behind you) and VIEW stands behind them. */
 export const ownEyesNote = (touch: boolean): string => `${touch ? `Tap ${CONTROLS.view.word}` : `Press ${CONTROLS.view.key}`} to see through your own eyes again.`
+/** Said on the first chest's steps when a tap beside the chest took the view somewhere else. */
+export const backToChestNote = (touch: boolean): string => `${touch ? 'Tap' : 'Click'} ${CONTROLS.recall.word}${touch ? '' : ` (${CONTROLS.recall.key})`} to come back to the chest.`

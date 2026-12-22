@@ -147,7 +147,7 @@ describe('H, V, Y', () => {
   // Into HOP, WALK and BUILD by H, Y and B, and the ring's turns past them, were these tests: only MAIN and VIEW now
   // (owner, 2026-12-03); the keys answer once instead (hooks/__tests__/mainViewKeys.test.tsx).
 
-  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the newcomer view, a tour run and TV keep it shut, /demo does not', async () => {
+  it('T opens TERRAIN turned off in MODES too, and in it T is SAVED; the teaching list and TV keep it shut, the tutorial and /demo do not', async () => {
     expect(Object.fromEntries(MODES.map((m) => [m.id, m.key])).terrain).toBe('T')
     updateModes((s) => setModeOn(s, 'terrain', false))
     press('KeyT')
@@ -166,10 +166,16 @@ describe('H, V, Y', () => {
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
     useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
+    // The tutorial and the newcomer view stand on MAIN and VIEW too (2026-12-22): T is MAIN there.
+    useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } })
     useTutorial.setState({ active: true })
     press('KeyT')
-    expect(currentPadMode()).toBe('hop')
+    await settled()
+    expect(currentPadMode()).toBe('terrain')
+    leaveTerrain()
+    await settled()
     useTutorial.setState({ active: false })
+    useNewcomer.setState({ record: { seen: [] } })
     useTv.setState({ on: true })
     press('KeyT')
     expect(currentPadMode()).toBe('hop')
@@ -184,18 +190,13 @@ describe('H, V, Y', () => {
     useDemo.setState({ active: false })
   })
 
-  it('follow the default list in the newcomer view and a tour run, and nothing in TV', () => {
+  it('follow the default list on the teaching list, and nothing in TV', () => {
     updateModes((s) => setModeOn(s, 'view', false))
     useNewcomer.setState({ record: { stage: 'newcomer', seen: [] } }); useTeachingList.setState({ on: true })
     press('KeyV')
     expect(currentPadMode()).toBe('view')
     press('KeyH')
     useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
-    useTutorial.setState({ active: true })
-    press('KeyV')
-    expect(currentPadMode()).toBe('view')
-    press('KeyH')
-    useTutorial.setState({ active: false })
     useTv.setState({ on: true })
     press('KeyV')
     expect(currentPadMode()).toBe('hop')
@@ -505,12 +506,12 @@ describe('U', () => {
 
 /** The arrows turn the world, as the compass's ROT arrows do; Shift no longer does (owner, 2026-12-01: Shift is WALK's run). */
 describe('the arrows turn the world', () => {
-  // Only in the tour: past it they never turn the world (merge-gate re-review of #1051; hud/ViewMenu.tsx arrowsTurn).
-  beforeEach(() => { useTutorial.setState({ active: true }) })
-  afterEach(() => { useTutorial.setState({ active: false }) })
+  // Only on the teaching list: past it they never turn the world (merge-gate re-review of #1051; hud/ViewMenu.tsx arrowsTurn).
+  beforeEach(() => { useTeachingList.setState({ on: true }) })
+  afterEach(() => { useTeachingList.setState({ on: false }) })
 
-  it('past the tour they never turn the world, whatever the pad shows', () => {
-    useTutorial.setState({ active: false })
+  it('past it, and in the tutorial, they never turn the world, whatever the pad shows', () => {
+    useTeachingList.setState({ on: false })
     const view = S().view.clone()
     // After every press, not once at the end: the four turns cancel out in pairs.
     for (const code of Object.keys(ROTATE_ARROWS)) {

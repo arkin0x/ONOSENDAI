@@ -301,16 +301,14 @@ describe('TV from VIEW', () => {
 })
 
 describe('unchanged', () => {
-  it('the teaching list keeps WALK and a tour step\'s TERRAIN blocked, and /demo blocks TV', () => {
+  it('the teaching list keeps WALK and TERRAIN blocked, and /demo blocks TV', () => {
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
     useCyberspace.setState({ walking: true })
     expect(tvBlocked()).toBe('Not during WALK')
-    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
-    useTutorial.setState({ active: true })
     inMain()
     expect(tvBlocked()).toBe('Not during WALK')
     expect(useTv.getState().start()).toBe(false)
-    useTutorial.setState({ active: false })
+    useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
     useTerrain.setState({ active: false })
     useCyberspace.setState({ walking: false })
     useDemo.setState({ active: true })

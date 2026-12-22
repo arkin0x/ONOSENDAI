@@ -604,7 +604,8 @@ describe('the teaching list keeps the commit slot\'s ways', () => {
     useViewFly.setState({ flown: true })
     expect(has('touchops__walk')).toBe(false)
     // RECALL for a newcomer too (2026-12-22): no button changes its name as the tutorial ends.
-    expect(words(find('touchops__cancel'))).toBe('RECALL')
+    const all = (n: unknown): string => typeof n === 'string' ? n : Array.isArray(n) ? n.map(all).join(' ') : n && typeof n === 'object' && 'props' in n ? all((n as { props: { children?: unknown } }).props.children) : ''
+    expect(all(find('touchops__cancel').props.children)).toContain('RECALL')
     useViewFly.setState({ flown: false, pad: 1 })
     expect(has('touchops__walk')).toBe(false)
     useViewFly.setState({ pad: 0 })

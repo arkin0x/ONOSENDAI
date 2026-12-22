@@ -33,6 +33,7 @@ import { claimMouseLock, mouseLocked, resetMouseLockForTests } from '../../hooks
 import { useChat } from '../../store/useChat'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { useTutorial } from '../../store/useTutorial'
+import { useTeachingList } from '../../store/modeOrder'
 import { ChatDock } from '../ChatDock'
 
 type Listener = (e: Event) => void
@@ -115,14 +116,17 @@ async function openLocked(): Promise<Mounted> {
 }
 
 describe('the CHAT chip prints Enter (owner, 2026-12-16: "chat button needs the enter key hint (black)")', () => {
-  it('past the tour: a ↵ key on the chip, a keyboard\'s only; on the teaching list none', () => {
+  it('past the tour: a ↵ key on the chip, a keyboard\'s only; in the tutorial too; on the teaching list none', () => {
     const html = renderToStaticMarkup(createElement(ChatDock))
     expect(html).toMatch(/<button[^>]*chatdock__chip[^>]*>.*<kbd class="terrain-key terrain-key--desktop">↵<\/kbd>/)
     useTutorial.setState({ active: true })
+    expect(renderToStaticMarkup(createElement(ChatDock))).toContain('terrain-key')
+    useTutorial.setState({ active: false })
+    useTeachingList.setState({ on: true })
     try {
       expect(renderToStaticMarkup(createElement(ChatDock))).not.toContain('terrain-key')
     } finally {
-      useTutorial.setState({ active: false })
+      useTeachingList.setState({ on: false })
     }
   })
 })

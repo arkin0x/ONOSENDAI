@@ -79,8 +79,14 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       expect(foot.over, 'OPEN STRAYLIGHT CAFE inside its button').toBeLessThanOrEqual(0)
       expect(foot.last, 'the row inside the box').toBeLessThanOrEqual(0.5)
 
-      const cut = (): string[] => [...document.querySelectorAll('.held__src, .bp-land__name')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent ?? '')
-      expect(await measure(w, h, ROW, cut)).toEqual([])
+      const cut = (): string[] => [...document.querySelectorAll('.bp-land__name')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent ?? '')
+      const row = await measure(w, h, ROW, () => {
+        const t = document.createRange(); t.selectNodeContents(document.querySelector('.held__meta')!)
+        const src = document.querySelector<HTMLElement>('.held__src')!, r = document.querySelector('.held__row')!.getBoundingClientRect()
+        return { past: Math.max(...[...t.getClientRects()].map((x) => x.right)) - r.right, cut: getComputedStyle(src).display === 'inline' ? 0 : src.scrollWidth - src.clientWidth }
+      })
+      expect(row.past, 'who made it, inside its row').toBeLessThanOrEqual(0.5)
+      expect(row.cut, 'who made it, whole').toBeLessThanOrEqual(0)
       expect(await measure(w, h, LAND, cut)).toEqual([])
 
       const placing = await measure(w, h, PLACING, () => {

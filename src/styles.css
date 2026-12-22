@@ -22492,8 +22492,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
    with a dark shadow over the grid. */
 .bp-row { position: relative; isolation: isolate; }
-/* Who made it goes whole onto the line before the age does: on a narrow phone it was "by ...". */
-.bp-row .held__meta { flex-wrap: wrap; }
+/* Who made it, and when, run on to a second line where one is too short: on a narrow phone it was "by ...". */
+.bp-row .held__meta { display: block; white-space: normal; overflow-wrap: anywhere; }
 .bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
 /* A refusal under the row reads on a dark backing, never red straight on the grid. */
 .bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }

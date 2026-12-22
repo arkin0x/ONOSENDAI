@@ -267,7 +267,7 @@ async function walk(name) {
         await shot('09-mine-reloaded')
       }
       for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
-        await faceBlock(h)
+        await faceBlock(h, i % 6)
         await sleep(900)
         if (i === 0) await shot('09-mine-facing')
         if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
@@ -335,7 +335,7 @@ async function walk(name) {
     await part('run', async () => {
       await arrive('run')
       let ran = false
-      for (let attempt = 0; attempt < 3 && !ran; attempt++) ran = await runCourse(h, attempt)
+      for (let attempt = 0; attempt < 1 && !ran; attempt++) ran = await runCourse(h, attempt)
       if (!ran) {
         console.log(`${name}: the course was not run at this frame rate; standing the player on the finish deck instead`)
         await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'); const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, [0, 10, 29]); (await m('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: at, cursor: { ...at }, anchor: { ...at } })`)
@@ -394,7 +394,7 @@ async function walk(name) {
   await h.ctx.close()
 }
 
-/** Turn to the nearest block with nothing before it (or the `nth` nearest), as a player looks round for one. */
+/** Turn to the nearest block with nothing before it (or the `nth`), as a player looks round for one: straight ahead, up or down before a slant, where a look can fall in a seam. */
 const faceBlock = ({ page }, nth = 0) => run(page, `
   const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), s = t.terrainSession
   if (!s) return null
@@ -402,10 +402,10 @@ const faceBlock = ({ page }, nth = 0) => run(page, `
   const solid = (a, b, c) => s.world.blockCs(x + a, y + b, z + c) !== 0
   for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (let c = -4; c <= 4; c++) {
     const far = Math.hypot(a, b, c)
-    if (far < 1.5 || far > 4.5 || !solid(a, b, c)) continue
+    if (far < 1 || far > 4.5 || !solid(a, b, c)) continue
     let open = true
     for (let k = 1; k < far * 4 - 2 && open; k++) { const f = k / (far * 4), p = [a, b, c].map((v) => Math.round(v * f)); if (!(p[0] === a && p[1] === b && p[2] === c) && (p[0] || p[1] || p[2]) && solid(...p)) open = false }
-    if (open) found.push([far, a, b, c])
+    if (open) found.push([far + 10 * [a, b, c].filter(Boolean).length, a, b, c])
   }
   found.sort((p, q) => p[0] - q[0])
   const at = found[Math.min(arg, found.length - 1)]

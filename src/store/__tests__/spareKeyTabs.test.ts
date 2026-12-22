@@ -539,9 +539,13 @@ describe('a move that was handed to a relay decides', () => {
   })
 
   it('both handed over: shown as the fork it is, both kept, no move and nothing more sent', async () => {
-    const { a, b, x, y, room } = await twoLines(1, 2)
-    expect(a.rows.goingOut(eventOf(a, x[0]))).toBe(true)
+    // By a page that did not look, or in the same moment: no tab of this build does it knowing (below).
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const y = [await signMove(b, 'y'), await signMove(b, 'y')]
+    await b.rows.chainRowsSettled()
     expect(b.rows.goingOut(eventOf(b, y[0]))).toBe(true)
+    const x = keptByAnother(me.chain[5], 1, 1)
     room()
     const c = await openTab()
     await c.rows.chainRowsSettled()

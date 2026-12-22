@@ -10,6 +10,7 @@ export function spareMoves(pubkey: string): NostrEvent[] {
   for (let i = 0; i < localStorage.length; i++) {
     const key = localStorage.key(i)
     if (key !== `onosendai:chain-unsaved:${pubkey}` && !key?.startsWith(`onosendai:chain-unsaved:${pubkey}:`)) continue
+    if (key.startsWith(`onosendai:chain-unsaved:${pubkey}:sent.`)) continue
     const parsed = JSON.parse(localStorage.getItem(key) ?? '[]') as NostrEvent[] | { moves?: NostrEvent[] } | number
     out.push(...(Array.isArray(parsed) ? parsed : (parsed as { moves?: NostrEvent[] }).moves ?? []))
   }

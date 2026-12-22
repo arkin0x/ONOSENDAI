@@ -1204,7 +1204,10 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     await vi.waitFor(() => expect(a.S().prevEventId).toBe(y[0]), LATER)
     expect(a.rows.chainHeld(me.pk)).toBe(false)
     expect(a.toast()?.label).not.toBe(FORKED)
-    expect(await asideIds(a)).toContain(x[0])
+    const look = async (): Promise<string> => JSON.stringify({ aside: (await asideIds(a)).includes(x[0]), spare: spareIds().includes(x[0]), rows: (await rowIds()).includes(x[0]), y: (await rowIds()).includes(y[0]), hand: a.S().events.some((e) => e.id === x[0]), asking: a.rows.askingRelays(me.pk), conflict: a.S().chainConflict?.kind, toast: a.toast()?.label, stored: Object.keys(localStorage).filter((k) => (k + localStorage.getItem(k)).includes(x[0])).map((k) => k.slice(0, 40)) })
+    const seen: string[] = []
+    for (let i = 0; i < 12; i++) { seen.push(await look()); await tick(i < 6 ? 50 : 800) }
+    throw new Error(seen.filter((l, i) => l !== seen[i - 1]).map((l) => seen.indexOf(l) + l).join(' || '))
   }, 30_000)
 
   it('one tab alone never says so, with room, without, and with room again', async () => {

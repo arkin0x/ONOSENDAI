@@ -1677,6 +1677,9 @@ wellHold.doubleJump = wellDoubleJumpNow
 const reachP = vec3()
 function wellsReachNow(): boolean {
   if (!wellField.any() || !fluidWalking()) return false
+  // The field's clock is the last frame wells were walked under: 0 on the first WALK of a page load, or from before a
+  // well was placed. WALK asks before its own first frame, so the time is now.
+  wellField.io[NOW] = performance.now()
   const cs = useCyberspace.getState()
   const k = Number(stepFor(cs.scaleExp))
   wellField.setAnchor(cs.cursor)

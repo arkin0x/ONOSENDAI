@@ -1,0 +1,41 @@
+SEEN   menuFocus.test.tsx 223 | min-width: 0; |
+UNSEEN virtualCursor.test.ts 680 | visibility: hidden; |
+UNSEEN virtualCursor.test.ts 686 | visibility: hidden; |
+UNSEEN chainSteps.test.tsx 174 | grid-template-columns: 44px 44px minmax(0, 1fr) 44px 44px; |
+UNSEEN chainSteps.test.tsx 174 | height: 30px; |
+UNSEEN chainSteps.test.tsx 188 | left: 9px; |
+UNSEEN chainSteps.test.tsx 188 | width: 14px; |
+UNSEEN chainSteps.test.tsx 188 | opacity: 0.3; |
+UNSEEN chainSteps.test.tsx 199 | top: calc(var(--row-h, 44px) + 6px); |
+UNSEEN chainSteps.test.tsx 199 | --hudpanel-top: calc(var(--row-h, 44px) + 6px); |
+UNSEEN chainSteps.test.tsx 199 | width: min(380px, calc(100vw - var(--instruments-x) - var(-- |
+SEEN   chainSteps.test.tsx 214 | visibility: hidden; |
+UNSEEN deployCards.test.tsx 187 | outline: 2px solid #fff; |
+UNSEEN flareChipList.test.tsx 151 | visibility: hidden; |
+UNSEEN fluidPauseNotice.test.tsx 196 | position: relative; |
+SEEN   fluidPauseNotice.test.tsx 196 | position: absolute; |
+UNSEEN fluidPauseNotice.test.tsx 196 | left: calc(100% + 8px); |
+UNSEEN fluidPauseNotice.test.tsx 208 | transition: opacity 320ms ease; |
+UNSEEN hudEdges.test.ts 154 | transition: background 0.2s ease, transform 0.2s ease, var(- |
+UNSEEN hudEdges.test.ts 154 | transition: bottom 160ms ease, var(--hud-slide); |
+UNSEEN ladderHud.test.tsx 360 | visibility: hidden; |
+UNSEEN lookFoldsWithPad.test.tsx 128 | visibility: hidden; |
+UNSEEN lookFoldsWithPad.test.tsx 128 | visibility: hidden; |
+SEEN   noHud.test.ts 99 | opacity: 0; |
+UNSEEN planeChip.test.tsx 77 | color: var(--accent); |
+UNSEEN planeChip.test.tsx 77 | color: #c07dff; |
+UNSEEN planeChip.test.tsx 77 | --plane-c: var(--accent, #00e5ff); |
+SEEN   viewTouch.test.tsx 289 | display: contents; |
+SEEN   viewTouch.test.tsx 289 | left: calc(50% - var(--dock-w) / 2 + 2 * (var(--dock-slot) + |
+UNSEEN viewTouch.test.tsx 289 | width: var(--dock-slot); |
+SEEN   walkPad.test.tsx 432 | left: var(--walkpad-left); |
+SEEN   walkPad.test.tsx 432 | pointer-events: none; |
+UNSEEN walkPad.test.tsx 432 | z-index: 99; |
+SEEN   wellPlaceFreshPress.test.tsx 177 | grid-column: 2; |
+UNSEEN airStepper.test.tsx 92 | --tool-w: 86px; |
+UNSEEN airStepper.test.tsx 92 | grid-column: 1; |
+UNSEEN airStepper.test.tsx 92 | grid-column: 2; |
+UNSEEN bagTabs.test.tsx 183 | height: 44px; |
+UNSEEN bagTabs.test.tsx 183 | height: min(680px, 100%); |
+UNSEEN heldGlow.test.tsx 56 | pointer-events: none; |
+UNSEEN heldGlow.test.tsx 56 | pointer-events: none; |

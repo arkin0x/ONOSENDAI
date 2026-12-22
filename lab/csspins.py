@@ -52,6 +52,9 @@ for e in only:
 json.dump(muts,open('/tmp/muts.json','w'))
 if len(sys.argv)>1: 
     print(len(muts),len({(m[0],m[1]) for m in muts})); [print(m[0].split('/')[-1],m[1],'|',m[3],'->',m[6]) for m in muts]; sys.exit()
+DONE={l.split('|')[0][6:].strip()+'|'+l.split('|')[1].strip() for l in open('lab/cssdone.txt') if l[:4] in('SEEN','UNSE')}
+muts=[m for m in muts if m[0].split('/')[-1]+' '+str(m[1])+'|'+m[3].replace('\n',' ')[:60].strip() not in DONE]
+print(len(muts),'left',flush=True)
 F=open('lab/layout.txt').read().split()
 def run():
     env={**os.environ,'REP_OUT':'lab-out/m.json'}

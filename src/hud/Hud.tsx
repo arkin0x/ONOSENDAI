@@ -742,8 +742,10 @@ export function Controls(): JSX.Element {
         <h2>{title}</h2>
       </header>
       <dl className="keys">
-        {[...rows, ...shared].map(([key, description]) => (
-          <div key={key}>
+        {/* Keyed by place: a mode's own row and the shared one may name the same key (N in VIEW), and a list keyed by it
+            left the old N behind as the rows changed. */}
+        {[...rows, ...shared].map(([key, description], i) => (
+          <div key={i}>
             <dt>
               <kbd>{key}</kbd>
             </dt>

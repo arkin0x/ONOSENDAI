@@ -35,6 +35,8 @@ const LOOK_MS = 150
 let voice: TineVoice = FIRST_VOICE
 let open: { ac: AudioContext; v: OpenVoice; until: number } | null = null
 let look: ReturnType<typeof setInterval> | null = null
+/** How many times it has been hushed: a note still waiting for the browser to let sound out is not played after one. */
+let hushes = 0
 
 /** Another voice in this one's place; none puts the first back. */
 export function setTineVoice(v: TineVoice = FIRST_VOICE): void { hush(); voice = v }
@@ -69,16 +71,18 @@ export function pluckTine(index: number): void {
     const ac = audioContext()
     if (!ac) return
     if (ac.state !== 'running') wantSound()
+    const asked = hushes
     whenRunning(ac, (c, t0) => {
       const o = ready(c)
       o.until = t0 + voice.tail
       o.v.pluck(index, t0 + 0.004 + Math.random() * 0.004, 0.86 + Math.random() * 0.12)
-    }, { still: sfxAllowed })
+    }, { still: () => asked === hushes && sfxAllowed() })
   } catch { /* no audio here */ }
 }
 
 /** Quiet at once: faded, stopped and let go of. */
 export function hush(): void {
+  hushes++
   if (look !== null) { clearInterval(look); look = null }
   if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', hiddenPage)
   const was = open
@@ -86,5 +90,5 @@ export function hush(): void {
   try { was?.v.close() } catch { /* already gone */ }
 }
 
-/** Whether a voice is open, for the tests. */
+/** Whether a voice is open. */
 export const voiceOpen = (): boolean => open !== null

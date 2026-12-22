@@ -35,6 +35,18 @@ async function open(size, query, sharp = 2) {
   page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /held|WebGL|shader|R3F|three|voidsiren/i.test(m.text())) { errors.push(m.text()); console.log(`${size.name} console: ${m.text().slice(0, 1500)}`) } })
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
+  // What the Voidsiren sends out is listened to as well (its own node alone, never the game's other sounds).
+  await page.addInitScript(() => {
+    const was = AudioNode.prototype.connect
+    AudioNode.prototype.connect = function (to, ...a) {
+      if (to instanceof AudioDestinationNode && /voidsiren/i.test(new Error().stack ?? '')) { const an = this.context.createAnalyser(); an.fftSize = 1024; was.call(this, an); window.__ear = an }
+      return was.call(this, to, ...a)
+    }
+    const peak = () => { const an = window.__ear; if (!an) return 0; const d = new Float32Array(an.fftSize); an.getFloatTimeDomainData(d); let m = 0; for (const v of d) m = Math.max(m, Math.abs(v)); return m }
+    window.__peak = peak
+    /** For `ms`: the loudest it was, and when it was last heard, ms from now. */
+    window.__listen = (ms) => new Promise((done) => { const t0 = performance.now(); let top = 0, last = 0; const look = setInterval(() => { const p = peak(), t = performance.now() - t0; top = Math.max(top, p); if (p > 0.0005) last = t; if (t >= ms) { clearInterval(look); done({ top: +top.toFixed(3), last: Math.round(last), at: t0 }) } }, 8) })
+  })
   await page.goto(BASE + query, { timeout: 120_000 })
   await page.waitForTimeout(9000)
   for (let i = 0; i < 3; i++) { await page.keyboard.press('Escape'); await page.waitForTimeout(300) }
@@ -129,6 +141,57 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await choose(page, (at + 1) % b.hotbar.length)
   await page.waitForTimeout(1500)
   check(size.name, 'another slot lowers and quiets it', !(await playing(page)) && !(await page.evaluate(async () => (await import('/src/lib/voidsiren/voice.ts')).voiceOpen())))
+  // How soon it is quiet, listened to at its own way out. First with nothing done: a note rings on for over a second.
+  const press14 = async () => { await press(spot[14][0], spot[14][1] - 22); return page.evaluate(() => window.__listen(120)) }
+  const up = async () => { await choose(page, at); await page.waitForTimeout(1200); await page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(true)); await page.waitForSelector('.voidsiren__fan polygon', { state: 'attached', timeout: 20_000 }); await page.waitForTimeout(600) }
+  await up()
+  const on = await press14(), ringing = await page.evaluate(() => window.__listen(1000))
+  check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms`)
+  await page.waitForTimeout(5500)
+  // All in the page, so nothing waits on this script: a tine touched, and 300 ms on, still sounding, `how` is done.
+  const quiet = async (what, how) => {
+    await page.evaluate(async () => { window.__leave = (await import('/src/store/padMode.ts')).leaveTerrain })
+    await page.evaluate(([x, y, kind]) => {
+      const el = document.querySelector('.voidsiren__fan polygon')
+      for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 78, clientX: x, clientY: y }))
+      const heard = []
+      const look = setInterval(() => heard.push([performance.now(), window.__peak()]), 8)
+      window.__quiet = null
+      setTimeout(() => {
+        const at = performance.now()
+        if (kind === 'hide') window.__hide(true)
+        else if (kind === 'view') document.querySelector('.terraindock__btn--go').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 79 }))
+        else if (kind === 'key') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', bubbles: true, cancelable: true }))
+        else window.__leave()
+        setTimeout(() => { clearInterval(look); const loud = heard.filter(([, p]) => p > 0.0005); window.__quiet = { before: Math.max(0, ...heard.filter(([t]) => t <= at && t > at - 120).map(([, p]) => p)), last: Math.round((loud.at(-1)?.[0] ?? 0) - at) } }, 2500)
+      }, 300)
+    }, [spot[14][0], spot[14][1] - 22, how])
+    await page.waitForFunction(() => window.__quiet, null, { timeout: 60_000 })
+    const r = await page.evaluate(() => window.__quiet)
+    check(size.name, what, r.before > 0.01 && r.last > -100 && r.last < 250, `at ${r.before.toFixed(3)} as it was done, last heard ${r.last} ms after`)
+  }
+  await page.evaluate(() => { window.__hide = (v) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'hidden' : 'visible') }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')) } })
+  await quiet('the tab hidden: every note stops', 'hide')
+  const under = await page.evaluate(async () => { const v = await import('/src/lib/voidsiren/voice.ts'); v.pluckTine(3); return { ...(await window.__listen(500)), open: v.voiceOpen() } })
+  check(size.name, 'and none starts while it is hidden', under.top < 0.0005 && !under.open, `${under.top}`)
+  await page.evaluate(() => window.__hide(false))
+  await page.waitForTimeout(300)
+  await page.waitForTimeout(500)
+  check(size.name, 'nor when the tab is back', (await page.evaluate(() => window.__listen(600))).top < 0.0005)
+  await up()
+  const down = async () => !(await playing(page)) && await page.locator('.voidsiren__play').count() === 0
+  // Out of GO by its own button, into VIEW, and back; then out of it altogether, as Esc and EXIT go.
+  await quiet('GO left for VIEW by its button: every note stops', size.touch ? 'view' : 'key')
+  await page.waitForTimeout(1200)
+  check(size.name, 'in VIEW it is down', await page.evaluate(async () => { const f = (await import('/src/store/followView.ts')).useFollowView.getState(); return f.on || f.away }) && await down())
+  if (size.touch) await page.locator('.terraindock__btn--viewing').tap(); else await page.keyboard.press('v')
+  await page.waitForTimeout(1500)
+  check(size.name, 'back in GO it is still down, and silent', await down() && (await page.evaluate(() => window.__listen(400))).top < 0.0005)
+  await up()
+  await quiet('GO left altogether: every note stops', 'leave')
+  await page.waitForTimeout(1500)
+  const out = await page.evaluate(async () => ({ inGo: (await import('/src/store/useTerrain.ts')).useTerrain.getState().active, raised: (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying(), tines: !!document.querySelector('.voidsiren__play'), drawn: !!document.querySelector('.terrain-held--voidsiren') }))
+  check(size.name, 'out of GO it is put away', !Object.values(out).some(Boolean), JSON.stringify(out))
   const all = await kept(page)
   check(size.name, 'nothing of it is kept on the device', !/\b1010\b/.test(all.replace(/"[0-9a-f]{64,}"/g, '')) && !/voidsiren/i.test(all), /voidsiren/i.test(all) ? 'its name is there' : (all.match(/.{60}\b1010\b.{40}/) ?? [''])[0])
   check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`)

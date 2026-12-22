@@ -31,11 +31,12 @@ import { useFollowView } from '../../store/followView'
 import { useTerrain } from '../../store/useTerrain'
 import { useWalk } from '../../store/useWalk'
 import { raiseVoidsiren, useVoidsiren, voidsirenReady } from '../../store/useVoidsiren'
+import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterial } from '../../lib/voidsiren/material'
 import { VOIDSIREN_CAMERA, aimCamera, poseAt, tineAt, tineSpots, type Box, type TineSpot } from '../../lib/voidsiren/pose'
-import { hush, pluckTine, wakeVoice } from '../../lib/voidsiren/voice'
+import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
 
 /** How long it takes to come up, ms. */
@@ -244,8 +245,15 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const { ref, box, el } = useBox()
   // Whatever takes the screen lowers it; put away or out of GO, it is quiet too.
   useEffect(() => { voidsirenReady(ready) }, [ready])
-  useEffect(() => { if (!shown || away) hush() }, [shown, away])
-  useEffect(() => () => { voidsirenReady(false); hush() }, [])
+  // The very moment it is, not once the screen has caught up: a slow phone may take a while to draw what comes next.
+  useEffect(() => {
+    const look = (): void => {
+      const t = useTerrain.getState(), v = useFollowView.getState()
+      if (voiceOpen() && (!t.active || v.on || v.away || !isVoidsiren(t.inventory.hotbar[t.inventory.slot]))) hush()
+    }
+    const off = [useTerrain.subscribe(look), useFollowView.subscribe(look)]
+    return () => { for (const f of off) f(); voidsirenReady(false); hush() }
+  }, [])
   const frame = useRef<{ box: Box | null; el: Element | null }>({ box: null, el: null }).current
   frame.box = box
   frame.el = el

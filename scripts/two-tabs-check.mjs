@@ -149,7 +149,8 @@ const state = (tab) => tab.page.evaluate(async () => {
   }
 })
 const until = async (tab, pred, ms) => { const end = Date.now() + ms; for (;;) { const s = await state(tab); if (pred(s)) return s; if (Date.now() > end) return null; await sleep(200) } }
-const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(([axis, dir]) => { const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
+/** A hop pressed; the app starts in WALK, which is left first. */
+const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(async ([axis, dir]) => { if (window.__store.getState().walking) (await import('/src/store/useWalk.ts')).useWalk.getState().exit(); const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
 /** A press, and what came of it: a move signed, or the words it was refused with. */
 async function hop(tab, axis = 'x', dir = 1, ms = 60_000) {
   const had = new Set((await state(tab)).ids)

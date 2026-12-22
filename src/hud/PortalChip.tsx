@@ -7,7 +7,7 @@
  * | a portal is near (within APPROACH gibsons) | PORTAL · its name, the hop's time here and how far it leads |
  * | you stepped into it | its name alone (USE says what it is), the same second line, with USE (or Y, hud/portalKey.ts): one press starts the ordinary HOP there (its proof, signature and any HOSAKA price are the HOP's own, shown by its own panel) |
  * | USE pressed | nothing: the HOP's own progress says how it goes |
- * | you arrived through one | RETURN PORTAL with MAKE, which opens the BAG on SHARDS › MINE with the next portal leading back; ✕ skips it |
+ * | you arrived through one | RETURN PORTAL with MAKE, which opens the BAG on SHARDS with the next portal leading back; ✕ skips it |
  *
  * The chip keeps one height in every state, so nothing below it jumps, and
  * each line is cut short rather than wrapped: the time leads the second line
@@ -50,7 +50,7 @@ export function portalTitle(label: string, entering = false): string {
 }
 
 /**
- * MAKE on RETURN PORTAL: the next portal placed leads back, and the BAG opens on SHARDS › MINE (unified BAG plan,
+ * MAKE on RETURN PORTAL: the next portal placed leads back, and the BAG opens on SHARDS (unified BAG plan,
  * PR 6), where a portal shard's PLACE puts it where every PLACE does: at the spot MAIN's crosshair points at, at VIEW's
  * cursor, or at the build cursor in the teaching BUILD mode. The bag closed without placing anything forgets the way
  * back (below), as BUILD ending did.
@@ -60,7 +60,7 @@ export function makeReturnPortal(): void {
   if (!r) return
   usePortalDraft.setState({ prefill: { to: r.to, label: '' } })
   usePortals.getState().dismissReturn()
-  openBagOn('shards', { source: 'mine' })
+  openBagOn('shards')
 }
 
 // The bag closed with nothing lined up from it (✕, Esc, I, the menu or the workshop opening): a RETURN not placed is

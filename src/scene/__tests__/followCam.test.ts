@@ -3,9 +3,10 @@
  * bit, that its lag is the same at 20 frames a second as at 60, and what it does with no room (owner, 2026-12-21: on
  * foot it stays third person, only a ship slides into first).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three'
-import { FollowCam, lagStep, type FollowFrame } from '../followCam'
+import { FollowCam, FreeGlide, lagStep, type FollowFrame } from '../followCam'
+import { clearFollowLook, followLook } from '../../lib/followLook'
 import { CAMERA_NEAR } from '../camera'
 import { FOLLOW_DISTANCE, FOLLOW_NEAREST, FOLLOW_ROOM } from '../../lib/followSettings'
 
@@ -26,7 +27,85 @@ function rig(): { cam: PerspectiveCamera; eye: Vector3; look: Quaternion; f: Fol
   return { cam, eye, look, f, step: (o = {}) => { f.restore(cam); cam.position.copy(eye); cam.quaternion.copy(look); f.apply(cam, frame(o)) } }
 }
 
+afterEach(clearFollowLook)
+
+describe('looking round yourself mid-ride or mid-jump (review of #1396)', () => {
+  const drawnFwd = (r: ReturnType<typeof rig>): Vector3 => new Vector3(0, 0, -1).applyQuaternion(r.cam.quaternion)
+  it('a drag turns the camera about you and never you; done, it swings back behind you', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step()
+    followLook.asked = true
+    followLook.yaw = Math.PI / 2
+    r.step()
+    // Dragged right, the camera goes round to your left, as a free one does, still on you.
+    expect(r.cam.position.x).toBeLessThan(r.eye.x - 3)
+    expect(drawnFwd(r).x).toBeGreaterThan(0.9)
+    r.f.restore(r.cam)
+    expect(r.cam.quaternion.toArray()).toEqual(r.look.toArray())
+    expect(r.f.head.toArray()).toEqual(r.look.toArray())
+    clearFollowLook()
+    let last = r.cam.position.x
+    for (let i = 0; i < 60; i++) { r.step(); last = r.cam.position.x }
+    expect(last).toBeCloseTo(r.eye.x, 3)
+  })
+  it('up and down no further than straight, with nothing kept past it', () => {
+    const r = rig()
+    for (let i = 0; i < 30; i++) r.step()
+    followLook.asked = true
+    for (const p of [50, -50]) {
+      followLook.pitch = p
+      r.step()
+      expect(Math.abs(followLook.pitch)).toBeLessThan(Math.PI / 2)
+      expect(Math.sign(-drawnFwd(r).y)).toBe(Math.sign(p))
+      expect(new Vector3(0, 1, 0).applyQuaternion(r.cam.quaternion).y).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('the glide into the free camera near a gravity well', () => {
+  it('starts where the camera was drawn, ends on the free one, and leaves that one alone', () => {
+    const cam = new PerspectiveCamera()
+    const at = new Vector3(2, 0, 0)
+    const free = { pos: new Vector3(2, 0, 8), quat: new Quaternion() }
+    const from = { pos: new Vector3(4, 0, 0), quat: new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 1.5) }
+    const g = new FreeGlide()
+    g.begin(from.pos, from.quat)
+    let was = at.clone().add(from.pos)
+    const steps: number[] = []
+    for (let i = 0; i < 30; i++) {
+      g.restore(cam)
+      if (i > 0) expect(cam.position.toArray()).toEqual(free.pos.toArray())
+      cam.position.copy(free.pos); cam.quaternion.copy(free.quat)
+      g.apply(cam, at, 1 / 30)
+      steps.push(cam.position.distanceTo(was))
+      was = cam.position.clone()
+    }
+    expect(Math.max(...steps)).toBeLessThan(1.5)
+    expect(cam.position.toArray()).toEqual(free.pos.toArray())
+    expect(cam.quaternion.toArray()).toEqual(free.quat.toArray())
+  })
+  it('a hand that takes the camera meanwhile keeps it', () => {
+    const cam = new PerspectiveCamera()
+    const g = new FreeGlide()
+    g.begin(new Vector3(4, 0, 0), new Quaternion())
+    g.apply(cam, new Vector3(), 1 / 30)
+    cam.position.set(1, 2, 3)
+    g.restore(cam)
+    expect(cam.position.toArray()).toEqual([1, 2, 3])
+    g.apply(cam, new Vector3(), 1 / 30)
+    expect(cam.position.toArray()).toEqual([1, 2, 3])
+  })
+})
+
 describe('the camera behind you', () => {
+  it('asks how far is open twice a frame in the open, not three times', () => {
+    const r = rig()
+    for (let i = 0; i < 40; i++) r.step()
+    let asked = 0
+    r.step({ free: (_f, _d, length) => { asked++; return length } })
+    expect(asked).toBe(2)
+  })
+
   it('eases out to behind and above you, looking where you look, and back into your eye', () => {
     const r = rig()
     let last = 0
@@ -43,6 +122,22 @@ describe('the camera behind you', () => {
     for (let i = 0; i < 40; i++) r.step({ on: false })
     expect(r.f.applied).toBe(false)
     expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+  })
+
+  it('says it is away on every frame of the way back that is not drawn from your eye, at 20 to 120 frames a second', () => {
+    for (const fps of [20, 30, 60, 120]) {
+      const r = rig()
+      for (let i = 0; i < fps; i++) r.step({ dt: 1 / fps })
+      let away = 0
+      for (let i = 0; i < fps; i++) {
+        r.step({ dt: 1 / fps, on: false })
+        // What the tools rest by (store/followView.ts `away`): never false while the picture is another's than your eye's.
+        expect(r.f.applied).toBe(r.cam.position.distanceTo(r.eye) > 0)
+        if (r.f.applied) away++
+      }
+      expect(away / fps).toBeGreaterThan(0.3)
+      expect(r.f.applied).toBe(false)
+    }
   })
 
   it('gives your eye its own camera back exactly, and says it to the keys', () => {

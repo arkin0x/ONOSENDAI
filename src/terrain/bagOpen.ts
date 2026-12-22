@@ -13,9 +13,10 @@
  *   side (terrain/BagPick.tsx). Blocks only ever EQUIP: they are placed one at a time in MAIN.
  *
  * PLACE from the bag closes it and lines the thing up as its own PLACE always has (terrain/bagPlace.ts); `returnTo`
- * keeps the tab it came from with its search, folder and chips (`BagView`), so DONE or CANCEL brings the bag back as
- * it was (hud/stash.ts). A tab, search and chips are only memory for the page: nothing here is written anywhere, so switching
- * identity never loses or mixes anything (the things themselves are read from their own per-npub stores).
+ * keeps the tab it came from with its chips (`BagView`), so DONE or CANCEL brings the bag back as it was
+ * (hud/stash.ts). A tab and the chips are only memory for the page, but for SHARDS' own three, MINE or FEED, the search
+ * and the folder: those stay how the player left them until the player changes them (owner, 2026-12-21), so nothing here
+ * resets them, and terrain/shardsKept.ts keeps them per identity across a reload.
  *
  * A slot that would not take what was tapped (a tool's slot, the hotbar still loading) says why in that same line (on
  * MINING, its heading) for a moment (`refusal`): only those words, never the other messages of the line under the cross.
@@ -66,12 +67,8 @@ export interface BagPick {
 /** What the bag showed when PLACE was pressed (or a MAKE composer's last button), for the way back. */
 export interface BagView {
   tab: PlaceTab
-  query: string
-  folder: string | null
   itemsChip: ItemsChip
   blueprintsList: BlueprintsList | null
-  /** SHARDS' chip (absent: MINE). */
-  source?: ShardsSource
   /** What was picked, picked again on the way back (absent: nothing). */
   pick?: BagPick | null
   /** Opened from the menu: closing it by hand after the way back still gives the menu back. */
@@ -89,9 +86,9 @@ interface BagOpen {
   forSlot: boolean
   /** The tab last used to fill a slot, or null before any (this page only). */
   lastFill: FillTab | null
-  /** SHARDS' search, while the bag is open. */
+  /** SHARDS' search, MINE's and FEED's alike; the player's until the player clears it. */
   query: string
-  /** SHARDS' folder (null: all of them), while the bag is open. */
+  /** SHARDS' folder (null: all of them); the player's until ALL is tapped. */
   folder: string | null
   /** ITEMS' chip. */
   itemsChip: ItemsChip
@@ -173,7 +170,7 @@ export function takeMenuBack(): boolean {
 /** What the bag shows now on a tab a placement can start from, kept for the way back from a placement started there. */
 export function bagView(tab: PlaceTab): BagView {
   const s = useBagOpen.getState()
-  return { tab, query: s.query, folder: s.folder, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList, source: s.source, pick: s.pick, menuBack: s.menuBack, scroll: s.scroll, order: tab === 'shards' ? s.order ?? drawnShards : null }
+  return { tab, itemsChip: s.itemsChip, blueprintsList: s.blueprintsList, pick: s.pick, menuBack: s.menuBack, scroll: s.scroll, order: tab === 'shards' ? s.order ?? drawnShards : null }
 }
 
 /** SHARDS › MINE's order as last drawn (terrain/BagShards.tsx), read by `bagView`; not state, so noting it draws nothing. */
@@ -186,23 +183,23 @@ export function noteShardOrder(order: readonly string[] | null): void {
 
 /** The next opening shows `view` again (the way back from a placement), its pick and its scroll: the caller opens the bag. */
 export function restoreView(view: BagView): void {
-  const { pick = null, menuBack = false, scroll = 0, source = 'mine', order = null, ...shown } = view
-  useBagOpen.setState({ ...shown, ...PLAIN, pick, menuBack, scroll, source, order })
+  const { pick = null, menuBack = false, scroll = 0, order = null, ...shown } = view
+  useBagOpen.setState({ ...shown, ...PLAIN, pick, menuBack, scroll, order })
 }
 
-/** SHARDS on `source` (MINE or FEED): what was picked and the folder go, the search stays for the other list. */
+/** SHARDS on `source` (MINE or FEED): what was picked goes; the search stays for the other list, and the folder for MINE. */
 export function showSource(source: ShardsSource): void {
   if (useBagOpen.getState().source === source) return
-  useBagOpen.setState({ source, pick: null, refusal: null, folder: null, scroll: 0 })
+  useBagOpen.setState({ source, pick: null, refusal: null, scroll: 0 })
 }
 
 /**
- * The bag closed: the next opening is a plain one on MINING, and SHARDS' search and folder and ITEMS' and
- * BLUEPRINTS' chips are cleared. A placement from it under way has its own copy of them (`returnTo`).
+ * The bag closed: the next opening is a plain one on MINING, ITEMS' and BLUEPRINTS' chips cleared (a placement from it
+ * under way has its own copy of them, `returnTo`). SHARDS stays how it was left (terrain/shardsKept.ts).
  */
 export function bagClosed(): void {
   clearTimeout(refusalTimer)
-  useBagOpen.setState({ tab: 'resources', query: '', folder: null, itemsChip: 'keys', blueprintsList: null, source: 'mine', scroll: 0, order: null, ...PLAIN })
+  useBagOpen.setState({ tab: 'resources', itemsChip: 'keys', blueprintsList: null, scroll: 0, order: null, ...PLAIN })
 }
 
 /** How the bag comes back after a placement, lent by terrain/openBag.ts (which has TERRAIN's store); none until it loads. */

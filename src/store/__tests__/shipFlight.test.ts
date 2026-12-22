@@ -72,8 +72,9 @@ import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { allStop, enterShip, exitShip, holdBurn, pushSide, setThrottle, shipOffline, shipPageAway, tickShip, toggleShip, useShip } from '../useShip'
 import { resetDownPresses } from '../downGravity'
-import { closeFollow, following, openFollow, steerNow, useFollowView } from '../followView'
-import { openFreeView, openViewAt, pressView } from '../viewToggle'
+import { aloft, closeFollow, following, openFollow, steerNow, useFollowView } from '../followView'
+import { wellHold } from '../wellHold'
+import { letGo, openFreeView, openViewAt, pressView } from '../viewToggle'
 import { recall } from '../padMode'
 import { resetModes } from '../modeOrder'
 import { shipParked } from '../useShip'
@@ -680,6 +681,16 @@ describe('VIEW (owner, 2026-12-21)', () => {
     expect(useShip.getState().seated).toBeNull()
   })
 
+  it('off the ground beside a gravity well, a drag from behind the ship still parks it: a ship never lands', async () => {
+    await seated()
+    openFollow()
+    wellHold.active = true
+    try {
+      expect(aloft()).toBe(false)
+      expect(letGo()).toBe(true)
+      expect(shipParked()).toBe(true)
+    } finally { wellHold.active = false; closeFollow() }
+  })
   it('from behind you its slot still gets you out', async () => {
     await seated()
     openFollow()

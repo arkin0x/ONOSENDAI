@@ -25,6 +25,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
+import { toolsRest } from '../../store/followView'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
@@ -57,6 +58,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
+  if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
@@ -169,7 +172,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
   // A known build is never also a game recipe built wrong (smashPreview.ts).
-  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural)
+  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural, knownNow())
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
   const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it

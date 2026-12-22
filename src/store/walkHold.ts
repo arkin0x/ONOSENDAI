@@ -354,18 +354,9 @@ let steers: () => boolean = () => false
 export function setStickSteers(f: () => boolean): void {
   steers = f
 }
-/** A ship's throttle pushed sideways while it steers (store/useShip.ts pushSide), -1 to 1. */
-let shipSteer = 0
-export function steerShip(x: number): void {
-  shipSteer = x
-}
-/** Whether sideways turns you now: the stick, and a ship's throttle. */
-export function sideSteers(): boolean {
-  return steers()
-}
-/** How hard the stick, or a ship's throttle, steers, -1 (left) to 1 (right). */
+/** How hard the stick steers, -1 (left) to 1 (right). */
 export function stickSteer(): number {
-  return steer !== 0 ? steer : shipSteer
+  return steer
 }
 /** The push as it stands, taken again: what sideways means has changed under a still thumb. */
 export function stickAgain(): void {

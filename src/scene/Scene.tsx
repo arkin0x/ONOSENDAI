@@ -48,13 +48,14 @@ import { AVATAR_LERP_MS, lerpRemaining } from '../lib/avatarLerp'
 import { takeCameraSnap } from '../lib/cameraSnap'
 import { setWalkFacing, walkBody, walkEye, walkFacing, walkFall, walkFallUp, walkGlide, walkRide, walkRise } from '../lib/walkEye'
 import { WalkEyeRig } from './walkEyeRig'
-import { followCam } from './followCam'
+import { followCam, FreeGlide } from './followCam'
 import { FollowRoom } from './followRoom'
 import { FollowDrag } from '../lib/followDrag'
 import { FOLLOW_RECALL_GLIDE, FOLLOW_STEER_DEG_S } from '../lib/followSettings'
 import { avatarReach } from '../lib/avatar'
 import { followRecall, following, followZoom, steerNow, useFollowView, zoomFollow } from '../store/followView'
-import { openFreeView } from '../store/viewToggle'
+import { letGo, letGoLanded } from '../store/viewToggle'
+import { followLook } from '../lib/followLook'
 import { holding } from '../store/walkHold'
 import { lockWanted, mouseLocked, recapture } from '../hooks/useMouseLock'
 import { useAvatars } from '../store/useAvatars'
@@ -834,6 +835,10 @@ export function Rig(): JSX.Element {
   const carried = useRef<{ id: number; x: number; y: number; dx: number; dy: number } | null>(null)
   const behind = useRef<{ pos: Vector3; aim: Vector3; distance: number; valid: boolean }>({ pos: new Vector3(), aim: new Vector3(), distance: 0, valid: false })
   const leaveShift = useRef(new Vector3())
+  // The camera as last drawn from behind you, from the point it stands on; and the glide out of it near a well.
+  const drawn = useMemo(() => ({ valid: false, pos: new Vector3(), quat: new Quaternion() }), [])
+  const freeGlide = useMemo(() => new FreeGlide(), [])
+  useEffect(() => () => { useFollowView.setState({ outside: false, away: false }) }, [])
   const faced = useRef<{ view: Quaternion; look: Vector3 } | null>(null)
   const pinchFrom = useRef<number | null>(null)
   const rockRef = useRef<Mesh>(null)
@@ -1071,7 +1076,9 @@ export function Rig(): JSX.Element {
         // The drag that let go of you goes on as the free camera's orbit, with no second press.
         // A bare move that goes nowhere is the browser's own (lib/followDrag.ts bare).
         if (e.pointerType === 'mouse' && e.buttons === 0) { if (e.clientX !== c.x || e.clientY !== c.y) carried.current = null; return }
-        c.dx += e.clientX - c.x; c.dy += e.clientY - c.y
+        // Still captured (looking round yourself until you land): it says only how far it moved.
+        const captured = e.pointerType === 'mouse' && mouseLocked()
+        c.dx += captured ? e.movementX ?? 0 : e.clientX - c.x; c.dy += captured ? e.movementY ?? 0 : e.clientY - c.y
         c.x = e.clientX; c.y = e.clientY
         return
       }
@@ -1082,7 +1089,8 @@ export function Rig(): JSX.Element {
         if (!locked) at = { x: e.clientX, y: e.clientY }
         if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0 || shipThumb.on)) return
         // The right button's drag is the free camera's pan, which hears it for itself (ViewFly.ts).
-        if (openFreeView() !== 'terrain' && (e.buttons & 2) === 0) carried.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }
+        // Mid-ride or mid-jump it only looks round you until you land (store/viewToggle.ts letGo).
+        if ((letGo() || followLook.asked) && (e.buttons & 2) === 0) carried.current = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0 }
         return
       }
       if (!held || e.pointerId !== held.id) return
@@ -1137,15 +1145,20 @@ export function Rig(): JSX.Element {
     if (!c) return
     // Your eye's camera, from behind you in VIEW (followCam.ts), then as the rig left it, before a gravity well's
     // turn of it (wellRoll.ts).
+    freeGlide.restore(state.camera)
+    drawn.valid = followCam.applied
+    if (drawn.valid) { drawn.pos.copy(state.camera.position).sub(smooth.current); drawn.quat.copy(state.camera.quaternion) }
     followCam.restore(state.camera)
     unrollCamera(state.camera)
     if (following()) {
       // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
       // camera is, and let go of you past the farthest.
       const spread = panGesture.pinching ? panGesture.spreadNow : 0
-      if (panGesture.panning && panGesture.fingers === 2) openFreeView()
-      else if (spread > 0 && pinchFrom.current) { if (!zoomFollow(pinchFrom.current / spread)) openFreeView() }
+      if (panGesture.panning && panGesture.fingers === 2) letGo()
+      else if (spread > 0 && pinchFrom.current) { if (!zoomFollow(pinchFrom.current / spread)) letGo() }
       pinchFrom.current = spread > 0 ? spread : null
+      // What was asked in the air or on a ride, once you have landed.
+      letGoLanded()
     } else pinchFrom.current = null
     // What the look and the follow may spend this frame: after a stall, a few
     // frames' worth, so the turn the mouse made meanwhile and the catch-up
@@ -1162,6 +1175,13 @@ export function Rig(): JSX.Element {
     // button's drag (a resting thumb's wobble) is drained and not spent
     // (ViewFly.ts steerToSpend; arkinox, 2026-11-12).
     const drag = carried.current
+    if (drag && following()) {
+      // Not let go of you yet: the drag turns the camera about you (followCam.ts lookRound), as it will the free one.
+      const k = (2 * Math.PI) / Math.max(1, state.size.height)
+      followLook.yaw += drag.dx * k
+      followLook.pitch += drag.dy * k
+      drag.dx = drag.dy = 0
+    }
     const steer = steerToSpend() ?? (drag && (drag.dx !== 0 || drag.dy !== 0) ? { dx: drag.dx, dy: drag.dy } : null)
     if (drag) { drag.dx = 0; drag.dy = 0 }
     if (steer) {
@@ -1519,6 +1539,9 @@ export function Rig(): JSX.Element {
         const d = Math.min(Math.max(b.distance, ORBIT_MIN_DISTANCE), outLimit)
         eye.current = { from: b.distance, to: d, t0: performance.now(), mixFrom: 1 }
         outTo.current = d
+      } else if (!s.walking && drawn.valid && continuous !== null) {
+        // Near a gravity well the picture was turned with you and the orbit is not: it glides from the one to the other.
+        freeGlide.begin(drawn.pos, drawn.quat)
       } else if (s.walking && followRecall.asked) {
         // RECALL: you, facing as you did, and the camera back behind you from where it is, or there at once from afar.
         const f = faced.current
@@ -1780,12 +1803,17 @@ export function Rig(): JSX.Element {
         b.pos.copy(state.camera.position).sub(smooth.current)
         b.aim.set(0, 0, -1).applyQuaternion(state.camera.quaternion).multiplyScalar(b.distance).add(b.pos)
       }
-    } else followCam.reset()
+    } else {
+      followCam.reset()
+      freeGlide.apply(state.camera, smooth.current, handDt)
+    }
+    if (s.walking || continuous === null) freeGlide.end()
     // The whole of you is drawn once the camera is clear of you, and only then (scene/Avatar.tsx).
     const reach = 0.6 * Math.max(ship ? shipReach(ship.id) : 0, avatarReach(useAvatars.getState().shards[s.focusPubkey()] ?? null)) + 0.25
     const was2 = useFollowView.getState().outside
     const outside = followCam.applied && followCam.distance > (was2 ? reach * 0.85 : reach)
-    if (outside !== was2) useFollowView.setState({ outside })
+    // Away from your eye as drawn: the tools, which aim through the camera, rest till it is home (store/followView.ts toolsRest).
+    if (outside !== was2 || followCam.applied !== useFollowView.getState().away) useFollowView.setState({ outside, away: followCam.applied })
     const nearNow = followCam.applied ? followCam.near : near
     if (rigCamera.isPerspectiveCamera && rigCamera.near !== nearNow && (nearNow === CAMERA_NEAR || Math.abs(rigCamera.near - nearNow) > nearNow * 0.02)) {
       rigCamera.near = nearNow

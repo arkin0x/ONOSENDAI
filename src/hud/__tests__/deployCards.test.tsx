@@ -272,6 +272,10 @@ describe('the cards in the bar', () => {
     for (const a of arts) expect(Object.keys(CARD_ART)).toContain(a)
     for (const c of ['off', 'all', 'opaque']) expect(Object.keys(CARD_ART)).toContain(`walk-${c}`)
   })
+
+  it('keeps no paragraph: no note line, no old warning chip, no × on the room', () => {
+    for (const gone of ['deploybar__hint', 'deploybar__warn', 'deploybar__shallow', 'deploybar__fitnote', 'deploybar__doorchip', 'SEAL IN ROOM ·']) expect(BAR).not.toContain(gone)
+  })
 })
 
 describe('the room\'s height and HOSAKA\'s yes (review of #1030, round 2)', () => {

@@ -58,6 +58,7 @@ def run():
     subprocess.run(['npx','vitest','run','--reporter=./lab/rep.mjs',*F],env=env,capture_output=True)
     return {f['file'].split('/')[-1]+' > '+t[0].split(' > ')[-1][:70] for f in json.load(open('lab-out/m.json')) for t in f['tests'] if t[1]=='failed'}
 base=run();o=open('lab-out/csspins.txt','w');print('base',base,file=o,flush=True)
+if base: sys.exit('the layout tests fail with nothing broken: no result')
 for f,l,n,d,a,b,new in muts:
     open(S,'w').write(CSS[:a]+new+CSS[b:]);r=run()-base
     print(f'{len(r)} seen',l,flush=True);print('SEEN  ' if r else 'UNSEEN',f.split('/')[-1],l,'|',d.replace('\n',' '),'|',len(r),sorted(r)[:2],file=o,flush=True)

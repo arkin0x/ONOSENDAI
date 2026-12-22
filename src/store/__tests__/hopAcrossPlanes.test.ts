@@ -8,6 +8,8 @@
  * Nothing reaches the network: the proof worker, the relays and the chain look are mocked.
  */
 
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
@@ -263,5 +265,21 @@ describe('HOP HERE with the view on the other plane', () => {
     useCyberspace.setState({ exploreIndex: null, spectate: { pubkey: 'x' } as never })
     expect(hopRefusal()).toBe('none')
     useCyberspace.setState({ spectate: null })
+  })
+
+  it('the old plane refusal\'s words appear nowhere in the app', () => {
+    const root = join(__dirname, '..', '..')
+    const hits: string[] = []
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const p = join(dir, name)
+        if (statSync(p).isDirectory()) { if (name !== '__tests__' && name !== 'node_modules') walk(p); continue }
+        if (!/\.(ts|tsx|css)$/.test(name)) continue
+        const text = readFileSync(p, 'utf8')
+        if (text.includes('THE VIEW LOOKS AT THE OTHER PLANE') || text.includes('flip back (P) to hop') || text.includes('P TO FLIP BACK')) hits.push(p)
+      }
+    }
+    walk(root)
+    expect(hits).toEqual([])
   })
 })

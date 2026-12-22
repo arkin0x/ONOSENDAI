@@ -17,6 +17,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 const read = (p: string): string => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
 const CSS = [read('../ui/chamfer.css'), read('../../styles.css'), read('../blueprint/unlock.css')].join('\n')
@@ -46,7 +47,7 @@ const PLACING = '<div class="terraindock terraindock--view"></div><div class="de
   + '<div class="dcards"><div class="dcards__track"><div class="dcard is-current"><span class="dcard__foot">SEARCH 2<sup>75</sup> REGIONS, NOT 2<sup>240</sup></span></div></div></div></div>'
 
 let browser: Browser | null = null
-beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 30_000)
+beforeAll(async () => { if (HAVE_CHROMIUM) browser = await layoutBrowser() }, 30_000)
 afterAll(async () => { await browser?.close() })
 
 async function measure<T>(w: number, h: number, html: string, fn: () => T): Promise<T> {

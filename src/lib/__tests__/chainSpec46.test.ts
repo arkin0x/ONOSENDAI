@@ -10,12 +10,16 @@
  * (spec §10); two A tags, even identical ones, slipping through on a move, a
  * skipped action or a game's own move (§8.8); an event with no A tag ending
  * the chain quietly as a gap, instead of breaking it where every other
- * verifier breaks it (§8.7.3); and doubled sector tags on a game's own move or a
+ * verifier breaks it (§8.7.3); doubled sector tags on a game's own move or a
  * skipped action breaking a chain the bracket rules say nothing about
- * (§8.11.4 rule 4, §8.9).
+ * (§8.11.4 rule 4, §8.9); and a reason or an apology still saying the spec
+ * errata is pending, after the spec carries the rule.
  */
 
 import { describe, it, expect } from 'vitest'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import {
@@ -246,5 +250,23 @@ describe('the rest of #46, as checked', () => {
     const chain = buildChain([spawn, hop1, enter])
     expect(chain[2].role).toBe('enter')
     expect(firstBreak(chain)).toBeNull()
+  })
+})
+
+describe('no reason or apology says the spec errata is pending', () => {
+  it('no source file says so, now that spec PR #46 carries every rule', () => {
+    const root = fileURLToPath(new URL('../../', import.meta.url))
+    const self = fileURLToPath(import.meta.url)
+    const pending = /errata (is )?pending/i
+    const offenders: string[] = []
+    const walk = (dir: string): void => {
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (statSync(path).isDirectory()) walk(path)
+        else if (/\.tsx?$/.test(name) && path !== self && pending.test(readFileSync(path, 'utf8'))) offenders.push(path)
+      }
+    }
+    walk(root)
+    expect(offenders).toEqual([])
   })
 })

@@ -234,8 +234,9 @@ const after = (page: Page, scroller: string) => page.evaluate((sel) => {
 }, scroller)
 
 describe.skipIf(!HAVE_CHROMIUM)('a drag up or down on anything in a workshop panel scrolls the panel (390x844, touch)', () => {
+  // Five at a time, each on a page of its own: a drag is mostly waiting for the finger.
   for (const panel of PANELS) {
-    it(`${panel.name}: every kind of control scrolls it, presses nothing and never reaches the bench`, async () => {
+    it.concurrent(`${panel.name}: every kind of control scrolls it, presses nothing and never reaches the bench`, async () => {
       const { page, cdp, close } = await openPage()
       try {
         await panel.open(page)

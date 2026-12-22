@@ -1,16 +1,20 @@
-// node .github/suite/summary.mjs <dir of shard-*.json> <shard count> <typecheck result>:
-// adds the shards up into summary.md (also the run's own page and this log) and fails unless everything passed.
+// node .github/suite/summary.mjs <dir of the parts> <shard count>: adds the parts up into summary.md (also the run's
+// own page and this log). Every job calls it when it ends, so all but the last find a part missing and say only that.
+// The run is red because the job with the failure is; this fails only on what no single job can see, a test file
+// that no shard ran.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 
-const [dir, count, typecheck] = process.argv.slice(2)
-const shards = []
-const problems = []
-for (let n = 1; n <= Number(count); n++) {
-  const path = `${dir}/shard-${n}.json`
-  if (existsSync(path)) shards.push(JSON.parse(readFileSync(path, 'utf8')))
-  else problems.push(`shard ${n} left no report (it crashed, timed out or never got to the tests)`)
+const [dir, count] = process.argv.slice(2)
+const read = (name) => existsSync(`${dir}/${name}.json`) ? JSON.parse(readFileSync(`${dir}/${name}.json`, 'utf8')) : null
+const typecheck = read('typecheck')?.typecheck
+const shards = Array.from({ length: Number(count) }, (_, i) => read(`shard-${i + 1}`)).filter(Boolean)
+if (!typecheck || shards.length < Number(count)) {
+  console.log(`${shards.length} of ${count} shards and ${typecheck ? 'the' : 'no'} typecheck so far: the last job to end adds them up.`)
+  process.exit(0)
 }
+if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'whole=yes\n')
+const problems = []
 if (typecheck !== 'success') problems.push(`the typecheck ended as "${typecheck}": see the "typecheck" job`)
 for (const s of shards) for (const f of s.fatal) problems.push(`shard ${s.shard}: ${f}`)
 
@@ -23,13 +27,14 @@ const sum = (list, f) => list.reduce((a, x) => a + f(x), 0)
 const inRepo = execFileSync('git', ['ls-files'], { encoding: 'utf8', maxBuffer: 1 << 26 }).split('\n').filter((f) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(f))
 const seen = new Set(files.map((f) => f.file))
 const missing = inRepo.filter((f) => !seen.has(f))
-if (missing.length && shards.length === Number(count)) problems.push(`${missing.length} test file(s) in the repo were run by no shard: ${missing.slice(0, 10).join(', ')}`)
+if (missing.length) problems.push(`${missing.length} test file(s) in the repo were run by no shard: ${missing.slice(0, 10).join(', ')}`)
 
 const browser = files.filter((f) => f.browser)
 const skipped = files.flatMap((f) => f.skipped.map((t) => `${f.file}: ${t}`))
 const ok = !failed.length && !problems.length
 const md = []
 md.push(`# Suite ${ok ? 'PASSED' : 'FAILED'}${retried.length ? ` (${retried.length} file(s) needed a retry)` : ''}`, '')
+if (!ok && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') md.push('**It failed, though the run itself is green:** it was started by hand, and a red run is an email to the owner.', '')
 md.push(`- Test files: ${files.length - failed.length} passed, ${failed.length} failed, of ${inRepo.length} in the repo`)
 md.push(`- Tests: ${sum(files, (f) => f.passed)} passed, ${sum(files, (f) => f.failed)} failed, ${skipped.length} skipped`)
 md.push(`- Real browser: ${sum(browser, (f) => f.passed)} tests passed in ${browser.length} files, ${sum(browser, (f) => f.skipped.length)} skipped there`)
@@ -56,4 +61,4 @@ console.log(text)
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text)
 for (const f of retried) console.log(`::warning title=Needed a retry::${f.file} failed once and passed alone`)
 for (const f of failed) console.log(`::error title=Test failed::${f.file}: ${f.failures.map((x) => x.test).slice(0, 5).join('; ')}`)
-process.exit(ok ? 0 : 1)
+process.exit(missing.length ? 1 : 0)

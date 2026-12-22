@@ -1,13 +1,15 @@
 /**
  * prizeGuard.test.ts - no object is barred from being a blueprint's prize
  * (the owner's ruling of 2026-11-30: no client-side protection; finding is
- * the moat). The list the old guard kept on the device is left where it is,
- * unread, and the published test stands behind the picker's note. That an
- * object never published, one imported from a zip with PUBLISH off and a
- * DUPLICATE of it each seal as a prize is hud/blueprintPrizePicker.test.tsx's.
+ * the moat). A zip import with PUBLISH off marks nothing, a workshop
+ * DUPLICATE carries no mark, and the list the old guard kept on the device is
+ * left where it is, unread. What remains is the published test behind the
+ * picker's note.
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -18,12 +20,30 @@ vi.hoisted(() => {
 })
 
 import { fromPayload } from 'sno-core/shards'
+import * as guard from '../prizeGuard'
 import { UNPUBLISHED_NOTE, publishedByMe } from '../prizeGuard'
 
 const me = 'a'.repeat(64)
 const other = 'b'.repeat(64)
+const src = (rel: string): string => readFileSync(join(__dirname, '..', '..', '..', rel), 'utf8')
 
 describe('no object is barred from being a prize', () => {
+  it('the guard is gone: no kit marks, no include list, no bar', () => {
+    for (const gone of ['markKitPieces', 'kitPrint', 'kitPieces', 'carryKitMark', 'backfillKitPrints', 'prizeBar', 'setIncluded', 'includedPrizes', 'BAR_WORDS']) {
+      expect(gone in guard).toBe(false)
+    }
+  })
+
+  it('a zip import with PUBLISH off marks nothing, and a DUPLICATE carries no mark', () => {
+    expect(src('store/useShardImport.ts')).not.toMatch(/markKitPieces|prizeGuard/)
+    expect(src('store/useWorkshop.ts')).not.toMatch(/carryKitMark|prizeGuard/)
+  })
+
+  it('SEAL refuses nothing for being a kit piece or unpublished', () => {
+    const tool = src('hud/blueprint/BlueprintTool.tsx')
+    expect(tool).not.toMatch(/prizeAllowed|cannot be prizes|never a prize/)
+  })
+
   it('the old kit list kept on the device is left as it is', async () => {
     localStorage.setItem('onosendai:kit-pieces', JSON.stringify(['sample-kit/piece-a']))
     const { useWorkshop } = await import('../../../store/useWorkshop')

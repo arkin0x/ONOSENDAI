@@ -94,6 +94,14 @@ describe('no per-frame write to the root element', () => {
   })
   const src = fileURLToPath(new URL('../../', import.meta.url))
 
+  it('nothing sets or reads --cell-px: the variable is gone', () => {
+    const hits = [...files(src), join(src, 'styles.css')].filter((f) => readFileSync(f, 'utf8').includes('--cell-px') && f !== join(src, 'scene/Scene.tsx'))
+    expect(hits).toEqual([])
+    // Scene.tsx only names it in the comment that says why it went.
+    const scene = readFileSync(join(src, 'scene/Scene.tsx'), 'utf8')
+    expect(scene).not.toMatch(/setProperty\(\s*['"]--cell-px/)
+  })
+
   it('no useFrame callback writes the root element\'s style', () => {
     const offenders: string[] = []
     for (const f of files(src)) {

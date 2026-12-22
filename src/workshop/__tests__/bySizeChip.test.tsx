@@ -159,4 +159,10 @@ describe('BY SIZE on the move handles', () => {
     const c = bySizeBox({ center: [2, 62] as [number, number], perUnit }, VIEW)
     expect(inside(c)).toBe(true)
   })
+
+  it('has no em dash in its source or its CSS', () => {
+    const src = readFileSync(join(__dirname, '..', 'shell', 'MoveHandles.tsx'), 'utf8')
+    expect(src).not.toContain('\u2014')
+    expect(CSS.slice(CSS.indexOf('/* BY SIZE (shell/MoveHandles.tsx'))).not.toContain('\u2014')
+  })
 })

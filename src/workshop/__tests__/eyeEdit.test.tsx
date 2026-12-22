@@ -374,4 +374,10 @@ describe('key hints', () => {
     expect(textOf(keys)).toBe('WASD R F MOVE · E DONE')
     await m.unmount()
   })
+
+  it('writes no em dash anywhere it touches', () => {
+    for (const f of ['shell/EyeBar.tsx', 'sheets/EyeRow.tsx', 'EyePreview.tsx', 'shell/MoveHandles.tsx']) {
+      expect(readFileSync(join(__dirname, '..', f), 'utf8')).not.toContain(String.fromCharCode(0x2014))
+    }
+  })
 })

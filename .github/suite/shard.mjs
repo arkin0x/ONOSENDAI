@@ -1,4 +1,5 @@
 // node .github/suite/shard.mjs <n>/<of>: runs one shard of the tests and writes suite-report/shard-<n>.json.
+// Which files are in it goes by how long each takes (vitest.config.mts here).
 // A file that fails is run once more, alone on one worker: a few tests fail only on a busy machine.
 // One that passes then is reported as "needed a retry"; one that fails again fails the shard.
 import { spawnSync } from 'node:child_process'
@@ -13,7 +14,7 @@ mkdirSync('suite-report', { recursive: true })
 
 function vitest(name, args) {
   const report = `suite-report/raw-${n}-${name}.json`
-  const run = spawnSync('npx', ['--no-install', 'vitest', 'run', '--reporter=default', '--reporter=./.github/suite/reporter.mjs', '--silent=passed-only', ...args],
+  const run = spawnSync('npx', ['--no-install', 'vitest', 'run', '--config=.github/suite/vitest.config.mts', '--root=.', '--reporter=default', '--reporter=./.github/suite/reporter.mjs', '--silent=passed-only', ...args],
     { stdio: 'inherit', env: { ...process.env, SUITE_REPORT: report } })
   return { exit: run.status ?? 1, report: existsSync(report) ? JSON.parse(readFileSync(report, 'utf8')) : null }
 }

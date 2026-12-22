@@ -124,6 +124,21 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       console.log(W, `${cores} cores`, stand, when, JSON.stringify(r))
       if (r.behind === FIRST || r.away === FIRST || r.onCore !== (stand !== 'in')) { bad++; console.log('FAIL not standing there with VIEW behind you') }
       await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}${FIRST ? '-own' : ''}-look${deg}-${when}.png` })
+      // COST=1: what the reflection costs standing there, on, off and on again: faces drawn, their time, and the frames, over 12 s each.
+      if (process.env.COST === '1') for (const on of [true, false, true, false]) {
+        const c = await page.evaluate(async (on) => {
+          const { wellMirrorStats, wellMirrorSwitch, WELL_MIRROR } = await import('/src/scene/wellMirror.ts')
+          wellMirrorSwitch.on = on
+          await new Promise((r) => setTimeout(r, 1500))
+          wellMirrorStats.views = 0; wellMirrorStats.ms = 0
+          let frames = 0; const t0 = performance.now()
+          await new Promise((done) => { const f = () => { frames++; performance.now() - t0 < 12000 ? requestAnimationFrame(f) : done() }; requestAnimationFrame(f) })
+          const s = performance.now() - t0
+          wellMirrorSwitch.on = true
+          return { on, frames, msPerFrame: +(s / frames).toFixed(1), faces: wellMirrorStats.views, msPerFace: wellMirrorStats.views ? +(wellMirrorStats.ms / wellMirrorStats.views).toFixed(2) : 0, every: WELL_MIRROR.every }
+        }, on)
+        console.log(W, `${cores} cores`, stand, when, 'cost', JSON.stringify(c))
+      }
       if (STEPS) {
         await page.keyboard.down('w')
         for (let i = 1; i <= STEPS; i++) {

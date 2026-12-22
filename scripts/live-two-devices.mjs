@@ -332,13 +332,13 @@ async function ships() {
     const seen = await watcher.page.evaluate(async (pk) => {
       const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], { frontOf } = await import('/src/lib/live/turn.ts')
       if (!v) return null
-      let hulls = 0; window.__scene.traverse((o) => { if (!o.isMesh || !o.material?.uniforms?.uLen) return; for (let q = o; q; q = q.parent) if (!q.visible) return; hulls++ })
-      return { at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String), source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls }
+      let hulls = 0, fire = 0; window.__scene.traverse((o) => { if (!o.isMesh || !o.material?.uniforms?.uLen) return; for (let q = o; q; q = q.parent) if (!q.visible) return; hulls++; fire = Math.max(fire, o.material.uniforms.uBurn?.value ?? 0) })
+      return { at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String), source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls, fire }
     }, pilot.pk)
     const own = await pilot.page.evaluate(async () => {
       const S = await import('/src/store/useShip.ts'), { shipFlight: f } = await import('/src/lib/ships/flight.ts'), b = (await import('/src/scene/live/ownBody.ts')), F = await import('/src/store/followView.ts'), w = (await import('/src/lib/walkEye.ts')).walkFacing.forward
       const cs = window.__store.getState(), at = cs.standing ?? cs.position
-      return { at: [at.x, at.y, at.z].map(String), owed: !!cs.standing, seated: S.useShip.getState().seated?.id ?? null, step: f.step, parked: !!f.parked, following: F.following(), walking: window.__store.getState().walking, forward: [w.x, w.y, w.z], held: b.heldName() }
+      return { at: [at.x, at.y, at.z].map(String), owed: !!cs.standing, seated: S.useShip.getState().seated?.id ?? null, step: f.step, burn: f.burn, parked: !!f.parked, following: F.following(), walking: window.__store.getState().walking, forward: [w.x, w.y, w.z], held: b.heldName() }
     })
     return { seen, own }
   }
@@ -378,6 +378,11 @@ async function ships() {
     // Nose up and away, so that it is climbing and not only level.
     await pilotDo(async () => { (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.5, y: 0.6, z: -0.62 }); (await import('/src/store/useShip.ts')).setThrottle(2) })
     await wait(`${id}: under way at its throttle's step, at its angle`, (l) => l.own.step === 2 && l.seen.ship?.[1] === 2 && l.own.forward[1] > 0.4 && l.seen.ships === 1 && dot(l.seen.front, l.own.forward) > 0.97)
+    await pilotDo(async () => { (await import('/src/store/useShip.ts')).holdBurn(true) })
+    const lit = await wait(`${id}: the afterburner, and the watcher's fire answers it`, (l) => l.own.burn > 0.95 && l.seen.ship?.[0] === id && l.seen.ship[2] >= 90 && l.seen.ships === 1 && l.seen.fire > 0.9)
+    if (lit) console.log(`${id}: afterburner told ${lit.seen.ship[2]}, fire ${lit.seen.fire.toFixed(2)}, ${Math.round(apart(lit))} gibsons behind the pilot's own place`)
+    await pilotDo(async () => { const S = await import('/src/store/useShip.ts'); S.holdBurn(false); S.setThrottle(2) })
+    await wait(`${id}: the afterburner let go`, (l) => l.own.burn < 0.05 && l.seen.ship?.[1] === 2 && l.seen.ship[2] <= 5 && l.seen.fire < 0.1)
     await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
     await wait(`${id}: VIEW behind, still flying`, (l) => l.own.following && l.seen.ship?.[0] === id && l.seen.ship[1] === 2 && l.seen.ships === 1 && dot(l.seen.front, l.own.forward) > 0.97)
     await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })

@@ -31,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 import { build } from 'esbuild'
 import { finalizeEvent } from 'nostr-tools'
 
@@ -197,7 +198,7 @@ beforeAll(async () => {
   const p = useStarred.getState().places[1]
   renaming = renderToString(createElement(PlacesList, { head, plane: 0, facing, naming: `${p.plane}:${p.input}`, onNamed: () => {} }))
   now.mockRestore()
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)
 afterAll(async () => { resetStarredChunks(); setStarredDeps(null); await browser?.close() })
 

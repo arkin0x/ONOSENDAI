@@ -54,7 +54,7 @@ for (const rate of (process.env.RATES ?? '1,4,6').split(',').map(Number)) {
   await page.waitForTimeout(5000)
   await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   const cdp = await ctx.newCDPSession(page)
-  await page.evaluate(() => { window.__long = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push([e.startTime, e.duration]) }).observe({ entryTypes: ['longtask'] }); window.__gl.render = () => {} })
+  await page.evaluate(() => { window.__long = []; const ch = new MessageChannel(); let last = performance.now(); ch.port1.onmessage = () => { const t = performance.now(); if (t - last > 2) window.__long.push([last, t - last]); last = t; ch.port2.postMessage(0) }; ch.port2.postMessage(0); window.__gl.render = () => {} })
   await page.waitForTimeout(3000)
   await cdp.send('Emulation.setCPUThrottlingRate', { rate })
   const during = async (label, act) => {
@@ -63,11 +63,11 @@ for (const rate of (process.env.RATES ?? '1,4,6').split(',').map(Number)) {
     await page.evaluate(() => { window.__long.length = 0 })
     const said = await act()
     await page.waitForTimeout(6000)
-    const all = await page.evaluate(() => window.__long.map((x) => Math.round(x[1])).sort((a, b) => b - a).slice(0, 4))
-    console.log(`FREEZE ship ${SHIP} ${process.env.BEFORE === '1' ? 'before' : 'after '} ${rate}x slower, ${label}: longest ${all[0] ?? 0} ms (then ${all.slice(1).join(', ') || 'none'}); standing by just before: ${Math.round(idle)} ms${said ? `; ${said}` : ''}`)
+    const all = await page.evaluate(() => window.__long.map((x) => +x[1].toFixed(1)).sort((a, b) => b - a).slice(0, 4))
+    console.log(`FREEZE ${process.env.FOOT === '1' ? 'on foot' : `ship ${SHIP}`} ${process.env.BEFORE === '1' ? 'before' : 'after '} ${rate}x slower, ${label}: longest ${all[0] ?? 0} ms (then ${all.slice(1).join(', ') || 'none'}); standing by just before: ${idle.toFixed(1)} ms${said ? `; ${said}` : ''}`)
   }
   await page.evaluate(async () => { await import('/src/terrain/Hotbar.tsx'); await import('/src/store/viewToggle.ts'); await import('/src/store/useShip.ts'); await import('/src/lib/ships/outside.ts') })
-  await during('sitting down', () => page.evaluate(async (SHIP) => {
+  if (process.env.FOOT !== '1') await during('sitting down', () => page.evaluate(async (SHIP) => {
     const t = (await import('/src/store/useTerrain.ts')).useTerrain, i = t.getState().inventory.hotbar.indexOf(SHIP)
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
     return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? 'NOT SEATED'
@@ -85,7 +85,7 @@ for (const rate of (process.env.RATES ?? '1,4,6').split(',').map(Number)) {
   await well(false)
   await during('the next room with a well', () => well(true))
   await well(false)
-  await during('the first VIEW', () => page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView(); await new Promise((r) => setTimeout(r, 1500)); return `behind you ${(await import('/src/store/followView.ts')).useFollowView.getState().on}` }))
+  if (process.env.FOOT !== '1') await during('the first VIEW', () => page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView(); await new Promise((r) => setTimeout(r, 1500)); return `behind you ${(await import('/src/store/followView.ts')).useFollowView.getState().on}` }))
   await ctx.close()
 }
 await browser.close()

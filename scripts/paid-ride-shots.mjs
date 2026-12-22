@@ -78,8 +78,15 @@ try {
     await page.waitForTimeout(150)
     say(/EXIT\?/.test(await exit.innerText()), `[${name}] EXIT asks a second time while a paid ride is kept`)
     await shot('1-exit')
-    await page.waitForTimeout(500)
-    await press(exit)
+    // Drawing the picture can outlast the three seconds EXIT? waits: from the start, both presses in one go.
+    await page.waitForTimeout(3500)
+    await page.evaluate(async () => {
+      const b = () => document.querySelector('.hyperbar__end')
+      b().click()
+      for (let i = 0; i < 20 && !/EXIT\?/.test(b()?.textContent ?? ''); i++) await new Promise((r) => setTimeout(r, 50))
+      await new Promise((r) => setTimeout(r, 450))
+      b().click()
+    })
     await page.waitForTimeout(800)
     say(await exit.count() === 0, `[${name}] the second EXIT leaves the line`)
 

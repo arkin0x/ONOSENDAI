@@ -68,10 +68,10 @@ describe('the pretend network', () => {
   })
 })
 
-/** Two loops of the practice, held to the three checks for both people. */
-function through(practice: Practice, ms: number): { shots: number; problems: string[]; slow: number; off: number[] } {
+/** Two loops of the practice, held to the three checks for both people. `waited`: frames slowed while nothing is sent, which nobody is told of, so the drawing waits until enough silence has passed. */
+function through(practice: Practice, ms: number): { shots: number; problems: string[]; slow: number; waited: number; off: number[] } {
   const problems: string[] = [], off: number[] = []
-  let shots = 0, slow = 0
+  let shots = 0, slow = 0, waited = 0
   const was = practice.people.map((p) => ({ ...p.viewer.drawn, turn: [...p.viewer.drawn.turn] as Quat }))
   for (let t = 0; t < ms; t += FRAME) {
     practice.step(FRAME)
@@ -90,11 +90,11 @@ function through(practice: Practice, ms: number): { shots: number; problems: str
       if (!b.cut && step > most) say(`pop ${step.toFixed(2)} > ${most.toFixed(2)}`)
       if (!b.cut && turnBetween(a.turn, b.turn) > 30) say(`spun ${turnBetween(a.turn, b.turn).toFixed(0)}`)
       if (!b.cut && !stageClear(b.origin as Position, a.x, a.y, a.z, b.x, b.y, b.z)) say('wall')
-      if (b.source === 'live') { if (pace < 0.5) slow++; const c = p.person.now(at); off.push(b.blending ? 0 : Math.hypot(b.x + Number(b.origin.x - (1n << 40n) - 2_048n) - c.x, b.y + Number(b.origin.y - (1n << 40n) - 64n) - c.y, b.z + Number(b.origin.z - (1n << 40n) - 4_072n) - c.z)) }
+      if (b.source === 'live') { if (pace < 0.5) { if (p.person.now(practice.time).doing === 'connection paused') waited++; else slow++ } const c = p.person.now(at); off.push(b.blending ? 0 : Math.hypot(b.x + Number(b.origin.x - (1n << 40n) - 2_048n) - c.x, b.y + Number(b.origin.y - (1n << 40n) - 64n) - c.y, b.z + Number(b.origin.z - (1n << 40n) - 4_072n) - c.z)) }
       Object.assign(a, b, { turn: [...b.turn] })
     })
   }
-  return { shots, problems, slow, off }
+  return { shots, problems, slow, waited, off }
 }
 
 describe('the practice', () => {
@@ -104,6 +104,9 @@ describe('the practice', () => {
     const sorted = [...r.off].sort((a, b) => a - b)
     if (process.env.COURSE) console.log('good: off by', sorted[Math.floor(sorted.length * 0.5)], sorted[Math.floor(sorted.length * 0.99)], sorted[sorted.length - 1], 'slow frames', r.slow)
     expect(r.slow).toBeLessThan(90)
+    // Two people, two loops: each silence is waited out in under a second and a half, and then their chain has them.
+    expect(r.waited).toBeGreaterThan(0)
+    expect(r.waited).toBeLessThan((4 * 1_500) / FRAME)
     // Rounded pace and chosen points together.
     expect(sorted[Math.floor(sorted.length * 0.99)]).toBeLessThan(1.2)
   })

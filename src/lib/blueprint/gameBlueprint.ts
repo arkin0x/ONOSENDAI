@@ -40,6 +40,7 @@ import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../.
 import { collectedFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
+import { yieldTask } from '../hopStage'
 import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
 import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
@@ -307,6 +308,8 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
   const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
   try {
+    // Not in the task that picked the blocks up: the bag and the hotbar are drawn first.
+    await yieldTask('blueprint')
     const record = await giftRecord(gift, await draw())
     // Still the same identity, and still not granted, after the pictures were drawn.
     const now = useBlueprints.getState()

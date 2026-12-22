@@ -135,8 +135,9 @@ describe('prizeImages', () => {
       expect(Object.keys(views).sort()).toEqual(['iso', 'x', 'y', 'z'])
       expect(asked.faces).toBe(8000)
       expect(turns).toBeGreaterThan(20)
-      // Eight milliseconds' worth at the most, and what is drawn between two looks at the clock.
-      expect(most).toBeLessThanOrEqual(120)
+      // Six milliseconds' worth and what is drawn between two looks at the clock, and this test's own turn may come a
+      // turn or two late.
+      expect(most).toBeLessThanOrEqual(3 * (60 + 32))
     })
 
     it('reads each picture back away from the page, from a canvas the graphics card has no part in', async () => {

@@ -14,6 +14,7 @@
  * - no frame carries the ship further than the view takes for going there (scene/Scene.tsx WENT_CELLS);
  * - a ship nobody touches for 10 minutes stops, a held afterburner is a touch.
  */
+import '../../test/steadySpawn'
 import { Quaternion, Vector3 } from 'three'
 import { wellField } from '../wellHold'
 import { lentNow, setShipWellsForTest, shipTouched, takeShipTurn } from '../shipWells'
@@ -29,10 +30,6 @@ vi.hoisted(() => {
     removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
-  // Signed in with the key whose number is 528, nobody's: it starts near the middle of its room, so every well of a test
-  // stands in that room too. A key of the run's own would put some of them over its edge now and then.
-  m.set('onosendai:nsec', 'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqggqacwqq2')
-  m.set('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: 'a16a9727177ce6a8fc917a8eed1ef998e011aec408030876a4fd557c08d96642' }))
 })
 
 const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []

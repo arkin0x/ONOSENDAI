@@ -263,6 +263,7 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
       place(x, cell, GENESIS)
       return 'place'
     }
+    console.log('OUT START')
     log.push(`start ${see()}`)
     if (o.tab === 'before') { log.push(`b ${act(b!)}`); await b!.settle(); await a.settle() }
     a.page.full = o.full
@@ -301,6 +302,7 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
       total = { gen: app.held(GENESIS) + +(at === GENESIS), glow: app.held(GLOWCORE) + +(at === GLOWCORE), hull: app.held(HULLPLATE) + +(at === HULLPLATE) }
       if (side) sides = app.held(SIDE) + +(app.w.blockCs(...side) === SIDE)
       const spot = app.w.locate(...cell)
+      console.log('OUT END boot', t)
       ends.push(`${at}${spot.slot?.own ? `(own ${spot.slot.own[spot.cell]}, ground ${spot.slot.generated?.[spot.cell]})` : ''}:${app.held(GENESIS)},${app.held(GLOWCORE)},${app.held(HULLPLATE)}`)
     }
     log.push(`ends ${ends.join(' ')}`)

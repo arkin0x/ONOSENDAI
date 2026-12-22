@@ -1353,6 +1353,7 @@ async function letGoNow(s: Session, key: string): Promise<void> {
   const what = toSettle(s, key)
   if (!what) return
   const { gone, blocks, say0, swapped, taken } = what
+  { const p = publishedCells(s, key, host!.field()!.slot(key)!.generated!, host!.field()!.slot(key)!.revision ?? 2); console.log('OUT letgo', s.owner.slice(0, 4), 'gone', JSON.stringify([...gone]), 'say0', JSON.stringify(say0), 'swap', JSON.stringify([...swapped]), 'published', p ? JSON.stringify([...p]) : null, 'pubAt', row.createdAt, 'theirs', JSON.stringify((s.others.get(key)?.layers ?? []).filter((l) => l.author === s.owner).map((l) => [l.createdAt, l.planes.map((x) => x.changed.map((c) => [c, x.values[c]]))])), 'explicit', JSON.stringify(row.explicit), 'taken', JSON.stringify(taken), 'knew', JSON.stringify(row.knew)) }
   if (!gone.size && !say0.length && !swapped.size) {
     if (taken.length !== row.taken.length) saveRow(s, key, { ...row, taken })
     return
@@ -2278,6 +2279,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     // Your other device may have been heard meanwhile.
     if (!settled()) throw new Held('Sharing again soon.')
     const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants, held: s.heldBack.has(key) })
+    console.log('OUT publish', createdAt, key, 'explicit', JSON.stringify([...explicit]), 'changed', JSON.stringify([...slot.own].flatMap((v, c) => (v !== slot.generated![c] ? [[c, v]] : []))), 'unstored', host?.unstored?.(key).length)
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.

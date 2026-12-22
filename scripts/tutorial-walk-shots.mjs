@@ -116,17 +116,6 @@ function harness(s) {
     await tapAt(at, ms)
     return true
   }
-  /** A card taller than the screen: dragged up with the finger, as a player finds its last button. */
-  const toFoot = async () => {
-    for (let i = 0; finger && i < 6 && !(await seen('.tutorial-card__go'))?.clear; i++) {
-      const x = size.viewport.width / 2, y = size.viewport.height
-      const t = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === null ? [] : [{ x, y: at, id: 1 }] })
-      await t('touchStart', y * 0.8)
-      for (let k = 1; k <= 8; k++) { await t('touchMove', y * (0.8 - k * 0.075)); await sleep(40) }
-      await t('touchEnd', null)
-      await sleep(700)
-    }
-  }
   const button = (words) => page.locator('button:visible', { hasText: words }).first()
   const until = async (test, ms, every = 250) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(every)) if (await test()) return true; return false }
   /** The next step, on by itself; NEXT where the step is done and waits for it. */
@@ -205,12 +194,14 @@ async function walk(name) {
   const chest = async (which, words) => {
     const want = button(words)
     for (let i = 0; i < 8 && !(await want.isVisible().catch(() => false)); i++) {
-      const at = await onScreen(await place(which))
+      // The finish chest is looked at first, so it is at the cross.
+      const at = which === 'finish' ? { x: size.viewport.width / 2, y: size.viewport.height / 2, behind: false } : await onScreen(await place(which))
+      if (which === 'finish') { await faceCourse(h, 'FINISH_CHEST'); await sleep(900) }
       const inside = !at.behind && at.x > 0 && at.y > 0 && at.x < size.viewport.width && at.y < size.viewport.height
       if (i === 0) check(inside, `the chest is on screen (${Math.round(at.x)}, ${Math.round(at.y)})`)
       // Its middle first, then up its front, as a player's next tries go.
       // A mouse MAIN holds turns the head as it moves, so it is left still: the look goes to the chest, and the cross clicks it.
-      if (await page.evaluate(() => !!document.pointerLockElement)) { await faceCourse(h, 'FINISH_CHEST'); await sleep(900); await page.mouse.down(); await sleep(60); await page.mouse.up() }
+      if (await page.evaluate(() => !!document.pointerLockElement)) { await page.mouse.down(); await sleep(60); await page.mouse.up() }
       else if (inside) await tapAt({ x: at.x, y: at.y - 14 * (i % 4) })
       await sleep(1500)
       const chip = page.locator('.statchip--offer:visible, [class*="offer"] button:visible').first()
@@ -235,6 +226,17 @@ async function walk(name) {
   }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
 
+  /** A card taller than the screen: dragged up with the finger, as a player finds its last button. */
+  const toFoot = async () => {
+    for (let i = 0; finger && i < 6 && !(await seen('.tutorial-card__go'))?.clear; i++) {
+      const x = size.viewport.width / 2, y = size.viewport.height
+      const t = (type, at) => h.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === null ? [] : [{ x, y: at, id: 1 }] })
+      await t('touchStart', y * 0.8)
+      for (let k = 1; k <= 8; k++) { await t('touchMove', y * (0.8 - k * 0.075)); await sleep(40) }
+      await t('touchEnd', null)
+      await sleep(700)
+    }
+  }
   /** Back to first person as the card says: RECALL, which brings the camera behind you, then VIEW. */
   const ownEyes = async (tag) => {
     if (await seen('.touchops__recall')) { await tap('.touchops__recall'); await sleep(1200); await shot(`${tag}-behind`); check(/VIEW/.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW') }

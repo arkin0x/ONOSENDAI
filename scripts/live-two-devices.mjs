@@ -449,6 +449,9 @@ async function quiet() {
   ok('quiet: on the chain', !!p)
   if (!p) { clearInterval(watch); return }
   beat = Date.now()
+  // In VIEW: with a block in hand at its own far spawn, a page moved by hand would measure the whole way there.
+  await two.page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
+  await until(async () => !(await place(two)).walking && !(await two.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)), 30_000)
   await stand(two, p, 4, 6)
   // The other is carried a gibson a step, by this script's word: they have no chain here to walk on. A step a frame at most, so they move in every slow frame.
   await two.page.evaluate(() => {
@@ -461,7 +464,7 @@ async function quiet() {
   })
   // Each is told where the other is, as their chains would say.
   const whereabouts = (d) => d.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.position; return { x: String(p.x), y: String(p.y), z: String(p.z), plane: s.headPlane } })
-  beat = Date.now(); step('one walks, the other is carried')
+  beat = Date.now(); step(`one walks, the other is carried; the other in WALK: ${(await place(two)).walking}`)
   const near = async () => { const [a, b] = [await whereabouts(one), await whereabouts(two)]; await introduce(two, one.pk, a); await introduce(one, two.pk, b) }
   await near()
   for (const d of ds) {

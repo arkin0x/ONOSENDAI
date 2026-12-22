@@ -6,6 +6,10 @@
  * Software drawing: a shader's build and first draw are this machine's, not a phone's. The order and the kinds hold.
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here.
  *
+ * Three's development check of every shader (its logs read back, each read a wait for all that is still being drawn) is
+ * off, as it is in built code: with it on, it is most of the wait, and it is not there for a player. LOGS=1 leaves it on.
+ * AHEAD=0: with nothing made ready ahead (lib/ships/look/ahead.ts), as before.
+ *
  *   node scripts/ship-first-seat.mjs http://localhost:5400/ <out dir>
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -63,6 +67,8 @@ async function open(browser, given = null) {
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   // The resolution stays where a phone starts: the governor hears nothing, from its first frame.
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
+  if (process.env.LOGS !== '1') await page.route(/\/src\/lib\/keepPrograms\.ts/, async (route) => { const res = await route.fetch(), was = await res.text(), body = was.replace(/checkShaderErrors = [^;\n]+/, 'checkShaderErrors = false'); if (body === was) { bad++; console.log('PROBLEM the log check was not found') } await route.fulfill({ response: res, body }) })
+  if (process.env.AHEAD === '0') await page.route(/\/src\/lib\/ships\/look\/ahead\.ts/, async (route) => { const res = await route.fetch(), was = await res.text(), body = was.replace('asked.has(kind)', 'true'); if (body === was) { bad++; console.log('PROBLEM the ahead work was not found') } await route.fulfill({ response: res, body }) })
   await page.goto(`${URL}?ship=1`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')

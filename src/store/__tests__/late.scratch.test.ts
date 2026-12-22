@@ -32,7 +32,7 @@ import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
 import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
-import { KEY_AGAIN_MS, chunkRegionKey, confirmTags, flush, resetShare, retireDeviceKey, sceneDraws, setShareDeps } from '../terrainShare'
+import { KEY_AGAIN_MS, chunkRegionKey, confirmTags, flush, resetShare, retireDeviceKey, sceneDraws, setShareDeps, useShare } from '../terrainShare'
 import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
 import { request } from '../../lib/idb'
 import { builderRecord, forgetBuilderRecords, namedKey, owedTags, type BuilderRecord } from '../../lib/terrain/builderKey'
@@ -274,7 +274,8 @@ describe('storage that answers late', () => {
     return { builders: layers.map((l) => l.builder), value: resolveStack(layers, base.plane as 0 | 1, { me: 'f'.repeat(64), follows: new Set(), home: () => false }).values[cell] }
   }
 
-  it.only('TERRAIN\'s first use, a move and a block at once: the block is kept, signed with the one key, and counts for others', async () => {
+  /** A device TERRAIN was never used on, its page open. */
+  async function neverUsed(): Promise<void> {
     await T().exit()
     await settle(100)
     setTerrainSession(null)
@@ -286,19 +287,27 @@ describe('storage that answers late', () => {
     published = []
     await syncTerrain()
     await settle(100)
+  }
+  /** The first cell this device changed, and its chunk. */
+  function built(): { base: ChunkBase; key: string; cell: number } {
+    const slot = terrainSession!.world.slots.find((x) => x.own && x.generated && x.own.some((v, c) => v !== x.generated![c]))!
+    return { base: slot.base, key: slot.key, cell: slot.own!.findIndex((v, c) => v !== slot.generated![c]) }
+  }
+
+  it.only('TERRAIN\'s first use, a move and a block at once: the block is kept, signed with the one key, and counts for others', async () => {
+    await neverUsed()
     const { over } = await busy(3_000)
     let done = false
     void over.then(() => { done = true })
     void T().enter()
     await vi.waitFor(() => expect(T().active).toBe(true))
-    // The one move made: nothing after it names the key again.
+    // The one move made, storage still busy: nothing after it names the key again.
     held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000))))
-    void surveyed()
-    await vi.waitFor(() => mineOne())
     expect(done).toBe(false)
-    const s = terrainSession!, slot = s.world.slots.find((x) => x.own && x.generated && x.own.some((v, c) => v !== x.generated![c]))!
-    const cell = slot.own!.findIndex((v, c) => v !== slot.generated![c]), base = slot.base
-    await confirmTags()
+    // The first block as soon as the ground is there to mine, which waits for storage itself.
+    void surveyed()
+    await vi.waitFor(() => mineOne(), { timeout: 10_000 })
+    const { base, key: chunk, cell } = built()
     await over
     await settle(200)
     await flush('test')
@@ -309,7 +318,42 @@ describe('storage that answers late', () => {
     expect(await stranger(base, cell)).toEqual({ builders: [key], value: EMPTY })
     await reload()
     expect(builderRecord(me())?.current).toBe(key)
-    await vi.waitFor(() => expect(terrainSession!.world.slotByKey(slot.key)?.own?.[cell]).toBe(EMPTY))
+    await vi.waitFor(() => expect(terrainSession!.world.slotByKey(chunk)?.own?.[cell]).toBe(EMPTY))
+  }, 30_000)
+
+  it('another tab made the first key a moment before: a block built here waits for the next move, then goes out by itself', async () => {
+    await neverUsed()
+    vi.resetModules()
+    const there = await import('../../lib/terrain/builderKey')
+    const d = await openTerrainDb()
+    await there.loadBuilder(d, me())
+    const { over } = await busy(1_500)
+    const making = there.ensureBuilderKey(me())
+    void T().enter()
+    await vi.waitFor(() => expect(T().active).toBe(true))
+    const lost = builderRecord(me())!.current!
+    const move = async (): Promise<NostrEvent> => useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000)))
+    held.push(await move())
+    expect(held[0].tags).toContainEqual(['builder', lost])
+    void surveyed()
+    await vi.waitFor(() => mineOne(), { timeout: 10_000 })
+    await over
+    const key = (await making)!.current!
+    d.close()
+    expect(key).not.toBe(lost)
+    await vi.waitFor(() => expect(builderRecord(me())!.current).toBe(key))
+    const { base, cell } = built()
+    await flush('test')
+    // The one move made names the key not used: nothing goes out under either.
+    expect(published).toEqual([])
+    expect(useShare.getState().words).toBe('Saved on this device. Shared after your next move.')
+    const next = await move()
+    expect(next.tags).toContainEqual(['builder', key])
+    held.push(next)
+    // Nothing more is done here.
+    await vi.waitFor(() => expect(published.map((e) => e.pubkey)).toEqual([key]), { timeout: 10_000, interval: 100 })
+    expect(await stranger(base, cell)).toEqual({ builders: [key], value: EMPTY })
+    expect((await kept())[0]).toBe(key)
   }, 30_000)
 })
 

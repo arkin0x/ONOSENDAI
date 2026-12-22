@@ -14,6 +14,10 @@
  * when their chain stands where they say they are (`stands`): identities cost
  * nothing to make up, and a few dozen would slow the whole room.
  *
+ * A device too slow to draw a frame a second says nothing while it moves, and
+ * two of them forget each other. The first frame in time after such a quiet
+ * asks who is here again (`quiet`).
+ *
  * Told to stop, nothing more leaves at all, the last moment of movement
  * included; the others fall back to the chain by time.
  */
@@ -21,7 +25,7 @@
 import type { NostrEvent } from '../events'
 import type { Position } from '../space'
 import { IN_AIR, samePosition, writeLive, type LiveMessage } from './message'
-import { ANSWER_AGAIN_MS, ANSWER_MAX_MS, ANSWER_MIN_MS, ASK_AGAIN_MS, CROWD_GAPS, HEARD_MS, SEND_BURST, SEND_PER_S, SILENT_SPEED, SLOW_MS, STILL_MS, VOUCH_AGAIN_MS } from './tuning'
+import { ANSWER_AGAIN_MS, ANSWER_MAX_MS, ANSWER_MIN_MS, ASK_AGAIN_MS, CROWD_GAPS, FRAME_LOST_MS, HEARD_MS, QUIET_MS, SEND_BURST, SEND_PER_S, SILENT_SPEED, SLOW_MS, STILL_MS, VOUCH_AGAIN_MS } from './tuning'
 import { LiveWriter, type ClearLine, type LiveFrame, type LiveOut } from './writer'
 
 export interface HostDeps {
@@ -69,6 +73,11 @@ export class LiveHost {
   private tokensAt = Number.NaN
   private running = false
   private wasNear = false
+  /** The last frame, and since when somebody was there and nothing left. */
+  private framedAt = -Infinity
+  private quietFrom = 0
+  /** Lost frames kept you quiet for QUIET_MS: owed a question. */
+  private missed = false
   private countedAt = -Infinity
   // How fast they go: since when, from where.
   private last: { t: number; origin: Position; x: number; y: number; z: number } | null = null
@@ -88,9 +97,11 @@ export class LiveHost {
   /** One frame of your body, at `now` by a steady clock. */
   frame(f: LiveFrame, now: number): void {
     this.now = now
+    const fast = this.tooFast(f)
+    if (this.running && !fast) this.quiet()
     this.forget()
-    if (this.tooFast(f)) { this.stop(now); return }
-    if (!this.running) { this.running = true; this.room = null; this.voucherDue = true; this.owedJump = 0; this.writer.resume() }
+    if (fast) { this.stop(now); return }
+    if (!this.running) { this.running = true; this.framedAt = this.quietFrom = now; this.room = null; this.voucherDue = true; this.owedJump = 0; this.writer.resume() }
     this.writer.frame(f)
     if (now >= this.answerAt) { this.answerAt = Infinity; this.answering = true; this.writer.say() }
     if (this.ask && now >= this.askFrom) this.writer.hello()
@@ -154,6 +165,15 @@ export class LiveHost {
     if (gone || this.now - this.countedAt >= COUNT_MS) this.crowd()
   }
 
+  /** Looked at before anybody is forgotten: after one long gap they all are, in this very frame. */
+  private quiet(): void {
+    const lost = this.now - this.framedAt > FRAME_LOST_MS
+    this.framedAt = this.now
+    if (!lost && this.missed) { this.missed = false; this.quietFrom = this.now; this.ask = true }
+    if (!this.others.size) this.quietFrom = this.now
+    else if (lost && this.now - this.quietFrom >= QUIET_MS) this.missed = true
+  }
+
   private crowd(): void {
     this.countedAt = this.now
     const near = this.nearCount
@@ -212,7 +232,7 @@ export class LiveHost {
     if (!this.deps.send(o.room, message, text)) { this.askFrom = this.now + RETRY_MS; return }
     this.tokens--
     this.owedJump = 0
-    this.sentAt = this.now
+    this.sentAt = this.quietFrom = this.now
     if (vouches) { this.voucherDue = voucherOwed; if (!voucherOwed) this.vouchedAt = this.now }
     if (this.answering && k) { this.answering = false; this.answeredAt = this.now }
     if (asks) {

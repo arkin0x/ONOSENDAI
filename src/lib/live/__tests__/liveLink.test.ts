@@ -127,6 +127,60 @@ describe('far apart, fast, and in a crowd', () => {
   })
 })
 
+describe('a device too slow to say what it does', () => {
+  const asks = async (t: Town, d: Device, since = 0): Promise<number> => (await told(t, d, since)).filter((m) => m.q === 1).length
+  const pair = async (): Promise<[Town, Device, Device]> => { const t = new Town(), a = t.add(walk()), b = t.add(walk(5)); await t.run(10_000); return [t, a, b] }
+  for (const [what, every, ms] of [['under a frame a second for 70 s', 1_200, 70_000], ['not a frame for a minute', 60_000, 60_000]] as const) it(`both of them, ${what}: they find each other again within three seconds, in the same room`, async () => {
+    const [t, a, b] = await pair()
+    a.every = b.every = every
+    await t.run(ms)
+    const from = t.ms
+    if (every < ms) for (const d of [a, b]) { expect(d.link.heardCount).toBe(0); expect(t.by(d, from - 45_000)).toHaveLength(0) }
+    a.every = b.every = 0
+    await t.run(3_000)
+    for (const d of [a, b]) { expect(d.heard.filter((h) => h.ms > from).length).toBeGreaterThan(0); expect(d.link.nearCount).toBe(1) }
+    await t.run(30_000)
+    for (const d of [a, b]) { expect(await asks(t, d, from)).toBe(1); expect(d.heard.filter((h) => h.ms > from + 3_000).length).toBeGreaterThan(25) }
+  })
+  it('one after the other, whenever they come back', async () => {
+    for (const first of [38_000, 44_000, 46_000, 60_000]) for (const later of [500, 4_000, 50_000]) {
+      const [t, a, b] = await pair()
+      a.every = b.every = 1_200
+      await t.run(first)
+      a.every = 0
+      await t.run(later)
+      b.every = 0
+      const from = t.ms
+      await t.run(4_000)
+      for (const d of [a, b]) expect(d.heard.filter((h) => h.ms > from).length, `${first} ${later}`).toBeGreaterThan(0)
+    }
+  })
+  it('asks nothing more when nobody has been silent: not for a stumble now and then, not at two frames a second, not standing at less than one', async () => {
+    for (const how of ['stumbles', 'two a second', 'stands'] as const) {
+      const t = new Town(), a = t.add(how === 'stands' ? stand() : walk()), b = t.add(how === 'stands' ? stand(5) : walk(5))
+      await t.run(10_000)
+      const before = [await asks(t, a), await asks(t, b)]
+      for (let i = 0; i < 30; i++) {
+        a.every = b.every = how === 'stumbles' ? 1_300 : how === 'stands' ? 1_400 : 500
+        await t.run(how === 'stumbles' ? 1_300 : 4_000)
+        if (how === 'stumbles') { a.every = b.every = 0; await t.run(2_700) }
+      }
+      a.every = b.every = 0
+      await t.run(5_000)
+      expect([await asks(t, a), await asks(t, b)], how).toEqual(before)
+    }
+  })
+  it('alone asks nothing more either', async () => {
+    const t = new Town(), a = t.add(walk())
+    await t.run(5_000)
+    a.every = 1_200
+    await t.run(80_000)
+    a.every = 0
+    await t.run(20_000)
+    expect(t.sent).toHaveLength(1)
+  })
+})
+
 describe('LOCAL, the switch and the account, asked again as a message leaves', () => {
   for (const [what, change] of [
     ['LOCAL', (_t: Town, a: Device) => { a.speaks = false }],

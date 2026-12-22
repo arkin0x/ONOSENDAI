@@ -11,8 +11,9 @@
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
  * | ships | one sits in the Sailfin and then the Skiff, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking, then what is in their hand on foot |
+ * | quiet | both walk; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
  *
- * ONLY=takes|refuses|settings|ships runs one.
+ * ONLY=takes|refuses|settings|ships|quiet runs one.
  *
  * OLD=<address of an older version's dev server> ONLY=old: that version beside
  * two pages of this one, in one room, each walking in turn. Nobody may be
@@ -404,9 +405,75 @@ async function ships() {
   await pilot.ctx.close(); await watcher.ctx.close()
 }
 
+/** Two who walk side by side, too slow to say so for a minute, and then in time again. */
+async function quiet() {
+  const r = relay(true), size = { width: 130, height: 282 }, ds = [await device('one', r, size), await device('two', r, size)], [one, two] = ds
+  for (const d of ds) await d.page.evaluate(() => {
+    // Every frame of the page may be held back by `__every` ms, and the frames drawn are counted.
+    const real = window.requestAnimationFrame.bind(window), drop = window.cancelAnimationFrame.bind(window), held = new Map(); let n = 0; window.__every = 0; window.__gaps = []
+    window.requestAnimationFrame = (f) => { if (!window.__every) return real(f); const id = --n; held.set(id, setTimeout(() => { held.set(id, null); real((t) => { if (held.delete(id)) f(t) }) }, window.__every)); return id }
+    window.cancelAnimationFrame = (id) => { if (id >= 0) { drop(id); return } clearTimeout(held.get(id)); held.delete(id) }
+    let was = performance.now(); const tick = () => { const now = performance.now(); window.__gaps.push(now - was); was = now; window.requestAnimationFrame(tick) }; window.requestAnimationFrame(tick)
+  })
+  const p = await startWalk(one, r)
+  ok('quiet: on the chain', !!p)
+  if (!p) return
+  await stand(two, p, 4, 6)
+  await two.page.evaluate(async () => { (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter() })
+  ok('quiet: the other walks too', !!(await until(async () => (await place(two)).walking, 30_000)))
+  // Each is told where the other is, as their chains would say.
+  const whereabouts = (d) => d.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.position; return { x: String(p.x), y: String(p.y), z: String(p.z), plane: s.headPlane } })
+  const near = async () => { const [a, b] = [await whereabouts(one), await whereabouts(two)]; await introduce(two, one.pk, a); await introduce(one, two.pk, b) }
+  await near()
+  for (const d of ds) {
+    await until(() => d.page.evaluate(async () => !!(await import('/src/store/liveState.ts')).liveNow().link))
+    await d.page.evaluate(async (without) => {
+      const h = (await import('/src/store/liveState.ts')).liveNow().link.host, send = h.deps.send
+      window.__said = []
+      h.deps.send = (room, m, text) => { const left = send(room, m, text); window.__said.push({ at: Date.now(), asks: m.q === 1, left, room: `${room.x},${room.y},${room.z}` }); return left }
+      if (without) Object.defineProperty(h, 'missed', { get: () => false, set: () => {} })
+    }, process.env.NOASK === '1')
+  }
+  // Back and forth, so that neither leaves the room: walking all the while.
+  let on = true
+  const walking = Promise.all(ds.map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
+  const state = (d, pk) => d.page.evaluate(async (pk) => { const L = await import('/src/store/liveState.ts'), n = L.liveNow().link; const g = window.__gaps.slice(-5); return { source: L.useLiveDrawn.getState().drawn[pk]?.source ?? null, heard: n.heardCount, near: n.nearCount, gapMs: Math.round(Math.max(...g)), said: window.__said.length } }, pk)
+  const both = async () => { await near(); return [await state(one, two.pk), await state(two, one.pk)] }
+  const seen = (v) => v.every((x) => x.source === 'live')
+  const said = async (from, to = Infinity) => (await Promise.all(ds.map((d) => d.page.evaluate(() => window.__said)))).map((l) => l.filter((m) => m.at >= from && m.at < to && m.left))
+  const slow = (ms) => Promise.all(ds.map((d) => d.page.evaluate((ms) => { window.__every = ms }, ms)))
+  /** Rooms asked that were not just entered: a question on crossing into a room is as ever. */
+  const again = (l) => l.filter((m, i) => m.asks && i > 0 && l[i - 1].room === m.room).length
+  ok('quiet: each sees the other move', !!(await until(async () => seen(await both()), 60_000)), await both())
+  const t0 = Date.now()
+  while (Date.now() - t0 < 60_000) { await near(); await sleep(2_000) }
+  const plain = await said(t0)
+  ok('quiet: a minute in time: both speak, and neither asks again', plain.every((l) => l.length > 20 && again(l) === 0), plain.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length, again: again(l) })))
+  for (const round of [1, 2]) {
+    const t1 = Date.now()
+    await slow(1_300)
+    const gone = await until(async () => { const v = await both(); return v.every((x) => x.heard === 0) ? v : null }, 100_000)
+    ok(`quiet ${round}: under a frame a second, each has forgotten the other`, !!gone && gone.every((x) => x.gapMs > 1_000), gone ?? (await both()))
+    console.log(`   after ${((Date.now() - t1) / 1000).toFixed(0)} s; messages in it`, (await said(t1 + 5_000)).map((l) => l.length).join(' and '))
+    await both()
+    const t2 = Date.now()
+    await slow(0)
+    const back = await until(async () => { const v = await both(); return seen(v) ? v : null }, 25_000), took = Date.now() - t2
+    await sleep(8_000); await near()
+    const after = await said(t2)
+    const last = await both()
+    ok(`quiet ${round}: in time again, each sees the other move within seconds`, !!back && took < 8_000, { ms: back ? took : null, state: back ?? last })
+    ok(`quiet ${round}: one question each at the most, in the room they were in`, after.every((l) => l.filter((m) => m.asks).length <= 1) && new Set(after.flat().map((m) => m.room)).size <= 1, after.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length })))
+  }
+  on = false; await walking
+  for (const d of ds) ok(`quiet: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
+  for (const d of ds) await d.ctx.close()
+}
+
 const only = process.env.ONLY
 if (process.env.OLD && (!only || only === 'old')) await beside(process.env.OLD.replace(/\/$/, ''))
 if (!only || only === 'ships') await ships()
+if (!only || only === 'quiet') await quiet()
 if (!only || only === 'settings') await settings()
 if (!only || only === 'takes') await meet(true)
 if (!only || only === 'refuses') await meet(false)

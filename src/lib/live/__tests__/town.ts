@@ -50,6 +50,9 @@ export interface Device {
   pose: (ms: number) => Pose
   speaks: boolean
   here: boolean
+  /** How far apart it draws its frames, ms: 0 as often as the town ticks. */
+  every: number
+  framed: number
   /** A key on the device itself; else a signer that has to be asked. */
   silent: boolean
   /** Standing about, with a panel open or MAIN just opened: a moment a signer may be asked in. */
@@ -80,7 +83,7 @@ export class Town {
 
   add(pose: (ms: number) => Pose, more: { random?: () => number; ignores?: (id: string) => boolean; sk?: Uint8Array; silent?: boolean; shut?: number; skew?: number; kept?: Record<string, KeptSession>; verify?: (e: NostrEvent) => boolean } = {}): Device {
     const sk = more.sk ?? generateSecretKey()
-    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true, pause: false, skew: more.skew ?? 0, corrected: 0, silent: more.silent ?? true, shut: more.shut ?? 0 } as unknown as Device
+    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true, every: 0, framed: -Infinity, pause: false, skew: more.skew ?? 0, corrected: 0, silent: more.silent ?? true, shut: more.shut ?? 0 } as unknown as Device
     d.sign = async (t) => { d.asked++; return finalizeEvent(t as never, sk) as unknown as NostrEvent }
     d.link = new LiveLink({
       nowS: () => (EPOCH + this.ms + d.skew) / 1_000,
@@ -140,7 +143,7 @@ export class Town {
       this.ms += 50
       this.due.sort((a, b) => a.at - b.at)
       while (this.due.length && this.due[0].at <= this.ms) this.due.shift()!.go()
-      for (const d of this.devices) if (d.here) d.link.frame(d.id, this.frameOf(d), d.speaks, 5_000 + this.ms)
+      for (const d of this.devices) if (d.here && this.ms - d.framed >= d.every) { d.framed = this.ms; d.link.frame(d.id, this.frameOf(d), d.speaks, 5_000 + this.ms) }
       await settle()
     }
   }

@@ -1,20 +1,21 @@
 /**
- * paidRide.ts - the app asks before a step gives up a ride you paid for (2026-12-22).
+ * paidRide.ts - the app asks before a step gives up a ride or a hop you paid for (2026-12-22).
  *
- * A ride's proof is bound to the chain head it was bought from (DECK-0001 §5.3). While a paid one is kept for where you
- * stand, the first move that would sign something else waits for one question, "You have a paid ride from here.":
+ * A HOSAKA ride's proof is bound to the chain head it was bought from (DECK-0001 §5.3), and so is a hop's or a
+ * sidestep's. While a paid one is kept for where you stand, the first move that would sign something else waits for one
+ * question, "You have a paid ride from here." or "You have a paid hop from here.":
  *
  * | Answer | What happens |
  * |---|---|
- * | RESUME | the ride goes on; the move is let go |
- * | LEAVE | the ride is given up, and the move goes on |
+ * | RESUME | the ride or hop goes on; the move is let go |
+ * | FORFEIT | it is given up, and the move goes on |
  * | Esc, the ✕, a tap outside | nothing is signed and nothing given up; the next move asks again |
  * | answered in another tab | the question closes here, and the move is let go |
  *
- * No mode and no button refuses: only the signing waits. It asks only while the ride is worth something (`paidRideHere`):
- * bought by you, past its payment, bound to the head you stand at, and your chain can still ride from there. HOSAKA is
+ * No mode and no button refuses: only the signing waits. It asks only while what you paid for is worth something
+ * (`paidHere`): bought by you, past its payment, bound to the head you stand at, and your chain can still go from there. HOSAKA is
  * asked about the job first, for LOOK_MS at most: one that failed (HOSAKA refunds those) or is gone is dropped without a
- * word, and when HOSAKA does not answer the question comes up all the same, LEAVE with it. In every view, the newcomer
+ * word, and when HOSAKA does not answer the question comes up all the same, FORFEIT with it. In every view, the newcomer
  * view and the tour included; never in /demo, whose chain is not yours.
  *
  * useCyberspace.ts asks through `setRideGate`; the question is drawn by hud/PaidRideAsk.tsx, which App mounts.
@@ -24,7 +25,7 @@ import { create } from 'zustand'
 import { clearCloudJob, loadCloudJob, type PendingCloudJob } from '../lib/cloud'
 import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
-import { cloudBusy, cloudClient, rideOrderOut, setRideGate, useCyberspace, type RideAnswer } from './useCyberspace'
+import { awaitsKeptJob, cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
 import { useDemo } from './useDemo'
 import { useWalk } from './useWalk'
 
@@ -33,8 +34,11 @@ export const LOOK_MS = 1500
 
 export type PaidRideAnswer = 'resume' | 'leave' | 'aside'
 
-/** The question on screen: the ride's block and price when known, and its answer; or null. */
-export const usePaidRideAsk = create<{ ask: { id: number; toHeight: number | null; costMsats: number | null; answer: (a: PaidRideAnswer) => void } | null }>(() => ({ ask: null }))
+/** What the question is about: a hop is a paid sidestep too. */
+export type PaidWhat = 'ride' | 'hop'
+
+/** The question on screen: what was paid for, a ride's block and the price when known, and its answer; or null. */
+export const usePaidRideAsk = create<{ ask: { id: number; what: PaidWhat; toHeight: number | null; costMsats: number | null; answer: (a: PaidRideAnswer) => void } | null }>(() => ({ ask: null }))
 
 /** On your own chain, with a head a ride can still be signed from: that head. */
 function rideableHead(): string | null {
@@ -61,7 +65,19 @@ function orderHere(): ReturnType<typeof rideOrderOut> {
 /** A paid ride kept for where you stand, or an order for one that is not answered yet. */
 export const paidRideKept = (): boolean => paidRideHere() !== null || orderHere() !== null
 
-/** Forget the ride: its record, and whatever still follows it. */
+/** The paid hop or sidestep kept, or under way, for where you stand, or null. */
+export function paidHopHere(): PendingCloudJob | null {
+  if (!paidMoveKept()) return null
+  const s = useCyberspace.getState()
+  if (s.spectate !== null || !s.prevEventId || useDemo.getState().active || whyNoMove(s.actions()) !== null) return null
+  return loadCloudJob(s.identity.pubkey) ?? s.cloud.job
+}
+
+/** What you paid for from where you stand, whichever it is. */
+const paidHere = (): PendingCloudJob | null => paidRideHere() ?? paidHopHere()
+const paidKept = (): boolean => paidRideKept() || paidHopHere() !== null
+
+/** Forget the ride or the hop: its record, whatever still follows it, and the route a hop was a part of. */
 function giveUp(job: PendingCloudJob | null): void {
   orderHere()?.abort.abort()
   if (!job) return
@@ -73,10 +89,22 @@ function giveUp(job: PendingCloudJob | null): void {
     useCyberspace.getState().discardCloudJob()
     useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, rideError: null } })
   }
+  if (job.action !== 'ride' && routeStopped()) useCyberspace.getState().cancelPlan()
 }
 
-/** The ride goes on: nothing to do while it is still under way, else the kept job is picked up again. */
+/** The route a hop was a part of has stopped: paused on a signature or on HOSAKA, or failed. */
+const routeStopped = (): boolean => ['paused', 'failed'].includes(useCyberspace.getState().plan?.status ?? '')
+
+/**
+ * It goes on: nothing to do while it is still under way, else the kept job is picked up again. A hop whose own signature
+ * was declined is asked for it again, its route with it; any other route that stopped is over first, or it would hold
+ * the walk after the hop has landed.
+ */
 function resume(): void {
+  if (paidHopHere() && routeStopped()) {
+    if (awaitsKeptJob()) { useCyberspace.getState().resumePlan(); return }
+    useCyberspace.getState().cancelPlan()
+  }
   const order = orderHere()
   if (order) { void order.settled.then(() => { if (paidRideHere()) void useCyberspace.getState().resumeCloudJob() }); return }
   if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob()
@@ -93,7 +121,7 @@ async function gone(job: PendingCloudJob, signal: AbortSignal): Promise<boolean>
 
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
-/** Said to the other tabs when RESUME or LEAVE is pressed here: whose ride, and from where. Set and taken away at once. */
+/** Said to the other tabs when RESUME or FORFEIT is pressed here: whose ride, and from where. Set and taken away at once. */
 const ANSWERED_KEY = 'onosendai:paidRideAnswer'
 function tellTabs(pubkey: string, head: string): void {
   try {
@@ -128,22 +156,22 @@ async function question(): Promise<RideAnswer> {
   const note = (job: PendingCloudJob | null): void => { mine.onDisk = job !== null && loadCloudJob(pubkey)?.jobId === job.jobId ? job.jobId : null }
   const look = new AbortController()
   try {
-    note(paidRideHere())
+    note(paidHere())
     const order = orderHere()
     if (order) await Promise.race([order.settled, wait(LOOK_MS)])
     if (elsewhere) return letGo('drop')
-    const job = paidRideHere()
+    const job = paidHere()
     if (!job && !orderHere()) {
       // Kept all the same, only not asked about now (a spectation began while the order was out).
       const still = loadCloudJob(pubkey)
-      return still?.action === 'ride' && still.stage !== 'awaiting_payment' && still.prevEventId === head ? letGo('stay') : go()
+      return still !== null && still.stage !== 'awaiting_payment' && still.prevEventId === head ? letGo('stay') : go()
     }
     note(job)
     const looked = job ? gone(job, look.signal) : new Promise<boolean>(() => {})
     const dead = job !== null && await Promise.race([looked, wait(LOOK_MS).then(() => false)])
     if (elsewhere) return letGo('drop')
     if (dead) { giveUp(job); return go() }
-    if (!sameHere() || !paidRideKept()) return letGo('stay')
+    if (!sameHere() || !paidKept()) return letGo('stay')
     const said = await new Promise<RideAnswer>((resolve) => {
       let over = false
       const end = (a: RideAnswer): void => {
@@ -162,7 +190,7 @@ async function question(): Promise<RideAnswer> {
         // From here on this tab decides: what giving it up or taking it up changes is not news.
         off()
         tellTabs(pubkey, mine.head)
-        if (a === 'leave') { giveUp(paidRideHere()); end(go()); return }
+        if (a === 'leave') { giveUp(paidHere()); end(go()); return }
         // The steps waiting are let go before the ride goes on.
         letGo('stay')
         resume()
@@ -170,9 +198,9 @@ async function question(): Promise<RideAnswer> {
       }
       // Landed, or no longer what was asked about (another identity, another head, each perhaps with a ride of its own):
       // the question goes, and nobody has said the move may go on.
-      const off = useCyberspace.subscribe(() => { if (!sameHere() || !paidRideKept()) end('stay') })
+      const off = useCyberspace.subscribe(() => { if (!sameHere() || !paidKept()) end('stay') })
       close = end
-      usePaidRideAsk.setState({ ask: { id: ++asked, toHeight: job?.ride?.toHeight ?? null, costMsats: job?.costMsats ?? null, answer } })
+      usePaidRideAsk.setState({ ask: { id: ++asked, what: job !== null && job.action !== 'ride' ? 'hop' : 'ride', toHeight: job?.ride?.toHeight ?? null, costMsats: job?.costMsats ?? null, answer } })
       // HOSAKA answered late that it failed: the question goes, and the move goes on.
       void looked.then((failed) => { if (failed && !over && job) { off(); giveUp(job); end(go()) } })
     })
@@ -190,7 +218,7 @@ export function askPaidRide(): Promise<RideAnswer> {
   return out
 }
 
-setRideGate({ here: paidRideKept, ask: askPaidRide })
+setRideGate({ here: paidKept, ask: askPaidRide })
 
 /**
  * Another tab landed the ride (or the hop) kept here or gave it up: this one lets go of it too, and never asks about it again. One

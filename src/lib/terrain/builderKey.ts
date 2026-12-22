@@ -41,7 +41,7 @@
  */
 
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
-import { putMany, request } from '../idb'
+import { request } from '../idb'
 import { META } from './terrainDb'
 import { BUILDER_RETIRE_TAG, BUILDER_TAG, RETIRE_INDEX_TAG, namingTags, onActionSigned, owedBuilderTagsFrom } from './builderTags'
 
@@ -104,10 +104,13 @@ export interface BuilderRecord {
 
 const records = new Map<string, BuilderRecord>()
 const dbs = new Map<string, IDBDatabase>()
-/** The identities whose record was read from storage. */
+/** The identities whose record as kept has been read (one with none kept, too). Until then none is made, and none is stored. */
 const read = new Set<string>()
-/** Whether it is known which keys are this device's: not before its record is read, nor on a visit storage did not open for. */
-export const builderRead = (owner: string): boolean => read.has(owner)
+const reading = new Map<string, Promise<boolean>>()
+/** A key just made and not stored yet, by identity: named on a move made meanwhile, but it signs nothing before it is stored. */
+const unstored = new Map<string, string>()
+/** For tests: one more each time everything is forgotten, so what was still being stored brings nothing back. */
+let forgotten = 0
 const listeners = new Set<(owner: string) => void>()
 
 const metaKey = (owner: string): string => `${owner}|builder`
@@ -119,10 +122,14 @@ export function onBuilderChange(fn: (owner: string) => void): () => void {
   return () => { listeners.delete(fn) }
 }
 
+function told(owner: string): void {
+  for (const fn of listeners) { try { fn(owner) } catch { /* nothing */ } }
+}
+
+/** The record in memory changed: told, and stored. */
 function changed(rec: BuilderRecord): void {
-  const db = dbs.get(rec.owner)
-  if (db) void putMany(db, META, [{ key: metaKey(rec.owner), value: rec }]).catch(() => { /* kept in memory for this visit */ })
-  for (const fn of listeners) { try { fn(rec.owner) } catch { /* nothing */ } }
+  told(rec.owner)
+  void store(rec.owner)
 }
 
 function isRow(v: unknown): v is BuilderKeyRow {
@@ -157,23 +164,137 @@ export function builderRecord(owner: string): BuilderRecord | undefined {
   return records.get(owner)
 }
 
-/** Read an identity's record from the terrain database into memory (once a field opens it). */
+const union = (a: readonly string[] = [], b: readonly string[] = []): string[] => [...new Set([...a, ...b])].slice(-CANDIDATES_KEPT)
+
+/** One key as stored and as held in memory: what either learned of it. A retirement in either stands; the later naming is its naming. */
+function bothOf(kept: BuilderKeyRow, held: BuilderKeyRow): BuilderKeyRow {
+  const naming = !held.named || (kept.named && (kept.namedAt ?? 0) > (held.namedAt ?? 0)) ? kept : held
+  const out: BuilderKeyRow = { ...kept, ...held, named: naming.named, namedAt: naming.namedAt, naming: naming.named ? [] : union(kept.naming, held.naming) }
+  if (naming.named && naming.namedAt === undefined) out.namedAt = kept.namedAt ?? held.namedAt
+  if (kept.retire || held.retire) {
+    const confirmed = held.retire?.confirmed ?? kept.retire?.confirmed ?? null
+    out.retire = { signed: confirmed ? [] : union(kept.retire?.signed, held.retire?.signed), confirmed }
+  }
+  const isVoid = held.voidOnRelay ?? kept.voidOnRelay
+  if (isVoid) out.voidOnRelay = isVoid
+  let rename = kept.rename && (!held.rename || kept.rename.at > held.rename.at) ? kept.rename : held.rename
+  if (rename?.owed && isVoid) rename = { ...rename, owed: false, clearedAt: undefined }
+  if (rename) out.rename = rename
+  const waits = new Set([...out.naming, ...(rename?.signed ?? [])])
+  const at = Object.entries({ ...kept.signedAt, ...held.signedAt }).filter(([id]) => waits.has(id))
+  out.signedAt = at.length ? Object.fromEntries(at) : undefined
+  return out
+}
+
+/** The record in a stored row, or undefined when it holds none. An owed naming again is never carried over: it is decided afresh, with the relay's retirements read again. */
+function inRow(row: unknown, owner: string): BuilderRecord | undefined {
+  const v = (row as { value?: BuilderRecord } | undefined)?.value
+  if (!v || v.owner !== owner || !Array.isArray(v.keys)) return undefined
+  return { ...v, keys: v.keys.filter(isRow).map((k) => (k.rename?.owed ? { ...k, rename: { ...k.rename, owed: false, clearedAt: undefined } } : k)) }
+}
+
+/** The key a record builds with, unless it is retired. */
+const usable = (rec: BuilderRecord | undefined): string | null => (rec?.keys.some((k) => k.pub === rec.current && !k.retire) ? rec.current : null)
+
+/** What is stored put together with what this page holds: every key of either, each with what either knows of it. Held from now on. */
+function hold(owner: string, kept: BuilderRecord | undefined): BuilderRecord | undefined {
+  const held = records.get(owner)
+  if (!kept) return held
+  const keys = [...kept.keys]
+  // Another tab of this device made the first key: that one is used, and the one just made here is kept only if a move named it.
+  const made = usable(kept) && unstored.get(owner)
+  for (const k of held?.keys ?? []) {
+    if (made && k.pub === made && !k.named && k.naming.length === 0) continue
+    const i = keys.findIndex((x) => x.pub === k.pub)
+    if (i < 0) keys.push(k)
+    else keys[i] = bothOf(keys[i], k)
+  }
+  const at = (pub: string | null | undefined): string | null => usable({ owner, current: pub ?? null, keys })
+  const rec: BuilderRecord = { owner, current: at(made ? null : held?.current) ?? at(kept.current) ?? held?.current ?? kept.current, keys }
+  records.set(owner, rec)
+  // Another tab of this device retired the key held here, or made the first.
+  if (held && held.current !== rec.current) told(owner)
+  return rec
+}
+
+/**
+ * Store an identity's record. In one step, so that tabs never write over each other's keys: what is stored now is
+ * read, what this page holds is put together with it, and the whole is stored. `also` changes it further (a retirement),
+ * which this page holds only once it is stored. The record as stored, or null when nothing was: no
+ * database, or what was kept has not been read before.
+ */
+function store(owner: string, also?: (rec: BuilderRecord | undefined) => BuilderRecord | null): Promise<BuilderRecord | null> {
+  const db = dbs.get(owner)
+  if (!db || !read.has(owner)) return Promise.resolve(null)
+  const was = forgotten
+  return new Promise((resolve) => {
+    let tx: IDBTransaction | null = null
+    let out: BuilderRecord | null = null
+    const stop = (): void => { try { tx?.abort() } catch { /* over already */ } resolve(null) }
+    try {
+      tx = db.transaction([META], 'readwrite')
+      const meta = tx.objectStore(META)
+      const got = meta.get(metaKey(owner))
+      got.onsuccess = () => {
+        try {
+          if (forgotten !== was) { stop(); return }
+          const rec = hold(owner, inRow(got.result, owner))
+          out = also ? also(rec) : rec ?? null
+          if (out) meta.put({ key: metaKey(owner), value: out })
+        } catch { stop() }
+      }
+      tx.oncomplete = () => {
+        if (forgotten !== was) { resolve(null); return }
+        // The key just made here is stored now, or another tab's is used in its place.
+        const made = unstored.get(owner)
+        if (made && (out?.keys.some((k) => k.pub === made) || (out && records.get(owner)?.current !== made))) unstored.delete(owner)
+        if (out && also) { hold(owner, out); told(owner) }
+        resolve(out)
+      }
+      tx.onerror = () => resolve(null)
+      tx.onabort = () => resolve(null)
+    } catch { stop() }
+  })
+}
+
+/** Read an identity's record from the terrain database into memory (once a field opens it). Rejects when it cannot be read: readBuilder tries again. */
 export async function loadBuilder(db: IDBDatabase, owner: string): Promise<BuilderRecord | undefined> {
   dbs.set(owner, db)
-  const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner))) as { value?: BuilderRecord } | undefined
+  const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner)))
   read.add(owner)
-  const v = row?.value
-  if (v && v.owner === owner && Array.isArray(v.keys)) {
-    // An owed naming again is never carried over a load: it is decided afresh, with the relay's retirements read again.
-    const keys = v.keys.filter(isRow).map((k) => (k.rename?.owed ? { ...k, rename: { ...k.rename, owed: false, clearedAt: undefined } } : k))
-    const held = records.get(owner)
-    // A key made in memory before the database answered is kept beside what was stored.
-    for (const k of held?.keys ?? []) if (!keys.some((s) => s.pub === k.pub)) keys.push(k)
-    const rec: BuilderRecord = { owner, current: held?.current ?? (keys.some((k) => k.pub === v.current) ? v.current : null), keys }
-    records.set(owner, rec)
-    if (held) changed(rec)
+  const held = records.has(owner)
+  const rec = hold(owner, inRow(row, owner))
+  if (held && rec) changed(rec)
+  return rec
+}
+
+/** Whether an identity's record as kept has been read. */
+export function builderKnown(owner: string): boolean {
+  return read.has(owner)
+}
+
+/** Read an identity's record unless it has been: false when it still cannot be read. */
+export function readBuilder(owner: string): Promise<boolean> {
+  if (read.has(owner)) return Promise.resolve(true)
+  const db = dbs.get(owner)
+  if (!db) return Promise.resolve(false)
+  let p = reading.get(owner)
+  if (!p) {
+    p = loadBuilder(db, owner).then(() => true, () => false).finally(() => { reading.delete(owner) })
+    reading.set(owner, p)
   }
-  return records.get(owner)
+  return p
+}
+
+/** Read again what is stored, for what another tab of this device did since. A read that fails changes nothing. */
+export async function rereadBuilder(owner: string): Promise<void> {
+  const db = dbs.get(owner)
+  if (!db || !read.has(owner)) return
+  const was = forgotten
+  try {
+    const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner)))
+    if (forgotten === was) hold(owner, inRow(row, owner))
+  } catch { /* as held */ }
 }
 
 /** Let go of an identity's database (its field closed). The record stays in memory. */
@@ -187,22 +308,29 @@ function newRow(now: number): BuilderKeyRow {
   return { pub: getPublicKey(sk), sec, created: now, named: null, naming: [] }
 }
 
-/** This device's key for an identity, made when there is none (TERRAIN's first use). */
-export function ensureBuilderKey(owner: string, now: number = Date.now()): BuilderRecord {
-  let rec = records.get(owner)
-  if (rec && rec.current && rec.keys.some((k) => k.pub === rec!.current && !k.retire)) return rec
-  const row = newRow(now)
-  rec = { owner, current: row.pub, keys: [...(rec?.keys ?? []), row] }
-  records.set(owner, rec)
-  changed(rec)
-  return rec
+/**
+ * This device's key for an identity, made when what is kept holds none (TERRAIN's first use). A new one is there at
+ * once, so that the very next move names it, however late storage answers. It is stored in one step with a look for one
+ * another tab of this device made since this page read: then that one is used. Null when it cannot be stored: tried again
+ * by the caller. Nothing is made before what is kept has been read (readBuilder).
+ */
+export async function ensureBuilderKey(owner: string, now: number = Date.now()): Promise<BuilderRecord | null> {
+  const held = records.get(owner)
+  if (read.has(owner) && !usable(held)) {
+    const row = newRow(now)
+    unstored.set(owner, row.pub)
+    records.set(owner, { owner, current: row.pub, keys: [...(held?.keys ?? []), row] })
+    told(owner)
+  }
+  const got = await store(owner)
+  return got && (records.get(owner) ?? null)
 }
 
 /** The key to sign layers with: the current one, once named on the relay; null before. */
 export function namedKey(owner: string): BuilderKeyRow | null {
   const rec = records.get(owner)
   const k = rec?.keys.find((r) => r.pub === rec.current)
-  return k && k.named && !k.retire ? k : null
+  return k && k.named && !k.retire && unstored.get(owner) !== k.pub ? k : null
 }
 
 /** Every key this device made for an identity (current, waiting and retired): their layers are this device's. */
@@ -296,17 +424,16 @@ export function noteFound(owner: string, found: ReadonlySet<string>): boolean {
   return touched
 }
 
-/** Retire this device's current key and make a new one, both carried by the next action. */
-export function retireCurrent(owner: string, now: number = Date.now()): BuilderRecord | null {
-  const rec = records.get(owner)
-  const k = rec?.keys.find((r) => r.pub === rec.current)
-  if (!rec || !k) return null
-  k.retire = { signed: [], confirmed: null }
-  const row = newRow(now)
-  rec.keys = [...rec.keys, row]
-  rec.current = row.pub
-  changed(rec)
-  return rec
+/** A record with its current key retired and `row` in its place; null when it has none. */
+function retiredFor(rec: BuilderRecord, row: BuilderKeyRow): BuilderRecord | null {
+  if (!rec.keys.some((k) => k.pub === rec.current)) return null
+  return { ...rec, current: row.pub, keys: [...rec.keys.map((k) => (k.pub === rec.current ? { ...k, retire: { signed: [], confirmed: null } } : k)), row] }
+}
+
+/** Retire this device's current key and make a new one, both carried by the next action. Null, with nothing changed, when what is kept cannot be read or stored. */
+export async function retireStored(owner: string, now: number = Date.now()): Promise<BuilderRecord | null> {
+  const got = await store(owner, (rec) => (rec ? retiredFor(rec, newRow(now)) : null))
+  return got && (records.get(owner) ?? null)
 }
 
 /**
@@ -374,7 +501,10 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
 
 /** For tests: forget every record. */
 export function forgetBuilderRecords(): void {
+  forgotten++
   records.clear()
-  read.clear()
   dbs.clear()
+  read.clear()
+  unstored.clear()
+  reading.clear()
 }

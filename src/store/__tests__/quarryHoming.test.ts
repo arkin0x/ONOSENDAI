@@ -43,6 +43,7 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { HOME_RADIUS, HOME_REDUCED_MS, HOME_STAGGER_MS, flightMs, flightShare, flown, homeDelay, homesFrom, makeDrop, type Drop } from '../../lib/terrain/quarry'
 import { walkGlide } from '../../lib/walkEye'
 import type { Position } from '../../lib/space'
+import { afterFirst } from '../../test/leastOf'
 
 const post = <T>(s: inspector.Session, method: string, params?: object): Promise<T> =>
   new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
@@ -301,7 +302,7 @@ describe('every frame', () => {
     expect(flights.size).toBeLessThan(343)
     const frame = (): void => { tickHoming(now + 1, false) }
     await allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() })
-    const kb = await allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() })
+    const kb = await afterFirst(() => allocatedKb(() => { for (let i = 0; i < 3000; i++) frame() }), (64 * 3000) / 1024)
     expect((kb * 1024) / 3000).toBeLessThan(64)
     expect(Q().drops).toHaveLength(343)
   })

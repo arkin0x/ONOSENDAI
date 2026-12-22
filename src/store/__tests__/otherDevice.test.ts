@@ -235,6 +235,49 @@ it('the device that lets go keeps a note of what, when and for which layer', asy
   }
 }, 120_000)
 
+it('built under a key this device has since replaced, mined on a later visit: given once, gone, and gone for a stranger too', async () => {
+  const { META } = await import('../../lib/terrain/terrainDb')
+  /** This device's key as its storage has it; `forget`: taken out, so that the next visit makes another. */
+  const keptKey = async (forget = false): Promise<string | null> => {
+    const { terrainSession } = await import('../useTerrain')
+    return new Promise((done, fail) => {
+      const tx = terrainSession!.db!.transaction([META], 'readwrite'), store = tx.objectStore(META), row = `${app.me}|builder`
+      const got = store.get(row)
+      got.onsuccess = () => { if (forget) store.delete(row) }
+      tx.oncomplete = () => done((got.result as { value?: { current: string | null } } | undefined)?.value?.current ?? null)
+      tx.onerror = tx.onabort = () => fail(tx.error)
+    })
+  }
+  const stranger = newDisk()
+  let app = (await build(GLOWCORE)).app
+  const [air, ground] = [...used].slice(-2).map((c) => c.split(',').map(Number) as Cell)
+  await app.send()
+  app = await boot(stranger, 20)
+  await shows(app, air, GLOWCORE); await shows(app, ground, GLOWCORE)
+  app = await boot(one, 40)
+  await shows(app, air, GLOWCORE)
+  const before = await keptKey(true)
+  app = await boot(one, 60)
+  await app.send()
+  const after = await keptKey()
+  expect(before && after && after !== before).toBeTruthy()
+  // A later visit like any other.
+  app = await boot(one, 80)
+  await app.hear()
+  await shows(app, air, GLOWCORE)
+  expect(app.held(GLOWCORE)).toBe(3)
+  expect(mine(app, air)).toBe(true)
+  expect(app.held(GLOWCORE)).toBe(4)
+  await app.send(); await app.hear()
+  expect([app.w.blockCs(...air), app.w.blockCs(...ground), app.held(GLOWCORE), mine(app, air)]).toEqual([0, GLOWCORE, 4, false])
+  app = await boot(stranger, 100)
+  await app.hear()
+  await shows(app, ground, GLOWCORE); await shows(app, air, 0)
+  app = await boot(one, 120)
+  await app.hear()
+  expect([app.w.blockCs(...air), app.held(GLOWCORE), mine(app, air)]).toEqual([0, 4, false])
+}, 180_000)
+
 it('built after the other device had already built there, and built again in the same cell', async () => {
   const { air, ground } = await build(GLOWCORE)
   let app = await boot(two, 60)

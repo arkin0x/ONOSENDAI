@@ -17,6 +17,7 @@
  * | off | the relay goes away and comes back; then again in the middle of sending moves made LOCAL in both |
  * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
  * | fullsame | storage full, both move at the same moment |
+ * | fullwarn | storage full, both move at the same moment, then there is room: is a fork spoken of, and does each move on |
  * | slow | the database is kept busy 5 s, then 14 s, while both hop at the same moment |
  * | walkleft | a move of the other tab that a tab shows as unsent after WALK in both: how long, and can it move |
  * | build | both build on one plot, in turn and at once |
@@ -407,6 +408,48 @@ const cases = {
     await sleep(8000)
     log(`   B opened again: ${short(await hop(b2, 'z'))}, then A: ${short(await hop(a, 'z'))}`)
     await compare(w, 'storage full and room again')
+  },
+  async fullwarn() {
+    let rounds = 0, warned = 0, asked = 0, stuck = 0, forked = 0
+    for (let i = 0; i < ROUNDS * 2 && rounds < ROUNDS; i++) {
+      const { w, a, b } = await pair(`fullwarn-${i}`)
+      const cdp = await w.ctx.newCDPSession(a.page)
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
+      // The browser takes a while to go by it: full is when it refuses a write.
+      const refused = await ask(a, async () => {
+        const db = await new Promise((ok, no) => { const q = indexedDB.open('two-tabs-check'); q.onupgradeneeded = () => q.result.createObjectStore('x', { autoIncrement: true }); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error) }).catch(() => null)
+        if (!db) return true
+        for (let n = 0; n < 40; n++) { const said = await new Promise((done) => { const t = db.transaction('x', 'readwrite'); t.objectStore('x').add('.'.repeat(200_000)); t.oncomplete = () => done(null); t.onabort = () => done(t.error?.name ?? 'aborted') }); if (said) { db.close(); return said } await new Promise((r) => setTimeout(r, 500)) }
+        db.close(); return false
+      })
+      for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(500) }
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
+      const out = w.says.filter((x) => /STORAGE FULL/.test(x)).length
+      if (!refused || out === 0) { log(`   ${i}: no save was refused`); await w.ctx.close(); continue }
+      rounds++
+      // A refused save is tried again after 30 s.
+      await sleep(40_000)
+      const fork = new Set(chain(w).map(prevOf)).size < chain(w).length; if (fork) forked++
+      for (const t of [a, b]) {
+        const s = await state(t)
+        log(`   ${i}: tab ${t.name}: head ${short(s.head)}, unsent ${s.unsent}${s.conflict ? `, asks ${s.conflict}` : ''}${s.asking ? ', asking' : ''}${s.holds ? ', held' : ''}; relay ${chain(w).length} moves${fork ? ', FORK' : ''}`)
+        if (s.conflict) asked++
+        if (s.holds && !fork) {
+          warned++
+          await t.page.reload({ waitUntil: 'domcontentloaded' }); await ready(t); await sleep(4000)
+          const r = await state(t); const id = await hop(t, 'z', 1, 30_000)
+          log(`   ${i}: tab ${t.name} loaded again: ${r.holds ? 'still held' : 'not held'}${r.conflict ? `, asks ${r.conflict}` : ''}, moves: ${short(id)}`)
+        } else if (!s.conflict && !fork) { const id = await hop(t, 'z', 1, 30_000); if (!id) stuck++; log(`   ${i}: tab ${t.name} moves on: ${short(id)}`); await sleep(1500) }
+      }
+      await sleep(3000)
+      if (new Set(chain(w).map(prevOf)).size < chain(w).length && !fork) forked++
+      await w.ctx.close()
+    }
+    log(`   ${rounds} rounds, ${forked} forked, ${asked} tabs were asked which to keep`)
+    ok('storage full and room again: there were rounds', rounds > 0)
+    ok('storage full and room again: no fork on the relay', forked === 0, `${forked}`)
+    ok('storage full and room again: no tab says the chain may have forked', warned === 0, `${warned} did`)
+    ok('storage full and room again: a tab that is not asked moves on', stuck === 0, `${stuck} did not`)
   },
   async fullsame() {
     let rounds = 0, forked = 0

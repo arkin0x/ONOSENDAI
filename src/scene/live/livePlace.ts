@@ -1,0 +1,79 @@
+/**
+ * livePlace.ts - where the body a LiveViewer describes stands in the scene:
+ * its gibsons and its turn put into render cells and render axes, for the
+ * zoom and the view of the moment. Kept out of OtherAvatar so that file
+ * carries one short branch.
+ *
+ * Nothing is made per frame: the bigint arithmetic is done again only when
+ * the origin, the avatar's chain position or the zoom has changed.
+ */
+
+import { Matrix4, Quaternion, Vector3, type Object3D } from 'three'
+import { yawOnly } from '../../lib/avatarEye'
+import type { FaceMode } from '../../lib/facing'
+import type { Drawn } from '../../lib/live/viewer'
+import { frontOf, topOf, type Quat, type Vec3 } from '../../lib/live/turn'
+import { CONTINUOUS_SCALE_MIN, alignTo, renderDirection, type Position, type ViewAxes } from '../../lib/space'
+
+const basis = new Matrix4()
+const right = new Vector3(), top = new Vector3(), back = new Vector3()
+const front3: Vec3 = [0, 0, 1], top3: Vec3 = [0, 1, 0]
+
+let seenAxes: ViewAxes | null = null
+let dirX: [number, number, number] = [1, 0, 0], dirY: [number, number, number] = [0, 1, 0], dirZ: [number, number, number] = [0, 0, -1]
+/** Where each Cyberspace axis points on screen, for this view. */
+function lookUp(axes: ViewAxes): void {
+  if (axes === seenAxes) return
+  seenAxes = axes
+  dirX = renderDirection(axes, 'x'); dirY = renderDirection(axes, 'y'); dirZ = renderDirection(axes, 'z')
+}
+
+/** A Cyberspace vector in render axes. */
+export function toRenderVector(x: number, y: number, z: number, axes: ViewAxes, out: Vector3): Vector3 {
+  lookUp(axes)
+  return out.set(x * dirX[0] + y * dirY[0] + z * dirZ[0], x * dirX[1] + y * dirY[1] + z * dirZ[1], x * dirX[2] + y * dirY[2] + z * dirZ[2])
+}
+
+/** The turn of a live body as an object's own, its front render -Z and its top +Y (lib/facing.ts). `upright` turns only about your view's up. */
+export function liveTurn(turn: Quat, axes: ViewAxes, face: FaceMode, out: Quaternion): Quaternion {
+  frontOf(turn, front3); topOf(turn, top3)
+  toRenderVector(-front3[0], -front3[1], -front3[2], axes, back)
+  toRenderVector(top3[0], top3[1], top3[2], axes, top)
+  right.crossVectors(top, back)
+  out.setFromRotationMatrix(basis.makeBasis(right, top, back))
+  return face === 'upright' ? yawOnly(out, out) : out
+}
+
+/** One avatar's place, remembering what its bigints came to. */
+export class LivePlace {
+  private origin: Position | null = null
+  private position: Position | null = null
+  private scaleExp = -1
+  private dx = 0
+  private dy = 0
+  private dz = 0
+
+  /**
+   * Put `g` where `live` stands. `center` is where the chain position's cell
+   * is drawn (space.ts placeCentre), `lift` what is drawn's own height over
+   * its feet, and `drop` how far under the cell's centre the chain rests it
+   * (useRestDrop), which counts only as far as the chain is what is drawn.
+   */
+  put(g: Object3D, live: Drawn, at: { center: readonly [number, number, number]; position: Position; scaleExp: number; axes: ViewAxes; lift: number; drop: number }): void {
+    const { center, position, scaleExp, axes } = at
+    if (live.origin !== this.origin || position !== this.position || scaleExp !== this.scaleExp) {
+      this.origin = live.origin; this.position = position; this.scaleExp = scaleExp
+      // The middle of the cell the chain position is drawn in; its own point where places are not snapped to cells.
+      const snapped = scaleExp < CONTINUOUS_SCALE_MIN
+      const half = snapped ? 2 ** scaleExp / 2 : 0
+      const cell = (v: bigint): bigint => (snapped ? alignTo(v, scaleExp) : v)
+      this.dx = Number(live.origin.x - cell(position.x)) - half
+      this.dy = Number(live.origin.y - cell(position.y)) - half
+      this.dz = Number(live.origin.z - cell(position.z)) - half
+    }
+    const step = 2 ** scaleExp
+    const rest = scaleExp === 0 ? (0.5 - at.drop) * (1 - live.live) : 0
+    toRenderVector((live.x + this.dx) / step, (live.y + this.dy) / step + at.lift + rest, (live.z + this.dz) / step, axes, top)
+    g.position.set(center[0] + top.x, center[1] + top.y, center[2] + top.z)
+  }
+}

@@ -4,11 +4,12 @@
  * in the air and against a wall, and a town of ten gateways with what it costs. LOCAL, a throwaway key; every socket is
  * answered here and every other host blocked, so nothing reaches a relay.
  *
- *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls, IDS=64,69, SLOW=4 the phone size on a processor slowed that much)
+ *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls,speed, IDS=64,69, SLOW=4 the phone size on a processor slowed that much, KEY=a the same throwaway key and so the same place every run)
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 
 const BASE = process.argv[2] ?? 'http://localhost:5341', OUT = process.argv[3] ?? 'materials-look', TAG = process.argv[4] ?? 'look'
 mkdirSync(OUT, { recursive: true })
@@ -81,7 +82,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   page.setDefaultTimeout(120_000)
   page.on('pageerror', (e) => console.log(`${s} page error: ${e.message}`))
   page.on('console', (m) => { if (m.type() === 'error' && /shader|program|webgl|worker/i.test(m.text())) console.log(`${s} console: ${m.text().slice(0, 900)}`) })
-  const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
+  const sk = process.env.KEY ? new Uint8Array(createHash('sha256').update(`materials-look ${process.env.KEY}`).digest()) : generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   /** The scene alone, or with the app's own panels and buttons over it (`hud`). */
   const shot = async (name, hud = false) => {
@@ -115,6 +116,8 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = yaw; ti.pitch = pitch
   }, { put, far, down, side, yaw, pitch })
   const hold = (id) => page.evaluate(async (id) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; if (!t.getState().inventory.hotbar.includes(id)) t.getState().assignSlot(id, 8); t.getState().selectSlot(t.getState().inventory.hotbar.indexOf(id)) }, id)
+  /** Nothing crafted in the hand, so no piece stands in the view waiting to be placed. */
+  const free = () => page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, bar = t.getState().inventory.hotbar; t.getState().selectSlot(Math.max(0, bar.findIndex((id) => !(id >= 64 && id <= 70)))) })
   /** The craft meshes shown, their triangles, and the renderer's own counts for the last frame. */
   const costs = () => page.evaluate(async () => {
     let triangles = 0, corners = 0, meshes = 0
@@ -129,9 +132,15 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await stand(GATE, { far: 5, down: 1, pitch: 0.1 }); await page.waitForTimeout(6000); await shot('gate-close')
   }
   if (does('board')) for (const id of IDS) { await stand(board(id), { far: 8, down: 3, side: 4, pitch: -0.25 }); await page.waitForTimeout(4500); await shot(`board-${NAMES[id]}`) }
-  if (does('hand')) { await stand(GATE, { far: 13 }); await page.waitForTimeout(5000); for (const id of IDS) { await hold(id); await page.waitForTimeout(2500); await shot(`hand-${NAMES[id]}`, true) } }
-  /** The middle frame time of 11, in ms. */
-  const frameMs = () => page.evaluate(() => new Promise((done) => { const t = []; let was = performance.now(); const f = (now) => { t.push(now - was); was = now; if (t.length < 14) requestAnimationFrame(f); else done(Math.round(t.slice(3).sort((a, b) => a - b)[5] * 10) / 10) }; requestAnimationFrame(f) }))
+  if (does('hand')) { await stand(GATE, { far: 13 }); await page.waitForTimeout(5000); for (const id of IDS) { await hold(id); await page.waitForTimeout(2500); await shot(`hand-${NAMES[id]}`, true); await shot(`hand-bare-${NAMES[id]}`) } await free() }
+  /** What drawing the scene once costs, in ms: drawn 12 times over by hand and waited for each time, the middle of the last 9. No graphics chip here, so only two of these against each other mean anything. */
+  const frameMs = () => page.evaluate(() => {
+    const st = window.__scene.__r3f.root.getState(), gl = st.gl, c = gl.getContext(), px = new Uint8Array(4), t = []
+    for (let i = 0; i < 12; i++) { const a = performance.now(); gl.setRenderTarget(null); gl.render(st.scene, st.camera); c.readPixels(0, 0, 1, 1, c.RGBA, c.UNSIGNED_BYTE, px); t.push(performance.now() - a) }
+    return Math.round(t.slice(3).sort((a, b) => a - b)[4] * 10) / 10
+  })
+  /** A fixed sum, timed: what this machine's processor is worth just now, to set the build times against. */
+  const yardMs = () => page.evaluate(() => { const t = []; for (let k = 0; k < 7; k++) { const a = performance.now(); let x = 0; for (let i = 1; i < 3e6; i++) x += Math.sqrt(i) * Math.sin(i); t.push(performance.now() - a); if (x === 7) t.push(0) } return Math.round(t.sort((a, b) => a - b)[3] * 10) / 10 })
   /** How long the builder takes over a chunk holding `put` (cells from 0), the middle of 7 runs, in ms; and the corners it made. */
   const buildMs = (put) => page.evaluate(async (put) => {
     const { buildCraft } = await import('/src/lib/materials/craft/build.ts'), { fieldOf } = await import('/src/lib/materials/craft/cells.ts'), { clearTable } = await import('/src/lib/terrain/blocks.ts')
@@ -153,6 +162,25 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(9000); await shot(`wall32-${NAMES[id]}`)
     console.log(s, 'wall32', NAMES[id], JSON.stringify(await costs()), 'frame ms', await frameMs(), 'build', JSON.stringify(await buildMs(cells((box) => box(0, 0, 8, 31, 31, 8, id)))))
   }
+  if (only?.includes('speed')) {
+    // Each material's 32 by 32 wall and the hall, drawn and built, beside the same cells in stone and a fixed sum on the same machine.
+    const line = async (name, put, at, chunk) => {
+      await stand(put, at); await page.waitForTimeout(9000); const f = await frameMs()
+      await stand(put.map(([x, y, z, v]) => [x, y, z, v >= 64 && v <= 70 ? 1 : v]), at); await page.waitForTimeout(7000); const f0 = await frameMs()
+      console.log(s, 'speed', name, JSON.stringify({ frame: f, stone: f0, build: await buildMs(chunk), yard: await yardMs() }))
+    }
+    for (const id of IDS) await line(NAMES[id], wall32(id), { far: 26, down: 14 }, cells((box) => box(0, 0, 8, 31, 31, 8, id)))
+    await line('hall', HALL, { far: 15, down: 4, side: 1, pitch: -0.12 }, HALL.map(([x, y, z, v]) => [x + 12, y, z + 8, v]))
+    // The most anybody would build in one view: a 32 by 32 wall of Thrusters with 64 loose Coils before it. Less the Thruster wall's own line above, what the Coils cost.
+    const coils = cells((box) => { for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) box(2 * i - 8, 1, 2 * j + 2, 2 * i - 8, 1, 2 * j + 2, 68) })
+    await line('thrusters-and-64-coils', [...wall32(69), ...coils], { far: 26, down: 14 }, [...cells((box) => box(0, 0, 8, 31, 31, 8, 69)), ...coils.map(([x, y, z, v]) => [x + 8, 0, z + 9, v])])
+    await line('64-coils', coils, { far: 26, down: 14 }, coils.map(([x, y, z, v]) => [x + 8, 0, z + 9, v]))
+    await shot('speed-coils')
+  }
+  if (does('dusk')) for (const far of [4, 12, 30, 60]) {
+    // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.
+    await stand(cells((box) => { box(0, 1, 0, 0, 1, 0, 66); box(3, 1, 0, 3, 1, 0, 66) }), { far, down: 2 + Math.round(far / 6), side: 1, pitch: -0.3 }); await page.waitForTimeout(5000); await shot(`dusk-${far}`)
+  }
   if (does('ghost')) {
     // In the air, then in a gap in a wall of its own: the shape it would take there.
     for (const id of IDS.filter((i) => i !== 70 && i !== 65)) {
@@ -161,6 +189,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
       await stand(cells((box) => { box(-2, 1, 0, 2, 3, 0, id); box(0, 3, 0, 0, 3, 0, 0) }), { far: 3, down: 3, pitch: 0 }); await page.waitForTimeout(3500); await shot(`ghost-join-${NAMES[id]}`)
     }
   }
+  await free()
   if (does('limits')) {
     // A ship's hangar of over 4,000 pieces keeps every shape; a mass of Struts through and through is past one chunk's limit.
     const hangar = await page.evaluate(async () => [...(await import('/src/lib/materials/craft/__tests__/builds.ts')).HANGAR].map(([k, v]) => [...k.split(',').map(Number), v]))

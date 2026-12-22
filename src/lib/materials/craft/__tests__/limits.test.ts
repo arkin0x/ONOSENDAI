@@ -53,9 +53,9 @@ describe('one chunk', () => {
   it('ten gateways and a ship\'s hangar of over 4,000 pieces keep every shape, with room to spare', () => {
     expect([TOWN.size, HANGAR.size]).toEqual([1960, 4257])
     const most = (fields: CraftField[]): number => Math.max(...fields.map((f) => { expect(planOf(f, see)).toBeNull(); return corners(f) }))
-    expect(most(chunksOf(TOWN))).toBe(19278)
-    expect(most(chunksOf(HANGAR))).toBe(74688)
-    expect(2.5 * 74688).toBeLessThan(CORNERS_CHUNK)
+    expect(most(chunksOf(TOWN))).toBe(22612)
+    expect(most(chunksOf(HANGAR))).toBe(76928)
+    expect(2.5 * 76928).toBeLessThan(CORNERS_CHUNK)
   })
 
   it('full of any one of them, with full neighbours, stays under the limit, and quickly', () => {

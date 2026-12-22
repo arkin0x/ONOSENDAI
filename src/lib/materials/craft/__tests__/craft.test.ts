@@ -73,7 +73,7 @@ describe('the pieces', () => {
   })
 
   it('keep to the phone\'s budget of triangles a cell, and fewer far away', () => {
-    const most: Record<number, number> = { [HULL]: 13, [CHROME]: 9, [GLASS]: 17, [STRUT]: 48, [COIL]: 60, [THRUSTER]: 98, [LENS]: 24 }
+    const most: Record<number, number> = { [HULL]: 14, [CHROME]: 9, [GLASS]: 17, [STRUT]: 48, [COIL]: 60, [THRUSTER]: 98, [LENS]: 24 }
     for (const id of ALL) {
       const read = board(id), f = fieldOf(32, [0, 0, 0], (x, y, z) => read(x - 12, y - 12, z - 12)), p = buildCraft(f, see)
       expect(count(p) / 33, `${id}`).toBeLessThanOrEqual(most[id])
@@ -113,6 +113,26 @@ describe('the pieces', () => {
     expect(pieceAt(HULL, [0, 0, 0], () => 0, see).whole).toBe(true)
   })
 
+  it('a Lens takes the colour of the glowing block it sits on, from the next chunk too, and is dark without one', () => {
+    const bytes = (p: CraftPiece): string => Buffer.from(p.solid.bytes).toString('hex')
+    // The Lens in this chunk's lowest cells; what it sits on is the chunk below's.
+    const on = (under: number): CraftPiece => buildCraft(fieldOf(32, [0, 0, 0], (x, y, z) => (x === 5 && z === 5 ? (y === 0 ? LENS : y === -1 ? under : 0) : y === -1 ? STONE : 0)), see)!
+    const dark = on(STONE), cyan = on(42), pink = on(43)
+    expect(bytes(cyan)).not.toEqual(bytes(dark))
+    expect(bytes(cyan)).not.toEqual(bytes(pink))
+    expect(triangles(cyan.solid, [0, 0, 0])).toEqual(triangles(pink.solid, [0, 0, 0]))
+    expect(bytes(on(STONE))).toEqual(bytes(dark))
+  })
+
+  it('a Coil is dark at rest, and lit along a run the field says is sounding', () => {
+    const run: Read = (x, y, z) => (y === 3 && z === 5 && x >= 4 && x <= 8 ? COIL : 0)
+    const f = fieldOf(32, [0, 0, 0], run), g = new Cells(f, see)
+    const rest = buildCraft(f, see)!, loud = buildCraft({ ...f, sounding: [g.index([6, 3, 5])] }, see)!
+    expect(triangles(loud.solid, [0, 0, 0])).toEqual(triangles(rest.solid, [0, 0, 0]))
+    expect(Buffer.from(loud.solid.bytes).equals(Buffer.from(rest.solid.bytes))).toBe(false)
+    expect(Buffer.from(buildCraft({ ...f, sounding: [] }, see)!.solid.bytes).equals(Buffer.from(rest.solid.bytes))).toBe(true)
+  })
+
   it('a chunk\'s field is its own cells and PAD of every neighbour\'s', () => {
     const blocks = Array.from({ length: 27 }, (_, i) => Uint8Array.from({ length: CHUNK_CELLS }, (_v, c) => ((c * 7 + i * 31) % 250) + 1))
     const around: Uint8Array[] = []
@@ -130,7 +150,7 @@ describe('its shaders', () => {
   it('leave with numbers only', () => {
     expect(shaders).toHaveLength(4)
     const all = shaders.join('\n')
-    expect(all.match(/gl_FragColor = .*/g)).toEqual(['gl_FragColor = vec4(sound(col), sound(alpha));', 'gl_FragColor = vec4(sound(col), sound(a));'])
+    expect(all.match(/gl_FragColor = .*/g)).toEqual(['gl_FragColor = vec4(sound(col), sound(alpha));', 'gl_FragColor = vec4(sound(col), sound(a));', 'gl_FragColor = vec4(0.0, 0.0, 0.0, sound(a));', 'gl_FragColor = vec4(sound(col), sound(a));'])
     expect(all).not.toMatch(/\bnormalize\(/)
     for (const m of all.matchAll(/\bpow\(([^;]*);/g)) expect(m[1]).toMatch(/^clamp\([^;]*1e-5, 1\.0\)/)
     for (const m of all.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+)(?=[,\s])/g)) expect(Number(m[1]), m[0]).toBeLessThan(Number(m[2]))

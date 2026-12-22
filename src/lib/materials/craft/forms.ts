@@ -56,10 +56,35 @@ const shine = (s: number, rough = 0.06): Mat => ({ ...BLACK, c: mul(BLACK.c, s),
 const hot = (e: number, white = 0): Mat => ({ c: [FIRE[0], FIRE[1] + 0.3 * white, FIRE[2] + 0.28 * white], rough: 0.5, emit: Math.min(e, 1.55) })
 const RIM: Mat = { ...STEEL, rough: 0.12 }
 
+// ---- A shape worked out once and stamped wherever it stands: the same corners in the same order, only moved. ----
+
+type Stamp = (k: Kit, f: Frame) => void
+type Mats = Mat | ((ring: number, side: number) => Mat)
+const HOME: Frame = { o: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] }
+const STAMPS = new Map<string, Stamp[]>()
+/** Draws what `make` draws in the frame `f`, from the list kept under `key` (made on first use, at the frame HOME). */
+function stamp(key: string, k: Kit, f: Frame, make: (k: Kit, f: Frame) => void): void {
+  let list = STAMPS.get(key)
+  if (!list) {
+    const made: Stamp[] = []
+    const at = (g: Frame, p: V[]): V[] => p.map((q) => W(g, q))
+    make({
+      tri: (a: V, b: V, c: V, m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.tri(W(g, a), W(g, b), W(g, c), m, uv)) },
+      quad: (a: V, b: V, c: V, d: V, m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.quad(W(g, a), W(g, b), W(g, c), W(g, d), m, uv)) },
+      fan: (q: V[], m: Mat, uv?: [number, number][]) => { made.push((kk, g) => kk.fan(at(g, q), m, uv)) },
+      loft: (rings: V[][], m: Mats, capA?: V | null, capB?: V | null, closed = true) => { made.push((kk, g) => kk.loft(rings.map((r) => at(g, r)), m, capA ? W(g, capA) : capA, capB ? W(g, capB) : capB, closed)) },
+    } as unknown as Kit, HOME)
+    if (STAMPS.size > 600) STAMPS.clear()
+    STAMPS.set(key, list = made)
+  }
+  for (const draw of list) draw(k, f)
+}
+
 // ---- Coil alone: a spool. The frame's y is its axis, the cell from 0 to 1. ----
 
 /** Two sleeves of winding between two flanges, round a core that shows lit in the gap between them and at its tip. */
-export function coilSpool(k: Kit, f: Frame, tc: V, emit: number, u0: number): void {
+export function coilSpool(k: Kit, f: Frame, tc: V, emit: number, u0: number): void { stamp(`coil ${tc} ${emit} ${u0}`, k, f, (kk, g) => spool(kk, g, tc, emit, u0)) }
+function spool(k: Kit, f: Frame, tc: V, emit: number, u0: number): void {
   const N = 10, Rw = 0.3, Rf = 0.41, Rc = 0.13
   const wind: Mat = { c: mul(STEEL.c, 0.72), rough: 0.16, mode: WINDING }, dark = shine(0.4, 0.1), lit = light(tc, emit)
   const sleeve = (ya: number, yb: number): void => {
@@ -85,7 +110,8 @@ export function coilSpool(k: Kit, f: Frame, tc: V, emit: number, u0: number): vo
 // ---- Hullplate alone: pressed armour. The frame's y stands out of what it lies on, from 0. ----
 
 /** Three layers pressed into one thick plate: umber slate under, a line of bright Ferrovein, black armour over, its edge cut to a broad bevel. Two corners are cut off on a slant, as the wall's panels are. */
-export function hullAlone(k: Kit, f: Frame, seed: number): void {
+export function hullAlone(k: Kit, f: Frame, seed: number): void { stamp(`hull ${seed}`, k, f, (kk, g) => ingot(kk, g, seed)) }
+function ingot(k: Kit, f: Frame, seed: number): void {
   const h = 0.46, c = 0.26, plan: [number, number][] = [[h, -h + c], [h, h], [-h + c, h], [-h, h - c], [-h, -h], [h - c, -h]]
   const loc = (inset: number): [number, number][] => plan.map(([x, z]) => { const l = Math.hypot(x, z); return [x - (x / l) * inset * 1.25, z - (z / l) * inset * 1.25] })
   const ring = (y: number, inset: number): V[] => loc(inset).map(([x, z]) => W(f, [x, y, z]))
@@ -107,7 +133,8 @@ export function hullAlone(k: Kit, f: Frame, seed: number): void {
 export const Y1 = 0.04, SKIRT_HOLE = 0.27
 
 /** One four-sided skirt out of the housing: straight where it leaves the plate, then flaring to a thin wide lip; the throat deep inside. */
-export function thrusterSkirt(k: Kit, f: Frame): void {
+export function thrusterSkirt(k: Kit, f: Frame): void { stamp('skirt', k, f, (kk, g) => skirt(kk, g)) }
+function skirt(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
   const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }

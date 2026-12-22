@@ -4,7 +4,7 @@
  * in the air and against a wall, and a town of ten gateways with what it costs. LOCAL, a throwaway key; every socket is
  * answered here and every other host blocked, so nothing reaches a relay.
  *
- *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls,speed, IDS=64,69, SLOW=4 the phone size on a processor slowed that much, KEY=a the same throwaway key and so the same place every run)
+ *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls,farline,dusk,speed,probe, IDS=64,69, SLOW=4 the phone size on a processor slowed that much, KEY=a the same throwaway key and so the same place every run)
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -184,11 +184,20 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
       const st = window.__scene.__r3f.root.getState(), out = []
       for (const [x, y] of [[-0.257, -0.656], [-0.2, -0.5], [-0.62, -0.9], [0.3, 0.2], [0, 0]]) {
         st.raycaster.setFromCamera({ x, y }, st.camera)
-        const hits = st.raycaster.intersectObjects(st.scene.children, true).filter((h) => { let v = h.object; while (v && v.visible) v = v.parent; return !v }).slice(0, 3)
-        out.push({ at: [x, y], hits: hits.map((h) => { const names = []; for (let v = h.object; v; v = v.parent) names.push(v.name || v.type); return { far: Math.round(h.distance * 100) / 100, type: h.object.type, chain: names.slice(0, 5).join('<'), data: Object.keys(h.object.userData ?? {}).join(','), material: h.object.material?.type, tris: h.object.geometry?.index ? h.object.geometry.index.count / 3 : null, order: h.object.renderOrder } }) })
+        const hits = st.raycaster.intersectObjects(st.scene.children, true).filter((h) => { if (!h.object.isMesh) return false; let v = h.object; while (v && v.visible) v = v.parent; return !v }).slice(0, 4)
+        out.push({ at: [x, y], hits: hits.map((h) => { const names = []; for (let v = h.object; v; v = v.parent) names.push(v.name || v.type); return { far: Math.round(h.distance * 100) / 100, type: h.object.type, chain: names.slice(0, 5).join('<'), data: Object.keys(h.object.userData ?? {}).join(','), material: h.object.material?.type, see: h.object.material?.transparent, depth: h.object.material?.depthTest, opacity: h.object.material?.uniforms?.opacity?.value ?? h.object.material?.opacity, size: (() => { h.object.geometry.computeBoundingBox(); const b = h.object.geometry.boundingBox; return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => Math.round(v * 100) / 100) })(), tris: h.object.geometry?.index ? h.object.geometry.index.count / 3 : null, order: h.object.renderOrder } }) })
       }
       return out
     })))
+  }
+  if (does('farline')) {
+    // Past the far line Thrusters, Lens panes and loose Coils are drawn simpler. The same pieces just inside it, just outside it, the moment the line is crossed, and back inside: the corners drawn say which look each picture shows.
+    const scene = cells((box) => { box(-7, 1, 0, -4, 1, 0, 69); box(-7, 2, 0, -6, 3, 0, 69); box(-1, 1, 0, 2, 3, 0, 70); box(-1, 1, -1, 2, 3, -1, 42); box(5, 1, 0, 5, 1, 0, 68); box(7, 1, 0, 7, 1, 0, 68); box(9, 1, 0, 10, 2, 0, 68) })
+    const at = (far) => ({ far, down: 4, pitch: -0.06 })
+    await stand(scene, at(37)); await page.waitForTimeout(9000); await shot('farline-1-inside-37'); console.log(s, 'farline inside 37', JSON.stringify(await costs()))
+    await stand(scene, at(43)); await page.waitForTimeout(400); await shot('farline-2-crossing-43'); console.log(s, 'farline crossing 43', JSON.stringify(await costs()))
+    await page.waitForTimeout(9000); await shot('farline-3-outside-43'); console.log(s, 'farline outside 43', JSON.stringify(await costs()))
+    await stand(scene, at(37)); await page.waitForTimeout(9000); await shot('farline-4-back-37'); console.log(s, 'farline back 37', JSON.stringify(await costs()))
   }
   if (does('dusk')) for (const far of [6, 12, 24, 36]) {
     // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.

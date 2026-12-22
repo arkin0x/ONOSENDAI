@@ -27,7 +27,8 @@
  * toward MAX_WATCHED.
  *
  * SEEN. A sprite is seen when it was drawn on your screen, bright enough to notice and with nothing in front of it, for
- * a moment (scene/sprites/spriteNotice.ts), or you tapped it or opened its card. Its first time is kept, for good.
+ * a moment (scene/sprites/spriteNotice.ts), or you clicked or tapped a light of it, or you WATCH it. Its first time is
+ * kept, for good.
  * A codex record, never a game verdict: the chain's own sightings (DECK-0011 §8.2) are not read here.
  *
  * TRAVEL. How far each watched sprite has gone since its mark, and its trail, are worked out here in idle time, once a
@@ -55,6 +56,7 @@ import {
   NO_SPRITES, gibsonsOf, isMissing, measure, mergeRecords, newMark, pathNow, readSprites, trailOf, withMark, withSeen, withWatch, withoutWatch, writeSprites,
   type PathCtx, type PathNow, type SpriteRecord, type Trail,
 } from '../lib/sprites/watch'
+import { useSpriteOffer } from '../hud/spriteOffer'
 import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
 
@@ -169,7 +171,7 @@ export function unwatchSprite(id: string): void {
   publish()
 }
 
-/** These sprites were seen now (a tap, a card opened, the scene's own). */
+/** These sprites were seen now (a click or a tap on one, the scene's own). */
 export function noteSpritesSeen(ids: readonly string[], at: number = Math.floor(Date.now() / 1000)): void {
   if (ids.length === 0) return
   const have = useSpriteWatch.getState()
@@ -517,6 +519,8 @@ export function startSpriteWatch(): void {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('storage', (e: StorageEvent) => { if (e.key === SPRITES_PREFIX + me() || e.key === OLD_SPRITES_PREFIX + me()) loadSprites() })
   }
+  // A sprite is only ever offered by a click or a tap on a light of it the last frame drew (scene/Sprites.tsx).
+  useSpriteOffer.subscribe((s, p) => { if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id]) })
   loadSprites()
 }
 

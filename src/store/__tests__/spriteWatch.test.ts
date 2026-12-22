@@ -34,9 +34,10 @@ import { MAX_WATCHED, measure, newMark, pathNow, readSprites, writeSprites, type
 import type { SpriteBlocks } from '../../lib/sprites/engine'
 import { useTerrain } from '../useTerrain'
 import { fixtureBlocks, hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
+import { clearSpriteOffer, offerSprite } from '../../hud/spriteOffer'
 import { useCyberspace } from '../useCyberspace'
 import {
-  NOT_KEPT, OLD_SPRITES_PREFIX, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesFor, stepSpriteTravel,
+  NOT_KEPT, OLD_SPRITES_PREFIX, PASS_MS, PASS_TURNS, SPRITES_PREFIX, firstSpriteTravel, idleBudget, lastSpritePass, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, setSpriteWatchBlocks, showSpriteTravel, spriteTrails, spritesFor, startSpriteWatch, stepSpriteTravel,
   unseenSprite, unwatchSprite, useSpriteTravel, useSpriteWatch, wantSpriteTrails, watchSprite,
 } from '../spriteWatch'
 
@@ -145,7 +146,7 @@ describe('the record from before travellers (`onosendai:sprites:`)', () => {
 })
 
 describe('seen', () => {
-  it('a card opened or a tap marks it, with its first time kept', () => {
+  it('a sprite seen is marked, with its first time kept', () => {
     noteSpritesSeen([idOf(4)], 500)
     noteSpritesSeen([idOf(4)], 900)
     expect(spritesFor(ME).seen[idOf(4)]).toBe(500)
@@ -459,5 +460,16 @@ describe('nothing found is dropped', () => {
     const now = readSprites(localStorage.getItem(SPRITES_PREFIX + ME))
     expect(now.seen[idOf(4)]).toBe(500)
     expect(Object.keys(now.watched)).toEqual([idOf(0)])
+  })
+})
+
+// Last: the page's listeners stay on from here.
+describe('the page started', () => {
+  it('a click or a tap on one, which offers it, marks it', () => {
+    startSpriteWatch()
+    offerSprite({ id: idOf(4), family: 'drifter', side: 'pale', hardness: 1, hue: 0 })
+    expect(spritesFor(ME).seen[idOf(4)]).toBeDefined()
+    clearSpriteOffer()
+    expect(Object.keys(spritesFor(ME).seen)).toEqual([idOf(4)])
   })
 })

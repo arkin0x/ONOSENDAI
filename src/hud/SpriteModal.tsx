@@ -44,7 +44,7 @@ import { spriteClassName, spriteFamilyName, spriteGroundName } from '../lib/spri
 import { goneSprite, type GoneSprite } from '../lib/sprites/gone'
 import { roomToWatch, type WatchMark } from '../lib/sprites/watch'
 import { dateWords } from './MiningPanel'
-import { firstSpriteTravel, noteSpritesSeen, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
+import { firstSpriteTravel, showSpriteTravel, unwatchSprite, useSpriteTravel, useSpriteWatch, watchSprite, type SpriteTravel } from '../store/spriteWatch'
 import { useCyberspace } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { CopyValue } from './ui/CopyValue'
@@ -298,9 +298,8 @@ function SpriteCard({ id }: { id: string }): JSX.Element | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const detail = useMemo(() => spriteDetailNow(id, { position, plane }), [id, position.x, position.y, position.z, plane, tick])
   useEscape('modal', true, closeSpriteCard)
-  // A card opened is a sprite seen; and while it is open a watched sprite's travel is kept fresh.
-  useEffect(() => { noteSpritesSeen([id]) }, [id])
-  // Its own sprite's distance is worked out first.
+  // While it is open a watched sprite's travel is kept fresh, its own sprite's distance worked out first. The card
+  // marks nothing as seen: the click on the light did (store/spriteWatch.ts), or the list it was opened from had it.
   useEffect(() => showSpriteTravel(), [])
   useEffect(() => { firstSpriteTravel('card', [id]); return () => firstSpriteTravel('card', []) }, [id])
   const me = useCyberspace((s) => s.identity.pubkey)

@@ -23,6 +23,7 @@ const toClip = new Matrix4()
 
 /** Whether the page has anything over the scene at (u, v) of its canvas. */
 function covered(canvas: HTMLCanvasElement, u: number, v: number): boolean {
+  if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return false
   const r = canvas.getBoundingClientRect()
   return !isSceneTarget(document.elementFromPoint(r.left + u * r.width, r.top + v * r.height))
 }

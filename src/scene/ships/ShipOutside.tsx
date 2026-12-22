@@ -10,6 +10,7 @@ import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { shipFlight } from '../../lib/ships/flight'
 import { shipOutside } from '../../lib/ships/outside'
+import { reflectedShip } from '../../lib/ships/reflected'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { followCam } from '../followCam'
 
@@ -28,13 +29,14 @@ const nose = new Quaternion()
 
 /**
  * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
- * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship, since it
- * is made in the middle of a flight, as a room with a well is entered.
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship, made as
+ * you sat down and kept (lib/ships/reflected.ts).
  */
 export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
-  const made = useMemo(() => look?.build(fromSeat) ?? null, [look, fromSeat])
+  const made = useMemo(() => (fromSeat ? null : look?.build() ?? null), [look, fromSeat])
   useEffect(() => () => made?.dispose(), [made])
+  const hull = fromSeat ? reflectedShip(id) : made?.object ?? null
   const glow = useMemo(() => {
     const g = new SphereGeometry(0.5, 14, 10)
     const core = new MeshBasicMaterial({ color: '#ffd9a0', transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
@@ -66,11 +68,11 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
     const w = look.engine.size * (0.45 + 0.35 * p)
     glow.group.scale.set(w, w, w * (1 + 2.2 * p + 1.6 * shipFlight.burn))
   })
-  if (!look || !made) return null
+  if (!look || !hull) return null
   return (
     <group position={[0, eye, 0]}>
       <group ref={group} name="ship-outside" scale={look.scale}>
-        <primitive object={made.object} />
+        <primitive object={hull} />
         <primitive object={glow.group} position={look.engine.at as unknown as [number, number, number]} />
       </group>
     </group>

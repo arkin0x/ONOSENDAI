@@ -22,14 +22,57 @@ import { noCallout } from '../hooks/useRepeatable'
 
 const W = 122
 /** The afterburner's cell, then the top step: y of each centre in the lever's box. */
-const BURN_Y = 24
-const TOP_Y = 58
+const FULL_BURN_Y = 24
+const FULL_TOP_Y = 58
 /** The handle's sideways travel at a full side push, CSS px. */
 const SIDE_PX = 20
 
+/** The lever's measures: the afterburner's cell and the top step (y of each centre), the room under the lowest step, and the steps' spacing. */
+export interface LeverFit { burnY: number; topY: number; foot: number; gap: number }
+const FULL: LeverFit = { burnY: FULL_BURN_Y, topY: FULL_TOP_Y, foot: 40, gap: DETENT_PX }
+/** As short as it gets: the steps close together, the handle (the thumb's size) as it is. */
+const SHORT: LeverFit = { burnY: 20, topY: 48, foot: 34, gap: 12 }
+const high = (n: number, f: LeverFit): number => f.topY + (n - 1) * f.gap + f.foot
+
 /** The lever's height for a kind with `n` steps (stationary included). */
-export const heightFor = (n: number): number => TOP_Y + (n - 1) * DETENT_PX + 40
-const stepY = (step: number, n: number): number => TOP_Y + (n - 1 - step) * DETENT_PX
+export const heightFor = (n: number): number => high(n, FULL)
+
+/** Under this many px of window height (a phone on its side) the lever makes room for the chips over it. */
+export const SIDEWAYS_UNDER = 480
+/** Kept clear between the lowest chip and the lever's top, px. */
+const CLEAR = 4
+
+/**
+ * The lever for `room` px of height: as it always is where it fits, otherwise shorter by just what is missing, every
+ * measure by the same share, and never shorter than SHORT. The thumb's travel a step (DETENT_PX) is not changed.
+ */
+export function leverFit(n: number, room: number): LeverFit {
+  const full = high(n, FULL), least = high(n, SHORT)
+  if (!(room < full)) return FULL
+  const t = Math.min(1, (full - room) / (full - least))
+  const mix = (a: number, b: number): number => a + (b - a) * t
+  return { burnY: mix(FULL.burnY, SHORT.burnY), topY: mix(FULL.topY, SHORT.topY), foot: mix(FULL.foot, SHORT.foot), gap: mix(FULL.gap, SHORT.gap) }
+}
+
+/**
+ * The chips at the top left that the lever must not lie on: the status row, and the notice line's first row (its one
+ * notice and the "+N" beside it). Not the opened "+N" list: that is a panel laid over what is under the line so that
+ * nothing moves as it opens (hud/NoticeLine.tsx), and the lever does not move for it either.
+ */
+const CHIPS = '.statusrow, .hudnotices__first'
+
+/** How much height the lever has under the lowest chip over it, or Infinity when no chip is over it or the window is tall. */
+function roomUnderChips(el: HTMLElement): number {
+  if (typeof window === 'undefined' || window.innerHeight >= SIDEWAYS_UNDER) return Infinity
+  const me = el.getBoundingClientRect()
+  let lowest = -Infinity
+  for (const c of document.querySelectorAll(CHIPS)) {
+    const r = c.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0 || r.right <= me.left + 14 || r.left >= me.right - 14 || r.top >= me.bottom) continue
+    lowest = Math.max(lowest, r.bottom)
+  }
+  return lowest === -Infinity ? Infinity : me.bottom - lowest - CLEAR
+}
 
 export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {
   const kind = useShip((s) => s.seated)
@@ -39,6 +82,18 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // An empty tank: no step is lit, in the gauge's red; the handle stays on the step asked for, which fuel picks up again.
   const empty = useShip((s) => s.empty)
   const [side, setSide] = useState(0)
+  // A phone on its side: the chips at the top left come and go, so the room under them is looked at now and then.
+  const box = useRef<HTMLDivElement>(null)
+  const [room, setRoom] = useState(Infinity)
+  const on = !!kind && finger
+  useEffect(() => {
+    if (!on) return
+    const look = (): void => { const el = box.current; if (el) setRoom(Math.round(roomUnderChips(el))) }
+    look()
+    const t = setInterval(look, 400)
+    window.addEventListener('resize', look)
+    return () => { clearInterval(t); window.removeEventListener('resize', look) }
+  }, [on])
   const drag = useRef<{ id: number; x: number; y: number; d: ThrottleDrag; last: ThrottleAsk } | null>(null)
 
   const lift = (id: number | null): void => {
@@ -75,7 +130,10 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
   // With a mouse the throttle is the chip beside the hotbar (terrain/TerrainView.tsx ShipKeysChip).
   if (!kind || !finger) return null
   const n = kind.steps.length
-  const H = heightFor(n)
+  const fit = leverFit(n, room)
+  const H = high(n, fit)
+  const stepY = (step: number): number => fit.topY + (n - 1 - step) * fit.gap
+  const BURN_Y = fit.burnY, TOP_Y = fit.topY
 
   const down = (e: ReactPointerEvent<HTMLDivElement>): void => {
     if (drag.current || e.pointerType === 'mouse') return
@@ -97,11 +155,11 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     setSide(ask.side)
   }
 
-  const y = burn ? BURN_Y : reverse ? stepY(0, n) + 16 : stepY(step, n)
+  const y = burn ? BURN_Y : reverse ? stepY(0) + 16 : stepY(step)
   const cls = `ship-throttle${terrain ? ' is-terrain' : ''}${burn ? ' is-burn' : ''}${reverse ? ' is-reverse' : ''}${empty ? ' is-empty' : ''}`
   return (
     <div
-      className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
+      ref={box} className={cls} style={{ height: H }} role="slider" aria-orientation="vertical" aria-label="Throttle"
       aria-valuemin={0} aria-valuemax={n - 1} aria-valuenow={step} aria-valuetext={burn ? 'Afterburner' : reverse ? 'Back' : step === 0 ? 'Stopped' : `Step ${step}`}
       data-step={step} data-burn={burn ? '1' : undefined}
       {...noCallout} onPointerDown={down} onPointerMove={move} onDoubleClick={() => allStop()}
@@ -113,11 +171,11 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
           <path d={`M ${W / 2 - 13} ${BURN_Y + 3} L ${W / 2} ${BURN_Y - 7} L ${W / 2 + 13} ${BURN_Y + 3}`} />
           <path d={`M ${W / 2 - 13} ${BURN_Y + 11} L ${W / 2} ${BURN_Y + 1} L ${W / 2 + 13} ${BURN_Y + 11}`} />
         </g>
-        <line className="ship-throttle__track" x1={W / 2} y1={TOP_Y - 12} x2={W / 2} y2={stepY(0, n) + 8} />
+        <line className="ship-throttle__track" x1={W / 2} y1={TOP_Y - 12} x2={W / 2} y2={stepY(0) + 8} />
         {kind.steps.map((_, s) => {
           // A notch a step, wider the faster, lit up to the step you are on.
           const half = s === 0 ? 7 : 9 + s * 5
-          return <line key={s} className={`ship-throttle__notch${s <= step && s > 0 && !reverse && !empty ? ' is-lit' : ''}${s === 0 ? ' is-zero' : ''}`} x1={W / 2 - half} y1={stepY(s, n)} x2={W / 2 + half} y2={stepY(s, n)} />
+          return <line key={s} className={`ship-throttle__notch${s <= step && s > 0 && !reverse && !empty ? ' is-lit' : ''}${s === 0 ? ' is-zero' : ''}`} x1={W / 2 - half} y1={stepY(s)} x2={W / 2 + half} y2={stepY(s)} />
         })}
       </svg>
       <div className="ship-throttle__handle" style={{ transform: `translate(${side * SIDE_PX}px, ${y - 11}px)` }} aria-hidden>

@@ -102,7 +102,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
     undo.push(() => { geo.dispose(); mat.dispose(); mark.dispose() })
   }
 
-  const fire = buildFire()
+  const fire = buildFire(lite)
   fire.mesh.renderOrder = 13; ship.add(fire.mesh); draws++; triangles += fire.triangles
   undo.push(() => fire.dispose())
   const flight = opts.flight ?? ownFlight

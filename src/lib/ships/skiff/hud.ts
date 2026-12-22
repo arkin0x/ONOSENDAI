@@ -176,8 +176,8 @@ function drawTape(c: Ctx, w: number, h: number): void {
   // A tall tick every fifteen degrees, a short one every five; the strip repeats, so the tall one is drawn at both ends.
   for (const [deg, tall] of [[0, 1], [5, 0], [10, 0], [15, 1]] as const) {
     const x = (deg / TAPE_PERIOD) * w
-    c.globalAlpha = 1; c.fillStyle = DARK; c.fillRect(x - 4, h * (tall ? 0 : 0.4), 8, h)
-    c.globalAlpha = tall ? 1 : 0.85; c.fillStyle = tall ? WHITE : MINT; c.fillRect(x - 2, h * (tall ? 0.08 : 0.48), 4, h)
+    c.globalAlpha = 0.6; c.fillStyle = '#000000'; c.fillRect(x - 4.5, h * (tall ? 0 : 0.4), 9, h)
+    c.globalAlpha = 1; c.fillStyle = tall ? WHITE : MINT; c.fillRect(x - 3, h * (tall ? 0.08 : 0.48), 6, h)
   }
   c.globalAlpha = 1
 }
@@ -197,7 +197,7 @@ void main() {
   float deg = (vUv.x - 0.5) * ${TAPE_SPAN.toFixed(1)};
   vec4 c = texture2D(face, vec2((uHeading + deg) / ${TAPE_PERIOD.toFixed(1)}, vUv.y));
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
-  vec4 o = vec4(pow(c.rgb, vec3(2.2)) * c.a, c.a * 0.85) * edge;
+  vec4 o = vec4(pow(c.rgb, vec3(2.2)) * c.a * 1.2, c.a * 0.85) * edge;
   // The way to the target: an amber diamond on the tape, held at the tape's end when it is further round than the tape shows.
   float lim = ${(TAPE_SPAN / 2 - 3).toFixed(1)};
   float tx = clamp(uTarget, -lim, lim);

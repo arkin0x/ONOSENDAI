@@ -73,7 +73,7 @@ void main() {
   // Along the flame: white at the slot, the ship's amber, then gone. Thickest seen through its middle.
   float body = pow(abs(dot(n, v)), 1.4);
   float fade = pow(1.0 - vT, 1.7) * smoothstep(0.0, 0.04, vT);
-  vec3 hot = mix(vec3(1.0, 0.95, 0.85), vC, smoothstep(0.0, 0.35 + 0.3 * uBurn, vT));
+  vec3 hot = mix(vec3(1.0, 0.95, 0.85), vC, smoothstep(0.0, 0.35 + 0.12 * uBurn, vT));
   hot = mix(hot, vec3(0.55, 0.3, 1.0), uBurn * smoothstep(0.15, 0.8, vT) * 0.6);
   // Lanes of brighter fire run down it and wander, and the whole sheet flickers.
   float lanes = 0.5 + 0.5 * sin(vRound * 62.83 + sin(uTime * 3.1 + vSide) * 2.0) * sin(vT * 14.0 - uTime * (16.0 + 14.0 * uBurn) + vSide * 3.0);
@@ -95,17 +95,20 @@ export interface SkiffFire {
 }
 
 /** The fire for one Skiff, in the ship's own axes. */
-export function buildFire(): SkiffFire {
+export function buildFire(lite = false): SkiffFire {
   const k = new Kit()
   const L = FIRE_LENGTH
   const mx = (SLOT_A[0] + SLOT_B[0]) / 2, mz = Z0
   const FIRE: V3 = [1.0, 0.36, 0.05]
   // One wide low sheet the whole width of the slot (the fins cut it into a tail light's cells), with a brighter heart,
   // and the afterburner's own tighter jet.
-  k.add(sweep([[mx, 0.02, mz], [mx + 0.06, 0.02, mz + L]], (u) => 1.42 * (1 - 0.4 * u), (u) => 0.11 * (1 - 0.65 * u), 3.2, 14, 14), { c: FIRE, rough: L, seed: 0 }, { mirror: true })
-  k.add(sweep([[mx, 0.02, mz], [mx + 0.04, 0.02, mz + L * 0.6]], (u) => 1.1 * (1 - 0.5 * u), (u) => 0.05 * (1 - 0.6 * u), 3.2, 10, 12), { c: [1.0, 0.75, 0.4], rough: L * 0.6, seed: 1 }, { mirror: true })
-  k.add(sweep([[mx, 0.02, mz], [mx + 0.08, 0.02, mz + L * 1.3]], (u) => 0.6 * (1 - 0.8 * u), (u) => 0.07 * (1 - 0.7 * u), 2.4, 12, 10), { c: [0.75, 0.55, 1.0], rough: L * 1.3, seed: 2 }, { mirror: true })
-  k.add(sweep([[SLOT_A[0] + 0.02, 0.02, SLOT_A[2] - 0.005], [SLOT_B[0] - 0.02, 0.02, SLOT_B[2] - 0.005]], 0.02, 0.085, 4, 2, 6), { c: FIRE, rough: 1, seed: 3 }, { mirror: true })
+  const n = (full: number): number => (lite ? Math.max(3, Math.round(full / 3)) : full)
+  k.add(sweep([[mx, 0.02, mz], [mx + 0.06, 0.02, mz + L]], (u) => 1.42 * (1 - 0.4 * u), (u) => 0.11 * (1 - 0.65 * u), 3.2, n(14), lite ? 6 : 14), { c: FIRE, rough: L, seed: 0 }, { mirror: true })
+  if (!lite) k.add(sweep([[mx, 0.02, mz], [mx + 0.04, 0.02, mz + L * 0.6]], (u) => 1.1 * (1 - 0.5 * u), (u) => 0.05 * (1 - 0.6 * u), 3.2, 10, 12), { c: [1.0, 0.75, 0.4], rough: L * 0.6, seed: 1 }, { mirror: true })
+  k.add(sweep([[mx, 0.02, mz], [mx + 0.08, 0.02, mz + L * 1.3]], (u) => 0.6 * (1 - 0.8 * u), (u) => 0.07 * (1 - 0.7 * u), 2.4, n(12), lite ? 6 : 10), { c: [0.75, 0.55, 1.0], rough: L * 1.3, seed: 2 }, { mirror: true })
+  // The slot's own glow: a bar of light across the back of each housing, just proud of it, which is what you see of the
+  // fire from straight behind, where the sheet is edge on.
+  k.add(sweep([[SLOT_A[0] + 0.03, 0.02, SLOT_A[2] + 0.042], [SLOT_B[0] - 0.03, 0.02, SLOT_B[2] + 0.042]], 0.012, 0.1, 4, 2, 4), { c: FIRE, rough: 1, seed: 3 }, { mirror: true })
   const uniforms: Record<string, IUniform> = { uLen: { value: 0 }, uPower: { value: 0 }, uBurn: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 }, uOn: { value: 0 } }
   const material = new ShaderMaterial({
     vertexShader: VERT, fragmentShader: FRAG, uniforms, side: DoubleSide, transparent: true, depthWrite: false,

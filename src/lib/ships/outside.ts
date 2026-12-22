@@ -6,6 +6,7 @@
  * The Skiff's is its own model in black metal (skiff/skiffOutside.ts).
  */
 
+import type { Object3D } from 'three'
 import { SKIFF } from './shipDef'
 import { SKIFF_REACH } from './skiff/model'
 import { buildSkiffOutside } from './skiff/skiffOutside'

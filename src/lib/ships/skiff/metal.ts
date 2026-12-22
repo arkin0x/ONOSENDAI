@@ -70,7 +70,7 @@ vec3 env(vec3 d, float r) {
   float t = (d.y - 0.3 - 0.2 * d.x) / mix(0.07, 0.34, r);
   c += vec3(0.85, 0.92, 1.0) * max(0.0, 1.0 - t * t) * mix(1.9, 0.4, r);
   float g = max(dot(d, vec3(-0.5, 0.75, -0.45)) * 0.99, 0.0);
-  c += vec3(0.42, 0.5, 0.62) * g * g * mix(0.8, 0.5, r);
+  c += vec3(0.42, 0.5, 0.62) * g * g * mix(0.45, 0.3, r);
   float v = max(dot(d, vec3(-0.62, 0.3, -0.72)), 0.0);
   c += vec3(0.5, 0.13, 0.78) * v * v * 0.1;
   return c;
@@ -122,10 +122,10 @@ void main() {
     part(vU.x + hash1(idv + seed) * 0.37, cuts, 0.55, idv * 7.0 + seed, cuts, idu, c2, d2);
     float dv = min(a, b), du = min(c2, d2) * vU.z;
     float pid = hash2(vec2(idv * 13.7 + seed * 3.0, idu * 91.3 + 1.0)), pid2 = hash1(pid * 57.0), pid3 = hash1(pid * 113.0);
-    // Shades of gray: most panels black chrome, some satin, a few bare and brighter, a few dull and dark.
+    // Shades of gray: most panels black chrome, some satin, a few dull and dark.
     float shade = mix(0.4, 1.0, pid * pid);
     rough = mix(0.035, 0.24, pid2);
-    if (pid3 > 0.92) { shade = 1.3; rough = 0.3; } else if (pid3 < 0.1) { shade = 0.3; rough = 0.55; }
+    if (pid3 > 0.92) { shade = 1.0; rough = 0.3; } else if (pid3 < 0.1) { shade = 0.3; rough = 0.55; }
     tint *= shade;
     // A slow unevenness across everything, as worked metal has.
     tint *= 0.92 + 0.04 * (sin(dot(vO, vec3(2.1, 3.3, 1.7))) + sin(dot(vO, vec3(-3.7, 1.9, 2.9)) + 1.3));
@@ -164,7 +164,9 @@ void main() {
   amb = mix(vec3(dot(amb, vec3(0.3, 0.5, 0.2))), amb, 0.3);
   // Black, not silver: what the mirror shows dimly is let fall to black, and only the bright things in the sky are
   // kept whole, so the highlights do the shining.
-  mir *= mix(0.2, 1.0, smoothstep(0.06, 0.75, ml));
+  mir *= mix(0.12, 1.0, smoothstep(0.15, 0.9, ml));
+  // The very brightest are eased down, so a flat plate under a bar of light is a gleam and not a white sheet.
+  mir /= 1.0 + 0.3 * max(ml - 1.0, 0.0);
   vec3 col = mir * fres + amb * tint * 0.07;
   // The core's violet on what faces it, and the rail lights' amber along the rails.
   vec3 toCore = uCoreAt - vO; float cd = dot(toCore, toCore); vec3 lc = normalize(vLc);
@@ -183,7 +185,10 @@ void main() {
   col += vC * glow * 1.5;
   float alpha = step(1.0, glow);
 #ifdef DIRECT
-  col = pow(clamp(col * 3.4 + 0.02, 0.0, 1.0), vec3(1.0 / 2.2)); alpha = 1.0;
+  // A small picture on a dark plate, with no bloom to help: the hull is lifted to steel blue, its edges rimmed with
+  // light, and its own lights made strong, so the shape reads at a hotbar slot's size.
+  col = col * 3.6 + vec3(0.05, 0.06, 0.085) * (0.6 + tint.r) + vec3(0.3, 0.36, 0.48) * pow(1.0 - ndv, 2.5) + vC * glow * 1.2;
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)); alpha = 1.0;
 #endif
   gl_FragColor = vec4(col, alpha);
 }`

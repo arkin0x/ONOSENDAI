@@ -84,8 +84,8 @@ export function cubeDirection(face: number, s: number, t: number): [number, numb
 }
 
 /** One blur of the sky as six square faces of half floats, `size` a side. */
-export function bakeSkyFaces(size: number, blur: number): Uint16Array[] {
-  const faces: Uint16Array[] = [], c = [0, 0, 0]
+export function bakeSkyFaces(size: number, blur: number): Uint16Array<ArrayBuffer>[] {
+  const faces: Uint16Array<ArrayBuffer>[] = [], c = [0, 0, 0]
   const one = DataUtils.toHalfFloat(1)
   for (let f = 0; f < 6; f++) {
     const data = new Uint16Array(size * size * 4)

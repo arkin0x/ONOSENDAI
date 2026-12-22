@@ -16,7 +16,7 @@ import { onePiece, pieceCorners } from '../lib/materials/craft/one'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
-import { craftMark, craftMaterials, craftMeshes } from './craftMaterial'
+import { craftMaterials, craftMeshes } from './craftMaterial'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { HELD_CAMERA, HELD_REACH, heldChargeFit } from './HeldCharge'
 
@@ -56,7 +56,6 @@ function Held({ id, shown, box }: { id: number; shown: boolean; box: { current: 
   const group = useMemo(() => {
     const g = heldCraftGroup(id)
     for (const m of craftMeshes(onePiece(id)!, wear)) {
-      if (craftMark(m)?.far) { m.geometry.dispose(); continue }
       m.onBeforeRender = () => wear.turnTo(m, cameraPose)
       g.children[0].add(m)
     }

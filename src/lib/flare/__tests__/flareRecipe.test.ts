@@ -7,7 +7,8 @@
  * of the recipe's known blocks only.
  */
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import '../../../test/materialsOn'
+import { describe, expect, it } from 'vitest'
 import { ANY_BLOCK, ANY_INDEX, CANOPY_GLASS, COBALTINE, FLARE_BLOCKS, FLARE_RECIPE, FLARE_RECIPES, GLOWCORE, LUMENWOOD, fitsGuide, flareOf, flareRecipeOf } from '../flareRecipe'
 import { FLARE_LOOKS, flareLook } from '../flareLook'
 import { flareItem, flareItemBlock, flareSlotOf, flareBlockOfSlot, isFlareSlot } from '../flareItem'
@@ -17,7 +18,6 @@ import { arrangementMiss, recipeOf } from '../../blueprint/nearMiss'
 import { FLARE_GIFT, FLARE_TYPES, giftRecord, holdsTypeOf } from '../../blueprint/gameBlueprint'
 import { isPrize } from '../../blueprint/format'
 import { KINDS } from '../../terrain/blocks'
-import { setMaterialsSwitchForTest } from '../../materials/released'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import type { Arrangement } from '../../blueprint/format'
 
@@ -40,8 +40,6 @@ function withCell(a: Arrangement, i: number, id: number): Arrangement {
 
 describe('the beacon flare recipes', () => {
   // A material's flare is made only where materials are (lib/materials/released.ts).
-  beforeAll(() => { vi.stubGlobal('location', { hostname: 'localhost', search: '' }); setMaterialsSwitchForTest(true) })
-  afterAll(() => { vi.unstubAllGlobals(); setMaterialsSwitchForTest(false) })
 
   it('is the 3x3x3 build: 8 Cobaltine round the centre, 8 Lumenwood round a Glowcore, 9 Canopy glass', () => {
     expect([LUMENWOOD, CANOPY_GLASS, COBALTINE, GLOWCORE]).toEqual([13, 14, 41, 42])

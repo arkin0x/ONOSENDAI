@@ -9,12 +9,14 @@ import { crafted, fieldOf, RUN_REACH } from './cells'
 import { AX, FLOATS } from './kit'
 
 const pieces = new Map<number, CraftPiece>()
+/** A build no limit applies to: one cell's, and those round it. */
+const built = (p: CraftPiece | 'blocks' | null): CraftPiece | null => (p === 'blocks' ? null : p)
 
 /** The loose piece of a material, its cell from 0 to 1 on each axis; null for any other block. Made once. */
 export function onePiece(id: number): CraftPiece | null {
   if (!crafted(id)) return null
   let p = pieces.get(id)
-  if (!p) pieces.set(id, p = buildCraft(fieldOf(1, [0, 0, 0], (x, y, z) => (x === 0 && y === 0 && z === 0 ? id : 0)), clearTable())!)
+  if (!p) pieces.set(id, p = built(buildCraft(fieldOf(1, [0, 0, 0], (x, y, z) => (x === 0 && y === 0 && z === 0 ? id : 0)), clearTable()))!)
   return p
 }
 
@@ -31,7 +33,7 @@ export function pieceAt(id: number, at: readonly [number, number, number], block
   const whole = !AX.some((d) => crafted(blockAt(d[0], d[1], d[2])) || crafted(blockAt(-d[0], -d[1], -d[2])))
   const r = whole ? 0 : RUN_REACH
   const place = at.map((v) => (v - r) & 255) as [number, number, number]
-  return { piece: buildCraft(fieldOf(2 * r + 1, place, (x, y, z) => (x === r && y === r && z === r ? id : blockAt(x - r, y - r, z - r))), see, reaches(r)), corner: r, whole }
+  return { piece: built(buildCraft(fieldOf(2 * r + 1, place, (x, y, z) => (x === r && y === r && z === r ? id : blockAt(x - r, y - r, z - r))), see, reaches(r))), corner: r, whole }
 }
 
 /** The middle of a piece's box and every corner of it, for framing it. */

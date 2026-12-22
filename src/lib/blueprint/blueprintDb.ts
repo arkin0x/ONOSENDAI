@@ -19,6 +19,7 @@
  * Nothing here is published.
  */
 
+import { claimRow } from '../claimRow'
 import { openDatabase, putMany, request } from '../idb'
 import type { NostrEvent } from '../events'
 import type { Prize, RecordEvent } from './format'
@@ -161,11 +162,5 @@ export function writeToys(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
   return rows.length ? putMany(db, TOYS, rows) : Promise.resolve()
 }
 
-export function deleteToys(db: IDBDatabase, rowKeys: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(TOYS, 'readwrite')
-    for (const k of rowKeys) tx.objectStore(TOYS).delete(k)
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB delete failed'))
-  })
-}
+/** Take a waiting prize's row (lib/claimRow.ts): true for the one tab that got it. */
+export const claimToyRow = (db: IDBDatabase, rowKey: string): Promise<boolean> => claimRow(db, TOYS, rowKey)

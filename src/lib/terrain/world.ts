@@ -28,6 +28,7 @@ import type { BaseGround } from './groundRevision'
 import { EMPTY } from './blocks'
 import { FOOT, aroundIndex, lightReaches } from './light'
 import { PAD } from '../materials/craft/cells'
+import { slotHasCraft } from '../materials/craft/field'
 import type { AxisDirection, ViewAxes, AxisName } from '../space'
 import type { GroundFacts } from './assay'
 
@@ -394,12 +395,17 @@ export class TerrainWorld {
    * blocks and its 26 neighbours' (null where open space), and which columns
    * of their footprint a chunk higher up shades (null when none does).
    * `shaded` gives a chunk's shaded columns (light.ts shadedColumns), so the
-   * caller can keep them between calls.
+   * caller can keep them between calls. `crafted` says whether any of the 27 holds a crafted block, whose light is worked out
+   * its own way (light.ts craftedForLight).
    */
-  lightInputs(slot: ChunkSlot, shaded: (s: ChunkSlot) => Uint8Array): { around: Array<Uint8Array | null>; skyTop: Uint8Array | null } {
+  lightInputs(slot: ChunkSlot, shaded: (s: ChunkSlot) => Uint8Array): { around: Array<Uint8Array | null>; skyTop: Uint8Array | null; crafted: boolean } {
     const around: Array<Uint8Array | null> = new Array(27).fill(null)
+    let crafted = false
     for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      around[aroundIndex(dx, dy, dz)] = this.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)?.blocks ?? null
+      const n = this.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)
+      if (!n) continue
+      around[aroundIndex(dx, dy, dz)] = n.blocks
+      crafted ||= slotHasCraft(n)
     }
     let skyTop: Uint8Array | null = null
     for (const n of this.chunks.values()) {
@@ -409,7 +415,7 @@ export class TerrainWorld {
       skyTop ??= new Uint8Array(FOOT * FOOT).fill(1)
       for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (cols[x + 32 * z]) skyTop[(dx + 1) * 32 + x + FOOT * ((dz + 1) * 32 + z)] = 0
     }
-    return { around, skyTop }
+    return { around, skyTop, crafted }
   }
 
   /** Chunks generated whose light needs working out again. */

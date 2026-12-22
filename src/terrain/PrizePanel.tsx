@@ -88,7 +88,7 @@ export function takeAllByKey(): boolean {
   if (typeof document !== 'undefined' && document.querySelector?.('[aria-modal="true"]')) return false
   const here = prizesHereNow()
   if (here.length === 0) return false
-  takeAllWithFlight(here)
+  void takeAllWithFlight(here)
   return true
 }
 
@@ -110,17 +110,17 @@ export function usePrizesHere(): ToyRow[] {
 }
 
 /** Take one prize, flying to the menu. */
-export function takeWithFlight(key: string): void {
+export async function takeWithFlight(key: string): Promise<void> {
   // The flight starts from where the toy stood, so it is measured first; it flies only when the prize was taken.
   const pick = usePrizePick.getState()
   const from = pick.measure(key)
-  if (takeToy(key)) pick.flyFrom(key, from)
+  if (await takeToy(key)) pick.flyFrom(key, from)
 }
 
 /** Take every prize in the list: shards first, then the Compiler, then Quarry Charges, so the last line said is the charges' slot. */
-export function takeAllWithFlight(toys: ToyRow[]): void {
+export async function takeAllWithFlight(toys: ToyRow[]): Promise<void> {
   const rank = (t: ToyRow): number => (t.prize.type !== 'tool' ? 0 : t.prize.tool === 'quarry-charge' ? 2 : 1)
-  for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) takeWithFlight(t.rowKey)
+  for (const t of [...toys].sort((a, b) => rank(a) - rank(b))) await takeWithFlight(t.rowKey)
 }
 
 /** A maker's name for a prize: their profile's, a short npub, or the game's own for a starter recipe. */
@@ -139,7 +139,7 @@ export function PrizeStrip({ here }: { here: ToyRow[] }): JSX.Element | null {
       <Sparkles size={14} strokeWidth={2} aria-hidden />
       <span className="prize-strip__count">{here.length === 1 ? '1 prize' : `${here.length} prizes`}</span>
       {more > 0 && <button className="prize-strip__btn" onClick={() => usePrizePick.getState().setPicker(true)}>+{more} MORE</button>}
-      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { takeAllWithFlight(here) }} aria-keyshortcuts="K" title="Take every prize here (K)"><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL<Key desktop>K</Key></button>
+      <button className="prize-strip__btn prize-strip__btn--go" onClick={() => { void takeAllWithFlight(here) }} aria-keyshortcuts="K" title="Take every prize here (K)"><PackageCheck size={13} strokeWidth={2.25} aria-hidden />TAKE ALL<Key desktop>K</Key></button>
     </span>
   )
 }
@@ -184,7 +184,7 @@ export function PrizeCard(): JSX.Element | null {
           <div className="prize-card__spin">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={120} /> : shard ? <CardSpin shard={shard} size={180} /> : isAuroraPrize(toy.prize) ? <Sparkles size={64} strokeWidth={1.25} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket size={64} strokeWidth={1.25} aria-hidden /> : <Hammer size={64} strokeWidth={1.25} aria-hidden />}</div>
           <p className="prize-card__by">{toy.maker === 'game' ? 'From its own recipe' : <>From {toy.name}, by <MakerName maker={toy.maker} /></>}</p>
           <p className="prize-card__what">{toy.prize.type !== 'sno' ? toolWhat(toy.prize) : 'A shard: ITEMS, OTHER LOOT.'}</p>
-          <button className="prize-card__take" onClick={() => takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
+          <button className="prize-card__take" onClick={() => void takeWithFlight(toy.rowKey)}><PackageCheck size={15} strokeWidth={2.25} aria-hidden />TAKE</button>
         </div>
       </div>
     </Stacked>
@@ -226,7 +226,7 @@ export function PrizePicker({ here }: { here: ToyRow[] }): JSX.Element | null {
                     <span className="prize-row__name">{prizeName(t)}</span>
                     <span className="prize-row__by">{t.maker === 'game' ? 'From its own recipe' : <>From {t.name}, by <MakerName maker={t.maker} /></>}</span>
                   </span>
-                  <button className="prize-row__take" onClick={() => takeWithFlight(t.rowKey)}>TAKE</button>
+                  <button className="prize-row__take" onClick={() => void takeWithFlight(t.rowKey)}>TAKE</button>
                 </li>
               )
             })}

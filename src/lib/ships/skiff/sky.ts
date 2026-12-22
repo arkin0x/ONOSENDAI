@@ -83,21 +83,30 @@ export function cubeDirection(face: number, s: number, t: number): [number, numb
   }
 }
 
-/** One blur of the sky as six square faces of half floats, `size` a side. */
-export function bakeSkyFaces(size: number, blur: number): Uint16Array<ArrayBuffer>[] {
+/** One blur of the sky as six square faces of half floats, `size` a side, stopping after each row of a face. */
+function* bakeRows(size: number, blur: number): Generator<void, Uint16Array<ArrayBuffer>[]> {
   const faces: Uint16Array<ArrayBuffer>[] = [], c = [0, 0, 0]
   const one = DataUtils.toHalfFloat(1)
   for (let f = 0; f < 6; f++) {
     const data = new Uint16Array(size * size * 4)
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-      const d = cubeDirection(f, ((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
-      skyAt(d[0], d[1], d[2], blur, c)
-      const o = (j * size + i) * 4
-      data[o] = DataUtils.toHalfFloat(c[0]); data[o + 1] = DataUtils.toHalfFloat(c[1]); data[o + 2] = DataUtils.toHalfFloat(c[2]); data[o + 3] = one
+    for (let j = 0; j < size; j++) {
+      for (let i = 0; i < size; i++) {
+        const d = cubeDirection(f, ((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
+        skyAt(d[0], d[1], d[2], blur, c)
+        const o = (j * size + i) * 4
+        data[o] = DataUtils.toHalfFloat(c[0]); data[o + 1] = DataUtils.toHalfFloat(c[1]); data[o + 2] = DataUtils.toHalfFloat(c[2]); data[o + 3] = one
+      }
+      yield
     }
     faces.push(data)
   }
   return faces
+}
+
+/** One blur of the sky, all at once. */
+export function bakeSkyFaces(size: number, blur: number): Uint16Array<ArrayBuffer>[] {
+  const rows = bakeRows(size, blur)
+  for (;;) { const r = rows.next(); if (r.done) return r.value }
 }
 
 /** The three blurs: [side of a face, how blurred]. The metal mixes between them by its roughness (skiff/metal.ts). */
@@ -106,8 +115,8 @@ export const SKY_LEVELS: ReadonlyArray<readonly [size: number, blur: number]> = 
 /** What the three maps hold, in bytes: six faces each, eight bytes a texel. */
 export const SKY_BYTES = SKY_LEVELS.reduce((sum, [size]) => sum + size * size * 6 * 8, 0)
 
-function cubeOf(size: number, blur: number): CubeTexture {
-  const faces = bakeSkyFaces(size, blur).map((data) => new DataTexture(data, size, size, RGBAFormat, HalfFloatType))
+function cubeOf(size: number, baked: Uint16Array<ArrayBuffer>[]): CubeTexture {
+  const faces = baked.map((data) => new DataTexture(data, size, size, RGBAFormat, HalfFloatType))
   const cube = new CubeTexture(faces as unknown as HTMLImageElement[])
   cube.format = RGBAFormat; cube.type = HalfFloatType
   cube.minFilter = LinearFilter; cube.magFilter = LinearFilter; cube.generateMipmaps = false
@@ -117,11 +126,41 @@ function cubeOf(size: number, blur: number): CubeTexture {
 
 let held: { maps: CubeTexture[]; users: number } | null = null
 
+/** All three maps, a row at a time. */
+function* bakeAll(): Generator<void, CubeTexture[]> {
+  const maps: CubeTexture[] = []
+  for (const [size, blur] of SKY_LEVELS) maps.push(cubeOf(size, yield* bakeRows(size, blur)))
+  return maps
+}
+let baking: Generator<void, CubeTexture[]> | null = null
+
+/** Go on with the maps for this long (ms), begun or taken up where they were left. True once they are there. */
+function bakeFor(ms: number): boolean {
+  if (held) return true
+  baking ??= bakeAll()
+  const end = performance.now() + ms
+  do {
+    const r = baking.next()
+    if (r.done) { held = { maps: r.value, users: 0 }; baking = null; return true }
+  } while (performance.now() < end)
+  return false
+}
+
 /** The sky's three maps, made on first use and shared by every Skiff drawn; give them back with releaseSky. */
 export function acquireSky(): CubeTexture[] {
-  if (!held) held = { maps: SKY_LEVELS.map(([size, blur]) => cubeOf(size, blur)), users: 0 }
-  held.users++
-  return held.maps
+  bakeFor(Infinity)
+  held!.users++
+  return held!.maps
+}
+
+/** How long the maps are worked on at a time (ms), and the rest between. */
+export const BAKE_SLICE_MS = 3
+const BAKE_REST_MS = 30
+
+/** The same maps, worked out a little at a time so no frame waits for them. `ready` is told once, and holds them as acquireSky does. */
+export function bakeSky(ready: (maps: CubeTexture[]) => void): void {
+  if (bakeFor(BAKE_SLICE_MS)) ready(acquireSky())
+  else setTimeout(() => bakeSky(ready), BAKE_REST_MS)
 }
 
 /** Done with the maps: freed when nobody holds them. */

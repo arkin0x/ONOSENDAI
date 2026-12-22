@@ -18,6 +18,7 @@
  */
 
 import type { Prize } from './format'
+import { materialsOn } from '../materials/released'
 
 export interface HiddenRecipe {
   /** What the smash preview and the prize call it, whatever the found card's title says. */
@@ -29,8 +30,9 @@ export interface HiddenRecipe {
 /** None yet: the Skiff will be the first. */
 let recipes: readonly HiddenRecipe[] = []
 
-/** The hidden recipe a lookup is, and its prize; null for every other build. */
+/** The hidden recipe a lookup is, and its prize; null for every other build, and for all of them until the materials they are built of are on. */
 export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } | null {
+  if (!materialsOn()) return null
   for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return { title: r.title, prize: r.prizes[lookup] }
   return null
 }

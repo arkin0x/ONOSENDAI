@@ -30,7 +30,7 @@ import type { ChunkBase } from '../lib/terrain/coords'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { lightTexture, makeTerrainMaterial, type ChunkMaterials } from '../terrain/terrainMaterial'
-import { craftMark, craftMeshes } from '../terrain/craftMaterial'
+import { craftMeshes } from '../terrain/craftMaterial'
 import { FLOATS_PER_VERTEX } from '../lib/terrain/mesh'
 import { MAX_SCALE, drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
@@ -161,7 +161,6 @@ function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMater
   }
   // Its crafted pieces, whole: TV looks at a build from near.
   if (d.mesh.craft && mats) for (const mesh of craftMeshes(d.mesh.craft, mats.craft())) {
-    if (craftMark(mesh)?.far) { mesh.geometry.dispose(); continue }
     mesh.matrixAutoUpdate = false
     mesh.name = `tv-terrain-${d.key}-craft`
     g.add(mesh)

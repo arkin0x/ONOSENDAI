@@ -8,7 +8,7 @@ import { Group, type Mesh } from 'three'
 import { pieceAt } from '../lib/materials/craft/one'
 import { clearTable } from '../lib/terrain/blocks'
 import type { TerrainWorld } from '../lib/terrain/world'
-import { craftMark, craftMaterials, craftMeshes, type LooseCraft } from '../terrain/craftMaterial'
+import { craftMaterials, craftMeshes, type LooseCraft } from '../terrain/craftMaterial'
 
 /** How much of it is there. */
 const GHOST = 0.62
@@ -38,7 +38,6 @@ export class CraftGhost {
     // Just inside the cell, so a neighbour's own face on its side is not drawn again.
     wear.showCell(corner + 0.5, corner + 0.5, corner + 0.5, whole ? 9 : 0.499)
     for (const m of craftMeshes(piece, wear)) {
-      if (craftMark(m)?.far) { m.geometry.dispose(); continue }
       m.renderOrder = 4
       m.raycast = () => {}
       m.onBeforeRender = () => wear.turnTo(m)

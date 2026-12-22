@@ -59,10 +59,10 @@ export function meshChunkAsync(blocks: Uint8Array, borders: Borders, craft?: Cra
 /**
  * A chunk's light (light.ts computeLight): from copies of the chunk and its
  * 26 neighbours' blocks (null where open space), and which columns are open
- * above them.
+ * above them; `crafted`, whether any of them holds a crafted block.
  */
-export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null): Promise<Uint8Array<ArrayBuffer>> {
-  return field.lightChunkAsync(around, skyTop)
+export function lightChunkAsync(around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null, crafted: boolean): Promise<Uint8Array<ArrayBuffer>> {
+  return field.lightChunkAsync(around, skyTop, crafted)
 }
 
 /** Let the worker go: TERRAIN closed. Jobs still out are answered with an error: nobody wants them now, and redoing them here would stall the page. */

@@ -6,14 +6,18 @@
  * go on release(), so one owner's release never cancels another's jobs.
  * TERRAIN's field uses the one in lib/terrain/blocksClient.ts; Cyberspace
  * TV's terrain (store/useTvTerrain.ts) has its own, let go when TV ends.
- * Where no worker can start, or the one there fails, the same code runs on
- * the page (lib/terrain/blocksJob.ts): slower for a frame, never wrong.
+ * Where no worker can start, the same code runs on the page
+ * (lib/terrain/blocksJob.ts): slower for a frame, never wrong, with crafted
+ * blocks drawn as every other block is, since their shapes are only ever made
+ * in a worker. One that dies at its work is started again; only when DEATHS of
+ * them die with nothing answered between does the work go to the page.
  */
 
 import type { ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
 import { handleBlocks, type BlocksAnswer, type BlocksRequest } from './blocksJob'
 import type { Borders, ChunkMesh } from './mesh'
+import { materialsOn } from '../materials/released'
 import type { CraftField } from '../materials/craft/cells'
 import type { CraftPiece } from '../materials/craft/build'
 
@@ -27,42 +31,55 @@ export interface BlocksClient {
   generateChunk: (base: ChunkBase, revision: GroundRevision) => Promise<GroundAnswer>
   /** A chunk's mesh, from a copy of its blocks (the caller keeps its own); with `craft` (materials/craft/field.ts), its crafted materials' shapes too. */
   meshChunkAsync: (blocks: Uint8Array, borders: Borders, craft?: CraftField) => Promise<ChunkDrawing>
-  /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns. */
-  lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null) => Promise<Uint8Array<ArrayBuffer>>
+  /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns; `crafted`, whether any of them holds a crafted block. */
+  lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null, crafted: boolean) => Promise<Uint8Array<ArrayBuffer>>
   /** Let the worker go. Jobs still out are answered with an error carrying `why`. */
   release: (why: string) => void
 }
 
+/** How many workers may die with nothing answered between before the page does the rest. */
+export const DEATHS = 4
+
+/** A worker of its own. It cannot read the page's address, so its name tells it whether the materials are on (lib/materials/released.ts); each name is written out, as the build needs. */
+const startWorker = (): Worker => materialsOn()
+  ? new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module', name: 'materials' })
+  : new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module' })
+
 export function makeBlocksClient(): BlocksClient {
   let worker: Worker | null = null
   let broken = false
+  /** Whether any worker here ever answered, and how many have died since the last answer. */
+  let worked = false, deaths = 0
   let nextId = 1
   const waiting = new Map<number, { resolve: (a: BlocksAnswer) => void; req: BlocksRequest }>()
 
-  const inline = (req: BlocksRequest): Promise<BlocksAnswer> => Promise.resolve(handleBlocks(req).answer)
+  const inline = (req: BlocksRequest): Promise<BlocksAnswer> => Promise.resolve(handleBlocks(req.type === 'mesh' ? { ...req, craft: undefined } : req).answer)
 
   const getWorker = (): Worker | null => {
     if (broken || typeof Worker === 'undefined') return null
     if (worker) return worker
     try {
-      const w = new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module' })
+      const w = startWorker()
       w.onmessage = (event: MessageEvent<BlocksAnswer>) => {
+        worked = true
+        deaths = 0
         const job = waiting.get(event.data.id)
         if (!job) return
         waiting.delete(event.data.id)
         job.resolve(event.data)
       }
-      // A worker that fails gives every job back to the page, and the page does the rest itself. A mesh or light job
-      // handed the worker its blocks (transferred, so empty here now): it is answered with an error, and its caller
-      // asks again, on the page this time.
+      // A worker that fails gives every job back. A ground is asked for again, of the next worker or on the page. A mesh or
+      // light job handed the worker its blocks (transferred, so empty here now): it is answered with an error, and its
+      // caller asks again when it is ready to (lib/terrain/retries.ts).
       w.onerror = () => {
-        broken = true
+        deaths++
+        if (!worked || deaths >= DEATHS) broken = true
         if (worker === w) worker = null
         w.terminate()
         const jobs = [...waiting.values()]
         waiting.clear()
         for (const job of jobs) {
-          if (job.req.type === 'generate') void inline(job.req).then(job.resolve)
+          if (job.req.type === 'generate') void ask(job.req).then(job.resolve)
           else job.resolve({ type: 'error', id: job.req.id, message: 'the blocks worker failed' })
         }
       }
@@ -97,13 +114,13 @@ export function makeBlocksClient(): BlocksClient {
       if (a.type !== 'mesh') throw new Error('unexpected answer')
       return { ...a.mesh, craft: a.craft }
     },
-    async lightChunkAsync(around, skyTop) {
+    async lightChunkAsync(around, skyTop, crafted) {
       const copies = around.map((b) => (b ? b.slice() : null))
       const top = skyTop ? skyTop.slice() : null
       const transfer: Transferable[] = []
       for (const b of copies) if (b) transfer.push(b.buffer)
       if (top) transfer.push(top.buffer)
-      const a = await ask({ type: 'light', id: nextId++, around: copies, skyTop: top }, transfer)
+      const a = await ask({ type: 'light', id: nextId++, around: copies, skyTop: top, crafted }, transfer)
       if (a.type === 'error') throw new Error(a.message)
       if (a.type !== 'light') throw new Error('unexpected answer')
       return a.light

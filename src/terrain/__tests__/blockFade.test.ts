@@ -12,6 +12,7 @@
  * blending, and a tap meets exactly what is drawn.
  */
 
+import '../../test/materialsOn'
 import { describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import {

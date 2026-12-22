@@ -39,6 +39,7 @@ import { terrainSession, headNow, offsetOf } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
 import { useBlueprints } from '../store/useBlueprints'
 import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
+import { takeWithFlight } from '../terrain/PrizePanel'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
@@ -352,9 +353,7 @@ export function PrizeToys({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!stepped) continue
       const settled = now - (born.get(key) ?? 0) > RISE_MS + 600
       if (settled && bornAt.get(key) !== here && at.distanceTo(eye) <= WALK_TAKE && usePrizePick.getState().taking !== key) {
-        const pick = usePrizePick.getState()
-        const from = pick.measure(key)
-        if (takeToy(key)) pick.flyFrom(key, from)
+        void takeWithFlight(key)
       }
     }
   })

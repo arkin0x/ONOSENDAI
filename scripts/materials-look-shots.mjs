@@ -100,10 +100,10 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   const hold = (id) => page.evaluate(async (id) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; if (!t.getState().inventory.hotbar.includes(id)) t.getState().assignSlot(id, 8); t.getState().selectSlot(t.getState().inventory.hotbar.indexOf(id)) }, id)
   /** The craft meshes shown, their triangles, and the renderer's own counts for the last frame. */
   const costs = () => page.evaluate(async () => {
-    let near = 0, far = 0, meshes = 0
-    window.__scene.traverse((o) => { if (o.isMesh && o.userData?.craft) { let v = o; while (v && v.visible) v = v.parent; if (v) return; meshes++; const n = o.geometry.index.count / 3; if (o.userData.craft.far) far += n; else near += n } })
+    let triangles = 0, corners = 0, meshes = 0
+    window.__scene.traverse((o) => { if (o.isMesh && o.userData?.craft) { let v = o; while (v && v.visible) v = v.parent; if (v) return; meshes++; triangles += o.geometry.index.count / 3; corners += o.geometry.attributes.position.count } })
     const st = window.__scene.__r3f?.root?.getState?.() ?? null
-    return { meshes, near, far, calls: st?.gl.info.render.calls, frameTriangles: st?.gl.info.render.triangles }
+    return { meshes, triangles, corners, calls: st?.gl.info.render.calls, frameTriangles: st?.gl.info.render.triangles }
   })
   if (does('gate')) {
     await stand(GATE, { far: 13 }); await page.waitForTimeout(7000); await shot('gate')
@@ -119,6 +119,15 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
       await stand([], { far: 9, down: 2, pitch: 0.05 }); await hold(id); await page.waitForTimeout(3500); await shot(`ghost-air-${NAMES[id]}`)
       // A wall with one cell of it missing, just where the ghost stands (3 ahead, level).
       await stand(cells((box) => { box(-2, 1, 0, 2, 3, 0, id); box(0, 3, 0, 0, 3, 0, 0) }), { far: 3, down: 3, pitch: 0 }); await page.waitForTimeout(3500); await shot(`ghost-join-${NAMES[id]}`)
+    }
+  }
+  if (does('limits')) {
+    // A ship's hangar of over 4,000 pieces keeps every shape; a mass of Struts through and through is past one chunk's limit.
+    const hangar = await page.evaluate(async () => [...(await import('/src/lib/materials/craft/__tests__/builds.ts')).HANGAR].map(([k, v]) => [...k.split(',').map(Number), v]))
+    const mass = cells((box) => { box(-14, 1, -16, 14, 14, 0, 67); box(-3, 1, -5, 3, 6, 0, 0) })
+    for (const [name, put, at] of [['hangar', hangar.filter(([, , z]) => z < 13), { far: 14, down: 5, pitch: -0.05 }], ['hangar-out', hangar, { far: 34, down: 8, side: 10, yaw: -0.3 }], ['mass', mass, { far: 12, down: 4 }]]) {
+      await stand(put, at); await page.waitForTimeout(14000); await shot(name)
+      console.log(s, name, put.length, 'pieces', JSON.stringify(await costs()))
     }
   }
   if (does('town')) {

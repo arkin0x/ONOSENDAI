@@ -67,8 +67,8 @@ import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
-import { EMPTY, blockName, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
-import { MATERIALS_RELEASED, materialsOn, materialsSwitched } from '../lib/materials/released'
+import { EMPTY, blockName, inMadeRange, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
+import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released'
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
@@ -434,9 +434,6 @@ export function blastReady(s: TerrainSession, cells: ReadonlyArray<readonly [num
   }
   return true
 }
-
-/** PLACE with a material where they are not on yet. */
-export const MATERIALS_NOT_YET = 'Materials cannot be placed yet.'
 
 /** The plain words for PLACE with the charges chosen and none left. */
 export const NO_CHARGES = 'No Quarry Charges left: compile more.'
@@ -922,8 +919,6 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       saveInventory(withCharges(inv, (inv.charges ?? 0) - 1))
       return true
     }
-    // Held back from the live app until the owner's word (lib/materials/released.ts).
-    if (isMade(id) && !materialsOn()) { get().say(MATERIALS_NOT_YET); return false }
     // Stored and shared as every placed block is: one change in your layer, whether or not it touches another block.
     const change = s.world.setCs(dx, dy, dz, id)
     if (!change) return false
@@ -1594,7 +1589,7 @@ export function flushSpends(): void {
  * reads. Nothing on production, which makes none, nor once they are released.
  */
 function holdMade(inv: Inventory, s: TerrainSession | null): void {
-  if (!previewHost() || !(materialsSwitched() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => isMade(Number(id)))))) return
+  if (!previewHost() || !(materialsSwitched() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => inMadeRange(Number(id)))))) return
   if (s && madeHeld.has(s)) return
   if (s?.db) { madeHeld.add(s); keep(writeMadeHeld(s.db, s.owner)) }
   markSwarmHeld()

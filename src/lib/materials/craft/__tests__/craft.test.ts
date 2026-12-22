@@ -4,6 +4,7 @@
  * by nothing else.
  */
 
+import '../../../../test/materialsOn'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -14,7 +15,7 @@ vi.hoisted(() => {
   }
 })
 
-import { buildCraft, type CraftPiece } from '../build'
+import { buildCraft as build, type CraftPiece } from '../build'
 import { Cells, CHROME, COIL, crafted, fieldOf, GLASS, HULL, LENS, PAD, STRUT, THRUSTER } from '../cells'
 import { FLOATS, type CraftFacets } from '../kit'
 import { onePiece, pieceAt, pieceCorners } from '../one'
@@ -31,6 +32,8 @@ import type { Position } from '../../../space'
 
 const ALL = [HULL, CHROME, GLASS, STRUT, COIL, THRUSTER, LENS]
 const see = clearTable()
+/** A build within its limit (limits.test.ts has the rest). */
+const buildCraft = (...a: Parameters<typeof build>): CraftPiece | null => { const p = build(...a); if (p === 'blocks') throw new Error('past its limit'); return p }
 const STONE = 1
 type Read = (x: number, y: number, z: number) => number
 
@@ -50,7 +53,7 @@ function triangles(f: CraftFacets, off: readonly number[]): string[] {
   for (let t = 0; t < f.indices.length; t += 3) out.push([at(f.indices[t]), at(f.indices[t + 1]), at(f.indices[t + 2])].join(' '))
   return out
 }
-const count = (p: CraftPiece | null, far = false): number => (p ? ((far ? p.far : p.solid).indices.length + p.glass.indices.length) / 3 : 0)
+const count = (p: CraftPiece | null): number => (p ? (p.solid.indices.length + p.glass.indices.length) / 3 : 0)
 
 describe('the pieces', () => {
   it('are the same whichever chunk draws them: a board across a chunk corner is one board', () => {
@@ -72,9 +75,9 @@ describe('the pieces', () => {
   it('keep to the phone\'s budget of triangles a cell, and fewer far away', () => {
     const most: Record<number, number> = { [HULL]: 13, [CHROME]: 9, [GLASS]: 17, [STRUT]: 48, [COIL]: 60, [THRUSTER]: 98, [LENS]: 24 }
     for (const id of ALL) {
-      const read = board(id), p = buildCraft(fieldOf(32, [0, 0, 0], (x, y, z) => read(x - 12, y - 12, z - 12)), see)
+      const read = board(id), f = fieldOf(32, [0, 0, 0], (x, y, z) => read(x - 12, y - 12, z - 12)), p = buildCraft(f, see)
       expect(count(p) / 33, `${id}`).toBeLessThanOrEqual(most[id])
-      expect(count(p, true), `${id}`).toBeLessThanOrEqual(count(p))
+      expect(count(buildCraft({ ...f, look: 'far' }, see)), `${id}`).toBeLessThanOrEqual(count(p))
     }
   })
 

@@ -442,7 +442,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>
       </span>
       <span className="held__acts">
-        <button className="chest__act bp-items__take" onClick={() => { if (!takeToy(toy.rowKey)) setRefusal('This prize could not be taken.') }} title="Take it into your ITEMS">
+        <button className="chest__act bp-items__take" onClick={() => { void takeToy(toy.rowKey).then((ok) => { if (!ok) setRefusal('This prize could not be taken.') }) }} title="Take it into your ITEMS">
           <PackageCheck size={12} strokeWidth={2.25} aria-hidden />TAKE
         </button>
       </span>

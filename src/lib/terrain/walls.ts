@@ -26,7 +26,8 @@ import { clearTable, solid } from './blocks'
 import { aroundIndex } from './light'
 import { NEIGHBOURS, type ChunkSlot, type TerrainWorld } from './world'
 import { Cells, crafted, fieldSide, PAD } from '../materials/craft/cells'
-import { chunkField, hasCraft, placeOf } from '../materials/craft/field'
+import { chunkField, placeOf, slotHasCraft } from '../materials/craft/field'
+import { BOXES_CUBE, cubeAt, planOf, type Plan } from '../materials/craft/limit'
 import { solidBoxes, type SolidBox } from '../materials/craft/solid'
 
 /** Whether a cell's block is a wall that fills it. A crafted piece is a shape of its own (craftWallItems). */
@@ -190,24 +191,63 @@ export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   return items
 }
 
-/** One chunk's crafted walls as last made: the versions of the chunk and its 26 neighbours they were made from, and the cells themselves. */
-interface MadeCraft { stamp: string; items: WallItem[]; cells: Uint8Array }
+/** One 8-cube's crafted cells as boxes, six numbers each from the cube's corner, and the item made of them. */
+interface CraftCube { boxes: Float64Array; item: WallItem | null }
+/** One chunk's crafted walls as last made: the versions of the chunk and its 26 neighbours they were made from, the cells themselves, and which cubes are walked on as whole cells. */
+interface MadeCraft { stamp: string; items: WallItem[]; cells: Uint8Array; plan: Plan; cubes: CraftCube[] }
 const madeCraft = new WeakMap<ChunkSlot, MadeCraft>()
-/** Whether a chunk holds crafted blocks, as of a version of it. */
-const holdsCraft = new WeakMap<ChunkSlot, { blocks: Uint8Array; version: number; any: boolean }>()
 let sees: Uint8Array | null = null
 
-/** The boxes of one 8-cube's crafted cells as a shard, every side of each. */
-function boxShard(boxes: ReadonlyArray<{ x: number; y: number; z: number; b: SolidBox }>): ShardModel {
+/** Boxes as a shard, every side of each. */
+function boxShard(boxes: Float64Array): ShardModel {
   const vertices: ShardVertex[] = []
   const faces: Array<[number, number, number]> = []
-  for (const { x, y, z, b } of boxes) {
+  for (let o = 0; o < boxes.length; o += 6) {
     const n = vertices.length
     // Corner i: its x, y and z from the low or the high side by its three bits.
-    for (let i = 0; i < 8; i++) vertices.push(vertex(x + b[i & 1 ? 3 : 0], y + b[i & 2 ? 4 : 1], z + b[i & 4 ? 5 : 2]))
+    for (let i = 0; i < 8; i++) vertices.push(vertex(boxes[o + (i & 1 ? 3 : 0)], boxes[o + (i & 2 ? 4 : 1)], boxes[o + (i & 4 ? 5 : 2)]))
     for (const [p, q, r, t] of [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]]) faces.push([n + p, n + q, n + r], [n + p, n + r, n + t])
   }
   return { ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
+}
+
+const whole = new Uint8Array(CUBE * CUBE * CUBE)
+/** The cells marked in `whole` as boxes, as large as they join to; the marks are used up. */
+function joined(out: number[]): void {
+  const at = (x: number, y: number, z: number): number => x + CUBE * (z + CUBE * y)
+  for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
+    if (!whole[at(x, y, z)]) continue
+    let w = 1, d = 1, h = 1
+    while (x + w < CUBE && whole[at(x + w, y, z)]) w++
+    const rowOn = (yy: number, zz: number): boolean => { for (let i = 0; i < w; i++) if (!whole[at(x + i, yy, zz)]) return false; return true }
+    while (z + d < CUBE && rowOn(y, z + d)) d++
+    const sheetOn = (yy: number): boolean => { for (let k = 0; k < d; k++) if (!rowOn(yy, z + k)) return false; return true }
+    while (y + h < CUBE && sheetOn(y + h)) h++
+    for (let j = 0; j < h; j++) for (let k = 0; k < d; k++) for (let i = 0; i < w; i++) whole[at(x + i, y + j, z + k)] = 0
+    out.push(x - 0.5, y - 0.5, z - 0.5, x + w - 0.5, y + h - 0.5, z + d - 0.5)
+  }
+}
+
+/** One 8-cube's crafted cells as boxes: each piece's own, or whole cells where it is drawn plain (materials/craft/limit.ts) or would ask for too many. */
+function craftBoxes(g: Cells, cx: number, cy: number, cz: number, plain: boolean): Float64Array {
+  const out: number[] = []
+  let any = false
+  const pass = (all: boolean): void => {
+    for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
+      const p: [number, number, number] = [CUBE * cx + x, CUBE * cy + y, CUBE * cz + z]
+      if (!crafted(g.id(p))) continue
+      if (all) { whole[x + CUBE * (z + CUBE * y)] = 1; any = true; continue }
+      for (const b of solidBoxes(g, p)) {
+        if (b.every((v, i) => v === (i < 3 ? -0.5 : 0.5))) { whole[x + CUBE * (z + CUBE * y)] = 1; any = true; continue }
+        out.push(x + b[0], y + b[1], z + b[2], x + b[3], y + b[4], z + b[5])
+      }
+      if (out.length > 6 * BOXES_CUBE) return
+    }
+  }
+  pass(plain)
+  if (out.length > 6 * BOXES_CUBE) { out.length = 0; pass(true) }
+  if (any) joined(out)
+  return new Float64Array(out)
 }
 
 /** Which of a chunk's 8-cubes a change could have touched: those within PAD cells of where two fields differ. Null when they are the same. */
@@ -222,13 +262,9 @@ function touched(was: Uint8Array, now: Uint8Array): ((cx: number, cy: number, cz
   return hi[0] < 0 ? null : (...c) => c.every((v, a) => CUBE * v <= hi[a] && CUBE * v + 2 * PAD + CUBE - 1 >= lo[a])
 }
 
-/** One chunk's crafted pieces as walls. Only the cubes a change could have touched are made again, and one whose boxes are the same keeps its item. */
+/** One chunk's crafted pieces as walls. Only the cubes a change could have touched are made again, and one whose boxes are the same keeps its item, and with it the walls WALK built from it. */
 export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[] {
-  const blocks = slot.blocks
-  if (!blocks) return []
-  let holds = holdsCraft.get(slot)
-  if (!holds || holds.version !== slot.version || holds.blocks !== blocks) { holds = { blocks, version: slot.version, any: hasCraft(blocks) }; holdsCraft.set(slot, holds) }
-  if (!holds.any) return []
+  if (!slotHasCraft(slot)) return []
   const around: Array<Uint8Array | null> = new Array(27).fill(null)
   let stamp = ''
   for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -240,26 +276,19 @@ export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   if (had && had.stamp === stamp) return had.items
   const field = chunkField(around, placeOf(slot.base)), hit = had && touched(had.cells, field.blocks)
   if (had && !hit) { had.stamp = stamp; return had.items }
-  const g = new Cells(field, (sees ??= clearTable()))
-  const cubes = new Map<string, Array<{ x: number; y: number; z: number; b: SolidBox }>>()
-  for (let c = 0; c < blocks.length; c++) {
-    if (!crafted(blocks[c])) continue
-    const x = c & 31, z = (c >> 5) & 31, y = c >> 10, k = `${x >> 3}${y >> 3}${z >> 3}`
-    if (hit && !hit(x >> 3, y >> 3, z >> 3)) continue
-    let list = cubes.get(k)
-    if (!list) cubes.set(k, (list = []))
-    for (const b of solidBoxes(g, [x, y, z])) list.push({ x: x & 7, y: y & 7, z: z & 7, b })
+  const see = (sees ??= clearTable()), g = new Cells(field, see), plan = planOf(field, see)
+  const plain = (p: Plan, c: number): boolean => p === 'blocks' || (p !== null && p[c] === 1)
+  const cubes: CraftCube[] = []
+  for (let cy = 0; cy < PER_CHUNK; cy++) for (let cz = 0; cz < PER_CHUNK; cz++) for (let cx = 0; cx < PER_CHUNK; cx++) {
+    const c = cubeAt(CUBE * cx, CUBE * cy, CUBE * cz), was = had?.cubes[c]
+    if (was && !hit!(cx, cy, cz) && plain(had.plan, c) === plain(plan, c)) { cubes.push(was); continue }
+    const boxes = craftBoxes(g, cx, cy, cz, plain(plan, c))
+    if (was && same(was.boxes, boxes)) { cubes.push(was); continue }
+    const at = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
+    cubes.push({ boxes, item: boxes.length ? { key: `terrain:${slot.key}:craft:${cx}${cy}${cz}`, at, height: 3, plane: slot.base.plane as WallItem['plane'], shard: boxShard(boxes), mine: true, terrain: true } : null })
   }
-  const cubeOf = (i: WallItem): [number, number, number] => { const k = i.key.slice(-3); return [Number(k[0]), Number(k[1]), Number(k[2])] }
-  const items: WallItem[] = hit ? had!.items.filter((i) => !hit(...cubeOf(i))) : []
-  for (const [k, boxes] of cubes) {
-    // A cube whose boxes did not change keeps its item, and with it the walls WALK built from it.
-    const key = `terrain:${slot.key}:craft:${k}`, was = had?.items.find((i) => i.key === key)
-    const shard = boxShard(boxes)
-    if (was && JSON.stringify(was.shard.vertices) === JSON.stringify(shard.vertices)) { items.push(was); continue }
-    items.push({ key, at: { x: slot.base.x + BigInt(CUBE * Number(k[0])), y: slot.base.y + BigInt(CUBE * Number(k[1])), z: slot.base.z + BigInt(CUBE * Number(k[2])) }, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true })
-  }
-  madeCraft.set(slot, { stamp, items, cells: field.blocks })
+  const items = cubes.flatMap((c) => c.item ?? [])
+  madeCraft.set(slot, { stamp, items, cells: field.blocks, plan, cubes })
   return items
 }
 

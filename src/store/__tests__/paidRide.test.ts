@@ -53,7 +53,7 @@ vi.mock('../useHyperspace', async (o) => ({
 import { bytesToHex, coordToXyz, hexToCoord, sha256 } from 'cyberspace-core'
 import { enterHyperspaceTemplate, type NostrEvent } from '../../lib/events'
 import { buildRideProof, computeRideLeaf, lineTerrainK, rideBlocks } from '../../lib/hyperspace/ride'
-import { clearCloudJob, loadCloudJob } from '../../lib/cloud'
+import { clearCloudJob, loadCloudJob, saveCloudJob } from '../../lib/cloud'
 import { HosakaError, type HosakaJob } from '../../lib/hosaka'
 import { provedFor } from '../fixtures/provedHop'
 import { placeSpawn } from '../fixtures/placeSpawn'
@@ -711,6 +711,34 @@ describe('around it', () => {
       }
     }
   }
+
+  it('a hop let go in another tab is let go here too', async () => {
+    const job = { version: 1, jobId: 'hop-1', pollToken: 't', action: 'hop', pubkey: S().identity.pubkey, prevEventId: S().prevEventId, stage: 'computing' }
+    useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', job: job as never } })
+    hear('onosendai:cloudJob')
+    expect(S().cloud).toMatchObject({ status: 'idle', job: null })
+  })
+
+  it('the question is about one ride: signed in as another player with a ride of their own, it closes, and both rides stay kept', async () => {
+    await chained()
+    S().cancelCloud()
+    const first = S().identity
+    const record = loadCloudJob(first.pubkey)!
+    const other = '9'.repeat(64)
+    saveCloudJob({ ...record, jobId: 'job-other', pubkey: other })
+    void hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    const stale = asking()!
+    const before = S().events.length
+    // The same chain under the other name: only whose ride it is differs.
+    useCyberspace.setState({ identity: { pubkey: other, npub: '' } })
+    expect(asking()).toBeNull()
+    stale.answer('leave')
+    await quiet()
+    expect({ first: loadCloudJob(first.pubkey)?.jobId, other: loadCloudJob(other)?.jobId, signed: S().events.length - before }).toEqual({ first: record.jobId, other: 'job-other', signed: 0 })
+    useCyberspace.setState({ identity: first })
+    clearCloudJob(other)
+  })
 
   it('an answer about another ride, or for another player, closes nothing here', async () => {
     await chained()

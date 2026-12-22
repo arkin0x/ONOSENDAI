@@ -140,6 +140,21 @@ describe('steps on their way wait for a hop you paid for', () => {
       expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey) }).toEqual({ at: to, charged: 1, record: null })
     })
 
+    it(`${how}: GO opened again signs nothing by itself, and RESUME signs the hop`, async () => {
+      const head = await owedAndHalted()
+      useWalk.getState().enter()
+      expect(S().walking).toBe(true)
+      await quiet()
+      expect({ moved: S().prevEventId !== head, kept: kept(), queue: useWalk.getState().queue }).toEqual({ moved: false, kept: 1, queue: [] })
+      useWalk.getState().exit({ land: true })
+      await quiet()
+      expect({ moved: S().prevEventId !== head, kept: kept() }).toEqual({ moved: false, kept: 1 })
+      api.waitForJob.mockResolvedValue(hopJob(from, to, head))
+      await S().resumeCloudJob()
+      await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+      expect(api.submitHop).toHaveBeenCalledTimes(1)
+    })
+
     it(`${how}: discarded, the steps go on`, async () => {
       const head = await owedAndHalted()
       await quiet()

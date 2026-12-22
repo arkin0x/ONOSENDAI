@@ -47,11 +47,6 @@ try {
     const press = (at) => opts.hasTouch ? at.tap() : at.click()
     await page.goto(URL)
     await page.waitForTimeout(9000)
-    // The tour once before anything is set up: what it loads the first time can make the dev server load the page again.
-    await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().start() })
-    await page.waitForTimeout(8000)
-    await page.goto(URL)
-    await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
     await page.evaluate(async () => {
       const tu = (await import('/src/store/useTutorial.ts')).useTutorial
@@ -63,7 +58,7 @@ try {
     if (await page.locator('.hud__col, .mobile-overlay').first().isVisible().catch(() => false)) { await press(page.locator('.hamburger-menu')); await page.waitForTimeout(800) }
 
     // Boarded on this page's own chain, then a ride paid for and kept, as CANCEL leaves it.
-    await page.evaluate(async () => {
+    const keepRide = (onLine) => page.evaluate(async (onLine) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
       const { enterHyperspaceTemplate } = await import('/src/lib/events.ts')
       const { saveCloudJob } = await import('/src/lib/cloud.ts')
@@ -74,8 +69,9 @@ try {
       const zero = { x: '0', y: '0', z: '0' }
       const job = { version: 1, jobId: 'stand-in-ride', pollToken: 'x', action: 'ride', stage: 'computing', pubkey: s.identity.pubkey, from: zero, to: zero, plane: s.plane, prevEventId: enter.id, costMsats: 21000, createdAt: Date.now() - 60000, deposit: null, ride: { fromHeight: 849965, toHeight: 850000, asOf: 850100, toCoordHex: '1'.repeat(64) } }
       saveCloudJob(job)
-      cs.setState({ events: [...s.events, enter], prevEventId: enter.id, transit: { stage: 'boarded', enterEventId: enter.id, enterCoordHex: coordHex }, cloud: { ...s.cloud, status: 'idle', job } })
-    })
+      cs.setState({ events: [...s.events, enter], prevEventId: enter.id, transit: onLine ? { stage: 'boarded', enterEventId: enter.id, enterCoordHex: coordHex } : null, cloud: { ...s.cloud, status: 'idle', job } })
+    }, onLine)
+    await keepRide(true)
     await page.waitForTimeout(1500)
     const shot = (what) => page.screenshot({ path: `${OUT}/${name}-${what}.png` })
     const exit = page.locator('.hyperbar__end')
@@ -125,12 +121,29 @@ try {
     await page.waitForTimeout(800)
     const aside = await now()
     say(await dialog.count() === 0 && aside.kept && aside.signed === before.signed, `[${name}] the X gives nothing up`)
+    await page.waitForTimeout(4000)
+    if ((await now()).mode !== 'terrain') { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(3000) }
+    await step()
+    await dialog.waitFor({ timeout: 15000 })
+    await page.waitForTimeout(700)
+    await press(dialog.getByRole('button', { name: 'LEAVE' }))
+    let gone = await now()
+    for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
+    say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
+    await shot('4-left')
     // On the tour taken again: the same question, over its card, both buttons in reach.
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded again`) })
+    await page.evaluate(async () => {
+      const w = (await import('/src/store/useWalk.ts')).useWalk
+      w.getState().exit()
+    })
     await page.evaluate(async () => {
       (await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true })
     })
     await page.waitForTimeout(5000)
     say(await page.evaluate(async () => (await import('/src/store/useTutorial.ts')).useTutorial.getState().active), `[${name}] the tour is on`)
+    await keepRide(false)
+    const start = await now()
     await page.evaluate(async () => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
       const { position: p } = cs.getState()
@@ -146,19 +159,8 @@ try {
       say(hit === word, `[${name}] on the tour, ${word} is in reach`)
     }
     const toured = await now()
-    say(toured.kept && toured.signed === before.signed, `[${name}] on the tour, nothing signed before the answer`)
+    say(toured.kept && toured.signed === start.signed, `[${name}] on the tour, nothing signed before the answer`)
     await press(dialog.locator('.modal-close').first())
-    await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped') })
-    await page.waitForTimeout(4000)
-    if ((await now()).mode !== 'terrain') { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(3000) }
-    await step()
-    await dialog.waitFor({ timeout: 15000 })
-    await page.waitForTimeout(700)
-    await press(dialog.getByRole('button', { name: 'LEAVE' }))
-    let gone = await now()
-    for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
-    say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
-    await shot('4-left')
     await ctx.close()
   }
 } finally { await browser.close() }

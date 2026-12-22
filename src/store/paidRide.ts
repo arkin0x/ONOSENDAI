@@ -118,7 +118,8 @@ async function question(): Promise<RideAnswer> {
   up = mine
   const samePlayer = (): boolean => useCyberspace.getState().identity.pubkey === pubkey
   /** Given up here, or worth nothing any more: the move goes on, from the head it was made at. */
-  const go = (): RideAnswer => elsewhere ? 'drop' : samePlayer() && useCyberspace.getState().prevEventId === head ? 'go' : 'stay'
+  const sameHere = (): boolean => samePlayer() && useCyberspace.getState().prevEventId === head
+  const go = (): RideAnswer => elsewhere ? 'drop' : sameHere() ? 'go' : 'stay'
   /** The move is let go, and with it the steps waiting behind it: they are for here. */
   const letGo = (a: 'stay' | 'drop'): RideAnswer => {
     if (samePlayer() && useCyberspace.getState().walking && !cloudBusy(useCyberspace.getState())) useWalk.getState().stop()
@@ -132,13 +133,17 @@ async function question(): Promise<RideAnswer> {
     if (order) await Promise.race([order.settled, wait(LOOK_MS)])
     if (elsewhere) return letGo('drop')
     const job = paidRideHere()
-    if (!job && !orderHere()) return go()
+    if (!job && !orderHere()) {
+      // Kept all the same, only not asked about now (a spectation began while the order was out).
+      const still = loadCloudJob(pubkey)
+      return still?.action === 'ride' && still.stage !== 'awaiting_payment' && still.prevEventId === head ? letGo('stay') : go()
+    }
     note(job)
     const looked = job ? gone(job, look.signal) : new Promise<boolean>(() => {})
     const dead = job !== null && await Promise.race([looked, wait(LOOK_MS).then(() => false)])
     if (elsewhere) return letGo('drop')
     if (dead) { giveUp(job); return go() }
-    if (!paidRideKept()) return letGo('stay')
+    if (!sameHere() || !paidRideKept()) return letGo('stay')
     const said = await new Promise<RideAnswer>((resolve) => {
       let over = false
       const end = (a: RideAnswer): void => {
@@ -163,8 +168,9 @@ async function question(): Promise<RideAnswer> {
         resume()
         end('stay')
       }
-      // Landed, or no longer yours to ask about (another identity): the question goes, and nobody has said the move may go on.
-      const off = useCyberspace.subscribe(() => { if (!paidRideKept()) end('stay') })
+      // Landed, or no longer what was asked about (another identity, another head, each perhaps with a ride of its own):
+      // the question goes, and nobody has said the move may go on.
+      const off = useCyberspace.subscribe(() => { if (!sameHere() || !paidRideKept()) end('stay') })
       close = end
       usePaidRideAsk.setState({ ask: { id: ++asked, toHeight: job?.ride?.toHeight ?? null, costMsats: job?.costMsats ?? null, answer } })
       // HOSAKA answered late that it failed: the question goes, and the move goes on.
@@ -187,14 +193,14 @@ export function askPaidRide(): Promise<RideAnswer> {
 setRideGate({ here: paidRideKept, ask: askPaidRide })
 
 /**
- * Another tab landed the ride kept here or gave it up: this one lets go of it too, and never asks about it again. One
+ * Another tab landed the ride (or the hop) kept here or gave it up: this one lets go of it too, and never asks about it again. One
  * under way here goes on (the other tab may only have read an older chain): it still lands only from the head it was
  * bought at.
  */
 function heardJob(): void {
   const { cloud, identity } = useCyberspace.getState()
   if (cloudBusy({ cloud })) return
-  if (cloud.job?.action !== 'ride' || cloud.job.pubkey !== identity.pubkey || loadCloudJob(identity.pubkey)?.jobId === cloud.job.jobId) return
+  if (!cloud.job || cloud.job.pubkey !== identity.pubkey || loadCloudJob(identity.pubkey)?.jobId === cloud.job.jobId) return
   giveUp(cloud.job)
 }
 function heardAnswer(value: string | null): void {

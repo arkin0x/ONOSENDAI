@@ -4174,6 +4174,8 @@ function resumeTail(): void {
   if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
+  // A paid hop or sidestep is kept for where you stand: what was owed stays kept beside it, and GO opens without it.
+  if (paidMoveKept()) return
   dropTail(key)
   // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
   // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
@@ -4199,7 +4201,7 @@ useWalk.subscribe(() => {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.genesisId || walkUnlanded()) return
   const key = tailKey(cs.identity.pubkey, cs.genesisId)
-  if (written.has(key)) dropTail(key)
+  if (written.has(key) && !paidMoveKept()) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

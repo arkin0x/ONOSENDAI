@@ -89,7 +89,7 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, oweShown, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
+  aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, oweShown, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
@@ -484,10 +484,10 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
  */
 function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = slot.own[cell]
-  // The common case first: a cell you changed gives your own block.
+  // One you placed on another device of yours, in a cell this one never changed or is about to let go of: yours here too.
+  if (slot.generated && shownFromYourOtherDevice(slot.key, cell) && !keepsCell(slot, cell)) return shown
+  // The common case: a cell you changed gives your own block.
   if (!slot.generated || yours !== slot.generated[cell]) return yours
-  // One you placed on another device of yours, in a cell this one never changed: yours here too.
-  if (shownFromYourOtherDevice(slot.key, cell) && !explicitCells(slot.key).has(cell)) return shown
   const base = shownRevision(slot.key)
   // Open ground (DECK-0009 §3.10a rule 5): never a block of a generated ground, only one placed. The ground under your
   // blocks is not what you see there, so a cell you never changed gives nothing; one you set explicitly is yours.
@@ -497,11 +497,14 @@ function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: num
   return shownFromBase(slot.key, cell) && !explicitCells(slot.key).has(cell) ? shown : yours
 }
 
+/** Whether this device changed a cell and stands by it: not where a newer word of another device of yours is about to replace it (terrainShare.ts letGo). */
+const keepsCell = (slot: ChunkSlot & { own: Uint8Array }, cell: number): boolean =>
+  (slot.own[cell] !== slot.generated?.[cell] || explicitCells(slot.key).has(cell)) && !aboutToLetGo(slot.key, cell)
+
 /** What taking a block gives now: yieldOf, but nothing yet for one that may be yours from another device, settled once the relay has answered (terrainShare.ts oweShown). */
 function takeYield(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = yieldOf(slot, cell, shown)
-  const untouched = !!slot.generated && slot.own[cell] === slot.generated[cell] && !explicitCells(slot.key).has(cell)
-  return untouched && oweShown(slot.key, cell, shown, Math.max(yours, 0)) ? EMPTY : yours
+  return !!slot.generated && !keepsCell(slot, cell) && oweShown(slot.key, cell, shown, Math.max(yours, 0)) ? EMPTY : yours
 }
 
 /** The revision a chunk's ground is generated at for a base (§3.10a): open ground generates nothing, so under a plot the ground a survey would reveal now is made, never drawn (composeView draws the plot empty). */

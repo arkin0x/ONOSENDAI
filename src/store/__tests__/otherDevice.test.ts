@@ -257,6 +257,43 @@ it('built after the other device had already built there, and built again in the
   expect(app.held(GLOWCORE)).toBe(5)
 }, 180_000)
 
+it('built again in a cell this device had emptied: given though it is mined before this device has let go of it', async () => {
+  const { air, ground } = await build(GLOWCORE)
+  let app = await boot(two, 60)
+  await shows(app, air, GLOWCORE)
+  mine(app, ground)
+  app = await boot(one, 120)
+  await shows(app, ground, 0)
+  await app.send()
+  app = await boot(two, 140)
+  await app.settle()
+  app = await boot(one, 160)
+  await shows(app, ground, 0)
+  place(app, ground, GLOWCORE)
+  expect(app.held(GLOWCORE)).toBe(3)
+  await shut!(); shut = null
+  // A slow device: the letting go waits, as it would for its database.
+  const real = globalThis.setTimeout
+  let late = 0
+  const spy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((f: () => void, ms?: number, ...rest: unknown[]) => {
+    const wait = ms === 0 && String(f).includes('letGo')
+    if (wait) late++
+    return (real as (...a: unknown[]) => unknown)(f, wait ? 3000 : ms, ...rest)
+  }) as never)
+  try {
+    app = await boot(two, 180)
+    await shows(app, ground, GLOWCORE)
+    expect(late).toBeGreaterThan(0)
+    expect(mine(app, ground)).toBe(true)
+    expect(app.held(GLOWCORE)).toBe(4)
+    await new Promise((done) => real(done, 3500))
+    expect([app.held(GLOWCORE), app.w.blockCs(...ground)]).toEqual([4, 0])
+  } finally { spy.mockRestore() }
+  app = await boot(one, 240)
+  await shows(app, ground, 0)
+  expect(app.held(GLOWCORE)).toBe(4)
+}, 180_000)
+
 it('a clock that runs behind: what it mined is gone on the other too', async () => {
   const { air } = await build(GLOWCORE)
   let app = await boot(two, -300)

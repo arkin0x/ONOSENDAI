@@ -1066,6 +1066,17 @@ function noteLetGo(s: Session, key: string, blocks: readonly LetGo[]): void {
 /** How long what was taken is remembered whatever is read (seconds): a read under way may not hold your other device's last word yet. */
 const TAKEN_KEPT_S = 30
 
+/** Whether a cell this device changed is one it is about to let go of (letGo), a newer layer of another device of yours saying otherwise. */
+export function aboutToLetGo(key: string, cell: number): boolean {
+  const s = sessionFor()
+  const row = s?.rows.get(key), slot = host?.field()?.slot(key)
+  if (!s || !row?.plaintext || !slot?.own || !slot.generated || !drawnFromOther(s, key, cell)) return false
+  const v = saidElsewhere(s, key, true)(cell), own = slot.own[cell]
+  if (v === null || v === own || row.taken.some(([c, t]) => c === cell && t === v)) return false
+  if (!(s.others.get(key)?.layers ?? []).some((l) => l.author === s.owner && l.createdAt > row.createdAt && l.planes.some((p) => p.plane === s.plane && p.changed.includes(cell)))) return false
+  return publishedCells(s, key, slot.generated, slot.revision ?? 2)?.get(cell) === own
+}
+
 /**
  * The relay has answered for a chunk: this device and your others put together what each did there.
  * - A cell another changed after this one last published: what this device still holds in it, and has not changed since,
@@ -1124,8 +1135,14 @@ function overruled(s: Session, key: string, own: Uint8Array, ground: Uint8Array,
 /** The cells this device's published layer changed in a chunk's plane, and to what. */
 function publishedCells(s: Session, key: string, ground: Uint8Array, revision: BaseGround): Map<number, number> | null {
   const got = publishedOf(s, key)
-  return got?.plain ? changesOf(got.plain, (plane, r) => (plane === s.plane && r === revision ? ground : null), s.rows.get(key)?.createdAt ?? 0).get(s.plane as 0 | 1)?.cells ?? null : null
+  if (!got?.plain) return null
+  // Asked cell by cell while a charge goes off (aboutToLetGo): the last one is kept.
+  if (cellsMemo?.plain === got.plain && cellsMemo.ground === ground && cellsMemo.plane === s.plane) return cellsMemo.cells
+  const cells = changesOf(got.plain, (plane, r) => (plane === s.plane && r === revision ? ground : null), s.rows.get(key)?.createdAt ?? 0).get(s.plane as 0 | 1)?.cells ?? null
+  cellsMemo = { plain: got.plain, ground, plane: s.plane, cells }
+  return cells
 }
+let cellsMemo: { plain: LayerPlaintext; ground: Uint8Array; plane: number; cells: Map<number, number> | null } | null = null
 
 /** The cells you set explicitly in a chunk (§5.4), as kept. */
 export function explicitCells(key: string): ReadonlySet<number> {

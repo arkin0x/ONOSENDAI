@@ -25,7 +25,7 @@ const JOBS = [
   ['front-lite', W, 'view=front&lite=1'], ['rear-lite', W, 'view=rear&lite=1'],
   ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
-  ['icon', '192x192', 'view=icon'],
+  ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
 ].filter(([name]) => !process.env.ONLY || process.env.ONLY.split(',').includes(name))
 let bad = 0
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
@@ -42,7 +42,7 @@ for (const [name, size, query] of JOBS) {
   try {
     await page.goto(`${BASE}__skiff-look?${query}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 150_000 })
-    await page.screenshot({ path: `${OUT}/${name}.png`, omitBackground: name === 'icon' })
+    await page.screenshot({ path: `${OUT}/${name}.png`, omitBackground: name.startsWith('icon') })
     console.log(`[${name}] ${size} ${JSON.stringify(await page.evaluate(() => window.__stats))}`)
   } catch (e) { bad++; console.log(`[${name}] FAIL ${String(e).slice(0, 300)}`) }
   await ctx.close()

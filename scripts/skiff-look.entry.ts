@@ -5,7 +5,7 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  */
-import { BackSide, Color, Group, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer } from 'three'
+import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
@@ -21,7 +21,9 @@ const VIEWS: Record<string, { from: V3; to: V3; fov: number }> = {
   rear: { from: [8.2, 4.6, 11.0], to: [-0.6, -0.2, -0.6], fov: 36 },
   side: { from: [-13.5, 0.9, -1.2], to: [0, 0.1, -1.2], fov: 32 },
   close: { from: [-3.1, 1.9, -0.9], to: [0.5, 0.25, 1.5], fov: 36 },
-  icon: { from: [-7.4, 5.4, -8.6], to: [0.15, -0.05, -1.0], fov: 38 },
+  // The hotbar's picture: from above and behind one shoulder, so the pointed rails lead up and away and the core's ring
+  // faces you.
+  icon: { from: [-6.2, 8.2, 8.4], to: [0.1, 0, -0.9], fov: 37 },
   back: { from: [0, 0.9, 13.5], to: [0, 0.3, 0], fov: 32 },
   backlow: { from: [3.4, 1.2, 10.5], to: [0, 0.25, 1.0], fov: 32 },
   chase: { from: [0, 2.6, 12.5], to: [0, 0.2, -2], fov: 55 },
@@ -72,9 +74,17 @@ function main(): void {
     stats = cockpit.stats()
   } else {
     const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
-    const on = !q.has('off')
+    const on = !q.has('off') && !icon
     const ship = buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
     holder.add(ship.object)
+    if (icon) {
+      // At a slot's size a thin light is nothing: the picture's own lights are drawn broad. The rails' amber, the ring's
+      // and the core's violet, the tail lights.
+      const lit = (g: BufferGeometry, c: number, at: V3, turn: V3 = [0, 0, 0]): void => { const m = new Mesh(g, new MeshBasicMaterial({ color: c })); m.position.set(...at); m.rotation.set(...turn); ship.object.add(m) }
+      for (const sx of [-1, 1]) { lit(new BoxGeometry(0.13, 0.04, 3.5), 0xffa21a, [sx * 1.12, 0.14 - 0.56, -2.95 - 0.02]); lit(new BoxGeometry(1.3, 0.1, 0.1), 0xff8a1a, [sx * 1.71, 0.02 - 0.56, 3.6 - 0.02]) }
+      lit(new TorusGeometry(0.72, 0.07, 8, 48), 0xb060ff, [0, 0.34 - 0.56, 3.14 - 0.02], [-0.075, 0, 0])
+      lit(new TorusGeometry(0.34, 0.08, 8, 40), 0xd9a8ff, [0, 0.34 - 0.56, 3.12 - 0.02], [1.2, 0, 0.3])
+    }
     stats = ship.stats
     const v = VIEWS[view]
     camera.position.copy(origin).add(new Vector3(...v.from)); camera.lookAt(new Vector3(...v.to).add(origin))

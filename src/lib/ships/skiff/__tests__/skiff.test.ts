@@ -7,6 +7,8 @@ import { qualityFor, struggleWatch } from '../quality'
 import { nearestTarget } from '../skiffCockpit'
 import { skiffToyGeometry } from '../skiffItem'
 import type { TargetScreen } from '../../../targets'
+import { SHIP_BURN_BACK, SHIP_FILL_UPRIGHT, shipReach, shipViewShare } from '../../outside'
+import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_NEAREST } from '../../../followSettings'
 
 describe('the Skiff model', () => {
   const outside = skiffParts('outside'), seat = skiffParts('seat'), lite = skiffParts('lite')
@@ -124,6 +126,10 @@ describe('the head-up display', () => {
         expect(b.bottom).toBeLessThan(0.55)
         expect(b.left).toBeGreaterThan(0); expect(b.right).toBeLessThan(1)
       }
+      // The heading stands right of the app's notices, which come up at the top left and reach 62% across.
+      expect(panelBox(l.number, aspect).left).toBeGreaterThan(0.64); expect(panelBox(l.tape, aspect).left).toBeGreaterThan(0.64)
+      // It sits above the speed, not on it.
+      expect(panelBox(l.tape, aspect).bottom).toBeLessThan(panelBox(l.speed, aspect).top)
       // The middle of the view, where you aim, is left open.
       expect(panelBox(l.ladder, aspect).right).toBeLessThan(0.4)
       expect(panelBox(l.speed, aspect).left).toBeGreaterThan(0.6)
@@ -197,5 +203,33 @@ describe('which look a device gets', () => {
     let edgeTold = 0
     for (let i = 0; i < 30 * 30; i++) if (edge.note(1 / 30)) edgeTold++
     expect(edgeTold).toBe(0)
+  })
+})
+
+describe('the camera behind the ship', () => {
+  const tan120 = Math.tan((120 * Math.PI) / 360), tan55 = Math.tan((55 * Math.PI) / 360)
+  const usual = FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * (shipReach('skiff') - 0.5)
+  it('is left where it was on a wide screen, and for a ship with no outside', () => {
+    expect(shipViewShare('skiff', 1440 / 900, tan55, 0)).toBe(1)
+    expect(shipViewShare('skiff', 844 / 390, tan55, 1)).toBe(1)
+    expect(shipViewShare('no-such-ship', 390 / 844, tan120, 0)).toBe(1)
+    expect(shipViewShare('skiff', NaN, tan120, 0)).toBe(1)
+  })
+  it('comes in on a phone held upright until the wings fill about half the width, never nearer than VIEW allows', () => {
+    for (const aspect of [390 / 844, 968 / 1883, 360 / 800]) {
+      const share = shipViewShare('skiff', aspect, tan120, 0)
+      expect(share).toBeLessThan(1)
+      const distance = usual * share
+      expect(distance).toBeGreaterThan(shipReach('skiff') + FOLLOW_NEAREST)
+      // The wings' share of the width from there: half the span over the half width of the view at the wing tips.
+      const fill = (9.5 * 0.34 * 0.5) / ((distance - 2.8 * 0.34) * tan120 * aspect)
+      expect(fill).toBeCloseTo(SHIP_FILL_UPRIGHT, 2)
+    }
+  })
+  it('eases back on the afterburner', () => {
+    const rest = shipViewShare('skiff', 390 / 844, tan120, 0), burn = shipViewShare('skiff', 390 / 844, tan120, 1)
+    expect(burn / rest).toBeCloseTo(1 + SHIP_BURN_BACK, 6)
+    expect(shipViewShare('skiff', 390 / 844, tan120, 0.5)).toBeGreaterThan(rest)
+    expect(shipViewShare('skiff', 390 / 844, tan120, 9)).toBeCloseTo(burn, 6)
   })
 })

@@ -7,6 +7,8 @@
  *   k4-burn          the afterburner
  *   k5-behind        VIEW: the ship from behind, cruising
  *   k6-behind-burn   from behind on the afterburner
+ *   k7-out-space     out of the ship in open space
+ *   k7-out-terrain   out of it next to terrain
  *
  * It checks what it sees: the head-up display's panels overlap none of the app's own controls (their boxes are read
  * from the page), the cockpit and the outside are each drawn only when they should be, and the display's numbers are
@@ -112,8 +114,6 @@ for (const screen of SCREENS) {
         if (r.width < 4 || r.height < 4 || r.width * r.height > w * h * 0.5) continue
         if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) continue
         if (r.right <= 0 || r.bottom <= 0 || r.left >= w || r.top >= h) continue
-        // A notice that comes and goes (a new blueprint's plate) is not a control that stands there.
-        if (e.closest('.bp-unlock')) continue
         out.push({ what: `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).split(' ').slice(0, 2).join('.')}`, x: r.left, y: r.top, width: r.width, height: r.height })
       }
       return out
@@ -150,8 +150,11 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(1500)
   const behind = await shot('k5-behind')
   check(name, 'VIEW shows the ship from outside', behind.outside === true, JSON.stringify(behind))
-  // From behind, the whole ship is on the screen with air round it, and no control covers it.
-  const fit = await page.evaluate(async ([w, h]) => {
+  await ship('holdBurn', true); await page.waitForTimeout(2200)
+  await shot('k6-behind-burn')
+  await ship('holdBurn', false); await page.waitForTimeout(1200)
+  // From behind at rest: the ship fills about half a phone's width, and none of the flying controls is over it.
+  const boxOf = () => page.evaluate(async ([w, h]) => {
     let ship = null
     window.__scene?.traverse((o) => { if (o.name === 'ship-outside') ship = o })
     const cam = window.__camera
@@ -159,18 +162,58 @@ for (const screen of SCREENS) {
     ship.updateWorldMatrix(true, false); cam.updateMatrixWorld()
     const mul = (m, [x, y, z, k]) => [0, 1, 2, 3].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12] * k)
     let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity
-    // The ship's own box about the pilot's eye: wing tip to wing tip, keel to ring, the rails' tips to the fire's root.
     for (const x of [-4.75, 4.75]) for (const y of [-0.95, 0.75]) for (const z of [-6, 3.7]) {
       const p = mul(cam.projectionMatrix.elements, mul(cam.matrixWorldInverse.elements, mul(ship.matrixWorld.elements, [x, y, z, 1])))
-      if (p[3] <= 0) return { behind: true }
+      if (p[3] <= 0) return null
       l = Math.min(l, p[0] / p[3]); r = Math.max(r, p[0] / p[3]); t = Math.min(t, -p[1] / p[3]); b = Math.max(b, -p[1] / p[3])
     }
-    return { left: ((l + 1) / 2) * w, right: ((r + 1) / 2) * w, top: ((t + 1) / 2) * h, bottom: ((b + 1) / 2) * h }
+    return { x: ((l + 1) / 2) * w, y: ((t + 1) / 2) * h, width: ((r - l) / 2) * w, height: ((b - t) / 2) * h }
   }, [opts.viewport.width, opts.viewport.height]).catch(() => null)
-  console.log(`[${name}] the ship's box on the screen ${JSON.stringify(fit && Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, Math.round(v)])))}`)
-  await ship('holdBurn', true); await page.waitForTimeout(2200)
-  await shot('k6-behind-burn')
-  await ship('holdBurn', false)
+  const rest = await boxOf()
+  if (rest) {
+    const share = rest.width / opts.viewport.width
+    console.log(`[${name}] from behind at rest the ship is ${Math.round(rest.x)}..${Math.round(rest.x + rest.width)} of ${opts.viewport.width} (${Math.round(share * 100)}% of the width), ${Math.round(rest.y)}..${Math.round(rest.y + rest.height)} down`)
+    if (opts.viewport.width < opts.viewport.height) check(name, 'on an upright phone the ship fills about half the width', share > 0.45 && share < 0.7, `${Math.round(share * 100)}%`)
+    const over = await page.evaluate((r) => {
+      const hit = []
+      const named = [...document.querySelectorAll('.ship-throttle')]
+      for (const b of document.querySelectorAll('button')) if (/^\s*(JUMP|DOWN)\s*$/.test(b.textContent ?? '')) named.push(b)
+      for (const e of named) { const b = e.getBoundingClientRect(); if (b.width > 0 && r.x < b.right && b.left < r.x + r.width && r.y < b.bottom && b.top < r.y + r.height) hit.push(String(e.className).split(' ')[0] || e.textContent) }
+      return { hit, seen: named.length }
+    }, rest)
+    check(name, 'the throttle, JUMP and DOWN are not over the ship', over.hit.length === 0, `${over.hit.join(', ')} (${over.seen} controls looked at)`)
+  } else check(name, 'the ship is in front of the camera from behind', false)
+
+  // Getting out, in open space and next to terrain: on foot again, WALK still on, the stick back, the throttle gone.
+  const terrain = (near) => page.evaluate(async (near) => {
+    const t = await import('/src/store/useTerrain.ts')
+    const s = t.terrainSession, h = t.offsetOf(s, t.headNow())
+    // This page's own field, never saved or sent: every chunk round the ship open, then a floor and a wall beside it.
+    for (const slot of s.world.slots) s.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768))
+    let n = 0
+    if (near) {
+      for (let x = -5; x <= 5; x++) for (let z = -5; z <= 5; z++) if (s.world.setCs(h[0] + x, h[1] - 2, h[2] + z, 1)) n++
+      for (let y = -1; y <= 3; y++) for (let z = -5; z <= 5; z++) if (s.world.setCs(h[0] + 2, h[1] + y, h[2] + z, 5)) n++
+    }
+    s.version++
+    return n
+  }, near)
+  const pressShip = () => page.evaluate(async () => {
+    const t = (await import('/src/store/useTerrain.ts')).useTerrain
+    ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(1100))
+    await new Promise((r) => setTimeout(r, 2500))
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    return { seated: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, walking: cs.walking, throttle: document.querySelectorAll('.ship-throttle').length, stick: document.querySelectorAll('.walkstick-home').length }
+  })
+  await ship('allStop'); await page.waitForTimeout(600)
+  for (const [where, near] of [['space', false], ['terrain', true]]) {
+    const cells = await terrain(near); await page.waitForTimeout(2500)
+    const out = await pressShip()
+    await page.screenshot({ path: `${OUT}/k7-out-${where}-${name}.png`, timeout: 90000 })
+    check(name, `getting out ${near ? 'next to terrain' : 'in open space'}: on foot, WALK on, no throttle${opts.hasTouch ? ', the stick back' : ''}`, out.seated === null && out.walking && out.throttle === 0 && (!opts.hasTouch || out.stick > 0), `${JSON.stringify(out)} cells ${cells}`)
+    const again = await pressShip()
+    check(name, `and in again ${near ? 'next to terrain' : 'in open space'}`, again.seated === 'skiff', JSON.stringify(again))
+  }
   await ship('allStop')
   await ctx.close()
 }

@@ -2,7 +2,8 @@
  * hud.ts - the Skiff's head-up display: light hung in the open canopy, belonging to the ship (it sways with the cockpit,
  * skiff/cockpit.ts). Left, the throttle as a ladder: a rung for each step with its speed, the rung you are on in white,
  * the afterburner as the amber top, filled to the speed you are doing. Right, the speed, large, over the burn. Top, the
- * heading as a number over a tape, with an amber mark for the way to the nearest thing you have marked.
+ * heading as a number over a tape (top middle on a wide screen, top right under the map on a phone held upright, clear
+ * of the app's notices), with an amber mark for the way to the nearest thing you have marked.
  *
  * No words that instruct, white numbers over the scene, each with a dark edge of its own so it reads over a bright sky.
  *
@@ -43,15 +44,17 @@ export interface HudLayout { ladder: HudPanel; speed: HudPanel; number: HudPanel
 
 /** The panels for a screen `aspect` wide for one tall. */
 export function hudLayout(aspect: number): HudLayout {
+  // Upright: the heading stands at the top right, under the map, since the app's notices (a new blueprint's plate) come
+  // up under the chips at the top left and reach past the middle.
   if (aspect < 1) return {
-    ladder: { x: -0.6, y: 0.2, h: 0.5, depth: 1.7, ratio: 0.5, turn: 0.4 },
-    speed: { x: 0.61, y: 0.2, h: 0.5, depth: 1.7, ratio: 0.5, turn: -0.4 },
-    number: { x: 0, y: 0.55, h: 0.085, depth: 2.4, ratio: 2, turn: 0 },
-    tape: { x: 0, y: 0.474, h: 0.048, depth: 2.4, ratio: 8, turn: 0 },
+    ladder: { x: -0.6, y: 0.17, h: 0.46, depth: 1.7, ratio: 0.5, turn: 0.4 },
+    speed: { x: 0.61, y: 0.17, h: 0.46, depth: 1.7, ratio: 0.5, turn: -0.4 },
+    number: { x: 0.615, y: 0.54, h: 0.085, depth: 2.4, ratio: 2, turn: 0 },
+    tape: { x: 0.615, y: 0.46, h: 0.045, depth: 2.4, ratio: 6, turn: 0 },
   }
   return {
-    ladder: { x: -0.36, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: 0.45 },
-    speed: { x: 0.37, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: -0.45 },
+    ladder: { x: -0.34, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: 0.45 },
+    speed: { x: 0.35, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: -0.45 },
     number: { x: 0, y: 0.56, h: 0.13, depth: 2.4, ratio: 2, turn: 0 },
     tape: { x: 0, y: 0.44, h: 0.07, depth: 2.4, ratio: 8, turn: 0 },
   }

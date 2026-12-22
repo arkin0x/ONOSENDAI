@@ -7,6 +7,8 @@
  */
 
 import type { Object3D } from 'three'
+import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
+import { shipFlight } from './flight'
 import { SKIFF } from './shipDef'
 import { SKIFF_REACH } from './skiff/model'
 import { buildSkiffOutside } from './skiff/skiffOutside'
@@ -20,6 +22,9 @@ export interface ShipOutsideLook {
   reach: number
   /** Where the engine glows, from the pilot's eye, in the ship's axes at scale 1, and how big. */
   engine: { at: readonly [number, number, number]; size: number }
+  /** Wing tip to wing tip at scale 1, and how far behind the eye the tips are: what the camera frames on a narrow screen (shipViewShare). */
+  span?: number
+  tips?: number
 }
 
 const LOOKS: Record<string, ShipOutsideLook> = {
@@ -29,6 +34,8 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     scale: 0.34,
     reach: SKIFF_REACH,
     engine: { at: [0, 0, 3.5], size: 0 },
+    span: 9.5,
+    tips: 2.8,
     build: () => buildSkiffOutside(),
   },
 }
@@ -41,4 +48,28 @@ export function shipOutside(id: string): ShipOutsideLook | null {
 export function shipReach(id: string): number {
   const l = LOOKS[id]
   return l ? l.reach * l.scale : 0
+}
+
+/** How much of the screen's width the ship fills from behind on a phone held upright, at rest. */
+export const SHIP_FILL_UPRIGHT = 0.55
+/** How much farther back the camera stands on the afterburner, as a share. */
+export const SHIP_BURN_BACK = 0.16
+
+/**
+ * The share of VIEW's usual distance the camera stands at behind the ship `id` (scene/Scene.tsx multiplies the wheel's
+ * share by it, only while you are seated). 1 on a wide screen. On a screen taller than wide the usual distance leaves
+ * the ship small (a third of the width: the lens is wide there), and it is the hero of that view, so the camera comes in
+ * until the wings fill SHIP_FILL_UPRIGHT of the width, and eases back a little on the afterburner (`burn`, 0 to 1).
+ * `tanHalfFov` is the tangent of half the camera's upright angle; `burn` the afterburner, the flight's own when left out.
+ */
+export function shipViewShare(id: string, aspect: number, tanHalfFov: number, burn: number = shipFlight.burn): number {
+  const l = LOOKS[id]
+  if (!l || !(aspect > 0) || aspect >= 1 || !(tanHalfFov > 0)) return 1
+  // Where VIEW would stand by itself (scene/followCam.ts), for a body this ship's reach.
+  const usual = FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * Math.max(0, l.reach * l.scale - 0.5)
+  // Half the wing span, and how far behind the eye the wing tips are, in cells.
+  const half = (l.span ?? l.reach) * l.scale * 0.5, tips = (l.tips ?? 0) * l.scale
+  const want = half / (SHIP_FILL_UPRIGHT * tanHalfFov * aspect) + tips
+  const b = Math.min(1, Math.max(0, burn))
+  return Math.min(1, Math.max(0.4, want / usual)) * (1 + SHIP_BURN_BACK * b)
 }

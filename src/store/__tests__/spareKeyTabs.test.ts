@@ -14,19 +14,18 @@ import { spareMoves, spareRecord } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { webLocks } from '../fixtures/webLocks'
 
 const sent = vi.hoisted(() => [] as string[])
 /** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. */
 const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true }))
-/** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it; a key that is `late` cannot be read yet. */
-const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null, late: null as ((key: string, value: string) => boolean) | null }))
+/** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it. */
+const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null }))
 vi.hoisted(() => {
   const m = new Map<string, string>()
   ;(globalThis as { localStorage?: Storage }).localStorage = {
     get length() { return m.size },
     clear: () => m.clear(),
-    getItem: (k: string) => { const v = m.get(k) ?? null; return v !== null && hooks.late?.(k, v) ? null : v },
+    getItem: (k: string) => m.get(k) ?? null,
     key: (i: number) => [...m.keys()][i] ?? null,
     removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { if (k.startsWith('onosendai:chain-unsaved:')) hooks.beforeSet?.(k); m.set(k, String(v)) },
@@ -150,7 +149,6 @@ beforeEach(async () => {
   sent.length = 0
   Object.assign(relays, { answer: [], asked: 0, ok: true })
   hooks.beforeSet = null
-  hooks.late = null
   localStorage.clear()
   localStorage.setItem('onosendai:live', '0')
   vi.stubGlobal('fetch', async (url: unknown) => {
@@ -164,7 +162,6 @@ beforeEach(async () => {
 }, 20_000)
 afterEach(async () => {
   hooks.beforeSet = null
-  hooks.late = null
   while (putBack.length > 0) putBack.pop()!()
   for (const t of opened.splice(0)) {
     await Promise.race([t.rows.chainRowsSettled(), tick(3_000)])
@@ -518,6 +515,102 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
   await b.rows.chainRowsSettled()
   return { a, b, x, y, room }
 }
+
+describe('no room for a move anywhere, while the relays are asked which of two lines went out', () => {
+  /** No new record fits; the short notes beside them do. */
+  const noRoomForRecords = (): void => { hooks.beforeSet = (k) => { if (!k.includes(':aside.') && !k.includes(':sent.')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') } }
+  const inHand = (tab: Tab): string[] => tab.S().events.map((e) => e.id)
+
+  /**
+   * C holds x, handed to a relay with no answer and refused by both stores. A has since saved y, handed over too, and a
+   * move after it that was set aside. C looks at the rows, and no relay answers.
+   */
+  async function askedWithNoRoom(): Promise<{ c: Tab; x: NostrEvent; y: NostrEvent; after: string; room: () => void }> {
+    const c = await openTab()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    const a = await openTab()
+    await a.rows.chainRowsSettled()
+    let room = noRoomForMoves(me)
+    noRoomForRecords()
+    const x = await signMove(c, 'x')
+    await c.rows.chainRowsSettled()
+    relays.ok = false
+    goLive(c)
+    await vi.waitFor(() => expect(c.S().published[x]).toBe('failed'), SOON)
+    c.store.useCyberspace.setState({ live: false })
+    room()
+    hooks.beforeSet = null
+    const y = await signMove(a, 'y')
+    const after = await signMove(a, 'y')
+    await a.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y, after])
+    localStorage.setItem(`${oldKey(me.pk)}:sent.${y}`, me.chain[5].id)
+    a.rows.markAside(me.pk, [eventOf(a, after)], true)
+    room = noRoomForMoves(me)
+    noRoomForRecords()
+    relays.answer = null
+    relays.ok = true
+    sent.length = 0
+    const xEvent = eventOf(c, x)
+    expect(spareIds()).not.toContain(x)
+    await signMove(c, 'x').catch(() => null)
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(true), SOON)
+    return { c, x: xEvent, y: eventOf(a, y), after, room: () => { room(); hooks.beforeSet = null } }
+  }
+
+  it('the move stays in the tab, nothing is signed or sent, and the relays having neither it is not lost', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+    const before = inHand(c)
+    await signMove(c, 'x').catch(() => null)
+    expect(inHand(c)).toEqual(before)
+    goLive(c)
+    await tick(300)
+    expect(sent).toEqual([])
+    room()
+    relays.answer = []
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    await c.rows.chainRowsSettled()
+    const kept = [...inHand(c), ...spareIds(), ...await asideIds(c)]
+    expect(kept).toContain(x.id)
+    expect(kept).toContain(y.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+  }, 30_000)
+
+  it('it goes on when it is the one a relay has', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    room()
+    relays.answer = [x]
+    // In hand all along, so the answer itself is waited for.
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    expect(c.S().prevEventId).toBe(x.id)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), x.id]), SOON)
+    await vi.waitFor(async () => expect(await asideIds(c)).toContain(y.id), SOON)
+    expect(sent).not.toContain(y.id)
+  }, 30_000)
+
+  it('and until an answer it is not saved over the other line, though there is room again', async () => {
+    const { c, x, y, after, room } = await askedWithNoRoom()
+    room()
+    const s = c.S()
+    c.rows.saveRows(me.pk, { events: s.events, isPublished: () => false, nip01Of: () => 1, held: false, stats: {}, savedAt: Date.now() })
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y.id, after])
+    expect(inHand(c)).toContain(x.id)
+  }, 30_000)
+
+  it('the same when the other tab\'s move is met just before this one is sent', async () => {
+    const { c, x } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    // As lib/chainStore.ts goingOut does it: the choice is made again from the rows and what is in hand.
+    expect(c.rows.goingOut({ ...x })).toBe(false)
+    await tick(300)
+    expect(inHand(c)).toContain(x.id)
+    expect(sent).toEqual([])
+  }, 30_000)
+})
 
 describe('a move that was handed to a relay decides', () => {
   it('its line goes on though the other is longer, OK or not; the note is there before the sending', async () => {
@@ -948,57 +1041,6 @@ describe('two tabs with a move each from one place, both LIVE', () => {
     await c.rows.chainRowsSettled()
     const kept = [...await rowIds(), ...await asideIds(c)]
     expect(kept).toEqual(expect.arrayContaining(x))
-  })
-})
-
-describe('and the note of the one that went first reaches the other tab late, as between two tabs of a browser', () => {
-  /** Both tabs sign from one head on a full disk, and A sends first; B cannot read that yet. */
-  async function firstWithLateNote(): Promise<{ a: Tab; b: Tab; x: string; y: string; seen: () => void }> {
-    vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
-    const { a, b, x, y } = await twoLines(1, 1)
-    saveAnAnswer(a)
-    saveAnAnswer(b)
-    goLive(a)
-    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
-    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
-    return { a, b, x: x[0], y: y[0], seen: () => { hooks.late = null } }
-  }
-
-  it('the other waits for the note, and then goes on with that move', async () => {
-    const { b, x, y, seen } = await firstWithLateNote()
-    goLive(b)
-    await tick(400)
-    expect(sent).not.toContain(y)
-    seen()
-    await vi.waitFor(() => expect(b.S().prevEventId).toBe(x), SOON)
-    await tick(300)
-    expect(sent).not.toContain(y)
-    expect(b.S().actions()[0].fork).toBeUndefined()
-  })
-
-  it('and when it never comes, nothing goes out before the relays are asked, which have that move', async () => {
-    const { a, b, x, y } = await firstWithLateNote()
-    const asked = relays.asked
-    relays.answer = [eventOf(a, x)]
-    goLive(b)
-    await vi.waitFor(() => expect(b.S().chainConflict?.kind ?? b.S().prevEventId).toBeOneOf(['branch', x]), { timeout: 12_000 })
-    expect(relays.asked).toBeGreaterThan(asked)
-    expect(sent).not.toContain(y)
-    expect(b.S().events.map((e) => e.id)).toContain(y)
-  }, 20_000)
-
-  it('a tab that is gone does not hold the other one back', async () => {
-    const all = webLocks()
-    const gone = all.tab()
-    vi.stubGlobal('navigator', { locks: gone.locks })
-    const { a, b, y } = await twoLines(1, 1)
-    saveAnAnswer(b)
-    const { claimPlace } = await import('../../lib/placeLock')
-    expect(await claimPlace(eventOf(a, a.S().prevEventId))).toBe('ours')
-    vi.stubGlobal('navigator', { locks: all.tab().locks })
-    gone.close()
-    goLive(b)
-    await vi.waitFor(() => expect(sent).toContain(y[0]), SOON)
   })
 })
 

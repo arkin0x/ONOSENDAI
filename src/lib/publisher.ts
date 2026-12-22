@@ -35,9 +35,8 @@ import { AUTH_STALLED } from './relayOutcome'
 import { unsentOf } from './unsent'
 import { confirmChainEvents } from './chains'
 import { noteChainHolders } from './chainHolders'
-import { chainLanded, chainLost, goingOut, onReleased, relayHas } from './chainStore'
-import { claimPlace, letGo, sentFrom } from './placeLock'
-import { handedRival, isAside } from './spareKey'
+import { chainLanded, goingOut, onReleased, relayHas } from './chainStore'
+import { isAside } from './spareKey'
 import type { NostrEvent } from './events'
 import { chainFacts, gateAfter, maySend, useReleaseGate } from './release'
 import { yieldTask } from './hopStage'
@@ -74,46 +73,6 @@ let lastFailed = false
  * have moved since (review, 2026-11-22).
  */
 let lookOwed = false
-
-/** Another tab sent from this place: how long its note about that move is waited for here. It is most often there in some 30 ms. */
-export const RIVAL_NOTE_MS = 2_000
-const RIVAL_NOTE_EVERY_MS = 50
-/**
- * And with no note at all (no store has room for one, or this browser keeps none), how long nothing goes out from this
- * place while the relays, asked before each try, have nothing from there either. Longer than any send can take, one that
- * waits for a signer to sign in to a relay among them (relay.ts LATE_AUTH_HOLD_MS). After it this tab goes on: that send
- * is stuck, and the tab it is in sends nothing more from here.
- */
-export const PLACE_HELD_MS = 6 * 60_000
-/** Since when a move waits for a place another tab has. */
-let waitsFor: { id: string; since: number } | null = null
-
-/**
- * One tab at a time sends from one place (lib/placeLock.ts). Whether `next` may go from its own now.
- *
- * | Another tab sent another move from there | What happens |
- * |---|---|
- * | and its note is here, or comes within RIVAL_NOTE_MS | which line goes on is chosen again (chainStore.ts goingOut, onRival) |
- * | and no note comes | nothing goes out; the relays are looked at before the next try, and bring that move as another device's |
- * | the same for PLACE_HELD_MS, and the relays have nothing from there | this tab takes the place over |
- */
-async function placeIsOurs(next: NostrEvent): Promise<boolean> {
-  const pubkey = next.pubkey
-  const since = waitsFor?.id === next.id ? waitsFor.since : Date.now()
-  const giveUp = Date.now() - since > PLACE_HELD_MS
-  for (const until = Date.now() + RIVAL_NOTE_MS; ;) {
-    if (await claimPlace(next, (id) => isAside(pubkey, id), giveUp) === 'ours') { waitsFor = null; return true }
-    // It says why, and has the store choose. Without rows it does neither, and the relays are asked like below.
-    if (handedRival(pubkey, next) !== null && !goingOut(next)) { waitsFor = null; return false }
-    if (Date.now() >= until) break
-    await new Promise((r) => setTimeout(r, RIVAL_NOTE_EVERY_MS))
-  }
-  console.warn(`[publisher] another tab sent from the place ${next.id.slice(0, 8)}… starts from: the relays are asked before it goes`)
-  waitsFor = { id: next.id, since }
-  lookOwed = true
-  retryLater()
-  return false
-}
 
 /**
  * How long the store's publish statuses may lag the relays, at most: the
@@ -267,17 +226,8 @@ async function pump(): Promise<void> {
   s = useCyberspace.getState()
   if (!landed || !maySend(s, released) || movementBlocked() || !s.events.some((e) => e.id === next.id)) return
 
-  // No other tab has sent another move from the same place, and none will while this one does.
-  inFlight = true
-  const ours = await placeIsOurs(next)
-  inFlight = false
-  if (!ours) return
-  s = useCyberspace.getState()
-  if (!maySend(s, released) || movementBlocked() || chainLost(next.pubkey, next.id) || !s.events.some((e) => e.id === next.id)) { letGo(next); return }
-
   // The last word, and the note that it is going, in one turn with the sending: never one that was set aside.
-  if (!goingOut(next)) { letGo(next); return }
-  sentFrom(next)
+  if (!goingOut(next)) return
   inFlight = true
   mark(next.id, 'sending')
   // Answered once a relay took it (owner's ruling of 2026-11-22): a slow,

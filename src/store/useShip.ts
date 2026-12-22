@@ -54,6 +54,7 @@ import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
 import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
+import { seatTryWells } from './shipWellsTry'
 import { endShipWells, lentNow, shipForgotten, shipTouched, shipWellsSeat } from './shipWells'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
@@ -129,6 +130,7 @@ export function enterShip(kind: ShipKind): boolean {
   last.valid = false
   writeFlight(0)
   try { shipLook(kind.id).sound?.enter() } catch { /* a sound that fails never keeps you out */ }
+  seatTryWells()
   startFrames()
   return true
 }

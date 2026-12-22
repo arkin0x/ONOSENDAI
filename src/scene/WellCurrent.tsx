@@ -45,7 +45,10 @@ void main() {
   float away = length(c);
   // As wide as it is, but on screen never under a pixel and a half (a hair far off would crawl) nor over three (near,
   // it would be a beam, not a shimmer).
-  c += side * position.x * clamp(uWide, uPx * away * 0.75, uPx * away * 1.5);
+  // And never over three anywhere on the screen, its edges and right beside the eye too: a streak and the eye lie in one
+  // plane, side stands square to it, and across the streak w spans w / (-c.z * length(side.xy)) of the screen. Linear in
+  // c.z, so it holds between the two ends as well, one of them behind the eye or not.
+  c += side * position.x * min(clamp(uWide, uPx * away * 0.75, uPx * away * 1.5), uPx * 1.5 * -c.z * length(side.xy));
   vP = position.xy;
   vA = aAlpha * smoothstep(uWide * 80.0, uWide * 200.0, away);
   gl_Position = projectionMatrix * vec4(c, 1.0);

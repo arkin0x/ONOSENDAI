@@ -47,6 +47,7 @@ import {
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
 import { goneWith, ownWellRooms, ownWellsIn, pendingWellRooms, setOwnWells, keepRelayWells, onOwnWells, updateOwnWells, wellLine, type OwnWells } from './wellOwn'
+import { onTryWells, tryWellsIn } from '../lib/ships/wellsTry'
 import { wellField, wellHold } from './wellHold'
 import { isTestWell, onTestWells, setTestWells, testWellRooms, testWellsIn, type TestWells } from './wellTest'
 
@@ -276,6 +277,9 @@ function apply(capped = useGravityWells.getState().capped): void {
   const r = room
   if (!r) return
   const owners: OwnerWells[] = gate.all().flatMap(([owner, shown]) => (shown ? [{ owner, wells: shown.wells }] : []))
+  // Two to try, on a page opened with `?shipwells=1` alone (lib/ships/wellsTry.ts): none anywhere else.
+  const toTry = tryWellsIn(r.base)
+  if (toTry.length > 0) owners.push({ owner: toTry[0].owner, wells: toTry })
   const off = useGravityWells.getState().off
   let held = heldByRoom.get(r.lookupId)
   if (!held) { held = new Set(); heldByRoom.set(r.lookupId, held) }
@@ -758,6 +762,7 @@ export function startGravityWells(): void {
   unsubs.push(onRoomBags(takeRoom))
   unsubs.push(onOwnWells(() => bump({})))
   unsubs.push(onTestWells(() => bump({})))
+  unsubs.push(onTryWells(() => apply()))
   unsubs.push(useCyberspace.subscribe((s, p) => {
     if (s.identity.pubkey === p.identity.pubkey) return
     bump({ off: new Set(), placing: null })

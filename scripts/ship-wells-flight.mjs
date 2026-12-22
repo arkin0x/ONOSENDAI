@@ -11,12 +11,16 @@
  * `beside` is no pass: the ship at rest beside a core of 32, looking at it. A frame where the eye or the nose moves out
  * of line is told in full, with the one before it: where the walk stood, its scale, what was said on the screen.
  *
+ * STREAKS=1: every quarter second the streaks' widths as they are and as they were are measured, and the moment they
+ * were widest kept as two pictures, before and after.
+ *
  * It fails when the ship goes into a core, stops, never tops its own speed, the view jumps between two frames, or what
  * says you are pulled (the streaks, the chip's warning) is not on exactly while a well acts on the ship.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+import { streakWidths, wearStreaks } from './streakWidth.mjs'
 
 const URL = process.argv[2] ?? 'http://localhost:5392/'
 const OUT = process.argv[3] ?? 'ship-wells-flight'
@@ -80,8 +84,8 @@ try {
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|WebGL/i.test(m.text())) console.log(`console: ${m.text().slice(0, 400)}`) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
-  await page.addInitScript(([pk, ns]) => {
-    try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* no storage */ }
+  await page.addInitScript(([pk, ns, pull]) => {
+    try { if (pull) localStorage.setItem('onosendai:ship-wells', '1'); localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* no storage */ }
     // The page's clock, held once asked.
     const real = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window)
     const c = { held: false, now: 0, id: 1e9, q: new Map() }
@@ -92,8 +96,8 @@ try {
     // The frame already asked of the browser comes when it can: until it has, there is nothing to tick.
     window.__held = async () => { while (c.q.size === 0) await new Promise((r) => setTimeout(r, 50)) }
     window.__tick = (ms) => { c.now += ms; if (!c.held) return 0; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
-  }, [pk, ns])
-  await page.goto(`${URL}?ship=1&shipwells=${PULL ? 1 : 0}`)
+  }, [pk, ns, PULL])
+  await page.goto(`${URL}?ship=1`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -158,7 +162,7 @@ try {
     await page.evaluate(async (rest) => {
       window.__hold(); await window.__held(); if (!rest) (await import('/src/store/useShip.ts')).setThrottle(9)
     }, !!P.rest)
-    let told = 0, drawn = 0, wrong = 0
+    let told = 0, drawn = 0, wrong = 0, wide = null, widest = 0, over = 0, streaks = 0
     let near = Infinity, top = 0, low = Infinity, jump = 0, step = 0, was = null, hop = 0, from = null
     const n = Math.round(P.s * FPS)
     for (let i = -Math.round(1.2 * FPS); i < n; i++) {
@@ -190,6 +194,15 @@ try {
       if (was && (Math.abs(went - was.went) > 1 && was.went > 0 || turn > 200)) for (const [t, x] of [['before', was], ['now', s]]) console.log(`OUT OF LINE ${name} frame ${i} ${t}: turning ${turn.toFixed(0)} deg/s, eye ${went.toFixed(1)}, off ${x.off.map((v) => v.toFixed(1))}, nose ${['x', 'y', 'z'].map((k) => x.f[k].toFixed(2))} ${JSON.stringify(x.state)}`)
       s.went = went; from ??= s; was = s
       if (i % Math.round(FPS / 2) === 0) console.log(`${name} ${(i / FPS).toFixed(1)} s: ${s.d.toFixed(1)} from the middle, ${s.speed.toFixed(1)} g/s, lent ${s.lent.toFixed(1)}, turning ${turn.toFixed(0)} deg/s, throttle ${s.step}, eye ${s.went.toFixed(2)} a frame, mirror ${s.mirror.on}, marks ${s.mirror.marks}`)
+      if (process.env.STREAKS === '1' && s.streaks && i % Math.round(FPS / 4) === 0) {
+        const again = async (before) => { await wearStreaks(page, before); await page.evaluate(() => window.__tick(0)); return streakWidths(page) }
+        const old = await again(true), wider = old.widest > (wide?.old.widest ?? 0)
+        if (wider) { await page.evaluate(() => window.__tick(0)); await page.screenshot({ path: `${OUT}/streaks-${VIEW}-${name}-before.png`, timeout: 120000 }) }
+        const now = await again(false)
+        if (wider) { wide = { old, now }; await page.evaluate(() => window.__tick(0)); await page.screenshot({ path: `${OUT}/streaks-${VIEW}-${name}-after.png`, timeout: 120000 }) }
+        widest = Math.max(widest, now.widest); over += now.over; streaks += now.n
+        console.log(`streaks ${name} ${(i / FPS).toFixed(2)} s: before ${JSON.stringify(old)}, now ${JSON.stringify(now)}`)
+      }
       await page.screenshot({ path: `${OUT}/${VIEW}-${name}-${String(i).padStart(4, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 120000 })
     }
     console.log(`${name}: the eye's step from one frame to the next changed by ${hop.toFixed(2)} gibsons at most`)
@@ -204,6 +217,7 @@ try {
     if (!P.rest) check(`${name}: never slowed`, low > asked * 0.9 && step > 0, low.toFixed(1))
     if (!P.rest) check(`${name}: said to be pulled exactly while it is`, wrong === 0 && (!PULL || (told > 0 && drawn > 0)), `${told} frames told, ${drawn} with streaks, ${wrong} wrong`)
     if (!P.rest) check(`${name}: the view never jumps`, jump < 200, `fastest ${jump.toFixed(0)} deg/s`)
+    if (process.env.STREAKS === '1' && !P.rest) check(`${name}: no streak over three pixels wide`, streaks > 0 && over === 0, `widest ${widest} of ${streaks} measured, ${over} over`)
     // The next pass from a stop, time running again.
     await page.evaluate(async () => { (await import('/src/store/useShip.ts')).allStop(); for (let i = 0; i < 40; i++) window.__tick(33) })
     if (name !== WELLS.at(-1)) {

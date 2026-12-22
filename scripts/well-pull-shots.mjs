@@ -11,6 +11,7 @@
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
+import { streakWidths, wearStreaks } from './streakWidth.mjs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-pull-shots', ...WIDTHS] = process.argv
 mkdirSync(OUT, { recursive: true })
 for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1440, 390]) {
@@ -102,6 +103,15 @@ try {
     return false
   })
   console.log('held in the fall', got)
+  // The same held moment with the streaks as wide as they were, and as they are.
+  for (const before of [true, false]) {
+    await wearStreaks(page, before)
+    // One frame more, drawn with them.
+    await page.evaluate(() => new Promise((r) => { window.__hold = false; requestAnimationFrame(() => requestAnimationFrame(() => { window.__hold = true; r() })) }))
+    if (before) await shot(`${size.w}-pulled-before`)
+    const w = await streakWidths(page); console.log(size.w, before ? 'streaks before' : 'streaks now', JSON.stringify(w))
+    if (!before && w.over > 0) { console.log('FAIL a streak is over three pixels wide'); process.exitCode = 1 }
+  }
   await held('pulled')
   await page.keyboard.up('w')
   await page.waitForTimeout(3000)

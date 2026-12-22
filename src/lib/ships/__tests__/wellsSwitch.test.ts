@@ -48,4 +48,13 @@ describe('gravity wells on ships', () => {
     expect(await at('?shipwells=0')).toBe(false)
     expect(await at('')).toBe(false)
   })
+
+  it('two wells to try only on the page whose own address asked, never on production', async () => {
+    const at = async (host: string, search: string, vercel: string): Promise<boolean> => (await load(host, search, { dev: false, vercel })).shipWellsAsked()
+    expect(await at('onosendai-git-x.vercel.app', '?ship=1&shipwells=1', 'preview')).toBe(true)
+    // Kept on: wells act on ships, and none is put anywhere.
+    expect(await at('onosendai-git-x.vercel.app', '', 'preview')).toBe(false)
+    expect(await at('onosendai-git-x.vercel.app', '?shipwells=0', 'preview')).toBe(false)
+    for (const [host, env] of [['www.onosendai.tech', 'production'], ['onosendai.tech', 'preview'], ['onosendai-abc.vercel.app', 'production']] as const) expect(await at(host, '?ship=1&shipwells=1', env)).toBe(false)
+  })
 })

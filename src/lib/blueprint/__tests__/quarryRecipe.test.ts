@@ -134,6 +134,10 @@ describe('the Quarry Charge recipe (DECK-0010 §8.5)', () => {
     expect(isQuarryPrize(p)).toBe(true)
     expect(toolName(p)).toBe('Quarry Charges')
     expect(toolName({ type: 'tool', tool: 'compiler' })).toBe('The Compiler')
+    // One this version has no name for is never called by another tool's name.
+    const later = { type: 'tool', tool: 'from-a-later-version' }
+    expect([toolName(later), toolWhat(later)]).toEqual(['A prize from a newer version', 'This version cannot open it yet. It waits here.'])
+    expect(toolWhat({ type: 'tool', tool: 'compiler' })).toBe('A tool. It joins your hotbar: hold SMASH with it.')
     expect(toolWhat(p)).toMatch(/^Seven Quarry Charges/)
     expect(gameNoDeploy({ record: { id: 'game:quarry-charge' } })).toMatch(/7x7x7 area/)
     expect(gameNoDeploy({ record: { id: 'game:compiler' } })).toMatch(/Compiler/)

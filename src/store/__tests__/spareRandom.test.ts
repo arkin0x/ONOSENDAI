@@ -21,7 +21,7 @@ vi.hoisted(() => {
     clear: () => m.clear(),
     getItem: (k: string) => m.get(k) ?? null,
     key: (i: number) => [...m.keys()][i] ?? null,
-    removeItem: (k: string) => { const g = globalThis as unknown as { __rm?: string[] }; if (m.has(k)) (g.__rm ??= []).push(`${k} = ${m.get(k)} @@ ${new Error().stack!.split('\n').slice(2, 7).map((l) => l.replace(/^.*at (\S+).*?([\w.]+:\d+):\d+\)?$/, '$1 $2')).join(' < ')}`); m.delete(k) },
+    removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
 })
@@ -180,7 +180,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
   const failures: string[] = []
   const count = { signed: 0, handed: 0, aside: 0, dead: 0, asked: 0, steps: new Map<string, number>() }
   for (let run = 0; run < RUNS; run++) {
-    localStorage.clear(); (globalThis as unknown as { __rm?: string[] }).__rm = []
+    localStorage.clear()
     localStorage.setItem('onosendai:live', '0')
     ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
     world.held.clear(); world.handed.clear(); world.up = true; world.looks = 0; world.asked = 0
@@ -202,11 +202,12 @@ it('every move goes only from state to state as it may, none is lost, and only a
 
     vi.resetModules()
     const db = await import('../../lib/eventDb/connection')
-    const { readChain } = await import('../../lib/eventDb/chainRows')
+    const { readChain, partedBranches } = await import('../../lib/eventDb/chainRows')
     const { moveStates } = await import('../../lib/spareKey')
     const last = new Map<string, { seen: Seen; looks: number; chose: number }>()
     const look = async (): Promise<Set<string>> => {
       const r = await db.withEventDb((d) => readChain(d, me.pk))
+      const put = new Set(((await db.withEventDb((d) => partedBranches(d, me.pk))) ?? []).flatMap((b) => b.events.map((e) => e.id)))
       db.closeEventDb()
       const rows = new Set(r!.events.map((e) => e.id))
       const acked = new Set(r!.published)
@@ -224,12 +225,9 @@ it('every move goes only from state to state as it may, none is lost, and only a
         // A chain a respawn ended need not be kept here. But a mark goes only once a relay has the move.
         const now = r!.events[0]?.id
         const ended = id !== now && !all.get(id)!.tags.some((g) => g[1] === now)
-        const over = mode === 'respawn' && seen === 'gone' && (was.seen === 'aside' ? world.held.has(id) : ended)
-        if (!STEPS[was.seen].includes(seen) && !over) {
-          const rm = ((globalThis as unknown as { __rm?: string[] }).__rm ?? []).filter((x) => x.includes(id)).map((x) => `RM ${x.split(' = ')[0].slice(-14)} sent=${/"sent":(\d)/.exec(x)?.[1] ?? '-'} by ${x.split('@@')[1]}`)
-          const recs = spareMoves(me.pk).map((e) => `${name(e.id)}:${of(e.id)}`)
-          bad.push(`${name(id)} went from ${step} ;; rows [${r!.events.map((e) => name(e.id)).slice(5).join(' ')}] genesis ${name(now ?? 'none')} mine ${name(me.chain[0].id)} recs [${recs.join(' ')}] held [${[...world.held.keys()].map(name).slice(-8).join(' ')}] ;; ${rm.join(' ;; ')}`)
-        }
+        // And of a real fork the side a relay has is kept with the branches put by, with no mark on it.
+        const over = seen === 'gone' && ((mode === 'respawn' && (was.seen === 'aside' ? world.held.has(id) : ended)) || (was.seen === 'confirmed' && put.has(id)))
+        if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
       }

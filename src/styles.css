@@ -19950,6 +19950,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border-bottom: 2px solid transparent;
   cursor: pointer;
 }
+@media (max-width: 430px) { .saved-tab { padding: 0 10px; } }
 .saved-tab:hover, .saved-tab:focus-visible { color: var(--sv-ink); outline: none; }
 .saved-tab.is-on { color: var(--sv-gold); background: linear-gradient(180deg, rgba(255, 207, 74, 0), rgba(255, 207, 74, 0.1)); border-bottom-color: var(--sv-gold); }
 /* A row with its actions on the right, each a 44px column of the row's height: TARGET and VIEW for a chunk, VIEW for a

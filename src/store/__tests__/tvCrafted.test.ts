@@ -47,7 +47,7 @@ const at = (x: number, y: number, z: number): number => x | (z << 5) | (y << 10)
 /** What stands there: the ground cleared, and one block. */
 const own = (cell: number, id: number): Uint8Array => { const b = new Uint8Array(32768); b[cell] = id; return b }
 async function layer(base: ChunkBase, blocks: Uint8Array): Promise<NostrEvent> {
-  const plane = encodePlane(0, true, generate(base, null, 2).blocks, blocks, { revision: 2, surveyed: 1000 })
+  const plane = encodePlane(0, true, blocks, generate(base, null, 2).blocks, { revision: 2, surveyed: 1000 })
   const { key, lookupId } = chunkRegionKeyOf(base)
   return finalizeEvent({ kind: LAYER_KIND, created_at: 1000, tags: layerTags({ lookupId, author: pk, encrypted: await encryptForRegion(key, plaintextJson({ planes: [plane], cobuilders: [] })) }), content: '' }, builder) as unknown as NostrEvent
 }

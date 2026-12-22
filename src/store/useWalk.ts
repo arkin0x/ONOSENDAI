@@ -726,8 +726,12 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kin
  * WALL chip aside, which is the walker reaching the wall): the smooth
  * position asks before it gets near the edge of its gibson, so it slows to a
  * wall's face instead of passing it and being put back.
+ *
+ * `off`: under the wells, the ground the walker just stepped up off
+ * (store/walkFluid.ts stepOver): its body stays along that ground's own down,
+ * as clearOver asked it, not the world's.
  */
-export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false): FluidCross {
+export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false, off: Readonly<AxisDirection> | null = null): FluidCross {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.atHead()) return { kind: 'held', by: false }
   if (againWhenBuilt) return { kind: 'wait' }
@@ -746,7 +750,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   const gravity = useWalk.getState().gravity && !wellHold.active
   const stand = wellHold.active ? wellHold.stand : null
   const stairs = gravity || stand !== null
-  const g = stand ?? (gravity ? down : WORLD_DOWN)
+  const g = off ?? stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
@@ -800,6 +804,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   if (gravity) fallIfAirborne()
   if (gravity && !fall) padLaunch(next, heightOf(next, g) > heightOf(from, g), items)
   return { kind: 'moved', from, to: next }
+}
+
+/** Whether a gibson off its ground `d` the way along `main` is clear for the walker: up and over, whatever it lands on. Asked, nothing changed. */
+export function clearOver(d: Readonly<AxisDirection>, main: AxisDirection): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const length = stepFor(cs.scaleExp)
+  takeWallWait()
+  const step = stepperFor(wallItemsAt(cs.plane, from), false, d)
+  const up = planWalkMove(from, { main: upOf(d), side: null, lean: null }, length, step, { down: d })
+  const over = up.along && planWalkMove(up.to, { main, side: null, lean: null }, length, step, { down: d }).along
+  return !takeWallWait() && !!over
 }
 
 /** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */

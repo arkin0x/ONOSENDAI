@@ -95,7 +95,6 @@ describe('far apart, fast, and in a crowd', () => {
     const a = t.add(run(150, 2)), f = t.add(run(150, 1))
     t.add(stand(5))
     await t.run(16_000)
-    expect((await told(t, a)).some((m) => m.x)).toBe(false)
     expect(t.by(a, 12_000)).toHaveLength(0)
     expect(t.by(f, 12_000).length).toBeGreaterThan(2)
   })
@@ -184,8 +183,8 @@ describe('a signer that has to be asked', () => {
       await t.run(10_000)
       expect(a.asked).toBe(1)
       const s = (a.link as unknown as { session: { until: number } }).session
-      const askBy = a.link as unknown as { askBy: number }
-      askBy.askBy = -Infinity
+      // At a pause too: nothing is owed.
+      a.pause = true
       s.until = 0
       const from = t.ms
       await t.run(30_000)
@@ -193,6 +192,77 @@ describe('a signer that has to be asked', () => {
       expect(b.heard.some((h) => h.ms > from + 5_000)).toBe(silent)
       expect(a.heard.some((h) => h.ms > from)).toBe(true)
     }
+  })
+})
+
+describe('a signer owed a question', () => {
+  /** Told of by name, by the other. */
+  const known = (b: Device, a: Device, from: number): boolean => b.heard.some((h) => h.identity === a.id && h.ms > from)
+  it('is asked after the first message was lost, at the next pause and once', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false }), b = t.add(stand(5))
+    t.relay = 'never answers'
+    await t.run(15_000)
+    t.relay = 'takes it'
+    await t.run(75_000)
+    // The relay takes it by now, long after the login: they are walking, so nobody is asked.
+    expect(a.link.state).toBe('open')
+    expect(a.asked).toBe(0)
+    const from = t.ms
+    a.pause = true
+    await t.run(10_000)
+    expect(a.asked).toBe(1)
+    expect(known(b, a, from)).toBe(true)
+    await t.run(60_000)
+    expect(a.asked).toBe(1)
+  })
+  it('is asked after a first minute in the tutorial or a game', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false })
+    t.add(stand(5))
+    a.speaks = false
+    await t.run(90_000)
+    a.speaks = true
+    await t.run(20_000)
+    expect(a.asked).toBe(0)
+    a.pause = true
+    await t.run(10_000)
+    expect(a.asked).toBe(1)
+  })
+  it('is not asked at a pause when nothing is owed: it answered, it failed, or the relay takes none of it', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false }), b = t.add(walk(5), { silent: false })
+    b.sign = async () => { b.asked++; throw new Error('the signer did not answer in time') }
+    a.pause = b.pause = true
+    await t.run(200_000)
+    expect([a.asked, b.asked]).toEqual([1, 1])
+    const u = new Town(), c = u.add(walk(), { silent: false })
+    c.pause = true; u.relay = 'refuses it'
+    await u.run(120_000)
+    expect(c.asked).toBe(0)
+  })
+})
+
+describe('a clock that is wrong at first', () => {
+  for (const skew of [120_000, -120_000, 600_000]) it(`${skew / 1_000} s off: who is here is asked again once it is put right, and they are told of from then on`, async () => {
+    const t = new Town(), a = t.add(walk(), { skew }), b = t.add(stand(5))
+    b.here = false
+    await t.run(500)
+    b.here = true
+    await t.run(1_500)
+    a.skew = 0; a.corrected++
+    const from = t.ms
+    await t.run(12_000)
+    expect(a.heard.some((h) => h.identity === b.id)).toBe(true)
+    expect(b.heard.filter((h) => h.identity === a.id && h.ms > from).length).toBeGreaterThan(4)
+    expect((await told(t, a, from)).some((m) => m.q === 1)).toBe(true)
+  })
+  it('a signer asked while it was four minutes fast: they are told of by name once it is right, and it is not asked again', async () => {
+    const t = new Town(), a = t.add(walk(), { silent: false, skew: 240_000 }), b = t.add(stand(5))
+    await t.run(5_000)
+    expect(a.asked).toBe(1)
+    a.skew = 0; a.corrected++
+    const from = t.ms
+    await t.run(15_000)
+    expect(a.asked).toBe(1)
+    expect(b.heard.filter((h) => h.identity === a.id && h.ms > from).length).toBeGreaterThan(4)
   })
 })
 

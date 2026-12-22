@@ -6,16 +6,18 @@
  * near its chain it must be is LiveViewer's.
  *
  * Bounded whatever is sent: each session by a rate, all of them together by
- * another, and the sessions remembered by a number. The one for all of them
- * is spent last, after the questions that cost nothing, and those already
- * vouched for have their own share of it: a flood of new keys, or of messages
- * for no room of yours, silences nobody who is here.
+ * others, and the sessions remembered by a number. A new key costs nothing,
+ * and nor does a voucher from an identity made up for it, so neither earns
+ * anything here: a flood of them is opened and let go. What earns a place is a
+ * chain that stands here (`here`). Those heard already have a share of their
+ * own, and one arriving is known by the voucher in their message before its
+ * signature is paid for.
  */
 
 import type { NostrEvent } from '../events'
 import { openLive, readVoucher, roomOfLive, type Voucher } from './envelope'
 import { readLive, type LiveMessage } from './message'
-import { KNOWN_BURST, KNOWN_PER_S, SESSION_BURST, SESSION_PER_S, SESSIONS_KEPT, STRANGERS_BURST, STRANGERS_KEPT, STRANGERS_PER_S } from './tuning'
+import { ARRIVALS_BURST, ARRIVALS_PER_S, CLAIM_BURST, CLAIM_PER_S, HERE_BURST, HERE_PER_S, OPEN_BURST, OPEN_PER_S, SESSION_BURST, SESSION_PER_S, SESSIONS_KEPT, STRANGERS_BURST, STRANGERS_KEPT, STRANGERS_PER_S } from './tuning'
 import type { Position } from '../space'
 
 /** A room this client can open: its key, and the corner places are counted from. */
@@ -45,18 +47,24 @@ class Bucket {
 interface Session { rate: Bucket; voucher: Voucher | null; voucherSig: string }
 
 export class LiveInbox {
-  /** The sessions heard, those vouched for and the rest, each with the one heard last at the end. */
+  /** The sessions heard, those that speak for somebody whose chain stands here and the rest, each with the one heard last at the end. */
   private readonly known = new Map<string, Session>()
   private readonly strangers = new Map<string, Session>()
   /** Which session speaks for an identity now: the voucher signed last, then the lower key. */
   private readonly speaks = new Map<string, string>()
-  private readonly forKnown = new Bucket(KNOWN_PER_S, KNOWN_BURST)
+  private readonly forHere = new Bucket(HERE_PER_S, HERE_BURST)
+  private readonly forOpening = new Bucket(OPEN_PER_S, OPEN_BURST)
+  private readonly forArrivals = new Bucket(ARRIVALS_PER_S, ARRIVALS_BURST)
+  /** By the identity named: only those whose chain stands here. */
+  private readonly claims = new Map<string, Bucket>()
   private readonly forStrangers = new Bucket(STRANGERS_PER_S, STRANGERS_BURST)
   private readonly deps: {
     /** The room filed under this id, when this client holds its key. */
     room: (lookupId: string) => OpenRoom | undefined
     /** A signature check that throws nothing. Neither the relay's word nor the socket's is taken. */
     verify: (ev: NostrEvent) => boolean
+    /** Whether this identity's chain stands near you. */
+    here: (identity: string) => boolean
     nowS: () => number
   }
   /** What was turned away and why: for tests and the DEV handle. */
@@ -73,12 +81,14 @@ export class LiveInbox {
     if (!room) return this.drop('room')
     const s = this.sessionOf(ev.pubkey)
     if (!s.rate.take(now)) return this.drop('rate')
-    if (!(s.voucher ? this.forKnown : this.forStrangers).take(now)) return this.drop('flood')
+    const here = this.known.has(ev.pubkey)
+    if (!(here ? this.forHere : this.forOpening).take(now)) return this.drop('flood')
     const text = await openLive(ev, room.key)
     if (text === null) return this.drop('seal')
-    if (!this.deps.verify(ev)) return this.drop('signature')
     const msg = readLive(text)
     if (!msg) return this.drop('message')
+    if (!here && !this.worth(ev.pubkey, msg, now)) return this.drop('flood')
+    if (!this.deps.verify(ev)) return this.drop('signature')
     this.vouch(ev.pubkey, s, msg.k)
     return { session: ev.pubkey, identity: this.identityOf(ev.pubkey, s), msg, base: room.base }
   }
@@ -86,11 +96,30 @@ export class LiveInbox {
   private drop(why: string): null { this.dropped[why] = (this.dropped[why] ?? 0) + 1; return null }
 
   private sessionOf(pubkey: string): Session {
-    const among = this.known.has(pubkey) ? this.known : this.strangers
-    const s = among.get(pubkey) ?? { rate: new Bucket(SESSION_PER_S, SESSION_BURST), voucher: null, voucherSig: '' }
-    among.delete(pubkey)
-    this.keep(among, pubkey, s)
+    const s = this.known.get(pubkey) ?? this.strangers.get(pubkey) ?? { rate: new Bucket(SESSION_PER_S, SESSION_BURST), voucher: null, voucherSig: '' }
+    this.place(pubkey, s)
     return s
+  }
+
+  /** Whether a stranger's message, opened and not checked, is worth its signature: it says it is from somebody who stands here, or there is time for strangers. */
+  private worth(session: string, msg: LiveMessage, now: number): boolean {
+    const who = msg.k && readVoucher(msg.k, session, this.deps.nowS(), () => true)?.identity
+    if (who && this.deps.here(who)) {
+      const claim = this.claims.get(who) ?? new Bucket(CLAIM_PER_S, CLAIM_BURST)
+      this.claims.delete(who)
+      this.claims.set(who, claim)
+      if (this.claims.size > SESSIONS_KEPT) this.claims.delete(this.claims.keys().next().value!)
+      if (claim.take(now) && this.forArrivals.take(now)) return true
+    }
+    return this.forStrangers.take(now)
+  }
+
+  /** Among those who stand here, or not. */
+  private place(session: string, s: Session): void {
+    this.known.delete(session)
+    this.strangers.delete(session)
+    const who = this.identityOf(session, s)
+    this.keep(who !== null && this.deps.here(who) ? this.known : this.strangers, session, s)
   }
 
   /** Last heard goes last, so the one forgotten is the one longest silent. */
@@ -118,20 +147,19 @@ export class LiveInbox {
     this.silence(session, s)
     s.voucher = says
     s.voucherSig = String(k.sig)
-    this.strangers.delete(session)
-    this.known.delete(session)
-    this.keep(this.known, session, s)
     const other = this.speaks.get(says.identity)
-    const theirs = other === undefined ? undefined : this.known.get(other)?.voucher
-    if (!theirs || theirs.until <= this.deps.nowS() || says.at > theirs.at || (says.at === theirs.at && session < other!)) this.speaks.set(says.identity, session)
+    const older = other === undefined ? undefined : this.known.get(other) ?? this.strangers.get(other)
+    const theirs = older?.voucher
+    if (!theirs || theirs.until <= this.deps.nowS() || says.at > theirs.at || (says.at === theirs.at && session < other!)) {
+      this.speaks.set(says.identity, session)
+      // The one that spoke for them until now has no place kept for it.
+      if (older && other !== session) this.place(other!, older)
+    }
+    this.place(session, s)
   }
 
   private identityOf(session: string, s: Session): string | null {
-    if (s.voucher && s.voucher.until <= this.deps.nowS()) {
-      this.silence(session, s)
-      this.known.delete(session)
-      this.keep(this.strangers, session, s)
-    }
+    if (s.voucher && s.voucher.until <= this.deps.nowS()) this.silence(session, s)
     return s.voucher && this.speaks.get(s.voucher.identity) === session ? s.voucher.identity : null
   }
 

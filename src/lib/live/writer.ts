@@ -160,11 +160,8 @@ export class LiveWriter {
     if (!this.stopped && this.rest) this.standing(this.rest.t, true)
   }
 
-  /** One goodbye, and then nothing until `resume`. */
+  /** Nothing until `resume`, what was being gathered least of all: it is thrown away. */
   stop(): void {
-    if (this.stopped) return
-    if (this.span.length > 1) this.flush(true)
-    else if (this.lastSample()) this.standing(this.lastSample()!.t, false, true)
     this.stopped = true
     this.span = []
     this.rest = null
@@ -232,7 +229,7 @@ export class LiveWriter {
     if (n < 2 || (this.reads(this.lineFrom, n, LOOSEST) && !this.pinnedIn(this.lineFrom, n) && this.stillClear(this.span[this.lineFrom], s))) return
     this.lineFrom = n - 1
     if (++this.linePoints < MAX_POINTS - 1) return
-    this.tokens = Math.min(EARLY_BURST, this.tokens + ((s.t - this.tokensAt) / 1000) * EARLY_PER_S)
+    this.tokens = Math.min(EARLY_BURST, this.tokens + (Math.max(0, s.t - this.tokensAt) / 1000) * EARLY_PER_S)
     this.tokensAt = s.t
     if (this.tokens >= 1) { this.tokens--; this.close(true) }
   }
@@ -334,11 +331,11 @@ export class LiveWriter {
   // ---------- Sending ----------
 
   /** Send all that is waiting, in as many messages as it takes. */
-  private flush(goodbye = false): void {
-    while (this.span.length > 1) this.close(false, goodbye)
+  private flush(): void {
+    while (this.span.length > 1) this.close(false)
   }
 
-  private close(early: boolean, goodbye = false): void {
+  private close(early: boolean): void {
     let points = this.choose(PATH_TOLERANCES[0])
     const end = this.span.length - 1
     for (let i = 1; i < PATH_TOLERANCES.length && points[points.length - 1] !== end; i++) points = this.choose(PATH_TOLERANCES[i])
@@ -355,7 +352,6 @@ export class LiveWriter {
     msg.l = this.looks(upTo)
     const held = this.held(upTo)
     if (held) msg.h = held
-    if (goodbye && whole) msg.x = 1
     const rest = this.span.slice(upTo)
     this.out(room, msg, s1.t)
     if (rest.length > 1) { this.span = rest; this.recount() }
@@ -371,14 +367,13 @@ export class LiveWriter {
   }
 
   /** One message about standing here now. */
-  private standing(t: number, asks = false, goodbye = false): void {
+  private standing(t: number, asks = false): void {
     const s = this.rest ?? this.lastSample()!
     const room = this.roomOf(s, undefined)
     const msg = this.shell(t, 0, STILL_MS, [this.pathPoint(s, s.t, room)])
     msg.l = [direction(0, s.lx, s.ly, s.lz)]
     if (s.item) msg.h = [[0, s.item]]
     if (asks) msg.q = 1
-    if (goodbye) msg.x = 1
     this.out(room, msg, t)
   }
 

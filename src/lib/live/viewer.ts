@@ -305,10 +305,9 @@ export class LiveViewer {
     this.heldTime = this.head.time
   }
 
-  /** Live has ended: they said so, or nothing came for long enough. */
+  /** Live has ended: nothing came for long enough. */
   private over(now: number): boolean {
     if (this.track.empty) return true
-    if (this.track.leaving && this.head.time >= this.track.end) return true
     return now - this.heardAt > SILENT_GAPS * this.promised
   }
 

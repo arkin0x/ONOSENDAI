@@ -14,8 +14,8 @@
  * when their chain stands where they say they are (`stands`): identities cost
  * nothing to make up, and a few dozen would slow the whole room.
  *
- * There is no goodbye. Told to stop, nothing more leaves at all, the last
- * moment of movement included; the others fall back to the chain by time.
+ * Told to stop, nothing more leaves at all, the last moment of movement
+ * included; the others fall back to the chain by time.
  */
 
 import type { NostrEvent } from '../events'
@@ -96,11 +96,10 @@ export class LiveHost {
     if (this.ask && now >= this.askFrom) this.writer.hello()
   }
 
-  /** Somebody was heard. `near`: where they say they are, when that is near you. `leaving`: that was their goodbye. */
-  heard(o: { session: string; identity: string | null; near: Position | null; asks: boolean; leaving: boolean }, now: number): void {
+  /** Somebody was heard. `near`: where they say they are, when that is near you. */
+  heard(o: { session: string; identity: string | null; near: Position | null; asks: boolean }, now: number): void {
     this.now = now
-    if (o.leaving) this.others.delete(o.session)
-    else this.others.set(o.session, { at: now, identity: o.identity, near: o.near })
+    this.others.set(o.session, { at: now, identity: o.identity, near: o.near })
     if (!this.running) return
     if (o.asks && this.answerAt === Infinity && now - this.answeredAt >= ANSWER_AGAIN_MS) {
       const wait = this.deps.random?.() ?? Math.random()
@@ -123,6 +122,16 @@ export class LiveHost {
     this.asked = []
     this.ask = true
     this.askFrom = Math.min(this.askFrom, this.now + ASK_GAP_MS)
+  }
+
+  /** Your clock was put right: what was asked by the old one was too old or too new for anybody, so it is asked again now, and the path begins anew. */
+  clockSet(): void {
+    this.asked = []
+    this.ask = true
+    this.askFrom = -Infinity
+    this.voucherDue = true
+    this.writer.stop()
+    if (this.running) this.writer.resume()
   }
 
   /** Nothing more, from this moment until the next `frame`: what was being gathered is thrown away. */

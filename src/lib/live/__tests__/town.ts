@@ -52,6 +52,11 @@ export interface Device {
   here: boolean
   /** A key on the device itself; else a signer that has to be asked. */
   silent: boolean
+  /** Standing about, with a panel open or MAIN just opened: a moment a signer may be asked in. */
+  pause: boolean
+  /** How far its clock is off, ms, and how often that has been put right. */
+  skew: number
+  corrected: number
   /** How often its store fails to open before it does. */
   shut: number
   sign: (t: object) => Promise<NostrEvent>
@@ -73,12 +78,15 @@ export class Town {
   sealed: (() => void) | null = null
   private due: Array<{ at: number; go: () => void }> = []
 
-  add(pose: (ms: number) => Pose, more: { random?: () => number; ignores?: (id: string) => boolean; sk?: Uint8Array; silent?: boolean; shut?: number; kept?: Record<string, KeptSession>; verify?: (e: NostrEvent) => boolean } = {}): Device {
+  add(pose: (ms: number) => Pose, more: { random?: () => number; ignores?: (id: string) => boolean; sk?: Uint8Array; silent?: boolean; shut?: number; skew?: number; kept?: Record<string, KeptSession>; verify?: (e: NostrEvent) => boolean } = {}): Device {
     const sk = more.sk ?? generateSecretKey()
-    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true, silent: more.silent ?? true, shut: more.shut ?? 0 } as unknown as Device
+    const d = { id: getPublicKey(sk), sk, asked: 0, heard: [], kept: more.kept ?? {}, pose, speaks: true, here: true, pause: false, skew: more.skew ?? 0, corrected: 0, silent: more.silent ?? true, shut: more.shut ?? 0 } as unknown as Device
     d.sign = async (t) => { d.asked++; return finalizeEvent(t as never, sk) as unknown as NostrEvent }
     d.link = new LiveLink({
-      nowS: () => (EPOCH + this.ms) / 1_000,
+      nowS: () => (EPOCH + this.ms + d.skew) / 1_000,
+      clock: () => d.corrected,
+      pause: () => d.pause,
+      here: (id) => !this.chainless.has(id),
       publish: (ev) => this.take(ev),
       subscribe: (ids, on) => {
         const s = { d, ids, on, ms: this.ms }
@@ -122,7 +130,7 @@ export class Town {
 
   frameOf(d: Device): LiveFrame {
     const p = d.pose(this.ms)
-    return { t: EPOCH + this.ms, origin: ORIGIN, x: p.x, y: p.y ?? 0, z: p.z ?? 0, mode: p.mode ?? 0, plane: p.plane ?? 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null, jump: p.jump }
+    return { t: EPOCH + this.ms + d.skew, origin: ORIGIN, x: p.x, y: p.y ?? 0, z: p.z ?? 0, mode: p.mode ?? 0, plane: p.plane ?? 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null, jump: p.jump }
   }
 
   /** On by `ms`, twenty frames a second. */

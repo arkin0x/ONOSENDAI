@@ -10,7 +10,9 @@
  * | settings | the row in Settings at 390x844 and 1440x900, and the panel without it (hidden on the page) |
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
- * ONLY=takes|refuses|settings runs one.
+ * | ships | one sits in the Sailfin and then the Skiff, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking, then what is in their hand on foot |
+ *
+ * ONLY=takes|refuses|settings|ships runs one.
  *
  * OLD=<address of an older version's dev server> ONLY=old: that version beside
  * two pages of this one, in one room, each walking in turn. Nobody may be
@@ -308,8 +310,85 @@ async function beside(oldUrl) {
   for (const d of [old, walker, watcher]) await d.ctx.close()
 }
 
+/** A pilot and somebody looking on: what is flown is what is seen. */
+async function ships() {
+  const r = relay(true), pilot = await device('pilot', r, { width: 390, height: 844 }, true, `${url}/?ship=1`), watcher = await device('watcher', r, { width: 390, height: 844 })
+  await pilot.page.evaluate(async () => {
+    ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true })
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer; nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+    ;(await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true })
+  })
+  await until(() => pilot.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession), 90_000)
+  await pilot.page.evaluate(() => window.__walk.getState().setGravity(false))
+  await pilot.page.keyboard.down('KeyW'); await sleep(1_500); await pilot.page.keyboard.up('KeyW')
+  const p = await until(async () => { const v = await place(pilot); return v.genesis && r.log.some((e) => e.kind === 3333 && e.pubkey === pilot.pk) ? v : null })
+  ok('ships: the pilot is on the chain', !!p)
+  if (!p) return
+  await stand(watcher, p, 4, 6)
+  if (!(await until(async () => (await drawn(watcher, pilot.pk)).known, 40_000))) await introduce(watcher, pilot.pk, p)
+  const near = async () => { const at = await place(pilot); await introduce(pilot, watcher.pk, { ...at, x: String(BigInt(at.x) + 4n) }) }
+  /** What the watcher draws of the pilot, and what the pilot is doing. */
+  const look = async () => {
+    const seen = await watcher.page.evaluate(async (pk) => {
+      const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], { frontOf } = await import('/src/lib/live/turn.ts')
+      if (!v) return null
+      let hulls = 0; window.__scene.traverse((o) => { if (!o.isMesh || !o.material?.uniforms?.uLen) return; for (let q = o; q; q = q.parent) if (!q.visible) return; hulls++ })
+      return { source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls }
+    }, pilot.pk)
+    const own = await pilot.page.evaluate(async () => {
+      const S = await import('/src/store/useShip.ts'), { shipFlight: f } = await import('/src/lib/ships/flight.ts'), b = (await import('/src/scene/live/ownBody.ts')), F = await import('/src/store/followView.ts'), w = (await import('/src/lib/walkEye.ts')).walkFacing.forward
+      return { seated: S.useShip.getState().seated?.id ?? null, step: f.step, parked: !!f.parked, following: F.following(), walking: window.__store.getState().walking, forward: [w.x, w.y, w.z], held: b.heldName() }
+    })
+    return { seen, own }
+  }
+  const dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0)
+  const wait = async (what, test) => { let last = null; const got = await until(async () => { await near(); last = await look(); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships } : last); return got }
+  const shoot = async (name) => {
+    for (const [on, width, height] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
+      await watcher.page.setViewportSize({ width, height })
+      await watcher.page.evaluate(async (pk) => {
+        const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], at = v && { x: v.origin.x + BigInt(Math.floor(v.x)), y: v.origin.y + BigInt(Math.floor(v.y)), z: v.origin.z + BigInt(Math.floor(v.z)) }
+        ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
+        if (at) window.__store.setState({ anchor: at, cursor: at, scaleExp: 0 })
+      }, pilot.pk)
+      await sleep(2_500); await watcher.page.screenshot({ path: `${out}/ships-${name}-${on}.png` })
+    }
+  }
+  const pilotDo = (f, a) => pilot.page.evaluate(f, a)
+  for (const id of ['sailfin', 'skiff']) {
+    await pilotDo(async (id) => {
+      const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(), i = t.inventory.hotbar.indexOf((await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId), H = await import('/src/terrain/Hotbar.tsx'), S = (await import('/src/store/useShip.ts')).useShip
+      H.pressSlot(i); if (S.getState().seated?.id !== id) H.pressSlot(i)
+    }, id)
+    await wait(`${id}: seated in it`, (l) => l.own.seated === id && l.seen.ship?.[0] === id && l.seen.shipSize > 0.95 && l.seen.ships === 1)
+    // Nose up and away, so that it is climbing and not only level.
+    await pilotDo(async () => { (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.5, y: 0.6, z: -0.62 }); (await import('/src/store/useShip.ts')).setThrottle(2) })
+    await wait(`${id}: under way at its throttle's step, at its angle`, (l) => l.own.step === 2 && l.seen.ship?.[1] === 2 && l.own.forward[1] > 0.4 && dot(l.seen.front, l.own.forward) > 0.97)
+    await shoot(`${id}-climbing`)
+    await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
+    await wait(`${id}: VIEW behind, still flying`, (l) => l.own.following && l.seen.ship?.[0] === id && l.seen.ship[1] === 2 && dot(l.seen.front, l.own.forward) > 0.97)
+    await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
+    await wait(`${id}: the camera let go, the ship parked`, (l) => l.own.parked && !l.own.walking && l.seen.ship?.[0] === id && l.seen.ship[1] === 0 && l.seen.ships === 1 && l.seen.front[1] > 0.4)
+    await shoot(`${id}-parked`)
+    await pilotDo(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }); const S = await import('/src/store/useShip.ts'); S.exitShip() })
+    await wait(`${id}: out of it, on foot`, (l) => !l.own.seated && !l.seen.ship && l.seen.size > 0.95 && l.seen.ships === 0)
+  }
+  const hold = (n) => pilotDo(async (n) => {
+    const T = (await import('/src/store/useTerrain.ts')).useTerrain, D = await import('/src/lib/terrain/terrainDb.ts'), inv = T.getState().inventory, i = inv.hotbar.findIndex((h) => (n === 'compiler' ? D.isCompiler(h) : h > 0 && h < 1000 && !D.isCompiler(h) && !D.isQuarry(h) && !D.isPod(h) && !D.isAurora(h)))
+    if (i >= 0) (await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
+    return i
+  }, n)
+  if ((await hold('compiler')) >= 0) { await wait('on foot, the Compiler in hand', (l) => l.own.held === 'tool:compiler' && l.seen.item === 'tool:compiler'); await shoot('compiler') } else console.log('no Compiler on the bar')
+  if ((await hold('block')) >= 0) { const l = await look(); console.log('a block in hand: told', l.own.held, 'drawn', JSON.stringify(l.seen?.item)) } else console.log('no block on the bar')
+  const live = r.log.filter((e) => e.kind === LIVE)
+  ok('ships: no live message names a player', live.length > 0 && live.every((e) => e.pubkey !== pilot.pk && e.pubkey !== watcher.pk), live.length)
+  for (const d of [pilot, watcher]) ok(`ships: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
+  await pilot.ctx.close(); await watcher.ctx.close()
+}
+
 const only = process.env.ONLY
 if (process.env.OLD && (!only || only === 'old')) await beside(process.env.OLD.replace(/\/$/, ''))
+if (!only || only === 'ships') await ships()
 if (!only || only === 'settings') await settings()
 if (!only || only === 'takes') await meet(true)
 if (!only || only === 'refuses') await meet(false)

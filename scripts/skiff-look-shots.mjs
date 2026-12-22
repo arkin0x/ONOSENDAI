@@ -32,7 +32,7 @@ const JOBS = [
   ]),
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
   // Other people's ships, near and far, at phone size and wide; and the same with faults put in by hand.
-  ['fleet-phone', P, 'view=fleet&count=1'], ['fleet-desktop', W, 'view=fleet'], ['fleet-fade-phone', P, 'view=fleet&wall=1'], ['fleet-fade-desktop', W, 'view=fleet&wall=1'],
+  ['fleet-phone', P, 'view=fleet&count=1'], ['fleet-desktop', W, 'view=fleet'], ['fleet-sailfin-phone', P, 'view=fleet&count=1&ship=sailfin'], ['fleet-sailfin-desktop', W, 'view=fleet&ship=sailfin'], ['fleet-sailfin-fade-phone', P, 'view=fleet&wall=1&ship=sailfin'], ['fleet-fade-phone', P, 'view=fleet&wall=1'], ['fleet-fade-desktop', W, 'view=fleet&wall=1'],
   // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
   // guard taken away the check does see them. fault-bloom: and then the world's bloom still refuses to spread them;

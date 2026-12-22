@@ -86,6 +86,8 @@ export function ownBody(tMs: number, nowMs: number): LiveFrame | null {
     // Out of WALK you keep the way you faced; before any, the way your last move went.
     if (!faced) faceMoves()
     up[0] = 0; up[1] = 1; up[2] = 0
+    // The camera has let go of you in your ship: it stands parked, its nose where it was (store/useShip.ts).
+    if (useShip.getState().seated) mode = ABOARD
   }
   if (![x, y, z].every(Number.isFinite)) return null
 
@@ -105,7 +107,9 @@ export function ownBody(tMs: number, nowMs: number): LiveFrame | null {
   last.origin = origin; last.x = x; last.y = y; last.z = z; last.t = tMs; last.plane = plane; last.walking = s.walking
   if (newest) last.head = newest.id
 
-  const ship: ShipState | null = mode === ABOARD ? [shipFlight.kind || 'skiff', shipFlight.step, Math.round(Math.min(1, Math.max(0, shipFlight.burn)) * 100)] : null
+  // Dry, it only drifts (lib/ships/fuel.ts), whatever step its throttle is left on: no fire is told of.
+  const seated = useShip.getState().seated
+  const ship: ShipState | null = mode === ABOARD && seated ? [seated.id, shipFlight.fuelEmpty ? 0 : shipFlight.step, Math.round(Math.min(1, Math.max(0, shipFlight.fuelEmpty ? 0 : shipFlight.burn)) * 100)] : null
   return { t: tMs, origin, x, y, z, mode, plane, look: [...look], up: [...up], item: heldName(), ship, jump }
 }
 

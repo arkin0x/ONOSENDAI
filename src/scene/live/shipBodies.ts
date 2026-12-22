@@ -6,7 +6,9 @@
 
 import { firstShipGeometry } from '../../lib/ships/look/shipItem'
 import type { Object3D } from 'three'
-import { SKIFF } from '../../lib/ships/shipDef'
+import { SAILFIN, SKIFF } from '../../lib/ships/shipDef'
+import { SAILFIN_SPAN } from '../../lib/ships/sailfin/model'
+import { buildSailfinOutside } from '../../lib/ships/sailfin/sailfinOutside'
 import { buildSkiffOutside } from '../../lib/ships/skiff/skiffOutside'
 import { buildPlainHull } from '../../lib/ships/skiff/plainHull'
 
@@ -48,6 +50,15 @@ const SKIFF_BODY: ShipBodyLook = {
 }
 
 /**
+ * The Sailfin, the same way: its light build (sailfin/sailfinOutside.ts `lite`), its Glowcore and its blade's line lit,
+ * its two engines' fire answering its throttle. As wide as you see your own from behind (lib/ships/outside.ts).
+ */
+const SAILFIN_BODY: ShipBodyLook = {
+  geometry: firstShipGeometry, width: SAILFIN_SPAN * 0.34, engine: { at: [0, 0, 0.45], radius: 0.055 },
+  build: (flight) => buildSailfinOutside({ lite: true, flight }), steps: SAILFIN.steps,
+}
+
+/**
  * A ship kind this version does not know: "a ship I don't know yet" (lib/ships/skiff/plainHull.ts). A dark, slim dart of
  * the Skiff's family, and plainly not a Skiff: no rails, no ring, no fire. One draw. A little narrower than a Skiff.
  */
@@ -60,7 +71,7 @@ export const PLAIN = 'plain'
  * By kind. A Map and not an object: the name comes out of a stranger's
  * message, and an object has a `constructor` and a `toString` of its own.
  */
-const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY], [PLAIN, PLAIN_BODY]])
+const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY], [SAILFIN.id, SAILFIN_BODY], [PLAIN, PLAIN_BODY]])
 
 /** The kind drawn for a name out of a message: itself when there is a body for it, else PLAIN. Asked before the name is the key of anything, so a stranger's words never are. */
 export const bodyKind = (name: unknown): string => (typeof name === 'string' && BODIES.has(name) ? name : PLAIN)

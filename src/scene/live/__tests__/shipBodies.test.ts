@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { SKIFF } from '../../../lib/ships/shipDef'
+import type { Mesh, Object3D, ShaderMaterial } from 'three'
+import { SHIP_KINDS, SAILFIN, SKIFF } from '../../../lib/ships/shipDef'
+import { shipOutside } from '../../../lib/ships/outside'
 import { PLAIN, bodyKind, shareOf, shipBodyOf } from '../shipBodies'
+import { sailfinParts } from '../../../lib/ships/sailfin/model'
 import { plainHullParts, skiffParts } from '../../../lib/ships/skiff/model'
 
 describe("other people's ships, by kind", () => {
@@ -9,6 +12,33 @@ describe("other people's ships, by kind", () => {
     expect(typeof look.build).toBe('function')
     expect(look.width).toBe(3)
     expect(look.steps).toBe(SKIFF.steps)
+  })
+  it('every ship you can fly has a body of its own, light, its shapes shared by all of its kind', () => {
+    const meshes = (o: Object3D): Mesh[] => { const out: Mesh[] = []; o.traverse((c) => { if ((c as Mesh).isMesh) out.push(c as Mesh) }); return out }
+    for (const kind of SHIP_KINDS) {
+      expect(bodyKind(kind.id), kind.id).toBe(kind.id)
+      const look = shipBodyOf(kind.id), flight = (): { on: boolean; power: number; burn: number } => ({ on: true, power: 1, burn: 0 })
+      expect(look.steps, kind.id).toBe(kind.steps)
+      const a = look.build!(flight), b = look.build!(flight), of = meshes(a.object), other = meshes(b.object)
+      expect(of, kind.id).toHaveLength(2)
+      of.forEach((m, i) => expect(m.geometry, kind.id).toBe(other[i].geometry))
+      expect(of.reduce((n, m) => n + m.geometry.getAttribute('position').count / 3, 0), kind.id).toBeLessThan(2_000)
+      // One of them gone, the shapes stay for the rest.
+      let gone = 0
+      for (const m of of) m.geometry.addEventListener('dispose', () => { gone++ })
+      a.dispose()
+      expect(gone, kind.id).toBe(0)
+      expect((other[0].material as ShaderMaterial).isShaderMaterial, kind.id).toBe(true)
+      b.dispose()
+    }
+  })
+  it('the Sailfin is as wide as you see your own from behind, its Glowcore and its blade lit', () => {
+    const own = shipOutside(SAILFIN.id)!
+    expect(shipBodyOf(SAILFIN.id).width).toBeCloseTo(own.span! * own.scale, 5)
+    const fx = sailfinParts('lite').solid.geometry().getAttribute('aFx')
+    let lit = 0
+    for (let i = 0; i < fx.count; i++) if (fx.getX(i) >= 1) lit++
+    expect(lit).toBeGreaterThan(24)
   })
   it('a kind this version does not know is the plain hull, with its own build: not the Skiff and not nothing', () => {
     const skiff = shipBodyOf(SKIFF.id)

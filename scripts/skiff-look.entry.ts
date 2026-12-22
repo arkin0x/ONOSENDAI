@@ -101,7 +101,7 @@ function main(): void {
     }
     stats = cockpit.stats()
   } else if (view === 'fleet') {
-    // Other people's ships as live state draws them (src/scene/live/shipBodies.ts): the light Skiff near and far, at rest,
+    // Other people's ships as live state draws them (src/scene/live/shipBodies.ts): the light Skiff (or &ship=sailfin) near and far, at rest,
     // cruising and on the afterburner, one coming into being, and beside them the plain hull of a kind not known here.
     const SHIPS: Array<{ at: V3; yaw: number; roll?: number; power: number; burn: number; fade?: number; plain?: boolean }> = [
       { at: [-1.6, -1.2, -5], yaw: 0.5, roll: 0.2, power: 0.75, burn: 0 },
@@ -119,12 +119,12 @@ function main(): void {
     let draws = 0, triangles = 0
     for (const sh of SHIPS) {
       const holder = new Group(); holder.position.copy(origin).add(new Vector3(...sh.at)); holder.rotation.set(0, sh.yaw, sh.roll ?? 0, 'YXZ'); scene.add(holder)
-      const look = shipBodyOf(sh.plain ? 'a kind not known here' : 'skiff')
+      const look = shipBodyOf(sh.plain ? 'a kind not known here' : q.get('ship') ?? 'skiff')
       const body = look.build!(() => ({ on: true, power: sh.power, burn: sh.burn }))
       const box = new Box3().setFromObject(body.object), scale = look.width / (box.max.x - box.min.x)
       body.object.scale.setScalar(scale); holder.add(body.object)
       if (sh.fade !== undefined) body.fade(sh.fade)
-      draws += sh.plain ? 1 : 2; triangles += sh.plain ? 0 : 1852
+      body.object.traverse((o) => { if ((o as Mesh).isMesh) { draws++; triangles += (o as Mesh).geometry.getAttribute('position').count / 3 } })
     }
     stats = { draws, triangles, ships: SHIPS.length }
     if (q.has('wall')) {

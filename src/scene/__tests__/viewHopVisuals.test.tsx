@@ -33,7 +33,7 @@ import { createElement } from 'react'
 import { Line } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { Avatar } from '../Avatar'
-import { Cursor } from '../Cursor'
+import { Cursor, legToCube } from '../Cursor'
 import { Travel } from '../Travel'
 import { avatarDrawnInView } from '../avatarInView'
 import { useTargets } from '../../hooks/useTargets'
@@ -155,12 +155,23 @@ describe('the landing ghost (owner, 2026-12-22, of the ball in the cursor: "just
   const ghost = () => r.state().scene.getObjectByName('landing-ghost')
   const at = (dx: bigint): Position => ({ ...HEAD, x: HEAD.x + dx })
 
-  it('is not in VIEW\'s cursor: its cube and the legs stand as they did', async () => {
+  /** The x the leg on show ends at. */
+  const legEnd = () => { const p = legs().find((l) => l.visible)!.geometry.getAttribute('position'); return p.getX(p.count - 1) }
+
+  it('is not in VIEW\'s cursor, and the line ends at its cube\'s edge', async () => {
     ownView(AIM)
     await rerender()
     expect(ghost()).toBeUndefined()
     expect(r.state().scene.getObjectByName('cursor-cell')).toBeDefined()
-    expect(legs().some((l) => l.visible)).toBe(true)
+    expect(legEnd()).toBeCloseTo(2.5, 5)
+  })
+
+  it('the line comes into the cube through the face it meets first, from any side', () => {
+    expect(legToCube([0, 0, 0], [4, 2, 0], [4, 2, 0])).toEqual([3.5, 1.75, 0])
+    expect(legToCube([0, 0, 0], [0, -4, 0], [0, -4, 0])).toEqual([0, -3.5, 0])
+    // From inside the cube, or ending short of it: as it is.
+    expect(legToCube([0.2, 0, 0], [0, 0.3, 0], [0, 0, 0])).toEqual([0, 0.3, 0])
+    expect(legToCube([0, 0, 0], [7, 0, 0], [12, 0, 0])).toEqual([7, 0, 0])
   })
 
   it('stands where the hop lands when that is short of the cursor', async () => {
@@ -169,6 +180,7 @@ describe('the landing ghost (owner, 2026-12-22, of the ball in the cursor: "just
     ownView(at(13n))
     await rerender()
     expect(ghost()!.position.x).toBeCloseTo(7, 5)
+    expect(legEnd()).toBeCloseTo(7, 5)
   })
 
   it('is gone when the hop lands elsewhere inside the cursor\'s cube', async () => {
@@ -186,6 +198,7 @@ describe('the landing ghost (owner, 2026-12-22, of the ball in the cursor: "just
     useCyberspace.setState({ cursor: AIM })
     await rerender()
     expect(ghost()!.position.x).toBeCloseTo(3, 5)
+    expect(legEnd()).toBeCloseTo(3, 5)
   })
 })
 

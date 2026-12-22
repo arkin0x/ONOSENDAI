@@ -12,6 +12,18 @@ const sk = new Uint8Array(32).fill(9), pk = getPublicKey(sk), ns = nip19.nsecEnc
 const all = [], errors = []
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 const files = (d, at = '') => readdirSync(join(d, at)).flatMap((n) => statSync(join(d, at, n)).isDirectory() ? files(d, join(at, n)) : [join(at, n)])
+// The dev server finds its modules on a first visit and loads the page again: done before anything is measured.
+{
+  const ctx = await browser.newContext(), page = await ctx.newPage()
+  await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
+  for (let i = 0; i < 6; i++) {
+    await page.goto(BASE, { waitUntil: 'load', timeout: 240_000 }).catch(() => {})
+    await page.waitForTimeout(8000)
+    const ok = await page.evaluate(async () => { for (const m of ['store/useTutorial.ts', 'newcomer/useNewcomer.ts', 'store/padMode.ts', 'hooks/useMenuOpen.ts', 'store/useTerrain.ts', 'store/useQuarry.ts', 'store/useSwarm.ts', 'lib/blueprint/smashRun.ts', 'lib/terrain/terrainDb.ts', 'lib/terrain/layer.ts', 'terrain/terrainInput.ts']) await import(`/src/${m}`); (await import('/src/store/padMode.ts')).enterTerrainMode(); await new Promise((r) => setTimeout(r, 15_000)); return true }).catch((e) => { console.log('warming', String(e.message).slice(0, 90)); return false })
+    if (ok) break
+  }
+  await ctx.close()
+}
 for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['head', 'v2'] : ['v2', 'head']) for (const CPU of [1, 4]) {
   for (const f of files(`scripts/perf/${kind}`)) cpSync(`scripts/perf/${kind}/${f}`, f)
   await new Promise((r) => setTimeout(r, 3000))
@@ -28,7 +40,8 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
   }, [pk, ns])
   await page.goto(BASE, { waitUntil: 'load' })
   await page.waitForTimeout(9000)
-  const enter = () => page.evaluate(async () => {
+  const enter = async () => { for (let i = 0; ; i++) try { return await enterOnce() } catch (e) { if (i > 3) throw e; await page.waitForTimeout(9000) } }
+  const enterOnce = () => page.evaluate(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
     if (tu.getState().active) tu.getState().end('skipped')
     const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer

@@ -533,6 +533,21 @@ describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
     await a.found.enforceBudgetForTests(0)
     expect(a.found.loadedRows()).toHaveLength(1)
   }, 60_000)
+
+  it('an older version of an object, read later, never takes the place of the newer one kept', async () => {
+    standing = at
+    const a = await boot()
+    const { outer, items } = await findLarge(a, 'first', 6, hider)
+    const kept = { ...a.found.loadedRows()[0].refs }
+    const older = Object.fromEntries(Object.entries(kept).map(([k, ev]) => [k, { ...ev, id: 'f'.repeat(64), created_at: ev.created_at - 1 }]))
+    a.cache.rememberBag(outer, rk.key, items, older, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(a.found.loadedRows()[0].refs).toEqual(kept)
+    const newer = Object.fromEntries(Object.entries(kept).map(([k, ev]) => [k, { ...ev, id: 'f'.repeat(64), created_at: ev.created_at + 1 }]))
+    a.cache.rememberBag(outer, rk.key, items, newer, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(a.found.loadedRows()[0].refs).toEqual(newer)
+  }, 60_000)
 })
 
 describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {

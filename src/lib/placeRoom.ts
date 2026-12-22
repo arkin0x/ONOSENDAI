@@ -82,6 +82,8 @@ export interface RoomHost {
   sight?: () => number
   /** The bags that hold a door you opened and have not closed, by address (`author:lookup id`): the door stands in the bag itself, and its room on the door. */
   openDoors?: () => ReadonlySet<string>
+  /** What a bag was opened from when it was last read, as this device keeps it, by entry (lib/hidden.ts entryKey). */
+  saved?: (author: string, lookupId: string) => Readonly<Record<string, NostrEvent>> | undefined
   /** Take these off the screen, and let go of them. */
   letGo?: (gone: readonly GaveWay[]) => void
 }
@@ -330,6 +332,13 @@ export class BagRoom {
   sizeHeld(name: string): number { return this.place.held.get(name)?.size ?? 0 }
   /** The version of `name` that is open here, or null. */
   known(name: string): NostrEvent | null { return this.place.held.get(name)?.ev ?? null }
+
+  /** The version of it this device keeps with this bag: what gave way is open nowhere, and is still never drawn older than it was. */
+  saved(keys: readonly string[]): NostrEvent | null {
+    const refs = host.saved?.(this.author, this.lookupId)
+    for (const k of keys) if (refs?.[k]) return refs[k]
+    return null
+  }
   /** This is the version of `name` open here from now on. */
   opened(name: string, ev: NostrEvent): void { const h = this.place.held.get(name); if (h) h.ev = ev }
   /** Whether this reading holds `name`. */

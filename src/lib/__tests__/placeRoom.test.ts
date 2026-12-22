@@ -261,6 +261,27 @@ describe('what is held gives way', () => {
     expect(gone.at(-1)).toMatchObject({ author: getPublicKey(third), names: null })
   }, 60_000)
 
+  it('and is read again at the version it had, when the relays now send an older one, unless a newer one comes', async () => {
+    const third = generateSecretKey()
+    const one = (createdAt: number): NostrEvent => object('here', 240_000, stranger, createdAt)
+    const [old, now, next] = [one(40), one(50), one(60)]
+    const first = await bag([refTo(now), ...made('fill', 30).map((o) => refTo(o))])
+    const filled = made('fill', 30)
+    const crowd = made('there', 40, third)
+    const saved = Object.fromEntries([now, ...filled].map((o) => [entryKey(refTo(o)), o]))
+    setRoomHost({ me: () => getPublicKey(me), trusts: () => false, at: () => here, sight: () => sight, letGo: (g) => { gone.push(...g) }, saved: (author) => (author === getPublicKey(stranger) ? saved : undefined) })
+    const version = (items: Hidden[]): number => items.find((h) => h.shard?.name === 'here')!.inner!.created_at
+    expect(version(await open(first, relay([now, ...filled])))).toBe(50)
+    for (const [sent, drawn] of [[old, 50], [next, 60]] as const) {
+      here.position = { ...at, x: at.x - 640n }
+      await open(await bag(crowd.map((o) => refTo(o)), 6, third), relay(crowd))
+      expect(gone.some((g) => g.author === getPublicKey(stranger))).toBe(true)
+      gone.length = 0
+      here.position = at
+      expect(version(await open(first, relay([sent, ...filled])))).toBe(drawn)
+    }
+  }, 60_000)
+
   it('within a bag, what is now far to what is now near', async () => {
     const pieces = made('piece', 80)
     const from = relay(pieces)

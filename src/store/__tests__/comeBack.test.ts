@@ -20,6 +20,7 @@ const w = vi.hoisted(() => ({
   screen: new Map<string, unknown>(),
   relay: { up: true, asked: [] as string[][], bags: [] as unknown[], objects: new Map<string, unknown>() },
   kept: new Map<string, unknown>(),
+  keys: {} as Record<string, { keyHex: string }>,
   tv: { on: false },
   tvListeners: new Set<(s: { on: boolean }, was: { on: boolean }) => void>(),
 }))
@@ -29,7 +30,7 @@ vi.mock('../useShards', () => ({ useShards: { getState: () => ({
   freshOf: () => [], dropStale: () => {}, addDiscovered: (items: Array<{ eventId: string }>) => { for (const h of items) w.screen.set(h.eventId, h) },
 }) } }))
 vi.mock('../useCeremony', () => ({ useCeremony: { getState: () => ({ mark: () => {} }) } }))
-vi.mock('../useSecrets', () => ({ useSecrets: { getState: () => ({ keys: {} }) } }))
+vi.mock('../useSecrets', () => ({ useSecrets: { getState: () => ({ keys: w.keys }) } }))
 vi.mock('../useFound', () => ({ savedBag: (author: string, d: string) => w.kept.get(`${author}:${d}`) }))
 vi.mock('../../lib/relay', () => ({ query: async () => [] }))
 vi.mock('../../lib/references', () => ({ resolveReference: async (r: string[]) => (w.relay.up ? w.relay.objects.get(r[1]) ?? null : null) }))
@@ -44,7 +45,7 @@ vi.mock('../../lib/secrets/rescan', () => ({
 const { forgetOpened, unbagRemembered } = await import('../../lib/foundCache')
 const { setRoomHost } = await import('../../lib/placeRoom')
 const { sightOf, useDrawReach } = await import('../../scene/buildZoom')
-const { LOOK_MS, resetComeBackForTests, watchComeBack } = await import('../comeBack')
+const { LOOK_MS, RETRY_MS, resetComeBackForTests, watchComeBack } = await import('../comeBack')
 
 const set = (next: Record<string, unknown>): void => { const was = w.cs; w.cs = { ...was, ...next }; for (const l of w.listeners) l(w.cs, was) }
 
@@ -52,14 +53,15 @@ const set = (next: Record<string, unknown>): void => { const was = w.cs; w.cs = 
 async function builder(name: string, n: number, gone: number) {
   const by = generateSecretKey()
   const at = { ...start, x: start.x - BigInt(gone) }
-  const pieces = Array.from({ length: n }, (_, i): NostrEvent => finalizeEvent({ kind: 33331, created_at: 50, tags: [['d', `${name} ${i}`], ['alt', 'x'.repeat(240_000)]], content: JSON.stringify(toPayload({ ...newShard('stone'), name: `${name} ${i}`, mode: 'points', unit: 2, vertices: [{ p: [0, 0, 0], c: [1, 0, 0] }, { p: [1, 2, 3], c: [0, 1, 0] }] })) }, by))
+  const piece = (i: number, createdAt = 50): NostrEvent => finalizeEvent({ kind: 33331, created_at: createdAt, tags: [['d', `${name} ${i}`], ['alt', 'x'.repeat(240_000)]], content: JSON.stringify(toPayload({ ...newShard('stone'), name: `${name} ${i}`, mode: 'points', unit: 2, vertices: [{ p: [0, 0, 0], c: [1, 0, 0] }, { p: [1, 2, 3], c: [0, 1, 0] }] })) }, by)
+  const pieces = Array.from({ length: n }, (_, i) => piece(i))
   const key = regionKeyAt(at, 6, 20)
   const entries = pieces.map((o): Reference => referenceTo(o, at, 0, ''))
   const outer = finalizeEvent(await bagTemplate(entries, key.key, key.lookupId, 6, 100), by)
   for (const p of pieces) w.relay.objects.set(`${p.kind}:${p.pubkey}:${p.tags[0][1]}`, p)
   w.relay.bags.push(outer)
   w.kept.set(`${outer.pubkey}:${key.lookupId}`, { outer, keyHex: bytesToHex(key.key), refs: Object.fromEntries(entries.map((e, i) => [entryKey(e), pieces[i]])) })
-  return { name, at, key, outer, n }
+  return { name, at, key, outer, n, piece }
 }
 type Builder = Awaited<ReturnType<typeof builder>>
 /** Walk to it and read its bag, as a scan there does. */
@@ -74,7 +76,7 @@ const standing = (b: Builder): number => [...w.screen.values()].filter((h) => (h
 beforeEach(() => {
   forgetOpened()
   resetComeBackForTests()
-  w.screen.clear(); w.kept.clear(); w.relay.objects.clear()
+  w.screen.clear(); w.kept.clear(); w.keys = {}; w.relay.objects.clear()
   Object.assign(w.relay, { up: true, asked: [], bags: [] })
   w.tv.on = false
   useDrawReach.setState({ reach: 384 })
@@ -82,12 +84,13 @@ beforeEach(() => {
   setRoomHost({
     me: () => getPublicKey(generateSecretKey()), trusts: () => false,
     at: () => ({ position: w.cs.anchor as Pos, plane: 0 }),
+    saved: (author, d) => (w.kept.get(`${author}:${d}`) as { refs: Record<string, NostrEvent> } | undefined)?.refs,
     sight: () => sightOf(useDrawReach.getState().reach, w.cs.scaleExp as number),
     letGo: (gone) => { for (const [id, h] of w.screen) if (gaveWay(h as Hidden, gone)) w.screen.delete(id) },
   })
   watchComeBack()
 })
-afterEach(() => { resetComeBackForTests(); forgetOpened(); setRoomHost(null) })
+afterEach(() => { vi.useRealTimers(); resetComeBackForTests(); forgetOpened(); setRoomHost(null) })
 
 const settle = (): Promise<void> => new Promise((r) => { setTimeout(r, LOOK_MS + 300) })
 
@@ -146,5 +149,39 @@ describe('what made room for something nearer', () => {
     w.tv = { on: false }
     for (const l of w.tvListeners) l(w.tv, { on: true })
     await vi.waitFor(() => { expect(standing(first)).toBe(20) }, { timeout: 10_000 })
+  }, 60_000)
+
+  it('at the version that stood before, when the only relay that answers has an older one', async () => {
+    const [first, second, third] = [await builder('first', 20, 0), await builder('second', 14, 900), await builder('third', 14, 1_800)]
+    for (const b of [first, second, third]) await visit(b)
+    expect(standing(first)).toBe(0)
+    for (let i = 0; i < first.n; i++) { const old = first.piece(i, 40); w.relay.objects.set(`${old.kind}:${old.pubkey}:${old.tags[0][1]}`, old) }
+    set({ anchor: { ...start, x: start.x - 500n }, scaleExp: 1 })
+    await vi.waitFor(() => { expect(standing(first)).toBe(20) }, { timeout: 10_000 })
+    const versions = [...w.screen.values()].filter((h) => (h as Hidden).author === first.outer.pubkey).map((h) => (h as Hidden).inner!.created_at)
+    expect(new Set(versions)).toEqual(new Set([50]))
+  }, 60_000)
+
+  it('once the relay answers again, though you took a step while it did not', async () => {
+    const [first, second, third] = [await builder('first', 20, 0), await builder('second', 14, 900), await builder('third', 14, 1_800)]
+    for (const b of [first, second, third]) await visit(b)
+    // Its key is held, and its bag is not kept here: only the relay has it.
+    w.kept.delete(`${first.outer.pubkey}:${first.key.lookupId}`)
+    w.keys = { [first.key.lookupId]: { keyHex: bytesToHex(first.key.key) } }
+    w.relay.up = false
+    set({ anchor: { ...start, x: start.x - 500n } })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    set({ scaleExp: 1 })
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await vi.waitFor(() => { expect(w.relay.asked).toHaveLength(1) }, { timeout: 10_000 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    set({ anchor: { ...start, x: start.x - 501n } })
+    await vi.advanceTimersByTimeAsync(LOOK_MS * 2)
+    expect(w.relay.asked).toHaveLength(1)
+    // Nothing else is touched from here.
+    w.relay.up = true
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    await vi.waitFor(() => { expect(standing(first)).toBe(20) }, { timeout: 10_000 })
+    expect(w.relay.asked).toHaveLength(2)
   }, 60_000)
 })

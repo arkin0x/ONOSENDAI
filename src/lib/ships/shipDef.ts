@@ -18,6 +18,7 @@
  */
 
 import { arrangementFrom } from '../blueprint/arrangement'
+import { previewHost } from '../blueprint/devGrant'
 import type { Arrangement } from '../blueprint/format'
 
 export interface ShipKind {
@@ -106,6 +107,27 @@ export const SKIFF: ShipKind = {
 
 /** Every kind of ship, in the order their blueprints are listed. */
 export const SHIP_KINDS: readonly ShipKind[] = [SKIFF]
+
+/**
+ * THE ONE SWITCH for ship blueprints on the live site. Off (owner, 2026-12-22: the Skiff and better ships are hidden in
+ * the world; "a ship blueprint exists for a player only once they've found it", and that door is built with the hidden
+ * adventure). While it is off, on www nobody is shown, hinted, listed, counted or given a ship's blueprint, whatever
+ * they hold: no card on holding a Singularity core, no NEW BLUEPRINT, no COMPILES on its blocks, no smash warning, and
+ * the recipe's blocks compile to nothing special. A ship somebody already holds still flies and still draws: that goes
+ * by SHIP_KINDS, not by this.
+ *
+ * Preview builds and local servers keep the blueprint, as they keep `?ship=1` (lib/ships/shipGrant.ts), so it can be
+ * built and tested there.
+ */
+export const SHIP_BLUEPRINTS_LIVE = false
+
+/** Whether ship blueprints exist on this page: the switch, or a preview build or local server. Never the production host while the switch is off. */
+export function shipBlueprintsOpen(live: boolean = SHIP_BLUEPRINTS_LIVE): boolean {
+  return live || previewHost()
+}
+
+/** The kinds whose blueprint can be shown and built here: every one where blueprints are open, none where they are not. */
+export const BLUEPRINT_SHIPS: readonly ShipKind[] = shipBlueprintsOpen() ? SHIP_KINDS : []
 
 /** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
 export const SHIP_ID_BASE = 1100

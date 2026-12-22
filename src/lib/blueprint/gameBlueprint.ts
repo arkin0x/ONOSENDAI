@@ -46,7 +46,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
-import { SHIP_KINDS, type ShipKind } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, type ShipKind } from '../ships/shipDef'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -250,7 +250,8 @@ export const shipGift = (kind: ShipKind): GameGift => ({
   types: kind.unlock, found: `You found the ${kind.name.replace(/^The /, '')} blueprint`, lookAt: 1_795_000_007,
   draw: () => drawShip(kind),
 })
-export const SHIP_GIFTS: readonly GameGift[] = SHIP_KINDS.map(shipGift)
+/** None on the live site while ship blueprints are hidden (lib/ships/shipDef.ts SHIP_BLUEPRINTS_LIVE). */
+export const SHIP_GIFTS: readonly GameGift[] = BLUEPRINT_SHIPS.map(shipGift)
 
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT, ...SHIP_GIFTS]

@@ -1,0 +1,253 @@
+/**
+ * wells.ts - what a gravity well does to a ship (owner, RULED 2026-12-22:
+ * "yes, slingshots for sure"; onosendai/ships/WELLS-AND-SHIPS.md).
+ *
+ * The rule, in one line: a well TURNS the ship, and LENDS it speed as it falls in.
+ *
+ * | What | How | Never |
+ * |---|---|---|
+ * | turn (swing) | the pull across the nose swings the nose, the view and the way the ship goes, together, toward the well | more than TURN_MAX; a nose pointed straight away is not turned, so steering out always works |
+ * | lend (lend) | the pull along the nose adds speed on top of the throttle's while falling in; it fades by itself (LENT_FADE_S) | below what the throttle asks: climbing out takes nothing back; more than LENT_SHARE of the afterburner's speed |
+ * | skim (swing) | a course that would meet a core is bent round it, begun early enough to be one smooth curve | a stop: the ship keeps its speed |
+ * | land (land) | whatever still comes at a core (thrusters, a nose held into it) is slowed as it nears and held at HULL above it | through the surface |
+ *
+ * With the throttle at zero, edging on the side thrusters, or backing up, a well does nothing: a parked ship never
+ * drifts. An empty tank (lib/ships/fuel.ts) has the same rule: it crawls, a fall lends it speed for nothing, and so a
+ * well carries it round and out, where a pull on top of the crawl would have kept it for minutes.
+ *
+ * Lent speed is the well's, never thrust's: `lent` is no part of what the ship ASKS for, and asking is all fuel is
+ * charged for (lib/ships/fuel.ts burned).
+ *
+ * How hard: half of WALK's own pull in a well of one core, and less in bigger ones (four times the cores, half the
+ * pull), times the well's strength and its ordinary falloff (lib/gravityWell/wellField.ts gravityAt). At WALK's whole
+ * pull a large well's circles at throttle speeds would be inside its core.
+ *
+ * Plain numbers in and out: gibsons and seconds, in any frame that does not move. Nothing here knows the app, and
+ * nothing is allocated in a step. It is ONOSENDAI's own flying, as the ships are, so nothing here is protocol: a
+ * flight is WALK's moves whatever bent it.
+ */
+
+/** Three numbers written in place: x, y, z (lib/gravityWell/wellField.ts V3). */
+export type V3 = Float64Array
+
+/** WALK's 1 g, gibsons a second per second (store/walkGravity.ts WALK_GRAVITY; a test holds them equal). */
+export const WELL_G = (8 * 3) / (0.6 * 0.6)
+/** The share of it a well of one core pulls a ship with. */
+export const PULL_SHARE = 0.5
+/** How the pull drops with size: times (1 / cores) to this. */
+export const PULL_SCALE = 0.5
+/** All the wells together never pull a ship harder than this. */
+export const PULL_MOST = WELL_G
+
+/** The fastest a well turns a ship, radians a second. */
+export const TURN_MAX = Math.PI / 2
+/** How long lent speed takes to fade: two thirds of it gone in this many seconds. */
+export const LENT_FADE_S = 3
+/** How many times the pull along the nose feeds it. */
+export const LENT_FEED = 2
+/** The most a well lends, as a share of the ship's afterburner speed. */
+export const LENT_SHARE = 0.5
+
+/** How far above a core's surface a ship is held, gibsons. */
+export const HULL = 2
+/** Rounding a core: the bend begins to come in when missing it would take a turn this fast, and has wholly taken over at SKIM_FULL, radians a second. */
+export const SKIM_FROM = Math.PI / 6
+export const SKIM_FULL = Math.PI / 3
+/** The fastest a core turns a ship held at it: past that, `land` holds it. */
+export const SKIM_MAX = (2 * Math.PI) / 3
+
+/** A well as a ship feels it: its centre in the ship's frame, how far it reaches, its solid core's radius, and its strength (its ramp counted in). */
+export interface ShipWell { x: number; y: number; z: number; reach: number; core: number; strength: number }
+
+/** What a flight past wells carries from step to step. */
+export interface WellRide {
+  /** The speed the wells have lent, gibsons a second. */
+  lent: number
+}
+
+/** What the ship is and asks for. */
+export interface WellAsk {
+  /** The way the nose points, and the ship's up: unit vectors, square to each other. */
+  nose: V3
+  up: V3
+  /** The forward speed the throttle asks for, gibsons a second: 0 or less, and the wells do nothing. */
+  asked: number
+  /** Its slowest throttle step, its afterburner's speed, and how fast it brakes. */
+  low: number
+  burn: number
+  decel: number
+}
+
+const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const len = (a: V3): number => Math.sqrt(dot(a, a))
+/** `out` = a x b. Never one of its own arguments. */
+function cross(a: V3, b: V3, out: V3): void {
+  out[0] = a[1] * b[2] - a[2] * b[1]
+  out[1] = a[2] * b[0] - a[0] * b[2]
+  out[2] = a[0] * b[1] - a[1] * b[0]
+}
+
+/** The pull of one well `d` from its centre, gibsons a second per second: WALK's falloff, the ship's strength. */
+export function pullOf(w: Pick<ShipWell, 'reach' | 'core' | 'strength'>, d: number): number {
+  if (!(d < w.reach) || !(w.core > 0)) return 0
+  const fall = d <= w.core ? 1 : (w.reach - d) / (w.reach - w.core)
+  return WELL_G * PULL_SHARE * Math.pow(1 / Math.max(1, w.core), PULL_SCALE) * Math.max(0, w.strength) * fall
+}
+
+/** All the wells' pull on a ship at `p`, written into `out`. */
+export function pullAt(p: V3, wells: readonly ShipWell[], out: V3): void {
+  let x = 0, y = 0, z = 0
+  for (let i = 0; i < wells.length; i++) {
+    const w = wells[i]
+    const vx = w.x - p[0], vy = w.y - p[1], vz = w.z - p[2]
+    const d = Math.sqrt(vx * vx + vy * vy + vz * vz)
+    if (!(d > 1e-9)) continue
+    const a = pullOf(w, d) / d
+    x += vx * a; y += vy * a; z += vz * a
+  }
+  const n = Math.sqrt(x * x + y * y + z * z)
+  const k = n > PULL_MOST ? PULL_MOST / n : 1
+  out[0] = x * k; out[1] = y * k; out[2] = z * k
+}
+
+const g = new Float64Array(3)
+const axis = new Float64Array(3)
+const way = new Float64Array(3)
+const off = new Float64Array(3)
+/** The second core in the way, from the ship. */
+const also = new Float64Array(3)
+
+/**
+ * How the wells turn the ship in `dt` seconds, at `p` and going `v`: a turn about `turn`, by its length in radians
+ * (turnBy), for the nose, the up and `v` alike. Zero when nothing turns it.
+ */
+export function swing(p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt: number, turn: V3): void {
+  turn[0] = turn[1] = turn[2] = 0
+  const fwd = dot(v, ask.nose)
+  if (!(ask.asked > 0) || !(fwd > 0) || !(dt > 0)) return
+  // The pull across the nose, as a free fall at this speed would bend. Under the slowest throttle step, less and less.
+  pullAt(p, wells, g)
+  cross(ask.nose, g, axis)
+  const across = len(axis)
+  const slow = Math.max(fwd, ask.low)
+  let k = across > 1e-9 ? Math.min(TURN_MAX, (across * fwd) / (slow * slow)) / across : 0
+  // Rounding a core: the one that needs the sharpest turn.
+  const speed = len(v)
+  let need = 0
+  let next = 0
+  for (let c = 0; c < 3; c++) way[c] = v[c] / speed
+  for (let i = 0; i < wells.length; i++) {
+    const w = wells[i]
+    const rx = p[0] - w.x, ry = p[1] - w.y, rz = p[2] - w.z
+    const d = Math.sqrt(rx * rx + ry * ry + rz * rz)
+    if (d >= w.reach || !(w.strength > 0)) continue
+    const out = d > 1e-9 ? (way[0] * rx + way[1] * ry + way[2] * rz) / d : 0
+    if (out >= 0) continue
+    const min = w.core + HULL
+    // How near the centre a straight course would pass. The circle that leaves this course and just touches the
+    // sphere `min` has the radius (d^2 - min^2) / (2 (min - miss)): held from here, it is one smooth bend.
+    const miss = d * Math.sqrt(Math.max(0, 1 - out * out))
+    if (miss >= min) continue
+    const bend = d > min ? (2 * speed * (min - miss)) / (d * d - min * min) : Infinity
+    if (bend > need) {
+      next = need; also.set(off)
+      need = bend
+      off[0] = rx; off[1] = ry; off[2] = rz
+    } else if (bend > next) {
+      next = bend
+      also[0] = rx; also[1] = ry; also[2] = rz
+    }
+  }
+  let share = 0
+  if (need > SKIM_FROM) {
+    const t = Math.min(1, (need - SKIM_FROM) / (SKIM_FULL - SKIM_FROM))
+    share = t * t * (3 - 2 * t)
+  }
+  for (let c = 0; c < 3; c++) turn[c] = axis[c] * k * (1 - share)
+  if (share > 0) {
+    // Two cores in the way at once (they overlap, or nearly): each would turn it into the other, so it goes over the
+    // crease between them, square to the line from one to the other, on the side it is on already.
+    if (next > SKIM_FROM) {
+      for (let c = 0; c < 3; c++) also[c] -= off[c]
+      cross(way, also, axis)
+      const m = len(axis)
+      if (m > 1e-6) {
+        const side = dot(axis, off)
+        const s = (Math.abs(side) > 1e-6 * m ? side : dot(axis, ask.up)) < 0 ? -1 : 1
+        for (let c = 0; c < 3; c++) off[c] = (axis[c] / m) * s
+      }
+    }
+    // Away from the centre; dead straight at it, any way is as short, and the nose goes up.
+    cross(way, off, axis)
+    let n = len(axis)
+    if (n < 1e-6 * (len(off) + 1)) { cross(way, ask.up, axis); n = len(axis) }
+    k = n > 1e-9 ? (share * Math.min(SKIM_MAX, need)) / n : 0
+    for (let c = 0; c < 3; c++) turn[c] += axis[c] * k
+  }
+  for (let c = 0; c < 3; c++) turn[c] = Number.isFinite(turn[c]) ? turn[c] * dt : 0
+}
+
+/** Turn `a` about `turn` by its length, in place. */
+export function turnBy(turn: V3, a: V3): void {
+  const th = len(turn)
+  if (!(th > 1e-12)) return
+  const x = turn[0] / th, y = turn[1] / th, z = turn[2] / th
+  const cs = Math.cos(th), sn = Math.sin(th)
+  const along = (x * a[0] + y * a[1] + z * a[2]) * (1 - cs)
+  const ax = a[0], ay = a[1], az = a[2]
+  a[0] = ax * cs + (y * az - z * ay) * sn + x * along
+  a[1] = ay * cs + (z * ax - x * az) * sn + y * along
+  a[2] = az * cs + (x * ay - y * ax) * sn + z * along
+}
+
+/**
+ * What the wells have lent after `dt` seconds more, into `ride.lent`: asked before the step's turn, or a steady circle
+ * would read as a slight fall. The ship's speed forward is then what the throttle asks plus this, reached by its own
+ * engine's push and brakes as any change of throttle is, so nothing jumps.
+ */
+export function lend(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt: number): void {
+  if (!Number.isFinite(ride.lent) || ride.lent < 0) ride.lent = 0
+  if (!(dt > 0)) return
+  if (!(ask.asked > 0)) { ride.lent = Math.max(0, ride.lent - ask.decel * dt); return }
+  pullAt(p, wells, g)
+  const fwd = dot(v, ask.nose)
+  const fall = Math.max(0, dot(g, ask.nose)) * Math.min(1, Math.max(0, fwd) / ask.low)
+  const keep = Math.exp(-dt / LENT_FADE_S)
+  ride.lent = Math.min(LENT_SHARE * ask.burn, ride.lent * keep + LENT_FEED * fall * LENT_FADE_S * (1 - keep))
+}
+
+/**
+ * No ship goes into a core: the point `p` is held HULL above every one, and the part of `v` toward it slows as it
+ * nears, so it is set down and not stopped. True when it is at one. A course `swing` is bending round a core is
+ * inside this and never slowed.
+ */
+export function land(p: V3, v: V3, wells: readonly ShipWell[], ask: Pick<WellAsk, 'decel'>): boolean {
+  let held = 0
+  const speed = len(v)
+  // Out of one core can be into another: round again until it is in none, or a few times (a pocket between many).
+  for (let i = 0, left = wells.length * 8; i < wells.length && left > 0; i++, left--) {
+    const w = wells[i]
+    if (!(w.strength > 0)) continue
+    const min = w.core + HULL
+    let rx = p[0] - w.x, ry = p[1] - w.y, rz = p[2] - w.z
+    let d = Math.sqrt(rx * rx + ry * ry + rz * rz)
+    if (d > w.reach) continue
+    if (d > 1e-9) { rx /= d; ry /= d; rz /= d } else { rx = 0; ry = 1; rz = 0; d = 0 }
+    const inward = -(v[0] * rx + v[1] * ry + v[2] * rz)
+    // The brakes, or what the bend itself needs at this speed where that is more.
+    const brake = Math.max(ask.decel, 1.25 * speed * (SKIM_MAX + speed / min))
+    const most = Math.sqrt(2 * brake * Math.max(0, d - min))
+    if (inward > most) {
+      const k = inward - most
+      v[0] += rx * k; v[1] += ry * k; v[2] += rz * k
+    }
+    if (d >= min - 1e-9) continue
+    p[0] = w.x + rx * min; p[1] = w.y + ry * min; p[2] = w.z + rz * min
+    held++
+    if (wells.length > 1) i = -1
+  }
+  return held > 0
+}
+
+/** A ship nobody has touched for this long stops by itself (owner, RULED 2026-12-22): a forgotten circle would sign moves all night. */
+export const UNTOUCHED_STOP_S = 600

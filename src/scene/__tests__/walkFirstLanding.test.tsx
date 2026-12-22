@@ -35,6 +35,7 @@ import { createElement } from 'react'
 import { Vector3 } from 'three'
 import { Rig } from '../Scene'
 import { faceWalkToward } from '../../lib/walkLook'
+import { walkFall } from '../../lib/walkEye'
 import type { Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
@@ -103,6 +104,23 @@ describe('the first moves of a new chain landing', () => {
     for (let i = 0; i < 5; i++) { await root!.frame(); off = Math.max(off, eye().distanceTo(before)) }
     // Without the carry: the hundred gibsons walked.
     expect(off).toBeLessThan(3)
+  })
+
+  it.each([5, 8, -40])('and so does it in the air, a jump or a fall holding you %i gibsons from where it began', async (up) => {
+    await walked(100)
+    // Held at a height, as a jump holds it: the frame loop settles these itself when no fall runs.
+    const fall = Object.getOwnPropertyDescriptors(walkFall)
+    Object.defineProperties(walkFall, { active: { get: () => true, set: () => {}, configurable: true }, offset: { get: () => up, set: () => {}, configurable: true } })
+    try {
+      for (let i = 0; i < 40; i++) { await new Promise((go) => setTimeout(go, 8)); await root!.frame() }
+      const before = eye(), look = facing()
+      await act(async () => { useCyberspace.setState({ genesisId: 'mine' }) })
+      expect(facing().distanceTo(look)).toBeLessThan(0.01)
+      await act(async () => { useCyberspace.setState({ anchor: at(100), position: at(100) }) })
+      let off = 0
+      for (let i = 0; i < 5; i++) { await root!.frame(); off = Math.max(off, eye().distanceTo(before)) }
+      expect(off).toBeLessThan(0.5)
+    } finally { Object.defineProperties(walkFall, fall) }
   })
 
   it('and so does it with the anchor landing a frame after the chain', async () => {

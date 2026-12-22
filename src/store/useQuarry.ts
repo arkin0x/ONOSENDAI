@@ -263,7 +263,7 @@ let turns = 0
  * none (storage opened too late for it, or could not be read then). Those run one after another, and anything asked
  * while one waits runs after it: a pickup never comes before the write of what it picks up.
  */
-function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
+export function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
   const db = dbOf(owner)
   if (db && !turns) return f(db)
   turns++

@@ -354,6 +354,101 @@ it('both tabs strike one build', async () => {
   expect(cells.map((c) => t.at(c))).toEqual(cells.map(() => 0))
 }, 120_000)
 
+describe('a page gone in the middle of a smash that wins a prize', () => {
+  type Boot = Awaited<ReturnType<typeof tab>>
+  /** The app opened again: what waits to be taken, what floats, what stands, and it all still so after one more start. */
+  async function prizes(t: Boot): Promise<number> {
+    const { useBlueprints } = await import('../useBlueprints')
+    await useBlueprints.getState().load(t.session.owner)
+    t.smash.startSmashes()
+    const { readSmashes } = await import('../../lib/terrain/terrainDb')
+    await vi.waitFor(async () => expect(await readSmashes(t.session.db!, t.session.owner)).toEqual([]), { timeout: 20_000 })
+    await new Promise((r) => setTimeout(r, 100))
+    return useBlueprints.getState().toys.length
+  }
+  const O2: Cell = [O[0] + 1, O[1] + 1, O[2] + 1]
+  async function built(t: Boot, recipe: 'quarry' | 'flare'): Promise<Cell[]> {
+    const { QUARRY_CHARGE_RECIPE } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format'), { flareRecipeOf } = await import('../../lib/flare/flareRecipe')
+    const R = recipe === 'quarry' ? QUARRY_CHARGE_RECIPE : flareRecipeOf(1)!, cells: Cell[] = []
+    roomFor(t)
+    for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
+      const id = R.cells[cellIndex(R.size, x, y, z)], c: Cell = [O2[0] - 1 + x, O2[1] - 1 + y, O2[2] - 1 + z]
+      if (!id) continue
+      t.T().carry(id, 1)
+      expect(t.place(c, id), `${t.T().message}`).toBe(true)
+      cells.push(c)
+    }
+    await t.settle()
+    return cells
+  }
+  const put = Store.prototype.put, del = Store.prototype.delete
+  /** Storage gone for one kind of write, as for a page that does not get that far. */
+  const never = (what: 'put' | 'delete', which: (store: string, key: string) => boolean): void => {
+    vi.spyOn(Store.prototype, what).mockImplementation(function (this: IDBObjectStore, ...a: unknown[]) {
+      const key = what === 'delete' ? String(a[0]) : String((a[0] as { key?: string; rowKey?: string }).key ?? (a[0] as { rowKey?: string }).rowKey)
+      if (which(this.name, key)) throw new DOMException('gone', 'UnknownError')
+      return (what === 'put' ? put : del).apply(this as never, a as never)
+    } as never)
+  }
+  const points = [
+    ['before its blocks go', () => never('put', (s) => s === 'ops'), true],
+    ['before the prize is stored', () => never('put', (s) => s === 'toys'), false],
+    ['before the note is cleared', () => never('delete', (_, k) => k.includes('|smash|')), false],
+    ['after all of it', () => {}, false],
+  ] as const
+  for (const recipe of ['quarry', 'flare'] as const) it.each(points)(`${recipe}: %s`, async (_, at, stands) => {
+    const disk = newDisk(), t = await tab(disk)
+    t.T().gainCompiler()
+    for (const tier of [1, 2, 3] as const) { t.T().gainSalvage(tier, `s${tier}`); t.T().fitSalvage('compiler') }
+    const cells = await built(t, recipe), ids = cells.map((c) => t.at(c))
+    at()
+    await t.smash.strike(cells[0], false)
+    await new Promise((r) => setTimeout(r, 300))
+    open.splice(0)
+    ;(t.session as { db: unknown }).db = null
+    vi.restoreAllMocks()
+    const again = await tab(disk)
+    expect(cells.map((c) => again.at(c))).toEqual(stands ? ids : ids.map(() => 0))
+    expect(await prizes(again)).toBe(stands ? 0 : 1)
+    if (stands) return
+    // None of its blocks wait to come back beside it.
+    const { openTerrainDb } = await import('../../lib/terrain/terrainDb'), db = await openTerrainDb()
+    const kept = await new Promise<IDBValidKey[]>((r) => { const q = db.transaction('meta').objectStore('meta').getAllKeys(); q.onsuccess = () => r(q.result) })
+    db.close()
+    expect(kept.filter((k) => /\|(returns|drops?)\|/.test(String(k)))).toEqual([])
+    // Taken, it is given once, however often the app opens after it.
+    const { useBlueprints } = await import('../useBlueprints')
+    expect(await again.smash.takeToy(useBlueprints.getState().toys[0].rowKey)).toBe(true)
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(await prizes(await reload(disk))).toBe(0)
+  }, 120_000)
+
+  it('two tabs open together after it', async () => {
+    const disk = newDisk(), t = await tab(disk), cells = await built(t, 'quarry')
+    never('put', (s) => s === 'toys')
+    await t.smash.strike(cells[0], false)
+    open.splice(0)
+    ;(t.session as { db: unknown }).db = null
+    vi.restoreAllMocks()
+    const one = await tab(disk), b1 = (await import('../useBlueprints')).useBlueprints
+    const two = await tab(disk), b2 = (await import('../useBlueprints')).useBlueprints
+    await Promise.all([b1.getState().load(one.session.owner), b2.getState().load(two.session.owner)])
+    one.smash.startSmashes(); two.smash.startSmashes()
+    await vi.waitFor(() => expect(b1.getState().toys.length + b2.getState().toys.length).toBeGreaterThan(0), { timeout: 20_000 })
+    await new Promise((r) => setTimeout(r, 500))
+    const keys = new Set([...b1.getState().toys, ...b2.getState().toys].map((x) => x.rowKey))
+    expect(keys.size).toBe(1)
+    const [key] = keys
+    const took = await Promise.all([one.smash.takeToy(key), two.smash.takeToy(key)])
+    expect(took.filter(Boolean).length).toBeLessThanOrEqual(1)
+    await new Promise((r) => setTimeout(r, 1500))
+    const bags = [one, two].map((x) => x.T().inventory.charges ?? 0)
+    expect(Math.max(...bags)).toBeLessThanOrEqual(7)
+    const last = await reload(disk)
+    expect([await prizes(last), last.T().inventory.charges]).toEqual([0, 7])
+  }, 120_000)
+})
+
 it('both tabs strike one build that makes nothing', async () => {
   const disk = newDisk(), one = await tab(disk)
   roomFor(one)

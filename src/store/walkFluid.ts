@@ -1701,8 +1701,8 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDire
  *
  * | The riser | What happens |
  * |---|---|
- * | the pull presses the walker into it, and it would grip there | it is its ground now, and the walker goes up it |
- * | it would slide off, and a gibson over its ground the way is clear | it steps over: a lip whose far side lies a little over a gibson down is no step to stand on, so the stair refused it. It lands there by the pull |
+ * | the pull presses the walker into it, and it would grip there | it is its ground now, and the walker goes up it (pushed straight into it, only where the next row does not hold) |
+ * | it would slide off, or is pushed into straight, and a gibson over its ground the way is clear | it steps over: a lip whose far side lies a little over a gibson down is no step to stand on, so the stair refused it. It lands there by the pull |
  *
  * Gives the ground it stands on now, null in the air over a lip.
  */
@@ -1719,12 +1719,17 @@ function overRiser(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDi
   if (j < 0) return on
   const face = FACES[AXES[j]][c[j] > 0 ? 1 : 0]
   const n2 = G[j] * G[j]
-  if (all - n2 <= GRIP_STATIC * GRIP_STATIC * n2) {
+  const grips = all - n2 <= GRIP_STATIC * GRIP_STATIC * n2
+  // Pushed straight into it, it would be handed back for this ground at the next look (pushedDown), and so on for good.
+  const w = wellEnv.wish
+  const back = w[j] * c[j] > STRAIGHT_DOWN * Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) && G[o] * G[o] > n2
+  const clear = (!grips || back) && clearOver(on, face)
+  if (grips && !clear) {
     c[o] = 0
     wellWalker.sliding = false
     return face
   }
-  if (!clearOver(on, face)) return on
+  if (!clear) return on
   standOn(null)
   walkFromBody(subIo[SUB_K])
   for (const d of [upOf(on), face]) {

@@ -1,12 +1,12 @@
 /**
  * roundBall.ts - a plain round ball for the walk's tests: 1280 flat faces, corners off the whole gibsons, every face
- * a wall to WALK (store/__tests__/walkRoundBall.test.ts).
+ * a wall to WALK (store/__tests__/walkRoundBall.test.ts). And one with hills and hollows, corners on whole gibsons.
  */
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { withConstrain } from '../../lib/walkConstrain'
 
-/** A closed ball of radius `r` gibsons round its origin, 20 * 4^level faces, every face outward. */
-export function roundBall(r: number, level = 3): ShardModel {
+/** A closed ball round its origin, 20 * 4^level faces, every face outward: its corners as unit vectors, and its faces. */
+function sphere(level: number): { v: [number, number, number][]; f: [number, number, number][] } {
   const g = (1 + Math.sqrt(5)) / 2
   let v: [number, number, number][] = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
   let f: [number, number, number][] = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
@@ -17,5 +17,21 @@ export function roundBall(r: number, level = 3): ShardModel {
     const m = (a: number, b: number): number => { const k = a < b ? `${a},${b}` : `${b},${a}`; let i = mid.get(k); if (i === undefined) { i = v.push(unit([v[a][0] + v[b][0], v[a][1] + v[b][1], v[a][2] + v[b][2]])) - 1; mid.set(k, i) } return i }
     f = f.flatMap(([a, b, c]) => { const x = m(a, b), y = m(b, c), z = m(c, a); return [[a, x, z], [b, y, x], [c, z, y], [x, y, z]] as [number, number, number][] })
   }
+  return { v, f }
+}
+
+/** A closed ball of radius `r` gibsons round its origin, 20 * 4^level faces, every face outward. */
+export function roundBall(r: number, level = 3): ShardModel {
+  const { v, f } = sphere(level)
   return withConstrain({ ...newShard('Ball'), mode: 'solid', extent: 128, vertices: v.map((p) => { const t = p.map((x) => Math.round(x * r * 120)), w = t.map((x) => Math.floor(x / 120)); return { p: w as [number, number, number], t: t.map((x, k) => x - w[k] * 120) as [number, number, number], c: [0.3, 0.34, 0.4] as [number, number, number] } }), faces: f }, 'all')
+}
+
+/** A ball of radius `r` with 5120 faces and its corners on whole gibsons, each `hills` of its way out further, as a share of `r` (`u`: which way it is). */
+export function hillyBall(r: number, hills: (u: readonly number[]) => number = () => 0): ShardModel {
+  const { v, f } = sphere(4)
+  return withConstrain({ ...newShard('Ball'), mode: 'solid', extent: 128, vertices: v.map((q) => {
+    const p = q.map((x) => Math.round(x * r))
+    const k = 1 + hills(p.map((x) => x / r))
+    return { p: p.map((x) => Math.round(x * k)) as [number, number, number], c: [0.3, 0.34, 0.4] as [number, number, number] }
+  }), faces: f }, 'all')
 }

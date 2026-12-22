@@ -1,7 +1,9 @@
 /**
  * walkRoundBall.test.ts - walking all the way round a ball with a gravity well at its middle (DECK-0010 §8.12.7;
  * store/walkFluid.ts pushOff): the walker never stands still with the key held, is never let go, and stands on the
- * underside without drifting. Before 2026-12-22 one lap in five came to a dead stop on a steep side.
+ * underside without drifting. Before 2026-12-22 one lap in five came to a dead stop on a steep side. And steered at
+ * marks all the way, on a plain ball and on one with hills and hollows: the ways that stopped there, back and forth
+ * over the edge of a step or against one (roundEdge, pushedDown, overRiser).
  */
 import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
@@ -49,7 +51,7 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { wellField, wellHold, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
-import { roundBall } from '../fixtures/roundBall'
+import { hillyBall, roundBall } from '../fixtures/roundBall'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. */
@@ -138,7 +140,7 @@ const BALLS: Array<[number, number, number, number]> = [[60, 4, 1, 10], [120, 8,
 const STILL_MS = 1000
 
 describe('a lap round a ball', () => {
-  for (const [across, cores, strength, high] of BALLS) for (const heading of [0, 7, 45, 90, 123]) for (const run of [false, true]) {
+  for (const [across, cores, strength, high] of BALLS) for (const heading of across === 200 && cores === 16 ? [0, 7, 25, 45, 90, 123, 205] : [0, 7, 45, 90, 123]) for (const run of [false, true]) {
     it(`${across} across, ${cores} cores at ${strength}x, setting off at ${heading} degrees, ${run ? 'running' : 'walking'}`, async () => {
       const R = across / 2
       const mid: Position = { x: start.x, y: start.y - BigInt(R + 2), z: start.z }
@@ -195,4 +197,56 @@ describe('a lap round a ball', () => {
       expect(stood).toBe(true)
     }, 60_000)
   }
+})
+
+/** Hills and hollows, faces up to 38 degrees off the ball's own, 24 for all but one in twenty. */
+const HILLS = (u: readonly number[]): number => 0.028 * (Math.sin(7 * u[0] + 1) + Math.sin(8 * u[1] + 2) * Math.cos(6 * u[2]) + Math.sin(9 * u[2] + 5 * u[0]))
+/** The ball, its radius, its cores at 2X, and the ways round it, in twelfths of a turn: every one stopped once. */
+const STEERED: Array<[string, number, number, boolean, number[]]> = [
+  ['a plain ball', 50, 4, false, [4, 10]], ['a hilly ball', 90, 8, false, [0.325, 1, 4, 6, 7, 8, 11]], ['a hilly ball', 90, 8, true, [0, 0.325, 4]],
+]
+
+describe('steered from the top of a ball to its foot', () => {
+  for (const [name, R, cores, run, ways] of STEERED) for (const way of ways) it(`${name} ${2 * R} across, way ${way}, ${run ? 'running' : 'walking'}: it always gets on`, async () => {
+    const turn = 0.3 + way * 0.5236
+    const marks = Array.from({ length: 80 }, (_, i): V3 => { const a = ((10 + (160 * i) / 79) * Math.PI) / 180; return [Math.sin(a) * Math.cos(turn), Math.cos(a), Math.sin(a) * Math.sin(turn)] })
+    const mid: Position = { x: start.x - BigInt(Math.round(marks[0][0] * (R + 14))), y: start.y - BigInt(Math.round(marks[0][1] * (R + 14))), z: start.z - BigInt(Math.round(marks[0][2] * (R + 14))) }
+    expect(sameRoom(mid, start)).toBe(true)
+    const plane = useCyberspace.getState().plane as 0 | 1
+    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, name === 'a hilly ball' ? HILLS : undefined) }]
+    useShards.setState({ worldItems: () => items })
+    wellField.set([{ key: 'w', at: mid, plane, cores, strength: 2 }], clock, true)
+    walk(true)
+    await wallsBuilt()
+    const at = (): V3 => { const c = useCyberspace.getState().cursor, f = fluidState().frac; return [Number(c.x - mid.x) + f.x, Number(c.y - mid.y) + f.y, Number(c.z - mid.z) + f.z] }
+    const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    const unit = (v: V3): V3 => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l] }
+    let goal = 1
+    /** Look at the next mark, level where the walker is. */
+    const aim = (): void => {
+      const u = unit(at()), g = marks[Math.min(goal, marks.length - 1)], d = dot(g, u)
+      const t = unit([g[0] - u[0] * d, g[1] - u[1] * d, g[2] - u[2] * d])
+      walkFacing.forward = { x: t[0], y: t[1], z: t[2] }
+      walkFacing.right = { x: t[1] * u[2] - t[2] * u[1], y: t[2] * u[0] - t[0] * u[2], z: t[0] * u[1] - t[1] * u[0] }
+      walkFacing.valid = true
+    }
+    const go = async (ms: number): Promise<void> => { for (let n = 0; n < ms; n += 96) { aim(); frames(96); await land() } }
+    await go(4000)
+    expect(wellHold.active).toBe(true)
+    if (run) down('ShiftLeft')
+    down('KeyW')
+    const off = (i: number): number => Math.acos(Math.min(1, dot(unit(at()), marks[i]))) * R
+    let near = Infinity, still = 0
+    for (let ms = 0; goal < marks.length && ms < 60_000; ms += 96) {
+      await go(96)
+      still += 96
+      if (off(goal) < near - 0.05) { near = off(goal); still = 0 }
+      while (goal < marks.length && (off(goal) < 1.6 || (goal + 1 < marks.length && off(goal + 1) < off(goal)))) { goal++; near = Infinity; still = 0 }
+      const p = at()
+      expect(still, `not getting on at mark ${goal}, at ${p.map((x) => x.toFixed(1)).join(', ')}`).toBeLessThan(1500)
+      expect(wellHold.active).toBe(true)
+      expect(Math.abs(Math.hypot(...p) - R)).toBeLessThan(13)
+    }
+    expect(goal).toBe(marks.length)
+  }, 60_000)
 })

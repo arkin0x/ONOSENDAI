@@ -8,7 +8,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, Box3, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { AdditiveBlending, Box3, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, ZeroFactor, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import type { ShipState } from '../../lib/live/message'
 import { shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
 
@@ -109,8 +109,6 @@ function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.
     }
     const m = hullMesh.current?.material as MeshBasicMaterial | undefined
     if (m) {
-      const see = now.opacity < 1
-      if (m.transparent !== see) { m.transparent = see; m.needsUpdate = true }
       m.opacity = now.opacity
     }
   })
@@ -119,7 +117,9 @@ function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.
     <group ref={group}>
       <group position={[0, -hull.low * hull.scale, 0]}>
         <mesh ref={hullMesh} geometry={hull.geometry} scale={hull.scale}>
-          <meshBasicMaterial vertexColors side={DoubleSide} toneMapped={false} fog={false} />
+          {/* Laid over what is behind it by its own share, the pixel's alpha left as it was: alpha is the bloom's tag
+              (scene/worldBloom.tsx), and a hull that wrote 1 there glowed white. */}
+          <meshBasicMaterial vertexColors side={DoubleSide} toneMapped={false} fog={false} transparent blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={ZeroFactor} blendDstAlpha={OneFactor} />
         </mesh>
         <group position={[ex * look.width, ey * look.width, ez * look.width]}>
           <mesh ref={fire} geometry={FIRE} renderOrder={3}>

@@ -5,7 +5,7 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  */
-import { BackSide, Box3, BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BackSide, Box3, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, ZeroFactor, BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { plainHullGeometry, shipBodyOf } from '../src/scene/live/shipBodies'
@@ -86,7 +86,7 @@ function main(): void {
       { at: [6, 6.5, -52], yaw: -2.2, power: 1, burn: 1 },
       { at: [0.4, 8.5, -80], yaw: 0.4, power: 0.5, burn: 0 },
       { at: [0.9, 0.6, -6.5], yaw: -2.6, power: 0.3, burn: 0, fade: 0.45 },
-      { at: [-1.2, -4.2, -7], yaw: 0.9, roll: 0.15, power: 0, burn: 0, plain: true },
+      { at: [-0.6, -3.4, -6], yaw: 0.9, roll: 0.3, power: 0, burn: 0, plain: true },
     ]
     let draws = 0, triangles = 0
     for (const sh of SHIPS) {
@@ -94,7 +94,7 @@ function main(): void {
       if (sh.plain) {
         const g = plainHullGeometry(), geo = new BufferGeometry()
         geo.setAttribute('position', new BufferAttribute(g.positions, 3)); geo.setAttribute('color', new BufferAttribute(g.colors, 3)); geo.setIndex(g.index)
-        const mesh = new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })); mesh.scale.setScalar(1.5); holder.add(mesh)
+        const mesh = new Mesh(geo, new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, transparent: true, blending: CustomBlending, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor })); mesh.scale.setScalar(1.5); holder.add(mesh)
         draws++; triangles += g.index.length / 3
         continue
       }

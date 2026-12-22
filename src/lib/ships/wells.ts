@@ -61,8 +61,9 @@ export const SKIM_MAX = (2 * Math.PI) / 3
 /** How fast the side a bend goes round by may change, radians a second: steered across the middle, it sweeps over the top and never flips. */
 export const SKIM_SIDE = 2 * Math.PI
 
-/** Every turn comes in and goes out over about this long, seconds, so the view is never jerked. */
+/** Every turn comes in and goes out over about this long, seconds, so the view is never jerked. Only a bend round a core comes in faster, over TURN_IN_S: it begins gently by itself, and a late one would brush the core. */
 export const TURN_EASE_S = 0.14
+export const TURN_IN_S = 0.02
 
 /** Coming round after a close pass: how near, as a share of the well's reach past its core, a pass begins to be close. */
 export const ROUND_SPAN = 0.36
@@ -164,16 +165,19 @@ function awayFrom(up: V3): void {
   for (let c = 0; c < 3; c++) axis[c] *= k
 }
 
-/** `turn`, what the step asks, taken up over TURN_EASE_S: the exact share of a steady turn in `dt`, whatever the frames. */
-function ease(rate: V3, turn: V3, dt: number): void {
-  if (!(dt > 0)) return
+/** `turn`, what the step asks, taken up and let go over TURN_EASE_S, a bend `round` a core taken up over TURN_IN_S (true then): the exact share of a steady turn in `dt`, whatever the frames. */
+function ease(rate: V3, turn: V3, dt: number, round = false): boolean {
+  if (!(dt > 0)) return false
   if (!Number.isFinite(rate[0] + rate[1] + rate[2])) rate.fill(0)
-  const k = Math.exp(-dt / TURN_EASE_S), run = TURN_EASE_S * (1 - k)
+  const quick = round && len(turn) / dt > len(rate)
+  const tau = quick ? TURN_IN_S : TURN_EASE_S
+  const k = Math.exp(-dt / tau), run = tau * (1 - k)
   for (let c = 0; c < 3; c++) {
     const want = turn[c] / dt
     turn[c] = want * dt + (rate[c] - want) * run
     rate[c] = want + (rate[c] - want) * k
   }
+  return quick
 }
 
 /** `axis` from the bend's last one, `was`, by SKIM_SIDE at most, round the way the ship goes; kept in `was`. */
@@ -300,13 +304,16 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
   for (let c = 0; c < 3; c++) left0[c] -= skim[c] * full
   const left = len(left0)
   if (left > ROUND_OWED) for (let c = 0; c < 3; c++) left0[c] *= (ROUND_OWED) / left
-  const come = left > 1e-9 && past > 0 ? (past * Math.min(hold * dt, left * (1 - Math.exp(-dt / ROUND_EASE_S)))) / left : 0
+  // With the pull's own turn, never sharper than the circle it is on.
+  const come = left > 1e-9 && past > 0 ? (past * Math.min(Math.max(0, hold - across * fall) * dt, left * (1 - Math.exp(-dt / ROUND_EASE_S)))) / left : 0
   for (let c = 0; c < 3; c++) {
     turn[c] = toward[c] * fall * (1 - share) * dt + skim[c] + left0[c] * come
     left0[c] -= left0[c] * come
   }
   if (!Number.isFinite(turn[0] + turn[1] + turn[2])) { turn[0] = turn[1] = turn[2] = 0; left0.fill(0) }
-  ease(ride.rate, turn, dt)
+  // Let go slower than it is taken up, a bend runs on a little: that is paid back as the rest of the swerve is.
+  way.set(ride.rate)
+  if (ease(ride.rate, turn, dt, share > 0)) for (let c = 0; c < 3; c++) left0[c] -= (ride.rate[c] - way[c]) * (TURN_EASE_S - TURN_IN_S) * full
 }
 
 /** Turn `a` about `turn` by its length, in place. */

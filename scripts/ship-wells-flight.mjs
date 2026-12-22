@@ -21,7 +21,7 @@ const PHONE = (process.env.SIZE ?? 'phone') === 'phone'
 const FPS = Number(process.env.FPS ?? 24)
 const SHIP = Number(process.env.SHIP ?? 1101)
 /** Each pass: the well's cores, how far off the straight course passes it, how far short of it the clip begins, and its length. */
-const PASSES = { small: { cores: 1, aim: 5, from: 62, s: 8 }, large: { cores: 16, aim: 40, from: 190, s: 15 }, middle: { cores: 1, aim: 0, from: 50, s: 7 } }
+const PASSES = { small: { cores: 1, aim: 5, from: 62, s: 8 }, large: { cores: 16, aim: 25, from: 190, s: 13 }, middle: { cores: 1, aim: 0, from: 50, s: 7 } }
 const WELLS = (process.env.WELLS ?? 'small,large').split(',')
 mkdirSync(OUT, { recursive: true })
 let bad = 0
@@ -48,8 +48,8 @@ try {
     performance.now = () => (c.held ? c.now : real())
     window.requestAnimationFrame = (f) => { if (!c.held) return raf(f); c.q.set(++c.id, f); return c.id }
     window.cancelAnimationFrame = (id) => { if (!c.q.delete(id)) caf(id) }
-    window.__hold = () => { c.now = real(); c.held = true }
-    window.__tick = (ms) => { c.now += ms; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
+    window.__hold = () => { if (!c.held) { c.now = real(); c.held = true } }
+    window.__tick = (ms) => { c.now += ms; if (!c.held) return 0; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
   }, [pk, ns])
   await page.goto(`${URL}?ship=1&shipwells=1`)
   await page.waitForTimeout(12000)
@@ -97,8 +97,10 @@ try {
       const G = (await import('/src/store/useGravityWells.ts')).useGravityWells
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
       ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0, z: 1 })
-      await new Promise((r) => setTimeout(r, 3000))
+      // The turn is taken in the rig's next frames, which a held clock draws only when asked.
+      for (let i = 0; i < 30; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 100)) }
       const d = walkLookDirection(), f = d.forward, r = d.right
+      if (f.z < 0.99) throw new Error(`not facing straight ahead: ${JSON.stringify(f)}`)
       const c = (k) => BigInt(Math.round(f[k] * P.from + r[k] * P.aim))
       const at = { x: cs.cursor.x + c('x'), y: cs.cursor.y, z: cs.cursor.z + c('z') }
       const w = { at, plane: cs.plane, cores: P.cores, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'clip', id: name }

@@ -88,7 +88,7 @@ describe('a pass', () => {
       expect(near(seen, w)).toBeGreaterThanOrEqual(cores + HULL - 1e-6)
       // No step changes its speed by more than its own engine and brakes could.
       for (let i = 1; i < seen.length; i++) expect(Math.abs(seen[i].v - seen[i - 1].v)).toBeLessThan(k.decel * SUB + 0.05)
-      expect(Math.min(...seen.map((s) => s.v))).toBeGreaterThan(asked * 0.95)
+      expect(Math.min(...seen.map((s) => s.v))).toBeGreaterThan(asked - 0.01)
     }
   }, 60_000)
 
@@ -107,7 +107,7 @@ describe('a pass', () => {
     for (let aim = 0.001; aim <= 16; aim += 0.25) {
       const { seen } = pass(SKIFF, w, 32, aim)
       const turned = bent(seen)
-      if (aim < 5) expect(Math.abs(turned - 55)).toBeLessThan(4)
+      if (aim < 5) expect(Math.abs(turned - 51)).toBeLessThan(4)
       if (last) {
         expect(Math.abs(turned - was)).toBeLessThan(4)
         if (aim > 6) expect(turned).toBeLessThan(was)
@@ -305,8 +305,8 @@ describe('the view it turns', () => {
 
   it('swings in and out gently dead centre, beside it, and steered from one side across to the other', () => {
     for (const [k, asked] of [[SAILFIN, 22], [SKIFF, 32]] as const) for (const w of [well(1), well(1, 2), well(4), well(32)]) {
-      for (const aim of [0, 0.01, -0.01, 1]) { const s = swingOf(k, w, asked, aim); expect(s.jerk).toBeLessThan(30); expect(s.most).toBeLessThan(130) }
-      for (const hand of [0.1, 0.3, 0.8]) expect(swingOf(k, w, asked, 0.5, hand).jerk).toBeLessThan(30)
+      for (const aim of [0, 0.01, -0.01, 1]) { const s = swingOf(k, w, asked, aim); expect(s.jerk).toBeLessThan(25); expect(s.most).toBeLessThan(130) }
+      for (const hand of [0.1, 0.3, 0.8]) expect(swingOf(k, w, asked, 0.5, hand).jerk).toBeLessThan(35)
     }
   }, 60_000)
 

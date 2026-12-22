@@ -699,14 +699,20 @@ function crewAfter(list: readonly string[], changes: readonly CrewChange[]): str
 
 const sameCrew = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((p, i) => p === b[i])
 
-/** The list as kept, as another tab of this device may have left it, is this tab's. */
-function takeCrew(s: Session, list: string[]): void {
-  if (sameCrew(list, s.crew)) return
+/**
+ * The list as kept, as another tab of this device may have left it, is this tab's. True when it is another: what went out
+ * from here with the one before goes out again.
+ */
+function takeCrew(s: Session, list: string[]): boolean {
+  if (sameCrew(list, s.crew)) return false
   s.crew = list
+  s.republish = true
   s.gen++
-  if (s !== session) return
-  useShare.setState({ crew: [...list] })
-  redrawAll(s)
+  if (s === session) {
+    useShare.setState({ crew: [...list] })
+    redrawAll(s)
+  }
+  return true
 }
 
 async function readCrew(s: Session): Promise<void> {
@@ -732,7 +738,7 @@ async function rereadCrew(s: Session): Promise<void> {
   const gen = s.gen
   try {
     const at = crewRow(await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))))
-    if (s.gen === gen && !s.closed) takeCrew(s, crewAfter(at.list, s.crewChanges))
+    if (s.gen === gen && !s.closed && takeCrew(s, crewAfter(at.list, s.crewChanges))) void saveCrew(s)
   } catch { /* as held */ }
 }
 
@@ -755,9 +761,8 @@ function saveCrew(s: Session, sent = false): Promise<void> {
         const at = crewRow(got.result)
         done = [...s.crewChanges]
         const list = crewAfter(at.list, done)
-        if (sent && !sameCrew(list, s.crew)) s.republish = true
-        store.put({ key: crewKey(s.owner), value: { list, republish: s.republish || (at.republish && !sent) } })
         takeCrew(s, list)
+        store.put({ key: crewKey(s.owner), value: { list, republish: s.republish || (at.republish && !sent) } })
       }
       tx.oncomplete = () => { s.crewChanges = s.crewChanges.filter((c) => !done.includes(c)); resolve() }
       // Kept in memory, and stored with the next change.
@@ -1669,6 +1674,8 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
         await publishChunk(s, key).then(() => { s.held.delete(key) }, (err) => { s.held.set(key, failWords(err)) })
       }
       if (s.republish && !s.closed && mayPublish(s)) await republishAll(s).catch((err) => { s.failed = failWords(err) })
+      // Changed in another tab while this went out: it goes out again (the retry below).
+      if (list.length) await rereadCrew(s)
       only = undefined
     } while (s.again && !s.closed)
   })().finally(() => {
@@ -2027,6 +2034,8 @@ async function republishAll(s: Session): Promise<void> {
     try { await republishRow(s, store, k, r) } catch (err) { failed = err }
   }
   if (failed) throw failed
+  // Retired in another tab meanwhile: owed under the new key.
+  await rereadBuilder(s.owner)
   if (s.gen === gen) { s.republish = false; await saveCrew(s, true) }
 }
 

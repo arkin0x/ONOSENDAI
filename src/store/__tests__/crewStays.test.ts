@@ -345,6 +345,27 @@ describe('changed in another tab of this device', () => {
     expect(await kept()).toEqual([b])
   })
 
+  it('taken off there while a block is on its way from here: that chunk goes out again without them', async () => {
+    const a = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    let changed = false
+    setShareDeps({ publish: async (ev) => {
+      if (!changed) { changed = true; await there(() => [], false) }
+      published.push(ev); held.push(ev)
+      return { ok: true }
+    } })
+    mineOne(); await flush('test')
+    expect(await named()).toEqual([a])
+    expect(await row()).toEqual({ list: [], republish: true })
+    const before = published.length
+    await flush('test'); await settle(100)
+    expect(published.length).toBe(before + 1)
+    expect(await named()).toEqual([])
+    expect(await row()).toEqual({ list: [], republish: false })
+    expect(shown()).toEqual([])
+  })
+
   it('changed in both: each change is kept', async () => {
     const a = someone(), b = someone(), c = someone()
     await addCrew(a); await addCrew(b)

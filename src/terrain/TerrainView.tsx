@@ -1254,7 +1254,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); tapSlot(slot); return }
+    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.

@@ -17,7 +17,7 @@ import { COMPILER_ID, QUARRY_ID, emptyInventory } from '../../lib/terrain/terrai
 import { blockName } from '../../lib/terrain/blocks'
 import { HotbarSlots, pressSlot, tapSlot, useSlotMenu } from '../Hotbar'
 import { terrainKeys } from '../TerrainView'
-import { SLOT_NAME_HOLD_MS, SLOT_NAME_MS, SLOT_NAME_UNDER, SlotName, hideSlotName, planName, slotName, useSlotName } from '../SlotName'
+import { SLOT_NAME_HOLD_MS, SLOT_NAME_MS, SLOT_NAME_UNDER, SlotName, hideSlotName, planName, planOffStick, slotName, useSlotName } from '../SlotName'
 
 const CSS = readFileSync(join(__dirname, '..', '..', 'styles.css'), 'utf8')
 const LONG = 'Basilica of the Drowned Choir, north transept clerestory window with the broken tracery and the ivy, version 14 final'
@@ -93,6 +93,13 @@ describe('when it shows', () => {
       Object.assign(e, { code: 'Digit3', key: '3', repeat: false, metaKey: false, ctrlKey: false, altKey: false })
       on.dispatchEvent(e)
       expect(shown()).toBe(LONG)
+      // Held down, its repeats are the one press: the name is not begun again.
+      const n = useSlotName.getState().n
+      const again = new Event('keydown', { cancelable: true })
+      Object.assign(again, { code: 'Digit3', key: '3', repeat: true, metaKey: false, ctrlKey: false, altKey: false })
+      on.dispatchEvent(again)
+      expect(again.defaultPrevented).toBe(true)
+      expect(useSlotName.getState().n).toBe(n)
     } finally { stop() }
   })
 
@@ -134,22 +141,22 @@ describe('where it stands', () => {
     expect(planName({ vw: 412, vh: 915 }, hotbar, [hotbar, box(0, 0, 412, 915)], null, [], [], text(150))).toBeNull()
   })
 
-  it('stands clear of the one line, the buttons and the walk stick\'s resting mark, which is drawn over it', () => {
+  it('stands clear of the one line and the buttons; the walk stick\'s resting mark is minded apart', () => {
     expect(SLOT_NAME_UNDER).toContain('button')
     expect(SLOT_NAME_UNDER).toContain('.hudline__text:not(.hudline__probe)')
-    expect(SLOT_NAME_UNDER.split(', ')).toContain('.walkstick-home')
+    expect(SLOT_NAME_UNDER).not.toContain('walkstick-home')
   })
 
   it('on a phone with the stick at rest: a short name between it and the bar, a very long one over the controls, whole', () => {
-    // MAIN at 390 by 844, as measured in the pictures (scripts/hud-batch-b-shots.mjs): the bar, MOVE, the tools, JUMP and DOWN.
-    const bar = box(6, 745, 378, 44), stick = box(24, 602, 98, 98)
-    const boxes = [bar, stick, box(192, 587, 54, 150), box(254, 584, 122, 80)]
+    // MAIN at 390 by 844, as measured in the pictures (scripts/hud-batch-b-shots.mjs): the bar, MOVE's ring, the tools, JUMP and DOWN.
+    const bar = box(6, 745, 378, 44), stick = box(17, 595, 112, 112)
+    const boxes = [bar, box(192, 587, 54, 150), box(254, 584, 122, 80)]
     const tall = (nat: number) => (w: number) => 12 + 16 * Math.ceil((nat - 28) / (w - 28))
     const at = (nat: number) => {
-      const s = planName({ vw: 390, vh: 844 }, bar, boxes, null, [], [], { ...text(nat), heightAt: tall(nat) })
+      const s = planOffStick([stick])({ vw: 390, vh: 844 }, bar, boxes, null, [], [], { ...text(nat), heightAt: tall(nat) })
       if (s === null || s === 'hold') throw new Error('no spot')
       const foot = s.top + tall(nat)(s.width)
-      for (const o of boxes) expect(s.left < o.right && o.left < s.left + s.width && s.top < o.bottom && o.top < foot).toBe(false)
+      for (const o of [...boxes, stick]) expect(s.left < o.right && o.left < s.left + s.width && s.top < o.bottom && o.top < foot).toBe(false)
       return { ...s, foot }
     }
     expect(at(86).foot).toBe(745 - 8)

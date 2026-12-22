@@ -8,8 +8,8 @@
  *
  * It floats over the scene in the app's own layer, takes no tap, and stands where the one line does, by the line's own
  * reckoning (terrain/HudLine.tsx readLine, planLine): just over the hotbar, beside or over whatever controls stand
- * there, never on one, and clear of the line itself. The walk stick's resting mark counts too: it is drawn over the
- * name, which could not be read through it. With no clear place, it is not drawn. With the bag open the controls are away and it stands over the bag's foot.
+ * there, never on one, and clear of the line itself. The walk stick's resting mark is drawn over the name, which could
+ * not be read through it: a name that would touch it stands clear of it too, over the controls. With no clear place, it is not drawn. With the bag open the controls are away and it stands over the bag's foot.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -22,15 +22,15 @@ import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/te
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld } from '../store/hotbarPlace'
-import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_MAX, HUD_LINE_UNDER, LINE_HOLD, planLine, readLine, type LineSpot } from './HudLine'
+import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_MAX, HUD_LINE_UNDER, LINE_HOLD, planLine, readLine, type LineBox, type LineSpot } from './HudLine'
 
 export const SLOT_NAME_IN_MS = 140
 export const SLOT_NAME_HOLD_MS = 1500
 export const SLOT_NAME_OUT_MS = 260
 export const SLOT_NAME_MS = SLOT_NAME_IN_MS + SLOT_NAME_HOLD_MS + SLOT_NAME_OUT_MS
 
-/** What it stands clear of: all the line does, and the line. */
-export const SLOT_NAME_UNDER = `${HUD_LINE_UNDER}, .hudline__text:not(.hudline__probe)`
+/** What it stands clear of: all the line does, and the line; the stick's resting mark is minded apart (planOffStick). */
+export const SLOT_NAME_UNDER = `${HUD_LINE_UNDER.split(', ').filter((s) => s !== '.walkstick-home').join(', ')}, .hudline__text:not(.hudline__probe)`
 
 /** The full name of what slot `i` holds, or null when it holds nothing. */
 export function slotName(inv: Inventory, i: number): string | null {
@@ -86,6 +86,21 @@ export const planName: typeof planLine = (view, hotbar, under, deck, inDeck, sof
   return on ? null : s
 }
 
+/**
+ * planName, off the stick's resting mark (`marks`): just over the bar when the name does not touch the mark there (a
+ * short one goes under it, nearer than the line's gap), else where it is clear of the mark as of a control.
+ */
+export const planOffStick = (marks: readonly LineBox[]): typeof planLine => (view, hotbar, under, deck, inDeck, soft, text, opts) => {
+  const s = planName(view, hotbar, under, deck, inDeck, soft, text, opts)
+  if (s === null || s === LINE_HOLD) return s
+  const foot = s.top + (text.heightAt?.(s.width, s.small) ?? text.oneLine)
+  const on = marks.some((o) => Math.min(s.left + s.width, o.right) - Math.max(s.left, o.left) > 0.5 && Math.min(foot, o.bottom) - Math.max(s.top, o.top) > 0.5)
+  return on ? planName(view, hotbar, [...under, ...marks], deck, inDeck, soft, text, opts) ?? s : s
+}
+
+/** The stick's resting mark on screen now: its ring, not the box it is centred in. */
+const stickMarks = (): LineBox[] => [...document.querySelectorAll('.walkstick-home')].filter((e) => getComputedStyle(e).visibility !== 'hidden').map((e) => (e.querySelector('.walkstick__ring') ?? e).getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
+
 /** With the bag open: over the hotbar's middle, whatever of the bag is under it. */
 const planOverBag: typeof planLine = (view, hotbar, _under, _deck, _inDeck, _soft, text, opts) => planLine(view, hotbar, [], null, [], [], text, opts)
 
@@ -108,7 +123,7 @@ export function SlotName(): JSX.Element | null {
   useLayoutEffect(() => {
     if (name === null || !probe.current || typeof window === 'undefined' || typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return
     const place = (): void => {
-      const at = readLine(document, window, ref.current, probe.current, bag ? planOverBag : planName, { under: SLOT_NAME_UNDER, deck: HUD_LINE_DECK })
+      const at = readLine(document, window, ref.current, probe.current, bag ? planOverBag : planOffStick(stickMarks()), { under: SLOT_NAME_UNDER, deck: HUD_LINE_DECK })
       setSpot(at === LINE_HOLD ? null : at)
     }
     place()

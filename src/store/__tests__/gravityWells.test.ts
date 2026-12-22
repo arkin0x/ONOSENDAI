@@ -19,7 +19,7 @@ import { TOUR_BUILDS_NOTHING } from '../tourBuilds'
 import { BAG_NOT_READ } from '../useShards'
 import type { RoomBags } from '../useAuroras'
 import { keepRelayWells, mergeOwnWells, ownWellEntries, ownWellsIn, reloadOwnWellsForTest, resetOwnWellsForTest, wellLine, withOwnWells } from '../wellOwn'
-import { wellField } from '../wellHold'
+import { wellField, wellHold } from '../wellHold'
 import {
   NO_CORES, TOO_FAR, WRITE_GAP_MS, beginWellPlacing, flushPendingWells, heldWritesForTest, ownWellStandingAt, pickUpWell,
   placeWell, resetGravityWellsForTest, setWellDeps, setWellSay, runHeldWritesForTest, setWellStrength, startGravityWells,
@@ -57,7 +57,7 @@ const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Pr
 const tag = (e: NostrEvent, n: string): string | undefined => e.tags.find((t) => t[0] === n)?.[1]
 
 function room(): RoomBags {
-  return { lookupId: LOOKUP, key: KEY, base: BASE, bags, open: async (bag) => opened.get(bag.id) ?? [], alive: () => true }
+  return { lookupId: LOOKUP, key: KEY, base: BASE, bags, open: async (bag) => opened.get(bag.id) ?? [], alive: () => true, answered: true }
 }
 /** The room read again, as the Auroras' read hands it over. */
 async function read(): Promise<void> {
@@ -684,6 +684,22 @@ describe('a held write is never lost (review of #1345)', () => {
 })
 
 describe('the room (§8.12.6, §8.12.8)', () => {
+  it('its wells count as read once the relays have answered and they are in the field, for that room alone', async () => {
+    const here = { x: BASE.x + 5n, y: BASE.y + 5n, z: BASE.z + 5n }
+    bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: Math.floor(now / 1000) - 50 }], Math.floor(now / 1000) - 40)]
+    takeRoom({ ...room(), answered: false })
+    await flush()
+    expect(wellHold.known?.(here)).toBe(false)
+    takeRoom(room())
+    expect(wellHold.known?.(here)).toBe(false)
+    await flush()
+    expect(wellField.any()).toBe(true)
+    expect(wellHold.known?.(here)).toBe(true)
+    expect(wellHold.known?.({ ...here, x: BASE.x - 1n })).toBe(false)
+    takeRoom(null)
+    expect(wellHold.known?.(here)).toBe(false)
+  })
+
   it('another owner\'s wells apply at once when first read; a change of theirs waits its minute, the newest waiting applied', async () => {
     bags = [bagOf(A_SK, [{ dx: 0n, cores: 1, strength: '1', placed: nowS() - 100 }], nowS() - 90)]
     await read()

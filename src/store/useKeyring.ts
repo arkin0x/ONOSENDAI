@@ -62,6 +62,7 @@ import { saveLocks, useSecrets, type CurrentKey, type HeldKey } from './useSecre
 import { useShards } from './useShards'
 import { useCyberspace } from './useCyberspace'
 import { doorSecret } from './doorSecrets'
+import { melodyKeyFor } from './melodyKept'
 
 /** Measured time per slice of derivation, in milliseconds: well inside a phone's frame. */
 export const SLICE_MS = 6
@@ -230,7 +231,8 @@ export function carriedKeys(): CarriedKey[] {
 /** Your keyring's key for a lock, or undefined. One map lookup. */
 export function lookupLock(lockPubkey: string): OpeningKey | undefined {
   const e = index.get(lockPubkey)
-  return e ? openingKeyOf(e) : undefined
+  // A lock that opens to a melody: the key this identity made or played it open with (store/melodyKept.ts).
+  return e ? openingKeyOf(e) : melodyKeyFor(lockPubkey)
 }
 
 /** The keyring entry for a lock, or undefined. */

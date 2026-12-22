@@ -36,6 +36,7 @@ import { useBlueprints } from '../store/useBlueprints'
 import { hidesThing } from '../lib/muteList'
 import { useInventory } from '../store/useInventory'
 import { useReducedMotion } from '../hooks/useReducedMotion'
+import { MelodyLight } from './MelodyLight'
 import { LookMark, type LookFrame } from './LookMark'
 import { sameBox, samePose } from './WorldShards'
 import { placedPose } from '../lib/pose'
@@ -196,7 +197,12 @@ export function ChestLooks({ axes }: { axes: ViewAxes }): JSX.Element | null {
             // Dims while it blocks the build cursor; not mid-ceremony, which sets its own materials each frame.
             occluder={swap ? undefined : `look:${w.key}`}
           >
-            {({ dim }) => <LookBody look={w.look} opened={w.opened} ceremony={ceremony} loot={w.loot} frame={w.frame} dim={dim} still={still} />}
+            {({ dim }) => (
+              <>
+                <LookBody look={w.look} opened={w.opened} ceremony={ceremony} loot={w.loot} frame={w.frame} dim={dim} still={still} />
+                <MelodyLight id={w.key} />
+              </>
+            )}
           </LookMark>
         )
       })}

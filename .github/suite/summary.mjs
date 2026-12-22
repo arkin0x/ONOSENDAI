@@ -50,7 +50,7 @@ const browser = files.filter((f) => f.browser)
 const skipped = files.flatMap((f) => f.skipped.map((t) => `${f.file}: ${t}`))
 const ok = !failed.length && !problems.length
 const md = []
-md.push(`# Suite ${ok ? 'PASSED' : 'FAILED'}${retried.length ? ` (${retried.length} file(s) needed a retry)` : ''}`, '')
+md.push(`# Suite ${ok ? 'PASSED (a trial, no test was run)' : 'FAILED (a trial, no test was run)'}${retried.length ? ` (${retried.length} file(s) needed a retry)` : ''}`, '')
 if (!ok && process.env.GITHUB_EVENT_NAME === 'workflow_dispatch') md.push('**It failed, though the run itself is green:** it was started by hand, and a red run is an email to the owner.', '')
 md.push(`- Test files: ${files.length - failed.length} passed, ${failed.length} failed, of ${inRepo.length} in the repo`)
 md.push(`- Tests: ${sum(files, (f) => f.passed)} passed, ${sum(files, (f) => f.failed)} failed, ${skipped.length} skipped`)

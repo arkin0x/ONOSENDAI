@@ -150,7 +150,7 @@ async function findCard(app: App): Promise<void> {
   const cards = Object.values(app.useShards.getState().discovered).filter((x) => x.type === 'blueprint')
   expect(cards).toHaveLength(1)
   const [item] = cards
-  expect(app.useBlueprints.getState().addFound(item.blueprint!.record, item.author, { id: item.key, place: item })).not.toBeNull()
+  expect(app.useBlueprints.getState().addFound(item.blueprint!.record, item.author, { id: item.eventId, place: item })).not.toBeNull()
 }
 
 /** Built block by block in the open air in TERRAIN and smashed, as a player does. */

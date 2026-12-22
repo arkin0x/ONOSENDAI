@@ -14,16 +14,24 @@
  *
  * Nothing depends on an earlier target, so nothing is folded or replayed:
  * position at any time reads two block hashes and about a dozen headers.
+ *
+ * A TRAVELLER (§5.7 to §5.9) moves the same way with two differences: T(h) is
+ * its home point plus its current's offset O(h) (currents.ts), and its glides
+ * are timed by the steady clock, the mean of 13 medians (BeatBook), so a class
+ * 15 does not flash by on a quick block. targetAt and positionAt answer both
+ * kinds, so whoever asks where a sprite is (a card, WATCH, a trail) never has
+ * to know which it is.
  */
 
 import { sha256 } from '@noble/hashes/sha2.js'
 import { hexToBytes } from '@noble/hashes/utils.js'
 import { hardness, kAt } from '../terrain/generate'
-import { CANDIDATES, FRAC, LAG, SEASON, STEP_DOMAIN } from './constants'
+import { BEAT, CANDIDATES, FRAC, LAG, SEASON, STEP_DOMAIN } from './constants'
+import { offsetOf } from './currents'
 import { ease, fdiv, fineSin } from './fixed'
-import type { KReader, Sprite } from './resident'
+import type { KReader, Resident, Sprite } from './resident'
 
-/** A position or target: sprite units from the home region's base, per axis. */
+/** A position or target: sprite units from the base of the sprite's home (its region, or its home cell), per axis. */
 export type Units = [number, number, number]
 
 /** The region's centre C = 2^(n + 15) and a quarter of its side Q = 2^(n + 14), sprite units (§5.1). */
@@ -31,7 +39,7 @@ export const centreOf = (n: number): number => 2 ** (n + FRAC - 1)
 export const quarterOf = (n: number): number => 2 ** (n + FRAC - 2)
 
 /** The home at block height h (§5.2), written into `out`. */
-export function homeAt(s: Pick<Sprite, 'n' | 'amp' | 'phase' | 'freq'>, h: number, out: Units = [0, 0, 0]): Units {
+export function homeAt(s: Pick<Resident, 'n' | 'amp' | 'phase' | 'freq'>, h: number, out: Units = [0, 0, 0]): Units {
   const C = centreOf(s.n)
   const Q = quarterOf(s.n)
   const hm = ((h % SEASON) + SEASON) % SEASON
@@ -64,7 +72,7 @@ export interface TargetWork { T: Units; chosen: number; candidates: Candidate[];
  * | |K - 8| - pref |; the lowest score wins, the lowest index among equal
  * ones. Every candidate is inside the region by construction: never clamped.
  */
-export function targetWork(s: Sprite, h: number, blockHashHex: string, k: KReader = kAt): TargetWork {
+export function targetWork(s: Resident, h: number, blockHashHex: string, k: KReader = kAt): TargetWork {
   const S = stepDigest(s, blockHashHex)
   const home = homeAt(s, h)
   const Q = quarterOf(s.n)
@@ -88,10 +96,16 @@ export function targetWork(s: Sprite, h: number, blockHashHex: string, k: KReade
 }
 
 /**
- * T(h) alone (§5.3). For class 3 the region is one cube of 8 with one K, so
- * every candidate scores the same and candidate 0 is the target: no K is read.
+ * T(h) alone (§5.3): where block h sends the sprite. For class 3 the region is
+ * one cube of 8 with one K, so every candidate scores the same and candidate 0
+ * is the target: no K is read. A traveller's is its home point plus its
+ * current's offset (§5.7), and reads no ground at all.
  */
 export function targetAt(s: Sprite, h: number, blockHashHex: string, k: KReader = kAt): Units {
+  if (s.kind === 'traveller') {
+    const O = offsetOf(s.n, s.lane, h, blockHashHex)
+    return [s.home[0] + O[0], s.home[1] + O[1], s.home[2] + O[2]]
+  }
   if (s.n === 3) {
     const S = stepDigest(s, blockHashHex)
     const home = homeAt(s, h)
@@ -145,13 +159,30 @@ export type Glide =
   | { state: 'missing'; height: number }
   | { state: 'before' }
 
+/** What a glide is timed by (§5.4, §5.8): a time by height that never decreases, in ms of sprite time. */
+export interface GlideClock {
+  /** The time of a height, ms, or undefined when a header it needs is missing (`missing` says which). */
+  ms(h: number): number | undefined
+  missing: number
+  /** The lowest height there can be a time for. */
+  readonly lowest: number
+}
+
 /** MTP by height, as a reader that asks often keeps them: a settled block's MTP never changes (a reorg past the clock is out of scope, §12). */
-export class MtpBook {
+export class MtpBook implements GlideClock {
   private cache = new Map<number, number>()
   private scratch = new Array<number>(11)
   /** The lowest height whose MTP was missing on the last call, for asking. */
   missing = -1
+  readonly lowest = 10
+  /** The travellers' clock over the same headers (§5.8). */
+  readonly beats: BeatBook = new BeatBook(this)
   constructor(public time: HeaderTime) {}
+
+  ms(h: number): number | undefined {
+    const m = this.get(h)
+    return m === undefined ? undefined : 1000 * m
+  }
 
   get(h: number): number | undefined {
     const known = this.cache.get(h)
@@ -168,23 +199,56 @@ export class MtpBook {
   }
 
   /** Forget everything: headers changed under the cache (a replaced header for a height). */
-  clear(): void { this.cache.clear() }
+  clear(): void { this.cache.clear(); this.beats.clear() }
 }
 
 /**
+ * The travellers' steady clock (§5.8): beat(h) = fdiv(1000 x (MTP(h) + ... + MTP(h - 12)), 13), integer ms. It reads the
+ * headers of blocks h - 22 to h, and like MTP it never decreases with height.
+ */
+export class BeatBook implements GlideClock {
+  private cache = new Map<number, number>()
+  missing = -1
+  readonly lowest = 10 + BEAT - 1
+  constructor(private mtp: MtpBook) {}
+
+  ms(h: number): number | undefined {
+    const known = this.cache.get(h)
+    if (known !== undefined) return known
+    let sum = 0
+    for (let i = 0; i < BEAT; i++) {
+      const m = this.mtp.get(h - i)
+      if (m === undefined) { this.missing = this.mtp.missing; return undefined }
+      sum += m
+    }
+    const b = fdiv(1000 * sum, BEAT)
+    if (this.cache.size > 4096) this.cache.clear()
+    this.cache.set(h, b)
+    return b
+  }
+
+  clear(): void { this.cache.clear() }
+}
+
+/** The clock a sprite's glides are timed by: a resident's is median time past, a traveller's the steady one. */
+export const clockOf = (s: Pick<Sprite, 'kind'>, mtp: MtpBook): GlideClock => (s.kind === 'traveller' ? mtp.beats : mtp)
+
+/**
  * Find the glide at sprite time `sMs` for a reader at clock height `clock`
- * (§5.4). k is the highest height at or below the clock with
- * 1000 x MTP(k) <= s, found by galloping down from the clock and bisecting
- * (MTP never decreases); k_lo is the lowest height with MTP(k_lo) = MTP(k).
+ * (§5.4), on a resident's clock (an MtpBook) or a traveller's (its `beats`,
+ * §5.8). k is the highest height at or below the clock whose time is at or
+ * below s, found by galloping down from the clock and bisecting (a glide clock
+ * never decreases); k_lo is the lowest height with k's own time.
  * `floor` is the lowest height the search may read (a reader's oldest header).
  */
-export function findGlide(sMs: number, clock: number, mtp: MtpBook, floor = 10): Glide {
-  const at = (h: number): number | null | undefined => (h < Math.max(10, floor) ? null : mtp.get(h))
+export function findGlide(sMs: number, clock: number, times: GlideClock, floor = times.lowest): Glide {
+  const bottom = Math.max(times.lowest, floor)
+  const at = (h: number): number | null | undefined => (h < bottom ? null : times.ms(h))
   const top = at(clock)
-  if (top === undefined) return { state: 'missing', height: mtp.missing }
+  if (top === undefined) return { state: 'missing', height: times.missing }
   if (top === null) return { state: 'before' }
   let k: number
-  if (1000 * top <= sMs) k = clock
+  if (top <= sMs) k = clock
   else {
     // Gallop down: hi is too late, lo the first probe at or below s.
     let hi = clock
@@ -192,24 +256,23 @@ export function findGlide(sMs: number, clock: number, mtp: MtpBook, floor = 10):
     for (let step = 1; ; step *= 2) {
       const h = clock - step
       const m = at(h)
-      if (m === undefined) return { state: 'missing', height: mtp.missing }
+      if (m === undefined) return { state: 'missing', height: times.missing }
       if (m === null) {
-        const bottom = Math.max(10, floor)
         if (bottom >= hi) return { state: 'before' }
         const mb = at(bottom)
-        if (mb === undefined) return { state: 'missing', height: mtp.missing }
-        if (mb === null || 1000 * mb > sMs) return { state: 'before' }
+        if (mb === undefined) return { state: 'missing', height: times.missing }
+        if (mb === null || mb > sMs) return { state: 'before' }
         lo = bottom
         break
       }
-      if (1000 * m <= sMs) { lo = h; break }
+      if (m <= sMs) { lo = h; break }
       hi = h
     }
     while (hi - lo > 1) {
       const mid = lo + Math.floor((hi - lo) / 2)
       const m = at(mid)
-      if (m === undefined) return { state: 'missing', height: mtp.missing }
-      if (m !== null && 1000 * m <= sMs) lo = mid
+      if (m === undefined) return { state: 'missing', height: times.missing }
+      if (m !== null && m <= sMs) lo = mid
       else hi = mid
     }
     k = lo
@@ -218,14 +281,14 @@ export function findGlide(sMs: number, clock: number, mtp: MtpBook, floor = 10):
   let kLo = k
   for (;;) {
     const m = at(kLo - 1)
-    if (m === undefined) return { state: 'missing', height: mtp.missing }
+    if (m === undefined) return { state: 'missing', height: times.missing }
     if (m === null || m !== mk) break
     kLo--
   }
-  if (k === clock) return { state: 'hold', k, kLo, m0: 1000 * mk }
+  if (k === clock) return { state: 'hold', k, kLo, m0: mk }
   const m1 = at(k + 1)
-  if (m1 === undefined || m1 === null) return { state: 'missing', height: mtp.missing }
-  return { state: 'glide', k, kLo, m0: 1000 * mk, m1: 1000 * m1 }
+  if (m1 === undefined || m1 === null) return { state: 'missing', height: times.missing }
+  return { state: 'glide', k, kLo, m0: mk, m1: m1 }
 }
 
 /** The glide's fraction f, 0 to 65535, at sprite time s (§5.5). */
@@ -237,7 +300,7 @@ export function glideInto(A: ArrayLike<number>, B: ArrayLike<number>, e: number,
   return out
 }
 
-/** A sprite's centre at a wall time, with the working (§5.6). */
+/** A sprite's centre at a wall time, with the working (§5.6, §5.9). */
 export interface Position {
   k: number
   kLo: number
@@ -247,28 +310,30 @@ export interface Position {
   A: Units
   B: Units | null
   P: Units
-  mtpK: number
-  mtpK1: number | null
+  /** The glide's ends on the sprite's own clock, sprite time ms; m1 null when resting. */
+  m0: number
+  m1: number | null
 }
 
 /**
  * The centre of a sprite at wall time `tMs` for a reader at clock height
- * `clock`, in one step (§5.6), or null when a header or block hash it needs
+ * `clock`, in one step (§5.6; a traveller's §5.9), or null when a header or block hash it needs
  * is missing, or the time is before every block the reader holds. No sprite
  * rather than a wrong one.
  */
 export function positionAt(s: Sprite, tMs: number, clock: number, time: HeaderTime, hash: BlockHash, k: KReader = kAt, mtp: MtpBook = new MtpBook(time), floor = 10): Position | null {
   const sMs = spriteTimeMs(tMs)
-  const g = findGlide(sMs, clock, mtp, floor)
+  // `floor` is the oldest header window held; a traveller's clock needs twelve medians more.
+  const g = s.kind === 'traveller' ? findGlide(sMs, clock, mtp.beats, floor + BEAT - 1) : findGlide(sMs, clock, mtp, floor)
   if (g.state === 'missing' || g.state === 'before') return null
   const ha = hash(g.kLo - 1)
   if (ha === undefined) return null
   const A = targetAt(s, g.kLo - 1, ha, k)
-  if (g.state === 'hold') return { k: g.k, kLo: g.kLo, hold: true, f16: 0, e16: 0, A, B: null, P: [A[0], A[1], A[2]], mtpK: g.m0 / 1000, mtpK1: null }
+  if (g.state === 'hold') return { k: g.k, kLo: g.kLo, hold: true, f16: 0, e16: 0, A, B: null, P: [A[0], A[1], A[2]], m0: g.m0, m1: null }
   const hb = hash(g.k)
   if (hb === undefined) return null
   const B = targetAt(s, g.k, hb, k)
   const f16 = glideF(sMs, g.m0, g.m1)
   const e16 = ease(f16)
-  return { k: g.k, kLo: g.kLo, hold: false, f16, e16, A, B, P: glideInto(A, B, e16, [0, 0, 0]), mtpK: g.m0 / 1000, mtpK1: g.m1 / 1000 }
+  return { k: g.k, kLo: g.kLo, hold: false, f16, e16, A, B, P: glideInto(A, B, e16, [0, 0, 0]), m0: g.m0, m1: g.m1 }
 }

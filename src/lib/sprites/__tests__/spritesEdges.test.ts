@@ -13,11 +13,11 @@ import { fdiv } from '../fixed'
 import { parseSpriteId, spriteBookmarkUrl, spriteOfId } from '../id'
 import { findGlide, MtpBook, positionAt, targetWork } from '../motion'
 import { classesForWidth, regionBox, regionCount, sightBoxes, viewBoxes, viewWidth } from '../near'
-import { regionBytes, residentDigest, residentOf, type Sprite } from '../resident'
+import { regionBytes, residentDigest, residentOf, type Resident, type Sprite } from '../resident'
 import { sightCheck } from '../sight'
 import { blockHashes, hash, MTP_FLOOR, spriteVectors as V, time } from './spritesFixture'
 
-const homebody = (): Sprite => spriteOfId(V.sprites[0].id)!
+const homebody = (): Resident => spriteOfId(V.sprites[1].id) as Resident
 
 describe('fdiv (DECK-0008 §5.1)', () => {
   it('rounds toward minus infinity, exactly, up to 2^53', () => {
@@ -121,23 +121,23 @@ describe('planes and the ends of the axes', () => {
   it('ids carry the plane', () => {
     // The first class-3 resident along x in ideaspace.
     let s: Sprite | null = null
-    for (let i = 0n; !s; i++) s = residentOf(3, i * 8n, 0n, 0n, 1)
+    for (let i = 0n; !s; i++) s = residentOf(3, (i % 4096n) * 8n, (i / 4096n) * 8n, 0n, 1)
     expect(s.id.endsWith(':3')).toBe(true)
     expect(parseInt(s.id[63], 16) & 1).toBe(1)
-    expect(parseSpriteId(s.id)).toMatchObject({ plane: 1, n: 3, bx: s.bx })
+    expect(parseSpriteId(s.id)).toMatchObject({ plane: 1, n: 3, bx: s.bx, by: s.by })
     expect(spriteOfId(s.id)?.plane).toBe(1)
   })
 
   it('a sprite is never within sight from the other plane', () => {
     const s = homebody()
-    const P = V.sprites[0].positions[1].P
-    const [x, y, z] = V.sprites[0].sightings[0].action_C.map(BigInt)
+    const P = V.sprites[1].positions[1].P
+    const [x, y, z] = V.sprites[1].sightings[0].action_C.map(BigInt)
     expect(sightCheck(s, P, { x, y, z }, 0).inSight).toBe(true)
     expect(sightCheck(s, P, { x, y, z }, 1)).toEqual({ inSight: false, delta: null })
   })
 
   it('regions at the top of an axis roll, and their targets stay inside', () => {
-    for (const n of [3, 8, 15]) {
+    for (const n of [3, 4]) {
       const side = 1n << BigInt(n)
       const top = AXIS_MAX - (side - 1n)
       // Rolls at the top of the axis: no throw, and any resident is aligned there.
@@ -145,10 +145,10 @@ describe('planes and the ends of the axes', () => {
         const s = residentOf(n, top, top - i * side, top, 1)
         if (s) expect([s.bx, s.bz]).toEqual([top, top])
       }
-      // Residents are rare (2^-(n + 6)), so move the vectors' sprite of this class to the top region: a genome there
+      // Residents are rare (2^-(n + 17)), so move the vectors' sprite of this class to the top region: a genome there
       // still sends every candidate of every block inside the region.
       const v = V.sprites.find((x: { class: number }) => x.class === n)
-      const s: Sprite = { ...spriteOfId(v.id)!, bx: top, by: top, bz: top, plane: 1, idBytes: regionBytes(n, top, top, top, 1) }
+      const s: Resident = { ...(spriteOfId(v.id) as Resident), bx: top, by: top, bz: top, plane: 1, idBytes: regionBytes(n, top, top, top, 1) }
       for (const [h, x] of blockHashes) {
         const w = targetWork(s, h, x)
         for (const c of w.candidates) for (const u of c.t) expect(u >= 0 && u < 2 ** (n + 16)).toBe(true)
@@ -166,7 +166,7 @@ describe('planes and the ends of the axes', () => {
 
 describe('region walls (§3.1, §5.3)', () => {
   it('every candidate of every block stays inside its region, unclamped', () => {
-    const sprites = V.sprites.map((v: { id: string }) => spriteOfId(v.id)!)
+    const sprites: Resident[] = V.sprites.map((v: { id: string }) => spriteOfId(v.id) as Resident)
     for (const s of sprites) {
       const side = 2 ** (s.n + 16)
       for (const [h, x] of blockHashes) {
@@ -178,19 +178,19 @@ describe('region walls (§3.1, §5.3)', () => {
 
   it('sight reaches across the region wall, one region width and no further', () => {
     const s = homebody()
-    const P = V.sprites[0].positions[1].P // x: 264236 units from base x 312
-    // Gibson 311 is in the region below (base 304): its centre is 297004 units from P, inside 2^19.
-    expect(sightCheck(s, P, { x: 311n, y: 28n, z: 4n }, 0)).toEqual({ inSight: true, delta: [-297004, 11828, 10924] })
-    // Gibson 308: 493612 units, still inside; 307: 559148, out.
-    expect(sightCheck(s, P, { x: 308n, y: 28n, z: 4n }, 0).inSight).toBe(true)
-    expect(sightCheck(s, P, { x: 307n, y: 28n, z: 4n }, 0).inSight).toBe(false)
+    const P = V.sprites[1].positions[1].P // x: 277996 units from base x 16
+    // Gibson 15 is in the region below (base 8): its centre is 310764 units from P, inside 2^19.
+    expect(sightCheck(s, P, { x: 15n, y: 745026n, z: 5n }, 0)).toEqual({ inSight: true, delta: [-310764, -20897, 6427] })
+    // Gibson 12: 507372 units, still inside; 11: 572908, out.
+    expect(sightCheck(s, P, { x: 12n, y: 745026n, z: 5n }, 0).inSight).toBe(true)
+    expect(sightCheck(s, P, { x: 11n, y: 745026n, z: 5n }, 0).inSight).toBe(false)
     // Far away on an 85-bit axis: out, with no number overflow.
-    expect(sightCheck(s, P, { x: AXIS_MAX, y: 28n, z: 4n }, 0)).toEqual({ inSight: false, delta: null })
+    expect(sightCheck(s, P, { x: AXIS_MAX, y: 745026n, z: 5n }, 0)).toEqual({ inSight: false, delta: null })
   })
 })
 
 describe('ids and bookmarks (§4)', () => {
-  const good = V.sprites[0].id as string
+  const good = V.sprites[1].id as string
   it('accepts the vectors ids and refuses malformed ones', () => {
     for (const v of V.sprites) expect(parseSpriteId(v.id)).not.toBeNull()
     const base = good.slice(0, 64)
@@ -202,11 +202,20 @@ describe('ids and bookmarks (§4)', () => {
     expect(parseSpriteId(`${base}:16`)).toBeNull()
     expect(parseSpriteId(`${base}:+3`)).toBeNull()
     expect(parseSpriteId(`${base.slice(1)}:3`)).toBeNull()
-    // Base (312, 24, 0) is aligned to 2^3 but not to 2^4; the class-8 sprite's (12032, 12032, 0) to 2^8 but not 2^9.
-    expect(parseSpriteId(`${base}:4`)).toBeNull()
-    const base8 = V.sprites[3].id.slice(0, 64)
-    expect(parseSpriteId(`${base8}:8`)).not.toBeNull()
-    expect(parseSpriteId(`${base8}:9`)).toBeNull()
+    // Base (312, 119000, 0) is aligned to 2^3 but not to 2^4.
+    expect(parseSpriteId(`${V.sprites[0].id.slice(0, 64)}:4`)).toBeNull()
+    // The first draft's classes 5 to 15 are no ids now, however well their base is aligned (§4.3).
+    for (let n = 5; n <= 15; n++) expect(parseSpriteId(`${'0'.repeat(64)}:${n}`)).toBeNull()
+  })
+
+  it('a traveller\'s id: class 10 to 15, a full stop, the lane 0 to 7, a base aligned to 128', () => {
+    const t = V.travellers[2]
+    const base = t.id.slice(0, 64)
+    expect(parseSpriteId(t.id)).toEqual({ n: 12, lane: 2, bx: BigInt(t.base[0]), by: BigInt(t.base[1]), bz: BigInt(t.base[2]), plane: 0 })
+    for (const bad of ['9.0', '16.0', '12.8', '12.', '12.02', '12.2.1', '3.0', '12']) expect(parseSpriteId(`${base}:${bad}`)).toBeNull()
+    // One gibson up on x is not a home cell's base.
+    expect(parseSpriteId(`${'0'.repeat(63)}8:12.2`)).toBeNull()
+    expect(spriteBookmarkUrl(t.id)).toBe(`https://www.onosendai.tech/C/${base}?sprite=12.2`)
   })
 
   it('a valid id of an empty region names no sprite', () => {
@@ -223,18 +232,18 @@ describe('ids and bookmarks (§4)', () => {
 })
 
 describe('§7 and §10: what a view checks', () => {
-  it('draws the classes whose range is at least a quarter of the view', () => {
-    expect(classesForWidth(viewWidth(0))).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
-    expect(classesForWidth(viewWidth(10))).toEqual([13, 14, 15])
-    expect(classesForWidth(viewWidth(13))).toEqual([])
+  it('the residents whose range is at least a quarter of the view', () => {
+    expect(classesForWidth(viewWidth(0))).toEqual([3, 4])
+    expect(classesForWidth(viewWidth(1))).toEqual([4])
+    expect(classesForWidth(viewWidth(2))).toEqual([])
   })
 
-  it('at most 216 regions per drawn class, and 351 within sight of a point', () => {
+  it('at most 216 regions per drawn class, and 54 within sight of a point', () => {
     const at = { x: 123_456_789n, y: 987_654_321n, z: 55_555n }
     for (let e = 0; e <= 13; e++) for (const b of viewBoxes(at, viewWidth(e))) expect(regionCount(b)).toBeLessThanOrEqual(216)
     const sight = sightBoxes(at)
-    expect(sight.length).toBe(13)
-    expect(sight.reduce((n, b) => n + regionCount(b), 0)).toBeLessThanOrEqual(351)
+    expect(sight.length).toBe(2)
+    expect(sight.reduce((n, b) => n + regionCount(b), 0)).toBeLessThanOrEqual(54)
     for (const b of sight) expect([b.nx, b.ny, b.nz].every((c) => c === 3)).toBe(true)
   })
 })

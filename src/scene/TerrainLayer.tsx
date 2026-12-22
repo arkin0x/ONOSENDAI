@@ -87,6 +87,8 @@ import { SurveyGlow } from './SurveyGlow'
 import { ChunkWall } from './ChunkWall'
 import { StarredChunkMarks } from './StarredChunkMarks'
 import { ChunkFarCubes } from './ChunkFarCubes'
+import { FarCopies } from './FarCopies'
+import { FAR_EDGE_DIM, farOn, noteFullShown } from '../terrain/farTerrain'
 import { setNebulaFrontTargets } from './nebulaDraw'
 import { PlotOutline } from './PlotOutline'
 import { airCellInto, bodyCells, type Cell } from '../lib/terrain/airPlace'
@@ -266,6 +268,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const showChunk = (slot: ChunkSlot, ms: readonly Mesh[] = meshes.current.get(slot) ?? []): void => {
     const on = !waiting.current.has(slot) && chunkDrawn(slot.off, youAt.current, lookAtCell.current)
     for (const m of ms) m.visible = on
+    // Its far copy is drawn cell by cell only once all its real blocks are on screen (terrain/farTerrain.ts).
+    noteFullShown(slot, on && ms.length > 0 && appearFor(slot).value >= 1)
     // Coming in from when it is first seen.
     if (on && appearing.current.get(slot) === null) appearing.current.set(slot, performance.now())
   }
@@ -464,6 +468,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       r.fogNear = 1e9; r.fogFar = 2e9
     }
     r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
+    // With far copies past the band the blocks dim less across it: no black box waits there (terrain/farTerrain.ts).
+    r.edgeDim = farOn() ? FAR_EDGE_DIM : undefined
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
     // The chunks coming in (few, and none most frames).
@@ -473,7 +479,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (since === null) continue
         const t = Math.min(1, (now - since) / APPEAR_MS)
         appearFor(slot).value = t * t * (3 - 2 * t)
-        if (t >= 1) appearing.current.delete(slot)
+        if (t >= 1) { appearing.current.delete(slot); showChunk(slot) }
       }
     }
     const st = useTerrain.getState()
@@ -500,7 +506,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (terrainSession !== s || s.world.chunks.get(slot.off.join(',')) !== slot) return
         const old = meshes.current.get(slot)
         if (old) { for (const o of old) { g.remove(o); o.geometry.dispose() } meshes.current.delete(slot) }
-        if (m.quads === 0) return
+        if (m.quads === 0) { noteFullShown(slot, false); return }
         const made2: Mesh[] = []
         const lit = lights.current.get(slot)
         // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
@@ -1035,6 +1041,8 @@ export function TerrainLayer({ axes }: { axes: ViewAxes }): JSX.Element {
     <>
       <Chunks axes={axes} />
       {/* Past where the chunks are drawn in full, a dark grey box for each with blocks, fading in as its blocks drop out. */}
+      {/* Terrain far away, as simplified copies in one draw (terrain/farTerrain.ts): where one stands, no box does. */}
+      <FarCopies axes={axes} />
       <ChunkFarCubes axes={axes} />
       <Marks axes={axes} />
       {/* Your saved chunks: their gold outlines near you, and the beacon over the one you set as a waypoint. */}

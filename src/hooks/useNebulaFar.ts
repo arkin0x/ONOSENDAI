@@ -39,6 +39,7 @@ import { alignTo, MAX_SCALE_EXP, type Position } from '../lib/space'
 import { BALL, farVolumeOf, newFarJob, stepFarJob, takeFarCells, type FarJob, type FarVolume } from '../lib/nebulaFarJob'
 import type { FarAsk, FarCells, FarReady } from '../workers/nebulaFar.worker'
 import type { TerrainVolume } from './useTerrainVolume'
+import { nebulaExtraLevels, onFarReach } from '../terrain/farTerrain'
 
 export { BALL, farVolumeOf, FAR_RADIUS, newFarJob, stepFarJob, takeFarCells, type FarJob, type FarVolume } from '../lib/nebulaFarJob'
 
@@ -54,10 +55,13 @@ export const FAR_SLICE_MS = 2
 /** From this zoom up the far field is blank (nothing drawn), so no level is worked out. */
 export const FAR_BLANK_FROM = 12
 
-/** The far levels a zoom can have: 1 to NEBULA_FAR_LEVELS, none past the coarsest zoom. */
-export function farLevels(scaleExp: number): number[] {
+/**
+ * The far levels a zoom can have: 1 to NEBULA_FAR_LEVELS, none past the coarsest zoom; and `extra` more past those
+ * while Far terrain reaches further than they do (terrain/farTerrain.ts nebulaExtraLevels), each twice as far again.
+ */
+export function farLevels(scaleExp: number, extra: number = nebulaExtraLevels()): number[] {
   const out: number[] = []
-  for (let m = 1; m <= NEBULA_FAR_LEVELS && scaleExp + m <= MAX_SCALE_EXP; m++) out.push(m)
+  for (let m = 1; m <= NEBULA_FAR_LEVELS + extra && scaleExp + m <= MAX_SCALE_EXP; m++) out.push(m)
   return out
 }
 
@@ -117,6 +121,9 @@ if (import.meta.hot) import.meta.hot.dispose(() => endFarWorker())
 export function useNebulaFar(inner: TerrainVolume, plane: Plane, suspend: boolean): readonly FarVolume[] {
   const [version, setVersion] = useState(0)
   const [onPage, setOnPage] = useState(workerFailed)
+  // Far terrain's reach sets how many levels there are: drawn again when it is set.
+  const [, setReach] = useState(0)
+  useEffect(() => onFarReach(() => setReach((n) => n + 1)), [])
   const levels = suspend || inner.scaleExp >= FAR_BLANK_FROM ? [] : farLevels(inner.scaleExp)
   const centres = levels.map((m) => farCentre(inner.centre, inner.scaleExp + m))
   const key = `${inner.scaleExp},${plane},${centres.map((c) => `${c.x.toString(16)},${c.y.toString(16)},${c.z.toString(16)}`).join('|')}`

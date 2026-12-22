@@ -56,6 +56,7 @@ import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
 import { fieldEdge } from '../terrain/fieldRing'
+import { farDrawn } from '../terrain/farTerrain'
 import {
   CUBE_APPEAR_MS, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_GREY, CUBE_OPACITY, ExtentMemory, boxFor, contentBox, cubeReach, pickCubes, smooth, type CellBox, type KnownChunk,
 } from '../terrain/farCubes'
@@ -186,7 +187,7 @@ function cubeBuffers(capacity: number, material: ShaderMaterial): CubeBuffers {
 }
 
 /** What the boxes were picked for: picked again when any of it changes. */
-interface Picked { field: TerrainSession | null; ref: string; look: string; version: number; others: number; reach: number; near: number; at: number }
+interface Picked { field: TerrainSession | null; ref: string; look: string; version: number; others: number; reach: number; near: number; at: number; far: number }
 
 export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
   const holder = useRef<Group>(null)
@@ -202,7 +203,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The boxes drawn, nearest first as picked, and the order they are drawn in (nearest the camera first). */
   const picked = useRef<KnownChunk[]>([])
   const order = useRef<number[]>([])
-  const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, others: -1, reach: 0, near: 0, at: 0 })
+  const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, others: -1, reach: 0, near: 0, at: 0, far: -1 })
   /** When each key first came into the set (its fade in), by key. */
   const born = useRef(new Map<string, number>())
   /** The chunk you stand in (its offset), what the boxes are placed from. */
@@ -258,8 +259,10 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const fog = state.scene.fog as { far?: number } | null
     const reach = cubeReach(fog && typeof fog.far === 'number' ? fog.far * 2 ** zoom : Infinity)
     const others = othersVersion()
-    const changed = w.chunkKey !== p.ref || w.lookKey !== p.look || reach !== p.reach || near !== p.near || ((s.version !== p.version || others !== p.others) && now - p.at >= PICK_EVERY_MS)
+    // Where a chunk's far copy is drawn (scene/FarCopies.tsx) no box stands: picked again when those change.
+    const changed = w.chunkKey !== p.ref || w.lookKey !== p.look || reach !== p.reach || near !== p.near || farDrawn.version !== p.far || ((s.version !== p.version || others !== p.others) && now - p.at >= PICK_EVERY_MS)
     if (changed) {
+      p.far = farDrawn.version
       p.ref = w.chunkKey; p.look = w.lookKey; p.reach = reach; p.near = near; p.version = s.version; p.others = others; p.at = now
       ref.current = c
       const before = new Set(picked.current.map((k) => k.key))
@@ -327,6 +330,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const seen = new Set<string>()
     const shared = sharedKeys()
     // Held now: from their blocks, remembered for when they are let go.
+    const copied = farDrawn.keys
     for (const slot of s.world.chunks.values()) {
       if (!slot.blocks) continue
       seen.add(slot.key)
@@ -336,7 +340,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
         heldBoxes.current.set(slot, hb)
         extents.note(slot.key, hb.box)
       }
-      const box = boxFor(hb.box, undefined, s.surveyedKeys.has(slot.key) || shared.has(slot.key), false)
+      const box = copied.has(slot.key) ? null : boxFor(hb.box, undefined, s.surveyedKeys.has(slot.key) || shared.has(slot.key), false)
       if (box) yield { key: slot.key, off: slot.off, box }
     }
     // Not held: known by a survey (yours) or a layer (others'), as remembered or whole.
@@ -344,6 +348,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const key of keys) {
         if (seen.has(key)) continue
         seen.add(key)
+        if (copied.has(key)) continue
         const off = offsetOfKey(s, key)
         if (!off) continue
         const mine = s.surveyedKeys.has(key)

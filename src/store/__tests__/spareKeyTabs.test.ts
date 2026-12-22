@@ -519,6 +519,102 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
   return { a, b, x, y, room }
 }
 
+describe('no room for a move anywhere, while the relays are asked which of two lines went out', () => {
+  /** No new record fits; the short notes beside them do. */
+  const noRoomForRecords = (): void => { hooks.beforeSet = (k) => { if (!k.includes(':aside.') && !k.includes(':sent.')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') } }
+  const inHand = (tab: Tab): string[] => tab.S().events.map((e) => e.id)
+
+  /**
+   * C holds x, handed to a relay with no answer and refused by both stores. A has since saved y, handed over too, and a
+   * move after it that was set aside. C looks at the rows, and no relay answers.
+   */
+  async function askedWithNoRoom(): Promise<{ c: Tab; x: NostrEvent; y: NostrEvent; after: string; room: () => void }> {
+    const c = await openTab()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    const a = await openTab()
+    await a.rows.chainRowsSettled()
+    let room = noRoomForMoves(me)
+    noRoomForRecords()
+    const x = await signMove(c, 'x')
+    await c.rows.chainRowsSettled()
+    relays.ok = false
+    goLive(c)
+    await vi.waitFor(() => expect(c.S().published[x]).toBe('failed'), SOON)
+    c.store.useCyberspace.setState({ live: false })
+    room()
+    hooks.beforeSet = null
+    const y = await signMove(a, 'y')
+    const after = await signMove(a, 'y')
+    await a.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y, after])
+    localStorage.setItem(`${oldKey(me.pk)}:sent.${y}`, me.chain[5].id)
+    a.rows.markAside(me.pk, [eventOf(a, after)], true)
+    room = noRoomForMoves(me)
+    noRoomForRecords()
+    relays.answer = null
+    relays.ok = true
+    sent.length = 0
+    const xEvent = eventOf(c, x)
+    expect(spareIds()).not.toContain(x)
+    await signMove(c, 'x').catch(() => null)
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(true), SOON)
+    return { c, x: xEvent, y: eventOf(a, y), after, room: () => { room(); hooks.beforeSet = null } }
+  }
+
+  it('the move stays in the tab, nothing is signed or sent, and the relays having neither it is not lost', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+    const before = inHand(c)
+    await signMove(c, 'x').catch(() => null)
+    expect(inHand(c)).toEqual(before)
+    goLive(c)
+    await tick(300)
+    expect(sent).toEqual([])
+    room()
+    relays.answer = []
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    await c.rows.chainRowsSettled()
+    const kept = [...inHand(c), ...spareIds(), ...await asideIds(c)]
+    expect(kept).toContain(x.id)
+    expect(kept).toContain(y.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+  }, 30_000)
+
+  it('it goes on when it is the one a relay has', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    room()
+    relays.answer = [x]
+    // In hand all along, so the answer itself is waited for.
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    expect(c.S().prevEventId).toBe(x.id)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), x.id]), SOON)
+    await vi.waitFor(async () => expect(await asideIds(c)).toContain(y.id), SOON)
+    expect(sent).not.toContain(y.id)
+  }, 30_000)
+
+  it('and until an answer it is not saved over the other line, though there is room again', async () => {
+    const { c, x, y, after, room } = await askedWithNoRoom()
+    room()
+    const s = c.S()
+    c.rows.saveRows(me.pk, { events: s.events, isPublished: () => false, nip01Of: () => 1, held: false, stats: {}, savedAt: Date.now() })
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y.id, after])
+    expect(inHand(c)).toContain(x.id)
+  }, 30_000)
+
+  it('the same when the other tab\'s move is met just before this one is sent', async () => {
+    const { c, x } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    // As lib/chainStore.ts goingOut does it: the choice is made again from the rows and what is in hand.
+    expect(c.rows.goingOut({ ...x })).toBe(false)
+    await tick(300)
+    expect(inHand(c)).toContain(x.id)
+    expect(sent).toEqual([])
+  }, 30_000)
+})
+
 describe('a move that was handed to a relay decides', () => {
   it('its line goes on though the other is longer, OK or not; the note is there before the sending', async () => {
     const { a, b, y, room } = await twoLines(3, 1)
@@ -1177,6 +1273,86 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     second.S().publishNow()
     await tick(300)
     expect(sent.length).toBe(before)
+  }, 30_000)
+
+  it.each([['never arrived', false], ['arrived after all', true]] as const)('a move handed over without an answer, that %s, against one the relays have', async (_, arrived) => {
+    // No Web Locks and no note that can be read: nothing stops the second.
+    const { a, b, x, y, room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = false
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    await tick(200)
+    expect(a.S().published[x[0]]).not.toBe('ok')
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    relays.ok = true
+    goLive(b)
+    await vi.waitFor(() => expect(b.S().published[y[0]]).toBe('ok'), SOON)
+    relays.answer = arrived ? [eventOf(a, x[0]), eventOf(b, y[0])] : [eventOf(b, y[0])]
+    // What A tried until the choice is made is all of it.
+    a.store.useCyberspace.setState({ live: false })
+    const tries = sent.filter((id) => id === x[0]).length
+    room()
+    await save(b)
+    // A reads its own notes, whatever B could not.
+    hooks.late = null
+    await save(a)
+    if (arrived) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    await vi.waitFor(() => expect(a.S().prevEventId).toBe(y[0]), LATER)
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(x[0]), SOON)
+    a.store.useCyberspace.setState({ proof: { ...a.S().proof, status: 'idle', message: null } })
+    goLive(a)
+    const next = await signMove(a)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
+    expect(sent.filter((id) => id === x[0])).toHaveLength(tries)
+  }, 30_000)
+
+  it.each([
+    ['answered, against one that never went out', true, false],
+    ['handed over and never arrived, against one the relays have', false, true],
+    ['answered, against one the relays have too', true, true],
+  ] as const)('no room for a note either: a move %s', async (_, arrived, other) => {
+    // localStorage takes no new record from the first move on, and no Web Locks.
+    hooks.beforeSet = (k) => { if (localStorage.getItem(k) === null) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    const { a, b, x: [x], y: [y], room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    relays.ok = arrived
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x), SOON)
+    await tick(200)
+    a.store.useCyberspace.setState({ live: false })
+    relays.ok = true
+    if (other) {
+      goLive(b)
+      await vi.waitFor(() => expect(b.S().published[y]).toBe('ok'), SOON)
+      b.store.useCyberspace.setState({ live: false })
+    }
+    relays.answer = [...(arrived ? [eventOf(a, x)] : []), ...(other ? [eventOf(b, y)] : [])]
+    room()
+    saveAnAnswer(b)
+    await b.rows.chainRowsSettled()
+    // Looked at once: the other tab may answer it by itself.
+    expect(await rowIds()).toContain(y)
+    await save(a)
+    if (arrived && other) {
+      await vi.waitFor(() => expect(a.rows.chainHeld(me.pk) || a.S().actions()[0].fork !== undefined).toBe(true), LATER)
+      return
+    }
+    const [goes, aside] = arrived ? [x, y] : [y, x]
+    // Neither is lost: one goes on, in the rows too, and the other is set aside.
+    await vi.waitFor(async () => expect(await asideIds(a)).toContain(aside), SOON)
+    await vi.waitFor(async () => expect((await rowIds()).at(-1)).toBe(goes), SOON)
+    expect(a.S().prevEventId).toBe(goes)
+    expect(a.S().chainConflict).toBeNull()
+    expect(a.rows.chainHeld(me.pk)).toBe(false)
+    expect(a.toast()?.label).not.toBe(FORKED)
   }, 30_000)
 
   it('one tab alone never says so, with room, without, and with room again', async () => {

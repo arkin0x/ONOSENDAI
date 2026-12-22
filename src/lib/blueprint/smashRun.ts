@@ -242,6 +242,9 @@ export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back 
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 
+/** A prize this version knows of but has nowhere to keep: it is not taken. */
+export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
+
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
@@ -280,9 +283,9 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
-  // A ship of a kind this app does not know stays where it is too.
+  // A ship of a kind this version does not know waits where it is and is never spent.
   const ship = toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? shipKind(toy.prize.ship) : null
-  if (toy.prize.type === 'tool' && toy.prize.tool === 'ship' && !ship) { useTerrain.getState().say('This prize could not be read.'); return false }
+  if (toy.prize.type === 'tool' && toy.prize.tool === 'ship' && !ship) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.

@@ -6,7 +6,7 @@
  * joins the bar once, syncs as a tool made (never a granted one), and the
  * throttle's thumb reads as its table says (lib/ships/throttleDrag.ts).
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { isPrize } from '../../blueprint/format'
 import { GAME_GIFTS, SHIP_GIFTS } from '../../blueprint/gameBlueprint'
 import { TOOL_CARD_ORDER, toolName, toolWhat } from '../../blueprint/gameCard'
@@ -14,6 +14,7 @@ import { toyGeometryFor, toyModelFor } from '../../blueprint/toyModel'
 import { emptyInventory, isShip, ownsShip, placeable, tidyInventory, withShip, withoutGrantedShips } from '../../terrain/terrainDb'
 import { isTool } from '../../terrain/hotbarSlots'
 import { deltaOf, emptyDelta, emptyRecord, inventoryFrom, withDelta } from '../../inventoryRecord'
+import { setShipReleasedForTest } from '../released'
 import { BLUEPRINT_SHIPS, SAILFIN, SHIP_CRUISE_MAX, SHIP_KINDS, SKIFF, isShipItem, isShipPrize, shipByCard, shipByItem, shipKind, shipOfPrize, shipToolName } from '../shipDef'
 import { DETENT_PX, REST_MS, SIDE_DEAD_PX, SIDE_FULL_PX, ThrottleDrag } from '../throttleDrag'
 import { FLUID_RUN_SPEED } from '../../fluidWalk'
@@ -83,6 +84,10 @@ describe('the Skiff', () => {
 })
 
 describe('a ship in the inventory', () => {
+  // A made ship is one whose kind is out (../released.ts); what a made one is while its kind is shut: shipReleased.test.ts.
+  beforeEach(() => { for (const k of SHIP_KINDS) setShipReleasedForTest(k.id) })
+  afterEach(() => { setShipReleasedForTest() })
+
   it('joins the bar in the first empty slot, once, and is a tool that places nothing', () => {
     const inv = withShip({ ...emptyInventory(), hotbar: [5, 0, 0, 0, 0, 0, 0, 0, 0], counts: { 5: 3 } }, SKIFF)
     expect(inv.hotbar[1]).toBe(SKIFF.itemId)

@@ -45,6 +45,8 @@
  * where the walk has taken you.
  */
 
+import { fitName, madeName, nextFit, salvageState, type SalvageTier, type SalvageTool } from '../lib/salvage/salvage'
+import { salvageGranted } from '../lib/salvage/salvageGrant'
 import type { PadMode } from './padMode'
 import { create } from 'zustand'
 import { useCyberspace, type CyberspaceState, ownStand } from './useCyberspace'
@@ -73,12 +75,13 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
+import { shipReleased } from '../lib/ships/released'
 import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
@@ -275,6 +278,10 @@ export interface TerrainState {
   gainShip: (kind: ShipKind) => void
   /** One more Aurora (DECK-0010 §8.8): on the bar in the first empty slot when it is not there yet. */
   gainAurora: () => void
+  /** A Salvage taken (lib/salvage/salvage.ts), into the bag, on no tool yet: the prize `prize` makes one however often it is taken. */
+  gainSalvage: (tier: SalvageTier, prize: string) => void
+  /** The next Salvage fitted to a tool you own, for good: its tier, or null when there is none for it. */
+  fitSalvage: (tool: SalvageTool) => SalvageTier | null
   /** `n` more missiles (a compile of their recipe gives 10): a count shown on the pod's slot. */
   gainMissiles: (n: number) => void
   /** One missile spent at a launch (store/useSwarm.ts): a preview's test missile first. False with none left. */
@@ -295,7 +302,7 @@ export interface TerrainState {
    * cells kept as the wall's: never carried, never smashed into a prize. Returns how many blocks it set.
    */
   testWall: (ahead?: number) => number
-  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }>
+  strike: (cells: ReadonlyArray<{ at: readonly [number, number, number]; loose: boolean }>) => Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }>
   /** One more beacon flare of `block` (lib/flare/flareItem.ts): on the bar in the first empty slot when it is not there yet. */
   gainFlare: (block: number) => void
   /** `n` more blocks of kind `id` carried (a drop picked up: store/useQuarry.ts), as mining carries them. */
@@ -315,9 +322,10 @@ export interface TerrainState {
   /**
    * Clear cells (cs offsets) to open space as edits in your own layer, as
    * mining would but carrying nothing: a smash spends its blocks (lib/blueprint/smash.ts).
-   * All or nothing: a refusal in plain words when any cell is out of reach or in a chunk you cannot build in.
+   * All or nothing: a refusal in plain words when any cell is out of reach or in a chunk you cannot build in, with
+   * nothing changed at all, no chunk claimed. `before` runs once nothing refuses, the blocks still there.
    */
-  clear: (cells: ReadonlyArray<readonly [number, number, number]>) => string | null
+  clear: (cells: ReadonlyArray<readonly [number, number, number]>, before?: () => void) => string | null
   setSheet: (open: boolean) => void
   say: (message: string | null) => void
 }
@@ -371,8 +379,9 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
  * where it is off (production always). A ship made from its recipe is never touched.
  */
 export function grantedShips(inv: Inventory): Inventory {
-  if (!shipGranted()) return withoutGrantedShips(inv)
-  let out = inv
+  // One made while its kind was shut comes out the day the kind opens; one whose kind is shut goes aside (terrainDb.ts shipsOpened).
+  if (!shipGranted()) return withoutGrantedShips(shipsOpened(inv))
+  let out = shipsOpened(inv)
   for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
   return out
 }
@@ -391,6 +400,30 @@ export function podInHand(inv: Pick<Inventory, 'hotbar' | 'slot' | 'pod'> = useT
 /** Missiles ready for LAUNCH: your own and a preview's test missiles (lib/terrain/terrainDb.ts missilesHeld). */
 export function missilesInHand(inv: Inventory = useTerrain.getState().inventory): number {
   return missilesHeld(inv)
+}
+
+/** Whether you own the tool a Salvage goes on (a preview's granted one too). */
+export const fitsOwned = (inv: Inventory, tool: SalvageTool): boolean => (tool === 'pod' ? ownsPod(inv) : !!inv.compiler)
+
+/** The Salvage tier on a tool of yours now (a preview's `?salvage=` counts: lib/salvage/salvageGrant.ts). */
+export const salvageTierNow = (tool: SalvageTool, inv: Inventory = useTerrain.getState().inventory): 0 | SalvageTier => salvageGranted() ?? salvageState(inv.salvage).tier[tool]
+
+/**
+ * What mining each of these cells (cs offsets) would carry now (0 for nothing), and whether it is natural ground
+ * nobody changed: asked as a smash goes ahead (clear's `before`), for what Salvage brings back (lib/blueprint/smash.ts
+ * dropStep). Reads only: a cell of a chunk that is not yours gives nothing, and nothing is claimed for asking.
+ */
+export function yieldsAt(cells: ReadonlyArray<readonly [number, number, number]>): Array<{ at: [number, number, number]; carry: number; natural: boolean }> {
+  const s = terrainSession
+  if (!s) return []
+  return cells.flatMap((c) => {
+    const id = s.world.blockCs(c[0], c[1], c[2])
+    const at = s.world.locate(c[0], c[1], c[2])
+    if (id <= EMPTY || !isYours(at.slot) || sandboxed(s, c)) return []
+    const yours = yieldOf(at.slot, at.cell, id)
+    const carry = yours > EMPTY ? kindId(yours) : 0
+    return [{ at: [c[0], c[1], c[2]] as [number, number, number], carry: carry === 255 ? 0 : carry, natural: s.world.naturalCs(c[0], c[1], c[2]) }]
+  })
 }
 
 /** Whether the Compiler is the chosen slot (otherwise the hand is bare: lib/blueprint/smash.ts). */
@@ -1089,7 +1122,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   gainShip: (kind) => {
     const inv = get().inventory
     const had = ownsShip(inv, kind.id)
-    let next = withShip(inv, kind, 'made')
+    // A kind not out yet, built where only the grant opens it: the grant's ship, as it already is. Nothing for the record.
+    let next = withShip(inv, kind, shipReleased(kind.id) ? 'made' : 'granted')
     // Made again while off the bar: back on, in the first empty slot (as the pod, above).
     if (had && !next.hotbar.includes(kind.itemId)) next = backOnBar(next, kind.itemId)
     if (next !== inv) saveInventory(next)
@@ -1100,6 +1134,20 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     let next: Inventory = { ...inv, auroras: (inv.auroras ?? 0) + 1 }
     if (!next.hotbar.includes(AURORA_ID)) next = backOnBar(next, AURORA_ID)
     saveInventory(next)
+  },
+
+  gainSalvage: (tier, prize) => {
+    const inv = get().inventory
+    const name = madeName(tier, prize)
+    if (inv.salvage?.[name] === undefined) saveInventory({ ...inv, salvage: { ...inv.salvage, [name]: Math.floor(Date.now() / 1000) } })
+  },
+
+  fitSalvage: (tool) => {
+    const inv = get().inventory
+    const tier = nextFit(salvageState(inv.salvage), tool)
+    if (!tier || !fitsOwned(inv, tool)) return null
+    saveInventory({ ...inv, salvage: { ...inv.salvage, [fitName(tier, tool)]: Math.floor(Date.now() / 1000) } })
+    return tier
   },
 
   gainMissiles: (n) => {
@@ -1145,7 +1193,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
 
   strike: (cells) => {
     const s = terrainSession
-    const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; test?: boolean; grant?: boolean }> = []
+    const out: Array<{ at: [number, number, number]; id: number; carry: number; loose: boolean; natural: boolean; test?: boolean; grant?: boolean }> = []
     if (!s || tourBuildsNothing()) return out
     // Under the preview grant: a strike on the ground is a real one (owner, 2026-12-17: loosened blocks he picked up
     // never reached his inventory, and a Relic shard struck loose left the survey card), as mining and the Quarry
@@ -1170,20 +1218,21 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
+      const natural = s.world.naturalCs(c[0], c[1], c[2])
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
       if (left) {
         const k = kindId(id)
-        out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
+        out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, natural: false, test: true })
         // Carries nothing: destroyed, so it never reads as mined on the survey card.
         const l = goneGrant.get(change.chunk) ?? []; l.push(change.cell); goneGrant.set(change.chunk, l)
         continue
       }
       const k = yours > EMPTY ? kindId(yours) : 0
       const carry = k === 255 ? 0 : k
-      out.push(grant ? { at: [c[0], c[1], c[2]], id, carry, loose, grant: true } : { at: [c[0], c[1], c[2]], id, carry, loose })
+      out.push(grant ? { at: [c[0], c[1], c[2]], id, carry, loose, natural, grant: true } : { at: [c[0], c[1], c[2]], id, carry, loose, natural })
       // Destroyed: no drop comes back for it, so it never reads as mined. Under the grant, the chunk is tagged either way.
       const destroyed = !loose || carry <= 0
       const into = grant ? goneGrant : destroyed ? gone : null
@@ -1228,7 +1277,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     return out
   },
 
-  clear: (cells) => {
+  clear: (cells, before) => {
     const s = terrainSession
     if (!s) return 'Nothing to clear here.'
     // The tour builds nothing (store/tourBuilds.ts): a smash clears nothing.
@@ -1236,9 +1285,12 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (cells.some((c) => !cellInReach(s, c))) return OUT_OF_REACH
     const slots = new Set<ChunkSlot | null>(cells.map((c) => s.world.slotAtCs(c[0], c[1], c[2])))
     for (const sl of slots) if (lockedHere(s, sl)) return NEWER_NEEDED
-    for (const sl of slots) if (!surveyShown(s, sl)) return 'Survey this chunk first.'
+    for (const sl of slots) if (!mayBuild(s, sl)) return 'Survey this chunk first.'
     // The preview grant's sandbox (the aiming wall) is smashed into nothing (review of #1301, H2).
     if (cells.some((c) => sandboxed(s, c))) return 'Nothing to smash.'
+    // Nothing refuses it any more: only now does a chunk shown to you become yours (review of #1413).
+    for (const sl of slots) surveyShown(s, sl)
+    before?.()
     const changes: Change[] = []
     for (const [dx, dy, dz] of cells) {
       const change = s.world.setCs(dx, dy, dz, EMPTY)

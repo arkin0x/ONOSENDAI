@@ -92,6 +92,79 @@ it('a ship as a prize waits where it is: never taken, never spent, there after a
   expect(again.getState().toys).toHaveLength(1)
 }, 60_000)
 
+it('a prize this version cannot give waits; a ship built where only the grant opens its kind is the grant\'s, and one made is nobody\'s while its kind is shut', async () => {
+  // A preview build, where the grant can be held at all (lib/ships/shipGrant.ts).
+  vi.doMock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<object>()), previewHost: () => true }))
+  const { useCyberspace } = await import('../../store/useCyberspace')
+  const { useBlueprints } = await import('../../store/useBlueprints')
+  const { useTerrain, grantedShips } = await import('../../store/useTerrain')
+  const { takeToy, canGive, PRIZE_LATER_LINE } = await import('../../lib/blueprint/smashRun')
+  const { setShipGrantForTest, shipGranted } = await import('../../lib/ships/shipGrant')
+  const { setShipReleasedForTest, shipOpen } = await import('../../lib/ships/released')
+  const { SAILFIN, SKIFF } = await import('../../lib/ships/shipDef')
+  const { inventoryRecordFor } = await import('../../store/inventorySync')
+  const { inventoryFrom } = await import('../../lib/inventoryRecord')
+  const { emptyInventory, ownsShip, tidyInventory } = await import('../../lib/terrain/terrainDb')
+  const me = useCyberspace.getState().identity.pubkey
+  await useBlueprints.getState().load(me)
+  await useTerrain.getState().enter()
+  await new Promise((r) => setTimeout(r, 50))
+  const toy = (key: string, prize: unknown) => ({ rowKey: `${me}/${key}`, owner: me, prize: prize as never, name: key, maker: 'game', lookup: key, at: { x: '0', y: '0', z: '0', plane: 0 }, made: 1 })
+  const inv = () => useTerrain.getState().inventory
+  const recorded = () => Object.keys(inventoryRecordFor(me).tools).filter((t) => t.startsWith('ship_') || t.startsWith('tank_')).sort()
+  const onBar = () => inv().hotbar.filter((id) => id === SKIFF.itemId || id === SAILFIN.itemId).length
+
+  // A tool from a later version, and each ship with both words off: none is claimed, none is lost.
+  expect([canGive({ type: 'tool', tool: 'warp-drive' } as never), canGive({ type: 'tool', tool: 'ship', ship: 'nosuch' }), canGive({ type: 'tool', tool: 'ship', ship: 'skiff' }), canGive({ type: 'tool', tool: 'aurora' })]).toEqual([false, false, true, true])
+  useBlueprints.getState().addToys([toy('later', { type: 'tool', tool: 'warp-drive' }), toy('skiff', { type: 'tool', tool: 'ship', ship: 'skiff' }), toy('sailfin', { type: 'tool', tool: 'ship', ship: 'sailfin' })])
+  for (const key of ['later', 'skiff', 'sailfin']) {
+    useTerrain.setState({ message: null })
+    expect(await takeToy(`${me}/${key}`), key).toBe(false)
+    expect(useTerrain.getState().message, key).toBe(PRIZE_LATER_LINE)
+  }
+  expect([useBlueprints.getState().toys.length, inv().ships, inv().shipsShut, onBar(), recorded()]).toEqual([3, undefined, undefined, 0, []])
+
+  // With the grant alone both are taken, and each is the grant's ship: nothing of it for the record, no tank.
+  setShipGrantForTest(true)
+  expect([shipGranted(), shipOpen('skiff'), shipOpen('sailfin')]).toEqual([true, true, true])
+  expect(await takeToy(`${me}/skiff`)).toBe(true)
+  expect(await takeToy(`${me}/sailfin`)).toBe(true)
+  expect(await takeToy(`${me}/later`)).toBe(false)
+  await new Promise((r) => setTimeout(r, 200))
+  expect([inv().ships, onBar(), recorded()]).toEqual([{ skiff: 'granted', sailfin: 'granted' }, 2, []])
+  // The grant off again: no ship, and nothing left behind.
+  setShipGrantForTest(false)
+  useTerrain.setState({ inventory: grantedShips(inv()) })
+  expect([inv().ships, inv().shipsShut, onBar(), ownsShip(inv(), 'skiff'), ownsShip(inv(), 'sailfin')]).toEqual([undefined, undefined, 0, false, false])
+
+  // Its word turned on, a build gives one made: in the record, with its tank.
+  setShipReleasedForTest('sailfin')
+  useBlueprints.getState().addToys([toy('out', { type: 'tool', tool: 'ship', ship: 'sailfin' })])
+  expect(await takeToy(`${me}/out`)).toBe(true)
+  await vi.waitFor(() => expect(recorded().map((t) => t.replace(/_[0-9a-f]+$/, ''))).toEqual(['ship_sailfin', 'tank_sailfin']), { timeout: 10_000 })
+  expect([inv().ships, onBar(), ownsShip(inv(), 'sailfin')]).toEqual([{ sailfin: 'made' }, 1, true])
+
+  // The word off (a record a preview wrote, read in production): the made one is kept aside. Nothing owns it, and it is
+  // on no bar, read from this device or from the record on a new one.
+  setShipReleasedForTest()
+  expect(ownsShip(inv(), 'sailfin')).toBe(false)
+  const here = grantedShips(tidyInventory(JSON.parse(JSON.stringify(inv()))))
+  const there = grantedShips(inventoryFrom(emptyInventory(), { ...inventoryRecordFor(me), tools: { ...inventoryRecordFor(me).tools, ship_skiff: 1 } }))
+  expect([here.ships, here.shipsShut, here.hotbar.includes(SAILFIN.itemId)]).toEqual([undefined, { sailfin: 'made' }, false])
+  expect([there.ships, there.shipsShut, there.hotbar.some((id) => id === SKIFF.itemId || id === SAILFIN.itemId)]).toEqual([undefined, { sailfin: 'made', skiff: 'made' }, false])
+  expect([ownsShip(there, 'sailfin'), ownsShip(there, 'skiff')]).toEqual([false, false])
+  // The Sailfin's word on again: it comes out onto the bar, on both. The Skiff's is still off.
+  setShipReleasedForTest('sailfin')
+  for (const kept of [here, there]) {
+    const out = grantedShips(tidyInventory(JSON.parse(JSON.stringify(kept))))
+    expect([out.ships, out.hotbar.includes(SAILFIN.itemId), out.hotbar.includes(SKIFF.itemId), ownsShip(out, 'sailfin'), ownsShip(out, 'skiff')]).toEqual([{ sailfin: 'made' }, true, false, true, false])
+  }
+  expect(there.shipsShut && grantedShips(there).shipsShut).toEqual({ skiff: 'made' })
+  setShipReleasedForTest()
+  await useTerrain.getState().exit()
+  vi.doUnmock('../../lib/blueprint/devGrant')
+}, 60_000)
+
 it('a blueprint earned by crafting comes with the first material crafted that it uses, once, and on the next device too', async () => {
   h.on = true
   const me = 'a'.repeat(64)

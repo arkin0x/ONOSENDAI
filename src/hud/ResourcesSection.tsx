@@ -31,7 +31,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Pickaxe } from 'lucide-react'
 import quarryIcon from '../assets/quarry-charge.png'
-import compilerHead from '../assets/compiler-head.png'
+import { compilerArt } from '../terrain/salvageArt'
 import { blockName } from '../lib/terrain/blocks'
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { Swatch } from '../terrain/Swatch'
@@ -115,7 +115,7 @@ function ResourceTile({ r }: { r: Resource }): JSX.Element {
         {r.id !== null
           ? <Swatch id={r.id} />
           : r.key === 'compiler'
-            ? <img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} />
+            ? <img className="compiler-art" src={compilerArt(useTerrain.getState().inventory)} alt="" aria-hidden draggable={false} />
             : <img className="items-res__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />}
       </Chamfer>
       {r.count !== null && <span className="items-res__count" aria-hidden="true">{r.count}</span>}

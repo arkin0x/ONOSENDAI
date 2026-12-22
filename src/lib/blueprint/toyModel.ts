@@ -13,7 +13,8 @@ import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from './compilerModel'
 import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
-import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize } from './gameCard'
+import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
+import { salvageGeometry } from '../salvage/salvageModel'
 import { materialShape } from '../materials/materialShape'
 import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
 import { isAuroraPrize } from './gameCard'
@@ -31,7 +32,7 @@ export interface ToyGeometry {
 
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
-  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize)) return null
+  if (isMissilePrize(prize) || isShipPrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
@@ -40,10 +41,11 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
 }
 
 /**
- * The maker of a tool prize's toy geometry, made in code: the missiles' dart, or the Missile Battery's four; null for
+ * The maker of a tool prize's toy geometry, made in code: the missiles' dart, or the Missile Battery's four, or a Salvage's rings; null for
  * the rest, whose toys are models.
  */
-export function toyGeometryFor(prize: { type: string; tool?: string; count?: number }): (() => ToyGeometry) | null {
+export function toyGeometryFor(prize: { type: string; tool?: string; count?: number; tier?: number }): (() => ToyGeometry) | null {
+  if (isSalvagePrize(prize)) { const { tier } = prize; return () => salvageGeometry(tier) }
   const ship = shipOfPrize(prize)
   // The look side's model of it when it has one (lib/ships/looks.ts), else its recipe as cubes.
   if (ship) return shipLook(ship.id).geometry ?? (() => shipToyGeometry(ship))

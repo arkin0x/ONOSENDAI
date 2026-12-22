@@ -98,6 +98,8 @@ import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
+import { useGravityWells } from '../store/useGravityWells'
+import { keepOutOfMirror, showOnlyInMirror } from './wellMirror'
 
 /**
  * How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls; the
@@ -107,6 +109,21 @@ import { useDrawReach } from './buildZoom'
 const REACH = GRID_RADIUS * 8
 /** The proven-head outline's opacity at full strength, as AvatarShape's outline draws it. */
 const GHOST_OPACITY = 0.3
+
+/**
+ * Your whole avatar in WALK, for a gravity well's reflection alone (scene/wellMirror.ts; owner, 2026-12-20: "why doesnt my
+ * avatar show up in the gravity well reflection?"): from outside you are whole, whatever is drawn of you for the eye
+ * inside you. `own` is that body, left out of the reflection. Mounted only while a well stands in the room.
+ */
+function MirrorBody({ pubkey, own }: { pubkey: string; own: { readonly current: Group | null } }): JSX.Element {
+  const whole = useRef<Group>(null)
+  useEffect(() => {
+    const offWhole = whole.current ? showOnlyInMirror(whole.current) : null
+    const offOwn = own.current ? keepOutOfMirror(own.current) : null
+    return () => { offWhole?.(); offOwn?.() }
+  }, [own])
+  return <group ref={whole} visible={false}><AvatarShape pubkey={pubkey} color="#ff2323" /></group>
+}
 
 /** Scratch for the lift's direction, so a frame allocates nothing. */
 const upVec = new Vector3()
@@ -126,6 +143,9 @@ export function Avatar(): JSX.Element | null {
   useEffect(() => { if (!settleShown) ghost.current.reset() }, [settleShown])
   // What is drawn, measured for the tap (TapTarget), as OtherAvatar does.
   const drawn = useRef<Group>(null)
+  // The body as WALK draws it, for the eye inside it, and whether a gravity well is here to show the whole of it (MirrorBody).
+  const forEye = useRef<Group>(null)
+  const wellHere = useGravityWells((s) => s.owners.some((o) => o.wells.length > 0))
   // Looking at a shard means the origin is that shard, not you: drawing your
   // marker there would say you are standing on it. Spectating keeps the marker,
   // where it stands in for the avatar being watched.
@@ -304,7 +324,10 @@ export function Avatar(): JSX.Element | null {
           ghost and the deploy box's walls at 10, so they lie over it on every
           frame rather than by distance (review of #494). */}
       <group ref={drawn}>
-        {!(walking && hiddenInWalk) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking} dim={dim} />}
+        <group ref={forEye}>
+          {!(walking && hiddenInWalk) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking} dim={dim} />}
+        </group>
+        {walking && wellHere && <MirrorBody pubkey={pubkey} own={forEye} />}
       </group>
       {!walking && <TapTarget measure={drawn} yields occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
     </group>

@@ -28,6 +28,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -205,7 +206,7 @@ beforeAll(async () => {
   useTerrain.setState({ message: null })
   if (!foldedLineMarkup.includes('terrain-placehere') || !foldedLineMarkup.includes('flyorb')) throw new Error('no PLACE HERE or fly buttons with the pad folded')
   if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 

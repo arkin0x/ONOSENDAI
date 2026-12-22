@@ -42,11 +42,14 @@ describe('your ship, as others are told of it', () => {
     const flown = frame()
     shipFlight.step = 0
     walkFacing.valid = false
-    useCyberspace.setState({ walking: false })
+    // A free VIEW of your own: the seat is kept there (store/useShip.ts).
+    const { viewing } = useCyberspace.getState()
+    useCyberspace.setState({ walking: false, viewing: () => true })
     const parked = frame()
     expect(parked).toMatchObject({ mode: ABOARD, ship: [SKIFF.id, 0, 0] })
     expect(parked.look).toEqual(flown.look)
     useShip.setState({ seated: null })
+    useCyberspace.setState({ viewing })
     expect(frame()).toMatchObject({ mode: ON_FOOT, ship: null })
   })
   it('burns nothing once its tank is dry, whatever its throttle says', () => {

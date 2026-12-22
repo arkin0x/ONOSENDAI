@@ -273,6 +273,8 @@ interface ChunkRead {
   bytes: number
   /** When read (ms), and whether something was left undecided (read again after TV_READ_AGAIN_MS). */
   at: number
+  /** Until when (ms) every layer that landed in it is known: when its read was asked, or since then as long as it was listened to (heard). */
+  known: number
   partial: boolean
   /** Whether a layer that came could not be decided (partial, but not for a cut-off answer alone). */
   undecided: boolean
@@ -463,6 +465,21 @@ export class TvTerrainReader {
     return got
   }
 
+  /** Until when (ms) what landed in this chunk is known, or null while it is not read. */
+  knownTo(base: Pick<ChunkBase, 'x' | 'y' | 'z'>): number | null {
+    return this.chunks.get(xyzKey(base))?.known ?? null
+  }
+
+  /** The relay was heard now on these chunks: what landed in them until now is read, or due (owe, readAgain). */
+  heard(bases: readonly ChunkBase[], now: number): void {
+    for (const b of bases) { const c = this.chunks.get(xyzKey(b)); if (c) c.known = Math.max(c.known, now) }
+  }
+
+  /** A layer landed in these chunks: read again when they are drawn (readDue). One due already keeps its pause and its tries. */
+  owe(bases: readonly ChunkBase[], from = 0): void {
+    for (const b of bases) if (!this.due.has(xyzKey(b))) this.due.set(xyzKey(b), { base: b, undecided: 0, from, news: false, hurried: false })
+  }
+
   /** Whether this layer counts in what was read of its chunk. */
   counts(base: Pick<ChunkBase, 'x' | 'y' | 'z'>, layerId: string): boolean {
     return this.chunks.get(xyzKey(base))?.layers.some((l) => l.id === layerId) ?? false
@@ -548,7 +565,7 @@ export class TvTerrainReader {
     const at = this.soon(now)
     let used = missed.length > 0
     // One due already keeps its count of tries, and is brought forward below.
-    for (const b of missed) if (!this.due.has(xyzKey(b))) this.due.set(xyzKey(b), { base: b, undecided: 0, from: at, news: false, hurried: false })
+    this.owe(missed, at)
     if (this.before(this.rereads.from, now) && at < this.rereads.from) { this.rereads = { failed: Math.min(this.rereads.failed, 2), from: at }; used = true }
     for (const d of this.due.values()) {
       const givenUp = d.undecided > UNDECIDED_TRIES
@@ -663,6 +680,8 @@ export class TvTerrainReader {
     const byLookup = new Map<string, ChunkBase>()
     for (const b of bases) byLookup.set(this.regionKey(b).lookupId, b)
     const layerAsk = { kinds: [LAYER_KIND], '#d': [...byLookup.keys()], limit: TV_RELAY_CAP }
+    // What lands from here on may not be in the answer, however long the rest of this read takes.
+    const known = this.deps.now()
     const events = await this.ask(layerAsk)
     // Possibly cut off at the limit: asked again in halves, down to one chunk, which is then kept as partial.
     const cut = cutOff(events, layerAsk.limit)
@@ -708,7 +727,7 @@ export class TvTerrainReader {
       const layers = had && (partial || cut) ? keepShown(had.layers, got.layers, got.refused, cut ? null : new Set((cheap.get(lookupId) ?? []).map((ev) => ev.pubkey))) : got.layers
       this.bytesHeld -= had?.bytes ?? 0
       const bytes = layerBytes(layers)
-      touch(this.chunks, k, { layers, bytes, at: d.now(), partial: partial || cut, undecided: partial })
+      touch(this.chunks, k, { layers, bytes, at: d.now(), known, partial: partial || cut, undecided: partial })
       this.bytesHeld += bytes
       this.failedAt.delete(k)
       this.evictChunks(k)

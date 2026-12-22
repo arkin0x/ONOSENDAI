@@ -248,7 +248,7 @@ export function switchMode(to: PadMode, opts?: { noFall?: boolean; keepZoom?: bo
   if (from === to) return
   if (from === 'build' && buildHeld()) return
   if (to === 'walk') { enterWalk(opts); return }
-  if (to === 'terrain') { enterTerrainMode(); return }
+  if (to === 'terrain') { enterTerrainMode(opts); return }
   if (from === 'walk' || from === 'terrain') {
     if (!toHop(from, opts?.keepZoom)) return
     fromHop(to)
@@ -601,9 +601,9 @@ export function recall(): void {
  * the lit second button go back to (leaveTerrain), and what the dim mode
  * button names meanwhile, as WALK keeps its own `from`.
  */
-function openTerrain(from: PadMode): void {
+function openTerrain(from: PadMode, opts?: { noFall?: boolean }): void {
   useTerrain.setState({ from })
-  void useTerrain.getState().enter()
+  void useTerrain.getState().enter(opts)
 }
 
 /**
@@ -629,8 +629,7 @@ export function enterTerrainMode(opts?: { noFall?: boolean }): boolean {
   try {
     // From WALK the walk goes on (TERRAIN is WALK with tools): its steps waiting on proofs are kept, not dropped.
     if (from !== 'walk' && !toHop(from)) return false
-    if (opts?.noFall) useWalk.getState().enter({ noFall: true })
-    openTerrain(from)
+    openTerrain(from, opts)
     return true
   } finally {
     enteringTerrain = false

@@ -34,8 +34,8 @@ import { walkNow } from '../lib/stallDt'
 import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
-import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
-import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
+import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
+import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
@@ -1067,6 +1067,7 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   const pushes = (x: { fwd: number; strafe: number; vert: number }): boolean => x.fwd !== 0 || x.strafe !== 0 || (!gravity && x.vert !== 0)
   if (!pushes(d) && now < fluidNudge.until) d = { fwd: sgn(fluidNudge.fwd), strafe: sgn(fluidNudge.strafe), vert: sgn(fluidNudge.vert), view: fluidNudge.view }
   if (!pushes(d)) return zero()
+  walkPressed()
   const cs = useCyberspace.getState()
   const axes = cs.screenAxes ?? cs.axes()
   const up: AxisName = gravity ? g.axis : axes.up.axis
@@ -1293,6 +1294,19 @@ const wellEase = { dt: 0, tau: UP_TAU_S }
 const homeG = vec3(0, -1, 0)
 const AX_I: Record<AxisName, 0 | 1 | 2> = { x: 0, y: 1, z: 2 }
 
+/** What outpullsWorld measures. */
+const pullNow = vec3()
+/** Whether the wells' own pull at the walker is stronger than what they leave of the world's (wellFrame, before a first press). */
+function outpullsWorld(plane: number): boolean {
+  const d = wellEnv.down
+  wellField.gravityAt(wellWalker.p, plane, d, pullNow)
+  const world = 1 - wellField.io[W_OUT]
+  const x = pullNow[0] - d[0] * world
+  const y = pullNow[1] - d[1] * world
+  const z = pullNow[2] - d[2] * world
+  return x * x + y * y + z * z > world * world
+}
+
 /** Whether the wells hold the walker this frame: taking hold, keeping it, or letting go. The walk's down is `g`. */
 function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bigint, realNow: number, dt: number): boolean {
   const field = wellField
@@ -1307,6 +1321,10 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     field.setAnchor(st.anchor)
     b.p[0] = st.frac.x * k; b.p[1] = st.frac.y * k; b.p[2] = st.frac.z * k
     reach = field.reaches(b.p, plane)
+    if (reach && !wellHold.active && wellHold.opening !== null) {
+      if (field.easing(realNow) || (wellHold.opening === 'still' && !outpullsWorld(plane))) reach = false
+      else wellHold.opening = null
+    }
   }
   if (reach && !wellHold.active) {
     // Taken hold of standing (no fall, no jump): it stands on the same ground, its feet where they were; else the drawn
@@ -1426,6 +1444,7 @@ function wellWishNow(now: number, speed: number): void {
     w.fwd = level.fwd
     w.strafe = level.strafe
     if (w.fwd === 0 && w.strafe === 0 && now < fluidNudge.until) { w.fwd = sgn(fluidNudge.fwd); w.strafe = sgn(fluidNudge.strafe) }
+    if (w.fwd !== 0 || w.strafe !== 0) walkPressed()
   }
   // The way you look (scene/Scene.tsx ScreenAxes), turned with the up the camera follows.
   if (walkFacing.valid) {

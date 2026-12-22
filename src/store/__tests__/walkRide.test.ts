@@ -282,6 +282,47 @@ describe('where a moving object\'s walls are', () => {
   })
 })
 
+describe('WALK the app opened by itself, on the car', () => {
+  // The second exception to "nobody is moved before their first press" (store/useWalk.ts Opening).
+  for (const [what, under, fluid] of [['you are on it', 1, false], ['you are on it, fluid', 1, true], ['it comes up to you', 9, false], ['it comes up to you, fluid', 9, true]] as const) it(`nothing pressed: the lift carries you up and down again (${what})`, () => {
+    if (fluid) { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] }); useFluidWalk.setState({ on: true }) }
+    world(start, [elevator(), [0, -under, 0]])
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    until(T0 + 2.5, fluid)
+    expect(rel(start)).toEqual([0, 0, 0])
+    until(T0 + 7.6, fluid)
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)).toEqual([0, 17 - under, 0])
+    until(T0 + 15.2, fluid)
+    expect(rideState()).not.toBeNull()
+    expect(rel(start)).toEqual([0, 1 - under, 0])
+    expect(useWalk.getState().falling).toBe(false)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(posted).toHaveLength(0)
+  })
+
+  // The rise is from 3 s to 7.5 s: whole gibsons and every stretch between two.
+  for (let k = 0; k < 18; k++) for (const first of ['a step', 'gravity'] as const) it(`your first press (${first}) at ${(3.1 + k * 0.25).toFixed(2)} s of the lift never takes you off it`, () => {
+    shaft(start)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+    frame()
+    expect(rideState()).not.toBeNull()
+    until(T0 + 3.1 + k * 0.25)
+    if (first === 'a step') useWalk.getState().press('right')
+    else useWalk.getState().setGravity(true)
+    frames(200)
+    expect(rideState()).not.toBeNull()
+    expect(useWalk.getState().falling).toBe(false)
+    until(T0 + 7.6)
+    expect(rel(start)[1]).toBe(16)
+    expect(posted).toHaveLength(0)
+  })
+})
+
 describe('step WALK', () => {
   it('riding up publishes nothing; stepping off at the top is two hops from the boarding spot, never through the landing\'s edge', async () => {
     shaft(start)

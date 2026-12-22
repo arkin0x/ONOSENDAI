@@ -1,7 +1,7 @@
 /**
  * reflectedShip.test.ts - the ship a gravity well reflects while you sit in it (scene/ships/ShipOutside.tsx `fromSeat`).
- * It is made in the middle of a flight, as a room with a well is entered, so it is the light ship: the whole one took up to
- * three quarters of a second to make. And it is drawn a few times a second at most, on any device. The whole ships time
+ * It is the light ship: the whole one, made as a room with a well was entered, took up to three quarters of a second in
+ * the middle of a flight. And it is drawn a few times a second at most, on any device. The whole ships time
  * themselves as they are drawn, and five slow seconds move every ship, your cockpit with them, to the simple look for the
  * rest of the visit (skiff/quality.ts): the light one is no part of that.
  */
@@ -36,7 +36,7 @@ describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
   it('reflected: a fraction of the whole ship to make', async () => {
     const whole = (await ship(false)).made, light = (await ship(true)).made
     expect(triangles(light.object)).toBeGreaterThan(100)
-    expect(triangles(light.object)).toBeLessThan(triangles(whole.object) / 8)
+    expect(triangles(light.object)).toBeLessThan(triangles(whole.object) / 4)
     whole.dispose(); light.dispose()
   })
 

@@ -25,10 +25,10 @@ vi.mock('../../store/useShip', async (real) => {
   return { ...(await real<object>()), useShip: create(() => ({ seated: null as { id: string } | null })) }
 })
 // Any hull: what the ships look like is their own tests'.
-const made = vi.hoisted(() => ({ lite: undefined as boolean | undefined }))
+const made = vi.hoisted(() => ({ lite: [] as Array<boolean | undefined> }))
 vi.mock('../../lib/ships/outside', async (real) => {
   const { Group } = await import('three')
-  return { ...(await real<object>()), shipOutside: () => ({ scale: 1, engine: { size: 1, at: [0, 0, 1] }, build: (lite?: boolean) => { made.lite = lite; return { object: new Group(), dispose: () => {} } } }) }
+  return { ...(await real<object>()), shipOutside: () => ({ scale: 1, engine: { size: 1, at: [0, 0, 1] }, build: (lite?: boolean) => { made.lite.push(lite); const object = new Group(); object.name = 'hull'; return { object, dispose: () => {} } } }) }
 })
 
 import { act, createElement } from 'react'
@@ -68,8 +68,6 @@ describe('the ship you sit in, beside a gravity well', () => {
     expect(all('ship-outside')).toHaveLength(1)
     const ship = all('ship-outside')[0]
     expect(shownInScene(ship)).toBe(false)
-    // The light one: it is made in the middle of a flight (lib/ships/__tests__/reflectedShip.test.ts).
-    expect(made.lite).toBe(true)
     expect(all('whole')).toHaveLength(0)
     r.state().camera.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), 1.2)
     await r.frame()
@@ -81,13 +79,33 @@ describe('the ship you sit in, beside a gravity well', () => {
     await act(async () => useFollowView.setState({ outside: true }))
     expect(all('ship-outside')).toHaveLength(1)
     expect(shownInScene(all('ship-outside')[0])).toBe(true)
-    expect(made.lite).toBe(false)
   })
 
-  it('with no well here, nothing of the ship is made from the seat', async () => {
+  it('its light ship is made as you sit down, once: nothing is made as wells come and go in a flight', async () => {
     useGravityWells.setState({ owners: [] })
+    useShip.setState({ seated: null })
     await r.render(createElement(Avatar))
+    made.lite.length = 0
+    await act(async () => useShip.setState({ seated: { id: 'another' } } as never))
+    expect(made.lite).toEqual([true])
     expect(all('ship-outside')).toHaveLength(0)
+    for (let i = 0; i < 3; i++) {
+      await act(async () => useGravityWells.setState({ owners: [{ wells: [{}] }] as never }))
+      expect(all('ship-outside')).toHaveLength(1)
+      expect(all('hull')).toHaveLength(1)
+      await act(async () => useGravityWells.setState({ owners: [] }))
+      expect(all('ship-outside')).toHaveLength(0)
+    }
+    await act(async () => useShip.setState({ seated: null }))
+    await act(async () => useShip.setState({ seated: { id: 'another' } } as never))
+    expect(made.lite).toEqual([true])
+  })
+
+  it('from behind it is the whole ship, made and let go with the view as before', async () => {
+    await r.render(createElement(Avatar))
+    made.lite.length = 0
+    await act(async () => useFollowView.setState({ outside: true }))
+    expect(made.lite).toEqual([undefined])
   })
 })
 

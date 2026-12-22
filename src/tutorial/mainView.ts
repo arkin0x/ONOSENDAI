@@ -16,8 +16,8 @@
  *     region, in its plane, so the hop it lines up is a short one. It is kept lined
  *     up while the step waits (lineUpInView), so a hop that landed elsewhere,
  *     or RECALL, never leaves a hop step with no HOP HERE;
- *   - 'back-to-main': VIEW's slot is RECALL while the cursor is off your
- *     avatar, so a step that asks for VIEW says to recall first;
+ *   - 'back-to-main': RECALL brings the camera behind you and VIEW goes on to
+ *     first person (store/followView.ts), so once behind the card says VIEW;
  *   - 'face-box': MAIN's first-person view turned toward the green box once,
  *     as the step comes up (lib/walkLook.ts faceWalkToward); 'face-course':
  *     the same down the course, as the gravity step comes up.
@@ -28,7 +28,8 @@
 
 import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain, useTutorial } from '../store/useTutorial'
 import { currentPadMode, enterTerrainMode, switchMode } from '../store/padMode'
-import { openViewAt, pressView, viewSlotRecalls } from '../store/viewToggle'
+import { openFreeView, openViewAt, pressView } from '../store/viewToggle'
+import { closeFollow, following, useFollowView } from '../store/followView'
 import { ownStand, samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
@@ -42,7 +43,7 @@ import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
 import { useTutorialStage } from './director'
 import { courseToWorld, PLOT_STAND } from './course'
-import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, RECALL_FIRST } from './controls'
+import { CONTROLS, HOP_FROM_BEHIND, HOP_FROM_MAIN, KEEP_HOLDING, OWN_EYES, VIEW_NEXT } from './controls'
 import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 
 // --- where the player stands -----------------------------------------------------------------------------------
@@ -53,7 +54,10 @@ export function inMain(): boolean {
   return currentPadMode() === 'terrain' && cs.spectate === null && cs.exploreIndex === null && cs.transit === null
 }
 
-/** In VIEW: the pad mode `view`, or `scan`, which is VIEW with its visor on. */
+/** In MAIN through your own eyes, where its tools work: not with VIEW behind you (store/followView.ts), which MAIN goes on under. */
+export const ownEyes = (): boolean => inMain() && !following()
+
+/** In a free VIEW: the pad mode `view`, or `scan`, which is VIEW with its visor on. */
 export function inView(): boolean {
   const mode = currentPadMode()
   return mode === 'view' || mode === 'scan'
@@ -61,7 +65,7 @@ export function inView(): boolean {
 
 /** Call `l` on any change of the stores the pad's mode is read from (padMode currentPadMode). */
 function onModes(l: () => void): () => void {
-  const offs = [useCyberspace.subscribe(l), useTerrain.subscribe(l), useScan.subscribe(l), useBuilder.subscribe(l)]
+  const offs = [useCyberspace.subscribe(l), useTerrain.subscribe(l), useScan.subscribe(l), useBuilder.subscribe(l), useFollowView.subscribe(l)]
   return () => { for (const off of offs.splice(0)) off() }
 }
 
@@ -86,7 +90,19 @@ senseTutorialMain({ inMain, subscribe: onModes })
 
 // --- the waits -------------------------------------------------------------------------------------------------
 
-registerTutorialWatcher('main', (onDone) => watchUntil(inMain, onDone, [onModes]))
+/**
+ * Calls `then` once the player is in first person, now or later. RECALL opens MAIN and only then puts VIEW behind you
+ * (store/viewToggle.ts recallBehindYou), so a change is read once the press that made it is over.
+ */
+export function whenOwnEyes(then: () => void): () => void {
+  let over = false
+  const check = (): void => { if (!over && ownEyes()) { over = true; off(); then() } }
+  const off = onModes(() => queueMicrotask(check))
+  check()
+  return () => { over = true; off() }
+}
+
+registerTutorialWatcher('main', whenOwnEyes)
 
 registerTutorialWatcher('view', (onDone) => watchUntil(inView, onDone, [onModes]))
 
@@ -126,6 +142,7 @@ function leaveLooks(): void {
  * player stands in MAIN afterwards.
  */
 export function standInMain(): boolean {
+  closeFollow()
   if (inMain()) return true
   leaveLooks()
   if (inView()) pressView()
@@ -143,7 +160,7 @@ export function standInView(): boolean {
   leaveLooks()
   const cs = useCyberspace.getState()
   const mode = currentPadMode()
-  if (mode === 'terrain') pressView()
+  if (mode === 'terrain') openFreeView()
   else if (mode === 'view' || mode === 'scan') {
     const f = cs.focus
     if (f && (!samePosition(f.position, cs.position) || f.plane !== cs.headPlane)) cs.viewAt({ ...cs.position }, cs.headPlane, VIEW_FOCUS_LABEL)
@@ -233,6 +250,9 @@ export function watchShortHolds(tell: (short: boolean) => void): () => void {
   })
 }
 
+/** The way to HOP HERE from MAIN, in first person or with VIEW behind you. */
+export const hopFromMain = (): string => (following() ? HOP_FROM_BEHIND : HOP_FROM_MAIN)
+
 /**
  * A hop step's effect: VIEW opens on a place of the layout as soon as it can (the stage in, the player at their head in
  * the cover: aimInView), and HOP HERE is kept ready there for as long as the step waits. The cursor back on the avatar
@@ -251,8 +271,8 @@ export function lineUpInView(place: (layout: TutorialLayout) => Position | null)
     const say = (): void => {
       if (!up()) return
       const main = inMain()
-      useTutorial.getState().noteStep(index, main ? HOP_FROM_MAIN : short ? KEEP_HOLDING : null)
-      useTutorial.getState().highlightStep(index, main ? CONTROLS.go.at : null)
+      useTutorial.getState().noteStep(index, main ? hopFromMain() : short ? KEEP_HOLDING : null)
+      useTutorial.getState().highlightStep(index, ownEyes() ? CONTROLS.go.at : null)
     }
     const look = (): void => {
       queued = false
@@ -287,15 +307,26 @@ registerTutorialEffect('view-aim-plot', lineUpInView((layout) => toWorld(layout.
 
 // --- back to MAIN ----------------------------------------------------------------------------------------------
 
-/** While the step asks for VIEW's button and its slot holds RECALL (the cursor off the avatar), the card says so. */
-export function sayRecallFirst(): () => void {
+/** On a step that goes back to first person: RECALL and VIEW are both in its hint, and behind you only VIEW is left to press. */
+export function sayViewNext(): () => void {
   const { index } = useTutorial.getState()
-  const say = (): void => useTutorial.getState().noteStep(index, viewSlotRecalls() ? RECALL_FIRST : null)
+  const say = (): void => useTutorial.getState().noteStep(index, following() ? VIEW_NEXT : null)
   say()
-  return useCyberspace.subscribe(say)
+  return useFollowView.subscribe(say)
 }
 
-registerTutorialEffect('back-to-main', sayRecallFirst)
+registerTutorialEffect('back-to-main', sayViewNext)
+
+/**
+ * On a step done through your own eyes (the blocks, the finish chest): while VIEW stands behind the player the tools and
+ * the cross rest, so the card says VIEW and the button glows. True while it does; the step says its own line otherwise.
+ */
+export function saysOwnEyes(index: number): boolean {
+  const behind = following()
+  if (behind) useTutorial.getState().noteStep(index, OWN_EYES)
+  useTutorial.getState().highlightStep(index, behind ? CONTROLS.view.at : null)
+  return behind
+}
 
 // --- facing the box --------------------------------------------------------------------------------------------
 

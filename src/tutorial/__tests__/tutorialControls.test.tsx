@@ -47,6 +47,7 @@ import { TerrainDock } from '../../terrain/TerrainDock'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useNudge } from '../../store/nudge'
+import { useFollowView } from '../../store/followView'
 import { useWalk } from '../../store/useWalk'
 import { useSurveyHold } from '../../terrain/surveyHold'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -75,6 +76,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await on?.unmount()
   on = null
+  useFollowView.setState({ on: false, away: false })
   useNudge.setState({ open: false })
   useSurveyHold.setState({ since: null, key: null, offer: false })
   useTerrain.setState({ active: false, inventory: emptyInventory() })
@@ -104,7 +106,7 @@ const PUT: Record<Name, () => Promise<void>> = {
   hop: () => inView(true),
   nudge: () => inView(true),
   recall: () => inView(true),
-  view: () => inView(false),
+  view: () => { useFollowView.setState({ on: true }); return inMain(createElement(TerrainDock)) },
   go: () => inMain(createElement(TerrainDock)),
   // On screen while a chunk is open to survey: a hold under way keeps it up here.
   survey: () => { useSurveyHold.setState({ since: performance.now(), key: null, mode: 'survey', offer: false }); return inMain(createElement(TerrainView)) },
@@ -204,7 +206,7 @@ const source = (path: string): string => readFileSync(new URL(`../../${path}`, i
 
 const tutorialSays = (): string[] => [
   ...TUTORIAL_SCRIPT.steps.flatMap((s) => [s.caption, s.captionFinger, s.captionDone, s.hint, s.hintFinger, s.explain]),
-  controls.KEEP_HOLDING, controls.HOP_FROM_MAIN, controls.RECALL_FIRST, controls.FREE_MOUSE,
+  controls.KEEP_HOLDING, controls.HOP_FROM_MAIN, controls.HOP_FROM_BEHIND, controls.VIEW_NEXT, controls.OWN_EYES, controls.FREE_MOUSE,
   ...[true, false].flatMap((touch) => [alreadyNote('you', touch), alreadyNote('someone', touch), outOfBlocks(touch), pickABlock(touch), ...BUILD_STAGE_IDS.map((st) => buildPointer(st, 'Thing', 1, touch).note)]),
 ].filter((t): t is string => !!t)
 const demoSays = (): string[] => DEMO_SCRIPT.steps.flatMap((s) => { const w = s as { caption?: string; hint?: string; explain?: string }; return [w.caption, w.hint, w.explain] }).filter((t): t is string => !!t)

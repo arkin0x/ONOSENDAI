@@ -46,7 +46,8 @@ import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useH
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
 import { sceneFov, useSceneSize } from '../store/portraitFov'
 import { currentPadMode } from '../store/padMode'
-import { pressView } from '../store/viewToggle'
+import { openFreeView } from '../store/viewToggle'
+import { useFollowView } from '../store/followView'
 import { useNudge } from '../store/nudge'
 import { useTerrain } from '../store/useTerrain'
 import { FINISH_CHEST, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
@@ -55,9 +56,9 @@ import type { Position } from '../lib/space'
 import { holdGuideBags, setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
-import { CONTROLS, FINER_KEY, FREE_MOUSE, HOP_FROM_MAIN, KEEP_HOLDING, PAD_ARROWS } from './controls'
+import { CONTROLS, FINER_KEY, FREE_MOUSE, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
-import { inMain, lineUpInView, watchShortHolds } from './mainView'
+import { hopFromMain, inMain, lineUpInView, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
 import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
@@ -510,7 +511,15 @@ function shotEffect(shotOf: (layout: TutorialLayout, at: Position) => TutorialSh
 }
 
 registerTutorialEffect('chest-shot', shotEffect(welcomeChestShot))
-registerTutorialEffect('finish-shot', shotEffect(finishChestShot))
+const finishShot = shotEffect(finishChestShot)
+registerTutorialEffect('finish-shot', () => {
+  const { index } = useTutorial.getState()
+  const say = (): void => { if (!saysOwnEyes(index)) useTutorial.getState().noteStep(index, null) }
+  say()
+  const off = useFollowView.subscribe(say)
+  const offShot = finishShot()
+  return () => { off(); if (offShot) offShot() }
+})
 
 /**
  * Arrival (T7): `inside` is true of where the player stands, their chain's
@@ -645,12 +654,12 @@ registerTutorialEffect('to-course', () => {
     const now = useCyberspace.getState()
     const main = inMain()
     const coarse = aiming(now) && now.scaleExp !== 0
-    const glow = main ? CONTROLS.go.at
+    const glow = main ? (ownEyes() ? CONTROLS.go.at : null)
       : cursorOnTarget() ? CONTROLS.hop.at
       : !useNudge.getState().open ? CONTROLS.nudge.at
       : coarse ? FINER_KEY : PAD_ARROWS
     useTutorial.getState().highlightStep(index, glow)
-    useTutorial.getState().noteStep(index, main ? HOP_FROM_MAIN : short ? KEEP_HOLDING : null)
+    useTutorial.getState().noteStep(index, main ? hopFromMain() : short ? KEEP_HOLDING : null)
   }
   let zoomed = false
   let framed: HopFrame | null = null
@@ -686,6 +695,7 @@ registerTutorialEffect('to-course', () => {
   const offs = [
     onStage(check),
     useNudge.subscribe(point),
+    useFollowView.subscribe(point),
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) point() }),
     watchShortHolds((is) => { short = is; point() }),
     useCyberspace.subscribe((s, prev) => {
@@ -870,7 +880,7 @@ registerTutorialEffect('workshop-step', () => {
  * core, the planet out of sight (owner item #53, 2026-12-10).
  */
 function outOfMain(): void {
-  if (currentPadMode() === 'terrain') pressView()
+  if (currentPadMode() === 'terrain') openFreeView()
 }
 
 /**

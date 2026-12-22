@@ -2,7 +2,7 @@
  * spritesFixture.ts: what the sprites tests share.
  *
  * The DECK-0011 vectors, copied from the cyberspace spec (decks/sprites-vectors.json
- * of draft PR #154, commit f36f979, odds 2^-(n + 6), written by decks/sprites-reference.py),
+ * of draft PR #155, commit c918144, Currents, written by decks/sprites-reference.py),
  * and the real Bitcoin blocks 970,400 to 970,619 they were written from: the
  * hashes and header times of DECK-0008's vectors, as sno-core vendors them
  * (the same blocks, byte for byte, as the spec's decks/seeds-vectors.json).
@@ -15,6 +15,9 @@ import type { SpriteBlocks } from '../engine'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const spriteVectors: any = JSON.parse(readFileSync(join(process.cwd(), 'src/lib/sprites/__fixtures__/sprites-vectors.json'), 'utf8'))
+
+/** Every sprite of the vectors, by id: four residents (3 blue, 3 pale, 4 blue, 4 pale), then seven travellers (10 to 15, and a blue 10). */
+export const MOVERS: { id: string; class: number }[] = [...spriteVectors.sprites, ...spriteVectors.travellers]
 
 export const blockHashes = vectorBlocks()
 export const headerTimes = clampTimes()

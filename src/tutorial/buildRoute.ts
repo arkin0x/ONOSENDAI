@@ -49,14 +49,16 @@ import { equipTarget, freeSlot, heldAt, heldInHand, slotOf, type HeldEntry } fro
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { copyTutorialShards } from './director'
 import { inMain, inView } from './mainView'
+import { CONTROLS, OWN_EYES } from './controls'
+import { following, useFollowView } from '../store/followView'
 import { touchCapable } from '../terrain/TerrainDock'
 import { useNudge } from '../store/nudge'
 
 /** Where the player is in placing the shard. */
-export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'refused' | 'slot' | 'place' | 'placehere' | 'nudge' | 'main' | 'confirm'
+export type BuildStage = 'menu' | 'bag' | 'ready' | 'none' | 'refused' | 'slot' | 'place' | 'placehere' | 'nudge' | 'main' | 'behind' | 'confirm'
 
 /** Every stage, in the order a run on script meets them. */
-export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'nudge', 'menu', 'bag', 'main', 'none', 'refused']
+export const BUILD_STAGE_IDS: readonly BuildStage[] = ['ready', 'slot', 'place', 'confirm', 'placehere', 'nudge', 'menu', 'bag', 'main', 'behind', 'none', 'refused']
 
 /** What buildStage reads: the player's real state, nothing the tour keeps. */
 export interface BuildFacts {
@@ -74,6 +76,8 @@ export interface BuildFacts {
   /** In MAIN, at your own head; or in VIEW. */
   main: boolean
   view: boolean
+  /** VIEW behind you, where PLACE rests (store/followView.ts). */
+  behind?: boolean
   /** Something lined up to place: the cards are up. */
   lined: boolean
   /** NUDGE open in VIEW: PLACE HERE is hidden then (owner, 2026-12-15), so it is shut first. */
@@ -86,6 +90,7 @@ export function buildStage(f: BuildFacts): BuildStage {
   if (f.menuOpen) return 'menu'
   if (f.bagOpen) return 'bag'
   if (!f.main && !f.view) return 'main'
+  if (f.behind) return 'behind'
   if (f.slot === null) return f.refused ? 'refused' : f.none ? 'none' : 'ready'
   if (f.chosen !== f.slot) return 'slot'
   return f.view ? (f.nudging ? 'nudge' : 'placehere') : 'place'
@@ -107,6 +112,7 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
     case 'refused': return { note: 'Your hotbar was saved by a newer version. Reload, then come back here.', glow: null }
     case 'main': return { note: 'Go back to your avatar: your hotbar is there.', glow: null }
+    case 'behind': return { note: OWN_EYES, glow: CONTROLS.view.at }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
     // placeHeldFromMain); the shard's slot glows, so something on screen says which it is (owner, 2026-11-23: "this
@@ -203,6 +209,7 @@ registerTutorialEffect('teach-build', () => {
       refused,
       chosen: t.inventory.slot,
       main: inMain(),
+      behind: following(),
       // Only the VIEW that shows PLACE HERE and the hotbar: opened from MAIN, SCAN and BUILD off (TerrainDock useViewBag).
       view: inView() && useViewToggle.getState().fromMain && !useBuilder.getState().active && !useScan.getState().active,
       lined: useShards.getState().pending !== null,
@@ -224,6 +231,7 @@ registerTutorialEffect('teach-build', () => {
   void workshopRead().then(() => { read = true; point() }, () => {})
   const offs = [
     useMenuIsOpen.subscribe(point),
+    useFollowView.subscribe(point),
     useTerrain.subscribe((s, prev) => { if (s.active !== prev.active || s.inventory !== prev.inventory || s.sheet !== prev.sheet) point() }),
     useCyberspace.subscribe((s, prev) => { if (s.walking !== prev.walking || s.spectate !== prev.spectate || s.transit !== prev.transit || s.focus !== prev.focus || s.exploreIndex !== prev.exploreIndex) point() }),
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending) point() }),

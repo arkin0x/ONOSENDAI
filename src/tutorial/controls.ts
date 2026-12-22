@@ -20,11 +20,11 @@ export const CONTROLS = {
   hop: { word: 'HOP HERE', key: 'SPACE', at: '.viewhop' },
   /** VIEW's top bar: opens the six arrows. */
   nudge: { word: 'NUDGE', key: 'Z', at: '.nudgebtn' },
-  /** The lit button in VIEW, back to MAIN. */
-  view: { word: 'VIEW', key: 'V', at: '.touchops__commit.is-view' },
-  /** In VIEW's slot while the cursor is off your avatar. */
+  /** The lit button while VIEW stands behind you: back to your own eyes (store/followView.ts). */
+  view: { word: 'VIEW', key: 'V', at: '.terraindock__btn--viewing' },
+  /** The same slot in a free VIEW, the one the tutorial opens on a place: back behind you. */
   recall: { word: 'RECALL', key: 'X', at: '.touchops__recall' },
-  /** The same slot in MAIN: opens VIEW. */
+  /** The same slot in first person: opens VIEW behind you. */
   go: { word: 'GO', key: 'V', at: '.terraindock__btn--go' },
   survey: { word: 'SURVEY', key: 'G', at: '.terrain-act--survey' },
   place: { word: 'PLACE', key: 'E', at: '.terrain-act--place' },
@@ -45,14 +45,18 @@ export const PAD_ARROWS = ['away', 'up', 'toward', 'left', 'right', 'down'].map(
 /** NUDGE's finer-scale key: back down to 2^0. */
 export const FINER_KEY = '.touchpad__key--zoomin'
 
-/** VIEW's slot, whichever of the two stands there: RECALL while the cursor is off your avatar, else VIEW. */
+/** The way back to first person, whichever of the two stands there: RECALL in a free VIEW, then VIEW behind you. */
 export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
 
 /** Said when HOP HERE is let go early: a tap, or a hold cut short. */
 export const KEEP_HOLDING = 'Nearly! Keep holding until the bar is full.'
-/** Said on a hop step while the player stands in MAIN, where there is no HOP HERE. */
-export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word} first, then hold ${CONTROLS.hop.word}.`
+/** Said on a hop step while the player stands in MAIN, where there is no HOP HERE: VIEW opens behind you, and a drag lets go of you. */
+export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word}, then drag to look round and hold ${CONTROLS.hop.word}.`
+/** The same with VIEW behind them already. */
+export const HOP_FROM_BEHIND = `Drag to look round, then hold ${CONTROLS.hop.word}.`
 /** Said on the workshop step while MAIN holds the mouse: its button needs the pointer (hooks/useMouseLock.ts, Esc frees it). */
 export const FREE_MOUSE = 'Press Esc to free your mouse, then OPEN WORKSHOP.'
-/** Said on a step that goes back to MAIN while the cursor is off the avatar. */
-export const RECALL_FIRST = `Tap ${CONTROLS.recall.word} to bring your cursor back, then ${CONTROLS.view.word}.`
+/** Said on a step that goes back to first person once RECALL has brought the camera behind the player. */
+export const VIEW_NEXT = `Now tap ${CONTROLS.view.word}.`
+/** Said where the player's own eyes are needed (the tools rest behind you) and VIEW stands behind them. */
+export const OWN_EYES = `Tap ${CONTROLS.view.word} to see through your own eyes again.`

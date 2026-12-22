@@ -43,7 +43,8 @@ import { useWalk } from '../store/useWalk'
 import { loadGravity } from '../store/walkGravity'
 import { OPEN_TERRAIN, TERRAIN_BLOCKS, TO_CHUNK } from './script'
 import { CROSS, MINE_KEY } from './controls'
-import { sayRecallFirst } from './mainView'
+import { saysOwnEyes, sayViewNext, whenOwnEyes } from './mainView'
+import { useFollowView } from '../store/followView'
 import { touchCapable } from '../terrain/TerrainDock'
 import type { TutorialStep } from './types'
 import { digChunk, holdsTutorial, inDigChunk } from './layout'
@@ -107,13 +108,8 @@ const tally = (): ReturnType<typeof useTerrain.getState>['tally'] => useTerrain.
 
 // --- what each card waits for -------------------------------------------------------------------------------
 
-registerTutorialWatcher('terrain-open', (onDone) => {
-  let fired = false
-  const check = (): void => { if (!fired && useTerrain.getState().active) { fired = true; onDone() } }
-  const off = useTerrain.subscribe(check)
-  check()
-  return off
-})
+// Through your own eyes: behind you the tools rest (store/followView.ts).
+registerTutorialWatcher('terrain-open', whenOwnEyes)
 
 /**
  * A survey since the card came up, or the chunk you stand in surveyed
@@ -214,14 +210,13 @@ registerTutorialEffect('terrain-open-step', () => {
   const { still } = stepUp()
   if (awayFromDig()) { hopBack(still); return }
   const onward = (): void => {
-    if (!returnTo || !useTerrain.getState().active || !still()) return
+    if (!returnTo || !still()) return
     const to = returnTo
     returnTo = null
     queueMicrotask(() => { if (still()) useTutorial.getState().goTo(to) })
   }
-  onward()
-  const offSay = sayRecallFirst()
-  const offMain = useTerrain.subscribe((s, prev) => { if (s.active !== prev.active) onward() })
+  const offSay = sayViewNext()
+  const offMain = whenOwnEyes(onward)
   return () => { offSay(); offMain() }
 })
 
@@ -250,19 +245,27 @@ registerTutorialEffect('terrain-step', () => {
   back()
   const offs: Array<() => void> = [useTerrain.subscribe((s, prev) => { if (prev.active && !s.active) back() })]
 
+  if (step?.wait === 'terrain-survey') {
+    const say = (): void => { if (!saysOwnEyes(index)) useTutorial.getState().noteStep(index, null) }
+    say()
+    offs.push(useFollowView.subscribe(say))
+  }
+
   if (step?.wait === 'terrain-mine') {
     const before = tally().mined
     const say = (): void => {
+      if (saysOwnEyes(index)) return
       const n = Math.min(BLOCKS, tally().mined - before)
       useTutorial.getState().noteStep(index, n > 0 ? minedNote(n) : alreadyBy ? alreadyNote(alreadyBy) : null)
     }
     say()
-    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally) say() }))
+    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally) say() }), useFollowView.subscribe(say))
   }
 
   if (step?.wait === 'terrain-place') {
     const before = tally().placed
     const say = (): void => {
+      if (saysOwnEyes(index)) return
       const n = Math.min(BLOCKS, tally().placed - before)
       const at = slotToPick(useTerrain.getState().inventory)
       const empty = !holding()
@@ -273,7 +276,7 @@ registerTutorialEffect('terrain-step', () => {
       useTutorial.getState().highlightStep(index, empty ? (at >= 0 ? `.terrain-hotbar > .terrain-slot:nth-child(${at + 1})` : CROSS) : null)
     }
     say()
-    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally || s.inventory !== prev.inventory) say() }))
+    offs.push(useTerrain.subscribe((s, prev) => { if (s.tally !== prev.tally || s.inventory !== prev.inventory) say() }), useFollowView.subscribe(say))
   }
 
   return () => { for (const off of offs) off() }

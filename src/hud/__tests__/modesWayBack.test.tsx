@@ -74,7 +74,8 @@ import { useTerrain } from '../../store/useTerrain'
 import { currentPadMode, hotkeyMode, recall, switchMode, watchLastRing } from '../../store/padMode'
 import { useTeachingList, modeRoles, resetModes, setModeOn, updateModes, useModes, type ModeId, type ModeSettings } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
-import { notePadMode, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
+import { notePadMode, openFreeView, pressView, useViewToggle, viewKey } from '../../store/viewToggle'
+import { following, useFollowView } from '../../store/followView'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { FocusBar } from '../FocusBar'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -100,19 +101,15 @@ function pad(): El[] {
 }
 const has = (el: El, cls: string): boolean => (el.props.className ?? '').split(' ').includes(cls)
 const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {} }) }
-const ALL: readonly ModeId[] = ['hop', 'walk', 'terrain', 'view', 'build', 'scan']
 
-/** The mode button in a VIEW opened from MAIN, where MAIN's HOP stood. */
 /** Any mode button in VIEW's row besides the lit VIEW (the onward HOP/BUILD/SCAN button there was taken out, #1092). */
 const otherModeButton = (): El | undefined => pad().find((x) => x.type === 'button' && /\btouchops__commit is-(hop|build|scan|walk)\b/.test(String(x.props.className ?? '')))
 
-/** The commit slot's mode button: its mode, and whether it is lit. */
-function modeButton(): { el: El; mode: ModeId; lit: boolean } {
-  const el = pad().find((x) => x.type === 'button' && has(x, 'touchops__commit') && String(x.key ?? '').startsWith('mode-'))
-  if (!el) throw new Error('no mode button')
-  const mode = ALL.find((m) => has(el, `is-${m}`))
-  if (!mode) throw new Error(`no mode on ${el.props.className}`)
-  return { el, mode, lit: has(el, 'is-on') }
+/** RECALL in the mode button's slot: a free VIEW's button (owner, 2026-12-21). */
+const recallButton = (): El => {
+  const el = pad().find((x) => x.type === 'button' && has(x, 'touchops__recall'))
+  if (!el) throw new Error('no RECALL')
+  return el
 }
 
 /** Every title the pad's buttons carry. */
@@ -161,22 +158,23 @@ describe('a list kept in MODES is no longer read', () => {
     setList(order, [])
     expect(modeRoles()).toMatchObject({ start: 'terrain', second: 'view', ring: ['terrain'] })
     switchMode('terrain')
-    expect(pressView()).toBe('view')
-    // In VIEW: the lit VIEW and HOP HERE, no toggle (WALK or another mode) and no ring's mode button.
+    expect(openFreeView()).toBe('view')
+    // In a free VIEW: RECALL and HOP HERE, no toggle (WALK or another mode) and no ring's mode button.
     expect(pad().some((x) => x.type === 'button' && (has(x, 'touchops__walk') || has(x, 'touchops__second')))).toBe(false)
     expect(otherModeButton()).toBeUndefined()
   })
 })
 
-describe('a VIEW reached any way: its lit VIEW is MAIN by touch (review of #1092)', () => {
+describe('a free VIEW reached any way: its button is RECALL, behind you by touch, and VIEW there is GO (owner, 2026-12-21)', () => {
   it.each([['the ring', ['hop', 'view', 'terrain', 'walk', 'build', 'scan']], ['VIEW the toggle', ['view', 'hop', 'terrain', 'walk', 'build', 'scan']]] as Array<[string, ModeId[]]>)('%s', (_name, order) => {
     setList(order, [])
     switchMode('view')
     expect(currentPadMode()).toBe('view')
-    const lit = pad().find((x) => x.type === 'button' && has(x, 'is-view') && has(x, 'is-on'))
-    expect(lit).toBeDefined()
     expect(otherModeButton()).toBeUndefined()
-    press(lit!)
+    press(recallButton())
+    expect(following()).toBe(true)
+    press(dock().find((x) => x.type === 'button' && has(x, 'terraindock__btn--viewing'))!)
+    expect(following()).toBe(false)
     expect(currentPadMode()).toBe('terrain')
   })
 })
@@ -188,15 +186,13 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     ['the owner\'s list (VIEW off)', ['walk', 'terrain', 'hop', 'view', 'build', 'scan'] as ModeId[], ['view', 'build', 'scan'] as ModeId[]],
     ['TERRAIN the toggle (the owner\'s phone)', ['terrain', 'hop', 'view', 'build', 'scan', 'walk'] as ModeId[], [] as ModeId[]],
     ['the default list (VIEW in the ring)', null, [] as ModeId[]],
-  ])('%s: the lit VIEW goes back to MAIN in one press; no mode button beside it, HOP HERE in its slot', (_name, order, off) => {
+  ])('%s: a free VIEW from MAIN has RECALL in the button\'s slot, one press from behind you; no mode button beside it, HOP HERE in its own', (_name, order, off) => {
     if (order) setList(order, off)
     switchMode('terrain')
     expect(currentPadMode()).toBe('terrain')
-    expect(pressView()).toBe('view')
+    expect(openFreeView()).toBe('view')
     expect(useViewToggle.getState().fromMain).toBe(true)
-    // VIEW, lit, says it goes back to MAIN.
-    expect(modeButton()).toMatchObject({ mode: 'view', lit: true })
-    expect(String(modeButton().el.props.title)).toContain('Press to go back to MAIN')
+    expect(String(recallButton().props.title)).toContain('behind you')
     // Owner, 2026-12-03: "There is only MAIN and VIEW and every mode folds into these": no mode button, the slot kept.
     expect(otherModeButton()).toBeUndefined()
     // The slot #1092 held is HOP HERE now (press and hold; store/hopHold.ts).
@@ -207,12 +203,13 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     // No TERRAIN button beside them (owner: "there's two terrain buttons... Those can be eliminated").
     expect(pad().some((x) => x.type === 'button' && has(x, 'touchops__second') && has(x, 'is-terrain'))).toBe(false)
     expect(titles().some((t) => t.includes('TERRAIN (BACK)') || t.startsWith('Leave VIEW'))).toBe(false)
-    // One press of the lit VIEW: MAIN, every time.
+    // One press of RECALL: behind you, MAIN going on, every time.
     for (let k = 0; k < 3; k++) {
-      press(modeButton().el)
+      press(recallButton())
+      expect(following()).toBe(true)
       expect(currentPadMode()).toBe('terrain')
       expect(useViewToggle.getState().fromMain).toBe(false)
-      expect(pressView()).toBe('view')
+      expect(openFreeView()).toBe('view')
     }
   })
 
@@ -222,28 +219,26 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
     switchMode('walk')
     switchMode('terrain')
     expect(useTerrain.getState().from).toBe('walk')
-    pressView()
-    press(modeButton().el)
+    openFreeView()
+    press(recallButton())
     expect(currentPadMode()).toBe('terrain')
     expect(useTerrain.getState().from).toBe('walk')
   })
 
-  it('V: from MAIN into VIEW, remembered; in that VIEW back to MAIN, one press each time', () => {
+  it('V: from MAIN into VIEW behind you and back, one press each time; in a free VIEW it is RECALL', () => {
     switchMode('terrain')
     for (let k = 0; k < 3; k++) {
       viewKey(hotkeyMode)
-      expect(currentPadMode()).toBe('view')
-      expect(useViewToggle.getState().fromMain).toBe(true)
+      expect(following()).toBe(true)
       viewKey(hotkeyMode)
+      expect(following()).toBe(false)
       expect(currentPadMode()).toBe('terrain')
-      expect(useViewToggle.getState().fromMain).toBe(false)
     }
-    // A VIEW of the ring's: V goes back to MAIN there too (owner, 2026-12-03: "pressing VIEW again always returns to MAIN").
     switchMode('hop')
     switchMode('view')
     expect(useViewToggle.getState().fromMain).toBe(false)
     viewKey(hotkeyMode)
-    expect(currentPadMode()).toBe('terrain')
+    expect(following()).toBe(true)
     // Where MAIN will not open (the teaching list), V in a VIEW changes nothing.
     switchMode('hop')
     switchMode('view')
@@ -257,17 +252,17 @@ describe('MAIN\'s VIEW button (owner, 2026-12-03: the decluttered layout; store/
   it('no VIEWING A COORD / RETURN TO AVATAR chip in any VIEW (owner, 2026-12-03: "it changes the mode")', () => {
     const bar = (): string => renderToString(createElement(FocusBar))
     switchMode('terrain')
-    pressView()
+    openFreeView()
     expect(currentPadMode()).toBe('view')
     expect(bar()).toBe('')
-    // RECALL off your avatar brings the cursor home still in VIEW: no mode change.
+    // RECALL brings the camera back behind you, the cursor on you.
     S().moveCursor({ axis: 'x', dir: 1 })
     expect(samePosition(S().cursor, S().position)).toBe(false)
     recall()
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
+    expect(bar()).toBe('')
     expect(samePosition(S().cursor, S().position)).toBe(true)
-    // Back to MAIN and into a VIEW of the ring's: no chip there either.
-    press(modeButton().el)
+    // Into a VIEW of the ring's: no chip there either.
     expect(currentPadMode()).toBe('terrain')
     switchMode('hop')
     switchMode('view')
@@ -320,7 +315,7 @@ function dock(): El[] {
 function touchable(): Array<{ id: string; el: El }> {
   const els = currentPadMode() === 'terrain'
     ? dock().filter((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))
-    : pad().filter((x) => x.type === 'button' && (has(x, 'touchops__back') || has(x, 'touchops__walk') || has(x, 'touchops__second')
+    : pad().filter((x) => x.type === 'button' && (has(x, 'touchops__back') || has(x, 'touchops__recall') || has(x, 'touchops__walk') || has(x, 'touchops__second')
       || (has(x, 'touchops__commit') && String(x.key ?? '').startsWith('mode-'))))
   return els.filter((el) => !el.props.disabled).map((el) => ({ id: String(el.key ?? el.props.className), el }))
 }
@@ -342,6 +337,7 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
     useScan.getState().exit()
     S().clearFocus()
     S().cancel()
+    useFollowView.setState({ on: false, outside: false })
     resetModes()
     useModes.setState({ back: null, lastRing: null })
     useTerrain.setState({ from: 'hop' })
@@ -366,7 +362,7 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
     while (queue.length) {
       const path = queue.shift()!
       if (!(await replay(order, off, path))) continue
-      const state = `${currentPadMode()}|${useViewToggle.getState().fromMain}`
+      const state = `${currentPadMode()}|${useViewToggle.getState().fromMain}|${following()}`
       if (seen.has(state)) continue
       seen.add(state)
       if (!found.has(currentPadMode())) found.set(currentPadMode(), path)
@@ -379,10 +375,11 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
   it.each(LISTS)('%s', async (_name, order, off) => {
     if (order) setList(order, off)
     const reached = await explore(order, off, [], 6)
-    // VIEW from MAIN by touch, and no mode button of this PR's past it: BUILD and SCAN are not reached by touch. (WALK,
+    // VIEW from MAIN by touch (a drag, not a press, lets go of you), and no mode button of this PR's past it: BUILD and SCAN are not reached by touch. (WALK,
     // and HOP past it, still come through the older WALK slot of the pad; phase 5 takes that slot out.)
     expect(reached.has('terrain')).toBe(true)
-    expect(reached.has('view')).toBe(true)
+    // VIEW is behind you, on MAIN: no other mode is a press away.
+    expect([...reached.keys()]).toEqual(['terrain'])
     expect(reached.has('build')).toBe(false)
     expect(reached.has('scan')).toBe(false)
     // And from each, back to TERRAIN by touch.
@@ -400,8 +397,9 @@ describe('MAIN by touch alone (owner, 2026-12-03: "There is only MAIN and VIEW")
     expect(dock().some((x) => x.type === 'button' && has(x, 'terraindock__btn--back'))).toBe(false)
     expect(dock().some((x) => has(x, 'terraindock__cell--back'))).toBe(true)
     press(dock().find((x) => x.type === 'button' && has(x, 'terraindock__btn--view'))!)
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
     expect(otherModeButton()).toBeUndefined()
+    openFreeView()
     expect(pad().some((x) => x.type === 'button' && has(x, 'touchops__hop'))).toBe(true)
   })
 

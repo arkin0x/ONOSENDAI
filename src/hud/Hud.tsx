@@ -21,6 +21,7 @@ import { sectorTag, terrainK, xyzToSectorId, type Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { useBuilder } from '../store/useBuilder'
 import { padMode, type PadMode } from '../store/padMode'
+import { useFollowView } from '../store/followView'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
 import { useShards } from '../store/useShards'
@@ -542,7 +543,7 @@ const SHARED_ROWS: Array<[string, string]> = [
   ['Enter (VIEW)', 'hold: HOP HERE, to the cursor; Shift+Enter hops at once'],
   ['N', 'SCAN on / off, in VIEW'],
   ['M', 'menu open / closed'],
-  ['V / Tab', 'VIEW open; again, back to MAIN (elsewhere Tab: previous view)'],
+  ['V / Tab', 'VIEW from behind you; again, back to GO; while the camera is away, behind you (elsewhere Tab: previous view)'],
   ['C', 'canonical view (facing the black sun)'],
   ['0', 'centre the view on the cursor again after a pan'],
   ['P', 'toggle plane'],
@@ -603,7 +604,7 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
       ['Arrow keys', 'move the cursor one cell on screen'],
       ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
       ['Shift + Space', 'HOP HERE at once'],
-      ['X', 'recall cursor and view to your avatar, still in VIEW (region mode: reset the cursor, collapse the region)'],
+      ['X', 'recall: the camera back behind you (region mode: reset the cursor, collapse the region)'],
       ['X (NUDGE open)', 'scale back to 2^0'],
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],
@@ -714,6 +715,27 @@ const VIEW_TOUR_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   hint: 'VIEW is a free look from your head: the cursor moves without lining up a hop. Hold Enter (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Enter hops at once. Space and the fly buttons fly the view forward the way the camera faces, and Shift flies it back; R and F are FAR and NEAR, a cell at a time. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
 }
 
+/** VIEW behind you (store/followView.ts): GO's walking keys, and what leaves you. */
+const BEHIND_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · VIEW',
+  rows: [
+    ['W A S D', 'walk: forward, left, back, right'],
+    ['Shift', 'run (hold)'],
+    ['Space', 'jump'],
+    ['C', 'down, with gravity off; a quick double press switches gravity'],
+    ['Z', 'gravity on / off'],
+    ['Wheel', 'camera nearer or farther'],
+    ['Drag', 'the camera lets go of you; X brings it back'],
+    ['Arrow keys', 'the camera lets go of you and the cursor moves one cell'],
+    ['N', 'SCAN'],
+    ['X', 'stop the walk'],
+    ['1 to 9', 'choose a slot'],
+    ['I', 'inventory'],
+    ['T', 'SAVED: your saved chunks and places'],
+  ],
+  hint: 'VIEW from behind you: the same walk as GO, every step on your chain. Mining, placing, SMASH and SURVEY work in GO. V goes back.',
+}
+
 export function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
@@ -724,9 +746,10 @@ export function Controls(): JSX.Element {
   const mode = padMode(walking, building, viewing, scanning, terrain)
   // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
+  const behind = useFollowView((s) => s.on)
   // Something lined up in VIEW has its own keys, and SCAN's N does nothing there (review of #1379).
   const placing = useShards((s) => s.pending !== null) && pastTour && mode === 'view'
-  const { title, rows: modeRows, hint } = placing ? PLACE_ROWS : mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
+  const { title, rows: modeRows, hint } = behind && terrain ? BEHIND_ROWS : placing ? PLACE_ROWS : mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
   // Past the tour Enter opens the CHAT in MAIN and VIEW alike and Space held is HOP HERE (owner, 2026-12-15: "Enter should
   // be Chat"; the VIEW rows say Space); C is down there (each mode's rows), so the canonical view is C's on the tour only.
   const shared = pastTour
@@ -737,7 +760,7 @@ export function Controls(): JSX.Element {
   const ringRows = mode === 'walk' && walkInRing ? modeRows.map((r): [string, string] => (r[0] === 'X' ? ['X', 'stop the walk'] : r)) : modeRows
   // Past the tour C is down in MAIN, a quick double C switching gravity (owner, 2026-12-15: "C should be down"; the double
   // press was F's from 2026-12-12).
-  const rows = pastTour && mode === 'terrain' ? ringRows.map((r): [string, string] => (r[0] === 'C' ? ['C', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
+  const rows = pastTour && mode === 'terrain' && !behind ? ringRows.map((r): [string, string] => (r[0] === 'C' ? ['C', 'down, with gravity off; a quick double press switches gravity'] : r)) : ringRows
 
   return (
     <section className="panel panel--controls">

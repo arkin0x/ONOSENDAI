@@ -26,7 +26,7 @@ const HOLD_HOP = {
   hintFinger: `Hold ${C.hop.word} until the bar is full.`,
 }
 /** Back to MAIN: the lit VIEW. */
-const TAP_VIEW = { hint: `Click ${C.view.word} (${C.view.key}).`, hintFinger: `Tap ${C.view.word}.` }
+const TAP_VIEW = { hint: `Click ${C.recall.word} (${C.recall.key}), then ${C.view.word} (${C.view.key}).`, hintFinger: `Tap ${C.recall.word}, then ${C.view.word}.` }
 
 export const WELCOME: TutorialStep = {
   id: 'welcome',
@@ -268,8 +268,7 @@ export const TO_COURSE: TutorialStep = {
 export const WALK: TutorialStep = {
   id: 'walk',
   title: 'Walk',
-  caption: `Click ${C.view.word} to walk. Every step you take is a real move.`,
-  captionFinger: `Tap ${C.view.word} to walk. Every step you take is a real move.`,
+  caption: 'Now walk. Every step you take is a real move.',
   ...TAP_VIEW,
   explain: 'Walking, you see through your own eyes, and every step is proved and signed like a hop.',
   scene: { target: 'keep', highlight: VIEW_SLOT },

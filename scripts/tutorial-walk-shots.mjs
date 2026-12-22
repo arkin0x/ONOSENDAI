@@ -116,6 +116,17 @@ function harness(s) {
     await tapAt(at, ms)
     return true
   }
+  /** A card taller than the screen: dragged up with the finger, as a player finds its last button. */
+  const toFoot = async () => {
+    for (let i = 0; finger && i < 6 && !(await seen('.tutorial-card__go'))?.clear; i++) {
+      const x = size.viewport.width / 2, y = size.viewport.height
+      const t = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at === null ? [] : [{ x, y: at, id: 1 }] })
+      await t('touchStart', y * 0.8)
+      for (let k = 1; k <= 8; k++) { await t('touchMove', y * (0.8 - k * 0.075)); await sleep(40) }
+      await t('touchEnd', null)
+      await sleep(700)
+    }
+  }
   const button = (words) => page.locator('button:visible', { hasText: words }).first()
   const until = async (test, ms, every = 250) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(every)) if (await test()) return true; return false }
   /** The next step, on by itself; NEXT where the step is done and waits for it. */
@@ -224,6 +235,12 @@ async function walk(name) {
   }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
 
+  /** Back to first person as the card says: RECALL, which brings the camera behind you, then VIEW. */
+  const ownEyes = async (tag) => {
+    if (await seen('.touchops__recall')) { await tap('.touchops__recall'); await sleep(1200); await shot(`${tag}-behind`); check(/VIEW/.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW') }
+    await tap('.terraindock__btn--viewing')
+  }
+
   const from = Math.max(0, ORDER.indexOf(process.env.FROM ?? 'welcome'))
   const part = async (id, play) => { if (ORDER.indexOf(id) >= from) await play() }
   try {
@@ -259,7 +276,7 @@ async function walk(name) {
     })
     await part('open-terrain', async () => {
       await arrive('open-terrain')
-      await tap('.touchops__commit.is-view, .touchops__recall')
+      await ownEyes('open-terrain')
       await onward('open-terrain')
     })
     await part('survey', async () => {
@@ -275,7 +292,7 @@ async function walk(name) {
         await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
         await sleep(6000)
         // In MAIN already, or asked for it first (MAIN opens by itself on a load).
-        if (await step() === 'open-terrain') await tap('.touchops__commit.is-view, .touchops__recall')
+        if (await step() === 'open-terrain') await ownEyes('open-terrain-reloaded')
         check(await until(async () => await step() === 'mine', 20_000), 'a reload in the middle comes back to the step it was on')
         await sleep(3000)
         await shot('09-mine-reloaded')
@@ -339,7 +356,7 @@ async function walk(name) {
     })
     await part('walk', async () => {
       await arrive('walk')
-      await tap('.touchops__commit.is-view, .touchops__recall')
+      await ownEyes('walk')
       await onward('walk')
     })
     await part('gravity', async () => {
@@ -393,6 +410,8 @@ async function walk(name) {
     const before = await pad()
     await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo('choice')`)
     await arrive('choice', '-again')
+    await toFoot()
+    await shot('19-choice-foot')
     await tap('.tutorial-card__go')
     await arrive('done')
     await tap('.tutorial-card__go')
@@ -436,7 +455,8 @@ const faceBlock = ({ page }, nth = 0, least = 1) => run(page, `
 const faceCourse = ({ page }, which) => run(page, `
   const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'), w = await m('/src/lib/walkLook.ts')
   const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c[arg]), p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position
-  w.faceWalkToward({ x: Number(at.x - p.x), y: Number(at.y - p.y), z: Number(at.z - p.z) })`, which)
+  // The chest's body stands above its cell's middle.
+  w.faceWalkToward({ x: Number(at.x - p.x), y: Number(at.y - p.y) + 0.6, z: Number(at.z - p.z) })`, which)
 
 /** Run the course with the keys a player has (W, Space, Shift; a phone's page hears them too): the look down its line, a jump at each edge. */
 async function runCourse(h, attempt) {

@@ -5,6 +5,7 @@ import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
 import { startLadder } from './store/useLadder'
 import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
+import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
 import { useRevealClass, useRevealState, watchNewcomer } from './newcomer/useNewcomer'
 import { rootVeil } from './newcomer/reveal'
@@ -212,6 +213,8 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
+  useEffect(() => { startSeekTraveller() }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])

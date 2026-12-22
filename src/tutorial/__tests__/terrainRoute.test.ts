@@ -152,8 +152,8 @@ describe('the cards', () => {
     const said = (id: string): string => { const s = stepOf(id); return [s.title, s.caption, s.captionFinger, s.captionDone, s.hint, s.hintFinger, s.explain, s.action?.label].filter(Boolean).join(' ') }
     const mouse = (id: string): string => { const s = stepOf(id); return `${s.caption} ${s.hint}` }
     const finger = (id: string): string => { const s = stepOf(id); return `${s.captionFinger ?? s.caption} ${s.hintFinger ?? s.hint}` }
-    expect(mouse('open-terrain')).toContain('Click VIEW (V)')
-    expect(finger('open-terrain')).toContain('Tap VIEW')
+    expect(mouse('open-terrain')).toContain('Click RECALL (X), then VIEW (V)')
+    expect(finger('open-terrain')).toContain('Tap RECALL, then VIEW')
     // SURVEY and PLACE are thumb buttons: with a mouse there are only their keys.
     expect(mouse('survey')).toContain('Hold G for 5 seconds')
     expect(mouse('survey')).not.toContain('SURVEY')

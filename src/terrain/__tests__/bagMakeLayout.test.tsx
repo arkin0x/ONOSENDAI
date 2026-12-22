@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 
 vi.hoisted(() => {
@@ -237,7 +238,7 @@ beforeAll(async () => {
   useBuilder.setState({ active: false })
   useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false })
   useBagOpen.setState({ tab: 'resources' })
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 

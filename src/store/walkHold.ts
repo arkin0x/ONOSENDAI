@@ -58,7 +58,7 @@ import { walkInputOpen } from './walkInput'
 import { fluidNudge, fluidOn, noteNudge, useFluidWalk } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
 import type { HeldDir } from '../lib/walkKeys'
-import { stickPeriod, stickRuns, stickWalkShare, type Dir8 } from '../lib/walkStick'
+import { STICK_DEAD, stickPeriod, stickRuns, stickWalkShare, type Dir8 } from '../lib/walkStick'
 import { walkNow } from '../lib/stallDt'
 
 export type { HeldDir }
@@ -300,6 +300,16 @@ export function holdStart(source: string, dir: HeldDir): void {
  * With WALK's input closed (store/walkInput.ts) nothing new is held.
  */
 export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir: Dir8 | null): void {
+  pushed.vec = { fwd: vec.fwd, strafe: vec.strafe, mag: vec.mag }
+  pushed.dir = dir
+  steer = 0
+  if (dir && steers()) {
+    // VIEW behind you: sideways turns you (steer), and the walk is the push's forward or back share alone.
+    steer = vec.strafe
+    const mag = Math.abs(vec.fwd)
+    vec = { fwd: vec.fwd, strafe: 0, mag }
+    dir = mag > STICK_DEAD ? { fwd: vec.fwd > 0 ? 1 : -1, strafe: 0 } : null
+  }
   if (!dir) {
     stick.fwd = 0; stick.strafe = 0; stick.mag = 0
     stickRunning = false
@@ -335,6 +345,24 @@ export function stickHold(vec: { fwd: number; strafe: number; mag: number }, dir
   if (timer !== null && due < nextAt) schedule(due - Date.now())
 }
 
+/** The thumb's own push, before anything made of it, so a change of what sideways means is taken up with the thumb still (stickAgain). */
+const pushed: { vec: { fwd: number; strafe: number; mag: number }; dir: Dir8 | null } = { vec: { fwd: 0, strafe: 0, mag: 0 }, dir: null }
+/** The sideways push while it steers, -1 to 1. */
+let steer = 0
+/** Whether the stick's sideways push turns you now, not steps (store/followView.ts, VIEW behind you). */
+let steers: () => boolean = () => false
+export function setStickSteers(f: () => boolean): void {
+  steers = f
+}
+/** How hard the stick steers, -1 (left) to 1 (right). */
+export function stickSteer(): number {
+  return steer
+}
+/** The push as it stands, taken again: what sideways means has changed under a still thumb. */
+export function stickAgain(): void {
+  if (pushed.dir) stickHold(pushed.vec, pushed.dir)
+}
+
 /** `source` let go. With nothing left held, the loop stops. */
 export function holdEnd(source: string): void {
   held.delete(source)
@@ -344,6 +372,7 @@ export function holdEnd(source: string): void {
 /** Let go of every source whose name starts with `prefix` (`key:`, the window lost focus; `pad:`, the pad went away). */
 export function holdEndAll(prefix: string): void {
   for (const source of [...held.keys()]) if (source.startsWith(prefix)) held.delete(source)
+  if (STICK_SOURCE.startsWith(prefix)) { steer = 0; pushed.dir = null }
   if (held.size === 0) stopLoop()
 }
 
@@ -351,6 +380,8 @@ export function holdEndAll(prefix: string): void {
 export function holdReleaseAll(): void {
   held.clear()
   stopLoop()
+  steer = 0
+  pushed.dir = null
   // SHIFT too: no keyup may come for it (a lost focus, Cmd), and the next key down says again whether it is held.
   runKey = false
   stickRunning = false

@@ -37,8 +37,9 @@ import { useWalk } from '../../store/useWalk'
 import { ADVANCE_MS, registerTutorialHome, registerTutorialWatcher, useTutorial } from '../../store/useTutorial'
 import { setTerrainSession, useTerrain } from '../../store/useTerrain'
 import { useScan } from '../../store/useScan'
-import { currentPadMode, enterTerrainMode } from '../../store/padMode'
-import { pressView, useViewToggle } from '../../store/viewToggle'
+import { currentPadMode, enterTerrainMode, recall } from '../../store/padMode'
+import { openFreeView, pressView, useViewToggle } from '../../store/viewToggle'
+import { following, useFollowView } from '../../store/followView'
 import { useStarredChunks } from '../../store/starredChunks'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -58,7 +59,7 @@ import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } fro
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
-import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, FREE_MOUSE } from '../controls'
+import { CONTROLS, HOP_FROM_BEHIND, HOP_FROM_MAIN, KEEP_HOLDING, FREE_MOUSE, OWN_EYES, VIEW_NEXT } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
@@ -106,6 +107,7 @@ beforeEach(async () => {
   useTerrain.setState({ active: false, loading: false })
   if (useScan.getState().active) useScan.getState().exit()
   useViewToggle.setState({ fromMain: false, terrainFrom: null })
+  useFollowView.setState({ on: false, away: false })
   faceWalkToward(null)
   run++
   A = run.toString(16).padStart(64, 'e')
@@ -181,6 +183,12 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(inMain()).toBe(true)
     const from = useTerrain.getState().from
     pressView()
+    await settle(60)
+    // Behind you first: PLACE rests there, and the card says the way back.
+    expect(following()).toBe(true)
+    expect(tut().stepNote).toBe(OWN_EYES)
+    expect(tut().stepHighlight).toBe(CONTROLS.view.at)
+    openFreeView()
     await settle(60)
     expect(inView()).toBe(true)
     expect(useTerrain.getState().active).toBe(false)
@@ -393,6 +401,7 @@ describe('the waits', () => {
     useCyberspace.getState().clearFocus(true)
     expect(tut().done).toBe(false)
     fakeMain(true)
+    await settle(0)
     expect(tut().done).toBe(true)
     await settle(ADVANCE_MS + 40)
     expect(stepId()).toBe('after')
@@ -697,8 +706,32 @@ describe('HOP HERE kept ready on a hop step', () => {
     expect(tut().stepHighlight).toBe(CONTROLS.go.at)
     pressView()
     await settle(20)
+    expect(following()).toBe(true)
+    expect(tut().stepNote).toBe(HOP_FROM_BEHIND)
+    expect(tut().stepHighlight).toBe(null)
+    openFreeView()
+    await settle(20)
     expect(tut().stepNote).toBe(null)
     expect(cursor()).toEqual(digChunk(layout)!.stand)
+  })
+
+  it('the way back to first person: behind you is not there yet, and the card says VIEW', async () => {
+    runHere([{ ...TUTORIAL_SCRIPT.steps.find((s) => s.id === 'walk')!, home: undefined }])
+    await settle(0)
+    expect(tut().stepNote).toBe(null)
+    // RECALL, from the free VIEW the hop left them in.
+    standInView()
+    await settle(0)
+    expect(tut().done).toBe(false)
+    recall()
+    await settle(20)
+    expect(following()).toBe(true)
+    expect(tut().done).toBe(false)
+    expect(tut().stepNote).toBe(VIEW_NEXT)
+    pressView()
+    await settle(20)
+    expect(following()).toBe(false)
+    expect(tut().done).toBe(true)
   })
 
   it('a tap, by finger or by Space, is answered; holding again clears it; a full bar never says it', async () => {

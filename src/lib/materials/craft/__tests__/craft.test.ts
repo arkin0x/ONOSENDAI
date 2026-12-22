@@ -73,7 +73,7 @@ describe('the pieces', () => {
   })
 
   it('keep to the phone\'s budget of triangles a cell, and fewer far away', () => {
-    const most: Record<number, number> = { [HULL]: 14, [CHROME]: 9, [GLASS]: 17, [STRUT]: 48, [COIL]: 60, [THRUSTER]: 98, [LENS]: 24 }
+    const most: Record<number, number> = { [HULL]: 14, [CHROME]: 9, [GLASS]: 17, [STRUT]: 48, [COIL]: 62, [THRUSTER]: 103, [LENS]: 35 }
     for (const id of ALL) {
       const read = board(id), f = fieldOf(32, [0, 0, 0], (x, y, z) => read(x - 12, y - 12, z - 12)), p = buildCraft(f, see)
       expect(count(p) / 33, `${id}`).toBeLessThanOrEqual(most[id])

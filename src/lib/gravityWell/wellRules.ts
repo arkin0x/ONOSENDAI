@@ -358,3 +358,6 @@ export function wellMuteTag(owner: string, lookupId: string): [string, string, s
 export function placementKey(w: Pick<Well, 'owner' | 'plane' | 'cores' | 'placed' | 'at'>): string {
   return `${w.owner}|${positionHex(w.at, w.plane)}|${w.cores}|${w.placed}`
 }
+
+/** A well as the field knows it (wellField.ts AppliedWell key): its placement at its strength. */
+export const wellKey = (w: Pick<Well, 'owner' | 'plane' | 'cores' | 'placed' | 'at' | 'strength'>): string => `${placementKey(w)}|${w.strength}`

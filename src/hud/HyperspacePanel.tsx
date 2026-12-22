@@ -44,7 +44,7 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, mayLeaveRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, markViewedStop, ownHyperspaceView, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
@@ -322,6 +322,13 @@ export async function startRide(): Promise<void> {
       useRideRun.setState({ error: err instanceof Error ? err.message : String(err) })
       return
     }
+  }
+  // A paid ride is kept for where you stand: asked before this one (store/paidRide.ts), once nothing else refuses it.
+  const may = mayLeaveRide()
+  if (may !== true) {
+    if ((await may) !== 'go' || riding || useRideRun.getState().hosaka) return
+    const now = useCyberspace.getState()
+    if (now.proof.status === 'computing' || now.prevEventId !== previousId) return
   }
   const { plane } = useCyberspace.getState()
   riding = true

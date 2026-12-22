@@ -91,6 +91,29 @@ describe('the pull (§8.12.6)', () => {
   })
 })
 
+describe('which wells pull the walker, and how hard: kept from its own step (owner, 2026-12-20)', () => {
+  it('each well its own s x f, adding up to the very pull that moved it', () => {
+    const c = at(2000, 1000, 2000)
+    const f = fieldOf([well('a', at(2012, 1000, 2000), 1, 1), well('b', at(1990, 1000, 2000), 2, 1), well('off', at(2000, 1500, 2000), 1, 1)], c)
+    const b = body(0, 0, 0)
+    wellStep(b, env(f))
+    const G = vec3()
+    f.gravityAt(vec3(0, 0, 0), 0, vec3(), G)
+    expect(f.pulls[0]).toBeGreaterThan(0)
+    expect(f.pulls[1]).toBeGreaterThan(0)
+    expect(f.pulls[2]).toBe(0)
+    // One each way along X.
+    expect(f.pulls[0] - f.pulls[1]).toBeCloseTo(G[0], 9)
+  })
+  it('standing on a core: that core alone', () => {
+    const f = fieldOf([well('a', at(2000, 1000, 2000), 1, 1), well('b', at(2010, 1000, 2000), 2, 1)], at(2000, 1000, 2000))
+    const b = body(0, 1.5, 0)
+    for (let i = 0; i < 600; i++) wellStep(b, env(f))
+    expect(b.onCore).toBe(true)
+    expect(f.keyOf(b.core) === 'a' ? [f.pulls[0] > 0, f.pulls[1]] : [f.pulls[1] > 0, f.pulls[0]]).toEqual([true, 0])
+  })
+})
+
 describe('the ramps (§8.12.6)', () => {
   it('brings a new well in over 2 s and takes one out over 2 s', () => {
     const f = new WellField()

@@ -126,7 +126,7 @@ try {
     await step()
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
-    await press(dialog.getByRole('button', { name: 'LEAVE' }))
+    await press(dialog.getByRole('button', { name: 'FORFEIT' }))
     let gone = await now()
     for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
     say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
@@ -153,7 +153,7 @@ try {
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
     await shot('5-tour')
-    for (const word of ['RESUME', 'LEAVE']) {
+    for (const word of ['RESUME', 'FORFEIT']) {
       const at = await dialog.getByRole('button', { name: word }).boundingBox()
       const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent ?? '', [at.x + at.width / 2, at.y + at.height / 2])
       say(hit === word, `[${name}] on the tour, ${word} is in reach`)

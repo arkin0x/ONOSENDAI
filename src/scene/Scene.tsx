@@ -101,6 +101,8 @@ import { RegionSelectBox } from './RegionSelectBox'
 import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
+import { FollowDots } from './FollowDots'
+import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
@@ -208,12 +210,12 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean; sprites: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
-  const volume = useTerrainVolume(win, axes, idle, false, !dots)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing; nor does it for the dots that follow you (FollowDots), which ask for themselves.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots || DOT_LOOK !== null)
   if (idle && !sprites) return null
   return (
     <>
-      {!idle && dots && <ShaderPointField volume={volume} win={win} />}
+      {!idle && dots && (DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />)}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}

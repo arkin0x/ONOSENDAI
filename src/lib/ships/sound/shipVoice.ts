@@ -39,6 +39,44 @@ export interface ShipVoiceDef {
   railRise: number
   /** How loud the whole voice is, 0 to 1. */
   level: number
+  /**
+   * The ship's own character, past its notes (owner, 2026-12-22: "unique engine noise" for every ship, with the feel of
+   * the first kept: how fast it answers, the weight in the low end, the sense of space). Everything left out is the
+   * first ship's, to the number: its voice is this graph with no flavour at all.
+   */
+  flavor?: ShipVoiceFlavor
+}
+
+export interface ShipVoiceFlavor {
+  /** The engine's two reeds: their wave, how far apart they are tuned (1.007 is the first ship's hair), and how loud. */
+  engineWave?: OscillatorType
+  engineSpread?: number
+  engineLevel?: number
+  /** How open the engine's tone is at rest, Hz (320 is the first ship's). */
+  engineOpen?: number
+  /** An unevenness at idle that the throttle smooths out: how fast it wavers, Hz, and how far, 0 to 1. */
+  wobble?: { hz: number; depth: number }
+  /** The rails' note: how narrow its band is (30 is a thin metal note, under 10 a breath with a pitch: a whistle), how loud, and a second band over it as a multiple. */
+  railQ?: number
+  railLevel?: number
+  whistle?: number
+  /** The air over the hull: how loud, and how much of it spills when the speed is coming down (a sail let go). */
+  airLevel?: number
+  luff?: number
+  /** The side thrusters: their band, Hz, and a flap in them (a cloth's), Hz and 0 to 1. */
+  sideHz?: number
+  sideFlutter?: { hz: number; depth: number }
+  /** The afterburner held: its band at rest and what full burn adds, Hz, how fast it flutters, how loud. */
+  burnTone?: readonly [number, number]
+  burnFlutterHz?: number
+  burnLevel?: number
+  /**
+   * A ship that can run out (the Sailfin, on its Glowcore): how the engine falters, Hz, as two beats that never line
+   * up. Low, it dips and sags a little; empty, it sputters, the whistle gone thin. Left out, the ship never starves.
+   */
+  starve?: { hz: number }
+  /** How the afterburner catches and lets go: the first ship's low boom and falling sigh, or a canvas snapping full and a soft fall. */
+  ignite?: 'boom' | 'snap'
 }
 
 /** What the voice follows, every value already held to its range. */
@@ -54,6 +92,8 @@ export interface VoiceInput {
   /** The slide right (above zero) or left, and up (above zero) or down, -1 to 1. */
   strafe: number
   lift: number
+  /** What it runs on running out: 0 or left out for plenty, 0.5 low, 1 empty. Heard only by a voice with a `starve`. */
+  starve?: number
 }
 
 export interface ShipVoice {
@@ -105,6 +145,9 @@ const clamp = (v: number, lo: number, hi: number): number => (Number.isFinite(v)
 
 /** Build a ship's voice on `ac`, sounding into `dest`. Silent until enter(). */
 export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: AudioNode): ShipVoice {
+  const fl = def.flavor ?? {}
+  const spread = fl.engineSpread ?? 1.007, engLevel = fl.engineLevel ?? 1, railLevel = fl.railLevel ?? 1, airLevel = fl.airLevel ?? 1, luff = fl.luff ?? 0
+  const burnBand = fl.burnTone ?? [500, 1500], burnLevel = fl.burnLevel ?? 0.16
   const nodes = new Set<AudioNode>()
   const sources: AudioScheduledSourceNode[] = []
   const keep = <T extends AudioNode>(n: T): T => { nodes.add(n); return n }
@@ -139,19 +182,28 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   swirlAmp.connect(ringAmp.gain)
 
   // ENGINE: two saws and their fundamental, through the lowpass the throttle opens.
-  const e1 = osc('sawtooth', def.engineHz), e2 = osc('sawtooth', def.engineHz * 1.007), e3 = osc('sine', def.engineHz)
-  const engTone = filter('lowpass', 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
+  const e1 = osc(fl.engineWave ?? 'sawtooth', def.engineHz), e2 = osc(fl.engineWave ?? 'sawtooth', def.engineHz * spread), e3 = osc('sine', def.engineHz)
+  const engTone = filter('lowpass', fl.engineOpen ?? 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
   e1.connect(engTone); e2.connect(engTone); engTone.connect(engOut); engOut.connect(bus); e3.connect(engLow); engLow.connect(bus)
+  // An engine that is not quite even at idle: one slow waver on a reed's pitch and on the engine's level.
+  const wobblePitch = fl.wobble ? gain(0) : null, wobbleAmp = fl.wobble ? gain(0) : null
+  if (fl.wobble && wobblePitch && wobbleAmp) { const w = osc('sine', fl.wobble.hz); w.connect(wobblePitch); wobblePitch.connect(e1.detune); w.connect(wobbleAmp); wobbleAmp.connect(engOut.gain) }
+
+  // STARVING: two square beats that never line up, pulling the engine's level down in dips.
+  const starveAmp = fl.starve ? gain(0) : null
+  if (fl.starve && starveAmp) { const a = osc('square', fl.starve.hz), b = osc('square', fl.starve.hz * 1.37), half = gain(0.5); a.connect(half); b.connect(half); half.connect(starveAmp); starveAmp.connect(engOut.gain) }
 
   // RAILS: air over the hull, and the rails' thin metal note.
   const air = filter('bandpass', 400, 0.8), airOut = gain(0)
-  const rail = filter('bandpass', def.railHz, 30), railOut = gain(0)
+  const rail = filter('bandpass', def.railHz, fl.railQ ?? 30), railOut = gain(0)
   white.connect(air); air.connect(airOut); airOut.connect(bus); white.connect(rail); rail.connect(railOut); railOut.connect(bus)
+  const whistle = fl.whistle ? filter('bandpass', def.railHz * fl.whistle, fl.railQ ?? 30) : null
+  if (whistle) { const half = gain(0.5); white.connect(whistle); whistle.connect(half); half.connect(railOut) }
 
   // AFTERBURNER, held: noise driven into a soft clip, fluttering.
   const burnTone = filter('lowpass', 500, 0.9), burnDrive = gain(2.2), burnGrit = keep(ac.createWaveShaper()), burnOut = gain(0)
   burnGrit.curve = gritCurve()
-  const flutter = osc('sine', 23), flutterAmp = gain(0)
+  const flutter = osc('sine', fl.burnFlutterHz ?? 23), flutterAmp = gain(0)
   white.connect(burnTone); burnTone.connect(burnDrive); burnDrive.connect(burnGrit); burnGrit.connect(burnOut); burnOut.connect(bus)
   flutter.connect(flutterAmp); flutterAmp.connect(burnOut.gain)
 
@@ -162,21 +214,45 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   // STRAIN and THRUSTERS.
   const strainTone = filter('bandpass', 180, 9), strainOut = gain(0), strainPan = pan()
   white.connect(strainTone); strainTone.connect(strainOut); strainOut.connect(strainPan); strainPan.connect(bus)
-  const sideTone = filter('bandpass', 1500, 1.4), sideOut = gain(0), sidePan = pan()
+  const sideTone = filter('bandpass', fl.sideHz ?? 1500, 1.4), sideOut = gain(0), sidePan = pan()
   const bellyTone = filter('bandpass', 760, 1.4), bellyOut = gain(0)
-  white.connect(sideTone); sideTone.connect(sideOut); sideOut.connect(sidePan); sidePan.connect(bus)
+  if (fl.sideFlutter) {
+    // A flap in the side thrusters: the level between them and the bus beats.
+    const flap = gain(1 - fl.sideFlutter.depth / 2), beat = osc('triangle', fl.sideFlutter.hz), depth = gain(fl.sideFlutter.depth / 2)
+    white.connect(sideTone); sideTone.connect(sideOut); sideOut.connect(flap); flap.connect(sidePan); sidePan.connect(bus)
+    beat.connect(depth); depth.connect(flap.gain)
+  } else { white.connect(sideTone); sideTone.connect(sideOut); sideOut.connect(sidePan); sidePan.connect(bus) }
   white.connect(bellyTone); bellyTone.connect(bellyOut); bellyOut.connect(bus)
 
   let started = false, stopped = false, burning = false, live = 0
   const start = (t: number): void => { if (started) return; started = true; for (const s of sources) s.start(t) }
   const set = (p: AudioParam, v: number, t: number, tc: number): void => { p.setTargetAtTime(v, t, tc) }
 
-  /** A sound of a moment, sounded past the seat's fade so getting in and out are heard: its nodes are let go when its source ends. */
+  /**
+   * A sound of a moment, sounded past the seat's fade so getting in and out are heard: its nodes are let go when its
+   * source ends, or at stop() if it is still sounding then (a context put to sleep never ends a source, and nothing of
+   * a voice may outlive it).
+   */
+  const shots = new Set<() => void>()
   const shot = (make: (add: <T extends AudioNode>(n: T) => T) => AudioScheduledSourceNode): void => {
     const mine: AudioNode[] = []
     const add = <T extends AudioNode>(n: T): T => { mine.push(n); live++; return n }
     const last = make(add)
-    last.onended = () => { for (const n of mine) { try { n.disconnect() } catch { /* gone */ } } live -= mine.length }
+    let gone = false
+    const release = (): void => {
+      if (gone) return
+      gone = true
+      shots.delete(cut)
+      for (const n of mine) { try { n.disconnect() } catch { /* gone */ } }
+      live -= mine.length
+    }
+    const cut = (): void => {
+      last.onended = null
+      for (const n of mine) { try { (n as Partial<AudioScheduledSourceNode>).stop?.() } catch { /* never started, or ended */ } }
+      release()
+    }
+    shots.add(cut)
+    last.onended = release
   }
   /** A sine that slides from one note to another and dies away. */
   const sweep = (t: number, from: number, to: number, len: number, peak: number, type: OscillatorType = 'sine'): void => shot((add) => {
@@ -222,16 +298,22 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       set(ringOut.gain, 3 + 7 * drive, t, 0.12)
 
       const engHz = def.engineHz * (1 + (def.engineRise - 1) * drive + 0.5 * b)
-      set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * 1.007, t, 0.07); set(e3.frequency, engHz, t, 0.07)
+      set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * spread, t, 0.07); set(e3.frequency, engHz, t, 0.07)
       set(e2.detune, 34 * strain, t, 0.08)
-      set(engTone.frequency, 320 + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
-      set(engOut.gain, 0.02 + 0.1 * drive + 0.2 * push + 0.05 * b, t, 0.03)
+      set(engTone.frequency, (fl.engineOpen ?? 320) + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
+      const hungry = fl.starve ? clamp(v.starve ?? 0, 0, 1) : 0
+      const engGain = (0.02 + 0.1 * drive + 0.2 * push + 0.05 * b) * engLevel
+      // Starving, the level sits lower so the dips never push it under nothing, and the reeds sag.
+      set(engOut.gain, engGain * (1 - 0.45 * hungry), t, 0.03)
+      if (starveAmp) { set(starveAmp.gain, engGain * (hungry >= 1 ? 0.5 : 0.22 * hungry * 2) , t, 0.05); set(e2.detune, 34 * strain - 70 * hungry, t, 0.08) }
+      if (fl.wobble && wobblePitch && wobbleAmp) { const idle = Math.max(0, 1 - 2.2 * drive) * (1 - b); set(wobblePitch.gain, 26 * fl.wobble.depth * idle, t, 0.1); set(wobbleAmp.gain, 0.012 * fl.wobble.depth * idle * engLevel, t, 0.1) }
       set(engLow.gain, 0.008 + 0.03 * drive, t, 0.06)
 
-      set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, 0.24 * Math.pow(s, 1.3), t, 0.12)
-      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9), t, 0.12)
+      set(air.frequency, 400 + 2600 * s, t, 0.12); set(airOut.gain, (0.24 * Math.pow(s, 1.3) + luff * Math.max(0, s - a)) * airLevel, t, 0.12)
+      set(rail.frequency, def.railHz * (1 + (def.railRise - 1) * s), t, 0.1); set(railOut.gain, 2.4 * Math.pow(s, 0.9) * railLevel * (fl.starve && (v.starve ?? 0) >= 1 ? 0.3 : 1), t, 0.12)
 
-      set(burnTone.frequency, 500 + 1500 * b, t, 0.08); set(burnOut.gain, 0.16 * b, t, 0.06); set(flutterAmp.gain, 0.035 * b, t, 0.06)
+      if (whistle && fl.whistle) set(whistle.frequency, def.railHz * fl.whistle * (1 + (def.railRise - 1) * s), t, 0.1)
+      set(burnTone.frequency, burnBand[0] + burnBand[1] * b, t, 0.08); set(burnOut.gain, burnLevel * b, t, 0.06); set(flutterAmp.gain, 0.035 * b, t, 0.06)
       set(roomOut.gain, 0.025 - 0.008 * b, t, 0.2)
 
       set(strainTone.frequency, 170 + 430 * strain, t, 0.06); set(strainOut.gain, 1.1 * strain, t, 0.05); set(strainPan.pan, -0.8 * turn, t, 0.05)
@@ -242,13 +324,27 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       // The afterburner lights and lets go as sounds of their own, once each.
       if (!burning && b > 0.12) {
         burning = true
-        sweep(t, 150, 38, 0.42, 0.32)
-        breath(t, 320, 3400, 0.3, 0.3, 0.9, 0.008)
-        sweep(t + 0.02, low, high * 2, 0.5, 0.05, 'triangle')
+        if (fl.ignite === 'snap') {
+          // Canvas snapping full: a crack with no pitch, the thud of the cloth taking the load, then the air filling it.
+          breath(t, 5200, 1700, 0.07, 0.5, 0.5, 0.0015)
+          sweep(t + 0.004, 210, 84, 0.13, 0.3)
+          breath(t + 0.05, 700, 2900, 0.42, 0.2, 1.1, 0.06)
+          sweep(t + 0.05, high, high * 1.5, 0.4, 0.04, 'triangle')
+        } else {
+          sweep(t, 150, 38, 0.42, 0.32)
+          breath(t, 320, 3400, 0.3, 0.3, 0.9, 0.008)
+          sweep(t + 0.02, low, high * 2, 0.5, 0.05, 'triangle')
+        }
       } else if (burning && b < 0.05) {
         burning = false
-        sweep(t, 240, 52, 0.7, 0.12)
-        breath(t, 2600, 240, 0.95, 0.16, 0.8, 0.03)
+        if (fl.ignite === 'snap') {
+          // A soft fall: the cloth lets its air go, long and with no weight in it.
+          breath(t, 2400, 500, 1.5, 0.11, 0.6, 0.12)
+          sweep(t + 0.05, high * 1.5, high * 0.75, 0.9, 0.025, 'triangle')
+        } else {
+          sweep(t, 240, 52, 0.7, 0.12)
+          breath(t, 2600, 240, 0.95, 0.16, 0.8, 0.03)
+        }
       }
     },
     enter(when) {
@@ -277,6 +373,8 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       for (const s of sources) { try { if (started) s.stop() } catch { /* never started */ } }
       for (const n of nodes) { try { n.disconnect() } catch { /* gone */ } }
       nodes.clear(); sources.length = 0
+      // Whatever sound of a moment is still going: cut and let go, so nothing of this voice is left.
+      for (const cut of [...shots]) cut()
     },
     nodeCount() { return nodes.size + live },
   }

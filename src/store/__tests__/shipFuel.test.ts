@@ -28,7 +28,7 @@ vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof
 import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { EMPTY_CRAWL, FUEL_LOW, GLOWCORE, TANK, burnRate, fuelLeft } from '../../lib/ships/fuel'
-import { SHIP_KINDS, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
+import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { len } from '../../lib/fluidWalk'
 import { canonicalQuaternion, type ViewAxes } from '../../lib/space'
 import { resetWalkClock } from '../../lib/stallDt'
@@ -37,7 +37,7 @@ import { walkFacing } from '../../lib/walkEye'
 import { walkKeyDown, walkKeysReleased } from '../../hooks/useKeyboard'
 import { tapSlot } from '../../terrain/Hotbar'
 import { useFluidWalk } from '../fluidSwitch'
-import { applyInventory, inventoryRecordFor, inventorySettled, loadedInventory, onInventoryMerged, resetInventorySync, setInventoryDeps, syncedInventory } from '../inventorySync'
+import { applyInventory, inventoryRecordFor, inventorySettled, isDirty, loadedInventory, onInventoryMerged, resetInventorySync, setInventoryDeps, syncedInventory } from '../inventorySync'
 import { REFUEL_REST_MS, SAVE_EVERY_S, TEST_CORES, closingForTest, refuel, resetShipFuelForTest, shipFuel, tankBuilt, useFuelPlate } from '../shipFuel'
 import { useCyberspace } from '../useCyberspace'
 import { enterShip, exitShip, holdBurn, pushSide, setThrottle, shipPageAway, tickShip, useShip } from '../useShip'
@@ -429,5 +429,58 @@ describe('a ship a preview granted', () => {
     expect(useFuelPlate.getState().cores).toBe(TEST_CORES - 1)
     expect(cores()).toBe(2)
     expect([...store.values()].join()).toBe(real)
+  })
+
+  it('refuelled and flown with real Glowcores in the bag: the real count, what is kept and what is owed to the relay stay exactly as they were, after a reload too', async () => {
+    await seated(EMBER, 'granted', 5)
+    const { publishMany } = await import('../../lib/relay')
+    const stored = (): string => [...store.entries()].map(([k, v]) => `${k}=${v}`).sort().join('|')
+    const before = { cores: cores(), fuel: kept(), stored: stored(), owed: isDirty(ME), sent: vi.mocked(publishMany).mock.calls.length }
+    expect(before.cores).toBe(5)
+    // Fly it down, refuel, a fast double tap, fly on, refuel again, get out.
+    setThrottle(3); holdBurn(true); frames(40_000); await settle()
+    expect(shipFuel.gauge).toBeLessThan(1)
+    expect(await refuel(clock)).toBe(true)
+    frame()
+    expect(useFuelPlate.getState().cores).toBe(TEST_CORES - 1)
+    await Promise.all([refuel(clock), refuel(clock)])
+    frames(REFUEL_REST_MS + 40_000); await settle()
+    await refuel(clock)
+    frame(); await settle()
+    holdBurn(false); exitShip(); await settle()
+    const after = (): typeof before => ({ cores: cores(), fuel: kept(), stored: stored(), owed: isDirty(ME), sent: vi.mocked(publishMany).mock.calls.length })
+    expect(after()).toEqual(before)
+    // The page reloaded: the same device, TERRAIN's row as it was kept.
+    load(useTerrain.getState().inventory)
+    await settle()
+    expect(after()).toEqual(before)
+  })
+})
+
+describe('a Sailfin that is really yours', () => {
+  const fuelOf = (): number => fuelLeft(inventoryRecordFor(ME), SAILFIN.id)
+  it('each tap takes exactly one of your Glowcores, a fast double tap one, a tap with no room none, and a reload changes nothing', async () => {
+    await seated(SAILFIN, 'made', 4)
+    // An empty tank, so there is room for two.
+    await applyInventory(ME, (r) => ({ add: {}, spend: { [`fuel_${SAILFIN.id}`]: fuelLeft(r, SAILFIN.id) }, compiler: false }))
+    frame()
+    expect([cores(), fuelOf()]).toEqual([4, 0])
+    // A fast double tap: one press.
+    expect(await Promise.all([refuel(clock), refuel(clock)])).toEqual([true, false])
+    frame()
+    expect(await refuel(clock)).toBe(false)
+    expect([cores(), fuelOf()]).toEqual([3, TANK])
+    frames(REFUEL_REST_MS)
+    expect(await refuel(clock)).toBe(true)
+    expect([cores(), fuelOf()]).toEqual([2, 2 * TANK])
+    // It holds two: a third finds no room, and costs nothing.
+    frames(REFUEL_REST_MS)
+    expect(await Promise.all([refuel(clock), refuel(clock)])).toEqual([false, false])
+    expect([cores(), fuelOf()]).toEqual([2, 2 * TANK])
+    exitShip(); await settle()
+    // The page reloaded: the same device, TERRAIN's row as it was kept.
+    load(useTerrain.getState().inventory)
+    await settle()
+    expect([cores(), fuelOf()]).toEqual([2, 2 * TANK])
   })
 })

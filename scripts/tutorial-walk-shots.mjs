@@ -215,6 +215,18 @@ async function menuOpen(name) {
     check(!!await seen('.tv__off'), `${w} city: TV opens from the menu`)
     await page.evaluate(() => document.querySelector('.tv__off')?.click()); await sleep(4000)
     { const now = await look(); check(now.title === 'The Cyber City', `${w} city: and the card is back after it ${JSON.stringify(now)}`) }
+    // From one step to the next as a player goes, the menu never shut in between: the next card's words show.
+    const words = async (label) => { const ok = await page.evaluate((label) => { const b = [...document.querySelectorAll('.demo button, .tutorial-modal button, .tutorial-card button')].find((e) => e.textContent.includes(label) || e.getAttribute('aria-label') === label); b?.click(); return !!b }, label); check(ok, `${w}: ${label} is there to press`); await sleep(2500) }
+    for (const [from, ...presses] of [['agents', 'SKIP', 'JOIN THE COMMUNITY'], ['agents', 'SKIP', 'BUILD SOMETHING'], ['friend', 'SKIP', 'JOIN THE COMMUNITY'], ['inventory', 'BACK'], ['earth-board', 'BACK']]) {
+      await setMenu(false)
+      await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, from); await sleep(3000)
+      if (!(await look()).menu) { const at = await seen('.hamburger-menu'); if (at) await tapAt(at); await sleep(1500) }
+      const was = await look()
+      for (const p of presses) await words(p)
+      const now = await look()
+      check(!!was.menu && !!now.card && now.title !== was.title && !now.menu && !now.folded, `${w} ${from} > ${presses.join(' > ')}: the next card's words show, the menu shut ${JSON.stringify([was.title, now])}`)
+      await shot(`onward-${w}-${from}-${presses.at(-1).split(' ')[0].toLowerCase()}`)
+    }
   }
   check(h.sent() === 0, 'nothing was sent to a relay (but the count of TV viewers)')
   await h.ctx.close()

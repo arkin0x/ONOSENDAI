@@ -175,7 +175,8 @@ export function TutorialCoach(): JSX.Element | null {
   // Top, or the foot while the top would cover the menu panel the step points at (below).
   const [placed, setSpot] = useState<CoachSpot>(AT_TOP)
   // Over an upright phone's open menu (above): at the foot on a step about the menu, else folded at the top.
-  const overMenu = useMenuUnderCard() && shown && !modal
+  const underCard = useMenuUnderCard()
+  const overMenu = underCard && shown && !modal
   const atFoot = overMenu && pointsIntoMenu(step)
   const [footBottom, setFootBottom] = useState(COACH_GAP)
   const spot: CoachSpot = !overMenu ? placed : atFoot ? { side: 'bottom', bottom: footBottom } : AT_TOP
@@ -208,6 +209,16 @@ export function TutorialCoach(): JSX.Element | null {
     window.addEventListener('resize', resized)
     return () => { ro?.disconnect(); window.removeEventListener('resize', resized); root.style.removeProperty('--menu-foot'); root.style.removeProperty('--menu-top') }
   }, [overMenu, atFoot, folded])
+  // A menu still open from a step about it, or from under a modal card (Your AI, then a route picked), shuts as the next
+  // card comes: folded over a menu the player did not open there, its words would never be seen. One the player opens
+  // on a step stays open if that step moves on by itself.
+  const leftOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (!underCard) { leftOpen.current = false; return }
+    if (!shown) return
+    if (modal || atFoot) { leftOpen.current = true; return }
+    if (leftOpen.current) { leftOpen.current = false; setMenuOpen(false) }
+  }, [underCard, shown, modal, atFoot])
   // The welcome is a modal like any other: Escape answers it (FIND IT), the
   // pad steps aside while it is up (useModalUp), and its button has the
   // focus, so Space presses it rather than committing a first move behind it.
@@ -360,8 +371,9 @@ export function TutorialCoach(): JSX.Element | null {
   }
 
   if (folded) {
-    // Over the menu the words have no room: the menu shuts for them.
+    // Over the menu the words have no room: the menu shuts for them, and for the next step's.
     const unfold = (): void => { t.setMinimized(false); if (overMenu && !atFoot) setMenuOpen(false) }
+    const onward = (): void => { if (overMenu && !minimized) setMenuOpen(false); t.next() }
     return (
       <div className={`demo demo--min tutorial${spotClass}`} style={spotStyle} ref={ref} role="region" aria-label="Tutorial">
         <button className="demo__bar" onClick={unfold} title="Show the caption">
@@ -369,7 +381,7 @@ export function TutorialCoach(): JSX.Element | null {
           <span className="demo__bartitle">{title}</span>
           <ChevronDown size={14} aria-hidden />
         </button>
-        <button className="demo__icon" onClick={t.next} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
+        <button className="demo__icon" onClick={onward} disabled={held} aria-label={(last || (step.branch && !step.then)) ? 'Finish' : waiting ? 'Skip this step' : 'Next'}><ChevronRight size={14} /></button>
       </div>
     )
   }

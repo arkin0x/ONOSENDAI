@@ -3,7 +3,8 @@
  *
  * - the card folds while the menu is open and unfolds as it shuts, unless the player folded it;
  * - on a step about the menu it stays open, at the foot;
- * - its folded bar pressed over the menu shuts the menu and shows the words;
+ * - its folded bar pressed over the menu shuts the menu and shows the words, and NEXT on it the next step's;
+ * - a menu a step left open shuts as the next card comes; one the player opened stays while steps move on by themselves;
  * - on a wide or sideways screen nothing changes.
  * Where the boxes really stand is measured by scripts/tutorial-walk-shots.mjs MENU=1. No network.
  */
@@ -119,6 +120,43 @@ describe('the card over the menu of an upright phone', () => {
     expect(folded(card)).toBe(false)
   })
 
+  it('NEXT on the folded bar shuts the menu for the words of the next step', async () => {
+    const real = useTutorial.getState().next
+    useTutorial.setState({ next: () => at('run') })
+    try {
+      at('gravity')
+      card = await mount(<App />)
+      await menu(true)
+      const next = card.all().find((h) => h.type === 'button' && cls(h) === 'demo__icon')!
+      ;(next.props.onClick as () => void)()
+      await settled()
+      expect([useMenuIsOpen.getState().open, folded(card)]).toEqual([false, false])
+    } finally { useTutorial.setState({ next: real }) }
+  })
+
+  it.each([
+    ['agents', 'choice', 'straylight'], ['agents', 'choice', 'build-place'], ['friend', 'choice', 'straylight'],
+    ['inventory', 'take'], ['earth-board', 'earth-pick'],
+  ])('a menu left open by %s is shut by the time the next card shows (%s %s)', async (...ids) => {
+    at(ids[0])
+    card = await mount(<App />)
+    await menu(true)
+    for (const id of ids.slice(1)) { at(id); await settled() }
+    expect([useMenuIsOpen.getState().open, folded(card), vars.size]).toEqual([false, false, 0])
+    // Opened by the player there, it folds the card as on any step.
+    await menu(true)
+    expect([useMenuIsOpen.getState().open, folded(card)]).toEqual([true, true])
+  })
+
+  it('a menu the player opened stays open as a step moves on by itself', async () => {
+    at('survey')
+    card = await mount(<App />)
+    await menu(true)
+    at('mine')
+    await settled()
+    expect([useMenuIsOpen.getState().open, folded(card)]).toEqual([true, true])
+  })
+
   it('a card the player folded stays folded as the menu shuts', async () => {
     at('city')
     useTutorial.setState({ minimized: true })
@@ -142,5 +180,8 @@ describe('the card over the menu of an upright phone', () => {
     card = await mount(<App />)
     await menu(true)
     expect([folded(card), atFoot(card)]).toEqual([false, false])
+    // And a menu there is not shut from under the player.
+    for (const id of ['agents', 'choice', 'straylight']) { at(id); await settled() }
+    expect(useMenuIsOpen.getState().open).toBe(true)
   })
 })

@@ -57,6 +57,8 @@ jobs:
           pattern: part-*
           path: parts
           merge-multiple: true
+      - run: rm -f parts/shard-3.json # Scratch: as if GitHub did not list it yet
+        if: ${{ !cancelled() }}
       - if: ${{ !cancelled() }}
         id: summary
         run: node .github/suite/summary.mjs parts $SHARDS
@@ -104,6 +106,8 @@ jobs:
           pattern: part-*
           path: parts
           merge-multiple: true
+      - run: rm -f parts/shard-3.json # Scratch: as if GitHub did not list it yet
+        if: ${{ !cancelled() }}
       - if: ${{ !cancelled() }}
         id: summary
         run: node .github/suite/summary.mjs parts $SHARDS

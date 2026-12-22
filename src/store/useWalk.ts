@@ -1034,9 +1034,13 @@ const OPENING_LOOK_MS = 100
  * THE RULE: nobody is moved before their first press. Gravity stays on, and you stay where you are, whatever is under
  * you: a floor right under the feet holds you, a floor lower down does not make you fall (your own things load before
  * other people's, so the floor you stood on may still be on its way), and over nothing gravity does not switch itself
- * off. The one exception: a gravity well at its full strength takes you, where its own pull is stronger than what is
- * left of the world's (store/walkFluid.ts wellFrame). One still easing in does not, whenever it arrives, nor its outer
- * edge: the world's own gravity would have you there, past the well or through a floor still to load.
+ * off. Two exceptions:
+ *
+ * - a gravity well at its full strength takes you, where its own pull is stronger than what is left of the world's
+ *   (store/walkFluid.ts wellFrame). One still easing in does not, whenever it arrives, nor its outer edge: the world's
+ *   own gravity would have you there, past the well or through a floor still to load;
+ * - a moving object carries you, as it always has, when you are on it as WALK opens or it comes to touch you (the ride,
+ *   below): a lift would leave without you (ruling of 2026-12-22).
  *
  * Your first press starts the walk as it always was. Only "nothing below, gravity goes off" waits a little longer, when
  * the wells here are not read yet or one that reaches you is easing in (waitsForWells).

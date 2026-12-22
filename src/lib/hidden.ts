@@ -810,15 +810,25 @@ export function keptChestTags(previous: Pick<NostrEvent, 'tags'>, lockPubkey: st
  *
  * `previous` is the version this one replaces (an edit, a move, a reseal, a
  * conversion): every tag of it this client does not write itself comes along
- * unchanged (keptChestTags). Every caller that signs a standing chest or door
- * again MUST pass it; without it, a tag a newer client wrote is lost for good.
+ * unchanged (keptChestTags), and so does what a newer client put in the tags
+ * it does write: values after the known ones, and text longer than is read
+ * here. A lock's own go when the lock does. Every caller that signs a standing
+ * chest or door again MUST pass it; without it, a tag a newer client wrote is lost for good.
  */
 export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number, previous?: Pick<NostrEvent, 'tags'>): EventTemplate {
+  const before = previous?.tags ?? []
+  const was = (name: string): string[] => before.find((t) => Array.isArray(t) && t[0] === name) ?? []
+  // Text nobody changed goes out as it was written: what is read here is trimmed and capped, and a newer client's may be longer.
+  const text = (name: string, now: string): string => (was(name).length > 1 && capped(before, name, MAX_ITEM_NAME) === now ? was(name)[1] : now)
+  // Values after the ones this client knows come along too. Those of `lock` and `requires` are about that lock, and go with it.
+  const sameLock = was('lock')[1] === chest.lockPubkey
+  const lockMore = sameLock ? was('lock').slice(3) : []
+  const requiresMore = sameLock ? was('requires').slice(2) : []
   return {
     kind: CHEST_KIND,
     created_at: createdAt,
     content: chest.payload,
-    tags: [['C', positionHex(at, plane)], ['title', chest.name.slice(0, MAX_ITEM_NAME)], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), ...(previous ? keptChestTags(previous, chest.lockPubkey) : []), [...PROTECTED_TAG]],
+    tags: [['C', positionHex(at, plane), ...was('C').slice(2)], ['title', text('title', chest.name.slice(0, MAX_ITEM_NAME)), ...was('title').slice(2)], ['lock', chest.lockPubkey, chest.senderPubkey, ...lockMore], ['requires', text('requires', chest.requires), ...requiresMore], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door), ...was('door').slice(2)]] : []), ...(previous ? keptChestTags(previous, chest.lockPubkey) : []), [...PROTECTED_TAG]],
   }
 }
 

@@ -33,7 +33,7 @@ vi.mock('../../lib/relay', () => ({
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
 import { forgeKey } from '../../lib/chests'
 import { HIDDEN_KIND, OBJECT_KIND, chestItemOf } from '../../lib/hidden'
-import { forgetSealedLooks } from '../../lib/looks'
+import { drawnLookPayload, forgetSealedLooks, lookOf } from '../../lib/looks'
 import { forgetReferences } from '../../lib/references'
 import { sealedLookAddresses, sealedLookPayload } from '../../lib/sealedLooks'
 import { publishMany } from '../../lib/relay'
@@ -108,6 +108,35 @@ describe('a sealed look through MOVE, BROADCAST and DELETE', () => {
     expect(kinds.indexOf(OBJECT_KIND)).toBeGreaterThanOrEqual(0)
     expect(kinds.indexOf(HIDDEN_KIND)).toBeGreaterThan(kinds.indexOf(OBJECT_KIND))
     expect(sent().find((e) => e.kind === OBJECT_KIND)?.id).toBe(object.id)
+  })
+
+  it('a sealed look already drawn here moves to another bag though no relay answers for it, sealed again for that one', async () => {
+    useCyberspace.setState({ live: true })
+    const big = model('Monument', 1400)
+    useWorkshop.setState({ shards: [big] })
+    start()
+    S().setDeployLook({ from: 'mine', shardId: big.id })
+    await hide()
+    expect(S().deployError).toBeNull()
+    const first = chestRow()
+    const [address] = sealedLookAddresses(first.chest!.look, first.inner.pubkey)
+    lookOf({ type: 'chest', event: first.inner, bagKeyHex: first.keyHex })
+    for (let i = 0; i < 100 && !drawnLookPayload(address, first.keyHex); i++) await new Promise((r) => setTimeout(r, 20))
+    expect(drawnLookPayload(address, first.keyHex)).not.toBeNull()
+    S().startMoveChest(first.eventId)
+    expect(S().pending).toMatchObject({ look: { from: 'model' } })
+    // The relays forget it, and so does everything here but the drawing.
+    for (let i = relay.length - 1; i >= 0; i--) if (relay[i].kind === OBJECT_KIND) relay.splice(i, 1)
+    forgetReferences()
+    const far = { ...CURSOR, x: CURSOR.x + (1n << 30n) }
+    useCyberspace.setState({ position: far, anchor: far, cursor: far })
+    await hide()
+    expect(S().deployError).toBeNull()
+    const moved = chestRow()
+    expect(moved.eventId).not.toBe(first.eventId)
+    const [next] = sealedLookAddresses(moved.chest!.look, first.inner.pubkey)
+    expect(next).toBeDefined()
+    expect(next).not.toBe(address)
   })
 
   it('DELETE takes down a LIVE chest’s sealed look once its bag no longer names it', async () => {

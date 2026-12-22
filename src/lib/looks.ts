@@ -595,6 +595,17 @@ export function lookTagsOf(tags: readonly unknown[] | undefined, author: string 
   return { closed: read(closed), open: read(open), ...(pending ? { pending } : {}) }
 }
 
+/** The payload of a sealed look already opened here, or null: what a MOVE seals again when no relay answers for it. Asks nothing of anyone. */
+export function drawnLookPayload(address: string, keyHex: string): { payload: string } | null {
+  const held = sealedLooks.get(`${address}|${keyHex}`)
+  return held?.state === 'ready' ? { payload: JSON.stringify(toPayload(held.model)) } : null
+}
+
+/** A `look` tag of a kind this client does not read: neither closed nor open (§3.6). A newer client's, so it is never dropped, and never read as geometry. */
+export function isUnreadLook(t: readonly unknown[]): boolean {
+  return t[0] === LOOK_TAG && t.length !== 2 && !(t.length === 3 && t[2] === 'open')
+}
+
 /** What lookOf reads: a chest, and its event's tags (and signer, and signature) when known, and the key of the bag that holds it, which opens a sealed look. */
 export interface LookSubject {
   type: string

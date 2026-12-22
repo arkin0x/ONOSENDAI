@@ -54,8 +54,12 @@ export function leverFit(n: number, room: number): LeverFit {
   return { burnY: mix(FULL.burnY, SHORT.burnY), topY: mix(FULL.topY, SHORT.topY), foot: mix(FULL.foot, SHORT.foot), gap: mix(FULL.gap, SHORT.gap) }
 }
 
-/** The chips at the top left that the lever must not lie on: the status row and the notices under it. */
-const CHIPS = '.statusrow, .hudnotice, .hudnotices__more'
+/**
+ * The chips at the top left that the lever must not lie on: the status row, and the notice line's first row (its one
+ * notice and the "+N" beside it). Not the opened "+N" list: that is a panel laid over what is under the line so that
+ * nothing moves as it opens (hud/NoticeLine.tsx), and the lever does not move for it either.
+ */
+const CHIPS = '.statusrow, .hudnotices__first'
 
 /** How much height the lever has under the lowest chip over it, or Infinity when no chip is over it or the window is tall. */
 function roomUnderChips(el: HTMLElement): number {

@@ -82,7 +82,7 @@ for (const screen of SCREENS) {
     const box = (e) => { const r = e.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), right: Math.round(r.right), bottom: Math.round(r.bottom) } }
     const t = document.querySelector('.ship-throttle'); if (!t) return null
     const me = box(t)
-    const over = [...document.querySelectorAll('.statusrow, .hudnotice, .hudnotices__more')].map(box).filter((r) => r.right > r.left && r.bottom > r.top && r.right > me.left + 14 && r.left < me.right - 14 && r.top < me.bottom)
+    const over = [...document.querySelectorAll('.statusrow, .hudnotices__first')].map(box).filter((r) => r.right > r.left && r.bottom > r.top && r.right > me.left + 14 && r.left < me.right - 14 && r.top < me.bottom)
     const handle = document.querySelector('.ship-throttle__handle')
     return { throttle: me, chips: over, lowest: over.length ? Math.max(...over.map((r) => r.bottom)) : null, handle: handle ? { w: Math.round(handle.getBoundingClientRect().width), h: Math.round(handle.getBoundingClientRect().height) } : null }
   })
@@ -98,6 +98,14 @@ for (const screen of SCREENS) {
     check(name, `${n} chips: the lever stands under the lowest chip, or is as short as it gets`, gap === null || gap >= 3 || high <= 119, `${gap} px, ${high} px high`)
     if (gap !== null && gap < 3) console.log(`[${name}] ${n} chips: NOT THE ROOM: the lever at its shortest still lies ${-gap} px on the lowest chip`)
   }
+  // The "+1" list opened (three chips are up): a panel laid over what is under it, and the lever does not move for it.
+  const before = await where()
+  await page.locator('.hudnotices__more').tap(); await page.waitForTimeout(1500)
+  const open = await page.evaluate(() => !!document.querySelector('.hudnotices__rest'))
+  const after = await where()
+  await page.screenshot({ path: `${OUT}/t-list-open-${name}.png`, timeout: 90000 })
+  check(name, 'the "+1" list opens', open)
+  check(name, 'with the list open the lever is exactly where it was', !!before && !!after && before.throttle.top === after.throttle.top && before.throttle.bottom === after.throttle.bottom, `${before?.throttle.top} to ${after?.throttle.top}`)
   await page.close(); await ctx.close()
 }
 await browser.close()

@@ -2,7 +2,8 @@
  * makeBlocksClient.ts - a client of its own for the blocks worker
  * (workers/blocks.worker.ts): a chunk's ground, mesh or light.
  *
- * Each client starts its own worker the first time it is asked, and lets it
+ * Each client starts its own worker the first time it is asked (more of them
+ * for one that may, workersFor), and lets them
  * go on release(), so one owner's release never cancels another's jobs.
  * TERRAIN's field uses the one in lib/terrain/blocksClient.ts; Cyberspace
  * TV's terrain (store/useTvTerrain.ts) has its own, let go when TV ends.
@@ -33,8 +34,21 @@ export interface BlocksClient {
   release: (why: string) => void
 }
 
-export function makeBlocksClient(): BlocksClient {
-  let worker: Worker | null = null
+/**
+ * How many workers a field's client may run: a flight over land asks for more than one can make (a chunk's ground, mesh
+ * and light are about 65 ms of work on a computer, two or three times that on a phone), and a phone has cores to spare.
+ * The work is the same, only sooner done.
+ */
+export function workersFor(cores: number = typeof navigator === 'undefined' ? 1 : navigator.hardwareConcurrency || 2): number {
+  return cores >= 8 ? 3 : cores >= 4 ? 2 : 1
+}
+
+/** How many workers TERRAIN's field may run (lib/terrain/blocksClient.ts). */
+export const FIELD_WORKERS = workersFor()
+
+/** `most`: at most this many workers, each started only when all there are busy. */
+export function makeBlocksClient(most = 1): BlocksClient {
+  const workers = new Map<Worker, number>()
   let broken = false
   let nextId = 1
   const waiting = new Map<number, { resolve: (a: BlocksAnswer) => void; req: BlocksRequest }>()
@@ -43,7 +57,10 @@ export function makeBlocksClient(): BlocksClient {
 
   const getWorker = (): Worker | null => {
     if (broken || typeof Worker === 'undefined') return null
-    if (worker) return worker
+    // The least busy; another is started only when none is idle.
+    let least: Worker | null = null
+    for (const [w, jobs] of workers) if (!least || jobs < workers.get(least)!) least = w
+    if (least && (workers.get(least) === 0 || workers.size >= most)) return least
     try {
       const w = new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module' })
       w.onmessage = (event: MessageEvent<BlocksAnswer>) => {
@@ -51,6 +68,7 @@ export function makeBlocksClient(): BlocksClient {
         if (event.data.type !== 'error') { const w2 = (blocksWork[event.data.type] ??= { jobs: 0, ms: 0 }); w2.jobs++; w2.ms += event.data.ms }
         if (!job) return
         waiting.delete(event.data.id)
+        workers.set(w, (workers.get(w) ?? 1) - 1)
         job.resolve(event.data)
       }
       // A worker that fails gives every job back to the page, and the page does the rest itself. A mesh or light job
@@ -58,8 +76,8 @@ export function makeBlocksClient(): BlocksClient {
       // asks again, on the page this time.
       w.onerror = () => {
         broken = true
-        if (worker === w) worker = null
-        w.terminate()
+        for (const o of workers.keys()) o.terminate()
+        workers.clear()
         const jobs = [...waiting.values()]
         waiting.clear()
         for (const job of jobs) {
@@ -67,9 +85,11 @@ export function makeBlocksClient(): BlocksClient {
           else job.resolve({ type: 'error', id: job.req.id, message: 'the blocks worker failed' })
         }
       }
-      worker = w
+      workers.set(w, 0)
       return w
     } catch {
+      // One more that will not start: the ones there go on.
+      if (least) return least
       broken = true
       return null
     }
@@ -80,6 +100,7 @@ export function makeBlocksClient(): BlocksClient {
     if (!w) return inline(req)
     return new Promise((resolve) => {
       waiting.set(req.id, { resolve, req })
+      workers.set(w, (workers.get(w) ?? 0) + 1)
       w.postMessage(req, transfer)
     })
   }
@@ -117,10 +138,9 @@ export function makeBlocksClient(): BlocksClient {
       return a.light
     },
     release(why) {
-      const w = worker
-      worker = null
-      if (!w) return
-      w.terminate()
+      if (!workers.size) return
+      for (const w of workers.keys()) w.terminate()
+      workers.clear()
       const jobs = [...waiting.values()]
       waiting.clear()
       for (const job of jobs) job.resolve({ type: 'error', id: job.req.id, message: why })

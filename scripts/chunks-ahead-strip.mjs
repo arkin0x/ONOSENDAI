@@ -19,7 +19,6 @@ const OUT = process.argv[3] ?? 'chunks-ahead-strip'
 const ONLY = (process.env.ONLY ?? '22,64').split(',')
 const SLOW = Number(process.env.SLOW ?? 3)
 const RATIO = Number(process.env.RATIO ?? 1.5)
-/** The size the frames are drawn at between pictures: small, for time. */
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const STEP = 1000 / 30
@@ -44,25 +43,27 @@ async function open(browser) {
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.clock.install({ time: new Date('2026-12-22T00:00:00Z') })
   await page.addInitScript(([pk, ns]) => {
+    // As a phone of today says.
+    Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
     const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0 })
     const P = WebGL2RenderingContext.prototype
     for (const [name, at] of [['drawElements', 1], ['drawElementsInstanced', 1], ['drawArrays', 2]]) {
       const was = P[name]
-      P[name] = function (...a) { n.draws++; if (a[0] === 4) n.tris += (a[at] / 3) * (name === 'drawElementsInstanced' ? a[4] : 1); return was.apply(this, a) }
+      P[name] = function (...a) { n.draws++; if (a[0] === 4) n.tris += ((a[at] || 0) / 3) * (name === 'drawElementsInstanced' ? a[4] || 0 : 1); return was.apply(this, a) }
     }
   }, [pk, ns])
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
   await page.route(/\/src\/lib\/terrain\/makeBlocksClient\.ts/, async (route) => {
     const res = await route.fetch(), was = await res.text()
-    const body = was.replace('job.resolve(event.data);', '__hold(event.data.type, () => job.resolve(event.data));').replace(/job\.resolve\(event\.data\)\n/, '__hold(event.data.type, () => job.resolve(event.data))\n')
+    const body = was.replace('job.resolve(event.data);', '__hold(w, event.data.type, () => job.resolve(event.data));').replace(/job\.resolve\(event\.data\)\n/, '__hold(w, event.data.type, () => job.resolve(event.data))\n')
     if (body === was) { bad++; console.log('PROBLEM the worker is not held back') }
     await route.fulfill({ response: res, body: `${body}
-      let __free = 0;
-      function __hold(type, done) {
+      const __at = new Map();
+      function __hold(w, type, done) {
         const c = ({ generate: 32, mesh: 23, light: 9.3, fine: 4 })[type] ?? 0, now = performance.now(), ms = c * ${SLOW};
         if (window.__n) { window.__n.work[type] = (window.__n.work[type] ?? 0) + 1; window.__n.workMs += ms }
-        __free = Math.max(now, __free) + ms; setTimeout(done, __free - now);
+        const at = Math.max(now, __at.get(w) ?? 0) + ms; __at.set(w, at); if (window.__n) window.__n.workers = __at.size; setTimeout(done, at - now);
       }` })
   })
   await page.goto(`${URL}?ship=1&far=8`)

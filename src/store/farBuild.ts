@@ -18,6 +18,7 @@
  */
 
 import { CELLS, parseChunkKey } from '../lib/terrain/coords'
+import { FIELD_WORKERS } from '../lib/terrain/makeBlocksClient'
 import { fineAsync, generateChunk, generateChunkLoose } from '../lib/terrain/blocksClient'
 import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
 import { applyLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
@@ -39,7 +40,11 @@ export const KEEP_GROUND_RANK = 10
 
 let queue: FarWant[] = []
 let field: Field | null = null
-let running = false
+let running = 0
+/** Those being made now: a new list naming one never makes it twice. */
+const making = new Set<string>()
+/** How many are made at once: one, or two where the field has three workers, so one is always left for what is near. */
+const AT_ONCE = Math.max(1, FIELD_WORKERS - 1)
 
 const groundAt = async (key: string, r: BaseGround, keep = false): Promise<Uint8Array | null> => {
   if (r === OPEN_GROUND) return new Uint8Array(CELLS)
@@ -79,8 +84,8 @@ export async function farBlocks(s: Field, key: string, keep = false): Promise<Ui
 const hidden = (): boolean => typeof document !== 'undefined' && document.hidden
 
 async function pump(): Promise<void> {
-  if (running) return
-  running = true
+  if (running >= AT_ONCE) return
+  running++
   try {
     while (queue.length && field) {
       if (hidden()) break
@@ -88,27 +93,30 @@ async function pump(): Promise<void> {
       const { key, rank, fine } = queue.shift() as FarWant
       farBuildStats.waiting = queue.length
       const had = farLods.get(key)
-      if (had && !(fine && !had.fine)) continue
-      const t0 = performance.now()
-      const blocks = await farBlocks(s, key, rank !== undefined && rank <= KEEP_GROUND_RANK).catch(() => null)
-      if (field !== s) continue
-      if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
-      const lod = lodOf(blocks)
-      // A copy the field made meanwhile is the exact one: kept.
-      if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1)
-      if (fine && !farLods.get(key)?.fine) {
-        const q = await fineAsync(blocks).catch(() => null)
+      if (making.has(key) || (had && !(fine && !had.fine))) continue
+      making.add(key)
+      try {
+        const t0 = performance.now()
+        const blocks = await farBlocks(s, key, rank !== undefined && rank <= KEEP_GROUND_RANK).catch(() => null)
         if (field !== s) continue
-        const at = farLods.get(key)
-        if (q && at && !at.fine) farLods.noteFine(key, q, at.version)
-      }
-      const ms = performance.now() - t0
-      farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms
-      // The page breathes between chunks: a frame, a tap, the field's own work.
-      await new Promise((r) => setTimeout(r, 0))
+        if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
+        const lod = lodOf(blocks)
+        // A copy the field made meanwhile is the exact one: kept.
+        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1)
+        if (fine && !farLods.get(key)?.fine) {
+          const q = await fineAsync(blocks).catch(() => null)
+          if (field !== s) continue
+          const at = farLods.get(key)
+          if (q && at && !at.fine) farLods.noteFine(key, q, at.version)
+        }
+        const ms = performance.now() - t0
+        farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms
+        // The page breathes between chunks: a frame, a tap, the field's own work.
+        await new Promise((r) => setTimeout(r, 0))
+      } finally { making.delete(key) }
     }
   } finally {
-    running = false
+    running--
   }
 }
 
@@ -120,7 +128,7 @@ export function wantFar(s: Field | null, keys: ReadonlyArray<string | FarWant>):
   if (field !== s) { field = s; queue = [] }
   queue = keys.map((k) => (typeof k === 'string' ? { key: k } : k))
   farBuildStats.waiting = queue.length
-  if (queue.length && field) void pump()
+  if (queue.length && field) for (let i = running; i < AT_ONCE; i++) void pump()
 }
 
 /** For tests: everything asked for so far is made. */

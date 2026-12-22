@@ -62,6 +62,7 @@ import { eyePoint } from './followCam'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
+import { FIELD_WORKERS } from '../lib/terrain/makeBlocksClient'
 import { blockKind, seeThroughTable, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
@@ -111,9 +112,9 @@ import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
 
 /** Chunks meshing at once. */
-const MESH_IN_FLIGHT = 2
+const MESH_IN_FLIGHT = Math.max(2, FIELD_WORKERS)
 /** Chunks' light being worked out at once. */
-const LIGHT_IN_FLIGHT = 2
+const LIGHT_IN_FLIGHT = Math.max(2, FIELD_WORKERS)
 /** The longest a chunk's light waits for neighbours still to come. */
 const LIGHT_WAIT_MS = 1500
 /** And one that is not beside you, where a moment of light through a chunk not there yet is not seen, and coming sooner is. */
@@ -317,6 +318,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!slot.blocks) continue
       const was = full.has(slot), is = drawnFull(slot.off, was)
       if (is === was) continue
+      // Its mesh or its light may be owed from while it was not wanted.
+      seen.current = -1
       const has = meshes.current.has(slot), a = appearFor(slot)
       if (is) {
         full.add(slot)

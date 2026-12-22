@@ -19,7 +19,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = (process.argv[2] ?? 'http://localhost:5300/').replace(/\/?$/, '/'), OUT = process.argv[3] ?? 'ship-dots-film'
 const MODE = process.env.MODE ?? 'stills', DIM = process.env.DIM !== 'off', TAG = DIM ? 'after' : 'before'
-const SHIP = process.env.SHIP ?? 'sailfin', FRAMES = Number(process.env.FRAMES ?? 60)
+const SHIP = process.env.SHIP ?? 'skiff', FRAMES = Number(process.env.FRAMES ?? 60)
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const rest = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -91,7 +91,6 @@ const setSpeed = async (v) => {
 }
   await ship('holdBurn', v > 22); await ship('setThrottle', v === 0 ? 0 : STEPS[v] ?? 3); await cap(v === 0 || v === 36 || STEPS[v] ? null : v)
   await run(2600)
-}
 /** One frame drawn of each thing by itself: the brightest in a band above the middle and one below, a line of the scan. */
 const scan = () => page.evaluate(async () => {
   const gl = window.__gl, scene = window.__scene, cam = window.__camera

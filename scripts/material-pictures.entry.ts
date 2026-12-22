@@ -6,21 +6,26 @@
  *            sheet that drawing lays over the cell (src/lib/materials/pieceIso.ts sheet). Clear behind.
  *   picture  on its own for the hotbar, the bag and the cards: one camera and one light for all, framed by the piece's
  *            own corners so it fills the square. Clear behind.
+ *   views    as its blueprint shows its prize (src/lib/blueprint/prizeViews.ts projectPrizePoint): facing the sun, from
+ *            above and from +X, each fitted to its square. The isometric one is the iso picture, cut to the piece.
+ *
+ * Every picture has the same second light, behind the piece and a little under it (so a top face seen aslant stays dark): the mirror shows it only where a
+ * face turns away from the eye, so a dark piece has a thin bright rim against a dark slot.
  *
  * Nothing here names a material or knows a shape: the list is every block id the craft code calls crafted, and the
  * framing reads the piece's corners. A new or changed piece needs only the script run again.
  */
 
-import { Color, DoubleSide, FloatType, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, Scene, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { Color, DoubleSide, FloatType, Matrix3, Matrix4, Mesh, MeshBasicMaterial, OrthographicCamera, Quaternion, Scene, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { KINDS } from '../src/lib/terrain/blocks'
 import { crafted, fieldOf } from '../src/lib/materials/craft/cells'
 import { onePiece, pieceCorners } from '../src/lib/materials/craft/one'
 import { buildCraft, type CraftPiece } from '../src/lib/materials/craft/build'
 import { clearTable } from '../src/lib/terrain/blocks'
 import { ISO_PAD, ISO_SHEET, isoSheetPoint } from '../src/lib/materials/pieceIso'
-import { craftMaterials, craftMeshes } from '../src/terrain/craftMaterial'
+import { craftMark, craftMaterials, craftMeshes } from '../src/terrain/craftMaterial'
 
-interface Out { id: number; name: string; iso: string; picture: string; triangles: number }
+interface Out { id: number; name: string; iso: string; picture: string; views: Record<string, string>; triangles: number }
 const W = window as unknown as { __pictures?: Out[]; __err?: string; __meta?: unknown }
 const q = new URLSearchParams(location.search)
 /** Pixels to a block's edge on the iso sheet (a 32 point cell at three pixels a point), and the picture's side. */
@@ -46,7 +51,13 @@ const DIST = Number(q.get('dist') ?? 2.2)
 const THIN = Number(q.get('thin') ?? 0.25), CLOSE = Number(q.get('close') ?? 1.15)
 /** The mirrors: blocks turned about their own upright axis, by the best of TURNS turns, until a bright face and a dark one show (Chromeblade). */
 const TURN = (q.get('turn') ?? '65').split(',').filter(Boolean).map(Number), TURNS = 24
-const FORMAT = q.get('format') ?? 'image/webp', QUALITY = Number(q.get('quality') ?? 0.92)
+const FORMAT = q.get('format') ?? 'image/webp', QUALITY = Number(q.get('quality') ?? 0.8)
+/** The light behind: how bright, and where it stands from the piece as the picture is seen (right, up, toward the eye). */
+const RIM = Number(q.get('rim') ?? 4), BEHIND = (q.get('behind') ?? '0,-0.6,-1').split(',').map(Number) as [number, number, number]
+/** Where the material's own key light stands in its sky (craftMaterial.ts env). */
+const KEY_AT = new Vector3(-0.5016, 0.622, 0.6019)
+/** The side of a prize view's picture, and how finely it is kept. */
+const VIEW = Number(q.get('view') ?? 96), VIEW_QUALITY = Number(q.get('viewquality') ?? 0.62)
 
 const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
 
@@ -58,6 +69,9 @@ async function main(): Promise<void> {
   gl.setPixelRatio(1)
   // The pieces' own materials, as the world and the hand draw them: light as numbers, not yet a picture.
   const wear = craftMaterials({ look: { env: LOOK[0], key: LOOK[1], earth: LOOK[2] } })
+  // The same pieces lit by the light behind alone: its sky turned so the key light stands there.
+  const rim = craftMaterials({ look: { env: 0, key: RIM, earth: 0 } })
+  const behind = new Matrix3().setFromMatrix4(new Matrix4().makeRotationFromQuaternion(new Quaternion().setFromUnitVectors(new Vector3(...BEHIND).normalize(), KEY_AT.clone().normalize())))
   const flat = new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide })
   const scene = new Scene()
   // It looks down -Z at a sheet in X and Y; the piece is turned onto that sheet.
@@ -67,7 +81,7 @@ async function main(): Promise<void> {
   /** Light to a screen's value: the screen's own curve, with a soft shoulder so a highlight keeps its colour. */
   const curve = (v: number): number => { const e = v * EXPOSE, t = e < 0.6 ? e : 0.6 + 0.4 * (1 - Math.exp(-(e - 0.6) / 0.4)); return 255 * (t <= 0.0031308 ? 12.92 * t : 1.055 * Math.pow(t, 1 / 2.4) - 0.055) }
   let tones: [number, number] = [0, 0]
-  const shot = async (w: number, h: number, place: Matrix4, meshes: Mesh[], scale: number): Promise<string> => {
+  const shot = async (w: number, h: number, place: Matrix4, meshes: Mesh[], scale: number, quality = QUALITY): Promise<string> => {
     const W2 = w * scale, H2 = h * scale
     gl.setSize(W2, H2, false)
     camera.left = -w / 2; camera.right = w / 2; camera.top = h / 2; camera.bottom = -h / 2; camera.position.set(w / 2, h / 2, Math.max(w, h) * DIST); camera.updateProjectionMatrix(); camera.updateMatrixWorld()
@@ -82,6 +96,23 @@ async function main(): Promise<void> {
     // The light, over the dark of a slot (glass is smoke over that dark, mixed as light, as in the world).
     gl.clear(); gl.render(scene, camera)
     const lit = new Float32Array(W2 * H2 * 4); gl.readRenderTargetPixels(light, 0, 0, W2, H2, lit)
+    // The light behind, added as light: what the pieces show of it, less what they show with it out (their own glow, already counted).
+    if (RIM > 0) {
+      const own = meshes.map((m) => m.material)
+      for (const m of meshes) {
+        m.material = craftMark(m)?.glass ? rim.glass : rim.solid
+        m.onBeforeRender = () => { rim.turnTo(m); (rim.solid.uniforms.uTurn.value as Matrix3).premultiply(behind) }
+      }
+      gl.setClearColor(0x000000, 1)
+      const pass = (key: number): Float32Array => {
+        rim.solid.uniforms.uKey.value = rim.glass.uniforms.uKey.value = key
+        gl.clear(); gl.render(scene, camera)
+        const px = new Float32Array(W2 * H2 * 4); gl.readRenderTargetPixels(light, 0, 0, W2, H2, px); return px
+      }
+      const withIt = pass(RIM), without = pass(0)
+      for (let i = 0; i < lit.length; i++) if (i % 4 !== 3) lit[i] += Math.max(0, withIt[i] - without[i])
+      meshes.forEach((m, i) => { m.material = own[i]; m.onBeforeRender = () => wear.turnTo(m) })
+    }
     // Where the piece is.
     gl.setRenderTarget(cover); gl.setClearColor(0x000000, 0); gl.clear()
     scene.overrideMaterial = flat; gl.render(scene, camera); scene.overrideMaterial = null
@@ -106,7 +137,7 @@ async function main(): Promise<void> {
     let bright = 0, dark = 0, all = 0
     for (let i = 0; i < image.data.length; i += 4) { if (image.data[i + 3] < 128) continue; all++; const l = (image.data[i] * 0.2126 + image.data[i + 1] * 0.7152 + image.data[i + 2] * 0.0722) / 255; if (l > 0.62) bright++; else if (l < 0.16) dark++ }
     tones = all ? [bright / all, dark / all] : [0, 0]
-    return small.toDataURL(FORMAT, QUALITY)
+    return small.toDataURL(FORMAT, quality)
   }
   for (const kind of KINDS) {
     if (!crafted(kind.id)) continue
@@ -168,10 +199,21 @@ async function main(): Promise<void> {
       }
     }
     const picUrl = await shot(SIDE, SIDE, pic, shown, 3)
-    if (shown !== meshes) for (const m of shown) { scene.remove(m); m.geometry.dispose() }
     turned[kind.id] = Math.round((yaw * 180) / Math.PI)
 
-    out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, triangles })
+    // views: the prize as its blueprint's sheet looks at it, the rows of each the picture's right, up and nearness in the piece's axes.
+    // A hair is shown as its crossing here too, as close as in its picture, and then has an isometric view of its own (in a cell it stands alone).
+    const views: Record<string, string> = {}, c = Math.cos(Math.PI / 6), hair = shown !== meshes
+    for (const [name, rows] of [['z', [1, 0, 0, 0, 1, 0, 0, 0, -1]], ['y', [1, 0, 0, 0, 0, 1, 0, 1, 0]], ['x', [0, 0, 1, 0, 1, 0, 1, 0, 0]], ['iso', [c, 0, c, -0.5, 1, 0.5, d, d, -d]]] as const) {
+      if (name === 'iso' && !hair) continue
+      const r = rows as readonly number[]
+      const look = new Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1)
+      let at = fitted(piece, look, VIEW)
+      if (hair) { const mid = new Vector3(1.5, 1.5, 1.5).applyMatrix4(look), k = VIEW / (CLOSE * (name === 'iso' ? 1.5 : 1.2)); at = new Matrix4().makeTranslation(VIEW / 2, VIEW / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-mid.x, -mid.y, 0)).multiply(look) }
+      views[name] = await shot(VIEW, VIEW, at, shown, 3, VIEW_QUALITY)
+    }
+    if (hair) for (const m of shown) { scene.remove(m); m.geometry.dispose() }
+    out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, views, triangles })
     for (const m of meshes) { scene.remove(m); m.geometry.dispose() }
   }
   W.__meta = { turned, look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }

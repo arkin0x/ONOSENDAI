@@ -1,12 +1,13 @@
 /**
  * material-pictures.mjs - draws every crafted material's pictures from the piece itself (src/lib/materials/craft/):
  *
- *   node scripts/material-pictures.mjs [--out <folder>] [--write] [--unit 96] [--side 128] [--eye x,y,z] [--fill 0.85] [--look sky,key,ground] [--thin 0.25] [--dist 2.2] [--expose 1] [--ground r,g,b] [--turn 65] [--close 1.15]
+ *   node scripts/material-pictures.mjs [--out <folder>] [--write] [--unit 96] [--side 128] [--eye x,y,z] [--fill 0.85] [--look sky,key,ground] [--thin 0.25] [--dist 2.2] [--expose 1] [--ground r,g,b] [--turn 65] [--close 1.15] [--rim 4] [--behind x,y,z] [--view 96] [--viewquality 0.62] [--quality 0.8]
  *
  * It needs no dev server: it bundles scripts/material-pictures.entry.ts with esbuild and opens it in headless Chromium.
  *   --out <folder>  also saves each picture there as a PNG (<id>-<name>-iso.png, <id>-<name>-picture.png) to look at.
  *   --write         writes src/lib/materials/pieceIso.gen.ts (the blueprint drawing's pieces) and
- *                   src/lib/materials/piecePictures.gen.ts (the hotbar's, the bag's and the cards').
+ *                   src/lib/materials/piecePictures.gen.ts (the hotbar's, the bag's and the cards') and
+ *                   src/lib/materials/piecePrize.gen.ts (the prize's views on a material's blueprint; fetched only when one is drawn).
  * Without --write nothing in src/ changes. The list of materials and every framing come from the code, so a new or
  * reshaped piece needs only this run again. It prints what each file adds to the download.
  */
@@ -22,7 +23,7 @@ const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 
 const OUT = arg('out'), WRITE = process.argv.includes('--write')
 // skiff=full: a headless browser may otherwise be given the simple look, with no sky in the metal (lib/ships/skiff/quality.ts).
 const query = new URLSearchParams({ skiff: 'full' })
-for (const k of ['unit', 'side', 'eye', 'fill', 'quality', 'look', 'thin', 'dist', 'expose', 'ground', 'turn', 'close']) if (arg(k)) query.set(k, arg(k))
+for (const k of ['unit', 'side', 'eye', 'fill', 'quality', 'look', 'thin', 'dist', 'expose', 'ground', 'turn', 'close', 'rim', 'behind', 'view', 'viewquality']) if (arg(k)) query.set(k, arg(k))
 
 const dir = mkdtempSync(join(tmpdir(), 'material-pictures-'))
 await build({
@@ -45,8 +46,8 @@ try {
   if (OUT) {
     // PNGs to look at, made in the page from the same pictures.
     mkdirSync(OUT, { recursive: true })
-    for (const p of pictures) for (const which of ['iso', 'picture']) {
-      const png = await page.evaluate(async (url) => { const i = new Image(); i.src = url; await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/png') }, p[which])
+    for (const p of pictures) for (const which of ['iso', 'picture', 'z', 'y', 'x', 'prizeiso']) {
+      const png = await page.evaluate(async (url) => { const i = new Image(); i.src = url; await i.decode(); const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight; c.getContext('2d').drawImage(i, 0, 0); return c.toDataURL('image/png') }, p[which] ?? p.views[which === 'prizeiso' ? 'iso' : which] ?? p.iso)
       writeFileSync(join(OUT, `${p.id}-${p.name.toLowerCase()}-${which}.png`), Buffer.from(png.slice(png.indexOf(',') + 1), 'base64'))
     }
   }
@@ -54,9 +55,11 @@ try {
 
 if (!pictures.length) throw new Error('no crafted material was found: is lib/materials/released.ts off?')
 const table = (name, key) => `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const ${name}: Readonly<Record<number, string>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: '${p[key]}',\n`).join('')}}\n`
-const files = { 'src/lib/materials/pieceIso.gen.ts': table('PIECE_ISO', 'iso'), 'src/lib/materials/piecePictures.gen.ts': table('PIECE_PICTURES', 'picture') }
+const prize = `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const PIECE_PRIZE: Readonly<Record<number, Readonly<Record<'x' | 'y' | 'z', string> & { iso?: string }>>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: {\n${['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => `    ${v}: '${p.views[v]}',\n`).join('')}  },\n`).join('')}}\n`
+const files = { 'src/lib/materials/pieceIso.gen.ts': table('PIECE_ISO', 'iso'), 'src/lib/materials/piecePictures.gen.ts': table('PIECE_PICTURES', 'picture'), 'src/lib/materials/piecePrize.gen.ts': prize }
 console.log(JSON.stringify(meta))
-for (const p of pictures) console.log(`${p.id} ${p.name}: ${p.triangles} triangles, iso ${p.iso.length} chars, picture ${p.picture.length} chars`)
+for (const p of pictures) console.log(`${p.id} ${p.name}: ${p.triangles} triangles, iso ${p.iso.length} chars, picture ${p.picture.length} chars, views ${['z', 'y', 'x'].map((v) => p.views[v].length).join(' ')} chars`)
+console.log(`all three files: ${(Object.values(files).reduce((s, t) => s + t.length, 0) / 1024).toFixed(1)} KB`)
 for (const [file, text] of Object.entries(files)) {
   console.log(`${file}: ${(text.length / 1024).toFixed(1)} KB${WRITE ? ' (written)' : ''}`)
   if (WRITE) writeFileSync(join(ROOT, file), text)

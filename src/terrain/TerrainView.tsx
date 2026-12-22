@@ -73,7 +73,7 @@ import { useTutorial } from '../store/useTutorial'
 import { useDemo } from '../store/useDemo'
 import { usePad } from '../store/usePad'
 import { resetTerrainInput, slotKey, terrainInput } from './terrainInput'
-import { blockKind, blockName } from '../lib/terrain/blocks'
+import { blockKind, blockName, isMade } from '../lib/terrain/blocks'
 import { tileUrl } from '../lib/terrain/tiles'
 import { tapTarget } from '../lib/terrain/hotbarSlots'
 import { placingOverBar } from '../store/hotbarPlace'
@@ -451,7 +451,8 @@ function BagResources(): JSX.Element {
           <div className="terrain-sheet__grid">
             {kinds.map(([id, n]) => (
               <button key={id} className={`terrain-kind${inv.hotbar[inv.slot] === id ? ' is-on' : ''}${liftedBlock === id ? ' is-lifted' : ''}`} onClick={() => blockToSlot(id)} {...bagDragProps({ kind: 'block', id }, (at) => blockToSlot(id, at), () => blockToSlot(id))} aria-label={`${blockName(id)}, ${n}: equip it`}>
-                <Chamfer size={64}><Swatch id={id} size={34} /></Chamfer>
+                {/* A crafted piece is dark on a dark tile: it fills the tile as it fills its hotbar slot (28 of 34). */}
+                <Chamfer size={64}><Swatch id={id} size={isMade(id) ? 52 : 34} /></Chamfer>
                 <span className="terrain-kind__name">{blockName(id)}</span>
                 <span className="terrain-kind__count">{n}</span>
               </button>

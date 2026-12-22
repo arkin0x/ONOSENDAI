@@ -16311,6 +16311,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 .terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
+/* A crafted piece is dark on a dark slot: it fills the slot as a ship's icon does (28 of 34), the number and the count over it. */
+.terrain-slot .terrain-swatch--piece:not(.is-tinted) { width: calc(var(--terrain-slot) * 0.82) !important; height: calc(var(--terrain-slot) * 0.82) !important; }
+.terrain-slot:has(.terrain-swatch--piece) .terrain-slot__num, .terrain-slot:has(.terrain-swatch--piece) .terrain-slot__count { z-index: 1; text-shadow: 0 0 2px #000, 0 1px 2px #000; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
    PLACE, and SURVEY while one is offered, in a column just left of WALK's LOOK ball, at the ball's height;

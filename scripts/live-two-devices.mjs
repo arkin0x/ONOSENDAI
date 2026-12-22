@@ -452,9 +452,19 @@ async function quiet() {
     }, process.env.NOASK === '1')
   }
   beat = Date.now(); step('both links are there')
+  if (process.env.BEAT) for (const d of ds) {
+    d.page.on('crash', () => step(`${d.name} crashed`))
+    d.page.on('console', (m) => { if (m.text().startsWith('beat') || m.type() === 'error') step(`${d.name}: ${m.text().slice(0, 300)}`) })
+    await d.page.evaluate(() => {
+      let was = performance.now(), far = 0, drew = window.__gaps.length
+      setInterval(() => { const now = performance.now(); far = Math.max(far, now - was); was = now }, 100)
+      setInterval(() => { const s = window.__store.getState(), c = s.cursor, p = s.position; console.log(`beat: frames ${window.__gaps.length - drew}, longest stop ${Math.round(far)} ms, walking ${s.walking}, from the chain ${[c.x - p.x, c.y - p.y, c.z - p.z].map(String)}, events ${s.events.length}, heap ${Math.round(performance.memory.usedJSHeapSize / 1e6)} MB`); far = 0; drew = window.__gaps.length }, 2_000)
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.duration > 1_000) console.log(`beat: long ${Math.round(e.duration)} ms ${(e.scripts ?? []).map((x) => `${x.invoker} ${x.sourceFunctionName} ${x.sourceURL.replace(/.*\/src\//, '').replace(/\?.*/, '')} ${Math.round(x.duration)}`).join('; ')}`) }).observe({ type: 'long-animation-frame' })
+    })
+  }
   // Back and forth, so that neither leaves the room: walking all the while.
   let on = true
-  const walking = Promise.all(ds.map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
+  const walking = Promise.all(ds.map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; if (process.env.BEAT) step(`${d.name} ${key}`); await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
   const state = (d, pk) => d.page.evaluate(async (pk) => { const L = await import('/src/store/liveState.ts'), n = L.liveNow().link; const g = window.__gaps.slice(-5); return { source: L.useLiveDrawn.getState().drawn[pk]?.source ?? null, heard: n.heardCount, near: n.nearCount, gapMs: Math.round(Math.max(...g)), said: window.__said.length } }, pk)
   const both = async () => { await near(); const v = [await state(one, two.pk), await state(two, one.pk)]; beat = Date.now(); return v }
   const seen = (v) => v.every((x) => x.source === 'live')

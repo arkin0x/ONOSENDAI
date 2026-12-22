@@ -10,8 +10,8 @@
  * close it on the tab for where you are: PLACES when you are on a saved place,
  * else CHUNKS (owner, 2026-12-03: "If you are on a saved coord, the saved
  * modal should default to the coords tab"; terrain/savedHere.ts tabHere). The
- * star beside CHAT (hud/StarChip.tsx) opens PLACES. MINING's SAVED CHUNKS
- * button opens CHUNKS; the survey card's "Saved" line opens it at that chunk.
+ * star beside CHAT (hud/StarChip.tsx) opens PLACES. The survey card's "Saved"
+ * line opens it at that chunk.
  * Nothing else is remembered between openings.
  */
 

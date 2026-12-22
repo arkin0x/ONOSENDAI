@@ -4,7 +4,7 @@
  * found anywhere in a message, every one of them, and never a look-alike.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { checkNftLink, countNftLinks, findNftLinks, hasNftLink, NFT_LINK_API, readNftLinkAnswer, replaceNftLinks, textWithoutNftLinks } from '../nftLink'
+import { checkNftLink, countNftLinks, findNftLinks, hasNftLink, maskNftKeys, NFT_LINK_API, readNftLinkAnswer, replaceNftLinks, textWithoutNftLinks } from '../nftLink'
 import { messagePreview } from '../hidden'
 import { messageName } from '../deleteWords'
 import { messageBillboard } from '../../scene/WorldMessages'
@@ -65,6 +65,16 @@ describe('findNftLinks: real links', () => {
     expect(textWithoutNftLinks(`see ${shouted}`)).toBe('see')
   })
 
+  it('reads one written with http, which the site sends on to https, or with a slash after its key; neither is counted (spec 7.7)', () => {
+    for (const text of [`http://nonfungible.cash/claim/${ID}#${KEY}`, `HTTP://nonfungible.cash/claim/${ID}#${KEY}`, `${LINK}/`]) {
+      expect(findNftLinks(`see ${text} now`), text).toEqual([{ id: ID, key: KEY, url: LINK }])
+      expect(textWithoutNftLinks(`see ${text} now`), text).toBe('see now')
+      expect(replaceNftLinks(`see ${text} now`, 'NFT link'), text).toBe('see NFT link now')
+      expect(maskNftKeys(text, 'x'), text).not.toContain(KEY)
+      expect(countNftLinks(text), text).toBe(0)
+    }
+  })
+
   it('finds two links with only a space between them', () => {
     expect(findNftLinks(`${LINK} ${LINK2}`).map((l) => l.id)).toEqual([ID, ID2])
   })
@@ -83,13 +93,13 @@ describe('findNftLinks: look-alikes', () => {
     ['short key', `https://nonfungible.cash/claim/${ID}#${KEY.slice(0, 42)}`],
     ['long key', `https://nonfungible.cash/claim/${ID}#${KEY}A`],
     ['padded key', `https://nonfungible.cash/claim/${ID}#${KEY}=`],
+    ['key with a path after it', `https://nonfungible.cash/claim/${ID}#${KEY}/x`],
     ['key with more fragment', `https://nonfungible.cash/claim/${ID}#${KEY}&pw=1`],
     ['impossible last key character', `https://nonfungible.cash/claim/${ID}#${KEY.slice(0, 42)}B`],
     ['standard base64 key', `https://nonfungible.cash/claim/${ID}#${KEY.slice(0, 41)}+A`],
     ['short id', `https://nonfungible.cash/claim/${ID.slice(1)}#${KEY}`],
     ['long id', `https://nonfungible.cash/claim/${ID}0#${KEY}`],
     ['uppercase id', `https://nonfungible.cash/claim/${ID.toUpperCase()}#${KEY}`],
-    ['http', `http://nonfungible.cash/claim/${ID}#${KEY}`],
     ['www', `https://www.nonfungible.cash/claim/${ID}#${KEY}`],
     ['other host ending in the name', `https://evilnonfungible.cash/claim/${ID}#${KEY}`],
     ['the name as a subdomain', `https://nonfungible.cash.evil.example/claim/${ID}#${KEY}`],

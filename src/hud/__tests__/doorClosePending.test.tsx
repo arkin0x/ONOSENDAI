@@ -70,6 +70,7 @@ import type { Position } from '../../lib/space'
 import { mount, settled } from '../../test/elementRoot'
 import { resetDoorSecrets, resetReopens } from '../../store/rooms'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { openedByHand, resetOpenedChests } from '../../store/useOpenedChests'
 import { resetClosedDoors } from '../../store/closedDoors'
@@ -106,6 +107,7 @@ const roomTexts = (): string[] => Object.values(useShards.getState().discovered)
 const decide = (): void => { h.store.mode = 'indexeddb'; h.store.release() }
 
 beforeEach(() => {
+  standAt(AT, 1)
   h.store.mode = 'pending'
   h.store.ready = new Promise((r) => { h.store.release = () => r('indexeddb') })
   h.store.secrets = {}

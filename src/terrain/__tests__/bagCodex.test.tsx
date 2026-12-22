@@ -179,7 +179,7 @@ describe('the CODEX', () => {
     } finally { await m.unmount() }
   })
 
-  it('STATS: the menu\'s mining stats, from the same record and store, SAVED CHUNKS over them and the sync line under', async () => {
+  it('STATS: the menu\'s mining stats, from the same record and store, the sync line under them and no SAVED CHUNKS button (owner, 2026-12-21)', async () => {
     const m = await mount(createElement(InventorySheet))
     try {
       await section(m, 'STATS')
@@ -192,7 +192,7 @@ describe('the CODEX', () => {
       expect(tilesOf).toContain('37Surveys')
       expect(tilesOf).toContain('3Blocks mined')
       expect(m.says('Glowcore')).toBe(true)
-      expect(m.says('SAVED CHUNKS (')).toBe(true)
+      expect(m.buttons('SAVED CHUNKS')).toEqual([])
       expect(m.all().some((h) => has(h, 'mining__sync'))).toBe(true)
       expect(m.all().some((h) => has(h, 'panel--mining'))).toBe(false)
     } finally { await m.unmount() }

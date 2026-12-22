@@ -227,7 +227,9 @@ it('every move goes only from state to state as it may, none is lost, and only a
         const ended = id !== now && !all.get(id)!.tags.some((g) => g[1] === now)
         // And of a real fork the side a relay has is kept with the branches put by, with no mark on it.
         const over = seen === 'gone' && ((mode === 'respawn' && (was.seen === 'aside' ? world.held.has(id) : ended)) || (was.seen === 'confirmed' && put.has(id)))
-        if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
+        // The rows of an ended chain said a relay has it, and a page long gone only noted that it sent it.
+        const older = mode === 'respawn' && ended && was.seen === 'confirmed' && seen === 'handed'
+        if (!STEPS[was.seen].includes(seen) && !over && !older) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
       }

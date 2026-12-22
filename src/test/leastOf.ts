@@ -20,7 +20,7 @@ export async function afterFirst(measure: () => number | Promise<number>, limit:
   return most
 }
 
-/** The lowest of `times` measurements, for one with no limit of its own, only another to be compared with. */
+/** The lowest of `times` measurements: for one with no limit of its own, or whose later ones jump as the first does. A list that only grows can hide in it. */
 export async function leastOf(measure: () => number | Promise<number>, times = 5): Promise<number> {
   let least = Infinity
   for (let n = 0; n < times; n++) least = Math.min(least, await measure())

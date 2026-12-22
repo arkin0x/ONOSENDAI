@@ -18,11 +18,19 @@
 .voidsiren__mark { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
 .voidsiren__mark--held { bottom: calc(var(--dock-top) + 2px); }
 .voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
+/* The line just under the cross, its box's own top edge but on a phone on its side. */
+.voidsiren__mark--low { bottom: calc(50dvh - 12px); }
 /* What it keeps clear of: the walk stick's ring at rest, and the right thumb's column (SMASH, SURVEY, PLAY) with JUMP and
    DOWN beside it, from the column's left edge and top (styles.css .terrain-tools). */
 .voidsiren__mark--stick { left: calc(var(--walkpad-left) + (var(--walkside-width) - 98px) / 2); bottom: calc(var(--walkside-bottom) + (var(--walkside-width) - 98px) / 2); width: 98px; height: 98px; }
 .voidsiren__mark--column { --col-w: 62px; left: calc(100% - var(--controls-right) - var(--walkside-width) - 8px - var(--col-w)); bottom: var(--tools-bottom); width: var(--col-w); height: 154px; }
 @media (max-width: 399px) { .voidsiren__mark--column { --col-w: 54px; } }
+/* A phone on its side has little room under the cross: its box is the whole screen, and raised it stands beside the
+   middle (pose.ts), where the map is, which steps aside as the thumbs' controls do. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .terrain-held.terrain-held--voidsiren, .voidsiren__play { height: 100dvh; }
+  .app:has(.voidsiren__play) .compassdock { visibility: hidden; pointer-events: none; }
+}
 /* It breathes at rest and bobs with a walk, as the Compiler does. Raised it is still: the tines are where they are drawn. */
 .voidsiren__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
 .terrain-held--voidsiren.is-walking .voidsiren__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
@@ -34,8 +42,8 @@
 .voidsiren__fan { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .voidsiren__fan polygon { fill: transparent; pointer-events: all; touch-action: none; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
 .voidsiren__play { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-/* At the handle's end; on a phone, at the screen's edge. */
-.voidsiren__close { position: absolute; right: max(16px, calc(50% - 212px)); top: 12px; pointer-events: auto; color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
+/* At the handle's end; on a phone, at the screen's edge (pose.ts closeRight). */
+.voidsiren__close { position: absolute; right: var(--close-right); top: 12px; pointer-events: auto; color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
 /* What the thumbs' controls stood on is the tines' now: each steps aside in its place, and comes back in it. The stick
    stays to walk with, moved (below). */
 .app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkside, .walklook, .terrain-hint, .walkstick-home--keys) { visibility: hidden !important; pointer-events: none !important; }

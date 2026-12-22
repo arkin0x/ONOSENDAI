@@ -1,12 +1,12 @@
 /**
- * voidsiren-shots.mjs: the Voidsiren in your hand in GO (terrain/voidsiren/), at 390x844, 320x568 and 1440x900: held, raised to
+ * voidsiren-shots.mjs: the Voidsiren in your hand in GO (terrain/voidsiren/), at 390x844, 320x568, 844x390, 667x375, 820x1180 and 1440x900: held, raised to
  * be played, a tine lit, the hotbar; and what must hold beside the pictures, each printed as ok or FAIL.
  *
  * On a fixed throwaway key in LOCAL mode. Every other host is refused and every socket answered here: nothing is sent.
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
- * ONLY=390x844|320x568|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
+ * ONLY=390x844|320x568|844x390|667x375|820x1180|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
  * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
  * the while so everything held is drawn every frame.
  */
@@ -19,8 +19,8 @@ const OUT = process.argv[3] ?? '/tmp/voidsiren-shots'
 mkdirSync(OUT, { recursive: true })
 const SK = Uint8Array.from(Buffer.from('7f3c1d0b9a8e6f5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5', 'hex'))
 const PK = getPublicKey(SK), NS = nip19.nsecEncode(SK)
-// `brief`: only how it lies and how it is played and walked with there.
-const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '320x568', w: 320, h: 568, touch: true, brief: true }, { name: '1440x900', w: 1440, h: 900, touch: false }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
+// `brief`: only how it lies and how it is played and walked with there. `side`: a phone on its side, and a tablet: the stick stays at the foot.
+const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '320x568', w: 320, h: 568, touch: true, brief: true }, { name: '844x390', w: 844, h: 390, touch: true, brief: true, side: true }, { name: '667x375', w: 667, h: 375, touch: true, brief: true, side: true }, { name: '820x1180', w: 820, h: 1180, touch: true, brief: true, side: true }, { name: '1440x900', w: 1440, h: 900, touch: false }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
 let failed = 0
 const check = (size, what, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${size} ${what}${more ? ` (${more})` : ''}`) }
 
@@ -135,7 +135,7 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.evaluate(() => window.__run())
   check(size.name, 'a touch on a tine sounds', (await page.evaluate(() => window.__heard)) >= 1)
   if (size.touch) {
-    // One thumb on the stick, the other on a tine; before the mouse below, which the game takes for a player with one.
+    // One thumb on the stick, the other on a tine.
     const cdp = await ctx.newCDPSession(page), send = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
     const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2, first = spot[0]
     // Raised, the stick stands over the instrument: clear of its yoke (the box's top edge is where that may begin), the ✕ and the chips.
@@ -145,7 +145,10 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
       const hits = [...document.querySelectorAll('button, .chainstatus')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' && r.left < ring.right && r.right > ring.left && r.top < ring.bottom && r.bottom > ring.top }).map((e) => e.className)
       return { over: Math.round(yoke - ring.bottom), wide: Math.round(ring.width), hits }
     })
-    check(size.name, 'the stick stands over the yoke, clear of everything, its size kept', clear.over >= 4 && clear.over < 24 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
+    if (size.side) check(size.name, 'the stick stays where it was, left of every tine and clear of everything', Math.min(...spot.map((p) => p[0])) > sx + 60 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
+    else check(size.name, 'the stick stands over the yoke, clear of everything, its size kept', clear.over >= 4 && clear.over < 24 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
+    const top = await page.evaluate(() => { const e = document.querySelector('.voidsiren__close'), r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), map = document.querySelector('.compassdock'), m = map?.getBoundingClientRect(); return { close: at === e, tines: [...document.querySelectorAll('.voidsiren__key')].filter((k) => { const b = k.parentElement.getBoundingClientRect(), x = b.left + parseFloat(k.style.left), y = b.top + parseFloat(k.style.top) - 6; return document.elementFromPoint(x, y)?.tagName !== 'polygon' || (m && getComputedStyle(map).visibility !== 'hidden' && x > m.left && y < m.bottom) }).length } })
+    check(size.name, 'nothing stands over the ✕ or a tine', top.close && top.tines === 0, JSON.stringify(top))
     await send('touchStart', [[1, sx, sy]]); await send('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(400)
     const live = await page.evaluate(() => { const r = document.querySelector('.walkstick__base').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })
     check(size.name, 'the live ring is where the thumb landed', Math.hypot(live[0] - sx, live[1] - sy) < 6, `${live.map(Math.round)} for ${Math.round(sx)},${Math.round(sy)}`)
@@ -159,7 +162,12 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   }
   // Looking round over it, and walking.
   const from = await pose(page), wx = size.w / 2, wy = size.h * 0.3
-  await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up()
+  if (size.touch) {
+    const cdp = await ctx.newCDPSession(page), send = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ id: 3, x, y: wy }] })
+    await send('touchStart', wx)
+    for (let i = 1; i <= 6; i++) { await send('touchMove', wx + i * 15); await page.waitForTimeout(40) }
+    await send('touchEnd', null)
+  } else { await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up() }
   await page.waitForTimeout(700)
   const to = await pose(page)
   check(size.name, 'a drag on the scene looks round while raised', from.some((v, i) => Math.abs(v - to[i]) > 0.01))

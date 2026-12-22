@@ -7,6 +7,7 @@
  * | | Held | Raised |
  * |---|---|---|
  * | where there is room | in the middle, on the controls' top edge | its yoke ends under the middle of the view, its tines fan out to the thumbs |
+ * | a phone on its side | as where there is room | beside the middle, as tall as the screen: the stick's thumb walks, the other plays |
  * | under a thumb's controls | whole, clear of the right thumb's column: across the hand over the stick on a tall phone, else upright beside the column | the same as anywhere: the stick moves over it (voidsiren.css) |
  */
 
@@ -44,9 +45,10 @@ const between = (a: Pose, b: Pose, t: number): Pose => ({ x: mix(a.x, b.x, t), y
 /**
  * The box it is drawn in: its size, and how far over its bottom edge the lowest point stands, held and raised, px.
  * With fingers, also the walk stick's resting ring, and the top left corner of the right thumb's column, which goes on
- * to the box's right and bottom edges.
+ * to the box's right and bottom edges. `over`: how much of the box is over the line just under the cross where it
+ * otherwise ends; more than none only on a phone on its side.
  */
-export interface Box { width: number; height: number; heldFoot: number; raisedFoot: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null }
+export interface Box { width: number; height: number; heldFoot: number; raisedFoot: number; over?: number; stick?: { x: number; y: number; r: number } | null; column?: { x: number; y: number } | null }
 
 /** A point of the model in the drawing, px from its top left (only ever of a pose with no yaw or roll). */
 function inDrawing(p: Pose, x: number, y: number, z: number): [number, number] {
@@ -59,7 +61,7 @@ function inDrawing(p: Pose, x: number, y: number, z: number): [number, number] {
 const longest = TINE_ROW.reduce((a, b) => (b.root + b.len > a.root + a.len ? b : a))
 const footOf = (p: Pose): number => inDrawing(p, longest.x, tineY(longest, 1), longest.root + longest.len)[1]
 /** Half the held instrument's width in the drawing, where it stands in the middle. */
-export const HALF = 158
+export const HALF = 150
 
 /** Where the drawing lies on the box: its scale, and where its middle is, px from the box's top left. */
 interface Laid { s: number; x: number; y: number }
@@ -67,9 +69,32 @@ interface Laid { s: number; x: number; y: number }
 const GAP = 5
 
 /** Its scale in the middle: as wide as a phone lets it be, and never so tall that it reaches the middle of the view. */
-const inMiddle = (box: Box): number => Math.max(0.3, Math.min(box.width / W, (box.height - box.raisedFoot) / TALL))
+const inMiddle = (box: Box): number => Math.max(0.2, Math.min(box.width / W, (box.height - box.raisedFoot) / TALL))
+/** Half the raised instrument's width in the drawing, every 20 px down from the drawing's middle, where its yoke is. */
+export const SIDES = [75, 143, 143, 131, 122, 124, 156, 173, 184, 188, 230, 248, 256, 274, 332, 340, 339, 340, 296, 159, 130, 115] as const
+/** Half its plain tines' width at their points and a little more, in the drawing, px. */
+const FAN = 170
+/** How far it keeps from the middle of the view, and from the screen's top and edge, px. */
+const MIDDLE_R = 34, EDGE = 8
+
+/** How tall the held instrument stands in the drawing over its foot, px. */
+const HELD_TALL = 218
+/** Its scale held in the middle: smaller only where the hotbar leaves it less than its own height. */
+const heldMiddle = (box: Box): number => Math.min(inMiddle(box), Math.max(0.15, (box.height - box.heldFoot) / HELD_TALL))
+
+/** Raised on a phone on its side: right of the middle of the view, as big as keeps that and every tine clear. */
+function beside(box: Box, over: number): Laid {
+  const foot = box.height - box.raisedFoot, cross = over - CROSS_UP
+  for (let s = (foot - EDGE) / TALL; ; s -= 0.01) {
+    const y = foot - (footOf(RAISED) - H / 2) * s
+    const x = box.width / 2 + Math.max(...SIDES.map((half, i) => { const top = y + i * 20 * s - cross, off = Math.max(0, top, -top - 20 * s); return off < MIDDLE_R ? half * s + Math.sqrt(MIDDLE_R ** 2 - off ** 2) : 0 }))
+    if (s < 0.3 || x + FAN * s <= box.width - EDGE) return { s, x, y }
+  }
+}
+
 /** Raised: in the middle, on its foot. */
 function raisedOn(box: Box): Laid {
+  if (box.over) return beside(box, box.over)
   const s = inMiddle(box)
   return { s, x: box.width / 2, y: box.height - box.raisedFoot - (footOf(RAISED) - H / 2) * s }
 }
@@ -112,7 +137,7 @@ const NEARLY = 0.8
 
 /** Held, as it lies on a box: in the middle where the column leaves room for it, else one of the two beside it. */
 function heldOn(box: Box): { pose: Pose; laid: Laid } | null {
-  const s = inMiddle(box)
+  const s = heldMiddle(box)
   if (!box.column || box.width / 2 + HALF * s <= box.column.x - GAP) return null
   const across = biggest(ACROSS.outline, box, true), upright = biggest(UPRIGHT.outline, box, false)
   const best = across && (!upright || across.s >= upright.s * NEARLY) ? { pose: ACROSS.pose, laid: across } : upright && { pose: UPRIGHT.pose, laid: upright }
@@ -128,17 +153,25 @@ function topOf(p: Pose): number {
 }
 
 /** The last box laid out: a box is looked at every frame, and changes when the phone is turned. */
-let known: { box: Box; held: ReturnType<typeof heldOn>; raised: Laid } | null = null
+let known: { box: Box; held: ReturnType<typeof heldOn>; middle: number; raised: Laid } | null = null
 function laid(box: Box, up: number): { p: Pose; l: Laid } {
-  if (known?.box !== box) known = { box, held: heldOn(box), raised: raisedOn(box) }
-  const { held, raised } = known
+  const over = box.over ?? 0
+  if (known?.box !== box) {
+    // Held, it lies in the lower part alone, whatever is over it.
+    const low = over ? { ...box, height: box.height - over, stick: box.stick && { ...box.stick, y: box.stick.y - over }, column: box.column && { ...box.column, y: box.column.y - over } } : box
+    const held = heldOn(low)
+    known = { box, held: held && { pose: held.pose, laid: { ...held.laid, y: held.laid.y + over } }, middle: heldMiddle(low), raised: raisedOn(box) }
+  }
+  const { held, middle, raised } = known
+  // On its way beside the middle it goes aside first and grows into its place, so it never passes under the cross.
+  const across = over ? 1 - (1 - up) ** 3 : up
   if (held) {
     const p = between(held.pose, RAISED, up), s = mix(held.laid.s, raised.s, up)
     // Turning as it comes nearer its yoke would swing past the box's top halfway: then it is that much lower.
-    return { p, l: { s, x: mix(held.laid.x, raised.x, up), y: Math.max(mix(held.laid.y, raised.y, up), up < 1 ? topOf(p) * s : -Infinity) } }
+    return { p, l: { s, x: mix(held.laid.x, raised.x, across), y: Math.max(mix(held.laid.y, raised.y, up), up < 1 ? topOf(p) * s : -Infinity) } }
   }
-  const p = between(HELD, RAISED, up), s = mix(inMiddle(box), raised.s, up)
-  return { p, l: { s, x: mix(box.width / 2, raised.x, up), y: box.height - mix(box.heldFoot, box.raisedFoot, up) - (footOf(p) - H / 2) * s } }
+  const p = between(HELD, RAISED, up), s = mix(middle, raised.s, up)
+  return { p, l: { s, x: mix(box.width / 2, raised.x, across), y: box.height - mix(box.heldFoot, box.raisedFoot, up) - (footOf(p) - H / 2) * s } }
 }
 
 /** Where the model is on this box, and the camera pointed so the drawing lies where it should. */
@@ -162,6 +195,13 @@ export function tineSpots(box: Box): TineSpot[] {
     const [tipX, tipY] = on(tn.x, y, z)
     return { index, sharp: tn.sharp, rootX, rootY, tipX, tipY, w: on(tn.x + tn.w / 2, y, z)[0] - on(tn.x - tn.w / 2, y, z)[0] }
   })
+}
+
+/** The ✕'s size, and how far from the box's right edge it stands, px: past the yoke's right end, or its left one on a phone on its side. */
+const CLOSE = 26
+export function closeRight(box: Box): number {
+  const { l } = laid(box, 1), yoke = Math.max(SIDES[1], SIDES[2]) * l.s + 12
+  return box.over ? box.width - l.x + yoke : Math.max(16, box.width - l.x - Math.max(212, yoke + CLOSE))
 }
 
 /** A tine's middle at height `y` of the box: they fan out toward the thumbs. */

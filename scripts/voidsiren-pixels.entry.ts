@@ -20,9 +20,9 @@ try {
   g.add(mesh); scene.add(g)
   const px = new Float32Array(w * h * 4)
   let bad = 0, drawn = 0, top = 0, views = 0
-  // A phone's box with its stick and column, and one with neither: every pose it is held in.
-  const wide: Box = { width: w, height: h, heldFoot: 101, raisedFoot: 61 }, phone: Box = { ...wide, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 149 } }, short: Box = { ...phone, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 20 } }
-  for (const box of [wide, phone, short]) for (const up of [0, 0.5, 1]) for (let yaw = 0; yaw < 8; yaw++) for (const pitch of [-1.5, -0.5, 0, 0.6, 1.5]) {
+  // A phone's box with its stick and column, one with neither, and one of a phone on its side: every pose it is held in.
+  const wide: Box = { width: w, height: h, heldFoot: 101, raisedFoot: 61 }, phone: Box = { ...wide, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 149 } }, short: Box = { ...phone, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 20 } }, side: Box = { ...wide, over: h * 0.5 }
+  for (const box of [wide, phone, short, side]) for (const up of [0, 0.5, 1]) for (let yaw = 0; yaw < 8; yaw++) for (const pitch of [-1.5, -0.5, 0, 0.6, 1.5]) {
     const p = aimCamera(cam, box, up)
     g.position.set(p.x, p.y, p.z); g.rotation.set(p.tilt, p.yaw, p.roll, POSE_ORDER)
     moving.uUp.value = up

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Euler, PerspectiveCamera, Vector3 } from 'three'
 import { TINES, voidsirenGeometry, voidsirenParts } from '../model'
-import { ACROSS, POSE_ORDER, UPRIGHT, aimCamera, tineAt, tineSpots, type Box } from '../pose'
+import { ACROSS, HALF, POSE_ORDER, UPRIGHT, aimCamera, closeRight, tineAt, tineSpots, type Box } from '../pose'
 
 const PHONE: Box = { width: 390, height: 408, heldFoot: 101, raisedFoot: 61 }
 const DESK: Box = { width: 1440, height: 436, heldFoot: 101, raisedFoot: 77 }
@@ -79,6 +79,10 @@ describe('beside a phone\'s controls', () => {
   it('where there is room it stays in the middle', () => {
     const at = drawn({ ...DESK, column: { x: 1236, y: 175 }, stick: { x: 73, y: 243, r: 49 } }, 0), xs = at.map((p) => p[0])
     expect((Math.min(...xs) + Math.max(...xs)) / 2).toBeCloseTo(720, 0)
+    // Whether there is room is reckoned from its half width in the drawing.
+    const s = (DESK.height - DESK.raisedFoot) / 340, half = Math.max(...xs.map((x) => Math.abs(x - 720))) / s
+    expect(half).toBeLessThanOrEqual(HALF)
+    expect(half).toBeGreaterThan(HALF - 6)
   })
   it('the outlines it is placed by are the model\'s own', () => {
     for (const a of [ACROSS, UPRIGHT]) {
@@ -92,4 +96,45 @@ describe('beside a phone\'s controls', () => {
       expect(out).toBeLessThan(3)
     }
   })
+})
+
+describe('a phone on its side', () => {
+  for (const [w, h] of [[844, 390], [667, 375], [932, 430], [568, 320]] as const) {
+    // As voidsiren.css has it there: the whole screen, `over` the line just under the cross.
+    const over = h / 2 + 12, low: Box = { ...touch(w, h), column: { x: w - 206, y: h / 2 - 12 - 107 - 154 } }
+    const box: Box = { ...low, height: h, over, stick: { x: 73, y: h - 153, r: 49 }, column: { x: w - 206, y: h - 261 } }
+    it(`${w}x${h}, raised: every tine on the screen, played where it is drawn, right of the stick`, () => {
+      const spots = tineSpots(box)
+      for (const t of spots) {
+        expect(tineAt(spots, t.tipX, t.tipY - 4)).toBe(t.index)
+        expect(t.tipX - t.w / 2).toBeGreaterThan(73 + 49 + 20)
+        expect(t.tipX + t.w / 2).toBeLessThan(w)
+        expect(t.rootY).toBeGreaterThan(0)
+        expect(t.tipY).toBeLessThanOrEqual(h - box.raisedFoot + 0.5)
+      }
+    })
+    it(`${w}x${h}: nothing of it over the middle of the view, raised or on its way`, () => {
+      for (const up of [0, 0.25, 0.5, 0.75, 1]) expect(Math.min(...drawn(box, up).map((p) => Math.hypot(p[0] - w / 2, p[1] - h / 2))), `${up}`).toBeGreaterThan(up === 1 ? 32 : 10)
+    })
+    it(`${w}x${h}, held: as in the lower part alone`, () => {
+      const a = drawn(box, 0), b = drawn(low, 0)
+      expect(Math.max(...a.map((p, i) => Math.hypot(p[0] - b[i][0], p[1] - over - b[i][1])))).toBeLessThan(0.01)
+    })
+    it(`${w}x${h}, raised: its yoke is under the screen's top edge`, () => {
+      expect(Math.min(...drawn(box, 1).map((p) => p[1]))).toBeGreaterThan(0)
+    })
+  }
+  it('at 844 wide its plain tines stand at least 19 px apart', () => {
+    const plain = tineSpots({ width: 844, height: 390, heldFoot: 101, raisedFoot: 61, over: 207 }).filter((t) => !t.sharp)
+    for (let i = 1; i < plain.length; i++) expect(plain[i].tipX - plain[i - 1].tipX).toBeGreaterThan(19)
+  })
+})
+
+it('the ✕ stands beside the yoke, on no part of it, at every size', () => {
+  const boxes: Box[] = [...PHONES.map(([w, h]) => touch(w, h)), touch(820, 1180), DESK, { width: 1920, height: 528, heldFoot: 101, raisedFoot: 77 }, { width: 844, height: 390, heldFoot: 101, raisedFoot: 61, over: 207 }, { width: 667, height: 375, heldFoot: 101, raisedFoot: 61, over: 199.5 }]
+  for (const box of boxes) {
+    const right = box.width - closeRight(box), left = right - 26
+    expect(left).toBeGreaterThan(0); expect(right).toBeLessThanOrEqual(box.width - 16)
+    expect(drawn(box, 1).filter(([x, y]) => x > left - 2 && x < right + 2 && y > 10 && y < 40), `${box.width}`).toHaveLength(0)
+  }
 })

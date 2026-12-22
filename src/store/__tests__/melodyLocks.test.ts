@@ -30,7 +30,7 @@ vi.mock('../../lib/relay', () => {
     queryAny: vi.fn((_r: string[], f: Parameters<typeof answer>[0]) => answer(f)),
     queryChecked: vi.fn(async (f: Parameters<typeof answer>[0]) => ({ events: await answer(f), trouble: null })),
     queryEach: vi.fn(async (f: Parameters<typeof answer>[0]) => [{ url: 'wss://relay.test', outcome: 'answered', events: await answer(f) }]),
-    relaySet: () => ['wss://relay.test'],
+    relaySet: vi.fn(() => ['wss://relay.test']),
   }
 })
 
@@ -47,7 +47,7 @@ import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { newRecordKey, openShard, sealShard, shardContent } from '../../lib/hidesRecord'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
-import { publishMany, queryEach } from '../../lib/relay'
+import { publishMany, queryEach, relaySet } from '../../lib/relay'
 import { MELODIES_PREFIX, NOT_KEPT, NOT_READ, keptMelody, type Melodies } from '../melodyKept'
 import { decodeMelodies, LATEST_MS, MELODIES_D, planOf, recordOf, RECORD_CHARS, recoverMelodies, resetMelodySync, saveMelodies, SOONEST_MS, startMelodySync } from '../melodySync'
 import { useBuilder } from '../useBuilder'
@@ -479,12 +479,13 @@ describe('when the record is written', () => {
 
   describe('with a relay that does not answer', () => {
     const DAY = 86_400_000
-    /** What the second relay holds, and whether each answers; what is published reaches those that do. */
+    /** What the second relay holds; and whether each answers a read. A write reaches it either way. */
     let other: NostrEvent[] = []
     let up = { first: true, second: true }
     beforeEach(() => {
       other = []
       up = { first: true, second: true }
+      vi.mocked(relaySet).mockImplementation(() => ['wss://relay.test', 'wss://other.test'])
       const ask = vi.mocked(queryEach).getMockImplementation()!
       const send = vi.mocked(publishMany).getMockImplementation()!
       const down = (url: string) => ({ url, outcome: 'unreachable' as const, reason: 'down', events: [] })
@@ -494,10 +495,12 @@ describe('when the record is written', () => {
         return [...(up.first ? await ask(f) : [down('wss://relay.test')]), up.second ? { url: 'wss://other.test', outcome: 'answered' as const, reason: '', events: other } : down('wss://other.test')]
       })
       vi.mocked(publishMany).mockImplementation(async (to, e, ...rest) => {
-        if (isRecord(e) && up.second) other = [e]
-        return isRecord(e) && !up.first ? { ok: true } : send(to, e, ...rest)
+        if (!isRecord(e)) return send(to, e, ...rest)
+        if (to.includes('wss://other.test')) other = [e]
+        if (to.includes('wss://relay.test')) await send(to, e, ...rest)
+        return { ok: true }
       })
-      return () => { vi.mocked(queryEach).mockImplementation(ask); vi.mocked(publishMany).mockImplementation(send) }
+      return () => { vi.mocked(relaySet).mockImplementation(() => ['wss://relay.test']); vi.mocked(queryEach).mockImplementation(ask); vi.mocked(publishMany).mockImplementation(send) }
     })
     /** A record another device of yours wrote, under a record key of its own. */
     const fromElsewhere = async (all: Melodies, createdAt: number): Promise<NostrEvent> => {
@@ -520,6 +523,46 @@ describe('when the record is written', () => {
       await pass(2 * 3_600_000)
       expect(record()).toBeDefined()
       expect(writes()).toBe(1)
+      expect(other).toEqual([])
+      // Back with nothing: it is given the record as it stands.
+      up.second = true
+      await pass(3 * DAY)
+      expect(other).toEqual([record()])
+    })
+
+    it('counts days, not tries: two on the first, the app shut, and one on opening it are not enough', async () => {
+      await seal('Tune', melody())
+      up.second = false
+      open()
+      vi.setSystemTime(Math.ceil(Date.now() / DAY) * DAY)
+      localStorage.setItem(`onosendai:melodies-out:${me()}`, JSON.stringify({ ...planOf(me()), due: Date.now() + 2 * 3_600_000 }))
+      stop()
+      stop = startMelodySync()
+      await pass(4 * 3_600_000)
+      stop()
+      vi.setSystemTime(Date.now() + 4 * DAY)
+      stop = startMelodySync()
+      await pass(3 * 3_600_000)
+      expect(planOf(me())!.silent['wss://other.test'].days).toBe(2)
+      expect(writes()).toBe(0)
+      await pass(DAY)
+      expect(writes()).toBe(1)
+    })
+
+    it('one that is silent to the read and would take the write is sent nothing: what only it holds is never lost', async () => {
+      const mine = (await seal('Tune', melody()))!.chest!.lockPubkey
+      const theirs = many(3)
+      const only = await fromElsewhere(theirs, 1000)
+      other = [only]
+      up.second = false
+      open()
+      await pass(due() + 5 * DAY)
+      expect(await inRecord(record()!)).toEqual([mine])
+      expect(other).toEqual([only])
+      up.second = true
+      await pass(3 * DAY)
+      expect(await inRecord(record()!)).toEqual([mine, ...Object.keys(theirs)].sort())
+      expect(other.map((e) => e.id)).toEqual([record()!.id])
     })
 
     it('one that answers within them ends the wait, and is counted from nothing the next time', async () => {
@@ -636,6 +679,7 @@ describe('the preview’s test chest never goes to a relay, LIVE on or not', () 
     const door = chests()[0]
     expect(door.chest?.door).toBe(HEIGHT)
     expect(await S().broadcast(door.lookupId)).toBe(false)
+    expect(S().broadcastError).toBe(melodyWords().note)
     expect(S().mine.map((r) => r.published)).toEqual(S().mine.map(() => false))
     expect(relay.events).toEqual([])
   })

@@ -246,6 +246,12 @@ async function walk(name) {
       await sleep(700)
     }
   }
+  /**
+   * A chest close up at 1440x900 takes the runner's software graphics ten seconds a frame and more, card or no card
+   * (PACE=1 measures it), so on a desktop the window is made small while one is open that near.
+   */
+  const near = async (is) => { if (finger || process.env.PACE) return; size.viewport = is ? { width: 800, height: 520 } : { ...FULL }; await page.setViewportSize(size.viewport); await sleep(1500) }
+  const FULL = { ...size.viewport }
   /** PACE=1: how the page keeps up, as frames drawn in five seconds and the longest wait between two. Says when it cannot answer at all. */
   const pace = async (what) => {
     if (!process.env.PACE) return
@@ -298,6 +304,7 @@ async function walk(name) {
         if (finger) await tap('.terraindock__btn--viewing'); else await page.keyboard.press('KeyV')
         await sleep(2500)
         await shot('04-take-facing')
+        await near(true)
         await pace('facing the chest, no card')
         for (let i = 0; i < 6 && !(await button(/^TAKE ALL$/).isVisible().catch(() => false)); i++) {
           const at = { x: size.viewport.width / 2, y: size.viewport.height / 2 }
@@ -325,6 +332,7 @@ async function walk(name) {
       }
       else await press(button(/^TAKE ALL$/))
       await closeChest()
+      await near(false)
       await onward('take')
     })
     await part('inventory', async () => {
@@ -452,10 +460,12 @@ async function walk(name) {
       await faceCourse(h, 'FINISH_CHEST')
       await sleep(800)
       await shot('16-finish-facing')
+      await near(true)
       await chest('finish', /^OPEN$/)
       await sleep(1500)
       if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await press(button(/^TAKE ALL$/)); else await chest('finish', /^TAKE ALL$/)
       await closeChest()
+      await near(false)
       await onward('finish')
     })
     await part('workshop', async () => {

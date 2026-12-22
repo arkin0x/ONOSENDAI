@@ -23543,6 +23543,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }
+/* On a tab it stands inside the corner: the row of tabs is cut at its edge. */
+.terrain-sheet__tab:has(> .terrain-sheet__tabdot) { position: relative; }
+.notif__dot.terrain-sheet__tabdot { top: 6px; right: 5px; width: 7px; height: 7px; }
 
 /* A ship's throttle (hud/ShipThrottle.tsx), where WALK's MOVE stick stands
  * while you sit in one: the same width as the walk pad's box, standing on its

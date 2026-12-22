@@ -40,6 +40,7 @@ import { SwarmTuningPanel } from './SwarmTuningPanel'
 import { SwarmProfileChips } from './SwarmProfileChips'
 import { useSwarmProfile } from '../lib/swarm/swarmProfiles'
 import { useSwarm } from '../store/useSwarm'
+import { useBlueprintsUnseen } from '../store/blueprintsUnseen'
 import { LAUNCH_SPINUP_MS } from '../lib/swarm/swarmRules'
 import { HeldFlare } from './HeldFlare'
 import { HeldShard } from './HeldShard'
@@ -625,6 +626,7 @@ function BagCard(): JSX.Element {
   }, [])
   // A badge earned that BADGES has not shown yet: a dot on its button (hud/BadgesPanel.tsx).
   const badgesNew = useBadgesUnseen()
+  const blueprintsNew = useBlueprintsUnseen()
   const shown = BAG_TABS.find((t) => t.id === tab)
   const Panel = shown?.Panel ?? BAG_ICON_TABS.find((t) => t.id === tab)?.Panel ?? BagResources
   return (
@@ -651,6 +653,7 @@ function BagCard(): JSX.Element {
           {BAG_TABS.map((t) => (
             <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} data-tab={t.id} className={`terrain-sheet__tab${tab === t.id ? ' is-on' : ''}`} onClick={() => showTab(t.id)} title={t.id === 'make' ? 'Make something new (B)' : undefined}>
               {t.word}
+              {t.id === 'blueprints' && blueprintsNew && <span className="notif__dot terrain-sheet__icondot terrain-sheet__tabdot" role="img" aria-label="New" />}
               {/* MAKE's key, B, printed with a mouse (a touch screen shows none). */}
               {t.id === 'make' && <kbd className="terrain-key terrain-key--desktop terrain-sheet__tabkey" aria-hidden>B</kbd>}
             </button>

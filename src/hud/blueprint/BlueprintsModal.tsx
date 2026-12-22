@@ -493,7 +493,8 @@ export function useListedCards(order: 'tools' | 'newest' = 'tools'): Listed[] {
 /**
  * The BAG's BLUEPRINTS tab: CREATED, OBTAINED, BUILT and ARCHIVED, then the list. The list chosen stays while the bag is open
  * and comes back with it after a placement (terrain/bagOpen.ts `blueprintsList`); otherwise it opens on the list a
- * menu tile's card is in, else the first with something in it. Lent to the bag (terrain/bagPanels.ts).
+ * menu tile's card is in, else the first with a NEW card, else the first with something in it. In each list the NEW ones
+ * stand first for that visit, so several earned at once are found together. Lent to the bag (terrain/bagPanels.ts).
  */
 export function BagBlueprints(): JSX.Element {
   const listed = useListedCards()
@@ -511,6 +512,9 @@ export function BagBlueprints(): JSX.Element {
   const [focus] = useState(() => useBagOpen.getState().focus ?? null)
   const chosen = useBagOpen((s) => s.blueprintsList)
   const [first] = useState<BlueprintsTab>(() => {
+    const s = useItemsSeen.getState(), isNew = (l: Listed): boolean => s.ready && s.owner === owner && isNewBlueprint(s.seen, l.card)
+    if (by.mine.some(isNew)) return 'mine'
+    if (by.held.some(isNew)) return 'held'
     if (by.mine.length) return 'mine'
     if (by.held.length) return 'held'
     if (toys.length || by.built.length) return 'built'
@@ -579,7 +583,8 @@ export function BagBlueprints(): JSX.Element {
   )
   /** A tab's rows, with the UNDO line in the place of the row just filed away (still archived) or deleted (still gone). */
   const rowsOf = (list: BlueprintsTab): JSX.Element[] => {
-    const out = by[list].map((l, i) => row(l, i, list))
+    const isNew = (l: Listed): number => Number(fresh.current?.has(l.card.rowKey) ?? false)
+    const out = [...by[list]].sort((a, b) => isNew(b) - isNew(a)).map((l, i) => row(l, i, list))
     const shown = undo && (undo.removed ? !listed.some((l) => l.card.rowKey === undo.rowKey) : by.archived.some((l) => l.card.rowKey === undo.rowKey))
     if (undo && undo.list === list && shown) {
       out.splice(Math.min(undo.index, out.length), 0, <UndoLine key={`undo-${undo.rowKey}`} undo={undo} onUndo={undoLast} />)

@@ -91,6 +91,8 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
       return own.size
     }, what)
     console.log(kind, what, 'seeded chunks', n)
+    // A fresh page, as after a reload: what is stored is all it knows.
+    await page.goto(`http://127.0.0.1:${PORT[kind]}/`, { waitUntil: 'load' }); await page.waitForTimeout(9000)
     await enter(); await ready(Math.min(n, 27)); await page.waitForTimeout(6000)
   }
   const cdp = await ctx.newCDPSession(page)

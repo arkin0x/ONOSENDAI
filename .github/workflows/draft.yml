@@ -16,6 +16,8 @@ concurrency:
 jobs:
   typecheck:
     if: ${{ github.event.pull_request.draft }}
+    # The job is red when it fails, the run is not: a red run is an email to the owner, and a draft is work in progress.
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

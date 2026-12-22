@@ -404,7 +404,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       let fines = 0, fineQuads = 0
       for (const f of finer.slice(0, fineMax)) {
         const k = f.c.kept, was = f.c.rank
-        if (k.fineOf !== k.version && !(k.fine && !f.slot)) {
+        // One made in the background stands until the chunk is in full, soon after; one made from held blocks follows them.
+        if (!k.fine || (f.slot && k.fineOf !== k.version && k.fineOf !== -1)) {
           if (f.slot) askFine(f.slot)
           else if (f.mine) missing.push({ key: f.c.key, rank: was, fine: true })
         }

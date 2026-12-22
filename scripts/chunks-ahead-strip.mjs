@@ -7,7 +7,7 @@
  * long as a phone would take: a fixed time a job (this server's own, measured), SLOW times over, one job at a time.
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here.
  *
- *   node scripts/chunks-ahead-strip.mjs http://localhost:5400/ <out dir>     ONLY=22,64,foot,look  SLOW=3
+ *   node scripts/chunks-ahead-strip.mjs http://localhost:5400/ <out dir>     ONLY=22,64,foot,look  SLOW=2
  */
 import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -17,11 +17,12 @@ import { getPublicKey, nip19 } from 'nostr-tools'
 const URL = process.argv[2] ?? 'http://localhost:5400/'
 const OUT = process.argv[3] ?? 'chunks-ahead-strip'
 const ONLY = (process.env.ONLY ?? '22,64').split(',')
-const SLOW = Number(process.env.SLOW ?? 3)
-const RATIO = Number(process.env.RATIO ?? 1.5)
+const SLOW = Number(process.env.SLOW ?? 2)
+const RATIO = Number(process.env.RATIO ?? 1)
 mkdirSync(OUT, { recursive: true })
 let bad = 0
-const STEP = 1000 / 30
+/** The page draws a frame each this many ms of its own time, as a slow phone does. */
+const STEP = 50
 const rest = (ms) => new Promise((r) => setTimeout(r, ms))
 const sk = new Uint8Array(createHash('sha256').update('far-fade-strip sun').digest()), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
 
@@ -43,6 +44,8 @@ async function open(browser) {
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.clock.install({ time: new Date('2026-12-22T00:00:00Z') })
   await page.addInitScript(([pk, ns]) => {
+    window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 50)
+    window.cancelAnimationFrame = (id) => clearTimeout(id)
     // As a phone of today says.
     Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
@@ -50,13 +53,15 @@ async function open(browser) {
     const P = WebGL2RenderingContext.prototype
     for (const [name, at] of [['drawElements', 1], ['drawElementsInstanced', 1], ['drawArrays', 2]]) {
       const was = P[name]
-      P[name] = function (...a) { n.draws++; if (a[0] === 4) n.tris += ((a[at] || 0) / 3) * (name === 'drawElementsInstanced' ? a[4] || 0 : 1); return was.apply(this, a) }
+      P[name] = function (...a) { n.draws++; if (a[0] === 4) { const t = (a[at] / 3) * (name === 'drawElementsInstanced' ? a[4] : 1); if (Number.isFinite(t)) n.tris += t }; return was.apply(this, a) }
     }
   }, [pk, ns])
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
   await page.route(/\/src\/lib\/terrain\/makeBlocksClient\.ts/, async (route) => {
     const res = await route.fetch(), was = await res.text()
-    const body = was.replace('job.resolve(event.data);', '__hold(w, event.data.type, () => job.resolve(event.data));').replace(/job\.resolve\(event\.data\)\n/, '__hold(w, event.data.type, () => job.resolve(event.data))\n')
+    // A worker is as busy as the phone's would be: its job counts as done when its answer is let through.
+    const idle = 'workers.set(w, (workers.get(w) ?? 1) - 1);', done = was.includes(idle) ? `() => { ${idle} job.resolve(event.data) }` : '() => job.resolve(event.data)'
+    const body = was.replace(idle, '').replace('job.resolve(event.data);', `__hold(w, event.data.type, ${done});`)
     if (body === was) { bad++; console.log('PROBLEM the worker is not held back') }
     await route.fulfill({ response: res, body: `${body}
       const __at = new Map();
@@ -67,7 +72,7 @@ async function open(browser) {
       }` })
   })
   await page.goto(`${URL}?ship=1&far=8`)
-  await page.waitForTimeout(12000)
+  await page.waitForTimeout(Number(process.env.LOAD ?? 12000))
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
     const tu = (await import('/src/store/useTutorial.ts')).useTutorial
@@ -110,10 +115,11 @@ const say = (page, key) => page.evaluate(async (key) => {
   const mat = m && (Array.isArray(m.material) ? m.material[0] : m.material)
   // Real blocks: its mesh drawn, more than half in, and nearer than the middle of the band where blocks drop by distance.
   const real = !!m && m.visible && (mat.uniforms.appear?.value ?? 1) > 0.5 && d < (near + far) / 2
+  const slot = t.terrainSession.world.slotByKey(key), state = `${slot?.blocks ? 'made' : t.terrainSession.building.has(key) ? 'making' : 'none'}${m ? (m.visible ? ' drawn' : ' hidden') : ''} ${(mat?.uniforms.appear?.value ?? 0).toFixed(1)}`
   let meshes = 0, bytes = 0, drawn = 0
   window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-(?!wall|outlines)/.test(o.name)) { meshes++; if (o.visible) drawn++; const g = o.geometry; bytes += (g.index?.array.byteLength ?? 0) + (g.getAttribute('position')?.data?.array.byteLength ?? 0) } })
   const held = [...t.terrainSession.world.chunks.values()].filter((s) => s.blocks).length
-  return { d, real, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work } } }
+  return { d, real, state, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work } } }
 }, key)
 
 async function run(page, ms) { for (let left = ms; left > 0; left -= STEP) { await page.clock.runFor(STEP); await rest(12) } }

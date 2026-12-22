@@ -119,6 +119,12 @@ const LIGHT_IN_FLIGHT = Math.max(2, FIELD_WORKERS)
 const LIGHT_WAIT_MS = 1500
 /** And one that is not beside you, where a moment of light through a chunk not there yet is not seen, and coming sooner is. */
 const LIGHT_WAIT_FAR_MS = 200
+/**
+ * A chunk lit already is lit again (a neighbour came or went) after every one still dark, and at most this often: while
+ * land arrives each of its 26 neighbours asks for it. Beside you sooner; the first time you mine there, at once.
+ */
+const RELIGHT_NEAR_MS = 250
+const RELIGHT_FAR_MS = 700
 /** How long a chunk's far copy has to be there before its real blocks begin to leave it. */
 const LEAVE_AFTER_MS = 350
 /** How long a chunk drawn for the first time takes to come in, a few blocks at a time (terrain/terrainMaterial.ts `appear`). */
@@ -300,6 +306,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
   const facing = useRef(new Map<ChunkSlot, Faces>())
   /** The version of its own blocks each chunk was last meshed from, and whether it has see-through blocks on its border: only then does a neighbour matter to it. */
   const meshedFrom = useRef(new WeakMap<ChunkSlot, { version: number; border: boolean }>())
+  /** When each chunk's light was last asked for. */
+  const litAt = useRef(new WeakMap<ChunkSlot, number>())
   const seeThrough = useMemo(() => seeThroughTable(), [])
   const clearAtBorder = (blocks: Uint8Array): boolean => {
     for (let f = 0; f < 6; f++) { const slab = borderSlab(blocks, f); for (let i = 0; i < slab.length; i++) if (slab[i] !== 0 && seeThrough[slab[i]]) return true }
@@ -675,8 +683,13 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (ahead.on) inOrder(want, s)
     else want.sort((a, b) => far(a) - far(b))
     const now = performance.now()
+    if (ahead.on) want.sort((a, b) => Number(lights.current.has(a)) - Number(lights.current.has(b)))
     for (const slot of want) {
       if (lightFlight.current.size >= LIGHT_IN_FLIGHT) break
+      if (ahead.on && lights.current.has(slot)) {
+        const again = (litAt.current.get(slot) ?? -Infinity) + (beside(slot.off) ? RELIGHT_NEAR_MS : RELIGHT_FAR_MS)
+        if (now < again) { until = Math.min(until ?? Infinity, again); continue }
+      }
       // A neighbour still being generated would read as open space: wait for it, a while at most.
       if (neighbourPending(s, slot, shared)) {
         const since = heldSince.current.get(slot) ?? now
@@ -686,6 +699,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       }
       heldSince.current.delete(slot)
       slot.lightDirty = false
+      litAt.current.set(slot, now)
       lightFlight.current.add(slot)
       const { around, skyTop } = s.world.lightInputs(slot, shadedOf)
       void lightChunkAsync(around, skyTop).then((bytes) => {

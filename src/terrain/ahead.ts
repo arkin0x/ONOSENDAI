@@ -143,7 +143,7 @@ export function fineWanted(off: V3, had: boolean): number | null {
 }
 
 /** A chunk already drawn in full stays so out to this rank. */
-export const keepRank = (full: number = fullRank()): number => full * 1.15 + 0.35
+export const keepRank = (full: number = fullRank()): number => full * 1.06 + 0.25
 
 /** At most this many chunks are kept made, drawn or hidden: no more than the even ring could hold. */
 export const keptMax = (ring: number = ahead.ring): number => (ring <= 2 ? 60 : 140)

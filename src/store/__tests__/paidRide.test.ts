@@ -60,7 +60,7 @@ import { placeSpawn } from '../fixtures/placeSpawn'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
 import { useWalk } from '../useWalk'
-import { LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
+import { askPaidRide, LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
 import { nip19 } from 'nostr-tools'
@@ -613,6 +613,18 @@ describe('around it', () => {
     await quiet()
     expect({ record: loadCloudJob(S().identity.pubkey), lost: lost() }).toEqual({ record: null, lost: 0 })
   }, 10_000)
+
+  it('the answer comes while you look at another player: the ride is kept, nothing asked, and the step let go', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    S().cancelTransit()
+    const said = askPaidRide()
+    useCyberspace.setState({ spectate: {} as never })
+    say()
+    expect(await said).toBe('stay')
+    useCyberspace.setState({ spectate: null })
+    expect({ asking: asking(), kept: kept(), lost: lost() }).toEqual({ asking: null, kept: 1, lost: 0 })
+  })
 
   it('CANCEL before the order left (the signer had not signed it) buys nothing and asks nothing', async () => {
     await board()

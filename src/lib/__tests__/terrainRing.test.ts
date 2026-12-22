@@ -134,13 +134,14 @@ describe('values as they arrive', () => {
 
   it('a value known as its cell comes in is settled, and one inside stays known when you turn back', () => {
     const ring = new TerrainRing(true)
-    ring.moveTo(MID, MID, MID, 4, 0, kOf)
+    const c = MID >> 4n
+    ring.moveTo(c, c, c, 4, 0, kOf)
     expect([...ring.cells!].filter((_, i) => i % 2 === 1).every((t) => t === SETTLED)).toBe(true)
     // The cache has lost it all, five steps on: what the cube still holds is still known.
     const lost = (): undefined => undefined
-    ring.moveTo(MID + 5n, MID, MID, 4, 0, lost)
+    ring.moveTo(c + 5n, c, c, 4, 0, lost)
     expect(ring.waiting).toBe(5 * N * N)
-    ring.moveTo(MID, MID, MID, 4, 0, lost)
+    ring.moveTo(c, c, c, 4, 0, lost)
     expect(ring.waiting).toBe(5 * N * N)
   })
 })

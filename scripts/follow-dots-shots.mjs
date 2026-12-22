@@ -9,7 +9,7 @@
  *
  * Usage: start the dev server, then
  *   node scripts/follow-dots-shots.mjs [http://localhost:5173/] [out dir] [today|white|soft|purple ...]
- * Env: SIZE=phone|desk (both), COST=1 (no pictures: frame times instead, see the end)
+ * Env: SIZE=phone|desk (both), ORBIT=1 (only the pictures from outside), COST=1 (no pictures: frame times instead, see the end)
  */
 import { chromium } from 'playwright'
 import { getPublicKey, nip19 } from 'nostr-tools'
@@ -92,7 +92,7 @@ for (const size of SIZES) for (const look of LOOKS) {
     const state = () => page.evaluate(async () => {
       const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const d = window.__dots
       const h = window.__terrainHold
-      return { walking: s.walking, at: Math.round(window.__fly.at), pos: String(s.position.x).slice(-6), waiting: d ? d.drawn.waiting : null, speed: d ? d.speed.map((v) => Math.round(v)) : null, runs: h.runs, msPerCell: +(h.ms / Math.max(1, h.cells)).toFixed(4) }
+      return { walking: s.walking, zoom: s.scaleExp, at: Math.round(window.__fly.at), pos: String(s.position.x).slice(-6), waiting: d ? d.drawn.waiting : null, speed: d ? d.speed.map((v) => Math.round(v)) : null, runs: h.runs, msPerCell: +(h.ms / Math.max(1, h.cells)).toFixed(4) }
     })
     const say = async (what) => console.log(size.name, look, what, JSON.stringify(await state()))
     const shoot = async (what) => { await page.screenshot({ timeout: 120000, path: `${OUT}/${size.name}-${look}-${what}.png` }); await say(what) }
@@ -102,7 +102,7 @@ for (const size of SIZES) for (const look of LOOKS) {
     // Out of WALK, with the view zoomed to 2^e.
     const zoom = (e) => page.evaluate(async (e) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-      if (cs.getState().walking) (await import('/src/store/padMode.ts')).switchMode('hop')
+      if (cs.getState().walking) { (await import('/src/store/useWalk.ts')).useWalk.getState().exit(); await new Promise((r) => setTimeout(r, 2500)) }
       cs.setState({ scaleExp: e })
     }, e)
 
@@ -127,6 +127,7 @@ for (const size of SIZES) for (const look of LOOKS) {
     }
 
     await bare(true)
+    if (process.env.ORBIT !== '1') {
     await shoot('0-rest')
     for (const v of [16, 32, 64]) { await fly(v); await page.waitForTimeout(3500); await shoot(`${v}`) }
     await fly(0)
@@ -143,6 +144,7 @@ for (const size of SIZES) for (const look of LOOKS) {
     await bare(false)
     await page.waitForTimeout(500)
     await fly(32); await page.waitForTimeout(3000); await shoot('32-hud')
+    }
     // From outside, on the cursor: at rest, then at 2^4 at VIEW's own flying speed.
     await fly(0)
     await zoom(0); await page.waitForTimeout(4000); await bare(true); await shoot('orbit')

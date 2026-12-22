@@ -19,7 +19,7 @@
  *                                            older build, which never lets go.
  *
  * What the move from localStorage puts here is `pending` until it has been read back
- * and compared (addMissing, confirm). A pending record has never been used by any
+ * and compared (addMissing, confirm). A pending record has not been changed by any
  * session, so localStorage still has the word: the next load puts it here again
  * from there and compares again. Any other write takes the mark off.
  *
@@ -137,11 +137,11 @@ function onePerKey(rows: ReadonlyArray<{ record: RowRecord; alsoGoneFrom?: strin
  * another tab too, changes nothing. A row here is never overwritten, unless it is
  * still pending: added by an earlier load that never got to compare it. A row
  * taken off here does not come back. `alsoGoneFrom` is the list a row deleted since
- * was on, and `gone` what local mode took off. Resolves with what it added, each
- * pending until confirm.
+ * was on, and `gone` what local mode took off. Resolves with what it added and took
+ * off, each pending until confirm: a row can be put back in a session that failed the check.
  */
 export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecord; alsoGoneFrom?: string }>, secrets: SecretRecord[], gone: Array<{ bucket: string; key: string }>, closed: ClosedRecord[] = []): Promise<Added> {
-  const added: Added = { rows: [], secrets: [], closed: [] }
+  const added: Added = { rows: [], secrets: [], closed: [], gone }
   const tx = db.transaction([ROWS, TOMBSTONES, SECRETS, META_STORE], 'readwrite', STRICT)
   const finished = done(tx)
   const r = tx.objectStore(ROWS)
@@ -149,7 +149,9 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
   const s = tx.objectStore(SECRETS)
   const m = tx.objectStore(META_STORE)
   const open = (here: { pending?: true } | undefined): boolean => here === undefined || here.pending === true
-  for (const g of gone) { t.put({ ...g, at: Date.now() }); r.delete([g.bucket, g.key]) }
+  const goneNow = new Set(gone.map(rowId))
+  const stays = (off: { pending?: true } | undefined, g: { bucket: string; key: string }): boolean => goneNow.has(rowId(g)) || (off !== undefined && !off.pending)
+  for (const { bucket, key } of gone) { t.put({ bucket, key, at: Date.now(), pending: true }); r.delete([bucket, key]) }
   await Promise.all([
     ...onePerKey(rows).map(async ({ record, alsoGoneFrom }) => {
       const key = [record.bucket, record.key]
@@ -157,7 +159,10 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
         request(r.get(key)), request(t.get(key)),
         alsoGoneFrom ? request(t.get([alsoGoneFrom, record.key])) : Promise.resolve(undefined),
       ])
-      if (open(here) && off === undefined && offThere === undefined) { r.put({ ...record, pending: true }); added.rows.push(record) }
+      if (!open(here) || stays(off, record) || (alsoGoneFrom && stays(offThere, { bucket: alsoGoneFrom, key: record.key }))) return
+      r.put({ ...record, pending: true })
+      t.delete(key)
+      added.rows.push(record)
     }),
     ...secrets.map(async (rec) => {
       if (open(await request(s.get([rec.owner, rec.doorId])))) { s.put({ ...rec, pending: true }); added.secrets.push(rec) }
@@ -171,13 +176,13 @@ export async function addMissing(db: IDBDatabase, rows: Array<{ record: RowRecor
   return added
 }
 
-/** What a move added. */
-export interface Added { rows: RowRecord[]; secrets: SecretRecord[]; closed: ClosedRecord[] }
+/** What a move added, and what it took off. */
+export interface Added { rows: RowRecord[]; secrets: SecretRecord[]; closed: ClosedRecord[]; gone: Array<{ bucket: string; key: string }> }
 
 /** Read back and compared: these are the record from now on, and never put here from localStorage again. Only what is still pending is touched. */
 export async function confirm(db: IDBDatabase, added: Added): Promise<void> {
-  if (added.rows.length + added.secrets.length + added.closed.length === 0) return
-  const tx = db.transaction([ROWS, SECRETS, META_STORE], 'readwrite', STRICT)
+  if (added.rows.length + added.secrets.length + added.closed.length + added.gone.length === 0) return
+  const tx = db.transaction([ROWS, TOMBSTONES, SECRETS, META_STORE], 'readwrite', STRICT)
   const finished = done(tx)
   const settle = async (name: string, key: IDBValidKey): Promise<void> => {
     const os = tx.objectStore(name)
@@ -186,6 +191,7 @@ export async function confirm(db: IDBDatabase, added: Added): Promise<void> {
   }
   await Promise.all([
     ...added.rows.map((rec) => settle(ROWS, [rec.bucket, rec.key])),
+    ...added.gone.map((g) => settle(TOMBSTONES, [g.bucket, g.key])),
     ...added.secrets.map((rec) => settle(SECRETS, [rec.owner, rec.doorId])),
     ...added.closed.map((rec) => settle(META_STORE, closedKey(rec.owner, rec.doorId))),
   ])

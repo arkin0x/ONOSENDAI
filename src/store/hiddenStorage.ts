@@ -13,9 +13,10 @@
  * THE MOVE. The old list is onosendai:deployments, one list shared by every
  * identity, and onosendai:door-secrets. They are FROZEN: this build never writes
  * or deletes them. On every load, what they hold that the database does not is
- * added by id, in one transaction, and read back and compared before the database
- * is used. Until they compare the same they are marked, and a load that finds the
- * mark adds and compares them again (lib/hiddenDb.ts). That one step is the first
+ * added by id, in one transaction, and read back before the database is used: rows
+ * and door secrets must be the same, a closed door must be there. Until then they are
+ * marked, and a load that finds the mark adds and reads them back again
+ * (lib/hiddenDb.ts). That one step is the first
  * move, its resume after a crash, the same move from a second tab, and the merge of
  * what a stale tab of an older build wrote since. A row here that has been compared
  * is never overwritten, and tombstones keep off what was taken off here.
@@ -253,6 +254,7 @@ export function saveRowsResult(name: string, rows: readonly MyDeployment[], stor
       if (e?.sig === sig) { e.row = row; return }
     }
     const seq = e?.seq ?? seqFor(rows, i, b)
+    if (!e && mode === 'indexeddb') notTakenOff(name, key)
     b.set(key, { key, seq, sig, row })
     dirty.set(`r\0${name}\0${key}`, { put: { bucket: name, key, seq, json } })
     any = true
@@ -309,8 +311,19 @@ export async function troubleOf(err: unknown, where: 'indexeddb' | 'local'): Pro
   return isTimeout(err) ? 'slow' : 'refused'
 }
 
-/** The rows that differ from the frozen list, and the frozen rows taken off: enough to rebuild each list, and small. */
+/** Rows this session took off without the database, by list, with those before it: the database may hold them, whether the frozen list does or not. */
+let takenOff = new Map<string, Set<string>>()
+
+/** A row put back: a list of what local mode took off that is still waiting (its marks did not come off) must not take it off again. */
+function notTakenOff(name: string, key: string): void {
+  const list = readArray(goneKey(name)) as unknown as string[]
+  if (!list.includes(key)) return
+  try { kvSet(goneKey(name), JSON.stringify(list.filter((k) => k !== key))) } catch { /* full, yet shorter than it was */ }
+}
+
+/** The rows that differ from the frozen list, and every row taken off (until a load that opens the database keeps it off there): enough to rebuild each list, and small. */
 function writeLocal(onError?: (err: unknown) => void): boolean {
+  for (const c of dirty.values()) if ('del' in c) takenOff.set(c.del.bucket, (takenOff.get(c.del.bucket) ?? new Set()).add(c.del.key))
   const names = new Set([...dirty.values()].map((c) => ('put' in c ? c.put.bucket : 'del' in c ? c.del.bucket : '')).filter(Boolean))
   dirty = new Map([...dirty].filter(([, c]) => 'secret' in c || 'closed' in c || 'unclosed' in c))
   const deleted = deletedIds()
@@ -320,7 +333,8 @@ function writeLocal(onError?: (err: unknown) => void): boolean {
   for (const name of names) {
     const b = bucketOf(name)
     const own = [...b.values()].sort((x, y) => x.seq - y.seq).filter((e) => bare.get(e.key)?.sig !== e.sig || bare.get(e.key)?.name !== name).map((e) => e.row)
-    const gone = [...bare].filter(([k, v]) => v.name === name && !b.has(k)).map(([k]) => k)
+    const off = [...[...bare].filter(([, v]) => v.name === name).map(([k]) => k), ...(readArray(goneKey(name)) as unknown as string[]), ...(takenOff.get(name) ?? [])]
+    const gone = [...new Set(off)].filter((k) => !b.has(k))
     try {
       kvSet(localKey(name), JSON.stringify(own))
       kvSet(goneKey(name), JSON.stringify(gone))
@@ -649,6 +663,7 @@ async function decide(): Promise<HiddenStorage> {
   try {
     askToPersist()
     const from = fromLocalStorage()
+    const goneLists = localBuckets().map((name) => [goneKey(name), kvGet(goneKey(name))] as const)
     const added = await addMissing(d, from.rows, from.secrets, from.gone, closedFromLocalStorage())
     const all = await readEverything(d)
     // Read back and compared, byte for byte, before anything is read from here.
@@ -659,11 +674,6 @@ async function decide(): Promise<HiddenStorage> {
     for (const r of added.secrets) if (heldSecrets.get(`${r.owner}\0${r.doorId}`) !== r.secret) throw new Error('a door secret did not read back')
     const heldClosed = new Set(all.closed.map((r) => `${r.owner}\0${r.doorId}`))
     for (const r of added.closed) if (!heldClosed.has(`${r.owner}\0${r.doorId}`)) throw new Error('a closed door did not read back')
-    // Read back: what local mode took off is tombstoned now, so its list need not replay.
-    for (const name of localBuckets()) { try { kvRemove(goneKey(name)) } catch { /* the next load tries again */ } }
-    if (expired) { d.close(); return 'local' }
-    // Not in time to be settled, they stay pending: the same again at the next load, and an edit settles its own row.
-    await confirm(d, added).catch(() => undefined)
     if (expired) { d.close(); return 'local' }
     const view = new Map<string, Map<string, Entry>>()
     for (const r of all.rows) {
@@ -686,6 +696,13 @@ async function decide(): Promise<HiddenStorage> {
     buckets = view
     db = d
     listen()
+    // Only now, and waited for by nobody: a session that ran out of time first is on the old lists, and its
+    // edits need the marks. Nothing is waited for between the read and listen(), or another tab's change in
+    // between is never heard. Not taken off, they stay: the same again at the next load.
+    void confirm(d, added).then(() => {
+      // What local mode took off stays off here now, so its lists need not say it again, unless another tab wrote more.
+      for (const [key, was] of goneLists) if (was !== null && kvGet(key) === was) kvRemove(key)
+    }).catch(() => undefined)
     return 'indexeddb'
   } catch {
     d.close()
@@ -729,6 +746,6 @@ export function resetHiddenForTests(): void {
   if (retryTimer !== null) clearTimeout(retryTimer)
   retryTimer = null; retries = 0; heardWhileHidden = null; landed = new WeakSet()
   try { if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onShown) } catch { /* no document */ }
-  channel = null; db = null; ready = null; expired = false; buckets = null; secrets = {}; closed = {}; dirty = new Map(); mode = 'local'; chain = Promise.resolve(SAVED)
+  channel = null; db = null; ready = null; expired = false; takenOff = new Map(); buckets = null; secrets = {}; closed = {}; dirty = new Map(); mode = 'local'; chain = Promise.resolve(SAVED)
   listeners.clear()
 }

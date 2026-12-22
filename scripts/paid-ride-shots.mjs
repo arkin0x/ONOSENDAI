@@ -47,22 +47,19 @@ try {
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
     page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded`) })
-    // Captured, the mouse is the triangle's: moved by as much as the triangle is off the button, then pressed.
-    let mouse = [0, 0]
+    // Captured, the mouse is the triangle's. Headless Chromium reports a captured mouse's movement wrongly, so the movement
+    // is handed to the capturing canvas as a desktop browser reports it. Pressed, by the browser's own button, only once
+    // the triangle stands on the spot.
     const at = () => page.evaluate(async () => { const v = await import('/src/hooks/virtualCursor.ts'); return v.virtualCursorOn() ? v.virtualCursorAt() : null })
     const pressAt = async (to, what) => {
-      for (let i = 0; i < 6; i++) {
-        const t = await at()
-        if (!t) { mouse = to; break }
-        if (Math.abs(t.x - to[0]) < 1 && Math.abs(t.y - to[1]) < 1) break
-        mouse = [mouse[0] + to[0] - t.x, mouse[1] + to[1] - t.y]
-        await page.mouse.move(...mouse)
-        await page.waitForTimeout(100)
-      }
       const t = await at()
-      if (!t) await page.mouse.move(...to)
-      const under = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent?.slice(0, 20) ?? '', to)
-      console.log(`     [${name}] ${what}: the ${t ? 'triangle' : 'free mouse'} at ${JSON.stringify(t ?? to)}, over "${under}"`)
+      if (t) {
+        await page.evaluate(([dx, dy]) => { document.pointerLockElement.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, movementX: dx, movementY: dy })) }, [to[0] - t.x, to[1] - t.y])
+        const n = await at()
+        if (!n || n.x !== to[0] || n.y !== to[1]) throw new Error(`${what}: the triangle is at ${JSON.stringify(n)}, not at ${to}: not pressed`)
+      } else await page.mouse.move(...to)
+      const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return `${e?.tagName} ${e?.className} ${e?.textContent?.slice(0, 20)}` }, to)
+      console.log(`     [${name}] ${what}: the ${t ? 'triangle' : 'free mouse'} at ${JSON.stringify(t ? await at() : to)}, on "${under}"`)
       await page.mouse.down()
       await page.mouse.up()
     }
@@ -183,9 +180,6 @@ try {
       await page.waitForTimeout(500)
       const still = await now()
       say(await dialog.count() === 1 && still.kept && still.signed === before.signed, `[${name}] Enter answers nothing`)
-      await page.keyboard.press('Escape')
-      await aside('Escape')
-      await again()
       await pressAt([200, 450], 'outside')
       await aside('a press outside')
       // RESUME: the ride is taken up again (HOSAKA is out of reach here, so it can only look), and the step is let go.
@@ -199,6 +193,35 @@ try {
       await press(dialog.getByRole('button', { name: 'RESUME' }))
       await aside('RESUME')
       say(await page.evaluate(() => window.took) === 1, `[${name}] RESUME takes the ride up, once`)
+      // Escape, on this question and on the smash question, the same way: with the mouse captured the browser takes the first
+      // Escape to free it (headless leaves that to us), and the second one is the question's.
+      const smash = page.locator('.modal', { hasText: 'Smash anyway?' })
+      const escape = async (which, box) => {
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(500)
+        const first = await box.count()
+        await page.evaluate(() => document.exitPointerLock())
+        await page.waitForTimeout(1500)
+        const freed = await box.count()
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(1500)
+        const seen = { afterFirst: first, mouseFreed: freed, afterSecond: await box.count() }
+        console.log(`     [${name}] Escape on ${which}: ${JSON.stringify(seen)}`)
+        return JSON.stringify(seen)
+      }
+      const relock = async () => { await page.mouse.move(700, 300); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(1500); console.log(`     [${name}] captured again: ${await page.evaluate(() => document.pointerLockElement !== null)}`) }
+      await page.evaluate(async () => { (await import('/src/lib/blueprint/smashConfirm.ts')).askBeforeSmash({ words: "This won't compile. It breaks 5 blocks. Smash anyway?", count: 5, rare: [], miss: null }, () => { window.smashed = true }) })
+      await smash.waitFor({ timeout: 15000 })
+      await page.waitForTimeout(1000)
+      const theirs = await escape('the smash question', smash)
+      await relock()
+      await again()
+      const ours = await escape('the paid ride question', dialog)
+      say(ours === theirs, `[${name}] Escape does the same on both questions`)
+      const e = await now()
+      say(e.kept && e.signed === before.signed, `[${name}] Escape gives nothing up and signs nothing`)
+      await relock()
+      await heard()
     }
     await page.waitForTimeout(4000)
     await again()

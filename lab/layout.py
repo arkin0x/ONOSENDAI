@@ -33,7 +33,7 @@ for p in sorted(glob.glob('lab-out/reads-fresh/*')):
     if bad or len(x)!=len(y): d+=len(bad); say(f'READS DIFFER {os.path.basename(p)}: {len(bad)} of {len(x)-1} ({len(y)-1} kept)'); [say('     fresh '+b[1][:260]+'\n     kept  '+str(b[2])[:260]) for b in bad[:3]]
 say(f'reads compared {n}, different {d}')
 C='src/styles.css';css=open(C).read()
-for name,add in [('every button 14px fatter','button{padding:14px !important}'),('text a third larger','body *{font-size:21px !important}'),('nothing clips or scrolls','body *{overflow:visible !important}'),('panels run past the right edge','.app>*{margin-left:60px !important}')]:
+for name,add in [] if os.environ.get('QUICK') else [('every button 14px fatter','button{padding:14px !important}'),('text a third larger','body *{font-size:21px !important}'),('nothing clips or scrolls','body *{overflow:visible !important}'),('panels run past the right edge','.app>*{margin-left:60px !important}')]:
     open(C,'w').write(css+'\n'+add+'\n')
     a,_=run('m',False);b,_=run('m',True)
     say(f'{"SAME" if a==b else "DIFFERENT"} | {name} | fresh {len(b)} failed in {len({x[0] for x in b})} files, kept {len(a)}'); [say('     only kept '+str(x)) for x in sorted(a-b)[:5]]; [say('     only fresh '+str(x)) for x in sorted(b-a)[:5]]

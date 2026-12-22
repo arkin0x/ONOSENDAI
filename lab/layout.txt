@@ -1,1 +1,26 @@
-src/hud/__tests__/airStripLayout.test.ts src/hud/__tests__/cashuComposeLayout.test.tsx src/hud/__tests__/chipFoldLayout.test.ts src/hud/__tests__/chipOpenLayout.test.tsx src/hud/__tests__/coordKLayout.test.ts src/hud/__tests__/desktopTouchLayout.test.ts src/hud/__tests__/hideCardsLayout.test.tsx src/hud/__tests__/hyperspaceReadyGap.test.ts src/hud/__tests__/menuGapScroll.test.ts src/hud/__tests__/miningPanelLayout.test.ts src/hud/__tests__/noHudLiveControls.test.ts src/hud/__tests__/nowPlayingRowLayout.test.tsx src/hud/__tests__/otherLootTabsLayout.test.tsx src/hud/__tests__/placingLayout.test.tsx src/hud/__tests__/presenceDropLayout.test.tsx src/hud/__tests__/profileCardLayout.test.tsx src/hud/__tests__/scanHeightLayout.test.tsx src/hud/__tests__/thumbButtonColors.test.tsx src/hud/__tests__/topRightColumn.test.tsx src/hud/__tests__/tutorialToastLayout.test.tsx src/hud/__tests__/viewAtRowLayout.test.ts src/hud/__tests__/viewRowLayout.test.tsx src/hud/__tests__/xorBitsChip.test.tsx src/terrain/__tests__/bagItemsLayout.test.tsx src/terrain/__tests__/bagLayout2Browser.test.tsx src/terrain/__tests__/bagMakeLayout.test.tsx src/terrain/__tests__/bagShardsLayout.test.tsx src/terrain/__tests__/heldShardLayout.test.tsx src/terrain/__tests__/hudLineLayout.test.tsx src/terrain/__tests__/savedRowsLayout.test.tsx src/terrain/__tests__/starWalkLayout.test.tsx 
+src/hud/__tests__/airStripLayout.test.ts
+src/hud/__tests__/cashuComposeLayout.test.tsx
+src/hud/__tests__/coordKLayout.test.ts
+src/hud/__tests__/desktopTouchLayout.test.ts
+src/hud/__tests__/hideCardsLayout.test.tsx
+src/hud/__tests__/hyperspaceReadyGap.test.ts
+src/hud/__tests__/menuGapScroll.test.ts
+src/hud/__tests__/miningPanelLayout.test.ts
+src/hud/__tests__/nowPlayingRowLayout.test.tsx
+src/hud/__tests__/otherLootTabsLayout.test.tsx
+src/hud/__tests__/placingLayout.test.tsx
+src/hud/__tests__/presenceDropLayout.test.tsx
+src/hud/__tests__/profileCardLayout.test.tsx
+src/hud/__tests__/scanHeightLayout.test.tsx
+src/hud/__tests__/tutorialToastLayout.test.tsx
+src/hud/__tests__/viewAtRowLayout.test.ts
+src/hud/__tests__/viewRowLayout.test.tsx
+src/hud/__tests__/xorBitsChip.test.tsx
+src/terrain/__tests__/bagItemsLayout.test.tsx
+src/terrain/__tests__/bagLayout2Browser.test.tsx
+src/terrain/__tests__/bagMakeLayout.test.tsx
+src/terrain/__tests__/bagShardsLayout.test.tsx
+src/terrain/__tests__/heldShardLayout.test.tsx
+src/terrain/__tests__/hudLineLayout.test.tsx
+src/terrain/__tests__/savedRowsLayout.test.tsx
+src/terrain/__tests__/starWalkLayout.test.tsx

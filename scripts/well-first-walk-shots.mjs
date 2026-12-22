@@ -61,19 +61,35 @@ try {
   })
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true) })
   await page.reload({ waitUntil: 'load' })
+  // What turns WALK on and gravity off, when, and what the field held by then.
+  await page.evaluate(async () => {
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; const w = (await import('/src/store/useWalk.ts')).useWalk
+    const { wellField } = await import('/src/store/wellHold.ts'); window.__said = []
+    const say = (what) => window.__said.push(`${Math.round(performance.now())} ${what} walking ${cs.getState().walking} gravity ${w.getState().gravity} wells ${wellField.n} clock ${Math.round(wellField.io[0])} ${(new Error().stack ?? '').split('\n').slice(3, 9).map((l) => l.trim().replace(/^at /, '').replace(/\(.*\/src\//, '(').replace(/\?[^:]*/, '')).join(' < ')}`)
+    say('start'); cs.subscribe((s, p) => { if (s.walking !== p.walking) say('walk') }); w.subscribe((s, p) => { if (s.gravity !== p.gravity) say('gravity') })
+    let n = wellField.n; setInterval(() => { if (wellField.n !== n) { n = wellField.n; say('wells') } }, 20)
+  })
   await page.waitForTimeout(14000)
+  const said = async () => { for (const l of await page.evaluate(() => window.__said.splice(0))) console.log('   ', l) }
   const now = () => page.evaluate(async () => {
     const { wellField, wellHold, wellWalker } = await import('/src/store/wellHold.ts'); const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
     return { walking: cs.walking, gravity: (await import('/src/store/useWalk.ts')).useWalk.getState().gravity, wells: wellField.n, clock: Math.round(wellField.io[0]), held: wellHold.active, onCore: wellWalker.onCore }
   })
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   console.log(W, when, 'placed', JSON.stringify(placed), 'loaded', JSON.stringify(await now()))
+  await said()
+  // As the first WALK of a page: back to HOP if the page came up walking, the field's clock as a load leaves it, then
   // WALK as its button starts it.
-  await page.evaluate(async () => (await import('/src/store/padMode.ts')).switchMode('walk'))
+  await page.evaluate(async () => {
+    const { switchMode } = await import('/src/store/padMode.ts'); const { useWalk } = await import('/src/store/useWalk.ts'); const { wellField } = await import('/src/store/wellHold.ts')
+    switchMode('hop'); await new Promise((r) => setTimeout(r, 2500))
+    wellField.io[0] = 0; useWalk.getState().setGravity(true); switchMode('walk'); return true
+  })
   await page.waitForTimeout(1500)
   console.log(W, when, 'just in', JSON.stringify(await now()))
   await page.waitForTimeout(9000)
   console.log(W, when, 'after', JSON.stringify(await now()))
+  await said()
   await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}.png` })
   console.log('events refused by the stub:', sent)
 } finally { await browser.close() }

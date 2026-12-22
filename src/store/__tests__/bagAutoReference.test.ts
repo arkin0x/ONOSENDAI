@@ -77,7 +77,7 @@ const dOf = (e: { tags: string[][] }): string => e.tags.find((t) => t[0] === 'd'
 const newestBag = (lookupId: string): Ev => relay.events.filter((e) => e.kind === HIDDEN_KIND && dOf(e) === lookupId).sort((a, b) => b.created_at - a.created_at)[0]
 const payloadOf = (s: ShardModel): string => JSON.stringify(toPayload(withAuthoredConstrain(s)))
 
-/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+/** A colour the palette holds: one it lacks is looked for among all 256, for every vertex, which was most of this file's time. */
 const COLOUR = colorAt(BUILT_IN, 100)
 /** A shard just under the reference threshold, as the coil was (16,112 bytes): inline by itself. */
 let coilModel: ShardModel | null = null

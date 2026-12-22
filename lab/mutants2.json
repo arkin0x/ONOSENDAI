@@ -1,0 +1,194 @@
+[
+ {
+  "name": "sends 50 ms apart, not 150",
+  "file": "src/lib/relay.ts",
+  "from": "SEND_GAP_MS = 150",
+  "to": "SEND_GAP_MS = 50",
+  "tests": [
+   "src/lib/__tests__/relayRateLimit.test.ts"
+  ]
+ },
+ {
+  "name": "no turn is waited for before a send",
+  "file": "src/lib/relay.ts",
+  "from": "  await before\n}",
+  "to": "}",
+  "tests": [
+   "src/lib/__tests__/relayRateLimit.test.ts"
+  ]
+ },
+ {
+  "name": "shards 150 ms apart, not 350",
+  "file": "src/lib/relay.ts",
+  "from": "ADDRESSABLE_GAP_MS = 350",
+  "to": "ADDRESSABLE_GAP_MS = 150",
+  "tests": [
+   "src/lib/__tests__/relayRateLimit.test.ts"
+  ]
+ },
+ {
+  "name": "a catch-up has ten minutes, not one",
+  "file": "src/lib/selfSync.ts",
+  "from": "CATCH_UP_DEADLINE_MS = 60_000",
+  "to": "CATCH_UP_DEADLINE_MS = 600_000",
+  "tests": [
+   "src/lib/__tests__/ownCatchUp.test.ts"
+  ]
+ },
+ {
+  "name": "no gap between catch-ups",
+  "file": "src/lib/selfSync.ts",
+  "from": "if (reason !== 'retry' && now - lastCatchUp < gap) {",
+  "to": "if (reason !== 'retry' && now < 0) {",
+  "tests": [
+   "src/lib/__tests__/ownCatchUp.test.ts"
+  ]
+ },
+ {
+  "name": "a catch-up cut short is not tried again",
+  "file": "src/lib/selfSync.ts",
+  "from": "  if (!b.retry) cutShort(pubkey, retry)\n",
+  "to": "",
+  "tests": [
+   "src/lib/__tests__/ownCatchUp.test.ts"
+  ]
+ },
+ {
+  "name": "a door goes out before its secret is on disk",
+  "file": "src/store/doorSecrets.ts",
+  "from": "  if (!r.ok) throw new Error(SECRET_NOT_SENT[r.trouble ?? 'refused'])\n",
+  "to": "",
+  "tests": [
+   "src/store/__tests__/hiddenStorage.test.ts"
+  ]
+ },
+ {
+  "name": "a moved row is not checked by reading it back",
+  "file": "src/store/hiddenStorage.ts",
+  "from": "if (held.get(`${r.bucket}\\0${r.key}`) !== r.json) throw new Error('a row did not read back')",
+  "to": "{ /* not checked */ }",
+  "tests": [
+   "src/store/__tests__/hiddenStorage.test.ts"
+  ]
+ },
+ {
+  "name": "a database that never answers is waited for ever",
+  "file": "src/store/hiddenStorage.ts",
+  "from": "expired = true; resolve('local')",
+  "to": "expired = true",
+  "tests": [
+   "src/store/__tests__/hiddenStorage.test.ts"
+  ]
+ },
+ {
+  "name": "a room that failed is never taken back",
+  "file": "src/store/useShards.ts",
+  "from": "        if (!published) { await dropObjects(); return }\n",
+  "to": "        return\n",
+  "tests": [
+   "src/store/__tests__/doorFailures.test.ts"
+  ]
+ },
+ {
+  "name": "a paid job is dropped though the chain did not load",
+  "file": "src/store/useCyberspace.ts",
+  "from": "      if (!whole) {\n        // Nothing proves",
+  "to": "      if (whole === null) {\n        // Nothing proves",
+  "tests": [
+   "src/store/__tests__/cloudResumeHydration.test.ts"
+  ]
+ },
+ {
+  "name": "a job for an old head is followed",
+  "file": "src/store/useCyberspace.ts",
+  "from": "    if (record.prevEventId !== get().prevEventId) {\n      if (!whole) {",
+  "to": "    if (record.prevEventId === 'x') {\n      if (!whole) {",
+  "tests": [
+   "src/store/__tests__/cloudResumeHydration.test.ts"
+  ]
+ },
+ {
+  "name": "a publish run never pauses",
+  "file": "src/store/useShardImport.ts",
+  "from": "publish && asked >= PUBLISH_MAX_RUN &&",
+  "to": "publish && asked >= 9e9 &&",
+  "tests": [
+   "src/store/__tests__/importMultiKit.test.tsx"
+  ]
+ },
+ {
+  "name": "a publish run pauses 50 late",
+  "file": "src/store/useShardImport.ts",
+  "from": "publish && asked >= PUBLISH_MAX_RUN &&",
+  "to": "publish && asked >= PUBLISH_MAX_RUN + 50 &&",
+  "tests": [
+   "src/store/__tests__/importMultiKit.test.tsx"
+  ]
+ },
+ {
+  "name": "a zip may hold 6,000 shards",
+  "file": "src/lib/shardZip.ts",
+  "from": "ZIP_MAX_SHARDS = 5000",
+  "to": "ZIP_MAX_SHARDS = 6000",
+  "tests": [
+   "src/store/__tests__/importMultiKit.test.tsx"
+  ]
+ },
+ {
+  "name": "the list paints once a file",
+  "file": "src/store/useShardImport.ts",
+  "from": "|| inBatch >= IMPORT_BATCH) { flush()",
+  "to": "|| inBatch >= 1) { flush()",
+  "tests": [
+   "src/store/__tests__/importMultiKit.test.tsx"
+  ]
+ },
+ {
+  "name": "a done step waits 2.7 s, not 0.9",
+  "file": "src/store/useTutorial.ts",
+  "from": "get().next() }, ADVANCE_MS)",
+  "to": "get().next() }, ADVANCE_MS * 3)",
+  "tests": [
+   "src/store/__tests__/tutorial.test.ts",
+   "src/tutorial/__tests__/terrainRoute.test.ts"
+  ]
+ },
+ {
+  "name": "a done step goes on at once",
+  "file": "src/store/useTutorial.ts",
+  "from": "get().next() }, ADVANCE_MS)",
+  "to": "get().next() }, 0)",
+  "tests": [
+   "src/store/__tests__/tutorial.test.ts",
+   "src/tutorial/__tests__/terrainRoute.test.ts"
+  ]
+ },
+ {
+  "name": "a done step never goes on",
+  "file": "src/store/useTutorial.ts",
+  "from": "get().next() }, ADVANCE_MS)",
+  "to": "void 0 }, ADVANCE_MS)",
+  "tests": [
+   "src/store/__tests__/tutorial.test.ts",
+   "src/tutorial/__tests__/terrainRoute.test.ts"
+  ]
+ },
+ {
+  "name": "a forged cairn is taken",
+  "file": "src/store/useCairns.ts",
+  "from": "validateCairn(e).url === url && D.lookup.verify(e))\n        .sort(firstCairn)",
+  "to": "validateCairn(e).url === url)\n        .sort(firstCairn)",
+  "tests": [
+   "src/terrain/__tests__/savedGlyphs.test.tsx"
+  ]
+ },
+ {
+  "name": "LOCAL sends the cairn",
+  "file": "src/store/useCairns.ts",
+  "from": "    if (!D.live()) return have\n    step('publishing')",
+  "to": "    step('publishing')",
+  "tests": [
+   "src/terrain/__tests__/savedGlyphs.test.tsx"
+  ]
+ }
+]

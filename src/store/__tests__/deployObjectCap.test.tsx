@@ -62,7 +62,7 @@ const S = () => useShards.getState()
 const C = () => useCyberspace.getState()
 const BASE: Position = { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n }
 
-/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+/** A colour the palette holds: one it lacks is looked for among all 256, for every vertex, which was most of this file's time. */
 const COLOUR = colorAt(BUILT_IN, 100)
 /** A shard of at least `bytes` bytes of payload, and not much more. */
 const built = new Map<number, ShardModel>()

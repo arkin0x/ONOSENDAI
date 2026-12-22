@@ -6,7 +6,6 @@
  * nothing here, and nothing touches a network.
  */
 
-import '../../test/quietClock'
 import { provedHop } from '../fixtures/provedHop'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'

@@ -103,7 +103,7 @@ function add(fn: unknown, ms: unknown, args: unknown[], repeat: boolean): object
 function clear(h: unknown): void {
   if (h === undefined || h === null) return
   if (typeof h === 'object' && !(Symbol.toPrimitive in h && 'close' in h && !('_idleTimeout' in h))) return
-  if (typeof h === 'object' && '_idleTimeout' in h) { real.clearTimeout.call(globalThis, h as NodeJS.Timeout); return }
+  if (typeof h === 'object' && '_idleTimeout' in h) { real.clearTimeout.call(globalThis, h as unknown as NodeJS.Timeout); return }
   timers.delete(Number(h))
 }
 

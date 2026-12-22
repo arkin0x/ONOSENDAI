@@ -77,7 +77,7 @@ const aim = (p: Position): void => { useCyberspace.setState({ cursor: { ...p } }
 const NORTH = 'quiet-split/north-half'
 const SOUTH = 'quiet-split/south-half'
 
-/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+/** A colour the palette holds: one it lacks is looked for among all 256, for every vertex, which was most of this file's time. */
 const COLOUR = colorAt(BUILT_IN, 100)
 /** A piece of at least `bytes` bytes of payload, and not much more. Built once for each size: finding its vertex count is the slow part. */
 const built = new Map<string, ShardModel>()

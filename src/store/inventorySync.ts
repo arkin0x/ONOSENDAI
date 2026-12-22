@@ -532,7 +532,7 @@ export function applyInventory(me: string, make: (r: InventoryRecord) => Invento
 }
 
 /**
- * A change that must happen once and only if it still can (one Glowcore for a full tank): `make` is asked once, inside
+ * A change that must happen once and only if it still can (one Glowcore for one tank of fuel): `make` is asked once, inside
  * the store's own step, with the record as stored at that moment and never this tab's copy, so another tab that did it
  * first is seen. Null from `make` changes nothing. Answers what was done, null when nothing was: also when the store
  * failed, or this device's record does not speak for the bag yet (`drives`). Nothing shows before it is stored.

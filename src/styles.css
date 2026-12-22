@@ -23612,8 +23612,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-speed.is-burn { --border-c: #ffb03c; }
 .ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
 
-/* A Glowcore for a full tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
- * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore. */
+/* A Glowcore into the tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
+ * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore, or no room. */
 .ship-refuel {
   --chamfer: 6px;
   --fuel: 88, 240, 138;
@@ -23645,7 +23645,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-refuel.is-low { --fuel: 255, 92, 74; --border-w: 2px; }
 .ship-refuel:active:not(:disabled) { --fill: rgba(var(--fuel), 0.32); }
 .ship-refuel:disabled { opacity: 0.42; cursor: default; }
-.ship-refuel--chip { position: static; width: auto; height: 26px; padding: 0 6px; margin-left: 10px; gap: 6px; font-size: 12px; }
+.ship-refuel--chip { position: relative; left: auto; bottom: auto; width: auto; height: 26px; padding: 0 6px; margin-left: 10px; gap: 6px; font-size: 12px; }
 .ship-refuel--chip:focus-visible { --border-w: 2px; --border-c: #fff; }
 /* From behind the ship its cockpit's gauge is out of sight: what is left, along the plate's foot. */
 .ship-refuel__left { position: absolute; left: 10px; right: 10px; bottom: 5px; height: 2px; background: rgba(255, 255, 255, 0.2); }

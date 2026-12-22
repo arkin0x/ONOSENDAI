@@ -1,5 +1,5 @@
 /**
- * shipFuelRecord.test.ts - a Glowcore for a full tank, as the synced inventory
+ * shipFuelRecord.test.ts - a Glowcore for a tank of fuel, as the synced inventory
  * keeps it (store/inventorySync.ts applyInventory and decideInventory,
  * lib/ships/fuel.ts): both or neither, whatever stops the page and wherever,
  * and once, whoever else is pressing.
@@ -61,16 +61,16 @@ beforeEach(() => { events = [] })
 afterEach(async () => { for (const t of tabs.splice(0)) { await t.sync.inventorySettled().catch(() => undefined); t.sync.resetInventorySync() } })
 
 describe('a refuel', () => {
-  it('spends one Glowcore and fills the tank, in the bag and in the store, and a reload changes neither', async () => {
+  it('spends one Glowcore for one tank more, in the bag and in the store, and a reload changes neither', async () => {
     const t = await tab()
     mine(t, GLOWCORE, 2)
     await burn(t, 600_000)
     expect(now(t)).toEqual([400_000, 2])
     expect(await refuel(t)).not.toBeNull()
-    expect(now(t)).toEqual([TANK, 1])
+    expect(now(t)).toEqual([1_400_000, 1])
     // The page reloaded, TERRAIN's row as it was kept.
-    expect(now(await tab(t.store, t.inv))).toEqual([TANK, 1])
-    expect(now(await tab(t.store, t.inv))).toEqual([TANK, 1])
+    expect(now(await tab(t.store, t.inv))).toEqual([1_400_000, 1])
+    expect(now(await tab(t.store, t.inv))).toEqual([1_400_000, 1])
   })
 
   it('is one store of one record: there is no moment with one half of it kept', async () => {
@@ -85,7 +85,7 @@ describe('a refuel', () => {
     const parsed = kept.map((v) => JSON.parse(v) as { rec: Parameters<typeof fuelLeft>[0] })
     for (const p of parsed) {
       const own = Object.values(p.rec.devices)[0]
-      expect([fuelLeft(p.rec, KIND), own.s[GLOWCORE] ?? 0]).toEqual((own.s[GLOWCORE] ?? 0) === 1 ? [TANK, 1] : [100_000, 0])
+      expect([fuelLeft(p.rec, KIND), own.s[GLOWCORE] ?? 0]).toEqual((own.s[GLOWCORE] ?? 0) === 1 ? [1_100_000, 1] : [100_000, 0])
     }
     expect(parsed.length).toBeGreaterThan(0)
   })
@@ -111,7 +111,7 @@ describe('a refuel', () => {
     await burn(t, 900_000)
     const before = t.inv
     await refuel(t)
-    expect(now(await tab(t.store, before))).toEqual([TANK, 0])
+    expect(now(await tab(t.store, before))).toEqual([1_100_000, 0])
   })
 
   it('kept in TERRAIN\'s row and lost from the store, both happened', async () => {
@@ -123,9 +123,9 @@ describe('a refuel', () => {
     // The row is newer than the record.
     const store = memStorage()
     store.setItem(`onosendai:inventory:${me}`, old)
-    expect(now(await tab(store, t.inv))).toEqual([TANK, 0])
+    expect(now(await tab(store, t.inv))).toEqual([1_100_000, 0])
     // And with the record gone altogether, the row's own entry says both.
-    expect(fuel(await tab(memStorage(), t.inv))).toBe(TANK)
+    expect(fuel(await tab(memStorage(), t.inv))).toBe(1_100_000)
   })
 
   it('a store that fails spends nothing and fills nothing, and the next press works', async () => {
@@ -138,7 +138,7 @@ describe('a refuel', () => {
     expect(now(t)).toEqual([100_000, 1])
     fail = false
     expect(await refuel(t)).not.toBeNull()
-    expect(now(t)).toEqual([TANK, 0])
+    expect(now(t)).toEqual([1_100_000, 0])
   })
 
   it('with no Glowcore, or no room, does nothing', async () => {
@@ -147,9 +147,13 @@ describe('a refuel', () => {
     expect(await refuel(t)).toBeNull()
     expect(now(t)).toEqual([100_000, 0])
     const u = await tab()
-    mine(u, GLOWCORE, 1)
+    mine(u, GLOWCORE, 2)
+    expect(await refuel(u)).not.toBeNull()
+    expect(now(u)).toEqual([2 * TANK, 1])
     expect(await refuel(u)).toBeNull()
-    expect(now(u)).toEqual([TANK, 1])
+    await burn(u, TANK - 1)
+    expect(await refuel(u)).toBeNull()
+    expect(now(u)).toEqual([TANK + 1, 1])
   })
 
   it('a Glowcore just mined and not stored yet can be used', async () => {
@@ -157,12 +161,12 @@ describe('a refuel', () => {
     await burn(t, 900_000)
     mine(t, GLOWCORE, 1)
     expect(await refuel(t)).not.toBeNull()
-    expect(now(t)).toEqual([TANK, 0])
+    expect(now(t)).toEqual([1_100_000, 0])
   })
 })
 
 describe('two tabs of one device', () => {
-  it('pressed in both at once, one Glowcore is spent and the tank filled once', async () => {
+  it('pressed in both at once, one goes in: the other finds no room', async () => {
     const a = await tab()
     mine(a, GLOWCORE, 3)
     await burn(a, 900_000)
@@ -171,8 +175,20 @@ describe('two tabs of one device', () => {
     expect(did.filter(Boolean)).toHaveLength(1)
     await b.sync.applyInventory(me, () => null)
     await a.sync.applyInventory(me, () => null)
-    expect(now(a)).toEqual([TANK, 2])
-    expect(now(b)).toEqual([TANK, 2])
+    expect(now(a)).toEqual([1_100_000, 2])
+    expect(now(b)).toEqual([1_100_000, 2])
+  })
+
+  it('pressed in both at once when dry, two Glowcores are two tanks, and never one for two or two for one', async () => {
+    const a = await tab()
+    mine(a, GLOWCORE, 3)
+    await burn(a, TANK)
+    const b = await tab(a.store, a.inv)
+    const did = await Promise.all([refuel(a), refuel(b), refuel(a), refuel(b)])
+    expect(did.filter(Boolean)).toHaveLength(2)
+    await b.sync.applyInventory(me, () => null)
+    await a.sync.applyInventory(me, () => null)
+    expect([now(a), now(b)]).toEqual([[2 * TANK, 1], [2 * TANK, 1]])
   })
 
   it('the last Glowcore placed as a block in one is not fuel in the other', async () => {
@@ -201,7 +217,7 @@ describe('two tabs of one device', () => {
 })
 
 describe('another device', () => {
-  it('has the same fuel, and a second one signed in never refills it', async () => {
+  it('has the same fuel past one tank too, and signing in never adds any', async () => {
     const a = await tab()
     mine(a, GLOWCORE, 1)
     await a.sync.applyInventory(me, (r) => tankDelta(r, KIND, 'one'))
@@ -214,7 +230,7 @@ describe('another device', () => {
     await b.sync.syncInventory()
     const c = await tab()
     await c.sync.syncInventory()
-    expect(now(c)).toEqual([TANK, 0])
+    expect(now(c)).toEqual([1_300_000, 0])
   })
 })
 

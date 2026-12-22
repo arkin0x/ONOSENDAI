@@ -89,9 +89,10 @@ async function seated(kind: ShipKind = EMBER, how: 'made' | 'granted' = 'made', 
   expect(enterShip(kind)).toBe(true)
   await settle()
 }
-/** The tank with this much left, kept. */
+/** The tank with this much left, what this flight has burned and not kept yet counted. */
 async function leave(units: number): Promise<void> {
-  await applyInventory(ME, (r) => ({ add: {}, spend: { fuel_ember: fuelLeft(r, 'ember') - units }, compiler: false }))
+  const flying = Math.max(0, Math.min(kept(), TANK) - Math.round(shipFuel.gauge * TANK))
+  await applyInventory(ME, (r) => ({ add: {}, spend: { fuel_ember: fuelLeft(r, 'ember') - units - flying }, compiler: false }))
   frame()
 }
 
@@ -205,7 +206,7 @@ describe('a tank that runs dry', () => {
     expect(shipFlight.fuelLow).toBe(true)
     expect(shipFuel.empty).toBe(false)
     let before = speed()
-    while (!shipFuel.empty) { before = speed(); frame() }
+    for (let i = 0; i < 1000 && !shipFuel.empty; i++) { before = speed(); frame() }
     expect(useShip.getState()).toMatchObject({ seated: EMBER, burn: false, step: 2 })
     expect(shipFlight).toMatchObject({ fuel: 0, fuelLow: true, fuelEmpty: true })
     // Never all at once.
@@ -268,17 +269,49 @@ describe('a tank that runs dry', () => {
 })
 
 describe('refuelling from the seat', () => {
-  it('fills to full for one Glowcore; a second press at once is the same press', async () => {
+  it('one Glowcore is one tank more; a second press at once is the same press', async () => {
     await seated()
-    await leave(250_000)
+    await leave(0)
     expect(useFuelPlate.getState()).toMatchObject({ on: true, cores: 2, ready: true })
     const both = await Promise.all([refuel(clock), refuel(clock)])
     expect(both).toEqual([true, false])
-    setThrottle(1); frames(300)
+    // Room for another, but this is still the same press.
+    frame()
+    expect(useFuelPlate.getState().ready).toBe(true)
     expect(await refuel(clock)).toBe(false)
     expect([cores(), kept()]).toEqual([1, TANK])
     frames(REFUEL_REST_MS)
+    expect(await refuel(clock)).toBe(true)
+    expect([cores(), kept()]).toEqual([0, 2 * TANK])
+  })
+
+  it('topped up at 0.99 it has 1.99: full on the gauge, the plate dead until it is down to 1, then live', async () => {
+    await seated()
+    await leave(990_000)
+    expect(shipFuel.gauge).toBeCloseTo(0.99, 5)
+    expect(await refuel(clock)).toBe(true)
+    frame()
+    expect([cores(), kept(), shipFlight.fuel]).toEqual([1, 1_990_000, 1])
+    expect(useFuelPlate.getState()).toMatchObject({ on: true, cores: 1, ready: false, low: false })
+    frames(REFUEL_REST_MS)
+    expect(await refuel(clock)).toBe(false)
+    // Down through 1 in flight, the plate live from there and the gauge moving.
+    await leave(TANK + 3_000)
+    setThrottle(3); holdBurn(true)
+    let last = 1
+    for (let i = 0; i < 600 && !useFuelPlate.getState().ready; i++) { last = shipFuel.gauge; frame() }
+    expect(last).toBe(1)
     expect(useFuelPlate.getState().ready).toBe(true)
+    expect(shipFuel.gauge).toBeGreaterThan(0.998)
+    // Pressed while it burns past the mark: one Glowcore, one whole tank, the burn of the press's own moment kept too.
+    const before = shipFuel.gauge * TANK
+    const done = refuel(clock)
+    frames(200)
+    expect(await done).toBe(true)
+    await settle(); setThrottle(0); frames(4_000); await settle()
+    expect(cores()).toBe(0)
+    expect(kept()).toBeLessThan(before + TANK)
+    expect(kept()).toBeGreaterThan(before + TANK - 5_000)
   })
 
   it('R does it, once a press; nothing else does: not its slot, not the Skiff', async () => {
@@ -292,7 +325,11 @@ describe('refuelling from the seat', () => {
     expect(cores()).toBe(2)
     closeInput = false
     r(false); await settle()
-    expect([cores(), kept()]).toEqual([1, TANK])
+    expect([cores(), kept()]).toEqual([1, 1_250_000])
+    // No room for a whole one: the key does nothing either, and is still the ship's.
+    frames(REFUEL_REST_MS)
+    expect(r(false)).toBe(true); await settle()
+    expect([cores(), kept()]).toEqual([1, 1_250_000])
     await leave(250_000)
     tapSlot(useTerrain.getState().inventory.hotbar.indexOf(GLOWCORE))
     await settle()
@@ -365,11 +402,13 @@ describe('the ship keeps its fuel', () => {
     tankBuilt(ME, EMBER, 'first'); tankBuilt(ME, EMBER, 'second'); tankBuilt(ME, EMBER, 'second')
     await settle(); frame()
     expect(kept()).toBe(2 * TANK)
+    // A third, past two: the ship has two, and the third waits for room.
+    tankBuilt(ME, EMBER, 'another'); await settle(); frame()
+    expect([kept(), shipFuel.gauge, useFuelPlate.getState().ready]).toEqual([3 * TANK, 1, false])
     await leave(1.5 * TANK)
-    expect(shipFuel.gauge).toBe(1)
-    expect(useFuelPlate.getState().ready).toBe(false)
+    expect([shipFuel.gauge, useFuelPlate.getState().ready]).toEqual([1, false])
     tankBuilt(ME, SKIFF, 'third'); await settle()
-    expect(Object.keys(inventoryRecordFor(ME).tools).filter((t) => t.startsWith('tank_'))).toHaveLength(2)
+    expect(Object.keys(inventoryRecordFor(ME).tools).filter((t) => t.startsWith('tank_'))).toHaveLength(3)
   })
 })
 

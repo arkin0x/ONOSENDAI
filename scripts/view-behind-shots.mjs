@@ -151,13 +151,31 @@ for (const screen of SCREENS) {
     await page.waitForTimeout(700)
     const moved = await say()
     check(name, 'the captured mouse turns you, and never lets go by itself', moved.behind && JSON.stringify(moved.cam) !== JSON.stringify(before.cam))
-    await mouse('pointerdown', 1, 0)
-    for (let i = 0; i < 6; i++) { await mouse('pointermove', 1, 8); await page.waitForTimeout(30) }
-    await mouse('pointerup', 0, 0)
-    await page.evaluate(() => { delete document.pointerLockElement })
-    await page.waitForTimeout(1200)
-    check(name, 'dragged with a button held, it does', (await say()).free)
-    await mode()
+    // DRAGS=20 repeats it, saying what the browser's own mouse did meanwhile.
+    const drags = Number(process.env.DRAGS ?? 1)
+    let freed = 0
+    for (let n = 0; n < drags; n++) {
+      if (!(await say()).behind) { await mode() }
+      const start = await say()
+      await page.evaluate(() => {
+        window.__seen = []
+        const see = (e) => { if (e.type === 'pointerlockchange' || e.isTrusted) window.__seen.push(`${e.type}:${e.buttons ?? '-'}:${e.movementX ?? '-'}:${document.pointerLockElement?.tagName ?? 'free'}`) }
+        window.__see = see
+        for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'pointerlockchange']) document.addEventListener(t, see, true)
+      })
+      await mouse('pointerdown', 1, 0)
+      for (let i = 0; i < 6; i++) { await mouse('pointermove', 1, 8); await page.waitForTimeout(30) }
+      const atEnd = await say()
+      await mouse('pointerup', 0, 0)
+      await page.evaluate(() => { delete document.pointerLockElement })
+      await page.waitForTimeout(1200)
+      const free = (await say()).free
+      if (free) freed++
+      const seen = await page.evaluate(() => { for (const t of ['pointermove', 'pointerdown', 'pointerup', 'pointercancel', 'pointerlockchange']) document.removeEventListener(t, window.__see, true); return window.__seen })
+      if (drags > 1 || !free) console.log(`[${name}] drag ${n}: behind ${start.behind}, free before the lift ${atEnd.free}, after ${free}, the browser's own: ${seen.join(' ') || 'nothing'}`)
+    }
+    check(name, 'dragged with a button held, it does', freed === drags, `${freed} of ${drags}`)
+    if ((await say()).free) await mode()
   }
 
   // This page's own field, never saved or sent: solid ground round you, carved.

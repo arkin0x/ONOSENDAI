@@ -1,7 +1,9 @@
 /**
  * well-inside-shots.mjs - what is drawn as VIEW's camera behind you goes under a gravity well's surface: you stand on a
  * core and look up a little at a time (LOOKS). As v2 had it ("before": the swirl by the camera's own place) and as it is
- * (src/scene/GravityWells.tsx youInside). It prints how far the camera is over the surface, in gibsons.
+ * (src/scene/GravityWells.tsx wellDepth). It prints how far the camera is over the surface, in gibsons, and how strong
+ * the swirl is drawn. STANDS=in puts you in the core, gravity off. FREE=1 lets go of you after each look, as a drag does,
+ * for a second picture from the free VIEW (one look at a time then).
  *
  * The well is another owner's, set straight into this page's own store and field: nothing is placed, signed or
  * published. LOCAL: a fresh key, every socket answered here, every other host blocked.
@@ -15,6 +17,7 @@ import { mkdirSync } from 'node:fs'
 
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-inside-shots', ...WIDTHS] = process.argv
 const CORES = (process.env.CORES ?? '4').split(',').map(Number)
+const FREE = process.env.FREE === '1'
 const STANDS = (process.env.STANDS ?? 'top').split(',')
 const LOOKS = (process.env.LOOKS ?? '0,40,50,60,80').split(',').map(Number)
 const WHENS = (process.env.WHEN ?? 'before,after').split(',')
@@ -38,7 +41,7 @@ async function open(W, when) {
       if (body === text) { bad++; console.log('could not take out', String(from)) }
       await route.fulfill({ response: r, body })
     })
-    await was(/scene\/GravityWells\.tsx/, ' && youInside(centre, rc)', '')
+    await was(/scene\/GravityWells\.tsx/, 'const k2 = depth * seen', 'const k2 = Math.min(1, Math.max(0, (1.04 - d / rc) / 0.08))')
   }
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
@@ -72,7 +75,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       const { useGravityWells } = await import('/src/store/useGravityWells.ts')
       const { wellField } = await import('/src/store/wellHold.ts')
       const { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
-      const h = headNow(), d = BigInt(cores + 3)
+      const h = headNow(), d = stand === 'in' ? 0n : BigInt(cores + 3)
       const at = stand === 'side' ? { x: h.x - d, y: h.y, z: h.z } : { x: h.x, y: stand === 'under' ? h.y + d : h.y - d, z: h.z }
       const well = { owner: 'f'.repeat(64), id: 'e'.repeat(64), at, plane: cs.plane, cores, strength: '1', placed: 1, createdAt: 1, out: false }
       const set = () => {
@@ -82,7 +85,7 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       set()
       // The store's own reads may clear it: kept as set while the pictures are taken.
       window.__keepWell = setInterval(() => { if (useGravityWells.getState().owners[0]?.owner !== well.owner) set() }, 500)
-      const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter()
+      const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(stand !== 'in'); w.getState().enter()
     }, [cores, stand])
     await page.waitForTimeout(12000)
     await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
@@ -92,11 +95,12 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       const { following } = await import('/src/store/followView.ts')
       const { walkerUp } = await import('/src/scene/wellRoll.ts'); const { mirrorWellsForTest } = await import('/src/scene/wellMirror.ts')
       const w = mirrorWellsForTest().find((x) => x.shown), cam = window.__camera
+      const swirl = () => { let k = 0; window.__scene?.traverse((o) => { if (o.material?.uniforms?.uInside && o.visible && o.parent.visible) k = two(o.material.uniforms.uInside.value) }); return window.__scene ? k : null }
       const up = walkerUp(followCam.eye.clone()), look = up.clone().set(0, 0, -1).applyQuaternion(followCam.head)
       const deg = (v) => Math.round(Math.asin(v.dot(up)) * 573) / 10, two = (n) => Math.round(n * 100) / 100
       const eyeOver = w ? followCam.eye.distanceTo(w.centre) - w.rc : 0.875
       const over = w ? cam.position.distanceTo(w.centre) - w.rc : eyeOver + cam.position.clone().sub(followCam.eye).dot(up)
-      return { behind: following(), away: followCam.applied, onCore: wellWalker.onCore, look: deg(look), picture: deg(up.clone().set(0, 0, -1).applyQuaternion(cam.quaternion)), cameraOverSurface: two(over), eyeOverSurface: two(eyeOver), fromYou: two(cam.position.distanceTo(followCam.eye)), cutAt: two(cam.near) }
+      return { behind: following(), away: followCam.applied, onCore: wellWalker.onCore, look: deg(look), picture: deg(up.clone().set(0, 0, -1).applyQuaternion(cam.quaternion)), cameraOverSurface: two(over), eyeOverSurface: two(eyeOver), fromYou: two(cam.position.distanceTo(followCam.eye)), cutAt: two(cam.near), swirl: swirl() }
     })
     const lookTo = async (deg) => {
       for (let i = 0; i < 14; i++) {
@@ -112,8 +116,19 @@ for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const sta
       await menuAway(page)
       const r = await read()
       console.log(W, `${cores} cores`, stand, when, JSON.stringify(r))
-      if (!r.behind || !r.away || !r.onCore) { bad++; console.log('FAIL not standing there with VIEW behind you') }
+      if (!r.behind || !r.away || r.onCore !== (stand !== 'in')) { bad++; console.log('FAIL not standing there with VIEW behind you') }
       await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}-look${deg}-${when}.png` })
+      if (FREE) {
+        await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).openFreeView())
+        await page.waitForTimeout(3000)
+        await menuAway(page)
+        const f = await read()
+        console.log(W, `${cores} cores`, stand, when, 'let go', JSON.stringify(f))
+        if (f.behind) { bad++; console.log('FAIL not a free VIEW') }
+        await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${stand}${cores}-look${deg}-free-${when}.png` })
+        await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
+        await page.waitForTimeout(4000)
+      }
     }
   } finally { await browser.close() }
 }

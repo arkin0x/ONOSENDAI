@@ -221,6 +221,7 @@ it('built after the other device had already built there, and built again in the
   app = await boot(two, 140)
   await app.settle()
   app = await boot(one, 160)
+  await shows(app, ground, 0)
   place(app, ground, GLOWCORE)
   const more: Cell = [air[0], air[1] + 1, air[2]]
   if (app.w.blockCs(...more) > 0) mine(app, more)
@@ -310,13 +311,20 @@ it('written again and again by a device that has not heard: the block comes back
 }, 240_000)
 
 describe('mined before the relay has answered', () => {
-  /** Device two has seen the build once, so it draws it from its own copy, and opens again with the relay silent. */
-  async function early() {
+  /** Device two had built in the chunk before device one did, then saw what one built, so it keeps a copy of it. */
+  async function seen() {
+    let app = await boot(two)
+    expect(mine(app, cells(app).ground)).toBe(true)
     const { air, ground } = await build(GLOWCORE)
-    let app = await boot(two, 60)
+    app = await boot(two, 60)
+    await app.hear()
     await shows(app, air, GLOWCORE)
-    await app.send()
-    app = await boot(two, 120, null, true)
+    return { air, ground }
+  }
+  /** It opens again with the relay silent, and takes one of them. */
+  async function early() {
+    const { air, ground } = await seen()
+    const app = await boot(two, 120, null, true)
     await shows(app, air, GLOWCORE)
     expect(mine(app, air)).toBe(true)
     await app.settle()
@@ -338,13 +346,15 @@ describe('mined before the relay has answered', () => {
     expect(app.held(GLOWCORE)).toBe(4)
   }, 120_000)
 
-  it('it is still owed after a reload, and when the other device heard of it first', async () => {
+  it('it is still owed after a reload, whatever the other device did meanwhile', async () => {
     let { app, air } = await early()
-    h.state.silent = true
     app = await boot(one, 180)
     await app.hear()
-    await shows(app, air, 0)
-    await app.send()
+    await shows(app, air, GLOWCORE)
+    expect(mine(app, cells(app).ground)).toBe(true)
+    app = await boot(two, 200, null, true)
+    await app.settle()
+    expect([app.held(GLOWCORE), app.w.blockCs(...air)]).toEqual([3, 0])
     app = await boot(two, 240)
     await app.hear()
     await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(4), { timeout: 20_000 })
@@ -354,15 +364,15 @@ describe('mined before the relay has answered', () => {
   }, 120_000)
 
   it('one the other device had mined meanwhile is not', async () => {
-    const { air } = await build(GLOWCORE)
-    let app = await boot(two, 60)
-    await shows(app, air, GLOWCORE)
-    await app.send()
-    app = await boot(one, 120)
+    const { air } = await seen()
+    let app = await boot(one, 120)
     expect(mine(app, air)).toBe(true)
     expect(app.held(GLOWCORE)).toBe(4)
     app = await boot(two, 180, null, true)
-    if (app.w.blockCs(...air) === GLOWCORE) mine(app, air)
+    await shows(app, air, GLOWCORE)
+    expect(mine(app, air)).toBe(true)
+    await app.settle()
+    expect(app.held(GLOWCORE)).toBe(4)
     await app.hear()
     await app.send()
     await app.hear()

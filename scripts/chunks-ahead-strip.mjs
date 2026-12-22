@@ -204,6 +204,24 @@ const craft = (page, key) => page.evaluate(async (key) => {
   return done.cells
 }, key)
 
+/** HEAP=1: what each function made on the heap, itself and with those it called, whether it was let go since or not. */
+function made(p) {
+  const by = new Map(), self = new Map()
+  const name = (f) => `${f.functionName || '(anonymous)'} ${f.url.split('/').pop().split('?')[0]}:${f.lineNumber}`
+  const walk = (n, over) => {
+    const k = name(n.callFrame), fresh = !over.has(k)
+    if (fresh) over.add(k)
+    self.set(k, (self.get(k) ?? 0) + n.selfSize)
+    let sum = n.selfSize
+    for (const c of n.children) sum += walk(c, over)
+    if (fresh) { over.delete(k); by.set(k, (by.get(k) ?? 0) + sum) }
+    return sum
+  }
+  const all = walk(p.head, new Set())
+  const top = (m, n) => [...m].sort((x, y) => y[1] - x[1]).slice(0, n).map(([k, v]) => `${k} ${(v / 1e6).toFixed(1)}`).join(', ')
+  return `${(all / 1e6).toFixed(1)} in all\n   by itself: ${top(self, 40)}\n   with those called: ${top(by, 50)}`
+}
+
 /** The chunk dead ahead: how far off its near face is, whether it is drawn in real blocks, and what is held. */
 const say = (page, key) => page.evaluate(async (key) => {
   const t = await import('/src/store/useTerrain.ts'), { parseChunkKey } = await import('/src/lib/terrain/coords.ts'), f = await import('/src/terrain/farTerrain.ts'), { fieldEdge } = await import('/src/terrain/fieldRing.ts')
@@ -252,6 +270,7 @@ try {
     if (flies || foot) {
       if (foot) await page.keyboard.down('KeyW')
       const cdp = process.env.PROFILE ? await ctx.newCDPSession(page) : null
+      const heap = process.env.HEAP ? await page.context().newCDPSession(page) : null
       await cdp?.send('Profiler.enable'); await cdp?.send('Profiler.setSamplingInterval', { interval: 500 })
       // Land that begins past what is drawn, and the chunk dead ahead a way into it.
       const key = foot ? await land(page, [-4, 4], [4, 14], [0, 0, 7]) : await land(page, [-4, 4], [9, 24], [0, 0, 14])
@@ -269,13 +288,14 @@ try {
         if (foot) s.speed = ds.length > 40 ? Math.round((ds.at(-41) - s.d) / 2) : 99
         if (from && last && s.n.frames > last.frames) peak = Math.max(peak, (s.n.tris - last.tris) / (s.n.frames - last.frames))
         last = s.n
-        if (from === null && s.d <= 260) { from = { s, t: 0, i }; await cdp?.send('Profiler.start') }
+        if (from === null && s.d <= 260) { from = { s, t: 0, i }; await cdp?.send('Profiler.start'); if (heap) await heap.send('HeapProfiler.startSampling', { samplingInterval: 16384, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true }) }
         if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
         while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
         if (i % 5 === 0) rows.push({ i, ...s, n: { ...s.n, frameMs: s.n.frameMs.length, landMs: s.n.landMs.length, glFrame: s.n.glFrame.at(-1), sentFrame: s.n.sentFrame.at(-1) } })
         if (s.d <= 44 || (i > 20 && s.speed < 2)) {
           const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
           console.log(`${item}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
+          if (heap) console.log(`${item}: made on the heap over the flight, MB: ${made((await heap.send('HeapProfiler.stopSampling')).profile)}`)
           if (cdp) console.log(`${item}: work with no rest: ${longest((await cdp.send('Profiler.stop')).profile)}`)
           console.log(`${item}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
           console.log(`${item}: ${frames2(a, b)}`)

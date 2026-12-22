@@ -81,6 +81,7 @@ import { Metadata } from './Metadata'
 import { AudioCard } from './AudioCard'
 import { BlockButton, MuteItemButton } from './BlockButton'
 import { useMutes } from '../store/useMutes'
+import { useReach } from '../store/onSite'
 import { ModalClose } from './ui/ModalClose'
 import { LetterCard } from './LetterCard'
 import { AuthorLine } from './AuthorLine'
@@ -126,7 +127,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
           <BlueprintModel view={view} size={CARD_MODEL_PX} label={`${card.title}: ${shown} of ${total} blocks shown, the rest as smoke`} />
         </Chamfer>
       </div>
-      <div className="bp-place__who"><BlueprintLine maker={card.record.pubkey} placer={placer} /></div>
+      <div className="bp-place__who"><BlueprintLine maker={card.record.pubkey} placer={placer} from={{ id: item.key, place: item, record: card.record.id }} /></div>
       <dl className="secret__facts bp-place__facts">
         <div><dt>Materials</dt><dd>{materialsWords(shown, total - shown)}</dd></div>
         <div><dt>Construction</dt><dd>{constructionWords(read.sheet.lock, read.sheet.height)}</dd></div>
@@ -139,7 +140,7 @@ export function BlueprintCardBody({ item, placer }: { item: WorldItem; placer: s
         </div>
       )}
       <div className="secret__actions bp-place__acts">
-        <TakeCopy record={card.record} placer={placer} />
+        <TakeCopy record={card.record} placer={placer} from={{ id: item.key, place: item }} />
         <button className="secret__act" onClick={() => setExamining(true)} title="Every clue it gives, on one drafting sheet"><DraftingCompass size={ICON} strokeWidth={2.25} aria-hidden />EXAMINE</button>
       </div>
       {examining && (
@@ -302,6 +303,8 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
   // A nonfungible.cash claim link is the same: COPY LINK is on its card.
   const coin = item.type === 'message' && findCashuToken(item.text) !== null
   const nft = item.type === 'message' && hasNftLink(item.text)
+  // Someone else's token is had only where the letter is: METADATA's event hides it from afar too.
+  const tokenHere = useReach(item.key, item) === 'here' || !coin
   const words = coin || nft ? textWithoutToken(textWithoutNftLinks(item.text)) : item.text ?? ''
   // A shard copies into your workshop as a model; a message copies its text.
   const copy = (): void => {
@@ -344,7 +347,7 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
 
         {item.type === 'message' ? (
           // The sealed letter: the seal cracks, the page unfolds, the words decode, every time it opens (LetterCard).
-          <LetterCard item={item} author={author} mine={mine} />
+          <LetterCard item={item} author={author} mine={mine} from={{ id: item.key, place: item }} />
         ) : item.type === 'key' && item.keyItem ? (
           <div className="secret__shard"><KeyLine id={item.key} name={item.keyItem.name} author={author} /></div>
         ) : item.type === 'chest' && item.chest ? (
@@ -552,7 +555,7 @@ export function ItemCard({ item, onClose, published: object }: { item: WorldItem
             </dl>
           )}
           {item.event && (
-            <EventData event={item.event}>
+            <EventData event={item.event} withholdToken={!tokenHere}>
               {/* Keyed by the row, so a test result never carries over to another item. */}
               {wire && <WireData key={wire.eventId} dep={wire} />}
             </EventData>

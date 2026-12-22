@@ -228,7 +228,7 @@ describe('OPEN on a chest locked to a region', () => {
     useSecrets.setState({ keys: { h4: held(H4, '4108bb43f7e359d1cd2a9fbe62688e45a9fbcfe4a1848046245695850728540a', 4) } })
     rebuildKeyringNow()
     const { event, id } = regionChest()
-    const m = await mount(<ChestBlock id={id} chest={chestItemOf(event)!} author={event.pubkey} verified place={null} />)
+    const m = await mount(<ChestBlock id={id} chest={chestItemOf(event)!} author={event.pubkey} verified place={{ lookupId: 'l', bagId: 'b', at: { x: String(CURSOR.x), y: String(CURSOR.y), z: String(CURSOR.z) }, plane: C().headPlane, height: 4 }} />)
     expect(m.buttons('OPEN')).toHaveLength(1)
     expect(text(m)).toMatch(/A key you carry fits: a region .+ away, kept/)
     await m.press('OPEN')

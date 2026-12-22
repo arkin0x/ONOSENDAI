@@ -8,7 +8,7 @@
  *   have mined, Glowcore to Genesis shard.
  * - SPRITES: the sprites you WATCH and those you have seen (terrain/BagCodexSprites.tsx; owner, 2026-12-19).
  * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
- *   store and sync (store/miningStats.ts), SAVED CHUNKS over them. Named STATS so it is not a second MINING beside
+ *   store and sync (store/miningStats.ts). Named STATS so it is not a second MINING beside
  *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
  * - LANDMARKS: the famous blocks (genesis, the halvings, the Cyber City) and every Bitcoin landfall you arrived at.
  *

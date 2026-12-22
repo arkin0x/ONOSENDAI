@@ -359,8 +359,8 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
   }
 
   // NUDGE open (owner, 2026-12-11): the fly buttons for W and S go from the row, which W and S no longer fly, and nothing
-  // else on it moves; the pad stands over NUDGE, 3 by 2 (owner, 2026-12-19, #1263's swap undone): FAR (W), up (R), NEAR (S)
-  // over left, down (F), right, each with its icon and its key.
+  // else on it moves; the pad stands over NUDGE, 3 by 2 (owner, 2026-12-19, #1263's swap undone): FAR (R), up (W), NEAR (F)
+  // over left, down (S), right, each with its icon and its key.
   for (const [name, w, h] of [['1440 desktop', 1440, 900], ['1024 desktop', 1024, 768], ['1920 desktop', 1920, 1080]] as Array<[string, number, number]>) {
     it(`${name}: NUDGE open, the fly buttons gone and nothing else moves; the pad 3 by 2, its keys on it`, async () => {
       const shut = await measure(w, h, false, false)
@@ -399,11 +399,11 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       expect(keys.toward.x).toBe(keys.right.x)
       expect(keys.away.x).toBeLessThan(keys.up.x)
       expect(keys.up.x).toBeLessThan(keys.toward.x)
-      expect(keys.up).toMatchObject({ svg: false, text: '▲', key: 'R' })
-      expect(keys.away).toMatchObject({ svg: true, key: 'W' })
-      expect(keys.down).toMatchObject({ svg: false, text: '▼', key: 'F' })
+      expect(keys.up).toMatchObject({ svg: false, text: '▲', key: 'W' })
+      expect(keys.away).toMatchObject({ svg: true, key: 'R' })
+      expect(keys.down).toMatchObject({ svg: false, text: '▼', key: 'S' })
       expect(keys.left).toMatchObject({ text: '◀', key: '←' })
-      expect(keys.toward).toMatchObject({ svg: true, key: 'S' })
+      expect(keys.toward).toMatchObject({ svg: true, key: 'F' })
       expect(keys.right).toMatchObject({ text: '▶', key: '→' })
     }, 30_000)
   }

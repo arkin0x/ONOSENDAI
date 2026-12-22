@@ -167,7 +167,8 @@ async function walk(name) {
     const now = await tut(page)
     const box = await page.evaluate(() => { const b = document.querySelector('.demo.tutorial'); if (!b) return null; const r = b.getBoundingClientRect(); return { h: Math.round(r.height), share: Math.round(100 * r.height / innerHeight), scrolls: [...b.querySelectorAll('*'), b].some((e) => e.scrollHeight > e.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)), says: b.querySelector('.demo__body')?.innerText.replace(/\s+/g, ' ') } })
     console.log(`${name}: ${id}: ${now.mode}; ${JSON.stringify(box)}`)
-    if (now.glow && !now.done) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
+    // With a mouse MAIN has no SURVEY button, and its cross shows once the mouse is caught.
+    if (now.glow && !now.done && (size.touch || !/terrain-/.test(now.glow))) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
     await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
   }
   /** HOP HERE held until its bar is full: a finger on it, or Space. */
@@ -202,12 +203,6 @@ async function walk(name) {
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
   const closeChest = async () => { await sleep(1200); if (await page.locator('.modal--top .modal-close').first().isVisible().catch(() => false)) await tap('.modal--top .modal-close') }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
-  /** Turn the head: a drag over the open scene (with the mouse free or caught, its movement). */
-  const look = async (dx, dy) => {
-    const c = finger ? { x: size.viewport.width * 0.5, y: size.viewport.height * 0.45 } : { x: 720, y: 420 }
-    await down(c); for (let i = 1; i <= 6; i++) { await move({ x: c.x + dx * i / 6, y: c.y + dy * i / 6 }); await sleep(30) } await up()
-    await sleep(500)
-  }
 
   try {
     await arrive('welcome')
@@ -246,31 +241,34 @@ async function walk(name) {
       await page.reload({ waitUntil: 'domcontentloaded' })
       await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
       await sleep(6000)
-      check(await step() === 'open-terrain', 'a reload in the middle asks for MAIN again')
-      await shot('09-mine-reloaded')
-      await tap('.touchops__commit.is-view, .touchops__recall')
-      check(await until(async () => await step() === 'mine', 20_000), 'and comes back to the step it was on')
+      // In MAIN already, or asked for it first (MAIN opens by itself on a load).
+      if (await step() === 'open-terrain') await tap('.touchops__commit.is-view, .touchops__recall')
+      check(await until(async () => await step() === 'mine', 20_000), 'a reload in the middle comes back to the step it was on')
       await sleep(3000)
+      await shot('09-mine-reloaded')
     }
-    for (let i = 0; i < 30 && await step() === 'mine' && !(await tut(page)).done; i++) {
-      const was = (await blocks()).mined
-      if (finger) await tapAt({ x: size.viewport.width / 2 + (i % 3 - 1) * 20, y: size.viewport.height * 0.5 })
+    for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
+      await faceBlock(h)
+      await sleep(900)
+      if (i === 0) await shot('09-mine-facing')
+      if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
       else if (i % 2) await page.keyboard.press('KeyQ')
-      else { await page.mouse.move(720, 450); await page.mouse.down(); await sleep(60); await page.mouse.up() }
-      await sleep(1300)
-      if ((await blocks()).mined === was) await look(i % 4 === 3 ? 90 : 0, i % 4 === 3 ? 0 : -50)
+      else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }
+      await sleep(900)
     }
+    console.log(`${name}: ${JSON.stringify(await blocks())}`)
     await onward('mine')
 
     await arrive('place-blocks')
-    for (let i = 0; i < 30 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
-      const was = (await blocks()).placed
+    for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
+      await faceBlock(h, i % 5)
+      await sleep(900)
       if (finger) await tap('.terrain-act--place')
       else if (i % 2) await page.keyboard.press('KeyE')
       else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
-      await sleep(1300)
-      if ((await blocks()).placed === was) await look(70, i % 2 ? 40 : -40)
+      await sleep(900)
     }
+    console.log(`${name}: ${JSON.stringify(await blocks())}`)
     await onward('place-blocks')
 
     await arrive('back-to-course')
@@ -360,6 +358,24 @@ async function walk(name) {
   check(h.sent() === 0, 'nothing was sent to a relay')
   await h.ctx.close()
 }
+
+/** Turn to the nearest block with nothing before it (or the `nth` nearest), as a player looks round for one. */
+const faceBlock = ({ page }, nth = 0) => run(page, `
+  const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), s = t.terrainSession()
+  if (!s) return null
+  const [x, y, z] = t.offsetOf(s, t.headNow()), found = []
+  const solid = (a, b, c) => s.world.blockCs(x + a, y + b, z + c) !== 0
+  for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (let c = -4; c <= 4; c++) {
+    const far = Math.hypot(a, b, c)
+    if (far < 1.5 || far > 4.5 || !solid(a, b, c)) continue
+    let open = true
+    for (let k = 1; k < far * 4 - 2 && open; k++) { const f = k / (far * 4), p = [a, b, c].map((v) => Math.round(v * f)); if (!(p[0] === a && p[1] === b && p[2] === c) && (p[0] || p[1] || p[2]) && solid(...p)) open = false }
+    if (open) found.push([far, a, b, c])
+  }
+  found.sort((p, q) => p[0] - q[0])
+  const at = found[Math.min(arg, found.length - 1)]
+  if (at) w.faceWalkToward({ x: at[1], y: at[2], z: at[3] })
+  return at ?? null`, nth)
 
 /** Turn to a place of the course. */
 const faceCourse = ({ page }, which) => run(page, `

@@ -184,7 +184,8 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     expect(inView()).toBe(true)
     expect(useTerrain.getState().active).toBe(false)
     expect(useTerrain.getState().from).toBe(from)
-  })
+    // The first card past the basics loads everything they use.
+  }, 20_000)
 
   it('BACK from the choices to the Cyber City and the workshop card shuts TERRAIN', async () => {
     tut().start({ at: 'choice' })

@@ -12,7 +12,7 @@
 
 import type { EventTemplate, NostrEvent } from '../events'
 import type { Position } from '../space'
-import { sealLive } from './envelope'
+import { sealLive, type SessionSign } from './envelope'
 import { LiveHost } from './host'
 import { LiveInbox, type Heard, type OpenRoom } from './inbox'
 import { PER_GIBSON, NEAR, NO_ANSWER_MS, UNSUPPORTED_MS } from './tuning'
@@ -33,6 +33,8 @@ export interface LinkDeps {
   /** The identity's own signature: asked once a day at most. */
   sign: (t: EventTemplate) => Promise<NostrEvent>
   verify: (ev: NostrEvent) => boolean
+  /** Signs with the session key; nostr-tools' own when left out. */
+  signSession?: SessionSign
   /** The identity said no to vouching, or could not be asked. */
   refused?: () => void
   clear?: ClearLine
@@ -245,13 +247,19 @@ export class LiveLink {
 
   private async post(room: OpenRoom, text: string, s: LiveSession): Promise<void> {
     try {
-      const ev = await sealLive(room, text, s.secret, this.deps.nowS())
+      const ev = await sealLive(room, text, s.secret, this.deps.nowS(), this.deps.signSession)
       // The identity changed while it was being sealed: it is nobody's to send.
       if (s !== this.session) return
       this.counts.sent++
       this.counts.sentBytes += JSON.stringify(ev).length
       const told = await this.deps.publish(ev)
-      if (told === 'ok') { this.supported = true; return }
+      if (told === 'ok') {
+        const first = !this.supported
+        this.supported = true
+        // Somebody was heard before the relay's first answer: they are waiting to be told who you are.
+        if (first && this.host.heardCount && !s.vouched()) this.wantVoucher()
+        return
+      }
       this.counts.refused++
       if (told === 'unsupported') this.close(UNSUPPORTED_MS)
       // It never answered, and never has: not asked again and again.

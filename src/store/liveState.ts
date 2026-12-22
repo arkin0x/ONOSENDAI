@@ -23,7 +23,7 @@ import { worldNow } from '../lib/worldClock'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { CYBERSPACE_RELAY, publishLive, subscribeOne } from '../lib/relay'
 import { readCached, writeCached } from '../lib/deviceCache'
-import { loadFastVerify, verifyFast } from '../lib/fastVerify'
+import { loadFastVerify, signFast, verifyFast } from '../lib/fastVerify'
 import { LiveLink } from '../lib/live/link'
 import type { KeptSession } from '../lib/live/session'
 import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LIVE_KIND, NEAR, ROOM_HEIGHT } from '../lib/live/tuning'
@@ -235,6 +235,7 @@ function makeLink(): LiveLink {
       throw e
     }),
     verify: verifyFast as (ev: NostrEvent) => boolean,
+    signSession: signFast,
     clear: clearIn(() => myPlane),
     ignores: (pk) => useMutes.getState().muted.pubkeys.has(pk),
     heard: (h, distance, now) => {

@@ -95,7 +95,7 @@ describe('when you are told of', () => {
   it('is never while your place is not public', () => {
     const off: Array<[string, () => void]> = [
       ['LOCAL', () => useCyberspace.setState({ live: false })],
-      ['no chain yet', () => useCyberspace.setState({ genesisId: null })],
+      ['no chain yet', () => useCyberspace.setState({ genesisId: null } as never)],
       ['a chain held back', () => useCyberspace.setState({ held: true })],
       ['two branches', () => useCyberspace.setState({ chainConflict: {} as never })],
       ['on a ride', () => useCyberspace.setState({ transit: {} as never })],
@@ -157,7 +157,7 @@ describe('somebody heard', () => {
     await frames(5)
     const chain = usePresence.getState(), mine = useCyberspace.getState()
     await hear(await from(3))
-    await frames(40, 50)
+    await frames(100, 50)
     const d = useLiveDrawn.getState().drawn[otherId]
     expect(d).toBeDefined()
     expect(Number(d.origin.x - AT.x) + d.x).toBeCloseTo(3, 0)

@@ -135,6 +135,27 @@ async function meet(takesIt) {
     const at = seen.filter((s) => s.live && s.live.source === 'live').map((s) => s.live.at)
     ok('takes it: the walker is drawn live', at.length > 8, `${at.length} of ${seen.length} looks`)
     ok('takes it: and moves between looks', new Set(at.map((a) => a.map((v) => v.toFixed(2)).join())).size > 5)
+    // Stood still, with the chain caught up: the live place is the walker's own gibson, facing the way they went.
+    const same = await until(async () => {
+      const own = await place(walker), v = await drawn(watcher, walker.pk)
+      if (!v.live || v.live.source !== 'live' || v.chain.join() !== [own.x, own.y, own.z].join()) return null
+      return { off: v.live.at.map((n) => Math.floor(n + 1e-6)), at: v.live.at }
+    }, 60_000)
+    ok('takes it: at rest they stand in the gibson their chain ends in', !!same && same.off.every((n) => Math.abs(n) <= 1), same)
+    const front = await watcher.page.evaluate(async (pk) => {
+      const L = await import('/src/store/liveState.ts'), { frontOf } = await import('/src/lib/live/turn.ts'), { drawnAvatars } = await import('/src/lib/targets.ts')
+      const v = L.useLiveDrawn.getState().drawn[pk], b = drawnAvatars[pk]
+      return { front: v && [...frontOf(v.turn)], body: !!b?.parent, place: b?.parent && b.parent.position.toArray(), visible: b?.visible }
+    }, walker.pk)
+    const went = [0, 1, 2].map((i) => at[at.length - 1][i] - at[0][i]), far = Math.hypot(...went) || 1
+    ok('takes it: facing the way they walked', !!front.front && front.body && front.front.reduce((a, n, i) => a + (n * went[i]) / far, 0) > 0.8, { ...front, went })
+    await watcher.page.evaluate(async (pk) => {
+      const P = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk], at = { ...P.position }
+      ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
+      window.__store.setState({ anchor: at, cursor: at, scaleExp: 0 })
+    }, walker.pk)
+    await sleep(3_000)
+    await watcher.page.screenshot({ path: `${out}/takes-walker-near.png` })
     await walker.page.evaluate(() => window.__store.getState().setLive(false))
     await sleep(1_500)
     const n = r.log.filter((e) => e.kind === LIVE).length

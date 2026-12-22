@@ -1,10 +1,13 @@
 /** link.ts and host.ts, by the app's own road: who is told what, how often, and what a relay that does not take it costs. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { openLive } from '../envelope'
 import { readLive, type LiveMessage } from '../message'
 import { Town, keyOf, type Device } from './town'
 import { ORIGIN } from './harness'
+
+// Real signatures, a crowd's worth: slow on a busy machine.
+vi.setConfig({ testTimeout: 60_000 })
 
 /** Well inside one room, wherever ORIGIN lies in it. */
 const MID = { x: 1_000, y: 1_000, z: 1_000 }

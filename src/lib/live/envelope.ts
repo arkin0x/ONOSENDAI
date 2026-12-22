@@ -24,10 +24,14 @@ const HEX64 = /^[0-9a-f]{64}$/
 /** A room as live state needs it: what it is filed under, and what it is sealed with. */
 export interface RoomKey { lookupId: string; key: Uint8Array }
 
+/** Signs with the session key. */
+export type SessionSign = (t: EventTemplate, secret: Uint8Array) => NostrEvent
+const plainSign: SessionSign = (t, secret) => finalizeEvent(t as never, secret) as unknown as NostrEvent
+
 /** `text` sealed to `room` and signed by the session key. The room is the only thing its outside says. */
-export async function sealLive(room: RoomKey, text: string, secret: Uint8Array, atS: number): Promise<NostrEvent> {
+export async function sealLive(room: RoomKey, text: string, secret: Uint8Array, atS: number, sign: SessionSign = plainSign): Promise<NostrEvent> {
   const content = await encryptForRegion(room.key, text)
-  return finalizeEvent({ kind: LIVE_KIND, created_at: Math.floor(atS), tags: [['d', room.lookupId]], content }, secret) as unknown as NostrEvent
+  return sign({ kind: LIVE_KIND, created_at: Math.floor(atS), tags: [['d', room.lookupId]], content }, secret)
 }
 
 /** What a sealed message says, or null when this key does not open it. */

@@ -20,10 +20,10 @@
  * compile), noble checks instead: never a skipped check.
  */
 
-import { validateEvent, verifyEvent as nobleVerify, type VerifiedEvent } from 'nostr-tools/pure'
-import type { NostrEvent } from './events'
+import { finalizeEvent, validateEvent, verifyEvent as nobleVerify, type VerifiedEvent } from 'nostr-tools/pure'
+import type { EventTemplate, NostrEvent } from './events'
 
-interface WasmNostr { verifyEvent: (e: NostrEvent) => void }
+interface WasmNostr { verifyEvent: (e: NostrEvent) => void; finalizeEvent?: (e: NostrEvent, secret: Uint8Array) => void }
 
 const HEX64 = /^[0-9a-f]{64}$/
 const SIG = /^[0-9a-f]{128}$/i
@@ -69,6 +69,23 @@ export function wasmHolds(w: WasmNostr, e: NostrEvent): boolean {
 /** An event's id and signature, through the wasm once it is loaded and through noble until then (or for good, where it cannot load). */
 export function verifyFast(e: NostrEvent): boolean {
   return wasm ? wasmHolds(wasm, e) : nobleHolds(e)
+}
+
+/**
+ * An event signed by a throwaway key of this device's own, through the wasm
+ * once it is loaded: live movement (lib/live/link.ts) signs one a second while
+ * you walk, which in pure JS is a dropped frame each time on a phone. Never
+ * the identity's key: that one is its signer's alone (signEvent).
+ */
+export function signFast(t: EventTemplate, secret: Uint8Array): NostrEvent {
+  if (wasm?.finalizeEvent) {
+    try {
+      const e: NostrEvent = { kind: t.kind, created_at: t.created_at, tags: t.tags, content: t.content, id: '', pubkey: '', sig: '' }
+      wasm.finalizeEvent(e, secret)
+      return e
+    } catch { /* noble signs it */ }
+  }
+  return finalizeEvent(t as never, secret) as unknown as NostrEvent
 }
 
 /** For tests: forget the loaded wasm. */

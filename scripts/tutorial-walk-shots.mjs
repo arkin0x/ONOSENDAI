@@ -63,7 +63,7 @@ async function open(name) {
 }
 
 /** Runs in the page, `m` its module loader. */
-const run = (page, body, arg) => page.evaluate(([b, a]) => new Function('m', 'arg', `return (async () => { ${b} })()`)((p) => import(p), a), [body, arg])
+const run = (page, body, arg) => page.evaluate(async ([body, arg]) => { const m = (p) => import(p); return await (0, eval)(`(async (m, arg) => { ${body} })`)(m, arg) }, [body, arg])
 const tut = (page) => run(page, `
   const t = (await m('/src/store/useTutorial.ts')).useTutorial.getState()
   const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState()

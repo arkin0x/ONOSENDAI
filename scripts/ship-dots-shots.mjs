@@ -1,9 +1,9 @@
 /**
- * ship-dots-shots.mjs: the terrain dots from the Skiff's cockpit, afterburner held (64 gibsons a second), today's and each
- * waiting look (follow-dots-shots.mjs has the same on foot). The ship's own flight caps the time one frame may stand for, and
- * software drawing is slower than that, so a timer carries the place the rest of the way: the ground covered is 64 a second
- * by the clock. Prints the
- * ground covered, the frame times (on foot too) and the heap after a collection, before and after the flight.
+ * ship-dots-shots.mjs: the terrain dots from the Skiff's cockpit, the ones before and each waiting look
+ * (follow-dots-shots.mjs has the same on foot). First the afterburner held, the ship's own flight: its instruments read 64,
+ * but a frame may stand for a quarter of a second at most and software drawing is slower, so less ground is covered
+ * (perSecond says how much). Then the engine idle and the place carried by a timer at 64 a second by the clock. Prints the
+ * frame times and the heap after a collection, before and after.
  * LOCAL: a fixed made-up key, every socket answered here, every other host blocked, nothing published.
  *
  *   node scripts/ship-dots-shots.mjs [http://localhost:5173/] [out dir] [today|white|soft|purple ...]   SIZE=phone|desk
@@ -67,7 +67,7 @@ for (const size of SIZES) for (const look of LOOKS) {
     const heap = async () => { await cdp.send('HeapProfiler.collectGarbage'); await cdp.send('HeapProfiler.collectGarbage'); const u = await cdp.send('Runtime.getHeapUsage'); return { js: +(u.usedSize / 1048576).toFixed(1), buffers: +((u.backingStorageSize ?? 0) / 1048576).toFixed(1) } }
     const state = () => page.evaluate(async () => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const st = (await import('/src/store/useShip.ts')).useShip.getState(); const d = window.__dots
-      return { seated: st.seated?.id ?? null, burn: st.burn, zoom: cs.scaleExp, ground: window.__burn ? Math.round(window.__burn.gone) : 0, carried: window.__burn ? Math.round(window.__burn.carried) : 0, waiting: d ? d.drawn.waiting : null, dotSpeed: d ? d.speed.map((v) => Math.round(v)) : null, geometries: window.__gl?.info.memory.geometries, textures: window.__gl?.info.memory.textures, ratio: window.__gl?.getPixelRatio() }
+      return { seated: st.seated?.id ?? null, burn: st.burn, zoom: cs.scaleExp, ground: window.__burn ? Math.round(window.__burn.gone) : 0, carried: window.__burn ? Math.round(window.__burn.carried) : 0, perSecond: Math.round(window.__burn?.persecond ?? 0), waiting: d ? d.drawn.waiting : null, dotSpeed: d ? d.speed.map((v) => Math.round(v)) : null, geometries: window.__gl?.info.memory.geometries, textures: window.__gl?.info.memory.textures, ratio: window.__gl?.getPixelRatio() }
     })
     const shoot = async (what) => { await page.screenshot({ timeout: 120000, path: `${OUT}/${size.name}-${look}-ship-${what}.png` }); console.log(size.name, look, what, JSON.stringify(await state())) }
     const frames = (ms) => page.evaluate((ms) => new Promise((res) => { const out = []; let last = performance.now(); const t0 = last; const f = (t) => { out.push(t - last); last = t; if (t - t0 < ms) requestAnimationFrame(f); else { out.sort((a, b) => a - b); res({ frames: out.length, p50: Math.round(out[out.length >> 1]), p95: Math.round(out[Math.floor(out.length * 0.95)]) }) } }; requestAnimationFrame(f) }), ms)
@@ -93,8 +93,6 @@ for (const size of SIZES) for (const look of LOOKS) {
 
     await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(false))
     await page.waitForTimeout(6000)
-    await row('foot rest')
-    await go(false); await page.waitForTimeout(3000); await row('foot 64'); await shoot('foot-64'); await halt()
     const seated = await page.evaluate(async () => {
       const t = (await import('/src/store/useTerrain.ts')).useTerrain
       const i = t.getState().inventory.hotbar.indexOf(1100)
@@ -107,10 +105,19 @@ for (const size of SIZES) for (const look of LOOKS) {
     await shoot('rest')
     const before = await heap()
     await row('ship rest')
-    await go(true); await page.waitForTimeout(3000)
-    await shoot('burn-1'); await row('ship 64'); await shoot('burn-2')
-    await page.waitForTimeout(20000)
-    await shoot('burn-3'); await halt()
+    // The ship's own flight, nothing carried: its instruments read 64, and the ground says what this machine managed.
+    await page.evaluate(async () => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      const out = cs.getState().axes().out; const from = cs.getState().cursor[out.axis]; const t0 = performance.now()
+      const w = window.__burn = { gone: 0, carried: 0, timer: 0 }
+      ;(await import('/src/store/useShip.ts')).holdBurn(true)
+      w.timer = setInterval(() => { w.gone = Number(cs.getState().cursor[out.axis] - from) * -out.dir; w.persecond = w.gone / ((performance.now() - t0) / 1000) }, 100)
+    })
+    await page.waitForTimeout(7000); await shoot('burn-1'); await row('ship burn'); await shoot('burn-2'); await halt()
+    await page.waitForTimeout(6000)
+    // Engine idle, the place carried at 64 a second by the clock: the full ground speed.
+    await go(false); await page.waitForTimeout(4000); await row('ship carried 64'); await shoot('carried-64')
+    await page.waitForTimeout(10000); await halt()
     await page.waitForTimeout(5000)
     console.log('HEAP', JSON.stringify({ look, before, after: await heap(), ...(await state()) }))
   } finally { await browser.close() }

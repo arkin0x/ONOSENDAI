@@ -2310,7 +2310,7 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   field: () => {
     const s = terrainSession
     return s ? {
-      owner: s.owner, plane: s.plane, db: s.db, slot: (key) => s.world.slotByKey(key), surveyed: (key) => s.surveyedKeys.has(key),
+      owner: s.owner, plane: s.plane, db: s.db, ready: s.ready, slot: (key) => s.world.slotByKey(key), surveyed: (key) => s.surveyedKeys.has(key),
       surveyedAt: (key) => (s.surveyedKeys.has(key) ? s.revisions.get(key)?.surveyed : undefined),
       developedAt: (key) => { const r = s.revisions.get(key); return s.surveyedKeys.has(key) && r?.revision === OPEN_GROUND ? r.surveyed : undefined },
     } : null

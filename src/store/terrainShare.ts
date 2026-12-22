@@ -217,6 +217,8 @@ export interface ShareHost {
      * plot (§3.10a rule 2) write. The grant the signing guard needs for a new develop, and how a develop an earlier build rewrote is found.
      */
     developedAt?: (key: string) => number | undefined
+    /** Done once what the device keeps is read, or storage turned out not to open (`db` null then). Never rejects. */
+    ready?: Promise<void>
   } | null
   /** Where you stand: the walk's gibson, else your head. */
   head: () => Position
@@ -335,8 +337,10 @@ interface Session {
   /** The newest layer event per chunk lookup id and builder key. */
   seen: Map<string, Map<string, NostrEvent>>
   crew: string[]
-  /** The Crew as kept is read (a change before it is would overwrite it). */
+  /** A read of the Crew as kept, under way. */
   crewRead: Promise<void> | null
+  /** The Crew as kept has been read. Until then `crew` holds only who was added since. */
+  crewKept: boolean
   /** Bumped by every Crew change and every retirement: a republish that began before one is not the last. */
   gen: number
   /** The Crew changed, or the key did: every published layer goes out again. */
@@ -456,7 +460,7 @@ function sessionFor(): Session | null {
     if (session) closeSession(session)
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
-      crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
+      crew: [], crewRead: null, crewKept: false, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
@@ -633,28 +637,47 @@ export async function prepareChunk(key: string, schedule = true): Promise<void> 
 
 const HEX64 = /^[0-9a-f]{64}$/
 
-function loadCrew(s: Session): Promise<void> {
-  s.crewRead ??= readCrew(s)
-  return s.crewRead
+/** Once the device's storage is open, or turned out not to open: a field made meanwhile (a hop far away) is waited for too. */
+async function storageAnswered(): Promise<void> {
+  for (let ready = host?.field()?.ready; ready;) {
+    await ready
+    const now = host?.field()?.ready
+    if (now === ready) return
+    ready = now
+  }
+}
+
+/** The Crew as kept, read once storage is open. Not read (no storage, or the read failed): asked again the next time, never taken for an empty Crew. */
+async function loadCrew(s: Session): Promise<void> {
+  await storageAnswered()
+  if (s.crewKept || s.closed) return
+  s.crewRead ??= readCrew(s).finally(() => { s.crewRead = null })
+  await s.crewRead
 }
 
 async function readCrew(s: Session): Promise<void> {
   const d = db()
-  // Not read yet (no database open yet): asked again next time, so a later change never overwrites what is kept.
-  if (!d) { s.crewRead = null; return }
+  if (!d) return
   try {
     const got = await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))) as { value?: { list?: unknown; republish?: unknown } } | undefined
-    const list = Array.isArray(got?.value?.list) ? (got!.value!.list as unknown[]).filter((p): p is string => typeof p === 'string' && HEX64.test(p)) : []
-    s.crew = list.slice(0, COBUILDERS_MAX)
-    s.republish = s.republish || got?.value?.republish === true
-    if (s === session) useShare.setState({ crew: [...s.crew] })
-  } catch { s.crewRead = null }
+    const list = Array.isArray(got?.value?.list) ? (got!.value!.list as unknown[]).filter((p): p is string => typeof p === 'string' && HEX64.test(p)).slice(0, COBUILDERS_MAX) : []
+    // Whoever was added while it could not be read comes after those kept.
+    const added = s.crew.filter((p) => !list.includes(p)).slice(0, COBUILDERS_MAX - list.length)
+    const owed = got?.value?.republish === true
+    s.crew = [...list, ...added]
+    s.republish = s.republish || owed
+    s.crewKept = true
+    if (added.length || s.republish !== owed) saveCrew(s)
+    else if (s === session) useShare.setState({ crew: [...s.crew] })
+    // Drawn before it was read: your Crew's blocks among yours again.
+    if (list.length && s === session) redrawAll(s)
+  } catch { /* asked again the next time */ }
 }
 
 function saveCrew(s: Session): void {
   if (s === session) useShare.setState({ crew: [...s.crew] })
   const d = db()
-  if (d && !s.closed) void putMany(d, META, [{ key: crewKey(s.owner), value: { list: s.crew, republish: s.republish } }]).catch(() => { /* kept in memory */ })
+  if (d && s.crewKept && !s.closed) void putMany(d, META, [{ key: crewKey(s.owner), value: { list: s.crew, republish: s.republish } }]).catch(() => { /* kept in memory */ })
 }
 
 /** Add someone to your Crew: they can build on yours. Every layer you published goes out again with them in it. No signer is asked. */
@@ -1536,6 +1559,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f || !slot?.own || !slot.generated) { s.waiting.delete(key); return }
   const k = namedKey(s.owner)
   if (!k || !k.named) throw new Held('Shared after your next move.')
+  // Every layer carries the Crew as kept: held until it is read.
+  if (!s.crewKept) throw new Held('Sharing again soon.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
   await host!.fold(key)
@@ -1802,6 +1827,7 @@ async function republishAll(s: Session): Promise<void> {
   const store = db()
   if (!k || !k.named || renameOwed(s.owner, current().now())) throw new Held('Shared after your next move.')
   if (!store) return
+  if (!s.crewKept) throw new Held('Sharing again soon.')
   const gen = s.gen
   let failed: unknown = null
   const rows = await request(store.transaction([META], 'readonly').objectStore(META).getAll(IDBKeyRange.bound(pubPrefix(s.owner), `${pubPrefix(s.owner)}~`))) as Array<{ key: string; value?: Partial<PublishedRow> }>

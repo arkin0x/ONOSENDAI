@@ -19,6 +19,7 @@
  * menu, a modal or the workshop let go of every hold; JUMP with FORWARD held
  * is a running jump that walks on; a bounce reads Up and Down as held.
  */
+import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetDownPresses } from '../downGravity'

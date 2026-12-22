@@ -273,23 +273,26 @@ export class FollowCam {
     if (this.duck < 0.002) this.duck = 0; else if (this.duck > 0.998) this.duck = 1
     // Asked already at this height: stood there, not asked again.
     room = this.duck === 0 ? this.place(f, lookPitch, 0, want, rise, high) : this.duck === 1 && flat === flat ? this.place(f, lookPitch, 1, want, 0, flat) : this.place(f, lookPitch, this.duck, want)
-    const tight = Math.min(want, room) < nearest
     let cut = false
     if (!f.slidesIn) {
+      const short = Math.min(want, room) < nearest
       const straightRise = this.rise, straight = room
-      if (!tight || flat >= nearest) this.climbTo = this.swingTo = 0
+      if (!short || flat >= nearest) this.climbTo = this.swingTo = 0
       else cut = !this.findClear(f, lookPitch, nearest, want)
       const k = first ? 1 : 1 - Math.exp(-f.dt / FOLLOW_CLEAR_S)
       this.climb = toward(this.climb, this.climbTo, lookPitch - this.wasLook, k)
       this.swing = toward(this.swing, this.swingTo, turnedBy, k)
       if (this.climb !== 0 || this.swing !== 0) room = this.place(f, lookPitch, this.duck, want, NaN, NaN, this.climb, this.swing)
-      else if (tight) this.place(f, lookPitch, this.duck, want, straightRise, straight)
+      else if (short) this.place(f, lookPitch, this.duck, want, straightRise, straight)
     }
     this.wasLook = lookPitch
     let goal = Math.min(want, room)
+    const tight = goal < nearest
     if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
-    else { this.squeezed = false; if (cut) goal = nearest }
+    else { this.squeezed = false; if (tight) goal = nearest }
     goal = Math.max(goal, 0)
+    // On its way to where it is clear: nearer than the nearest meanwhile, never through anything.
+    if (tight && !f.slidesIn && !cut) goal = Math.max(0, room)
     // In at once, out slowly.
     this.arm = first || goal < this.arm ? goal : this.arm + (goal - this.arm) * (1 - Math.exp(-f.dt / FOLLOW_OUT_S))
 

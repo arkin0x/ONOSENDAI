@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { Delete, Eraser, Music, Volume2 } from 'lucide-react'
+import { Delete, Eraser, ListMusic, Volume2 } from 'lucide-react'
 import { resumeAudio } from '../../lib/audioContext'
 import { MAX_NOTES, MELODY_REQUIRES, MIN_NOTES, melodyText } from '../../lib/melody/format'
 import { melodiesOf, publicSongs, songIdIn } from '../../lib/melody/songs'
@@ -142,7 +142,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
           ? <MelodyMarks notes={notes} places={Math.max(WAITING, Math.min(MAX_NOTES, notes.length + 1))} sounding={playback.index} />
           : <input className="lock__melody-link" value={link} onChange={(e) => void fromLink(e.target.value)} placeholder="Song link" aria-label="Song link" autoFocus autoComplete="off" spellCheck={false} />}
         <span className="lock__melody-acts">
-          <button type="button" className={`mtool${link !== null ? ' mtool--on' : ''}`} onClick={askSong} aria-pressed={link !== null} aria-label="From a song" title="From a song"><Music size={18} aria-hidden="true" /></button>
+          <button type="button" className={`mtool${link !== null ? ' mtool--on' : ''}`} onClick={askSong} aria-pressed={link !== null} aria-label="From a song" title="From a song"><ListMusic size={18} aria-hidden="true" /></button>
           <button type="button" className="mtool" onClick={() => hear(notes, gaps)} disabled={notes.length < MIN_NOTES} aria-label="Hear it" title="Hear it"><Volume2 size={18} aria-hidden="true" /></button>
           <button type="button" className="mtool" onClick={takeBack} disabled={notes.length === 0} aria-label="Take back the last note" title="Take back the last note"><Delete size={18} aria-hidden="true" /></button>
           <button type="button" className="mtool" onClick={clear} disabled={notes.length === 0} aria-label="Clear the notes" title="Clear the notes"><Eraser size={18} aria-hidden="true" /></button>

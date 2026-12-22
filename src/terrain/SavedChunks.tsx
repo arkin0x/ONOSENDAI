@@ -41,7 +41,9 @@
  *
  * THE VIEW, a tap on a row. Where it is: near which block of the hyperspace
  * line (owner, 2026-12-21: 'put "near block X" right below the "where it is"
- * line. tapping that should open the hyperspace chip to that block'), the
+ * line. tapping that should open the hyperspace chip to that block'; then, of
+ * the space beside the map over the big words, 2026-12-22: "can we move the
+ * block link thing here instead?"), the
  * station of the chunk's centre as the View panel's STATION finds one
  * (hud/useNearStation.ts); then the distance in chunks and gibsons,
  * the way from where you look, the height above or below you, and a small
@@ -315,46 +317,55 @@ export function Locator({ w, sun, size = 132 }: { w: Where; sun: number | null; 
   )
 }
 
-function WhereItIs({ w, plane, sun }: { w: Where | null; plane: number; sun: number | null }): JSX.Element {
+/** The big words beside the map; how many letters they have, so they keep to one line (styles.css .saved-where__big). */
+function BigWords({ words }: { words: string }): JSX.Element {
+  return <span className="saved-where__big" style={{ '--n': words.length } as CSSProperties}>{words}</span>
+}
+
+/** The map, and beside it the block's line at the top with where the chunk is under it, in the middle as ever (styles.css .saved-where__side). */
+function WhereItIs({ chunk, w, plane, sun }: { chunk: string; w: Where | null; plane: number; sun: number | null }): JSX.Element {
   if (!w) return <p className="saved-where__words">Not a chunk this build reads.</p>
   return (
     <div className="saved-where">
       <Locator w={w} sun={sun} />
-      <div className="saved-where__facts">
-        {!w.samePlane ? (
-          <>
-            <span className="saved-where__big">In {PLANE_NAME[plane === 0 ? 1 : 0]}</span>
-            <span className="saved-where__line">You are in {PLANE_NAME[plane]}: switch planes to go there.</span>
-          </>
-        ) : w.inside ? (
-          <>
-            <span className="saved-where__big">You are here</span>
-            <span className="saved-where__line">You are in this chunk.</span>
-          </>
-        ) : (
-          <>
-            <span className="saved-where__big">{chunkWords(w.chunks)}</span>
-            <span className="saved-where__line saved-where__line--num">{gibsonWords(w.gibsons)}</span>
-            <span className="saved-where__line saved-where__way"><Arrow w={w} size={14} />{w.way}</span>
-            <span className="saved-where__line">{w.height}</span>
-          </>
-        )}
+      <div className="saved-where__side">
+        <div className="saved-where__near"><NearBlock chunk={chunk} /></div>
+        <div className="saved-where__facts">
+          {!w.samePlane ? (
+            <>
+              <BigWords words={`In ${PLANE_NAME[plane === 0 ? 1 : 0]}`} />
+              <span className="saved-where__line">You are in {PLANE_NAME[plane]}: switch planes to go there.</span>
+            </>
+          ) : w.inside ? (
+            <>
+              <BigWords words="You are here" />
+              <span className="saved-where__line">You are in this chunk.</span>
+            </>
+          ) : (
+            <>
+              <BigWords words={chunkWords(w.chunks)} />
+              <span className="saved-where__line saved-where__line--num">{gibsonWords(w.gibsons)}</span>
+              <span className="saved-where__line saved-where__way"><Arrow w={w} size={14} />{w.way}</span>
+              <span className="saved-where__line">{w.height}</span>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )
 }
 
-/** The block nearest a saved chunk; its line keeps its height while the hyperspace line is still syncing. Words alone where the chip it opens is not drawn. */
+/** The block nearest a saved chunk, or nothing while none can be named (its place is kept, so its coming moves nothing). Words alone where the chip it opens is not drawn. */
 function NearBlock({ chunk }: { chunk: string }): JSX.Element | null {
   const c = useMemo(() => parseChunkKey(chunk), [chunk])
   const centre = useMemo(() => (c ? chunkCentre(c) : null), [c])
-  const { near, wait } = useNearStation(centre, (c?.plane ?? 0) as Plane)
+  const { near } = useNearStation(centre, (c?.plane ?? 0) as Plane)
   const room = useScrubberRoom()
-  if (!c) return null
+  if (!c || near === null) return null
   return (
-    <button type="button" className="saved-near" disabled={near === null || !room} onClick={() => { if (near !== null) openBlockChip(near.height) }} title={near === null || !room ? undefined : `Open block ${near.height} in HYPERSPACE: it is h${near.distance} from this chunk`}>
+    <button type="button" className={`saved-near${near.height > 999_999 ? ' saved-near--long' : ''}`} disabled={!room} onClick={() => openBlockChip(near.height)} title={!room ? undefined : `Open block ${near.height} in HYPERSPACE: it is h${near.distance} from this chunk`}>
       <Zap size={13} strokeWidth={2.25} aria-hidden />
-      <span className="saved-near__words">near block {near === null ? `(${wait})` : near.height}</span>
+      <span className="saved-near__words">near block {near.height}</span>
     </button>
   )
 }
@@ -396,8 +407,7 @@ function ChunkView({ e, w, plane, guide, sun }: { e: StarEntry; w: Where | null;
         )}
       </div>
       <h3 className="survey-card__section"><span>WHERE IT IS</span><span className="survey-card__rule" aria-hidden /></h3>
-      <NearBlock chunk={e.c} />
-      <WhereItIs w={w} plane={plane} sun={sun} />
+      <WhereItIs chunk={e.c} w={w} plane={plane} sun={sun} />
       {/* TARGET and VIEW, in that order, the same words and icons as the rows (owner, 2026-12-03; PLOT gone, 2026-12-06). */}
       <div className="saved-actions saved-actions--main" role="group" aria-label="Target or view it">
         <TargetAct name={name} on={!!on?.hud} onPress={() => setHudTarget(e.c, !on?.hud)} />

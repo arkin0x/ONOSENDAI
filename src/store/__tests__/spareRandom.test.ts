@@ -252,15 +252,16 @@ it('every move goes only from state to state as it may, none is lost, and only a
     for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { await step(t, axis); await settle(t) }
     await look()
     for (let n = 0; n < 10; n++) {
-      const r = rnd()
+      // On the second device's runs, it moves early on: with the first one's moves still in doubt.
+      const r = mode === 'device' && n === 1 ? 0.99 : rnd()
       const t = tabs[Math.floor(rnd() * tabs.length)]
       const which = tabs.indexOf(t)
-      if (!t || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
+      if ((!t && r < 0.99) || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
       else if (r < 0.4) { ops.push(`move${which}`); await step(t, rnd() < 0.5 ? 'x' : 'y'); if (rnd() < 0.7) await settle(t) }
       else if (r < 0.5) { if (room) { room(); room = null; ops.push('ROOM') } else { room = noRoomForMoves(me); ops.push('FULL') } }
       else if (r < 0.6) { ops.push(`kill${which}`); if (rnd() < 0.5) t.rows.flushRowsToTail(); else await settle(t); t.store.useCyberspace.setState({ live: false }); tabs.splice(which, 1) }
       else if (r < 0.8) { const live = !t.S().live; ops.push(`${live ? 'live' : 'local'}${which}`); t.store.useCyberspace.setState({ live }); if (live) t.S().publishNow(); await tick(60) }
-      else if (r < 0.88 || mode === '') { world.up = !world.up; ops.push(world.up ? 'relays' : 'norelays') }
+      else if (r < 0.86 || mode === '') { world.up = !world.up; ops.push(world.up ? 'relays' : 'norelays') }
       else if (mode === 'respawn') {
         await tick(1_050)
         const was = t.S().events[0].id
@@ -272,7 +273,8 @@ it('every move goes only from state to state as it may, none is lost, and only a
         // Another device goes on from what the relays have, and this one's tabs hear of it, or not all of them yet.
         const held = [...world.held.values()] as NostrEvent[]
         const followed = new Set(held.map((e) => e.tags.find((g) => g[3] === 'previous')?.[1]))
-        const tip = held.filter((e) => !followed.has(e.id)).at(-1)!
+        // It may not have heard of the newest: then the relays have a fork.
+        const tip = rnd() < 0.3 ? me.chain[5] : held.filter((e) => !followed.has(e.id)).at(-1)!
         const home = coordToXyz(hexToCoord(me.pk))
         const to = { x: home.x + 5n, y: home.y, z: home.z + BigInt(n + 1) }
         const theirs = finalizeEvent(hopTemplate({ createdAt: Math.floor(Date.now() / 1000), genesisId: me.chain[0].id, previousId: tip.id, prevCoordHex: positionHex({ ...to, z: to.z - 1n }, home.plane), to, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }), me.sk) as NostrEvent

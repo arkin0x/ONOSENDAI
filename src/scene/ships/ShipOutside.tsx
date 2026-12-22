@@ -32,7 +32,7 @@ const nose = new Quaternion()
  */
 export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
-  const made = useMemo(() => look?.build() ?? null, [look])
+  const made = useMemo(() => look?.build(fromSeat) ?? null, [look, fromSeat])
   useEffect(() => () => made?.dispose(), [made])
   const glow = useMemo(() => {
     const g = new SphereGeometry(0.5, 14, 10)

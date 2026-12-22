@@ -25,9 +25,10 @@ vi.mock('../../store/useShip', async (real) => {
   return { ...(await real<object>()), useShip: create(() => ({ seated: null as { id: string } | null })) }
 })
 // Any hull: what the ships look like is their own tests'.
+const made = vi.hoisted(() => ({ seldom: undefined as boolean | undefined }))
 vi.mock('../../lib/ships/outside', async (real) => {
   const { Group } = await import('three')
-  return { ...(await real<object>()), shipOutside: () => ({ scale: 1, engine: { size: 1, at: [0, 0, 1] }, build: () => ({ object: new Group(), dispose: () => {} }) }) }
+  return { ...(await real<object>()), shipOutside: () => ({ scale: 1, engine: { size: 1, at: [0, 0, 1] }, build: (seldom?: boolean) => { made.seldom = seldom; return { object: new Group(), dispose: () => {} } } }) }
 })
 
 import { act, createElement } from 'react'
@@ -67,6 +68,8 @@ describe('the ship you sit in, beside a gravity well', () => {
     expect(all('ship-outside')).toHaveLength(1)
     const ship = all('ship-outside')[0]
     expect(shownInScene(ship)).toBe(false)
+    // Drawn a few times a second at most: never a clock for the device's pace (lib/ships/__tests__/seldomDrawn.test.ts).
+    expect(made.seldom).toBe(true)
     expect(all('whole')).toHaveLength(0)
     r.state().camera.quaternion.setFromAxisAngle(new Vector3(0, 1, 0), 1.2)
     await r.frame()
@@ -78,6 +81,7 @@ describe('the ship you sit in, beside a gravity well', () => {
     await act(async () => useFollowView.setState({ outside: true }))
     expect(all('ship-outside')).toHaveLength(1)
     expect(shownInScene(all('ship-outside')[0])).toBe(true)
+    expect(made.seldom).toBe(false)
   })
 
   it('with no well here, nothing of the ship is made from the seat', async () => {

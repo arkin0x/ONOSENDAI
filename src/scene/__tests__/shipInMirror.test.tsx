@@ -55,6 +55,8 @@ beforeEach(async () => {
   useGravityWells.setState({ owners: [{ wells: [{}] }] as never })
   useShip.setState({ seated: { id: 'any' } } as never)
   r = await r3fRoot()
+  // The root has a renderer to give the rest to once something is drawn.
+  await r.render(createElement('group'))
   compiled.length = 0
   let target: unknown = null
   Object.assign(r.state().gl, { getRenderTarget: () => target, setRenderTarget: (t: unknown) => { target = t }, compile: (o: Object3D) => { compiled.push([o.name, target !== null]) } })

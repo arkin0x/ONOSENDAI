@@ -67,15 +67,17 @@ import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
-import { EMPTY, blockName, kindId, solid as isSolid } from '../lib/terrain/blocks'
+import { EMPTY, blockName, inMadeRange, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
+import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released'
+import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
-import { TEST_MISSILES, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
+import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
@@ -204,7 +206,8 @@ export interface TerrainState {
   tally: { surveyed: number; mined: number; placed: number; picked: number }
 
   /** TERRAIN on: WALK with the block tools (store/padMode.ts enterTerrainMode is the pad's way in). */
-  enter: () => Promise<void>
+  /** `noFall`: opened by the app itself, not a press (useWalk enter). */
+  enter: (opts?: { noFall?: boolean }) => Promise<void>
   /**
    * TERRAIN off, everything waiting folded. WALK ends with it unless `keepWalking` (TERRAIN entered from WALK goes back
    * to WALK). The zoom from before TERRAIN comes back unless `keepZoom`: a view that took the scene at a zoom of its own
@@ -573,6 +576,18 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
   return mayDevelop({ view: othersSurveys(key), authorClaims: authorClaims(key), inOwnHome: inOwnHome(s, key) })
 }
 
+/** Whether a chunk is yours already. */
+const isYours = (slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } => !!slot?.own
+
+/** Whether you can build in a chunk: yours already, or shown to you as surveyed, so the first change makes it yours (surveyShown). Changes nothing. */
+function mayBuild(s: TerrainSession, slot: ChunkSlot | null): boolean {
+  if (!slot) return false
+  if (slot.own) return true
+  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
+  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
+  return !homeWaiting(s, slot)
+}
+
 /**
  * A chunk someone else surveyed (drawn for you, DECK-0009 §7.5) becomes
  * yours to build in at once, with no SURVEY: your blocks start from the
@@ -583,11 +598,8 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
  * ground the owner revealed. True when the chunk is (now) yours to build in.
  */
 function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } {
-  if (!slot) return false
-  if (slot.own) return true
-  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
-  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
-  if (homeWaiting(s, slot)) return false
+  if (isYours(slot)) return true
+  if (!slot?.generated || !mayBuild(s, slot)) return false
   // Your first claim takes the base you are shown (§3.10, §3.10a rule 2): a plot someone developed is developed in your layer too,
   // over open ground; ground someone surveyed is surveyed at its revision. Kept from now on.
   const open = othersRevision(slot.key) === OPEN_GROUND
@@ -707,14 +719,14 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   waiting: 0,
   tally: { surveyed: 0, mined: 0, placed: 0, picked: 0 },
 
-  enter: async () => {
+  enter: async (opts) => {
     if (get().active) return
     const cs = useCyberspace.getState()
     if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return
     // Blocks are gibsons: TERRAIN walks at a gibson's zoom, given back when it closes.
     zoomBefore = cs.scaleExp
     if (cs.scaleExp !== 0) useCyberspace.setState({ scaleExp: 0 })
-    if (!cs.walking) useWalk.getState().enter()
+    if (!cs.walking) useWalk.getState().enter(opts)
     if (!useCyberspace.getState().walking) { restoreZoom(); return }
     set({ active: true, loading: true, sheet: false, message: null, surveying: [] })
     // The mine and place sounds and the rare tiers' (lib/sfxFiles.ts), fetched now, so the first block mined is heard;
@@ -798,7 +810,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     // Nobody else's mining sounds. The rare files are asked for again here (a no-op once they have come), for sound
     // switched on after TERRAIN opened.
     preloadSfx(true)
-    sfx.play(rareSoundOf(was) ?? 'mine')
+    sfx.play(rareSoundOf(was) ?? (isMade(was) ? 'madeMine' : 'mine'))
     if (was <= EMPTY || was === 255) return true
     get().carry(was)
     return true
@@ -929,7 +941,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     count('placed')
     noteMining({ type: 'place', air: target.kind === 'air' }, s.owner)
     // Your own block set in: its sound (lib/sfx.ts gates it). A charge armed has its fuse instead (store/useQuarry.ts).
-    sfx.play('place')
+    sfx.play(isMade(id) ? 'madePlace' : 'place')
     return true
   },
 
@@ -1120,7 +1132,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Only the ring you publish from (DESIGN §1.4: the real range of a missile), in a chunk you can build in.
       if (gate(c)) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      // The gate asked this already; asked again here for its slot's type.
+      // Written now: a chunk shown to you becomes yours with it.
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
@@ -1511,7 +1523,8 @@ function homeHereCached(key: string, me: string, owner: string): boolean {
  * Why a missile may not write a cell holding a block (store/useSwarm.ts plans with it, and strike above skips by it),
  * or null when it may: `range`, its chunk past the ring you publish from (DRAW_RING round you, DESIGN §1.4); `locked`,
  * a chunk this release cannot write or one not surveyed; `other`, no field, or the tour (which writes nothing). Where
- * you stand is read once, when the gate is made.
+ * you stand is read once, when the gate is made. Only asks: a chunk shown to you becomes yours when a strike is written
+ * in it (surveyShown), never while one is planned.
  */
 export function strikeGate(s: TerrainSession | null = terrainSession): (c: readonly [number, number, number]) => 'range' | 'locked' | 'other' | null {
   if (!s || tourBuildsNothing()) return () => 'other'
@@ -1521,7 +1534,7 @@ export function strikeGate(s: TerrainSession | null = terrainSession): (c: reado
     const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
     if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) return 'range'
     const at = s.world.locate(c[0], c[1], c[2])
-    if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) return 'locked'
+    if (lockedHere(s, at.slot) || !mayBuild(s, at.slot)) return 'locked'
     return null
   }
 }
@@ -1581,7 +1594,21 @@ export function flushSpends(): void {
   if (s?.db) keep(writeInventory(s.db, s.owner, useTerrain.getState().inventory))
 }
 
+/**
+ * On a preview, a device that holds a material (or was given blocks to make them) publishes nothing of its own from then
+ * on (lib/swarm/swarmGrant.ts swarmHeld): no made block, and no block a preview gave, reaches the relays the live app
+ * reads. Nothing on production, which makes none, nor once they are released.
+ */
+function holdMade(inv: Inventory, s: TerrainSession | null): void {
+  if (!previewHost() || !(materialsSwitched() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => inMadeRange(Number(id)))))) return
+  if (s && madeHeld.has(s)) return
+  if (s?.db) { madeHeld.add(s); keep(writeMadeHeld(s.db, s.owner)) }
+  markSwarmHeld()
+}
+const madeHeld = new WeakSet<TerrainSession>()
+
 function saveInventory(given: Inventory, soon = false): void {
+  holdMade(given, terrainSession)
   // The typed slots only where the old list has nothing (lib/terrain/hotbarSlots.ts): a block put in a typed slot wins it.
   // A preview's test cores never more than the cores held (terrainDb.ts withTestCoresClamped): none of yours read as one.
   const inv = withTestCoresClamped(given.held ? attachHeld(given, given.held) : given)
@@ -1739,6 +1766,11 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       inventory = withCoreGrant(inventory)
       // A preview build's Auroras to test with (lib/aurora/auroraGrant.ts): on the bar once, never synced.
       if (aurorasHeld(inventory) > 0 && inventory.auroras === undefined && !inventory.hotbar.includes(AURORA_ID)) inventory = backOnBar(inventory, AURORA_ID)
+      // A preview build's ingredients for the materials (lib/materials/materialGrant.ts), recorded as gains so a merge keeps
+      // them: the device is held first, so the record never leaves it.
+      holdMade(inventory, s)
+      const kit = withMaterialKit(inventory)
+      if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
       useTerrain.setState({ inventory })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).

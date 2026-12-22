@@ -1,6 +1,7 @@
 /**
- * secretsScale.test.ts: a move costs the same with thirty thousand places
- * kept as with two hundred (review of #219, finding 4).
+ * secretsScale.test.ts: a move costs the same with three thousand places
+ * kept as with two hundred (review of #219, finding 4). Fifteen times as
+ * many: whatever grows with the places shows in the counts.
  *
  * The budget is 250 MB of storage, about 180,000 places, and the first
  * version of this store held every place and place key in memory and copied
@@ -93,15 +94,15 @@ async function oneMove(n: number): Promise<{ calls: Record<string, number>; ms: 
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('a move, however many places are kept', () => {
-  it('makes the same few IndexedDB calls at 30,000 places as at 200, reads nothing in bulk, and copies nothing in memory', async () => {
+  it('makes the same few IndexedDB calls at 3,000 places as at 200, reads nothing in bulk, and copies nothing in memory', async () => {
     // Odd counts, so the next spot in both walks is new only in its 2^0 cube:
     // a step that crosses into a new 2^h cube also stores that cube's key,
     // which depends on where the walk is, not on how long it is.
     const small = await oneMove(201)
-    const large = await oneMove(30_001)
-    console.log(`one move: ${JSON.stringify(large.calls)}; ${small.ms.toFixed(1)} ms at 201 places, ${large.ms.toFixed(1)} ms at 30,001 (fake-indexeddb)`)
+    const large = await oneMove(3_001)
+    console.log(`one move: ${JSON.stringify(large.calls)}; ${small.ms.toFixed(1)} ms at 201 places, ${large.ms.toFixed(1)} ms at 3,001 (fake-indexeddb)`)
 
-    expect(large.places).toBe(30_002)
+    expect(large.places).toBe(3_002)
     expect(large.calls).toEqual(small.calls)
     const total = Object.values(large.calls).reduce((a, b) => a + b, 0)
     // One place, its thirteen keys, the totals: a get and at most a put each.

@@ -19,7 +19,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { BAG_SAFE_BYTES, signedBytes } from '../bagSize'
 import { OBJECT_PREVIEW, chestInnerTemplate, chestItemOf, type ChestItem } from '../hidden'
-import { builtInLook, builtInLookTags, drawnLook, forgetSealedLooks, heldSealedLook, lookOf, lookTagsOf, sealedLookAddress, sealedLooksKept, sealedLooksVersion, onSealedLooks, setSealedLookFetch, MAX_LOOK_BYTES } from '../looks'
+import { builtInLook, builtInLookTags, drawnLook, drawnLookPayload, forgetSealedLooks, heldSealedLook, lookOf, lookTagsOf, sealedLookAddress, sealedLooksKept, sealedLooksVersion, onSealedLooks, setSealedLookFetch, MAX_LOOK_BYTES } from '../looks'
 import { LOOK_NOT_FETCHED, sealLookTags, sealedLookAddresses, sealedLookLimit, sealedLookPayload, type SealLooksIo } from '../sealedLooks'
 import { bytesToHex, type EventTemplate, type NostrEvent } from '../events'
 import { forgeKey, openWithSecret, sealEntries } from '../chests'
@@ -175,6 +175,38 @@ describe('writing a sealed look', () => {
     expect(same.tags).toEqual(first.tags)
     // One that cannot be fetched stops the move in words, rather than moving a look that would never open.
     await expect(sealLookTags(first.tags, io(newKey, { fromKeyHex: bytesToHex(oldKey), open: async () => null }))).rejects.toThrow(LOOK_NOT_FETCHED)
+  })
+})
+
+describe('whether a sealed look may be sealed again from the copy on this device', () => {
+  /** The copy offered for a sealed look holding `payload`, once it was asked for here and `answers` said whether a relay has it. */
+  const copyOf = async (payload: string, answers = true): Promise<unknown> => {
+    const key = bagKey()
+    const { tags, objects } = await sealLookTags([['look', payload]], io(key))
+    const [address] = sealedLookAddresses(tags, PK)
+    setSealedLookFetch(answers ? relayOf(objects) : async () => null)
+    lookOf({ type: 'chest', event: chestWith(tags), bagKeyHex: bytesToHex(key) })
+    await settle()
+    // Said by name, so a look that never opened is not taken for one that was refused.
+    expect(heldSealedLook(address, bytesToHex(key))?.state).toBe(answers ? 'ready' : 'missing')
+    const copy = drawnLookPayload(address, bytesToHex(key))
+    return copy && JSON.parse(copy.payload)
+  }
+  const model = toPayload(sized('Hoard', 40))
+
+  it('yes, when this app writes it back as it was: one of its own, or one with a field it never heard of', async () => {
+    expect(await copyOf(JSON.stringify(model))).toEqual(JSON.parse(JSON.stringify(model)))
+    const more = { ...JSON.parse(JSON.stringify(model)), 'x-later': { hinge: 3 } }
+    expect(await copyOf(JSON.stringify(more))).toEqual(more)
+  })
+
+  it('no, when it would lose something: a name longer than is read here', async () => {
+    expect(await copyOf(JSON.stringify({ ...model, name: 'Hoard of everyone who came before us '.repeat(20).trim() }))).toBeNull()
+  })
+
+  it('no, when it never opened here: no relay had it, or it was never asked for', async () => {
+    expect(await copyOf(JSON.stringify(model), false)).toBeNull()
+    expect(drawnLookPayload(`33331:${PK}:${newD()}`, bytesToHex(bagKey()))).toBeNull()
   })
 })
 

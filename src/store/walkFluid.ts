@@ -50,6 +50,7 @@ import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
 import { shipDrive } from '../lib/ships/drive'
+import { shipWellsAfter, shipWellsBefore, shipWellsDone, shipWellsFrame, shipWellsWall } from './shipWells'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -315,9 +316,12 @@ export function tickFluid(now: number = walkNow()): boolean {
   }
   const wish = wishNow(now, gravity, g)
   const level = gravity ? LEVEL[g.axis] : AXES
+  // Gravity wells on a ship (store/shipWells.ts): off, or with none near, nothing here changes.
+  shipPull = shipDrive.seated && !gravity && shipWellsFrame(st.anchor, st.frac, Number(length), cs.plane, wish, shipAsk.speed, real)
   // A crossing that pauses fluid (FLUID_PAUSE_AT) ends the frame's walking there: the next frame glides onto the anchor.
   for (let left = dt; left > 1e-9 && fluidOn(); left -= SUB_DT) substep(Math.min(SUB_DT, left), now, wish, gravity, g, level, length)
   if (dt === 0) substep(0, now, wish, gravity, g, level, length)
+  if (shipPull) { shipWellsDone(); shipPull = false }
   decay(dt)
   st.wasFalling = fallState() !== null
   writeEye(true)
@@ -967,11 +971,18 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // In a ship (lib/ships/drive.ts): the speed is the ship's own, in gibsons a second, and so are its push and its brakes.
   const ship = shipDrive.seated
   const max = ship ? shipAsk.speed / Number(length) : capFor(st.run) * factor
-  if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
+  const pulled = shipPull && dt > 0 && st.anchor !== null
+  if (pulled) {
+    const k = Number(length)
+    const most = shipWellsBefore(st.anchor!, st.frac, st.v, k, dt, shipAim)
+    accelerate(st.v, shipAim, most, shipDrive.accel / k, shipDrive.decel / k, dt)
+  } else if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
   else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
   if (gravity) st.v[g.axis] = 0
   for (const a of AXES) { prevFrac[a] = st.frac[a]; st.frac[a] += st.v[a] * dt }
+  if (pulled) shipWellsAfter(st.anchor!, st.frac, st.v, Number(length), dt)
+  const going = pulled ? len(st.v) : 0
 
   // A drift off the way you push (under 22.5 degrees of it), or a coast with
   // nothing held, never walks off a ledge.
@@ -1057,6 +1068,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     // Held: by a wall, measured to its face; by the edge safety, near the edge.
     holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, !res.by)
   }
+  if (pulled) shipWellsWall(going, len(st.v))
 }
 
 /** Whether a step went its whole length along `a`. */
@@ -1091,6 +1103,10 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
 }
 
 const sgn = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
+
+/** Whether gravity wells act on the ship this frame (store/shipWells.ts), and where its push aims under them. */
+let shipPull = false
+const shipAim: Vec = zero()
 
 /** What a ship asks of this frame (shipWish): how fast, gibsons a second, along the way wishNow returned. */
 const shipAsk = { speed: 0 }

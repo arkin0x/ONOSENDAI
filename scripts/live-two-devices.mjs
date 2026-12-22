@@ -13,7 +13,7 @@
  * | ships | one sits in the Sailfin and then the Skiff, climbs, opens VIEW behind and lets go of it; the other sees the same ship, angle, throttle and parking, then what is in their hand on foot |
  * | quiet | one walks, the other is carried along; both draw under a frame a second until each has forgotten the other; the first frames in time bring them back, in the same room, and asking costs nothing before that. NOASK=1 does it without asking again |
  *
- * ONLY=takes|refuses|settings|ships|quiet runs one.
+ * ONLY=takes|refuses|settings|ships|quiet runs one. SMALL=1 flies the ships in small windows, so that software graphics keep up.
  *
  * OLD=<address of an older version's dev server> ONLY=old: that version beside
  * two pages of this one, in one room, each walking in turn. Nobody may be
@@ -314,6 +314,7 @@ async function beside(oldUrl) {
 /** A pilot and somebody looking on: what is flown is what is seen. */
 async function ships() {
   const r = relay(true), pilot = await device('pilot', r, { width: 390, height: 844 }, true, `${url}/?ship=1`), watcher = await device('watcher', r, { width: 390, height: 844 })
+  if (process.env.SMALL === '1') for (const d of [pilot, watcher]) await d.page.setViewportSize({ width: 130, height: 282 })
   await pilot.page.evaluate(async () => {
     ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true })
     const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer; nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
@@ -410,34 +411,6 @@ async function quiet() {
   const r = relay(true), size = { width: 390, height: 844 }, ds = [await device('one', r, size), await device('two', r, size)], [one, two] = ds
   // Small, so that software graphics keep up with both.
   for (const d of ds) await d.page.setViewportSize({ width: 130, height: 282 })
-  // A page that stops answering is told of, with what it was doing, in place of a run that only ends.
-  const T0 = Date.now(), step = (w) => console.log(`   ${((Date.now() - T0) / 1000).toFixed(0)} s ${w}`)
-  let beat = Date.now() + 120_000
-  // Listening from the start: a page already stuck in one long call takes no new debugger.
-  const eyes = []
-  for (const d of ds) {
-    const c = await d.ctx.newCDPSession(d.page), e = { d, c, stack: null }
-    c.on('Debugger.paused', (x) => { e.stack = x.callFrames.slice(0, 30).map((f) => `${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/(src|deps)\//, '').replace(/\?.*/, '')}:${f.location.lineNumber + 1}`).join('\n      '); c.send('Debugger.resume').catch(() => {}) })
-    await c.send('Debugger.enable'); await c.send('Profiler.enable'); await c.send('Profiler.setSamplingInterval', { interval: 2_000 }); await c.send('Profiler.start')
-    eyes.push(e)
-  }
-  const watch = setInterval(async () => {
-    if (Date.now() - beat < 30_000) return
-    clearInterval(watch); step('no answer for 30 s')
-    for (let i = 0; i < 4; i++) {
-      for (const e of eyes) { e.stack = null; e.c.send('Debugger.pause').catch(() => {}) }
-      await sleep(8_000)
-      for (const e of eyes) console.log(`   ${e.d.name}: ${e.stack ?? 'does not pause'}`)
-    }
-    for (const e of eyes) {
-      const got = await Promise.race([e.c.send('Profiler.stop'), sleep(60_000)])
-      if (!got) { console.log(`   ${e.d.name}: no profile either`); continue }
-      const by = new Map(got.profile.nodes.map((n) => [n.id, n])), up = new Map(), self = new Map(); for (const n of got.profile.nodes) for (const k of n.children ?? []) up.set(k, n.id)
-      got.profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (got.profile.timeDeltas[i] ?? 0) / 1000))
-      for (const [id, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 4)) { const names = []; for (let n = id; n && names.length < 16; n = up.get(n)) { const f = by.get(n).callFrame; names.push(`${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/(src|deps)\//, '').replace(/\?.*/, '')}:${f.lineNumber + 1}`) } console.log(`   ${e.d.name}: ${ms.toFixed(0)} ms in ${names.join(' < ')}`) }
-    }
-    process.exit(1)
-  }, 5_000)
   for (const d of ds) await d.page.evaluate(() => {
     // Every frame of the page may be held back by `__every` ms, and the frames drawn are counted.
     const real = window.requestAnimationFrame.bind(window), drop = window.cancelAnimationFrame.bind(window), held = new Map(); let n = 0; window.__every = 0; window.__gaps = []
@@ -447,8 +420,7 @@ async function quiet() {
   })
   const p = await startWalk(one, r)
   ok('quiet: on the chain', !!p)
-  if (!p) { clearInterval(watch); return }
-  beat = Date.now()
+  if (!p) return
   // In VIEW: with a block in hand at its own far spawn, a page moved by hand would measure the whole way there.
   await two.page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
   await until(async () => !(await place(two)).walking && !(await two.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)), 30_000)
@@ -464,7 +436,6 @@ async function quiet() {
   })
   // Each is told where the other is, as their chains would say.
   const whereabouts = (d) => d.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.position; return { x: String(p.x), y: String(p.y), z: String(p.z), plane: s.headPlane } })
-  beat = Date.now(); step(`one walks, the other is carried; the other in WALK: ${(await place(two)).walking}`)
   const near = async () => { const [a, b] = [await whereabouts(one), await whereabouts(two)]; await introduce(two, one.pk, a); await introduce(one, two.pk, b) }
   await near()
   for (const d of ds) {
@@ -476,23 +447,12 @@ async function quiet() {
       if (without) Object.defineProperty(h, 'missed', { get: () => false, set: () => {} })
     }, process.env.NOASK === '1')
   }
-  beat = Date.now(); step('both links are there')
-  if (process.env.BEAT) for (const d of ds) {
-    d.page.on('crash', () => step(`${d.name} crashed`))
-    d.page.on('console', (m) => { if (m.text().startsWith('beat') || m.type() === 'error') step(`${d.name}: ${m.text().slice(0, 300)}`) })
-    await d.page.evaluate(() => {
-      let was = performance.now(), far = 0, drew = window.__gaps.length
-      setInterval(() => { const now = performance.now(); far = Math.max(far, now - was); was = now }, 100)
-      setInterval(() => { const s = window.__store.getState(), c = s.cursor, p = s.position; console.log(`beat: frames ${window.__gaps.length - drew}, longest stop ${Math.round(far)} ms, walking ${s.walking}, from the chain ${[c.x - p.x, c.y - p.y, c.z - p.z].map(String)}, events ${s.events.length}, heap ${Math.round(performance.memory.usedJSHeapSize / 1e6)} MB`); far = 0; drew = window.__gaps.length }, 2_000)
-      new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.duration > 1_000) console.log(`beat: long ${Math.round(e.duration)} ms ${(e.scripts ?? []).map((x) => `${x.invoker} ${x.sourceFunctionName} ${x.sourceURL.replace(/.*\/src\//, '').replace(/\?.*/, '')} ${Math.round(x.duration)}`).join('; ')}`) }).observe({ type: 'long-animation-frame' })
-    })
-  }
   // Back and forth, so that neither leaves the room: moving all the while.
   await two.page.evaluate(() => { window.__carry = true })
   let on = true
-  const walking = Promise.all([one].map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; if (process.env.BEAT) step(`${d.name} ${key}`); await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
+  const walking = Promise.all([one].map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
   const state = (d, pk) => d.page.evaluate(async (pk) => { const L = await import('/src/store/liveState.ts'), n = L.liveNow().link; const g = window.__gaps.slice(-5); return { source: L.useLiveDrawn.getState().drawn[pk]?.source ?? null, heard: n.heardCount, near: n.nearCount, gapMs: Math.round(Math.max(...g)), said: window.__said.length } }, pk)
-  const both = async () => { await near(); const v = [await state(one, two.pk), await state(two, one.pk)]; beat = Date.now(); return v }
+  const both = async () => { await near(); return [await state(one, two.pk), await state(two, one.pk)] }
   const seen = (v) => v.every((x) => x.source === 'live')
   const said = async (from, to = Infinity) => (await Promise.all(ds.map((d) => d.page.evaluate(() => window.__said)))).map((l) => l.filter((m) => m.at >= from && m.at < to && m.left))
   const slow = (ms) => Promise.all(ds.map((d) => d.page.evaluate((ms) => { window.__every = ms }, ms)))
@@ -500,7 +460,7 @@ async function quiet() {
   const again = (l) => l.filter((m, i) => m.asks && i > 0 && l[i - 1].room === m.room).length
   ok('quiet: each sees the other move', !!(await until(async () => seen(await both()), 60_000)), await both())
   const t0 = Date.now()
-  while (Date.now() - t0 < 60_000) { await near(); beat = Date.now(); await sleep(2_000) }
+  while (Date.now() - t0 < 60_000) { await near(); await sleep(2_000) }
   const plain = await said(t0)
   ok('quiet: a minute in time: both speak, and neither asks again', plain.every((l) => l.length > 20 && again(l) === 0), plain.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length, again: again(l) })))
   for (const round of [1, 2]) {
@@ -519,7 +479,8 @@ async function quiet() {
     ok(`quiet ${round}: in time again, each sees the other move within seconds`, !!back && took < 8_000, { ms: back ? took : null, state: back ?? last })
     ok(`quiet ${round}: one question each at the most, in the room they were in`, after.every((l) => l.filter((m) => m.asks).length <= 1) && new Set(after.flat().map((m) => m.room)).size <= 1, after.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length })))
   }
-  on = false; await walking; clearInterval(watch)
+  on = false; await walking
+  await two.page.screenshot({ path: `${out}/quiet-end.png` })
   for (const d of ds) ok(`quiet: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
   for (const d of ds) await d.ctx.close()
 }

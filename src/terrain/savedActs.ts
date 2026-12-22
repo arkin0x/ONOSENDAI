@@ -14,8 +14,10 @@
  *   - VIEW (the eye): VIEW there, the cursor on it and HOP HERE ready
  *     (store/viewToggle.ts openViewAt). From MAIN, VIEW opens as the bottom
  *     row's VIEW does, so VIEW again comes back. Hold HOP HERE to go there.
+ *   - near block X (a chunk's view): the HYPERSPACE chip open on that block,
+ *     where SET DESTINATION, BOARD and the rides are (hud/LineScrubber.tsx).
  *
- * Neither ever puts the pad in one of the old modes (HOP, WALK, BUILD): MAIN
+ * None ever puts the pad in one of the old modes (HOP, WALK, BUILD): MAIN
  * stays MAIN unless VIEW is asked for, and VIEW stays VIEW.
  *
  * Where you are, and whether it is saved, is terrain/savedHere.ts.
@@ -24,7 +26,13 @@
 import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { leaveModals } from '../hud/modalStack'
+import { openScrubberAt } from '../hud/LineScrubber'
+import { revealHud } from '../hud/noHud'
+import { scrubberRoom } from '../hud/scrubberRoom'
+import { noHud } from '../store/hudSwitches'
 import { openViewAt } from '../store/viewToggle'
+import { walkMenuCovering } from '../store/walkInput'
+import { setMenuOpen } from '../hooks/useMenuOpen'
 import { closeAndRecapture } from '../hooks/useMouseLock'
 import { modalCount } from '../hooks/useEscape'
 import { useTerrain } from '../store/useTerrain'
@@ -38,6 +46,21 @@ export function viewThere(position: Position, plane: Plane, label: string, scale
   closeSavedChunks()
   leaveModals()
   openViewAt(position, plane, label, scaleExp, named === undefined ? undefined : { named })
+}
+
+/**
+ * The HYPERSPACE chip on block `height` (owner, 2026-12-21: "tapping that should open the hyperspace chip to that
+ * block"): SAVED and every modal close, and the menu where it covers the chip (a phone). The view stays. Under No HUD
+ * the whole HUD comes back for a moment, as by a tap in the menu button's corner (hud/noHud.ts), so the chip is seen.
+ * Nothing where the chip is not drawn (hud/scrubberRoom.ts): the line cannot be tapped there.
+ */
+export function openBlockChip(height: number): void {
+  if (!scrubberRoom() || !openScrubberAt(height)) return
+  const covered = walkMenuCovering()
+  closeSavedChunks()
+  leaveModals()
+  if (covered) setMenuOpen(false)
+  if (noHud.on()) revealHud()
 }
 
 /**

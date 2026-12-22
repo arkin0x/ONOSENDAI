@@ -4,7 +4,9 @@
  * The client's own text input with a search icon at its left and a clear ✕
  * at its right. The ✕ sits over the box, so it coming and going moves
  * nothing. While there is text, Escape clears it first and closes nothing
- * behind it; with the box empty Escape closes the modal as usual.
+ * behind it; with the box empty Escape closes the modal as usual. `keeps`:
+ * the text is the player's to clear by hand (the BAG's SHARDS, which stays
+ * how it was left): Escape never clears it, and closes what it would without it.
  *
  * Never focused on its own: on a phone that would raise the keyboard over
  * the list before anyone asked to search.
@@ -22,7 +24,7 @@ import { useEffect, useRef, type ReactNode } from 'react'
 import { useEscape } from '../../hooks/useEscape'
 import { matchRange, searchKey } from '../../lib/shardSearch'
 
-export function SearchField({ value, onChange, placeholder, label, className, holdHeight = false }: {
+export function SearchField({ value, onChange, placeholder, label, className, holdHeight = false, keeps = false }: {
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -30,8 +32,9 @@ export function SearchField({ value, onChange, placeholder, label, className, ho
   label: string
   className?: string
   holdHeight?: boolean
+  keeps?: boolean
 }): JSX.Element {
-  useEscape('modal', value !== '', () => onChange(''))
+  useEscape('modal', value !== '' && !keeps, () => onChange(''))
   const held = useRef<HTMLElement | null>(null)
   // Let the card go once the box is empty, however it was emptied, and when the box goes.
   useEffect(() => {

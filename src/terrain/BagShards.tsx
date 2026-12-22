@@ -16,7 +16,10 @@
  *
  * Two chips over the search (unified BAG plan, PR 6): MINE, the workshop's shards as above, and FEED, everyone's
  * published shards (hud/StashModals.tsx BagFeed, lent through terrain/bagPanels.ts: the SHARD FEED window's body, the
- * window gone), searched by the same search; the folders are MINE's only. A portal's MAKE opens SHARDS on MINE.
+ * window gone), searched by the same search; the folders are MINE's only.
+ *
+ * The chip, the search and the folder stay how the player left them until the player changes them, a reload too (owner,
+ * 2026-12-21; terrain/shardsKept.ts): only clearing the search or tapping ALL resets them, never Escape.
  *
  * A big workshop stays quick: the tiles are drawn a page at a time, the next page as the end of the list comes near
  * (no button, nothing moves), and each picture is drawn only once its tile is near the visible part of the list
@@ -40,6 +43,7 @@ import { noteShardOrder, showSource, useBagOpen, type ShardsSource } from './bag
 import { forgetSlotPick, useSlotPick } from './SlotStrip'
 import { equipFromBag } from './bagPlace'
 import { useBagPanels } from './bagPanels'
+import './shardsKept'
 import { bagDragProps, useLifted } from './bagDrag'
 import { BagPick } from './BagPick'
 import { ChipTabs, type ChipTab } from '../hud/ui/ChipTabs'
@@ -146,7 +150,7 @@ export function BagShards(): JSX.Element {
       <div className="bagshards__bar">
         <ChipTabs tabs={SOURCE_TABS} value={source} onChange={showSource} label="Whose shards" className="bagshards__sources" tabClass="bagshards__source" dataName="source" />
         {(feed || list.length > 0) && (
-          <SearchField className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q, pick: null })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
+          <SearchField keeps className="bagshards__search" value={query} onChange={(q) => useBagOpen.setState({ query: q, pick: null })} placeholder={feed ? 'Search the feed' : 'Search your shards'} label={feed ? 'Search the feed by name' : 'Search your shards by name'} />
         )}
         {!feed && list.length > 0 && <FolderChips value={folder} onChange={(f) => useBagOpen.setState({ folder: f, pick: null })} rowClass="bagshards__chips" chipClass="bagshards__chip chamfered" />}
       </div>

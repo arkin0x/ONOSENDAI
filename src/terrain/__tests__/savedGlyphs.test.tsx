@@ -17,6 +17,7 @@
  * published.
  */
 
+import '../../test/quietClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis

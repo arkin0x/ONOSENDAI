@@ -48,14 +48,25 @@ const ok = (name, pass, detail = '') => { results.push({ name, pass }); log(`${p
 /** A profile with its own key and its own relay. */
 async function world(label, view = { width: 1000, height: 700 }, phone = false) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const nsec = nip19.nsecEncode(sk)
-  const w = { label, pk, sk, store: [], subs: new Set(), sockets: new Set(), sends: [], signed: new Map(), says: [], tabs: [], down: false, onMove: null, errors: [], mute: false }
+  const w = { label, pk, sk, store: [], subs: new Set(), sockets: new Set(), sends: [], signed: new Map(), says: [], tabs: [], down: false, onMove: null, errors: [], notes: [], mute: false }
   w.ctx = await browser.newContext({ viewport: view, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
   w.ctx.setDefaultTimeout(120_000); w.ctx.setDefaultNavigationTimeout(120_000)
   await w.ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
   // Every move a tab's chain ever held, and every word it showed.
   await w.ctx.exposeBinding('__signed', (src, ev) => { if (!w.signed.has(ev.id)) w.signed.set(ev.id, { ...ev, by: w.tabs.find((t) => t.page === src.page)?.name }) })
   await w.ctx.exposeBinding('__said', (src, text) => { const t = w.tabs.find((x) => x.page === src.page)?.name ?? '?'; w.says.push(`${t}: ${text}`); log(`   ${label} tab ${t} says: ${text}`) })
+  await w.ctx.exposeBinding('__note', (src, n) => { w.notes.push({ ...n, tab: w.tabs.find((t) => t.page === src.page)?.name }) })
   await w.ctx.addInitScript(([pk, ns]) => {
+    const put = Storage.prototype.setItem
+    Storage.prototype.setItem = function (k, v) {
+      const mine = this === localStorage && k.startsWith('onosendai:chain-unsaved:')
+      let others = null
+      if (mine) { others = []; for (let i = 0; i < this.length; i++) { const x = this.key(i); if (x.startsWith('onosendai:chain-unsaved:')) others.push(x.split(':').slice(3).join(':').slice(0, 24) + '=' + (this.getItem(x).match(/"sent":\d/)?.[0] ?? '')) } }
+      put.call(this, k, v)
+      if (mine) window.__note?.({ t: Date.now(), key: k.split(':').slice(3).join(':').slice(0, 24), ids: [...String(v).matchAll(/"id":"([0-9a-f]{6})/g)].map((m) => m[1]), sent: String(v).match(/"sent":(\d)/)?.[1] ?? null, others })
+    }
+    // How long a write in one tab takes to be read in the other.
+    window.__poll = (key, ms) => new Promise((res) => { const end = Date.now() + ms; const go = () => { const v = localStorage.getItem(key); if (v !== null) return res(Date.now() - Number(v)); if (Date.now() > end) return res(null); setTimeout(go, 0) }; go() })
     try {
       if (!localStorage.getItem('onosendai:signer')) {
         localStorage.setItem('onosendai:live', '1'); localStorage.setItem('onosendai:nsec', ns)
@@ -103,7 +114,7 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
     tab.page.on('pageerror', (e) => w.errors.push(`${name}: ${e.message}`))
     let loads = 0
     tab.page.on('framenavigated', (f) => { if (f === tab.page.mainFrame() && loads++ > 0) log(`   ${label} tab ${name} loaded again`) })
-    tab.page.on('console', (m) => { if (/reload|optimized/i.test(m.text())) log(`   ${label} tab ${name} console: ${m.text().slice(0, 160)}`) })
+    tab.page.on('console', (m) => { if (/reload|optimized|\[vite\]/i.test(m.text())) log(`   ${label} tab ${name} console: ${m.text().slice(0, 160)}`) })
     await tab.page.routeWebSocket(/.*/, (ws) => {
       if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
       if (w.down) { ws.close({ code: 1001, reason: 'off' }).catch(() => {}); return }
@@ -177,10 +188,12 @@ const chain = (w) => w.store.filter((e) => e.kind === 3333 && e.pubkey === w.pk)
 const tips = (w) => { const c = chain(w); const named = new Set(c.map(prevOf)); return c.filter((e) => !named.has(e.id)).map((e) => e.id) }
 /** Both tabs on the relay's one head with nothing unsent. */
 const inStep = async (w, ms = 45_000) => {
-  const end = Date.now() + ms
+  const end = Date.now() + ms; let last = '', since = Date.now()
   for (;;) {
     const t = tips(w); const ss = await Promise.all(w.tabs.map(state))
-    if (t.length === 1 && ss.every((s) => s.head === t[0] && s.unsent === 0)) return true
+    const now = `${t} ${chain(w).length} ${w.signed.size}`
+    if (now !== last || ss.some((s) => s.status === 'computing')) { last = now; since = Date.now() }
+    if (t.length === 1 && ss.every((s) => s.head === t[0] && s.unsent === 0) && Date.now() - since > 4000) return true
     if (Date.now() > end) return false
     await sleep(400)
   }
@@ -304,16 +317,27 @@ const cases = {
     const n = w.signed.size
     const [x, y] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
     log(`   LIVE with the relay away: A ${short(x)} (${(await state(a)).msg ?? ''}), B ${short(y)} (${(await state(b)).msg ?? ''}), ${w.signed.size - n} signed`)
-    for (const t of [a, b]) await t.page.evaluate(() => window.__store.getState().setLive(false))
+    for (const t of [a, b]) await ask(t, () => window.__store.getState().setLive(false))
     for (const t of [a, b, a, b]) { const id = await hop(t, 'z', 1, 40_000); log(`   LOCAL, tab ${t.name}: ${short(id)}, ${(await state(t)).msg ?? ''}`) }
     const [p, q] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
     log(`   LOCAL, both at once: A ${short(p)}, B ${short(q)}`)
     w.relayOn()
-    for (const t of [a, b]) await t.page.evaluate(() => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
+    for (const t of [a, b]) await ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
     await sleep(15_000)
     const [r, s] = [await hop(a, 'x'), await hop(b, 'x')]
     log(`   back, LIVE: A ${short(r)}, B ${short(s)}`)
     await compare(w, 'the relay away and back')
+    for (const t of [a, b]) await ask(t, () => window.__store.getState().setLive(false))
+    await sleep(1000); await w.relayOff(); const m = w.signed.size
+    for (const t of [a, b, a, b]) { const id = await hop(t, 'z', 1, 40_000); await sleep(1500); log(`   LOCAL and the relay away, tab ${t.name}: ${short(id)}`) }
+    const [c, d] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
+    log(`   LOCAL and the relay away, both at once: A ${short(c)}, B ${short(d)}`)
+    ok('LOCAL with the relay away: moves were made', w.signed.size >= m + 3, `${w.signed.size - m} signed`)
+    w.relayOn()
+    await Promise.all([a, b].map((t) => ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })))
+    await sleep(15_000)
+    log(`   back, LIVE: A ${short(await hop(a, 'x'))}, B ${short(await hop(b, 'x'))}`)
+    await compare(w, 'LOCAL moves in both, sent when the relay is back')
   },
   async full() {
     const { w, a, b } = await pair('full')
@@ -323,16 +347,16 @@ const cases = {
     const spare = () => a.page.evaluate(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((k) => k.startsWith('onosendai:chain-unsaved:')).map((k) => k.split(':').slice(3).join(':').slice(0, 14)))
     await room(1)
     const x = await hop(a, 'x'); const y = await hop(b, 'x'); log(`   full, in turn: A ${short(x)}, B ${short(y)}, spare key ${JSON.stringify(await spare())}`)
-    const [p, q] = await Promise.all([hop(a, 'y'), hop(b, 'z')]); log(`   full, at once: A ${short(p)}, B ${short(q)}, spare key ${JSON.stringify(await spare())}`)
+    await sleep(3000); const p = await hop(a, 'y'); await sleep(3000); log(`   full, A again: ${short(p)}, spare key ${JSON.stringify(await spare())}`)
     ok('full: the browser really refused the saves', (await spare()).length > 0 || w.says.some((s) => /STORAGE FULL/.test(s)), w.says.filter((s) => /STORAGE|SAVED/.test(s)).slice(0, 2).join(' | '))
     // LOCAL moves nothing but this device has, then the tab that made them is closed.
-    for (const t of [a, b]) await t.page.evaluate(() => window.__store.getState().setLive(false))
+    for (const t of [a, b]) await ask(t, () => window.__store.getState().setLive(false))
     const l1 = await hop(b, 'x', 1, 40_000); const l2 = await hop(b, 'x', 1, 40_000); log(`   full, LOCAL in B: ${short(l1)} ${short(l2)}, then B is closed`)
     await w.close(b)
     await room(null)
     const l3 = await hop(a, 'y', 1, 40_000); log(`   room again, A moves: ${short(l3)}, ${(await state(a)).msg ?? ''}`)
     const b2 = await w.open('B'); await sleep(3000)
-    for (const t of [a, b2]) await t.page.evaluate(() => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
+    for (const t of [a, b2]) await ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
     await sleep(8000)
     log(`   B opened again: ${short(await hop(b2, 'z'))}, then A: ${short(await hop(a, 'z'))}`)
     await compare(w, 'storage full and room again')
@@ -344,9 +368,24 @@ const cases = {
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
       for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(2000) }
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
+      const seen = new Map()
+      for (const e of chain(w)) { const p = prevOf(e); if (p && seen.has(p)) { const two = [seen.get(p), short(e.id)]; for (const n of w.notes.filter((n) => two.some((id) => n.ids.includes(id) || n.key.includes(id)))) log(`   note ${n.tab} at ${n.t - T0} ms: ${n.key} sent ${n.sent} moves ${n.ids}; it could read: ${n.others.join(' ')}`) } if (p) seen.set(p, short(e.id)) }
       await compare(w, `storage full, at the same moment, ${i}`)
       await w.ctx.close()
     }
+  },
+  async lag() {
+    const { w, a, b } = await pair('lag')
+    const got = []
+    for (let i = 0; i < 30; i++) {
+      const seen = b.page.evaluate((k) => window.__poll(k, 20000), `lag-${i}`).catch(() => null)
+      await sleep(100)
+      if (i >= 15) await Promise.all([press(a, 'x', i % 2 ? 1 : -1), press(b, 'y', i % 2 ? 1 : -1)]).catch(() => {})
+      await ask(a, (k) => localStorage.setItem(k, String(Date.now())), `lag-${i}`)
+      got.push(await seen)
+    }
+    log(`   ms until the other tab reads a write, both idle: ${got.slice(0, 15)}`); log(`   and with both moving: ${got.slice(15)}`)
+    ok('lag: measured', got.filter((x) => x !== null).length > 20); void w
   },
   async build() {
     const { w, a, b } = await pair('build')
@@ -403,7 +442,7 @@ const cases = {
     await compare(w, 'building in both')
   },
   async held() {
-    for (const [size, view, phone] of [['phone', { width: 390, height: 844 }, true], ['desktop', { width: 1440, height: 900 }, false]]) {
+    for (const [size, view, phone] of [['desktop', { width: 1440, height: 900 }, false], ['phone' , { width: 390, height: 844 }, true]]) {
       const w = await world(`held-${size}`, view, phone)
       const a = await w.open('A'); await sleep(4000)
       for (let i = 0; i < 2; i++) await hop(a, 'x', 1, 120_000)
@@ -428,6 +467,7 @@ const cases = {
       const b = await w.open('B')
       const s = await until(b, (s) => s.asking, 30_000)
       await sleep(5000)
+      await b.page.getByRole('button', { name: 'LATER' }).click({ timeout: 5000 }).catch(() => {}); await sleep(800)
       const line = await b.page.evaluate(async () => { const t = (await import('/src/store/useToast.ts')).useToast.getState().toast; return t ? `${t.label}. ${t.meta}` : null })
       ok(`${size}: the CHAIN HELD line shows`, !!s && /^CHAIN HELD/.test(line ?? ''), line ?? 'no line')
       await b.page.screenshot({ path: `${out}/chain-held-${size}.png` })
@@ -440,7 +480,7 @@ const cases = {
       const done = await until(b, (s) => !s.asking && s.head === two[1].id, 60_000)
       await sleep(1500)
       ok(`${size}: once a relay answers, the move it has goes on, and no fork is spoken of`, !!done && !done.fork, JSON.stringify({ ...(done ?? await state(b)), ids: undefined }))
-      await b.page.screenshot({ path: `${out}/chain-held-${size}-answered.png` })
+      await ready(b); await b.page.screenshot({ path: `${out}/chain-held-${size}-answered.png`, timeout: 30_000 }).catch((e) => log(`   no picture: ${e.message.split('\n')[0]}`))
       await compare(w, `${size}, answered`)
       await w.ctx.close()
     }

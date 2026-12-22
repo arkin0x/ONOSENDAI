@@ -108,7 +108,8 @@ function harness(s) {
   const down = async (at) => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 1 }] }); else { await page.mouse.move(at.x, at.y); await page.mouse.down() } }
   const move = async (at) => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y, id: 1 }] }); else await page.mouse.move(at.x, at.y) }
   const up = async () => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); else await page.mouse.up() }
-  const tapAt = async (at, ms = 60) => { await down(at); await sleep(ms); await up() }
+  /** A finger's quick tap goes down and up together: at a few frames a second, one sent after the other reads as a hold. */
+  const tapAt = async (at, ms = 0) => { if (cdp && !ms) await Promise.all([down(at), up()]); else { await down(at); await sleep(ms || 60); await up() } }
   const tap = async (sel, ms) => {
     const at = await waitSeen(sel)
     if (!check(!!at && at.clear, `${sel} is on screen and clear to press${at ? (at.clear ? ` ("${at.words}")` : `, under ${at.over}`) : ''}`)) return false
@@ -282,7 +283,7 @@ async function walk(name) {
       for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
         await faceBlock(h, i % 6)
         await sleep(900)
-        if (i === 0) await shot('09-mine-facing')
+        if (i === 0) { await shot('09-mine-facing'); if (finger) check(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.tagName === 'CANVAS'), 'a tap on the block at the cross lands on the scene') }
         if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
         else if (i % 2) await page.keyboard.press('KeyQ')
         else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }

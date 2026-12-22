@@ -3,7 +3,7 @@
  * hud/PaidRideAsk.tsx), over GO, and the ride's bar beside it. The paid ride is stood in for: a boarding signed on this
  * page's own throwaway chain and the record RIDE VIA HOSAKA leaves, never a job.
  *
- * Checked as well: a real step in GO brings the question up and signs nothing; the ✕ gives nothing up; LEAVE does, and
+ * Checked as well: a real step in GO brings the question up and signs nothing; the ✕ gives nothing up; FORFEIT does, and
  * the step then lands.
  *
  * Nothing reaches a relay or HOSAKA: every non-localhost request is refused, every socket is answered here and an EVENT
@@ -129,7 +129,7 @@ try {
     await press(dialog.getByRole('button', { name: 'FORFEIT' }))
     let gone = await now()
     for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
-    say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
+    say(!gone.kept && gone.signed > before.signed, `[${name}] FORFEIT gives the ride up and the step lands`)
     await shot('4-left')
     // On the tour taken again: the same question, over its card, both buttons in reach.
     page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded again`) })

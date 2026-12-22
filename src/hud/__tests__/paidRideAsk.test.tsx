@@ -1,6 +1,6 @@
 /**
  * paidRideAsk.test.tsx - the question before a move that would give up a paid ride (hud/PaidRideAsk.tsx): its words,
- * RESUME, LEAVE and the ✕, and that a press the moment it opens (a thumb still stepping) answers nothing.
+ * RESUME, FORFEIT and the ✕, and that a press the moment it opens (a thumb still stepping) answers nothing.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createElement } from 'react'
 import { mount, settled, textOf, type Host } from '../../test/elementRoot'
-import { PAID_RIDE_TITLE, PaidRideAsk } from '../PaidRideAsk'
+import { PAID_HOP_TITLE, PAID_RIDE_TITLE, PaidRideAsk } from '../PaidRideAsk'
 import { SETTLE_MS } from '../twoPress'
 import { usePaidRideAsk } from '../../store/paidRide'
 
@@ -32,7 +32,7 @@ describe('the paid ride question', () => {
       const answer = vi.fn()
       const m = await mount(createElement(PaidRideAsk))
       expect(all(body).some((h) => h.props.role === 'dialog')).toBe(false)
-      usePaidRideAsk.setState({ ask: { id: 1, toHeight: 850000, costMsats: 21_000, answer } })
+      usePaidRideAsk.setState({ ask: { id: 1, what: 'ride', toHeight: 850000, costMsats: 21_000, answer } })
       await settled()
       const dialog = all(body).find((h) => h.props.role === 'dialog')!
       expect(dialog.props['aria-label']).toBe(PAID_RIDE_TITLE)
@@ -45,4 +45,15 @@ describe('the paid ride question', () => {
       await m.unmount()
     })
   }
+
+  it.skipIf(hadDocument)('a paid hop: its own words, and its price', async () => {
+    const m = await mount(createElement(PaidRideAsk))
+    usePaidRideAsk.setState({ ask: { id: 2, what: 'hop', toHeight: null, costMsats: 1_000, answer: vi.fn() } })
+    await settled()
+    const dialog = all(body).find((h) => h.props.role === 'dialog')!
+    expect(dialog.props['aria-label']).toBe(PAID_HOP_TITLE)
+    expect(textOf(dialog)).toContain('1 sat.')
+    expect(textOf(dialog)).not.toContain('block')
+    await m.unmount()
+  })
 })

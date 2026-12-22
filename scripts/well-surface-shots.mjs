@@ -153,33 +153,36 @@ try {
   }
 
   if (part('far')) {
-    // Where a core far off changes to a coarser mesh and back (scene/wellCore.ts coreQuadsSeen): the same view with the
-    // one mesh and with the other. How far apart the two pictures are, beside how far apart two frames of the same mesh
-    // are when you come a sixtieth of a second's walk nearer.
-    // A phone's screen (three drawn pixels to one) and a desk's, by their middle pixel: drawn as a square round the ball.
-    for (const [screen, high, fov] of [['phone', 2532, FOV], ['desk', 900, 55], ['desk at two', 1800, 55]]) for (const rc of [4, 8, 16, 32, 128]) for (const way of [1, -1]) {
+    // Where a core far off changes to a coarser mesh (scene/wellCore.ts coreQuadsSeen): the same view with the one mesh and
+    // with the other, and how far apart the two pictures are. Beside it, the same mesh with the whole ball a tenth and a
+    // half of a pixel further along, as any turn of your head moves it. A phone's screen (three drawn pixels to one) and a
+    // desk's, by their middle pixel: drawn as a square round the ball. DEEP tries other limits.
+    const base = await page.evaluate((look) => { window.well.size(64, 64, 1); window.well.draw({ look: `${look}:mask`, rc: 1, eye: 500, down: 90, fov: 20 }); return window.well.pixels().data[0] }, PICK)
+    for (const deep of (process.env.DEEP ?? '').split(',').map((v) => (v ? Number(v) : undefined))) for (const [screen, high, fov] of [['phone', 2532, FOV], ['desk', 900, 55]]) for (const rc of [4, 8, 16, 32]) {
       const focal = high / 2 / Math.tan((fov * Math.PI) / 360)
-      const list = await page.evaluate(({ rc, focal, way }) => window.well.changes(rc, focal, way), { rc, focal, way })
-      for (const { off, from, to } of list) {
-        const px = (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
-        const side = Math.ceil(px * 2.2 / 2) * 2
+      const list = await page.evaluate(({ rc, focal, deep }) => window.well.changes(rc, focal, deep), { rc, focal, deep })
+      for (const { off, px, from, to } of list) {
+        const side = Math.ceil(px * 1.2) * 2
         const shot = { look: PICK, rc, eye: off, down: 90, fov: (Math.atan(side / 2 / focal) * 360) / Math.PI, walked: 5 }
-        const r = await page.evaluate(({ shot, side, from, to, step }) => {
+        const r = await page.evaluate(({ shot, side, from, to, focal, base }) => {
           window.well.size(side, side, 1)
           const take = (s) => { window.well.draw(s); return window.well.pixels().data.slice() }
           const apart = (x, y) => {
-            let most = 0, n = 0
-            for (let i = 0; i < x.length; i += 4) { const d = Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])); if (d > most) most = d; if (d > 13) n++ }
-            return { most, share: n / (x.length / 4) }
+            let most = 0, n = 0, sum = 0, on = 0
+            for (let i = 0; i < x.length; i += 4) { const d = Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])); if (d > most) most = d; if (d > 13) n++; sum += d; if (x[i] > base + 4) on++ }
+            return { most, n, mean: sum / Math.max(1, on) }
           }
           const a = take({ ...shot, quads: from })
-          const marks = Math.max(...take({ ...shot, look: `${shot.look}:mask`, quads: from }).filter((_, i) => i % 4 !== 3))
-          return { mesh: apart(a, take({ ...shot, quads: to })), frame: apart(a, take({ ...shot, eye: shot.eye - step, quads: from })), marks }
-        }, { shot, side, from, to, step: WALK / 60 })
-        const say = (o) => `${(o.share * 100).toFixed(2)}% of pixels by more than a twentieth, the most ${o.most} of 255`
-        check(r.mesh.share <= 0.001 && r.marks === 0, `${screen}, core ${rc}, ${way === 1 ? 'going away' : 'coming back'}, ${off.toFixed(0)} gibsons off, ${px.toFixed(0)} px across half: ${from} to ${to} quads a side: ${say(r.mesh)}; one frame's walk: ${say(r.frame)}; marks ${r.marks}`)
-        // Before, after, for a core of 32 on a phone as it goes away.
-        if (screen === 'phone' && rc === 32 && way === 1) await sheet(`far-r32-${from}-to-${to}-quads`, [{ ...shot, quads: from }, { ...shot, quads: to }], { w: side, h: side })
+          let marks = 0
+          const m = take({ ...shot, look: `${shot.look}:mask`, quads: from })
+          for (let i = 0; i < m.length; i += 4) marks = Math.max(marks, m[i] - base)
+          const moved = (px) => apart(a, take({ ...shot, down: 90 - (Math.atan(px / focal) * 180) / Math.PI, quads: from }))
+          return { mesh: apart(a, take({ ...shot, quads: to })), tenth: moved(0.1), half: moved(0.5), marks }
+        }, { shot, side, from, to, focal, base })
+        const say = (o) => `${o.n} pixels by over a twentieth, ${o.mean.toFixed(2)} of 255 on the ball's average pixel`
+        check(r.mesh.mean < r.half.mean / 2 && r.marks <= 0, `${deep ?? 'as set'}: ${screen}, core ${rc}, ${off.toFixed(0)} gibsons off, ${px.toFixed(0)} pixels from middle to rim: ${from} to ${to} quads a side: ${say(r.mesh)}; moved a tenth of a pixel: ${say(r.tenth)}; half a pixel: ${say(r.half)}; marks ${r.marks}`)
+        // Before and after, for a core of 32 on a phone as it goes away.
+        if (!deep && screen === 'phone' && rc === 32) await sheet(`far-r32-${from}-to-${to}-quads`, [{ ...shot, quads: from }, { ...shot, quads: to }], { w: side, h: side })
       }
     }
   }

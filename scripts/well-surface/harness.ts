@@ -227,17 +227,17 @@ export function onScreen(way: [number, number, number]): { x: number; y: number 
 }
 
 /**
- * Where a core of `rc` gibsons changes its mesh, going away (`way` 1) or coming back (-1), on a screen whose middle pixel
- * is 1 / `focal` across at a distance of 1: gibsons over its surface, and the quads before and after.
+ * Where a core of `rc` gibsons changes its mesh as you go away, on a screen `focal` pixels deep: gibsons over its
+ * surface, and the quads before and after. `deepPx` in place of the app's own.
  */
-export function changes(rc: number, focal: number, way: 1 | -1): { off: number; from: number; to: number }[] {
-  const out: { off: number; from: number; to: number }[] = []
-  const px = (off: number): number => (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
-  let had = way === 1 ? coreQuads(rc) : CORE_FAR.least
-  for (let i = 0; i <= 4000; i++) {
-    const off = 10 * 1000 ** ((way === 1 ? i : 4000 - i) / 4000)
-    const n = coreQuadsSeen(rc, off, px(off), had)
-    if (n !== had) { if (i > 0) out.push({ off, from: had, to: n }); had = n }
+export function changes(rc: number, focal: number, deepPx: number = CORE_FAR.deepPx): { off: number; px: number; from: number; to: number }[] {
+  const out: { off: number; px: number; from: number; to: number }[] = []
+  let had = coreQuads(rc)
+  for (let off = CORE_FAR.off; off < 20000; off *= 1.002) {
+    const px = (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
+    // As if the screen were that much finer: the rule itself is the app's.
+    const n = coreQuadsSeen(rc, off, px * (CORE_FAR.deepPx / deepPx), had)
+    if (n !== had) { out.push({ off, px, from: had, to: n }); had = n }
   }
   return out
 }

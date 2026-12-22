@@ -2403,7 +2403,7 @@ select.avatars__input option:checked {
 /* HERE: every thing of yours in the room, never cut short; a long list scrolls inside the card. */
 .doorowner__here { max-height: 40vh; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
 .doorowner__view { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; }
+.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .doorowner__view:hover .item__name, .doorowner__view:focus-visible .item__name { color: var(--accent); }
 .doorowner__height { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--dim); }
 .doorowner__cut { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--warn); }
@@ -2934,7 +2934,7 @@ select.avatars__input option:checked {
 .cashucompose__say { min-height: calc(9px * 1.5); }
 /* White words (the owner's rule); the chip alone carries the state's colour. */
 .cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
-/* A short screen (a phone on its side): two rows of token, a tighter card, its line two lines, the line about claiming under the boxes. */
+/* A short screen (a phone on its side): two rows of token, a tighter card, the line about claiming under the boxes. */
 @media (max-height: 520px) {
   .cashucompose__token { height: calc(11px * 1.5 * 2 + 18px); }
   .cashucompose .cashucompose__card { gap: 6px; padding: 8px 10px; }
@@ -2942,7 +2942,7 @@ select.avatars__input option:checked {
   .cashucompose .cashucard__amount { font-size: 15px; }
   .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
   .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
-  .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* Three lines as upright, whatever the mint says (BEING SPENT takes three beside its chip), so PLACE never moves. */
   /* What runs past the bottom fades out above the row rather than being cut through a line; scrolled to the end, the
    * padding lifts the last line clear of the fade. */
   .cashucompose__body {
@@ -6280,8 +6280,10 @@ select.avatars__input option:checked {
   white-space: nowrap;
 }
 .dcard__foot {
-  margin-top: 4px;
-  min-height: 2.6em;
+  /* Its top inside its own box, not over it: SECTOR HINT's raised figures stand there, and were cut through. */
+  margin-top: 1px;
+  padding-top: 3px;
+  min-height: calc(2.6em + 3px);
   font-size: 8.5px;
   line-height: 1.3;
   letter-spacing: 0.08em;
@@ -6473,7 +6475,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .dcard__head { font-size: 9px; }
   .dcard__value { font-size: 20px; margin-top: 1px; }
   .dcard__value--word { font-size: 13px; margin-top: 2px; }
-  .dcard__foot { min-height: 0; margin-top: 1px; -webkit-line-clamp: 1; line-clamp: 1; }
+  .dcard__foot { min-height: 0; margin-top: -2px; -webkit-line-clamp: 1; line-clamp: 1; }
   /* The bytes and the form say it; the meter is the first thing to go. */
   .dcard__meter { display: none; }
 }
@@ -10386,6 +10388,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .chat__line.is-mine .chat__who { color: var(--accent, #00e5ff); }
 
+.chat__line > :first-child { flex: none; }
 .chat__body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 
 .chat__meta {
@@ -11763,6 +11766,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__row > .buildbar__acts { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 /* Each its own width whatever else is on the row, so BUILD stands still as RETURN TO AVATAR comes and goes. */
 .buildbar__row > .buildbar__acts > .buildbar__act { flex: none; min-width: 96px; }
+/* The narrowest phone: room for RETURN TO AVATAR beside it. */
+@container buildbar (max-width: 240px) { .buildbar__row > .buildbar__acts > .buildbar__act { min-width: 80px; } }
 .buildbar__row > .buildbar__home {
   flex: none;
   margin-left: auto;
@@ -13698,6 +13703,8 @@ a.feed__act { text-decoration: none; }
   }
   .app:not(:has(.terraindock--view)) .scanorbs__step--up { grid-area: 1 / 1; justify-self: center; width: 44px; }
   .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; justify-content: flex-start; padding-top: 2px; }
+  /* Closer letters, so SCAN HEIGHT 13 is whole in the column: the number was the part cut off. */
+  .app:not(:has(.terraindock--view)) .scanorbs__value b { letter-spacing: 0.04em; }
   /* The column is too narrow for the tags on one line (review of #1132: UNKNOWN · UNDER 1 SEC cut short): a line each,
      as v2's column had them, SCAN HEIGHT at the top and the MAX line on the plate's foot. */
   .app:not(:has(.terraindock--view)) .scanorbs__tags { display: flex; flex-direction: column; align-items: center; }
@@ -13947,6 +13954,8 @@ a.feed__act { text-decoration: none; }
 .demo__btn:disabled { opacity: 0.35; cursor: default; }
 .demo__btn.is-on { background: rgba(0, 229, 255, 0.2); }
 .demo__btn--next { color: var(--bg); background: var(--accent); }
+/* What the step asks for (OPEN STRAYLIGHT CAFE) says the most: more of the row, and two lines inside its height. */
+.demo__btn.tutorial__action { flex-grow: 1.6; line-height: 1.15; }
 .demo__btn--next.is-skip { color: var(--accent); background: rgba(0, 229, 255, 0.06); }
 .demo__btn--live { flex: 0 0 auto; color: var(--bg); background: var(--ok); border-color: var(--ok); padding: 0 14px; }
 .demo__btn--read { color: var(--accent); background: rgba(0, 229, 255, 0.06); border-color: rgba(0, 229, 255, 0.5); }
@@ -14643,6 +14652,37 @@ html.tv-broadcast body { overflow: hidden; }
 @media (max-width: 600px) { .straylight-id__key { font-size: 16px; } }
 /* The identity step has the key's warning, the key and its buttons, and nothing in the scene to look at:
    its coach may take a little over half the screen, so SHOW MY KEY and COPY KEY are not below the fold on a phone. */
+/* A phone on its side: a third of the screen is 137px (108px with a browser's bars), and the box's own rows left none
+   of it for the step's words (2026-12-22: the title was cut in half and the sentence under it was out of sight on every
+   step). The tag and its two buttons stand beside the words, the progress line lies on the box's top edge, the rows
+   stand closer, and the words have what that frees: the title and two lines on a screen 310px tall. Never on the cross:
+   the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
+   Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
+   and from 740px wide it leaves MOVE's ring clear as well. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .demo.tutorial {
+    --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
+    --coach-w: min(460px, calc(100vw - var(--coach-r) - 8px), max(400px, calc(100vw - var(--coach-r) - 124px)));
+    left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
+    transform: none;
+    width: var(--coach-w);
+  }
+  /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
+  .app:has(.terraindock--view) .demo.tutorial {
+    --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
+    --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
+    left: var(--coach-l);
+  }
+  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
+  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
+  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+}
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
 /* ITEMS in the menu: two buttons, KEY ITEMS and OTHER LOOT, each opening its
@@ -15953,7 +15993,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .hudline__text.hudline__probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; max-width: none; }
 /* A size smaller, where nothing fits at the words' own size. */
 .hudline--small .hudline__text:not(.hudline__probe),
-.hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.3; padding: 3px 10px; }
+.hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.2; padding: 2px 10px; }
 .hudline__text {
   --chamfer: var(--hudplate-chamfer);
   --border-c: rgba(242, 247, 255, 0.55);
@@ -17101,7 +17141,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
      so the row is no taller than its picture. */
   .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
-  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 260px; }
+  /* Two by two: three and one took the same height, and the words the width that keeps the row short. */
+  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 180px; }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -17334,6 +17375,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   width: 2px;
   background: var(--terrain);
 }
+@media (max-width: 380px) { .crew-group__head { gap: 6px; padding-right: 8px; } }
 .crew-group__title { font-size: 10px; font-weight: 700; letter-spacing: 0.16em; color: var(--terrain); white-space: nowrap; }
 .crew-group__sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #fff; opacity: 0.75; }
 .crew-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -18925,8 +18967,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-land__pic .bp-model { width: 100% !important; height: 100% !important; }
 .bp-land__pic:hover > .chamfer, .bp-land__pic:focus-visible > .chamfer { --chamfer-line: var(--accent, #00e5ff); }
 .bp-land__new { position: absolute; top: -6px; right: -10px; padding: 0 5px; height: 16px; line-height: 16px; font-family: var(--mono); font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: var(--game, #f7c66b); border-radius: 2px; text-shadow: none; }
-.bp-land__name { max-width: 100%; margin-top: 4px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name takes a second line before it is cut. */
+.bp-land__name { max-width: 100%; text-align: center; margin-top: 4px; font-size: 12px; font-weight: 700; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* PLACE and PUT IN A CHEST stand on the tile's foot: beside a name of two lines, a row's buttons keep one height. */
+.bp-land__by:has(+ .bp-land__go) { margin-bottom: auto; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
 .bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
 .bp-land__chest { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 30px; padding: 0 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: rgba(234, 246, 255, 0.86); text-shadow: inherit; background: rgba(2, 10, 24, 0.9); border: 1px solid rgba(120, 200, 255, 0.35); border-radius: 3px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
@@ -18989,6 +19034,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 .bpt-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 10px 0 4px; padding: 0; list-style: none; flex: none; }
 .bpt-step { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; color: rgba(255, 255, 255, 0.75); font-size: 9px; letter-spacing: 0.1em; cursor: pointer; }
+@media (max-width: 400px) { .bpt-step { letter-spacing: 0.04em; } }
 .bpt-step.is-on { color: #fff; }
 .bpt-step__n { font-size: 12px; color: var(--bp-ink); }
 .bpt-choice { --c-cut: 10px; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; cursor: pointer; }
@@ -19018,10 +19064,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
 .bpt-tile { --c-cut: 8px; display: flex; flex-direction: column; align-items: stretch; padding: 8px 6px 6px; min-width: 0; }
 .bpt-tile.is-on { --c-line: #7cffc4; --c-fill: #082a24; }
-.bpt-tile__hit { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.bpt-tile__name { max-width: 100%; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpt-tile__hit { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bpt-tile__name { max-width: 100%; text-align: center; font-size: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* A fixed height, never a minimum: choosing a tile (Prize, and the two lines of an unpublished one's note) never grows it. */
-.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
+.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; margin-top: auto; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
 .bpt-tile.is-on .bpt-tile__status { color: #7cffc4; letter-spacing: 0.1em; }
 .bpt-tile__line { display: inline-flex; align-items: center; gap: 3px; }
 .bpt-tile__note { display: block; max-width: 100%; font-size: 8px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.8); }
@@ -19351,8 +19397,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   white-space: nowrap;
 }
 .mining__num--icon { display: flex; align-items: center; gap: 7px; font-size: 14px; }
-/* A date, or nothing yet: smaller than a count, so a whole date fits a phone's tile. */
-.mining__tile--text .mining__num { font-size: 12px; font-weight: 500; }
+/* A date, or nothing yet: smaller than a count, so a whole date fits a phone's tile, and onto a second line rather than
+   cut where it still does not. */
+.mining__tile--text .mining__num { font-size: 12px; font-weight: 500; white-space: normal; }
+@media (max-width: 380px) { .mining__tile--text .mining__num { font-size: 11px; } }
 .mining__tile.is-quiet .mining__num { color: rgba(255, 255, 255, 0.72); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .mining__label {
   min-width: 0;
@@ -19990,6 +20038,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   white-space: nowrap;
   cursor: pointer;
 }
+/* A phone: closer letters, so REMOVE THIS CHUNK is whole in its half. */
+@media (max-width: 430px) { .saved-here { gap: 5px; padding: 0 6px; letter-spacing: 0.03em; } }
 .saved-here > svg { flex: none; color: var(--sv-gold); }
 .saved-here__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }
@@ -20014,6 +20064,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border-bottom: 2px solid transparent;
   cursor: pointer;
 }
+@media (max-width: 430px) { .saved-tab { padding: 0 10px; } }
 .saved-tab:hover, .saved-tab:focus-visible { color: var(--sv-ink); outline: none; }
 .saved-tab.is-on { color: var(--sv-gold); background: linear-gradient(180deg, rgba(255, 207, 74, 0), rgba(255, 207, 74, 0.1)); border-bottom-color: var(--sv-gold); }
 /* A row with its actions on the right, each a 44px column of the row's height: TARGET and VIEW for a chunk, VIEW for a
@@ -22537,6 +22588,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
    with a dark shadow over the grid. */
 .bp-row { position: relative; isolation: isolate; }
+/* Who made it, and when, run on to a second line where one is too short: on a narrow phone it was "by ...". */
+.bp-row .held__meta { display: block; white-space: normal; overflow-wrap: anywhere; }
 .bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
 /* A refusal under the row reads on a dark backing, never red straight on the grid. */
 .bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }
@@ -22666,7 +22719,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .dcards__track > .dcard > .dcard__value { grid-column: 2; grid-row: 1; align-self: center; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
   .dcards__track > .dcard > .dcard__value--word { font-size: 12px; }
   .dcards__track > .dcard > .dcard__controls { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
-  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: -3px 0 0; }
 }
 /* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
    wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it
@@ -23037,6 +23090,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
 .deploybar.deploybar--placing .dcards__track { container: dtrack / size; }
 .deploybar--placing .deploybar__titleline { grid-column: 1; grid-row: 1; }
+/* The whole line for the name: a short deck's 112px (above) is for the row it shares with the status line, not here. */
+.app .deploybar.deploybar--placing .deploybar__titleline { max-width: none; }
 .deploybar--placing .dstrip__wrap { grid-column: 1; grid-row: 2; }
 .deploybar--placing .dcards { grid-column: 1; grid-row: 3; }
 .deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }

@@ -179,9 +179,11 @@ describe('a paid hop is asked about before a move wastes it', () => {
 
   it('RESUME signs the hop, never another signature that was waiting: bought in another tab beside a route paused here', async () => {
     worker.hold = false
+    // A route of this machine's own: it can sidestep the wall it cannot hop. Its first step is proved, and declined.
+    useCalibration.setState({ sidestepHeight: 13 })
     useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, mode: 'off' }, cursor: { ...to }, signEvent: async () => { throw new Error('user rejected') } })
     void S().commit()
-    await vi.waitFor(() => expect(S().plan?.awaiting).toBeTruthy(), { timeout: 10_000 })
+    await vi.waitFor(() => expect(S().plan).toMatchObject({ status: 'paused', awaiting: { type: 'done', mode: 'sidestep' } }), { timeout: 10_000 })
     useCyberspace.setState({ signEvent: realSign, cloudPrefs: { ...S().cloudPrefs, mode: 'auto' } })
     const head = S().prevEventId
     const n = S().events.length

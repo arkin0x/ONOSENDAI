@@ -227,12 +227,13 @@ describe('WATCH on the card', () => {
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: ME } })
   })
 
-  it('the open card: it is marked seen, WATCH keeps its block and place, the distance follows, UNWATCH takes it off', async () => {
+  it('the open card: opening it marks nothing as seen, WATCH does and keeps its block and place, the distance follows, UNWATCH takes it off', async () => {
     openSpriteCard(idOf(3))
     const m = await mount(createElement(SpriteModal))
     await settled()
-    expect(spritesFor(ME).seen[idOf(3)]).toBeDefined()
+    expect(spritesFor(ME).seen[idOf(3)]).toBeUndefined()
     await m.press('WATCH')
+    expect(spritesFor(ME).seen[idOf(3)]).toBeDefined()
     const now = nowOf(idOf(3), NOW_MS)
     expect(spritesFor(ME).watched[idOf(3)]).toMatchObject({ at: NOW_MS, block: now.k, from: now.P })
     stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })

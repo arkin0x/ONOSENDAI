@@ -85,7 +85,7 @@ describe('a scan does not open again what it already opened', () => {
     expect(reopened[0].shard?.name).toBe('cistern')
   })
 
-  it('a bag with a reference is opened afresh every time, so an edited object shows', async () => {
+  it('a bag with a reference asks for it every time, so an edited object shows, and is opened again only then', async () => {
     const o = finalizeEvent(await objectTemplate(shard, rk.key, 'kit-1', 50), hider)
     const outer = await bag([referenceTo(o, at, 0, '')])
     let asked = 0
@@ -94,8 +94,9 @@ describe('a scan does not open again what it already opened', () => {
     const again = await unbagRemembered(outer, rk.key, resolve, origin, 6)
     expect(asked).toBe(2)
     expect(first).toHaveLength(1)
-    expect(again[0]).not.toBe(first[0])
-    expect(forgetOpened()).toBe(0)
+    expect(again[0]).toBe(first[0])
+    const edited = finalizeEvent(await objectTemplate({ ...shard, name: 'edited' }, rk.key, 'kit-1', 51), hider)
+    expect((await unbagRemembered(outer, rk.key, async () => edited, origin, 6))[0].shard?.name).toBe('edited')
   })
 
   it('holds no more than its budget, the least recently opened going first', async () => {

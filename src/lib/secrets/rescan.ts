@@ -32,6 +32,7 @@
 import type { NostrEvent } from 'nostr-tools'
 import { HIDDEN_KIND, type Hidden, type RegionOrigin } from '../hidden'
 import { unbagRemembered } from '../foundCache'
+import { openInTurn, type Turn } from '../placeRoom'
 import { hexToBytes } from '../events'
 import { query, queryEach } from '../relay'
 import { bagsToOpen, type AskEvents } from '../bagVersions'
@@ -295,7 +296,7 @@ export interface Asked {
 export async function askAndOpen(
   batches: AsyncIterable<RescanEntry[]>,
   ask: Ask,
-  open: (ev: NostrEvent, entry: RescanEntry) => Promise<Hidden[]>,
+  open: (ev: NostrEvent, entry: RescanEntry, turn?: Turn) => Promise<Hidden[]>,
   onBatch?: (done: number, asked: number) => void,
   parallel: number = RESCAN_PARALLEL,
   askEvents: AskEvents = query,
@@ -315,11 +316,14 @@ export async function askAndOpen(
       // One version per bag, the newest, and none its author deleted (lib/bagVersions.ts).
       const { bags, deletions } = await bagsToOpen(got.events, askEvents)
       out.deletions.push(...deletions)
-      for (const ev of bags) {
+      const held = bags.flatMap((ev) => {
         const id = ev.tags.find((t) => t[0] === 'd')?.[1]
         const entry = id ? byId.get(id) : undefined
-        if (!entry) continue
-        const items = await open(ev, entry).catch(() => null)
+        return entry ? [{ ev, entry }] : []
+      })
+      const read = await openInTurn(held, ({ ev, entry }) => ({ author: ev.pubkey, height: entry.height ?? 0 }), ({ ev, entry }, turn) => open(ev, entry, turn).catch(() => null))
+      for (const [i, { ev, entry }] of held.entries()) {
+        const items = read[i]
         // Current only once it opened. A newest bag that would not open
         // re-files nothing, and counted as current it took every find of the
         // older one with it, a room behind a door in it too (review of #593).
@@ -341,9 +345,9 @@ export const askRelays: Ask = (ids, { until, limit }) =>
   queryEach({ kinds: [HIDDEN_KIND], '#d': ids, limit, ...(until !== undefined ? { until } : {}) })
 
 /** A held box key has no height of its own; your own deployment there may say it. */
-const openEntry = (ev: NostrEvent, entry: RescanEntry): Promise<Hidden[]> => {
+const openEntry = (ev: NostrEvent, entry: RescanEntry, turn?: Turn): Promise<Hidden[]> => {
   const height = entry.height ?? useShards.getState().mine.find((d) => d.lookupId === entry.lookupId)?.height
-  return unbagRemembered(ev, hexToBytes(entry.keyHex), resolveReference, entry.origin, height)
+  return unbagRemembered(ev, hexToBytes(entry.keyHex), resolveReference, entry.origin, height, turn)
 }
 
 /**

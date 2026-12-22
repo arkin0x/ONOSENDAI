@@ -26,6 +26,7 @@ import { ANSWER_FRESH_MS, askShared, forgetRegionAsks, sharedAsksFor } from '../
 import { HIDDEN_KIND, unbag, type Hidden } from '../lib/hidden'
 import type { NostrEvent } from 'nostr-tools'
 import { unbagRemembered } from '../lib/foundCache'
+import { openInTurn } from '../lib/placeRoom'
 import { bagsToOpen } from '../lib/bagVersions'
 import { hexToBytes } from '../lib/events'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
@@ -188,7 +189,6 @@ export function useDiscovery(): void {
        * BagUnreadable).
        */
       const openBags = async (events: readonly NostrEvent[], guideIds: ReadonlySet<string> = new Set()): Promise<{ found: Hidden[]; opened: string[]; unread: Set<string>; unsure: Set<string> }> => {
-        const found: Hidden[] = []
         const opened: string[] = []
         const unread = new Set<string>()
         // The regions with a bag missing objects that a relay did not send in time (lib/references.ts tallyingResolver).
@@ -196,15 +196,17 @@ export function useDiscovery(): void {
         // A frame between bags whenever the opening has held the thread for
         // 8 ms, so a full region never stalls the view while it opens.
         const pause = frameBudget()
-        for (const ev of events) {
+        const regionOf = (ev: NostrEvent): string | undefined => ev.tags.find((t) => t[0] === 'd')?.[1]
+        // Yours first, then those of people you follow, then the smallest cube; what each came to, in the order they came.
+        const found = await openInTurn(events, (ev) => ({ author: ev.pubkey, height: heights.get(regionOf(ev) ?? '') ?? 0, trusted: guideIds.has(ev.id) }), async (ev, turn) => {
           await pause()
           // A scan superseded while it opens its list stops opening it: the
           // newer one is opening the same bags, and its finds are the ones
           // kept. What already opened still holds its keys, below.
-          if (id !== reqId.current) break
-          const region = ev.tags.find((t) => t[0] === 'd')?.[1]
+          if (id !== reqId.current) return []
+          const region = regionOf(ev)
           const keyHex = region ? keys.get(region) : undefined
-          if (!keyHex || !region) continue
+          if (!keyHex || !region) return []
           // One envelope holds a bag; unbag flattens it to items.
           // A reference without its own point is drawn at the base of this region.
           // The height is the key's own, so a bag whose hider left `h` off
@@ -219,16 +221,16 @@ export function useDiscovery(): void {
             // A tutorial guide's bag is opened and forgotten: never kept in
             // the found bags, which outlive the tutorial and ask relays about
             // their authors (lib/foundCache.ts).
-            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolve, origin, height) : await unbagRemembered(ev, hexToBytes(keyHex), resolve, origin, height)
+            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolve, origin, height, { references: 0, turn }) : await unbagRemembered(ev, hexToBytes(keyHex), resolve, origin, height, turn)
           } catch {
             unread.add(ev.id)
-            continue
+            return []
           }
           if (tally.unsure > 0) unsure.add(region)
           if (items.length > 0) opened.push(region)
-          found.push(...items)
-        }
-        return { found, opened, unread, unsure }
+          return items
+        })
+        return { found: found.flat(), opened, unread, unsure }
       }
 
       /*

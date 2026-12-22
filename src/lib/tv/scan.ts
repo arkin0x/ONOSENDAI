@@ -39,6 +39,7 @@ import { keepsOver, lookupOf } from '../foundCache'
 import type { Hidden } from '../hidden'
 import type { Position } from '../space'
 import type { RegionKeyOut } from '../../workers/region.worker'
+import { openInTurn, type Turn } from '../placeRoom'
 
 /** The kinds of item TV draws and adds to your finds. */
 export const TV_ITEM_TYPES: ReadonlyArray<Hidden['type']> = ['shard', 'key', 'chest']
@@ -114,7 +115,7 @@ export interface ScanDeps {
   /** The bags under these lookup ids, from the relays. */
   query: (ids: string[]) => Promise<NostrEvent[]>
   /** Open a bag with a key: every item in it, and what its references resolved to. */
-  open: (bag: NostrEvent, key: ScanKey) => Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }>
+  open: (bag: NostrEvent, key: ScanKey, turn?: Turn) => Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }>
   /** The most lookup ids in one relay question. */
   batch: number
   /** The most regions remembered; past it the oldest go, with their bags, and are asked about again if TV comes back. */
@@ -214,13 +215,16 @@ export class TvScanner {
       }
       for (const id of chunk) this.failures.delete(id)
       let opened = false
-      for (const bag of newestPerAddress(events)) {
+      const bags = newestPerAddress(events).flatMap((bag) => {
         const id = lookupOf(bag)
         const key = id ? fresh.get(id) : undefined
-        if (!key) continue
-        let all: Hidden[]
-        let refs: Record<string, NostrEvent>
-        try { ({ items: all, refs } = await this.deps.open(bag, key)) } catch { continue }
+        return key ? [{ bag, key }] : []
+      })
+      const read = await openInTurn(bags, ({ bag, key }) => ({ author: bag.pubkey, height: key.height }), ({ bag, key }, turn) => this.deps.open(bag, key, turn).catch(() => null))
+      for (const [i, { bag, key }] of bags.entries()) {
+        const got = read[i]
+        if (!got) continue
+        const { items: all, refs } = got
         const items = all.filter(tvShows)
         if (items.length === 0) continue
         this.bags.set(key.lookupId, [...(this.bags.get(key.lookupId) ?? []), { key, bag, items, whole: items.length === all.length, refs }])

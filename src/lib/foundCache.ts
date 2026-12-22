@@ -25,7 +25,9 @@ import { forgetSealedLooks } from './looks'
 import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
-import { BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, unbag, type Hidden, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
+import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, refName, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
+import { forgetPlaceRoom, roomFor, type Turn } from './placeRoom'
+import { signalRescan } from './rescanSignal'
 import { bytesToHex, hexToBytes } from './events'
 import type { NostrEvent } from './events'
 import type { FoundBag, FoundOrigin } from './foundDb'
@@ -95,6 +97,7 @@ export function foundRow(owner: string, outer: NostrEvent, keyHex: string, items
  * Open a stored row again, as a fresh find is opened: null when it no longer
  * holds up (a bag that is not one, a signature that fails, a key that no
  * longer opens it, nothing inside that verifies), and the row is then dropped.
+ * Throws BagLeftOut for one there is no room for in its place now: the row stays.
  */
 export async function openRow(row: FoundBag, open: typeof unbag = unbag): Promise<Hidden[] | null> {
   const { outer } = row
@@ -110,16 +113,25 @@ export async function openRow(row: FoundBag, open: typeof unbag = unbag): Promis
   // names the reference and opens with this bag's key; checked here too, so
   // a tampered object never reaches it.
   const resolve: ResolveReference = async (ref: Reference) => {
-    const ev = row.refs[entryKey(ref)]
+    // By name; a row written before 2026-12-22 has one for each placement (slimRefs).
+    const ev = row.refs[refName(ref)] ?? row.refs[entryKey(ref)]
     return ev && verifiedFresh(ev) ? ev : null
   }
   let items: Hidden[]
   try {
     items = await open(outer, hexToBytes(row.keyHex), resolve, originIn(row.origin), row.height)
-  } catch {
+  } catch (e) {
+    if (e instanceof BagLeftOut) throw e
     return null
   }
   return items.length > 0 ? items : null
+}
+
+/** A row's stored events once for each name, as rows are written now: older ones kept a copy for every placement (entryKey). */
+export function slimRefs(refs: Readonly<Record<string, NostrEvent>>): Record<string, NostrEvent> {
+  const out: Record<string, NostrEvent> = {}
+  for (const [k, ev] of Object.entries(refs)) out[k.replace(/@([0-9a-f]{64})?$/i, '')] = ev
+  return out
 }
 
 /** The deletion requests (kind 5, NIP-09) whose signatures hold: checked once, then matched against any number of bags (deletedAmong). */
@@ -191,12 +203,12 @@ export function heardDeletions(deletions: readonly NostrEvent[]): void {
  * through, so the row can be opened again later without asking anyone for
  * them. Nothing is kept yet: rememberBag does that.
  */
-export async function unbagRecording(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: { references: number }): Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }> {
+export async function unbagRecording(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening): Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }> {
   const refs: Record<string, NostrEvent> = {}
   const recording: ResolveReference | undefined = resolve
     ? async (ref) => {
       const ev = await resolve(ref)
-      if (ev) refs[entryKey(ref)] = ev
+      if (ev) refs[refName(ref)] = ev
       return ev
     }
     : undefined
@@ -230,10 +242,11 @@ export function rememberBag(outer: NostrEvent, regionKey: Uint8Array, items: Hid
  *
  * Kept by the exact bag (its id and signature: the id commits to every
  * other field), the key it was opened with, and the height and place it was
- * read at, which are everything unbag reads besides its references. A bag
- * that asked for a reference is never kept: an `a` reference opens to the
- * newest version of an object, so a later scan may rightly see an edit
- * (Shard EDIT), and one that could not be fetched may be fetched next time.
+ * read at, which are everything unbag reads besides its references. Those are
+ * asked for again every time, since an `a` reference opens to the newest
+ * version of an object, so a later scan may rightly see an edit (Shard EDIT),
+ * and one that could not be fetched may be fetched next time: only when every
+ * one comes to what it did before is the bag not opened again (sameAsBefore).
  * Handing back the same items also hands addDiscovered the copy it holds.
  *
  * Bounded by the bags' own size (their sealed contents, which the items are
@@ -243,7 +256,8 @@ export function rememberBag(outer: NostrEvent, regionKey: Uint8Array, items: Hid
 export const OPENED_KEPT_CHARS = 8 * 1024 * 1024
 let openedBudget = OPENED_KEPT_CHARS
 /** `items` null: the bag did not open with that key (lib/hidden.ts BagUnreadable), which is kept too, so it is not decrypted again either. */
-const openedBags = new Map<string, { items: Hidden[] | null; size: number }>()
+const openedBags = new Map<string, OpenedBag>()
+interface OpenedBag { items: Hidden[] | null; size: number; from?: Opening }
 let openedChars = 0
 /** What one bag counts against the budget at least, so even one that opened to nothing is bounded in number. */
 export const OPENED_MIN_CHARS = 1024
@@ -261,12 +275,12 @@ function openedKey(outer: NostrEvent, regionKey: Uint8Array, origin: RegionOrigi
   return `${outer.id}:${outer.sig}:${bytesToHex(regionKey)}:${height ?? '-'}:${place}`
 }
 
-function keepOpened(key: string, items: Hidden[] | null, size: number): void {
+function keepOpened(key: string, items: Hidden[] | null, size: number, from?: Opening): void {
   if (size > openedBudget) return
   // Kept again under the same key (two scans that overlapped): counted once.
   const was = openedBags.get(key)
   if (was) { openedBags.delete(key); openedChars -= was.size }
-  openedBags.set(key, { items, size })
+  openedBags.set(key, { items, size, ...(from ? { from } : {}) })
   openedChars += size
   for (const [k, v] of openedBags) {
     if (openedChars <= openedBudget) break
@@ -290,6 +304,7 @@ const opening = new Map<string, Promise<{ items: Hidden[]; refs: Record<string, 
 export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
   // What references opened to is plaintext of this identity's too, sealed entries' items with it.
   forgetParsedObjects()
+  forgetPlaceRoom()
   forgetSealedItems()
   // A chest's sealed looks were opened with this identity's bag keys too (lib/looks.ts).
   forgetSealedLooks()
@@ -301,16 +316,36 @@ export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
   return n
 }
 
-/** unbag, and the bag kept when it opened. A bag opened before, unchanged and with no references, is not opened again. */
-export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number): Promise<Hidden[]> {
+/**
+ * Whether each reference a kept opening asked about comes to the same event
+ * as then, and there is no more room for what it left out: the events by
+ * name when so, else null, and the bag is opened again.
+ */
+async function sameAsBefore(from: Opening, outer: NostrEvent, resolve: ResolveReference, origin: RegionOrigin | undefined, height: number | undefined, turn?: Turn): Promise<Record<string, NostrEvent> | null> {
+  if (from.left && (turn?.again || roomFor(outer, origin, height, turn).room() > (from.room ?? 0))) return null
+  const refs: Record<string, NostrEvent> = {}
+  let same = true
+  await Promise.all([...(from.events ?? [])].map(async ([name, was]) => {
+    const ev = await resolve(was.ref).catch(() => null)
+    if ((ev ? `${ev.id}:${ev.sig}` : null) !== was.from) same = false
+    if (ev) refs[name] = ev
+  }))
+  return same ? refs : null
+}
+
+/** unbag, and the bag kept when it opened. A bag opened before and unchanged, its references too, is not opened again. */
+export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, turn?: Turn): Promise<Hidden[]> {
   const key = openedKey(outer, regionKey, origin, height)
   const hit = key !== null ? openedBags.get(key) : undefined
-  if (key !== null && hit) {
+  // Nothing it was opened from has changed: with no references, the bag itself says so.
+  const same = hit && (hit.from ? resolve ? await sameAsBefore(hit.from, outer, resolve, origin, height, turn) : null : {})
+  if (key !== null && hit && same) {
     // The most recently opened goes last, so it is the last to go.
-    openedBags.delete(key)
-    openedBags.set(key, hit)
+    if (openedBags.get(key) === hit) { openedBags.delete(key); openedBags.set(key, hit) }
     if (hit.items === null) throw new BagUnreadable(outer.id)
-    rememberBag(outer, regionKey, hit.items, {}, height, origin)
+    // A part of an object still missing needs telling to ask again (lib/hidden.ts fromReference).
+    if (hit.items.some((h) => h.ref && h.shard?.objects)) signalRescan()
+    rememberBag(outer, regionKey, hit.items, same, height, origin)
     return hit.items
   }
   const under = key !== null ? opening.get(key) : undefined
@@ -322,7 +357,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   // Whether it holds a reference is read from its entries, not from whether
   // the resolver was asked: one opened with no resolver drops its references,
   // and that opening must not stand in for one that could fetch them.
-  const seen = { references: 0 }
+  const seen: Opening = { references: 0, ...(turn ? { turn } : {}) }
   const run = unbagRecording(outer, regionKey, resolve, origin, height, seen)
   if (key !== null) opening.set(key, run)
   let opened: { items: Hidden[]; refs: Record<string, NostrEvent> }
@@ -336,6 +371,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   }
   const { items, refs } = opened
   if (key !== null && seen.references === 0) keepOpened(key, items, openedSize(outer))
+  else if (key !== null && resolve) keepOpened(key, items, openedSize(outer) + (seen.size ?? 0), seen)
   rememberBag(outer, regionKey, items, refs, height, origin)
   return items
 }

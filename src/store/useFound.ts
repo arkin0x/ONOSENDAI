@@ -23,10 +23,12 @@ import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
 import { HIDDEN_KIND } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
-import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
+import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setDeletionSink, setFoundSink, slimRefs, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
+import { setRoomHost } from '../lib/placeRoom'
 import { placePosition } from '../lib/starred'
 import { query } from '../lib/relay'
+import { trustedAuthor } from '../lib/trust'
 import { useCyberspace } from './useCyberspace'
 import { useInventory } from './useInventory'
 import { useShards } from './useShards'
@@ -175,10 +177,11 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
   if (had && had.outer.id !== outer.id && keepsOver(had.outer, outer)) return
   // A bag kept by TV and now found in play is rewritten at once, as played.
   const nowPlayed = had?.watched === true && !watched
-  if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => had.refs[k]?.id === refs[k].id)) return
+  const hadRefs = had && had.outer.id === outer.id ? slimRefs(had.refs) : {}
+  if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => hadRefs[k]?.id === refs[k].id)) return
   // Watched only while nothing found it in play: TV never makes a played row watched.
   const stillWatched = watched && (!had || had.watched === true)
-  const row = foundRow(owner, outer, keyHex, items, had && had.outer.id === outer.id ? { ...had.refs, ...refs } : refs, height ?? had?.height, origin, now(), stillWatched)
+  const row = foundRow(owner, outer, keyHex, items, { ...hadRefs, ...refs }, height ?? had?.height, origin, now(), stillWatched)
   if (!row) return
   if (!origin && had?.origin) row.origin = had.origin
   if (loaded) { rows.set(key, row); opened.set(key, items) }
@@ -256,6 +259,12 @@ export const useFound = create<FoundState>((set, get) => ({
     if (!watching) {
       watching = true
       setFoundSink(remember)
+      // Whose bags have room kept for them in a place, and what is nearest you (lib/placeRoom.ts).
+      setRoomHost({
+        me: () => useCyberspace.getState().identity.pubkey || null,
+        trusts: trustedAuthor,
+        at: () => { const c = useCyberspace.getState(); return { position: c.anchor, plane: c.anchorPlane } },
+      })
       // What a scan was told is deleted leaves storage too, not only the screen.
       setDeletionSink((deletions) => {
         const gone = deletedRows([...rows.values()], [...deletions])
@@ -307,7 +316,13 @@ export const useFound = create<FoundState>((set, get) => ({
     for (const row of nearFirst(stored, here.position, here.headPlane)) {
       await pause()
       if (get().owner !== owner) return
-      const items = await openRow(row)
+      let items: Hidden[] | null
+      try { items = await openRow(row) } catch {
+        // No room for it in its place now (lib/hidden.ts BagLeftOut): kept, and opened another time.
+        if (get().owner !== owner) return
+        if (!rows.has(row.rowKey)) rows.set(row.rowKey, row)
+        continue
+      }
       if (get().owner !== owner) return
       if (!items) { bad.push(row.rowKey); continue }
       // A row a scan this session already replaced with a newer version stays replaced.

@@ -68,6 +68,7 @@ import { capsFromTags, tryParseDna } from 'sno-core/seeds'
 import { withAuthoredConstrain } from './walkConstrain'
 import { keepOwnTable } from './carried'
 import { signalRescan } from './rescanSignal'
+import { noteSize, roomFor, sizeOf, standingAt, MOST_ASKED, type BagRoom, type Turn } from './placeRoom'
 import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
 import { SECTOR_HINT, hintFits, hintTags, parseHint, type HintHeights } from './hint'
@@ -149,6 +150,11 @@ export type Rumor = Omit<NostrEvent, 'sig'> & { sig?: string }
 export type BagEntry = NostrEvent | Rumor | Reference
 /** Fetches the event a reference names, or null. Injected so this file stays pure. */
 export type ResolveReference = (ref: Reference) => Promise<NostrEvent | null>
+
+/** What a reference names, without its point: an address or an event id. A bag opens each once, however many entries name it. */
+export function refName(ref: Reference): string {
+  return `${ref[0]}:${ref[1]}`
+}
 
 /** A well-formed reference entry: an `a` or `e` tag of strings. */
 export function isReference(x: unknown): x is Reference {
@@ -1380,16 +1386,62 @@ export class BagUnreadable extends Error {
 }
 
 /**
- * `seen`, when given, is told how many of the bag's entries are references
- * (0 when it does not open): what lib/foundCache.ts asks before keeping an
- * opening, since a reference may open differently next time (a newer version
- * of the object, or one fetched that could not be before).
- *
- * Throws BagUnreadable for a bag that does not open with `regionKey`.
+ * A bag there is no room for in its place now (lib/placeRoom.ts): not opened,
+ * so not current, and a scan leaves what it already holds from that address
+ * as it was, as with BagUnreadable.
  */
-export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: { references: number }, room?: { doorId: string }): Promise<Hidden[]> {
+export class BagLeftOut extends Error {
+  constructor(readonly bagId: string) {
+    super('There is no room for this bag now.')
+    this.name = 'BagLeftOut'
+  }
+}
+
+/** What an opening says of itself (unbag `seen`), and how it is to be read. */
+export interface Opening {
+  /** How many of the bag's entries are references (0 when it does not open). */
+  references: number
+  /** How it is read when others are read with it (lib/placeRoom.ts openInTurn). */
+  turn?: Turn
+  /** What each reference asked about came to, by name: the event it opened from (its id and signature), or null. */
+  events?: Map<string, { ref: Reference; from: string | null }>
+  /** What the referenced events come to together, in characters. */
+  size?: number
+  /** Placements left out, and the room there was afterwards: with more room, another opening may hold more. */
+  left?: number
+  room?: number
+}
+
+/**
+ * `seen`, when given, is told what lib/foundCache.ts asks before keeping an
+ * opening: which references the bag holds and what each opened from, since
+ * one may open differently next time (a newer version of the object, or one
+ * fetched that could not be before).
+ *
+ * Opens each entry once, with a limit on the total (lib/placeRoom.ts): one an
+ * entry already open names is always placed.
+ *
+ * Throws BagUnreadable for a bag that does not open with `regionKey`, and
+ * BagLeftOut for one there is no room for.
+ */
+export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening, room?: { doorId: string }): Promise<Hidden[]> {
+  const taken = roomFor(outer, origin, height ?? heightHint(outer) ?? undefined, seen?.turn)
+  try {
+    const items = await openBag(outer, regionKey, taken, resolve, origin, height, seen, room)
+    // Nothing of it to show, for want of room alone.
+    if (items.length === 0 && taken.left > 0) throw new BagLeftOut(outer.id)
+    taken.keep()
+    return items
+  } catch (e) {
+    taken.release()
+    throw e
+  }
+}
+
+async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening, room?: { doorId: string }): Promise<Hidden[]> {
   const ct = ciphertextOf(outer)
   if (!ct) throw new BagUnreadable(outer.id)
+  if (!taken.takeBag(ct.length)) throw new BagLeftOut(outer.id)
   const json = await decryptForRegion(regionKey, ct)
   if (!json) throw new BagUnreadable(outer.id)
   let entries: unknown
@@ -1410,24 +1462,21 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   const fetched = refs.slice(0, MAX_REFERENCES_PER_BAG)
   const skipped = resolve ? refs.length - fetched.length : 0
   const tally: { refused: number; auroras?: unknown[] } = { refused: 0, auroras: [] }
-  // Every reference is asked for at once, so a batching resolver
-  // (lib/references.ts) fetches a bag's sealed entries in a few queries; they
-  // are then opened a few at a time. An entry that cannot be fetched or opened
-  // is a missing entry, dropped like an item that fails to verify; one past
-  // the cap is not fetched at all, and the reading says how many.
+  // Each reference is asked for once, in a few large steps, so a batching
+  // resolver (lib/references.ts) fetches a bag's sealed entries in a few
+  // queries; they are then opened a few at a time. An entry that cannot be
+  // fetched or opened is a missing entry, dropped like an item that fails to
+  // verify; one past the cap is not fetched at all, and the reading says how many.
   if (resolve) {
-    const asked = new Map<number, Promise<NostrEvent | null>>()
-    for (const [ref, i] of fetched) {
-      if (!foreignSealed(ref as Reference, outer.pubkey)) asked.set(i, resolve(ref as Reference).catch(() => null))
-      else tally.refused++
-    }
+    const asked = await fetchOnce(fetched.map(([ref]) => ref as Reference), outer.pubkey, resolve, taken, seen, tally)
+    const once: OpenedOnce = { sealed: new Set(), texts: new Map() }
     let next = 0
     const worker = async (): Promise<void> => {
       while (next < fetched.length) {
         const [ref, i] = fetched[next++]
-        const target = asked.get(i)
+        const target = asked.get(refName(ref as Reference))
         if (!target) continue
-        out[i] = await fromReference(ref as Reference, outer, regionKey, keyHex, () => target, facts, origin, heightKnown, tally).catch(() => null)
+        out[i] = await fromReference(ref as Reference, outer, regionKey, keyHex, target, facts, once, origin, heightKnown, tally).catch(() => null)
       }
     }
     await Promise.all(Array.from({ length: Math.min(REFERENCE_CONCURRENCY, fetched.length) }, worker))
@@ -1450,6 +1499,70 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
   noteReading(outer.id, { entries: entries.length, readable: items.length + auroraRead + wellRead, opaque: false, ...(live > 0 ? { auroras: live } : {}), ...(skipped > 0 ? { skipped } : {}), ...(tally.refused > 0 ? { refused: tally.refused } : {}) })
   return items
 }
+
+/**
+ * The events a bag's references name, by refName, each asked for once: what is
+ * open in this place already first, then what stands nearest you, in steps,
+ * until there is no more room (lib/placeRoom.ts).
+ */
+async function fetchOnce(refs: readonly Reference[], signer: string, resolve: ResolveReference, taken: BagRoom, seen: Opening | undefined, tally: { refused: number }): Promise<Map<string, NostrEvent>> {
+  const placements = new Map<string, { ref: Reference; n: number; far: bigint }>()
+  const here = standingAt()
+  for (const ref of refs) {
+    if (foreignSealed(ref, signer)) { tally.refused++; continue }
+    const name = refName(ref)
+    const far = farFrom(ref, here)
+    const was = placements.get(name)
+    if (!was) placements.set(name, { ref, n: 1, far })
+    else { was.n++; if (far < was.far) was.far = far }
+  }
+  taken.naming(new Set(placements.keys()))
+  const events = new Map<string, NostrEvent>()
+  if (seen) { seen.events = new Map(); seen.size = 0 }
+  // Ask for these, and take in what fits: whether all of it did.
+  const ask = async (some: ReadonlyArray<{ name: string; ref: Reference; n: number }>): Promise<boolean> => {
+    let fits = true
+    const got = await Promise.all(some.map((w) => resolve(w.ref).catch(() => null)))
+    for (const [k, w] of some.entries()) {
+      const ev = got[k]
+      if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null }); continue }
+      const size = sizeOf(ev)
+      noteSize(size)
+      if (!taken.take(w.name, size, ev.pubkey)) { fits = false; taken.left += w.n; continue }
+      taken.takePlaced(w.name, w.n)
+      events.set(w.name, ev)
+      if (seen) { seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}` }); seen.size = (seen.size ?? 0) + size }
+    }
+    return fits
+  }
+  const all = [...placements].map(([name, p]) => ({ name, ...p, held: taken.has(name) }))
+  const open = all.filter((w) => w.held)
+  for (let i = 0; i < open.length; i += MOST_ASKED) await ask(open.slice(i, i + MOST_ASKED))
+  const rest = all.filter((w) => !w.held).sort((a, b) => (a.far < b.far ? -1 : a.far > b.far ? 1 : 0))
+  let i = 0
+  for (let fits = true; fits && i < rest.length;) {
+    const some = rest.slice(i, i + taken.step())
+    i += some.length
+    fits = await ask(some)
+  }
+  for (const w of rest.slice(i)) taken.left += w.n
+  if (seen) { seen.left = taken.left; seen.room = taken.room() }
+  return events
+}
+
+const FAR = 1n << 90n
+/** How far a reference's point is from where you stand, by the sum over its axes; one in the other plane, or with no point, last. */
+function farFrom(ref: Reference, here: { position: Position; plane: number } | null): bigint {
+  if (!here || !ref[3]) return FAR
+  try {
+    const p = coordToXyz(hexToCoord(ref[3]))
+    const off = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
+    return off(p.x, here.position.x) + off(p.y, here.position.y) + off(p.z, here.position.z) + (p.plane === here.plane ? 0n : FAR)
+  } catch { return FAR }
+}
+
+/** What one opening of a bag shares between its entries: the sealed entries opened, and the referenced messages. */
+interface OpenedOnce { sealed: Set<string>; texts: Map<string, Promise<string | null>> }
 
 /**
  * A bag's Aurora entries (DECK-0010 §8.8) as the sky's reader takes them: how many pass its checks (§8.8.7: the
@@ -1530,10 +1643,15 @@ export const PARSED_KEPT_CHARS = 8 * 1024 * 1024
 let parsedBudget = PARSED_KEPT_CHARS
 const parsedObjects = new Map<string, { shard: ShardModel; size: number }>()
 let parsedChars = 0
+/** The same objects past that bound, for as long as anything still holds them: one signed event is one model, however many entries place it. */
+const liveObjects = new Map<string, WeakRef<ShardModel>>()
+let livePruneAt = 1024
+/** Objects being opened now, so entries that place the same one wait for it. */
+const openingObjects = new Map<string, Promise<ShardModel | null>>()
 
 function parsedObject(key: string): ShardModel | undefined {
   const hit = parsedObjects.get(key)
-  if (!hit) return undefined
+  if (!hit) return liveObjects.get(key)?.deref()
   // The most recently found goes last, so it is the last to go.
   parsedObjects.delete(key)
   parsedObjects.set(key, hit)
@@ -1541,6 +1659,11 @@ function parsedObject(key: string): ShardModel | undefined {
 }
 
 function keepParsed(key: string, shard: ShardModel, size: number): void {
+  liveObjects.set(key, new WeakRef(shard))
+  if (liveObjects.size > livePruneAt) {
+    for (const [k, v] of liveObjects) if (!v.deref()) liveObjects.delete(k)
+    livePruneAt = Math.max(1024, liveObjects.size * 2)
+  }
   if (size > parsedBudget) return
   const was = parsedObjects.get(key)
   if (was) { parsedObjects.delete(key); parsedChars -= was.size }
@@ -1557,6 +1680,8 @@ function keepParsed(key: string, shard: ShardModel, size: number): void {
 export function forgetParsedObjects(budget: number = PARSED_KEPT_CHARS): number {
   const n = parsedObjects.size
   parsedObjects.clear()
+  liveObjects.clear()
+  openingObjects.clear()
   parsedChars = 0
   parsedBudget = budget
   return n
@@ -1570,17 +1695,19 @@ export function forgetParsedObjects(budget: number = PARSED_KEPT_CHARS): number 
  * someone else's object is a placement, attributed to the bag's author, while
  * the content stays that event's own (spec §7.6).
  */
-async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, resolve: ResolveReference, facts: BagFacts, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number; auroras?: unknown[] }): Promise<Hidden | null> {
-  // Another signer's sealed entry is never fetched (spec §7.6 Reading, rule 1).
-  if (foreignSealed(ref, outer.pubkey)) { if (tally) tally.refused++; return null }
-  const target = await resolve(ref)
-  if (!target || !verifyOnce(target)) return null
+async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8Array, keyHex: string, target: NostrEvent, facts: BagFacts, once: OpenedOnce, origin?: RegionOrigin, heightKnown = true, tally?: { refused: number; auroras?: unknown[] }): Promise<Hidden | null> {
+  if (!verifyOnce(target)) return null
   if (ref[0] === 'e' && target.id !== ref[1]) return null
   if (ref[0] === 'a') {
     const [kind, pubkey, ...rest] = ref[1].split(':')
     if (String(target.kind) !== kind || target.pubkey !== pubkey || tag(target, 'd') !== rest.join(':')) return null
   }
-  if (target.kind === SEALED_KIND) return fromSealed(ref, target, outer, regionKey, keyHex, facts, origin, heightKnown, tally)
+  if (target.kind === SEALED_KIND) {
+    // The same item each time, kept once (firstOfEach): opened for the first entry that names it.
+    if (once.sealed.has(target.id)) return null
+    once.sealed.add(target.id)
+    return fromSealed(ref, target, outer, regionKey, keyHex, facts, origin, heightKnown, tally)
+  }
   // The point is optional (spec §7.6): without one the entry is located no
   // more precisely than the region, and is drawn at the region's base.
   const coordHex = ref[3]
@@ -1589,19 +1716,7 @@ async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8
   // placed by reference (§3.1, §3.2: a LIVE LINK from the Shard Feed), whose
   // payload is its content as published.
   const enc = target.tags.find((t) => t[0] === 'encrypted')
-  // The same signed event under the same key opens to the same object.
-  const parsedKey = `${target.id}:${target.sig}:${keyHex}`
-  const kept = target.kind === OBJECT_KIND ? parsedObject(parsedKey) : undefined
-  let plain: string | null
-  if (kept) {
-    plain = ''
-  } else if (enc) {
-    if (enc[1] !== ALGO || !enc[2]) return null
-    plain = await decryptForRegion(regionKey, enc[2])
-  } else {
-    plain = target.kind === OBJECT_KIND ? target.content : null
-  }
-  if (plain === null) return null
+  if (enc ? enc[1] !== ALGO || !enc[2] : target.kind !== OBJECT_KIND) return null
 
   const { x, y, z, plane } = coordHex ? coordToXyz(hexToCoord(coordHex)) : { ...origin!.at, plane: origin!.plane }
   const base = {
@@ -1621,25 +1736,44 @@ async function fromReference(ref: Reference, outer: NostrEvent, regionKey: Uint8
     createdAt: target.created_at,
   }
   if (target.kind === OBJECT_KIND) {
+    // The same signed event under the same key opens to the same object; a public one needs no key.
+    const parsedKey = `${target.id}:${target.sig}:${enc ? keyHex : ''}`
+    const kept = parsedObject(parsedKey)
     if (kept) {
       // No new table this time, so a part still missing needs telling to ask again.
       if (kept.objects) signalRescan()
       return { ...base, type: 'shard', shard: kept }
     }
-    let raw: unknown
-    try { raw = JSON.parse(plain) } catch { return null }
-    const shard = fromPayload(raw, target.id)
-    if (!shard) return null
-    const own = keepOwnTable(shard, target.pubkey)
-    // Sealed, its size is in the tag: the content is only a short public preview.
-    keepParsed(parsedKey, own, (enc?.[2]?.length ?? 0) + target.content.length)
-    return { ...base, type: 'shard', shard: own }
+    let run = openingObjects.get(parsedKey)
+    if (!run) {
+      run = openObject(target, enc?.[2], regionKey, parsedKey).finally(() => { if (openingObjects.get(parsedKey) === run) openingObjects.delete(parsedKey) })
+      openingObjects.set(parsedKey, run)
+    }
+    const shard = await run
+    return shard && { ...base, type: 'shard', shard }
   }
   if (target.kind === MESSAGE_KIND) {
+    let text = once.texts.get(target.id)
+    if (!text) { text = decryptForRegion(regionKey, enc![2]); once.texts.set(target.id, text) }
+    const plain = await text
     if (!plain) return null
     return { ...base, type: 'message', text: plain.slice(0, MAX_MESSAGE_LENGTH) }
   }
   return null
+}
+
+/** The object a kind 33331 event holds, sealed to this place or public, or null; kept for the next entry that places it. */
+async function openObject(target: NostrEvent, sealed: string | undefined, regionKey: Uint8Array, parsedKey: string): Promise<ShardModel | null> {
+  const plain = sealed ? await decryptForRegion(regionKey, sealed) : target.content
+  if (plain === null) return null
+  let raw: unknown
+  try { raw = JSON.parse(plain) } catch { return null }
+  const shard = fromPayload(raw, target.id)
+  if (!shard) return null
+  const own = keepOwnTable(shard, target.pubkey)
+  // Sealed, its size is in the tag: the content is only a short public preview.
+  keepParsed(parsedKey, own, (sealed?.length ?? 0) + target.content.length)
+  return own
 }
 
 /**

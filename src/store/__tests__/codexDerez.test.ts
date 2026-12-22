@@ -49,6 +49,12 @@ function rideChain(sk: Uint8Array, at: number, heights: readonly number[]): Nost
   return events
 }
 
+/** One ride to `height`, at the second `at`, on a chain of its own. */
+function rideAt(sk: Uint8Array, at: number, height: number): NostrEvent {
+  const link = height.toString(16).padStart(64, '0')
+  return finalizeEvent(hyperjumpTemplate({ createdAt: at, genesisId: link, previousId: link, prevCoordHex: getPublicKey(sk), toCoordHex: STOP.slice(0, 63) + '4', fromHeight: 100, toHeight: height, asOf: 900_000, rootHex: '0'.repeat(64), mp: 'ab', mnHex: '0'.repeat(16) }), sk) as NostrEvent
+}
+
 /** Put `events` in the store as the chain on this device. */
 function stand(events: NostrEvent[]): void {
   useCyberspace.setState({ events, genesisId: events[0]!.id, prevEventId: events[events.length - 1]!.id })
@@ -181,6 +187,54 @@ describe('visits lost before this, read back from the relay', () => {
       forgetCodexPast()
     }
     expect(before).toBe(61)
+  })
+
+  /** `n` rides to blocks of their own, all signed in one second, and one before and one after them. */
+  const burst = (n: number): NostrEvent[] => {
+    const at = T + 5_000
+    return [
+      ...rideChain(sk, T, [500_001]),
+      ...Array.from({ length: n }, (_, i) => rideAt(sk, at, 600_000 + i)),
+      ...rideChain(sk, T + 10_000, [500_002]),
+    ]
+  }
+
+  it('more rides in one second than a page: asked again with a larger limit until the second is in, and only then past it', async () => {
+    for (const n of [5, 40, 130]) {
+      localStorage.clear()
+      forgetCodexPast()
+      const me = getPublicKey(sk)
+      const asked: Filter[] = []
+      for (let i = 0; i < 3; i++) await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(burst(n), asked))
+      expect(pastBlocks(me), `${n} in a second`).toBe(n + 2)
+      // Done, and only now: nothing is asked again.
+      const before = asked.length
+      await readPastRides(me, spawnAt(T + 90_000), () => {}, relayOf(burst(n), asked))
+      expect(asked).toHaveLength(before)
+    }
+  })
+
+  it('an answer cut off inside a second is never the end of it: the second is asked for again, across openings', async () => {
+    const me = getPublicKey(sk)
+    const held = burst(6)
+    // Every page of rides cut after its first, down to the bottom, which answers whole.
+    const cut = (_n: number, f: Filter): number => (f['#B'] || f.since !== undefined || f.until! < T + 60 ? Infinity : 1)
+    const asked: Filter[] = []
+    let owedCut = true
+    const relay = relayOf(held, asked, (n, f) => (f.since !== undefined && owedCut ? 1 : cut(n, f)))
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relay)
+    expect(pastBlocks(me)).toBeLessThan(8)
+    // The page reloads; the second is still owed, and a link that cuts it off again does not make it done.
+    forgetCodexPast()
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relay)
+    expect(pastBlocks(me)).toBeLessThan(8)
+    owedCut = false
+    forgetCodexPast()
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relay)
+    expect(pastBlocks(me)).toBe(8)
+    const n = asked.length
+    await readPastRides(me, spawnAt(T + 90_000), () => {}, relay)
+    expect(asked).toHaveLength(n)
   })
 
   it('a famous block whose question fails holds up no other, and is asked again next time', async () => {

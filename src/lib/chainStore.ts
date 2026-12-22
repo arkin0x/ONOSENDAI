@@ -26,7 +26,7 @@
 import { TAB_ID, WORKER_PATIENCE_MS, callEventDb, eventDbAvailable, probeWhereItRuns } from './eventDb/client'
 import { PROBE_VERSION } from './eventDb/probe'
 import { checkVersion, useVersionGate } from './versionGate'
-import { BATCH_FROM_ROWS, PAGE_ACKED, PAGE_CANONICAL, PAGE_CHECKED, PAGE_RULED, type ChainCommit, type ChainPage, type ChainRead, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
+import { BATCH_FROM_ROWS, PAGE_ACKED, PAGE_CANONICAL, PAGE_CHECKED, PAGE_RULED, type ChainCommit, type ChainCommitResult, type ChainPage, type ChainRead, type ChainSource, type MigrationResult, type SlimRun } from './eventDb/chainRows'
 import type { ChainHeadAnswer } from './eventDb/ops'
 import type { Nip01Flag } from './eventDb/schema'
 import { CHAIN_ROWS_ON_WEBKIT, CHAIN_STORE_VERSION } from './chainStoreVersion'
@@ -534,6 +534,56 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
   }
 }
 
+/** The longest a long commit waits for its turn (inTurn). A phone freezes a tab in the background with what it holds, and a chain must be saved all the same. */
+export const TURN_WAIT_MS = 10_000
+
+/**
+ * `run` while no other tab of this device is inside one of its own for this chain: a long commit, whose rows wait at
+ * their places before the chain reads them, and the unpinning, which takes rows out of places. Side by side the commit
+ * found places emptied and had to be made again. With `waitMs` it is run anyway once that has passed: without a turn
+ * the commit's own checks still hold (chainRows.ts commitInBatches), as in a browser without Web Locks.
+ */
+async function inTurn<T>(pubkey: string, run: () => Promise<T>, waitMs?: number): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+  if (!locks?.request) return run()
+  const late = new AbortController()
+  const timer = waitMs === undefined ? undefined : setTimeout(() => late.abort(), waitMs)
+  let began = false
+  try {
+    return await (locks.request(`onosendai:chain:long:${pubkey}`, { signal: late.signal }, () => { began = true; clearTimeout(timer); return run() }) as unknown as Promise<T>)
+  } catch (err) {
+    if (began) throw err
+    return await run()
+  } finally { clearTimeout(timer) }
+}
+
+/** How many rows one call of unpinOldChains looks at: a small write, so a move's commit waits behind one of them at most. */
+const UNPIN_CALL_ROWS = 200
+
+/**
+ * Let the rows of `pubkey`'s earlier chains go from what is never evicted (lib/eventDb/chainRows.ts unpinRetired says
+ * which stay), in the background, once for each chain. Never rejects: what is not done now is asked again at the next load.
+ */
+export async function unpinOldChains(pubkey: string): Promise<number> {
+  let n = 0
+  try {
+    if (!rowsWanted()) return 0
+    await rowsSettled(pubkey)
+    const old = await callEventDb('retiredRows', [pubkey], SLIM_PATIENCE_MS)
+    if (!old) return 0
+    // None: nothing is written, not even that it was looked at (the look reads keys alone).
+    for (let i = 0; i < old.ids.length; i += UNPIN_CALL_ROWS) {
+      await rowsSettled(pubkey)
+      // A turn for each part: another tab's long commit waits for one part at most, and this waits for all of that commit.
+      const done = await inTurn(pubkey, () => callEventDb('unpinRetired', [pubkey, { spawnId: old.spawnId, length: old.length }, old.ids.slice(i, i + UNPIN_CALL_ROWS), i + UNPIN_CALL_ROWS >= old.ids.length], SLIM_PATIENCE_MS))
+      // Another chain is current now: the next load looks again, from its spawn.
+      if (done === null) break
+      n += done
+    }
+  } catch { /* the next load tries again */ }
+  return n
+}
+
 /** Set a branch aside. A failure is said, and the branch's old copy (if any) stands. */
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err) }
@@ -853,10 +903,12 @@ async function run(pubkey: string, t: Track): Promise<void> {
     const patienceMs = commitPatienceMs(commit.rows.length)
     // Each save gets its own stuckMs while an action waits on it: a save before it that answered cleared the last
     // timer, and this one may be the one that hangs (gate review of #1369, B1).
-    t.longUntil = commit.rows.length > BATCH_FROM_ROWS ? Date.now() + patienceMs : 0
+    const long = commit.rows.length > BATCH_FROM_ROWS
+    t.longUntil = long ? Date.now() + TURN_WAIT_MS + patienceMs : 0
     armStuck(pubkey, t)
     try {
-      const result = await callEventDb('commitChain', [TAB_ID, commit], patienceMs)
+      const save = (): Promise<ChainCommitResult> => callEventDb('commitChain', [TAB_ID, commit], patienceMs)
+      const result = await (long ? inTurn(pubkey, save, TURN_WAIT_MS) : save())
       laneSince('commit', commitFrom)
       const late = result.status === 'lost' ? lateLanding(t, result.record, w.events) : null
       commitAnswered(pubkey, t)

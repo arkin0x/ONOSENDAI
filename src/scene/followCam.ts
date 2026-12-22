@@ -89,9 +89,16 @@ export class FollowCam {
   private readonly wasEye = new Vector3()
   private readonly wasRight = new Vector3()
   private wasPitch = 0
+  /** On its way from a camera of its own (RECALL's) and not along the arm: that camera from your eye, how far along it is
+   * (0 to 1), and whether the way is out behind you or, VIEW pressed meanwhile, into your eye. */
+  private from = false
   private readonly fromPos = new Vector3()
   private readonly fromQuat = new Quaternion()
-  private from = false
+  private glide = 0
+  private outward = true
+  /** The camera as drawn last on that way, from your eye. */
+  private readonly shownPos = new Vector3()
+  private readonly shownQuat = new Quaternion()
 
   private readonly right = new Vector3()
   private readonly fwd = new Vector3()
@@ -114,7 +121,11 @@ export class FollowCam {
   /** RECALL: come back behind you from a camera at `pos` (from your eye) turned `quat`, or be there at once (null). */
   recall(pos: Vector3 | null, quat?: Quaternion): void {
     this.reset()
-    if (pos && quat) { this.from = true; this.fromPos.copy(pos); this.fromQuat.copy(quat) } else this.open = 1
+    if (!pos || !quat) { this.open = 1; return }
+    this.from = this.outward = true
+    this.glide = 0
+    this.shownPos.copy(this.fromPos.copy(pos))
+    this.shownQuat.copy(this.fromQuat.copy(quat))
   }
 
   /** At your eye, nothing kept. */
@@ -163,7 +174,7 @@ export class FollowCam {
   /** Last thing in the rig's frame. The camera is your eye's; it leaves behind you. */
   apply(camera: Camera, f: FollowFrame): void {
     this.near = CAMERA_NEAR
-    if (!f.on && this.open === 0) { if (this.started) this.reset(); return }
+    if (!f.on && this.open === 0 && !this.from) { if (this.started) this.reset(); return }
     this.eye.copy(camera.position)
     this.keptQuat.copy(camera.quaternion)
     this.right.set(1, 0, 0).applyQuaternion(camera.quaternion)
@@ -215,9 +226,14 @@ export class FollowCam {
 
     const to = f.on && !this.squeezed ? 1 : 0
     const step = (f.dt * 1000) / FOLLOW_OPEN_MS
-    this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
-    const s = smooth01(this.open)
-    if (this.open >= 1) this.from = false
+    if (this.from) {
+      // Turned round on the way (VIEW pressed during RECALL's glide): on from the camera as drawn, never from where the
+      // glide had begun.
+      if (this.outward !== (to === 1)) { this.outward = to === 1; this.glide = 0; this.fromPos.copy(this.shownPos); this.fromQuat.copy(this.shownQuat) }
+      this.glide = Math.min(1, this.glide + step)
+      if (this.glide >= 1) { this.from = false; this.open = to }
+    } else this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
+    const s = smooth01(this.from ? this.glide : this.open)
     this.distance = this.arm * s
     if (s === 0 && !this.from) { this.distance = 0; if (!f.on) this.reset(); return }
 
@@ -225,9 +241,11 @@ export class FollowCam {
     // From your eye, or on RECALL from where the free camera was, to behind you.
     this.pivot.addScaledVector(this.back, this.arm)
     if (this.from) {
-      camera.position.copy(this.eye).add(this.fromPos).lerp(this.pivot, s)
-      camera.quaternion.copy(this.fromQuat).slerp(this.q, s)
-      this.distance = camera.position.distanceTo(this.eye)
+      camera.position.copy(this.eye).add(this.fromPos).lerp(this.outward ? this.pivot : this.eye, s)
+      camera.quaternion.copy(this.fromQuat).slerp(this.outward ? this.q : this.keptQuat, s)
+      this.shownPos.copy(camera.position).sub(this.eye)
+      this.shownQuat.copy(camera.quaternion)
+      this.distance = this.shownPos.length()
     } else {
       camera.position.copy(this.eye).lerp(this.pivot, s)
       camera.quaternion.copy(this.keptQuat).slerp(this.q, s)

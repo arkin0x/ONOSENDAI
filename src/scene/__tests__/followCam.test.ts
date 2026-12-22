@@ -234,4 +234,46 @@ describe('the camera behind you', () => {
     r.step()
     expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 5)
   })
+
+  for (const slidesIn of [false, true]) {
+    it(`VIEW pressed during RECALL's glide goes on from the camera as drawn, into your eye, and back again (${slidesIn ? 'a ship' : 'on foot'})`, () => {
+      const r = rig()
+      const turned = new Quaternion().setFromAxisAngle(UP, 2)
+      const still = (o: Partial<FollowFrame> = {}): number => {
+        const was = r.cam.position.clone(), quat = r.cam.quaternion.clone()
+        r.step({ dt: 1 / 120, slidesIn, ...o })
+        // No jump, in place or in turn, on any frame.
+        expect(r.cam.position.distanceTo(was)).toBeLessThan(1.2)
+        expect(r.cam.quaternion.angleTo(quat)).toBeLessThan(0.3)
+        return r.cam.position.distanceTo(r.eye)
+      }
+      r.f.recall(new Vector3(10, 4, 0), turned)
+      r.step({ dt: 1 / 120, slidesIn })
+      for (let i = 0; i < 12; i++) still()
+      let from = r.cam.position.distanceTo(r.eye)
+      expect(from).toBeLessThan(10)
+      // In: only ever nearer, till it is your eye's own camera to the bit.
+      for (let i = 0; i < 12; i++) { const d = still({ on: false }); expect(d).toBeLessThanOrEqual(from + 1e-9); from = d }
+      expect(r.f.applied).toBe(true)
+      // And VIEW once more on the way: out behind you, from there.
+      for (let i = 0; i < 12; i++) still()
+      for (let i = 0; i < 240; i++) still({ on: false })
+      expect(r.f.applied).toBe(false)
+      expect(r.f.distance).toBe(0)
+      expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+      expect(r.cam.quaternion.toArray()).toEqual(r.look.toArray())
+      // Nothing of it is left: VIEW opens from your eye as ever.
+      expect(still()).toBeLessThan(0.5)
+      for (let i = 0; i < 240; i++) still()
+      expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 1)
+    })
+  }
+
+  it('RECALL of a ship with no room behind goes to your eye, not nowhere', () => {
+    const r = rig()
+    r.f.recall(new Vector3(10, 4, 0), new Quaternion())
+    for (let i = 0; i < 120; i++) r.step({ slidesIn: true, free: () => 0.4 })
+    expect(r.f.applied).toBe(false)
+    expect(r.cam.position.toArray()).toEqual(r.eye.toArray())
+  })
 })

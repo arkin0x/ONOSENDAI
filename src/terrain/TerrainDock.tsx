@@ -31,7 +31,7 @@ import { PersonEllipse } from '../hud/ui/PersonEllipse'
 import { useTerrain } from '../store/useTerrain'
 import { useWalk } from '../store/useWalk'
 import { useCyberspace } from '../store/useCyberspace'
-import { pressView, useViewToggle } from '../store/viewToggle'
+import { pressViewInGo, useViewToggle } from '../store/viewToggle'
 import { useFollowView } from '../store/followView'
 import { useBuilder } from '../store/useBuilder'
 import { useScan } from '../store/useScan'
@@ -210,7 +210,7 @@ function DockView({ veil }: { veil: string }): JSX.Element {
         aria-label="VIEW is on. Press to go back to GO (V)"
         aria-keyshortcuts="V"
         {...noCallout}
-        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+        onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewInGo() }}
       >
         <Eye size={16} strokeWidth={2} aria-hidden />
         <span className="terraindock__word">VIEW</span>
@@ -229,7 +229,7 @@ function DockView({ veil }: { veil: string }): JSX.Element {
       aria-label="VIEW (V). In GO now"
       aria-keyshortcuts="V"
       {...noCallout}
-      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressView() }}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); pressViewInGo() }}
     >
       <PersonEllipse size={16} strokeWidth={2} aria-hidden />
       <span className="terraindock__word">GO</span>

@@ -93,14 +93,14 @@ export function openFreeView(): PadMode {
  * A gesture from behind you that lets go of you: a drag, two fingers, a zoom far out, an arrow, Q. `then` is what it goes
  * on to do in the free VIEW. Returns whether VIEW is free now.
  *
- * Never at the cost of a ride or a jump, which a stray drag must not end: carried or in the air, GO goes on, the camera
- * is turned about you meanwhile (lib/followLook.ts), and it lets go once you have landed (letGoLanded). What is pressed
- * on purpose (SCAN, a place, STOP) ends them as it always has.
+ * Never at the cost of a ride or a jump, which a stray gesture must not end: carried or in the air, GO goes on. A drag
+ * (`held`) turns the camera about you meanwhile (lib/followLook.ts) and lets go if it is still held as you land
+ * (letGoLanded); any other gesture does nothing there, and nothing is kept of it for later. What is pressed on purpose
+ * (SCAN, a place, STOP) ends them as it always has.
  */
-export function letGo(then: (() => void) | null = null): boolean {
+export function letGo(then: (() => void) | null = null, held = false): boolean {
   if (following() && aloft()) {
-    followLook.asked = true
-    if (then) followLook.then = then
+    if (held) followLook.asked = true
     return false
   }
   if (openFreeView() === 'terrain') return false
@@ -108,12 +108,16 @@ export function letGo(then: (() => void) | null = null): boolean {
   return true
 }
 
-/** Every frame (scene/Scene.tsx): the let-go that waited for you to land, once you have. Returns whether it let go. */
-export function letGoLanded(): boolean {
-  if (!followLook.asked || aloft()) return false
-  const then = followLook.then
+/**
+ * Every frame (scene/Scene.tsx): the drag that waited for you to land lets go once you have, while it is `held`. The
+ * finger lifted, or VIEW behind you gone meanwhile, and it is forgotten: nothing lets go later. Returns whether it let go.
+ */
+export function letGoLanded(held: boolean): boolean {
+  if (!followLook.asked) return false
+  if (!held || !following()) { clearFollowLook(); return false }
+  if (aloft()) return false
   clearFollowLook()
-  return following() && letGo(then)
+  return letGo()
 }
 
 /** Past the tour and outside /demo a free VIEW's mode button is RECALL, and RECALL is the way back behind you. */
@@ -184,6 +188,15 @@ export function pressView(): string {
   return cur
 }
 
+/**
+ * GO's mode button (terrain/TerrainDock.tsx DockView) and V in GO: VIEW behind you and back, mid-step too, since nothing
+ * of the walk ends. Never while something is lined up to place: PLACE or CANCEL ends that first.
+ */
+export function pressViewInGo(): void {
+  if ((useFollowView.getState().on || followOffered()) && useShards.getState().pending) return
+  pressView()
+}
+
 /** Whether VIEW again goes to MAIN from here: past the tour, or on a tour step that teaches TERRAIN (enterTerrainMode). */
 export function mainReachable(): boolean {
   return customModesApply() || terrainTaught()
@@ -251,9 +264,8 @@ export function viewKey(hotkey: (to: ModeId) => boolean): void {
   // there, and V did nothing, so GO could not be reached (owner, 2026-12-14). V goes back as from any VIEW: RETURN TO
   // AVATAR, MAIN.
   if (cur === 'hop' && lookOverHistory()) { returnToAvatar(); return }
-  // Behind you and back, mid-step too: nothing of the walk ends, so there is no rest to wait for (hotkeyMode's guards),
-  // only what is being placed, which is PLACE's or CANCEL's to end first.
-  if (cur === 'terrain' && (useFollowView.getState().on || followOffered())) { if (!useShards.getState().pending) pressView(); return }
+  // Behind you and back there is no rest to wait for (hotkeyMode's guards).
+  if (cur === 'terrain' && (useFollowView.getState().on || followOffered())) { pressViewInGo(); return }
   hotkey('view')
   if (cur === 'terrain' && currentPadMode() === 'view') notePadMode('terrain', 'view')
 }

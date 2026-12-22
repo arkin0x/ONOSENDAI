@@ -245,7 +245,9 @@ function store(owner: string, also?: (rec: BuilderRecord | undefined) => Builder
       }
       tx.oncomplete = () => {
         if (forgotten !== was) { resolve(null); return }
-        if (out) unstored.delete(owner)
+        // The key just made here is stored now, or another tab's is used in its place.
+        const made = unstored.get(owner)
+        if (made && (out?.keys.some((k) => k.pub === made) || (out && records.get(owner)?.current !== made))) unstored.delete(owner)
         if (out && also) { hold(owner, out); told(owner) }
         resolve(out)
       }

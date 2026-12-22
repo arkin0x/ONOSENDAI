@@ -94,7 +94,7 @@ describe('one chunk', () => {
 
   it('asked for plain, a lone block of them holds exactly the cells it stands for', () => {
     const m = new Map<string, number>()
-    for (let x = 3; x < 12; x++) for (let y = 5; y < 11; y++) for (let z = 2; z < 19; z++) m.set(`${x},${y},${z}`, HULL)
+    for (let x = 3; x < 12; x++) for (let y = 5; y < 11; y++) for (let z = -3; z < 14; z++) m.set(`${x},${y},${z}`, HULL)
     const [f] = chunksOf(m), p = buildCraft({ ...f, look: 'plain' }, see)
     if (!p || p === 'blocks') throw new Error('not drawn')
     expect(volume(p.solid)).toBeCloseTo(9 * 6 * 17, 3)

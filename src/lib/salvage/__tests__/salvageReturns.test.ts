@@ -69,7 +69,7 @@ async function openTab(me: string, at = HEAD) {
   const { useQuarry } = await import('../../../store/useQuarry')
   const { useBlueprints } = await import('../../../store/useBlueprints')
   const { strike } = await import('../../blueprint/smashRun')
-  const { writeEdits } = await import('../../terrain/chunkStore')
+  const { foldStored } = await import('../../terrain/chunkStore')
   const T = () => terrain.useTerrain.getState()
   const as = (pubkey: string): void => {
     useCyberspace.setState({ identity: { pubkey, npub: '' }, position: { ...at }, cursor: { ...at }, anchor: { ...at }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: false } as never)
@@ -102,7 +102,7 @@ async function openTab(me: string, at = HEAD) {
         const inside = p.every((v, a) => v >= 0 && v < size[a])
         put.push([c[0], c[1], c[2], inside ? id(p[0], p[1], p[2]) : 0])
       }
-      putBlocks(s, writeEdits, put)
+      putBlocks(s, foldStored, put)
       return [lo[0], lo[1], lo[2]] as [number, number, number]
     },
   }

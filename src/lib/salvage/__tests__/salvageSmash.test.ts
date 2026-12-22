@@ -37,7 +37,7 @@ import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '
 import { chunkKey, chunkOf } from '../../terrain/coords'
 import { EMPTY } from '../../terrain/blocks'
 import { DROPS_MOST, dropBlocks, salvagedCells } from '../../terrain/quarry'
-import { writeEdits } from '../../terrain/chunkStore'
+import { foldStored } from '../../terrain/chunkStore'
 import { putBlocks } from '../../../store/__tests__/fixtures/putBlocks'
 import { CELLS_NEEDED, fitName, madeName, salvageProgress, salvageState } from '../salvage'
 
@@ -75,7 +75,7 @@ function build(a: Arrangement): Array<[number, number, number]> {
     put.push([O[0] + x, O[1] + y, O[2] + z, id])
     out.push([O[0] + x, O[1] + y, O[2] + z])
   }
-  putBlocks(s, writeEdits, put)
+  putBlocks(s, foldStored, put)
   return out
 }
 

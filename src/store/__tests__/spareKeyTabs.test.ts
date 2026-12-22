@@ -1182,6 +1182,8 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
   it.each([['never arrived', false], ['arrived after all', true]] as const)('a move handed over without an answer, that %s, against one the relays have', async (_, arrived) => {
     // No Web Locks and no note that can be read: nothing stops the second.
     const { a, b, x, y, room } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
     relays.ok = false
     goLive(a)
     await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)

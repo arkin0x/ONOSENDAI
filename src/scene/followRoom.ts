@@ -1,9 +1,9 @@
 /**
  * followRoom.ts - how much room there is behind you, for VIEW's camera (scene/followCam.ts): the field's blocks, read
  * cell by cell along five rays (the middle of the picture and its corners, so no edge of it looks into a block), and the
- * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep), and the solid cores of gravity wells
- * (lib/gravityWell/wellField.ts). It only looks: no wall is built, moved or
- * waited for because a camera asked. Asked several times a frame, so the rays make nothing.
+ * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep). And how much there is to what holds you up:
+ * the blocks under your feet and the solid cores of gravity wells (lib/gravityWell/wellField.ts). It only looks: no wall
+ * is built, moved or waited for because a camera asked. Asked several times a frame, so the rays make nothing.
  */
 
 import { Matrix4, Vector3 } from 'three'
@@ -24,6 +24,9 @@ const CORNER = 0.22
  */
 const CORE_SOFT = 0.45
 
+/** How far under your eye the middle of a block is that you stand on, at least: the block your feet are in is nearer. */
+const UNDER = 0.75
+
 /** The integral of sqrt(r r - m m) over r, up to `r`. */
 function half(r: number, m: number): number {
   const s = Math.sqrt(Math.max(0, r * r - m * m))
@@ -35,6 +38,9 @@ const inverse = new Matrix4()
 const end = new Vector3()
 const o = new Vector3()
 const e = new Vector3()
+/** A point just under your feet and the way down, in the field's own cells. */
+const feet = new Vector3()
+const down = new Vector3()
 /** The sweep's start and way, cyberspace axes: written afresh for each ray, kept by nobody. */
 const sweepFrom: [number, number, number] = [0, 0, 0]
 const sweepWay: [number, number, number] = [0, 0, 0]
@@ -92,27 +98,46 @@ export class FollowRoom {
     return best
   }
 
+  private rays(from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3, solid: (i: number, j: number, k: number) => boolean): number {
+    let best = length
+    o.copy(from).applyMatrix4(inverse)
+    for (let n = 0; n < 5; n++) {
+      end.copy(from).addScaledVector(dir, length)
+      if (n > 0) end.addScaledVector(right, n & 1 ? CORNER : -CORNER).addScaledVector(up, n & 2 ? CORNER : -CORNER)
+      e.copy(end).applyMatrix4(inverse).sub(o)
+      best = Math.min(best, openLength(o.x - 0.5, o.y - 0.5, o.z - 0.5, e.x, e.y, e.z, best, solid))
+    }
+    return best
+  }
+
   /** How far from `from` along the unit `dir` is open, up to `length` (render cells, which are gibsons in GO). */
   readonly free = (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3): number => {
-    let best = length
-    if (this.blocks) {
-      o.copy(from).applyMatrix4(inverse)
-      for (let n = 0; n < 5; n++) {
-        end.copy(from).addScaledVector(dir, length)
-        if (n > 0) end.addScaledVector(right, n & 1 ? CORNER : -CORNER).addScaledVector(up, n & 2 ? CORNER : -CORNER)
-        e.copy(end).applyMatrix4(inverse).sub(o)
-        best = Math.min(best, openLength(o.x - 0.5, o.y - 0.5, o.z - 0.5, e.x, e.y, e.z, best, this.blocks))
-      }
-    }
+    let best = this.blocks ? this.rays(from, dir, length, right, up, this.blocks) : length
     if (this.axes && this.cursor && best > 0) {
       csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
-      if (this.coreCount > 0) {
-        csDirectionInto(sweepWay, this.axes, dir.x, dir.y, dir.z)
-        best = this.coreAhead(sweepFrom, sweepWay, best)
-      }
       csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
       const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s
+    }
+    return best
+  }
+
+  /** A block wholly under your feet, or under where they were before a jump: its middle that far down from your eye. */
+  private readonly under = (i: number, j: number, k: number): boolean =>
+    (i + 0.5 - feet.x) * down.x + (j + 0.5 - feet.y) * down.y + (k + 0.5 - feet.z) * down.z > 0 && this.blocks!(i, j, k)
+
+  /** The same for what holds you up alone (followCam.ts FollowFrame.ground). */
+  readonly ground = (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3, eye: Vector3, stand: Vector3, air: number): number => {
+    let best = length
+    if (this.blocks) {
+      feet.copy(eye).addScaledVector(stand, -UNDER - air).applyMatrix4(inverse)
+      down.copy(stand).negate().transformDirection(inverse)
+      best = this.rays(from, dir, length, right, up, this.under)
+    }
+    if (this.coreCount > 0 && this.axes) {
+      csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
+      csDirectionInto(sweepWay, this.axes, dir.x, dir.y, dir.z)
+      best = this.coreAhead(sweepFrom, sweepWay, best)
     }
     return best
   }

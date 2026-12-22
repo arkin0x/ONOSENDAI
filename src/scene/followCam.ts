@@ -10,11 +10,11 @@
  *   out from how fast you turn and go, not per frame, so 20 frames a second lag exactly as far as 60 do.
  * - **Never through what is behind you**: `free` says how far back is open, and the camera comes in at once and goes
  *   back out slowly.
- * - **On foot it stays third person** (owner, 2026-12-21): with less room behind you than just past your avatar it comes
- *   in closer and looks past you, over your head or a shoulder (`overYou`), and still where you look: looking up from the
- *   ground it slides in along the ground. With no room even for that, the near plane (`near`) comes out to just behind
- *   your back, so whatever stands between the camera and you is cut away, block and shard alike. `slidesIn` (a ship) goes
- *   to your eye instead, and comes back out when there is room.
+ * - **On foot it stays third person** (owner, 2026-12-21): never nearer than just past your avatar. With less room than
+ *   that, the near plane (`near`) comes out to just behind your back, so whatever stands between the camera and you is
+ *   cut away, block and shard alike. `slidesIn` (a ship) goes to your eye instead, and comes back out when there is room.
+ * - **Never in what holds you up**, on foot: the ground under you, a gravity well's core. Looking up, the camera slides in
+ *   along it, still looking where you look, and close up looks past you (`overGround`).
  *
  * Every number is lib/followSettings.ts's. Render space throughout; nothing is allocated in a frame.
  */
@@ -48,6 +48,11 @@ export interface FollowFrame {
   slidesIn: boolean
   /** How far from `from` along the unit `dir` is open, up to `length`. */
   free: (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3) => number
+  /** The same for what holds you up alone: gravity wells' cores, and the blocks under the feet of `eye` with `stand` for up, or
+   * that were before the jump that took you `air` over them. */
+  ground?: (from: Vector3, dir: Vector3, length: number, right: Vector3, up: Vector3, eye: Vector3, stand: Vector3, air: number) => number
+  /** You are in a jump or a fall. */
+  falling?: boolean
 }
 
 /** The share of a lag left after `dt`, and how much a steady move of `d` in that time adds to it: exact for any dt. */
@@ -88,10 +93,14 @@ export class FollowCam {
   private lookPitch = 0
   /** The last cast's rise over your eye (place), to stand there again without casting. */
   private rise = 0
-  /** How far past you it looks (overYou), in cells; how much of that is to your right, for want of room over you; and whether it cuts through. */
+  /** How far past you it looks, in cells, while the ground keeps it close (overGround); whether the ground has a say in it at
+   * all, and whether a wall in between is cut away. */
   private past = 0
-  private aside = 0
-  private cutting = false
+  private held = false
+  private cut = false
+  /** How high over where you last stood you are, in a jump: that is still your ground. */
+  private air = 0
+  private readonly airEye = new Vector3()
   private readonly lag = new Vector3()
   private readonly wasEye = new Vector3()
   private readonly wasRight = new Vector3()
@@ -141,8 +150,7 @@ export class FollowCam {
     this.started = false
     this.squeezed = false
     this.duck = 0
-    this.past = this.aside = 0
-    this.cutting = false
+    this.past = 0
     this.lookYaw = this.lookPitch = 0
     this.from = false
     this.distance = 0
@@ -162,52 +170,37 @@ export class FollowCam {
     const up = FOLLOW_RISE * (1 - duck)
     this.rise = room === room ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
     this.pivot.copy(this.eye).addScaledVector(f.up, this.rise).sub(this.lag)
-    return room === room ? room : f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
+    if (room === room) return room
+    const open = f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v)
+    // A ship goes into its seat by a well's core as by a wall; on foot overGround sees to it.
+    return (f.slidesIn && f.ground ? Math.min(open, f.ground(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v, this.eye, f.up, 0)) : open) - FOLLOW_ROOM
   }
 
   /**
-   * On foot with less than `nearest` behind you: the camera comes in along its arm, and the nearer it is the more it looks
-   * past you: over your head, as it sees it, and what a wall leaves no room for there, round a shoulder. It looks where you
-   * look all the while; only its place changes. Moves `pivot`, and returns how long the arm may be from there. With next
-   * to no room any way at all it is `cutting`.
+   * On foot, over what holds you up (`ground`): the camera is never in it. Its arm, `arm` cells by the rule for walls, is
+   * no longer than that leaves; and the nearer that brings it, the more it looks past you, over your head as it sees it.
+   * It looks where you look all the while: only its place changes. Walls and the rest do not stop it here, they are cut
+   * away as ever (`cut`). Moves `pivot`, and returns how long the arm is from there.
    */
-  private overYou(f: FollowFrame, room: number, nearest: number, want: number, first: boolean): number {
-    const arm = first || this.cutting ? room : Math.min(room, this.arm)
-    const share = clamp((nearest - arm) / (nearest - FOLLOW_OVER_AT), 0, 1)
-    const k = first ? 1 : 1 - Math.exp(-f.dt / FOLLOW_OVER_S)
+  private overGround(f: FollowFrame, ground: NonNullable<FollowFrame['ground']>, arm: number, nearest: number, want: number, first: boolean): number {
+    // Asked for all of `want`, as the arm was: the rays of a shorter one spread otherwise.
+    const room = ground(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v, this.eye, f.up, this.air) - FOLLOW_ROOM
+    this.held = false
+    if (room >= arm - 1e-6 && this.past === 0) return arm
+    const share = clamp((nearest - (first ? room : Math.min(room, this.arm))) / (nearest - FOLLOW_OVER_AT), 0, 1)
     const asked = share * Math.max(0, FOLLOW_OVER * f.body - this.rise * f.up.dot(this.v))
     // At once as it comes in, and eased as it goes back out.
-    this.past = asked >= this.past ? asked : this.past + (asked - this.past) * k
+    this.past = asked >= this.past || first ? asked : this.past + (asked - this.past) * (1 - Math.exp(-f.dt / FOLLOW_OVER_S))
     if (this.past < 1e-3) this.past = 0
-    const need = this.past
-    if (need === 0) { this.aside = 0; this.cutting = false; return room }
-    const over = clamp(f.free(this.pivot, this.v, need + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, need)
+    const over = clamp(ground(this.pivot, this.v, this.past + FOLLOW_ROOM, this.right, this.back, this.eye, f.up, this.air) - FOLLOW_ROOM, 0, this.past)
+    let wall = over > 0 && f.free(this.pivot, this.v, over, this.right, this.back) < over
     this.pivot.addScaledVector(this.v, over)
-    // The side it is on already, unless only the other has room.
-    let to = Math.sqrt(need * need - over * over)
-    if (to > 0.01) {
-      const side = this.aside < 0 ? -1 : 1
-      const here = this.sideways(f, side, to)
-      const there = here < to ? this.sideways(f, -side, to) : 0
-      to = there > here + FOLLOW_ROOM ? -side * there : side * here
-    } else to = 0
-    this.aside += (to - this.aside) * k
-    if (Math.abs(this.aside) < 1e-3) this.aside = 0
-    else {
-      const side = this.aside < 0 ? -1 : 1
-      this.aside = side * this.sideways(f, side, Math.abs(this.aside))
-      this.pivot.addScaledVector(this.right, this.aside)
-    }
-    // From over you the line may miss what stopped it, a ball's edge or a low wall: no farther back all at once for that.
-    const back = Math.min(f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM, Math.max(0, room) + need)
-    const off = this.fwd.copy(this.pivot).addScaledVector(this.back, clamp(back, 0, want)).distanceTo(this.eye)
-    this.cutting = off < f.body * (this.cutting ? 0.8 : 0.5)
+    // From over you the line may miss what stopped it, a ball's edge: no farther back all at once for that.
+    const back = clamp(ground(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v, this.eye, f.up, this.air) - FOLLOW_ROOM, 0, Math.min(arm, Math.max(0, room) + over))
+    wall ||= f.free(this.pivot, this.back, back, this.right, this.v) < back - 1e-6
+    this.held = true
+    this.cut = wall
     return back
-  }
-
-  /** How much of `to` cells is open to your right (`side` 1) or left (-1) of the pivot. */
-  private sideways(f: FollowFrame, side: number, to: number): number {
-    return clamp(f.free(this.pivot, this.fwd.copy(this.right).multiplyScalar(side), to + FOLLOW_ROOM, this.back, this.v) - FOLLOW_ROOM, 0, to)
   }
 
   /** A drag that waits for you to land turns the camera about you, up and down no further than straight; done, it swings back behind you. */
@@ -228,6 +221,10 @@ export class FollowCam {
   /** Last thing in the rig's frame. The camera is your eye's; it leaves behind you. */
   apply(camera: Camera, f: FollowFrame): void {
     this.near = CAMERA_NEAR
+    // Kept with VIEW closed as well: it may be opened in the middle of a jump.
+    if (!f.falling) this.air = 0
+    else if (f.shift) this.air = Math.max(0, this.air + this.v.copy(camera.position).sub(this.airEye).dot(f.up) - (f.shift[0] * f.up.x + f.shift[1] * f.up.y + f.shift[2] * f.up.z))
+    this.airEye.copy(camera.position)
     if (!f.on && this.open === 0 && !this.from) { if (this.started) this.reset(); return }
     this.eye.copy(camera.position)
     this.keptQuat.copy(camera.quaternion)
@@ -270,20 +267,14 @@ export class FollowCam {
     if (this.duck < 0.002) this.duck = 0; else if (this.duck > 0.998) this.duck = 1
     // Asked already at this height: stood there, not asked again.
     room = this.duck === 0 ? this.place(f, lookPitch, 0, want, rise, high) : this.duck === 1 && flat === flat ? this.place(f, lookPitch, 1, want, 0, flat) : this.place(f, lookPitch, this.duck, want)
-    let cut = false
-    if (!f.slidesIn) {
-      const straight = room, straightRise = this.rise
-      room = this.overYou(f, room, nearest, want, first)
-      cut = this.cutting
-      if (cut) room = this.place(f, lookPitch, this.duck, want, straightRise, straight)
-    }
     let goal = Math.min(want, room)
     const tight = goal < nearest
     if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
     else { this.squeezed = false; if (tight) goal = nearest }
     goal = Math.max(goal, 0)
-    // Over you there is a way past you: as near as it takes, through nothing.
-    if (tight && !f.slidesIn && !cut) goal = Math.max(0, room)
+    this.cut = tight && !f.slidesIn
+    this.held = false
+    if (!f.slidesIn && f.ground) goal = this.overGround(f, f.ground, goal, nearest, want, first)
     // In at once, out slowly.
     this.arm = first || goal < this.arm ? goal : this.arm + (goal - this.arm) * (1 - Math.exp(-f.dt / FOLLOW_OUT_S))
 
@@ -312,10 +303,13 @@ export class FollowCam {
     } else {
       camera.position.copy(this.eye).lerp(this.pivot, s)
       camera.quaternion.copy(this.keptQuat).slerp(this.q, s)
-      if (!f.slidesIn && !cut && this.arm < nearest) this.distance = camera.position.distanceTo(this.eye)
+      if (this.held) this.distance = camera.position.distanceTo(this.eye)
     }
     // No room even for the nearest: what stands between it and your back is not drawn.
-    if (cut) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
+    if (this.cut) {
+      const ahead = this.held ? this.v.copy(this.eye).sub(camera.position).dot(this.fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)) : this.distance
+      this.near = Math.max(CAMERA_NEAR, ahead - f.body - 0.1)
+    }
     camera.updateMatrixWorld()
   }
 }

@@ -1,7 +1,7 @@
 /**
  * view-on-well-shots.mjs - VIEW behind you where there is little room for it (src/scene/followCam.ts and followRoom.ts),
  * looking level, up and nearly straight up: on a gravity well's core (STANDS top, side, under), on flat ground (flat) and
- * with a wall at your back (wall). As v2 had it ("before": the same page with the cores and coming in over you taken out)
+ * with a wall at your back (wall). As v2 had it ("before": the same page with the rule for what holds you up taken out)
  * and as it is, at 390 and 1440 wide. It prints how far the camera is over the surface, in gibsons, and how far the
  * picture's middle is from your look.
  *
@@ -40,8 +40,7 @@ async function open(W, when) {
       if (body === text) { bad++; console.log('could not take out', String(from)) }
       await route.fulfill({ response: r, body })
     })
-    await was(/scene\/followRoom\.ts/, 'if (this.coreCount > 0)', 'if (false)')
-    await was(/scene\/followCam\.ts/, /room = this\.overYou\([^)]*\)/, 'this.cutting = Math.min(want, room) < nearest')
+    await was(/scene\/followCam\.ts/, 'if (!f.slidesIn && f.ground)', 'if (false)')
   }
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])

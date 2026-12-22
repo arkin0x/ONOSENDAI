@@ -1787,6 +1787,8 @@ export function Rig(): JSX.Element {
         zoom: followZoom.value,
         slidesIn: false,
         free: room.free,
+        ground: room.ground,
+        falling: useWalk.getState().falling,
       })
       if (followCam.applied && followUp.y > 0.999) {
         b.valid = true

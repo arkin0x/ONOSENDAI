@@ -62,11 +62,11 @@ export const FOLLOW_STICK = { turns: true }
 export const FOLLOW_STEER_DEG_S = 150
 
 /**
- * Closer than FOLLOW_NEAREST for want of room, on foot, the camera looks past you, not through you (scene/followCam.ts
- * overYou): with FOLLOW_OVER_AT cells left behind you the middle of the picture is FOLLOW_OVER times your avatar's reach
- * from its middle, and in between a share of that.
+ * Closer than FOLLOW_NEAREST, where what holds you up keeps it so (looking up from the ground or a well's core), the camera
+ * looks past you, not through you (scene/followCam.ts overGround): with FOLLOW_OVER_AT cells left behind you the middle of
+ * the picture is FOLLOW_OVER times your avatar's reach from its middle, and in between a share of that.
  */
 export const FOLLOW_OVER = 1.2
 export const FOLLOW_OVER_AT = 1
-/** How long it takes to go round a shoulder where a wall leaves no room over you, and to go back behind you after, in seconds. */
+/** How long it takes to go back behind you from there, in seconds. */
 export const FOLLOW_OVER_S = 0.12

@@ -26,7 +26,7 @@ try {
   // As it was: the marker's fade stood down with the eye on the avatar, as the lines' does.
   if (when === 'before') await page.route(/scene\/SpawnMarker\.tsx/, async (route) => {
     const r = await route.fetch(); const was = await r.text()
-    const swaps = [['patchNearFade(shader, fade)', 'patchNearFade(shader, fade, lineFade.on)'], ['markerFadeFrom(lineFade.on.value < 0.5)', 'markerFadeFrom(false)'], ['const near = camera', 'const near = lineFade.on.value > 0.5 && camera']]
+    const swaps = [['patchNearFade(shader, fade)', 'patchNearFade(shader, fade, lineFade.on)'], ['lineFade.on.value < 0.5 ? 1 : 0', '0'], ['const near = camera', 'const near = lineFade.on.value > 0.5 && camera']]
     let old = was
     for (const [a, b] of swaps) { if (!old.includes(a)) { console.log('as it was: not found', a); bad++ } old = old.split(a).join(b) }
     await route.fulfill({ response: r, body: old })
@@ -88,6 +88,13 @@ try {
   console.log(W, when, 'GO opened', opened, 'at', JSON.stringify(spawn))
   const inside = await shot('1-at-spawn')
   if (inside.mode !== 'terrain') { bad++; console.log('not in GO') }
+  // The same place, looking down, behind and up.
+  const look = (yaw, pitch) => page.evaluate(async ([yaw, pitch]) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = yaw; ti.pitch = pitch }, [yaw, pitch])
+  for (const [name, yaw, pitch] of [['down', 0, -0.9], ['behind', Math.PI, -0.25], ['behind-down', Math.PI, -0.9], ['up', 0, 0.9]]) {
+    await look(yaw, pitch); await page.waitForTimeout(1200)
+    await shot(`1-at-spawn-${name}`)
+  }
+  await look(0, -0.25); await page.waitForTimeout(800)
   // Step back from it the way that leaves it straight ahead.
   let back = [0, 0, -1], best = -2
   for (const d of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {

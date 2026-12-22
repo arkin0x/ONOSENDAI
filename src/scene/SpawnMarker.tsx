@@ -26,7 +26,7 @@ import { Vector2, Vector3, type Group, type Material, type Mesh, type MeshStanda
 import { GRID_RADIUS, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { WorldLabel } from './WorldLabel'
-import { MARKER_FADE_FROM_RADII, MARKER_FADE_TO_RADII, MARKER_REACH_RADII, easeMarkerFrom, lineFade, markerFadeFrom, patchNearFade, type NearFadeRange } from './nearFade'
+import { MARKER_FADE_FROM_RADII, MARKER_FADE_TO_RADII, MARKER_REACH_RADII, easeMarkerEye, lineFade, markerFade, patchNearFade, type NearFadeRange } from './nearFade'
 import { useDrawReach } from './buildZoom'
 
 const MODEL = '/spawn.glb'
@@ -147,9 +147,9 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
   // A model unit, the rings' radius, is at.scale render cells. Set in the
   // commit, so no frame draws the old zoom's range (an empty one is undefined in GLSL).
   const scale = at?.scale ?? SCALE
-  // Where the ramp starts now, in ring radii: it moves between the two starts over a moment when the eye goes onto the avatar or off it.
-  const from = useRef(markerFadeFrom(lineFade.on.value < 0.5))
-  useLayoutEffect(() => { fade.value.set(from.current * scale, MARKER_FADE_TO_RADII * scale) }, [fade, scale])
+  // How far the ramp is toward the one for an eye on the avatar, 0 to 1: it moves over a moment when the eye goes onto the avatar or off it.
+  const eye = useRef(lineFade.on.value < 0.5 ? 1 : 0)
+  useLayoutEffect(() => { const [from, to] = markerFade(eye.current); fade.value.set(from * scale, to * scale) }, [fade, scale])
   // See-through only while the camera is near enough for the fade to show,
   // so from anywhere else it is drawn exactly as before, opaque, in its turn.
   const group = useRef<Group>(null)
@@ -157,10 +157,11 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
   useFrame(({ camera }, dt) => {
     const g = group.current
     if (!g) return
-    const want = markerFadeFrom(lineFade.on.value < 0.5)
-    if (from.current !== want) {
-      from.current = easeMarkerFrom(from.current, want, dt)
-      fade.value.x = from.current * scale
+    const want = lineFade.on.value < 0.5 ? 1 : 0
+    if (eye.current !== want) {
+      eye.current = easeMarkerEye(eye.current, want, dt)
+      const [from, to] = markerFade(eye.current)
+      fade.value.set(from * scale, to * scale)
     }
     g.getWorldPosition(centre)
     // Within the ramp's end of the nearest its shells can be (they reach MARKER_REACH_RADII from the centre).

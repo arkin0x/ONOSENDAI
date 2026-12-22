@@ -4,7 +4,7 @@
  * in the air and against a wall, and a town of ten gateways with what it costs. LOCAL, a throwaway key; every socket is
  * answered here and every other host blocked, so nothing reaches a relay.
  *
- *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls,speed, IDS=64,69, SLOW=4 the phone size on a processor slowed that much, KEY=a the same throwaway key and so the same place every run)
+ *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand,hall,alone,walls,farline,dusk,speed,probe, IDS=64,69, SLOW=4 the phone size on a processor slowed that much, KEY=a the same throwaway key and so the same place every run)
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -86,7 +86,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   /** The scene alone, or with the app's own panels and buttons over it (`hud`). */
   const shot = async (name, hud = false) => {
-    await page.evaluate((hud) => { let e = document.getElementById('look-bare'); if (!e) { e = document.createElement('style'); e.id = 'look-bare'; document.head.append(e) } e.textContent = hud ? '' : 'body * { visibility: hidden !important } canvas { visibility: visible !important }' }, hud)
+    await page.evaluate((hud) => { let e = document.getElementById('look-bare'); if (!e) { e = document.createElement('style'); e.id = 'look-bare'; document.head.append(e) } window.__scene.__r3f.root.getState().gl.domElement.setAttribute('data-look-scene', ''); e.textContent = hud ? '' : 'body * { visibility: hidden !important } canvas[data-look-scene] { visibility: visible !important }' }, hud)
     await page.waitForTimeout(300)
     await page.screenshot({ path: `${OUT}/${TAG}-${name}-${s}.png` }); console.log(`${s} ${name}`)
   }
@@ -156,7 +156,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   }
   if (does('alone')) for (const id of IDS) {
     // One alone from near, and beside it a row of four.
-    await stand(cells((box) => { box(1, 1, 0, 1, 1, 0, id); box(-1, 1, -3, 2, 1, -3, id); if (id === 70) { box(4, 1, 0, 4, 1, 0, 42); box(4, 2, 0, 4, 2, 0, id) } }), { far: 5, down: 2, side: 1, pitch: -0.42 }); await page.waitForTimeout(6000); await shot(`alone-${NAMES[id]}`)
+    await stand(cells((box) => { box(1, 1, 0, 1, 1, 0, id); box(-1, 1, -3, 2, 1, -3, id); if (id === 70) { box(3, 0, 0, 3, 0, 0, 42); box(3, 1, 0, 3, 1, 0, id); box(-1, 0, 0, -1, 0, 0, 43); box(-1, 1, 0, -1, 1, 0, id) } }), { far: 5, down: 2, side: 1, pitch: -0.42 }); await page.waitForTimeout(6000); await shot(`alone-${NAMES[id]}`)
   }
   if (does('walls')) for (const id of IDS) {
     await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(9000); await shot(`wall32-${NAMES[id]}`)
@@ -177,7 +177,32 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await line('64-coils', coils, { far: 26, down: 14 }, coils.map(([x, y, z, v]) => [x + 8, 0, z + 9, v]))
     await shot('speed-coils')
   }
-  if (does('dusk')) for (const far of [4, 12, 30, 60]) {
+  if (only?.includes('probe')) for (const id of IDS) {
+    // What stands at a few places of the wall's picture: the nearest thing a line from the eye meets there, and how far off.
+    await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(12000); await shot(`probe-${NAMES[id]}`)
+    console.log(s, 'probe canvases', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('canvas')].map((c) => { const r = c.getBoundingClientRect(), names = []; for (let v = c.parentElement; v && names.length < 4; v = v.parentElement) names.push(`${v.tagName.toLowerCase()}.${String(v.className).slice(0, 40)}`); return { box: [r.x, r.y, r.width, r.height].map(Math.round), scene: c === window.__scene.__r3f.root.getState().gl.domElement, shown: getComputedStyle(c).visibility, in: names.join(' < ') } }))))
+    console.log(s, 'probe', NAMES[id], JSON.stringify(await page.evaluate(() => {
+      const st = window.__scene.__r3f.root.getState(), out = []
+      for (const [x, y] of [[-0.257, -0.656], [-0.2, -0.5], [-0.62, -0.9], [0.3, 0.2], [0, 0]]) {
+        st.raycaster.setFromCamera({ x, y }, st.camera)
+        const hits = st.raycaster.intersectObjects(st.scene.children, true).filter((h) => { if (!h.object.isMesh) return false; let v = h.object; while (v && v.visible) v = v.parent; return !v }).slice(0, 4)
+        out.push({ at: [x, y], hits: hits.map((h) => { const names = []; for (let v = h.object; v; v = v.parent) names.push(v.name || v.type); return { far: Math.round(h.distance * 100) / 100, type: h.object.type, chain: names.slice(0, 5).join('<'), data: Object.keys(h.object.userData ?? {}).join(','), material: h.object.material?.type, see: h.object.material?.transparent, depth: h.object.material?.depthTest, opacity: h.object.material?.uniforms?.opacity?.value ?? h.object.material?.opacity, size: (() => { h.object.geometry.computeBoundingBox(); const b = h.object.geometry.boundingBox; return [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].map((v) => Math.round(v * 100) / 100) })(), tris: h.object.geometry?.index ? h.object.geometry.index.count / 3 : null, order: h.object.renderOrder } }) })
+      }
+      return out
+    })))
+  }
+  if (does('farline')) {
+    // Past the far line Thrusters, Lens panes and loose Coils are drawn simpler. The same pieces just inside it, just outside it, the moment the line is crossed, and back inside: the corners drawn say which look each picture shows.
+    const scene = cells((box) => { box(-7, 1, 0, -4, 1, 0, 69); box(-7, 2, 0, -6, 3, 0, 69); box(-1, 1, 0, 2, 3, 0, 70); box(-1, 1, -1, 2, 3, -1, 42); box(5, 1, 0, 5, 1, 0, 68); box(7, 1, 0, 7, 1, 0, 68); box(9, 1, 0, 10, 2, 0, 68) })
+    const at = (far) => ({ far, down: 4, pitch: -0.06 })
+    // Out past the line step by step and back again; at each step once the moment it is reached and once settled.
+    let n = 0
+    for (const far of [37, 46, 52, 58, 64, 58, 52, 46, 37]) {
+      await stand(scene, at(far)); await page.waitForTimeout(400); n++; await shot(`farline-${n}a-at-${far}-arriving`)
+      await page.waitForTimeout(9000); await shot(`farline-${n}b-at-${far}`); console.log(s, 'farline', far, JSON.stringify(await costs()))
+    }
+  }
+  if (does('dusk')) for (const far of [6, 12, 24, 36]) {
     // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.
     await stand(cells((box) => { box(0, 1, 0, 0, 1, 0, 66); box(3, 1, 0, 3, 1, 0, 66) }), { far, down: 2 + Math.round(far / 6), side: 1, pitch: -0.3 }); await page.waitForTimeout(5000); await shot(`dusk-${far}`)
   }

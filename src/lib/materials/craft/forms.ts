@@ -83,7 +83,23 @@ function stamp(key: string, k: Kit, f: Frame, make: (k: Kit, f: Frame) => void):
 // ---- Coil alone: a spool. The frame's y is its axis, the cell from 0 to 1. ----
 
 /** Two sleeves of winding between two flanges, round a core that shows lit in the gap between them and at its tip. */
-export function coilSpool(k: Kit, f: Frame, tc: V, emit: number, u0: number): void { stamp(`coil ${tc} ${emit} ${u0}`, k, f, (kk, g) => spool(kk, g, tc, emit, u0)) }
+export function coilSpool(k: Kit, f: Frame, tc: V, emit: number, u0: number, fine = true): void { stamp(`coil ${tc} ${emit} ${u0} ${fine}`, k, f, (kk, g) => (fine ? spool : spoolFar)(kk, g, tc, emit, u0)) }
+/** The same spool for far away: the same outline and the same bands of winding, core and flange, without the flanges' bevels and the core's collar. */
+function spoolFar(k: Kit, f: Frame, tc: V, emit: number, u0: number): void {
+  const N = 10, Rw = 0.3, Rf = 0.41, Rc = 0.13
+  const wind: Mat = { c: mul(STEEL.c, 0.72), rough: 0.16, mode: WINDING }, dark = shine(0.4, 0.1), lit = light(tc, emit)
+  const ring = (y: number, r: number): V[] => pts(f, round(y, r, N, 0))
+  const sleeve = (ya: number, yb: number): void => {
+    const A = ring(ya, Rw), B = ring(yb, Rw)
+    for (let i = 0; i < N; i++) k.quad(A[i], A[(i + 1) % N], B[(i + 1) % N], B[i], wind, [[(ya + u0) * 0.5, i / N], [(ya + u0) * 0.5, (i + 1) / N], [(yb + u0) * 0.5, (i + 1) / N], [(yb + u0) * 0.5, i / N]])
+  }
+  k.loft([ring(0.015, Rf), ring(0.095, Rf), ring(0.095, Rw)], (r) => (r ? shine(0.45, 0.12) : RIM))
+  sleeve(0.095, 0.44)
+  k.loft([ring(0.44, Rw), ring(0.455, Rc), ring(0.545, Rc), ring(0.56, Rw)], (r) => (r === 1 ? lit : dark))
+  sleeve(0.56, 0.905)
+  k.loft([ring(0.905, Rw), ring(0.905, Rf), ring(0.985, Rf), ring(0.985, Rc)], (r) => (r === 1 ? RIM : shine(0.5, 0.08)))
+  k.fan(ring(0.998, Rc), lit)
+}
 function spool(k: Kit, f: Frame, tc: V, emit: number, u0: number): void {
   const N = 10, Rw = 0.3, Rf = 0.41, Rc = 0.13
   const wind: Mat = { c: mul(STEEL.c, 0.72), rough: 0.16, mode: WINDING }, dark = shine(0.4, 0.1), lit = light(tc, emit)
@@ -133,7 +149,17 @@ function ingot(k: Kit, f: Frame, seed: number): void {
 export const Y1 = 0.04, SKIRT_HOLE = 0.27
 
 /** One four-sided skirt out of the housing: straight where it leaves the plate, then flaring to a thin wide lip; the throat deep inside. */
-export function thrusterSkirt(k: Kit, f: Frame): void { stamp('skirt', k, f, (kk, g) => skirt(kk, g)) }
+export function thrusterSkirt(k: Kit, f: Frame, fine = true): void { stamp(fine ? 'skirt' : 'skirt far', k, f, (kk, g) => (fine ? skirt : skirtFar)(kk, g)) }
+/** The same skirt for far away: its outer shell and lip as they are, and across its mouth one flat face of the glow that is seen inside, brightest in the middle. */
+function skirtFar(k: Kit, f: Frame): void {
+  const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
+  const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t
+  const band: Mat = { ...STEEL, c: mul(STEEL.c, 0.6), rough: 0.2 }
+  shell(k, f, [0, 0.3, 0.36, 0.64, 0.7, 1].map((t) => square(Y(t), Rr(t), S(t))), (s) => (s === 1 || s === 3 ? band : shine(0.34, 0.04)))
+  const y = yT - 0.004
+  k.loft([pts(f, square(yT, r1, 0)), pts(f, square(yT, r1 - wall, 0)), pts(f, square(y, 0.36, 0)), pts(f, square(y, 0.2, 0)), pts(f, square(y, 0.09, 0))], (r) => (r === 0 ? RIM : r === 1 ? shine(0.25, 0.25) : hot([0.05, 0.3][r - 2])))
+  k.fan(pts(f, square(y, 0.09, 0)), hot(1.3, 0.6))
+}
 function skirt(k: Kit, f: Frame): void {
   const yT = 0.48, r0 = SKIRT_HOLE, r1 = 0.487, pw = 1.9, wall = 0.013
   const Rr = (t: number): number => r0 + (r1 - r0) * Math.pow(t, pw), S = (t: number): number => ((r1 - r0) * pw * Math.pow(Math.max(t, 1e-4), pw - 1)) / (yT - Y1), Y = (t: number): number => Y1 + (yT - Y1) * t

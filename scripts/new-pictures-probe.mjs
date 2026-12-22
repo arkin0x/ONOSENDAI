@@ -22,6 +22,12 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const ctx = await browser.newContext(WIDE ? { viewport: { width: 1440, height: 900 } } : { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
 await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
+// The materials on for everyone, as the live app will have them (the preview's switch hands them all out at once).
+if (EIGHT) await ctx.route('**/src/lib/materials/released.ts*', async (route) => {
+  const res = await route.fetch(), body = await res.text(), on = body.replace(/(MATERIALS_RELEASED\s*=\s*)false/, '$1true')
+  if (!/MATERIALS_RELEASED\s*=\s*true/.test(on)) { console.log('the materials could not be switched on'); process.exit(1) }
+  await route.fulfill({ response: res, body: on })
+})
 const page = await ctx.newPage()
 page.setDefaultTimeout(120_000)
 page.on('pageerror', (e) => console.log(`page error: ${e.message}`))
@@ -35,7 +41,7 @@ await page.addInitScript(([pk, ns]) => {
   HTMLCanvasElement.prototype.toBlob = function (cb, ...a) { const t = performance.now(), row = { at: t, how: 'toBlob', px: this.width, held: 0 }; window.__reads.push(row); toBlob.call(this, (b) => { row.came = performance.now() - t; cb(b) }, ...a); row.held = performance.now() - t }
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push({ at: e.startTime, ms: e.duration }) }).observe({ entryTypes: ['longtask'] }) } catch { /* none */ }
 }, [pk, ns])
-await page.goto(EIGHT ? `${URL}?materials=1` : URL)
+await page.goto(URL)
 await page.waitForTimeout(9000)
 await page.evaluate(async () => {
   const tu = (await import('/src/store/useTutorial.ts')).useTutorial
@@ -67,8 +73,8 @@ const clock = () => page.evaluate(() => performance.now())
 const quiet = await clock()
 await page.waitForTimeout(6000)
 
-const traced = []
-cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' && e.dur > 20_000) traced.push(e) })
+const traced = [], mains = new Set()
+cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' && e.dur > 20_000) traced.push(e); else if (e.name === 'thread_name' && e.args?.name === 'CrRendererMain') mains.add(`${e.pid}:${e.tid}`) })
 await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'blink', 'cc', 'gpu', 'toplevel', 'v8', 'viz'] } })
 await cdp.send('Profiler.start')
 const start = await page.evaluate(async (eight) => {
@@ -113,7 +119,7 @@ const within = (from, to) => {
     for (const w of seen) total.set(w, (total.get(w) ?? 0) + d)
   })
   const browserWork = new Map()
-  for (const e of traced) { const at = (e.ts - nav) / 1000, ms = e.dur / 1000; if (at < to && at + ms > from && ms <= to - from + 5) browserWork.set(e.name, Math.max(browserWork.get(e.name) ?? 0, ms)) }
+  for (const e of traced.filter((e) => mains.has(`${e.pid}:${e.tid}`))) { const at = (e.ts - nav) / 1000, ms = e.dur / 1000; if (at < to && at + ms > from && ms <= to - from + 5) browserWork.set(e.name, Math.max(browserWork.get(e.name) ?? 0, ms)) }
   const top = (m, n) => [...m].filter(([, ms]) => ms > 20).sort((x, y) => y[1] - x[1]).slice(0, n).map(([w, ms]) => `${w} ${Math.round(ms)}`).join(', ')
   return `script: ${top(total, 7) || 'none'}\n      browser: ${top(browserWork, 8) || 'none'}`
 }

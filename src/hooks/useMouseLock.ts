@@ -50,6 +50,7 @@ import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import { pointerEscapeOpen } from './useEscape'
 import { walkLookBy } from '../lib/walkLook'
+import { followLook } from '../lib/followLook'
 import { guardLookMove, mouseLookGuard, noteLookFrame, resetLookSpikeGuard } from '../lib/lookSpike'
 import { SCENE_CANVAS } from '../scene/sceneCanvas'
 import { fingerInput, onFingerInputChange } from './useFingerInput'
@@ -522,6 +523,8 @@ function install(): () => void {
     const e = ev as PointerEvent
     if (e.pointerType && e.pointerType !== 'mouse') return
     if (!mouseLocked() || virtualCursorOn() || virtualEventSending() || cardOpen()) return
+    // A drag looking round yourself in VIEW mid-ride or mid-jump turns the camera about you, never you (lib/followLook.ts).
+    if (followLook.asked && e.buttons !== 0) return
     // A lone impossible jump (Chromium on Windows) is held, not turned (lib/lookSpike.ts).
     const [dx, dy] = guardLookMove(spikes, e.movementX ?? 0, e.movementY ?? 0, e.timeStamp)
     if (dx !== 0 || dy !== 0) walkLookBy(dx, dy)

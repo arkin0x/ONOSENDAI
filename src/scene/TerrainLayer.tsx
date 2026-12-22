@@ -57,6 +57,8 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
+import { toolsRest } from '../store/followView'
+import { eyePoint } from './followCam'
 import { CURSOR_REACH, stampOf, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -144,6 +146,8 @@ const lookInverse = new Matrix4()
 const lookAt = new Vector3()
 /** The camera in the field's frame (cs offsets), each frame: seams inside the rock are folded away only while it is near enough (terrain/terrainMaterial.ts seamCut). */
 const eyeAtV = new Vector3()
+/** Your own eye in cs offsets, not the camera behind you (scene/followCam.ts): what crafted pieces are near is judged from it. */
+const craftEyeV = new Vector3()
 
 /**
  * The look centre's gibson's centre in cs offsets (terrain/lookCentre.ts), or
@@ -500,13 +504,15 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     r.lampReach = headlampUniforms.uHeadlamp.value > 0.5 ? headlampUniforms.uHeadlampReach.value : null
     made.setReach(r)
     if (moved) for (const [slot, ms] of meshes.current) showChunk(slot, ms)
+    craftEyeV.copy(eyePoint(state.camera)).applyMatrix4(lookInverse)
+    const craftEye: [number, number, number] | null = Number.isFinite(craftEyeV.x + craftEyeV.y + craftEyeV.z) ? [craftEyeV.x, craftEyeV.y, craftEyeV.z] : null
     // Each chunk's crafted pieces as the eye's place and the whole view's limit have them: one to be drawn another way is meshed again.
     if (crafts.current.size) {
       craftStruggles(dt)
-      const eyeCellNow = r.eyeAt ? `${Math.floor(r.eyeAt[0] / 2)},${Math.floor(r.eyeAt[1] / 2)},${Math.floor(r.eyeAt[2] / 2)}|${s.version}|${crafts.current.size}` : ''
-      if (r.eyeAt && eyeCellNow !== craftSeen.current) {
+      const eyeCellNow = craftEye ? `${Math.floor(craftEye[0] / 2)},${Math.floor(craftEye[1] / 2)},${Math.floor(craftEye[2] / 2)}|${s.version}|${crafts.current.size}` : ''
+      if (craftEye && eyeCellNow !== craftSeen.current) {
         craftSeen.current = eyeCellNow
-        for (const [slot, c] of crafts.current) if (s.world.chunks.get(slot.off.join(',')) === slot) c.away = chunkNear(slot.off, r.eyeAt); else crafts.current.delete(slot)
+        for (const [slot, c] of crafts.current) if (s.world.chunks.get(slot.off.join(',')) === slot) c.away = chunkNear(slot.off, craftEye); else crafts.current.delete(slot)
         for (const [slot, look] of craftLooks(crafts.current)) if (look !== crafts.current.get(slot)!.look && !slot.dirty) { slot.dirty = true; seen.current = -1 }
       }
     }
@@ -526,7 +532,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     ask.version = s.version
     ask.glow = st.active ? heldLightSource(st.inventory) : null
     ask.shading = shading
-    ask.eye = eyeCell(state.camera.position, heldField.current, heldEye.current)
+    // Round your eye, not round the camera behind you (scene/followCam.ts).
+    ask.eye = eyeCell(eyePoint(state.camera), heldField.current, heldEye.current)
     held.frame(ask)
     const now = performance.now()
     const holdOver = holdUntil.current !== null && now >= holdUntil.current
@@ -546,7 +553,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       let craft: CraftField | undefined
       if (slot.crafted) {
         const field = craftFieldOf(s.world, slot), had = crafts.current.get(slot)
-        crafts.current.set(slot, { ...askOf(field, (seeThrough ??= clearTable())), away: r.eyeAt ? chunkNear(slot.off, r.eyeAt) : 0, look: had?.look ?? null })
+        crafts.current.set(slot, { ...askOf(field, (seeThrough ??= clearTable())), away: craftEye ? chunkNear(slot.off, craftEye) : 0, look: had?.look ?? null })
         const look = craftLooks(crafts.current).get(slot)!
         crafts.current.get(slot)!.look = look
         craftSeen.current = ''
@@ -937,7 +944,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const cs = useCyberspace.getState()
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
-    const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
+    // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
+    const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || toolsRest()
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
     if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
@@ -1098,9 +1106,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   )
 }
 
-/** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */
+/** A tap on the blocks means something while TERRAIN is on (it mines; not from behind you in VIEW, where a tap on you is yours), or while a press is TERRAIN's alone. */
 function terrainClaims(): boolean {
-  return swallowed() || useTerrain.getState().active
+  return swallowed() || (useTerrain.getState().active && !toolsRest())
 }
 
 /** A press TERRAIN took for its own, or one that freed or took the captured mouse in WALK (hooks/useMouseLock.ts): nothing in the scene hears it. */

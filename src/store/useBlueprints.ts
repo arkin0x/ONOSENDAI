@@ -37,7 +37,7 @@ import {
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
 import { holdName, letGoOf } from '../lib/claimRow'
-import { prizeGiven } from './inventorySync'
+import { inventoryReread, prizeNoted } from './inventorySync'
 import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
@@ -195,6 +195,9 @@ async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<void> {
 
 /** Prizes known to be in this device's storage, where another tab may show them too. */
 const stored = new Set<string>()
+/** Whether a prize that goes into TERRAIN's inventory is noted there as given (inventorySync.ts); a shard goes to ITEMS, which holds one of it however often it is given. */
+const notedOf = (t: ToyRow): ReturnType<typeof prizeNoted> => (t.prize.type === 'sno' ? 'no' : prizeNoted(t.owner, t.rowKey))
+
 const toyLock = (rowKey: string): string => `onosendai:prize:${rowKey}`
 
 /**
@@ -202,18 +205,18 @@ const toyLock = (rowKey: string): string => `onosendai:prize:${rowKey}`
  * that died: given already when the inventory says so (its row goes), and otherwise shown again after a minute, by the
  * one tab that gets its mark. `again` is when (ms from now) to look again, null for never.
  */
-async function waitingToys(d: IDBDatabase, who: string, rows: ToyRow[], here: ReadonlyArray<ToyRow>): Promise<{ toys: ToyRow[]; again: number | null }> {
+async function waitingToys(d: IDBDatabase, rows: ToyRow[], here: ReadonlyArray<ToyRow>): Promise<{ toys: ToyRow[]; again: number | null }> {
   const toys: ToyRow[] = []
   let again: number | null = null
   for (const t of rows) {
     // This tab's own: on its way to the bag, or shown already.
     if (giving.has(t.rowKey) || here.some((x) => x.rowKey === t.rowKey)) continue
-    const given = prizeGiven(who, t.rowKey)
-    if (given) { void persist((x) => deleteToy(x, t.rowKey)); continue }
+    const noted = notedOf(t)
+    if (noted === 'stored') { void persist((x) => deleteToy(x, t.rowKey)); continue }
+    // Given in this tab, or the inventory cannot be read just now and nothing is known: not shown.
+    if (noted !== 'no') continue
     if (t.taken === undefined) { toys.push(t); continue }
     const age = Math.abs(Date.now() - t.taken)
-    // The inventory cannot be read just now: nothing is known, so nothing is shown.
-    if (given === null) continue
     if (age < TAKEN_FOR_MS) { again = Math.min(again ?? Infinity, TAKEN_FOR_MS - age); continue }
     if (!await holdName(toyLock(t.rowKey))) continue
     const at = Date.now()
@@ -253,7 +256,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     })
     if (!rows || get().owner !== who) return
     const [cards, tombs, kept] = rows
-    const { toys, again } = await onDb((d) => waitingToys(d, who, kept, get().toys)).catch(() => ({ toys: kept.filter((t) => t.taken === undefined), again: null }))
+    const { toys, again } = await onDb((d) => waitingToys(d, kept, get().toys)).catch(() => ({ toys: kept.filter((t) => t.taken === undefined), again: null }))
     if (get().owner !== who) return
     if (again !== null) setTimeout(() => { if (get().owner === who) void get().load(who) }, again + 1000)
     // This identity's deletes: what was read, and what was deleted or put back while it was read (memory wins).
@@ -341,8 +344,14 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     claiming.add(rowKey)
     try {
       // Storage that refuses even on a fresh connection never keeps a prize from its owner: given, as one that was never stored.
-      const claim = !await holdName(toyLock(rowKey)) ? 'taken' : await inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'mine' as const)
-      const mine = claim === 'mine' || (claim === 'gone' && !stored.has(rowKey))
+      const [claim] = !await holdName(toyLock(rowKey)) ? ['taken' as const] : await Promise.all([
+        inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'mine' as const),
+        toy.prize.type === 'sno' ? undefined : inTime(inventoryReread(toy.owner)).catch(() => { /* as last read */ }),
+      ])
+      // Another tab may have given it without being able to mark it.
+      const noted = notedOf(toy)
+      if (noted === 'stored') void persist((d) => deleteToy(d, rowKey))
+      const mine = (claim === 'mine' || (claim === 'gone' && !stored.has(rowKey))) && noted !== 'stored' && noted !== 'here'
       if (mine) giving.add(rowKey)
       else letGoOf(toyLock(rowKey))
       stored.delete(rowKey)

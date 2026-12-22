@@ -116,7 +116,7 @@ it('a page that died after giving it and before its row went: never given again'
   expect(await a.getState().claimToy(key)).toBe(true)
   a.sync.givingPrize(key, () => { a.sync.noteInventory(me, emptyInventory(), { ...emptyInventory(), missiles: 50 }) })
   await a.sync.prizeKept(me, key)
-  expect(a.sync.prizeGiven(me, key)).toBe(true)
+  expect(a.sync.prizeNoted(me, key)).toBe('stored')
   const now = Date.now()
   vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
   const b = await tab()
@@ -155,4 +155,28 @@ it('one given while storage refused, its row never marked, is known to be given 
   await a.sync.prizeKept(me, key)
   vi.restoreAllMocks()
   expect(shown(await tab())).toEqual([])
+})
+
+/** Give it as takeToy does, and wait until it is stored. */
+async function give(t: Awaited<ReturnType<typeof tab>>, n: number): Promise<void> {
+  const { emptyInventory } = await import('../../lib/terrain/terrainDb')
+  t.sync.givingPrize(toy(n).rowKey, () => { t.sync.noteInventory(me, emptyInventory(), { ...emptyInventory(), missiles: 50 }) })
+  await t.sync.prizeKept(me, toy(n).rowKey)
+}
+const missiles = (t: Awaited<ReturnType<typeof tab>>): number => { const l = t.sync.localFor(me); return l.rec.devices[l.device]?.a.missile ?? 0 }
+
+it('two tabs that both show it, and the first could not mark it: the second finds it given and gives nothing', async () => {
+  const a = await tab(), key = toy(10).rowKey
+  a.getState().addToys([toy(10)])
+  await soon(async () => { expect(shown(await tab())).toContain(key) })
+  const b = await tab()
+  for (const d of opened) d.close()
+  const refuse = vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('refused') })
+  expect(await a.getState().claimToy(key)).toBe(true)
+  await give(a, 10)
+  refuse.mockImplementation((...x: Parameters<IDBFactory['open']>) => IDBFactory.prototype.open.apply(indexedDB, x))
+  expect([await b.getState().claimToy(key), shown(b), missiles(b)]).toEqual([false, [], 50])
+  // Even one given in both at the same moment is counted once.
+  await give(b, 10)
+  expect([missiles(b), missiles(await tab())]).toEqual([50, 50])
 })

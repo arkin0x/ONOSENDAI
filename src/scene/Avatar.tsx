@@ -52,6 +52,13 @@
  * behind, a faint outline stands where you really are. No tap target: the
  * camera is in it.
  *
+ * VIEW behind you (owner, 2026-12-21; store/followView.ts) is WALK seen from
+ * outside: once the camera is clear of you the whole avatar is drawn, the
+ * icosahedron too, turned the way you look, "Hide avatar in WALK" or not.
+ * A tap on it opens your card, whatever is behind it: it stands clear of the
+ * eye there, so it is only what is nearer that has the tap first. A captured
+ * mouse points at nothing, so its click is no tap on you.
+ *
  * The outline never comes to you (arkinox, 2026-10-13). It eases from one
  * proven step to the next while the chain is behind, which keeps it behind
  * the eye, but the step that catches the chain up lands where the camera is,
@@ -98,6 +105,8 @@ import { useAvatarLift } from './avatarLift'
 import { useAvatarOccluder } from './BuildOccluders'
 import { TapTarget } from './TapTarget'
 import { useDrawReach } from './buildZoom'
+import { useFollowView } from '../store/followView'
+import { mouseLocked } from '../hooks/useMouseLock'
 import { useGravityWells } from '../store/useGravityWells'
 import { keepOutOfMirror, showOnlyInMirror } from './wellMirror'
 
@@ -136,6 +145,8 @@ export function Avatar(): JSX.Element | null {
   // The View panel's "Hide avatar in WALK": the camera is inside you, and
   // with it on nothing of you is drawn around it.
   const hiddenInWalk = useLayers((s) => s.walkAvatarHidden)
+  // VIEW behind you (store/followView.ts), the camera out of you: all of you is drawn, and a tap on you opens your card.
+  const outside = useFollowView((s) => s.outside) && walking
   const ghost = useRef(new WalkGhost())
   // Settings > Chain settling: the outline is drawn only while it is on.
   const settleShown = useChainSettleShown()
@@ -325,11 +336,12 @@ export function Avatar(): JSX.Element | null {
           frame rather than by distance (review of #494). */}
       <group ref={drawn}>
         <group ref={forEye}>
-          {!(walking && hiddenInWalk) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking} dim={dim} />}
+          {!(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
         </group>
-        {walking && wellHere && <MirrorBody pubkey={pubkey} own={forEye} />}
+        {/* Seen from behind in VIEW you are whole already, and a well shows that: no second body (store/followView.ts). */}
+        {walking && !outside && wellHere && <MirrorBody pubkey={pubkey} own={forEye} />}
       </group>
-      {!walking && <TapTarget measure={drawn} yields occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
+      {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>
     </>
   )

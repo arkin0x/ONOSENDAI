@@ -44,8 +44,10 @@
  *   MAIN already open at your avatar counts as untouched, and VIEW opens from it as MAIN's VIEW button does.
  */
 
-import { currentPadMode, switchMode } from './padMode'
-import { pressView } from './viewToggle'
+import { currentPadMode, enterTerrainMode, switchMode } from './padMode'
+import { openFreeView, pressView } from './viewToggle'
+import { following } from './followView'
+import { customModesApply } from './modeOrder'
 import { samePosition, savedChainLoaded, useCyberspace, shownProof, ownStand, shownPlan } from './useCyberspace'
 import { linkRegionSeed } from './useCoordRoute'
 import { useRegion } from './useRegion'
@@ -92,8 +94,12 @@ export function takeArrivalMode(loc: Pick<Location, 'pathname' | 'search' | 'has
 export function applyArrivalMode(mode: ArrivalMode): boolean {
   // VIEW by name, whatever order MODES puts the ring in (store/modeOrder.ts). From MAIN, as MAIN's VIEW button opens it,
   // so VIEW again goes back to MAIN (store/viewToggle.ts pressView).
-  if (currentPadMode() === 'hop') switchMode('view')
-  else if (currentPadMode() === 'terrain') pressView()
+  // Past the tour ?mode=view is VIEW behind you, which stands on MAIN; ?mode=region is VIEW on a place, free of you.
+  if (currentPadMode() === 'hop' && !(mode === 'view' && customModesApply() && enterTerrainMode({ noFall: true }))) switchMode('view')
+  if (currentPadMode() === 'terrain') {
+    if (mode === 'view') { if (!following()) pressView() } else openFreeView()
+  }
+  if (mode === 'view' && following()) return true
   const cs = useCyberspace.getState()
   if (!cs.viewing()) return false
   if (mode === 'view') return true

@@ -205,6 +205,8 @@ export interface OwnEntry {
   a: Record<string, number>
   s: Record<string, number>
   u: number
+  /** The last prizes given into it (inventorySync.ts InventoryLocal `given`): they come back with what they gave, or not at all. */
+  given?: string[]
 }
 
 const OWN_ITEM = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5]|[a-z][a-z0-9_]{0,31})$/
@@ -218,7 +220,7 @@ export function tidyOwn(v: unknown): OwnEntry | undefined {
     if (x && typeof x === 'object') for (const [k, n] of Object.entries(x as Record<string, unknown>)) if (OWN_ITEM.test(k) && Number.isSafeInteger(n) && (n as number) > 0) out[k] = n as number
     return out
   }
-  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0 }
+  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0, ...(Array.isArray(o.given) ? { given: o.given.filter((k) => typeof k === 'string') } : {}) }
 }
 
 export const HOTBAR_SLOTS = 9

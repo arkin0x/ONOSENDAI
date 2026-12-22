@@ -85,6 +85,10 @@ try {
   await page.addInitScript(([pk, ns]) => {
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* no storage */ }
     window.__rigs = []; let rl; Object.defineProperty(window, '__rigLast', { configurable: true, get: () => rl, set: (v) => { rl = v; window.__rigs.push(v.branch) } })
+    // The proof's answers, held back once asked.
+    const W = window.Worker, kept = []
+    window.Worker = class extends W { constructor(u, o) { super(u, o); if (/proof\.worker/.test(String(u))) this.addEventListener('message', (e) => { if (!window.__holdProof || e.again) return; e.stopImmediatePropagation(); kept.push([this, e.data]) }) } }
+    window.__letGo = () => { window.__holdProof = false; const n = kept.length; for (const [w, data] of kept.splice(0)) { const e = new MessageEvent('message', { data }); e.again = true; w.dispatchEvent(e) } return n }
     // The page's clock, held once asked.
     const real = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window)
     const c = { held: false, now: 0, id: 1e9, q: new Map() }
@@ -146,7 +150,9 @@ try {
   let was = null, bad2 = 0, worst = 0, worstNose = 0, landings = 0, top = 0, aloft = 0
   const T0 = Date.now(), FALL_AT = Number(process.env.FALL ?? 120)
   for (let i = 0; i < FRAMES; i++) {
-    if (i === FALL_AT) await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setHardGravity(true); w.getState().setGravity(true); for (let k = 0; k < 14; k++) { window.__tick(50); await new Promise((r) => { const c = new MessageChannel(); c.port1.onmessage = r; c.port2.postMessage(0) }) } })
+    if (i === FALL_AT) await page.evaluate(() => { window.__holdProof = true })
+    if (i === FALL_AT + Number(process.env.REL ?? 14)) console.log(`LET GO at ${i}: ${await page.evaluate(() => window.__letGo())} answers`)
+    if (i === FALL_AT) await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setHardGravity(true); w.getState().setGravity(true); })
     const s = await page.evaluate(async (ms) => {
       window.__tick(ms)
       const [w, sh, fl, ey, cy, to, le] = await Promise.all(['/src/store/walkFluid.ts', window.__foot ? '/src/lib/walkEye.ts' : '/src/store/useShip.ts', window.__foot ? '/src/lib/walkEye.ts' : '/src/lib/ships/flight.ts', '/src/lib/walkEye.ts', '/src/store/useCyberspace.ts', '/src/store/useToast.ts', '/src/store/useTerrain.ts'].map((p) => import(/* @vite-ignore */ p)))

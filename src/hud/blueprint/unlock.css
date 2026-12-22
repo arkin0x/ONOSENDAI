@@ -94,6 +94,11 @@
 }
 /* Several in one notice: the longer words set closer, so their end stays clear of the ✕. */
 .bp-unlock[data-many] .bp-unlock__kicker { margin-right: 18px; letter-spacing: 0.02em; }
+/* The narrowest phones: the words clear of the ✕, their letters closer and the picture's gap less. */
+@media (max-width: 380px) {
+  .bp-unlock__open { gap: 7px; padding-right: 8px; }
+  .bp-unlock__kicker { margin-right: 20px; letter-spacing: 0.02em; }
+}
 /* The hairline under it, ending in a solid cap. */
 .bp-unlock__rule {
   position: relative;

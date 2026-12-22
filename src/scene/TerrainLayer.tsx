@@ -77,6 +77,7 @@ import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { TapOccluder } from './TapOccluder'
 import { tapClaimNearer } from './TapTarget'
 import { spriteTakesPress } from './sprites/spriteTap'
+import { spritePressTook } from './sprites/spritePress'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
 import { SwarmFx } from './SwarmFx'
@@ -955,6 +956,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       // A sprite's light in front of the block has a real tap on it, and the block stays (sprites/spriteTap.ts). Only a
       // tap made at a place on the screen: Q, E, the captured mouse's press and the outline above never ask the sprites.
       if (hit && act.kind === 'mine' && spriteTakesPress(act.at, ray, state.internal.interaction as Object3D[], renderDistance(hit.distance))) hit = null
+      // A free mouse's click that mines as it is let go was judged as it landed (sprites/spritePress.ts).
+      if (act.at !== null && act.kind === 'mine' && spritePressTook()) hit = null
       // A prize toy in front takes the tap: its card opens (scene/PrizeToys.tsx), and the block behind stays.
       if (act.at === null) aim(null)
       // As far as the block hit, or the ghost: the nearest thing takes the press.

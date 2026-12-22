@@ -14,7 +14,7 @@ mkdirSync(OUT, { recursive: true })
 // One key for every picture, so before and after stand at the same spawn.
 const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
 let bad = 0
-for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1366, 390]) for (const when of ['before', 'after']) {
+for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1366, 390]) for (const when of (process.env.ONLY ? [process.env.ONLY] : ['before', 'after'])) {
 const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1366, h: 600, touch: false }
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
@@ -57,7 +57,11 @@ try {
   }, pk)
   await page.waitForTimeout(1500)
   const opened = await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }))
-  await page.waitForTimeout(8000)
+  // The field can take a while on a loaded machine.
+  let field = false
+  for (let i = 0; i < 40 && !field; i++) { field = await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession); if (!field) await page.waitForTimeout(1000) }
+  await page.waitForTimeout(6000)
+  console.log(W, when, 'field', field, await page.evaluate(() => document.querySelector('.terrainview')?.className ?? 'no terrainview'))
   /** What the scene holds now: the mode, the eye's distance from the marker in cells, where it is to the eye, how it is drawn. */
   const now = () => page.evaluate(async () => {
     const { lineFade } = await import('/src/scene/nearFade.ts')
@@ -69,7 +73,9 @@ try {
     const c = g.getWorldPosition(g.position.clone()); const to = c.clone().sub(camera.position)
     const ahead = camera.getWorldDirection(c.clone()).dot(to.clone().normalize())
     const m = g.children[0]?.material
-    return { mode, walking, gate: lineFade.on.value, cells: +to.length().toFixed(2), ahead: +ahead.toFixed(2), seeThrough: !!m?.transparent, scale: g.scale.x }
+    const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput
+    const r = (v) => v.toArray().map((n) => +n.toFixed(2))
+    return { mode, walking, gate: lineFade.on.value, cells: +to.length().toFixed(2), ahead: +ahead.toFixed(2), seeThrough: !!m?.transparent, scale: g.scale.x, toMarker: r(to), looking: r(camera.getWorldDirection(c.clone())), yaw: +ti.yaw.toFixed(2), pitch: +ti.pitch.toFixed(2) }
   })
   const stand = async (d) => {
     await page.evaluate(async ([spawn, d]) => {
@@ -88,13 +94,13 @@ try {
   console.log(W, when, 'GO opened', opened, 'at', JSON.stringify(spawn))
   const inside = await shot('1-at-spawn')
   if (inside.mode !== 'terrain') { bad++; console.log('not in GO') }
-  // The same place, looking down, behind and up.
-  const look = (yaw, pitch) => page.evaluate(async ([yaw, pitch]) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = yaw; ti.pitch = pitch }, [yaw, pitch])
-  for (const [name, yaw, pitch] of [['down', 0, -0.9], ['behind', Math.PI, -0.25], ['behind-down', Math.PI, -0.9], ['up', 0, 0.9]]) {
-    await look(yaw, pitch); await page.waitForTimeout(1200)
+  // The same place, looking down, up, behind and to the sides (cyberspace axes; it opens looking along +z).
+  const look = (x, y, z) => page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0], y: d[1], z: d[2] }), [x, y, z])
+  for (const [name, x, y, z] of [['y-less', 0, -0.8, 0.6], ['y-more', 0, 0.8, 0.6], ['behind', 0, 0, -1], ['x-less', -0.8, 0, 0.6], ['x-more', 0.8, 0, 0.6]]) {
+    await look(x, y, z); await page.waitForTimeout(1500)
     await shot(`1-at-spawn-${name}`)
   }
-  await look(0, -0.25); await page.waitForTimeout(800)
+  await look(0, 0, 1); await page.waitForTimeout(1200)
   // Step back from it the way that leaves it straight ahead.
   let back = [0, 0, -1], best = -2
   for (const d of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) {

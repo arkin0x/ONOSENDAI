@@ -11,6 +11,7 @@
  * | how much of it | from nothing, in step with the pull on you as your last step had it (wellField.ts `pulls`), or with what the wells pull together at your eye where that is less (between two that pull against each other); only while you move: at rest it is gone |
  * | where a streak begins | up to BACK_MAX gibsons up the current from your eye, CLEAR to WIDE to the side of it; IN_VIEW of them where you look across the current, to either side of the middle of the view, so none crosses your aim and you see them on a narrow screen too |
  * | where it ends | at the core's surface, or after LIFE seconds, faded out |
+ * | how many at a time | an even flow: as many begin each second as end in one, never all of them together, so the whole does not swell and fade |
  *
  * Numbers in typed arrays, made once; a frame allocates nothing but when you cross into another gibson.
  */
@@ -26,6 +27,8 @@ const BACK_MAX = 7
 /** How far to the side of your eye's line: never nearer than CLEAR. */
 export const CLEAR = 1.6
 const WIDE = 5.5
+/** How near a core that is taken to be, gibsons. */
+const NARROWS = 24
 /** The longest a streak lives, and how long it takes to come in and go out, seconds. */
 const LIFE = 2.4
 const FADE_IN = 0.1
@@ -70,10 +73,13 @@ export class WellCurrent {
   half = 0.5
   private readonly p: Float64Array
   private readonly v: Float64Array
-  /** Seconds lived; below 0, not begun: the wait before it does. */
+  /** Seconds lived; below 0, not begun. */
   private readonly age: Float64Array
   /** Its share of the length its speed gives it. */
   private readonly share: Float64Array
+  /** How long they live here, seconds, as they have been doing, and how many are due to begin. */
+  private lives = LIFE / 2
+  private due = 0
   private readonly q: V3 = vec3()
   private readonly G: V3 = vec3()
   private readonly none: V3 = vec3()
@@ -98,9 +104,10 @@ export class WellCurrent {
     this.rest()
   }
 
-  /** Every streak let go, each to begin again within one life, so they never come in step. */
+  /** Every streak let go: they begin again one after another. */
   private rest(): void {
-    for (let i = 0; i < this.cap; i++) this.age[i] = -1e-6 - this.rand() * LIFE
+    this.age.fill(-1)
+    this.due = 0
   }
 
   /** Measured from the gibson `at` from now on: every streak stays where it is. */
@@ -129,13 +136,14 @@ export class WellCurrent {
     this.live = 0
     if (want === 0 && this.show < 0.01) { if (this.show !== 0) this.clear(); return false }
     const { p, v, q, G } = this
+    this.due = want === 0 ? 0 : Math.min(1, this.due) + (dt * this.cap) / this.lives
     for (let i = 0; i < this.cap; i++) {
       const j = 3 * i
       if (this.age[i] < 0) {
-        this.age[i] += dt
-        if (this.age[i] < 0 || want === 0) { if (this.age[i] >= 0) this.age[i] = -1e-6; continue }
+        if (this.due < 1) continue
+        this.due--
+        if (!this.begin(i, field, plane, eye, speed)) continue
         this.age[i] = 0
-        if (!this.begin(i, field, plane, eye, speed)) { this.age[i] = -0.2; continue }
       }
       q[0] = p[j]; q[1] = p[j + 1]; q[2] = p[j + 2]
       field.gravityAt(q, plane, this.none, G)
@@ -144,7 +152,7 @@ export class WellCurrent {
       for (let c = 0; c < 3; c++) { p[j + c] += v[j + c] * dt; q[c] = p[j + c] }
       const age = (this.age[i] += dt)
       const away = field.coresAway(q, plane)
-      if (age >= LIFE || away <= 1) { this.age[i] = -1e-6 - this.rand() * 0.25; continue }
+      if (age >= LIFE || away <= 1) { this.age[i] = -1; this.lives += (Math.max(0.3, age) - this.lives) * 0.02; continue }
       let a = Math.min(1, age / FADE_IN) * Math.min(1, (LIFE - age) / FADE_OUT) * Math.min(1, (away - 1) / (CORE_FADE - 1))
       a *= this.show
       const s = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
@@ -188,9 +196,11 @@ export class WellCurrent {
       const off = this.half * (AIM + (1 - AIM) * this.rand())
       turn = Math.atan2(lb, la) + (turn < Math.PI ? off : -off)
     }
-    const r = CLEAR + (WIDE - CLEAR) * Math.sqrt(this.rand())
-    const c = Math.cos(turn) * r, s = Math.sin(turn) * r
     const back = BACK_MIN + (BACK_MAX - BACK_MIN) * this.rand()
+    // They draw together on their way to the core: further out, the further back, so CLEAR is still clear beside you.
+    const clear = CLEAR * (1 + back / NARROWS)
+    const r = clear + (WIDE - clear) * Math.sqrt(this.rand())
+    const c = Math.cos(turn) * r, s = Math.sin(turn) * r
     const j = 3 * i
     this.p[j] = eye[0] - x * back + ax * c + bx * s
     this.p[j + 1] = eye[1] - y * back + ay * c + by * s

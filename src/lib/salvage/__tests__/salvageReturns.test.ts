@@ -24,9 +24,13 @@ const host = vi.hoisted(() => ({
   open: null as (() => Promise<void>) | null,
   /** The field's first read fails. */
   noRead: false,
-  /** Relays answer once this does. */
+  /** Relays answer once this does, and a build's key is made once it does: the smash has its answer no sooner. */
   asked: null as Promise<void> | null,
 }))
+vi.mock('../../blueprint/keyClient', async (orig) => {
+  const real = await orig<typeof import('../../blueprint/keyClient')>()
+  return { ...real, keyOf: async (...a: Parameters<typeof real.keyOf>) => { await host.asked; return real.keyOf(...a) } }
+})
 vi.mock('../../relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => { await host.asked; return [] }),
@@ -613,13 +617,17 @@ describe('storage that comes late, or goes', () => {
 })
 
 describe('an answer that takes longer than returns wait', () => {
-  /** The Compiler's recipe struck, no relay answering until `free`. */
+  /**
+   * The Compiler's recipe struck, its answer held until `free`: its key is made again for this smash and waits. (A prize
+   * is stored, and the returns let go of, the moment the answer comes: an answer that comes at once leaves nothing to wait for.)
+   */
   async function asking(): Promise<{ t: Tab; done: Promise<void>; free: () => void }> {
     const t = await tab()
     t.fit(3)
     t.stand(-26)
     let free = (): void => {}
     host.asked = new Promise<void>((r) => { free = r })
+    ;(await import('../../blueprint/smash')).resetRecipeCache()
     const at = t.build([4, 4, 4], COMPILER_RECIPE.size, (x, y, z) => COMPILER_RECIPE.cells[cellIndex(COMPILER_RECIPE.size, x, y, z)])
     const s = t.field()
     const first = [0, 1, 2].flatMap((y) => [0, 1, 2].map((x) => [at[0] + x, at[1] + y, at[2]] as [number, number, number])).find((c) => s.world.blockCs(...c) !== 0)!

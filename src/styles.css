@@ -2899,7 +2899,7 @@ select.avatars__input option:checked {
 .cashucompose__say { min-height: calc(9px * 1.5); }
 /* White words (the owner's rule); the chip alone carries the state's colour. */
 .cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
-/* A short screen (a phone on its side): two rows of token, a tighter card, its line two lines, the line about claiming under the boxes. */
+/* A short screen (a phone on its side): two rows of token, a tighter card, the line about claiming under the boxes. */
 @media (max-height: 520px) {
   .cashucompose__token { height: calc(11px * 1.5 * 2 + 18px); }
   .cashucompose .cashucompose__card { gap: 6px; padding: 8px 10px; }
@@ -2907,7 +2907,7 @@ select.avatars__input option:checked {
   .cashucompose .cashucard__amount { font-size: 15px; }
   .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
   .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
-  .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* Three lines as upright, whatever the mint says (BEING SPENT takes three beside its chip), so PLACE never moves. */
   /* What runs past the bottom fades out above the row rather than being cut through a line; scrolled to the end, the
    * padding lifts the last line clear of the fade. */
   .cashucompose__body {

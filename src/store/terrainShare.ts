@@ -663,6 +663,8 @@ async function storageAnswered(): Promise<void> {
 
 /** The Crew as kept, read once storage is open. Not read (no storage, or the read failed): asked again the next time, never taken for an empty Crew. */
 async function loadCrew(s: Session): Promise<void> {
+  // Read, and storage open: nothing to wait for.
+  if (s.crewKept && db()) return
   await storageAnswered()
   if (s.crewKept || s.closed) return
   s.crewRead ??= readCrew(s).finally(() => { s.crewRead = null })

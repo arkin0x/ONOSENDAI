@@ -39,7 +39,7 @@ import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 import { grownFrom } from './unsent'
-import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
+import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedHere, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -800,6 +800,7 @@ export function goingOut(event: NostrEvent): boolean {
     if (!t.asking) { t.asking = true; rivalHandler?.(pubkey) }
     return false
   }
+  if (!t.committedIds.has(event.id)) t.blind.add(event.id)
   noteHanded(pubkey, event, t.committedIds.has(event.id))
   return true
 }
@@ -911,9 +912,19 @@ export function unvouchedAction(pubkey: string, id: string): boolean {
   return unvouched.get(pubkey)?.has(id) === true
 }
 
+/** Whether this tab's last save was refused, a full disk mostly: what it sent since is in no rows, and another tab's move may be there in its place. */
+export function saveRefused(pubkey: string): boolean {
+  return tracks.get(pubkey)?.refusedSaid === true
+}
+
 /** Whether this action was let go before it landed: it may be on the relays though no commit has it. */
 export function wentOut(pubkey: string, id: string): boolean {
   return tracks.get(pubkey)?.blind.has(id) === true
+}
+
+/** An action chainLanded let go is not going yet, if it ever does: it may be on the relays only from goingOut on, or when it was handed over before. */
+export function notYetOut(pubkey: string, id: string): void {
+  if (!handedHere(id)) tracks.get(pubkey)?.blind.delete(id)
 }
 
 /** What the store does when a write was refused: once per identity per page, until one lands. */

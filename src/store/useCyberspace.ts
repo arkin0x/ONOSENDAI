@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
+import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRefused, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -121,7 +121,7 @@ import {
   type HeldConflict,
   type SelfCheck,
 } from '../lib/chainHold'
-import { asideOf, asideWaiting } from '../lib/spareKey'
+import { handedHere, asideOf, asideWaiting } from '../lib/spareKey'
 import { chooseLine, type LineChoice, type MoveState } from '../lib/spareLines'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
 import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
@@ -3336,6 +3336,13 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   const unsent = ours.filter((e) => s.published[e.id] !== 'ok')
   // What of this tab's may be on the relays already: sent, on its way, or let go before it landed.
   const mayBeOut = ours.filter((e) => s.published[e.id] === 'ok' || s.published[e.id] === 'sending' || wentOut(pubkey, e.id))
+  // With no room for this tab's move, another tab's from the same place was saved first. Not known to be out too, it is no
+  // fork: which line goes on is chosen as at a load, and the relays are asked when this device cannot tell.
+  if (mayBeOut.some((e) => s.published[e.id] === 'ok' || handedHere(e.id)) && saveRefused(pubkey) && s.events[0].id === read.events[0].id && !oneLine(pubkey, read.events.concat(ours))) {
+    const mine = new Set(s.events.map((e) => e.id))
+    const state = whatWentOut(pubkey)
+    if (!read.events.some((e) => !mine.has(e.id) && state(e.id) === 'confirmed')) return chooseHere(pubkey, read)
+  }
   const have = new Set(s.events.map((e) => e.id))
   // What a relay has and follows the rows' last move stays on the chain, though the commit it was in lost.
   const goOn: NostrEvent[] = []

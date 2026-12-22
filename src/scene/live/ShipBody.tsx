@@ -55,6 +55,8 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
     const scale = look.width / Math.max(1e-6, box.max.x - box.min.x)
     b.object.scale.setScalar(scale)
     b.object.position.set(0, -box.min.y * scale, 0)
+    // Its hull and its fire never move in it, so their place in it is worked out this once.
+    b.object.traverse((o) => { if (o === b.object || (o as Mesh).isMesh) { o.updateMatrix(); o.matrixAutoUpdate = false } })
     return b
   }, [look])
   useEffect(() => () => built.dispose(), [built])

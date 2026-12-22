@@ -7,11 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, type NostrEvent } from 'nostr-tools/pure'
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
 import { regionKeyAt, encryptForRegion } from '../shardCrypto'
-import { BagLeftOut, bagTemplate, messageInnerTemplate, objectTemplate, referenceTo, type Hidden, type Reference } from '../hidden'
-import { foundRow, forgetOpened, heardDeletions, openRow, setFoundSink, unbagRemembered } from '../foundCache'
+import { BagLeftOut, bagTemplate, entryKey, messageInnerTemplate, objectTemplate, refName, referenceTo, unbag, type Hidden, type Reference } from '../hidden'
+import { hexToBytes } from '../events'
+import { foundRow, forgetOpened, heardDeletions, openRow, rowBytes, setFoundSink, toEvict, unbagRemembered } from '../foundCache'
 import type { FoundBag } from '../foundDb'
 import { SEALED_KIND } from '../sealed'
-import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, setRoomHost, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
+import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, recount, setRoomHost, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
 import { gaveWay } from '../bagVersions'
 import type { Arrivals } from '../arrivals'
 
@@ -21,7 +22,10 @@ const stranger = generateSecretKey()
 const at = { x: 90_000n, y: 4_000n, z: 71n }
 const plane = 0 as const
 /** Where you stand: moved by a test, and back at `at` before each. */
-const here = { position: at, plane }
+const here: { position: typeof at; plane: 0 | 1 } = { position: at, plane }
+/** The doors whose rooms are open, by their bag's address. */
+const doors = new Map<string, Set<string>>()
+const follows = new Set<string>()
 const gone: GaveWay[] = []
 const keyAt = (h: number) => regionKeyAt(here.position, h, 20)
 const originAt = (h: number, at = here.position) => { const k = BigInt(h); return { at: { x: (at.x >> k) << k, y: (at.y >> k) << k, z: (at.z >> k) << k }, plane } }
@@ -60,8 +64,11 @@ const names = (items: Hidden[]): string[] => items.map((i) => i.shard?.name ?? i
 beforeEach(() => {
   forgetOpened()
   here.position = at
+  here.plane = plane
   gone.length = 0
-  setRoomHost({ me: () => getPublicKey(me), trusts: (a) => a === getPublicKey(friend), at: () => here, letGo: (g) => { gone.push(...g) } })
+  doors.clear()
+  follows.clear()
+  setRoomHost({ me: () => getPublicKey(me), trusts: (a) => a === getPublicKey(friend) || follows.has(a), at: () => here, openDoors: () => doors, letGo: (g) => { gone.push(...g) } })
 })
 afterEach(() => { forgetOpened(); setRoomHost(null) })
 
@@ -338,6 +345,128 @@ describe('bags read in turn', () => {
     expect(got.slice(1).map((g) => g.length)).toEqual([2, 2, 2])
     expect(got[0].length).toBeGreaterThan(PLACE_CHARS / AUTHOR_SHARES / 240_000)
     expect(got[0].length).toBeLessThan(80)
+  }, 60_000)
+})
+
+describe('a scan that ends between the turns', () => {
+  const other = generateSecretKey()
+  const of = (b: NostrEvent) => ({ author: b.pubkey, height: 6 })
+  /** One scan over these bags; `turns` 1: it ends before any second turn (you took a step). */
+  const scan = (bags: NostrEvent[], from: { resolve: (r: Reference) => Promise<NostrEvent | null> }, turns: 1 | 2): Promise<Array<Hidden[] | null>> =>
+    openInTurn<NostrEvent, Hidden[]>(bags, of, async (b, turn) => (turns === 1 && turn.again ? null : open(b, from, 6, turn).catch(() => null)))
+
+  it('leaves the next one to read the rest, however many ended so', async () => {
+    const [large, few] = [made('large', 30), made('few', 2, other)]
+    const from = relay([...large, ...few])
+    const bags = [await bag(large.map((o) => refTo(o))), await bag(few.map((o) => refTo(o)), 6, other)]
+    for (let step = 0; step < 3; step++) {
+      const [part] = await scan(bags, from, 1)
+      expect(part!.length).toBeLessThan(30)
+    }
+    const [whole, theirs] = await scan(bags, from, 2)
+    expect(whole).toHaveLength(30)
+    expect(theirs).toHaveLength(2)
+    expect(somethingLeftOut()).toBe(false)
+    // Whole now: not read a second time at every step.
+    const asked = from.asked.length
+    expect((await scan(bags, from, 2))[0]).toBe(whole)
+    expect(from.asked.length - asked).toBe(32)
+  }, 60_000)
+
+  it('the next one hears it from a reading still under way too, and its second turn is a reading of its own', async () => {
+    const [large, few] = [made('large', 30), made('few', 2, other)]
+    const from = relay([...large, ...few])
+    const bags = [await bag(large.map((o) => refTo(o))), await bag(few.map((o) => refTo(o)), 6, other)]
+    const [first, second] = await Promise.all([scan(bags, from, 1), scan(bags, from, 2)])
+    expect(first[0]!.length).toBeLessThan(30)
+    expect(second[0]).toHaveLength(30)
+  }, 60_000)
+})
+
+describe('what a row written here is to an app from before', () => {
+  it('opens to the same things there, each object stored and counted once', async () => {
+    const [wall, tower] = [object('wall', 100_000), object('tower', 100_000)]
+    const outer = await bag([...Array.from({ length: 40 }, (_, i) => refTo(wall, i)), refTo(tower, 50)])
+    let row: FoundBag | null = null
+    setFoundSink((o, keyHex, items, refs, h, origin) => { row = foundRow(getPublicKey(me), o, keyHex, items, refs, h, origin, 1000) })
+    const items = await open(outer, relay([wall, tower]))
+    setFoundSink(null)
+    // As it is read back from the database.
+    const kept = structuredClone(row!) as FoundBag
+    // lib/foundCache.ts openRow as it was: one event for every placement, by entryKey, and nothing else asked.
+    const before = await unbag(kept.outer, hexToBytes(kept.keyHex), async (r) => kept.refs[entryKey(r)] ?? null, originAt(6), kept.height)
+    expect(before.map((h) => h.eventId)).toEqual(items.map((h) => h.eventId))
+    expect(before).toHaveLength(41)
+    expect(new Set(Object.values(kept.refs)).size).toBe(2)
+    expect(rowBytes(kept)).toBeLessThan(260_000)
+    expect(toEvict([kept], 260_000, () => false)).toEqual([])
+    // And back here, with what that app wrote.
+    expect((await openRow(kept))!.map((h) => h.eventId)).toEqual(items.map((h) => h.eventId))
+  })
+})
+
+describe('a door you opened', () => {
+  it('stays, with its bag, while its room is open, however far you walk in it', async () => {
+    const third = generateSecretKey()
+    const outer = await bag([...made('hall', 40).map((o) => refTo(o))])
+    const from = relay([...made('hall', 40), ...made('there', 40, third)])
+    const had = await open(outer, from)
+    const address = `${outer.pubkey}:${keyAt(6).lookupId}`
+    doors.set(address, new Set([refName(had[0].ref!)]))
+    here.position = { ...at, x: at.x - 640n }
+    const there = await bag(made('there', 40, third).map((o) => refTo(o)), 6, third)
+    expect((await open(there, from)).length).toBeLessThan(40)
+    expect(gone).toEqual([])
+    // Closed: it may go.
+    doors.clear()
+    expect(await open(there, from, 6, { share: 1, again: true })).toHaveLength(40)
+    expect(gone.map((g) => g.author)).toEqual([outer.pubkey])
+  }, 60_000)
+
+  it('is taken in whatever else stands nearer in its own bag, and by a newer version of it', async () => {
+    const pieces = made('piece', 60)
+    const from = relay(pieces)
+    const outer = await bag(pieces.map((o, i) => refTo(o, i)))
+    await open(outer, from)
+    doors.set(`${outer.pubkey}:${keyAt(6).lookupId}`, new Set([refName(refTo(pieces[59]))]))
+    here.position = { ...at, x: at.x - 1n }
+    expect(names(await open(await bag(pieces.map((o, i) => refTo(o, i)), 6, stranger, 101), from))).toContain('piece 59')
+  }, 60_000)
+})
+
+describe('whom you follow, heard late', () => {
+  it('moves what their bags hold out of everyone else\'s allowance', async () => {
+    const early = generateSecretKey()
+    const from = relay([...made('early', 30, early), ...made('late', 40)])
+    await open(await bag(made('early', 30, early).map((o) => refTo(o)), 6, early), from)
+    const strangers = await bag(made('late', 40).map((o) => refTo(o)))
+    expect((await open(strangers, from)).length).toBeLessThan(40)
+    expect(recount()).toBe(false)
+    follows.add(getPublicKey(early))
+    expect(recount()).toBe(true)
+    expect(recount()).toBe(false)
+    expect(placeRoomStats().most.trusted).toBeGreaterThan(7_000_000)
+    expect(wantsAgain(keyAt(6).lookupId)).toBe(true)
+    expect(await open(strangers, from)).toHaveLength(40)
+  }, 60_000)
+})
+
+describe('the line in the list', () => {
+  it('stands in both planes, since one bag holds both', async () => {
+    await open(await bag(made('piece', 60).map((o) => refTo(o))), relay(made('piece', 60)))
+    expect(somethingLeftOut()).toBe(true)
+    here.plane = 1
+    expect(somethingLeftOut()).toBe(true)
+  }, 60_000)
+})
+
+describe('an older version of a bag opened after a newer one', () => {
+  it('takes nothing of the newer one\'s room', async () => {
+    const from = relay([...made('new', 20), ...made('old', 3)])
+    await open(await bag(made('new', 20).map((o) => refTo(o)), 6, stranger, 101), from)
+    const held = placeRoomStats().most.others
+    await open(await bag(made('old', 3).map((o) => refTo(o))), from)
+    expect(placeRoomStats().most.others).toBe(held)
   }, 60_000)
 })
 

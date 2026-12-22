@@ -1469,13 +1469,15 @@ export interface Opening {
   references: number
   /** How it is read when others are read with it (lib/placeRoom.ts openInTurn). */
   turn?: Turn
-  /** What each reference asked about came to, by name: the event it opened from (its id and signature), or null. */
-  events?: Map<string, { ref: Reference; from: string | null }>
+  /** What each reference asked about came to, by name: the event it opened from (its id and signature), or null; and the entries that place it (entryKey). */
+  events?: Map<string, { ref: Reference; from: string | null; keys: readonly string[] }>
   /** What the referenced events come to together, in characters. */
   size?: number
   /** Placements left out for want of room. */
   left?: number
-  /** The referenced events taken in, by name: what is worth keeping to open the bag again without a relay. */
+  /** Some of those only for its author's share (lib/placeRoom.ts Turn heldBack): a second turn may take them in. */
+  heldBack?: boolean
+  /** The referenced events taken in, by the entry that places each (entryKey), all of one name the same event: what is worth keeping to open the bag again without a relay. */
   taken?: Record<string, NostrEvent>
 }
 
@@ -1589,34 +1591,35 @@ const ASKED_TOGETHER = 100
  * already for another bag is placed whatever the room.
  */
 async function fetchOnce(refs: readonly Reference[], signer: string, resolve: ResolveReference, taken: BagRoom, seen: Opening | undefined, tally: { refused: number }): Promise<Map<string, NostrEvent>> {
-  const placements = new Map<string, { name: string; ref: Reference; n: number; far: bigint }>()
+  const placements = new Map<string, { name: string; ref: Reference; n: number; far: bigint; keys: string[] }>()
   const here = standingAt()
   for (const ref of refs) {
     if (foreignSealed(ref, signer)) { tally.refused++; continue }
     const name = refName(ref)
     const far = farFrom(ref, here)
     const was = placements.get(name)
-    if (!was) placements.set(name, { name, ref, n: 1, far })
-    else { was.n++; if (far < was.far) was.far = far }
+    if (!was) placements.set(name, { name, ref, n: 1, far, keys: [entryKey(ref)] })
+    else { was.n++; was.keys.push(entryKey(ref)); if (far < was.far) was.far = far }
   }
   const near = [...placements.values()].sort((a, b) => (a.far < b.far ? -1 : a.far > b.far ? 1 : 0))
-  // What you wrote yourself in a bag of yours takes no room: all of it, and first.
-  const yours = near.filter((w) => taken.isYours(authorOf(w.ref)))
-  const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
+  // What you wrote yourself in a bag of yours takes no room, and a door whose room is open stays: all of it, and first.
+  const always = (w: (typeof near)[number]): boolean => taken.isYours(authorOf(w.ref)) || taken.isOpenDoor(w.name)
+  const first = near.filter(always)
+  const all = first.length > 0 ? [...first, ...near.filter((w) => !always(w))] : near
   taken.naming(all.map((w) => w.name))
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
   /** What came for one of them: taken in when it fits. */
   const take = (w: (typeof all)[number], ev: NostrEvent | null): boolean => {
-    if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null }); return true }
+    if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null, keys: w.keys }); return true }
     const size = sizeOf(ev)
     if (!taken.take(w.name, size, ev.pubkey)) { taken.leaveOut(w.name, w.n); return false }
     taken.takePlaced(w.name, w.n)
     events.set(w.name, ev)
     if (seen) {
-      seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}` })
+      seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}`, keys: w.keys })
       seen.size = (seen.size ?? 0) + size
-      seen.taken![w.name] = ev
+      for (const k of w.keys) seen.taken![k] = ev
     }
     return true
   }
@@ -1661,8 +1664,8 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
       if (!take(all[i], ev)) { full = true; arrivals?.end() }
     }
   }
-  await read(0, yours.length, null)
-  await read(yours.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
+  await read(0, first.length, null)
+  await read(first.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
   // No more room: only what another bag holds here already, which takes none.
   const open = later.filter((w) => taken.has(w.name))
   for (const w of later) if (!taken.has(w.name)) taken.leaveOut(w.name, w.n)

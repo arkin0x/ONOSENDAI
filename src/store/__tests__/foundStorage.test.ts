@@ -522,8 +522,8 @@ describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
     const { outer, items } = await findLarge(a, 'first', 60, hider)
     const kept = a.found.loadedRows()[0].refs
     // Read again in part, without the first of them and with one more.
-    const { refName } = await import('../../lib/hidden')
-    const first = refName(items[0].ref!)
+    const { entryKey } = await import('../../lib/hidden')
+    const first = entryKey(items[0].ref!)
     expect(kept[first]).toBeDefined()
     const without = { ...Object.fromEntries(Object.entries(kept).filter(([name]) => name !== first)), 'a:one more': large('one more', hider) }
     a.cache.rememberBag(outer, rk.key, items.slice(1), without, 6, origin, false, true)
@@ -533,4 +533,45 @@ describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
     await a.found.enforceBudgetForTests(0)
     expect(a.found.loadedRows()).toHaveLength(1)
   }, 60_000)
+})
+
+describe('a saved find a scan has since read (lib/placeRoom.ts)', () => {
+  it('is not opened when a newer version of its bag stands already, and takes nothing of its room', async () => {
+    const a = await boot()
+    await find(a.cache, a.found, await bagOf('v1', 100))
+    discovered = {}
+    vi.resetModules()
+    identityListeners = []
+    const found = await import('../useFound')
+    const cache = await import('../../lib/foundCache')
+    const loading = found.useFound.getState().load(ME)
+    // The scan is first: the rows are still being read.
+    const newer = await bagOf('v2', 200)
+    const items = await cache.unbagRemembered(newer, rk.key, undefined, undefined, 6)
+    for (const h of items) discovered[h.eventId] = h
+    const opens = vi.spyOn(await import('../../lib/hidden'), 'unbag')
+    await loading
+    await found.flushFound()
+    expect(opens).not.toHaveBeenCalled()
+    expect(texts()).toEqual(['v2'])
+    expect(found.loadedRows().map((r) => r.outer.id)).toEqual([newer.id])
+  })
+})
+
+describe('a door you opened, for its bag (lib/placeRoom.ts openDoors)', () => {
+  it('is said by the bag it stands in, by its name there, until it is closed', async () => {
+    const { found } = await boot()
+    const { rememberOpened } = await import('../useOpenedChests')
+    const lock = 'a1'.repeat(32)
+    const door = (id: string, tags: string[][], ref?: Hidden['ref']): Hidden => ({ eventId: id, bagId: 'b', lookupId: rk.lookupId, author: 'c'.repeat(64), at, plane: 0, height: 6, createdAt: 1, type: 'chest', chest: { lockPubkey: lock }, inner: { id, tags }, ...(ref ? { ref } : {}) } as unknown as Hidden)
+    const name = `33340:${'c'.repeat(64)}:hall`
+    discovered = { d1: door('d1', [['door', '6']], ['a', name] as unknown as Hidden['ref']), d2: door('d2', [['door', '6']]), box: door('box', []) }
+    expect(found.openDoors().size).toBe(0)
+    for (const id of ['d1', 'd2', 'box']) rememberOpened(ME, id, lock, [])
+    // Not the box: nothing stands on it.
+    expect([...found.openDoors()]).toEqual([[`${'c'.repeat(64)}:${rk.lookupId}`, new Set([`a:${name}`, 'd2'])]])
+    const { writeClosed } = await import('../closedDoors')
+    await writeClosed([{ owner: ME, doorId: 'd1', lock, room: '', shut: true }])
+    expect([...found.openDoors().values()]).toEqual([new Set(['d2'])])
+  })
 })

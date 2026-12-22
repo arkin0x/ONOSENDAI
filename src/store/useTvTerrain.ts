@@ -47,7 +47,16 @@ import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
-import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
+import { borderSlab, type Borders } from '../lib/terrain/mesh'
+import { BYTES } from '../lib/materials/craft/kit'
+import type { CraftField } from '../lib/materials/craft/cells'
+import type { ChunkDrawing } from '../lib/terrain/makeBlocksClient'
+import { chunkField, hasCraft, placeOf } from '../lib/materials/craft/field'
+import { askOf, CORNERS_VIEW } from '../lib/materials/craft/limit'
+import { materialsOn } from '../lib/materials/released'
+import { craftLooks, type CraftAsk, type CraftLook } from '../terrain/craftBudget'
+import { Retries } from '../lib/terrain/retries'
+import { clearTable } from '../lib/terrain/blocks'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/coords'
 import { isBroadcast } from '../lib/tv/broadcast'
@@ -93,7 +102,7 @@ export interface DrawnChunk {
   key: string
   base: ChunkBase
   meshKey: string
-  mesh: ChunkMesh
+  mesh: ChunkDrawing
   /** Its light (lib/terrain/light.ts computeLight's bytes) where TV lights its blocks (tvLighting), else null. */
   light: Uint8Array<ArrayBuffer> | null
   lightKey: string | null
@@ -180,7 +189,7 @@ export function tvTerrainShotBegins(shot: Shot | null): void {
 /** Shots read for, this tape. */
 const prepared = new Set<string>()
 /** Meshes by what went into them; null for a chunk with no face to draw. */
-const meshes = new Map<string, ChunkMesh | null>()
+const meshes = new Map<string, ChunkDrawing | null>()
 /** Lights by what went into them (the chunk and its neighbours as of tape time). */
 const lights = new Map<string, Uint8Array<ArrayBuffer>>()
 interface Job { key: string; pri: number; touched: number; run: () => Promise<void> }
@@ -433,6 +442,8 @@ export function stopTvTerrain(): void {
   keyChecks = tvKeyChecks()
   meshes.clear()
   lights.clear()
+  craftAsks.clear()
+  missed.clear()
   newTapeTvTerrain()
 }
 
@@ -555,7 +566,7 @@ async function prepareShotNow(shot: Shot, r: TvTerrainReader, id: number): Promi
   for (const b of neighbourhood(centre, DRAW_RING)) {
     const a = r.asOf(b, opensAt)
     if (!a || (!a.surveyed && !a.cells)) continue
-    queueMesh(r, a, opensAt, 10 + far1(b, centre))
+    queueMesh(r, a, opensAt, 10 + far1(b, centre), craftAsks.get(a.signature) ? 'near' : undefined)
     if (lit) queueLight(r, a, opensAt, 10 + far1(b, centre))
   }
   pump()
@@ -628,7 +639,8 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
 /**
  * The chunks read round a drawn ring's centre: the ring, and its face
  * neighbours (unlit, 81), or every neighbour of it and the rows over each
- * drawn chunk's sky (lit, 175).
+ * drawn chunk's sky (lit, 175). Where there are crafted pieces, whose shapes
+ * follow every neighbour, never fewer than all 125.
  */
 export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   const out = new Map<string, ChunkBase>()
@@ -638,15 +650,15 @@ export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   }
   for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
     const far = [dx, dy, dz].filter((v) => Math.abs(v) === 2).length
-    if (lit || far <= 1) add([dx, dy, dz])
+    if (lit || materialsOn() || far <= 1) add([dx, dy, dz])
   }
   if (lit) for (const dy of [3, 4]) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) add([dx, dy, dz])
   return [...out.values()]
 }
 
-/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit), or its 26 neighbours and its sky (lit). */
+/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit; all 26 where there are crafted pieces, whose shapes follow every one), or its 26 neighbours and its sky (lit). */
 function readsOf(b: ChunkBase, lit: boolean): ChunkBase[] {
-  return (lit ? [...AROUND, ...SKY] : FACES).map((o) => step(b, o)).filter(chunkInSpace)
+  return (lit ? [...AROUND, ...SKY] : materialsOn() ? AROUND : FACES).map((o) => step(b, o)).filter(chunkInSpace)
 }
 
 /** The six face neighbours, in mesh.ts Borders order: -x, +x, -y, +y, -z, +z. */
@@ -674,11 +686,28 @@ export function meshKeyOf(r: TvTerrainReader, a: ChunkAsOf, t: number): string {
   return [a.signature, ...sides].join('#')
 }
 
-/** Ask for a chunk's mesh as of tape time `t`: stacked, bordered, meshed in the worker. */
-function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): string {
-  const key = meshKeyOf(r, a, t)
-  if (meshes.has(key)) return key
+/** What each chunk's crafted pieces ask for (lib/materials/craft/limit.ts), by its signature, once it has been read for its mesh; none for one without any. */
+const craftAsks = new Map<string, { near: number; plain: number }>()
+/** Meshes and lights that failed, and when each may be asked for again. */
+const missed = new Retries<string>()
+let seeThrough: Uint8Array | null = null
+
+/** How the chunks drawn have their crafted pieces, within the whole view's limit: the shot's own first. TV looks at a build from near, so never without the finest parts. */
+function looksFor(ring: ReadonlyArray<ChunkBase>, centre: ChunkBase, asOf: (b: ChunkBase) => ChunkAsOf | null): Map<string, CraftLook> {
+  const asks = new Map<string, CraftAsk>()
+  if (craftAsks.size) for (const b of ring) {
+    const a = asOf(b), ask = a && craftAsks.get(a.signature)
+    if (ask) asks.set(a.signature, { ...ask, away: far1(b, centre), look: null })
+  }
+  return craftLooks(asks)
+}
+
+/** Ask for a chunk's mesh as of tape time `t`: stacked, bordered, meshed in the worker. `look` is how its crafted pieces are drawn, once it is known to hold any. */
+function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number, look: CraftLook | undefined): string {
+  // Crafted pieces' shapes follow the cells round them, so every neighbour counts.
+  const key = look ? `C#${keyOver(r, a, t, AROUND)}#${look}` : meshKeyOf(r, a, t)
   const now = performance.now()
+  if (meshes.has(key) || (look && key.includes('#?#')) || !missed.ready(key, now)) return key
   const had = jobs.get(key)
   if (had) { had.pri = Math.min(had.pri, pri); had.touched = now; return key }
   const base = a.base
@@ -689,16 +718,25 @@ function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): st
       const own = await r.blocksAsOf(base, t)
       if (id !== run) return
       if (!own) { keepMesh(key, null); return }
-      const borders = await Promise.all(FACES.map(async (o, face) => {
+      const around: Array<Uint8Array | null> = new Array(27).fill(null)
+      const holds = hasCraft(own)
+      await Promise.all((holds ? AROUND : FACES).map(async (o) => {
         const n = step(base, o)
-        if (!chunkInSpace(n)) return null
-        const nb = await r.blocksAsOf(n, t)
-        return nb ? borderSlab(nb, face ^ 1) : null
+        around[aroundIndex(o[0], o[1], o[2])] = chunkInSpace(n) ? await r.blocksAsOf(n, t) : null
       }))
+      around[aroundIndex(0, 0, 0)] = own
       const c = client
       if (!c || id !== run) return
-      const m = await c.meshChunkAsync(own, borders as Borders)
-      if (id === run) keepMesh(key, m.quads > 0 ? m : null)
+      let craft: CraftField | undefined
+      if (holds) {
+        const field = chunkField(around, placeOf(base))
+        // Seen to hold crafted pieces for the first time: asked for again as such, and drawn once it has its place in the whole view.
+        if (!look) { craftAsks.set(a.signature, askOf(field, (seeThrough ??= clearTable()))); queueMesh(r, a, t, pri, 'near'); return }
+        if (look !== 'blocks' && missed.times(key) < 2) craft = look === 'plain' ? { ...field, look } : field
+      }
+      const borders = FACES.map(([x, y, z], face) => { const nb = around[aroundIndex(x, y, z)]; return nb ? borderSlab(nb, face ^ 1) : null })
+      const m = await c.meshChunkAsync(own, borders as Borders, craft)
+      if (id === run) keepMesh(key, m.quads > 0 || m.craft ? m : null)
     },
   })
   return key
@@ -716,22 +754,26 @@ let passTable: Uint8Array | null = null
 
 /** A chunk's light key as of tape time: its own signature, its 26 neighbours' and the chunks over its sky ('?' for one not read). */
 export function lightKeyOf(r: TvTerrainReader, a: ChunkAsOf, t: number): string {
-  const sig = (o: readonly [number, number, number]): string => {
+  return `L#${keyOver(r, a, t, AROUND)}#${keyOver(r, a, t, SKY)}`
+}
+
+/** The signatures as of tape time of the chunks at `offsets` from a chunk, '?' for one not read. */
+function keyOver(r: TvTerrainReader, a: ChunkAsOf, t: number, offsets: ReadonlyArray<readonly [number, number, number]>): string {
+  return offsets.map((o) => {
     const n = step(a.base, o)
     if (!chunkInSpace(n)) return '0'
     const na = r.asOf(n, t)
     if (!na) return '?'
     return na.surveyed || na.cells ? na.signature : '0'
-  }
-  return ['L', ...AROUND.map(sig), ...SKY.map(sig)].join('#')
+  }).join('#')
 }
 
 /** Ask for a chunk's light as of tape time `t`: from its blocks and its 26 neighbours', and the columns above, worked out in the worker. */
 function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): string {
   const key = lightKeyOf(r, a, t)
   // A neighbour or a chunk over the sky not read yet: unknown, so no light until it is (drawFor reads it).
-  if (lights.has(key) || key.includes('#?')) return key
   const now = performance.now()
+  if (lights.has(key) || key.includes('#?') || !missed.ready(key, now)) return key
   const had = jobs.get(key)
   if (had) { had.pri = Math.min(had.pri, pri); had.touched = now; return key }
   const base = a.base
@@ -758,7 +800,7 @@ function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): s
       }
       const c = client
       if (!c || id !== run) return
-      const bytes = await c.lightChunkAsync(ordered, skyTop)
+      const bytes = await c.lightChunkAsync(ordered, skyTop, ordered.some((b) => b !== null && hasCraft(b)))
       if (id !== run) return
       lights.delete(key)
       lights.set(key, bytes)
@@ -772,15 +814,21 @@ function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): s
   return key
 }
 
-function keepMesh(key: string, m: ChunkMesh | null): void {
+const cornersOf = (m: ChunkDrawing | null): number => (m?.craft ? (m.craft.solid.bytes.length + m.craft.glass.bytes.length) / BYTES : 0)
+
+function keepMesh(key: string, m: ChunkDrawing | null): void {
   meshes.delete(key)
   meshes.set(key, m)
-  if (meshes.size <= MESHES_KEPT) return
+  // As many as are kept, and of crafted pieces no more than two whole views.
+  let corners = 0
+  for (const k of meshes.values()) corners += cornersOf(k)
+  const over = (): boolean => meshes.size > MESHES_KEPT || corners > 2 * CORNERS_VIEW
+  if (!over()) return
   // The oldest first, never one on screen.
   const onScreen = new Set([...shown.values()].map((d) => d.meshKey))
   for (const k of meshes.keys()) {
-    if (meshes.size <= MESHES_KEPT) break
-    if (!onScreen.has(k)) meshes.delete(k)
+    if (!over()) break
+    if (!onScreen.has(k) && k !== key) { corners -= cornersOf(meshes.get(k)!); meshes.delete(k) }
   }
 }
 
@@ -798,7 +846,9 @@ function pump(): void {
     jobs.delete(best.key)
     running++
     const id = run
-    void best.run().catch(() => { /* asked for again while still wanted */ }).finally(() => {
+    const key = best.key
+    // One that failed is asked for again while still wanted, once its wait is over.
+    void best.run().then(() => { missed.done(key) }, () => { if (id === run) missed.failed(key, performance.now()) }).finally(() => {
       if (id !== run) return
       running--
       meshVersion++
@@ -828,7 +878,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
   // A far focus's: the chunks your own field draws are its (farTerrainTick), never drawn twice.
   const ring = neighbourhood(centre, DRAW_RING)
   const skipped = new Set(ownDraws ? ring.map(chunkKey).filter(ownDraws) : [])
-  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${[...skipped].join(',')}`
+  const want = `${shot.id}|${s.tapeTime}|${chunkKey(centre)}|${r.version}|${meshVersion}|${lit}|${editVersion}|${missed.next(performance.now()) ?? ''}|${[...skipped].join(',')}`
   if (want === lastWant && muted === lastMuted) return
   lastWant = want
   lastMuted = muted
@@ -846,6 +896,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
   const unread: ChunkBase[] = []
   const ghosted = new Set<string>()
   // The drawn set and what its meshes and light read: never let go while it is drawn.
+  const looks = looksFor(ring, centre, asOfOnce)
   const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
   r.pin(reads)
   for (const b of ring) {
@@ -856,7 +907,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
     for (const n of readsOf(b, lit)) if (!r.has(n)) unread.push(n)
     const key = asOf.key
-    const mk = queueMesh(r, asOf, s.tapeTime, far1(b, centre))
+    const mk = queueMesh(r, asOf, s.tapeTime, far1(b, centre), looks.get(asOf.signature))
     const lk = lit ? queueLight(r, asOf, s.tapeTime, far1(b, centre)) : null
     const m = meshes.get(mk)
     const light = lk === null ? null : lights.get(lk)

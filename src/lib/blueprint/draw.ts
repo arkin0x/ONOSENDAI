@@ -28,8 +28,9 @@
  * not the block.
  */
 
-import { KINDS, blockKind, type BlockKind } from '../terrain/blocks'
+import { KINDS, blockKind, isMade, type BlockKind } from '../terrain/blocks'
 import { tileUrl } from '../terrain/tiles'
+import { materialsOn } from '../materials/released'
 import { cellAt, cellIndex, type FinderView } from './format'
 
 /** cos 30 degrees: the isometric grid's horizontal step. */
@@ -294,6 +295,8 @@ function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, 
   ctx.save()
   ctx.transform(e1[0], e1[1], e2[0], e2[1], o[0], o[1])
   if (kind.clear) ctx.globalAlpha = 0.74
+  // A material's picture is smooth lines, not the 16 by 16 pixels rock is.
+  if (isMade(kind.id)) ctx.imageSmoothingEnabled = true
   if (img) ctx.drawImage(img, -0.01, -0.01, 1.02, 1.02)
   else { ctx.fillStyle = kind.color; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
   if (shade) { ctx.fillStyle = `rgba(0, 0, 0, ${shade})`; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
@@ -805,9 +808,13 @@ export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = 
  * the picture is drawn again; still under reduced motion, as the hatched unknown tile. Every other picture draws 255
  * as the hatched tile, as it always has.
  */
+/** The kinds a player could put there: the materials only where they can be made. */
+const anyKinds = (): readonly BlockKind[] => (materialsOn() ? KINDS : ROCK_KINDS)
+const ROCK_KINDS = KINDS.filter((k) => !isMade(k.id))
+
 export const CYCLING_TILES: TileImages = {
   get(id: number, face: number): CanvasImageSource | null {
-    if (id === 255 && !reducedMotion()) id = KINDS[Math.floor(Date.now() / ANY_CYCLE_MS) % KINDS.length].id
+    if (id === 255 && !reducedMotion()) { const any = anyKinds(); id = any[Math.floor(Date.now() / ANY_CYCLE_MS) % any.length].id }
     return TILE_IMAGES.get(id, face)
   },
 }

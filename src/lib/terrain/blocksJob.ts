@@ -9,16 +9,19 @@ import { clearTable, seeThroughTable, tileTable } from './blocks'
 import type { ChunkBase } from './coords'
 import { generate, type GroundRevision } from './generate'
 import { meshChunk, type Borders, type ChunkMesh } from './mesh'
-import { computeLight, lightTables, type LightTables } from './light'
+import { computeLight, craftedForLight, lightTables, type LightTables } from './light'
+import { materialsOn } from '../materials/released'
+import { crafted, type CraftField } from '../materials/craft/cells'
+import { buildCraft, type CraftPiece } from '../materials/craft/build'
 
 export type BlocksRequest =
   | { type: 'generate'; id: number; base: ChunkBase; revision: GroundRevision }
-  | { type: 'mesh'; id: number; blocks: Uint8Array; borders: Borders }
-  | { type: 'light'; id: number; around: Array<Uint8Array | null>; skyTop: Uint8Array | null }
+  | { type: 'mesh'; id: number; blocks: Uint8Array; borders: Borders; craft?: CraftField }
+  | { type: 'light'; id: number; around: Array<Uint8Array | null>; skyTop: Uint8Array | null; crafted: boolean }
 
 export type BlocksAnswer =
   | { type: 'generate'; id: number; blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number; maxHardness: number; meanHardness: number; ms: number }
-  | { type: 'mesh'; id: number; mesh: ChunkMesh; ms: number }
+  | { type: 'mesh'; id: number; mesh: ChunkMesh; craft: CraftPiece | null; ms: number }
   | { type: 'light'; id: number; light: Uint8Array<ArrayBuffer>; ms: number }
   | { type: 'error'; id: number; message: string }
 
@@ -26,6 +29,14 @@ let tiles: Uint8Array | null = null
 let clears: Uint8Array | null = null
 let seen: Uint8Array | null = null
 let lights: LightTables | null = null
+
+/** The cells with every crafted one open: the same array when there is none. */
+function withoutCraft(cells: Uint8Array): Uint8Array {
+  if (!materialsOn()) return cells
+  let out = cells
+  for (let i = 0; i < cells.length; i++) if (crafted(cells[i])) { if (out === cells) out = cells.slice(); out[i] = 0 }
+  return out
+}
 
 /** Answer one request, with the buffers to transfer back. */
 export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transfer: Transferable[] } {
@@ -37,14 +48,19 @@ export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transf
     }
     if (req.type === 'light') {
       lights ??= lightTables()
-      const light = computeLight(req.around, req.skyTop, lights)
+      const light = computeLight(req.crafted ? craftedForLight(req.around) : req.around, req.skyTop, lights)
       return { answer: { type: 'light', id: req.id, light, ms: performance.now() - t0 }, transfer: [light.buffer] }
     }
     tiles ??= tileTable()
     clears ??= clearTable()
     seen ??= seeThroughTable()
-    const mesh = meshChunk(req.blocks, req.borders, tiles, clears, seen)
-    return { answer: { type: 'mesh', id: req.id, mesh, ms: performance.now() - t0 }, transfer: [mesh.vertices.buffer, mesh.indices.buffer, mesh.clearVertices.buffer, mesh.clearIndices.buffer] }
+    // The crafted materials have shapes of their own: to the block mesh their cells are open space, here and across the
+    // borders. Asked for without them (a chunk past its limit, or one whose shapes failed), its own are drawn as every block is.
+    const built = req.craft ? buildCraft(req.craft, clears) : null, craft = built === 'blocks' ? null : built
+    const mesh = meshChunk(craft ? withoutCraft(req.blocks) : req.blocks, req.borders.map((b) => (b ? withoutCraft(b) : b)) as Borders, tiles, clears, seen)
+    const transfer: Transferable[] = [mesh.vertices.buffer, mesh.indices.buffer, mesh.clearVertices.buffer, mesh.clearIndices.buffer]
+    if (craft) for (const f of [craft.solid, craft.glass]) transfer.push(f.floats.buffer, f.signed.buffer, f.bytes.buffer, f.indices.buffer)
+    return { answer: { type: 'mesh', id: req.id, mesh, craft, ms: performance.now() - t0 }, transfer }
   } catch (err) {
     return { answer: { type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err) }, transfer: [] }
   }

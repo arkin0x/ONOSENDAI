@@ -66,7 +66,7 @@ import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
 import { gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
 import { findCopies, findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
-import { blockName } from '../terrain/blocks'
+import { KINDS, blockName, isMade } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
 
 export { posesOf } from './recipeSearch'
@@ -261,8 +261,8 @@ function article(name: string): string {
   return `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`
 }
 
-/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock. */
-export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK])
+/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock, and anything crafted. */
+export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK, ...KINDS.map((k) => k.id).filter(isMade)])
 
 /**
  * The rare recipe materials among the blocks a smash would delete, by name, once each: only blocks someone placed

@@ -6,7 +6,7 @@
  * | Part | Shown while | Which way |
  * |---|---|---|
  * | the flow: a few faint dashes drifting through the compass | WALK at your head with GRAVITY on | the way gravity pulls you: away from the walker's up while a well has turned it (store/wellHold.ts wellView), else the walk's own down (store/useWalk.ts walkDown) |
- * | a silver ball for each well whose field reaches you (owner, 2026-12-18: "make sure the 3d compass supports multiple wells") | that, and the wells hold you (store/wellHold.ts wellHold.active); the nearest BALLS_MAX | where the well is: toward its centre from you (lib/gravityWell/wellField.ts reachingWells), and in TERRAIN's chunk cube at its own place in the chunk, as the red dot is yours |
+ * | a silver ball for each well whose field reaches you (owner, 2026-12-18: "make sure the 3d compass supports multiple wells") | that, and the wells hold you (store/wellHold.ts wellHold.active); the nearest BALLS_MAX | where the well is: toward its centre from you (lib/gravityWell/wellField.ts reachingWells), and in TERRAIN's chunk cube at its own place in the chunk, as the red dot is yours; at a well the cube shows that well's chunk (wellChunk) |
  *
  * Each ball's strength (ballWeight, 0 to 1: brightness and a little size) follows the well's pull on you, the strongest
  * brightest; standing on a core, that well's ball is the brightest of all (BALL_LOCKED) and the others dimmer, still shown
@@ -17,7 +17,7 @@
  * red dot (compassLocal, dotAt). Read once a compass frame into one object, written in place: nothing allocated.
  */
 
-import type { AxisDirection } from '../lib/space'
+import type { AxisDirection, Position } from '../lib/space'
 import { vec3, WellsSeen, type V3 } from '../lib/gravityWell/wellField'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWalk, walkDown } from '../store/useWalk'
@@ -51,11 +51,14 @@ const FREE = [0.55, 1] as const
 /**
  * What the compass shows: the flow's way (a unit vector) and whether it shows; `balls` balls, ball i's unit way from
  * you (ballDir[3i..]), its well's centre from the anchor gibson in gibsons (ballAt[3i..]), its strength (ballWeight[i])
- * and whether you stand on its core (ballLocked[i]). Cyberspace axes.
+ * and whether you stand on its core (ballLocked[i]). `point` is where you are in your gibson while the wells hold you,
+ * gibsons from its middle (0 otherwise): the red dot and the balls are placed from it, so going round a core they
+ * turn smoothly, never a whole gibson at a time. Cyberspace axes.
  */
 export interface CompassGravity {
   flow: boolean
   dir: V3
+  point: V3
   balls: number
   ballDir: Float64Array
   ballAt: Float64Array
@@ -65,7 +68,7 @@ export interface CompassGravity {
 
 export function noCompassGravity(): CompassGravity {
   return {
-    flow: false, dir: vec3(0, -1, 0), balls: 0,
+    flow: false, dir: vec3(0, -1, 0), point: vec3(), balls: 0,
     ballDir: new Float64Array(BALLS_MAX * 3), ballAt: new Float64Array(BALLS_MAX * 3), ballWeight: new Float64Array(BALLS_MAX), ballLocked: new Uint8Array(BALLS_MAX),
   }
 }
@@ -104,6 +107,57 @@ export function compassGravityFrom(i: CompassGravityIn, out: CompassGravity): Co
   return out
 }
 
+/**
+ * The chunk the cube shows while you are at a well: the one its core is in, whichever chunk you came from (Compass3D.tsx
+ * seeHere). A walk round a core near a chunk's border crosses that border twice a turn; with your own chunk shown the
+ * dot and the ball each jumped to the far side of the cube each time, and with the chunk you came from the ball lay on
+ * your dot for the half of the turn nearest it. In the well's own chunk the well stands still, and you go round it.
+ *
+ * | | At a well once | No longer once |
+ * |---|---|---|
+ * | from its core's surface | WELL_NEAR gibsons or less | more than WELL_LEFT |
+ * | you are out of its chunk, on any axis, by | CHUNK_NEAR cells or fewer | more than CHUNK_LEFT |
+ *
+ * Every core up to 8 gibsons in radius is gone round so; round a larger one you are walking through chunks.
+ */
+export const WELL_NEAR = 10
+export const WELL_LEFT = 14
+export const CHUNK_NEAR = 8
+export const CHUNK_LEFT = 10
+/** The low five bits: a cell's place in its chunk. */
+const IN_CHUNK = 31
+
+const away = new Float64Array(4)
+
+/**
+ * The low corner of the chunk of the well you are at, seen from your cell `p`, or null for your own chunk (no well holds
+ * you, or you are at none). The core you stand on first, then the chunk shown now (`was`), then the nearest core.
+ */
+export function wellChunk(p: Position, was: Position | null): Position | null {
+  if (!wellHold.active) return null
+  const plane = useCyberspace.getState().plane
+  const on = wellWalker.onCore ? wellWalker.core : -1
+  let least = Infinity
+  let x = 0, y = 0, z = 0
+  for (let i = 0; i < wellField.n; i++) {
+    if (!wellField.coreFrom(i, p, plane, away)) continue
+    // Your place in its chunk, from its low corner: exact, all of it within one room.
+    const cx = (Number(p.x & 4095n) + away[0] & IN_CHUNK) - away[0]
+    const cy = (Number(p.y & 4095n) + away[1] & IN_CHUNK) - away[1]
+    const cz = (Number(p.z & 4095n) + away[2] & IN_CHUNK) - away[2]
+    const out = Math.max(-cx, -cy, -cz, cx - IN_CHUNK, cy - IN_CHUNK, cz - IN_CHUNK)
+    const gap = Math.hypot(away[0], away[1], away[2]) - away[3]
+    const shown = was !== null && was.x === p.x - BigInt(cx) && was.y === p.y - BigInt(cy) && was.z === p.z - BigInt(cz)
+    const kept = shown || i === on
+    if (gap > (kept ? WELL_LEFT : WELL_NEAR) || out > (kept ? CHUNK_LEFT : CHUNK_NEAR)) continue
+    const rank = i === on ? -2 : shown ? -1 : Math.max(0, gap)
+    if (rank < least) { least = rank; x = cx; y = cy; z = cz }
+  }
+  if (least === Infinity) return null
+  if (least === -1) return was
+  return { x: p.x - BigInt(x), y: p.y - BigInt(y), z: p.z - BigInt(z) }
+}
+
 const seen = new WellsSeen(BALLS_MAX)
 const input: CompassGravityIn = { walking: false, gravity: false, turned: false, up: wellView.up, down: { axis: 'y', dir: -1 }, held: false, wells: seen, locked: -1 }
 
@@ -115,9 +169,15 @@ export function readCompassGravity(out: CompassGravity): CompassGravity {
   input.turned = wellView.turned
   input.up = wellView.up
   input.down = walkDown()
-  input.held = wellHold.active
-  if (wellHold.active) wellField.reachingWells(wellWalker.p, cs.plane, seen)
-  else seen.n = 0
+  const held = wellHold.active
+  input.held = held
+  for (let c = 0; c < 3; c++) out.point[c] = held ? wellWalker.p[c] : 0
+  if (held) {
+    // The walker's point is measured from the gibson it is in now. The field's centres are measured from the one its last
+    // step began in, a gibson off just after a crossing: half way round a small core. Both from the same one here.
+    wellField.setAnchor(cs.cursor)
+    wellField.reachingWells(wellWalker.p, cs.plane, seen)
+  } else seen.n = 0
   input.locked = wellWalker.onCore ? wellWalker.core : -1
   return compassGravityFrom(input, out)
 }

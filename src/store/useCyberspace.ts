@@ -582,6 +582,13 @@ export interface SpectateState {
    * event in the chain").
    */
   known?: KnownStand | null
+  /**
+   * `actions` is not the whole chain yet: its newest stretch, growing back from their head as it is read (events.ts
+   * newestStretch, lib/spectator.ts), or all of it before the last look at the relays is done. To show, never to rely
+   * on: its first row is not their spawn, its length is not their chain's, and a break or a fork further back is not
+   * known yet. Unset once the chain is read.
+   */
+  stretch?: boolean
 }
 
 /** Where someone was last seen standing, before their chain is in hand. */
@@ -1324,6 +1331,8 @@ export interface CyberspaceState {
    * still being asked (lib/spectator.ts), so FETCHING CHAIN stays up.
    */
   setSpectateChain: (pubkey: string, events: NostrEvent[], status?: 'loading' | 'live' | 'empty' | 'error' | 'partial') => void
+  /** The newest stretch of their chain, `actions`, while the rest is read (SpectateState `stretch`); none takes away what is on show. */
+  setSpectateStretch: (pubkey: string, events: NostrEvent[], actions: ActionEvent[]) => void
   /**
    * Where the spectated avatar stands by their newest action, heard before
    * their chain (lib/spectator.ts): the scene goes there at once, unless
@@ -6326,6 +6335,75 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   }
 
   /**
+   * The spectated chain shown: whole (setSpectateChain), or its newest stretch while the rest is read (`stretch`,
+   * setSpectateStretch).
+   */
+  const showSpectated = (pubkey: string, events: NostrEvent[], actions: ActionEvent[], status: SpectateState['status'] | undefined, stretch: boolean): void => {
+    const prev = get().spectate
+    if (!prev || prev.pubkey !== pubkey) return
+    const head = actions[actions.length - 1]
+    // A chain that grew under an explorer parked in its history leaves the
+    // explorer where it was; one that was replaced (a respawn) snaps to head.
+    // A stretch grows at its old end, so there the same action is found by
+    // its id, at whatever index it has now.
+    const was = get().exploreIndex
+    const parked = was === null ? undefined : prev.actions[was]?.id
+    const index = was === null ? -1 : prev.stretch ? (parked === undefined ? -1 : actions.findIndex((a) => a.id === parked)) : was
+    const keep = index >= 0 && index < actions.length && actions[index]?.id === parked
+    // Where they stand: a chain a rejected proof stops stands at the last
+    // action that counts, from the stop on, where their avatar is drawn
+    // among the others (spectateFreeze; owner, 2026-11-13), not at an empty
+    // newest move.
+    const freeze = spectateFreeze(actions)
+    const placeOf = (i: number): ActionEvent => (freeze && i >= freeze.index ? freeze.at : actions[i])
+    const at = keep ? placeOf(index) : head && placeOf(actions.length - 1)
+    // Where the spectation began: where they were last seen, else their
+    // spawn. With no chain (none on the relay, or the relay unreachable) the
+    // scene stays there rather than going back to the spawn (owner, 2026-11-14).
+    const start = prev.known ?? spawnOf(pubkey)
+    const lastActive = head?.createdAt ?? prev.lastActive
+    // Under a driven view (BUILD mode) the scene stays on the build cursor,
+    // which the chain does not move, with one exception: while the chain is
+    // still being fetched, each chain that arrives takes the cursor from
+    // where it was last aimed (where they were seen, or the chain already in
+    // hand) to their head, unless you already moved it. After that their new
+    // actions move their avatar, not your cursor.
+    if (get().focus?.drive) {
+      const aimed = prev.actions.length === 0 ? start : (spectateFreeze(prev.actions)?.at ?? prev.actions[prev.actions.length - 1])
+      set({
+        spectate: { ...prev, events, actions, lastActive, status: status ?? (head ? 'live' : 'empty'), stretch: stretch || undefined },
+        exploreIndex: null,
+      })
+      const s = get()
+      // Where they stand, as their avatar is drawn (lib/buildCursor.ts avatarInBuild, focusStand).
+      const stand = head && placeOf(actions.length - 1)
+      if (prev.status === 'loading' && stand && samePosition(s.cursor, aimed.position) && s.anchorPlane === aimed.plane) s.aimView(stand.position, stand.plane)
+      return
+    }
+    const to = at ?? start
+    // The same place kept as the same object, so a chain that agrees with
+    // where they were seen changes nothing on screen.
+    const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
+    // A plane switched while watching (togglePlane) holds until they move: a
+    // new head shows their plane; a fetch that only brings older events, or
+    // the same ones again, keeps it (counts said a refetch was a move).
+    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
+    set({
+      spectate: {
+        ...prev,
+        events,
+        actions,
+        lastActive,
+        status: status ?? (head ? 'live' : 'empty'),
+        stretch: stretch || undefined,
+      },
+      exploreIndex: keep ? index : null,
+      anchor,
+      anchorPlane: moved ? to.plane : get().anchorPlane,
+    })
+  }
+
+  /**
    * A free view keeps its anchor where VIEW put it and lets the cursor roam
    * the field, exactly as at your head: the camera follows the cursor, and
    * nothing re-anchors per press. Only when the cursor leaves the field's
@@ -7983,66 +8061,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   setSpectateChain: (pubkey, events, status) => {
-    const prev = get().spectate
-    if (!prev || prev.pubkey !== pubkey) return
-    const actions = buildChain(events, pubkey)
-    const head = actions[actions.length - 1]
-    // A chain that grew under an explorer parked in its history leaves the
-    // explorer where it was; one that was replaced (a respawn) snaps to head.
-    const keep = get().exploreIndex !== null
-      && get().exploreIndex! < actions.length
-      && actions[get().exploreIndex!]?.id === prev.actions[get().exploreIndex!]?.id
-    // Where they stand: a chain a rejected proof stops stands at the last
-    // action that counts, from the stop on, where their avatar is drawn
-    // among the others (spectateFreeze; owner, 2026-11-13), not at an empty
-    // newest move.
-    const freeze = spectateFreeze(actions)
-    const placeOf = (i: number): ActionEvent => (freeze && i >= freeze.index ? freeze.at : actions[i])
-    const at = keep ? placeOf(get().exploreIndex!) : head && placeOf(actions.length - 1)
-    // Where the spectation began: where they were last seen, else their
-    // spawn. With no chain (none on the relay, or the relay unreachable) the
-    // scene stays there rather than going back to the spawn (owner, 2026-11-14).
-    const start = prev.known ?? spawnOf(pubkey)
-    const lastActive = head?.createdAt ?? prev.lastActive
-    // Under a driven view (BUILD mode) the scene stays on the build cursor,
-    // which the chain does not move, with one exception: while the chain is
-    // still being fetched, each chain that arrives takes the cursor from
-    // where it was last aimed (where they were seen, or the chain already in
-    // hand) to their head, unless you already moved it. After that their new
-    // actions move their avatar, not your cursor.
-    if (get().focus?.drive) {
-      const aimed = prev.actions.length === 0 ? start : (spectateFreeze(prev.actions)?.at ?? prev.actions[prev.actions.length - 1])
-      set({
-        spectate: { ...prev, events, actions, lastActive, status: status ?? (head ? 'live' : 'empty') },
-        exploreIndex: null,
-      })
-      const s = get()
-      // Where they stand, as their avatar is drawn (lib/buildCursor.ts avatarInBuild, focusStand).
-      const stand = head && placeOf(actions.length - 1)
-      if (prev.status === 'loading' && stand && samePosition(s.cursor, aimed.position) && s.anchorPlane === aimed.plane) s.aimView(stand.position, stand.plane)
-      return
-    }
-    const to = at ?? start
-    // The same place kept as the same object, so a chain that agrees with
-    // where they were seen changes nothing on screen.
-    const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
-    // A plane switched while watching (togglePlane) holds until they move: a
-    // new head shows their plane; a fetch that only brings older events, or
-    // the same ones again, keeps it (counts said a refetch was a move).
-    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
-    set({
-      spectate: {
-        ...prev,
-        events,
-        actions,
-        lastActive,
-        status: status ?? (head ? 'live' : 'empty'),
-      },
-      exploreIndex: keep ? get().exploreIndex : null,
-      anchor,
-      anchorPlane: moved ? to.plane : get().anchorPlane,
-    })
+    if (get().spectate?.pubkey === pubkey) showSpectated(pubkey, events, buildChain(events, pubkey), status, false)
   },
+
+  setSpectateStretch: (pubkey, events, actions) => showSpectated(pubkey, events, actions, 'loading', actions.length > 0),
 
   setSpectateKnown: (pubkey, known) => {
     const prev = get().spectate

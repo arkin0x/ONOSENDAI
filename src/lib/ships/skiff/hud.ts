@@ -1,14 +1,20 @@
 /**
  * hud.ts - the Skiff's head-up display: light hung in the open canopy, belonging to the ship (it sways with the cockpit,
- * skiff/cockpit.ts). Left, the throttle as a ladder: a rung for each step with its speed, the rung you are on in white,
- * the afterburner as the amber top, filled to the speed you are doing. Right, the speed, large, over the burn. Top, the
- * heading as a number over a tape (top middle on a wide screen, top right under the map on a phone held upright, clear
- * of the app's notices), with an amber mark for the way to the nearest thing you have marked.
+ * skiff/cockpit.ts). Left, the throttle as a ladder: a rung for each step with its speed, the rung you are on in amber,
+ * the afterburner as the hot orange top, filled to the speed you are doing. Right, the speed, large, over the burn. Top,
+ * the heading as a number over a tape (top middle on a wide screen, top right under the map on a phone held upright,
+ * clear of the app's notices), with the app's own target ring, in white, for the way to the nearest thing you have
+ * marked: an arrowhead at the tape's end when it is further round than the tape shows.
  *
- * No words that instruct, white numbers over the scene, each with a dark edge of its own so it reads over a bright sky.
+ * The look (owner, 2026-12-22): Krypton in a truly light cut (a few characters of it, public/fonts/SkiffHud-*.woff2,
+ * loaded here and drawn again once it is in: the app ships Regular only, and asking that for 600 made the phone fake a
+ * bold), amber numbers that let the view through like light on glass (HudLook.glass), mint marks, and a glow through
+ * the app's own bloom. No words that instruct. The dark edge under each mark is thin and fades with it.
  *
  * Cost: one canvas (drawn only when a number changes, at most twelve times a second) and a small strip for the tape,
- * which the shader slides, so turning costs no drawing. Two draws, sixteen triangles.
+ * which the shader slides, so turning costs no drawing. Four draws, thirty-two triangles: each of the two is drawn
+ * once for its light and once more, colour untouched, to tag that light for the bloom (scene/worldBloom.tsx: a texel
+ * with alpha above nothing blooms). The dark edges are never tagged, so nothing of the view behind them glows.
  *
  * Where it sits is kept clear of the app's own controls on a phone (the owner's screenshot of 2026-12-21: the chips and
  * the map end about a fifth of the way down; the throttle lever starts past halfway; the buttons and the hotbar are
@@ -86,24 +92,66 @@ export function speedText(speed: number): string {
 export const HUD_W = 512, HUD_H = 640
 /** The canvas's parts, in its own pixels: [x, y, w, h]. */
 export const HUD_PARTS = { ladder: [0, 0, 256, 512], speed: [256, 0, 256, 512], number: [128, 512, 256, 128] } as const
-const MINT = '#7cffc4', WHITE = '#ffffff', AMBER = '#ffb03c', DARK = 'rgba(0,0,0,0.5)'
-const FONT = "'Monaspace Krypton', ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace"
-const font = (px: number): string => `600 ${Math.round(px)}px ${FONT}`
+/** Mint for the marks; amber for what you read (speed, heading, pointer, tall ticks, your rung); a hotter orange for the afterburner, so it still says burning beside the amber; white for the target's mark alone. */
+const MINT = '#7cffc4', AMBER = '#ffc259', BURN = '#ff5a1c'
 type Ctx = CanvasRenderingContext2D
 
-/** A line with a thin dark edge under it; `glow` adds a soft halo round a bright one. */
+/** What can be chosen of the look; HUD_LOOK is what ships. */
+export interface HudLook {
+  /** The cut of the font: 200, 300 or 400. */
+  weight: number
+  /** How solid the numbers are, 0 to 1: under 1 the view shows through them. The speed and your rung stand a little stronger. */
+  glass: number
+  /** The target's mark on the tape: the app's ring, or a pair of brackets. */
+  pip: 'ring' | 'bracket'
+  /** Whether the light is tagged for the bloom. */
+  glow: boolean
+}
+export const HUD_LOOK: HudLook = { weight: 300, glass: 0.8, pip: 'ring', glow: true }
+const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 1)
+
+// ---- the font ----
+const FAMILY = 'Skiff HUD'
+/** The cuts kept in public/fonts: the display's own characters only (0 to 9 . / G S), about 1.5 KB each. */
+export const HUD_FONT_WEIGHTS: readonly number[] = [200, 300, 400]
+export const hudFontUrl = (weight: number): string => `/fonts/SkiffHud-${weight}.woff2`
+const fonts = new Map<number, { ready: boolean; done: Promise<boolean> }>()
+/** How many cuts have come in: the display draws again when this moves. */
+let fontTick = 0
+/** Ask for a cut once; resolves true when it is in, false where it cannot be had (the app's Regular stands in, never a faked bold). */
+export function hudFont(weight: number): Promise<boolean> {
+  const w = HUD_FONT_WEIGHTS.includes(weight) ? weight : 300
+  const had = fonts.get(w)
+  if (had) return had.done
+  const entry = { ready: false, done: Promise.resolve(false) }
+  fonts.set(w, entry)
+  try {
+    if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return entry.done
+    const face = new FontFace(FAMILY, `url(${hudFontUrl(w)}) format('woff2')`, { weight: String(w), style: 'normal' })
+    entry.done = face.load().then(() => { document.fonts.add(face); entry.ready = true; fontTick++; return true }, () => false)
+  } catch { /* no font: the stand-in */ }
+  return entry.done
+}
+const FONT = `'${FAMILY}', 'Monaspace Krypton', ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace`
+/** Never above 400: the app has no bold of this face, and a browser asked for one smears the Regular. */
+const font = (px: number, weight: number): string => `${Math.min(400, Math.max(100, Math.round(weight)))} ${Math.round(px)}px ${FONT}`
+
+/** A line with a thin dark edge under it that fades with it; `glow` adds a soft halo round a bright one. */
 function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, glow = true): void {
   const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
-  c.globalAlpha = 0.5; c.strokeStyle = '#000000'; c.lineWidth = width + 4; path(); c.stroke()
-  if (glow) { c.globalAlpha = 0.18 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.4; path(); c.stroke() }
+  c.globalAlpha = 0.32 * alpha; c.strokeStyle = '#000000'; c.lineWidth = width + 2.5; path(); c.stroke()
+  if (glow) { c.globalAlpha = 0.16 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
 }
-function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign): void {
-  c.font = font(px); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  c.globalAlpha = 0.5; c.strokeStyle = '#000000'; c.lineWidth = Math.max(3, px * 0.09); c.strokeText(s, x, y)
-  c.globalAlpha = 1; c.fillStyle = color; c.fillText(s, x, y)
+/** Words in the light cut, `alpha` solid, the dark edge thin and fading with them. */
+function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign, look: HudLook, alpha = 1): void {
+  const a = clamp01(alpha)
+  c.font = font(px, look.weight); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
+  c.globalAlpha = 0.3 * a * a; c.strokeStyle = '#000000'; c.lineWidth = Math.max(2, px * 0.045); c.strokeText(s, x, y)
+  c.globalAlpha = a; c.fillStyle = color; c.fillText(s, x, y)
+  c.globalAlpha = 1
 }
 function inPart(c: Ctx, part: readonly [number, number, number, number], draw: (w: number, h: number) => void): void {
   c.save(); c.clearRect(part[0], part[1], part[2], part[3])
@@ -122,45 +170,48 @@ export function ladderAt(speed: number, cruise: number, top: number): number {
   return top > cruise ? Math.min(1, 0.7 + 0.3 * ((s - cruise) / (top - cruise))) : 1
 }
 
-function drawLadder(c: Ctx, v: HudValues): void {
+function drawLadder(c: Ctx, v: HudValues, look: HudLook): void {
+  const glass = clamp01(look.glass), strong = Math.min(1, glass + 0.12)
   inPart(c, HUD_PARTS.ladder, (w, h) => {
     const cruise = v.steps.length ? Math.max(...v.steps) : 0
     const x = w * 0.8, y0 = h * 0.94, y1 = h * 0.06, y = (speed: number): number => y0 + (y1 - y0) * ladderAt(speed, cruise, v.top)
-    // The rail: the throttle's part, and the afterburner's above it in amber.
-    line(c, [[x, y0], [x, y(cruise)]], MINT, w * 0.025, 0.55, false)
-    line(c, [[x, y(cruise)], [x, y1]], AMBER, w * 0.025, 0.8, false)
-    line(c, [[x - w * 0.07, y1], [x + w * 0.07, y1]], AMBER, w * 0.025, 0.8, false)
+    // The rail: the throttle's part, and the afterburner's above it in its hot orange.
+    line(c, [[x, y0], [x, y(cruise)]], MINT, w * 0.014, 0.55, false)
+    line(c, [[x, y(cruise)], [x, y1]], BURN, w * 0.014, 0.85, false)
+    line(c, [[x - w * 0.07, y1], [x + w * 0.07, y1]], BURN, w * 0.014, 0.85, false)
     // Filled to the speed you are doing.
     const now = Math.abs(v.speed)
     if (now > 0.05) {
-      line(c, [[x, y0], [x, y(Math.min(now, cruise || now))]], MINT, w * 0.085)
-      if (cruise > 0 && now > cruise) line(c, [[x, y(cruise)], [x, y(now)]], AMBER, w * 0.085)
+      line(c, [[x, y0], [x, y(Math.min(now, cruise || now))]], MINT, w * 0.05, 0.9)
+      if (cruise > 0 && now > cruise) line(c, [[x, y(cruise)], [x, y(now)]], BURN, w * 0.05)
     }
     v.steps.forEach((s, i) => {
       const on = i + 1 === v.step, at = y(s)
-      line(c, [[x - w * (on ? 0.4 : 0.22), at], [x + w * 0.12, at]], on ? WHITE : MINT, w * (on ? 0.035 : 0.02), on ? 1 : 0.75, on)
-      text(c, String(s), x - w * (on ? 0.46 : 0.3), at, on ? WHITE : MINT, w * (on ? 0.25 : 0.17), 'right')
+      line(c, [[x - w * (on ? 0.4 : 0.22), at], [x + w * 0.12, at]], on ? AMBER : MINT, w * (on ? 0.02 : 0.012), on ? strong : 0.75, on)
+      text(c, String(s), x - w * (on ? 0.46 : 0.3), at, on ? AMBER : MINT, w * (on ? 0.25 : 0.17), 'right', look, on ? strong : glass)
     })
   })
 }
-function drawSpeed(c: Ctx, v: HudValues): void {
+function drawSpeed(c: Ctx, v: HudValues, look: HudLook): void {
+  const glass = clamp01(look.glass), strong = Math.min(1, glass + 0.12)
   inPart(c, HUD_PARTS.speed, (w, h) => {
     const s = speedText(v.speed)
-    text(c, s, w * 0.16, h * 0.4, WHITE, w * (s.length > 2 ? 0.42 : 0.6), 'left')
-    text(c, 'G/S', w * 0.17, h * 0.575, MINT, w * 0.16, 'left')
-    // The afterburner: a short track, filled in amber as it comes on.
-    line(c, [[w * 0.17, h * 0.69], [w * 0.86, h * 0.69]], AMBER, w * 0.02, 0.7, false)
-    if (v.burn > 0.02) line(c, [[w * 0.17, h * 0.69], [w * (0.17 + 0.69 * Math.min(1, v.burn)), h * 0.69]], AMBER, w * 0.07)
-    line(c, [[w * 0.2, h * 0.08], [w * 0.06, h * 0.08], [w * 0.06, h * 0.92], [w * 0.2, h * 0.92]], MINT, w * 0.02, 0.7, false)
+    text(c, s, w * 0.16, h * 0.4, AMBER, w * (s.length > 2 ? 0.42 : 0.6), 'left', look, strong)
+    text(c, 'G/S', w * 0.17, h * 0.575, MINT, w * 0.16, 'left', look, glass)
+    // The afterburner: a short track, filled in its hot orange as it comes on.
+    line(c, [[w * 0.17, h * 0.69], [w * 0.86, h * 0.69]], BURN, w * 0.012, 0.75, false)
+    if (v.burn > 0.02) line(c, [[w * 0.17, h * 0.69], [w * (0.17 + 0.69 * Math.min(1, v.burn)), h * 0.69]], BURN, w * 0.045)
+    line(c, [[w * 0.2, h * 0.08], [w * 0.06, h * 0.08], [w * 0.06, h * 0.92], [w * 0.2, h * 0.92]], MINT, w * 0.012, 0.7, false)
   })
 }
-function drawNumber(c: Ctx, v: HudValues): void {
+function drawNumber(c: Ctx, v: HudValues, look: HudLook): void {
+  const glass = clamp01(look.glass)
   inPart(c, HUD_PARTS.number, (w, h) => {
     const deg = ((Math.round(v.heading) % 360) + 360) % 360
-    text(c, String(deg).padStart(3, '0'), w / 2, h * 0.42, WHITE, h * 0.74, 'center')
+    text(c, String(deg).padStart(3, '0'), w / 2, h * 0.42, AMBER, h * 0.74, 'center', look, glass)
     // The mark the tape runs under.
-    c.fillStyle = DARK; c.beginPath(); c.moveTo(w / 2, h * 1.02); c.lineTo(w / 2 - h * 0.16, h * 0.8); c.lineTo(w / 2 + h * 0.16, h * 0.8); c.closePath(); c.fill()
-    c.fillStyle = WHITE; c.beginPath(); c.moveTo(w / 2, h * 0.98); c.lineTo(w / 2 - h * 0.1, h * 0.84); c.lineTo(w / 2 + h * 0.1, h * 0.84); c.closePath(); c.fill()
+    c.globalAlpha = 0.3; c.fillStyle = '#000000'; c.beginPath(); c.moveTo(w / 2, h * 1.0); c.lineTo(w / 2 - h * 0.13, h * 0.82); c.lineTo(w / 2 + h * 0.13, h * 0.82); c.closePath(); c.fill()
+    c.globalAlpha = 1; c.fillStyle = AMBER; c.beginPath(); c.moveTo(w / 2, h * 0.98); c.lineTo(w / 2 - h * 0.085, h * 0.85); c.lineTo(w / 2 + h * 0.085, h * 0.85); c.closePath(); c.fill()
   })
 }
 
@@ -171,7 +222,7 @@ export function hudKey(v: HudValues): string {
 }
 
 /** Draw the whole display. */
-export function drawHud(c: Ctx, v: HudValues): void { drawLadder(c, v); drawSpeed(c, v); drawNumber(c, v) }
+export function drawHud(c: Ctx, v: HudValues, look: HudLook = HUD_LOOK): void { drawLadder(c, v, look); drawSpeed(c, v, look); drawNumber(c, v, look) }
 
 /** How many degrees the tape shows across its width, and how many its strip repeats over. */
 export const TAPE_SPAN = 70, TAPE_PERIOD = 15
@@ -180,41 +231,65 @@ function drawTape(c: Ctx, w: number, h: number): void {
   // A tall tick every fifteen degrees, a short one every five; the strip repeats, so the tall one is drawn at both ends.
   for (const [deg, tall] of [[0, 1], [5, 0], [10, 0], [15, 1]] as const) {
     const x = (deg / TAPE_PERIOD) * w
-    c.globalAlpha = 0.6; c.fillStyle = '#000000'; c.fillRect(x - 4.5, h * (tall ? 0 : 0.4), 9, h)
-    c.globalAlpha = 1; c.fillStyle = tall ? WHITE : MINT; c.fillRect(x - 3, h * (tall ? 0.08 : 0.48), 6, h)
+    c.globalAlpha = 0.3; c.fillStyle = '#000000'; c.fillRect(x - 2.75, h * (tall ? 0.02 : 0.42), 5.5, h)
+    c.globalAlpha = tall ? 1 : 0.85; c.fillStyle = tall ? AMBER : MINT; c.fillRect(x - 1.5, h * (tall ? 0.08 : 0.48), 3, h)
   }
   c.globalAlpha = 1
 }
 
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
-// The canvas holds its own dark edges: laid over the scene, the light on top. Colour is written linear; the bloom's tag is left alone.
+// The canvas holds its own dark edges: laid over the scene, the light on top. Colour is written linear. With TAG the
+// same drawing writes no colour at all, only the bloom's tag (alpha) where there is light: never under a dark edge.
+const TAG_OUT = /* glsl */ `
+float lit(vec3 c) { return smoothstep(0.06, 0.3, max(c.r, max(c.g, c.b))); }`
 const FACE_FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; varying vec2 vUv;
-${SOUND}
+${SOUND}${TAG_OUT}
 void main() {
   vec4 c = texture2D(face, vUv);
   float scan = 0.94 + 0.06 * sin(vUv.y * 700.0);
-  gl_FragColor = vec4(sound(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * scan * 1.1 * uGain), sound(c.a * 0.85 * uGain));
+  vec3 light = pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * scan * 1.25 * uGain;
+#ifdef TAG
+  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(light)));
+#else
+  gl_FragColor = vec4(sound(light), sound(c.a * 0.85 * uGain));
+#endif
 }`
 const TAPE_FRAG = /* glsl */ `
-uniform sampler2D face; uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; varying vec2 vUv;
-${SOUND}
+uniform sampler2D face; uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; uniform float uPip; varying vec2 vUv;
+${SOUND}${TAG_OUT}
+float band(float d, float w) { return 1.0 - smoothstep(w, w + 0.07, d); }
 void main() {
   float deg = (vUv.x - 0.5) * ${TAPE_SPAN.toFixed(1)};
   vec4 c = texture2D(face, vec2((uHeading + deg) / ${TAPE_PERIOD.toFixed(1)}, vUv.y));
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
-  vec4 o = vec4(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * 1.2, c.a * 0.85) * edge;
-  // The way to the target: an amber diamond on the tape, held at the tape's end when it is further round than the tape shows.
-  float lim = ${(TAPE_SPAN / 2 - 3).toFixed(1)};
+  vec4 o = vec4(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * 1.3, c.a * 0.85) * edge;
+  // The way to the target, in white, the one white thing here: the app's own target ring riding the tape (or a pair of
+  // brackets), and an arrowhead pointing off the tape's end when the target is further round than the tape shows.
+  float lim = ${(TAPE_SPAN / 2 - 4).toFixed(1)};
   float tx = clamp(uTarget, -lim, lim);
-  vec2 q = vec2((vUv.x - 0.5 - tx / ${TAPE_SPAN.toFixed(1)}) * uRatio, vUv.y - 0.5);
-  float dm = abs(q.x) / 0.3 + abs(q.y) / 0.5;
-  float on = (1.0 - smoothstep(0.78, 0.9, dm)) * uShow, dark = (1.0 - smoothstep(1.0, 1.25, dm)) * uShow;
-  float dim = abs(uTarget) > lim ? 0.55 : 1.0;
-  o = mix(o, vec4(0.0, 0.0, 0.0, 0.6), dark);
-  o = mix(o, vec4(pow(vec3(1.0, 0.69, 0.235), vec3(2.2)) * dim, 0.9), on);
+  float side = uTarget < 0.0 ? -1.0 : 1.0;
+  float off = step(lim, abs(uTarget));
+  // In units of the tape's height, x toward the side the target is on.
+  vec2 q = vec2((vUv.x - 0.5 - tx / ${TAPE_SPAN.toFixed(1)}) * uRatio * side, vUv.y - 0.5);
+  float r = length(q);
+  float ring = band(abs(r - 0.33), 0.035);
+  float brackets = max(band(abs(abs(q.x) - 0.36), 0.035) * step(abs(q.y), 0.42), band(abs(abs(q.y) - 0.385), 0.035) * step(0.2, abs(q.x)) * step(abs(q.x), 0.395));
+  float here = mix(ring, brackets, uPip);
+  // Off the end: a solid arrowhead, its point outward; with the brackets, a second chevron behind it.
+  float head = band(max(abs(q.y) - (0.2 - q.x) * 0.95, -q.x - 0.24), 0.0);
+  float tail = band(abs(abs(q.y) * 1.05 + q.x + 0.42), 0.04) * step(abs(q.y), 0.36);
+  float there = max(head, mix(band(abs(length(q + vec2(0.62, 0.0)) - 0.2), 0.03), tail, uPip));
+  float on = mix(here, there, off) * uShow;
+  float halo = (1.0 - smoothstep(0.3, 0.62, off > 0.5 ? length(q + vec2(0.2, 0.0)) * 0.8 : r * mix(1.0, 0.85, uPip))) * uShow * 0.28;
+  o = mix(o, vec4(0.0, 0.0, 0.0, 0.3), halo * (1.0 - on));
+  o = mix(o, vec4(vec3(1.0), 0.95), on);
   o *= uGain;
+#ifdef TAG
+  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(o.rgb)));
+#else
   gl_FragColor = vec4(sound(o.rgb), sound(o.a));
+#endif
 }`
 
 export interface SkiffHud {
@@ -230,7 +305,7 @@ export interface SkiffHud {
 }
 
 /** The display, or null where there is no canvas to draw on. */
-export function buildHud(): SkiffHud | null {
+export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
   if (typeof document === 'undefined') return null
   const made = ((): { c2: Ctx; face: CanvasTexture; tape: CanvasTexture } | null => {
     try {
@@ -246,11 +321,12 @@ export function buildHud(): SkiffHud | null {
   })()
   if (!made) return null
   const { c2, face, tape } = made
+  void hudFont(look.weight)
   const move = new Matrix4()
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uGain = { value: 1 }
   const faceUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain }
-  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: tape }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 } }
+  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: tape }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 }, uPip: { value: look.pip === 'bracket' ? 1 : 0 } }
   const faceGeo = new BufferGeometry(), tapeGeo = new BufferGeometry()
   const uvOf = (p: readonly [number, number, number, number]): number[] => { const u0 = p[0] / HUD_W, u1 = (p[0] + p[2]) / HUD_W, v0 = 1 - (p[1] + p[3]) / HUD_H, v1 = 1 - p[1] / HUD_H; return [u0, v0, u1, v0, u1, v1, u0, v1] }
   faceGeo.setAttribute('position', new Float32BufferAttribute(new Float32Array(36), 3))
@@ -262,6 +338,14 @@ export function buildHud(): SkiffHud | null {
   const faceMesh = new Mesh(faceGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FACE_FRAG, uniforms: faceUniforms, ...blend }))
   const tapeMesh = new Mesh(tapeGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: TAPE_FRAG, uniforms: tapeUniforms, ...blend }))
   const meshes = [faceMesh, tapeMesh]
+  if (look.glow) {
+    // The same two again, colour untouched, adding to the bloom's tag where there is light.
+    const tag = { ...blend, blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { TAG: 1 } } as const
+    const faceTag = new Mesh(faceGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FACE_FRAG, uniforms: faceUniforms, ...tag }))
+    const tapeTag = new Mesh(tapeGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: TAPE_FRAG, uniforms: tapeUniforms, ...tag }))
+    faceTag.renderOrder = tapeTag.renderOrder = 1
+    meshes.push(faceTag, tapeTag)
+  }
   for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false }
 
   const corner = new Vector3(), place = new Matrix4(), turn = new Matrix4()
@@ -272,7 +356,7 @@ export function buildHud(): SkiffHud | null {
     ;[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].forEach(([x, y], i) => { corner.set(x * ww, y * hh, 0).applyMatrix4(place); pos.setXYZ(at + i, corner.x, corner.y, corner.z) })
     pos.needsUpdate = true
   }
-  let laid = '', key = '', wait = 0, shownHeading = 0, first = true
+  let laid = '', key = '', wait = 0, shownHeading = 0, first = true, tick = -1
   return {
     meshes, move, bytes: HUD_W * HUD_H * 4 + 256 * 32 * 4,
     layout(aspect, tanHalfFov) {
@@ -295,9 +379,10 @@ export function buildHud(): SkiffHud | null {
       if (v.target !== null) tapeUniforms.uTarget.value = v.target
       wait -= dt
       const k = hudKey(v)
-      if (k !== key && (wait <= 0 || first)) {
-        key = k; wait = 1 / 12; first = false
-        drawHud(c2, v)
+      // Drawn again when its font comes in, whatever the numbers say.
+      if ((k !== key || tick !== fontTick) && (wait <= 0 || first)) {
+        key = k; wait = 1 / 12; first = false; tick = fontTick
+        drawHud(c2, v, look)
         face.needsUpdate = true
       }
     },

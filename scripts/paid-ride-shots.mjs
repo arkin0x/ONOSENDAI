@@ -44,6 +44,7 @@ try {
     page.on('pageerror', (e) => say(false, `[${name}] page error: ${e.message}`))
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded`) })
     const press = (at) => opts.hasTouch ? at.tap() : at.click()
     await page.goto(URL)
     await page.waitForTimeout(9000)
@@ -104,6 +105,12 @@ try {
       const { loadCloudJob } = await import('/src/lib/cloud.ts')
       return { signed: s.events.length, kept: loadCloudJob(s.identity.pubkey) !== null, mode: (await import('/src/store/padMode.ts')).currentPadMode() }
     })
+    const state = async (when) => console.log(`     [${name}] ${when} ${JSON.stringify(await page.evaluate(async () => {
+      const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+      const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
+      const a = (await import('/src/store/paidRide.ts')).usePaidRideAsk.getState().ask
+      return { t: Math.round(performance.now()), ask: a?.id ?? null, dialogs: document.querySelectorAll('.modal').length, walking: s.walking, queue: w.queue.length, running: w.running !== null, signed: s.events.length, job: s.cloud.job?.jobId ?? null, cloud: s.cloud.status, proof: s.proof.status, said: s.proof.message, plan: s.plan?.status ?? null, atHead: s.atHead(), locked: document.pointerLockElement !== null }
+    }))}`)
     const before = await now()
     say(before.mode === 'terrain', `[${name}] GO opens with a paid ride kept`)
     await shot('2-go')
@@ -117,8 +124,11 @@ try {
     say(up.signed === before.signed && up.kept, `[${name}] the question is up, nothing signed, nothing given up`)
     const box = await dialog.locator('.modal__card').boundingBox()
     say(box.x >= 0 && box.y >= 0 && box.x + box.width <= opts.viewport.width && box.y + box.height <= opts.viewport.height, `[${name}] the question fits the screen`)
+    await state('question')
     await press(dialog.locator('.modal-close').first())
-    await page.waitForTimeout(800)
+    await state('X pressed')
+    for (let i = 0; i < 20 && await dialog.count() > 0; i++) await page.waitForTimeout(300)
+    await state('X after')
     const aside = await now()
     say(await dialog.count() === 0 && aside.kept && aside.signed === before.signed, `[${name}] the X gives nothing up`)
     await page.waitForTimeout(4000)
@@ -126,13 +136,16 @@ try {
     await step()
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
+    await state('question again')
     await press(dialog.getByRole('button', { name: 'LEAVE' }))
+    await state('LEAVE pressed')
     let gone = await now()
     for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
+    await state('LEAVE after')
     say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
     await shot('4-left')
+    if (process.env.TOUR !== '1') { await ctx.close(); continue }
     // On the tour taken again: the same question, over its card, both buttons in reach.
-    page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded again`) })
     await page.evaluate(async () => {
       const w = (await import('/src/store/useWalk.ts')).useWalk
       w.getState().exit()

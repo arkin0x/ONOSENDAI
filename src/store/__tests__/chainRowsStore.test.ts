@@ -188,11 +188,8 @@ afterAll(async () => { vi.resetConfig(); (await import('node:fs')).writeFileSync
 const SOON = { timeout: 3_000, interval: 20 }
 
 beforeEach(() => {
-<<<<<<< ours
-  ;(globalThis as unknown as { __test?: string }).__test = expect.getState().currentTestName
-=======
   freshIdentity()
->>>>>>> theirs
+  ;(globalThis as unknown as { __test?: string }).__test = expect.getState().currentTestName
   posted.length = 0
   sent.length = 0
   relays.confirm = []

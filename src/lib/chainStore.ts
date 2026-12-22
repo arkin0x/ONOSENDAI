@@ -1071,6 +1071,7 @@ export function commitPatienceMs(rows: number): number {
 export function saveRows(pubkey: string, w: ChainWant): void {
   if (w.events.length === 0) return
   const t = trackOf(pubkey)
+  { const T = (globalThis as { T?: string[] }).T; const head = w.events[w.events.length - 1].id.slice(0, 4); if (T && t.committed.length > 0 && !w.events.some((e) => e.id === t.committed[t.committed.length - 1])) T.push(`<SAVE ${w.events.length}:${head} over ${t.committed.length} ${(new Error().stack ?? '').split('\n').slice(2, 9).map((l) => l.trim().replace(/^at /, '').split(' ').slice(0, 2).join(' ').replace(/\(.*\//, '(')).join('<')}>`) }
   // What follows an action that lost is refused at once, before any write.
   markAfterLost(t, w.events)
   // Signed after a look that ran out of time: these go out only once their commit has answered.

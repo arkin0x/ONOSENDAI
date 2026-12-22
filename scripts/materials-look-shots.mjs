@@ -195,10 +195,12 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     // Past the far line Thrusters, Lens panes and loose Coils are drawn simpler. The same pieces just inside it, just outside it, the moment the line is crossed, and back inside: the corners drawn say which look each picture shows.
     const scene = cells((box) => { box(-7, 1, 0, -4, 1, 0, 69); box(-7, 2, 0, -6, 3, 0, 69); box(-1, 1, 0, 2, 3, 0, 70); box(-1, 1, -1, 2, 3, -1, 42); box(5, 1, 0, 5, 1, 0, 68); box(7, 1, 0, 7, 1, 0, 68); box(9, 1, 0, 10, 2, 0, 68) })
     const at = (far) => ({ far, down: 4, pitch: -0.06 })
-    await stand(scene, at(37)); await page.waitForTimeout(9000); await shot('farline-1-inside-37'); console.log(s, 'farline inside 37', JSON.stringify(await costs()))
-    await stand(scene, at(43)); await page.waitForTimeout(400); await shot('farline-2-crossing-43'); console.log(s, 'farline crossing 43', JSON.stringify(await costs()))
-    await page.waitForTimeout(9000); await shot('farline-3-outside-43'); console.log(s, 'farline outside 43', JSON.stringify(await costs()))
-    await stand(scene, at(37)); await page.waitForTimeout(9000); await shot('farline-4-back-37'); console.log(s, 'farline back 37', JSON.stringify(await costs()))
+    // Out past the line step by step and back again; at each step once the moment it is reached and once settled.
+    let n = 0
+    for (const far of [37, 46, 52, 58, 64, 58, 52, 46, 37]) {
+      await stand(scene, at(far)); await page.waitForTimeout(400); n++; await shot(`farline-${n}a-at-${far}-arriving`)
+      await page.waitForTimeout(9000); await shot(`farline-${n}b-at-${far}`); console.log(s, 'farline', far, JSON.stringify(await costs()))
+    }
   }
   if (does('dusk')) for (const far of [6, 12, 24, 36]) {
     // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.

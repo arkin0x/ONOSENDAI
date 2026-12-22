@@ -35,7 +35,7 @@ const STEP = '<div class="demo tutorial"><div class="demo__head"><span class="de
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">NEXT &gt;</button></div></div>'
 const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
   + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
-const LAND = '<div style="width:122px"><span class="bp-land__name">A Found Blueprint of the Skyway</span></div>'
+const LAND = '<div style="width:142px"><span class="bp-land__name">A Found Blueprint of the Skyway</span></div>'
 const PLACING = '<div class="terraindock terraindock--view"></div><div class="deploybar deploybar--placing" style="height:200px"><div class="deploybar__head"><div class="deploybar__titleline"><svg class="deploybar__eye" width="14" height="14"></svg><span class="deploybar__title"><strong>Basilica Arch, west wing</strong></span><span class="deploybar__local">LOCAL</span></div>'
   + '<div class="deploybar__actions"><button class="deploybar__deploy">HIDE</button><button class="deploybar__cancel">CANCEL</button></div></div>'
   + '<div class="dcards"><div class="dcards__track"><div class="dcard is-current"><span class="dcard__foot">SEARCH 2<sup>75</sup> REGIONS, NOT 2<sup>240</sup></span></div></div></div></div>'

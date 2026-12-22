@@ -16,6 +16,7 @@
  *
  * Usage: start the dev server, then node scripts/text-fit-sweep.mjs [address] [folder]
  *   SIZE=390x844[,...]  only these sizes    ONLY=bag,menu  only states whose name holds one of these
+ *   FLAT=1              no scene and no blur: a big window drawn in software waits on them, the words do not
  *   FONT=narrow         the old 0.5 em font, to compare
  */
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -131,6 +132,7 @@ async function session(size, mint, warming = false) {
   const sk = generateSecretKey(), other = generateSecretKey()
   await page.exposeFunction('__sign', (tpl, mine) => finalizeEvent(tpl, mine ? sk : other))
   const ns = nip19.nsecEncode(sk), pk = getPublicKey(sk)
+  if (process.env.FLAT) await ctx.addInitScript(() => { for (const c of [WebGLRenderingContext, WebGL2RenderingContext]) for (const f of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) if (c.prototype[f]) c.prototype[f] = () => {} })
   await ctx.addInitScript(([pk, ns, mint]) => {
     try {
       if (sessionStorage.getItem('sweep')) return
@@ -143,6 +145,7 @@ async function session(size, mint, warming = false) {
   await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 120_000 })
   await page.waitForSelector(mint ? '.tutorial-modal' : '.terrain-hotbar, .touchops__commit', { timeout: 120_000 }).catch(() => console.log(`${size}: the app did not come up`))
   if (warming) return { ctx, page }
+  if (process.env.FLAT) await page.addStyleTag({ content: '*, *::before, *::after { backdrop-filter: none !important }' })
   await sleep(6000)
   if (await page.evaluate(async () => (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().live)) throw new Error('not LOCAL: stopping')
 

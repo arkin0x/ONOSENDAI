@@ -112,6 +112,7 @@ import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
 import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
@@ -2129,30 +2130,21 @@ let wallsOwed: { at: string; when: number } | null = null
 /** One chunk's walls at most this often, ms: every other frame, as each list that comes is sorted into WALK's index again. */
 const WALLS_EVERY_MS = 33
 
-/** Blocks this near you, and as far as you go in this many seconds, have their walls as soon as they are there. */
-const WALLS_NEAR = 4
-const WALLS_NEAR_S = 0.2
-/** Walls that could wait are given to WALK together, at most this often, ms: each list given is sorted into its index whole. */
-const WALLS_GIVE_MS = 100
-/** When they were given last, where you were, and how near you a chunk was then to be in that list for certain. */
-let wallsGiven: { at: number; cell: readonly number[]; near: number } | null = null
-const wallsNear = (seconds: number): number => WALLS_NEAR + 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2]) * seconds
-/** Whether the walls given last still hold you wherever you could be in the next tenth of a second. */
-function wallsStillHold(cell: readonly number[]): boolean {
-  const g = wallsGiven
-  return !!g && performance.now() - g.at < WALLS_GIVE_MS && Math.max(...cell.map((v, i) => Math.abs(v - g.cell[i]))) + wallsNear(WALLS_NEAR_S / 2) <= g.near
-}
+/** The walls given to WALK last (terrain/wallsHold.ts). */
+let wallsGiven: WallsGiven | null = null
+/** How fast you travel, blocks a second. */
+const travelSpeed = (): number => 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2])
 
 /**
  * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one you
- * could not be at within WALLS_NEAR_S, so what you may touch holds you from the moment it is there, as ever. Its rank
+ * could not be at within WALLS_NEAR_S (terrain/wallsHold.ts), so what you may touch holds you from the moment it is there, as ever. Its rank
  * then, the nearest first, or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
  * Infinity: none yet, as none were held there before, and each neighbour that came would have them made again. Once it
  * leans no more, every one still owed has its turn. `cell` is where you are, in blocks from the field's origin.
  */
 function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
   const ring = fieldRing(), at = cell.map((v) => Math.floor(v / 32))
-  const near = wallsNear(WALLS_NEAR_S)
+  const near = wallsNear(travelSpeed())
   return (slot) => {
     let chunks = 0, blocks = 0
     for (let i = 0; i < 3; i++) {
@@ -2203,10 +2195,10 @@ function publishWalls(): void {
       // The same walls, the same list: WALK sorts a new one into its index again.
       const made = wallMemo.items
       if (had && had.length === made.length && had.every((w, i) => w === made[i])) wallMemo.items = had
-      else if (had && cell && ahead.on && !must && wallsStillHold(cell)) {
+      else if (had && cell && ahead.on && !must && wallsStillHold(wallsGiven, cell, travelSpeed(), performance.now())) {
         wallMemo.items = had
         wallsOwed = { at: here, when: performance.now() }
-      } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(WALLS_NEAR_S) } : null
+      } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(travelSpeed()) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

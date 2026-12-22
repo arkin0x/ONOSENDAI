@@ -164,6 +164,27 @@ describe("a seated ship always has its voice (owner's bug, 2026-12-22: silent af
     s.dispose()
     expect(voices(third)).toBe(0)
   })
+  it('twenty times in and out, slowly and at once, leaves nothing connected and nothing sounding, for both ships', async () => {
+    const { SAILFIN_VOICE } = await import('../sailfinVoice')
+    const { FIRST_SHIP_VOICE } = await import('../firstShipVoice')
+    for (const def of [FIRST_SHIP_VOICE, SAILFIN_VOICE]) {
+      ac = fakeContext(); audio.ctx = ac
+      const s = makeShipSound(def)
+      for (let round = 0; round < 20; round++) {
+        s.enter(flying())
+        vi.advanceTimersByTime(250); s.update(flying())
+        // Out and straight back in on some rounds, before the last exit has wound down.
+        if (round % 4 === 1) { s.exit(); s.enter(flying()) }
+        s.exit()
+        vi.advanceTimersByTime(2000)
+        expect(s.nodeCount()).toBe(0)
+      }
+      // Nothing of any of the twenty voices is left on the context: not a node connected, not a source running.
+      expect(ac.made.filter((n) => !n.disconnected).length).toBe(0)
+      expect(ac.made.filter((n) => n.started && !n.stoppedAt).length).toBe(0)
+      expect(ac.listenerCount('statechange')).toBe(0)
+    }
+  })
   it('parked it idles quietly, obeys the sound switch and a hidden tab, and comes back full at the controls', () => {
     // The tests run without a browser: a page that can be hidden and shown.
     const page = { visibilityState: 'visible', heard: new Set<() => void>(), addEventListener(_k: string, f: () => void) { this.heard.add(f) }, removeEventListener(_k: string, f: () => void) { this.heard.delete(f) } }

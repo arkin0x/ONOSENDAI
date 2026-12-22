@@ -128,4 +128,31 @@ describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for eve
     sail.v.stop()
     expect(sail.v.nodeCount()).toBe(0)
   })
+
+  it('stop lets go of everything at once, the sounds of getting in still going too: twenty times in and out leaves nothing, for both ships', async () => {
+    const { SAILFIN_VOICE } = await import('../sailfinVoice')
+    for (const def of [FIRST_SHIP_VOICE, SAILFIN_VOICE]) {
+      const ac = fakeContext()
+      const left = (): number => ac.made.filter((n) => !n.disconnected).length
+      const sounding = (): number => ac.made.filter((n) => n.started && !n.stoppedAt).length
+      for (let round = 0; round < 20; round++) {
+        const v = buildShipVoice(ac as unknown as BaseAudioContext, def, ac.destination as AudioNode)
+        const built = v.nodeCount()
+        v.enter()
+        // The sounds of getting in are a few nodes more, and none of them has ended: nothing here ever ends by itself.
+        expect(v.nodeCount()).toBeGreaterThan(built)
+        v.input({ ...rest, burn: 1, asked: 1 })
+        v.input({ ...rest, starve: round % 2 })
+        if (round % 3 === 0) v.exit()
+        v.stop()
+        expect(v.nodeCount()).toBe(0)
+        expect(v.stopped).toBe(true)
+        // Stopped twice is stopped once.
+        v.stop()
+        expect(v.nodeCount()).toBe(0)
+      }
+      expect(left()).toBe(0)
+      expect(sounding()).toBe(0)
+    }
+  })
 })

@@ -67,22 +67,23 @@ try {
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
     const { position, plane } = coordPlace(BLOCK_101_ROOT)
     // The 128-gibson blocks round block 101, nearest first: one whose 2^11, 2^9 and 2^7 nibbles are all 4 (red) or all 0 (blue).
-    const b0 = [position.x >> 7n, position.y >> 7n, position.z >> 7n]
+    // The 512-gibson blocks round block 101, nearest first: one whose 2^11 and 2^9 nibbles are both 4 (red) or both 0
+    // (blue), seen from a place D short of its middle along +Z that is in plain space (both of its own nibbles 2), so the
+    // cloud stands alone ahead of you and you are not inside one.
+    const b0 = [position.x >> 9n, position.y >> 9n, position.z >> 9n]
     let best = null
-    const memo = new Map()
-    const nib = (x, y, z, bits) => { const k = `${x >> BigInt(bits)},${y >> BigInt(bits)},${z >> BigInt(bits)},${bits}`; let v = memo.get(k); if (v === undefined) { v = terrainNibble(x, y, z, plane, bits); memo.set(k, v) } return v }
-    for (let r = 0; r <= 40 && !best; r++) {
-      for (let dy = -3; dy <= 3 && !best; dy++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) {
+    const nib = (x, y, z, bits) => terrainNibble(x, y, z, plane, bits)
+    for (let r = 0; r <= 60 && !best; r++) {
+      for (let dy = -2; dy <= 2 && !best; dy++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
-        const x = (b0[0] + BigInt(dx)) << 7n, y = (b0[1] + BigInt(dy)) << 7n, z = (b0[2] + BigInt(dz)) << 7n
+        const x = (b0[0] + BigInt(dx)) << 9n, y = (b0[1] + BigInt(dy)) << 9n, z = (b0[2] + BigInt(dz)) << 9n
         if (x < 0n || y < 0n || z < 0n) continue
         const a = nib(x, y, z, 11)
         if (a !== 4 && a !== 0) continue
-        const b = nib(x, y, z, 9)
-        if (b !== a) continue
-        const c = nib(x, y, z, 7)
-        if (c !== a) continue
-        best = { x, y, z, side: a === 4 ? 'red' : 'blue', blocksFrom101: r * 128 }
+        if (nib(x, y, z, 9) !== a) continue
+        const yz = z + 256n - BigInt(D)
+        if (yz < 0n || nib(x + 256n, y + 256n, yz, 11) !== 2 || nib(x + 256n, y + 256n, yz, 9) !== 2) continue
+        best = { x: x + 192n, y: y + 192n, z: z + 192n, side: a === 4 ? 'red' : 'blue', blocksFrom101: r * 512 }
         break
       }
     }

@@ -143,6 +143,14 @@ describe('what is framed as before', () => {
     expect(eye().distanceTo(new Vector3(0, 0, 5000))).toBeLessThan(3)
   })
 
+  it('a respawn a few steps from where you stand', async () => {
+    await walked(20)
+    await act(async () => { useCyberspace.setState({ genesisId: 'again', anchor: START, position: START, cursor: START }) })
+    expect(branch()).toBe('reframe')
+    await root!.frame()
+    expect(Math.abs(eye().z)).toBeLessThan(3)
+  })
+
   it('another identity, even where you stand', async () => {
     await walked(20)
     await act(async () => { useCyberspace.setState({ genesisId: 'theirs', identity: { ...useCyberspace.getState().identity, pubkey: 'b'.repeat(64) } } as never) })

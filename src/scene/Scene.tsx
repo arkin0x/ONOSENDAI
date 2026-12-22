@@ -187,8 +187,8 @@ function startDistance(hasSphere: boolean, fov: number = FOV): number {
 const GLIDE_TAU = 0.45
 const GLIDE_SECONDS = 1.6
 const GLIDE_MAX_CELLS = 300
-/** In WALK, how far on each axis you may have gone since the last frame and still stand where it drew you: more than a fast ship covers in a slow frame. */
-const SAME_PLACE_CELLS = 32
+/** In WALK, how far off on each axis your gibson may be and still be where the last frame drew it. Small: a respawn a few steps away is a cut, not a glide. */
+const SAME_PLACE_CELLS = 3
 
 /**
  * Seconds of the stretched follow (GLIDE_TAU) the view's centre takes back

@@ -1,6 +1,6 @@
 /**
  * well-mirror-shots.mjs - a gravity well's reflection (scene/wellMirror.ts): the mirror ball over authored ground with
- * your avatar in it, the same with "Hide avatar in WALK" on, and what a view of it costs beside the one it replaced (one 130 degree
+ * your avatar in it, the same with "Hide avatar in WALK" on and with a shard worn, and what a view of it costs beside the one it replaced (one 130 degree
  * view, 128 pixels square, 96 on a phone, every 4th frame). LOCAL: a fresh key, every socket answered here, every other host blocked;
  * nothing is signed for a relay or published.
  *
@@ -62,7 +62,7 @@ try {
     const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems
     const mine = []
     for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const [n, make] of [['a', g.swellGround], ['b', g.terraceGround]]) mine.push({ key: `t${n}${i}${k}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...make(), id: `t${n}`, extent: 32 }, at: { x: h.x + BigInt(i * 64 - 10), y: h.y - 2n, z: h.z + BigInt(k * 64) } })
-    S.setState({ worldItems: (...a) => [...was(...a), ...mine] })
+    S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
   })
   await page.evaluate(async () => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(4); const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(false); w.getState().enter() })
   await page.waitForTimeout(6000)
@@ -88,6 +88,24 @@ try {
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ walkAvatarHidden: true }) })
   await page.waitForTimeout(4000)
   await shot('hidden-in-walk')
+  // Wearing a shard, authored here: a figure two gibsons tall, one arm up, so left and right can be told apart.
+  await page.evaluate(async () => {
+    ;(await import('/src/store/useLayers.ts')).useLayers.setState({ walkAvatarHidden: false })
+    const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
+    const pubkey = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().identity.pubkey
+    const vertices = [], faces = []
+    const gem = (x, y, z, rx, ry, rz, c) => {
+      const n = vertices.length
+      for (const d of [[rx, 0, 0], [-rx, 0, 0], [0, 0, rz], [0, 0, -rz], [0, ry, 0], [0, -ry, 0]]) { const t = [x + d[0], y + d[1], z + d[2]].map((v) => Math.round(v * 120)); const p = t.map((v) => Math.floor(v / 120)); vertices.push({ p, t: t.map((v, i) => v - p[i] * 120), c }) }
+      for (const [a, b] of [[0, 2], [2, 1], [1, 3], [3, 0]]) faces.push([n + a, n + 4, n + b], [n + a, n + b, n + 5])
+    }
+    gem(0, 0, 0, 0.45, 0.9, 0.3, [0.9, 0.5, 0.15]); gem(0, 1.25, 0, 0.28, 0.35, 0.28, [1, 0.85, 0.6])
+    gem(0.6, 0.85, 0, 0.14, 0.7, 0.14, [0.2, 0.8, 0.9]); gem(-0.55, -0.1, 0, 0.14, 0.6, 0.14, [0.2, 0.8, 0.9])
+    const { constrain, ...plain } = swellGround()
+    ;(await import('/src/store/tryEye.ts')).useTryEye.setState({ pubkey, shard: { ...plain, id: 'figure', name: 'Figure', extent: 4, vertices, faces } })
+  })
+  await page.waitForTimeout(4000)
+  await shot('figure')
   // DUMP=1: what stands within two gibsons of the eye, for finding what a reflection shows there.
   if (process.env.DUMP) console.log('near', JSON.stringify(await page.evaluate(() => {
     const out = []; const at = window.__camera.position.clone(); const p = at.clone()

@@ -142,6 +142,12 @@ try {
       say(m2 === '', `${at}: nothing moved as the ride's bar became RIDE PAID ${m2}`)
       return s
     }
+    // What HOSAKA's side of it goes through here, and why: the network is refused, so nothing answers.
+    await page.evaluate(async () => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      cs.subscribe((s, was) => { if (s.cloud.status !== was.cloud.status) console.log(`TRACE cloud ${was.cloud.status} -> ${s.cloud.status} ${s.cloud.message ?? s.cloud.rideError ?? ''} ${new Error().stack.split('\n').slice(2, 9).map((l) => l.trim().replace(/\(?http.*?\/src\//, '').replace(/\?t=\d+/, '')).join(' < ')}`) })
+    })
+    page.on('console', (m) => { if (m.text().startsWith('TRACE')) console.log(`     [${name}] ${m.text()}`) })
     const dialog = page.locator('.modal[aria-label="You have a paid ride from here."]')
     await page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); if (s.events.length === 0) await s.signSpawn() })
 

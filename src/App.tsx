@@ -13,7 +13,7 @@ import { CrashNote } from './hud/CrashNote'
 import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
-import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
+import { HyperspaceBar, HyperspaceViewBar, RideBarLine } from './hud/HyperspaceBar'
 import { PaidRideAsk } from './hud/PaidRideAsk'
 import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { BlockHyperspaceLine, LineScrubber } from './hud/LineScrubber'
@@ -706,6 +706,7 @@ export default function App(): JSX.Element {
                   few seconds when the line turns ready, a destination while one is set, and the scrubber while open
                   (it opens from the compass's view menu too). */}
               {!building && !touring && !regionOn && <LineScrubber />}
+              {/* The tour's. Past it a ride is said under the arrow: RideBarLine below. */}
               <HyperspaceBar />
               {/* XOR BITS is the cost of a pending move: TERRAIN and WALK have none (owner, 2026-12-03). Off unless
                   turned on in Settings > Interface (store/hudSwitches.ts xorBits). */}
@@ -733,6 +734,8 @@ export default function App(): JSX.Element {
               <ChipFold phase={chipPhase} folded={chipsFolded} />
             </div>
           )}
+          {/* A ride of yours: how far it is, or RIDE PAID, with its ways out (hud/HyperspaceBar.tsx). Folded or not. */}
+          <RideBarLine />
           {/* OPEN and a shard's name after a tap on it (hud/ShardOfferChip.tsx): the stack's last line, under the arrow,
               folded or not, where its coming and going moves nothing. */}
           <ShardOfferLine />

@@ -3,7 +3,7 @@
  * (owner, 2026-12-19, of a HOSAKA ride: "the hud looks the same as before - old controls instead of new ones, strange
  * chat chip").
  *
- * Drawn as App draws it (App.tsx: showPad, RideDock, RidePad, HyperspaceBar), from GO, from VIEW behind you and from a
+ * Drawn as App draws it (App.tsx: showPad, RideDock, RidePad, RideBarLine), from GO, from VIEW behind you and from a
  * free VIEW, for a ride HOSAKA computes, one proved here and one only boarded, a ride chained from a stop included:
  * - the bottom row, the hotbar and the thumb controls are the mode's own, in its own layer;
  * - none of the old pad, no CONTROLS chip, and CHAT the row's square button;
@@ -71,7 +71,7 @@ import { RideDock, RidePad } from '../RideDock'
 import { endRide } from '../rideLine'
 import { returnToAvatarForRide } from '../HyperspacePanel'
 import { ChatDock } from '../ChatDock'
-import { HyperspaceBar } from '../HyperspaceBar'
+import { RideBarLine } from '../HyperspaceBar'
 import { TouchControls } from '../TouchControls'
 import { TerrainDock } from '../../terrain/TerrainDock'
 import { useCyberspace } from '../../store/useCyberspace'
@@ -325,7 +325,7 @@ describe('the ride\'s bar', () => {
     board()
     hosaka()
     await flush()
-    const bar = html(HyperspaceBar)
+    const bar = html(RideBarLine)
     expect(bar).toMatch(/hyperbar__label[^>]*>HOSAKA<span class="hyperbar__pct">34(<!-- -->)?%/)
     expect(bar).toContain('scaleX(0.34)')
     // The whole sentence is for a screen reader only.
@@ -333,22 +333,22 @@ describe('the ride\'s bar', () => {
     expect(bar).toMatch(/hyperbar__end[^>]*>CANCEL/)
     pressView()
     expect(rideScreenNow()).toBe('view')
-    expect(html(HyperspaceBar)).toBe(bar)
+    expect(html(RideBarLine)).toBe(bar)
     // No share known: a light along the bar, and no number.
     useCyberspace.setState({ cloud: { ...S().cloud, progress: null } })
-    expect(html(HyperspaceBar)).toContain('hyperbar__track is-unknown')
-    expect(html(HyperspaceBar)).not.toContain('hyperbar__pct')
+    expect(html(RideBarLine)).toContain('hyperbar__track is-unknown')
+    expect(html(RideBarLine)).not.toContain('hyperbar__pct')
     rideOver()
     useRideRun.setState({ progress: PROGRESS, path: { fromHeight: 1, toHeight: 850000 } })
-    expect(html(HyperspaceBar)).toMatch(/hyperbar__label[^>]*>#850000<span class="hyperbar__pct">32(<!-- -->)?%/)
-    expect(html(HyperspaceBar)).toContain('block 12 of 35')
+    expect(html(RideBarLine)).toMatch(/hyperbar__label[^>]*>#850000<span class="hyperbar__pct">32(<!-- -->)?%/)
+    expect(html(RideBarLine)).toContain('block 12 of 35')
   })
 
   it('boarded: says so with no instruction line, and why a ride failed', () => {
     board()
-    expect(html(HyperspaceBar)).toMatch(/>BOARDED<.*EXIT/)
-    expect(html(HyperspaceBar)).not.toContain('PICK A BLOCK')
+    expect(html(RideBarLine)).toMatch(/>BOARDED<.*EXIT/)
+    expect(html(RideBarLine)).not.toContain('PICK A BLOCK')
     useRideRun.setState({ error: 'The signer refused' })
-    expect(html(HyperspaceBar)).toContain('The signer refused')
+    expect(html(RideBarLine)).toContain('The signer refused')
   })
 })

@@ -1085,15 +1085,19 @@ body {
 .instruments--entering .chipfold { transition: translate 320ms var(--fold-glide); }
 /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) never folds: it glides with the arrow, as the working bars do. */
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line,
 .instruments--arriving .shardoffer-line,
+.instruments--arriving .ridebar-line,
 .instruments--arriving .blockchip-line,
 .instruments--arriving .bpunlock-line { translate: 0 var(--fold-dy, 0px); }
 .instruments--leaving .shardoffer-line,
+.instruments--leaving .ridebar-line,
 .instruments--leaving .blockchip-line,
 .instruments--leaving .bpunlock-line { transition: translate 300ms var(--fold-glide) 40ms; }
 .instruments--entering .shardoffer-line,
+.instruments--entering .ridebar-line,
 .instruments--entering .blockchip-line,
 .instruments--entering .bpunlock-line { transition: translate 320ms var(--fold-glide); }
 
@@ -1174,9 +1178,11 @@ body {
   .instruments--entering .chipfold { transition: opacity 180ms ease; }
   .chipfold__icon { transition: none; }
   .instruments--leaving .shardoffer-line,
+  .instruments--leaving .ridebar-line,
   .instruments--leaving .blockchip-line,
   .instruments--leaving .bpunlock-line,
   .instruments--arriving .shardoffer-line,
+  .instruments--arriving .ridebar-line,
   .instruments--arriving .blockchip-line,
   .instruments--arriving .bpunlock-line { translate: none; }
 }
@@ -20665,6 +20671,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    (.chipfold::after reaches 11px under the plate): a press just under the arrow folds, one just over the chip opens.
    The stack's own 8px alone would put the chip's top inside that tap area. */
 .shardoffer-line,
+.ridebar-line,
 .blockchip-line {
   display: flex;
   margin-top: 7px;
@@ -21654,6 +21661,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   /* The OPEN chip under the arrow (hud/ShardOfferChip.tsx) keeps the arrow's column, clear of the ring, while the arrow
      stands there; with the chips folded the arrow is back in the corner and the chip under it with it. */
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .shardoffer-line,
+  .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .ridebar-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .blockchip-line,
   .app:has(.terrainview) .instruments:has(> .chipfold:not(.chipfold--out), > .foldrow > .chipfold:not(.chipfold--out)) > .bpunlock-line {
     --offer-indent: max(0px, calc(var(--walkpad-left) + var(--walkside-width) + 8px - var(--instruments-x)));
@@ -23399,6 +23407,17 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   .hyperbar__track.is-unknown .hyperbar__fill { right: 0; opacity: 0.4; background: #f7931a; animation: none; }
 }
 .hyperbar--ride .hyperbar__meta.is-why { white-space: normal; color: #fff; }
+/* RIDE PAID holds two buttons beside the compass: on a phone they are as wide as their words, FORFEIT with room for its
+ * question mark, so its first press moves nothing. A reason takes a line of its own under them. */
+.hyperbar--paid { flex-wrap: wrap; }
+.hyperbar--paid .hyperbar__text { min-width: 0; }
+.hyperbar--paid > .is-why { flex: 1 0 100%; }
+@media (max-width: 480px) {
+  .hyperbar--paid { gap: 5px; padding: 7px; }
+  .hyperbar--paid .hyperbar__glyph { display: none; }
+  .hyperbar--paid .hyperbar__end { min-width: 0; padding: 0 7px; }
+  .hyperbar--paid .hyperbar__end.is-quiet { min-width: 65px; }
+}
 
 /* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
  * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text

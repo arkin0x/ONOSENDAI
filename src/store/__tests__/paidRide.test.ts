@@ -71,7 +71,7 @@ import { customModesApply } from '../modeOrder'
 import { boardFromAnywhere, startHosakaRide, startRide, useRideRun } from '../../hud/HyperspacePanel'
 import { createElement } from 'react'
 import { mount } from '../../test/elementRoot'
-import { HyperspaceBar } from '../../hud/HyperspaceBar'
+import { HyperspaceBar, RideBarLine } from '../../hud/HyperspaceBar'
 
 // The proofs are real, and a busy machine takes its time over them.
 vi.setConfig({ testTimeout: 30_000 })
@@ -317,6 +317,7 @@ describe('a paid ride is asked about before a move wastes it', () => {
       expect({ boarded: S().transit !== null, kept: kept(), lost: lost() }).toEqual({ boarded: false, kept: 1, lost: 0 })
       const before = S().events.length
       for (const move of Object.values(MOVES)) {
+        useWalk.getState().exit()
         await move()
         await answer('aside')
         expect({ signed: S().events.length - before, asking: asking(), kept: kept(), lost: lost() }).toEqual({ signed: 0, asking: null, kept: 1, lost: 0 })
@@ -566,11 +567,13 @@ describe('around it', () => {
     expect({ asking: asking(), lost: lost() }).toEqual({ asking: null, lost: 0 })
   })
 
-  it('LEAVE while the signer still thinks, then it says yes: you are not moved by a ride you gave up', async () => {
+  it('CANCEL and LEAVE while the signer still thinks, then it says yes: you are not moved by a ride you gave up', async () => {
     await chained()
     const signer = slowSigner()
     finish(job())
     await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    // Under way, no move is taken at all (useCyberspace.ts commitToward): let go first.
+    S().cancelCloud()
     void hop()
     await vi.waitFor(() => expect(asking()).not.toBeNull())
     useCyberspace.setState({ signEvent: realSign })
@@ -580,11 +583,13 @@ describe('around it', () => {
     expect({ ridden: ridden(), moves: moves(), lost: lost() }).toEqual({ ridden: 1, moves: 1, lost: 0 })
   })
 
-  it('RESUME while the signer still thinks only lets the ride go on', async () => {
+  it('CANCEL and RESUME while the signer still thinks: ridden once', async () => {
     await chained()
     const signer = slowSigner()
     finish(job())
     await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    // Under way, no move is taken at all (useCyberspace.ts commitToward): let go first.
+    S().cancelCloud()
     void hop()
     await answer('resume')
     await signer.yes()
@@ -808,7 +813,7 @@ describe('around it', () => {
 
   it('the bar: with nothing paid, EXIT takes its two presses and leaves the line', async () => {
     await board()
-    const m = await mount(createElement(HyperspaceBar))
+    const m = await mount(createElement(RideBarLine))
     await m.press('EXIT')
     await quiet(450)
     await m.press('EXIT?')
@@ -823,7 +828,7 @@ describe('RIDE PAID, the bar of a ride kept', () => {
       const stopped = async () => {
         if (from === 'chained from a stop') await chained()
         else { await board(); await ride(100, 105) }
-        const m = await mount(createElement(HyperspaceBar))
+        const m = await mount(createElement(RideBarLine))
         await halt()
         ;(globalThis as unknown as { heard: Array<(e: { key: string | null }) => void> }).heard.forEach((h) => h({ key: 'onosendai:cloudJob' }))
         await quiet()
@@ -868,7 +873,7 @@ describe('RIDE PAID, the bar of a ride kept', () => {
     expect({ under: rideUnderWay(S()), boarded: S().transit !== null }).toEqual({ under: false, boarded: false })
     say()
     await vi.waitFor(() => expect(kept()).toBe(1))
-    const m = await mount(createElement(HyperspaceBar))
+    const m = await mount(createElement(RideBarLine))
     expect(m.says('RIDE PAID')).toBe(true)
     await m.unmount()
     expect(lost()).toBe(0)

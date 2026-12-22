@@ -99,27 +99,39 @@ function RideBar(): JSX.Element | null {
   const why = line.moving ? null : (paid ? rideCapabilityIssue() : null) ?? runError ?? cloud.rideError
   const pct = line.share === null ? null : Math.round(line.share * 100)
   return (
-    <div className="hyperbar hyperbar--ride">
-      <span className="hyperbar__glyph" aria-hidden="true">◆</span>
-      <span className="sr-only" role="status">{line.said}</span>
-      <span className="hyperbar__text">
-        <span className="hyperbar__label" aria-hidden="true">{line.name}{pct !== null && <span className="hyperbar__pct">{pct}%</span>}</span>
-        {line.moving && (
-          <span className={`hyperbar__track${line.share === null ? ' is-unknown' : ''}`} aria-hidden="true">
-            <span className="hyperbar__fill" style={line.share === null ? undefined : { transform: `scaleX(${line.share})` }} />
-          </span>
-        )}
-        {why && <span className="hyperbar__meta is-why">{why}</span>}
-      </span>
-      {paid && <button className="hyperbar__end" onClick={resumePaidRide}>RESUME</button>}
-      <button className={`hyperbar__end${paid ? ' is-quiet' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+    <div className="ridebar-line">
+      <div className={`hyperbar hyperbar--ride${paid ? ' hyperbar--paid' : ''}`}>
+        <span className="hyperbar__glyph" aria-hidden="true">◆</span>
+        <span className="sr-only" role="status">{line.said}</span>
+        <span className="hyperbar__text">
+          <span className="hyperbar__label" aria-hidden="true">{line.name}{pct !== null && <span className="hyperbar__pct">{pct}%</span>}</span>
+          {line.moving && (
+            <span className={`hyperbar__track${line.share === null ? ' is-unknown' : ''}`} aria-hidden="true">
+              <span className="hyperbar__fill" style={line.share === null ? undefined : { transform: `scaleX(${line.share})` }} />
+            </span>
+          )}
+          {!paid && why && <span className="hyperbar__meta is-why">{why}</span>}
+        </span>
+        {paid && <button className="hyperbar__end" onClick={resumePaidRide}>RESUME</button>}
+        <button className={`hyperbar__end${paid ? ' is-quiet' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+        {paid && why && <span className="hyperbar__meta is-why">{why}</span>}
+      </div>
     </div>
   )
 }
 
 export function HyperspaceBar(): JSX.Element | null {
   const modes = useCustomModesApply()
-  return modes ? <RideBar /> : <TourRideBar />
+  return modes ? null : <TourRideBar />
+}
+
+/**
+ * A ride's bar past the tour, on a line of its own under the stack's arrow (App.tsx), as the OPEN chip: a ride starting,
+ * waiting paid for or ending moves no chip, NEXT or arrow, and it stays in sight with the chips folded.
+ */
+export function RideBarLine(): JSX.Element | null {
+  const modes = useCustomModesApply()
+  return modes ? <RideBar /> : null
 }
 
 /** The bar on the teaching list, whose steps name its words and its one-press EXIT (tutorial/script.ts EARTH_BOARD). */

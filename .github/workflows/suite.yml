@@ -38,13 +38,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
       - id: tsc
-        run: npm run typecheck
+        run: node .github/suite/race.mjs typecheck
       - if: ${{ !cancelled() }}
         run: mkdir -p suite-report && echo '{"typecheck":"${{ steps.tsc.outcome }}"}' > suite-report/typecheck.json
       - if: ${{ !cancelled() }}
@@ -93,19 +88,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/.local/share/fonts/suite
-          key: chromium-fonts-${{ runner.os }}-${{ hashFiles('package-lock.json', '.github/suite/browser.sh') }}
-      - run: bash .github/suite/browser.sh
-      - run: node .github/suite/shard.mjs ${{ matrix.shard }}/$SHARDS
+      - run: node .github/suite/race.mjs ${{ matrix.shard }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

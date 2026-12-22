@@ -34,7 +34,8 @@ export async function publishRecord(record: RecordEvent, live: boolean, send: (e
 }
 
 /** What the toast says after sealing, for each way the record went. */
-export const SEALED_WORDS: Record<'sent' | 'kept' | 'failed', string> = {
+export const SEALED_WORDS: Record<'sent' | 'kept' | 'failed' | 'withheld', string> = {
+  withheld: 'Sealed on this device: ITEMS, BLUEPRINTS.',
   sent: 'Sealed and published: ITEMS, BLUEPRINTS.',
   kept: 'Sealed on this device (LOCAL): ITEMS, BLUEPRINTS.',
   failed: 'Sealed. No relay took it yet: ITEMS, BLUEPRINTS.',

@@ -27,6 +27,8 @@ import { CELLS, chunkInSpace, chunkKey, idx, type ChunkBase } from './coords'
 import type { BaseGround } from './groundRevision'
 import { EMPTY } from './blocks'
 import { FOOT, aroundIndex, lightReaches } from './light'
+import { PAD } from '../materials/craft/cells'
+import { slotHasCraft } from '../materials/craft/field'
 import type { AxisDirection, ViewAxes, AxisName } from '../space'
 import type { GroundFacts } from './assay'
 
@@ -94,6 +96,8 @@ export interface ChunkSlot {
   dirty: boolean
   /** Its light (light.ts) may have changed since it was last worked out: a block within its reach changed, or a chunk came or went. */
   lightDirty?: boolean
+  /** Holds crafted blocks, as last meshed: their shapes follow the cells round them, so a change within PAD of the chunk means its mesh again. */
+  crafted?: boolean
   /** Bumped by every change to its blocks: the walls built from it (lib/terrain/walls.ts) follow it. */
   version: number
 }
@@ -315,6 +319,7 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     }
+    this.markCraft(slot, [0, 0, 0], [31, 31, 31])
     if (slot.blocks) this.markLight(slot, null)
   }
 
@@ -360,6 +365,7 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     })
+    this.markCraft(slot, [x0, y0, z0], [x1, y1, z1])
     // The light of every chunk some changed cell can reach: tried at the cell of the box nearest each chunk (any
     // box cell reaches across x and z when that one does, and the highest reaches furthest up).
     const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
@@ -389,12 +395,17 @@ export class TerrainWorld {
    * blocks and its 26 neighbours' (null where open space), and which columns
    * of their footprint a chunk higher up shades (null when none does).
    * `shaded` gives a chunk's shaded columns (light.ts shadedColumns), so the
-   * caller can keep them between calls.
+   * caller can keep them between calls. `crafted` says whether any of the 27 holds a crafted block, whose light is worked out
+   * its own way (light.ts craftedForLight).
    */
-  lightInputs(slot: ChunkSlot, shaded: (s: ChunkSlot) => Uint8Array): { around: Array<Uint8Array | null>; skyTop: Uint8Array | null } {
+  lightInputs(slot: ChunkSlot, shaded: (s: ChunkSlot) => Uint8Array): { around: Array<Uint8Array | null>; skyTop: Uint8Array | null; crafted: boolean } {
     const around: Array<Uint8Array | null> = new Array(27).fill(null)
+    let crafted = false
     for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-      around[aroundIndex(dx, dy, dz)] = this.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)?.blocks ?? null
+      const n = this.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)
+      if (!n) continue
+      around[aroundIndex(dx, dy, dz)] = n.blocks
+      crafted ||= slotHasCraft(n)
     }
     let skyTop: Uint8Array | null = null
     for (const n of this.chunks.values()) {
@@ -404,12 +415,22 @@ export class TerrainWorld {
       skyTop ??= new Uint8Array(FOOT * FOOT).fill(1)
       for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (cols[x + 32 * z]) skyTop[(dx + 1) * 32 + x + FOOT * ((dz + 1) * 32 + z)] = 0
     }
-    return { around, skyTop }
+    return { around, skyTop, crafted }
   }
 
   /** Chunks generated whose light needs working out again. */
   lightDirtySlots(): ChunkSlot[] {
     return this.slots.filter((s) => s.lightDirty && s.blocks)
+  }
+
+  /** Mark the chunks round `slot` whose crafted pieces a change in the box lo..hi of its cells can reshape (materials/craft/cells.ts PAD). */
+  private markCraft(slot: ChunkSlot, lo: readonly [number, number, number], hi: readonly [number, number, number]): void {
+    for (const n of this.chunks.values()) {
+      if (!n.crafted || n === slot) continue
+      let near = true
+      for (let a = 0; a < 3 && near; a++) { const d = 32 * (n.off[a] - slot.off[a]); near = hi[a] >= d - PAD && lo[a] < d + 32 + PAD }
+      if (near) n.dirty = true
+    }
   }
 
   /** Mark a chunk dirty, and the neighbours whose border faces it touches (all six when `cell` is null). */
@@ -423,6 +444,8 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     })
+    if (cell === null) this.markCraft(slot, [0, 0, 0], [31, 31, 31])
+    else this.markCraft(slot, [x, y, z], [x, y, z])
   }
 
   /**
@@ -456,3 +479,10 @@ export class TerrainWorld {
 
 /** Cells in a chunk, for callers that size buffers. */
 export const CHUNK_CELLS = CELLS
+
+/** Moves on with every change to a chunk's blocks or to those round it: whether it is still what was asked for (retries.ts). */
+export function stampOf(world: TerrainWorld, slot: ChunkSlot): number {
+  let sum = 0
+  for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) sum += world.slotAt(slot.off[0] + dx, slot.off[1] + dy, slot.off[2] + dz)?.version ?? 0
+  return sum
+}

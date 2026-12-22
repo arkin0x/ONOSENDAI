@@ -1,7 +1,7 @@
 /**
  * new-pictures-probe.mjs: how long the page is held when block kinds and blueprints arrive for the first time, on a
  * phone's screen with the processor slowed four times. An empty bag is handed every natural kind at one moment, which
- * also earns every blueprint of the game; with SCENE=eight (a branch with the materials on) the game's own blueprints
+ * also earns every blueprint of the game; with SCENE=eight, and the materials switched on, the game's own blueprints
  * are held already and one of each ingredient earns the eight materials' at one moment. It prints how long each picture
  * takes, the longest task before and after the pickup, and what ran in every task over 100 ms. Opens TERRAIN with a
  * throwaway key in LOCAL mode; every socket is answered here and every other host is blocked.
@@ -34,7 +34,7 @@ await page.addInitScript(([pk, ns]) => {
   HTMLCanvasElement.prototype.toBlob = function (cb, ...a) { const t = performance.now(), row = { at: t, how: 'toBlob', px: this.width, held: 0 }; window.__reads.push(row); toBlob.call(this, (b) => { row.came = performance.now() - t; cb(b) }, ...a); row.held = performance.now() - t }
   try { new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long.push({ at: e.startTime, ms: e.duration }) }).observe({ entryTypes: ['longtask'] }) } catch { /* none */ }
 }, [pk, ns])
-await page.goto(URL)
+await page.goto(EIGHT ? `${URL}?materials=1` : URL)
 await page.waitForTimeout(9000)
 await page.evaluate(async () => {
   const tu = (await import('/src/store/useTutorial.ts')).useTutorial

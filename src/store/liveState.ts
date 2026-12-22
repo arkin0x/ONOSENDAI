@@ -123,6 +123,16 @@ function writeSession(identity: string, kept: KeptSession | null, was?: string):
   })).catch(() => { /* kept in memory for this visit */ })
 }
 
+/** One window asks the signer at a time; one that had to wait only looks at what came of it. */
+async function askAlone(identity: string, ask: (first: boolean) => Promise<boolean>): Promise<boolean> {
+  const run = async (first: boolean): Promise<boolean> => { const got = await ask(first); await writing; return got }
+  const locks = typeof navigator !== 'undefined' ? (navigator as Navigator & { locks?: LockManager }).locks : undefined
+  if (!locks) return run(true)
+  const name = `onosendai:live-voucher:${identity}`
+  const got: boolean | null = await locks.request(name, { ifAvailable: true }, async (lock) => (lock ? run(true) : null))
+  return got ?? locks.request(name, async () => run(false))
+}
+
 // ---------- Walls ----------
 
 /** The walls round a place, asked for again now and then: a person drawn live asks every frame. */
@@ -274,7 +284,7 @@ function makeLink(): LiveLink {
     publish: publishLive,
     subscribe: (ids, on) => subscribeOne(CYBERSPACE_RELAY, { kinds: [LIVE_KIND], '#d': ids, limit: 0 }, { onevent: on.event, oneose: on.ready, onclose: () => on.close() }).close,
     roomKey,
-    store: { read: readSessions, write: writeSession },
+    store: { read: readSessions, write: writeSession, alone: askAlone },
     sign: async (t, identity) => {
       const s = useCyberspace.getState()
       if (s.identity.pubkey !== identity) throw new Error('that identity is not here any more')

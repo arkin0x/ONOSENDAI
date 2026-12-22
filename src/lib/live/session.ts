@@ -20,6 +20,8 @@ export interface SessionStore {
   /** Rejects when the store cannot be read now, which is not the same as empty. */
   read: () => Promise<Record<string, unknown>>
   write: (identity: string, kept: KeptSession | null, was?: string) => void
+  /** Run `ask` with no other window of the device in the middle of the same, and what it wrote kept before the next: `first` is false when one was. */
+  alone?: (identity: string, ask: (first: boolean) => Promise<boolean>) => Promise<boolean>
 }
 
 /** A voucher this near its end is not carried: a new key is made first. */
@@ -86,28 +88,34 @@ export class LiveSession {
   get off(): boolean { return this.refused }
   askAgain(): void { this.refused = false }
 
-  /** Ask the identity to vouch for this key, unless it has, is being asked, or said no, or another window of theirs has a voucher by now: that one is used. Resolves true when there is a new voucher. */
+  /** Ask the identity to vouch for this key, unless it has, is being asked, or said no, or another window of theirs has a voucher by now, or is being asked: what that one gets is used, and its no is a no. Resolves true when there is a new voucher. */
   async vouch(): Promise<boolean> {
     if (this.ended || this.asking || this.refused || this.vouched()) return false
     this.asking = true
+    const ask = (first: boolean): Promise<boolean> => this.ask(first)
     try {
-      const kept = this.reads(this.identity, (await this.deps.store.read().catch(() => ({} as Record<string, unknown>)))[this.identity] as Partial<KeptSession> | undefined)
-      if (this.ended) return false
-      if (kept) { this.take(kept); return true }
-      const session = this.pubkey
-      const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS() - VOUCHER_BACK_S))
-      // Asked as one identity and answered after a switch: this session is over, and its key says nothing.
-      if (this.ended) return false
-      const says = readVoucher(signed, session, this.deps.nowS(), this.deps.verify)
-      if (says?.identity !== this.identity) { this.refused = true; return false }
-      this.voucher = signed
-      this.until = says.until
-      this.deps.store.write(this.identity, { secret: bytesToHex(this.secret), voucher: signed })
-      return true
+      return await (this.deps.store.alone?.(this.identity, ask) ?? ask(true))
     } catch {
       if (!this.ended) this.refused = true
       return false
     } finally { this.asking = false }
+  }
+
+  private async ask(first: boolean): Promise<boolean> {
+    const kept = this.reads(this.identity, (await this.deps.store.read().catch(() => ({} as Record<string, unknown>)))[this.identity] as Partial<KeptSession> | undefined)
+    if (this.ended) return false
+    if (kept) { this.take(kept); return true }
+    if (!first) { this.refused = true; return false }
+    const session = this.pubkey
+    const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS() - VOUCHER_BACK_S))
+    // Asked as one identity and answered after a switch: this session is over, and its key says nothing.
+    if (this.ended) return false
+    const says = readVoucher(signed, session, this.deps.nowS(), this.deps.verify)
+    if (says?.identity !== this.identity) { this.refused = true; return false }
+    this.voucher = signed
+    this.until = says.until
+    this.deps.store.write(this.identity, { secret: bytesToHex(this.secret), voucher: signed })
+    return true
   }
 
   /** Its day is over: another key, not vouched for yet. */

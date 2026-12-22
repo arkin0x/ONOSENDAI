@@ -5,7 +5,7 @@
  * are taken (owner, 2026-11-27).
  */
 
-import { isMissilePrize, toolName } from '../lib/blueprint/gameCard'
+import { blocksName, isBlockPrize, isMissilePrize, toolName } from '../lib/blueprint/gameCard'
 import { MISSILE_COUNT } from '../lib/swarm/swarmRules'
 import { create } from 'zustand'
 
@@ -64,6 +64,7 @@ export const usePrizePick = create<PrizePickState>((set, get) => ({
  * 2026-12-17: the missile's model "as the prize (but x50)"): the bubble shows one dart, as the card's pictures do.
  */
 export function prizeName(toy: { prize: { type: string; tool?: string; count?: unknown; payload?: { name?: unknown } }; name: string }): string {
+  if (isBlockPrize(toy.prize)) return blocksName(toy.prize)
   if (toy.prize.type === 'tool') {
     if (isMissilePrize(toy.prize)) return `${typeof toy.prize.count === 'number' && toy.prize.count > 0 ? toy.prize.count : MISSILE_COUNT} Missiles`
     return toolName(toy.prize)

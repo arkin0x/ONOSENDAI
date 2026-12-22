@@ -26,3 +26,36 @@ it('one client\'s release leaves the other\'s jobs alone', async () => {
   await expect(fieldJob).rejects.toThrow('TERRAIN closed')
   expect((await tvJob).blocks.length).toBe(32768)
 })
+
+/** A worker that answers grounds and dies at every mesh. */
+let born = 0
+class Fragile extends StubWorker {
+  constructor() { super(); born++ }
+  override postMessage(req: BlocksRequest): void { if (req.type === 'mesh') setTimeout(() => this.onerror?.(), 1); else super.postMessage(req) }
+}
+const BASE = { x: 0x468ace02468ace024680n, y: 0x13579bdf13579bdf13560n, z: 0x0abcdef0abcdef0abce0n, plane: 0 }
+const NONE = [null, null, null, null, null, null] as never
+
+it('a worker that dies at its work is started again, the grounds it held are still made, and the page does none of it', async () => {
+  ;(globalThis as { Worker?: unknown }).Worker = Fragile
+  born = 0
+  const c = makeBlocksClient()
+  await c.generateChunk(BASE, 2)
+  for (let k = 0; k < 2; k++) {
+    const mesh = c.meshChunkAsync(new Uint8Array(32768).fill(1), NONE), ground = c.generateChunk(BASE, 2)
+    await expect(mesh).rejects.toThrow('the blocks worker failed')
+    expect((await ground).blocks.length).toBe(32768)
+  }
+  expect(born).toBe(3)
+})
+
+it('one that can never work leaves the page to do it, with no crafted shapes', async () => {
+  ;(globalThis as { Worker?: unknown }).Worker = Fragile
+  born = 0
+  const c = makeBlocksClient()
+  await expect(c.meshChunkAsync(new Uint8Array(32768), NONE)).rejects.toThrow()
+  const blocks = new Uint8Array(32768)
+  blocks[0] = 64
+  const m = await c.meshChunkAsync(blocks, NONE, { side: 32, blocks: new Uint8Array(48 ** 3).fill(64), at: [0, 0, 0] })
+  expect([m.quads, m.craft, born]).toEqual([6, null, 1])
+})

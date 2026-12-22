@@ -1,0 +1,318 @@
+/**
+ * quarry.ts - the Quarry Charge's rules, without the app (DECK-0010 §8.6;
+ * owner, 2026-11-27):
+ *
+ * - Placed like a block, it arms with a fuse of FUSE_MS (10 seconds; owner,
+ *   2026-11-28: "lets set a 10 second fuse on them"): the seconds count down
+ *   over it the whole way, it blinks and beeps once a second, then faster and
+ *   faster through the last FUSE_FINAL_MS.
+ * - Then it blasts the BLAST_SIDE by BLAST_SIDE by BLAST_SIDE cells centred
+ *   on its own cell (blastCells), as mining those cells would (store/
+ *   useTerrain.ts blast): your own layer only, the reach and the chunks you
+ *   can build in respected, published like mining.
+ * - Each block it takes that mining would have carried becomes a drop: a
+ *   small floating copy of the block in its own cell, for DROP_LIFE_MS, kept
+ *   on this device only (never published), fading out over its last
+ *   DROP_FADE_MS. Walking into its cell collects it, and so does coming
+ *   within HOME_RADIUS of it: it flies to you (owner, 2026-11-28: "we need
+ *   the floating collectible blocks to heat seek the player within 7
+ *   gibsons"; flightMs and flightShare).
+ *
+ * Drops are kept by their cell in cyberspace (whole gibsons, as decimal
+ * strings) and their plane, so they survive the field moving its origin and a
+ * reload, and by the wall clock (Date.now()) for when they evaporate.
+ *
+ * Pure: nothing here reads a store or three.
+ */
+
+export type Cell = [number, number, number]
+
+/* ---- The charge's feel. The owner tunes these to taste (2026-11-27). ---- */
+/** The fuse, in milliseconds: from placing to the blast. */
+export const FUSE_MS = 10_000
+/** The fuse's last stretch, in milliseconds: the beeps and the blinking quicken through it to the blast. */
+export const FUSE_FINAL_MS = 3000
+/** The blast's box: this many cells on every axis, centred on the charge. */
+export const BLAST_SIDE = 7
+/** How long a drop floats before it evaporates, in milliseconds. */
+export const DROP_LIFE_MS = 10 * 60 * 1000
+/** Over how much of the end of its life a drop fades out, in milliseconds. */
+export const DROP_FADE_MS = 5000
+/** A drop's side, in blocks. */
+export const DROP_SIZE = 0.34
+/** How near a drop must be to fly to you, in gibsons (blocks), from its middle to your body's (owner, 2026-11-28). */
+export const HOME_RADIUS = 7
+/** A drop's flight: it speeds up at this many gibsons a second, every second, to at most HOME_MAX_SPEED gibsons a second. */
+export const HOME_ACCEL = 30
+export const HOME_MAX_SPEED = 14
+/** The most a drop waits before it sets off, in milliseconds: the nearer go first, with a little chance in it, so a cloud streams in. */
+export const HOME_STAGGER_MS = 420
+/** With reduced motion a drop does not fly: it fades where it is over this many milliseconds, then is carried. */
+export const HOME_REDUCED_MS = 160
+/* ---- end of the owner's tuning ---- */
+
+/** Cells from the centre to the blast's edge. */
+export const BLAST_HALF = (BLAST_SIDE - 1) / 2
+
+/** Every cell the blast of a charge at `centre` reaches: BLAST_SIDE cubed, the centre's own first. */
+export function blastCells(centre: readonly [number, number, number]): Cell[] {
+  const out: Cell[] = [[centre[0], centre[1], centre[2]]]
+  for (let dy = -BLAST_HALF; dy <= BLAST_HALF; dy++) for (let dz = -BLAST_HALF; dz <= BLAST_HALF; dz++) for (let dx = -BLAST_HALF; dx <= BLAST_HALF; dx++) {
+    if (dx || dy || dz) out.push([centre[0] + dx, centre[1] + dy, centre[2] + dz])
+  }
+  return out
+}
+
+/** A place in cyberspace in whole gibsons, and its plane. */
+export interface Spot { x: bigint; y: bigint; z: bigint; plane: number }
+
+/** The corner (base) of the chunk holding a whole-gibson coordinate on one axis: chunks are 32 a side. */
+const chunkFloor = (v: bigint): bigint => v - (((v % 32n) + 32n) % 32n)
+
+/**
+ * The chunks the blast of a charge at `centre` reaches, by their base: the box's chunks, 1 to 8 of them. Its chunks stay
+ * loaded while it burns (store/useTerrain.ts syncOnce), wherever you go.
+ */
+export function blastChunkBases(centre: Spot): Spot[] {
+  const h = BigInt(BLAST_HALF)
+  const axis = (v: bigint): bigint[] => { const lo = chunkFloor(v - h), hi = chunkFloor(v + h); return lo === hi ? [lo] : [lo, hi] }
+  const out: Spot[] = []
+  for (const y of axis(centre.y)) for (const z of axis(centre.z)) for (const x of axis(centre.x)) out.push({ x, y, z, plane: centre.plane })
+  return out
+}
+
+/**
+ * When the fuse beeps, in milliseconds from the moment it is placed: once a
+ * second, with the countdown, until its last FUSE_FINAL_MS, then quicker and
+ * quicker, the last one just before the blast. A fuse no longer than
+ * FUSE_FINAL_MS is all quickening.
+ */
+export function beepTimes(fuseMs: number = FUSE_MS): number[] {
+  const out: number[] = []
+  const calm = Math.max(0, fuseMs - FUSE_FINAL_MS)
+  for (let t = 0; t < calm; t += 1000) out.push(t)
+  const final = fuseMs - calm
+  for (let t = calm; t < fuseMs - 40;) {
+    out.push(t)
+    const left = (fuseMs - t) / final
+    t += 70 + 330 * left * left
+  }
+  return out
+}
+
+/** The beeps of a full fuse, worked out once (the scene blinks on them every frame). */
+export const FUSE_BEEPS: readonly number[] = beepTimes()
+
+/** How long the lamp stays lit at each beep, in milliseconds. */
+export const BLINK_MS = 60
+
+/** Whether the lamp is lit `ms` into the fuse: for BLINK_MS at each beep. No allocation: the frame loop asks it. */
+export function blinkLit(ms: number, beeps: readonly number[] = FUSE_BEEPS): boolean {
+  if (ms < 0) return false
+  for (let i = beeps.length - 1; i >= 0; i--) if (beeps[i] <= ms) return ms - beeps[i] < BLINK_MS
+  return false
+}
+
+/** The whole seconds left on the fuse, as the countdown shows them: 10, 9, ... 1, and 0 once it is over. */
+export function secondsLeft(ms: number, fuseMs: number = FUSE_MS): number {
+  return Math.max(0, Math.ceil((fuseMs - ms) / 1000))
+}
+
+/** One drop: the block it is, where it floats in cyberspace, and when it evaporates. */
+export interface Drop {
+  /** Its cell as `x,y,z,plane`, which is also how it is found. */
+  key: string
+  x: string
+  y: string
+  z: string
+  plane: number
+  /** The kind of block it gives (a carried id, 1 to 254). */
+  id: number
+  /** Date.now() when it evaporates. */
+  expires: number
+  /**
+   * A preview test drop (a swarm strike on the preview's aiming WALL, store/useTerrain.ts strike): it floats and is
+   * picked up as any other, but carries nothing and is never kept on the device (review of #1301, H1 and H2). A grant
+   * strike on the ground makes ordinary drops (owner, 2026-12-17).
+   */
+  test?: boolean
+}
+
+/** A cell's key: where a drop floats, and where a body is. */
+export const cellKey = (x: bigint, y: bigint, z: bigint, plane: number): string => `${x},${y},${z},${plane}`
+
+/** A drop for block `id` in the cell at x, y, z (cyberspace gibsons), evaporating DROP_LIFE_MS after `now`. */
+export function makeDrop(x: bigint, y: bigint, z: bigint, plane: number, id: number, now: number): Drop {
+  return { key: cellKey(x, y, z, plane), x: x.toString(), y: y.toString(), z: z.toString(), plane, id, expires: now + DROP_LIFE_MS }
+}
+
+/** How much of a drop shows at `now`: whole until its last DROP_FADE_MS, then fading to nothing. */
+export function dropLevel(expires: number, now: number): number {
+  return Math.max(0, Math.min(1, (expires - now) / DROP_FADE_MS))
+}
+
+const INT = /^-?\d+$/
+
+/** Drops read back from storage: well formed and not yet evaporated at `now`; anything else is left out. */
+export function tidyDrops(v: unknown, now: number): Drop[] {
+  if (!Array.isArray(v)) return []
+  const out: Drop[] = []
+  for (const d of v as Array<Partial<Drop> | null>) {
+    if (!d || typeof d !== 'object') continue
+    const { x, y, z, plane, id, expires } = d
+    if (typeof x !== 'string' || typeof y !== 'string' || typeof z !== 'string' || !INT.test(x) || !INT.test(y) || !INT.test(z)) continue
+    if ((plane !== 0 && plane !== 1) || !Number.isInteger(id) || (id as number) < 1 || (id as number) > 254) continue
+    if (typeof expires !== 'number' || !Number.isFinite(expires) || expires <= now || expires > now + DROP_LIFE_MS) continue
+    out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires })
+  }
+  return out
+}
+
+/** A charge burning as kept on the device (lib/terrain/terrainDb.ts StoredCharge, the same shape). */
+export interface KeptCharge {
+  key: string
+  x: string
+  y: string
+  z: string
+  plane: number
+  armedWall: number
+  from: { x: string; y: string; z: string }
+}
+
+/**
+ * How long a charge read back from storage (a reload mid-fuse, another tab) waits past its fuse's end before its blast
+ * is tried, in milliseconds: the tab that armed it, if it is still open, goes first. Either way it blasts once.
+ */
+export const RESTORE_GRACE_MS = 1000
+
+/**
+ * How long past its fuse's end a charge read back from storage may still blast, in milliseconds (owner's call,
+ * 2026-12-03): one older goes out with a word instead, so a field loaded hours or days later never blasts by surprise.
+ */
+export const KEPT_STALE_MS = 2 * 60_000
+
+/** Whether a charge kept since `armedWall` (Date.now()) is too old to blast at `now` (KEPT_STALE_MS past its fuse's end). */
+export const keptStale = (armedWall: number, now: number): boolean => now - armedWall > FUSE_MS + KEPT_STALE_MS
+
+/**
+ * A charge's offset from a field's origin as a number, or null when it is too far to be one exactly (past
+ * Number.MAX_SAFE_INTEGER less a chunk's room, worked out in bigint): such a charge never blasts, since an inexact offset
+ * could land it in another chunk.
+ */
+export function exactOffset(at: bigint, origin: bigint): number | null {
+  const d = at - origin
+  return d > SAFE_SPAN || d < -SAFE_SPAN ? null : Number(d)
+}
+const SAFE_SPAN = BigInt(Number.MAX_SAFE_INTEGER) - 64n
+
+/** Charges read back from storage: well formed only; anything else is left out. A fuse over is kept (keptStale says whether it may still blast). */
+export function tidyKeptCharges(v: unknown, now: number): KeptCharge[] {
+  if (!Array.isArray(v)) return []
+  const out: KeptCharge[] = []
+  const int = (n: unknown): n is string => typeof n === 'string' && INT.test(n)
+  for (const c of v as Array<Partial<KeptCharge> | null>) {
+    if (!c || typeof c !== 'object') continue
+    const { key, x, y, z, plane, armedWall, from } = c
+    if (typeof key !== 'string' || !key || key.length > 80 || !int(x) || !int(y) || !int(z) || (plane !== 0 && plane !== 1)) continue
+    if (typeof armedWall !== 'number' || !Number.isFinite(armedWall) || armedWall > now + DROP_LIFE_MS) continue
+    if (!from || typeof from !== 'object' || !int(from.x) || !int(from.y) || !int(from.z)) continue
+    out.push({ key, x, y, z, plane, armedWall, from: { x: from.x, y: from.y, z: from.z } })
+  }
+  return out
+}
+
+/**
+ * The cells a body passes through on one step, from `from` to `to` (whole
+ * cells, any frame), both ends counted: so a quick step still collects what
+ * it went through. A jump of more than `max` cells (a hop, a respawn) counts
+ * only where it lands.
+ */
+export function stepCells(from: readonly [number, number, number] | null, to: readonly [number, number, number], max = 8): Cell[] {
+  const end: Cell = [to[0], to[1], to[2]]
+  if (!from) return [end]
+  const d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
+  const n = Math.max(Math.abs(d[0]), Math.abs(d[1]), Math.abs(d[2]))
+  if (n === 0 || n > max) return [end]
+  const out: Cell[] = []
+  for (let i = 0; i <= n; i++) {
+    const c: Cell = [Math.round(from[0] + (d[0] * i) / n), Math.round(from[1] + (d[1] * i) / n), Math.round(from[2] + (d[2] * i) / n)]
+    if (!out.some((o) => o[0] === c[0] && o[1] === c[1] && o[2] === c[2])) out.push(c)
+  }
+  return out
+}
+
+/** The cells a body standing in `feet` takes: its own and the one above (the head). */
+export function bodyAt(feet: readonly [number, number, number]): Cell[] {
+  return [[feet[0], feet[1], feet[2]], [feet[0], feet[1] + 1, feet[2]]]
+}
+
+/* ---- Drops flying to you (owner, 2026-11-28) ---- */
+
+/** The distance from a drop's middle to the body's, in gibsons. No allocation: the frame asks it of every drop. */
+export function homeDistance(dx: number, dy: number, dz: number): number {
+  return Math.sqrt(dx * dx + dy * dy + dz * dz)
+}
+
+/** Whether a drop this far away flies to you: within HOME_RADIUS, the edge counted. */
+export const homesFrom = (distance: number): boolean => distance <= HOME_RADIUS
+
+/** How far a drop has flown `ms` after it set off, in gibsons: speeding up at HOME_ACCEL to HOME_MAX_SPEED, then steady. */
+export function flown(ms: number): number {
+  const t = Math.max(0, ms) / 1000
+  const tv = HOME_MAX_SPEED / HOME_ACCEL
+  return t < tv ? 0.5 * HOME_ACCEL * t * t : 0.5 * HOME_ACCEL * tv * tv + HOME_MAX_SPEED * (t - tv)
+}
+
+/** How long a drop takes to fly `distance` gibsons, in milliseconds (flown's inverse); with reduced motion, HOME_REDUCED_MS. */
+export function flightMs(distance: number, reduced = false): number {
+  if (reduced) return HOME_REDUCED_MS
+  const d = Math.max(0, distance)
+  const tv = HOME_MAX_SPEED / HOME_ACCEL
+  const dv = 0.5 * HOME_ACCEL * tv * tv
+  return 1000 * (d <= dv ? Math.sqrt((2 * d) / HOME_ACCEL) : tv + (d - dv) / HOME_MAX_SPEED)
+}
+
+/** How much of its flight a drop has made `ms` after it set off, 0 to 1 (the shader works the same from the same numbers). */
+export function flightShare(ms: number, distance: number, reduced = false): number {
+  if (ms <= 0) return 0
+  if (reduced || distance <= 1e-6) return Math.min(1, ms / flightMs(distance, reduced))
+  return Math.min(1, flown(ms) / distance)
+}
+
+/** A drop's middle in a field (cs offsets from `origin`, continuous), worked out once per drop and field. */
+export interface DropPlace { origin: unknown; x: number; y: number; z: number }
+const placeCache = new WeakMap<Drop, DropPlace>()
+/**
+ * Where a drop floats in the field whose origin is `origin`: its cell's middle.
+ * The bigints are made only the first time a drop is asked of a field; after
+ * that it is a lookup, so a frame (or a stream of pickups) asking again makes
+ * nothing.
+ */
+export function dropPlace(d: Drop, origin: { x: bigint; y: bigint; z: bigint }): DropPlace {
+  let p = placeCache.get(d)
+  if (!p) { p = { origin: null, x: 0, y: 0, z: 0 }; placeCache.set(d, p) }
+  if (p.origin !== origin) {
+    p.origin = origin
+    p.x = Number(BigInt(d.x) - origin.x) + 0.5
+    p.y = Number(BigInt(d.y) - origin.y) + 0.5
+    p.z = Number(BigInt(d.z) - origin.z) + 0.5
+  }
+  return p
+}
+
+/** A number from 0 to 1 that is a drop's own, from its cell (a cheap hash: neighbours differ). */
+export function dropChance(x: number, y: number, z: number): number {
+  const v = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453
+  return v - Math.floor(v)
+}
+
+/**
+ * How long a drop this far away waits before it sets off, in milliseconds:
+ * the nearer sooner, with its own chance, at most HOME_STAGGER_MS. None with
+ * reduced motion.
+ */
+export function homeDelay(distance: number, chance: number, reduced = false): number {
+  if (reduced) return 0
+  const near = Math.max(0, Math.min(1, distance / HOME_RADIUS))
+  return HOME_STAGGER_MS * (0.55 * near + 0.45 * Math.max(0, Math.min(1, chance)))
+}

@@ -1,0 +1,281 @@
+/*
+ * unlock.css - NEW BLUEPRINT (hud/BlueprintUnlockChip.tsx): the chip for a blueprint just earned, and its one moment.
+ *
+ * THE PLATE. The HUD plate's fill and the house chamfer (hud/ui/chamfer.css: class "chamfered", never a clip-path
+ * here), cut a little deeper than a toast's, its line in the blueprint's own colour (an item blueprint's orange,
+ * lib/blueprint/itemMark.ts). Inlays, all drawn by hand: a soft bevel of light along the top, a wash of the
+ * blueprint's colour from the corner, a hairline under NEW BLUEPRINT that ends in a solid cap, and OPEN as a small cut plate
+ * of its own. The name is white with a dark shadow. Nothing here moves another chip: the plate stands on the stack's
+ * last line (.bpunlock-line), with nothing laid out after it, and is one width and one height for every blueprint.
+ * With no room there clear of every control it is moved, by a translate, and only then is it small (hud/cardPlace.ts).
+ *
+ * THE MOMENT (.is-revealing, about 1.5 s, lib/blueprint/unlockReveal.ts REVEAL_MS; the picture's blocks come out of
+ * the smoke in its canvas meanwhile):
+ *   0.00 s  the plate fades in, the words settle upward one after another, the hairline draws from the left;
+ *   0.64 s  a light crosses the plate once, the line flares white, and a glow breathes out and back.
+ * The glow is a drop-shadow on the box outside the chamfer (a clip cuts a shadow off). Every animation here runs once
+ * and ends; at rest nothing animates. Under reduced motion none of it runs.
+ */
+.bp-unlock {
+  --bpu: var(--bp-item-orange, #f47000);
+  position: relative;
+  pointer-events: auto;
+  /* One width for every blueprint, so the next one waiting never moves its right edge. Where that would lie on the
+     compass, it stands clear of it (hud/cardPlace.ts, which has these sizes too). */
+  flex: none;
+  width: 240px;
+}
+/* Its line, the stack's last (App.tsx): under the fold arrow and the lines above with the gap they keep (.shardoffer-line). */
+.bpunlock-line {
+  display: flex;
+  /* No width of its own: the tutorial's box pushes the stack down when the stack reaches under it (hud/DemoCoach.tsx
+     useCoachOffsets), and a card would make it reach. The card steps clear of that box by itself. */
+  width: 0;
+  margin-top: 7px;
+  pointer-events: none;
+}
+/* Moved off a control, from its own place (hud/cardPlace.ts). It is there already, so the fold's glide is not for it. */
+.instruments > .bpunlock-line.is-moved { translate: none; transition: none; }
+.bpunlock-line.is-moved > .bp-unlock { translate: var(--card-dx) var(--card-dy); }
+/* A blueprint that makes no item: the house cyan. */
+.bp-unlock:not([data-item]) { --bpu: var(--accent, #00e5ff); }
+
+.bp-unlock__plate {
+  --chamfer: 12px;
+  --border-c: color-mix(in srgb, var(--bpu) 78%, transparent);
+  position: relative;
+  display: flex;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0) 34%),
+    linear-gradient(118deg, color-mix(in srgb, var(--bpu) 16%, transparent), transparent 46%),
+    var(--hudplate-fill);
+  backdrop-filter: blur(8px);
+}
+
+/* The whole plate but its ✕ is the one button. */
+.bp-unlock__open {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 11px;
+  margin: 0;
+  padding: 8px 12px 8px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.bp-unlock__open:focus-visible { outline: none; }
+.bp-unlock__plate:has(.bp-unlock__open:focus-visible) { --border-c: #fff; --border-w: 2px; }
+
+/* The picture, set in from the plate's edge. No ground of its own: a square one showed behind the frame's two cut
+   corners, and the frame has its own fill. */
+.bp-unlock__thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+}
+
+.bp-unlock__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  /* The ✕ stands in the corner over this column's first line. */
+  padding: 1px 0;
+}
+.bp-unlock__kicker {
+  margin-right: 30px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 12px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--bpu) 72%, #fff);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+/* Several in one notice: the longer words set closer, so their end stays clear of the ✕. */
+.bp-unlock[data-many] .bp-unlock__kicker { margin-right: 18px; letter-spacing: 0.02em; }
+/* The hairline under it, ending in a solid cap. */
+.bp-unlock__rule {
+  position: relative;
+  height: 1px;
+  /* Short of the ✕, as the words over it. */
+  margin: 4px 30px 5px 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bpu) 85%, transparent), color-mix(in srgb, var(--bpu) 18%, transparent));
+  transform-origin: left center;
+}
+.bp-unlock__rule::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: -1px;
+  width: 10px;
+  height: 3px;
+  background: var(--bpu);
+}
+.bp-unlock__name {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 16px;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 0 6px rgba(0, 0, 0, 0.7);
+  /* Two lines at the most, and the words with two never stand taller than the picture: the plate is one height for every name. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.bp-unlock__act {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+/* OPEN: a small cut plate of its own, the blueprint's colour, dark letters. */
+.bp-unlock__go {
+  --chamfer: 5px;
+  --border-c: var(--bpu);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 6px 0 10px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  color: #05070d;
+  background: var(--bpu);
+}
+.bp-unlock__go > svg { flex: none; }
+.bp-unlock__open:active .bp-unlock__go { background: color-mix(in srgb, var(--bpu) 70%, #fff); }
+/* Its key (hud/shardOffer.ts SHARD_OFFER_KEY, Y), a keycap as the OPEN chip's, with a mouse only. */
+/* Its place among several raised together: a plain count at the row's far end. */
+.bp-unlock__count {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 12px;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.bp-unlock__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .bp-unlock__key {
+    display: inline-block;
+    flex: none;
+    padding: 1px 4px;
+    border: 1px solid rgba(255, 255, 255, 0.55);
+    border-radius: 3px;
+    font-family: var(--mono);
+    font-size: 8px;
+    line-height: 1.3;
+    letter-spacing: 0.06em;
+    color: #fff;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  }
+  .bp-unlock__open:hover .bp-unlock__go { background: color-mix(in srgb, var(--bpu) 78%, #fff); }
+  .bp-unlock__plate:has(.bp-unlock__open:hover) { --border-c: var(--bpu); }
+}
+
+/* Put away: the shared ✕'s look (hud/ui/ModalClose.tsx .modal-close), small and square, in the plate's top right. */
+.bp-unlock__close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.72);
+  background: rgba(4, 10, 16, 0.5);
+  border: 1px solid rgba(200, 245, 255, 0.28);
+  border-radius: 4px;
+  cursor: pointer;
+}
+/* A fingertip's margin round it. */
+.bp-unlock__close::before { content: ''; position: absolute; inset: -8px; }
+.bp-unlock__close:hover, .bp-unlock__close:focus-visible { color: #fff; border-color: rgba(200, 245, 255, 0.6); outline: none; }
+
+/* ---------- small ----------
+   No room for the whole plate clear of the controls (a phone on its side, the tutorial's box up): the picture, the
+   name on two lines at the most, OPEN and the ✕. 54px tall, 164 or 128 wide (hud/cardPlace.ts CARD_SIZES). */
+.bp-unlock--small { width: var(--card-w, 164px); }
+.bp-unlock--small .bp-unlock__plate { --chamfer: 8px; height: 54px; }
+.bp-unlock--small .bp-unlock__open { align-items: center; gap: 3px; padding: 0 3px; }
+.bp-unlock--small .bp-unlock__thumb { padding: 1px; }
+.bp-unlock--small :is(.bp-unlock__kicker, .bp-unlock__rule, .bp-unlock__key, .bp-unlock__count) { display: none; }
+.bp-unlock--small .bp-unlock__name { margin-right: 14px; font-size: 11px; letter-spacing: 0; line-height: 13px; }
+.bp-unlock--small .bp-unlock__act { margin-top: 3px; }
+.bp-unlock--small .bp-unlock__go { height: 18px; }
+.bp-unlock--small .bp-unlock__close { top: 3px; right: 3px; width: 16px; height: 16px; font-size: 9px; }
+
+/* The light that crosses the plate: nothing at rest. */
+.bp-unlock__sheen { display: none; }
+
+/* ---------- the moment ---------- */
+.bp-unlock.is-revealing { animation: bpu-glow 900ms ease-out 600ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__plate { animation: bpu-in 200ms ease-out 1 both, bpu-line 900ms ease-out 600ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__kicker { animation: bpu-rise 240ms ease-out 80ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__rule { animation: bpu-draw 360ms cubic-bezier(0.2, 0.7, 0.2, 1) 160ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__name { animation: bpu-rise 260ms ease-out 260ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__act { animation: bpu-rise 260ms ease-out 520ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__sheen {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(112deg, rgba(255, 255, 255, 0) 38%, rgba(255, 255, 255, 0.5) 49%, rgba(255, 255, 255, 0.85) 50%, rgba(255, 255, 255, 0.5) 51%, rgba(255, 255, 255, 0) 62%);
+  mix-blend-mode: screen;
+  animation: bpu-sheen 560ms cubic-bezier(0.3, 0.1, 0.3, 1) 640ms 1 both;
+}
+
+@keyframes bpu-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes bpu-rise {
+  from { opacity: 0; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes bpu-draw {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+@keyframes bpu-sheen {
+  from { translate: -100% 0; }
+  to { translate: 100% 0; }
+}
+@keyframes bpu-line {
+  0% { --border-c: color-mix(in srgb, var(--bpu) 78%, transparent); }
+  22% { --border-c: #fff; }
+  100% { --border-c: color-mix(in srgb, var(--bpu) 78%, transparent); }
+}
+@keyframes bpu-glow {
+  0% { filter: drop-shadow(0 0 0 rgba(255, 150, 40, 0)); }
+  22% { filter: drop-shadow(0 0 12px color-mix(in srgb, var(--bpu) 80%, #fff)); }
+  100% { filter: drop-shadow(0 0 0 rgba(255, 150, 40, 0)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bp-unlock.is-revealing,
+  .bp-unlock.is-revealing .bp-unlock__plate,
+  .bp-unlock.is-revealing .bp-unlock__kicker,
+  .bp-unlock.is-revealing .bp-unlock__rule,
+  .bp-unlock.is-revealing .bp-unlock__name,
+  .bp-unlock.is-revealing .bp-unlock__act { animation: none; }
+  .bp-unlock.is-revealing .bp-unlock__sheen { display: none; animation: none; }
+}

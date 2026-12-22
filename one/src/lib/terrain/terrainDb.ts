@@ -1,0 +1,994 @@
+/**
+ * terrainDb.ts - what TERRAIN mode keeps on the device, in IndexedDB, per identity.
+ *
+ * All local data per npub, in IndexedDB, and a switch never deletes (arkinox,
+ * 2026-11-19). One database, four stores, every row carrying its owner (the
+ * identity's pubkey) and indexed by it, so one identity's rows are read in
+ * one request and another identity's are never touched:
+ *
+ * - ops: the op log, one row per mine or place, in order, not yet folded
+ *   into a layer. Applied over the generated ground and the layer, it is what
+ *   you see; it survives a reload.
+ * - layers: per chunk, the changes folded so far (layer.ts: the diff from the
+ *   generated ground, or the whole chunk when smaller). Folding happens when a
+ *   chunk's log reaches FOLD_AT and when TERRAIN closes, in one transaction
+ *   with the removal of the ops it folded, so nothing is ever lost between.
+ * - surveyed: the chunks this identity has surveyed, each with the ground
+ *   revision it was first surveyed at and when (DECK-0009 §3.10, §7.5: a
+ *   chunk keeps its first survey's revision). A row written before revision
+ *   3 names none, and is revision 2; a row naming any other value is
+ *   unknown (lib/terrain/groundRevision.ts storedRevision): not drawn, not
+ *   written. The ground itself is never stored: everyone computes it again.
+ *   A chunk this identity DEVELOPED (DECK-0009 §3.10a, open ground) is never
+ *   a surveyed row: builds from before develops existed read every surveyed
+ *   row's unknown revision as 2, and would draw rock under the plot and
+ *   could publish it again as a survey (cyberspace #130's Note). Develops
+ *   are kept in the meta store instead, one row each under
+ *   `<owner>|develop|<chunk>`, a key no earlier build reads.
+ * - meta: the inventory (counts by block id, the hotbar, the chosen slot, the
+ *   Quarry Charges), and the Quarry Charge's
+ *   drops still floating, one row each (`<owner>|drop|...`: carrying a few
+ *   writes only theirs; never published), and the charges still burning,
+ *   `<owner>|charges` (never published), so a reload or another tab finds a
+ *   fuse where it was and its blast happens exactly once. The hotbar's typed slots (a
+ *   shard, an item, a seed, a blueprint: lib/terrain/hotbarSlots.ts) have a
+ *   row of their own, `<owner>|slots`, a key no earlier build reads; the
+ *   inventory row keeps its old shape, `hotbar` a list of numbers, so an
+ *   earlier build still reads its own bar.
+ *
+ * Nothing here is published. The same promise wrapper as the rest of the app
+ * (lib/idb.ts); nothing here knows about zustand.
+ */
+
+import { openDatabase, putMany, request } from '../idb'
+import { isLayer, type Layer } from './layer'
+import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
+import type { KeptCharge } from './quarry'
+import { flareBlockOfSlot, isFlareSlot, tidyFlares } from '../flare/flareItem'
+import { flaresHeld } from '../flare/flareGrant'
+import { aurorasGranted } from '../aurora/auroraGrant'
+import { previewHost } from '../blueprint/devGrant'
+import { CORE_BLOCK } from '../gravityWell/wellRules'
+import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
+
+export const TERRAIN_DB = 'onosendai:terrain'
+export const DB_VERSION = 1
+export const OPS = 'ops'
+export const LAYERS = 'layers'
+export const SURVEYED = 'surveyed'
+export const META = 'meta'
+const BY_OWNER = 'byOwner'
+/** Ops by identity and chunk, so a visit reads only the log of its own 27 chunks. */
+const BY_OWNER_CHUNK = 'byOwnerChunk'
+
+/** A chunk's log is folded into its layer once it holds this many changes (decision D12's 200). */
+export const FOLD_AT = 200
+
+/** How long opening may take before TERRAIN keeps everything in memory for the session. */
+export const OPEN_TIMEOUT_MS = 8000
+
+/** One mine or place. `id` is what the cell holds after it: 0 for a mine. */
+export interface OpRow {
+  rowKey: string
+  owner: string
+  chunk: string
+  seq: number
+  cell: number
+  id: number
+  t: number
+}
+
+export interface LayerRow {
+  rowKey: string
+  owner: string
+  chunk: string
+  layer: Layer
+  t: number
+}
+
+export interface SurveyedRow {
+  rowKey: string
+  owner: string
+  chunk: string
+  t: number
+  /** The ground revision it was first surveyed at; absent on rows from before revision 3, which are revision 2 (surveyedOf). */
+  revision?: number
+  /** When it was first surveyed, Unix seconds; absent on older rows (surveyedOf reads `t`). */
+  surveyed?: number
+}
+
+/** A chunk's claim and its first date, as kept (an old row: revision 2, its `t`): a revision of the ground, or open ground (0) for a develop (§3.10a). */
+export interface ChunkSurvey {
+  revision: BaseGround
+  surveyed: number
+}
+
+/** A surveyed row as this client reads it, or null when it names a revision this client does not know (storedRevision): not drawn, not written. */
+export function surveyedOf(r: Pick<SurveyedRow, 't' | 'revision' | 'surveyed'>): ChunkSurvey | null {
+  const s = r.surveyed
+  const t = typeof r.t === 'number' && Number.isFinite(r.t) ? Math.max(0, Math.floor(r.t / 1000)) : 0
+  const revision = storedRevision(r.revision)
+  return revision === null ? null : { revision, surveyed: typeof s === 'number' && Number.isInteger(s) && s >= 0 ? s : t }
+}
+
+/** A develop as kept in the meta store (§3.10a): when it was made, Unix seconds, and when written, ms. */
+export interface DevelopRow {
+  surveyed: number
+  t: number
+}
+
+const developPrefix = (owner: string): string => `${owner}|develop|`
+/** Where a chunk's develop is kept: the meta store, never the surveyed store earlier builds read. */
+export const developKey = (owner: string, chunk: string): string => `${developPrefix(owner)}${chunk}`
+
+/** A develop row as read back, or null when it is not one. */
+function developOf(v: unknown): DevelopRow | null {
+  const r = v as Partial<DevelopRow> | null
+  if (!r || typeof r !== 'object' || typeof r.surveyed !== 'number' || !Number.isInteger(r.surveyed) || r.surveyed < 0) return null
+  return { surveyed: r.surveyed, t: typeof r.t === 'number' ? r.t : 0 }
+}
+
+/**
+ * What a builder carries, kept on this device: counts by block id, the nine
+ * hotbar slots (a block id, COMPILER_ID, QUARRY_ID, or 0), and the chosen slot.
+ * `compiler`: 'made' when this identity made the Compiler from its recipe,
+ * 'granted' when a preview build handed it one to test with
+ * (lib/blueprint/devGrant.ts; production never does). When it is first
+ * made it joins the bar in slot 1, and the block slots shift one along (owner,
+ * 2026-11-27): the ninth block slot is pushed off the bar (its blocks stay in
+ * the bag). From then on its slot is a slot like any other (owner, 2026-12-05:
+ * "we should be able to put anything in hotbar slot 1 and 2"): it can be moved,
+ * emptied or filled with something else, and the Compiler stays yours, off the
+ * bar, until it is equipped again from the bag.
+ * `charges`: how many Quarry Charges it holds, once it has compiled any
+ * (DECK-0010 §8.6, owner 2026-11-27): no cap, 7 a compile, 1 a placing. They
+ * join the bar the slot after the Compiler on the first compile, shown at 0
+ * when none are left, and then move, leave and come back as the Compiler does.
+ */
+export interface Inventory {
+  counts: Record<number, number>
+  hotbar: number[]
+  slot: number
+  compiler?: 'made' | 'granted'
+  charges?: number
+  /**
+   * This device's own entry in the synced inventory (store/inventorySync.ts):
+   * its id for this identity and what it added and spent, kept beside the
+   * counts it produced. It is the mark that what this bag holds is already
+   * counted in the record: losing the sync record never counts it again
+   * under a new device id (review of #972); the entry comes back under its
+   * own id instead.
+   */
+  own?: OwnEntry
+  /**
+   * The typed slots (lib/terrain/hotbarSlots.ts): per slot, what it points at
+   * when it is not a block or a tool, or null. Only where `hotbar` has 0.
+   * Kept under its own key (`<owner>|slots`), never in the inventory row.
+   */
+  held?: Array<HeldEntry | null>
+  /**
+   * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
+   * compile, never spent by a lighting. Absent until the first one.
+   */
+  flares?: Record<number, number>
+  /**
+   * The swarm pod (owner, 2026-12-14; DESIGN-2026-12-16 §1.1): 'made' when this identity compiled it, 'granted' when a
+   * preview build handed it one to test with (lib/swarm/swarmGrant.ts; production never does, and only 'made' is
+   * synced). Built once, never spent. On the bar as POD_ID: an older build reads that slot as 0 and leaves the pod in
+   * the bag (hotbarSlots.ts keptTools).
+   */
+  pod?: 'made' | 'granted'
+  /** Missiles held, once any were compiled: 10 a compile, 1 a launch, no cap. Shown on the pod's slot. Synced as `missile`. */
+  missiles?: number
+  /**
+   * Auroras held (DECK-0010 §8.7, §8.8): one a compile, never spent by placing. A placed Aurora is out in a room's
+   * sky and back in the bag when picked up, so its slot shows one fewer while it stands (store/useAuroras.ts
+   * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
+   */
+  auroras?: number
+  /**
+   * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
+   * on the production host (tidyInventory drops them there).
+   */
+  testMissiles?: number
+  /**
+   * How many of the Singularity cores in `counts` a preview build gave to test gravity wells with (withCoreGrant):
+   * never synced (lib/inventoryRecord.ts counts only the rest), spent on wells before real ones, and never read on the
+   * production host (tidyInventory takes them out of the counts there).
+   */
+  testCores?: number
+}
+
+/** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
+export interface OwnEntry {
+  d: string
+  a: Record<string, number>
+  s: Record<string, number>
+  u: number
+  /** The last prizes given into it (inventorySync.ts InventoryLocal `given`): they come back with what they gave, or not at all. */
+  given?: string[]
+}
+
+const OWN_ITEM = /^(?:[1-9]\d?|1\d\d|2[0-4]\d|25[0-5]|[a-z][a-z0-9_]{0,31})$/
+
+/** A kept entry as read, or undefined when it is not one. */
+export function tidyOwn(v: unknown): OwnEntry | undefined {
+  const o = v as Partial<OwnEntry> | null
+  if (!o || typeof o !== 'object' || typeof o.d !== 'string' || !/^[0-9a-f]{16}$/.test(o.d)) return undefined
+  const counts = (x: unknown): Record<string, number> => {
+    const out: Record<string, number> = {}
+    if (x && typeof x === 'object') for (const [k, n] of Object.entries(x as Record<string, unknown>)) if (OWN_ITEM.test(k) && Number.isSafeInteger(n) && (n as number) > 0) out[k] = n as number
+    return out
+  }
+  return { d: o.d, a: counts(o.a), s: counts(o.s), u: Number.isInteger(o.u) && (o.u as number) > 0 ? o.u as number : 0, ...(Array.isArray(o.given) ? { given: o.given.filter((k) => typeof k === 'string') } : {}) }
+}
+
+export const HOTBAR_SLOTS = 9
+/** The Compiler's place in the hotbar: never a block id (those are 1 to 255). */
+export const COMPILER_ID = 1000
+/** The Quarry Charges' place in the hotbar: never a block id either. */
+export const QUARRY_ID = 1001
+/** The swarm pod's place in the hotbar (DESIGN-2026-12-16 §1.1): after the Compiler's and the charges'. */
+export const POD_ID = 1002
+/** The Aurora's place in the hotbar (DECK-0010 §8.8): never a block id. */
+export const AURORA_ID = 1003
+
+/**
+ * `n` more blocks of kind `id` carried: a kind newly carried takes the first
+ * empty slot, so it is ready to place, and with an empty slot chosen it is
+ * chosen instead. Everything else the inventory holds stays. Unchanged for an
+ * id that is not a block kind (1 to 254) or no blocks.
+ */
+export function carriedInto(inv: Inventory, id: number, n = 1): Inventory {
+  if (!(id > 0 && id < 255) || !(n > 0)) return inv
+  const counts = { ...inv.counts, [id]: (inv.counts[id] ?? 0) + n }
+  let hotbar = inv.hotbar
+  // The first slot holding nothing: a typed slot (a shard, an item: hotbarSlots.ts) is not free.
+  if (!hotbar.includes(id)) {
+    const free = freeSlot(inv)
+    if (free >= 0) { hotbar = [...hotbar]; hotbar[free] = id }
+  }
+  const slot = slotEmpty(inv, inv.slot) && hotbar.includes(id) ? hotbar.indexOf(id) : inv.slot
+  return { ...inv, counts, hotbar, slot }
+}
+
+/** Whether a hotbar entry is the Compiler. */
+export const isCompiler = (id: number): boolean => id === COMPILER_ID
+/** Whether a hotbar entry is the Quarry Charges. */
+export const isQuarry = (id: number): boolean => id === QUARRY_ID
+
+/** Whether a hotbar entry is the swarm pod. */
+export const isPod = (id: number): boolean => id === POD_ID
+/** Whether a hotbar entry is the Aurora. */
+export const isAurora = (id: number): boolean => id === AURORA_ID
+/** Auroras an inventory holds, placed ones included: its own, and on a preview build those granted to test with. */
+export const aurorasHeld = (inv: Pick<Inventory, 'auroras'>): number => Math.max(0, inv.auroras ?? 0) + aurorasGranted()
+
+/** How many Singularity cores a preview build tops you up to on each load, the most one well takes (DECK-0010 §8.12.3). */
+export const CORE_GRANT = 32
+
+/** The Singularity cores in an inventory a preview build gave to test with (Inventory.testCores), never more than held. */
+export const testCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, Math.min(inv.testCores ?? 0, inv.counts[CORE_BLOCK] ?? 0))
+/** Your own Singularity cores in an inventory: those held less a preview's test cores. What the synced record counts. */
+export const realCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => Math.max(0, (inv.counts[CORE_BLOCK] ?? 0) - testCoresOf(inv))
+
+/** How many Singularity cores a gravity well may take now: a preview's test cores alone while you hold any, else all. */
+export const wellCoresOf = (inv: Pick<Inventory, 'counts' | 'testCores'>): number => testCoresOf(inv) > 0 ? testCoresOf(inv) : inv.counts[CORE_BLOCK] ?? 0
+
+/** An inventory with its test cores never more than the cores held (none kept as none), the same one when already so. */
+export function withTestCoresClamped(inv: Inventory): Inventory {
+  if (inv.testCores === undefined) return inv
+  const t = testCoresOf(inv)
+  if (t > 0) return t === inv.testCores ? inv : { ...inv, testCores: t }
+  const { testCores: _t, ...rest } = inv
+  return rest
+}
+
+/**
+ * Singularity cores to test gravity wells with, on preview builds only (lib/blueprint/devGrant.ts previewHost: a Vercel
+ * preview build, localhost or a dev server; never the production host in any build, nor a production deployment's
+ * own address). Fewer than CORE_GRANT held: topped up to CORE_GRANT, on the bar, the cores added marked as test cores
+ * (never synced, so none follows your identity to production). Anywhere the grant is off, test cores are taken away.
+ * A well paid with them is a test well, kept on that preview only (store/wellTest.ts).
+ */
+export function withCoreGrant(given: Inventory): Inventory {
+  const inv = withTestCoresClamped(given)
+  if (previewHost()) {
+    const have = inv.counts[CORE_BLOCK] ?? 0
+    if (have >= CORE_GRANT) return inv
+    const add = CORE_GRANT - have
+    return { ...carriedInto(inv, CORE_BLOCK, add), testCores: testCoresOf(inv) + add }
+  }
+  if (inv.testCores === undefined) return inv
+  const { testCores: _t, ...rest } = inv
+  const left = realCoresOf(inv)
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return { ...rest, counts }
+}
+
+/**
+ * `n` Singularity cores taken out for a gravity well (store/useGravityWells.ts): test cores for a test well (`test`), else
+ * your own. Never a mix: a well placed while test cores are held takes those only (wellCoresOf caps it).
+ */
+export function coresSpent(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const take = Math.max(0, Math.min(n, test ? testCoresOf(inv) : realCoresOf(inv)))
+  const left = (inv.counts[CORE_BLOCK] ?? 0) - take
+  const counts = { ...inv.counts }
+  if (left > 0) counts[CORE_BLOCK] = left
+  else delete counts[CORE_BLOCK]
+  return withTestCoresClamped({ ...inv, counts, ...(test ? { testCores: testCoresOf(inv) - take } : {}) })
+}
+
+/**
+ * `n` Singularity cores back from a well picked up: test cores from a test well (`test`), your own from any well of a
+ * bag, read on this device or from the relays. No test core ever becomes one of your own, nor one of yours a test core.
+ */
+export function coresBack(given: Inventory, n: number, test: boolean): Inventory {
+  const inv = withTestCoresClamped(given)
+  const out = carriedInto(inv, CORE_BLOCK, n)
+  const testCores = testCoresOf(inv) + (test ? n : 0)
+  if (testCores > 0) return { ...out, testCores }
+  const { testCores: _t, ...rest } = out
+  return rest
+}
+
+/** Whether an inventory owns the swarm pod (made, or granted on a preview build). */
+export const ownsPod = (inv: Pick<Inventory, 'pod'>): boolean => inv.pod === 'made' || (inv.pod === 'granted' && previewHost())
+
+/** Missiles an inventory holds for LAUNCH: its own, and test missiles on a preview build. */
+export function missilesHeld(inv: Pick<Inventory, 'missiles' | 'testMissiles'>): number {
+  return Math.max(0, inv.missiles ?? 0) + (previewHost() ? Math.max(0, inv.testMissiles ?? 0) : 0)
+}
+
+/** One missile spent: a test missile first, then a real one. Unchanged with none. */
+export function spentMissile(inv: Inventory): Inventory {
+  if (previewHost() && (inv.testMissiles ?? 0) > 0) return { ...inv, testMissiles: (inv.testMissiles ?? 0) - 1 }
+  if ((inv.missiles ?? 0) > 0) return { ...inv, missiles: (inv.missiles ?? 0) - 1 }
+  return inv
+}
+
+/** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
+export function placeable(inv: Inventory): number | null {
+  const id = inv.hotbar[inv.slot]
+  if (!id || isCompiler(id) || isPod(id)) return null
+  if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
+  if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
+  if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
+  return (inv.counts[id] ?? 0) > 0 ? id : null
+}
+
+export function emptyInventory(): Inventory {
+  return { counts: {}, hotbar: new Array(HOTBAR_SLOTS).fill(0), slot: 0 }
+}
+
+/** A slot's id in a shift, with the slot it came from (-1 for one joining), so the chosen slot follows what it held. */
+type Shifted = { id: number; from: number }
+
+/**
+ * A shift's slots back to nine: what is pushed off the end is the last slot that is not a tool, so a shift never takes
+ * the Compiler or the charges off the bar (a block pushed off stays in the bag); short, filled with empty slots.
+ */
+function fitBar(list: Shifted[]): Shifted[] {
+  const out = [...list]
+  while (out.length > HOTBAR_SLOTS) {
+    let k = out.length - 1
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id))) k--
+    out.splice(k < 0 ? out.length - 1 : k, 1)
+  }
+  while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
+  return out
+}
+
+/** The shifted slots as an inventory's: their ids, and the chosen slot where what it held went (the last slot when it was pushed off). */
+function settleShift(inv: Inventory, list: Shifted[], chosen: number): Pick<Inventory, 'hotbar' | 'slot'> {
+  const out = fitBar(list)
+  const at = chosen >= 0 ? out.findIndex((x) => x.from === chosen) : -1
+  return { hotbar: out.map((x) => x.id), slot: at >= 0 ? at : chosen >= 0 ? HOTBAR_SLOTS - 1 : inv.slot }
+}
+
+/**
+ * The Compiler is yours. Made (or granted) for the first time it joins the bar: slot 1, with the block slots shifted
+ * one along and the chosen slot following its block. Already yours, only how it came changes (made beats granted):
+ * its slot, wherever it is, or none (taken off by hand), is left as it is.
+ */
+export function withCompiler(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
+  // Made beats granted: a Compiler made by hand is kept whatever the preview switch says.
+  const compiler = inv.compiler === 'made' ? 'made' : how
+  if (inv.compiler === 'made' || inv.compiler === 'granted') return inv.compiler === compiler ? inv : { ...inv, compiler }
+  // The typed slots ride along with the block slots (hotbarSlots.ts shiftWithHeld).
+  return shiftWithHeld(inv, (i) => withCompilerIds(i, compiler))
+}
+
+function withCompilerIds(inv: Inventory, compiler: 'made' | 'granted'): Inventory {
+  if (isCompiler(inv.hotbar[0]) && !inv.hotbar.slice(1).some(isCompiler)) return { ...inv, compiler }
+  const rest = inv.hotbar.map((id, from) => ({ id, from })).filter((x) => !isCompiler(x.id))
+  // The chosen slot follows its block; with the Compiler in hand, slot 1.
+  const chosen = isCompiler(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [{ id: COMPILER_ID, from: -1 }, ...rest], chosen)
+  return { ...inv, compiler, hotbar, slot: chosen < 0 ? 0 : slot }
+}
+
+/** The Compiler off the bar (a preview's grant switched off): the block slots after it shift back. */
+export function withoutCompiler(inv: Inventory): Inventory {
+  return shiftWithHeld(inv, withoutCompilerIds)
+}
+
+function withoutCompilerIds(inv: Inventory): Inventory {
+  if (!inv.compiler && !inv.hotbar.some(isCompiler)) return inv
+  const blocks = inv.hotbar.filter((id) => !isCompiler(id))
+  const hotbar = [...blocks, ...new Array(HOTBAR_SLOTS).fill(0)].slice(0, HOTBAR_SLOTS)
+  const at = inv.hotbar.indexOf(COMPILER_ID)
+  const slot = at >= 0 && inv.slot > at ? inv.slot - 1 : at === inv.slot ? 0 : inv.slot
+  // Everything else it holds stays (the charges among it).
+  const { compiler: _compiler, ...rest } = inv
+  return { ...rest, hotbar, slot }
+}
+
+/**
+ * The charges, `charges` of them. The first compile puts them on the bar: in the slot after the Compiler (slot 1 with
+ * the Compiler off the bar), the slots from there shifted one along, the last that is not a tool pushed off the bar
+ * (its blocks stay in the bag), the chosen slot following what it held. After that only the count changes: their slot,
+ * wherever it is, or none (taken off by hand), is left as it is.
+ */
+export function withCharges(inv: Inventory, charges: number): Inventory {
+  const n = Math.max(0, Math.floor(charges))
+  if (inv.charges !== undefined) return inv.charges === n ? inv : { ...inv, charges: n }
+  return shiftWithHeld(inv, (i) => withChargesIds(i, n))
+}
+
+function withChargesIds(inv: Inventory, n: number): Inventory {
+  const c = inv.hotbar.indexOf(COMPILER_ID)
+  const at = c >= 0 && c < HOTBAR_SLOTS - 1 ? c + 1 : 0
+  if (inv.hotbar[at] === QUARRY_ID && inv.hotbar.indexOf(QUARRY_ID) === at && inv.hotbar.lastIndexOf(QUARRY_ID) === at) return { ...inv, charges: n }
+  const slots = inv.hotbar.map((id, from) => ({ id, from }))
+  const before = slots.slice(0, at).map((x) => (isQuarry(x.id) ? { id: 0, from: -1 } : x))
+  const after = slots.slice(at).filter((x) => !isQuarry(x.id))
+  // The chosen slot follows what it held; with the charges in hand, their new slot.
+  const chosen = isQuarry(inv.hotbar[inv.slot]) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [...before, { id: QUARRY_ID, from: -1 }, ...after], chosen)
+  return { ...inv, hotbar, slot: chosen < 0 ? at : slot, charges: n }
+}
+
+/**
+ * The swarm pod is yours (DESIGN-2026-12-16 §1.1). Made (or granted) for the first time it joins the bar right after
+ * the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty one (with
+ * none empty, the last that is not a tool is pushed off the bar; its blocks stay in the bag). Already yours, only how it came changes
+ * (made beats granted), its slot left as it is.
+ */
+export function withPod(inv: Inventory, how: 'made' | 'granted' = 'made'): Inventory {
+  const pod = inv.pod === 'made' ? 'made' : how
+  if (inv.pod === 'made' || inv.pod === 'granted') return inv.pod === pod ? inv : { ...inv, pod }
+  return shiftWithHeld(inv, (i) => withPodIds(i, pod))
+}
+
+function withPodIds(inv: Inventory, pod: 'made' | 'granted'): Inventory {
+  if (inv.hotbar.includes(POD_ID)) return { ...inv, pod }
+  // Right after the last tool (the Compiler, the charges), the slots from there shifted one along into the first empty
+  // one, or, with none empty, the last that is not a tool pushed off the bar (its blocks stay in the bag).
+  let last = -1
+  inv.hotbar.forEach((id, i) => { if (isCompiler(id) || isQuarry(id)) last = i })
+  const at = Math.min(HOTBAR_SLOTS - 1, last + 1)
+  const slots = inv.hotbar.map((id, from) => ({ id, from }))
+  const free = slots.findIndex((_, i) => i >= at && slotEmpty(inv, i))
+  const after = free >= 0 ? [...slots.slice(at, free), ...slots.slice(free + 1)] : slots.slice(at)
+  // The chosen slot follows what it held; an empty one chosen, the pod is chosen.
+  const chosen = slotEmpty(inv, inv.slot) ? -1 : inv.slot
+  const { hotbar, slot } = settleShift(inv, [...slots.slice(0, at), { id: POD_ID, from: -1 }, ...after], chosen)
+  return { ...inv, pod, hotbar, slot: chosen < 0 ? at : slot }
+}
+
+/** The swarm pod off the bar and no longer yours (a preview's grant switched off, or a production page): its slot empties. */
+export function withoutPod(inv: Inventory): Inventory {
+  if (!inv.pod && !inv.hotbar.includes(POD_ID) && inv.testMissiles === undefined) return inv
+  const { pod: _pod, testMissiles: _test, ...rest } = inv
+  return { ...rest, hotbar: inv.hotbar.map((id) => (isPod(id) ? 0 : id)) }
+}
+
+/**
+ * The Auroras, `n` of them (0 or more). The first time any are held they join the bar in the first empty slot (or not
+ * at all with the bar full: they wait in the bag); after that only the count changes, and one taken off the bar by
+ * hand stays off. None held: the count goes, and so does the slot.
+ */
+export function withAuroras(inv: Inventory, n: number): Inventory {
+  const a = Math.max(0, Math.floor(n))
+  if (a === 0) {
+    if (inv.auroras === undefined && !inv.hotbar.includes(AURORA_ID)) return inv
+    const { auroras: _a, ...rest } = inv
+    void _a
+    return { ...rest, hotbar: inv.hotbar.map((h) => (h === AURORA_ID ? 0 : h)) }
+  }
+  if (inv.auroras !== undefined) return inv.auroras === a ? inv : { ...inv, auroras: a }
+  if (inv.hotbar.includes(AURORA_ID)) return { ...inv, auroras: a }
+  const free = freeSlot(inv)
+  if (free < 0) return { ...inv, auroras: a }
+  const hotbar = [...inv.hotbar]
+  hotbar[free] = AURORA_ID
+  return { ...inv, auroras: a, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/** The missiles, `n` of them (0 or more): only the count; the pod's slot shows it. */
+export function withMissiles(inv: Inventory, n: number): Inventory {
+  const m = Math.max(0, Math.floor(n))
+  return inv.missiles === m ? inv : { ...inv, missiles: m }
+}
+
+/** Everything one identity has kept. */
+export interface Kept {
+  ops: OpRow[]
+  layers: LayerRow[]
+  surveyed: SurveyedRow[]
+  inventory: Inventory
+  /** Past the identity's newest op anywhere. */
+  nextSeq: number
+}
+
+const pad = (n: number): string => n.toString().padStart(12, '0')
+export const opKey = (owner: string, seq: number): string => `${owner}|${pad(seq)}`
+export const chunkRowKey = (owner: string, chunk: string): string => `${owner}|${chunk}`
+/**
+ * A meta row's key. (`<owner>|hint`, the first-visit guide's progress, is no longer read or written: the guide is gone,
+ * owner 2026-12-11. Rows kept by earlier builds stay on disk untouched.)
+ */
+const metaKey = (owner: string, what: 'inventory' | 'drops' | 'slots' | 'charges'): string => `${owner}|${what}`
+/** Where the hotbar's typed slots are kept (hotbarSlots.ts): a key of their own, so the inventory row keeps its old shape. */
+export const slotsKey = (owner: string): string => metaKey(owner, 'slots')
+
+export function openTerrainDb(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<IDBDatabase> {
+  const opening = openDatabase(TERRAIN_DB, DB_VERSION, [
+    [OPS, 'rowKey', [{ name: BY_OWNER, keyPath: 'owner' }, { name: BY_OWNER_CHUNK, keyPath: ['owner', 'chunk'] }]],
+    [LAYERS, 'rowKey', [{ name: BY_OWNER, keyPath: 'owner' }]],
+    [SURVEYED, 'rowKey', [{ name: BY_OWNER, keyPath: 'owner' }]],
+    [META, 'key'],
+  ])
+  let timedOut = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { timedOut = true; reject(new Error('IndexedDB did not open in time')) }, timeoutMs)
+  })
+  opening.then((db) => { if (timedOut) db.close() }, () => { /* the race reports it */ })
+  return Promise.race([opening, timeout]).finally(() => clearTimeout(timer))
+}
+
+function isInventory(v: unknown): v is Inventory {
+  const i = v as Inventory | null
+  return !!i && typeof i === 'object' && !!i.counts && typeof i.counts === 'object' && Array.isArray(i.hotbar) && typeof i.slot === 'number'
+}
+
+/** Clean an inventory read from storage: counts whole and positive, nine slots, a slot in range. */
+export function tidyInventory(v: unknown): Inventory {
+  if (!isInventory(v)) return emptyInventory()
+  const counts: Record<number, number> = {}
+  for (const [k, n] of Object.entries(v.counts)) {
+    const id = Number(k)
+    if (Number.isInteger(id) && id > 0 && id < 256 && Number.isInteger(n) && n > 0) counts[id] = n
+  }
+  // The charges, once any were compiled: a whole count, 0 or more (DECK-0010 §8.6).
+  const charges = Number.isInteger(v.charges) && (v.charges as number) >= 0 ? v.charges as number : null
+  const compiler = v.compiler === 'made' || v.compiler === 'granted' ? v.compiler : null
+  // Blocks, and each tool you own kept where it was saved (hotbarSlots.ts keptTools): every build before the tools were
+  // unpinned saved the Compiler in slot 1 and the charges after it, so an old bar reads exactly as it was, and nothing
+  // is moved or pushed off the bar on reading.
+  const flares = tidyFlares(v.flares)
+  // The swarm pod, made or (on a preview build only) granted, its missiles and a preview's test missiles.
+  const pod = v.pod === 'made' || (v.pod === 'granted' && previewHost()) ? v.pod : null
+  const missiles = Number.isInteger(v.missiles) && (v.missiles as number) >= 0 ? v.missiles as number : null
+  const testMissiles = previewHost() && Number.isInteger(v.testMissiles) && (v.testMissiles as number) >= 0 ? v.testMissiles as number : null
+  // A preview's test cores: kept on a preview build, no more than the cores counted; anywhere else taken out of the count.
+  const givenCores = Number.isInteger(v.testCores) && (v.testCores as number) > 0 ? Math.min(v.testCores as number, counts[CORE_BLOCK] ?? 0) : 0
+  const testCores = previewHost() && givenCores > 0 ? givenCores : null
+  if (!previewHost() && givenCores > 0) {
+    const left = (counts[CORE_BLOCK] ?? 0) - givenCores
+    if (left > 0) counts[CORE_BLOCK] = left
+    else delete counts[CORE_BLOCK]
+  }
+  const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
+  const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0 })
+  const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
+  const out: Inventory = { counts, hotbar, slot }
+  if (flares) out.flares = flares
+  if (compiler) out.compiler = compiler
+  if (charges !== null) out.charges = charges
+  if (pod) out.pod = pod
+  if (missiles !== null) out.missiles = missiles
+  if (testMissiles !== null) out.testMissiles = testMissiles
+  if (testCores !== null) out.testCores = testCores
+  if (auroras !== null) out.auroras = auroras
+  // The synced inventory's entry for this device, when kept.
+  const own = tidyOwn(v.own)
+  return own ? { ...out, own } : out
+}
+
+/**
+ * The inventory as kept: the old row read as it always was (blocks and
+ * tools, tidyInventory), then the typed slots from their own row put back
+ * where the old row has 0 (hotbarSlots.ts attachHeld). The old row is only
+ * read here, never rewritten into another shape.
+ */
+export function keptInventory(row: unknown, slots: unknown): Inventory {
+  return attachHeld(tidyInventory(row), tidyHeld(slots))
+}
+
+/** Identities whose slots row a later build kept (another version): this build reads it as no typed slots and never writes it. */
+const newerSlots = new Set<string>()
+
+/** Whether `owner`'s slots row was kept by a later build, so typed slots cannot be changed here (TO SLOT says so). */
+export function slotsFromNewer(owner: string): boolean {
+  return newerSlots.has(owner)
+}
+
+/** Note what the slots row read for `owner` was: a later version's is left alone from now on. */
+function noteSlots(owner: string, slots: unknown): void {
+  if (heldFromNewer(slots)) newerSlots.add(owner)
+  else newerSlots.delete(owner)
+}
+
+/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
+function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+  const { held: _held, ...row } = inv
+  void _held
+  const slots = newerSlots.has(owner) ? null : heldRow(inv)
+  return slots ? [{ key: metaKey(owner, 'inventory'), value: row }, { key: slotsKey(owner), value: slots }] : [{ key: metaKey(owner, 'inventory'), value: row }]
+}
+
+/**
+ * What one identity kept for the chunks of one visit (their keys), read row
+ * by row, so a visit costs the same however much the identity built
+ * elsewhere. The log comes back in order; `nextSeq` is past the identity's
+ * last op anywhere, so a new op never takes an old one's key.
+ */
+export async function readKept(db: IDBDatabase, owner: string, chunks: readonly string[]): Promise<Kept> {
+  const tx = db.transaction([OPS, LAYERS, SURVEYED, META], 'readonly')
+  const opsIndex = tx.objectStore(OPS).index(BY_OWNER_CHUNK)
+  const [opLists, layers, surveyed, inv, slots, last] = await Promise.all([
+    Promise.all(chunks.map((c) => request(opsIndex.getAll([owner, c])) as Promise<OpRow[]>)),
+    Promise.all(chunks.map((c) => request(tx.objectStore(LAYERS).get(chunkRowKey(owner, c))) as Promise<LayerRow | undefined>)),
+    Promise.all(chunks.map((c) => request(tx.objectStore(SURVEYED).get(chunkRowKey(owner, c))) as Promise<SurveyedRow | undefined>)),
+    request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
+    request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
+    // The identity's newest op key: rowKeys are owner|seq, padded, so the last in the owner's range is the newest.
+    request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
+  ])
+  const ops = opLists.flat()
+  noteSlots(owner, slots?.value)
+  const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
+  return {
+    ops: ops.filter((o) => typeof o.chunk === 'string' && Number.isInteger(o.cell) && Number.isInteger(o.id) && Number.isInteger(o.seq)).sort((a, b) => a.seq - b.seq),
+    layers: layers.filter((l): l is LayerRow => !!l && typeof l.chunk === 'string' && isLayer(l.layer)),
+    surveyed: surveyed.filter((r): r is SurveyedRow => !!r && typeof r.chunk === 'string'),
+    inventory: keptInventory(inv?.value, slots?.value),
+    nextSeq: lastSeq + 1,
+  }
+}
+
+/**
+ * What one identity kept that is not per chunk: every chunk it surveyed or
+ * developed (keys, and each one's claim), the chunks whose stored revision
+ * this client does not know (`unknown`: kept as claimed, so they are never
+ * surveyed again, but not drawn as yours and never written), the
+ * inventory, and past its newest op. A develop wins over a
+ * surveyed row of the same chunk: a claim never changes (§3.10a rule 3), and
+ * such a row can only be an earlier build's survey over the plot.
+ */
+export async function readOwner(db: IDBDatabase, owner: string): Promise<{ surveyed: string[]; revisions: Map<string, ChunkSurvey>; unknown: string[]; inventory: Inventory; nextSeq: number }> {
+  const tx = db.transaction([OPS, SURVEYED, META], 'readonly')
+  const [rows, develops, inv, slots, last] = await Promise.all([
+    request(tx.objectStore(SURVEYED).index(BY_OWNER).getAll(owner)) as Promise<SurveyedRow[]>,
+    request(tx.objectStore(META).getAll(IDBKeyRange.bound(developPrefix(owner), `${developPrefix(owner)}~`))) as Promise<Array<{ key: string; value?: unknown }>>,
+    request(tx.objectStore(META).get(metaKey(owner, 'inventory'))) as Promise<{ value?: unknown } | undefined>,
+    request(tx.objectStore(META).get(slotsKey(owner))) as Promise<{ value?: unknown } | undefined>,
+    request(tx.objectStore(OPS).openCursor(IDBKeyRange.bound(`${owner}|`, `${owner}|~`), 'prev')) as Promise<IDBCursorWithValue | null>,
+  ])
+  const lastSeq = last && typeof (last.value as OpRow).seq === 'number' ? (last.value as OpRow).seq : 0
+  noteSlots(owner, slots?.value)
+  const revisions = new Map<string, ChunkSurvey>()
+  const unknown = new Set<string>()
+  const surveyed = new Set<string>()
+  for (const r of rows) {
+    if (!r || typeof r.chunk !== 'string') continue
+    surveyed.add(r.chunk)
+    const at = surveyedOf(r)
+    if (at) revisions.set(r.chunk, at)
+    else unknown.add(r.chunk)
+  }
+  for (const r of develops ?? []) {
+    const d = developOf(r?.value)
+    if (!d || typeof r.key !== 'string') continue
+    const chunk = r.key.slice(developPrefix(owner).length)
+    surveyed.add(chunk)
+    unknown.delete(chunk)
+    revisions.set(chunk, { revision: OPEN_GROUND, surveyed: d.surveyed })
+  }
+  return {
+    surveyed: [...surveyed],
+    revisions,
+    unknown: [...unknown],
+    inventory: keptInventory(inv?.value, slots?.value),
+    nextSeq: lastSeq + 1,
+  }
+}
+
+export function writeOps(db: IDBDatabase, rows: OpRow[]): Promise<void> {
+  return rows.length === 0 ? Promise.resolve() : putMany(db, OPS, rows)
+}
+
+/**
+ * A chunk claimed (at `t`, ms): surveyed at a ground revision, as a surveyed
+ * row (any develop row of the chunk removed with it), or developed (open
+ * ground, §3.10a), as a develop row in the meta store and never as a
+ * surveyed row, so no earlier build reads a develop as a survey.
+ * `surveyed` is the claim's first date (Unix seconds).
+ */
+export function writeSurveyed(db: IDBDatabase, owner: string, chunk: string, t: number, at: ChunkSurvey): Promise<void> {
+  if (at.revision === OPEN_GROUND) return putMany(db, META, [{ key: developKey(owner, chunk), value: { surveyed: at.surveyed, t } satisfies DevelopRow }])
+  // A survey kept: a develop row of the same chunk goes, in the same transaction, so a claim that moved onto a survey (another tab, or
+  // another device of yours, claimed first: §3.10a rule 3) is never read back as a develop, nor hands out a develop's grant.
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([SURVEYED, META], 'readwrite')
+    tx.objectStore(SURVEYED).put({ rowKey: chunkRowKey(owner, chunk), owner, chunk, t, revision: at.revision, surveyed: at.surveyed } satisfies SurveyedRow)
+    tx.objectStore(META).delete(developKey(owner, chunk))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+export function writeInventory(db: IDBDatabase, owner: string, inv: Inventory): Promise<void> {
+  return putMany(db, META, inventoryRows(owner, inv))
+}
+
+/** What a drop row needs of a drop: its cell's key, its kind and when it evaporates (lib/terrain/quarry.ts Drop). */
+interface DropLike { key: string; id: number; expires: number }
+
+/** Where one drop is kept: its own row, `<owner>|drop|<cell>|<kind>|<evaporates>`, so carrying a few touches only theirs. */
+export const dropRowKey = (owner: string, d: DropLike): string => `${owner}|drop|${d.key}|${d.id}|${d.expires}`
+/** Every drop row of one identity, and none of anyone else's (nor the old one-row list, `<owner>|drops`). */
+const dropRange = (owner: string): IDBKeyRange => IDBKeyRange.bound(`${owner}|drop|`, `${owner}|drop|\uffff`)
+
+/**
+ * The Quarry Charge's drops one identity has floating (lib/terrain/quarry.ts),
+ * one row each (owner, 2026-12-03: picking up a few writes only those, not
+ * every drop still floating, which made the frames drop with many left over):
+ * kept on this device only, never published, so a reload within their ten
+ * minutes finds them where they were. Read back raw: the caller tidies them
+ * (quarry.ts tidyDrops). Drops an earlier build kept as one list
+ * (`<owner>|drops`) are read too, and moved to rows of their own.
+ */
+export async function readDrops(db: IDBDatabase, owner: string): Promise<unknown> {
+  const tx = db.transaction(META, 'readonly')
+  const store = tx.objectStore(META)
+  const [old, rows] = await Promise.all([
+    request(store.get(metaKey(owner, 'drops'))) as Promise<{ value?: unknown } | undefined>,
+    request(store.getAll(dropRange(owner))) as Promise<Array<{ value?: unknown }>>,
+  ])
+  const out = rows.map((r) => r.value)
+  const list = Array.isArray(old?.value) ? old.value : null
+  if (old) void moveOldDrops(db, owner, list ?? [], Date.now()).catch(() => { /* read again next time */ })
+  return list ? [...list, ...out] : out
+}
+
+/**
+ * The old one-row list moved to rows of their own, in one transaction: well-formed drops still floating only (one
+ * evaporated is never copied into a row; the caller tidies again).
+ */
+function moveOldDrops(db: IDBDatabase, owner: string, list: readonly unknown[], now: number): Promise<void> {
+  const ok = list.filter((d): d is DropLike => !!d && typeof d === 'object' && typeof (d as DropLike).key === 'string' && typeof (d as DropLike).id === 'number' && typeof (d as DropLike).expires === 'number' && (d as DropLike).expires > now)
+  return changeDrops(db, owner, ok, [], null, true)
+}
+
+/**
+ * Every drop row of one identity deleted but these (a field's read, tidied: what evaporated, was malformed or was
+ * collected is let go), in one transaction. Rows written after it (a later blast's) are not touched: their
+ * transactions come after this one.
+ */
+export function keepOnlyDrops(db: IDBDatabase, owner: string, keep: readonly DropLike[]): Promise<void> {
+  const wanted = new Set(keep.map((d) => dropRowKey(owner, d)))
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const keys = store.getAllKeys(dropRange(owner))
+    keys.onsuccess = () => { for (const k of keys.result as string[]) if (!wanted.has(k)) store.delete(k) }
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** Drop rows put and deleted, the inventory rows with them when given, and the old list let go when asked: one transaction. */
+function changeDrops(db: IDBDatabase, owner: string, add: readonly DropLike[], gone: readonly DropLike[], inv: Inventory | null, dropOld = false): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    for (const d of gone) store.delete(dropRowKey(owner, d))
+    for (const d of add) store.put({ key: dropRowKey(owner, d), value: d })
+    if (inv) for (const row of inventoryRows(owner, inv)) store.put(row)
+    if (dropOld) store.delete(metaKey(owner, 'drops'))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** New drops kept (a blast's), each in its own row. */
+export function addDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  return drops.length ? changeDrops(db, owner, drops, [], null) : Promise.resolve()
+}
+
+/** Drops let go (evaporated, or found collected), their rows alone. */
+export function removeDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  return drops.length ? changeDrops(db, owner, [], drops, null) : Promise.resolve()
+}
+
+/**
+ * Drops carried: the inventory written and their rows deleted, in one
+ * transaction (review of #952), so a crash between the two can never leave a
+ * drop both carried and still floating. Touches only the drops carried.
+ */
+export function carryDrops(db: IDBDatabase, owner: string, inv: Inventory, gone: readonly DropLike[]): Promise<void> {
+  return changeDrops(db, owner, [], gone, inv)
+}
+
+/** Every drop of one identity replaced by these, in one transaction (the rows read and rewritten: not for a pickup). */
+export async function writeDrops(db: IDBDatabase, owner: string, drops: readonly DropLike[]): Promise<void> {
+  const keys = await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys(dropRange(owner))) as string[]
+  const keep = new Set(drops.map((d) => dropRowKey(owner, d)))
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    for (const k of keys) if (!keep.has(k)) store.delete(k)
+    for (const d of drops) store.put({ key: dropRowKey(owner, d), value: d })
+    store.delete(metaKey(owner, 'drops'))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** The charges one identity has burning, raw: the caller tidies them (quarry.ts tidyKeptCharges). */
+export async function readCharges(db: IDBDatabase, owner: string): Promise<unknown> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(metaKey(owner, 'charges'))) as { value?: unknown } | undefined
+  return row?.value
+}
+
+/**
+ * Change the charges row in one transaction, from the row as stored now (another tab may have written it since this one
+ * read it). `f` gets the stored list and gives the new one, or null to leave it. Resolves to what `f` returned.
+ */
+function updateCharges<T>(db: IDBDatabase, owner: string, f: (stored: unknown[]) => { next: unknown[] | null; out: T }): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(META, 'readwrite')
+    const store = tx.objectStore(META)
+    const key = metaKey(owner, 'charges')
+    let out: T
+    const get = store.get(key)
+    get.onsuccess = () => {
+      const v = (get.result as { value?: unknown } | undefined)?.value
+      const r = f(Array.isArray(v) ? v : [])
+      out = r.out
+      if (r.next) store.put({ key, value: r.next })
+    }
+    tx.oncomplete = () => resolve(out)
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+  })
+}
+
+/** Keep a charge just armed beside the others burning. */
+export function addCharge(db: IDBDatabase, owner: string, charge: KeptCharge): Promise<void> {
+  return updateCharges(db, owner, (stored) => ({ next: [...stored.filter((c) => (c as KeptCharge | null)?.key !== charge.key), charge], out: undefined }))
+}
+
+/**
+ * Take a charge out of the row, by key, in one transaction: true when it was there. Its blast goes ahead only then, so
+ * of two tabs holding the same charge (one reloaded mid-fuse) exactly one blasts it.
+ */
+export function takeCharge(db: IDBDatabase, owner: string, key: string): Promise<boolean> {
+  return updateCharges(db, owner, (stored) => {
+    const left = stored.filter((c) => (c as KeptCharge | null)?.key !== key)
+    return left.length === stored.length ? { next: null, out: false } : { next: left, out: true }
+  })
+}
+
+/**
+ * Fold: write a chunk's layer and remove the ops it now holds, in one
+ * transaction, so a crash leaves either the old layer and its ops or the new
+ * layer alone, never a gap.
+ */
+export function foldChunk(db: IDBDatabase, owner: string, chunk: string, layer: Layer, folded: number[], t: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([LAYERS, OPS], 'readwrite')
+    tx.objectStore(LAYERS).put({ rowKey: chunkRowKey(owner, chunk), owner, chunk, layer, t } satisfies LayerRow)
+    const ops = tx.objectStore(OPS)
+    for (const seq of folded) ops.delete(opKey(owner, seq))
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB fold failed'))
+    tx.onabort = () => reject(tx.error ?? new Error('IndexedDB fold aborted'))
+  })
+}
+
+/**
+ * The cells a swarm pod's strikes destroyed in one chunk (DESIGN-2026-12-16 §1.5), kept on this device only, never
+ * published: `<owner>|destroyed|<chunk>`, a list of cell indices. The survey card's "you mined" leaves them out
+ * (lib/terrain/assay.ts minedBlocks), since your layer cannot tell a mined cell from a destroyed one. On another device
+ * they read as mined, which costs nothing.
+ *
+ * Written as `{ cells, real: true }`: this build's. A strike made under a preview's swarm grant is tagged as well,
+ * `grant: true` (once a chunk's row has it, it keeps it): those cells are kept on the device too (owner, 2026-12-17: a
+ * reload keeps the craters) but must never be published. A bare list is an older preview build's, whose grant strikes
+ * were written too. Both hold a preview origin (anyDestroyedKept); a real strike's alone does not.
+ */
+export const destroyedKey = (owner: string, chunk: string): string => `${owner}|destroyed|${chunk}`
+
+/** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
+export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
+  const v = row?.value
+  const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
+  const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
+  return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
+}
+
+/** The destroyed cells kept for a chunk, or an empty list. */
+export async function readDestroyed(db: IDBDatabase, owner: string, chunk: string): Promise<number[]> {
+  return (await readDestroyedRow(db, owner, chunk)).cells
+}
+
+/**
+ * The preview grant's aiming wall, per identity (store/useTerrain.ts markWall): the cells it filled and the block it
+ * left in each, `<owner>|swarm-wall`, next to the copy in localStorage. Kept here so a reload never lets the wall be
+ * mined into blocks when localStorage was refused or cleared, and so the device stays held (anyDestroyedKept).
+ */
+export const swarmWallKey = (owner: string): string => `${owner}|swarm-wall`
+export type SwarmWallRow = Record<string, Array<[number, number]>>
+
+export async function readSwarmWall(db: IDBDatabase, owner: string): Promise<SwarmWallRow> {
+  const row = await request(db.transaction(META, 'readonly').objectStore(META).get(swarmWallKey(owner))) as { value?: unknown } | undefined
+  const v = row?.value as { chunks?: unknown } | undefined
+  const out: SwarmWallRow = {}
+  if (!v || typeof v.chunks !== 'object' || !v.chunks) return out
+  for (const [chunk, cells] of Object.entries(v.chunks as Record<string, unknown>)) {
+    if (!Array.isArray(cells)) continue
+    out[chunk] = cells.filter((c): c is [number, number] => Array.isArray(c) && Number.isInteger(c[0]) && Number.isInteger(c[1]))
+  }
+  return out
+}
+
+/** Keep the wall's cells (all of them, as they now stand). The row stays, emptied, once a wall was ever built: it holds. */
+export function writeSwarmWall(db: IDBDatabase, owner: string, chunks: SwarmWallRow): Promise<void> {
+  return putMany(db, META, [{ key: swarmWallKey(owner), value: { grant: true, chunks } }])
+}
+
+/** Left once a preview held a material, or the blocks given to make them: this device stays held (anyDestroyedKept) with localStorage cleared. */
+const MADE_HELD = '|made-held'
+export function writeMadeHeld(db: IDBDatabase, owner: string): Promise<void> {
+  return putMany(db, META, [{ key: `${owner}${MADE_HELD}`, value: true }])
+}
+
+/**
+ * Whether any identity on this device kept something the preview's swarm grant made, what lib/swarm/swarmGrant.ts
+ * scanSwarmLeftovers looks for on a preview host: destroyed cells of a strike under the grant (tagged `grant`, or an
+ * older preview build's bare list), or the grant's aiming wall. Then the device stays held even with localStorage
+ * cleared (review of 475faa81). A real strike's (tagged `real` alone) is no leftover.
+ */
+export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Promise<boolean> {
+  const db = await openTerrainDb(timeoutMs)
+  try {
+    const keys = (await request(db.transaction(META, 'readonly').objectStore(META).getAllKeys()) as IDBValidKey[])
+      .filter((k): k is string => typeof k === 'string' && (k.includes('|destroyed|') || k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)))
+    for (const k of keys) {
+      if (k.endsWith('|swarm-wall') || k.endsWith(MADE_HELD)) return true
+      const row = await request(db.transaction(META, 'readonly').objectStore(META).get(k)) as { value?: unknown } | undefined
+      const v = row?.value
+      const tagged = v && typeof v === 'object' && !Array.isArray(v) ? v as { real?: unknown; grant?: unknown } : null
+      if (!tagged || tagged.real !== true || tagged.grant === true) return true
+    }
+    return false
+  } finally { db.close() }
+}
+
+/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
+  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
+}

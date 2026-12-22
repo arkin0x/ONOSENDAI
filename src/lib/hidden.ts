@@ -77,6 +77,7 @@ import { imetaTag, pictureOf, type PictureDim } from './itemPicture'
 import { animationOf, itemLookOf, modelOf, wornTags, type ItemAnimation, type ItemModelRef } from './itemModel'
 import type { Position } from './space'
 import { mentionTags } from './mentions'
+import { MELODY_TAG, melodyAskOf, melodyTag, type MelodyAsk } from './melody/format'
 import { cashuTokensAsWritten } from './cashu'
 import { countNftLinks, NFT_WORDS, replaceNftLinks } from './nftLink'
 import { AUDIO_KIND, audioItemOf, type AudioItem } from './audioItem'
@@ -331,6 +332,8 @@ export interface ChestItem {
   look?: string[][]
   /** A door's height, from its `door` tag (DECK-0004 §3.7.1). Absent on a chest. */
   door?: number
+  /** What its lock asks for when it opens to a melody (DECK-0004 §3.8.7, draft). It names the lock it belongs to, and is written only beside that one. */
+  melody?: MelodyAsk
 }
 
 const HEX_64 = /^[0-9a-f]{64}$/
@@ -415,7 +418,8 @@ export function chestItemOf(ev: Pick<NostrEvent, 'kind' | 'content' | 'tags'>): 
   if (doorHeightOf(ev.tags) === 'malformed') return null
   const look = ev.tags.filter((t) => Array.isArray(t) && t[0] === 'look' && typeof t[1] === 'string')
   const door = doorHeightOf(ev.tags)
-  return { name: nameOf(ev.tags, 'chest'), lockPubkey: lock[1], senderPubkey: lock[2], requires: capped(ev.tags, 'requires', MAX_ITEM_NAME), payload: ev.content, ...(look.length ? { look } : {}), ...(typeof door === 'number' ? { door } : {}) }
+  const melody = melodyAskOf(ev.tags, lock[1])
+  return { name: nameOf(ev.tags, 'chest'), lockPubkey: lock[1], senderPubkey: lock[2], requires: capped(ev.tags, 'requires', MAX_ITEM_NAME), payload: ev.content, ...(look.length ? { look } : {}), ...(typeof door === 'number' ? { door } : {}), ...(melody ? { melody } : {}) }
 }
 
 /** What an inline item is, by its kind: the part of a Hidden that is not about where or who. */
@@ -783,12 +787,15 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
   return cardTemplate(record, positionHex(at, plane), createdAt)
 }
 
-/** The tag of a lock that opens to a melody. It holds the salt the lock was made with, so without it nobody can open that lock again. */
-export const MELODY_TAG = 'melody'
 
 /** Whether a chest or door carries a melody tag, of any version. */
 export function hasMelodyTag(ev: Pick<NostrEvent, 'tags'>): boolean {
   return ev.tags.some((t) => Array.isArray(t) && t[0] === MELODY_TAG)
+}
+
+/** The melody tag of the lock a chest or door is sealed to, or none: one made for another lock is never written beside it. */
+function ownMelody(chest: ChestItem): string[][] {
+  return chest.melody?.lock === chest.lockPubkey ? [melodyTag(chest.melody)] : []
 }
 
 /** What a chest or door with more than one lock says to a change that would seal it again: this client seals to one, so the others would be lost. */
@@ -829,6 +836,8 @@ function chestTagsAgain(before: readonly string[][], own: { place: string; title
   const sameTitle = nameOf(old, 'chest').trim() === title.trim()
   const sameLabel = sameLock && capped(old, 'requires', MAX_ITEM_NAME).trim() === chest.requires.trim()
   const sameDoor = tagValue(old, 'door') === String(chest.door)
+  // The melody its lock was made for, when it is a new one or an older tab dropped its tag.
+  const melody = ownMelody(chest)
   const looks = (chest.look ?? []).map((t) => [...t])
   const kindOf = (t: readonly string[]): string => `${t.length} ${t[2] ?? ''}`
   /** The look that stands where `t` did: itself, when it is still worn, else the one of its kind. */
@@ -852,7 +861,7 @@ function chestTagsAgain(before: readonly string[][], own: { place: string; title
         return first ? [['requires', chest.requires, ...t.slice(2)]] : [[...t]]
       case 'door': return chest.door === undefined ? [] : sameDoor || !first ? [[...t]] : [['door', String(chest.door), ...t.slice(2)]]
       case 'look': return lookFor(t)
-      case MELODY_TAG: return sameLock ? [[...t]] : []
+      case MELODY_TAG: return sameLock ? [[...t]] : first ? melody : []
       default: return [[...t]]
     }
   })
@@ -862,6 +871,7 @@ function chestTagsAgain(before: readonly string[][], own: { place: string; title
     ...(!seen.has('requires') && chest.requires ? [['requires', chest.requires]] : []),
     ...looks,
     ...(!seen.has('door') && chest.door !== undefined ? [['door', String(chest.door)]] : []),
+    ...(!seen.has(MELODY_TAG) ? melody : []),
   ]
   const end = tags.findIndex((t) => t[0] === PROTECTED_TAG[0])
   return end < 0 ? [...tags, ...added, [...PROTECTED_TAG]] : [...tags.slice(0, end), ...added, ...tags.slice(end)]
@@ -890,7 +900,7 @@ export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane,
     content: chest.payload,
     tags: previous
       ? chestTagsAgain(previous.tags, { place, title, chest })
-      : [['C', place], ['title', title], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), [...PROTECTED_TAG]],
+      : [['C', place], ['title', title], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), ...ownMelody(chest), [...PROTECTED_TAG]],
   }
 }
 

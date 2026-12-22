@@ -1,0 +1,617 @@
+/**
+ * useQuarry.ts - the Quarry Charge in play (DECK-0010 §8.6; owner,
+ * 2026-11-27; lib/terrain/quarry.ts has the rules):
+ *
+ * - ARMED. PLACE with the charges chosen arms one in the cell PLACE names
+ *   (store/useTerrain.ts place, through quarryHooks), on a face or in the air
+ *   at the ghost, and takes one from the count. It burns FUSE_MS, blinking
+ *   and beeping faster (scene/QuarryFx.tsx draws it and the countdown).
+ * - THE BLAST. Then its box is cleared as mining would (useTerrain blast:
+ *   your own layer, chunks respected, published like mining), with the
+ *   smash's shatter and sound, scaled up. Wherever you are by then (owner,
+ *   2026-12-03): reach is measured from where you stood when you armed it,
+ *   the chunks it reaches stay loaded while it burns (useTerrain syncOnce),
+ *   and one still loading at zero puts the blast off until it is there; it
+ *   never vanishes for distance. A charge whose identity or plane is no
+ *   longer on screen fizzles, in words: it never clears another identity's
+ *   layer.
+ * - KEPT. Each charge burning is kept per npub in IndexedDB (terrainDb.ts
+ *   addCharge, never published), so a reload mid-fuse lights it again with
+ *   the time it had left. Its blast first takes its row in one transaction
+ *   (takeCharge): of two tabs holding it, exactly one blasts it.
+ * - DROPS. Every block the blast took that mining would have carried floats
+ *   in its own cell as a small copy of itself for ten minutes, then
+ *   evaporates. Walking into its cell (the walk's gibson and the cell over
+ *   it, along the whole step) collects it, with a soft sound, and so does
+ *   coming within 7 gibsons of it: it flies to you (store/quarryHoming.ts;
+ *   owner, 2026-11-28). Either way it is carried once (collectDrops). Drops are this
+ *   device's alone: never published, never seen by anyone else. They are kept
+ *   per npub in IndexedDB (lib/terrain/terrainDb.ts readDrops), so a reload
+ *   within the ten minutes finds them with the time they had left; a switch
+ *   of identity reads that identity's own and deletes nothing.
+ *
+ * MINING counts charges placed and blocks quarried (store/miningStats.ts,
+ * never during a tutorial run); `tally` keeps this page's own.
+ */
+
+import { create } from 'zustand'
+import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { quarryHooks } from './quarryHooks'
+import { useCyberspace } from './useCyberspace'
+import { useSmashFx } from './useSmashFx'
+import { addCharge, addDrops, carriedInto, carryDrops, keepOnlyDrops, openTerrainDb, readCharges, readDrops, removeDrops, takeCharge } from '../lib/terrain/terrainDb'
+import { BLAST_HALF, FUSE_BEEPS, FUSE_MS, RESTORE_GRACE_MS, bodyAt, blastCells, cellKey, exactOffset, keptStale, makeDrop, stepCells, tidyDrops, tidyKeptCharges, type Drop, type KeptCharge, type Spot } from '../lib/terrain/quarry'
+import { blastSound, fuseBeeps, pickupSound } from '../lib/blueprint/smashSound'
+import { sfx } from '../lib/sfx'
+import { RARE_TIERS, rareTierOf } from '../lib/sfxFiles'
+import { noteMining } from './miningStats'
+import { noteInventory } from './inventorySync'
+
+/** One charge burning: where it stands in cyberspace, whose it is, and when it was placed. */
+export interface ArmedCharge {
+  id: number
+  /** Its name across tabs and reloads (the stored row's key: lib/terrain/terrainDb.ts takeCharge). */
+  key: string
+  owner: string
+  plane: number
+  x: bigint
+  y: bigint
+  z: bigint
+  /** performance.now() when it was placed. */
+  armedAt: number
+  /** Date.now() when it was placed. */
+  armedWall: number
+  /** Where you stood when it was placed: its blast reaches what you could reach from there (DECK-0009 §6.2), wherever you are at its end. */
+  from: { x: bigint; y: bigint; z: bigint }
+  /**
+   * Read back from storage in this tab (a reload, another tab), not armed here: a fizzle here (an identity or plane
+   * switch in this tab) leaves its stored copy for the tab that armed it. Only a blast or a stale read takes it.
+   */
+  restored?: boolean
+}
+
+/** The words when a charge's identity or place is gone by its blast. */
+export const FIZZLED = 'The charge fizzled: you changed identity or place.'
+/** The words when a charge is too far from where you are for its blast to land exactly (a jump of trillions of gibsons). */
+export const FIZZLED_FAR = 'The charge fizzled: you went too far from it.'
+/** The words when the blocks a charge would clear never load (BLAST_WAIT_MAX_MS). */
+export const FIZZLED_UNLOADED = 'The charge fizzled: its blocks never loaded.'
+/** The words when a charge kept from earlier ended too long ago to blast now (lib/terrain/quarry.ts KEPT_STALE_MS). */
+export const FIZZLED_STALE = 'A charge you left burning went out.'
+
+export interface QuarryState {
+  charges: ArmedCharge[]
+  /** Whose drops these are (the identity on screen when they were read or made). */
+  owner: string
+  drops: Drop[]
+  /** Bumped whenever the drops change, so the scene builds its instances again (and only then). */
+  version: number
+  /** Charges placed and blocks quarried on this page. */
+  tally: { placed: number; quarried: number }
+  /** Arm a charge in a cell of the field (cs offsets). True when it was armed. */
+  arm: (cell: readonly [number, number, number]) => boolean
+  /**
+   * The blast of a charge, by id (its fuse calls it). Resolves once it blasted, fizzled, was found blasted by another
+   * tab, or was put off until the chunks it reaches are loaded (then tried again by itself).
+   */
+  detonate: (id: number) => Promise<void>
+  /** Collect the drops in these cells (cyberspace cells, `x,y,z,plane` keys): carried, and gone. Returns how many. */
+  collect: (keys: ReadonlySet<string>) => number
+  /**
+   * Collect these drops themselves (store/quarryHoming.ts, as each arrives): carried, and gone. Only those still among
+   * the drops count, so a drop already taken by the walk is never carried twice. `flying`: one pickup sound at most every
+   * PICKUP_GAP_MS, for a stream. Returns how many. Each call writes the inventory and the drops left in one transaction,
+   * never one without the other: mining saves the inventory on its own, so a later write of the drops could leave a
+   * crash with a drop both carried and kept. So a stream is batched by its caller (store/quarryHoming.ts BATCH_MS),
+   * holding the drops back from memory and storage alike, never by changing memory now and writing later.
+   */
+  collectDrops: (drops: readonly Drop[], flying?: boolean) => number
+  /** Evaporate the drops past their time. */
+  prune: (now?: number) => void
+  /**
+   * Blocks a swarm pod's strike loosened (store/useSwarm.ts), floating where they were for `owner`, exactly as a blast's
+   * drops do: kept on this device, never published, collected by walking into them or homing in.
+   */
+  addLoose: (owner: string, made: readonly Drop[]) => void
+}
+
+let nextId = 0
+/** Each burning charge's fuse and beeps. */
+const fuses = new Map<number, { timer: ReturnType<typeof setTimeout>; stop: () => void }>()
+/**
+ * Whether each charge burning is kept in storage, by key: true once its row is written (or it was read from one),
+ * false when it could not be. A kept charge blasts only once its row is taken (terrainDb.ts takeCharge), so of two tabs
+ * holding it exactly one blasts it.
+ */
+const keeping = new Map<string, Promise<boolean>>()
+/** How long a charge whose fuse is over waits before it is tried again, while the chunks its blast reaches load, ms. */
+export const BLAST_WAIT_MS = 400
+/** How long in all it waits for them before it fizzles (FIZZLED_UNLOADED), ms; the field is asked again this often meanwhile. */
+export const BLAST_WAIT_MAX_MS = 30_000
+const BLAST_NUDGE_MS = 5_000
+/** How many times each charge waiting for its chunks was tried (one every BLAST_WAIT_MS: the timers are its clock). */
+const waiting = new Map<number, number>()
+/**
+ * The keys of charges that ended on this page (blasted, fizzled, gone stale, or found blasted by another tab): a read
+ * of storage, now or later, never lights one again here (no countdown for a charge already gone, nor for one this tab
+ * let go: a fizzle here leaves the stored copy for the tab that armed it, but this tab is done with it).
+ */
+const ended = new Set<string>()
+
+/** A charge's name across tabs and reloads. */
+function newKey(): string {
+  try { if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID() } catch { /* below */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`
+}
+
+/** A charge as its row keeps it (lib/terrain/terrainDb.ts addCharge). */
+const keptOf = (c: ArmedCharge): KeptCharge => ({
+  key: c.key, x: c.x.toString(), y: c.y.toString(), z: c.z.toString(), plane: c.plane, armedWall: c.armedWall,
+  from: { x: c.from.x.toString(), y: c.from.y.toString(), z: c.from.z.toString() },
+})
+
+/** A fizzled charge's row let go, through a database of its own (the field it was armed in may be closed by now). */
+function forget(owner: string, key: string): void {
+  keeping.delete(key)
+  void openTerrainDb().then((db) => takeCharge(db, owner, key).finally(() => db.close())).catch(() => { /* none kept */ })
+}
+let pruneTimer: ReturnType<typeof setTimeout> | undefined
+
+/** A drop's identity: its cell, its kind and when it evaporates. */
+const dropId = (d: Drop): string => `${d.key}|${d.id}|${d.expires}`
+/**
+ * Drops collected on this page, by identity and drop: a read of the stored
+ * drops that was under way when one was collected never brings it back
+ * (review of #952). Each forgets its drops once they would have evaporated.
+ */
+const collected = new Map<string, Map<string, number>>()
+
+/** The identity on screen as TERRAIN names it (store/useTerrain.ts syncOnce: '' is 'local'). */
+const onScreen = (): string => useCyberspace.getState().identity.pubkey || 'local'
+
+/**
+ * A charge's fuse out early: its beeps stop at once, it is gone, and it clears nothing. Its stored copy goes with it
+ * when this tab armed it; one only read back here leaves it for the tab that armed it.
+ */
+function fizzle(c: ArmedCharge): void {
+  const fuse = fuses.get(c.id)
+  fuses.delete(c.id)
+  waiting.delete(c.id)
+  ended.add(c.key)
+  if (fuse) { clearTimeout(fuse.timer); fuse.stop() }
+  // Read back here: its row stays for the tab that armed it (this tab never lights it again: `ended`).
+  if (c.restored) keeping.delete(c.key)
+  else forget(c.owner, c.key)
+}
+
+/** A charge's fuse lit: its blast tried in `wait` ms, its beeps from `beeps` (ms from now). */
+function light(c: ArmedCharge, wait: number, beeps: readonly number[]): void {
+  fuses.set(c.id, { timer: setTimeout(() => void useQuarry.getState().detonate(c.id), wait), stop: fuseBeeps(beeps) })
+}
+
+/**
+ * A charge whose fuse is over but whose blast cannot be applied yet (a chunk it reaches is still loading, or was let go
+ * before this build kept them): it stays, the field is asked to load them (store/useTerrain.ts syncOnce keeps a
+ * burning charge's chunks), and it is tried again shortly. Never deleted for it.
+ */
+function putOff(c: ArmedCharge): void {
+  if (fuses.has(c.id)) return
+  const tries = waiting.get(c.id) ?? 0
+  // Waited long enough: out, with a word, and its chunks let go (no longer burning: store/useTerrain.ts syncOnce).
+  if (tries * BLAST_WAIT_MS >= BLAST_WAIT_MAX_MS) {
+    useQuarry.setState({ charges: useQuarry.getState().charges.filter((x) => x.id !== c.id) })
+    fizzle(c)
+    useTerrain.getState().say(FIZZLED_UNLOADED)
+    void syncTerrain()
+    return
+  }
+  // The field asked for its chunks once, then only now and then: they load on their own once wanted.
+  if (tries % Math.round(BLAST_NUDGE_MS / BLAST_WAIT_MS) === 0) void syncTerrain()
+  waiting.set(c.id, tries + 1)
+  fuses.set(c.id, { timer: setTimeout(() => void useQuarry.getState().detonate(c.id), BLAST_WAIT_MS), stop: () => {} })
+}
+
+/** The database a field of this identity keeps its drops in, while it is on screen. */
+const dbOf = (owner: string): IDBDatabase | null => (terrainSession?.owner === owner ? terrainSession.db : null)
+
+/** Keep new drops, one row each (never published). A failed write keeps them in memory for this page. */
+function keepDrops(owner: string, made: readonly Drop[]): void {
+  const db = dbOf(owner)
+  if (db && made.length) void addDrops(db, owner, made).catch(() => { /* kept in memory */ })
+}
+
+/** Let drops go from storage (evaporated, or found collected), their rows alone. */
+function forgetDrops(owner: string, gone: readonly Drop[]): void {
+  const db = dbOf(owner)
+  if (db && gone.length) void removeDrops(db, owner, gone).catch(() => { /* read and tidied next time */ })
+}
+
+/** The next evaporation, timed: one timer for the soonest drop. */
+function schedulePrune(): void {
+  clearTimeout(pruneTimer)
+  const drops = useQuarry.getState().drops
+  if (!drops.length) return
+  let soonest = Infinity
+  for (const d of drops) soonest = Math.min(soonest, d.expires)
+  pruneTimer = setTimeout(() => useQuarry.getState().prune(), Math.max(50, soonest - Date.now() + 20))
+}
+
+/** The last pickup sound of a stream of flying drops (performance.now()): one at most every PICKUP_GAP_MS. */
+let lastPickup = -Infinity
+const PICKUP_GAP_MS = 90
+
+/**
+ * The blasts whose rare-tier sound has played, by the evaporation time their
+ * drops share (one blast makes all its drops in one moment, and storage keeps
+ * the time, so it names the blast after a reload too). At most one tier sound
+ * a blast: a blast through a Glowcore vein, its drops carried in batches
+ * (store/quarryHoming.ts BATCH_MS), sounds one ping, not one a batch.
+ */
+const blastsHeard = new Set<number>()
+
+/**
+ * The tier sound a pickup of `taken` plays, if any, with `left` the drops
+ * still floating: for each blast among them not yet heard, the rarest rare
+ * drop taken from it, once nothing rarer from it still floats (the rarest
+ * collected); of those, the rarest. Every blast that sounded (or was
+ * outranked by a rarer one in the same pickup) is marked heard. The rest of
+ * the pickup is the plain pickup sound.
+ */
+function blastTierSound(taken: readonly Drop[], left: readonly Drop[]): number {
+  const best = new Map<number, number>()
+  for (const d of taken) {
+    if (blastsHeard.has(d.expires)) continue
+    const tier = rareTierOf(d.id)
+    if (tier > (best.get(d.expires) ?? -1)) best.set(d.expires, tier)
+  }
+  let play = -1
+  for (const [blast, tier] of best) {
+    if (left.some((d) => d.expires === blast && rareTierOf(d.id) > tier)) continue
+    blastsHeard.add(blast)
+    play = Math.max(play, tier)
+  }
+  // Blasts whose drops are all gone are forgotten.
+  for (const blast of blastsHeard) if (!left.some((d) => d.expires === blast)) blastsHeard.delete(blast)
+  return play
+}
+/**
+ * Carry the drops `match` picks, and let them go, in one step: whatever asks
+ * second finds them gone, so each is carried once. Nothing until the field's
+ * saved inventory is read: the read would overwrite what was carried, and the
+ * drop would stay gone (review of #960).
+ */
+function take(match: (d: Drop) => boolean, flying: boolean): number {
+  const st = useQuarry.getState()
+  const s = terrainSession
+  if (!st.drops.length || !s || s.owner !== st.owner || !fieldLoaded(s)) return 0
+  const now = Date.now()
+  const got = new Map<number, number>()
+  const left: Drop[] = []
+  const taken: Drop[] = []
+  for (const d of st.drops) {
+    // A preview test drop is picked up, carrying nothing (lib/terrain/quarry.ts Drop.test).
+    if (d.expires > now && match(d)) { if (!d.test) got.set(d.id, (got.get(d.id) ?? 0) + 1); taken.push(d) }
+    else left.push(d)
+  }
+  if (!taken.length) return 0
+  if (!got.size) {
+    useQuarry.setState({ drops: left, version: st.version + 1 })
+    pickupSound()
+    return 0
+  }
+  let n = 0
+  const before = useTerrain.getState().inventory
+  let inv = before
+  for (const [id, count] of got) { inv = carriedInto(inv, id, count); n += count }
+  // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
+  inv = noteInventory(s.owner, before, inv)
+  const gone = collected.get(st.owner) ?? new Map<string, number>()
+  for (const d of taken) gone.set(dropId(d), d.expires)
+  collected.set(st.owner, gone)
+  useTerrain.setState({ inventory: inv })
+  useQuarry.setState({ drops: left, version: st.version + 1 })
+  // Carried and gone in one transaction (terrainDb.ts carryDrops), so a crash never leaves a drop both: the inventory
+  // and the rows of the drops carried alone, never every drop still floating (with thousands left over, writing them
+  // all at every pickup was most of what made the frames drop: owner, 2026-12-03). A stream of flying drops is carried
+  // in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
+  if (s.db) void carryDrops(s.db, st.owner, inv, taken).catch(() => { /* kept in memory */ })
+  const t = performance.now()
+  // A rare block among them (lib/sfxFiles.ts RARE_TIERS): its blast's tier sound in place of the pickup, once a blast
+  // (blastTierSound), one sound for the pickup, never both, as mining one (store/useTerrain.ts mine). A stream's gap
+  // never holds it back: a rare drop is never lost in the run of pickups round it.
+  const tier = blastTierSound(taken, left)
+  if (tier >= 0) { lastPickup = t; sfx.play(RARE_TIERS[tier].sound) }
+  else if (!flying || t - lastPickup >= PICKUP_GAP_MS) { lastPickup = t; pickupSound() }
+  // The evaporation timer stands: carrying drops never brings the soonest one sooner (prune sets it again).
+  if (!left.length) clearTimeout(pruneTimer)
+  return n
+}
+
+export const useQuarry = create<QuarryState>((set, get) => ({
+  charges: [],
+  owner: '',
+  drops: [],
+  version: 0,
+  tally: { placed: 0, quarried: 0 },
+
+  arm: (cell) => {
+    const s = terrainSession
+    if (!s) return false
+    const o = s.world.origin
+    const head = headNow()
+    const charge: ArmedCharge = {
+      id: ++nextId, key: newKey(), owner: s.owner, plane: s.plane, x: o.x + BigInt(cell[0]), y: o.y + BigInt(cell[1]), z: o.z + BigInt(cell[2]),
+      armedAt: performance.now(), armedWall: Date.now(), from: { x: head.x, y: head.y, z: head.z },
+    }
+    set({ charges: [...get().charges, charge], tally: { ...get().tally, placed: get().tally.placed + 1 } })
+    // MINING (store/miningStats.ts; never during a tutorial run), for the identity that placed it.
+    noteMining({ type: 'charge' }, s.owner)
+    // Kept, so a reload or another tab finds it burning, and its blast happens exactly once (never published).
+    keeping.set(charge.key, s.db ? addCharge(s.db, s.owner, keptOf(charge)).then(() => true, () => false) : Promise.resolve(false))
+    light(charge, FUSE_MS, FUSE_BEEPS)
+    return true
+  },
+
+  detonate: async (id) => {
+    const charge = get().charges.find((c) => c.id === id)
+    const fuse = fuses.get(id)
+    fuses.delete(id)
+    if (fuse) clearTimeout(fuse.timer)
+    if (!charge) return
+    // Gone from here, for good: no later read of storage lights it again in this tab.
+    const gone = (): void => { ended.add(charge.key); waiting.delete(id); set({ charges: get().charges.filter((c) => c.id !== id) }) }
+    const mine = (s: TerrainSession | null): s is TerrainSession => !!s && s.owner === charge.owner && onScreen() === charge.owner && s.plane === charge.plane
+    // A tab asleep or throttled past its fuse's end by more than KEPT_STALE_MS (by the wall clock): out with a word,
+    // never a late blast (the same rule as a charge read back from storage).
+    if (keptStale(charge.armedWall, Date.now())) { fuse?.stop(); goOut(charge); return }
+    // The identity on screen at the fuse's end, the field's and the plane: all the charge's, or it fizzles (review of #952).
+    if (!mine(terrainSession)) {
+      fuse?.stop()
+      gone()
+      fizzle(charge)
+      useTerrain.getState().say(FIZZLED)
+      return
+    }
+    // Wherever you are now: the chunks it reaches are kept loaded while it burns (store/useTerrain.ts syncOnce). One
+    // still loading puts the blast off until it is there; it never blasts empty space where blocks stand, and is never
+    // deleted for it (owner, 2026-12-03: "It would simply disappear without blowing up").
+    // Its offset from the field, worked out in bigint: too far to be a number exactly (a jump of trillions of
+    // gibsons) and it fizzles, never blasting where an inexact offset would land it (another chunk's blocks).
+    const centreIn = (s: TerrainSession): [number, number, number] | null => {
+      const o = s.world.origin
+      const x = exactOffset(charge.x, o.x), y = exactOffset(charge.y, o.y), z = exactOffset(charge.z, o.z)
+      return x === null || y === null || z === null ? null : [x, y, z]
+    }
+    const far = (): void => { fuse?.stop(); gone(); fizzle(charge); useTerrain.getState().say(FIZZLED_FAR) }
+    const first = centreIn(terrainSession)
+    if (!first) { far(); return }
+    if (!blastReady(terrainSession, blastCells(first))) { putOff(charge); return }
+    // Kept in storage: its row taken first, in one step, so another tab holding it (one reloaded mid-fuse) never blasts it too.
+    const kept = await (keeping.get(charge.key) ?? Promise.resolve(false))
+    const held = terrainSession
+    if (kept && held?.db && mine(held)) {
+      let took: boolean
+      try { took = await takeCharge(held.db, charge.owner, charge.key) } catch { putOff(charge); return }
+      // Another tab blasted it: gone here too, quietly (its blocks are that tab's to show).
+      if (!took) { keeping.delete(charge.key); gone(); return }
+    }
+    keeping.delete(charge.key)
+    if (!get().charges.some((c) => c.id === id)) return
+    gone()
+    const s = terrainSession
+    if (!mine(s)) { useTerrain.getState().say(FIZZLED); return }
+    const o = s.world.origin
+    const centre = centreIn(s)
+    if (!centre) { useTerrain.getState().say(FIZZLED_FAR); return }
+    // Reach from where you stood when it was armed, as PLACE asked it then (DECK-0009 §6.2): not from where you are now.
+    const taken = useTerrain.getState().blast(blastCells(centre), charge.from)
+    // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
+    const fx = useSmashFx.getState()
+    const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: [centre[0] + 0.5, centre[1] + 0.5, centre[2] + 0.5], struck: performance.now(), minRadius: BLAST_HALF + 1 })
+    fx.resolve(show, 'match')
+    blastSound(taken.length)
+    try { navigator.vibrate?.([40, 30, 80]) } catch { /* no buzz here */ }
+    // What mining would have carried floats where it was, for the walk to collect.
+    const now = Date.now()
+    const made: Drop[] = []
+    for (const t of taken) if (t.carry > 0) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
+    const st = get()
+    const drops = st.owner === s.owner ? [...st.drops, ...made] : made
+    set({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
+    // As a smash counts the blocks it cleared: the blocks this blast took, for the identity whose layer it wrote.
+    if (taken.length) noteMining({ type: 'blast', blocks: taken.length }, s.owner)
+    keepDrops(s.owner, made)
+    schedulePrune()
+    // Standing in the blast: what is round you now is collected at once.
+    collectWhereYouAre(null)
+  },
+
+  collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),
+
+  addLoose: (owner, made) => {
+    if (!made.length) return
+    const st = get()
+    const drops = st.owner === owner ? [...st.drops, ...made] : [...made]
+    set({ owner, drops, version: st.version + 1 })
+    // Test drops (the preview WALL's) are never kept on the device.
+    keepDrops(owner, made.filter((d) => !d.test))
+    schedulePrune()
+    collectWhereYouAre(null)
+  },
+
+  collectDrops: (drops, flying = false) => {
+    if (!drops.length) return 0
+    if (drops.length === 1) { const one = drops[0]; return take((d) => d === one, flying) }
+    const these = new Set(drops)
+    return take((d) => these.has(d), flying)
+  },
+
+  prune: (now = Date.now()) => {
+    const st = get()
+    const left = st.drops.filter((d) => d.expires > now)
+    if (left.length !== st.drops.length) {
+      set({ drops: left, version: st.version + 1 })
+      forgetDrops(st.owner, st.drops.filter((d) => d.expires <= now))
+    }
+    schedulePrune()
+  },
+}))
+
+/** The walk's last cell (cs offsets in that field), so a step collects all it passed through. */
+let lastFeet: { field: TerrainSession | null; at: [number, number, number] | null } = { field: null, at: null }
+
+/** Collect what the body passes through, from where it was to where it is (`prev`: null to count only where it stands). */
+function collectWhereYouAre(prev: readonly [number, number, number] | null): void {
+  const s = terrainSession
+  if (!s || s.plane !== useCyberspace.getState().plane) return
+  const feet = offsetOf(s, headNow())
+  const st = useQuarry.getState()
+  if (!st.drops.length || st.owner !== s.owner) return
+  const o = s.world.origin
+  const keys = new Set<string>()
+  for (const c of stepCells(prev, feet)) for (const b of bodyAt(c)) keys.add(cellKey(o.x + BigInt(b[0]), o.y + BigInt(b[1]), o.z + BigInt(b[2]), s.plane))
+  st.collect(keys)
+}
+
+// Every step, in any mode: what the body passes through is collected.
+useCyberspace.subscribe((c, prev) => {
+  if (c.cursor === prev.cursor && c.position === prev.position && c.walking === prev.walking) return
+  const s = terrainSession
+  if (!s) { lastFeet = { field: null, at: null }; return }
+  const feet = offsetOf(s, headNow())
+  const from = lastFeet.field === s ? lastFeet.at : null
+  lastFeet = { field: s, at: feet }
+  if (useQuarry.getState().drops.length) collectWhereYouAre(from)
+})
+
+// Each field, once what it kept is read: its identity's drops, with the time they have left.
+quarryHooks.fieldReady.push((s) => {
+  const owner = s.owner
+  const mine = useQuarry.getState().owner === owner ? useQuarry.getState().drops : []
+  if (useQuarry.getState().owner !== owner) useQuarry.setState({ owner, drops: [], version: useQuarry.getState().version + 1 })
+  const db = s.db
+  if (!db) return
+  void readDrops(db, owner).then((raw) => {
+    if (terrainSession !== s || useQuarry.getState().owner !== owner) return
+    const now = Date.now()
+    // Never one collected on this page, even if the read began before it was (review of #952).
+    const gone = collected.get(owner)
+    if (gone) for (const [k, expires] of gone) if (expires <= now) gone.delete(k)
+    const read = tidyDrops(raw, now)
+    const kept = gone ? read.filter((d) => !gone.has(dropId(d))) : read
+    // Drops made on this page before the read landed stay with what was kept.
+    const before = new Set(mine)
+    const fresh = useQuarry.getState().drops.filter((d) => !before.has(d))
+    const drops = [...kept, ...fresh]
+    useQuarry.setState({ drops, version: useQuarry.getState().version + 1 })
+    // What is stored follows: every row the tidy let go (evaporated, malformed, or collected while the read was under
+    // way) is deleted, so nothing lingers in storage past its ten minutes; what floats here stays.
+    void keepOnlyDrops(db, owner, drops).catch(() => { /* tidied again next time */ })
+    schedulePrune()
+    collectWhereYouAre(null)
+  }, () => { /* none kept, or none readable: none */ })
+  // The charges this identity left burning (a reload mid-fuse, another tab): lit again with the time they had left.
+  void readCharges(db, owner).then((raw) => restoreCharges(s, raw), () => { /* none kept, or none readable: none */ })
+})
+
+/**
+ * Charges read back from storage for a field: those of its plane not already burning here are lit again with the time
+ * they had left (the countdown and beeps from there), and tried RESTORE_GRACE_MS after their fuse's end, so the tab
+ * that armed them, if still open, goes first. A fuse just over blasts at once; one over by more than KEPT_STALE_MS
+ * goes out with a word instead (lib/terrain/quarry.ts keptStale). Another plane's wait in storage for a
+ * field of theirs. Either way each blasts once (detonate takes its row first).
+ */
+function restoreCharges(s: TerrainSession, raw: unknown): void {
+  if (terrainSession !== s || onScreen() !== s.owner) return
+  const now = Date.now()
+  const t = performance.now()
+  const st = useQuarry.getState()
+  const have = new Set(st.charges.map((c) => c.key))
+  const add: ArmedCharge[] = []
+  for (const k of tidyKeptCharges(raw, now)) {
+    // Burning here already, or ended here while this read was under way (no countdown for a charge already gone).
+    if (have.has(k.key) || ended.has(k.key) || k.plane !== s.plane) continue
+    // Ended too long ago (owner's call, 2026-12-03): out with a word instead of a surprise blast, and never published.
+    // Its row taken, so it goes out once, in whichever tab reads it first.
+    if (keptStale(k.armedWall, now)) { goStale(s, k.key); continue }
+    const since = Math.max(0, now - k.armedWall)
+    add.push({
+      id: ++nextId, key: k.key, owner: s.owner, plane: k.plane, x: BigInt(k.x), y: BigInt(k.y), z: BigInt(k.z),
+      armedAt: t - since, armedWall: k.armedWall, from: { x: BigInt(k.from.x), y: BigInt(k.from.y), z: BigInt(k.from.z) },
+      restored: true,
+    })
+  }
+  if (!add.length) return
+  useQuarry.setState({ charges: [...useQuarry.getState().charges, ...add] })
+  for (const c of add) {
+    keeping.set(c.key, Promise.resolve(true))
+    const since = now - c.armedWall
+    light(c, Math.max(0, FUSE_MS - since) + RESTORE_GRACE_MS, FUSE_BEEPS.filter((b) => b >= since).map((b) => b - since))
+  }
+  // Their chunks loaded, wherever you are.
+  void syncTerrain()
+}
+
+/**
+ * A charge burning here gone stale (lib/terrain/quarry.ts keptStale: the tab slept or was throttled past its fuse's
+ * end): gone at once with a word, its beeps stopped and its row taken (whichever tab armed it), and never blasted.
+ */
+function goOut(c: ArmedCharge): void {
+  const fuse = fuses.get(c.id)
+  fuses.delete(c.id)
+  waiting.delete(c.id)
+  if (fuse) { clearTimeout(fuse.timer); fuse.stop() }
+  useQuarry.setState({ charges: useQuarry.getState().charges.filter((x) => x.id !== c.id) })
+  forget(c.owner, c.key)
+  ended.add(c.key)
+  useTerrain.getState().say(FIZZLED_STALE)
+}
+
+/** Every charge burning here checked against the wall clock: one past its fuse's end by more than KEPT_STALE_MS goes out (goOut). */
+export function sweepStaleCharges(now = Date.now()): void {
+  for (const c of useQuarry.getState().charges) if (keptStale(c.armedWall, now)) goOut(c)
+}
+
+// A tab coming back from sleep or the background: its stale charges go out at once, before any late fuse fires.
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sweepStaleCharges() })
+
+/** A stale kept charge (lib/terrain/quarry.ts keptStale) let go: its row taken, and a word if this tab took it. */
+function goStale(s: TerrainSession, key: string): void {
+  ended.add(key)
+  if (!s.db) return
+  void takeCharge(s.db, s.owner, key).then((took) => { if (took && terrainSession === s) useTerrain.getState().say(FIZZLED_STALE) }, () => { /* tried again next load */ })
+}
+
+// A switch of identity during a fuse fizzles it at once, its beeps with it (review of #952): it never clears another identity's layer.
+useCyberspace.subscribe((c, prev) => {
+  if (c.identity.pubkey === prev.identity.pubkey) return
+  const me = c.identity.pubkey || 'local'
+  const gone = useQuarry.getState().charges.filter((ch) => ch.owner !== me)
+  if (!gone.length) return
+  for (const ch of gone) fizzle(ch)
+  useQuarry.setState({ charges: useQuarry.getState().charges.filter((ch) => ch.owner === me) })
+  useTerrain.getState().say(FIZZLED)
+})
+
+quarryHooks.arm = (cell) => useQuarry.getState().arm(cell)
+quarryHooks.burning = () => {
+  const me = onScreen()
+  const out: Spot[] = []
+  for (const c of useQuarry.getState().charges) if (c.owner === me) out.push({ x: c.x, y: c.y, z: c.z, plane: c.plane })
+  return out
+}
+quarryHooks.chargeAt = (cell) => {
+  const s = terrainSession
+  if (!s) return false
+  const o = s.world.origin
+  const x = o.x + BigInt(cell[0]), y = o.y + BigInt(cell[1]), z = o.z + BigInt(cell[2])
+  return useQuarry.getState().charges.some((c) => c.x === x && c.y === y && c.z === z && c.plane === s.plane)
+}
+
+/** Whether a fuse is burning (the frame driver draws every frame while one does). */
+export const fuseBurning = (): boolean => useQuarry.getState().charges.length > 0
+
+// Development only: the charges and drops, for browser probes (never in a production build).
+if (import.meta.env.DEV && typeof window !== 'undefined') {
+  (window as unknown as { __quarry?: unknown }).__quarry = { state: () => useQuarry.getState(), terrain: () => useTerrain.getState() }
+}

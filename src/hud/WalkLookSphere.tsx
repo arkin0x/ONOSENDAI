@@ -15,6 +15,7 @@
  * scene still looks too. A tap does nothing.
  *
  * Only in WALK, and only while the View panel's "Look sphere in WALK" is on
+ * (or a finger is in VIEW behind you)
  * (the default; store/useLayers.ts). It folds away with the pad: a tap on the
  * scene that folds the controls folds LOOK too, and CONTROLS brings both back
  * (owner, 2026-11-26: "look should disappear when the controls are
@@ -28,6 +29,8 @@ import { usePad } from '../store/usePad'
 import { walkLookSphereBy } from '../lib/walkLook'
 import { OrbitSphere } from './ui/OrbitSphere'
 import { backToLatest, useMainHistory } from '../store/mainHistory'
+import { useFollowView } from '../store/followView'
+import { useFingerInput } from '../hooks/useFingerInput'
 
 /** A turn of the ball: in MAIN's history it first comes back to the latest (store/mainHistory.ts), then turns as ever. */
 function lookTurn(dx: number, dy: number, ballPx: number): void {
@@ -41,7 +44,10 @@ export function WalkLookSphere(): JSX.Element | null {
   const walking = useCyberspace((s) => s.walking) || mainBack
   const on = useLayers((s) => s.walkLookSphere)
   const padOpen = usePad((s) => s.open)
-  if (!walking || !on || !padOpen) return null
+  // Behind you in VIEW a finger's drag on the scene is the way out (store/followView.ts), so LOOK is always there to turn with.
+  const behind = useFollowView((s) => s.on)
+  const finger = useFingerInput()
+  if (!walking || !(on || (behind && finger)) || !padOpen) return null
   return (
     <OrbitSphere
       className="walklook"

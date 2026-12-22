@@ -17,7 +17,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { generate } from '../generate'
 import { CELLS, idx, type ChunkBase } from '../coords'
-import { KINDS, clearTable } from '../blocks'
+import { KINDS, clearTable, isMade } from '../blocks'
 import { aroundIndex } from '../light'
 import { TerrainWorld } from '../world'
 import { encodeLayer, applyLayer } from '../layer'
@@ -286,7 +286,8 @@ describe('the card', () => {
   })
 
   it('every kind the block table names has its place, and the common rock is the last six', () => {
-    for (const k of KINDS) expect(RARITY).toContain(k.id)
+    // A made block is never listed: the card says what the ground holds.
+    for (const k of KINDS) expect(RARITY.includes(k.id), k.name).toBe(!isMade(k.id))
     expect(RARITY.slice(-COMMON.size).every((id) => COMMON.has(id))).toBe(true)
   })
 

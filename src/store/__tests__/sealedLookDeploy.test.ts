@@ -141,7 +141,7 @@ describe('a sealed look through MOVE, BROADCAST and DELETE', () => {
     expect(next).not.toBe(address)
   })
 
-  it('one a newer app wrote more into is not sealed again from the drawing: with no relay answering, the chest stays put', async () => {
+  it('one this app would cut short stays put with no relay answering, and moves whole once one does', async () => {
     useCyberspace.setState({ live: true })
     const big = model('Monument', 1400)
     useWorkshop.setState({ shards: [big] })
@@ -152,20 +152,15 @@ describe('a sealed look through MOVE, BROADCAST and DELETE', () => {
     const first = chestRow()
     const [address] = sealedLookAddresses(first.chest!.look, first.inner.pubkey)
     const key = hexToBytes(first.keyHex)
-    // The same object as a newer app would keep it: one more field, on the model and nowhere this app draws.
+    // The same object as a newer app may write it: one more field, and a name longer than is read here (what the copy on this device may stand for is sealedLooks.test.ts).
     const i = relay.findIndex((e) => e.kind === OBJECT_KIND)
     const old = relay[i]
     const sealed = old.tags.find((t) => t[0] === 'encrypted')!
-    const richer = JSON.stringify({ ...(JSON.parse((await decryptForRegion(key, sealed[2]))!) as object), 'x-later': { hinge: 3 } })
+    const richer = JSON.stringify({ ...(JSON.parse((await decryptForRegion(key, sealed[2]))!) as object), name: 'Monument to everyone who came before us '.repeat(20).trim(), 'x-later': { hinge: 3 } })
     const again = await encryptForRegion(key, richer)
     relay[i] = (await C().signEvent({ kind: old.kind, created_at: old.created_at + 1, content: old.content, tags: old.tags.map((t) => (t === sealed ? [t[0], t[1], again, ...t.slice(3)] : t)) })) as unknown as Ev
     forgetReferences()
     forgetSealedLooks()
-    const subject = { type: 'chest', event: first.inner, bagKeyHex: first.keyHex }
-    for (let n = 0; n < 100 && !lookOf(subject)?.closed; n++) await new Promise((r) => setTimeout(r, 20))
-    // It draws, and what is drawn is not all of it.
-    expect(lookOf(subject)?.closed).toBeTruthy()
-    expect(drawnLookPayload(address, first.keyHex)).toBeNull()
     S().startMoveChest(first.eventId)
     const kept = relay.splice(0)
     forgetReferences()

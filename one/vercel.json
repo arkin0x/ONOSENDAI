@@ -1,0 +1,31 @@
+{
+  "ignoreCommand": "bash scripts/vercel-ignore.sh",
+  "headers": [
+    { "source": "/version.json", "headers": [{ "key": "Cache-Control", "value": "no-store, max-age=0" }] }
+  ],
+  "rewrites": [
+    { "source": "/C/:path*", "destination": "/index.html" },
+    { "source": "/c/:path*", "destination": "/index.html" },
+    { "source": "/G/:path*", "destination": "/index.html" },
+    { "source": "/g/:path*", "destination": "/index.html" },
+    { "source": "/link", "destination": "/index.html" },
+    { "source": "/link/", "destination": "/index.html" },
+    { "source": "/demo", "destination": "/index.html" },
+    { "source": "/demo/:path*", "destination": "/index.html" },
+    { "source": "/tutorial", "destination": "/index.html" },
+    { "source": "/tutorial/", "destination": "/index.html" },
+    { "source": "/TUTORIAL", "destination": "/index.html" },
+    { "source": "/Tutorial", "destination": "/index.html" },
+    { "source": "/tv", "destination": "/tv.html" },
+    { "source": "/tv/", "destination": "/tv.html" },
+    { "source": "/TV", "destination": "/tv.html" },
+    { "source": "/terms", "destination": "/terms.html" },
+    { "source": "/terms/", "destination": "/terms.html" },
+    { "source": "/TERMS", "destination": "/terms.html" },
+    { "source": "/Terms", "destination": "/terms.html" },
+    { "source": "/workshop", "destination": "/workshop.html" },
+    { "source": "/workshop/", "destination": "/workshop.html" },
+    { "source": "/WORKSHOP", "destination": "/workshop.html" },
+    { "source": "/Workshop", "destination": "/workshop.html" }
+  ]
+}

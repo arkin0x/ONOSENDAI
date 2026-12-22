@@ -1,0 +1,208 @@
+/**
+ * headers.worker.ts - downloads, verifies and derives the header blobs.
+ *
+ * Roughly two million sha256 evaluations for the full chain plus a landfall
+ * derivation for every plane-0 block: seconds of work that must never touch
+ * the main thread. The worker walks the manifest's blobs in order, carrying
+ * the chain state (prev hash + bits window) across blob boundaries, and posts
+ * each verified blob back as flat columns with transferred buffers, so the
+ * handoff is a pointer move rather than a million-object structured clone.
+ *
+ * Raw blob bytes are kept in the Cache API keyed by URL: a reload skips the
+ * network entirely but still re-verifies, which is cheap here and means the
+ * cache is never trusted, only reused. Every browser-only API is feature
+ * checked so importing this module under node (tests, SSR tooling) is safe.
+ */
+
+import { sha256Hex } from 'cyberspace-core'
+import { EMBEDDED_CHECKPOINTS } from '../lib/hyperspace/checkpoints'
+import {
+  checkpointState,
+  genesisState,
+  verifyAndDerive,
+  type BlobColumns,
+  type ChainState,
+} from '../lib/hyperspace/headers'
+import { shouldSkipBlob, type HeadersManifest } from '../lib/hyperspace/headerSync'
+import { fetchBytes, type DownloadLimits } from '../lib/hyperspace/download'
+
+export interface HeadersRequest {
+  type: 'sync'
+  manifest: HeadersManifest
+  manifestUrl: string
+  /**
+   * Inclusive height ranges the page already holds (its cache). A blob that
+   * touches one is not downloaded or verified; the chain state is dropped
+   * across it and the next blob re-seeds from its checkpoint, exactly as
+   * after a discarded blob. This is what turns a warm boot from two million
+   * hashes into none.
+   */
+  skip?: Array<[number, number]>
+}
+
+export type HeadersResponse =
+  | { type: 'progress'; startHeight: number; verified: number; count: number }
+  | { type: 'blob'; columns: BlobColumns }
+  | { type: 'blob-skipped'; startHeight: number; count: number }
+  | { type: 'blob-failed'; startHeight: number; count: number; reason: string }
+  | { type: 'done' }
+
+const CACHE_NAME = 'onosendai:headers-v1'
+
+/** Throttle progress posts; per-record reporting would flood the channel. */
+const PROGRESS_INTERVAL_MS = 120
+
+/**
+ * A blob is 50,000 records of 48 bytes, 2.4 MB: about 50 s on a slow 3G link
+ * and two minutes on EDGE. The deadline allows five (an 8 KB/s floor); the
+ * stall timer is what catches a dead transfer, after 30 s with no bytes. A
+ * blob that trips either is discarded like any other failed blob, and its
+ * heights go to the relay.
+ */
+export const BLOB_LIMITS: DownloadLimits = { deadlineMs: 5 * 60_000, stallMs: 30_000 }
+
+/** Digest bytes with the platform's native hash when present (the blobs are
+ * megabytes); the pure-JS fallback keeps node imports working. */
+async function digestHex(bytes: Uint8Array): Promise<string> {
+  const subtle = globalThis.crypto?.subtle
+  if (subtle) {
+    const digest = await subtle.digest('SHA-256', bytes as BufferSource)
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  return sha256Hex(bytes)
+}
+
+async function openCache(): Promise<Cache | null> {
+  if (typeof caches === 'undefined') return null
+  try {
+    return await caches.open(CACHE_NAME)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The blob's bytes, from cache when the digest still matches, else the
+ * network. Throws with a human reason; the caller turns that into a
+ * blob-failed message.
+ */
+async function loadBlobBytes(url: string, expectedSha256: string): Promise<Uint8Array> {
+  const cache = await openCache()
+  if (cache) {
+    try {
+      const hit = await cache.match(url)
+      if (hit) {
+        const bytes = new Uint8Array(await hit.arrayBuffer())
+        if ((await digestHex(bytes)) === expectedSha256) return bytes
+        // Stale or corrupt cache entry (e.g. the release was re-cut): drop it
+        // and fall through to the network.
+        await cache.delete(url)
+      }
+    } catch { /* a broken cache read is just a cache miss */ }
+  }
+  // Whole or nothing: a timed-out or failed transfer throws before a byte of
+  // it can be verified or cached.
+  const bytes = await fetchBytes(url, BLOB_LIMITS)
+  if ((await digestHex(bytes)) !== expectedSha256) {
+    throw new Error('blob bytes do not match the manifest sha256')
+  }
+  if (cache) {
+    try {
+      await cache.put(url, new Response(bytes))
+    } catch { /* cache write is best effort */ }
+  }
+  return bytes
+}
+
+function post(msg: HeadersResponse, transfer?: Transferable[]): void {
+  if (transfer) self.postMessage(msg, { transfer })
+  else self.postMessage(msg)
+}
+
+self.onmessage = async (event: MessageEvent<HeadersRequest>) => {
+  const { manifest, manifestUrl, skip = [] } = event.data
+  const embedded = new Map(EMBEDDED_CHECKPOINTS.map((c) => [c.height, c.blockHash]))
+  const manifestCp = new Map(manifest.checkpoints.map((c) => [c.height, c.blockHash]))
+
+  // Chain state carried blob to blob; null after a discarded blob, until the
+  // next one can be re-seeded from a checkpoint.
+  let state: ChainState | null = genesisState()
+
+  for (const blob of manifest.blobs) {
+    const fail = (reason: string): void => {
+      post({ type: 'blob-failed', startHeight: blob.startHeight, count: blob.count, reason })
+      state = null
+    }
+    if (shouldSkipBlob(blob, skip)) {
+      // Already held: nothing to download or verify. Its final hash cannot
+      // seed the next blob's linkage, so that one re-seeds from a checkpoint.
+      post({ type: 'blob-skipped', startHeight: blob.startHeight, count: blob.count })
+      state = null
+      continue
+    }
+    const finalHeight = blob.startHeight + blob.count - 1
+    const finalHashHex = manifestCp.get(finalHeight)
+    if (finalHashHex === undefined) {
+      fail('manifest has no checkpoint for this blob')
+      continue
+    }
+    // The embedded list is the stronger opinion: a manifest checkpoint that
+    // disagrees with it means the manifest host is wrong (or hostile).
+    const pinned = embedded.get(finalHeight)
+    if (pinned !== undefined && pinned !== finalHashHex) {
+      fail('manifest checkpoint disagrees with the embedded checkpoint')
+      continue
+    }
+    if (state === null) {
+      // The previous blob was discarded, so its final hash cannot seed the
+      // linkage. Re-seed from the previous blob's checkpoint, cross-checked
+      // against the embedded copy when we have one.
+      const prevCp = manifestCp.get(blob.startHeight - 1)
+      const prevPinned = embedded.get(blob.startHeight - 1)
+      if (prevCp === undefined || (prevPinned !== undefined && prevPinned !== prevCp)) {
+        fail('no trustworthy linkage seed after a discarded blob')
+        continue
+      }
+      state = checkpointState(prevCp)
+    }
+
+    let bytes: Uint8Array
+    try {
+      bytes = await loadBlobBytes(new URL(blob.file, manifestUrl).toString(), blob.sha256)
+    } catch (err) {
+      fail(err instanceof Error ? err.message : String(err))
+      continue
+    }
+
+    let lastProgress = 0
+    const verdict = verifyAndDerive(
+      bytes,
+      blob.startHeight,
+      blob.count,
+      state,
+      { finalHashHex, embedded },
+      (verified) => {
+        const now = performance.now()
+        if (now - lastProgress < PROGRESS_INTERVAL_MS) return
+        lastProgress = now
+        post({ type: 'progress', startHeight: blob.startHeight, verified, count: blob.count })
+      },
+    )
+    if (!verdict.ok) {
+      fail(verdict.reason)
+      continue
+    }
+    state = verdict.state
+    const c = verdict.columns
+    post({ type: 'blob', columns: c }, [
+      c.keys.buffer,
+      c.kinds.buffer,
+      c.merkles.buffer,
+      c.hashes.buffer,
+      c.coords.buffer,
+      c.order.buffer,
+    ])
+  }
+
+  post({ type: 'done' })
+}

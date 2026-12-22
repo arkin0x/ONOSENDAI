@@ -5,7 +5,7 @@
  * - A nebula tier: a soft cloud in the tier's own colour, read straight from the scene's (scene/nebulaPuffs.ts
  *   nebulaColour, the weak haze's light tint to the core's full hue, so a change there is a change here), with more
  *   puffs toward the core. No colour of its own.
- * - A rare block: the block itself (terrain/Swatch.tsx), glowing as it does on the hotbar.
+ * - A rare block or a material: the block itself (terrain/Swatch.tsx), as it is on the hotbar.
  * - A famous block: the hyperspace block's gold cube, its height under it.
  * - A landfall on Earth: the globe in the CODEX's view (lib/codexView.ts; from above at 45 degrees off +Z, north up),
  *   the equator (pink) and the prime meridian (violet blue) picked out, a gold point at the landfall. A place on the far side
@@ -294,7 +294,7 @@ function BlockArt({ id, found }: { id: number; found: boolean }): JSX.Element {
 export function CodexArt({ entry, found, coordHex = null, pinned = false }: { entry: CodexEntry; found: boolean; coordHex?: string | null; pinned?: boolean }): JSX.Element {
   let art: JSX.Element
   if (entry.kind === 'nebula') art = <NebulaArt side={entry.side} tier={entry.tier} found={found} />
-  else if (entry.kind === 'rare') art = <BlockArt id={entry.block} found={found} />
+  else if (entry.kind === 'rare' || entry.kind === 'made') art = <BlockArt id={entry.block} found={found} />
   else if (entry.kind === 'famous') art = <CubeArt found={found} height={entry.height} />
   else {
     const spot = earthSpot(coordHex)

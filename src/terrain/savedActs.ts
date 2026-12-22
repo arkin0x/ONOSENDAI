@@ -27,6 +27,9 @@ import type { Plane } from 'cyberspace-core'
 import type { Position } from '../lib/space'
 import { leaveModals } from '../hud/modalStack'
 import { openScrubberAt } from '../hud/LineScrubber'
+import { revealHud } from '../hud/noHud'
+import { scrubberRoom } from '../hud/scrubberRoom'
+import { noHud } from '../store/hudSwitches'
 import { openViewAt } from '../store/viewToggle'
 import { walkMenuCovering } from '../store/walkInput'
 import { setMenuOpen } from '../hooks/useMenuOpen'
@@ -47,14 +50,17 @@ export function viewThere(position: Position, plane: Plane, label: string, scale
 
 /**
  * The HYPERSPACE chip on block `height` (owner, 2026-12-21: "tapping that should open the hyperspace chip to that
- * block"): SAVED and every modal close, and the menu where it covers the chip (a phone). The view stays.
+ * block"): SAVED and every modal close, and the menu where it covers the chip (a phone). The view stays. Under No HUD
+ * the whole HUD comes back for a moment, as by a tap in the menu button's corner (hud/noHud.ts), so the chip is seen.
+ * Nothing where the chip is not drawn (hud/scrubberRoom.ts): the line cannot be tapped there.
  */
 export function openBlockChip(height: number): void {
-  if (!openScrubberAt(height)) return
+  if (!scrubberRoom() || !openScrubberAt(height)) return
   const covered = walkMenuCovering()
   closeSavedChunks()
   leaveModals()
   if (covered) setMenuOpen(false)
+  if (noHud.on()) revealHud()
 }
 
 /**

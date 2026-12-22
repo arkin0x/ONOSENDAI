@@ -103,6 +103,7 @@ import { useHere } from './savedHere'
 import { GlyphStrip, chunkGlyphUrl, closeGlyphs, pressGlyphChunk, useGlyph } from './SavedGlyph'
 import { openBlockChip, viewThere } from './savedActs'
 import { useNearStation } from '../hud/useNearStation'
+import { useScrubberRoom } from '../hud/scrubberRoom'
 import { useStarred } from '../store/useStarred'
 import { customModesApply } from '../store/modeOrder'
 
@@ -343,14 +344,15 @@ function WhereItIs({ w, plane, sun }: { w: Where | null; plane: number; sun: num
   )
 }
 
-/** The block nearest a saved chunk; its line keeps its height while the hyperspace line is still syncing. */
+/** The block nearest a saved chunk; its line keeps its height while the hyperspace line is still syncing. Words alone where the chip it opens is not drawn. */
 function NearBlock({ chunk }: { chunk: string }): JSX.Element | null {
   const c = useMemo(() => parseChunkKey(chunk), [chunk])
   const centre = useMemo(() => (c ? chunkCentre(c) : null), [c])
   const { near, wait } = useNearStation(centre, (c?.plane ?? 0) as Plane)
+  const room = useScrubberRoom()
   if (!c) return null
   return (
-    <button type="button" className="saved-near" disabled={near === null} onClick={() => { if (near !== null) openBlockChip(near.height) }} title={near === null ? undefined : `Open block ${near.height} in HYPERSPACE: it is h${near.distance} from this chunk`}>
+    <button type="button" className="saved-near" disabled={near === null || !room} onClick={() => { if (near !== null) openBlockChip(near.height) }} title={near === null || !room ? undefined : `Open block ${near.height} in HYPERSPACE: it is h${near.distance} from this chunk`}>
       <Zap size={13} strokeWidth={2.25} aria-hidden />
       <span className="saved-near__words">near block {near === null ? `(${wait})` : near.height}</span>
     </button>

@@ -31,6 +31,13 @@ import { chunkKey } from '../../lib/terrain/coords'
 import { resetStarredChunks, setStarredDeps, starChunk } from '../../store/starredChunks'
 import { useHyperspace } from '../../store/useHyperspace'
 import { useCyberspace } from '../../store/useCyberspace'
+import { useBuilder } from '../../store/useBuilder'
+import { useDemo } from '../../store/useDemo'
+import { useRegion } from '../../store/useRegion'
+import { useTutorial } from '../../store/useTutorial'
+import { noHud } from '../../store/hudSwitches'
+import { endMenuReveal, useMenuReveal } from '../../hud/noHud'
+import { openBlockChip } from '../savedActs'
 import { LineScrubber, openScrubberAt } from '../../hud/LineScrubber'
 import { SavedChunks } from '../SavedChunks'
 import { closeSavedChunks, openSavedChunks, useSavedChunksUi } from '../savedChunksUi'
@@ -101,5 +108,40 @@ describe('near block X', () => {
       expect(openScrubberAt(5)).toBe(false)
       expect(useHyperspace.getState().scrubHeight).toBeNull()
     } finally { await m.unmount() }
+  })
+
+  // SAVED opens in each of these (T, the star), and App draws no HYPERSPACE chip there (hud/scrubberRoom.ts).
+  for (const [what, store] of [['BUILD or a thing lined up', useBuilder], ['region mode', useRegion], ['the /demo tour', useDemo], ['the tutorial', useTutorial]] as const) {
+    it(`in ${what}, where the chip is not drawn, it names the block and cannot be tapped`, async () => {
+      openSavedChunks(KEY)
+      const m = await mount(createElement(SavedChunks))
+      try {
+        expect(near(m).props.disabled).toBe(false)
+        ;(store as { setState: (s: object) => void }).setState({ active: true })
+        await settled()
+        expect(textOf(near(m))).toBe('near block 812345')
+        expect(near(m).props.disabled).toBe(true)
+        openBlockChip(812_345)
+        expect(useSavedChunksUi.getState().open).toBe(true)
+        expect(useHyperspace.getState().scrubHeight).toBeNull()
+      } finally {
+        ;(store as { setState: (s: object) => void }).setState({ active: false })
+        await m.unmount()
+      }
+    })
+  }
+
+  it('under No HUD a tap brings the HUD back, so the chip is seen', () => {
+    openSavedChunks(KEY)
+    openBlockChip(812_345)
+    expect(useMenuReveal.getState().all).toBe(false)
+    noHud.set(true)
+    try {
+      openSavedChunks(KEY)
+      openBlockChip(812_345)
+      expect(useMenuReveal.getState().all).toBe(true)
+      expect(useHyperspace.getState().scrubHeight).toBe(812_345)
+      expect(useSavedChunksUi.getState().open).toBe(false)
+    } finally { noHud.set(false); endMenuReveal() }
   })
 })

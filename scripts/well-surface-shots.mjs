@@ -5,7 +5,7 @@
  *
  * Usage: start the dev server, then
  *   node scripts/well-surface-shots.mjs [http://127.0.0.1:5173/] [out dir] [part ...]
- * Parts (all when none is named): strips, sizes, ways, beside, speed, finite, cost, film. LOOKS=today,inlays picks the looks.
+ * Parts (all when none is named): strips, sizes, ways, beside, speed, far, finite, cost, film. LOOKS=today,inlays picks the looks.
  * The first argument may be the page itself (a file: address of a bundled copy).
  */
 import { chromium } from 'playwright'
@@ -149,6 +149,38 @@ try {
         return { marks: a.length, worst, slid }
       }, { rc, unit, s, look: PICK })
       check(r.marks >= 3 && r.worst < 0.01, `core ${rc}, ${1 / unit} gibsons to a drawing unit, walked ${s}: ${r.marks} marks, each still within ${r.worst.toFixed(4)} gibsons of its place on the ball (down the picture by ${r.slid.toFixed(3)} gibsons as seen flat from 4 up)`)
+    }
+  }
+
+  if (part('far')) {
+    // Where a core far off changes to a coarser mesh and back (scene/wellCore.ts coreQuadsSeen): the same view with the
+    // one mesh and with the other. How far apart the two pictures are, beside how far apart two frames of the same mesh
+    // are when you come a sixtieth of a second's walk nearer.
+    // A phone's screen (three drawn pixels to one) and a desk's, by their middle pixel: drawn as a square round the ball.
+    for (const [screen, high, fov] of [['phone', 2532, FOV], ['desk', 900, 55], ['desk at two', 1800, 55]]) for (const rc of [4, 8, 16, 32, 128]) for (const way of [1, -1]) {
+      const focal = high / 2 / Math.tan((fov * Math.PI) / 360)
+      const list = await page.evaluate(({ rc, focal, way }) => window.well.changes(rc, focal, way), { rc, focal, way })
+      for (const { off, from, to } of list) {
+        const px = (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
+        const side = Math.ceil(px * 2.2 / 2) * 2
+        const shot = { look: PICK, rc, eye: off, down: 90, fov: (Math.atan(side / 2 / focal) * 360) / Math.PI, walked: 5 }
+        const r = await page.evaluate(({ shot, side, from, to, step }) => {
+          window.well.size(side, side, 1)
+          const take = (s) => { window.well.draw(s); return window.well.pixels().data.slice() }
+          const apart = (x, y) => {
+            let most = 0, n = 0
+            for (let i = 0; i < x.length; i += 4) { const d = Math.max(Math.abs(x[i] - y[i]), Math.abs(x[i + 1] - y[i + 1]), Math.abs(x[i + 2] - y[i + 2])); if (d > most) most = d; if (d > 13) n++ }
+            return { most, share: n / (x.length / 4) }
+          }
+          const a = take({ ...shot, quads: from })
+          const marks = Math.max(...take({ ...shot, look: `${shot.look}:mask`, quads: from }).filter((_, i) => i % 4 !== 3))
+          return { mesh: apart(a, take({ ...shot, quads: to })), frame: apart(a, take({ ...shot, eye: shot.eye - step, quads: from })), marks }
+        }, { shot, side, from, to, step: WALK / 60 })
+        const say = (o) => `${(o.share * 100).toFixed(2)}% of pixels by more than a twentieth, the most ${o.most} of 255`
+        check(r.mesh.share <= 0.001 && r.marks === 0, `${screen}, core ${rc}, ${way === 1 ? 'going away' : 'coming back'}, ${off.toFixed(0)} gibsons off, ${px.toFixed(0)} px across half: ${from} to ${to} quads a side: ${say(r.mesh)}; one frame's walk: ${say(r.frame)}; marks ${r.marks}`)
+        // Before, after, for a core of 32 on a phone as it goes away.
+        if (screen === 'phone' && rc === 32 && way === 1) await sheet(`far-r32-${from}-to-${to}-quads`, [{ ...shot, quads: from }, { ...shot, quads: to }], { w: side, h: side })
+      }
     }
   }
 

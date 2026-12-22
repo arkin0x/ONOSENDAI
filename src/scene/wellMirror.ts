@@ -107,8 +107,8 @@ export function mirrorWeight(rc: number, d: number, fovDeg: number, heightPx: nu
   return weightOf(radiusPx(rc, d, fovDeg, heightPx))
 }
 
-/** A core's radius on screen in CSS pixels, as if looked at; 0 with the camera at or inside it. */
-function radiusPx(rc: number, d: number, fovDeg: number, heightPx: number): number {
+/** A core's radius on screen, in the pixels `heightPx` is given in, as if looked at; 0 with the camera at or inside it. */
+export function radiusPx(rc: number, d: number, fovDeg: number, heightPx: number): number {
   if (!(d > rc) || !(rc > 0)) return 0
   return (rc / Math.sqrt(d * d - rc * rc)) / Math.tan((fovDeg * Math.PI) / 360) * heightPx / 2
 }

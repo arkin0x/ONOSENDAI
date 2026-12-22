@@ -5,7 +5,7 @@
  */
 import { BufferAttribute, BufferGeometry, Color, FloatType, Mesh, PerspectiveCamera, Points, PointsMaterial, Raycaster, RGBAFormat, Scene, ShaderMaterial, Sphere, SphereGeometry, Vector2, Vector3, WebGLRenderer, WebGLRenderTarget, Vector4 } from 'three'
 import { latticeOf } from '../../src/scene/wellSurface'
-import { coreFragment, coreGeometry, coreMeshInset, coreQuads, CORE_VERTEX, surfaceAmount } from '../../src/scene/wellCore'
+import { coreFragment, coreGeometry, coreMesh, coreMeshInset, coreQuads, coreQuadsSeen, CORE_FAR, CORE_VERTEX, surfaceAmount } from '../../src/scene/wellCore'
 import { silverUniforms, SILVER_FUNCTIONS } from '../../src/scene/silverEnv'
 import { CANDIDATES } from './candidates'
 
@@ -122,6 +122,8 @@ export interface Shot {
   fov?: number
   /** today's mesh under a new look, or the new mesh under today's. */
   mesh?: 'old' | 'new'
+  /** Quads along a face, in place of the core's own. */
+  quads?: number
   /** How much of the marks to show; the core's own share by its size when left out. */
   detail?: number
 }
@@ -134,7 +136,7 @@ export function draw(s: Shot): { inset: number; quads: number } {
   const c = s.centre ?? [0, 0, 0]
   const name = s.look.replace(/:mask$/, '')
   const old = s.mesh ? s.mesh === 'old' : name === 'today'
-  ball.geometry = old ? OLD_GEOMETRY : coreGeometry(s.rc)
+  ball.geometry = old ? OLD_GEOMETRY : s.quads ? coreMesh(s.quads) : coreGeometry(s.rc)
   const m = material(s.look)
   ball.material = m
   ball.position.set(c[0], c[1], c[2])
@@ -224,6 +226,22 @@ export function onScreen(way: [number, number, number]): { x: number; y: number 
   return { x: ((hit.x + 1) / 2) * c.clientWidth, y: ((1 - hit.y) / 2) * c.clientHeight }
 }
 
+/**
+ * Where a core of `rc` gibsons changes its mesh, going away (`way` 1) or coming back (-1), on a screen whose middle pixel
+ * is 1 / `focal` across at a distance of 1: gibsons over its surface, and the quads before and after.
+ */
+export function changes(rc: number, focal: number, way: 1 | -1): { off: number; from: number; to: number }[] {
+  const out: { off: number; from: number; to: number }[] = []
+  const px = (off: number): number => (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
+  let had = way === 1 ? coreQuads(rc) : CORE_FAR.least
+  for (let i = 0; i <= 4000; i++) {
+    const off = 10 * 1000 ** ((way === 1 ? i : 4000 - i) / 4000)
+    const n = coreQuadsSeen(rc, off, px(off), had)
+    if (n !== had) { if (i > 0) out.push({ off, from: had, to: n }); had = n }
+  }
+  return out
+}
+
 let floats: WebGLRenderTarget | null = null
 
 /** How many pixels of `s`, drawn into a float picture, are not a number or lie outside 0 to 1. */
@@ -240,4 +258,4 @@ export function notNumbers(s: Shot): number {
   return bad
 }
 
-Object.assign(window, { well: { draw, size, pixels, cost, problems, onBall, onScreen, notNumbers, looks: Object.keys(CANDIDATES) } })
+Object.assign(window, { well: { draw, size, pixels, cost, problems, onBall, onScreen, notNumbers, changes, looks: Object.keys(CANDIDATES) } })

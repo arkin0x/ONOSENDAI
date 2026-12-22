@@ -5,12 +5,13 @@
  *
  * | Part | What |
  * |---|---|
- * | the mesh | a cube pressed onto the unit sphere, its faces cut evenly by angle and each quad along its shorter diagonal, finer for a larger core, carrying the marks' lattice at every corner (coreGeometry, latticeAt): the drawn ball is never a hundredth of a gibson inside the one you stand on, and its outline is round, at a radius of 1 or of 128 |
+ * | the mesh | a cube pressed onto the unit sphere, its faces cut evenly by angle and each quad along its shorter diagonal, finer for a larger core, carrying the marks' lattice at every corner (coreGeometry, latticeAt): the drawn ball is never a hundredth of a gibson inside the one you stand on, and its outline is round, at a radius of 1 or of 128. Far off it is a coarser one, once nothing shows the difference (coreQuadsSeen) |
  * | the silver | the polished mirror (scene/silverEnv.ts) and the one live reflection (scene/wellMirror.ts), as before |
  * | the surface | marks that belong to the metal (WELL_SURFACE below), measured in gibsons on the ball itself, so they pass under a walker at exactly the walker's speed whatever the ball's size (owner, 2026-12-22: "the speckles move much slower than you do walking, so it makes you feel like youre not moving ... we need some texture when near the surface that shows how fast youre moving") |
  */
 import { BufferAttribute, BufferGeometry } from 'three'
 import { SILVER_FUNCTIONS } from './silverEnv'
+import { ROSE_FADE } from './wellSurface'
 
 /** The mesh's steps, largest core radius (gibsons) first come: quads along each of the cube's six faces. */
 export const CORE_MESH_STEPS: readonly { upTo: number; quads: number }[] = [
@@ -21,6 +22,32 @@ export const CORE_MESH_STEPS: readonly { upTo: number; quads: number }[] = [
 export function coreQuads(rc: number): number {
   for (const s of CORE_MESH_STEPS) if (rc <= s.upTo) return s.quads
   return CORE_MESH_STEPS[CORE_MESH_STEPS.length - 1].quads
+}
+
+/**
+ * When a core far off is drawn with half its quads a side, and half again: once the last mark is gone (scene/wellSurface.ts
+ * ROSE_FADE), so none is there to shift, and the coarser mesh's deepest facet is under `deepPx` of a drawn pixel inside
+ * the ball, so neither the outline nor what the silver shows moves. It goes back to the finer one a little nearer in
+ * than it left it (`keep`), never to and fro on the spot. Its corners are every other corner of the finer mesh.
+ */
+export const CORE_FAR = { off: ROSE_FADE[1], deepPx: 0.1, keep: 1.2, least: 12 } as const
+
+const insets = new Map<number, number>()
+function insetOf(quads: number): number {
+  let v = insets.get(quads)
+  if (v === undefined) insets.set(quads, v = coreMeshInset(quads))
+  return v
+}
+
+/**
+ * How many quads along a face a core of `rc` gibsons is drawn with from `off` gibsons over its surface, when its radius
+ * is `px` drawn pixels on screen and it was drawn with `had`.
+ */
+export function coreQuadsSeen(rc: number, off: number, px: number, had: number): number {
+  let n = coreQuads(rc)
+  if (!(off >= CORE_FAR.off)) return n
+  for (let half = n / 2; half >= CORE_FAR.least && insetOf(half) * px <= CORE_FAR.deepPx * (had <= half ? CORE_FAR.keep : 1); half /= 2) n = half
+  return n
 }
 
 /** The way out of the ball at a face's corner `i`, `j` of `n` quads a side, in the face's own axes (out, across, up): even by angle, so a quad at a face's corner is nearly as large as one at its middle. */
@@ -79,7 +106,11 @@ const made = new Map<number, BufferGeometry>()
  * indexed, made once per step and shared by every well of that step.
  */
 export function coreGeometry(rc: number): BufferGeometry {
-  const n = coreQuads(rc)
+  return coreMesh(coreQuads(rc))
+}
+
+/** The same with `n` quads along a face (coreQuadsSeen). */
+export function coreMesh(n: number): BufferGeometry {
   const had = made.get(n)
   if (had) return had
   const side = n + 1

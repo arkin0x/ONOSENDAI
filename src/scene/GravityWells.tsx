@@ -19,7 +19,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, Vector3, Vector4 } from 'three'
+import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, type PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
 import { eyePoint } from './followCam'
@@ -33,10 +33,10 @@ import { coreRadiusOf, placementKey, radiusOf, type Well } from '../lib/gravityW
 import { CRISP_LINE_BLEND } from './shardFaces'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { silverUniforms } from './silverEnv'
-import { CORE_VERTEX, coreFragment, coreGeometry, surfaceAmount } from './wellCore'
+import { CORE_VERTEX, coreFragment, coreGeometry, coreMesh, coreQuads, coreQuadsSeen, surfaceAmount } from './wellCore'
 import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { setGoldSkyAxes } from './goldEnv'
-import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from './wellMirror'
+import { makeMirrorKit, mirrorFrame, radiusPx, registerMirrorWell, type MirrorWell } from './wellMirror'
 
 /** How far a well is seen from, in its radii: about twice its range (decision 5 A). */
 export const SEEN_FROM_R = 2
@@ -169,9 +169,11 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const centre = useMemo(() => new Vector3(), [])
   // The mesh it mounts with; each frame sets the one its size asks for (the ghost's size changes on the card).
   const first = useMemo(() => coreGeometry(coreRadiusOf(cores)), [cores])
-  // Where the centre is drawn, worked out again only when the drawing's anchor or zoom changes: none in a frame.
+  /** The quads a side it is drawn with now (scene/wellCore.ts coreQuadsSeen). */
+  const quads = useRef(coreQuads(coreRadiusOf(cores)))
   /** The cores the shader's lattice numbers were last worked out for (scene/wellSurface.ts latticeOf). */
   const latticeFor = useRef(NaN)
+  // Where the centre is drawn, worked out again only when the drawing's anchor or zoom changes: none in a frame.
   const placedFor = useRef<{ anchor: Position | null; zoom: number; at: Position | null; axes: ViewAxes | null }>({ anchor: null, zoom: NaN, at: null, axes: null })
   useFrame((state) => {
     const g = group.current
@@ -218,8 +220,11 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     coreMat.uniforms.uGib.value = 1 / k
     coreMat.uniforms.uDetail.value = ghost ? 0 : surfaceAmount(coreRadiusOf(n))
     if (latticeFor.current !== n) { (coreMat.uniforms.uLattice.value as Vector4).fromArray(latticeOf(coreRadiusOf(n))); latticeFor.current = n }
-    // The ball's mesh, finer for a larger core, so what is drawn is what you stand on (scene/wellCore.ts coreGeometry).
-    const ball = coreGeometry(coreRadiusOf(n))
+    // The ball's mesh, finer for a larger core, so what is drawn is what you stand on, and coarser far off, where nothing
+    // shows it (scene/wellCore.ts coreQuadsSeen).
+    const px = radiusPx(rc, d, (state.camera as PerspectiveCamera).fov ?? 60, state.gl.domElement.height)
+    quads.current = coreQuadsSeen(coreRadiusOf(n), (d - rc) / k, px, quads.current)
+    const ball = coreMesh(quads.current)
     if (c.geometry !== ball) c.geometry = ball
     // Inside the core: the swirl, faded as you go under the surface, and with the well as the camera goes far from it.
     const ins = inside.current

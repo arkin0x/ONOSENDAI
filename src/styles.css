@@ -18371,6 +18371,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
+/* A crafted material's tint in the drawing (lib/materials/materialTints.ts), by its name. */
+.bp-ex__tint { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border: 1px solid; vertical-align: -1px; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:

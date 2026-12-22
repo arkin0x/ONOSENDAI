@@ -31,6 +31,8 @@
 import { KINDS, blockKind, isMade, type BlockKind } from '../terrain/blocks'
 import { tileUrl } from '../terrain/tiles'
 import { materialsOn } from '../materials/released'
+import { materialTint, type MaterialTint } from '../materials/materialTints'
+import { isoSheetPlace, onPieceIso, pieceIso } from '../materials/pieceIso'
 import { cellAt, cellIndex, type FinderView } from './format'
 
 /** cos 30 degrees: the isometric grid's horizontal step. */
@@ -89,6 +91,11 @@ export interface IsoOpts {
   /** Room kept clear in the top-left corner for a compass of this radius (css px), so the drawing never runs under it. */
   compass?: number
   tiles?: TileImages
+  /**
+   * The crafted materials' pieces, one picture a material (materials/pieceIso.ts), laid over their tinted cells; the
+   * game's own when left out, and `false` for none (the tinted cells alone).
+   */
+  pieces?: false | { get(id: number): CanvasImageSource | null }
 }
 
 /** Where the isometric drawing sits: `u` pixels to a block's edge, the origin's screen point, the gap per layer, and the box's depth along Z. */
@@ -307,13 +314,56 @@ function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, 
   ctx.restore()
 }
 
+/**
+ * One face of a crafted material's cell: no tile, a quiet flat face in the material's tint (materials/materialTints.ts)
+ * darkened by `shade`, and a clean outline in its colour, so each cell says one material and neighbours stay apart.
+ */
+function tintFace(ctx: CanvasRenderingContext2D, tint: MaterialTint, clear: boolean, o: Pt, e1: Pt, e2: Pt, shade: number): void {
+  ctx.save()
+  ctx.transform(e1[0], e1[1], e2[0], e2[1], o[0], o[1])
+  if (clear) ctx.globalAlpha = GLASS_FILL
+  ctx.fillStyle = tint.face
+  ctx.fillRect(-0.01, -0.01, 1.02, 1.02)
+  if (shade) { ctx.fillStyle = `rgba(0, 0, 0, ${shade})`; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
+  ctx.globalAlpha = TINT_EDGE
+  ctx.strokeStyle = tint.edge
+  ctx.lineWidth = 0.05
+  ctx.strokeRect(0, 0, 1, 1)
+  ctx.restore()
+}
+/** How strong a tinted cell's outline is (rock's is 0.35), and the shades of its three faces: further apart than rock's, since no tile tells them apart. */
+const TINT_EDGE = 0.8
+/** How filled a clear material's cell is: enough to count as a cell, with what is behind it still showing a little. */
+const GLASS_FILL = 0.9
+const TINT_SHADE = { top: 0, z: 0.3, x: 0.52 }
+/** The smallest cell, in the drawing's own units (points) to a block, that still shows its piece: under it the piece is only noise and the tint carries the material. */
+export const PIECE_MIN_UNIT = 14
+/** How strong the outline of a cell is that no face of shows from this side, drawn through what covers it. */
+const BURIED_LINE = 0.6
+
+/**
+ * A cell in lines, in `color`: its outline and the three edges that meet at its near top corner. `o` is its low corner
+ * (0, 0, 0) on screen, `u` the drawing's units to a block.
+ */
+function cellLines(ctx: CanvasRenderingContext2D, color: string, o: Pt, u: number): void {
+  const c = ISO_C * u, h = u / 2
+  ctx.strokeStyle = color
+  ctx.beginPath()
+  ctx.moveTo(o[0], o[1]); ctx.lineTo(o[0] + c, o[1] + h); ctx.lineTo(o[0] + 2 * c, o[1]); ctx.lineTo(o[0] + 2 * c, o[1] - u)
+  ctx.lineTo(o[0] + c, o[1] - u - h); ctx.lineTo(o[0], o[1] - u); ctx.closePath()
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0] + c, o[1] + h)
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0], o[1] - u)
+  ctx.moveTo(o[0] + c, o[1] - u + h); ctx.lineTo(o[0] + 2 * c, o[1] - u)
+  ctx.stroke()
+}
+
 /** The shades of a block's top, its -Z face (left) and its +X face (right). */
 const SHADE = { top: 0, z: 0.22, x: 0.4 }
 
 /**
  * The isometric drawing of the box: revealed cells as cubes with their real
- * tiles, hidden ones as smoke, back to front, inside a faint outline of the
- * box. Faces against a drawn neighbour are skipped (a clear block's
+ * tiles (a crafted material as a cell in its tint with its piece on it),
+ * hidden ones as smoke, back to front, inside a faint outline of the box. Faces against a drawn neighbour are skipped (a clear block's
  * neighbours keep theirs, since they show through it).
  */
 export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: IsoOpts): void {
@@ -325,6 +375,7 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
   const tiles = opts.tiles ?? TILE_IMAGES
   const order = isoOrder(view, opts.cutaway)
   const drawn = new Set(order)
+  const pieces = opts.pieces === false || L.u < PIECE_MIN_UNIT ? null : opts.pieces ?? PIECE_IMAGES
   const lw = Math.max(0.75, L.u * 0.035)
 
   ctx.save()
@@ -380,6 +431,9 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     const id = view.revealed.get(j)
     return id === undefined || !blockKind(id)?.clear
   }
+  // Known cells no face of which shows from this side, to be outlined through what covers them; and those that show one.
+  const buried: Array<[number, Pt, string]> = []
+  const shown = new Set<number>()
   for (const i of order) {
     const [X, Y, Z] = cellAt(size, i)
     const lift = e * Y * L.gap
@@ -401,10 +455,56 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     } else {
       const kind = blockKind(id)
       if (!kind) continue
+      const tint = materialTint(id)
+      if (!top && !zf && !xf) { if (L.u >= PIECE_MIN_UNIT) buried.push([i, p(X, Y, Z), tint?.edge ?? kind.edge]); else continue }
+      else shown.add(i)
+      if (!top && !zf && !xf) continue
+      if (tint) {
+        if (top) tintFace(ctx, tint, !!kind.clear, T, dX, dZ, TINT_SHADE.top)
+        if (zf) tintFace(ctx, tint, !!kind.clear, T, dX, down, TINT_SHADE.z)
+        if (xf) tintFace(ctx, tint, !!kind.clear, TX, dZ, down, TINT_SHADE.x)
+        // The piece itself on its cell, where any of the cell shows and it is large enough to read.
+        const img = (top || zf || xf) && pieces ? pieces.get(id) : null
+        if (img) {
+          const at = isoSheetPlace(p(X, Y, Z), L.u)
+          ctx.save()
+          ctx.imageSmoothingEnabled = true
+          ctx.imageSmoothingQuality = 'high'
+          ctx.drawImage(img, at[0], at[1], at[2], at[3])
+          ctx.restore()
+        }
+        continue
+      }
       if (top) tileFace(ctx, tiles.get(id, 0), kind, T, dX, dZ, SHADE.top)
       if (zf) tileFace(ctx, tiles.get(id, 1), kind, T, dX, down, SHADE.z)
       if (xf) tileFace(ctx, tiles.get(id, 1), kind, TX, dZ, down, SHADE.x)
     }
+  }
+
+  // In a build large enough to read (14 points a cell): what is inside and of another material than anything it
+  // touches that shows (a core wrapped in other blocks, not the middle of a slab whose edge is seen) is a faint outline
+  // in its own colour, so it is found without the cutaway.
+  if (buried.length) {
+    // A buried cell joined, through cells of its own material, to one that shows is told by that one.
+    const told = new Set<number>()
+    const queue = [...shown]
+    for (let q = 0; q < queue.length; q++) {
+      const j = queue[q], id = view.revealed.get(j), [x, y, z] = cellAt(size, j)
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const nx = x + dx, ny = y + dy, nz = z + dz
+        if (nx < 0 || ny < 0 || nz < 0 || nx >= sx || ny >= sy || nz >= sz) continue
+        const k = cellIndex(size, nx, ny, nz)
+        if (told.has(k) || shown.has(k) || !drawn.has(k) || view.revealed.get(k) !== id) continue
+        told.add(k); queue.push(k)
+      }
+    }
+    ctx.save()
+    ctx.globalAlpha = BURIED_LINE
+    ctx.lineWidth = Math.max(0.75, L.u * 0.04)
+    ctx.lineJoin = 'round'
+    ctx.setLineDash([L.u * 0.09, L.u * 0.07])
+    for (const [i, o, color] of buried) if (!told.has(i)) cellLines(ctx, color, o, L.u)
+    ctx.restore()
   }
 
   // The nine edges in front, faint, over the build: the cage it sits in (every edge but the three at the far corner, (0, 0, sz)).
@@ -801,6 +901,11 @@ export const TILE_IMAGES: TileImages & { onLoad(fn: () => void): () => void } = 
     return () => { listeners.delete(fn) }
   },
 }
+
+/** The materials' pieces for the isometric drawing (materials/pieceIso.ts); a picture that loads later is heard by `TILE_IMAGES.onLoad`. */
+const PIECE_IMAGES = { get: (id: number): CanvasImageSource | null => { hearPieces(); return pieceIso(id) } }
+let hearing = false
+function hearPieces(): void { if (!hearing) { hearing = true; onPieceIso(loaded) } }
 
 /**
  * The tiles for the beacon flare's guide blueprint alone (lib/flare/flareRecipe.ts isFlareGuideView): its centre, the

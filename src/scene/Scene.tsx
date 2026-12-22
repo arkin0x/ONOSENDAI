@@ -111,6 +111,8 @@ import { RegionSelectBox } from './RegionSelectBox'
 import { Rooms } from './Rooms'
 import { SectorBox } from './SectorBox'
 import { ShaderPointField } from './ShaderPointField'
+import { FollowDots } from './FollowDots'
+import { DOT_LOOK } from './dotLooks'
 import { TerrainNebula } from './TerrainNebula'
 import { Sprites } from './Sprites'
 import { SpriteTrails } from './SpriteTrails'
@@ -124,7 +126,7 @@ import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
-import { shipReach } from '../lib/ships/outside'
+import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
@@ -221,12 +223,12 @@ function FrameCommit(): null {
  */
 function TerrainField({ axes, idle, dots, nebulas, sprites }: { axes: ViewAxes; idle: boolean; dots: boolean; nebulas: boolean; sprites: boolean }): JSX.Element | null {
   const win = useViewWindow()
-  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing.
-  const volume = useTerrainVolume(win, axes, idle, false, !dots)
+  // With the dots off the nebula reads its own volume (NebulaField), and this one reads nothing; nor does it for the dots that follow you (FollowDots), which ask for themselves.
+  const volume = useTerrainVolume(win, axes, idle, false, !dots || DOT_LOOK !== null)
   if (idle && !sprites) return null
   return (
     <>
-      {!idle && dots && <ShaderPointField volume={volume} win={win} />}
+      {!idle && dots && (DOT_LOOK ? <FollowDots axes={axes} look={DOT_LOOK} /> : <ShaderPointField volume={volume} win={win} />)}
       {/* Clouds where K is extreme (Settings > Nebulas). */}
       {!idle && nebulas && <NebulaField axes={axes} />}
       {/* The wildlife of cyberspace (Settings > Sprites; DECK-0011). They read no terrain volume, so they stay with the dots and the nebulas off. */}
@@ -1790,7 +1792,9 @@ export function Rig(): JSX.Element {
         shift: continuous,
         up: walkerUp(followUp),
         body,
-        zoom: followZoom.value,
+        // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
+        // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) : 1),
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,

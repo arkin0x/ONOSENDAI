@@ -1067,7 +1067,7 @@ function whole(res: { from: Position; to: Position }, a: AxisName, length: bigin
 
 /** What is held now (or a tap's nudge), as the way to go. */
 function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
-  if (!walkInputOpen()) { shipAsk.speed = 0; return zero() }
+  if (!walkInputOpen()) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
   if (shipDrive.seated) return shipWish()
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
@@ -1116,7 +1116,8 @@ function shipWish(): Vec {
   const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
   t[up.axis] += up.dir * lift
   const n = len(t)
-  shipAsk.speed = n
+  shipAsk.speed = Math.min(n, shipDrive.cap)
+  shipDrive.asking = shipAsk.speed
   return n > 1e-9 ? { x: t.x / n, y: t.y / n, z: t.z / n } : zero()
 }
 
@@ -1729,6 +1730,9 @@ wellHold.doubleJump = wellDoubleJumpNow
 const reachP = vec3()
 function wellsReachNow(): boolean {
   if (!wellField.any() || !fluidWalking()) return false
+  // The field's clock is the last frame wells were walked under: 0 on the first WALK of a page load, or from before a
+  // well was placed. WALK asks before its own first frame, so the time is now.
+  wellField.io[NOW] = performance.now()
   const cs = useCyberspace.getState()
   const k = Number(stepFor(cs.scaleExp))
   wellField.setAnchor(cs.cursor)

@@ -3,11 +3,12 @@
  * sprite seen under its family, by side and then by when it was first seen.
  */
 import { describe, expect, it } from 'vitest'
-import { spriteGroups, spriteTileName, watchRows } from '../codexSprites'
+import { goneTravel, spriteGroups, spriteTileName, watchRows } from '../codexSprites'
 import { NO_SPRITES, withSeen, withWatch, type WatchMark } from '../sprites/watch'
-import { spriteVectors as V } from '../sprites/__tests__/spritesFixture'
+import { MOVERS, spriteVectors as V } from '../sprites/__tests__/spritesFixture'
 
-const ids: string[] = V.sprites.map((s: { id: string }) => s.id)
+// 3 blue, 3 pale, 4 blue, 4 pale, then the travellers 10 to 15 and a blue 10.
+const ids: string[] = MOVERS.map((s) => s.id)
 const mark = (at: number): WatchMark => ({ at, block: 970520, from: [0, 0, 0], upTo: -1, sum: 0 })
 
 describe('the CODEX\'s sprites', () => {
@@ -18,19 +19,37 @@ describe('the CODEX\'s sprites', () => {
   })
 
   it('a sprite seen is under its family, first seen first, and says whether it is watched', () => {
-    let r = withSeen(NO_SPRITES, [ids[3]], 300)
-    r = withSeen(r, [ids[0]], 100)
-    r = withWatch(r, ids[5], mark(200_000))
-    const drifters = spriteGroups(r)[0]
-    expect(drifters.tiles.map((t) => t.id)).toEqual([ids[0], ids[5], ids[3]])
+    let r = withSeen(NO_SPRITES, [ids[4]], 300)
+    r = withSeen(r, [ids[1]], 100)
+    r = withWatch(r, ids[9], mark(200_000))
+    r = withSeen(r, [ids[10]], 5)
+    const [drifters, nebula] = spriteGroups(r)
+    expect(drifters.tiles.map((t) => t.id)).toEqual([ids[1], ids[9], ids[4]])
     expect(drifters.tiles.map((t) => t.watched)).toEqual([false, true, false])
     expect(drifters.tiles.map((t) => t.name)).toEqual(['Homebody', 'Legend', 'Far ranger'])
     expect(drifters.tiles[0].first).toBe(100)
+    // A traveller born in a nebula is one of its flock, wherever it is.
+    expect(nebula.tiles.map((t) => [t.name, t.gone])).toEqual([['Blue far ranger', false]])
   })
 
-  it('an id that names no sprite is left out', () => {
-    const empty = `${'0'.repeat(64)}:3`
-    const r = { watched: { [empty]: mark(5) }, seen: { [empty]: 5 } }
+  it('one that is gone stays, marked, after those still there, as it looked, with the distance it had got to', () => {
+    const [homebody, legend] = V.gone.map((g: { id: string }) => g.id) as string[]
+    const r = {
+      watched: { [legend]: { ...mark(9000), upTo: 970600, sum: 65536 * 1234 }, [homebody]: mark(8000), [ids[1]]: mark(5) },
+      seen: { [legend]: 1, [homebody]: 2, [ids[1]]: 300 },
+    }
+    const rows = watchRows(r)
+    expect(rows.map((w) => [w.id, w.gone])).toEqual([[ids[1], false], [legend, true], [homebody, true]])
+    expect(rows.map((w) => goneTravel(w.mark))).toEqual([null, 1234, null])
+    const tiles = spriteGroups(r)[0].tiles
+    expect(tiles.map((t) => [t.id, t.gone])).toEqual([[ids[1], false], [legend, true], [homebody, true]])
+    // The first draft's homebody at (312, 24, 0): 3 lights, pale, as its vectors had it.
+    expect(tiles[2].sprite).toMatchObject({ kind: 'gone', n: 3, side: 'pale', lights: 3, size: 130 })
+    expect(tiles[1].name).toBe('Legend')
+  })
+
+  it('a text that never was a sprite\'s id is left out', () => {
+    const r = { watched: { nope: mark(5) }, seen: { nope: 5 } }
     expect(spriteGroups(r).every((g) => g.tiles.length === 0)).toBe(true)
     expect(watchRows(r)).toEqual([])
   })

@@ -14,7 +14,8 @@
  * The view's resolution is held where a phone starts (scene/renderBudget.ts), since software frames would lower it.
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here.
  *
- *   node scripts/ship-graphics-cost.mjs http://localhost:5400/ <out dir>      ONLY=ground,over,nebula  SKIFF=full|simple
+ *   node scripts/ship-graphics-cost.mjs http://localhost:5400/ <out dir>      ONLY=ground,over,nebula  SKIFF=full|simple  SHIP=skiff|sailfin
+ *   ONCE=0: the hull drawn as it was before look/hullOnce.ts, its depth not laid down first (that draw is still made, and leaves nothing)
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
@@ -24,6 +25,7 @@ const URL = process.argv[2] ?? 'http://localhost:5400/'
 const OUT = process.argv[3] ?? 'ship-graphics-cost'
 const ONLY = (process.env.ONLY ?? 'ground').split(',')
 const SKIFF = process.env.SKIFF ?? 'full'
+const SHIP = process.env.SHIP ?? 'skiff'
 mkdirSync(OUT, { recursive: true })
 const all = []
 let bad = 0
@@ -238,6 +240,7 @@ async function open(browser, given = null) {
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   // The resolution stays where a phone starts: the governor hears nothing, from its first frame.
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
+  if (process.env.ONCE === '0') await page.route(/\/src\/lib\/ships\/look\/hullOnce\.ts/, async (route) => { const res = await route.fetch(), was = await res.text(), body = was.replace('colorWrite: false', 'colorWrite: false, depthWrite: false'); if (body === was) { bad++; console.log('PROBLEM the depth draw was not found') } await route.fulfill({ response: res, body }) })
   await page.goto(`${URL}?ship=1&skiff=${SKIFF}`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
@@ -296,12 +299,13 @@ const ship = (page, what, ...args) => page.evaluate(async ([what, args]) => { (a
 const far = (page, n) => page.evaluate(async (n) => (await import('/src/terrain/farTerrain.ts')).setFarReach(n), n)
 const view = async (page) => { await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000) }
 
-/** Into the Skiff, and how long the page stood still for it. */
-const seat = (page) => page.evaluate(async () => {
+/** Into the ship, and how long the page stood still for it. */
+const seat = (page) => page.evaluate(async (id) => {
   const t = (await import('/src/store/useTerrain.ts')).useTerrain
   const { pressSlot } = await import('/src/terrain/Hotbar.tsx')
   const { useShip } = await import('/src/store/useShip.ts')
-  const i = t.getState().inventory.hotbar.indexOf(1100)
+  const { shipKind } = await import('/src/lib/ships/shipDef.ts')
+  const i = t.getState().inventory.hotbar.indexOf(shipKind(id).itemId)
   if (i < 0) return { seated: 'no ship on the bar' }
   const gaps = async (ms) => { const out = []; let last = performance.now(); const t0 = last; while (last - t0 < ms) { await new Promise((r) => requestAnimationFrame(r)); const n = performance.now(); out.push(n - last); last = n } return out.sort((a, b) => b - a).slice(0, 4).map(Math.round) }
   const before = await gaps(6000)
@@ -309,7 +313,7 @@ const seat = (page) => page.evaluate(async () => {
   const during = await gaps(9000)
   const after = await gaps(6000)
   return { seated: useShip.getState().seated?.id ?? 'not seated', before, during, after }
-})
+}, SHIP)
 
 const MB = (n) => Math.round((n / 1048576) * 10) / 10
 async function scene(page, name) {
@@ -318,7 +322,7 @@ async function scene(page, name) {
   const s = await stats(page)
   const st = await page.evaluate(async () => { const f = await import('/src/store/followView.ts'); const sh = (await import('/src/store/useShip.ts')).useShip.getState(); let sk = null; try { sk = (await import('/src/lib/ships/skiff/check.ts')).skiffState } catch {} ; return { seated: sh.seated?.id ?? null, step: sh.step, outside: f.useFollowView.getState().outside, skiff: sk && { cockpit: sk.cockpit, outside: sk.outside } } })
   const mem = await page.evaluate(() => window.__mem())
-  await page.screenshot({ path: `${OUT}/${SKIFF}-${name}.png`, timeout: 120000 }).catch((e) => console.log(`no picture of ${name}: ${e.message.split('\n')[0]}`))
+  await page.screenshot({ path: `${OUT}/${SHIP}-${SKIFF}-${name}.png`, timeout: 120000 }).catch((e) => console.log(`no picture of ${name}: ${e.message.split('\n')[0]}`))
   const draws = r.draws.filter((d) => d.clear === undefined)
   const [W, H] = r.canvas, screen = W * H
   const sum = (a, k) => a.reduce((x, d) => x + (d[k] ?? 0), 0)
@@ -343,7 +347,7 @@ async function scene(page, name) {
   const main = mem.find((m) => m.main)
   if (main) for (const [n, what] of main.list.slice(0, 14)) console.log(`      ${MB(n)} MB ${what}`)
   all.push({ name, skiff: SKIFF, canvas: r.canvas, st, s, draws: r.draws, others: r.others, mem })
-  writeFileSync(`${OUT}/cost-${SKIFF}-${ONLY.join('-')}.json`, JSON.stringify(all))
+  writeFileSync(`${OUT}/cost-${SHIP}-${SKIFF}-${ONLY.join('-')}.json`, JSON.stringify(all))
 }
 
 /**
@@ -390,7 +394,7 @@ try {
     await scene(page, `${where}-walk`)
     const s = await seat(page)
     console.log(`SEAT ${JSON.stringify(s)}`)
-    if (!/skiff/i.test(s.seated)) { bad++; console.log('PROBLEM not in the Skiff') }
+    if (s.seated !== SHIP) { bad++; console.log(`PROBLEM not in the ${SHIP}`) }
     if (where === 'ground') console.log(`BAKE ${JSON.stringify(await page.evaluate(async () => { const m = await import('/src/lib/ships/skiff/sky.ts'); const out = []; for (let k = 0; k < 2; k++) for (const [size, blur] of m.SKY_LEVELS) { const t = performance.now(); m.bakeSkyFaces(size, blur); out.push([size, Math.round(performance.now() - t)]) } return out }))} ms by side of a face, twice`)
     const fly = async (name, burn) => {
       // Never put back by hand: the ship stops where it is, and the ground is marked there.

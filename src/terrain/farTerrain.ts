@@ -20,6 +20,16 @@
  * FAR_REACH_PILOT; a phone starts at half of it until its frame rate with
  * more has been seen on a real one.
  *
+ * IT FALLS BACK BY ITSELF (owner, 2026-12-22). A touch screen whose frames
+ * are still slow at its lowest resolution (scene/renderBudget.ts DprGovernor
+ * `spent`: 4 windows of 1.5 s under about 36 frames a second, read on
+ * full-rate frames only, long tasks left out) halves the reach, and under
+ * FAR_FALL_FLOOR turns it off: 8, 4, off, about 6 s apart (farFallBack). The
+ * nebulas' further levels go with it. For this visit only, never kept, and it
+ * never climbs back in a visit: the next visit tries the default again. A
+ * reach the player chose themselves (Settings, `?far=N`) is theirs and is
+ * never lowered.
+ *
  * WHICH CHUNKS. Only chunks known to hold blocks, as the boxes: surveyed by
  * you, or holding others' layers this page has. A copy exists once the field
  * has held the chunk (made from its real blocks, kept after it lets go:
@@ -124,7 +134,14 @@ export function farAsked(value: string | null): number | null {
   return clamp(Number(value))
 }
 
+/** Under this many chunks a fall-back turns Far terrain off: less is hardly past the field's own ring. */
+export const FAR_FALL_FLOOR = 4
+
 let reach = 0
+/** Whether the reach is the player's own choice (Settings, the address, kept on the device) and not the device's default. */
+let chosen = false
+/** How many times this visit fell back. */
+let fell = 0
 let quadsMax = FAR_QUADS_MOUSE
 const listeners = new Set<() => void>()
 
@@ -151,6 +168,7 @@ export function farOn(): boolean {
 /** Set the reach (Settings, tests). `keep` writes it to the device. */
 export function setFarReach(chunks: number, keep = false): void {
   const next = clamp(chunks)
+  if (keep) chosen = true
   if (keep) { try { localStorage.setItem(KEY, String(next)) } catch { /* not kept: this visit only */ } }
   if (next === reach) return
   reach = next
@@ -171,7 +189,27 @@ export function startFarTerrain(touch: boolean, search: string = typeof location
   if (asked !== null) { setFarReach(asked, true); return }
   let kept: number | null = null
   try { kept = farAsked(localStorage.getItem(KEY)) } catch { kept = null }
+  chosen = kept !== null
+  fell = 0
   setFarReach(kept ?? reachFor(touch))
+}
+
+/**
+ * The frames are slow with nothing else left to give (scene/frameDriver.tsx): half the reach, and off under
+ * FAR_FALL_FLOOR. Only the device's default, never the player's own choice; this visit only. Returns whether anything
+ * was dropped.
+ */
+export function farFallBack(): boolean {
+  if (chosen || reach <= 0) return false
+  const half = Math.floor(reach / 2)
+  fell++
+  setFarReach(half < FAR_FALL_FLOOR ? 0 : half)
+  return true
+}
+
+/** How many times this visit fell back (the diagnostics and the probes). */
+export function farFell(): number {
+  return fell
 }
 
 /** For tests: the cap on rectangles. */

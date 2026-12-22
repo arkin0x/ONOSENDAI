@@ -16657,6 +16657,15 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
 .codex-sprite__halo { fill: var(--sprite, #cfe9ff); opacity: 0.3; }
 .codex-sprite__light { fill: #fff; }
 .codex-art--sprite svg { filter: drop-shadow(0 0 3px var(--sprite, #cfe9ff)); }
+/* A sprite that is gone (lib/sprites/gone.ts): its lights dim, its frame's line quiet, and the word. */
+.codex-art--sprite.is-gone { opacity: 0.42; filter: saturate(0.5); }
+.codex__tile.is-gone .codex-frame, .codexwatch__row.is-gone .codex-frame { --chamfer-line: rgba(255, 255, 255, 0.16); }
+.codex-frame__gone {
+  position: absolute; left: 0; right: 0; bottom: 5px;
+  font-size: 8px; line-height: 10px; letter-spacing: 0.2em; text-indent: 0.2em; text-align: center;
+  color: #fff; text-shadow: 0 1px 2px #000;
+}
+.spritecard.is-gone .spritedot { opacity: 0.5; animation: none; }
 /* SPRITES > WATCHING (terrain/BagCodexSprites.tsx): a row a watched sprite, the bag's row of an 80px picture and its
    words (as OTHER LOOT's and KEY ITEMS'): its kind, then how far it has travelled and since when, each a small label
    and its value as the sprite's card writes them. Fixed lines, so a number that changes moves nothing. */
@@ -23612,8 +23621,48 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-speed.is-burn { --border-c: #ffb03c; }
 .ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
 
+/* A Glowcore into the tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
+ * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore, or no room. */
+.ship-refuel {
+  --chamfer: 6px;
+  --fuel: 88, 240, 138;
+  --border-c: rgba(var(--fuel), 0.75);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: absolute;
+  left: 14px;
+  bottom: calc(var(--lever) + 8px);
+  width: 94px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.ship-refuel.is-low { --fuel: 255, 92, 74; --border-w: 2px; }
+.ship-refuel:active:not(:disabled) { --fill: rgba(var(--fuel), 0.32); }
+.ship-refuel:disabled { opacity: 0.42; cursor: default; }
+.ship-refuel--chip { position: relative; left: auto; bottom: auto; width: auto; height: 26px; padding: 0 6px; margin-left: 10px; gap: 6px; font-size: 12px; }
+.ship-refuel--chip:focus-visible { --border-w: 2px; --border-c: #fff; }
+/* From behind the ship its cockpit's gauge is out of sight: what is left, along the plate's foot. */
+.ship-refuel__left { position: absolute; left: 10px; right: 10px; bottom: 5px; height: 2px; background: rgba(255, 255, 255, 0.2); }
+.ship-refuel__left i { display: block; height: 100%; width: 100%; transform-origin: left; background: rgb(var(--fuel)); }
+.ship-refuel--chip .ship-refuel__left { left: 6px; right: 6px; bottom: 3px; }
+
 /* In a ship with a mouse: the throttle chip beside the hotbar, in GRAVITY's place and plate (terrain/TerrainView.tsx
- * ShipKeysChip). Never a button: the keys are the control. */
+ * ShipKeysChip). Never a button, its refuel aside: the keys are the control. */
 .terrain-shipkeys { cursor: default; color: #fff; gap: 6px; }
 .terrain-shipkeys__pips { display: inline-flex; gap: 3px; align-items: flex-end; margin-right: 6px; }
 .terrain-shipkeys__pips span { width: 5px; height: 8px; background: rgba(255, 255, 255, 0.22); }

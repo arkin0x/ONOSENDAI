@@ -814,7 +814,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     noteDug(s.owner, change.chunk)
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
-    // What it carries as: its kind's own id. A block this client has no kind for is mined, and carried as nothing.
+    // What it carries as: its own id, a later revision's too (blocks.ts kindId). Only the extension marker is carried as nothing.
     const was = yours > EMPTY ? kindId(yours) : EMPTY
     // Your own block taken out: its sound (lib/sfx.ts gates it), a rare tier's in place of the clink when the block
     // that comes into your bag is one (lib/sfxFiles.ts RARE_TIERS; someone else's rare block, never carried, clinks).

@@ -86,3 +86,73 @@ describe('a ship voice', () => {
     expect(ac.made.length).toBe(count)
   })
 })
+
+describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for every ship)", () => {
+  const make = (def: Parameters<typeof buildShipVoice>[1]) => { const ac = fakeContext(); const v = buildShipVoice(ac as unknown as BaseAudioContext, def, ac.destination as AudioNode); return { ac, v } }
+  it("leaves the first ship's voice as it was: no flavour, the same graph node for node", async () => {
+    expect(FIRST_SHIP_VOICE.flavor).toBeUndefined()
+    const a = make(FIRST_SHIP_VOICE), b = make({ ...FIRST_SHIP_VOICE, flavor: {} })
+    expect(b.ac.made.map((n) => n.kind)).toEqual(a.ac.made.map((n) => n.kind))
+    expect(b.v.nodeCount()).toBe(a.v.nodeCount())
+  })
+  it('the Sailfin is another definition on the same graph, a few nodes more, and not a pitched-up Skiff', async () => {
+    const { SAILFIN_VOICE } = await import('../sailfinVoice')
+    const skiff = make(FIRST_SHIP_VOICE), sail = make(SAILFIN_VOICE)
+    // A few more: its own flavour, and the four of the falter a ship that runs out has (two beats, their mix, their depth).
+    expect(sail.v.nodeCount()).toBeGreaterThan(skiff.v.nodeCount())
+    expect(sail.v.nodeCount()).toBeLessThanOrEqual(skiff.v.nodeCount() + 14)
+    expect(sail.v.nodeCount()).toBeLessThanOrEqual(66)
+    // Its notes are not the Skiff's times one number: the core's interval, the ring and the rails all differ in kind.
+    expect(SAILFIN_VOICE.coreInterval).not.toBe(FIRST_SHIP_VOICE.coreInterval)
+    expect(SAILFIN_VOICE.railHz / SAILFIN_VOICE.coreHz).not.toBeCloseTo(FIRST_SHIP_VOICE.railHz / FIRST_SHIP_VOICE.coreHz, 1)
+    expect(SAILFIN_VOICE.flavor?.engineWave).not.toBe('sawtooth')
+    expect(SAILFIN_VOICE.flavor?.ignite).toBe('snap')
+    // It follows the flight without making a node, and takes any number.
+    sail.v.enter()
+    const before = sail.ac.made.length
+    for (let i = 0; i < 200; i++) sail.v.input({ ...rest, speed: i / 400, asked: 0.5, strafe: Math.sin(i), lift: Math.cos(i), turn: Math.sin(i / 3), strain: 0.5 })
+    sail.v.input({ speed: NaN, asked: Infinity, burn: -4, turn: NaN, strain: 9, strafe: NaN, lift: -Infinity })
+    expect(sail.ac.made.length).toBe(before)
+    // The burn catches once and lets go once, with sounds of its own, and they let their nodes go.
+    const graph = sail.v.nodeCount()
+    sail.v.input({ ...rest, burn: 1, asked: 1 })
+    const lit = sail.ac.made.length
+    expect(lit).toBeGreaterThan(before)
+    sail.v.input({ ...rest, burn: 1, asked: 1 })
+    expect(sail.ac.made.length).toBe(lit)
+    sail.v.input(rest)
+    expect(sail.ac.made.length).toBeGreaterThan(lit)
+    // Only what the burn made: the voice's own nodes run on.
+    for (const n of sail.ac.made.slice(before)) n.onended?.()
+    expect(sail.v.nodeCount()).toBe(graph)
+    sail.v.stop()
+    expect(sail.v.nodeCount()).toBe(0)
+  })
+
+  it('stop lets go of everything at once, the sounds of getting in still going too: twenty times in and out leaves nothing, for both ships', async () => {
+    const { SAILFIN_VOICE } = await import('../sailfinVoice')
+    for (const def of [FIRST_SHIP_VOICE, SAILFIN_VOICE]) {
+      const ac = fakeContext()
+      const left = (): number => ac.made.filter((n) => !n.disconnected).length
+      const sounding = (): number => ac.made.filter((n) => n.started && !n.stoppedAt).length
+      for (let round = 0; round < 20; round++) {
+        const v = buildShipVoice(ac as unknown as BaseAudioContext, def, ac.destination as AudioNode)
+        const built = v.nodeCount()
+        v.enter()
+        // The sounds of getting in are a few nodes more, and none of them has ended: nothing here ever ends by itself.
+        expect(v.nodeCount()).toBeGreaterThan(built)
+        v.input({ ...rest, burn: 1, asked: 1 })
+        v.input({ ...rest, starve: round % 2 })
+        if (round % 3 === 0) v.exit()
+        v.stop()
+        expect(v.nodeCount()).toBe(0)
+        expect(v.stopped).toBe(true)
+        // Stopped twice is stopped once.
+        v.stop()
+        expect(v.nodeCount()).toBe(0)
+      }
+      expect(left()).toBe(0)
+      expect(sounding()).toBe(0)
+    }
+  })
+})

@@ -238,7 +238,12 @@ function clearEdits(): void {
 
 /** Work the drawing out again at `at` (performance.now() ms): a burst's new mesh due. */
 function redrawAt(at: number): void {
-  const tm = setTimeout(() => { editTimers.delete(tm); editVersion++ }, Math.max(0, at - performance.now()))
+  const tm = setTimeout(() => {
+    editTimers.delete(tm)
+    // A timer can come a little early (its wait is cut to whole milliseconds). Drawn then, the new mesh would still be held, and nothing would ask again: wait for the rest.
+    if (performance.now() < at) redrawAt(at)
+    else editVersion++
+  }, Math.max(0, at - performance.now()))
   editTimers.add(tm)
 }
 

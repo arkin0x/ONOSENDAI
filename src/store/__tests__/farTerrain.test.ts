@@ -362,7 +362,8 @@ describe('spectating someone far from you', () => {
     useLayers.setState({ blockShading: false })
     const events = [await layer(BASE, 1000), moved()]
     const m = mockDeps(events)
-    let clock = 1_800_000_000_000
+    // One clock for the reader and the focus, as in the app.
+    let clock = 1_100_000
     let asks = 0
     setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) asks++; return m.deps.query!(f) } })
     const subs: Array<{ filter: Filter; heard: (ev: NostrEvent) => void; lost: () => void; open: () => void }> = []
@@ -373,7 +374,7 @@ describe('spectating someone far from you', () => {
     await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
     subs[0].open()
     const before = sig()
-    const lose = (from: number, to: number): void => { tick(from); subs.at(-1)!.lost(); up = false; tick(from); tick(to); up = true; tick(to) }
+    const lose = (from: number, to: number): void => { tick(from); subs.at(-1)!.lost(); up = false; tick(from); clock = to * 1000; tick(to); up = true; tick(to) }
     // An hour away, and nothing placed: what it tells again is what is drawn already.
     const read = asks
     lose(1200, 4800)
@@ -405,7 +406,7 @@ describe('spectating someone far from you', () => {
     useLayers.setState({ blockShading: false })
     const events = [await layer(BASE, 1000), moved()]
     const m = mockDeps(events)
-    let clock = 1_800_000_000_000
+    let clock = 1_100_000
     const read: number[] = []
     setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) read.push((f as { '#d': string[] })['#d'].length); return m.deps.query!(f) } })
     const subs: Array<{ filter: Filter; heard: (ev: NostrEvent) => void; lost: () => void; open: () => void }> = []
@@ -422,6 +423,7 @@ describe('spectating someone far from you', () => {
     go(3000, 32n)
     expect(subs).toHaveLength(1)
     up = true
+    clock = 3_001_000
     go(3001, 32n)
     expect(subs).toHaveLength(2)
     expect(subs[1].filter.since).toBe(1100 - FAR_LIVE_SINCE_S)
@@ -431,6 +433,67 @@ describe('spectating someone far from you', () => {
     subs[1].open()
     for (let i = 0; i < 12; i++) { clock += 500; go(3002, 32n); await settle(5) }
     expect(read.reduce((a, b) => a + b, 0)).toBe(27)
+  }, 60_000)
+
+  it('a block placed while the one you watch was elsewhere shows when they come back', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_100_000
+    setTvTerrainDeps({ ...m.deps, now: () => clock })
+    // As a relay does: what it holds from `since` on, then the end of the list.
+    setFarSubscribeForTest((f, heard, _lost, open) => {
+      const d = (f as { '#d': string[] })['#d']
+      setTimeout(() => {
+        for (const e of events) if (e.kind === LAYER_KIND && e.created_at >= f.since! && e.tags.some((x) => x[0] === 'd' && d.includes(x[1]))) heard(e)
+        open?.()
+      }, 5)
+      return () => {}
+    }, () => true)
+    startFarTerrain()
+    const go = (now: number, x = 0n): void => farTerrainTick({ id: WATCHED, position: { ...at, x: at.x + x }, plane: 0, now })
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { go(1100); return sig() !== undefined && tvTerrainIdle() })
+    const before = sig()
+    const still = async (now: number, x: bigint): Promise<void> => { for (let i = 0; i < 40; i++) { clock = Math.max(clock, now * 1000) + 500; go(Math.floor(clock / 1000), x); await settle(10) } }
+    await still(1110, 320n)
+    expect(sig()).toBeUndefined()
+    events.splice(0, 1, await layer(BASE, 2000, 7))
+    await still(5000, 320n)
+    clock = 5_100_000
+    await until(() => { clock += 1000; go(clock / 1000); return sig() !== undefined && sig() !== before })
+  }, 60_000)
+
+  it('a block heard of just as the one you watch moves on, or while your own field drew it, shows later all the same', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_100_000
+    setTvTerrainDeps({ ...m.deps, now: () => clock })
+    const subs: Array<{ heard: (ev: NostrEvent) => void; open: () => void }> = []
+    setFarSubscribeForTest((_f, heard, _lost, open) => { subs.push({ heard, open }); return () => {} }, () => true)
+    startFarTerrain()
+    const go = (x = 0n, ownDraws?: (k: string) => boolean): void => { clock += 1000; farTerrainTick({ id: WATCHED, position: { ...at, x: at.x + x }, plane: 0, now: clock / 1000, ownDraws }) }
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { go(); return sig() !== undefined && tvTerrainIdle() })
+    subs[0].open()
+    let before = sig()
+    // Heard, and away before it was read: read on coming back, though the relay does not tell of it again.
+    events.splice(0, 1, await layer(BASE, 1200, 7))
+    subs[0].heard(events[0])
+    for (let i = 0; i < 5; i++) { go(320n); if (i === 1) subs[1].open(); await settle() }
+    await until(() => { go(); return sig() !== undefined && sig() !== before })
+    before = sig()
+    // Heard while your own field draws it, which then stops.
+    subs.at(-1)!.open()
+    go(0n, (k) => k === chunkKey(BASE))
+    events.splice(0, 1, await layer(BASE, 1300, 8))
+    subs.at(-1)!.heard(events[0])
+    for (let i = 0; i < 20; i++) { go(0n, (k) => k === chunkKey(BASE)); await settle() }
+    expect(sig()).toBeUndefined()
+    await until(() => { go(); return sig() !== undefined && sig() !== before })
   }, 60_000)
 
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {

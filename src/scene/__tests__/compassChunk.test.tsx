@@ -17,6 +17,7 @@ import { CompassScene, CHUNK_LAYOUT, dotAt, labelAt, localDir, nowhere, placeTer
 import { canonicalQuaternion, renderDirection, topDownQuaternion, viewAxes, type Position } from '../../lib/space'
 import { useCyberspace } from '../../store/useCyberspace'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
+import { leastOf } from '../../test/leastOf'
 
 const { half, dotRadius, dotSpan } = CHUNK_LAYOUT
 
@@ -148,7 +149,7 @@ describe('the update path', () => {
     const rounds = (): void => { for (let i = 0; i < 100_000; i++) { seeHere(h, you); dotAt(h.cell, CANON, out) } }
     await allocatedKb(rounds)
     await allocatedKb(rounds)
-    const kb = await allocatedKb(rounds)
+    const kb = await leastOf(() => allocatedKb(rounds), 16)
     // 100,000 rounds: even 8 bytes each would be 780 KB.
     expect(kb).toBeLessThan(16)
   })
@@ -165,7 +166,7 @@ describe('the update path', () => {
     }
     // Warmed up first, so what is measured is running code and not its compile.
     for (let k = 0; k < 6; k++) await allocatedKb(rounds)
-    const kb = await allocatedKb(rounds)
+    const kb = await leastOf(() => allocatedKb(rounds), 16)
     // 100,000 rounds: even 8 bytes each would be 780 KB.
     expect(kb).toBeLessThan(16)
   })

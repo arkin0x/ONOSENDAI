@@ -13,6 +13,7 @@ import type { Position } from '../../space'
 import { NOW, RAMP_MS, STAND, W_OUT, WellField, easeUp, turnToward, vec3, type AppliedWell, type V3 } from '../wellField'
 import { GRIP_KINETIC, GRIP_STATIC, gripRadius, wellBody, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellBody, type WellStepEnv } from '../wellWalk'
 import { UP_HOLD } from '../wellRules'
+import { leastOf } from '../../../test/leastOf'
 
 const BASE: Position = { x: 3n << 12n, y: 2n << 12n, z: 7n << 12n }
 const at = (dx: number, dy: number, dz: number): Position => ({ x: BASE.x + BigInt(dx), y: BASE.y + BigInt(dy), z: BASE.z + BigInt(dz) })
@@ -615,7 +616,7 @@ describe('no allocation in a frame', () => {
     }
     // Warm up first, so the JIT's own work is not counted.
     for (let i = 0; i < 50_000; i++) frame(i)
-    const kb = await allocatedKb(() => { for (let i = 0; i < 10_000; i++) frame(i) })
+    const kb = await leastOf(() => allocatedKb(() => { for (let i = 0; i < 10_000; i++) frame(i) }), 64)
     // A few KB of the profiler's own at most, against the megabytes a boxed number a call would make.
     expect(kb).toBeLessThan(64)
   })

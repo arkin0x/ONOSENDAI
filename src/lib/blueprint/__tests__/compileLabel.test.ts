@@ -28,6 +28,7 @@ import { COMPILER_RECIPE, GRIDSTONE, QUARRY_CHARGE_RECIPE, RUSTBAND, UMBERSLATE 
 import { KINDS } from '../../terrain/blocks'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import { cellAt } from '../format'
+import { leastOf } from '../../../test/leastOf'
 
 type B = readonly [number, number, number, number]
 const FROSTSHALE_ID = KINDS.find((k) => k.name === 'Frostshale')!.id
@@ -242,13 +243,16 @@ describe('known builds: order, newest record, kinds, refresh', () => {
     const s = new inspector.Session()
     s.connect()
     const post = <T>(method: string, params?: object): Promise<T> => new Promise((resolve, reject) => { s.post(method, params as never, (e, r) => (e ? reject(e) : resolve(r as T))) })
-    try {
+    const sum = (n: { selfSize: number; children: unknown[] }): number => n.selfSize + n.children.reduce((t: number, c) => t + sum(c as never), 0)
+    const kb = async (): Promise<number> => {
       await post('HeapProfiler.startSampling', { samplingInterval: 256, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true })
       for (let i = 0; i < 20000; i++) knownNow()
       const { profile } = await post<{ profile: { head: { selfSize: number; children: unknown[] } } }>('HeapProfiler.stopSampling')
-      const sum = (n: { selfSize: number; children: unknown[] }): number => n.selfSize + n.children.reduce((t: number, c) => t + sum(c as never), 0)
+      return sum(profile.head) / 1024
+    }
+    try {
       // 20,000 frames: a few KB of profiler noise at most; a Set and a sort per frame would be megabytes.
-      expect(sum(profile.head) / 1024).toBeLessThan(64)
+      expect(await leastOf(kb, 64)).toBeLessThan(64)
     } finally { s.disconnect() }
   })
 

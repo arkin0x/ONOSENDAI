@@ -89,8 +89,8 @@ import type { Position, ViewAxes } from '../lib/space'
 import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
-  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
-  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, oweShown, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
+  drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -486,6 +486,8 @@ function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: num
   const yours = slot.own[cell]
   // The common case first: a cell you changed gives your own block.
   if (!slot.generated || yours !== slot.generated[cell]) return yours
+  // One you placed on another device of yours, in a cell this one never changed: yours here too.
+  if (shownFromYourOtherDevice(slot.key, cell) && !explicitCells(slot.key).has(cell)) return shown
   const base = shownRevision(slot.key)
   // Open ground (DECK-0009 §3.10a rule 5): never a block of a generated ground, only one placed. The ground under your
   // blocks is not what you see there, so a cell you never changed gives nothing; one you set explicitly is yours.
@@ -493,6 +495,13 @@ function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: num
   // A base at your own revision gives your own block.
   if (base === (slot.revision ?? 2)) return yours
   return shownFromBase(slot.key, cell) && !explicitCells(slot.key).has(cell) ? shown : yours
+}
+
+/** What taking a block gives now: yieldOf, but nothing yet for one that may be yours from another device, settled once the relay has answered (terrainShare.ts oweShown). */
+function takeYield(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
+  const yours = yieldOf(slot, cell, shown)
+  const untouched = !!slot.generated && slot.own[cell] === slot.generated[cell] && !explicitCells(slot.key).has(cell)
+  return untouched && oweShown(slot.key, cell, shown, Math.max(yours, 0)) ? EMPTY : yours
 }
 
 /** The revision a chunk's ground is generated at for a base (§3.10a): open ground generates nothing, so under a plot the ground a survey would reveal now is made, never drawn (composeView draws the plot empty). */
@@ -796,7 +805,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       return !!gone
     }
     // What is yours in that cell: someone else's block mined is gone for you (and for whoever ranks you first), never carried; the base you were shown is.
-    const yours = yieldOf(at.slot, at.cell, id)
+    const yours = takeYield(at.slot, at.cell, id)
     const change = s.world.setCs(dx, dy, dz, EMPTY)
     if (!change) return false
     record(s, change)
@@ -1135,7 +1144,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Written now: a chunk shown to you becomes yours with it.
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
-      const yours = yieldOf(at.slot, at.cell, id)
+      // One destroyed gives nothing, whoever's it was.
+      const yours = loose && !left ? takeYield(at.slot, at.cell, id) : yieldOf(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
@@ -1182,7 +1192,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
         continue
       }
       // What is yours in that cell: someone else's block taken is gone for you, never carried; the base you were shown is.
-      const yours = yieldOf(at.slot, at.cell, id)
+      const yours = takeYield(at.slot, at.cell, id)
       const change = s.world.setCs(c[0], c[1], c[2], EMPTY)
       if (!change) continue
       changes.push(change)
@@ -2271,6 +2281,11 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; if (s) await foldKey(s, key) },
   redisplay,
+  give: (owner, blocks) => {
+    if (terrainSession?.owner !== owner) return
+    // As mining carries them (mine): the extension marker is carried as nothing.
+    for (const [id, n] of blocks) if (kindId(id) !== 255) useTerrain.getState().carry(kindId(id), n)
+  },
   adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)

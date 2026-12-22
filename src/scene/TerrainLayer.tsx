@@ -57,7 +57,7 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
-import { following } from '../store/followView'
+import { toolsRest } from '../store/followView'
 import { eyePoint } from './followCam'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
@@ -872,8 +872,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const cs = useCyberspace.getState()
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
-    // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at.
-    const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || following()
+    // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
+    const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || toolsRest()
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
     // In a ship (lib/ships/drive.ts; owner, 2026-12-21: SMASH, PLACE and SURVEY "arent useful while flying anyway"): the
@@ -1033,9 +1033,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   )
 }
 
-/** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */
+/** A tap on the blocks means something while TERRAIN is on (it mines; not from behind you in VIEW, where a tap on you is yours), or while a press is TERRAIN's alone. */
 function terrainClaims(): boolean {
-  return swallowed() || useTerrain.getState().active
+  return swallowed() || (useTerrain.getState().active && !toolsRest())
 }
 
 /** A press TERRAIN took for its own, or one that freed or took the captured mouse in WALK (hooks/useMouseLock.ts): nothing in the scene hears it. */

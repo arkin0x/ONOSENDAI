@@ -41,7 +41,7 @@ import { create } from 'zustand'
 import { buildHeld, currentPadMode, enterTerrainMode, recall, setRecallBehind, switchMode, type PadMode } from './padMode'
 import { useBuilder } from './useBuilder'
 import { customModesApply, terrainTaught, type ModeId } from './modeOrder'
-import { lookingBack, terrainRefusal, useTerrain } from './useTerrain'
+import { lookingBack, refuseTerrain, terrainRefusal, useTerrain } from './useTerrain'
 import { exitHyperspaceView, useHyperspace } from './useHyperspace'
 import { useScan } from './useScan'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, type ViewHow, ownStand, shownPlan, shownProof } from './useCyberspace'
@@ -49,7 +49,8 @@ import { flyAsked, useViewFly, viewFollow } from '../lib/viewFly'
 import type { Position } from '../lib/space'
 import type { Plane } from 'cyberspace-core'
 import { setDemoPadHooks, useDemo } from './useDemo'
-import { closeFollow, crossing, following, followOffered, openFollow, useFollowView } from './followView'
+import { clearFollowLook, followLook } from '../lib/followLook'
+import { aloft, closeFollow, crossing, following, followOffered, openFollow, useFollowView } from './followView'
 import { useRegion } from './useRegion'
 import { useShards } from './useShards'
 
@@ -88,6 +89,33 @@ export function openFreeView(): PadMode {
   return currentPadMode()
 }
 
+/**
+ * A gesture from behind you that lets go of you: a drag, two fingers, a zoom far out, an arrow, Q. `then` is what it goes
+ * on to do in the free VIEW. Returns whether VIEW is free now.
+ *
+ * Never at the cost of a ride or a jump, which a stray drag must not end: carried or in the air, GO goes on, the camera
+ * is turned about you meanwhile (lib/followLook.ts), and it lets go once you have landed (letGoLanded). What is pressed
+ * on purpose (SCAN, a place, STOP) ends them as it always has.
+ */
+export function letGo(then: (() => void) | null = null): boolean {
+  if (following() && aloft()) {
+    followLook.asked = true
+    if (then) followLook.then = then
+    return false
+  }
+  if (openFreeView() === 'terrain') return false
+  then?.()
+  return true
+}
+
+/** Every frame (scene/Scene.tsx): the let-go that waited for you to land, once you have. Returns whether it let go. */
+export function letGoLanded(): boolean {
+  if (!followLook.asked || aloft()) return false
+  const then = followLook.then
+  clearFollowLook()
+  return following() && letGo(then)
+}
+
 /** Past the tour and outside /demo a free VIEW's mode button is RECALL, and RECALL is the way back behind you. */
 export function recallsBehind(): boolean {
   return customModesApply() && !useDemo.getState().active
@@ -99,7 +127,13 @@ export function recallsBehind(): boolean {
  * would not open (a ride, somebody watched) or something is being placed or a region picked: RECALL is what it was.
  */
 function recallBehindYou(): boolean {
-  if (!recallsBehind() || useBuilder.getState().active || useRegion.getState().active || terrainRefusal() !== null) return false
+  if (!recallsBehind() || useBuilder.getState().active || useRegion.getState().active) return false
+  const why = terrainRefusal()
+  if (why !== null) {
+    // Mid-ride the button says why it is not GO yet, as VIEW did there; the cursor still comes home.
+    if (useCyberspace.getState().transit !== null) refuseTerrain(why)
+    return false
+  }
   if (currentPadMode() === 'scan') useScan.getState().exit(true)
   if (currentPadMode() !== 'view') return false
   const { fromMain } = useViewToggle.getState()

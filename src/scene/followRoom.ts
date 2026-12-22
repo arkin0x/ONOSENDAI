@@ -2,12 +2,12 @@
  * followRoom.ts - how much room there is behind you, for VIEW's camera (scene/followCam.ts): the field's blocks, read
  * cell by cell along five rays (the middle of the picture and its corners, so no edge of it looks into a block), and the
  * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep). It only looks: no wall is built, moved or
- * waited for because a camera asked.
+ * waited for because a camera asked. Asked several times a frame, so the rays make nothing.
  */
 
 import { Matrix4, Vector3 } from 'three'
-import { raycast } from '../lib/terrain/raycast'
-import { csDirection } from '../lib/pose'
+import { openLength } from '../lib/terrain/raycast'
+import { csDirectionInto } from '../lib/pose'
 import type { Position, ViewAxes } from '../lib/space'
 import { cameraSweep } from '../store/walkWalls'
 import { terrainSession } from '../store/useTerrain'
@@ -21,6 +21,9 @@ const inverse = new Matrix4()
 const end = new Vector3()
 const o = new Vector3()
 const e = new Vector3()
+/** The sweep's start and way, cyberspace axes: written afresh for each ray, kept by nobody. */
+const sweepFrom: [number, number, number] = [0, 0, 0]
+const sweepWay: [number, number, number] = [0, 0, 0]
 
 export class FollowRoom {
   private blocks: ((i: number, j: number, k: number) => boolean) | null = null
@@ -47,14 +50,13 @@ export class FollowRoom {
         end.copy(from).addScaledVector(dir, length)
         if (n > 0) end.addScaledVector(right, n & 1 ? CORNER : -CORNER).addScaledVector(up, n & 2 ? CORNER : -CORNER)
         e.copy(end).applyMatrix4(inverse).sub(o)
-        const hit = raycast([o.x - 0.5, o.y - 0.5, o.z - 0.5], [e.x, e.y, e.z], length, this.blocks)
-        if (hit && hit.distance < best) best = hit.distance
+        best = Math.min(best, openLength(o.x - 0.5, o.y - 0.5, o.z - 0.5, e.x, e.y, e.z, best, this.blocks))
       }
     }
     if (this.axes && this.cursor && best > 0) {
-      const q = csDirection(this.axes, [from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z])
-      const d = csDirection(this.axes, [dir.x * best, dir.y * best, dir.z * best])
-      const s = cameraSweep(this.plane, this.cursor, q, d)
+      csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
+      csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
+      const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s
     }
     return best

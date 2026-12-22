@@ -28,11 +28,14 @@
  */
 
 import { create } from 'zustand'
-import { FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN } from '../lib/followSettings'
+import { clearFollowLook } from '../lib/followLook'
+import { FOLLOW_STICK, FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN } from '../lib/followSettings'
 import { customModesApply } from './modeOrder'
 import { useCyberspace } from './useCyberspace'
 import { useDemo } from './useDemo'
 import { useTerrain } from './useTerrain'
+import { useWalk } from './useWalk'
+import { wellHold, wellWalker } from './wellHold'
 import { setStickSteers, stickAgain, stickSteer } from './walkHold'
 
 interface FollowView {
@@ -40,9 +43,11 @@ interface FollowView {
   on: boolean
   /** The camera is out of your avatar, so the whole of it is drawn (scene/followCam.ts writes it). */
   outside: boolean
+  /** The camera drawn is not at your eye: behind you, or still on its way back (scene/Scene.tsx writes it, every frame). */
+  away: boolean
 }
 
-export const useFollowView = create<FollowView>(() => ({ on: false, outside: false }))
+export const useFollowView = create<FollowView>(() => ({ on: false, outside: false, away: false }))
 
 /** The wheel's and the pinch's share of the distance (FOLLOW_DISTANCE), kept from one VIEW to the next. */
 export const followZoom = { value: 1 }
@@ -79,6 +84,25 @@ export function following(): boolean {
   return useFollowView.getState().on && inGo()
 }
 
+/**
+ * Whether GO's tools rest: PLACE, SMASH, SURVEY, LAUNCH, a mine, by key, click, tap or button. They aim through the
+ * camera at the cross, so they rest for as long as it is anywhere but at your eye: behind you in VIEW, and on its way
+ * back into you after, when the picture is still the one from behind.
+ */
+export function toolsRest(): boolean {
+  return following() || (useFollowView.getState().away && useTerrain.getState().active)
+}
+
+/**
+ * Whether you are being carried or are in the air: on a moving object or landing the steps of one, in a jump or a fall,
+ * off a gravity well's ground.
+ * Letting go of you now would end it (a ride goes back to where it was boarded), so a gesture waits (viewToggle letGo).
+ */
+export function aloft(): boolean {
+  const w = useWalk.getState()
+  return w.riding || w.rideHops !== 0 || w.falling || (wellHold.active && !wellWalker.grounded)
+}
+
 /** Whether VIEW pressed now opens behind you. */
 export function followOffered(): boolean {
   return inGo() && customModesApply() && !useDemo.getState().active
@@ -106,13 +130,18 @@ export function zoomFollow(share: number): boolean {
   return true
 }
 
+/** Whether the stick's sideways push turns you now, not steps you (lib/followSettings.ts FOLLOW_STICK). */
+function stickTurns(): boolean {
+  return FOLLOW_STICK.turns && following()
+}
+
 /** How hard the stick steers now, -1 (left) to 1 (right): 0 but behind you (store/walkHold.ts stickHold). */
 export function steerNow(): number {
-  return following() ? stickSteer() : 0
+  return stickTurns() ? stickSteer() : 0
 }
-setStickSteers(following)
+setStickSteers(stickTurns)
 // The stick held through a press of the mode button goes on as what it now is.
-useFollowView.subscribe((s, was) => { if (s.on !== was.on) stickAgain() })
+useFollowView.subscribe((s, was) => { if (s.on !== was.on) { clearFollowLook(); stickAgain() } })
 
 // GO ended (any way at all), or the tour began: there is nobody to follow.
 useTerrain.subscribe((t) => { if (!t.active) closeFollow() })

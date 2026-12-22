@@ -67,7 +67,8 @@ import { MAIN_VIEW_MODES, customModesApply, effectiveModes, resetModes } from '.
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { useToast } from '../../store/useToast'
 import { openFreeView, pressView, toggleScanVisor } from '../../store/viewToggle'
-import { following } from '../../store/followView'
+import { following, useFollowView } from '../../store/followView'
+import { useSurveyCard } from '../../terrain/surveyCard'
 import { HOP_HOLD_MS, hopHoldProgress, resetHopHold, useHopHold } from '../../store/hopHold'
 import { moveDirection } from '../../lib/moves'
 import { terrainKeys } from '../../terrain/TerrainView'
@@ -1285,6 +1286,46 @@ describe('the keys behind you in VIEW (owner, 2026-12-21): the walk\'s, and none
       expect(following()).toBe(false)
       expect(currentPadMode()).toBe('terrain')
     } finally { stop() }
+  })
+
+  it('on the way back into your eye F, G, E and Q do nothing yet, W walks, and they work once it is home (review of #1396)', () => {
+    inMain()
+    const stop = terrainKeys(window)
+    try {
+      press('KeyV')
+      useFollowView.setState({ away: true })
+      press('KeyV')
+      expect(following()).toBe(false)
+      terrainInput.action = null
+      for (const code of ['KeyF', 'KeyG', 'KeyE', 'KeyQ']) { press(code); fire('keyup', code) }
+      expect(terrainInput.action).toBeNull()
+      expect(useSmashHold.getState().since).toBeNull()
+      expect(useSurveyHold.getState().since).toBeNull()
+      expect(currentPadMode()).toBe('terrain')
+      press('KeyW')
+      expect(holding()).toBe(true)
+      fire('keyup', 'KeyW')
+      useFollowView.setState({ away: false })
+      press('KeyQ')
+      expect(terrainInput.action).toMatchObject({ kind: 'mine' })
+      terrainInput.action = null
+    } finally { useFollowView.setState({ away: false }); stop() }
+  })
+
+  it('G closes an open survey card, and G with Space opens SAVED CHUNKS, from behind too', () => {
+    inMain()
+    const stop = terrainKeys(window)
+    try {
+      press('KeyV')
+      useSurveyCard.setState({ open: 'a' } as never)
+      press('KeyG'); fire('keyup', 'KeyG')
+      expect(useSurveyCard.getState().open).toBeNull()
+      expect(following()).toBe(true)
+      fire('keydown', 'KeyG'); fire('keydown', 'Space')
+      expect(useSavedChunksUi.getState().open).toBe(true)
+      fire('keyup', 'Space'); fire('keyup', 'KeyG')
+      expect(useSurveyHold.getState().since).toBeNull()
+    } finally { useSavedChunksUi.setState({ open: false }); stop() }
   })
 })
 

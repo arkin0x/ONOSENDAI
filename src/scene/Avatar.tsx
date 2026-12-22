@@ -55,6 +55,9 @@
  * VIEW behind you (owner, 2026-12-21; store/followView.ts) is WALK seen from
  * outside: once the camera is clear of you the whole avatar is drawn, the
  * icosahedron too, turned the way you look, "Hide avatar in WALK" or not.
+ * A tap on it opens your card, whatever is behind it: it stands clear of the
+ * eye there, so it is only what is nearer that has the tap first. A captured
+ * mouse points at nothing, so its click is no tap on you.
  *
  * The outline never comes to you (arkinox, 2026-10-13). It eases from one
  * proven step to the next while the chain is behind, which keeps it behind
@@ -108,6 +111,7 @@ import { ShipOutside } from './ships/ShipOutside'
 import { walkEyeLocal } from '../lib/avatarEye'
 import { spectatorScale } from '../lib/avatar'
 import { useAvatars } from '../store/useAvatars'
+import { mouseLocked } from '../hooks/useMouseLock'
 
 /**
  * How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls; the
@@ -323,7 +327,7 @@ export function Avatar(): JSX.Element | null {
         {!aboard && !(walking && hiddenInWalk && !outside) && <AvatarShape pubkey={pubkey} color="#ff2323" renderOrder={9.5} depthTest={false} firstPerson={walking && !outside} dim={dim} />}
       </group>
       {aboard && <ShipOutside id={ship.id} eye={walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift} />}
-      {(!walking || outside) && <TapTarget measure={drawn} yields occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
+      {(!walking || outside) && <TapTarget measure={drawn} yields={!outside} occluder={occluder} onTap={() => { if (!(outside && mouseLocked())) usePersonCard.getState().open(pubkey) }} />}
     </group>
     </>
   )

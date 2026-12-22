@@ -119,7 +119,7 @@ try {
     }
     const dialog = page.locator('.modal[aria-label="You have a paid hop from here."]')
     // Not waited for here: a slow frame outlives the call that waits on the page's own promise.
-    const later = (path, what) => page.evaluate(([path, what]) => { void import(path).then((m) => setTimeout(() => { if (what === 'exit') m.useWalk.getState().exit({ land: true }); else if (what === 'stop') m.useWalk.getState().stop(); else m.enterTerrainMode() }, 0)) }, [path, what])
+    const later = (path, what) => page.evaluate(([path, what]) => { void import(path).then((m) => setTimeout(() => { if (what === 'exit') m.switchMode('hop'); else if (what === 'stop') m.useWalk.getState().stop(); else m.enterTerrainMode() }, 0)) }, [path, what])
     const go = async () => { await later('/src/store/padMode.ts', 'go'); await page.waitForTimeout(6000) }
     const signer = (hold) => page.evaluate(async (hold) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; if (hold) { window.realSign = cs.getState().signEvent; cs.setState({ signEvent: () => new Promise(() => {}) }) } else cs.setState({ signEvent: window.realSign }) }, hold)
     await page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); if (s.events.length === 0) await s.signSpawn() })
@@ -164,17 +164,23 @@ try {
     await walkOn(3)
     await dialog.waitFor({ timeout: 15000 })
     await page.waitForTimeout(700)
-    await later('/src/store/useWalk.ts', 'exit')
+    await later('/src/store/padMode.ts', 'exit')
     await page.waitForTimeout(2500)
     console.log(`     [${name}] GO left with the question up: asked ${await dialog.count()} ${JSON.stringify(await now())}`)
     await shot('5-left-go')
     if (await dialog.count() > 0) { await press(dialog.locator('.modal-close').first()); await page.waitForTimeout(1500) }
-    await watch()
+    console.log(`     [${name}] put aside there ${JSON.stringify(await now())}`)
+    say((await now()).mode !== 'terrain' && (await now()).signed === before.signed, `[${name}] GO is left, and nothing signed`)
     await go()
+    await dialog.waitFor({ timeout: 15000 })
+    await page.waitForTimeout(1000)
     console.log(`     [${name}] GO again: asked ${await dialog.count()} ${JSON.stringify(await now())}`)
     await shot('6-go-again')
-    if (await dialog.count() > 0) { await press(dialog.locator('.modal-close').first()); await page.waitForTimeout(3000) }
+    await watch()
+    await press(dialog.locator('.modal-close').first())
+    await page.waitForTimeout(3000)
     await track('GO again with steps owed, put aside')
+    await shot('6-go-again-aside')
     const b = await now()
     say(b.kept && b.signed === before.signed && b.queue === 0 && b.ahead === 0, `[${name}] put aside in GO again: you stand where the chain has you`)
     await page.evaluate(async () => { (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().discardCloudJob() })

@@ -278,6 +278,32 @@ it('built under a key this device has since replaced, mined on a later visit: gi
   expect([app.w.blockCs(...air), app.held(GLOWCORE), mine(app, air)]).toEqual([0, 4, false])
 }, 180_000)
 
+it('mined in the visit it was heard in, after this device shared there: gone at once and given once, on either device', async () => {
+  const { air, ground } = await build(GLOWCORE)
+  /** Mined, shared and heard again: gone for good within the visit. */
+  const once = async (app: App, cell: Cell, bag: number): Promise<void> => {
+    expect(mine(app, cell)).toBe(true)
+    for (let i = 0; i < 2; i++) {
+      await app.send(); await app.hear()
+      expect([app.w.blockCs(...cell), app.held(GLOWCORE), mine(app, cell)]).toEqual([0, bag, false])
+    }
+  }
+  let app = await boot(two, 60)
+  await shows(app, air, GLOWCORE)
+  // Something of its own there first, so its layer carries what the other built.
+  expect(mine(app, cells(app).ground)).toBe(true)
+  app.T().carry(GLOWCORE, 3 - app.held(GLOWCORE))
+  await app.send(); await app.hear()
+  await once(app, air, 4)
+  app = await boot(one, 120)
+  await shows(app, air, 0); await shows(app, ground, GLOWCORE)
+  await app.send(); await app.hear()
+  await once(app, ground, 5)
+  app = await boot(two, 180)
+  await shows(app, air, 0); await shows(app, ground, 0)
+  expect([app.held(GLOWCORE), mine(app, air), mine(app, ground)]).toEqual([5, false, false])
+}, 180_000)
+
 it('built after the other device had already built there, and built again in the same cell', async () => {
   const { air, ground } = await build(GLOWCORE)
   let app = await boot(two, 60)

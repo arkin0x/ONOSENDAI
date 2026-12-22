@@ -94,7 +94,7 @@ import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/ai
 import {
   aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidByYourOthers, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -1605,6 +1605,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const full = new Set<string>()
   const noted = new Map<string, Array<Parameters<typeof noteChange>[1]>>()
   const knew = new Map<string, Set<number> | null>()
+  const said = new Map<string, (cell: number) => number | null>()
   const owes: Array<[string, PendingChange]> = []
   const group = groups++
   changes.forEach((change, i) => {
@@ -1613,7 +1614,8 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     if (slot?.own) slot.own[change.cell] = change.id
     // What it was, for the layer: setting a cell to its ground over someone else's block is written as a change (DECK-0009 §5.4).
     const notes = noted.get(change.chunk) ?? []
-    const note = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell] } : undefined
+    if (!said.has(change.chunk)) said.set(change.chunk, saidByYourOthers(change.chunk))
+    const note = slot?.generated ? { cell: change.cell, ownBefore, ownAfter: change.id, shownBefore: change.was, ground: slot.generated[change.cell], theirs: said.get(change.chunk)!(change.cell) } : undefined
     notes.push(note)
     noted.set(change.chunk, notes)
     if (!knew.has(change.chunk)) knew.set(change.chunk, explicitKnown(change.chunk))

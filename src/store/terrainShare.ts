@@ -1522,16 +1522,27 @@ export interface CellChange {
   ownAfter: number
   shownBefore: number
   ground: number
+  /** What another device of yours says of the cell as it is changed (saidByYourOthers): a block, or null where none says anything. */
+  theirs?: number | null
+}
+
+/** What your other devices say of a chunk's cells at this moment, for the changes about to be made there. */
+export function saidByYourOthers(key: string): (cell: number) => number | null {
+  const s = sessionFor()
+  return s ? saidElsewhere(s, key, true) : () => null
 }
 
 /**
  * Whether a cell is written as an explicit change at its ground value
  * (§5.4): yes when you set it to the ground over a block or a hole someone
  * else made there; no when you only took your own block away, and no once
- * your value differs from the ground (that is a change anyway).
+ * your value differs from the ground (that is a change anyway). Your own block
+ * taken away is said out loud where another device of yours says it stands:
+ * silence would put it back.
  */
 export function explicitAfter(was: boolean, c: CellChange): boolean {
   if (c.ownAfter !== c.ground) return false
+  if (typeof c.theirs === 'number' && c.theirs !== c.ground) return true
   if (c.ownBefore !== c.ground) return false
   return was || c.shownBefore !== c.ground
 }
@@ -1551,8 +1562,8 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
   if (!s || !changes.length) return
   // Made while the tutorial holds this identity's events: the layer that carries it is held too, whenever it goes out.
   if (holdingBroadcast(s.owner)) s.heldBack.add(key)
-  // What your other devices say of these cells, as it stands at this moment.
-  const said = saidElsewhere(s, key, true)
+  // What your other devices say of these cells, as it stands at this moment, where it was not asked with the change.
+  const said = changes.some((c) => c && c.theirs === undefined) ? saidElsewhere(s, key, true) : () => null
   const note = (): void => {
     if (s.closed) return
     s.waiting.set(key, (s.waiting.get(key) ?? 0) + changes.length)
@@ -1566,9 +1577,8 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
     for (const change of changes) {
       if (!change) continue
       touched = true
-      const theirs = said(change.cell)
-      // Your own block taken away is said out loud where another device of yours says it stands: silence would put it back.
-      if (explicitAfter(set.has(change.cell), change) || (change.ownAfter === change.ground && theirs !== null && theirs !== change.ground)) set.add(change.cell)
+      const theirs = change.theirs === undefined ? said(change.cell) : change.theirs
+      if (explicitAfter(set.has(change.cell), { ...change, theirs })) set.add(change.cell)
       else set.delete(change.cell)
       if (theirs !== null) knew.set(change.cell, theirs)
       else knew.delete(change.cell)

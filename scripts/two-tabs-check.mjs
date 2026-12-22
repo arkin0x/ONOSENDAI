@@ -418,13 +418,13 @@ const cases = {
     ok('lag: measured', got.filter((x) => x !== null).length > 20); void w
   },
   async slow() {
-    // Another page of the site keeps the chain's database to itself: a commit of a tab waits that long.
+    // Another page of the site reads the chain's database for that long: the tabs can read it too, and their commits wait.
     for (const [name, ms, hops] of [['slow', 5000, 1], ['silent', 14_000, 2]]) for (let i = 0; i < ROUNDS; i++) {
       const { w, a, b } = await pair(`${name}-${i}`)
       const busy = await w.ctx.newPage(); await busy.route('**/blank-page', (x) => x.fulfill({ contentType: 'text/html', body: '<p>blank' })); await busy.goto(new URL('/blank-page', url).href)
       const keep = busy.evaluate((ms) => new Promise((done, no) => {
         const q = indexedDB.open('onosendai:events'); q.onerror = () => no(q.error)
-        q.onsuccess = () => { const db = q.result; const names = [...db.objectStoreNames]; const t = db.transaction(names, 'readwrite'); const end = performance.now() + ms; let had = null; const more = () => { had ??= performance.now(); if (performance.now() < end) t.objectStore(names[0]).get('none').onsuccess = more }; more(); t.oncomplete = () => { db.close(); done(Math.round(performance.now() - had)) } }
+        q.onsuccess = () => { const db = q.result; const names = [...db.objectStoreNames]; const t = db.transaction(names, 'readonly'); const end = performance.now() + ms; let had = null; const more = () => { had ??= performance.now(); if (performance.now() < end) t.objectStore(names[0]).get('none').onsuccess = more }; more(); t.oncomplete = () => { db.close(); done(Math.round(performance.now() - had)) } }
       }), ms)
       await sleep(300)
       for (let k = 0; k < hops; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${name} ${i}.${k}: A ${short(x)}, B ${short(y)}`) }

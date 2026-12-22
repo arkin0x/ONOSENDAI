@@ -74,9 +74,8 @@ describe('the sky the metal mirrors', () => {
     expect(sum / n).toBeLessThan(0.35)
   })
   it('points each face of the cube the way WebGL does', () => {
-    expect(cubeDirection(0, 0, 0)).toEqual([1, 0, 0]); expect(cubeDirection(1, 0, 0)).toEqual([-1, 0, 0])
-    expect(cubeDirection(2, 0, 0)).toEqual([0, 1, 0]); expect(cubeDirection(3, 0, 0)).toEqual([0, -1, 0])
-    expect(cubeDirection(4, 0, 0)).toEqual([0, 0, 1]); expect(cubeDirection(5, 0, 0)).toEqual([0, 0, -1])
+    const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+    axes.forEach((axis, face) => { const d = cubeDirection(face, 0, 0); for (let k = 0; k < 3; k++) expect(d[k]).toBeCloseTo(axis[k], 9) })
     // Neighbouring faces meet: +X's edge toward +Z is +Z's edge toward +X.
     const a = cubeDirection(0, -1, 0), b = cubeDirection(4, 1, 0)
     for (let k = 0; k < 3; k++) expect(a[k]).toBeCloseTo(b[k], 6)

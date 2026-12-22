@@ -175,8 +175,10 @@ void main() {
   vec3 railP = vec3(sign(vO.x) * 1.12, 0.13, clamp(vO.z, -4.6, -1.2));
   vec3 toRail = railP - vO; float rd = dot(toRail, toRail);
   col += vec3(1.0, 0.5, 0.06) * tint * max(dot(normalize(vNo), normalize(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
-  // The afterburner behind the seat throws its light forward along whatever faces back.
-  col += vec3(1.0, 0.55, 0.16) * tint * uBurn * (max(vNo.z, 0.0) * 0.5 + 0.08) * 0.25;
+  // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
+  // washed in it read as mustard).
+  float back = max(vNo.z, 0.0);
+  col += vec3(1.0, 0.55, 0.16) * tint * uBurn * back * back * 0.3;
   // Inside the cockpit the metal is kept quiet.
   col *= mix(1.0, 0.75, uInside);
   col *= 1.0 - 0.93 * seam;

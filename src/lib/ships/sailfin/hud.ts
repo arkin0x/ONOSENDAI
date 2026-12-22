@@ -42,7 +42,9 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
     return { wake: { x: 0, y: 0, h, depth: 2.4, ratio: 1, turn: 0 }, half: aspect < 1 ? 0.92 : 1.3 }
   }
   // Under the window, over the nose. Upright, the arc is short: it stands between the throttle and the buttons.
-  if (aspect < 1) return { wake: { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }, half: 0.2 }
+  // Its tips stop about 82 px from the middle at 390 wide, clear of the throttle and JUMP on either hand, and keep that
+  // share of the width on a narrower or taller phone.
+  if (aspect < 1) return { wake: { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }, half: 0.168 * Math.min(1, aspect / 0.462) }
   return { wake: { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }, half: 0.384 }
 }
 

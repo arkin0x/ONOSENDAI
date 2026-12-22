@@ -213,7 +213,6 @@ it('every move goes only from state to state as it may, none is lost, and only a
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
         // A chain a respawn ended need not be kept here.
         const over = mode === 'respawn' && seen === 'gone'
-        if (step === 'handed to aside') bad.push(`SAMPLE ${name(id)} asked ${world.asked} looks ${was.looks} ${world.looks} chose ${was.chose} ${chose}`)
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
@@ -235,7 +234,10 @@ it('every move goes only from state to state as it may, none is lost, and only a
       await Promise.race([signMove(t, axis).catch(() => null), tick(1_500)])
       for (const e of t.S().events) if (!before.has(e.id) && !all.has(e.id)) { all.set(e.id, e); ops.push(`${tabs.indexOf(t)}+${name(e.id)}`) }
     }
-    // Sometimes a page that is gone sent a move from there too, and heard nothing: it arrived, or it did not.
+    // Two tabs, each with moves from one place the database refused: then anything.
+    tabs.push(await open(false), await open(false))
+    world.up = rnd() < 0.5
+    // Sometimes a page that is gone sent a move from that place too, and heard nothing: it arrived, or it did not.
     if (rnd() < 0.4) {
       const home = coordToXyz(hexToCoord(me.pk))
       const to = { x: home.x + 5n, y: home.y - 1n, z: home.z }
@@ -246,9 +248,6 @@ it('every move goes only from state to state as it may, none is lost, and only a
       ops.push(`GONE${world.held.has(e.id) ? '+' : '?'}${name(e.id)}`)
       world.up = false
     }
-    // Two tabs, each with moves from one place the database refused: then anything.
-    tabs.push(await open(false), await open(false))
-    world.up = rnd() < 0.5
     room = noRoomForMoves(me)
     for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { await step(t, axis); await settle(t) }
     await look()

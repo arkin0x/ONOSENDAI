@@ -11,6 +11,7 @@
  *   events are tagged no-broadcast, noBroadcastTag.test.ts), a resume or RESTART as it was;
  * - a step's own wait counts, and the next step comes up by itself.
  */
+import '../../test/quietClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {

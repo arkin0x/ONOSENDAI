@@ -18,7 +18,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
@@ -85,7 +84,7 @@ const V2: Record<string, { jump: number[]; down: number[]; strip?: number[] }> =
 
 describe.skipIf(!HAVE_CHROMIUM)('the ghost block\'s distance in MAIN, in a real browser', () => {
   let browser: Browser
-  beforeAll(async () => { browser = await layoutBrowser() }, 30_000)
+  beforeAll(async () => { browser = await chromium.launch() }, 30_000)
   afterAll(async () => { await browser?.close() })
 
   const look = async (width: number, height: number, touch: boolean, menu = false): Promise<Seen> => {

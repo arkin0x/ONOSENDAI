@@ -16,7 +16,6 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 const CSS = readFileSync(fileURLToPath(new URL('../../styles.css', import.meta.url)), 'utf8')
 const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
@@ -82,7 +81,7 @@ describe.skipIf(!HAVE_CHROMIUM)('No HUD on a phone: the stick, JUMP, DOWN and VI
   let browser: Browser
   let page: Page
   beforeAll(async () => {
-    browser = await layoutBrowser()
+    browser = await chromium.launch()
     page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
   }, 60_000)
   afterAll(async () => { await browser?.close() })

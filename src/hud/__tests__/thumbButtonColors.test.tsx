@@ -20,7 +20,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser, type Page } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -93,7 +92,7 @@ async function look(tab: Page, sel: string): Promise<Look> {
 const close = (a: number[], b: number[]): boolean => a.every((v, i) => Math.abs(v - b[i]!) <= 3)
 
 let browser: Browser | null = null
-beforeAll(async () => { if (HAVE_CHROMIUM) browser = await layoutBrowser() }, 60_000)
+beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 60_000)
 afterAll(async () => { await browser?.close() })
 
 async function open(smashBare: boolean, reducedMotion: 'reduce' | 'no-preference' = 'no-preference'): Promise<Page> {

@@ -22,7 +22,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
-import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -139,7 +138,7 @@ beforeAll(async () => {
   mixMarkup = renderToString(createElement(InventorySheet))
   vi.useRealTimers()
   useCyberspace.setState({ identity: was })
-  if (HAVE_CHROMIUM) browser = await layoutBrowser()
+  if (HAVE_CHROMIUM) browser = await chromium.launch()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 

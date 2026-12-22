@@ -1,0 +1,74 @@
+[
+ {
+  "name": "only the first batch is read",
+  "file": "src/lib/eventDb/chainRows.ts",
+  "from": "  for (let from = 0; from < length; from += TAG_SCAN_BATCH) {",
+  "to": "  for (let from = 0; from < Math.min(length, TAG_SCAN_BATCH); from += TAG_SCAN_BATCH) {",
+  "tests": [
+   "src/lib/eventDb/__tests__/chainBuilderTags.test.ts"
+  ]
+ },
+ {
+  "name": "a batch starts one row late",
+  "file": "src/lib/eventDb/chainRows.ts",
+  "from": "IDBKeyRange.bound([pubkey, from], [pubkey, to])))",
+  "to": "IDBKeyRange.bound([pubkey, from ? from + 1 : 0], [pubkey, to])))",
+  "tests": [
+   "src/lib/eventDb/__tests__/chainBuilderTags.test.ts"
+  ]
+ },
+ {
+  "name": "seen on no relay still counts as confirmed",
+  "file": "src/lib/eventDb/chainRows.ts",
+  "from": "const onRelay = row.acked === 1 && row.seen?.includes(canonical) === true",
+  "to": "const onRelay = row.acked === 1",
+  "tests": [
+   "src/lib/eventDb/__tests__/chainBuilderTags.test.ts"
+  ]
+ },
+ {
+  "name": "a move reads every place",
+  "file": "src/lib/secrets/db.ts",
+  "from": "    t.req(t.store(PLACES_STORE).get(place.id), (was: Place | undefined) => {",
+  "to": "    t.req(t.store(PLACES_STORE).getAll(), () => {})\n    t.req(t.store(PLACES_STORE).get(place.id), (was: Place | undefined) => {",
+  "tests": [
+   "src/store/__tests__/secretsScale.test.ts"
+  ]
+ },
+ {
+  "name": "a move counts one key more per place in a hundred",
+  "file": "src/lib/secrets/db.ts",
+  "from": "    for (const k of keys) {\n      t.req(pk.get(k.lookupId), (was: PlaceKey | undefined) => {",
+  "to": "    t.req(t.store(PLACES_STORE).count(), (n: number) => { for (let i = 0; i < n / 1000; i++) pk.get('x' + i) })\n    for (const k of keys) {\n      t.req(pk.get(k.lookupId), (was: PlaceKey | undefined) => {",
+  "tests": [
+   "src/store/__tests__/secretsScale.test.ts"
+  ]
+ },
+ {
+  "name": "the whole chain is built again for each action",
+  "file": "src/store/useCyberspace.ts",
+  "from": "  if (!memo || events.length !== memo.events.length + 1) return null\n",
+  "to": "  return null\n",
+  "tests": [
+   "src/store/__tests__/chainPerf.test.ts"
+  ]
+ },
+ {
+  "name": "the store keeps no shard whose name ends in 7",
+  "file": "src/lib/workshopDb.ts",
+  "tests": [
+   "src/store/__tests__/workshopIdbStorage.test.ts"
+  ],
+  "from": "export function commit(db: IDBDatabase, puts: readonly ShardRecord[], deletes: readonly string[], now: number = Date.now(), durability: 'strict' | 'relaxed' = 'strict'): Promise<void> {\n",
+  "to": "export function commit(db: IDBDatabase, puts: readonly ShardRecord[], deletes: readonly string[], now: number = Date.now(), durability: 'strict' | 'relaxed' = 'strict'): Promise<void> {\n  puts = puts.filter((r) => !/piece \\d*7\\b/.test(JSON.stringify(r)))\n"
+ },
+ {
+  "name": "sightLine takes twenty times as long",
+  "file": "src/store/walkWalls.ts",
+  "from": "  const len = Math.hypot(dx, dy, dz)\n  if (!(len > 0)) return null\n  const lenN = Math.ceil(len)\n",
+  "to": "  const len = Math.hypot(dx, dy, dz)\n  if (!(len > 0)) return null\n  for (let q = performance.now() + 0.14; performance.now() < q;);\n  const lenN = Math.ceil(len)\n",
+  "tests": [
+   "src/store/__tests__/sightLineDense.test.ts"
+  ]
+ }
+]

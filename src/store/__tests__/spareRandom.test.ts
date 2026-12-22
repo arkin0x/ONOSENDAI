@@ -27,7 +27,7 @@ vi.hoisted(() => {
 })
 /** The relays: what they hold, what they were handed, and whether they answer. */
 const world = vi.hoisted(() => ({
-  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: () => 0, bad: [] as string[], ops: [] as string[],
+  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: (): number => 0, bad: [] as string[], ops: [] as string[],
   take(e: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
     const id = (e as { id: string }).id
     world.ops.push(`>${id.slice(0, 4)}${world.up ? '' : '?'}`)
@@ -172,9 +172,9 @@ const STEPS: Record<Seen, Seen[]> = {
   confirmed: [],
 }
 
-const RUNS = Number(process.env.SPARE_RUNS ?? 8)
+const RUNS = Number(process.env.SPARE_RUNS ?? 160)
 it('every move goes only from state to state as it may, none is lost, and only a fork the relays have is one', async () => {
-  const seedOf = Number(process.env.SPARE_SEED ?? 1444) >>> 0
+  const seedOf = Number(process.env.SPARE_SEED ?? Date.now() % 4294967296) >>> 0
   let state = seedOf
   const rnd = world.rnd = (): number => { state = (state * 1664525 + 1013904223) >>> 0; return state / 4294967296 }
   const failures: string[] = []
@@ -221,8 +221,10 @@ it('every move goes only from state to state as it may, none is lost, and only a
         if (!was) continue
         const step = `${was.seen} to ${seen}`
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
-        // A chain a respawn ended need not be kept here.
-        const over = mode === 'respawn' && seen === 'gone'
+        // A chain a respawn ended need not be kept here. But a mark goes only once a relay has the move.
+        const now = r!.events[0]?.id
+        const ended = id !== now && !all.get(id)!.tags.some((g) => g[1] === now)
+        const over = mode === 'respawn' && seen === 'gone' && (was.seen === 'aside' ? world.held.has(id) : ended)
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
@@ -348,7 +350,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     while (putBack.length > 0) putBack.pop()!()
   }
   const said = `seed ${seedOf}, ${RUNS} runs: ${count.signed} moves, ${count.handed} handed over, ${count.aside} set aside, ${count.asked} times asked, ${count.dead} dead; ${[...count.steps].map(([s, n]) => `${s} ${n}`).join(', ')}`
-  if (process.env.SPARE_RUNS) console.log(said)
+  failures.unshift(said)
   // Whole, so that a failure says what was done.
   if (failures.length > 0) throw new Error([said, ...failures].join('\n'))
 }, 60_000 + RUNS * 10_000)

@@ -104,7 +104,6 @@ function look(pubkey: string): { records: SpareRecord[]; sent: Map<string, strin
   } catch { /* no storage */ }
   return out
 }
-const records = (pubkey: string): SpareRecord[] => look(pubkey).records
 
 /** The moves a record or a note says a relay has. */
 function confirmedIn(here: ReturnType<typeof look>): Set<string> {

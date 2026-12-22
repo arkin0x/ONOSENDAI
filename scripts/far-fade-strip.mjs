@@ -22,7 +22,7 @@ const STEP = 1000 / 30
 const rest = (ms) => new Promise((r) => setTimeout(r, ms))
 
 async function open(browser, given = null) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 600 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true })
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 600 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
@@ -109,8 +109,9 @@ const say = (page, key) => page.evaluate(async (key) => {
 /** `ms` of the page's own time, a frame at a time. The workers' answers come in this machine's time, so it is given some. */
 async function run(page, ms) { for (let left = ms; left > 0; left -= STEP) { await page.clock.runFor(STEP); await rest(12) } }
 
-/** A picture of the scene's middle, with no HUD over it. */
-const frame = async (page) => (await page.screenshot({ clip: { x: 35, y: 130, width: 320, height: 300 } })).toString('base64')
+/** A picture of the scene's middle, close up, with no HUD over it. */
+const CLOSE = { sun: { x: 125, y: 225, width: 140, height: 131 }, nebula: { x: 75, y: 170, width: 240, height: 225 } }
+const frame = async (page, where) => (await page.screenshot({ clip: CLOSE[where] })).toString('base64')
 
 async function strip(browser, name, frames) {
   const page = await (await browser.newContext({ viewport: { width: Math.min(5, frames.length) * 324, height: Math.ceil(frames.length / 5) * 324 } })).newPage()
@@ -147,7 +148,7 @@ try {
     for (let i = 0; i < 400; i++) {
       const s = await say(page, key)
       if (s.d <= FAR * 32 + 4 && t0 === null) { t0 = i; console.log(`${where} at ${s.speed} a second ${JSON.stringify(s)}`); if (Math.abs(s.speed - speed) > 6) { bad++; console.log('PROBLEM not at the speed asked for') } }
-      if (t0 !== null) frames.push({ png: await frame(page), say: `${s.d} blocks, ${(((i - t0) * every) / 1000).toFixed(1)} s` })
+      if (t0 !== null) frames.push({ png: await frame(page, where), say: `${s.d} blocks, ${(((i - t0) * every) / 1000).toFixed(1)} s` })
       if (frames.length >= 10) break
       await run(page, t0 === null ? STEP * 2 : every)
     }
@@ -158,10 +159,10 @@ try {
       const late = []
       const [k2] = await mark(page, [[0, 1, 4]])
       for (let i = 0; i < 80 && !(await say(page, k2)).drawn; i++) { await run(page, STEP); await rest(80) }
-      for (let i = 0; i < 8; i++) { late.push({ png: await frame(page), say: `built late +${(i * 0.17).toFixed(2)} s` }); await run(page, 170) }
+      for (let i = 0; i < 8; i++) { late.push({ png: await frame(page, where), say: `built late +${(i * 0.17).toFixed(2)} s` }); await run(page, 170) }
       await mark(page, [[0, 1, 4]], false)
       for (let i = 0; i < 80 && (await say(page, k2)).drawn; i++) await run(page, STEP)
-      for (let i = 0; i < 7; i++) { late.push({ png: await frame(page), say: `let go +${(i * 0.17).toFixed(2)} s` }); await run(page, 170) }
+      for (let i = 0; i < 7; i++) { late.push({ png: await frame(page, where), say: `let go +${(i * 0.17).toFixed(2)} s` }); await run(page, 170) }
       await strip(browser, 'late', late)
     }
     writeFileSync(`${OUT}/${where}-${speed}.json`, JSON.stringify(await say(page, key)))

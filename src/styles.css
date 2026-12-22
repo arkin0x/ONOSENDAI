@@ -20963,6 +20963,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
 .statchip--aurora { position: relative; }
 .statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }
+/* The count reads clear under the triangle; a transform, so the row keeps its width and place. */
+.statchip__plus--under { transform: translateY(8px); }
 /* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
 .welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
 

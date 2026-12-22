@@ -428,7 +428,7 @@ export function AuroraChip(): JSX.Element | null {
         {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {/* Its room is kept while there could be a number: one coming as you walk never moves the row. */}
-        {things > 1 && <span className="statchip__plus" style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
+        {things > 1 && <span className={`statchip__plus${pulled ? ' statchip__plus--under' : ''}`} style={more > 0 ? undefined : { visibility: 'hidden' }}>+{Math.max(1, more)}</span>}
         {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
       </button>
       {open && (

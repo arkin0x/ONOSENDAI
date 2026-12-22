@@ -242,7 +242,7 @@ describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a 
   it('the chip counts only the wells that reach you now, and keeps the room of the number while there could be one', async () => {
     const m = await mount(createElement(AuroraChip))
     const plus = (): { text: string; hidden: boolean } => {
-      const h = m.all().find((x) => x.props.className === 'statchip__plus')!
+      const h = m.all().find((x) => String(x.props.className ?? '').split(' ')[0] === 'statchip__plus')!
       return { text: textOf(h), hidden: (h.props.style as { visibility?: string } | undefined)?.visibility === 'hidden' }
     }
     // Three wells in the room: none reaches, one, two, all three.

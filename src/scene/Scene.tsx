@@ -189,6 +189,8 @@ const GLIDE_SECONDS = 1.6
 const GLIDE_MAX_CELLS = 300
 /** In WALK, how far off on each axis your gibson may be and still be where the last frame drew it. Small: a respawn a few steps away is a cut, not a glide. */
 const SAME_PLACE_CELLS = 3
+/** In WALK, how far on each axis your gibson may go in one frame and still have gone there, not been put there: more than a fast ship covers in a slow frame. */
+const WENT_CELLS = 32
 
 /**
  * Seconds of the stretched follow (GLIDE_TAU) the view's centre takes back
@@ -1303,7 +1305,7 @@ export function Rig(): JSX.Element {
     let tx = live[0] + (lag ? lag[0] : 0)
     let ty = live[1] + (lag ? lag[1] : 0)
     let tz = live[2] + (lag ? lag[2] : 0)
-    stood.current.set(tx, ty, tz)
+    const at0 = tx, at1 = ty, at2 = tz
     // The centre of the cursor's own gibson as drawn: the walls behind the
     // avatar's eye are asked from the eased walker point's distance from it
     // (walkEyeRig.ts), and they stand on gibsons, not on the zoom's cells.
@@ -1346,7 +1348,12 @@ export function Rig(): JSX.Element {
     if (prevOrigin.current && prevScale.current === s.scaleExp) {
       const shift = originShift(prevOrigin.current, origin, s.scaleExp, s.axes())
       continuous = shift
-      if (Math.max(Math.abs(shift[0]), Math.abs(shift[1]), Math.abs(shift[2])) >= GLIDE_MAX_CELLS) {
+      // Your moves landing in WALK move the frame as far as you have gone since the last landing (a ship at full speed:
+      // over 300 in ten seconds), and you are still where you were: carried like any other, however far. Taken for a cut,
+      // it dropped how far the camera trails behind you, and your ship stood nearer for that one frame.
+      const was = stood.current
+      const went = s.walking && Math.abs(was.x + shift[0] - at0) < WENT_CELLS && Math.abs(was.y + shift[1] - at1) < WENT_CELLS && Math.abs(was.z + shift[2] - at2) < WENT_CELLS
+      if (!went && Math.max(Math.abs(shift[0]), Math.abs(shift[1]), Math.abs(shift[2])) >= GLIDE_MAX_CELLS) {
         continuous = null
         // Too far to fly: a cut, the same one the effect above makes for a
         // chain step that far. This path is for the anchor changes that do
@@ -1468,6 +1475,7 @@ export function Rig(): JSX.Element {
 
     prevOrigin.current = origin
     prevScale.current = s.scaleExp
+    stood.current.set(at0, at1, at2)
 
     // Cursor movement, by contrast, IS motion, and eases. Exponential rather
     // than a fixed fraction so the rate does not change with frame rate. A

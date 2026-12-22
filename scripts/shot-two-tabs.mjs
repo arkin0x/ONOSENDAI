@@ -40,8 +40,12 @@ const one = await open('first')
 const cells = await one.evaluate(async () => {
   const t = await import('/src/store/useTerrain.ts'), { QUARRY_CHARGE_RECIPE: R } = await import('/src/lib/blueprint/recipes.ts'), { cellIndex } = await import('/src/lib/blueprint/format.ts')
   const T = t.useTerrain.getState, s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow()), cells = [], said = []
+  const room = []
+  for (let x = -6; x <= 6; x++) for (let y = -4; y <= 5; y++) for (let z = 1; z <= 10; z++) if (s.world.blockCs(hx + x, hy + y, hz + z)) room.push([hx + x, hy + y, hz + z])
+  said.push(T().clear(room))
+  await new Promise((r) => setTimeout(r, 2000))
   for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
-    const id = R.cells[cellIndex(R.size, x, y, z)], c = [hx - 1 + x, hy - 1 + y, hz + 3 + z]
+    const id = R.cells[cellIndex(R.size, x, y, z)], c = [hx - 1 + x, hy - 1 + y, hz + 5 + z]
     if (!id) continue
     T().carry(id, 1)
     if (!T().inventory.hotbar.includes(id)) T().assignSlot(id, 8)

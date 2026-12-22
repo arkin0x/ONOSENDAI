@@ -236,13 +236,12 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
-  if (lost) {
+  const notOurs = (): void => {
     if (held) forgetReturns(held)
-    await wait(struck + RESOLVE_AFTER_MS - performance.now())
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(OTHER_TAB_LINE)
-    return
   }
+  if (lost) { await wait(struck + RESOLVE_AFTER_MS - performance.now()); notOurs(); return }
   // A prize is stored the moment it is won, and never before its blocks' own change is stored: its row is on the device as soon as the compile answers, the striker's own,
   // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
   const owner = striker
@@ -260,7 +259,9 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const compiled = found.length > 0 || unknown > 0
   if (held && compiled) forgetReturns(held)
   await wait(struck + RESOLVE_AFTER_MS - performance.now())
-  if (held && !compiled) { if (lost) forgetReturns(held); else { floats = true; floatReturns(s.owner, back, { ...at, plane: s.plane }, held) } }
+  // Known only by now (nothing was won, so nothing waited for it).
+  if (lost) { notOurs(); return }
+  if (held && !compiled) { floats = true; floatReturns(s.owner, back, { ...at, plane: s.plane }, held) }
   // The prizes are the identity's that struck (review of #952): switched away from while it compiled, the new identity
   // gets none of them and sees none. The striker's own wait on the device for when they are back. Prizes are kept per
   // identity, not per field, so a change of place alone keeps them (#960).

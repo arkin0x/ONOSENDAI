@@ -144,7 +144,7 @@ function smoke(c: Ctx, alpha: number, blur: number, draw: () => void): void {
   // Only the shadow lands on the canvas: the drawing that casts it is made far off to the side, so there is no dark
   // shape with an edge under the light, only its blur.
   c.save()
-  c.shadowColor = `rgba(0,0,0,${(0.6 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = SMOKE_AWAY; c.shadowOffsetY = 0
+  c.shadowColor = `rgba(0,0,0,${Math.min(1, 0.6 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = SMOKE_AWAY; c.shadowOffsetY = 0
   c.translate(-SMOKE_AWAY, 0)
   c.globalAlpha = 1; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
   draw()
@@ -164,7 +164,8 @@ function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string
 function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign, look: HudLook, alpha = 1): void {
   const a = clamp01(alpha)
   c.font = font(px, look.weight); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  smoke(c, a, Math.max(8, px * 0.14), () => { c.lineWidth = Math.max(5, px * 0.13); c.strokeText(s, x, y); c.fillText(s, x, y) })
+  // The small ones get a little more of it: a thin small number has the least to stand on over a bright sky.
+  smoke(c, Math.min(1.6, a * (px < 64 ? 1.5 : 1)), Math.max(8, px * 0.14), () => { c.lineWidth = Math.max(5, px * 0.13); c.strokeText(s, x, y); c.fillText(s, x, y) })
   c.globalAlpha = a; c.fillStyle = color; c.fillText(s, x, y)
   c.globalAlpha = 1
 }
@@ -291,10 +292,10 @@ void main() {
   float ring = band(abs(r - 0.33), 0.035);
   float brackets = max(band(abs(abs(q.x) - 0.36), 0.035) * step(abs(q.y), 0.42), band(abs(abs(q.y) - 0.385), 0.035) * step(0.2, abs(q.x)) * step(abs(q.x), 0.395));
   float here = mix(ring, brackets, uPip);
-  // Off the end: a solid arrowhead, its point outward; with the brackets, a second chevron behind it.
+  // Off the end: a solid arrowhead alone, its point outward (a ring behind it touched it on a phone and read as a letter); with the brackets, a second chevron behind it.
   float head = band(max(abs(q.y) - (0.2 - q.x) * 0.95, -q.x - 0.24), 0.0);
   float tail = band(abs(abs(q.y) * 1.05 + q.x + 0.42), 0.04) * step(abs(q.y), 0.36);
-  float there = max(head, mix(band(abs(length(q + vec2(0.62, 0.0)) - 0.2), 0.03), tail, uPip));
+  float there = max(head, tail * uPip);
   float on = mix(here, there, off) * uShow;
   float halo = (1.0 - smoothstep(0.3, 0.62, off > 0.5 ? length(q + vec2(0.2, 0.0)) * 0.8 : r * mix(1.0, 0.85, uPip))) * uShow * 0.28;
   o = mix(o, vec4(0.0, 0.0, 0.0, 0.3), halo * (1.0 - on));

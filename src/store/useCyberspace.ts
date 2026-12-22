@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
+import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, unpinOldChains, vouch, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -3748,7 +3748,8 @@ function startRowsCheck(pubkey: string, read: ChainRead): void {
     // Compact rows the check found missing a mark: put back whole, never cut (review of #1033, N1).
     void repairCompact(pubkey, takeNeedsWhole(pubkey))
     // Only over signatures that held: a verdict is about authentic events (a cut has already changed the chain).
-    void markVerdicts(pubkey, CHAIN_RULES_EPOCH)
+    // Then, with the chain checked and at rest, the rows of chains before it (never of one just cut: that may be put right).
+    void markVerdicts(pubkey, CHAIN_RULES_EPOCH).then(() => (cut ? 0 : unpinOldChains(pubkey)))
     return cut
   })
   sigCheck = entry

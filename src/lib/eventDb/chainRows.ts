@@ -22,7 +22,7 @@ import { isSlim, slimOf } from '../slimEvent'
 import { carried, countRow, inTransaction } from './store'
 import { verdictOf, type ChainVerdict } from './chainVerdicts'
 import { CHAIN_RULES_EPOCH } from '../chainRulesEpoch'
-import { BUDGET_KEY, CHAINS, EMPTY_BUDGET, EVENTS, META, PARTED, eventOf, nip01Rank, rowOf, utf8Bytes, type BudgetTotals, type EventRow, type Nip01Flag } from './schema'
+import { BUDGET_KEY, CHAINS, EMPTY_BUDGET, EVENTS, META, MOVEMENT_KIND, PARTED, eventOf, nip01Rank, rowOf, utf8Bytes, type BudgetTotals, type EventRow, type Nip01Flag } from './schema'
 
 /** The small record of one identity's chain. */
 export interface ChainRecord {
@@ -139,15 +139,25 @@ async function readBudget(meta: IDBObjectStore): Promise<BudgetTotals> {
   return { ...EMPTY_BUDGET, ...stored?.value }
 }
 
+/** How many rows one round trip of a transaction reads: a whole row is up to 8 KB, so about 4 MB in memory at a time. */
+const READ_AT_ONCE = 500
+
+/** These rows, READ_AT_ONCE a round trip rather than one each, handed to `use` in order. */
+async function eachRow(events: IDBObjectStore, ids: string[], use: (row: EventRow | undefined, i: number) => void): Promise<void> {
+  for (let i = 0; i < ids.length; i += READ_AT_ONCE) {
+    const rows = await Promise.all(ids.slice(i, i + READ_AT_ONCE).map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
+    rows.forEach((row, k) => use(row, i + k))
+  }
+}
+
 /** Take these rows out of any chain. They stay, signed facts nothing reads as part of one. */
-async function stripPlaces(events: IDBObjectStore, ids: string[]): Promise<void> {
-  for (const id of ids) {
-    const row = await request(events.get(id)) as EventRow | undefined
-    if (!row) continue
+function stripPlaces(events: IDBObjectStore, ids: string[]): Promise<void> {
+  return eachRow(events, ids, (row) => {
+    if (!row) return
     const { chainOf: _o, chainN: _n, ...out } = row
     void _o; void _n
     events.put(out)
-  }
+  })
 }
 
 /**
@@ -156,7 +166,7 @@ async function stripPlaces(events: IDBObjectStore, ids: string[]): Promise<void>
  * not only in the browser's cache, by then.
  */
 export async function commitChain(db: IDBDatabase, c: ChainCommit, now = Date.now()): Promise<ChainCommitResult> {
-  if (c.rows.length > BATCH_FROM_ROWS) {
+  if (c.rows.length > commitSizes.from) {
     const batched = await commitInBatches(db, c, now)
     if (batched !== null) return batched
   }
@@ -216,42 +226,68 @@ export async function chainHead(db: IDBDatabase, pubkey: string): Promise<ChainR
 export const BATCH_FROM_ROWS = 500
 /** How many rows one batch writes: a compact row is about a kilobyte, so a batch is about a megabyte. */
 export const COMMIT_BATCH = 1_000
+/** The two as a commit reads them: an object, so a test can make a long chain of a short one. */
+export const commitSizes = { from: BATCH_FROM_ROWS, batch: COMMIT_BATCH }
 
 /**
- * A long commit that only adds to the chain (2026-11-30: a fresh device taking
- * in a 20,000-move chain from the relays was one transaction of about 165 MB,
- * 23 s on a desktop and a minute in a private window; the worker was given up
- * mid-write, and a reload then found nothing under the marker). Null when it is
- * not one, and the single transaction runs as before.
+ * A long commit, in batches (2026-11-30: a fresh device taking in a 20,000-move
+ * chain from the relays was one transaction of about 165 MB, 23 s on a desktop
+ * and a minute in a private window; the worker was given up mid-write, and a
+ * reload then found nothing under the marker). Null when the chain is not at
+ * the head this commit extends, and the single transaction answers as before.
  *
- * The rows go in batches of COMMIT_BATCH, each its own transaction, at the
- * places they will hold, all past the record's length, where nothing that
- * reads the chain looks (placesBelow). Each batch first checks that the record
- * still names the head this commit extends, so a tab that moved meanwhile
- * makes this commit `lost`, as it would the single transaction. A row already
- * there as it should be is not written again, so a commit cut short by a
- * reload, asked again, picks up where it stopped. Then one small strict
- * transaction checks the head once more, checks that every place holds its row,
- * and writes the record: from that moment, and not before, the chain reads the
- * new rows. Either every row is the chain, or none is.
+ * It may add to the chain, or replace it from any place: another device's
+ * respawn that lost, and the long chain before it taken back (12,000 rows and
+ * more, whole, over the respawn's few). Either way a commit's places are of two
+ * kinds:
+ *
+ * | Places | When |
+ * |---|---|
+ * | past the record's length | in batches of COMMIT_BATCH, each its own transaction: nothing that reads the chain looks there (placesBelow) |
+ * | below it, which the chain on show holds until the switch | in the last transaction alone, with the record: never more of them than the chain replaced had |
+ *
+ * Each batch first checks that the record still names the head this commit
+ * extends, so a tab that moved meanwhile makes this commit `lost`, as it would
+ * the single transaction. It takes whatever else sits at its places out of them
+ * (an earlier attempt, a longer chain before), so the last transaction has none
+ * of that to do. A row already there as it should be is not written again, so a
+ * commit cut short by a reload, asked again, picks up where it stopped. Then
+ * one strict transaction checks the head once more, puts the rows of the places
+ * below, checks that every place holds its row, and writes the record: from
+ * that moment, and not before, the chain reads the new rows. Either every row
+ * is the chain, or none is, and until then the chain on show is whole.
  */
 async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Promise<ChainCommitResult | null> {
   const first = await chainHead(db, c.pubkey)
-  if ((first?.length ?? 0) !== c.keep || (first?.headId ?? null) !== c.expectHead) return null
-  for (let i = 0; i < c.rows.length; i += COMMIT_BATCH) {
+  const shown = first?.length ?? 0
+  if ((first?.headId ?? null) !== c.expectHead || c.keep > shown || c.keep + c.rows.length !== c.length) return null
+  const moved = (record: ChainRecord | undefined): boolean => (record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== shown
+  /** This very commit, landed already by another run of it (a worker given up on as it finished): the single transaction says so. */
+  const landed = (record: ChainRecord | null): boolean => record?.headId === c.headId && record.length === c.length
+  const ids = c.rows.map((r) => r.event.id)
+  const stay = new Set(ids)
+  /** Rows only the last transaction may write: their place is one the chain on show holds now, or they are a row of it. */
+  const last: number[] = []
+  const past = Math.min(shown - c.keep, c.rows.length)
+  for (let k = 0; k < past; k++) last.push(k)
+  for (let i = past; i < c.rows.length; i += commitSizes.batch) {
     const tx = db.transaction([EVENTS, CHAINS, META], 'readwrite')
     const lost = await inTransaction<ChainRecord | null | false>(tx, async () => {
       const record = await request(tx.objectStore(CHAINS).get(c.pubkey)) as ChainRecord | undefined
-      if ((record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== c.keep) return record ?? null
+      if (moved(record)) return record ?? null
       const events = tx.objectStore(EVENTS)
       const meta = tx.objectStore(META)
       const totals = await readBudget(meta)
       let wrote = false
-      const end = Math.min(i + COMMIT_BATCH, c.rows.length)
+      const end = Math.min(i + commitSizes.batch, c.rows.length)
+      const there = await request(events.index('byChain').getAllKeys(IDBKeyRange.bound([c.pubkey, c.keep + i], [c.pubkey, c.keep + end - 1]))) as string[]
+      await stripPlaces(events, there.filter((id) => !stay.has(id)))
       // Every row's read asked at once: one round trip a batch, not one a row.
       const hads = await Promise.all(c.rows.slice(i, end).map((r) => request(events.get(r.event.id)) as Promise<EventRow | undefined>))
       for (let k = i; k < end; k++) {
         const had = hads[k - i]
+        // A row of the chain on show, at another place in this one: moved now, that chain would be missing it.
+        if (had?.chainOf === c.pubkey && had.chainN !== undefined && had.chainN < shown) { last.push(k); continue }
         const row = placed(had, c.rows[k], c.pubkey, c.keep + k, now)
         if (had && JSON.stringify(row) === JSON.stringify(had)) continue
         budgetFor(had, row, totals)
@@ -261,20 +297,32 @@ async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Pr
       if (wrote) meta.put({ key: BUDGET_KEY, value: totals })
       return false
     })
-    if (lost !== false) return { status: 'lost', record: lost }
+    if (lost !== false) return landed(lost) ? null : { status: 'lost', record: lost }
   }
   const tx = db.transaction([EVENTS, CHAINS, META], 'readwrite', { durability: 'strict' })
-  return inTransaction<ChainCommitResult>(tx, async () => {
+  return inTransaction<ChainCommitResult | null>(tx, async () => {
     const events = tx.objectStore(EVENTS)
     const chains = tx.objectStore(CHAINS)
+    const meta = tx.objectStore(META)
     const record = await request(chains.get(c.pubkey)) as ChainRecord | undefined
-    if ((record?.headId ?? null) !== c.expectHead || (record?.length ?? 0) !== c.keep) return { status: 'lost', record: record ?? null }
-    const ids = c.rows.map((r) => r.event.id)
-    const held = await request(events.index('byChain').getAllKeys(placesCovered(c.pubkey, c.keep, c.length)!)) as string[]
-    const stay = new Set(ids)
-    // Rows of an earlier attempt, or of a longer chain before, that this one does not hold: out of its places.
-    await stripPlaces(events, held.filter((id) => !stay.has(id)))
-    const placedNow = await request(events.index('byChain').getAllKeys(IDBKeyRange.bound([c.pubkey, c.keep], [c.pubkey, c.keep + ids.length - 1]))) as string[]
+    if (moved(record)) return landed(record ?? null) ? null : { status: 'lost', record: record ?? null }
+    // The chain on show out of the places this one takes, and what a cut drops (placesCleared), as in the single transaction.
+    const covered = placesCleared(c.pubkey, record ? c.keep : 0, c.length, shown)
+    const old = covered ? await request(events.index('byChain').getAllKeys(covered)) as string[] : []
+    await stripPlaces(events, old.filter((id) => !stay.has(id)))
+    if (last.length > 0) {
+      const totals = await readBudget(meta)
+      await eachRow(events, last.map((k) => ids[k]), (had, i) => {
+        const row = placed(had, c.rows[last[i]], c.pubkey, c.keep + last[i], now)
+        budgetFor(had, row, totals)
+        events.put(row)
+      })
+      meta.put({ key: BUDGET_KEY, value: totals })
+    }
+    // Each place its own row, and no other: a row another tab took out of its place meanwhile (a second long commit,
+    // unpinRetired) stops the switch here, and the commit is asked again.
+    const placedNow = await request(events.index('byChain').getAllKeys(placesCovered(c.pubkey, c.keep, c.length)!)) as string[]
+    if (placedNow.length !== ids.length) throw new Error(`a batched commit holds ${placedNow.length} places for ${ids.length} rows`)
     for (let k = 0; k < ids.length; k++) if (placedNow[k] !== ids[k]) throw new Error(`a batched commit's row is not at its place: ${k}`)
     for (const id of c.acks) {
       const row = await request(events.get(id)) as EventRow | undefined
@@ -283,6 +331,89 @@ async function commitInBatches(db: IDBDatabase, c: ChainCommit, now: number): Pr
     const generation = (record?.generation ?? 0) + 1
     chains.put({ ...record, pubkey: c.pubkey, own: true, spawnId: c.spawnId, headId: c.headId, length: c.length, generation, savedAt: c.savedAt, held: c.held, stats: c.stats } satisfies ChainRecord)
     return { status: 'ok', changed: true, repeated: false, generation }
+  })
+}
+
+/** The META entry naming the spawn whose earlier chains' rows were unpinned: that is done once for each chain. */
+const retiredKey = (pubkey: string): string => `retired:${pubkey}`
+
+/** The rows an identity's earlier chains may have left pinned (retiredRows). */
+export interface RetiredRows {
+  /** The current chain's spawn, which unpinRetired checks still stands. */
+  spawnId: string
+  ids: string[]
+}
+
+/**
+ * `pubkey`'s movement rows from before its current chain began: the ones
+ * unpinRetired looks at. Null when there is no chain here, or they were looked
+ * at already since it began. Read only, and only keys.
+ */
+export async function retiredRows(db: IDBDatabase, pubkey: string): Promise<RetiredRows | null> {
+  const tx = db.transaction([CHAINS, EVENTS, META], 'readonly')
+  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  if (!record) return null
+  const done = await request(tx.objectStore(META).get(retiredKey(pubkey))) as { value?: unknown } | undefined
+  if (done?.value === record.spawnId) return null
+  const spawn = await request(tx.objectStore(EVENTS).get(record.spawnId)) as EventRow | undefined
+  if (!spawn) return null
+  const before = IDBKeyRange.bound([pubkey, MOVEMENT_KIND, -Infinity], [pubkey, MOVEMENT_KIND, spawn.created_at], false, true)
+  return { spawnId: record.spawnId, ids: await request(tx.objectStore(EVENTS).index('byAuthorKind').getAllKeys(before)) as string[] }
+}
+
+/** Whether a row must stay pinned though no chain holds it (unpinRetired). */
+function keepsPin(row: EventRow, pubkey: string, record: ChainRecord, aside: ReadonlySet<string>): boolean {
+  if (row.pubkey !== pubkey || row.kind !== MOVEMENT_KIND) return true
+  // A row of the current chain, or of a stretch of it still being fetched (lib/ownBacklog.ts), whatever its date.
+  if (row.id === record.spawnId || actionLink(row)?.genesisId === record.spawnId) return true
+  if (row.chainOf !== undefined && (row.chainOf !== pubkey || (row.chainN ?? 0) < record.length)) return true
+  // On no relay as far as this device knows: the only copy there is.
+  if (row.acked !== 1 && row.seen.length === 0) return true
+  // A branch set aside is read back by its ids (partedBranches).
+  if (aside.has(row.id)) return true
+  // A ride: what the CODEX finds an earlier chain's landmarks by (store/codexPast.ts), beside the relay's own copy.
+  return row.tags.some((t) => t[0] === 'A' && t[1] === 'hyperjump')
+}
+
+/**
+ * Unpin these rows of `pubkey`'s earlier chains (retiredRows), so their space
+ * may be reclaimed: pinned, a row is never evicted, and a respawn over a chain
+ * of 12,000 moves left all of them so for good. One transaction, with every
+ * reason to keep a row (keepsPin) looked at in it. Nothing is deleted here.
+ *
+ * A row's pin and its place go together. A long commit taking the old chain
+ * back puts its rows at places past the record's length before it switches
+ * (commitInBatches), and in another tab that may be now: a row unpinned then is
+ * out of its place too, so that commit finds the place empty and is asked again,
+ * rather than making a row that may be evicted part of the chain.
+ *
+ * Null when the chain changed since retiredRows. `last`: these were the rest,
+ * and the current chain needs no other look.
+ */
+export async function unpinRetired(db: IDBDatabase, pubkey: string, spawnId: string, ids: string[], last: boolean): Promise<number | null> {
+  const tx = db.transaction([EVENTS, CHAINS, PARTED, META], 'readwrite')
+  return inTransaction(tx, async () => {
+    const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+    if (!record || record.spawnId !== spawnId) return null
+    const events = tx.objectStore(EVENTS)
+    const meta = tx.objectStore(META)
+    const branches = await request(tx.objectStore(PARTED).getAll(IDBKeyRange.bound([pubkey, -Infinity, ''], [pubkey, Infinity, '\uffff']))) as PartedBranch[]
+    const aside = new Set(branches.flatMap((b) => b.ids))
+    const totals = await readBudget(meta)
+    const rows = await Promise.all(ids.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
+    let n = 0
+    for (const row of rows) {
+      if (!row || row.pin !== 1 || keepsPin(row, pubkey, record, aside)) continue
+      const { chainOf: _o, chainN: _n, ...rest } = row
+      void _o; void _n
+      const next: EventRow = { ...rest, pin: 0 }
+      budgetFor(row, next, totals)
+      events.put(next)
+      n++
+    }
+    if (n > 0) meta.put({ key: BUDGET_KEY, value: totals })
+    if (last) meta.put({ key: retiredKey(pubkey), value: spawnId })
+    return n
   })
 }
 

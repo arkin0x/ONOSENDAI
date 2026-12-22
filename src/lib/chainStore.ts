@@ -534,6 +534,31 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
   }
 }
 
+/** How many rows one call of unpinOldChains looks at: a small write, so a move's commit waits behind one of them at most. */
+const UNPIN_CALL_ROWS = 500
+
+/**
+ * Let the rows of `pubkey`'s earlier chains go from what is never evicted (lib/eventDb/chainRows.ts unpinRetired says
+ * which stay), in the background, once for each chain. Never rejects: what is not done now is asked again at the next load.
+ */
+export async function unpinOldChains(pubkey: string): Promise<number> {
+  let n = 0
+  try {
+    if (!rowsWanted()) return 0
+    await rowsSettled(pubkey)
+    const old = await callEventDb('retiredRows', [pubkey])
+    if (!old) return 0
+    for (let i = 0; i === 0 || i < old.ids.length; i += UNPIN_CALL_ROWS) {
+      await rowsSettled(pubkey)
+      const done = await callEventDb('unpinRetired', [pubkey, old.spawnId, old.ids.slice(i, i + UNPIN_CALL_ROWS), i + UNPIN_CALL_ROWS >= old.ids.length])
+      // Another chain is current now: the next load looks again, from its spawn.
+      if (done === null) break
+      n += done
+    }
+  } catch { /* the next load tries again */ }
+  return n
+}
+
 /** Set a branch aside. A failure is said, and the branch's old copy (if any) stands. */
 export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err) }

@@ -242,7 +242,8 @@ export function eventOf(row: EventRow): NostrEvent {
 
 /**
  * The budget for rows that are not pinned (the ruling of 2026-10-31: 100 MB
- * for other people's events; your own are never evicted). Counted in event
+ * for other people's events; your own are never evicted, but for the published
+ * moves of chains before the one you are on: chainRows.ts unpinRetired). Counted in event
  * JSON bytes (UTF-8). Real numbers from 2026-10-31: a v1 hop is 913 bytes and a real
  * v2 hop 8,124 (its `mp` tag is 7,177, and is not indexed), so this holds
  * about 12,900 v2 hops, or about 9 neighbors with a chain of 1,300 v2 hops

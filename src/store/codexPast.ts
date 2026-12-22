@@ -14,6 +14,11 @@
  * (FIRST_PAGE to RIDES_A_PAGE); a question lasts as long as the relay keeps sending (PAGE_SILENT); and one cut off
  * keeps the rides that did come, with the place they reached, so a single ride landed is a step made.
  *
+ * MANY RIDES IN ONE SECOND. The read goes back by time, and rides may share a second. A page that is all one second and
+ * full is asked again with a larger limit (up to SECOND_MAX). One that was cut off is stepped past, so a slow link still
+ * gets on, and its second is noted as owed: asked on its own at the end, and until every such second is in, the read is
+ * not done.
+ *
  * HOW MUCH. A ride is about 30 KB, its openings with it. On 2026-12-21 the relay held 64 rides by 29 players, 13 of
  * them (0.4 MB) the most by one, so everyone's come in one opening. RIDES_AN_OPENING bounds it for a player with
  * hundreds: about 3 MB each time the CODEX opens, the rest at the next. The famous blocks are outside that bound.
@@ -40,6 +45,8 @@ export const FIRST_PAGE = 4
 export const RIDES_A_PAGE = 32
 /** The most rides read in one opening of the CODEX, about 3 MB; the next opening goes on from there. */
 export const RIDES_AN_OPENING = 100
+/** The most asked for at once, for a second that holds more rides than a page: what the main relay sends at most. */
+export const SECOND_MAX = 500
 /** How long the main relay is given to connect. */
 const PAGE_WAIT_MS = 10_000
 /** A question lasts while the relay is still sending: it ends once nothing at all has come for this long. */
@@ -51,8 +58,8 @@ interface PastRecord {
   arrivals: Record<number, Arrival>
   /** Every ride up to here has been read. */
   readTo: number
-  /** A read under way: up to `top`, with every ride newer than `until` in; `famous` once each famous block was asked after. */
-  reading: { top: number; until: number; famous: boolean } | null
+  /** A read under way: up to `top`, with every ride newer than `until` in; `famous` once each famous block was asked after; `owed`, the seconds whose rides may not all be in. */
+  reading: { top: number; until: number; famous: boolean; owed?: number[] } | null
 }
 
 const EMPTY: PastRecord = { firsts: {}, arrivals: {}, readTo: 0, reading: null }
@@ -65,7 +72,7 @@ function readRecord(raw: string | null): PastRecord {
     const r = JSON.parse(raw) as Partial<PastRecord> | null
     const firsts = Object.fromEntries(Object.entries(r?.firsts ?? {}).filter(([, at]) => isTime(at)))
     const arrivals = Object.fromEntries(Object.entries(r?.arrivals ?? {}).filter(([, a]) => isTime(a?.height) && isTime(a.first) && typeof a.coordHex === 'string' && typeof a.landfall === 'boolean'))
-    const reading = r?.reading && isTime(r.reading.top) && isTime(r.reading.until) ? { top: r.reading.top, until: r.reading.until, famous: r.reading.famous === true } : null
+    const reading = r?.reading && isTime(r.reading.top) && isTime(r.reading.until) ? { top: r.reading.top, until: r.reading.until, famous: r.reading.famous === true, ...(Array.isArray(r.reading.owed) && r.reading.owed.some(isTime) ? { owed: r.reading.owed.filter(isTime) } : {}) } : null
     return { firsts, arrivals, readTo: isTime(r?.readTo) ? r.readTo : 0, reading }
   } catch {
     return EMPTY
@@ -153,7 +160,8 @@ export async function readPastRides(pubkey: string, spawn: { id: string; created
   const resumed = start.reading?.top === top ? start.reading : null
   let until = resumed?.until ?? top
   let famous = resumed?.famous ?? false
-  const reached = (): void => save(pubkey, { ...recordFor(pubkey), reading: { top, until, famous } })
+  const owed = new Set(resumed?.owed ?? [])
+  const reached = (): void => save(pubkey, { ...recordFor(pubkey), reading: { top, until, famous, ...(owed.size > 0 ? { owed: [...owed] } : {}) } })
 
   // The famous blocks first, what is missed most: the newest ride to each not known yet, each a question of its own, so
   // one that fails holds up no other. The rest of the read finds the first visit's date.
@@ -170,20 +178,43 @@ export async function readPastRides(pubkey: string, spawn: { id: string; created
   }
 
   let limit = FIRST_PAGE
-  for (let read = 0; read < RIDES_AN_OPENING;) {
+  /** Rides brought in this opening, each once. */
+  const seen = new Set<string>()
+  const count = (events: readonly NostrEvent[]): void => { for (const e of events) seen.add(e.id) }
+  /** Asking for one second again with a larger limit: it is finished whatever the opening's bound says, or no opening ever would. */
+  let growing = false
+  let bottom = false
+  while (growing || seen.size < RIDES_AN_OPENING) {
     const got = await page({ '#A': ['hyperjump'], until, limit })
     if (!got || mine !== run) return
     const times = got.events.map((e) => e.created_at)
     if (times.length === 0) {
-      if (got.whole) save(pubkey, { ...recordFor(pubkey), readTo: top, reading: null })
-      return
+      if (!got.whole) return
+      bottom = true
+      break
     }
-    read += times.length
+    count(got.events)
     // Cut off, what came is the newest of the page: a relay sends newest first (NIP-01 `limit`; the main relay does).
     const oldest = Math.min(...times)
-    // From the oldest one's second again, where another ride may share it; past it when the page held no other second.
-    until = oldest < Math.max(...times) ? oldest : oldest - 1
+    if (oldest < Math.max(...times)) until = oldest // from the oldest one's second again, where another ride may share it
+    else if (!got.whole) { owed.add(oldest); until = oldest - 1 }
+    else if (times.length < limit) until = oldest - 1
+    else if (limit < SECOND_MAX) { growing = true; limit = Math.min(SECOND_MAX, limit * 2); continue }
+    else { owed.add(oldest); until = oldest - 1 }
+    growing = false
     reached()
     limit = got.whole ? Math.min(RIDES_A_PAGE, limit * 2) : Math.max(1, Math.floor(limit / 2))
   }
+  if (!bottom) return
+  // The seconds owed, each on its own, so a whole answer is short. A link that still cuts one off leaves it owed.
+  for (const second of [...owed]) {
+    if (seen.size >= RIDES_AN_OPENING) return
+    for (let room = FIRST_PAGE; owed.has(second); room = Math.min(SECOND_MAX, room * 2)) {
+      const got = await page({ '#A': ['hyperjump'], since: second, until: second, limit: room })
+      if (!got || mine !== run || !got.whole) return
+      count(got.events)
+      if (got.events.length < room) { owed.delete(second); reached() } else if (room >= SECOND_MAX) return
+    }
+  }
+  save(pubkey, { ...recordFor(pubkey), readTo: top, reading: null })
 }

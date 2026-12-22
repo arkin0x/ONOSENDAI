@@ -9,7 +9,7 @@ import { postNote } from './channel'
 import { probeStore } from './probe'
 import { markChainVerdicts } from './chainVerdicts'
 import { budget, byAddress, byAuthorKind, byKind, byTag, getRows, ingest, seenSince, type IngestItem } from './store'
-import { chainBuilderTags, noteFirstSpawn, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, readChainPage, setAsideBranch, slimChainRows, markSeen, rehydrateRows, type ChainCommit, type ChainMigration, type ChainRecord, type ChainSource } from './chainRows'
+import { chainBuilderTags, noteFirstSpawn, chainHead, checkChainRows, commitChain, flagRows, migrateChain, partedBranches, readChain, readChainPage, setAsideBranch, slimChainRows, markSeen, rehydrateRows, retiredRows, unpinRetired, type ChainCommit, type ChainMigration, type ChainRecord, type ChainSource } from './chainRows'
 
 /** Whether this runs in a worker (workers/events.worker.ts), and not on the page's main thread. */
 function inWorker(): boolean {
@@ -55,6 +55,8 @@ export const eventDbOps = {
   slimChainRows: (pubkey: string, ids: string[], canonical: string) => withEventDb((db) => slimChainRows(db, pubkey, ids, canonical)),
   markSeen: (pubkey: string, ids: string[], relay: string) => withEventDb((db) => markSeen(db, pubkey, ids, relay)),
   rehydrateRows: (pubkey: string, whole: NostrEvent[]) => withEventDb((db) => rehydrateRows(db, pubkey, whole)),
+  retiredRows: (pubkey: string) => withEventDb((db) => retiredRows(db, pubkey)),
+  unpinRetired: (pubkey: string, spawnId: string, ids: string[], last: boolean) => withEventDb((db) => unpinRetired(db, pubkey, spawnId, ids, last)),
   readChain: (pubkey: string, canonical?: string) => withEventDb((db) => readChain(db, pubkey, canonical)),
   readChainPage: (pubkey: string, from: number, count: number, canonical?: string) => withEventDb((db) => readChainPage(db, pubkey, from, count, canonical)),
   // Scanned here, so only the few actions that name or retire a builder key cross to the page (lib/terrain/builderStatus.ts

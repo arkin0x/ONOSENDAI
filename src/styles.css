@@ -6244,8 +6244,10 @@ select.avatars__input option:checked {
   white-space: nowrap;
 }
 .dcard__foot {
-  margin-top: 4px;
-  min-height: 2.6em;
+  /* Its top inside its own box, not over it: SECTOR HINT's raised figures stand there, and were cut through. */
+  margin-top: 1px;
+  padding-top: 3px;
+  min-height: calc(2.6em + 3px);
   font-size: 8.5px;
   line-height: 1.3;
   letter-spacing: 0.08em;
@@ -22972,6 +22974,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
 .deploybar.deploybar--placing .dcards__track { container: dtrack / size; }
 .deploybar--placing .deploybar__titleline { grid-column: 1; grid-row: 1; }
+/* The whole line for the name: a short deck's 112px (above) is for the row it shares with the status line, not here. */
+.app .deploybar.deploybar--placing .deploybar__titleline { max-width: none; }
 .deploybar--placing .dstrip__wrap { grid-column: 1; grid-row: 2; }
 .deploybar--placing .dcards { grid-column: 1; grid-row: 3; }
 .deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }

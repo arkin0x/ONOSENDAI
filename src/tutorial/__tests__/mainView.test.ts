@@ -59,7 +59,7 @@ import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } fro
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
-import { CONTROLS, HOP_FROM_BEHIND, HOP_FROM_MAIN, KEEP_HOLDING, FREE_MOUSE, OWN_EYES, VIEW_NEXT } from '../controls'
+import { CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, FREE_MOUSE, ownEyesNote, viewNextNote } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
@@ -186,7 +186,7 @@ describe('past the basics, through the real pad (review, 2026-12-08)', () => {
     await settle(60)
     // Behind you first: PLACE rests there, and the card says the way back.
     expect(following()).toBe(true)
-    expect(tut().stepNote).toBe(OWN_EYES)
+    expect(tut().stepNote).toBe(ownEyesNote(false))
     expect(tut().stepHighlight).toBe(CONTROLS.view.at)
     openFreeView()
     await settle(60)
@@ -702,7 +702,7 @@ describe('HOP HERE kept ready on a hop step', () => {
     if (!inMain()) { useCyberspace.setState({ cursor: { ...HEAD } }); standInMain() }
     await settle(20)
     expect(inMain()).toBe(true)
-    expect(tut().stepNote).toBe(HOP_FROM_MAIN)
+    expect(tut().stepNote).toBe(hopFromMainNote(false))
     expect(tut().stepHighlight).toBe(CONTROLS.go.at)
     pressView()
     await settle(20)
@@ -727,7 +727,7 @@ describe('HOP HERE kept ready on a hop step', () => {
     await settle(20)
     expect(following()).toBe(true)
     expect(tut().done).toBe(false)
-    expect(tut().stepNote).toBe(VIEW_NEXT)
+    expect(tut().stepNote).toBe(viewNextNote(false))
     pressView()
     await settle(20)
     expect(following()).toBe(false)

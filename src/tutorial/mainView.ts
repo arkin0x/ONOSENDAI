@@ -43,7 +43,8 @@ import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
 import { useTutorialStage } from './director'
 import { courseToWorld, PLOT_STAND } from './course'
-import { CONTROLS, HOP_FROM_BEHIND, HOP_FROM_MAIN, KEEP_HOLDING, OWN_EYES, VIEW_NEXT } from './controls'
+import { CONTROLS, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, ownEyesNote, viewNextNote } from './controls'
+import { touchCapable } from '../terrain/TerrainDock'
 import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 
 // --- where the player stands -----------------------------------------------------------------------------------
@@ -251,7 +252,7 @@ export function watchShortHolds(tell: (short: boolean) => void): () => void {
 }
 
 /** The way to HOP HERE from MAIN, in first person or with VIEW behind you. */
-export const hopFromMain = (): string => (following() ? HOP_FROM_BEHIND : HOP_FROM_MAIN)
+export const hopFromMain = (): string => (following() ? HOP_FROM_BEHIND : hopFromMainNote(touchCapable()))
 
 /**
  * A hop step's effect: VIEW opens on a place of the layout as soon as it can (the stage in, the player at their head in
@@ -310,7 +311,7 @@ registerTutorialEffect('view-aim-plot', lineUpInView((layout) => toWorld(layout.
 /** On a step that goes back to first person: RECALL and VIEW are both in its hint, and behind you only VIEW is left to press. */
 export function sayViewNext(): () => void {
   const { index } = useTutorial.getState()
-  const say = (): void => useTutorial.getState().noteStep(index, following() ? VIEW_NEXT : null)
+  const say = (): void => useTutorial.getState().noteStep(index, following() ? viewNextNote(touchCapable()) : null)
   say()
   return useFollowView.subscribe(say)
 }
@@ -323,7 +324,7 @@ registerTutorialEffect('back-to-main', sayViewNext)
  */
 export function saysOwnEyes(index: number): boolean {
   const behind = following()
-  if (behind) useTutorial.getState().noteStep(index, OWN_EYES)
+  if (behind) useTutorial.getState().noteStep(index, ownEyesNote(touchCapable()))
   useTutorial.getState().highlightStep(index, behind ? CONTROLS.view.at : null)
   return behind
 }

@@ -239,8 +239,9 @@ async function walk(name) {
   }
   /** Back to first person as the card says: RECALL, which brings the camera behind you, then VIEW. */
   const ownEyes = async (tag) => {
-    if (await seen('.touchops__recall')) { await tap('.touchops__recall'); await sleep(1200); await shot(`${tag}-behind`); check(/VIEW/.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW') }
-    await tap('.terraindock__btn--viewing')
+    if (await seen('.touchops__recall')) { await tap('.touchops__recall'); await sleep(1200); await shot(`${tag}-behind`); check(/tap VIEW|press V/.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW') }
+    // RECALL gave the mouse to the walk: no pointer to click with, so the key the card names.
+    if (finger) await tap('.terraindock__btn--viewing'); else await page.keyboard.press('KeyV')
   }
 
   const from = Math.max(0, ORDER.indexOf(process.env.FROM ?? 'welcome'))

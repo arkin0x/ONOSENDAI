@@ -47,7 +47,7 @@ import { TUTORIAL_SCRIPT } from '../script'
 import { CORE_BLOCK } from '../../lib/gravityWell/wellRules'
 import { alreadyNote, BLOCKS, COURSE_CHUNK, outOfBlocks, pickABlock, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
 import { useTutorialStage } from '../director'
-import { CONTROLS, HOP_FROM_MAIN } from '../controls'
+import { CONTROLS, hopFromMainNote } from '../controls'
 import { digChunk, holdsTutorial, inDigChunk, tutorialLayout } from '../layout'
 import { loadGravity, saveGravity } from '../../store/walkGravity'
 import type { Position } from '../../lib/space'
@@ -152,7 +152,7 @@ describe('the cards', () => {
     const said = (id: string): string => { const s = stepOf(id); return [s.title, s.caption, s.captionFinger, s.captionDone, s.hint, s.hintFinger, s.explain, s.action?.label].filter(Boolean).join(' ') }
     const mouse = (id: string): string => { const s = stepOf(id); return `${s.caption} ${s.hint}` }
     const finger = (id: string): string => { const s = stepOf(id); return `${s.captionFinger ?? s.caption} ${s.hintFinger ?? s.hint}` }
-    expect(mouse('open-terrain')).toContain('Click RECALL (X), then VIEW (V)')
+    expect(mouse('open-terrain')).toContain('Click RECALL (X), then press V for VIEW')
     expect(finger('open-terrain')).toContain('Tap RECALL, then VIEW')
     // SURVEY and PLACE are thumb buttons: with a mouse there are only their keys.
     expect(mouse('survey')).toContain('Hold G for 5 seconds')
@@ -477,7 +477,7 @@ describe('a newcomer mid-tour', () => {
     await settle(60)
     expect(T().active).toBe(true)
     // In MAIN on a hop step: the card says how to get to HOP HERE.
-    expect(tut().stepNote).toBe(HOP_FROM_MAIN)
+    expect(tut().stepNote).toBe(hopFromMainNote(false))
     expect(tut().stepHighlight).toBe(CONTROLS.go.at)
   })
 })

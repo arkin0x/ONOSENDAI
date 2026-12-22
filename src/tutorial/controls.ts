@@ -50,13 +50,15 @@ export const VIEW_SLOT = `${CONTROLS.view.at}, ${CONTROLS.recall.at}`
 
 /** Said when HOP HERE is let go early: a tap, or a hold cut short. */
 export const KEEP_HOLDING = 'Nearly! Keep holding until the bar is full.'
+// Behind you and in first person the app holds a desktop's mouse (hooks/useMouseLock.ts), so there is no pointer to
+// click a button with: with a mouse these name the key, which works either way.
 /** Said on a hop step while the player stands in MAIN, where there is no HOP HERE: VIEW opens behind you, and a drag lets go of you. */
-export const HOP_FROM_MAIN = `Tap ${CONTROLS.go.word}, then drag to look round and hold ${CONTROLS.hop.word}.`
+export const hopFromMainNote = (touch: boolean): string => `${touch ? `Tap ${CONTROLS.go.word}` : `Press ${CONTROLS.go.key}`}, then drag to look round and hold ${CONTROLS.hop.word}.`
 /** The same with VIEW behind them already. */
 export const HOP_FROM_BEHIND = `Drag to look round, then hold ${CONTROLS.hop.word}.`
 /** Said on the workshop step while MAIN holds the mouse: its button needs the pointer (hooks/useMouseLock.ts, Esc frees it). */
 export const FREE_MOUSE = 'Press Esc to free your mouse, then OPEN WORKSHOP.'
 /** Said on a step that goes back to first person once RECALL has brought the camera behind the player. */
-export const VIEW_NEXT = `Now tap ${CONTROLS.view.word}.`
+export const viewNextNote = (touch: boolean): string => (touch ? `Now tap ${CONTROLS.view.word}.` : `Now press ${CONTROLS.view.key} for ${CONTROLS.view.word}.`)
 /** Said where the player's own eyes are needed (the tools rest behind you) and VIEW stands behind them. */
-export const OWN_EYES = `Tap ${CONTROLS.view.word} to see through your own eyes again.`
+export const ownEyesNote = (touch: boolean): string => `${touch ? `Tap ${CONTROLS.view.word}` : `Press ${CONTROLS.view.key}`} to see through your own eyes again.`

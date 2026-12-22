@@ -49,7 +49,7 @@ import { equipTarget, freeSlot, heldAt, heldInHand, slotOf, type HeldEntry } fro
 import type { Inventory } from '../lib/terrain/terrainDb'
 import { copyTutorialShards } from './director'
 import { inMain, inView } from './mainView'
-import { CONTROLS, OWN_EYES } from './controls'
+import { CONTROLS, ownEyesNote } from './controls'
 import { following, useFollowView } from '../store/followView'
 import { touchCapable } from '../terrain/TerrainDock'
 import { useNudge } from '../store/nudge'
@@ -112,7 +112,7 @@ export function buildPointer(stage: BuildStage, name: string, slot: number | nul
     case 'none': return { note: 'No shard to place yet. Make one in the workshop, then come back here.', glow: null }
     case 'refused': return { note: 'Your hotbar was saved by a newer version. Reload, then come back here.', glow: null }
     case 'main': return { note: 'Go back to your avatar: your hotbar is there.', glow: null }
-    case 'behind': return { note: OWN_EYES, glow: CONTROLS.view.at }
+    case 'behind': return { note: ownEyesNote(touch), glow: CONTROLS.view.at }
     case 'slot': return { note: `Your ${name} is in slot ${(slot ?? 0) + 1}. Tap it.`, glow: slot === null ? null : `.terrain-hotbar [data-hotbar-slot="${slot}"]` }
     // With a mouse MAIN has no PLACE button: E, or a right click, where the cross looks (store/hotbarPlace.ts
     // placeHeldFromMain); the shard's slot glows, so something on screen says which it is (owner, 2026-11-23: "this

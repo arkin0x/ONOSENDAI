@@ -825,7 +825,7 @@ describe('retiring this device\'s key', () => {
     mineSome(1)
     await flush('test')
     expect(published.map((e) => e.pubkey)).toEqual([old])
-    expect(retireDeviceKey()).toBe(true)
+    expect(await retireDeviceKey()).toBe(true)
     const fresh = builderRecord(me())!.current!
     expect(fresh).not.toBe(old)
     const step = await sign(spawnTemplate(me(), Math.floor(Date.now() / 1000) + 1))

@@ -5,7 +5,7 @@
  * it, asked twice. The Crew is its own tab (CrewPanel.tsx).
  *
  * What retiring does, as the code does it (lib/terrain/builderKey.ts
- * retireCurrent, store/terrainShare.ts retireDeviceKey; DECK-0009 §4, #927):
+ * retireStored, store/terrainShare.ts retireDeviceKey; DECK-0009 §4, #927):
  * this device signs your block layers with a key of its own, so building
  * never asks your signer. Retiring makes a new key here at once; the
  * retirement and the new key ride on your next move. Once that move is on
@@ -22,9 +22,14 @@ import { retireDeviceKey, useShare } from '../store/terrainShare'
 /** How long the second tap of RETIRE is waited for, ms. */
 const CONFIRM_MS = 4000
 
+/** Said when the key could not be read or the change not stored: nothing was retired. */
+export const RETIRE_FAILED = 'Could not retire the key. Try again.'
+
 export function ShareLine(): JSX.Element {
   const { state, words } = useShare()
   const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (!asking) return
     const t = window.setTimeout(() => setAsking(false), CONFIRM_MS)
@@ -32,9 +37,13 @@ export function ShareLine(): JSX.Element {
   }, [asking])
   const Icon = state === 'shared' ? Cloud : state === 'sharing' ? CloudUpload : HardDrive
   const retire = (): void => {
+    // A tap while one is under way joins it.
+    if (busy) return
+    setFailed(false)
     if (!asking) { setAsking(true); return }
     setAsking(false)
-    retireDeviceKey()
+    setBusy(true)
+    void retireDeviceKey().then((ok) => { setBusy(false); setFailed(!ok) })
   }
   return (
     <div className="terrain-adv">
@@ -62,10 +71,11 @@ export function ShareLine(): JSX.Element {
         type="button"
         className={`crew-btn terrain-adv__retire${asking ? ' crew-btn--danger' : ''}`}
         onClick={retire}
-        aria-label={asking ? 'Tap again to retire this device\'s builder key' : 'Retire this device\'s builder key'}
+        aria-label={busy ? 'Retiring this device\'s builder key' : asking ? 'Tap again to retire this device\'s builder key' : 'Retire this device\'s builder key'}
       >
-        {asking ? 'TAP AGAIN TO RETIRE IT' : 'RETIRE THIS DEVICE\'S BUILDER KEY'}
+        {busy ? 'RETIRING IT' : asking ? 'TAP AGAIN TO RETIRE IT' : 'RETIRE THIS DEVICE\'S BUILDER KEY'}
       </button>
+      <p className="terrain-adv__text terrain-adv__said" role="status">{failed ? RETIRE_FAILED : ''}</p>
     </div>
   )
 }

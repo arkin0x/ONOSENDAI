@@ -13,8 +13,8 @@ import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMate
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
-import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
 import { buildSailfinCockpit } from '../src/lib/ships/sailfin/sailfinCockpit'
+import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
 import { HUD_GLOW, LUMINANCE_LINE, hudGlow, luminanceTagAware } from '../src/lib/ships/look/hudGlow'
 import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
 import { targetScreens } from '../src/lib/targets'
@@ -163,13 +163,29 @@ function main(): void {
     }
     return { frameMs: Math.round(best * 100) / 100 }
   }
+  // The hull drawn depth first (look/hullOnce.ts) against the hull drawn as it was, the same frame twice: how many pixels
+  // of the finished picture differ and by how much at most. The depth pass still clears; it only leaves nothing.
+  const once = (): Record<string, number> => {
+    let depth: Mesh | null = null
+    scene.traverse((o) => { if (o.name === 'hull-depth') depth = o as Mesh })
+    if (!depth) return { once: -1 }
+    const m = (depth as Mesh).material as ShaderMaterial, ctx = gl.getContext()
+    const take = (): Uint8Array => { render(); const out = new Uint8Array(w * h * 4); ctx.bindFramebuffer(ctx.FRAMEBUFFER, null); ctx.readPixels(0, 0, w, h, ctx.RGBA, ctx.UNSIGNED_BYTE, out); return out }
+    const a = take()
+    m.depthWrite = false
+    const b = take()
+    m.depthWrite = true
+    let differ = 0, most = 0, lit = 0
+    for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]), Math.abs(a[i + 3] - b[i + 3])); if (d) differ++; if (d > most) most = d; if (a[i] + a[i + 1] + a[i + 2] > 12) lit++ }
+    return { once: 1, pixels: w * h, lit, differ, most }
+  }
   const t0 = performance.now()
   const tick = (): void => {
     update(1 / 30)
     render()
     frame++
     if (frame >= frames) {
-      W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), krypton: W.__krypton === true, ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
+      W.__stats = { ...(stats as object), ...(W.__font === undefined ? {} : { font: W.__font }), krypton: W.__krypton === true, ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}), ...(q.has('once') ? once() : {}) }
       W.__ready = true; if (!q.has('live')) return
     }
     setTimeout(tick, 33)

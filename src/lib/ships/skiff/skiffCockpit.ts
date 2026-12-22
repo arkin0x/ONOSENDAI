@@ -11,6 +11,7 @@
 
 import { Group, Matrix3, Matrix4, Mesh, type Camera, type Material, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
+import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
 import { nearestTarget } from '../look/senses'
@@ -41,19 +42,21 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
   const group = new Group()
   const meshes = [hull, ...(hud ? hud.meshes : [])]
   meshes.forEach((m, i) => { m.frustumCulled = false; m.renderOrder = COCKPIT_ORDER + i; m.matrixAutoUpdate = false; group.add(m) })
+  // Its depth first, so its metal is shaded once a pixel.
+  const once = hullOnce(hull)
+  group.add(once.depth)
 
   // What the camera says, kept for the display: which way the nose points, and the way to the nearest marked thing.
   let heading = 0, target: number | null = null
   const lastScreens = new Map<string, TargetScreen>()
-  // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first of them. The mask is
-  // opened first: whatever drew last may have left depth writes off, and a clear with them off clears nothing.
+  // Drawn over the world whatever is near the eye: the depth so far is forgotten before the first of them (hullOnce).
   let frames = 0
   const toSimple = (): void => {
     quality = 'simple'
     const old = metal
     metal = skiffMetal({ rig: true, inside: true, simple: true })
     metal.uniforms.uRig.value = rig; metal.uniforms.uCam.value = cam
-    hull.material = metal.material
+    once.wear(metal.material)
     old.dispose()
   }
   hull.onBeforeRender = (renderer: WebGLRenderer, _scene, camera: Camera) => {
@@ -64,13 +67,12 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
       const bad = shaderTrouble(renderer, metal.material)
       if (bad) {
         noteTrouble(`cockpit ${quality} metal`, bad)
-        if (quality !== 'simple') toSimple(); else hull.visible = false
+        if (quality !== 'simple') toSimple(); else once.show(false)
       }
       if (hud) for (const m of hud.meshes) if (m.visible) { const b = shaderTrouble(renderer, m.material as Material); if (b) { noteTrouble('cockpit display', b); m.visible = false } }
     }
     skiffState.cockpit = quality
     skiffCheck(renderer)
-    renderer.state.buffers.depth.setMask(true); renderer.clearDepth()
     cam.setFromMatrix4(camera.matrixWorld)
     const e = camera.matrixWorld.elements
     heading = headingOf(-e[8], -e[10])
@@ -140,10 +142,10 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
       }
     },
     stats() {
-      return { draws: meshes.length, triangles: parts.solid.triangles + (hud ? 8 : 0) }
+      return { draws: meshes.length + 1, triangles: 2 * parts.solid.triangles + (hud ? 8 : 0) }
     },
     dispose() {
-      geometry.dispose(); metal.dispose(); hud?.dispose()
+      geometry.dispose(); once.dispose(); metal.dispose(); hud?.dispose()
       group.clear()
     },
   }

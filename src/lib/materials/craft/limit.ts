@@ -13,7 +13,7 @@ import type { Kit, Mat, V } from './kit'
 import { BLACK, GUN, light, AMBER, MIRROR, PANELS, DIAMOND, STEEL, mul } from './kit'
 
 /**
- * The most corners a chunk's shapes may be priced at, 48 bytes each: over twice a ship's hangar of 4,000 pieces. The price
+ * The most corners a chunk's shapes may be priced at, 48 bytes each: over twice a hall of 4,000 pieces. The price
  * is close and not exact, so the build itself stops at CORNERS_HARD.
  */
 export const CORNERS_CHUNK = 200_000

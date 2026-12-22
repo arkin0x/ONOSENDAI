@@ -309,7 +309,9 @@ describe('a prize taken where the record cannot be stored', () => {
     expect([T().inventory.missiles, missilesIn(), prizeNoted(A, `${A}/m`)]).toEqual([50, 50, 'here'])
     await syncInventory()
     expect(relay.events).toEqual([])
-    // Nor does the bag say it is synced meanwhile.
+    // Nor does the bag say it is synced meanwhile, the read its opening starts included.
+    expect(line()).toMatchObject({ synced: false, words: 'Sync failed' })
+    await syncInventory(false)
     expect(line()).toMatchObject({ synced: false, words: 'Sync failed', why: expect.stringContaining('could not save a prize') })
     here.full.now = false
     await syncInventory()

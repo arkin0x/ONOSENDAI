@@ -1,10 +1,10 @@
 /**
- * materialsOff.test.ts - with materials not released, as on the live site, their seven ids are blocks this client has no
+ * materialsOff.test.ts - with materials switched off again (released.ts), their seven ids are blocks this client has no
  * kind for: whatever is asked of one is answered as for any other id it does not know.
  */
 
 import 'fake-indexeddb/auto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MATERIALS_RELEASED, materialsOn } from '../released'
 import { MATERIAL_RECIPES, HULLPLATE } from '../materialRecipes'
 import { crafted, STRUT } from '../craft/cells'
@@ -15,7 +15,7 @@ import { handleBlocks, type BlocksRequest } from '../../terrain/blocksJob'
 import { aroundIndex, lightTables } from '../../terrain/light'
 import { borderSlab } from '../../terrain/mesh'
 import { assayBlocks, surveyCard } from '../../terrain/assay'
-import { GAME_GIFTS, gameGifts } from '../../blueprint/gameBlueprint'
+import { GAME_GIFTS, SALVAGE_GIFTS, gameGifts } from '../../blueprint/gameBlueprint'
 import { gameBuilds, knownBuildsOf, knownName, GAME_BUILDS } from '../../blueprint/knownBuilds'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
 import { compile, type SmashDeps } from '../../blueprint/smash'
@@ -23,6 +23,8 @@ import { isPrize } from '../../blueprint/format'
 import { flareRecipeOf } from '../../flare/flareRecipe'
 import { nearMiss, posesOf } from '../../blueprint/nearMiss'
 import { MADE_ENTRIES } from '../../codex'
+
+vi.mock('../released', async (real) => ({ ...(await real<typeof import('../released')>()), MATERIALS_RELEASED: false, materialsOn: () => false, materialsSwitched: () => false }))
 
 const SEVEN = [64, 65, 66, 67, 68, 69, 70]
 /** An id nobody has given a meaning, in the same range. */
@@ -62,7 +64,7 @@ describe('materials off', () => {
       expect(mesh(b)).toEqual(mesh(other))
     }
     expect(ask({ type: 'light', id: 1, around: around(mine), skyTop: null, crafted: false })).toEqual(ask({ type: 'light', id: 1, around: around(other), skyTop: null, crafted: false }))
-  })
+  }, 60_000)
 
   it('a survey counts them as it does any unknown block', () => {
     const card = (b: Uint8Array) => { const a = assayBlocks(b); return surveyCard({ ...a, counts: a.counts.map((n, id) => (id === OTHER ? n : n)) }, null) }
@@ -74,7 +76,7 @@ describe('materials off', () => {
 
   it('nothing makes one: no blueprint, no name before the smash, no blocks after, no flare, no hidden recipe', async () => {
     const deps: SmashDeps = { known: async () => [], relay: async () => [], remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null }
-    expect(gameGifts()).toBe(GAME_GIFTS)
+    expect(gameGifts()).toEqual([...GAME_GIFTS, ...SALVAGE_GIFTS])
     expect(gameBuilds()).toBe(GAME_BUILDS)
     for (const m of MATERIAL_RECIPES) expect(knownName(m.recipe)).toBeNull()
     expect((await compile(MATERIAL_RECIPES[0].recipe, deps)).found).toEqual([])

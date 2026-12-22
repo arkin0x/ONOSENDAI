@@ -5,7 +5,9 @@
  * fall, each chained from the one before, starting at the launch. The cost is
  * forced here by making any hop that changes both X and Z far too dear
  * (ported from the independent review of #649).
- */import { provedFor } from '../fixtures/provedHop'
+ */
+
+import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -51,6 +53,7 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+import { nsecEncode } from 'nostr-tools/nip19'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { fallState, tickFall, useWalk } from '../useWalk'
@@ -130,7 +133,25 @@ function untilBounce(maxMs = 10_000): void {
   for (let t = 0; t < maxMs && fallState() && fallState()!.v0 <= JUMP_SPEED + 1e-9; t += 16) frame(16)
 }
 
+/**
+ * Fixed identities, by where they spawn: WALK signs a sidestep across any line of 2^12 gibsons
+ * (lib/walkSidestep.ts), so the count of moves below depends on it. Spawned at random, this
+ * test failed now and then.
+ */
+const testKey = (n: number): string => { const k = new Uint8Array(32); k[0] = 7; k[30] = n >> 8; k[31] = n & 255; return nsecEncode(k) }
+/** At least 256 gibsons from such a line on every axis. */
+const AWAY = testKey(1)
+/** On such a line in z (its low 12 bits are 0), so the first step to -Z crosses it; away from any in x and y. */
+const ON_A_LINE = testKey(1232)
+
 let start: Position
+
+async function spawn(nsec: string): Promise<void> {
+  await useCyberspace.getState().useNsec(nsec)
+  await useCyberspace.getState().respawn()
+  useCyberspace.getState().cancel()
+  start = { ...useCyberspace.getState().position }
+}
 
 beforeEach(async () => {
   posted.length = 0
@@ -142,11 +163,9 @@ beforeEach(async () => {
   useWorkshop.setState({ open: false })
   clearWalls()
   useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion() })
-  await useCyberspace.getState().respawn()
-  useCyberspace.getState().cancel()
+  await spawn(AWAY)
   useCalibration.setState({ cantorMsByHeight: undefined })
   useToast.setState({ toast: null })
-  start = { ...useCyberspace.getState().position }
 })
 
 afterEach(() => {
@@ -160,7 +179,8 @@ function walk(gravity: boolean): void {
 }
 
 describe('the fallback', () => {
-  it('steering two ways in one arc: the direct hop is too dear, so the way goes by the steer points, chained from the launch', async () => {
+  /** Bounces, steers -Z and then +X in one arc, and lands every proof the way to that landing takes. */
+  async function steerTwoWays(): Promise<void> {
     world(start, [bouncy(boxes('Pad', 'all', [[[-20, -1, -20], [20, 0, 20]]]), 12), [0, -1, 0]])
     walk(true)
     useWalk.getState().press('up')
@@ -175,13 +195,32 @@ describe('the fallback', () => {
     expect(at(start, fallState()!.launch!)).toEqual([1, 0, -1])
     await vi.waitFor(() => expect(posted.length).toBeGreaterThan(0))
     for (let i = 0; i < 6 && useWalk.getState().queue.length; i++) await land()
-    // Chained from the launch through the steer points, none both X and Z (the direct hop is too dear); movement
-    // anchoring takes each as far as one affordable, clear hop goes, so two hops here (three before).
-    expect(posted).toHaveLength(2)
+  }
+
+  /** Chained from the launch through the steer points to the landing, none both X and Z (the direct hop is too dear). */
+  function chained(): void {
     expect(posted[0].from).toEqual(start)
     for (let n = 1; n < posted.length; n++) expect(posted[n].from).toEqual(posted[n - 1].to)
     for (const h of posted) expect(h.from.x !== h.to.x && h.from.z !== h.to.z).toBe(false)
     expect(at(start, posted[posted.length - 1].to as Position)).toEqual([1, 0, -1])
     expect(useCyberspace.getState().position).toEqual(posted[posted.length - 1].to)
+  }
+
+  it('steering two ways in one arc: the direct hop is too dear, so the way goes by the steer points, chained from the launch', async () => {
+    expect([start.x, start.y, start.z].every((v) => (v & 0xfffn) > 0x100n && (v & 0xfffn) < 0xf00n)).toBe(true)
+    await steerTwoWays()
+    // Movement anchoring takes each as far as one affordable, clear hop goes, so two hops here (three before).
+    expect(posted.map((h) => h.mode)).toEqual(['hop', 'hop'])
+    expect(posted).toHaveLength(2)
+    chained()
+  })
+
+  it('the same from a spawn on a line of 2^12 gibsons: the step across it is a sidestep of its own, so three moves', async () => {
+    await spawn(ON_A_LINE)
+    expect(start.z & 0xfffn).toBe(0n)
+    await steerTwoWays()
+    expect(posted.map((h) => [h.mode, at(start, h.to as Position)])).toEqual([['sidestep', [0, 0, -1]], ['hop', [0, 6, -1]], ['hop', [1, 0, -1]]])
+    expect(posted).toHaveLength(3)
+    chained()
   })
 })

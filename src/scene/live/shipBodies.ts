@@ -74,7 +74,14 @@ const SKIFF_BODY: ShipBodyLook = {
   steps: SKIFF.steps,
 }
 
-const BODIES: Readonly<Record<string, ShipBodyLook>> = { [SKIFF.id]: SKIFF_BODY }
+/** By kind, in a Map: a name out of a message is never looked up on an object, where `constructor` or `__proto__` is something. */
+const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY]])
+
+/** The name a body is kept under: the kind if this version knows it, and one name, '', for every other. Never the message's own words. */
+export const shipBodyKey = (kind: unknown): string => (typeof kind === 'string' && BODIES.has(kind) ? kind : '')
 
 /** The body of a ship kind; one this client does not know is drawn as a plain hull. */
-export const shipBodyOf = (kind: string | undefined): ShipBodyLook => (kind !== undefined && BODIES[kind]) || PLAIN_BODY
+export const shipBodyOf = (kind: unknown): ShipBodyLook => BODIES.get(shipBodyKey(kind)) ?? PLAIN_BODY
+
+/** A number out of a message as a share, 0 to 1: anything that is not a number is 0. */
+export const shareOf = (x: unknown): number => (typeof x === 'number' && x > 0 ? Math.min(1, x) : 0)

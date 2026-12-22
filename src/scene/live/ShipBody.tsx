@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, Box3, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, ZeroFactor, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import type { ShipState } from '../../lib/live/message'
-import { shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
+import { shareOf, shipBodyKey, shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
 
 export interface ShipNow { ship: ShipState | null; size: number; opacity: number }
 
@@ -23,7 +23,7 @@ const COOL = new Color('#7de8ff'), HOT = new Color('#ffffff')
 /** Its hull once for each kind, for every ship of it on screen. */
 const hulls = new Map<string, { geometry: BufferGeometry; scale: number; low: number }>()
 function hullOf(kind: string | undefined): { geometry: BufferGeometry; scale: number; low: number } {
-  const key = kind ?? ''
+  const key = shipBodyKey(kind)
   const held = hulls.get(key)
   if (held) return held
   const look = shipBodyOf(kind)
@@ -61,15 +61,18 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
     const g = group.current
     if (!g) return
     const now = read()
-    g.visible = now.size > 0.01 && now.opacity > 0.01
+    // Every number here may have come out of a message: held to a share before it reaches a matrix or a shader.
+    const size = shareOf(now.size), opacity = shareOf(now.opacity)
+    g.visible = size > 0.01 && opacity > 0.01
     if (!g.visible) return
-    g.scale.setScalar(now.size)
-    built.fade(now.opacity)
+    g.scale.setScalar(size)
+    built.fade(opacity)
     // What its fire answers: somebody aboard, the throttle step as a share of the fastest, the afterburner. Eased by the fire itself.
     const f = flight.current, ship = now.ship
     f.on = ship !== null
-    f.power = ship ? Math.min(1, Math.max(0, (look.steps?.[ship[1]] ?? 0) / top)) : 0
-    f.burn = ship ? Math.min(1, Math.max(0, ship[2] / 100)) : 0
+    const step = ship && Number.isInteger(ship[1]) && ship[1] >= 0 ? look.steps?.[ship[1]] : undefined
+    f.power = shareOf((step ?? 0) / top)
+    f.burn = ship ? shareOf(ship[2] / 100) : 0
   })
   return <group ref={group}><primitive object={built.object} /></group>
 }

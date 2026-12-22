@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SKIFF } from '../../../lib/ships/shipDef'
-import { plainHullGeometry, shipBodyOf } from '../shipBodies'
+import { plainHullGeometry, shareOf, shipBodyKey, shipBodyOf } from '../shipBodies'
 
 describe("other people's ships, by kind", () => {
   it('the Skiff is the light ship in black metal, built with its own fire', () => {
@@ -32,5 +32,20 @@ describe("other people's ships, by kind", () => {
     expect(maxX - minX).toBeGreaterThan((maxY - minY) * 2)
     expect(-minX).toBeCloseTo(maxX, 6)
     for (const c of g.colors) { expect(c).toBeGreaterThan(0.05); expect(c).toBeLessThan(0.5) }
+  })
+  it("a name that is something on every object is a kind not known, and is kept under one name", () => {
+    for (const kind of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', 42, null, {}, ['skiff']]) {
+      const look = shipBodyOf(kind)
+      expect(look.geometry).toBe(plainHullGeometry)
+      expect(typeof look.width).toBe('number')
+      expect(shipBodyKey(kind)).toBe('')
+    }
+    expect(shipBodyKey(SKIFF.id)).toBe(SKIFF.id)
+  })
+  it('a number out of a message is a share, and anything else is nothing', () => {
+    expect(shareOf(0.4)).toBe(0.4)
+    expect(shareOf(7)).toBe(1)
+    expect(shareOf(Infinity)).toBe(1)
+    for (const x of [-1, NaN, -Infinity, '1', null, undefined, {}]) expect(shareOf(x)).toBe(0)
   })
 })

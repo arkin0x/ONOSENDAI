@@ -294,6 +294,101 @@ it('built again in a cell this device had emptied: given though it is mined befo
   expect(app.held(GLOWCORE)).toBe(4)
 }, 180_000)
 
+describe('a block nobody mined stays, though the other device writes there without knowing of it', () => {
+  /** Device two dug a hole; device one heard of it and put a Genesis shard in. `spare`: another cell of ground. */
+  async function inTheHole() {
+    let app = await boot(two)
+    const ground = cells(app).ground
+    used.add(`${ground}`)
+    expect(mine(app, ground)).toBe(true)
+    app = await boot(one, 60)
+    await app.hear()
+    await shows(app, ground, 0)
+    app.T().carry(GENESIS, 1)
+    place(app, ground, GENESIS)
+    expect(app.held(GENESIS)).toBe(0)
+    await shut!(); shut = null
+    return ground
+  }
+  /** Both devices opened again in turn: the shard stands on both, and mined it is given, once. */
+  async function stands(ground: Cell): Promise<void> {
+    for (const [disk, t] of [[one, 1000], [two, 1100], [one, 1200]] as const) {
+      const app = await boot(disk, t)
+      await app.hear(); await app.send(); await app.hear()
+      expect([app.w.blockCs(...ground), app.held(GENESIS)]).toEqual([GENESIS, 0])
+    }
+    const app = await boot(two, 1300)
+    await app.hear()
+    expect(mine(app, ground)).toBe(true)
+    expect(app.held(GENESIS)).toBe(1)
+  }
+
+  it('it changed another cell before the relay had answered', async () => {
+    const ground = await inTheHole()
+    const app = await boot(two, 200, null, true)
+    const layers = (): string => h.events.filter((e) => e.kind === 33339).map((e) => e.id).join()
+    const was = layers()
+    expect(mine(app, cells(app).ground)).toBe(true)
+    await app.send()
+    expect(layers()).toBe(was)
+    await app.hear(); await app.send()
+    expect(layers()).not.toBe(was)
+    await stands(ground)
+  }, 180_000)
+
+  it('its Crew changed while it was far away', async () => {
+    const ground = await inTheHole()
+    let app = await boot(two, 200, null, false, 4000n)
+    await app.share.addCrew('ab'.repeat(32)); await app.send(); await app.send()
+    await stands(ground)
+    // The Crew goes out with the chunk the next time it is there.
+    app = await boot(two, 1400)
+    await app.hear(); await app.send()
+    expect(app.share.inCrew('ab'.repeat(32))).toBe(true)
+  }, 180_000)
+
+  it('both dug one cell, and one built in it, before either heard', async () => {
+    let app = await boot(one)
+    const ground = cells(app).ground
+    used.add(`${ground}`)
+    await shut!(); shut = null
+    app = await boot(two, 30)
+    await app.hear()
+    app = await boot(one, 60)
+    expect(mine(app, ground)).toBe(true)
+    app.T().carry(GENESIS, 1); place(app, ground, GENESIS)
+    app = await boot(two, 90, null, true)
+    expect(mine(app, ground)).toBe(true)
+    await app.settle()
+    await app.hear(); await app.send()
+    expect(app.w.blockCs(...ground)).toBe(GENESIS)
+    await stands(ground)
+  }, 180_000)
+})
+
+it('both built in one cell before either heard: one stands, the other comes into the bag', async () => {
+  let app = await boot(one)
+  const { air } = cells(app)
+  used.add(`${air}`)
+  await shut!(); shut = null
+  app = await boot(two, 10)
+  await app.hear()
+  app = await boot(one, 30)
+  app.T().carry(GENESIS, 1); place(app, air, GENESIS)
+  app = await boot(two, 60, null, true)
+  app.T().carry(GLOWCORE, 1 - app.held(GLOWCORE)); place(app, air, GLOWCORE)
+  await app.settle()
+  expect([app.held(GENESIS), app.held(GLOWCORE)]).toEqual([0, 0])
+  await app.hear(); await app.send()
+  for (const [disk, t] of [[one, 200], [two, 300], [one, 400]] as const) {
+    app = await boot(disk, t)
+    await app.hear(); await app.send()
+    expect([app.w.blockCs(...air), app.held(GENESIS), app.held(GLOWCORE)]).toEqual([GLOWCORE, 1, 0])
+  }
+  expect(mine(app, air)).toBe(true)
+  expect([app.held(GENESIS), app.held(GLOWCORE)]).toEqual([1, 1])
+}, 180_000)
+
 it('a clock that runs behind: what it mined is gone on the other too', async () => {
   const { air } = await build(GLOWCORE)
   let app = await boot(two, -300)

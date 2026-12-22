@@ -304,6 +304,8 @@ export interface ShareRow extends PublishedRow {
    * it, and that layer, written again before its device heard, gives none of them back (letGo). Forgotten once none says so.
    */
   taken: Taken[]
+  /** What another device of yours was known to say of a cell when this one last changed it, as `[cell, value]`: a block it says beside that, this device wrote over unseen (letGo). */
+  knew: Array<[cell: number, value: number]>
 }
 
 /** A chunk key without its plane: the address its layer and its twin's share. */
@@ -312,7 +314,10 @@ const rowKey = (owner: string, key: string): string => `${owner}|share|${key}`
 const pubPrefix = (owner: string): string => `${owner}|layer|`
 const pubKey = (owner: string, key: string): string => `${pubPrefix(owner)}${addressOf(key)}`
 const crewKey = (owner: string): string => `${owner}|crew`
-const emptyRow = (): ShareRow => ({ plaintext: null, eventId: null, builder: null, createdAt: 0, dirty: false, explicit: [], carried: [], taken: [] })
+const emptyRow = (): ShareRow => ({ plaintext: null, eventId: null, builder: null, createdAt: 0, dirty: false, explicit: [], carried: [], taken: [], knew: [] })
+/** Kept from before this was noted: what was known of the cells waiting to go out cannot be told. */
+const KNEW_NOT: [number, number] = [-1, 0]
+const knewList = (v: unknown): ShareRow['knew'] => (Array.isArray(v) ? v.filter((t): t is [number, number] => Array.isArray(t) && t.length === 2 && t.every((n) => Number.isInteger(n))) : [])
 const takenList = (v: unknown): Taken[] => (Array.isArray(v) ? v.filter((t): t is Taken => Array.isArray(t) && t.length === 3 && t.every((n) => Number.isInteger(n))) : [])
 const cellList = (v: unknown): number[] => (Array.isArray(v) ? v.filter((c): c is number => Number.isInteger(c) && (c as number) >= 0 && (c as number) < CELLS) : [])
 
@@ -391,6 +396,8 @@ interface Session {
   stacked: Set<string>
   /** Those of them where a layer of a key known to be yours could not be counted for now, the key not checked again yet: what your other devices say there is not known. */
   unsure: Set<string>
+  /** When the relay was last asked for a chunk it answered for, this session (ms). */
+  heardAt: Map<string, number>
   /** When each chunk came into the ring, until its blocks are first handed to the field (the diagnostics' time to first draw). */
   arrived: Map<string, number>
 }
@@ -470,7 +477,7 @@ function sessionFor(): Session | null {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
       crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
-      cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), unsure: new Set(), arrived: new Map(),
+      cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), unsure: new Set(), heardAt: new Map(), arrived: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
     useShare.setState({ crew: [], crewOf: [], unnamed: null })
@@ -581,7 +588,7 @@ async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
             request(store.get(rowKey(s.owner, key))) as Promise<{ value?: Partial<ShareRow> } | undefined>,
             request(store.get(pubKey(s.owner, key))) as Promise<{ value?: Partial<PublishedRow> } | undefined>,
           ])
-          row = { ...emptyRow(), dirty: mine?.value?.dirty === true, explicit: cellList(mine?.value?.explicit), carried: cellList(mine?.value?.carried), taken: takenList(mine?.value?.taken), ...pickPublished(pub?.value) }
+          row = { ...emptyRow(), dirty: mine?.value?.dirty === true, explicit: cellList(mine?.value?.explicit), carried: cellList(mine?.value?.carried), taken: takenList(mine?.value?.taken), knew: mine?.value?.dirty === true && mine.value.knew === undefined ? [KNEW_NOT] : knewList(mine?.value?.knew), ...pickPublished(pub?.value) }
         } catch { /* a fresh row */ }
       }
       // Chunks built before sharing existed are not published on their own: the first change made in one shares it (ruling A).
@@ -624,7 +631,7 @@ function saveRow(s: Session, key: string, row: ShareRow): void {
   const d = db()
   if (!d || s.closed) return
   const pub: PublishedRow = pickPublished(row)
-  void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried, taken: row.taken } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
+  void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried, taken: row.taken, knew: row.knew } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
 }
 
 /**
@@ -1082,6 +1089,8 @@ export function aboutToLetGo(key: string, cell: number): boolean {
  * - A cell another changed after this one last published: what this device still holds in it, and has not changed since,
  *   it lets go, so nothing taken there can be taken again here, nor is written again.
  * - A block this device took out before it had heard that another says it too: said gone, so it does not stand again.
+ * - A block another says stands where this device made a change of its own since it published, not knowing of it: a hole
+ *   dug here is let go of, so the block stays; a block placed here stays, and the other comes into your bag.
  * - A cell it took stays taken while the other's layer only repeats itself (ShareRow.taken).
  */
 async function letGo(s: Session, key: string): Promise<void> {
@@ -1100,7 +1109,8 @@ async function letGo(s: Session, key: string): Promise<void> {
   const lastSaid = (c: number): number => theirs.find((l) => l.planes.find((p) => p.plane === s.plane)?.changed.includes(c))?.createdAt ?? 0
   const say0 = taken.filter(([c, v, at]) => said(c) === v && slot.own![c] === slot.generated![c] && !explicit.has(c) && lastSaid(c) <= at).map(([c]) => c)
   const newer = theirs.filter((l) => l.createdAt > row.createdAt)
-  const mine = row.plaintext && newer.length ? publishedCells(s, key, slot.generated, slot.revision ?? 2) : null
+  const published = row.plaintext ? publishedCells(s, key, slot.generated, slot.revision ?? 2) : null
+  const mine = newer.length ? published : null
   const gone = new Map<number, number>()
   const blocks: LetGo[] = []
   if (mine) for (const l of newer) for (const c of l.planes.find((p) => p.plane === s.plane)?.changed ?? []) {
@@ -1110,14 +1120,29 @@ async function letGo(s: Session, key: string): Promise<void> {
     if (own > 0 && !gone.has(c)) blocks.push([c, own, Math.floor(current().now() / 1000), l.id.slice(0, 16)])
     gone.set(c, slot.generated[c])
   }
-  if (!gone.size && !say0.length) {
+  const knew = new Map(row.knew)
+  const swapped = new Map<number, number>()
+  const now = Math.floor(current().now() / 1000)
+  for (const l of theirs) for (const c of l.planes.find((p) => p.plane === s.plane)?.changed ?? []) {
+    const v = said(c), own = slot.own[c]
+    if (v === null || v <= 0 || v === own || v === slot.generated[c] || gone.has(c) || kept.get(c) === v || knew.get(c) === v) continue
+    if ((own === slot.generated[c] && !explicit.has(c)) || published?.get(c) === own) continue
+    if (own <= 0 || own === slot.generated[c]) { gone.set(c, slot.generated[c]); continue }
+    if (knew.has(KNEW_NOT[0])) continue
+    swapped.set(v, (swapped.get(v) ?? 0) + 1)
+    kept.set(c, v)
+    taken.push([c, v, now])
+  }
+  if (!gone.size && !say0.length && !swapped.size) {
     if (taken.length !== row.taken.length) saveRow(s, key, { ...row, taken })
     return
   }
   // Published again soon, so your other device sees that this one has heard.
   saveRow(s, key, { ...row, dirty: true, explicit: [...row.explicit.filter((c) => !gone.has(c)), ...say0], carried: row.carried.filter((c) => !gone.has(c)), taken })
   noteLetGo(s, key, blocks)
-  if (gone.size) await host?.adopt(s.owner, key, gone)
+  if (swapped.size) host?.give?.(s.owner, swapped)
+  // What is still in the log of changes goes into the chunk first, or it would be put back over what is let go.
+  if (gone.size) { await host?.fold(key); await host?.adopt(s.owner, key, gone) }
   else host?.redisplay(key)
   if (s.closed) return
   if (!s.waiting.has(key)) s.waiting.set(key, 1)
@@ -1379,6 +1404,7 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
     const set = new Set(row.explicit)
     const uncarried = new Set<number>()
     const taken = new Map(row.taken.map((t) => [t[0], t]))
+    const knew = new Map(row.knew)
     const at = Math.floor(current().now() / 1000)
     let touched = false
     for (const change of changes) {
@@ -1388,13 +1414,15 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
       // Your own block taken away is said out loud where another device of yours says it stands: silence would put it back.
       if (explicitAfter(set.has(change.cell), change) || (change.ownAfter === change.ground && theirs !== null && theirs !== change.ground)) set.add(change.cell)
       else set.delete(change.cell)
+      if (theirs !== null) knew.set(change.cell, theirs)
+      else knew.delete(change.cell)
       const out = change.shownBefore
       if (out > 0 && change.ownAfter !== out && (theirs === out || (change.ownBefore === out && out !== change.ground))) taken.set(change.cell, [change.cell, out, at])
       uncarried.add(change.cell)
     }
     const explicit = touched ? [...set] : row.explicit
     const carried = touched ? row.carried.filter((c) => !uncarried.has(c)) : row.carried
-    saveRow(s, key, { ...row, dirty: true, explicit, carried, taken: touched ? [...taken.values()] : row.taken })
+    saveRow(s, key, { ...row, dirty: true, explicit, carried, taken: touched ? [...taken.values()] : row.taken, knew: touched ? [...knew] : row.knew })
     if ((s.waiting.get(key) ?? 0) >= (near() ? BATCH_NEAR : BATCH_ALONE)) void flush('batch', [key])
     else arm(s)
     say(s)
@@ -1756,6 +1784,30 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   return ev
 }
 
+/** A chunk read from the relay this recently need not be read again before publishing there (ms); for a page out of sight, which may be gone any moment, longer. */
+const HEARD_FRESH_MS = 2_000
+const HEARD_HIDDEN_MS = 30_000
+
+/**
+ * Hear your other devices before publishing in a chunk. A layer says every cell this device ever changed there again,
+ * with a new date, so one that has not heard what another built in the meantime would write over it with an old word.
+ * What they say is put together with this device's first (letGo). Held while the relay does not answer, or one of
+ * their keys is not checked yet.
+ */
+async function hearFirst(s: Session, key: string, base: ChunkBase): Promise<void> {
+  const hidden = typeof document !== 'undefined' && document.hidden
+  const at = s.heardAt.get(key)
+  if (at === undefined || current().now() - at > (hidden ? HEARD_HIDDEN_MS : HEARD_FRESH_MS)) {
+    // With whatever else waits to go out, so many chunks are one ask, not one each. A session being left reads nothing more.
+    const waiting = [...s.waiting.keys()].filter((k) => k !== key && host?.field()?.slot(k)?.own).map((k) => parseChunkKey(k)).filter((b): b is ChunkBase => !!b)
+    if (sessionFor() === s) try { await readChunks([base, ...waiting]) } catch { throw new Held('Sharing again soon.') }
+  }
+  if (s.closed) return
+  if (!s.stacked.has(key)) throw new Held('Sharing again soon.')
+  if (s.unsure.has(key)) throw new Held(HOLD_OTHER_KEYS)
+  await letGo(s, key)
+}
+
 async function publishChunk(s: Session, key: string): Promise<void> {
   const d = current()
   const f = host?.field()
@@ -1766,6 +1818,9 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!k || !k.named) throw new Held('Shared after your next move.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
+  await hearFirst(s, key, slot.base)
+  if (s.closed) return
+  if (!f.slot(key)?.own) { s.waiting.delete(key); return }
   if ((await owedChunks(s)).has(key)) throw new Held('Sharing again soon.')
   await host!.fold(key)
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
@@ -1854,7 +1909,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) })
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...((s.waiting.get(key) ?? 0) > waitingAtStart ? {} : { knew: [] }), ...(restore ? { explicit: [...explicit] } : {}) })
     // The new layer named the base revision among your keys' layers (§5.6): your blocks here move to it, then take what the other keys held.
     if (newKey) await rebaseTo(s, key, plain, newKey.mine)
     // What the other keys held here is yours on this device now, in both planes, so the next version keeps it.
@@ -1940,7 +1995,7 @@ async function carryIn(s: Session, base: ChunkBase, plain: LayerPlaintext, mine:
       await host?.adopt(s.owner, key, cells)
     } else {
       const d = db()
-      if (d) await putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: next.dirty, explicit: next.explicit, carried: next.carried, taken: next.taken } }]).catch(() => undefined)
+      if (d) await putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: next.dirty, explicit: next.explicit, carried: next.carried, taken: next.taken, knew: next.knew } }]).catch(() => undefined)
     }
   }
 }
@@ -1951,7 +2006,7 @@ async function storedRow(s: Session, key: string): Promise<ShareRow> {
   if (!d) return emptyRow()
   try {
     const got = await request(d.transaction([META], 'readonly').objectStore(META).get(rowKey(s.owner, key))) as { value?: Partial<ShareRow> } | undefined
-    return { ...emptyRow(), dirty: got?.value?.dirty === true, explicit: cellList(got?.value?.explicit), carried: cellList(got?.value?.carried), taken: takenList(got?.value?.taken) }
+    return { ...emptyRow(), dirty: got?.value?.dirty === true, explicit: cellList(got?.value?.explicit), carried: cellList(got?.value?.carried), taken: takenList(got?.value?.taken), knew: knewList(got?.value?.knew) }
   } catch { return emptyRow() }
 }
 
@@ -2047,6 +2102,18 @@ async function republishAll(s: Session): Promise<void> {
   if (s.gen === gen) { s.republish = false; saveCrew(s) }
 }
 
+/** Whether another device of yours, in a layer newer than this one's, says otherwise of a cell this one's says. */
+async function overtaken(s: Session, base: ChunkBase, myKey: string, prev: LayerPlaintext, publishedAt: number): Promise<boolean> {
+  const newer = (await otherKeys(s, base, myKey)).filter((o) => o.valid && o.createdAt > publishedAt)
+  if (!newer.length) return false
+  const groundAt = await groundsFor(base, [prev, ...newer.map((o) => o.plaintext)])
+  const mine = changesOf(prev, groundAt, publishedAt)
+  return newer.some((o) => [...changesOf(o.plaintext, groundAt, o.createdAt)].some(([plane, ch]) => {
+    const cells = mine.get(plane)?.cells
+    return !!cells && [...ch.cells].some(([c, v]) => cells.has(c) && cells.get(c) !== v)
+  }))
+}
+
 async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; sec: string }, r: { key: string; value?: Partial<PublishedRow> }): Promise<void> {
   const d = current()
   const pub = pickPublished(r.value)
@@ -2054,6 +2121,18 @@ async function republishRow(s: Session, store: IDBDatabase, k: { pub: string; se
   const at = parseChunkKey(`0:${r.key.slice(pubPrefix(s.owner).length)}`)
   if (!prev || !at) return
   if (pub.builder === k.pub && JSON.stringify(prev.cobuilders) === JSON.stringify(s.crew)) return
+  // An old word of this device's, with a new date, would write over what another of yours has built there since: that
+  // chunk waits, and goes out when you are next there, put together with theirs (hearFirst).
+  if (await overtaken(s, at, k.pub, prev, pub.createdAt)) {
+    for (const pl of prev.planes) {
+      const key = chunkKey({ ...at, plane: pl.plane })
+      const row = s.rows.get(key)
+      if (row) { saveRow(s, key, { ...row, dirty: true }); if (!s.waiting.has(key)) s.waiting.set(key, 1) }
+      else { const was = await storedRow(s, key); await putMany(store, META, [{ key: rowKey(s.owner, key), value: { dirty: true, explicit: was.explicit, carried: was.carried, taken: was.taken, knew: was.knew } }]) }
+    }
+    arm(s)
+    return
+  }
   // The planes as published, each naming its revision and its first survey's date (§5.4), carried forward.
   let plain: LayerPlaintext = { planes: prev.planes.map((pl) => carriedPlane(pl, pub.createdAt)), cobuilders: [...s.crew] }
   let olds: OtherKey[] = []
@@ -2329,7 +2408,7 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
   clearTimeout(timer)
   if (s.closed) return
   // In batches: the relay sends at most 500 events for one filter, so a busy ring asked at once would lose its older layers.
-  const startS = Math.floor(d.now() / 1000)
+  const askedAt = d.now(), startS = Math.floor(askedAt / 1000)
   const batches = readBatches(s, [...byLookup.keys()], startS)
   // A few batches at a time, not one after another (two waits for the relay, not five), and never more at once than
   // RELAY_AT_ONCE: the relay closes a client's oldest subscription past its cap, which may be one of the app's own.
@@ -2396,6 +2475,7 @@ export async function readChunks(bases: ChunkBase[]): Promise<void> {
     if (s.closed) return
     await stackChunk(s, base, lookupId)
     s.read.add(chunkKey(base))
+    s.heardAt.set(chunkKey(base), askedAt)
   }
   updateCrewOf(s)
   keepCopy(s, [...byLookup.keys()])

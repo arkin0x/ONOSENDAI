@@ -13914,6 +13914,8 @@ a.feed__act { text-decoration: none; }
 .demo__btn:disabled { opacity: 0.35; cursor: default; }
 .demo__btn.is-on { background: rgba(0, 229, 255, 0.2); }
 .demo__btn--next { color: var(--bg); background: var(--accent); }
+/* What the step asks for (OPEN STRAYLIGHT CAFE) says the most: more of the row, and two lines inside its height. */
+.demo__btn.tutorial__action { flex-grow: 1.6; line-height: 1.15; }
 .demo__btn--next.is-skip { color: var(--accent); background: rgba(0, 229, 255, 0.06); }
 .demo__btn--live { flex: 0 0 auto; color: var(--bg); background: var(--ok); border-color: var(--ok); padding: 0 14px; }
 .demo__btn--read { color: var(--accent); background: rgba(0, 229, 255, 0.06); border-color: rgba(0, 229, 255, 0.5); }

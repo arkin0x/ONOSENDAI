@@ -1327,10 +1327,12 @@ export function terrainKeys(on: EventTarget): () => void {
       if (gHeld) { take(); if (!e.repeat) chord(true); return }
       if (!e.repeat) { spaceHeld = true; spaceAt = performance.now() }
     }
+    // In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) do nothing: taken, so nothing else answers them either.
+    if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
     if (following()) {
       const arrow = VIEW_ARROW_KEYS[e.code]
-      // In a ship the arrows are the throttle's (hooks/useKeyboard.ts), and a slip of Q never stops one.
+      // In a ship the arrows are the throttle's (hooks/useKeyboard.ts), and Q rests (above).
       if ((arrow || e.code === 'KeyQ') && !useShip.getState().seated) {
         take()
         if (openFreeView() === 'terrain') return
@@ -1453,6 +1455,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)
+  // In a ship PLACE, SMASH and SURVEY are hidden where they stand (owner, 2026-12-21): every slot kept, so they are back in the same places on getting out.
+  const flying = useShip((s) => s.seated !== null)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
   useEffect(() => terrainKeys(window), [])
@@ -1505,7 +1509,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             under PLACE, SURVEY (a hold, while one is offered) under SMASH, the bottom row level with the pad's row under
             FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
             slot is always kept, so nothing moves. Mining is a tap on the scene. */}
-        <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
+        <div ref={toolsGuard} className={`terrain-tools${demo || flying ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || flying || undefined}>
           <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
           {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}

@@ -398,6 +398,15 @@ describe('the thrusters', () => {
   })
 })
 
+describe('tools in the seat', () => {
+  it('the drive says seated, which is what drops a press on the scene and hides the block marks (scene/TerrainLayer.tsx)', async () => {
+    await seated()
+    expect(shipDrive.seated).toBe(true)
+    exitShip()
+    expect(shipDrive.seated).toBe(false)
+  })
+})
+
 describe('gravity', () => {
   it('is held off in the seat and given back on getting out', async () => {
     await seated(true)

@@ -18,11 +18,12 @@
  *
  * | Rule | Value |
  * |---|---|
- * | how many wells reflect | one: the one that covers the most of the screen, on screen, the camera outside its core |
+ * | how many wells reflect | one: the one that covers the most of the screen, on screen, the camera outside its core. It keeps the mirror until another is CLEARLY larger, or it has been out of view for KEEP_MS with another in it, so two alike never trade as you turn |
  * | near enough | its core at least MIN_PX across on screen (radius in CSS pixels); fully reflecting from FULL_PX |
  * | the target | six faces, SIZE square (SIZE_TOUCH on a touch screen), made once, linear, no mipmaps |
  * | how often | one face every EVERY-th frame; the others are kept |
- * | a well newly picked | one face a frame until all six are drawn, then shown, so there is no long frame and no half ball |
+ * | a well newly picked | plain silver while its six faces are drawn, at the same pace, then faded in over FADE_MS; one it takes the mirror from fades out first |
+ * | the same well back in view | shown at once with the faces it had, drawn again as their turns come |
  * | no well near or on screen | nothing drawn, nothing worked out past the pick |
  *
  * Every frame reads the camera and writes numbers in place: nothing allocated in a frame. wellMirrorStats counts the
@@ -32,6 +33,7 @@
 import { CubeCamera, Frustum, Matrix4, Sphere, Vector3, WebGLCoordinateSystem, WebGLCubeRenderTarget, type Camera, type Object3D, type PerspectiveCamera, type Scene, type ShaderMaterial, type WebGLRenderer } from 'three'
 import { ownOnly } from './portalRegistry'
 import { withEverySeam } from '../terrain/terrainMaterial'
+import { discView } from './pointDisc'
 
 export const WELL_MIRROR = {
   size: 128,
@@ -40,6 +42,11 @@ export const WELL_MIRROR = {
   /** The core's radius on screen, CSS pixels, below which nothing is reflected, and from which it is fully. */
   minPx: 28,
   fullPx: 56,
+  /** How many times larger on screen another well must be to take the mirror. */
+  clearly: 1.25,
+  /** How long a well out of view keeps the mirror from one in view, ms, and how long a reflection takes to fade in or out. */
+  keepMs: 2000,
+  fadeMs: 350,
 } as const
 
 /** One well as the mirror weighs it: written by its look each frame (scene/GravityWells.tsx WellLook). */
@@ -97,8 +104,15 @@ export const wellMirrorSwitch = { on: true }
  * FULL_PX. Its radius on screen in CSS pixels is (rc / d) / tan(fov / 2) * height / 2 (a sphere's apparent size).
  */
 export function mirrorWeight(rc: number, d: number, fovDeg: number, heightPx: number): number {
+  return weightOf(radiusPx(rc, d, fovDeg, heightPx))
+}
+
+/** A core's radius on screen in CSS pixels, as if looked at; 0 with the camera at or inside it. */
+function radiusPx(rc: number, d: number, fovDeg: number, heightPx: number): number {
   if (!(d > rc * 1.05) || !(rc > 0)) return 0
-  const px = (rc / Math.sqrt(d * d - rc * rc)) / Math.tan((fovDeg * Math.PI) / 360) * heightPx / 2
+  return (rc / Math.sqrt(d * d - rc * rc)) / Math.tan((fovDeg * Math.PI) / 360) * heightPx / 2
+}
+function weightOf(px: number): number {
   if (px <= WELL_MIRROR.minPx) return 0
   if (px >= WELL_MIRROR.fullPx) return 1
   return (px - WELL_MIRROR.minPx) / (WELL_MIRROR.fullPx - WELL_MIRROR.minPx)
@@ -121,8 +135,12 @@ export interface MirrorKit {
   turn: number
   /** The faces drawn since this well was picked, one bit each: shown once all six are. */
   drawn: number
-  /** The well the target holds, or null. */
+  /** The well the target holds, or null: kept while it is out of view. */
   last: MirrorWell | null
+  /** How far its reflection is faded in, 0 to 1; when it was last in view, and the last frame's time, ms. */
+  show: number
+  seenAt: number
+  at: number
 }
 
 export function makeMirrorKit(touch: boolean): MirrorKit {
@@ -132,7 +150,18 @@ export function makeMirrorKit(touch: boolean): MirrorKit {
   // WebGL's six faces, once: the renderer never changes its coordinates.
   cube.coordinateSystem = WebGLCoordinateSystem
   cube.updateCoordinateSystem()
-  return { target, cube, frustum: new Frustum(), m: new Matrix4(), sphere: new Sphere(), hidden: [], own: [], body: [], to: new Vector3(), frame: 0, turn: 0, drawn: 0, last: null }
+  // three draws each face with a field of view of -90 degrees, which turns the picture half round, as a cube's faces are
+  // stored. What sizes itself by the projection (the glow halos, the points: glowHalos.ts, pointDisc.ts) then gets a
+  // size below nothing. The same picture with the field the right way: the camera itself half round.
+  for (const child of cube.children) {
+    const v = child as PerspectiveCamera
+    const way = v.getWorldDirection(new Vector3())
+    v.fov = 90
+    v.up.negate()
+    v.lookAt(way)
+    v.updateProjectionMatrix()
+  }
+  return { target, cube, frustum: new Frustum(), m: new Matrix4(), sphere: new Sphere(), hidden: [], own: [], body: [], to: new Vector3(), frame: 0, turn: 0, drawn: 0, last: null, show: 0, seenAt: -Infinity, at: NaN }
 }
 
 const ALL_FACES = 0b111111
@@ -178,44 +207,64 @@ function putBack(list: readonly Object3D[], was: readonly boolean[]): void {
   for (let i = 0; i < was.length && i < list.length; i++) list[i].visible = was[i]
 }
 
+/** The well that should have the mirror now: the one that has it, unless another in view is clearly larger or it has been out of view too long. */
+function pick(kit: MirrorKit, cam: PerspectiveCamera, heightPx: number, now: number): MirrorWell | null {
+  let best: MirrorWell | null = null
+  let most = 0
+  let held = 0
+  for (let i = 0; i < wells.length; i++) {
+    const w = wells[i]
+    if (!w.shown || !wellMirrorSwitch.on) continue
+    const px = radiusPx(w.rc, cam.position.distanceTo(w.centre), cam.fov ?? 60, heightPx)
+    if (px <= WELL_MIRROR.minPx) continue
+    kit.sphere.center.copy(w.centre)
+    kit.sphere.radius = w.rc
+    const inView = kit.frustum.intersectsSphere(kit.sphere)
+    if (w === kit.last) {
+      if (inView) kit.seenAt = now
+      if (inView || now - kit.seenAt < WELL_MIRROR.keepMs) held = px
+    }
+    if (inView && px > most) { most = px; best = w }
+  }
+  if (best === null) return kit.last
+  return held > 0 && most < held * WELL_MIRROR.clearly ? kit.last : best
+}
+
 /**
- * One frame of the mirror: the well to reflect picked, its weight set and every other well's cleared, and at most one
- * face of its view drawn. Nothing drawn, and only the pick worked out, when no well is near and on screen.
+ * One frame of the mirror at `now` (ms): the well to reflect picked, its weight set and every other well's cleared, and at
+ * most one face of its view drawn. Nothing drawn, and only the pick worked out, when it is not near and on screen.
  */
-export function mirrorFrame(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, camera: Camera, heightPx: number): void {
+export function mirrorFrame(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, camera: Camera, heightPx: number, now: number = performance.now()): void {
   if (wells.length === 0) return
   const cam = camera as PerspectiveCamera
   kit.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
   kit.frustum.setFromProjectionMatrix(kit.m)
-  let best: MirrorWell | null = null
-  let most = 0
-  for (let i = 0; i < wells.length; i++) {
-    const w = wells[i]
-    if (!w.shown || !wellMirrorSwitch.on) continue
-    kit.sphere.center.copy(w.centre)
-    kit.sphere.radius = w.rc
-    if (!kit.frustum.intersectsSphere(kit.sphere)) continue
-    const weight = mirrorWeight(w.rc, cam.position.distanceTo(w.centre), cam.fov ?? 60, heightPx)
-    if (weight > most) { most = weight; best = w }
+  const fade = Number.isNaN(kit.at) ? 0 : Math.max(0, now - kit.at) / WELL_MIRROR.fadeMs
+  kit.at = now
+  if (kit.last && !wells.includes(kit.last)) { kit.last = null; kit.show = 0 }
+  const want = pick(kit, cam, heightPx, now)
+  if (want !== kit.last) {
+    // The one that has it fades out first, when it can be seen to.
+    if (kit.last && kit.seenAt === now && kit.show > 0) kit.show = Math.max(0, kit.show - fade)
+    else { kit.last = want; kit.drawn = 0; kit.show = 0; kit.seenAt = now }
+  } else if (kit.drawn === ALL_FACES) kit.show = Math.min(1, kit.show + fade)
+  const w = kit.last
+  let weight = 0
+  if (w && kit.seenAt === now && wellMirrorSwitch.on) {
+    kit.to.copy(cam.position).sub(w.centre)
+    weight = mirrorWeight(w.rc, kit.to.length(), cam.fov ?? 60, heightPx)
+    if (weight > 0 && kit.frame++ % WELL_MIRROR.every === 0) drawFace(kit, gl, scene, cam, w, heightPx)
   }
-  if (kit.last !== best) { kit.last = best; kit.drawn = 0 }
-  if (best) {
-    kit.frame++
-    kit.to.copy(cam.position).sub(best.centre)
-    if (kit.drawn !== ALL_FACES || kit.frame % WELL_MIRROR.every === 0) drawFace(kit, gl, scene, cam, best)
-  }
-  for (let i = 0; i < wells.length; i++) {
-    const u = wells[i].mat.uniforms
-    u.uReflOn.value = wells[i] === best && kit.drawn === ALL_FACES ? most : 0
-  }
-  if (!best) return
-  const u = best.mat.uniforms
+  for (let i = 0; i < wells.length; i++) if (wells[i] !== w) wells[i].mat.uniforms.uReflOn.value = 0
+  if (!w) return
+  const u = w.mat.uniforms
+  u.uReflOn.value = weight * kit.show
   u.uRefl.value = kit.target.texture
   u.uReflD.value = kit.to.length()
 }
 
 /** One face of the view from `well`, drawn without any well (none shows in a silver) nor what is drawn for you alone (portalRegistry ownOnly), and with your whole avatar. */
-function drawFace(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, cam: PerspectiveCamera, well: MirrorWell): void {
+function drawFace(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, cam: PerspectiveCamera, well: MirrorWell, heightPx: number): void {
   const t0 = performance.now()
   const face = nextFace(kit.drawn, yourFaces(kit.to), kit.turn++)
   const v = kit.cube.children[face] as PerspectiveCamera
@@ -231,11 +280,13 @@ function drawFace(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, cam: Perspect
   hide(outOfMirror, kit.body)
   for (let i = 0; i < inMirror.length; i++) inMirror[i].visible = true
   const was = gl.getRenderTarget()
+  discView.value = kit.target.height / Math.max(1, heightPx * (gl.getPixelRatio?.() ?? 1))
   try {
     gl.setRenderTarget(kit.target, face)
     gl.clear()
     withEverySeam(() => gl.render(scene, v))
   } finally {
+    discView.value = 1
     gl.setRenderTarget(was)
     for (let i = 0; i < inMirror.length; i++) inMirror[i].visible = false
     putBack(outOfMirror, kit.body)

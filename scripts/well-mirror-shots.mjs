@@ -21,6 +21,12 @@ try {
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: shots'])) } }) })
   const page = await ctx.newPage()
+  if (process.env.OLD) await page.route(/scene\/wellMirror\.ts/, async (route) => {
+    const r = await route.fetch(); const was = await r.text()
+    const old = was.replace('v.fov = 90;', 'v.fov = -90;').replace('v.up.negate();', '')
+    console.log('the old faces', old !== was)
+    await route.fulfill({ response: r, body: old })
+  })
   page.on('pageerror', (e) => console.log('page error', e.message))
   page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|THREE/i.test(m.text())) console.log('console', m.text().slice(0, 400)) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
@@ -83,6 +89,27 @@ try {
     const b = await ball(); if (b) await page.screenshot({ timeout: 120000, path: `${OUT}/${size.w}-${name}-close.png`, clip: b })
     console.log('shot', name, JSON.stringify(b))
   }
+  // A glow and plain points, authored here, one each side of you and nearer the ball: seen straight and in the reflection.
+  // OLD=1: the faces drawn as three's own cube camera draws them, its field of view of -90 degrees.
+  await page.evaluate(async () => {
+    const { swellGround } = await import('/src/store/fixtures/wellGround.ts'); const { headNow } = await import('/src/store/useTerrain.ts')
+    const { walkLookDirection } = await import('/src/store/walkFluid.ts')
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const h = headNow(); const f = walkLookDirection().forward
+    const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems
+    const lx = Math.abs(f.x) > Math.abs(f.z) ? Math.sign(f.x) : 0, lz = lx === 0 ? Math.sign(f.z) || -1 : 0
+    const { constrain, ...plain } = swellGround()
+    const dots = (c) => { const v = []; for (let i = 0; i < 5; i++) for (let k = 0; k < 5; k++) v.push({ p: [i - 2, k, 0], c }); return v }
+    const make = (id, c, extra) => ({ ...plain, id, name: id, mode: 'points', extent: 8, faces: [], vertices: dots(c), extra })
+    const at = (side) => ({ x: h.x + BigInt(lx * 4 - lz * side), y: h.y + 2n, z: h.z + BigInt(lz * 4 + lx * side) })
+    const mine = [
+      { key: 'glow', type: 'shard', plane: cs.plane, height: 84, mine: true, shard: make('glow', [1, 0.6, 0.1], { pointsize: 24, glow: ['light', 90, 80] }), at: at(5) },
+      { key: 'dots', type: 'shard', plane: cs.plane, height: 84, mine: true, shard: make('dots', [0.3, 1, 0.5], {}), at: at(-5) },
+    ]
+    S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
+  })
+  await page.waitForTimeout(5000)
+  await shot(process.env.OLD ? 'glow-old' : 'glow')
+  if (process.env.OLD) continue
   await shot('you')
   // "Hide avatar in WALK" on: nothing of you is drawn round the eye.
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ walkAvatarHidden: true }) })

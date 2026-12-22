@@ -22,6 +22,7 @@
 
 import { ANCHOR_EVERY_MS } from './walkAnchor'
 import { FLUID_RUN_SPEED } from './fluidWalk'
+import { SHIP_CRUISE_MAX } from './ships/shipDef'
 import { MAX_SCALE_EXP } from './space'
 
 /**
@@ -121,9 +122,14 @@ const WALK_KINDS: ReadonlySet<string> = new Set(['hop', 'sidestep'])
 /**
  * The fastest a move may go and still glide at a walk's pace, in the
  * walker's own steps a second (walkStepsBetween; gibsons at zoom 0): twice the run (lib/fluidWalk.ts FLUID_RUN_SPEED), room for a
- * running jump or a fall closing a segment early. Anything faster is a HOP.
+ * running jump or a fall closing a segment early; or, when it is more, a
+ * ship's fastest throttle step and a tenth (lib/ships/shipDef.ts
+ * SHIP_CRUISE_MAX): a ship is a walk that goes faster, publishing the same
+ * actions 10 s apart, so its cruise is seen as a flight and not a dash every
+ * 10 s. A ship's afterburner is faster than this, and 10 s of it is longer
+ * than AVATAR_SNAP_CELLS: seen from outside it is a HOP. Anything faster is a HOP.
  */
-export const WALK_GLIDE_MAX_SPEED = 2 * FLUID_RUN_SPEED
+export const WALK_GLIDE_MAX_SPEED = Math.max(2 * FLUID_RUN_SPEED, SHIP_CRUISE_MAX * 1.1)
 
 /**
  * The share of a move still to go at `t` (0 at the start, 1 at the end):

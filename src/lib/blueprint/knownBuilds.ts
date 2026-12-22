@@ -20,6 +20,8 @@
  * you follow, then everyone else, newest first).
  */
 
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
@@ -83,8 +85,16 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
 
 const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, one: m.title, arrangement: m.recipe }))
 
-/** Every build the game knows on this page, all of them public: its recipes, and the materials' where they can be made. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() ? [...GAME_BUILDS, ...MATERIAL_BUILDS] : GAME_BUILDS)
+/** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
+// Known where its kind is open and the materials it is built of exist (as its blueprint: gameBlueprint.ts shipGifts).
+const shipBuilds = (): GameBuild[] => !materialsOn() ? [] : BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => {
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
+}
 
 /**
  * The game's recipes that come later, one at a time, each on its own card (gameBlueprint.ts SALVAGE_GIFTS). The smash

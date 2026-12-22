@@ -6,6 +6,8 @@
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
+ * SEAT=1 for a ship and the Voidsiren on one bar instead, at 390x844 and 1366x600: held, raised, the ship's slot pressed
+ * while it is raised, the seat, out again, and the page read again.
  * ONLY=390x844|320x568|844x390|667x375|820x1180|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
  * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
  * the while so everything held is drawn every frame.
@@ -116,7 +118,66 @@ const kept = (page) => page.evaluate(async () => {
   return all
 })
 
-for (const size of process.env.MEASURE ? [] : SIZES) {
+for (const size of process.env.SEAT ? [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '1366x600', w: 1366, h: 600 }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY) : []) {
+  const { ctx, page, errors, sent } = await open(size, '?voidsiren=1&ship=1')
+  const shot = async (name) => { await still(page); await page.waitForTimeout(400); await page.screenshot({ path: `${OUT}/seat-${size.name}-${name}.png`, timeout: 180_000 }) }
+  // The Sailfin's slot and the Voidsiren's, as the bar has them, and the seat.
+  const SHIP = 1101, b = await bar(page), at = b.hotbar.indexOf(1010), berth = b.hotbar.indexOf(SHIP)
+  check(size.name, 'a ship and the Voidsiren each have a slot', at >= 0 && berth >= 0 && b.hotbar.filter((x) => x === 1010).length === 1 && b.hotbar.filter((x) => x === SHIP).length === 1, JSON.stringify(b.hotbar))
+  if (at < 0 || berth < 0) { await ctx.close(); continue }
+  const state = () => page.evaluate(async () => {
+    const seen = (s) => [...document.querySelectorAll(s)].some((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' })
+    return { seat: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null, up: (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying(), tines: seen('.voidsiren__fan'), instrument: seen('.terrain-held--voidsiren'), play: seen('.terrain-act--play'), cockpit: seen('.ship-cockpit') }
+  })
+  // A real press on slot `i`; a caught mouse is let go first, as Esc does.
+  const slot = async (i) => {
+    await page.evaluate(() => document.exitPointerLock?.()); await page.waitForTimeout(300)
+    const r = await page.locator('.terrain-hotbar .terrain-slot').nth(i).boundingBox(), x = r.x + r.width / 2, y = r.y + r.height / 2
+    if (size.touch) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y)
+    await page.waitForTimeout(2500)
+  }
+  const press = async () => { if (size.touch) await page.locator('.terrain-act--play').tap({ timeout: 10_000 }); else await page.keyboard.press('e'); await page.waitForTimeout(1500) }
+  await until(page, allMade, 120_000)
+  await slot(at)
+  await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
+  await page.waitForTimeout(5000)
+  const held = await state()
+  check(size.name, 'in hand it is drawn, PLAY is there and nobody is seated', held.instrument && held.play && !held.seat && !held.cockpit, JSON.stringify(held))
+  await shot('1-in-hand')
+  await press()
+  check(size.name, 'raised', (await state()).up)
+  await shot('2-raised')
+  await slot(berth)
+  await page.waitForTimeout(3000)
+  const seat = await state()
+  check(size.name, 'the ship\'s slot pressed while it is raised: seated, the Voidsiren down and out of sight', seat.seat === 'sailfin' && seat.cockpit && !seat.up && !seat.tines && !seat.instrument && !seat.play, JSON.stringify(seat))
+  if (!size.touch) { await page.keyboard.press('e'); await page.waitForTimeout(600); const s = await state(); check(size.name, 'E in the seat raises nothing', s.seat === 'sailfin' && !s.up && !s.instrument, JSON.stringify(s)) }
+  await shot('3-seated')
+  await slot(berth)
+  const out = await state()
+  check(size.name, 'pressed again: out of the ship, the Voidsiren still down', !out.seat && !out.up && !out.instrument, JSON.stringify(out))
+  await slot(berth)
+  check(size.name, 'seated once more', (await state()).seat === 'sailfin')
+  await slot(at)
+  const back = await state()
+  check(size.name, 'its own slot pressed from the seat: out, and it is in hand, down', !back.seat && back.instrument && back.play && !back.up, JSON.stringify(back))
+  await press()
+  check(size.name, 'and it can be raised', (await state()).up)
+  await shot('4-raised-again')
+  const all = await kept(page)
+  check(size.name, 'nothing kept names it', !/\b1010\b/.test(all.replace(/"[0-9a-f]{64,}"/g, '')) && !/voidsiren/i.test(all))
+  const now = (await bar(page)).hotbar
+  await page.reload({ timeout: 120_000 }); await page.waitForTimeout(9000)
+  await page.evaluate(async () => { await (await import('/src/store/padMode.ts')).enterTerrainMode(); const t = (await import('/src/store/useTerrain.ts')).useTerrain; if (!t.getState().active) await t.getState().enter() })
+  await until(page, async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hotbar.includes(1010), 30_000)
+  const again = (await bar(page)).hotbar
+  check(size.name, 'the page read again: the same bar', JSON.stringify(again) === JSON.stringify(now), JSON.stringify(again))
+  check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`)
+  check(size.name, 'no errors', errors.length === 0)
+  await ctx.close()
+}
+
+for (const size of process.env.MEASURE || process.env.SEAT ? [] : SIZES) {
   const { ctx, page, fetched, errors, sent } = await open(size, '?voidsiren=1')
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)

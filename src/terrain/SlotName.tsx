@@ -22,6 +22,7 @@ import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/te
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
+import { shipByItem } from '../lib/ships/shipDef'
 import { resolveHeld } from '../store/hotbarPlace'
 import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_MAX, HUD_LINE_UNDER, LINE_HOLD, planLine, readLine, type LineBox, type LineSpot } from './HudLine'
 
@@ -41,6 +42,9 @@ export function slotName(inv: Inventory, i: number): string | null {
   if (isPod(id)) return 'The Swarm Pod'
   if (isAurora(id)) return 'The Aurora'
   if (isVoidsiren(id)) return VOIDSIREN_NAME
+  // A ship by its own name alone (owner, 2026-12-22: "it should say Sailfin or Skiff").
+  const ship = shipByItem(id)
+  if (ship) return ship.name.replace(/^The /, '')
   if (isFlareSlot(id)) return `${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return blockName(id)
   const e = heldAt(inv, i)

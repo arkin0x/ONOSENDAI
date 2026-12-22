@@ -50,6 +50,7 @@ import { FOOT_SLOPE, REST_FLOOR, bodyWalls, clearShare, faceDistance, footGround
 import { STEP_DOWN_MAX, STEP_UP_MAX, standing, walkStep } from './walkStep'
 import { walkerBody } from './walkBody'
 import { DOUBLE_JUMP_SPEED, JUMP_SPEED, WALK_GRAVITY } from './walkGravity'
+import { shipDrive } from '../lib/ships/drive'
 
 /** How long the eye takes to glide onto a new anchor, in seconds (the time constant): about a third of a second to settle. */
 export const GLIDE_TAU_S = 0.09
@@ -302,7 +303,10 @@ export function tickFluid(now: number = walkNow()): boolean {
   st.anchor = { ...cs.cursor }
   st.scaleExp = cs.scaleExp
   // Gravity wells (DECK-0010 §8.12.7): where their field reaches the walker, under gravity, their own step moves it.
-  if (wellFrame(gravity, g, cs.plane, length, real, dt)) {
+  // Never a seated ship: wells do not pull ships yet, so nothing may say one is pulled (the streaks, the red triangle and
+  // the chip's pulse all follow this hold). When wells pull ships (#1430, ?shipwells=1), the display goes on here
+  // together with the pull, never one without the other.
+  if (wellFrame(gravity && !shipDrive.seated, g, cs.plane, length, real, dt)) {
     wellWalk(dt, now, length, cs.plane)
     decay(dt)
     st.wasFalling = false
@@ -966,8 +970,11 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
   // landing, whatever is let go in the air (and a run begun in the air
   // begins as it lands).
   if (!falling) st.run = easeRun(st.run, runHeld(), dt)
-  const max = capFor(st.run) * factor
-  if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
+  // In a ship (lib/ships/drive.ts): the speed is the ship's own, in gibsons a second, and so are its push and its brakes.
+  const ship = shipDrive.seated
+  const max = ship ? shipAsk.speed / Number(length) : capFor(st.run) * factor
+  if (ship) accelerate(st.v, wish, max, shipDrive.accel / Number(length), shipDrive.decel / Number(length), dt)
+  else if (falling) accelerate(st.v, wish, max, FLUID_AIR_ACCEL, FLUID_AIR_DECEL, dt)
   else accelerate(st.v, wish, max, FLUID_ACCEL, FLUID_DECEL, dt)
   if (gravity) st.v[g.axis] = 0
   for (const a of AXES) { prevFrac[a] = st.frac[a]; st.frac[a] += st.v[a] * dt }
@@ -988,6 +995,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     const dir: 1 | -1 = st.frac[a] > 0 ? 1 : -1
     const k = key(a, dir)
     if (st.held.has(k) || st.open.has(k)) continue
+    if (ship && shipWall({ axis: a, dir }, null, length)) { holdAt({ axis: a, dir }, FLUID_WALL_REACH, now, false); shipDrive.onWall?.(); continue }
     const res = fluidCross({ axis: a, dir }, null, edgeSafe(a), true)
     if (res.kind === 'moved' && whole(res, a, length)) st.open.add(k)
     else if (res.kind === 'moved') holdAt({ axis: a, dir }, wallLimit({ axis: a, dir }, length), now, false)
@@ -1006,7 +1014,7 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     // Pushing on it a while: asked again where it stands (a door opened, a
     // wall went, the arc rose over it), so the eye never drifts off the face
     // and back. Not while the walk waits for the chain.
-    if (factor > 0 && now - h.at >= recheck && st.v[a] * dir > 0) {
+    if (factor > 0 && now - h.at >= recheck && st.v[a] * dir > 0 && !(ship && shipWall({ axis: a, dir }, null, length))) {
       const res = fluidCross({ axis: a, dir }, null, edgeSafe(a))
       if (res.kind === 'moved') { moved(res, { axis: a, dir }, null, length, falling ? g.axis : null); continue }
       h.at = now
@@ -1046,6 +1054,8 @@ function substep(dt: number, now: number, wish: Vec, gravity: boolean, g: AxisDi
     if (!fluidOn()) break
     const known = st.held.get(key(main.axis, main.dir))
     if (known && now - known.at < recheck) { holdAt(main, known.limit, known.at, known.edge); continue }
+    // A ship meets a grid line this machine cannot cross as a wall, before the step: nothing is walked past it to be put back.
+    if (ship && shipWall(main, side, length)) { holdAt(main, FLUID_WALL_REACH, now, false); shipDrive.onWall?.(); continue }
     const res = fluidCross(main, side, edgeSafe(main.axis))
     fluidCounts[res.kind]++
     if (res.kind === 'moved') { moved(res, main, side, length, falling ? g.axis : null); continue }
@@ -1063,7 +1073,8 @@ function whole(res: { from: Position; to: Position }, a: AxisName, length: bigin
 
 /** What is held now (or a tap's nudge), as the way to go. */
 function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
-  if (!walkInputOpen()) return zero()
+  if (!walkInputOpen()) { shipAsk.speed = 0; shipDrive.asking = 0; return zero() }
+  if (shipDrive.seated) return shipWish()
   // The level push is analog (walkHold heldLevel): the keys as -1, 0 or 1, the phone's stick as far as it is pushed.
   const level = heldLevel()
   let d: { fwd: number; strafe: number; vert: number; view?: boolean } = { ...heldNow(), fwd: level.fwd, strafe: level.strafe }
@@ -1086,6 +1097,51 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
 }
 
 const sgn = (n: number): -1 | 0 | 1 => (n > 0 ? 1 : n < 0 ? -1 : 0)
+
+/** What a ship asks of this frame (shipWish): how fast, gibsons a second, along the way wishNow returned. */
+const shipAsk = { speed: 0 }
+
+/**
+ * The way a seated ship goes (lib/ships/drive.ts), as WALK goes with gravity off: forward along the whole look, pitch
+ * included, at the throttle's speed with nothing held; the sides level, across the screen's up, and up and down along
+ * it, at the thrusters' speed, from WALK's own holds (A and D, Space and C, the pad's JUMP and DOWN: store/walkHold.ts)
+ * and the throttle's side push. W and S never reach the holds in a ship (hooks/useKeyboard.ts): a forward or back
+ * hold is not read here. The speed asked is kept in shipAsk for substep.
+ */
+function shipWish(): Vec {
+  const cs = useCyberspace.getState()
+  const axes = cs.screenAxes ?? cs.axes()
+  const up = axes.up
+  const held = heldNow()
+  const level = heldLevel()
+  const forward: Vec = walkFacing.valid ? walkFacing.forward : axisVec(moveDirection(axes, 'away'))
+  const right: Vec = walkFacing.valid ? walkFacing.right : axisVec(moveDirection(axes, 'right'))
+  const f = unitOf(forward)
+  const r = unitOf({ ...right, [up.axis]: 0 })
+  const side = Math.max(-1, Math.min(1, level.strafe + shipDrive.side)) * shipDrive.thrust
+  const lift = held.vert * shipDrive.thrust
+  const t: Vec = { x: f.x * shipDrive.cruise + r.x * side, y: f.y * shipDrive.cruise + r.y * side, z: f.z * shipDrive.cruise + r.z * side }
+  t[up.axis] += up.dir * lift
+  const n = len(t)
+  shipAsk.speed = Math.min(n, shipDrive.cap)
+  shipDrive.asking = shipAsk.speed
+  return n > 1e-9 ? { x: t.x / n, y: t.y / n, z: t.z / n } : zero()
+}
+
+function unitOf(v: Vec): Vec {
+  const n = len(v)
+  return n > 1e-9 ? { x: v.x / n, y: v.y / n, z: v.z / n } : zero()
+}
+
+/** Whether the step a seated ship is about to take along `main` (and `side`) crosses a grid line this machine cannot cross (lib/ships/drive.ts wall). */
+function shipWall(main: AxisDirection, side: AxisDirection | null, length: bigint): boolean {
+  if (!shipDrive.seated || !shipDrive.wall) return false
+  const from = useCyberspace.getState().cursor
+  const to = { ...from }
+  to[main.axis] += BigInt(main.dir) * length
+  if (side) to[side.axis] += BigInt(side.dir) * length
+  return shipDrive.wall(from, to)
+}
 
 function axisVec(d: AxisDirection): Vec {
   const v = zero()

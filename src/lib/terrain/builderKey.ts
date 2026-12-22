@@ -104,6 +104,9 @@ export interface BuilderRecord {
 
 const records = new Map<string, BuilderRecord>()
 const dbs = new Map<string, IDBDatabase>()
+/** The identities whose record as kept has been read (one with none kept, too). Until then none is made, and none is stored. */
+const read = new Set<string>()
+const reading = new Map<string, Promise<boolean>>()
 const listeners = new Set<(owner: string) => void>()
 
 const metaKey = (owner: string): string => `${owner}|builder`
@@ -117,7 +120,7 @@ export function onBuilderChange(fn: (owner: string) => void): () => void {
 
 function changed(rec: BuilderRecord): void {
   const db = dbs.get(rec.owner)
-  if (db) void putMany(db, META, [{ key: metaKey(rec.owner), value: rec }]).catch(() => { /* kept in memory for this visit */ })
+  if (db && read.has(rec.owner)) void putMany(db, META, [{ key: metaKey(rec.owner), value: rec }]).catch(() => { /* kept in memory for this visit */ })
   for (const fn of listeners) { try { fn(rec.owner) } catch { /* nothing */ } }
 }
 
@@ -153,10 +156,11 @@ export function builderRecord(owner: string): BuilderRecord | undefined {
   return records.get(owner)
 }
 
-/** Read an identity's record from the terrain database into memory (once a field opens it). */
+/** Read an identity's record from the terrain database into memory (once a field opens it). Rejects when it cannot be read: readBuilder tries again. */
 export async function loadBuilder(db: IDBDatabase, owner: string): Promise<BuilderRecord | undefined> {
   dbs.set(owner, db)
   const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner))) as { value?: BuilderRecord } | undefined
+  read.add(owner)
   const v = row?.value
   if (v && v.owner === owner && Array.isArray(v.keys)) {
     // An owed naming again is never carried over a load: it is decided afresh, with the relay's retirements read again.
@@ -171,6 +175,24 @@ export async function loadBuilder(db: IDBDatabase, owner: string): Promise<Build
   return records.get(owner)
 }
 
+/** Whether an identity's record as kept has been read. */
+export function builderKnown(owner: string): boolean {
+  return read.has(owner)
+}
+
+/** Read an identity's record unless it has been: false when it still cannot be read. */
+export function readBuilder(owner: string): Promise<boolean> {
+  if (read.has(owner)) return Promise.resolve(true)
+  const db = dbs.get(owner)
+  if (!db) return Promise.resolve(false)
+  let p = reading.get(owner)
+  if (!p) {
+    p = loadBuilder(db, owner).then(() => true, () => false).finally(() => { reading.delete(owner) })
+    reading.set(owner, p)
+  }
+  return p
+}
+
 /** Let go of an identity's database (its field closed). The record stays in memory. */
 export function releaseBuilderDb(owner: string, db: IDBDatabase): void {
   if (dbs.get(owner) === db) dbs.delete(owner)
@@ -182,7 +204,7 @@ function newRow(now: number): BuilderKeyRow {
   return { pub: getPublicKey(sk), sec, created: now, named: null, naming: [] }
 }
 
-/** This device's key for an identity, made when there is none (TERRAIN's first use). */
+/** This device's key for an identity, made when there is none (TERRAIN's first use): asked only once what was kept is read (readBuilder). */
 export function ensureBuilderKey(owner: string, now: number = Date.now()): BuilderRecord {
   let rec = records.get(owner)
   if (rec && rec.current && rec.keys.some((k) => k.pub === rec!.current && !k.retire)) return rec
@@ -371,4 +393,6 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
 export function forgetBuilderRecords(): void {
   records.clear()
   dbs.clear()
+  read.clear()
+  reading.clear()
 }

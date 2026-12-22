@@ -74,7 +74,7 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
@@ -487,6 +487,8 @@ export function resetShare(): void {
   renameCheckedAt.clear()
   if (reclearing) clearTimeout(reclearing)
   reclearing = null
+  if (keyAgain) clearTimeout(keyAgain)
+  keyAgain = null
   foundValid.clear()
   grounds.clear()
   groundsReady.clear()
@@ -1211,13 +1213,45 @@ export function noteMove(): void {
   void readNear()
 }
 
+/** How soon this device's builder key is read again when it could not be, and the longest wait between tries (ms). */
+export const KEY_AGAIN_MS = 500
+export const KEY_AGAIN_MAX_MS = 30_000
+let keyAgain: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * This device's builder key: the one kept, or a new one once what is kept has been read and holds none. A read that
+ * fails makes none; it is tried again, sooner first, while TERRAIN is open.
+ */
+async function ownKey(s: Session, wait = KEY_AGAIN_MS): Promise<void> {
+  if (keyAgain) { clearTimeout(keyAgain); keyAgain = null }
+  if (builderKnown(s.owner)) { if (db()) ensureBuilderKey(s.owner); return }
+  const got = await readBuilder(s.owner)
+  const now = sessionFor()
+  // Another identity since: its own TERRAIN reads its own.
+  if (!now || now.owner !== s.owner || !host?.active()) return
+  if (!got) {
+    if (keyAgain) clearTimeout(keyAgain)
+    keyAgain = setTimeout(() => {
+      keyAgain = null
+      const at = sessionFor()
+      if (at && at.owner === s.owner && host?.active()) void ownKey(at, Math.min(2 * wait, KEY_AGAIN_MAX_MS))
+    }, wait)
+    return
+  }
+  ensureBuilderKey(now.owner)
+  // What TERRAIN's opening asks with the key in hand, now that it is.
+  void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(now.owner))
+  if (waitingTotal(now) > 0 || now.republish) arm(now)
+  say(now)
+}
+
 /** TERRAIN opened: this device's builder key is made if it has none, the Crew read, and the layers round you read again. */
 export async function terrainOpened(): Promise<void> {
   const s = sessionFor()
   if (!s) return
   // What this identity kept is read before TERRAIN opens (store/useTerrain.ts makeField), so a key is made only when there is none.
   // Never without the database: a key that cannot be kept would be named again on every visit, and its layers never updated.
-  if (db()) ensureBuilderKey(s.owner)
+  if (db()) void ownKey(s)
   await loadCrew(s)
   void loadFollows(s.owner)
   // After the first reads of the chunks round you: its questions (the key's namings with `b`, and retirements) would sit

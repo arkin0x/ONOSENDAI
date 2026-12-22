@@ -1,18 +1,25 @@
 /** What others are told of your ship (ownBody.ts): which one, how hard it pushes, and that it stands parked when the camera lets go of you. */
+import { Quaternion, Vector3 } from 'three'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ABOARD, ON_FOOT } from '../../../lib/live/message'
 import { shipFlight } from '../../../lib/ships/flight'
 import { SAILFIN, SHIP_KINDS, SKIFF } from '../../../lib/ships/shipDef'
-import { walkBody, walkFacing } from '../../../lib/walkEye'
+import { walkBody, walkEye, walkFacing } from '../../../lib/walkEye'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useShip } from '../../../store/useShip'
 import { forgetOwnBody, ownBody } from '../ownBody'
 
 let ms = 1_000
+const { viewing, view } = useCyberspace.getState()
 const frame = (): NonNullable<ReturnType<typeof ownBody>> => { ms += 50; const b = ownBody(ms, ms); if (!b) throw new Error('nothing told of'); return b }
+
+/** The camera lets go of you: a free VIEW of your own, where the seat is kept (store/useShip.ts). */
+const letGo = (standing: ReturnType<typeof useCyberspace.getState>['standing'] = null): void => useCyberspace.setState({ walking: false, viewing: () => true, standing })
 
 beforeEach(() => { useCyberspace.setState({ genesisId: 'b'.repeat(64), walking: true, scaleExp: 0 }) })
 afterEach(() => {
+  useCyberspace.setState({ viewing, view, standing: null })
+  walkEye.set(0, 0, 0)
   useShip.setState({ seated: null, step: 0 })
   Object.assign(shipFlight, { step: 0, burn: 0, fuelEmpty: false })
   walkFacing.valid = false
@@ -42,15 +49,39 @@ describe('your ship, as others are told of it', () => {
     const flown = frame()
     shipFlight.step = 0
     walkFacing.valid = false
-    // A free VIEW of your own: the seat is kept there (store/useShip.ts).
-    const { viewing } = useCyberspace.getState()
-    useCyberspace.setState({ walking: false, viewing: () => true })
+    letGo()
     const parked = frame()
     expect(parked).toMatchObject({ mode: ABOARD, ship: [SKIFF.id, 0, 0] })
     expect(parked.look).toEqual(flown.look)
     useShip.setState({ seated: null })
-    useCyberspace.setState({ viewing })
     expect(frame()).toMatchObject({ mode: ON_FOOT, ship: null })
+  })
+  it.each([['in your ship', SAILFIN, ABOARD], ['on foot', null, ON_FOOT]] as const)('stands where you stopped, not at your chain head, %s, and does not leap as the rest lands', (_, seated, mode) => {
+    const head = useCyberspace.getState().position, stood = { ...head, x: head.x + 64n }
+    useShip.setState({ seated })
+    walkEye.set(64, 0, 0)
+    frame()
+    letGo(stood)
+    expect(frame()).toMatchObject({ mode, origin: stood })
+    for (const by of [16n, 40n]) {
+      useCyberspace.setState({ position: { ...head, x: head.x + by } })
+      expect(frame()).toMatchObject({ mode, origin: stood, jump: 0 })
+    }
+    useCyberspace.setState({ position: { ...stood }, standing: null })
+    expect(frame()).toMatchObject({ mode, origin: stood, jump: 0 })
+    useCyberspace.setState({ position: head })
+  })
+  it('keeps its top where it was, flown with the view upside down', () => {
+    useCyberspace.setState({ view: new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI) })
+    useShip.setState({ seated: SKIFF })
+    walkFacing.valid = true
+    Object.assign(walkFacing.forward, { x: 0, y: 0, z: -1 })
+    const flown = frame()
+    expect(flown.up[1]).toBeCloseTo(-1, 5)
+    letGo()
+    expect(frame().up).toEqual(flown.up)
+    useShip.setState({ seated: null })
+    expect(frame().up).toEqual([0, 1, 0])
   })
   it('burns nothing once its tank is dry, whatever its throttle says', () => {
     useShip.setState({ seated: SAILFIN })

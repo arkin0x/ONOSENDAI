@@ -16,7 +16,7 @@ import { shipFlight } from '../../lib/ships/flight'
 import { committedAnchor, committedScale } from '../../lib/renderFrame'
 import { CONTINUOUS_SCALE_MIN, renderDirection, type Position, type ViewAxes } from '../../lib/space'
 import { walkBody, walkEye, walkFacing } from '../../lib/walkEye'
-import { alignedOrigin, useCyberspace } from '../../store/useCyberspace'
+import { alignedOrigin, ownStand, useCyberspace } from '../../store/useCyberspace'
 import { fluidFeetFalling } from '../../store/walkFluid'
 import { useShip } from '../../store/useShip'
 import { compilerInHand, podInHand, useTerrain } from '../../store/useTerrain'
@@ -80,14 +80,15 @@ export function ownBody(tMs: number, nowMs: number): LiveFrame | null {
     else if (!useWalk.getState().gravity && !wellView.turned) mode = FLYING
     face(axes)
   } else {
-    origin = s.position
-    if (!rest || rest.at !== s.position || rest.plane !== plane || nowMs > rest.until) rest = { at: s.position, plane, y: 0.5 - restDrop(s.position, plane).drop, until: nowMs + 2_000 }
+    // Where your own screen stands you: at the end of what you walked or flew, landed on the chain yet or not.
+    origin = ownStand(s)
+    if (!rest || rest.at !== origin || rest.plane !== plane || nowMs > rest.until) rest = { at: origin, plane, y: 0.5 - restDrop(origin, plane).drop, until: nowMs + 2_000 }
     x = 0.5; y = rest.y; z = 0.5
     // Out of WALK you keep the way you faced; before any, the way your last move went.
     if (!faced) faceMoves()
-    up[0] = 0; up[1] = 1; up[2] = 0
-    // The camera has let go of you in your ship: it stands parked, its nose where it was (store/useShip.ts).
+    // The camera has let go of you in your ship: it stands parked, its nose and its top where they were (store/useShip.ts).
     if (useShip.getState().seated) mode = ABOARD
+    else { up[0] = 0; up[1] = 1; up[2] = 0 }
   }
   if (![x, y, z].every(Number.isFinite)) return null
 

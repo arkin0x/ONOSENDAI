@@ -333,25 +333,39 @@ async function ships() {
       const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], { frontOf } = await import('/src/lib/live/turn.ts')
       if (!v) return null
       let hulls = 0; window.__scene.traverse((o) => { if (!o.isMesh || !o.material?.uniforms?.uLen) return; for (let q = o; q; q = q.parent) if (!q.visible) return; hulls++ })
-      return { source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls }
+      return { at: [v.origin.x + BigInt(Math.floor(v.x)), v.origin.y + BigInt(Math.floor(v.y)), v.origin.z + BigInt(Math.floor(v.z))].map(String), source: v.source, ship: v.ship, shipSize: v.shipSize, size: v.size, item: v.item, front: [...frontOf(v.turn, [0, 0, 0])], ships: hulls }
     }, pilot.pk)
     const own = await pilot.page.evaluate(async () => {
       const S = await import('/src/store/useShip.ts'), { shipFlight: f } = await import('/src/lib/ships/flight.ts'), b = (await import('/src/scene/live/ownBody.ts')), F = await import('/src/store/followView.ts'), w = (await import('/src/lib/walkEye.ts')).walkFacing.forward
-      return { seated: S.useShip.getState().seated?.id ?? null, step: f.step, parked: !!f.parked, following: F.following(), walking: window.__store.getState().walking, forward: [w.x, w.y, w.z], held: b.heldName() }
+      const cs = window.__store.getState(), at = cs.standing ?? cs.position
+      return { at: [at.x, at.y, at.z].map(String), owed: !!cs.standing, seated: S.useShip.getState().seated?.id ?? null, step: f.step, parked: !!f.parked, following: F.following(), walking: window.__store.getState().walking, forward: [w.x, w.y, w.z], held: b.heldName() }
     })
     return { seen, own }
   }
+  /** How far the ship others see parked is from where the pilot's own screen stands it, gibsons. */
+  const apart = (l) => Math.hypot(...l.seen.at.map((v, i) => Number(BigInt(v) - BigInt(l.own.at[i]))))
   const dot = (a, b) => a.reduce((n, v, i) => n + v * b[i], 0)
-  const wait = async (what, test) => { let last = null; const got = await until(async () => { await near(); last = await look(); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships } : last); return got }
+  /** The watcher keeps up: a ship covers its reach in seconds. Where the pilot's own screen stands it, `off` away. */
+  const follow = async (at, off = [4, 0, 6], far = 24) => {
+    const w = await place(watcher)
+    if (Math.hypot(Number(BigInt(at[0]) - BigInt(w.x)), Number(BigInt(at[1]) - BigInt(w.y)), Number(BigInt(at[2]) - BigInt(w.z))) <= far) return
+    await stand(watcher, { ...w, x: at[0], y: String(BigInt(at[1]) + BigInt(off[1])), z: at[2] }, off[0], off[2])
+  }
+  const flownTo = () => pilot.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.standing ?? s.position; return [p.x, p.y, p.z].map(String) })
+  const wait = async (what, test) => { let last = null; const got = await until(async () => { await near(); await follow(await flownTo()); last = await look(); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships, ...(got.own.walking ? {} : { owed: got.own.owed, apart: apart(got) }) } : last); return got }
+  /** The pilot standing still, from beside them, looked at. */
   const shoot = async (name) => {
     for (const [on, width, height] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
       await watcher.page.setViewportSize({ width, height })
+      await follow(await flownTo(), [3, 0, 3], 0)
       await watcher.page.evaluate(async (pk) => {
-        const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], at = v && { x: v.origin.x + BigInt(Math.floor(v.x)), y: v.origin.y + BigInt(Math.floor(v.y)), z: v.origin.z + BigInt(Math.floor(v.z)) }
         ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
-        if (at) window.__store.setState({ anchor: at, cursor: at, scaleExp: 0 })
+        ;(await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter()
+        const v = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk], c = window.__store.getState().position
+        const d = [Number(v.origin.x - c.x) + v.x - 0.5, Number(v.origin.y - c.y) + v.y - 0.5, Number(v.origin.z - c.z) + v.z - 0.5], n = Math.hypot(...d) || 1
+        ;(await import('/src/lib/walkLook.ts')).faceWalkToward({ x: d[0] / n, y: d[1] / n, z: d[2] / n })
       }, pilot.pk)
-      await sleep(2_500); await watcher.page.screenshot({ path: `${out}/ships-${name}-${on}.png` })
+      await sleep(4_000); await watcher.page.screenshot({ path: `${out}/ships-${name}-${on}.png` })
     }
   }
   const pilotDo = (f, a) => pilot.page.evaluate(f, a)
@@ -363,12 +377,11 @@ async function ships() {
     await wait(`${id}: seated in it`, (l) => l.own.seated === id && l.seen.ship?.[0] === id && l.seen.shipSize > 0.95 && l.seen.ships === 1)
     // Nose up and away, so that it is climbing and not only level.
     await pilotDo(async () => { (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0.5, y: 0.6, z: -0.62 }); (await import('/src/store/useShip.ts')).setThrottle(2) })
-    await wait(`${id}: under way at its throttle's step, at its angle`, (l) => l.own.step === 2 && l.seen.ship?.[1] === 2 && l.own.forward[1] > 0.4 && dot(l.seen.front, l.own.forward) > 0.97)
-    await shoot(`${id}-climbing`)
+    await wait(`${id}: under way at its throttle's step, at its angle`, (l) => l.own.step === 2 && l.seen.ship?.[1] === 2 && l.own.forward[1] > 0.4 && l.seen.ships === 1 && dot(l.seen.front, l.own.forward) > 0.97)
     await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
-    await wait(`${id}: VIEW behind, still flying`, (l) => l.own.following && l.seen.ship?.[0] === id && l.seen.ship[1] === 2 && dot(l.seen.front, l.own.forward) > 0.97)
+    await wait(`${id}: VIEW behind, still flying`, (l) => l.own.following && l.seen.ship?.[0] === id && l.seen.ship[1] === 2 && l.seen.ships === 1 && dot(l.seen.front, l.own.forward) > 0.97)
     await pilotDo(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
-    await wait(`${id}: the camera let go, the ship parked`, (l) => l.own.parked && !l.own.walking && l.seen.ship?.[0] === id && l.seen.ship[1] === 0 && l.seen.ships === 1 && l.seen.front[1] > 0.4)
+    await wait(`${id}: the camera let go, the ship parked`, (l) => l.own.parked && !l.own.walking && l.seen.ship?.[0] === id && l.seen.ship[1] === 0 && l.seen.ships === 1 && l.seen.front[1] > 0.4 && apart(l) < 3)
     await shoot(`${id}-parked`)
     await pilotDo(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }); const S = await import('/src/store/useShip.ts'); S.exitShip() })
     await wait(`${id}: out of it, on foot`, (l) => !l.own.seated && !l.seen.ship && l.seen.size > 0.95 && l.seen.ships === 0)
@@ -379,7 +392,7 @@ async function ships() {
     return i
   }, n)
   if ((await hold('compiler')) >= 0) { await wait('on foot, the Compiler in hand', (l) => l.own.held === 'tool:compiler' && l.seen.item === 'tool:compiler'); await shoot('compiler') } else console.log('no Compiler on the bar')
-  if ((await hold('block')) >= 0) { const l = await look(); console.log('a block in hand: told', l.own.held, 'drawn', JSON.stringify(l.seen?.item)) } else console.log('no block on the bar')
+  if ((await hold('block')) >= 0) { await sleep(6_000); const l = await look(); console.log('a block in hand: told', l.own.held, 'drawn', JSON.stringify(l.seen?.item)) } else console.log('no block on the bar')
   const live = r.log.filter((e) => e.kind === LIVE)
   ok('ships: no live message names a player', live.length > 0 && live.every((e) => e.pubkey !== pilot.pk && e.pubkey !== watcher.pk), live.length)
   for (const d of [pilot, watcher]) ok(`ships: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))

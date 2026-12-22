@@ -10,6 +10,7 @@
 import { AddEquation, CanvasTexture, CustomBlending, Group, LinearFilter, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
 import { SKIFF } from '../shipDef'
+import { shipPieces } from '../cut'
 import { buildFire, type FireState } from './fire'
 import { skiffGlass, skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
@@ -73,7 +74,8 @@ function decal(): CanvasTexture | null {
 export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside {
   const lite = !!opts.lite
   let simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
-  const parts = skiffParts(lite ? 'lite' : 'outside')
+  const view = lite ? 'lite' : 'outside'
+  const parts = shipPieces(SKIFF.id, view, () => skiffParts(view))
   const object = new Group()
   const ship = new Group()
   ship.position.set(-SKIFF_EYE[0], -SKIFF_EYE[1], -SKIFF_EYE[2])

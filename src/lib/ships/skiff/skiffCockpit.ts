@@ -10,6 +10,8 @@
  */
 
 import { Group, Matrix3, Matrix4, Mesh, type Camera, type Material, type WebGLRenderer } from 'three'
+import { shipPieces } from '../cut'
+import { SKIFF } from '../shipDef'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
@@ -33,7 +35,7 @@ export interface SkiffCockpitOptions { quality?: SkiffQuality; /** The display's
 /** Build the Skiff's cockpit. */
 export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
   let quality = opts.quality ?? skiffQuality()
-  const parts = skiffParts('seat')
+  const parts = shipPieces(SKIFF.id, 'seat', () => skiffParts('seat'))
   let metal = skiffMetal({ rig: true, inside: true, simple: quality === 'simple' })
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
   const geometry = parts.solid.geometry()

@@ -113,8 +113,8 @@ import { spectatorScale } from '../lib/avatar'
 import { useAvatars } from '../store/useAvatars'
 import { mouseLocked } from '../hooks/useMouseLock'
 import { useGravityWells } from '../store/useGravityWells'
-import { keepOutOfMirror, showOnlyInMirror, wellMirrorSwitch } from './wellMirror'
-import { reflectedShip } from '../lib/ships/reflected'
+import { keepOutOfMirror, showOnlyInMirror } from './wellMirror'
+import { useShipsMade } from './ships/useShipsMade'
 
 /**
  * How far from the build cursor's field the avatar is still drawn in BUILD or VIEW, as PresenceAvatars culls; the
@@ -258,9 +258,8 @@ export function Avatar(): JSX.Element | null {
   const aboard = seated && (!walking || outside)
   // From inside, a gravity well's reflection shows you as others see you (MirrorBody).
   const mirrored = walking && !outside && wellHere
-  // Made as you sit down, with the cockpit, not in the middle of a flight as a well comes up.
-  const sitting = seated ? ship.id : null
-  useEffect(() => { if (sitting && wellMirrorSwitch.on) reflectedShip(sitting) }, [sitting])
+  // Made while you sit, not in the middle of a flight as a well comes up or you first look at your ship.
+  useShipsMade(seated ? ship.id : null)
   // Where the pilot's eye is over your feet: the ship is drawn round it.
   const pilotEye = (): number => walkEyeLocal(worn, scaleExp, spectatorScale(scaleExp))[1] - lift
 

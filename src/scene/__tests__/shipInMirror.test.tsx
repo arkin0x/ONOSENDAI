@@ -101,11 +101,16 @@ describe('the ship you sit in, beside a gravity well', () => {
     expect(made.lite).toEqual([true])
   })
 
-  it('from behind it is the whole ship, made and let go with the view as before', async () => {
+  it('from behind it is the whole ship, made as you first look and kept', async () => {
+    useShip.setState({ seated: { id: 'third' } } as never)
     await r.render(createElement(Avatar))
     made.lite.length = 0
-    await act(async () => useFollowView.setState({ outside: true }))
-    expect(made.lite).toEqual([undefined])
+    for (let i = 0; i < 3; i++) {
+      await act(async () => useFollowView.setState({ outside: true }))
+      expect(all('hull')).toHaveLength(1)
+      await act(async () => useFollowView.setState({ outside: false }))
+    }
+    expect(made.lite).toEqual([false])
   })
 })
 

@@ -19,6 +19,7 @@ import { resumeAudio } from '../../lib/audioContext'
 import { MAX_NOTES, MIN_NOTES, melodyText } from '../../lib/melody/format'
 import { publicMelodies } from '../../lib/melody/songs'
 import { playNote } from '../../lib/melody/voice'
+import { melodySealing } from '../../store/melodySeal'
 import type { KeptMelody } from '../../store/melodyKept'
 import type { ChestLock } from '../../store/useShards'
 import { MelodyMarks, MelodyPads } from './MelodyPads'
@@ -94,7 +95,7 @@ export function MelodyLockPicker({ lock, kept, holds, onLock }: {
         {tune && <MelodyMarks notes={tune} places={tune.length} sounding={playback.index} />}
         <div className="compose__row">
           {tune && <button type="button" className="chest__act" onClick={() => hear(tune, kept?.gaps)}><Volume2 size={12} aria-hidden="true" /> HEAR IT</button>}
-          <button type="button" className="chest__act" onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>
+          {melodySealing() && <button type="button" className="chest__act" onClick={() => { quiet(); setFresh(true); onLock(null) }}>NEW MELODY</button>}
         </div>
       </div>
     )

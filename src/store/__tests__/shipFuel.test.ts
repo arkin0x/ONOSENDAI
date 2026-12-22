@@ -28,6 +28,7 @@ vi.mock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<typeof
 import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { EMPTY_CRAWL, FUEL_LOW, GLOWCORE, TANK, burnRate, fuelLeft } from '../../lib/ships/fuel'
+import { setShipReleasedForTest } from '../../lib/ships/released'
 import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { len } from '../../lib/fluidWalk'
 import { canonicalQuaternion, type ViewAxes } from '../../lib/space'
@@ -97,6 +98,8 @@ async function leave(units: number): Promise<void> {
 }
 
 beforeEach(async () => {
+  // Fuel is a made ship's: every kind here is out (lib/ships/released.ts), as it will be the day its word is turned on.
+  for (const id of ['ember', ...SHIP_KINDS.map((k) => k.id)]) setShipReleasedForTest(id)
   store = new Map(); localStorage.clear(); closeInput = false
   vi.spyOn(performance, 'now').mockImplementation(() => clock)
   walkKeysReleased(); exitShip(); useWalk.getState().exit(); clearWalls()
@@ -111,6 +114,7 @@ beforeEach(async () => {
   walkFacing.forward = { x: 0, y: 0, z: -1 }; walkFacing.right = { x: 1, y: 0, z: 0 }; walkFacing.valid = true
 })
 afterEach(async () => {
+  setShipReleasedForTest()
   walkKeysReleased(); exitShip(); useWalk.getState().exit()
   useTerrain.setState({ active: false, inventory: emptyInventory() })
   useCyberspace.setState({ identity: identityOriginal })

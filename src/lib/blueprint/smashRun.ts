@@ -43,8 +43,9 @@ import { bytesToHex, type NostrEvent } from '../events'
 import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
-import { readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
+import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { shipOpen, shipReleased } from '../ships/released'
 import { shipKind } from '../ships/shipDef'
 import { tankBuilt } from '../../store/shipFuel'
 import { blockName } from '../terrain/blocks'
@@ -297,6 +298,14 @@ export function takeToy(rowKey: string): Promise<boolean> {
 }
 const taking = new Map<string, Promise<boolean>>()
 
+/**
+ * Whether this version can give `prize`: one it can read (format.ts isPrize), a ship of a kind it knows. One it cannot
+ * is never claimed: claimed, it would give nothing and its row would be gone.
+ */
+export function canGive(prize: Prize): boolean {
+  return isPrize(prize) && (prize.type !== 'tool' || prize.tool !== 'ship' || !!shipKind(prize.ship))
+}
+
 async function takeNow(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
   const toy = bp.toys.find((t) => t.rowKey === rowKey)
@@ -314,9 +323,10 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
-  // A ship of a kind this version does not know waits where it is and is never spent.
+  // A prize this version cannot give waits where it is and is never spent: a tool it has no name for (an older tab, a
+  // deploy rolled back), a ship of a kind it does not know, or one whose kind is not open on this page.
   const ship = toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? shipKind(toy.prize.ship) : null
-  if (toy.prize.type === 'tool' && toy.prize.tool === 'ship' && !ship) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
+  if (!canGive(toy.prize) || (ship && !shipOpen(ship.id))) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.
@@ -348,7 +358,8 @@ async function takeNow(rowKey: string): Promise<boolean> {
       const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
       useTerrain.getState().gainShip(kind)
       // The Glowcore it was built round is a tank of fuel, a second one built too (store/shipFuel.ts); this prize taken twice is one.
-      tankBuilt(me, kind, toy.rowKey)
+      // Not where only the grant opens the kind: that ship is the grant's, and nothing of it goes into the record.
+      if (shipReleased(kind.id)) tankBuilt(me, kind, toy.rowKey)
       const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
       useTerrain.getState().say(had ? `You already have ${kind.name}${slotWord(at)}.` : `${kind.name}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {

@@ -7,6 +7,11 @@
  * exists. Only its record's guard stays (lib/blueprint/neverSent.ts): a hidden recipe's record never leaves the device,
  * released or not.
  *
+ * And nobody owns one. A ship made of a closed kind (in the synced record, from a device where it was open) is kept
+ * aside and is on no bar, in no bag and in no seat until the word is turned on (lib/terrain/terrainDb.ts shipsOpened);
+ * a prize of one waits where it is (lib/blueprint/smashRun.ts). Built where only the grant opens the kind, it is the
+ * grant's own ship again: nothing of it is recorded (store/useTerrain.ts gainShip).
+ *
  * A preview build or localhost opened with `?ship=1` (shipGrant.ts) holds every kind to try, and there each kind's
  * recipe and blueprint work as they will once it is out. Never on the production host.
  */

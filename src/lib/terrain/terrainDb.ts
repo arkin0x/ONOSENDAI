@@ -50,6 +50,7 @@ import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
+import { shipOpen } from '../ships/released'
 import { SHIP_KINDS, isShipItem, shipByItem, shipKind, type ShipKind } from '../ships/shipDef'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
@@ -210,6 +211,11 @@ export interface Inventory {
    * `ship_<kind>`). Built once, never spent. On the bar as the kind's itemId: an older build reads that slot as 0.
    */
   ships?: Record<string, 'made' | 'granted'>
+  /**
+   * Ships made whose kind is not open on this page (lib/ships/released.ts): kept, and that is all. Nothing owns, shows,
+   * counts or flies one. The day its kind opens it joins `ships` and the bar as one made that moment (shipsOpened).
+   */
+  shipsShut?: Record<string, 'made'>
 }
 
 /** A device's entry in the synced inventory, as the TERRAIN row keeps it (lib/inventoryRecord.ts DeviceInventory). */
@@ -274,8 +280,8 @@ export const isQuarry = (id: number): boolean => id === QUARRY_ID
 export const isPod = (id: number): boolean => id === POD_ID
 /** Whether a hotbar entry is a ship (lib/ships/shipDef.ts). */
 export const isShip = (id: number): boolean => isShipItem(id)
-/** Whether an inventory owns the ship `kind`: made, or granted on a preview build. */
-export const ownsShip = (inv: Pick<Inventory, 'ships'>, kind: string): boolean => inv.ships?.[kind] === 'made' || (inv.ships?.[kind] === 'granted' && previewHost())
+/** Whether an inventory owns the ship `kind`: made, where its kind is open (lib/ships/released.ts), or granted on a preview build. */
+export const ownsShip = (inv: Pick<Inventory, 'ships'>, kind: string): boolean => (inv.ships?.[kind] === 'made' && shipOpen(kind)) || (inv.ships?.[kind] === 'granted' && previewHost())
 /** Whether an inventory owns the ship on the bar as `id`. */
 export const ownsShipItem = (inv: Pick<Inventory, 'ships'>, id: number): boolean => { const k = shipByItem(id); return !!k && ownsShip(inv, k.id) }
 
@@ -285,16 +291,47 @@ export const ownsShipItem = (inv: Pick<Inventory, 'ships'>, id: number): boolean
  * its slot left as it is.
  */
 export function withShip(inv: Inventory, kind: ShipKind, how: 'made' | 'granted' = 'made'): Inventory {
+  // Made, of a kind not open here (another device's, in the synced record): kept aside, owned by nothing.
+  if (how === 'made' && !shipOpen(kind.id)) return inv.shipsShut?.[kind.id] ? inv : { ...inv, shipsShut: { ...(inv.shipsShut ?? {}), [kind.id]: 'made' } }
   const had = inv.ships?.[kind.id]
   const now = had === 'made' ? 'made' : how
   if (had === now) return inv
   const ships = { ...(inv.ships ?? {}), [kind.id]: now }
+  // Made now, so no longer aside.
+  if (now === 'made' && inv.shipsShut?.[kind.id]) {
+    const { [kind.id]: _k, ...shut } = inv.shipsShut
+    void _k
+    const { shipsShut: _s, ...rest } = inv
+    void _s
+    inv = Object.keys(shut).length ? { ...rest, shipsShut: shut } : rest
+  }
   if (had || inv.hotbar.includes(kind.itemId)) return { ...inv, ships }
   const free = freeSlot(inv)
   if (free < 0) return { ...inv, ships }
   const hotbar = [...inv.hotbar]
   hotbar[free] = kind.itemId
   return { ...inv, ships, hotbar, slot: slotEmpty(inv, inv.slot) ? free : inv.slot }
+}
+
+/**
+ * The ships kept aside whose kind is open now: each joins the bar as one made this moment. And the other way, should a
+ * kind ever close again: a made one goes aside and its slot empties.
+ */
+export function shipsOpened(inv: Inventory): Inventory {
+  let out = inv
+  for (const k of SHIP_KINDS) {
+    const open = shipOpen(k.id)
+    if (open && out.shipsShut?.[k.id] && out.ships?.[k.id] !== 'made') {
+      out = withShip(out, k, 'made')
+    } else if (!open && out.ships?.[k.id] === 'made') {
+      const { [k.id]: _k, ...ships } = out.ships
+      void _k
+      const { ships: _s, ...rest } = out
+      void _s
+      out = { ...rest, ...(Object.keys(ships).length ? { ships } : {}), shipsShut: { ...(out.shipsShut ?? {}), [k.id]: 'made' }, hotbar: out.hotbar.map((id) => (id === k.itemId ? 0 : id)) }
+    }
+  }
+  return out
 }
 
 /** Every granted ship gone (a preview's grant switched off, or a production page): its slot empties. One made stays. */
@@ -635,9 +672,17 @@ export function tidyInventory(v: unknown): Inventory {
     else delete counts[CORE_BLOCK]
   }
   const auroras = Number.isInteger(v.auroras) && (v.auroras as number) > 0 ? v.auroras as number : null
-  // The ships: a kind this build knows, made or (on a preview build only) granted.
+  // The ships: a kind this build knows, made or (on a preview build only) granted. One made whose kind is not open on
+  // this page is kept aside, off the bar, and stays there until shipsOpened finds its kind open.
   const ships: Record<string, 'made' | 'granted'> = {}
-  if (v.ships && typeof v.ships === 'object') for (const k of SHIP_KINDS) { const how = (v.ships as Record<string, unknown>)[k.id]; if (how === 'made' || (how === 'granted' && previewHost())) ships[k.id] = how }
+  const shipsShut: Record<string, 'made'> = {}
+  const shut = v.shipsShut && typeof v.shipsShut === 'object' ? v.shipsShut as Record<string, unknown> : {}
+  for (const k of SHIP_KINDS) {
+    const how = v.ships && typeof v.ships === 'object' ? (v.ships as Record<string, unknown>)[k.id] : undefined
+    if (how === 'made' && shipOpen(k.id)) ships[k.id] = how
+    else if (how === 'made' || shut[k.id] === 'made') shipsShut[k.id] = 'made'
+    else if (how === 'granted' && previewHost()) ships[k.id] = how
+  }
   const hotbar = keptTools(v.hotbar.slice(0, HOTBAR_SLOTS), { compiler: compiler !== null, charges: charges !== null, flare: (b) => flaresHeld({ flares }, b) > 0, pod: pod !== null, aurora: auroras !== null || aurorasGranted() > 0, ship: (id) => ownsShipItem({ ships }, id) })
   const slot = Number.isInteger(v.slot) && v.slot >= 0 && v.slot < HOTBAR_SLOTS ? v.slot : 0
   const out: Inventory = { counts, hotbar, slot }
@@ -650,6 +695,7 @@ export function tidyInventory(v: unknown): Inventory {
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
   if (Object.keys(ships).length) out.ships = ships
+  if (Object.keys(shipsShut).length) out.shipsShut = shipsShut
   const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
   if (salvage) out.salvage = salvage
   // The synced inventory's entry for this device, when kept.

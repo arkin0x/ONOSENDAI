@@ -54,10 +54,19 @@ describe('the ship grant in production', () => {
       expect(inv.ships).toBeUndefined()
       expect(inv.hotbar).not.toContain(1100)
       expect(db.ownsShip({ ships: { skiff: 'granted' } }, 'skiff')).toBe(false)
-      // A ship made from its recipe is yours everywhere.
+      // A ship made from its recipe is yours everywhere its kind is out, and nowhere else: shut, it is kept aside, off the bar.
+      const released = await import('../released')
+      expect(db.ownsShip({ ships: { skiff: 'made' } }, 'skiff')).toBe(false)
+      const shut = db.tidyInventory({ ...JSON.parse(JSON.stringify(kept)), ships: { skiff: 'made' } })
+      expect([shut.ships, shut.shipsShut, shut.hotbar.includes(1100)]).toEqual([undefined, { skiff: 'made' }, false])
+      released.setShipReleasedForTest('skiff')
       expect(db.ownsShip({ ships: { skiff: 'made' } }, 'skiff')).toBe(true)
       const made = db.tidyInventory({ ...JSON.parse(JSON.stringify(kept)), ships: { skiff: 'made' } })
       expect(made.hotbar).toContain(1100)
+      // The one kept aside while shut comes out onto the bar.
+      const out = db.shipsOpened(db.tidyInventory(JSON.parse(JSON.stringify(shut))))
+      expect([out.ships, out.shipsShut, out.hotbar.includes(1100)]).toEqual([{ skiff: 'made' }, undefined, true])
+      released.setShipReleasedForTest()
     })
   }
 

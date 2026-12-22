@@ -74,12 +74,13 @@ import { MATERIALS_RELEASED, materialsSwitched } from '../lib/materials/released
 import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
-  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
+  coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, isShip, ownsShip, shipsOpened, withShip, withoutGrantedShips, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
   type ChunkSurvey, type Inventory, type OpRow,
 } from '../lib/terrain/terrainDb'
 import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHeld, withSlotId, type HeldEntry } from '../lib/terrain/hotbarSlots'
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { shipGranted } from '../lib/ships/shipGrant'
+import { shipReleased } from '../lib/ships/released'
 import { SHIP_KINDS, shipByItem, type ShipKind } from '../lib/ships/shipDef'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
@@ -376,8 +377,9 @@ export function grantedSwarm(inv: Inventory, owner = ''): Inventory {
  * where it is off (production always). A ship made from its recipe is never touched.
  */
 export function grantedShips(inv: Inventory): Inventory {
-  if (!shipGranted()) return withoutGrantedShips(inv)
-  let out = inv
+  // One made while its kind was shut comes out the day the kind opens; one whose kind is shut goes aside (terrainDb.ts shipsOpened).
+  if (!shipGranted()) return withoutGrantedShips(shipsOpened(inv))
+  let out = shipsOpened(inv)
   for (const k of SHIP_KINDS) out = withShip(out, k, 'granted')
   return out
 }
@@ -1118,7 +1120,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   gainShip: (kind) => {
     const inv = get().inventory
     const had = ownsShip(inv, kind.id)
-    let next = withShip(inv, kind, 'made')
+    // A kind not out yet, built where only the grant opens it: the grant's ship, as it already is. Nothing for the record.
+    let next = withShip(inv, kind, shipReleased(kind.id) ? 'made' : 'granted')
     // Made again while off the bar: back on, in the first empty slot (as the pod, above).
     if (had && !next.hotbar.includes(kind.itemId)) next = backOnBar(next, kind.itemId)
     if (next !== inv) saveInventory(next)

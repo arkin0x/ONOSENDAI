@@ -672,6 +672,24 @@ describe('two tabs with a move each from one place, both LIVE', () => {
     expect(await rowIds()).toEqual([...base(), y[0]])
     await vi.waitFor(async () => expect((await asideIds(a)).sort()).toEqual([...x].sort()), SOON)
   })
+
+  it('nor is the line in the rows written over by the answer to the one that went first, though that tab looks before it has noted it', async () => {
+    const { a, b, x, y, room } = await twoLines(2, 1)
+    saveAnAnswer(b)
+    await b.rows.chainRowsSettled()
+    room()
+    saveAnAnswer(a)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), ...x]), SOON)
+    goLive(b)
+    await vi.waitFor(() => expect(sent).toContain(y[0]), { ...SOON, interval: 5 })
+    expect(b.S().published[y[0]]).not.toBe('ok')
+    await signMove(b, 'y')
+    await b.rows.chainRowsSettled()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    const kept = [...await rowIds(), ...await asideIds(c)]
+    expect(kept).toEqual(expect.arrayContaining(x))
+  })
 })
 
 describe('a line that was set aside is never sent', () => {

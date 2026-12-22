@@ -160,6 +160,8 @@ describe('MAIN after a portal', () => {
     frames(200)
     expect(currentPadMode()).toBe('terrain')
     usePortals.setState({ offer: { key: 'p', portal: { at: start, plane: 0, boxes: [] }, to: portalTo(positionHex(to, 0)), from: start, fromPlane: 0, distance: FAR, eta: { oneHop: true, seconds: 1 } } })
+    // Long after MAIN was opened: the watcher waits a second between its own openings (RETRY_MS).
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
     let out = false
     useCyberspace.setState({ hopTo: async () => {
       out = !useCyberspace.getState().walking

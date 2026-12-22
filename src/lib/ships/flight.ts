@@ -37,9 +37,17 @@ export interface ShipFlight {
   reverse: boolean
   /** Seated, but away from the controls in a free VIEW, the throttle at zero (store/useShip.ts shipParked). */
   parked?: boolean
+  /** What is left in the tank, 0 to 1 (store/shipFuel.ts): always 1 in a ship that never runs out. */
+  fuel: number
+  /** The tank is low: a fifth or less. */
+  fuelLow: boolean
+  /** The tank is empty. */
+  fuelEmpty: boolean
+  /** How much of its power the ship has, 0 to 1: under 1 only with an empty tank. */
+  thrustShare: number
 }
 
-export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false }
+export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
 
 /** The sound a kind of ship makes (LOOK's): FLIGHT calls these, never the other way round. */
 export interface ShipSound {

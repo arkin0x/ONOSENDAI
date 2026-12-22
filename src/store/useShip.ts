@@ -40,6 +40,7 @@
 import { create } from 'zustand'
 import { shipDrive, resetShipDrive } from '../lib/ships/drive'
 import { shipFlight, shipLook } from '../lib/ships/flight'
+import { EMPTY_CRAWL, EMPTY_DECEL } from '../lib/ships/fuel'
 import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
@@ -50,6 +51,7 @@ import { fluidMotion } from './walkFluid'
 import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
 import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
+import { fuelEnter, fuelExit, fuelFrame, fuelNews, fuelStop, shipFuel } from './shipFuel'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
 export interface ShipState {
@@ -82,6 +84,10 @@ function apply(): void {
   shipDrive.thrust = k.thrust
   shipDrive.accel = k.accel
   shipDrive.decel = k.decel
+  if (!shipFuel.empty) return
+  // Dry (lib/ships/fuel.ts): it slows gently to a crawl, never all at once; asked to stop, it brakes as ever.
+  shipDrive.cap = EMPTY_CRAWL
+  if (shipDrive.cruise !== 0) shipDrive.decel = Math.min(k.decel, EMPTY_DECEL)
 }
 
 /**
@@ -109,6 +115,7 @@ export function enterShip(kind: ShipKind): boolean {
   resetShipDrive()
   shipDrive.seated = true
   useShip.setState({ seated: kind, step: 0, burn: false, reverse: false })
+  fuelEnter(kind, useCyberspace.getState().identity.pubkey)
   apply()
   last.at = null
   last.valid = false
@@ -123,6 +130,7 @@ export function exitShip(): void {
   const kind = useShip.getState().seated
   parked = false
   if (!kind) return
+  fuelExit()
   pushSide(0)
   resetShipDrive()
   useShip.setState({ seated: null, step: 0, burn: false, reverse: false })
@@ -159,7 +167,7 @@ export function stepThrottle(by: 1 | -1): void {
 /** The afterburner held or let go: let go, the throttle is the step it was on. */
 export function holdBurn(on: boolean): void {
   const s = useShip.getState()
-  if (!s.seated || s.burn === on) return
+  if (!s.seated || s.burn === on || (on && shipFuel.empty)) return
   useShip.setState({ burn: on, reverse: on ? false : s.reverse })
   apply()
 }
@@ -206,6 +214,12 @@ shipDrive.onWall = () => {
   allStop()
   if (moving) useToast.getState().show({ label: 'SHIP STOPPED', meta: SHIP_LINE_MESSAGE, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
 }
+/** The tank ran dry, or has fuel again (store/shipFuel.ts): the afterburner goes out, and what the drive may ask for changes. */
+fuelNews.onEmpty = (empty) => {
+  if (empty) holdBurn(false)
+  else shipDrive.cap = Infinity
+  apply()
+}
 shipDrive.onGravity = (on) => {
   gravityWas = on
   useToast.getState().show({ label: 'GRAVITY', meta: on ? 'ON WHEN YOU GET OUT' : 'OFF', mark: 'walk', ms: BRIEF_TOAST_MS })
@@ -225,6 +239,7 @@ export function tickShip(now: number = performance.now()): void {
   last.at = now
   // A modal or the menu up: nothing flies under it, and nothing flies on when it closes.
   if (!walkInputOpen()) allStop()
+  fuelFrame(dt)
   writeFlight(dt)
   try { shipLook(s.seated.id).sound?.update(shipFlight, dt) } catch { /* a sound that fails never stops the ship */ }
 }
@@ -235,6 +250,7 @@ function writeFlight(dt: number): void {
   const f = shipFlight
   if (!k) {
     f.seated = false; f.parked = false; f.kind = ''; f.step = 0; f.speed = 0; f.asked = 0; f.top = 0; f.burn = 0; f.yawRate = 0; f.pitchRate = 0; f.strafe = 0; f.lift = 0; f.reverse = false
+    f.fuel = 1; f.fuelLow = false; f.fuelEmpty = false; f.thrustShare = 1
     return
   }
   const m = fluidMotion()
@@ -243,7 +259,7 @@ function writeFlight(dt: number): void {
   f.kind = k.id
   f.step = s.step
   f.speed = Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons
-  f.asked = s.reverse ? 0 : s.burn ? k.burn : k.steps[s.step] ?? 0
+  f.asked = Math.min(shipDrive.cap, s.reverse ? 0 : s.burn ? k.burn : k.steps[s.step] ?? 0)
   f.top = k.burn
   const toward = s.burn ? 1 : 0
   const ease = k.burnEase > 0 && dt > 0 ? dt / k.burnEase : 1
@@ -251,6 +267,10 @@ function writeFlight(dt: number): void {
   f.strafe = Math.max(-1, Math.min(1, heldLevel().strafe + shipDrive.side))
   f.lift = heldNow().vert
   f.reverse = s.reverse
+  f.fuel = shipFuel.gauge
+  f.fuelLow = shipFuel.low
+  f.fuelEmpty = shipFuel.empty
+  f.thrustShare = Math.min(1, shipDrive.cap / k.burn)
   // The look's turn, read off the walk's own facing (lib/walkEye.ts): how far the level right vector swung since the
   // last frame (yaw, positive to the right), and the nose's rise against the screen's up (pitch).
   const up = (useCyberspace.getState().screenAxes ?? useCyberspace.getState().axes()).up
@@ -330,7 +350,7 @@ useCyberspace.subscribe((s, prev) => {
 })
 
 /** The page is hidden or the window lost focus: nothing cruises unseen. Still seated. */
-export function shipPageAway(): void { allStop() }
+export function shipPageAway(): void { allStop(); fuelStop() }
 /** The device went offline: out, on foot, where WALK's own offline handling takes over. */
 export function shipOffline(): void { exitShip() }
 

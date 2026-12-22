@@ -21,7 +21,11 @@
  */
 
 import { registerShipLook, shipFlight, type ShipFlight } from './flight'
-import { SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
+import { sailfinToyGeometry } from './sailfin/sailfinItem'
+import sailfinIcon from './sailfin/sailfin.png'
+import { SAILFIN_VOICE } from './sound/sailfinVoice'
 import type { Cockpit } from './look/cockpit'
 import { makeShipFlightState, type ShipFlightState } from './look/shipFlightState'
 import { buildSkiffCockpit } from './skiff/skiffCockpit'
@@ -45,6 +49,7 @@ export interface ShipParts {
 /** Each kind's own parts, by its id (lib/ships/shipDef.ts). */
 export const SHIP_PARTS: Record<string, ShipParts> = {
   [SKIFF.id]: { voice: FIRST_SHIP_VOICE, cockpit: buildSkiffCockpit, icon: skiffIcon, geometry: skiffToyGeometry },
+  [SAILFIN.id]: { voice: SAILFIN_VOICE, cockpit: buildSailfinCockpit, icon: sailfinIcon, geometry: sailfinToyGeometry },
 }
 
 const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
@@ -67,10 +72,9 @@ export function toLookState(out: ShipFlightState, f: ShipFlight, steps: readonly
   // The lean from outside: into a slide, and into a turn to that side.
   out.lean = Math.min(1, Math.max(-1, (Number.isFinite(f.strafe) ? f.strafe : 0) * 0.6 + (Number.isFinite(f.yawRate) ? f.yawRate : 0) * 0.35))
   // What it runs on (store/shipFuel.ts writes these on the flight for a ship that can run out; a ship that never does has none).
-  const fuel = (f as { fuel?: number; fuelLow?: boolean; fuelEmpty?: boolean })
-  out.fuel = typeof fuel.fuel === 'number' ? clamp01(fuel.fuel) : 1
-  out.fuelLow = fuel.fuelLow === true
-  out.fuelEmpty = fuel.fuelEmpty === true
+  out.fuel = clamp01(f.fuel)
+  out.fuelLow = f.fuelLow === true
+  out.fuelEmpty = f.fuelEmpty === true
   out.parked = f.parked === true
   return out
 }

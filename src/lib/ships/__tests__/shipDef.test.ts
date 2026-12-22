@@ -200,7 +200,7 @@ describe('the two halves of the Skiff', () => {
   it('the flight is handed to the look in its own shape, a turn to the right as its negative', async () => {
     const { toLookState } = await import('../looks')
     const { makeShipFlightState } = await import('../look/shipFlightState')
-    const out = toLookState(makeShipFlightState(1), { seated: true, kind: 'skiff', step: 2, speed: 20, asked: 24, top: 64, burn: 0.5, yawRate: 1.5, pitchRate: 0.2, strafe: -1, lift: 1, reverse: false }, SKIFF.steps)
-    expect(out).toEqual({ seated: true, step: 2, speed: 20, speedAsked: 24, topSpeed: 64, burn: 0.5, yawRate: -1.5, pitchRate: 0.2, strafe: -1, lift: 1, steps: SKIFF.steps })
+    const out = toLookState(makeShipFlightState(1), { seated: true, kind: 'skiff', step: 2, speed: 20, asked: 24, top: 64, burn: 0.5, yawRate: 1.5, pitchRate: 0.2, strafe: -1, lift: 1, reverse: false, fuel: 0.5, fuelLow: false, fuelEmpty: false, thrustShare: 1 }, SKIFF.steps)
+    expect(out).toMatchObject({ seated: true, step: 2, speed: 20, speedAsked: 24, topSpeed: 64, burn: 0.5, yawRate: -1.5, pitchRate: 0.2, strafe: -1, lift: 1, steps: SKIFF.steps, fuel: 0.5, fuelLow: false, fuelEmpty: false, parked: false, brake: 0 })
   })
 })

@@ -40,6 +40,7 @@ import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, co
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { shipKind } from '../ships/shipDef'
+import { tankBuilt } from '../../store/shipFuel'
 import { blockName } from '../terrain/blocks'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
@@ -284,6 +285,8 @@ export function takeToy(rowKey: string): boolean {
     if (!kind) { useTerrain.getState().say('This prize could not be read.'); return false }
     const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
     useTerrain.getState().gainShip(kind)
+    // The Glowcore it was built round is a tank of fuel, a second one built too (store/shipFuel.ts); this prize taken twice is one.
+    tankBuilt(me, kind, toy.rowKey)
     const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
     useTerrain.getState().say(had ? `You already have ${kind.name}${slotWord(at)}.` : `${kind.name}${slotWord(at)}.`)
   } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {

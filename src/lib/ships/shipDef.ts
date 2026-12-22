@@ -20,6 +20,7 @@
 import { arrangementFrom } from '../blueprint/arrangement'
 import { previewHost } from '../blueprint/devGrant'
 import type { Arrangement } from '../blueprint/format'
+import type { ShipPower } from './fuel'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -30,11 +31,14 @@ export interface ShipKind {
   itemId: number
   /** Its blueprint's card id in BLUEPRINTS. */
   cardId: string
-  /** The arrangement that compiles into it. */
-  recipe: Arrangement
-  /** The recipe's key and lookup (PBKDF2-SHA256, checked by test against the real derivation). */
-  keyHex: string
-  lookup: string
+  /**
+   * The arrangement that compiles into it, with its key and lookup (PBKDF2-SHA256, checked by test against the real
+   * derivation). Left out for a ship whose recipe this code does not hold: a hidden one is known here by its lookup
+   * alone (lib/blueprint/hiddenRecipes.ts), and it is nobody's blueprint until it is found.
+   */
+  recipe?: Arrangement
+  keyHex?: string
+  lookup?: string
   /** The block types that show its blueprint: the first time you hold one. */
   unlock: readonly number[]
   /** The throttle's steps, gibsons a second, the first always 0 (stationary). A step holds its speed with nothing held. */
@@ -48,6 +52,8 @@ export interface ShipKind {
   thrust: number
   /** How long the afterburner takes to come on and go off, seconds (what the cockpit and the sound follow). */
   burnEase: number
+  /** What it runs on (lib/ships/fuel.ts): a Singularity core never runs out, which is also what saying nothing means; a Glowcore is a tank that does. */
+  power?: ShipPower
 }
 
 const UMBERSLATE = 2
@@ -105,8 +111,36 @@ export const SKIFF: ShipKind = {
   burnEase: 0.35,
 }
 
-/** Every kind of ship, in the order their blueprints are listed. */
-export const SHIP_KINDS: readonly ShipKind[] = [SKIFF]
+/**
+ * The Sailfin, the starter ship (owner, 2026-12-22): light and lively on a cyan Glowcore, two round engines and a blade
+ * of a fin. Slower than the Skiff everywhere (cruising 14, 18 and 22, the afterburner 36: its fastest step is under
+ * the Skiff's second), but quicker to turn its speed up and down, and its afterburner comes on more softly. Its side
+ * thrusters are a little weaker. It is the one ship that runs out: a Glowcore is its tank (lib/ships/fuel.ts).
+ *
+ * Its recipe is not here yet: until its blueprint is given (shown by crafting any of the materials it uses), it is
+ * held only where ships are granted for trying (lib/ships/shipGrant.ts).
+ */
+export const SAILFIN: ShipKind = {
+  id: 'sailfin',
+  name: 'The Sailfin',
+  itemId: 1101,
+  cardId: 'game:ship-sailfin',
+  unlock: [],
+  steps: [0, 14, 18, 22],
+  burn: 36,
+  accel: 60,
+  decel: 72,
+  thrust: 10,
+  burnEase: 0.5,
+  power: 'glowcore',
+}
+
+/** Every kind of ship, in the order their blueprints are listed: the starter first. */
+export const SHIP_KINDS: readonly ShipKind[] = [SAILFIN, SKIFF]
+
+/** A kind whose recipe this code holds: one with a blueprint to show and to build. */
+export type BlueprintShip = ShipKind & { recipe: Arrangement; keyHex: string; lookup: string }
+const hasRecipe = (k: ShipKind): k is BlueprintShip => !!k.recipe && !!k.keyHex && !!k.lookup
 
 /**
  * THE ONE SWITCH for ship blueprints on the live site. Off (owner, 2026-12-22: the Skiff and better ships are hidden in
@@ -127,7 +161,7 @@ export function shipBlueprintsOpen(live: boolean = SHIP_BLUEPRINTS_LIVE): boolea
 }
 
 /** The kinds whose blueprint can be shown and built here: every one where blueprints are open, none where they are not. */
-export const BLUEPRINT_SHIPS: readonly ShipKind[] = shipBlueprintsOpen() ? SHIP_KINDS : []
+export const BLUEPRINT_SHIPS: readonly BlueprintShip[] = shipBlueprintsOpen() ? SHIP_KINDS.filter(hasRecipe) : []
 
 /** The lowest hotbar id a ship takes: each kind's `itemId` is at or past it, and under SHIP_ID_END. */
 export const SHIP_ID_BASE = 1100

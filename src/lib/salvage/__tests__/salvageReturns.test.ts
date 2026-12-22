@@ -18,15 +18,32 @@ if (typeof localStorage === 'undefined') {
   }
 }
 /** Chunks others surveyed for you. */
-const host = vi.hoisted(() => ({ shown: new Set<string>() }))
+const host = vi.hoisted(() => ({
+  shown: new Set<string>(),
+  /** Asked before the terrain database opens: throws, or answers late. Null: it opens. */
+  open: null as (() => Promise<void>) | null,
+  /** The field's first read fails. */
+  noRead: false,
+  /** Relays answer once this does. */
+  asked: null as Promise<void> | null,
+}))
 vi.mock('../../relay', () => ({
   publishMany: vi.fn(async () => ({ ok: true })),
-  query: vi.fn(async () => []),
+  query: vi.fn(async () => { await host.asked; return [] }),
   relaySet: () => ['wss://relay.test'],
 }))
 vi.mock('../../../store/terrainShare', async (orig) => {
   const real = await orig<typeof import('../../../store/terrainShare')>()
   return { ...real, surveyedForYou: (k: string) => host.shown.has(k) || real.surveyedForYou(k) }
+})
+
+vi.mock('../../terrain/terrainDb', async (orig) => {
+  const real = await orig<typeof import('../../terrain/terrainDb')>()
+  return {
+    ...real,
+    openTerrainDb: async (ms?: number) => { await host.open?.(); return real.openTerrainDb(ms) },
+    readOwner: async (...a: Parameters<typeof real.readOwner>) => { if (host.noRead) throw new Error('not read'); return real.readOwner(...a) },
+  }
 })
 
 import { chunkKey, chunkOf } from '../../terrain/coords'
@@ -103,9 +120,11 @@ beforeEach(() => {
   A = run.toString(16).padStart(64, 'e')
   B = run.toString(16).padStart(64, 'b')
   host.shown.clear()
+  host.open = null; host.noRead = false; host.asked = null
 })
 afterEach(async () => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
   for (const t of open) if (t.T().active) await t.T().exit()
   open = []
 })
@@ -383,5 +402,182 @@ describe('two tabs', () => {
     const after = await tab()
     await settle()
     expect(after.held() + blocksOf(after.drops())).toBe(2592)
+  }, 60_000)
+})
+
+describe('storage that comes late, or goes', () => {
+  const shut = async (): Promise<void> => { throw new Error('did not open in time') }
+  /** A tab whose field has no storage, out of reach of what will float. */
+  async function without(how: 'late' | 'unread'): Promise<Tab> {
+    if (how === 'late') host.open = shut; else host.noRead = true
+    const t = await tab()
+    expect(t.field().kept).toBe('memory')
+    t.fit(3)
+    t.stand(-26)
+    return t
+  }
+  const smash = async (t: Tab, blocks = 48): Promise<void> => {
+    await t.strike(t.build([4, 4, 4], [4, 4, 4], () => 1), false)
+    expect(blocksOf(t.drops())).toBe(blocks)
+  }
+  /** Picked up whole, then the page opened again, and once more long after: `n` blocks in all, none twice. */
+  async function once(t: Tab, had: number, n: number): Promise<void> {
+    t.Q().collectDrops([...t.drops()])
+    await vi.waitFor(() => expect(t.held()).toBe(had + n), { timeout: 5000 })
+    await settle(200)
+    expect(t.drops()).toEqual([])
+    host.open = null; host.noRead = false
+    const again = await tab()
+    await settle(200)
+    expect([blocksOf(again.drops()), again.held()]).toEqual([0, had + n])
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
+    const later = await tab()
+    await settle(200)
+    expect([blocksOf(later.drops()), later.held()]).toEqual([0, had + n])
+  }
+
+  it('opened too late for the field, there by the smash: picked up once, reloaded too', async () => {
+    const t = await without('late')
+    const had = t.held()
+    host.open = null
+    await smash(t)
+    await settle()
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('its first read failed, there by the smash: picked up once, reloaded too', async () => {
+    const t = await without('unread')
+    const had = t.held()
+    host.noRead = false
+    await smash(t)
+    await settle()
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('there only between the smash and the pickup: picked up once, reloaded too', async () => {
+    const t = await without('late')
+    const had = t.held()
+    await smash(t)
+    await settle()
+    host.open = null
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('still opening at the pickup: the pickup waits for what is being written, and is one', async () => {
+    const t = await without('late')
+    const had = t.held()
+    let free = (): void => {}
+    const opens = new Promise<void>((r) => { free = r })
+    host.open = () => opens
+    await smash(t)
+    t.Q().collectDrops([...t.drops()])
+    await settle(200)
+    expect(t.held()).toBe(had)
+    free()
+    await vi.waitFor(() => expect(t.held()).toBe(had + 48), { timeout: 5000 })
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('gone at the pickup: they float on, and are picked up once when it is there', async () => {
+    const t = await without('late')
+    const had = t.held()
+    host.open = null
+    await smash(t)
+    await settle()
+    host.open = shut
+    t.Q().collectDrops([...t.drops()])
+    await settle(200)
+    expect([t.held(), blocksOf(t.drops())]).toEqual([had, 48])
+    host.open = null
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('the field made again without it: what floated from before is picked up once', async () => {
+    const t = await tab()
+    t.fit(3)
+    t.stand(-26)
+    const had = t.held()
+    await smash(t)
+    await settle()
+    host.open = shut
+    t.terrain.setTerrainSession(null)
+    await t.terrain.syncTerrain()
+    await vi.waitFor(() => expect(t.field().kept).toBe('memory'), { timeout: 5000 })
+    host.open = null
+    expect(blocksOf(t.drops())).toBe(48)
+    await once(t, had, 48)
+  }, 60_000)
+
+  it('there at the smash, gone at the answer: nothing is given twice, and nothing lost', async () => {
+    const t = await without('late')
+    const had = t.held()
+    host.open = null
+    const done = t.strike(t.build([4, 4, 4], [4, 4, 4], () => 1), false)
+    await settle()
+    host.open = shut
+    await done
+    t.Q().collectDrops([...t.drops()])
+    await settle(200)
+    const got = t.held() - had
+    host.open = null
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
+    const later = await tab()
+    await vi.waitFor(() => expect(later.held() - had + blocksOf(later.drops())).toBe(48), { timeout: 3000 })
+    expect(got + blocksOf(later.drops())).toBe(48)
+  }, 60_000)
+})
+
+describe('an answer that takes longer than returns wait', () => {
+  /** The Compiler's recipe struck, no relay answering until `free`. */
+  async function asking(): Promise<{ t: Tab; done: Promise<void>; free: () => void }> {
+    const t = await tab()
+    t.fit(3)
+    t.stand(-26)
+    let free = (): void => {}
+    host.asked = new Promise<void>((r) => { free = r })
+    const at = t.build([4, 4, 4], COMPILER_RECIPE.size, (x, y, z) => COMPILER_RECIPE.cells[cellIndex(COMPILER_RECIPE.size, x, y, z)])
+    const s = t.field()
+    const first = [0, 1, 2].flatMap((y) => [0, 1, 2].map((x) => [at[0] + x, at[1] + y, at[2]] as [number, number, number])).find((c) => s.world.blockCs(...c) !== 0)!
+    const done = t.strike(first, false)
+    await settle()
+    return { t, done, free }
+  }
+  const away = { ...HEAD, x: HEAD.x - 26n }
+
+  it('another tab opened meanwhile takes none for left while this page waits', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { t, done, free } = await asking()
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
+    vi.advanceTimersByTime(6_000)
+    await settle()
+    const other = await tab(A, away)
+    await settle(200)
+    expect(other.drops()).toEqual([])
+    free()
+    await done
+    expect(t.useBlueprints.getState().toys).toHaveLength(1)
+    await settle()
+    const later = await tab(A, away)
+    await settle(200)
+    expect(later.drops()).toEqual([])
+  }, 60_000)
+
+  it('this page asleep, another floated them, and then it compiled: they are gone there too', async () => {
+    const { t, done, free } = await asking()
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
+    const other = await tab(A, away)
+    await vi.waitFor(() => expect(other.drops().length).toBeGreaterThan(0), { timeout: 2000 })
+    const had = other.held()
+    free()
+    await done
+    expect(t.useBlueprints.getState().toys).toHaveLength(1)
+    await settle()
+    other.Q().collectDrops([...other.drops()])
+    await settle(200)
+    expect([other.held(), other.drops()]).toEqual([had, []])
   }, 60_000)
 })

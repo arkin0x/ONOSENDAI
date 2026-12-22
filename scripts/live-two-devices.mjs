@@ -5,7 +5,7 @@
  *
  * | Case | What is checked |
  * |---|---|
- * | takes it | the walker holds W; the watcher stands near and draws them live, moving between their chain's moves; LOCAL ends it |
+ * | takes it | the walker holds W; the watcher stands near and draws them live, moving between their chain's moves; LOCAL in a second window of the walker's ends it in both |
  * | refuses it | today's relay: one refused message from each, nothing after it, nobody drawn live, and the chain goes out the same |
  * | settings | the row in Settings at 390x844 and 1440x900, and the panel without it (hidden on the page) |
  *
@@ -62,6 +62,13 @@ function relay(takesIt) {
   return { store, log, given, serve }
 }
 
+async function settled(page) {
+  await page.waitForFunction(() => window.__store && window.__walk, null, { timeout: 120_000 })
+  await sleep(6_000)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2_000 }).catch(() => {})
+}
+
 async function device(name, r, size = { width: 640, height: 480 }, live = true, base = url) {
   const sk = generateSecretKey(), pk = getPublicKey(sk), nsec = nip19.nsecEncode(sk)
   const ctx = await browser.newContext({ viewport: size, ...(size.width < 500 ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
@@ -80,10 +87,7 @@ async function device(name, r, size = { width: 640, height: 480 }, live = true, 
   page.on('pageerror', (e) => { if (!/Failed to fetch/.test(e.message)) ok(`${name} page error`, false, e.message) })
   page.setDefaultTimeout(120_000)
   await page.goto(base, { waitUntil: 'load', timeout: 120_000 })
-  await page.waitForFunction(() => window.__store && window.__walk, null, { timeout: 120_000 })
-  await sleep(6_000)
-  await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2_000 }).catch(() => {})
+  await settled(page)
   return { name, pk, ctx, page, errors }
 }
 
@@ -185,13 +189,33 @@ async function meet(takesIt) {
     const seenAt = await where()
     ok('takes it: and they are in the picture', !!seenAt.ndc && Math.abs(seenAt.ndc[0]) < 0.9 && Math.abs(seenAt.ndc[1]) < 0.9 && seenAt.ndc[2] < 1 && seenAt.size[0] > 0.1, seenAt)
     await watcher.page.screenshot({ path: `${out}/takes-walker-near.png` })
-    // Walking as LOCAL is chosen, so there is a stretch gathered that must not leave.
-    await near(); await walker.page.keyboard.down('KeyW'); await sleep(2_500)
-    const key = await walker.page.evaluate(async () => { const k = (await import('/src/store/liveState.ts')).liveNow().link.session.pubkey; window.__store.getState().setLive(false); return k })
-    const told = () => r.log.filter((e) => e.kind === LIVE && e.pubkey === key).length, n = told()
-    ok('takes it: they were telling until then', n > 5, n)
-    await sleep(8_000); await walker.page.keyboard.up('KeyW')
-    ok('takes it: nothing at all leaves once LOCAL', told() === n, told() - n)
+    // A second window of the walker's own, as a second tab is.
+    const second = await walker.ctx.newPage()
+    second.setDefaultTimeout(120_000)
+    await second.goto(url, { waitUntil: 'load', timeout: 120_000 })
+    await settled(second)
+    ok('takes it: a second window is the same player, LIVE', await second.evaluate((pk) => { const s = window.__store.getState(); return s.identity.pubkey === pk && s.live }, walker.pk))
+    const key = (d) => d.page.evaluate(async () => (await import('/src/store/liveState.ts')).liveNow().link.session.pubkey)
+    const sent = () => walker.page.evaluate(async () => ({ live: window.__store.getState().live, sent: (await import('/src/store/liveState.ts')).liveNow().link.counts.sent }))
+    const theirs = await key(watcher), told = () => r.log.filter((e) => e.kind === LIVE && e.pubkey !== theirs).length
+    // Walking as LOCAL is chosen in the other window, so there is a stretch gathered that must not leave.
+    await near(); await walker.page.keyboard.down('KeyW')
+    const from = told()
+    await sleep(6_000)
+    ok('takes it: they were telling until then', told() - from > 2, told() - from)
+    await second.evaluate(() => { window.__store.getState().setLive(false) })
+    // One already on the wire at that moment may still land.
+    await sleep(300)
+    const n = told(), before = await sent()
+    ok('takes it: LOCAL in one window is LOCAL in the other', !before.live)
+    await sleep(8_000)
+    ok('takes it: nothing at all leaves either once LOCAL', told() === n, told() - n)
+    await second.evaluate(() => { window.__store.getState().setLive(true) })
+    await sleep(4_000)
+    const after = await sent()
+    ok('takes it: LIVE in one does not turn the other on', !after.live && after.sent === before.sent, { before, after })
+    await second.evaluate(() => { window.__store.getState().setLive(false) })
+    await walker.page.keyboard.up('KeyW')
     ok('takes it: and they are handed back to their chain', (await until(async () => (await drawn(watcher, walker.pk)).live === null, 60_000)) === true)
   }
   await walker.ctx.close(); await watcher.ctx.close()

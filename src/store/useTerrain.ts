@@ -1128,6 +1128,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const gone = new Map<string, number[]>()
     // The cells the grant's strikes destroyed, kept apart: their rows are tagged, so the device stays held (review of 475faa81).
     const goneGrant = new Map<string, number[]>()
+    const mined: Change[] = []
     for (const { at: c, loose } of cells) {
       const id = s.world.blockCs(c[0], c[1], c[2])
       if (id <= EMPTY) continue
@@ -1142,6 +1143,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (!change) continue
       changes.push(change)
       noteDug(s.owner, change.chunk)
+      // CLEAN SWEEP: a missile is your tool as the hammer and the charge are. Never the grant's strikes, which count in no stat.
+      if (!left && !grant) mined.push(change)
       if (left) {
         const k = kindId(id)
         out.push({ at: [c[0], c[1], c[2]], id, carry: k === 255 ? 0 : k, loose, test: true })
@@ -1158,6 +1161,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (into) { const l = into.get(change.chunk) ?? []; if (destroyed) l.push(change.cell); into.set(change.chunk, l) }
     }
     recordMany(s, changes)
+    noteSweeps(s, mined)
     for (const [chunk, list] of gone) noteDestroyed(s, chunk, list)
     for (const [chunk, list] of goneGrant) noteDestroyed(s, chunk, list, true)
     return out
@@ -1214,7 +1218,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (change) { changes.push(change); noteDug(s.owner, change.chunk) }
     }
     recordMany(s, changes)
-    noteSweeps(s, changes)
+    // No sweep: a smash spends its blocks, it does not mine them (CLEAN SWEEP counts what your tools mined).
     return null
   },
 
@@ -1328,7 +1332,8 @@ async function foldKey(s: TerrainSession, key: string): Promise<void> {
 }
 
 /**
- * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own digging is recorded (a mine, a blast, a smash), each chunk
+ * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own tool's digging is recorded (a mine, a Quarry Charge's
+ * blast, a missile's strike; never a smash, which spends blocks without mining them), each chunk
  * it left mined out is told once to MINING's listeners (store/useFeats.ts counts a chunk once). One scan a chunk at
  * most, and only when a block of the ground itself was dug.
  */

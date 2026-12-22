@@ -34,7 +34,7 @@ import { walkNow } from '../lib/stallDt'
 import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
-import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
+import { fluidCross, fallState, setWalkerMoving, clearOver, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
 import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
@@ -1544,7 +1544,11 @@ function wellSubstep(length: bigint, plane: number): void {
       if (known && now - known.at < RECHECK_MS) { holdAt(main, known.limit, known.at, false); continue }
       const res = fluidCross(main, side, false)
       fluidCounts[res.kind]++
-      if (res.kind === 'moved') { moved(res, main, side, length, null); plant(length, now); continue }
+      if (res.kind === 'moved') {
+        moved(res, main, side, length, null)
+        if (!plant(length, now)) roundEdge(main, side, length, now)
+        continue
+      }
       if (res.kind === 'wait') { holdEdges(); break }
       holdAt(main, res.by ? wallLimit(main, length) : FLUID_EDGE_REACH, now, false)
     }
@@ -1578,7 +1582,8 @@ function wellSubstep(length: bigint, plane: number): void {
   if (b.onCore) on = null
   else if (wellSettle.axis >= 0 || stay) on = was
   else if (on && on !== was) on = ownGround(length, now) ?? on
-  if (on && deadStop()) on = pushOff(on, length, now)
+  const still = deadStop()
+  if (on) on = pushedDown(on, length, now) ?? (still ? pushOff(on, length) : on)
   standOn(on)
 }
 
@@ -1604,10 +1609,10 @@ let downAsked = -Infinity
 const STRAIGHT_DOWN = 0.9
 
 /**
- * Pushed straight into the one face it stands on, with the pull pressing harder some other way: down a side too steep
- * for that ground. Where a face stands that way too, less than a gibson off, that is its ground, and it walks on down
- * it. (Beside a face running aslant, its width keeps the walker from stepping out along either axis: the last dead
- * stop on a ball.) Null when there is none.
+ * Pushed straight into the face it stands on, with the pull pressing harder some other way: that face is a riser, not
+ * its ground. Where a face stands the harder way too, less than a gibson off, that is its ground, and it walks on over
+ * it. (Beside a face running aslant, its width keeps the walker from stepping out along either axis.) Null when there
+ * is none.
  */
 function pushedDown(on: Readonly<AxisDirection>, length: bigint, now: number): Readonly<AxisDirection> | null {
   const G = wellScratch.G
@@ -1617,11 +1622,14 @@ function pushedDown(on: Readonly<AxisDirection>, length: bigint, now: number): R
   if (full === 0 || w[o] * on.dir <= STRAIGHT_DOWN * full) return null
   if (now >= downAsked && now - downAsked < AIR_RECHECK_MS) return null
   downAsked = now
-  for (let i = 0; i < 3; i++) {
-    const a = AXES[i]
-    const j = AX_I[a]
-    if (j === o || Math.abs(G[j]) <= Math.abs(G[o])) continue
-    const face = FACES[a][G[j] > 0 ? 1 : 0]
+  // The other two ways, the harder pull first.
+  const p = (o + 1) % 3
+  const q = (o + 2) % 3
+  const first = Math.abs(G[p]) >= Math.abs(G[q]) ? p : q
+  for (let n = 0; n < 2; n++) {
+    const j = n === 0 ? first : p + q - first
+    if (Math.abs(G[j]) <= Math.abs(G[o])) return null
+    const face = FACES[AXES[j]][G[j] > 0 ? 1 : 0]
     if (!standsAlong(face)) continue
     standOn(face)
     walkFromBody(subIo[SUB_K])
@@ -1650,7 +1658,7 @@ const pushInto = vec3()
  *
  * Gives the ground it stands on now. Pushed any other way, nothing changes.
  */
-function pushOff(on: Readonly<AxisDirection>, length: bigint, now: number): Readonly<AxisDirection> {
+function pushOff(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDirection> | null {
   const c = wellWalker.contact
   const G = wellScratch.G
   const w = wellEnv.wish
@@ -1660,26 +1668,69 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint, now: number): Read
   let faces = 0
   for (let j = 0; j < 3; j++) if (c[j] !== 0) { faces++; n2 += G[j] * G[j]; wn += w[j] * G[j] }
   if (c[o] === 0) return on
-  if (faces < 2) return pushedDown(on, length, now) ?? on
+  if (faces < 2) return on
   // The push laid flat on the faces it touches, as the step lays it (lib/gravityWell/wellWalk.ts wellStep).
   let riser = -1
   for (let j = 0; j < 3; j++) {
     pushInto[j] = c[j] === 0 ? 0 : (w[j] - (wn * G[j]) / n2) * c[j]
     if (j !== o && pushInto[j] < 0 && (riser < 0 || Math.abs(G[j]) > Math.abs(G[riser]))) riser = j
   }
-  if (riser < 0) return on
+  const own = wellEnv.down[o] * c[o] > 0
+  if (riser < 0) return pushInto[o] < 0 && !own ? overRiser(on, length) : on
   const N = Math.abs(G[o])
   if (Math.abs(G[riser]) > N) {
     // Its own ground grips, unless what is left to pull along it, every riser let go, drags the walker back (wellStep).
     let along = 0
     let held = N * N
     for (let j = 0; j < 3; j++) if (j !== o) { if (c[j] !== 0 && pushInto[j] >= 0) held += G[j] * G[j]; else along += G[j] * G[j] }
-    const own = wellEnv.down[o] * c[o] > 0
     if (!own || along > GRIP_STATIC * GRIP_STATIC * held) return FACES[AXES[riser]][c[riser] > 0 ? 1 : 0]
   }
   for (let j = 0; j < 3; j++) if (j !== o && pushInto[j] < 0) c[j] = 0
   wellWalker.sliding = false
   return on
+}
+
+/**
+ * The other way about: at a dead stop on a steep side, pushed off its ground (`on`) and into a riser its step does not
+ * climb. Never off the walk's own ground: there a wall is a wall.
+ *
+ * | The riser | What happens |
+ * |---|---|
+ * | the pull presses the walker into it, and it would grip there | it is its ground now, and the walker goes up it |
+ * | it would slide off, and a gibson over its ground the way is clear | it steps over: a lip whose far side lies a little over a gibson down is no step to stand on, so the stair refused it. It lands there by the pull |
+ *
+ * Gives the ground it stands on now, null in the air over a lip.
+ */
+function overRiser(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDirection> | null {
+  const o = AX_I[on.axis]
+  const c = wellWalker.contact
+  const G = wellScratch.G
+  let j = -1
+  let all = 0
+  for (let i = 0; i < 3; i++) {
+    all += G[i] * G[i]
+    if (i !== o && c[i] !== 0 && pushInto[i] > 0 && (j < 0 || Math.abs(G[i]) > Math.abs(G[j]))) j = i
+  }
+  if (j < 0) return on
+  const face = FACES[AXES[j]][c[j] > 0 ? 1 : 0]
+  const n2 = G[j] * G[j]
+  if (all - n2 <= GRIP_STATIC * GRIP_STATIC * n2) {
+    c[o] = 0
+    wellWalker.sliding = false
+    return face
+  }
+  if (!clearOver(on, face)) return on
+  standOn(null)
+  walkFromBody(subIo[SUB_K])
+  for (const d of [upOf(on), face]) {
+    const res = fluidCross(d, null, false)
+    if (res.kind !== 'moved') break
+    moved(res, d, null, length, null)
+    st.frac[d.axis] = Math.max(-(0.5 - 1e-3), Math.min(0.5 - 1e-3, st.frac[d.axis]))
+  }
+  bodyFromWalk(subIo[SUB_K])
+  c.fill(0)
+  return null
 }
 
 /**
@@ -1724,13 +1775,43 @@ function standOn(d: Readonly<AxisDirection> | null): void {
  * one or along a slope, never a few substeps in the air over it with nothing gripping it. Past a ledge there is none:
  * it is in the air.
  */
-function plant(length: bigint, now: number): void {
+function plant(length: bigint, now: number): boolean {
   const d = wellHold.stand
-  if (!d || !standsAlong(d)) return
+  if (!d) return true
+  if (!standsAlong(d)) return false
   const limit = wallLimit(d, length)
   st.held.set(key(d.axis, d.dir), { limit, at: now, edge: false })
   st.frac[d.axis] = d.dir * limit
   if (st.v[d.axis] * d.dir > 0) st.v[d.axis] = 0
+  return true
+}
+
+/**
+ * Walked past the edge of its ground, with the pull drawing it back over that edge harder than down past it: a steep
+ * side, whose steps are deeper than one. In the air it would be back on the ledge before it had fallen past it, and
+ * walk off again, for good (steered laps round a ball, 2026-12-22). It goes round the edge instead: the side of what
+ * it stood on is its ground now, a gibson further down, and its speed turns with it.
+ */
+function roundEdge(main: Readonly<AxisDirection>, side: Readonly<AxisDirection> | null, length: bigint, now: number): void {
+  const d = wellHold.stand
+  if (!d || wellWalker.onCore) return
+  const G = wellScratch.G
+  const back = -G[AX_I[main.axis]] * main.dir
+  const backSide = side ? -G[AX_I[side.axis]] * side.dir : 0
+  const over = side && backSide > back ? side : main
+  if (Math.max(back, backSide) <= G[AX_I[d.axis]] * d.dir) return
+  const face = FACES[over.axis][over.dir > 0 ? 0 : 1]
+  const speed = Math.abs(st.v[over.axis])
+  standOn(face)
+  const res = fluidCross(d, null, false)
+  if (res.kind !== 'moved') { standOn(d); return }
+  moved(res, d, null, length, null)
+  if (!plant(length, now)) return
+  st.frac[d.axis] = Math.max(-(0.5 - 1e-3), Math.min(0.5 - 1e-3, st.frac[d.axis]))
+  st.v[over.axis] = 0
+  st.v[d.axis] = d.dir * Math.max(speed, st.v[d.axis] * d.dir)
+  wellStandOn(wellWalker, AX_I[face.axis], face.dir)
+  wellWalker.sliding = false
 }
 
 /**

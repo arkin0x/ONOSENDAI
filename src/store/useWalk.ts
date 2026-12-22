@@ -764,6 +764,18 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   return { kind: 'moved', from, to: next }
 }
 
+/** Whether a gibson off its ground `d` the way along `main` is clear for the walker: up and over, whatever it lands on. Asked, nothing changed. */
+export function clearOver(d: Readonly<AxisDirection>, main: AxisDirection): boolean {
+  const cs = useCyberspace.getState()
+  const from = walkFrom()
+  const length = stepFor(cs.scaleExp)
+  takeWallWait()
+  const step = stepperFor(wallItemsAt(cs.plane, from), false, d)
+  const up = planWalkMove(from, { main: upOf(d), side: null, lean: null }, length, step, { down: d })
+  const over = up.along && planWalkMove(up.to, { main, side: null, lean: null }, length, step, { down: d }).along
+  return !takeWallWait() && !!over
+}
+
 /** Whether the walker's gibson stands on a face less than a gibson along `d` (store/walkStep.ts standing): asked, nothing changed. */
 export function standsAlong(d: Readonly<AxisDirection>): boolean {
   const cs = useCyberspace.getState()

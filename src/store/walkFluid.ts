@@ -1598,12 +1598,16 @@ let stillSteps = 0
 const DEAD_STOP = 6
 /** Under this speed, gibsons a second, it stands still. */
 const STILL_SPEED = 0.25
+/** And under this one when none of it is along the push: swaying in a corner it is pushed out of. */
+const SWAY_SPEED = 1.5
 
 /** Whether the walker, pushed, has stood still for a moment (DEAD_STOP). Asked once a substep. */
 function deadStop(): boolean {
   const v = wellWalker.v
   const w = wellEnv.wish
-  const still = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < STILL_SPEED * STILL_SPEED && (w[0] !== 0 || w[1] !== 0 || w[2] !== 0)
+  const push = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2])
+  const fast = v[0] * v[0] + v[1] * v[1] + v[2] * v[2]
+  const still = push > 0 && (fast < STILL_SPEED * STILL_SPEED || (fast < SWAY_SPEED * SWAY_SPEED && Math.abs(v[0] * w[0] + v[1] * w[1] + v[2] * w[2]) < STILL_SPEED * push))
   stillSteps = still ? Math.min(stillSteps + 1, DEAD_STOP) : 0
   return stillSteps === DEAD_STOP
 }

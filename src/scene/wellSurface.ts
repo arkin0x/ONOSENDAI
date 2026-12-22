@@ -84,10 +84,14 @@ vec3 wsHash3(vec3 p) {
   return fract((p.xxy + p.yxx) * p.zyx);
 }
 void wsFace(vec3 n, out vec3 fN, out vec3 fU, out vec3 fV, out vec2 s) {
+  // Which of the three axes n is most along (one of mx, my, mz is 1), with no branch; the other two, in turn, are the face's own.
   vec3 a = abs(n);
-  if (a.x >= a.y && a.x >= a.z) { fN = vec3(n.x < 0.0 ? -1.0 : 1.0, 0.0, 0.0); fU = vec3(0.0, 1.0, 0.0); fV = vec3(0.0, 0.0, 1.0); }
-  else if (a.y >= a.z) { fN = vec3(0.0, n.y < 0.0 ? -1.0 : 1.0, 0.0); fU = vec3(0.0, 0.0, 1.0); fV = vec3(1.0, 0.0, 0.0); }
-  else { fN = vec3(0.0, 0.0, n.z < 0.0 ? -1.0 : 1.0); fU = vec3(1.0, 0.0, 0.0); fV = vec3(0.0, 1.0, 0.0); }
+  float mx = step(max(a.y, a.z), a.x);
+  float my = (1.0 - mx) * step(a.z, a.y);
+  float mz = 1.0 - mx - my;
+  fN = vec3(mx, my, mz) * (mx * n.x + my * n.y + mz * n.z < 0.0 ? -1.0 : 1.0);
+  fU = vec3(mz, mx, my);
+  fV = vec3(my, mz, mx);
   float m = max(dot(n, fN), 0.001);
   // Even by angle: the arc tangent of -1..1 (half a quarter turn either way) as a short polynomial, right to a hundred
   // thousandth of a radian, times 4 / pi.

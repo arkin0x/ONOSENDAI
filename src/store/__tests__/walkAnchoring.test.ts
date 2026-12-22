@@ -15,6 +15,7 @@
  *   away keep what is owed for the next WALK on the same chain; BOARD waits
  *   for it inside its own press (flushWalk).
  */
+import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

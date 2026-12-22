@@ -14,6 +14,7 @@
  * blocks WALK on the deck too, it takes no taps (so the chest is tapped
  * through it), and it stays inside the covering bag's region.
  */
+import '../../test/steadySpawn'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {

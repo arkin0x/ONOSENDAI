@@ -13,9 +13,12 @@
  * centripetal Catmull-Rom, TRAIL_STEPS pieces a glide: it passes through every point and never loops or overshoots),
  * and its light falls with age, so the eye follows the bright recent end back into the past.
  *
+ * A TRAVELLER'S is straight (DECK-0011 §5.9): its glides are hundreds or thousands of gibsons long and it is gone by in
+ * seconds, so its line is its real way, and its light is told again every frame as it comes into reach and leaves it.
+ *
  * WHICH. The watched sprites the sprite field itself draws in this view: in the view's plane, their home region in the
  * engine's own boxes for the view (lib/sprites/near.ts viewBoxes, with the view's reach and near distances: a larger
- * sprite is drawn from further off, and any within the near distance whatever the zoom). spriteDrawnIn is that rule.
+ * sprite is drawn from further off, and any within the near distance whatever the zoom); a traveller by where it is now. spriteDrawnIn is that rule.
  * And it goes out as its sprite does: toward the end of its class's reach the field fades the sprite to nothing
  * (scene/sprites/spriteField.ts rangeFade), and the trail's light is that same share, so no trail stays lit where
  * its sprite has gone out. At most MAX_TRAILS, the newest watches

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import type { NostrEvent } from '../../events'
-import type { Hidden } from '../../hidden'
+import { BagLeftOut, type Hidden } from '../../hidden'
 import type { Position } from '../../space'
 import { SCAN_RETRIES, TvScanner, bagAsOf, cellOf, coversSubject, newestPerAddress, scanHeights, tvShows, type ScanDeps } from '../scan'
 
@@ -124,6 +124,40 @@ describe('TvScanner', () => {
     await s.prepare([{ position: P(1000n), plane: 0 }])
     expect(s.at(P(1000n), 10)).toEqual([])
     expect(s.version).toBe(0)
+  })
+})
+
+describe('a bag there was no room for', () => {
+  const region = `L${cellOf(P(1000n), 0)}`
+  const there = [{ position: P(1000n), plane: 0 }]
+  const scanOf = (open: ScanDeps['open'], room: { now: boolean }) => {
+    const d = deps({ query: vi.fn(async (ids: string[]) => (ids.includes(region) ? [bag(region, 1)] : [])), open, again: () => room.now })
+    return { d, s: new TvScanner(d) }
+  }
+
+  it('is asked about again when a shot stands there and there is some', async () => {
+    const room = { now: false }
+    const { d, s } = scanOf(vi.fn(async (b: NostrEvent) => { if (!room.now) throw new BagLeftOut(b.id); return { items: [item('shard', 's1')], refs: {} } }), room)
+    await s.prepare(there)
+    await s.prepare(there)
+    expect(s.at(P(1000n), 10)).toEqual([])
+    expect(d.query).toHaveBeenCalledTimes(1)
+    room.now = true
+    await s.prepare(there)
+    expect(s.at(P(1000n), 10)).toHaveLength(1)
+    // Whole now: once.
+    await s.prepare(there)
+    expect(d.query).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not whole while part of it is left out, and stands once however often it is read', async () => {
+    const room = { now: false }
+    const { s } = scanOf(vi.fn(async () => (room.now ? { items: [item('shard', 's1'), item('shard', 's2')], refs: {}, partly: false } : { items: [item('shard', 's1')], refs: {}, partly: true })), room)
+    await s.prepare(there)
+    expect(s.at(P(1000n), 10).map((o) => [o.whole, o.items.length])).toEqual([[false, 1]])
+    room.now = true
+    await s.prepare(there)
+    expect(s.at(P(1000n), 10).map((o) => [o.whole, o.items.length])).toEqual([[true, 2]])
   })
 })
 

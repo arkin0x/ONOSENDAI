@@ -70,6 +70,8 @@ export interface RoomHost {
   trusts: (author: string) => boolean
   /** Where you stand, or null. */
   at: () => { position: Position; plane: number } | null
+  /** The doors you opened whose rooms are open now: their names (lib/hidden.ts refName) by the address of the bag that holds them, `author:lookup id`. */
+  openDoors?: () => ReadonlyMap<string, ReadonlySet<string>>
   /** Take these off the screen, and let go of them. */
   letGo?: (gone: readonly GaveWay[]) => void
 }
@@ -158,11 +160,17 @@ export class BagRoom {
     private readonly stays: boolean,
   ) {}
 
+  private doorsHeld: ReadonlySet<string> | undefined
+  /** Whether `name` is a door whose room is open: it is always taken in, and first, or the room would go with it. */
+  isOpenDoor(name: string): boolean { return (this.doorsHeld ??= host.openDoors?.().get(this.address) ?? new Set()).has(name) }
+
   private get author(): string { return this.bag.pubkey }
   private get own(): boolean { return this.author === host.me() }
   private get pool(): Pool { return this.own ? this.place.own : this.turn.trusted || host.trusts(this.author) ? this.place.trusted : this.place.others }
+  /** A newer version of this bag stands already: opened as asked, this one takes nothing from it and is not counted. */
+  private get superseded(): boolean { return (this.place.bags.get(this.address)?.bag.created_at ?? 0) > this.bag.created_at }
   /** The reading before this one. */
-  private get before(): BagRoom | undefined { const b = this.place.bags.get(this.address); return b === this ? undefined : b }
+  private get before(): BagRoom | undefined { const b = this.place.bags.get(this.address); return b === this || this.superseded ? undefined : b }
 
   /** How much more this bag may take in as things stand, with its share or without. */
   room(share: number = this.turn.share): number {
@@ -201,7 +209,10 @@ export class BagRoom {
       const d = outside(b.region, here)
       if (d !== null && d > mine) out.push({ b, d })
     }
-    return out.sort((a, b) => (a.d > b.d ? -1 : a.d < b.d ? 1 : 0)).map((x) => x.b)
+    if (out.length === 0) return []
+    // One that holds a door stays while the door's room is open.
+    const doors = host.openDoors?.()
+    return out.filter((x) => !doors?.has(x.b.address)).sort((a, b) => (a.d > b.d ? -1 : a.d < b.d ? 1 : 0)).map((x) => x.b)
   }
 
   /** Let what is far give way until `more` fits: whether it does. */
@@ -249,8 +260,11 @@ export class BagRoom {
   has(name: string): boolean { return this.place.held.has(name) }
 
   /** Take `name` in, or say it does not fit. `by`: who wrote it. */
-  take(name: string, size: number, by: string, always = false): boolean {
+  take(name: string, size: number, by: string, whatever = false): boolean {
     if (this.names.has(name)) return true
+    // An older version's count changes nothing of the newer one's.
+    if (this.superseded) size = Math.max(size, this.place.held.get(name)?.size ?? 0)
+    const always = whatever || this.isOpenDoor(name)
     // Yours, in your own bag: not counted.
     const yours = this.isYours(by)
     const grown = size - (this.place.held.get(name)?.size ?? 0)
@@ -300,6 +314,7 @@ export class BagRoom {
 
   /** The bag opened: this reading stands, what only the one before it named is let go, and what gave way leaves the screen. */
   keep(): void {
+    if (this.superseded) { this.release(); this.flush(); return }
     const before = this.before
     this.place.bags.set(this.address, this)
     if (before) {
@@ -330,9 +345,9 @@ export class BagRoom {
   /** The bag was left out whole, for want of room. What an older version of it showed is not what is there now: it goes too. */
   refuse(): void {
     this.release()
-    if (this.before && this.before.bag.id !== this.bag.id && this.before.bag.created_at <= this.bag.created_at) this.before.giveWay(this.gone)
+    if (this.before && this.before.bag.id !== this.bag.id && !host.openDoors?.().has(this.address)) this.before.giveWay(this.gone)
     leftOut++
-    this.leave(1, this.could())
+    if (!this.superseded) this.leave(1, this.could())
     this.flush()
   }
 
@@ -426,7 +441,8 @@ export function wantsAgain(lookupId: string): boolean {
 /** Whether something in the cubes you stand in was left out. */
 export function somethingLeftOut(): boolean {
   const here = host.at()
-  for (const place of places.values()) for (const l of place.left.values()) if (outside(l.region, here) === 0n) return true
+  // In either plane: one bag holds a region and its twin (spec §7.6 Planes).
+  for (const place of places.values()) for (const l of place.left.values()) if (l.region && here && outside({ ...l.region, plane: here.plane }, here) === 0n) return true
   return false
 }
 
@@ -439,6 +455,30 @@ export function giveBack(gone: (bag: OuterBag) => boolean): void {
     for (const [address, l] of place.left) if (!place.bags.has(address) && gone({ id: l.id, pubkey: l.author, created_at: l.createdAt, tags: [['d', l.lookupId]] })) { place.left.delete(address); any = true }
   }
   if (any) changed()
+}
+
+/**
+ * Whom you follow was heard, or changed: what the bags of those you follow
+ * hold is counted with theirs, not with everyone else's, as far as there is
+ * room. Whether anything moved.
+ */
+export function recount(): boolean {
+  let moved = false
+  for (const place of places.values()) {
+    for (const h of place.held.values()) {
+      if (h.pool !== place.others || !host.trusts(h.author) || place.trusted.chars + h.size > PLACE_CHARS) continue
+      for (const [pool, size] of [[place.others, -h.size], [place.trusted, h.size]] as const) {
+        pool.chars += size
+        const now = (pool.byAuthor.get(h.author) ?? 0) + size
+        if (now > 0) pool.byAuthor.set(h.author, now)
+        else pool.byAuthor.delete(h.author)
+      }
+      h.pool = place.trusted
+      moved = true
+    }
+  }
+  if (moved) changed()
+  return moved
 }
 
 export interface InTurn { author: string; height: number; trusted?: boolean; origin?: Origin }

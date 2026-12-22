@@ -21,17 +21,19 @@
 import { create } from 'zustand'
 import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
-import { HIDDEN_KIND } from '../lib/hidden'
+import { HIDDEN_KIND, refName } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
-import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, slimRefs, toEvict } from '../lib/foundCache'
+import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
 import { gaveWay } from '../lib/bagVersions'
-import { giveBack, setRoomHost, turnsFor, type GaveWay } from '../lib/placeRoom'
+import { giveBack, recount, setRoomHost, turnsFor, type GaveWay } from '../lib/placeRoom'
 import { placePosition } from '../lib/starred'
 import { query } from '../lib/relay'
-import { trustedAuthor } from '../lib/trust'
+import { doorHeightOf } from '../lib/looks'
+import { onFollows, trustedAuthor } from '../lib/trust'
 import { useCyberspace } from './useCyberspace'
 import { useInventory } from './useInventory'
+import { openedByHand } from './useOpenedChests'
 import { useShards } from './useShards'
 import { useStarred } from './useStarred'
 import type { Position } from '../lib/space'
@@ -204,7 +206,7 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
   if (had && had.outer.id !== outer.id && keepsOver(had.outer, outer)) return
   // A bag kept by TV and now found in play is rewritten at once, as played.
   const nowPlayed = had?.watched === true && !watched
-  const hadRefs = had && had.outer.id === outer.id ? slimRefs(had.refs) : {}
+  const hadRefs = had && had.outer.id === outer.id ? had.refs : {}
   if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => hadRefs[k]?.id === refs[k].id)) return
   // Watched only while nothing found it in play: TV never makes a played row watched.
   const stillWatched = watched && (!had || had.watched === true)
@@ -283,6 +285,18 @@ function dropRows(keys: string[]): void {
   if (changed) useShards.setState({ discovered })
 }
 
+/** The doors you opened and have not closed, by the bag that holds each (lib/placeRoom.ts RoomHost openDoors): their rooms stand on them. */
+export function openDoors(): Map<string, Set<string>> {
+  const me = useCyberspace.getState().identity.pubkey
+  const out = new Map<string, Set<string>>()
+  for (const h of Object.values(useShards.getState().discovered)) {
+    if (h.type !== 'chest' || !h.chest || h.chestId || typeof doorHeightOf(h.inner?.tags) !== 'number' || !openedByHand(me, h.eventId, h.chest.lockPubkey)) continue
+    const address = `${h.author}:${h.lookupId}`
+    out.set(address, (out.get(address) ?? new Set()).add(h.ref ? refName(h.ref) : h.eventId))
+  }
+  return out
+}
+
 let watching = false
 
 export const useFound = create<FoundState>((set, get) => ({
@@ -298,8 +312,11 @@ export const useFound = create<FoundState>((set, get) => ({
         me: () => useCyberspace.getState().identity.pubkey || null,
         trusts: trustedAuthor,
         at: () => { const c = useCyberspace.getState(); return c.anchor ? { position: c.anchor, plane: c.anchorPlane } : null },
+        openDoors,
         letGo,
       })
+      // Your follows come after your saved finds: what theirs hold is counted as theirs from then on.
+      onFollows(() => { recount() })
       // What a scan was told is deleted leaves storage too, not only the screen.
       setDeletionSink((deletions) => {
         const gone = deletedRows([...rows.values()], [...deletions])
@@ -356,8 +373,11 @@ export const useFound = create<FoundState>((set, get) => ({
       const { row, turn } = list[i]
       await pause()
       if (get().owner !== owner) return
-      // Again, and a scan has read it since, or it was deleted: that stands.
-      if (turn.again && rows.get(row.rowKey) !== row) continue
+      // A scan this session has read it since, or a newer version of it: that stands, and this one is not opened at all.
+      const since = rows.get(row.rowKey)
+      if (since && since !== row && (since.outer.id === row.outer.id || keepsOver(since.outer, row.outer))) continue
+      // Again, and it was deleted.
+      if (turn.again && !since) continue
       let items: Hidden[] | null
       try { items = await openRow(row, undefined, turn) } catch {
         // No room for it in its place now (lib/hidden.ts BagLeftOut): kept, and opened another time.

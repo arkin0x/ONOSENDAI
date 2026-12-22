@@ -41,7 +41,7 @@ import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../u
 import { addCrew, chunkRegionKey, confirmTags, flush, readNear, removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, useShare } from '../terrainShare'
 import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
 import { putMany, request } from '../../lib/idb'
-import { forgetBuilderRecords } from '../../lib/terrain/builderKey'
+import { deviceKeys, forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -226,16 +226,27 @@ describe('before storage has opened', () => {
     expect(await kept()).toEqual([a])
   })
 
-  it('this device\'s key retired leaves the Crew as kept', async () => {
+  it('this device\'s key retired while the other plane opens: the Crew stays as kept', async () => {
     const a = someone()
     await addCrew(a)
-    await settle(200)
-    const { open } = await reload('slow')
-    retireDeviceKey()
+    await surveyed(); mineOne(); await flush('test')
+    let open = (): void => undefined
+    door.wait = new Promise<void>((r) => { open = r })
+    useCyberspace.setState({ plane: useCyberspace.getState().plane === 0 ? 1 : 0 })
+    const going = syncTerrain()
+    await settle()
+    void readNear(true)
+    expect(terrainSession!.db).toBeNull()
+    expect(retireDeviceKey()).toBe(true)
     await settle()
     expect(await kept()).toEqual([a])
-    await open()
+    door.wait = null
+    open()
+    await going
+    await settle(200)
+    expect(deviceKeys(me()).filter((k) => k.retire)).toHaveLength(1)
     expect(shown()).toEqual([a])
+    // Owed until the new key is named on the relay: kept beside the list.
     expect(await row()).toEqual({ list: [a], republish: true })
   })
 })

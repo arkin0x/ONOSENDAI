@@ -143,7 +143,9 @@ for (const screen of SCREENS) {
     await touch('touchStart', [b]); await touch('touchMove', [[b[0] + 30, b[1]]]); await touch('touchMove', [[b[0] + 55, b[1]]]); await page.waitForTimeout(900)
   } else { await page.evaluate(async () => { const l = await import('/src/lib/walkLook.ts'); window.__t = setInterval(() => l.walkLookBy(14, 0), 40) }); await page.waitForTimeout(900) }
   const turn = await shot('s4-turn')
-  check(name, 'it turns, cruising on', turn.behind && turn.step === 2 && (!cdp || turn.steer > 0.5))
+  // The throttle pushed sideways slides the ship, never turns it (owner, 2026-12-22); the mouse turns it.
+  const side = await page.evaluate(async () => (await import('/src/lib/ships/drive.ts')).shipDrive.side)
+  check(name, cdp ? 'the throttle pushed sideways slides it, cruising on' : 'the mouse turns it, cruising on', turn.behind && turn.step === 2 && turn.steer === 0 && (!cdp || side > 0.5), `side ${side}`)
   if (cdp) await touch('touchEnd', []); else await page.evaluate(() => clearInterval(window.__t))
   await ship('holdBurn', true); await page.waitForTimeout(2500)
   await shot('s5-burn'); await ship('holdBurn', false)
@@ -163,6 +165,46 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(1500)
   const out = await shot('s10-out')
   check(name, 'its slot from behind: out, on foot, still behind you', !out.seated && out.behind && !out.ship)
+  // The way back into first person, frame by frame: from behind the ship into the seat, and out of the seat halfway back.
+  for (const outToo of [false, true]) {
+    await page.evaluate(async () => { const s = await import('/src/store/useShip.ts'); if (!s.useShip.getState().seated) s.toggleShip(); const f = await import('/src/store/followView.ts'); if (!f.following()) (await import('/src/store/viewToggle.ts')).pressView() })
+    await page.waitForTimeout(2500)
+    const way = await page.evaluate(async (outToo) => {
+      const [f, v, t, sm, su, ship] = await Promise.all(['/src/store/followView.ts', '/src/store/viewToggle.ts', '/src/terrain/terrainInput.ts', '/src/terrain/smashHold.ts', '/src/terrain/surveyHold.ts', '/src/store/useShip.ts'].map((p) => import(/* @vite-ignore */ p)))
+      const cam = (await import('/src/scene/followCam.ts')).followCam
+      const canvas = document.querySelector('canvas[data-scene]')
+      const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
+      const tap = () => { for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, button: 0, clientX: 150, clientY: 300 })) }
+      const acts = () => {
+        const did = []
+        for (const code of ['KeyF', 'KeyG', 'KeyE', 'KeyQ', 'tap']) {
+          t.terrainInput.action = null
+          if (code === 'tap') tap(); else key('keydown', code)
+          if ((code !== 'tap' && t.terrainInput.action) || sm.useSmashHold.getState().since !== null || su.useSurveyHold.getState().since !== null || (code === 'tap' && f.toolsRest() && t.terrainInput.action)) did.push(code)
+          if (code !== 'tap') key('keyup', code)
+          t.terrainInput.action = null
+        }
+        return did
+      }
+      const frame = () => new Promise((r) => requestAnimationFrame(r))
+      const out = { started: f.following() && !!ship.useShip.getState().seated, frames: 0, wrong: [], seated: null, home: null }
+      v.pressView()
+      for (let n = 0; n < 400; n++) {
+        if (cam.applied && !f.toolsRest()) out.wrong.push('the tools are back too soon')
+        if (!f.toolsRest()) break
+        out.frames++
+        const did = acts(); if (did.length) out.wrong.push(did.join())
+        await frame()
+        if (outToo && n === 1) ship.toggleShip()
+      }
+      await frame()
+      out.seated = !!ship.useShip.getState().seated
+      out.home = [cam.applied, ...acts()]
+      return out
+    }, outToo)
+    const want = outToo ? !way.seated && way.home.includes('KeyQ') : way.seated && way.home.length === 1
+    check(name, outToo ? 'out of the seat halfway back: the tools rest till the camera is home, then work' : 'back into the seat: no tool on the way, nor in it', way.started && way.frames > 1 && way.wrong.length === 0 && way.home[0] === false && want, JSON.stringify(way))
+  }
   await ctx.close()
 }
 await browser.close()

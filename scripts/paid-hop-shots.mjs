@@ -119,7 +119,7 @@ try {
     }
     const dialog = page.locator('.modal[aria-label="You have a paid hop from here."]')
     // Not waited for here: a slow frame outlives the call that waits on the page's own promise.
-    const later = (path, what) => page.evaluate(([path, what]) => { void import(path).then((m) => setTimeout(() => { if (what === 'exit') m.switchMode('hop'); else if (what === 'stop') m.useWalk.getState().stop(); else m.enterTerrainMode() }, 0)) }, [path, what])
+    const later = (path, what) => page.evaluate(([path, what]) => { void import(path).then((m) => setTimeout(() => { if (what === 'exit') m.switchMode('view'); else if (what === 'stop') m.useWalk.getState().stop(); else m.enterTerrainMode() }, 0)) }, [path, what])
     const go = async () => { await later('/src/store/padMode.ts', 'go'); await page.waitForTimeout(6000) }
     const signer = (hold) => page.evaluate(async (hold) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; if (hold) { window.realSign = cs.getState().signEvent; cs.setState({ signEvent: () => new Promise(() => {}) }) } else cs.setState({ signEvent: window.realSign }) }, hold)
     await page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); if (s.events.length === 0) await s.signSpawn() })

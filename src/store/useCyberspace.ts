@@ -3341,7 +3341,10 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   if (mayBeOut.some((e) => s.published[e.id] === 'ok' || handedHere(e.id)) && saveRefused(pubkey) && s.events[0].id === read.events[0].id && !oneLine(pubkey, read.events.concat(ours))) {
     const mine = new Set(s.events.map((e) => e.id))
     const state = whatWentOut(pubkey)
-    if (!read.events.some((e) => !mine.has(e.id) && state(e.id) === 'confirmed')) return chooseHere(pubkey, read)
+    // A relay is known to have both sides only when each has a confirmed move.
+    const oursOut = ours.some((e) => state(e.id) === 'confirmed' || s.published[e.id] === 'ok')
+    const theirsOut = read.events.some((e) => !mine.has(e.id) && state(e.id) === 'confirmed')
+    if (!oursOut || !theirsOut) return chooseHere(pubkey, read)
   }
   const have = new Set(s.events.map((e) => e.id))
   // What a relay has and follows the rows' last move stays on the chain, though the commit it was in lost.

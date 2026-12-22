@@ -10,7 +10,7 @@ const M: Record<string, [string, string, string]> = {
   fineOlder: ['terrain/farTerrain.ts', "if (this.kept.get(key) !== of) return", "if (!this.kept.get(key)) return; of = this.kept.get(key)!"],
   fineStays: ['terrain/farTerrain.ts', "had?.sum === sum ? had.fine : undefined", "had ? had.fine : undefined"],
   blinkIn: ['scene/TerrainLayer.tsx', "if (ahead.on && !leant) for", "if (false) for"],
-  blinkOut: ['scene/FarCopies.tsx', "!ahead.on && stood.current.has(key) ? 0 : sec", "sec"],
+  blinkOut: ['scene/FarCopies.tsx', "!ahead.on && stood.current.has(key) ? 0 : back", "back"],
   workersGone: ['scene/TerrainLayer.tsx', "    noteFlying(null, Infinity)\n", ""],
   workersTv: ['scene/TerrainLayer.tsx', "chunkMode.old || !show || !shipDrive", "chunkMode.old || !shipDrive"],
   wallsNear: ['store/useTerrain.ts', "return blocks <= near ? null : ", "return "],

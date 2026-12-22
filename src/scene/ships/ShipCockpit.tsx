@@ -55,7 +55,7 @@ export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JS
     if (now - clear.current.at > 0.5 || clear.current.at < 0) clear.current = { at: now, share: bottomControlsShare() }
     const cam = three.camera as PerspectiveCamera
     const tan = cam.isPerspectiveCamera ? Math.tan((cam.fov * Math.PI) / 360) : 0
-    if (height > 0) cockpit.layout(width / height, { tanHalfFov: tan, clearBottom: clear.current.share })
+    if (height > 0) cockpit.layout(width / height, { tanHalfFov: tan, clearBottom: clear.current.share, width })
     // The senses every ship shares (lib/ships/look/senses.ts): the look side's own fields of the state, written here.
     senses(state, cam)
     cockpit.update(state, dt, still)

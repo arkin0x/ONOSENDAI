@@ -10,11 +10,16 @@
  * chunk's mesh and light are compared with ones worked out from its blocks
  * there and then, and its blocks with a field loaded again from what the
  * device kept. Nothing here reaches a relay, and the key is a throwaway.
+ *
+ * Then what comes and goes with the field: a chunk mined and left shows from
+ * afar what was mined, another identity's field takes nothing of the last
+ * one's, beginning and ending to walk never leaves a hole where land stood,
+ * and the extra workers go with the view of the land.
  */
 import 'fake-indexeddb/auto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
-import type { InterleavedBufferAttribute, Mesh, ShaderMaterial } from 'three'
+import { Box3, Matrix4, Vector3, type InterleavedBufferAttribute, type Mesh, type ShaderMaterial } from 'three'
 
 const w = vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -27,7 +32,7 @@ const w = vi.hoisted(() => {
   g.addEventListener ??= () => {}
   g.removeEventListener ??= () => {}
   Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, deviceMemory: 8, userAgent: 'test' }, configurable: true })
-  const w = { run: null as null | ((req: unknown) => unknown), alive: 0, peak: 0, order: [] as number[], seed: 11, hold: null as null | Array<() => void>, out: 0 }
+  const w = { run: null as null | ((req: unknown) => unknown), alive: 0, peak: 0, order: [] as number[], seed: 11, hold: null as null | Array<() => void>, fines: null as null | Array<{ quads: Uint8Array; give: () => void }>, out: 0 }
   const rnd = (): number => { w.seed = (w.seed * 1103515245 + 12345) & 0x7fffffff; return w.seed / 0x7fffffff }
   // One job at a time, as a worker does; how long each takes is drawn, so two workers' answers cross.
   g.Worker = class {
@@ -39,7 +44,13 @@ const w = vi.hoisted(() => {
       if (!String(url).includes('blocks.worker')) throw new Error('no worker here')
       w.alive++; w.peak = Math.max(w.peak, w.alive)
     }
-    postMessage(req: { id: number }): void {
+    postMessage(req: { id: number; type: string }): void {
+      // The finer far copies alone, likewise.
+      if (w.fines && req.type === 'fine') {
+        const { answer } = w.run!(req) as { answer: { quads: Uint8Array } }
+        w.fines.push({ quads: answer.quads, give: () => this.onmessage?.({ data: answer }) })
+        return
+      }
       // Held: answered when the test says, in the order it says.
       if (w.hold) { w.hold.push(() => this.onmessage?.({ data: (w.run!(req) as { answer: unknown }).answer })); return }
       w.out++
@@ -69,7 +80,8 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useLayers } from '../../store/useLayers'
 import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../../store/useTerrain'
 import { ahead, chunkMode } from '../../terrain/ahead'
-import { farLods, startFarTerrain } from '../../terrain/farTerrain'
+import { farCome, farLods, farStats, startFarTerrain } from '../../terrain/farTerrain'
+import { setTvOn } from '../../store/tvOn'
 import { fineQuads } from '../../lib/terrain/fineLod'
 import { seeThroughTable } from '../../lib/terrain/blocks'
 import { lodEmpty, lodOf } from '../../lib/terrain/farLod'
@@ -86,7 +98,8 @@ const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
 let r: R3fRoot | null = null
 afterEach(async () => {
   await r?.unmount(); r = null
-  w.hold = null
+  w.hold = null; w.fines = null
+  setTvOn(false)
   shipDrive.seated = false; shipFlight.speed = 0; chunkMode.old = false
   setTerrainSession(null)
   useTerrain.setState({ active: false })
@@ -229,7 +242,7 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
     const lod = lodOf(slot.blocks)
     expect(k.lod).toEqual(lodEmpty(lod) ? null : lod)
     copies++
-    if (k.fine && k.fineOf === k.version) { expect(k.fine).toEqual(fineQuads(slot.blocks)); fines++ }
+    if (k.fine) { expect(k.fine).toEqual(fineQuads(slot.blocks)); fines++ }
   }
   expect(copies).toBeGreaterThan(8)
   if (!old) expect(fines).toBeGreaterThan(0)
@@ -276,4 +289,157 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   now.version++
   await idle()
   expect(shown()).toBeGreaterThan(joined)
+})
+
+/** The chunks from `from` to `to` along x surveyed, by an identity made for it. */
+async function someone(from: number, to: number): Promise<void> {
+  await useCyberspace.getState().useNsec(nip19.nsecEncode(generateSecretKey()))
+  useCyberspace.setState({ events: [], signerKind: 'local' })
+  const db = await openTerrainDb(), here = chunkOf(HEAD.x, HEAD.y, HEAD.z, 0)
+  for (let x = from; x <= to; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+    await writeSurveyed(db, useCyberspace.getState().identity.pubkey, chunkKey({ x: here.x + 32n * BigInt(x), y: here.y + 32n * BigInt(y), z: here.z + 32n * BigInt(z), plane: 0 }), Date.now(), { revision: 2, surveyed: 1_790_000_000 })
+  }
+  db.close()
+}
+/** The land drawn round you at HEAD, looking along x: walking or not, on foot or in a ship going at `speed`. */
+async function stand(from: number, to: number, walking: boolean, speed: number | null): Promise<void> {
+  startFarTerrain(true, '?far=8')
+  farLods.clear()
+  await someone(from, to)
+  useLayers.setState({ blockShading: false })
+  at(HEAD.x); useCyberspace.setState({ walking })
+  shipDrive.seated = speed !== null; shipFlight.speed = speed ?? 0
+  useTerrain.setState({ active: walking })
+  r = await r3fRoot()
+  await r.render(createElement(TerrainLayer, { axes: AXES }))
+  look(100)
+  await r.frame()
+  void syncTerrain()
+  await rest(700); await rest(700)
+}
+const look = (x: number): void => { r!.state().camera.lookAt(x, 0, 0); r!.state().camera.updateMatrixWorld() }
+const run = async (ms: number, each = (): void => {}): Promise<void> => { for (const t = Date.now(); Date.now() - t < ms;) { await r!.frame(); each(); await settle(12) } }
+/** `ms`, and then until nothing is being made any more. */
+const rest = async (ms: number, each = (): void => {}): Promise<void> => {
+  await run(ms, each)
+  for (let i = 0, quiet = 0; i < 1500 && quiet < 25; i++) { await r!.frame(); each(); await settle(8); quiet = w.out || terrainSession?.building.size ? 0 : quiet + 1 }
+}
+const keyAt = (chunks: number): string => chunkKey(chunkOf(HEAD.x + BigInt(32 * chunks), HEAD.y, HEAD.z, 0))
+const same = (a: Uint8Array | undefined, b: Uint8Array): boolean => !!a && Buffer.compare(Buffer.from(a), Buffer.from(b)) === 0
+
+it('a chunk seen from afar, mined, left and looked back at shows what was mined', { timeout: 170_000 }, async () => {
+  await stand(-3, 7, true, null)
+  const key = keyAt(5), before = farLods.get(key)?.fine
+  expect(before?.length).toBeGreaterThan(0)
+  const walk = async (from: number, to: number): Promise<void> => { for (let d = from; d !== to; d += Math.sign(to - from) * 4) { at(HEAD.x + BigInt(d)); await run(30) } at(HEAD.x + BigInt(to)); await rest(800) }
+  await walk(0, 160)
+  const s = terrainSession!
+  let mined = 0
+  for (const cell of someInReach(60)) if (s.world.locate(...cell).slot!.key === key && useTerrain.getState().mine({ cell } as never)) mined++
+  expect(mined).toBeGreaterThan(20)
+  await rest(500)
+  const now = fineQuads(s.world.slotByKey(key)!.blocks!)
+  expect(same(before, now)).toBe(false)
+  look(-100); await run(600)
+  await walk(160, 0)
+  expect([terrainSession === s, !!s.world.slotByKey(key)?.blocks]).toEqual([true, false])
+  // From the first frame it is looked at again: the finer copy of what stands there, or none.
+  let old = 0
+  look(100)
+  await rest(1200, () => { const f = farLods.get(key)?.fine; if (f && !same(f, now)) old++ })
+  await rest(2500)
+  expect(old).toBe(0)
+  expect(same(farLods.get(key)!.fine, now)).toBe(true)
+  expect(farStats.fine).toBeGreaterThan(0)
+})
+
+it('another identity\'s field takes no finer copy that was asked for in the last one\'s', { timeout: 120_000 }, async () => {
+  w.fines = []
+  await stand(-2, 7, true, 64)
+  const late = w.fines
+  expect(late.length).toBeGreaterThan(0)
+  const first = terrainSession
+  await someone(-2, 7)
+  setTerrainSession(null); void syncTerrain()
+  await run(1500); await run(1500)
+  expect(terrainSession).not.toBe(first)
+  // This field knows its chunks by now; the last one's answers come.
+  expect(terrainSession!.world.slots.filter((sl) => sl.blocks && farLods.get(sl.key)?.lod).length).toBeGreaterThan(8)
+  const were = new Set(late.map((f) => f.quads))
+  w.fines = null
+  for (const f of late) f.give()
+  await run(300)
+  for (const sl of terrainSession!.world.slots) { const f = farLods.get(sl.key)?.fine; expect(!!f && were.has(f)).toBe(false) }
+  await rest(500)
+})
+
+/** How solidly a chunk's far copy is drawn now, 0 to 1: the mean over its rectangles there are in the draw (scene/FarCopies.tsx). */
+function copyThere(mesh: Mesh): number {
+  const holder = r!.state().scene.getObjectByName('terrain-far-holder')!
+  const box = new Box3(new Vector3(0.05, 0.05, 0.05), new Vector3(31.95, 31.95, 31.95)), into = new Matrix4(), v = new Vector3()
+  const sec = performance.now() / 1000
+  let n = 0, sum = 0
+  holder.updateMatrixWorld(true); mesh.updateMatrixWorld(true)
+  for (const name of ['terrain-far', 'terrain-far-fading']) {
+    const m = holder.getObjectByName(name) as Mesh, g = m.geometry, index = g.index!.array, P = g.getAttribute('position'), T = g.getAttribute('aTime')
+    into.copy(mesh.matrixWorld).invert().multiply(m.matrixWorld)
+    for (let i = 0; i < Math.min(index.length, g.drawRange.count); i += 6) {
+      v.set(0, 0, 0)
+      for (let k = 0; k < 4; k++) { v.x += P.getX(index[i] + k) / 4; v.y += P.getY(index[i] + k) / 4; v.z += P.getZ(index[i] + k) / 4 }
+      if (!box.containsPoint(v.applyMatrix4(into))) continue
+      n++; sum += farCome(T.getX(index[i]), sec)
+    }
+  }
+  return n ? sum / n : 0
+}
+
+it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 170_000 }, async () => {
+  await stand(-4, 7, false, null)
+  expect(ahead.on).toBe(false)
+  /** The least of each chunk seen in any frame: its real blocks, or its copy while they are not there. */
+  const least = new Map<string, number>()
+  let gone = 0, came = 0
+  const watched = (): Array<[string, Mesh]> => terrainSession!.world.slots.flatMap((sl): Array<[string, Mesh]> => { const m = r!.state().scene.getObjectByName(`terrain-chunk-${sl.key}`) as Mesh | undefined; return sl.blocks && m ? [[sl.key, m]] : [] })
+  const real = (m: Mesh): number => (m.visible ? (m.material as ShaderMaterial[])[0].uniforms.appear.value as number : 0)
+  const turn = async (walking: boolean): Promise<void> => {
+    least.clear()
+    // Those drawn, in real blocks, and with a copy to stand in for them.
+    const on = watched().filter(([, m]) => real(m) === 1)
+    expect(on.length).toBeGreaterThan(8)
+    useCyberspace.setState({ walking })
+    for (const t = Date.now(); Date.now() - t < 1800;) {
+      await r!.frame()
+      for (const [key, m] of on) if (m.parent && farLods.get(key)?.lod) least.set(key, Math.min(least.get(key) ?? 1, Math.max(real(m), real(m) < 0.5 ? copyThere(m) : 0)))
+      await settle(20)
+    }
+    for (const [, m] of on) if (!m.visible) gone++; else came++
+    await rest(300)
+  }
+  await turn(true)
+  expect(ahead.on).toBe(true)
+  // Some of them left for their copies, and some stayed.
+  expect([gone > 0, came > 0]).toEqual([true, true])
+  expect(Math.min(...least.values())).toBeGreaterThan(0.45)
+  gone = came = 0
+  await turn(false)
+  expect(ahead.on).toBe(false)
+  expect([gone > 0, came > 0]).toEqual([true, true])
+  expect(Math.min(...least.values())).toBeGreaterThan(0.45)
+})
+
+it('the extra workers go when the land is no longer drawn, though the ship flies on', { timeout: 90_000 }, async () => {
+  await stand(-2, 4, true, 64)
+  expect(workersNow()).toBe(3)
+  // Cyberspace TV, with the layer still there.
+  setTvOn(true)
+  await run(1500)
+  expect([workersNow(), w.alive]).toEqual([1, 1])
+  setTvOn(false)
+  await run(300)
+  expect(workersNow()).toBe(3)
+  await rest(200)
+  // The layer gone, with no frame to say so.
+  await r!.unmount(); r = null
+  await settle(300)
+  expect([workersNow(), w.alive]).toEqual([1, 1])
 })

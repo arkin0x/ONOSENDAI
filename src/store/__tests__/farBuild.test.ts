@@ -113,31 +113,64 @@ describe('the background', () => {
     expect(farLods.get(key)!.fine).toEqual(fineQuads(generate(base, null, 5).blocks))
   }, 60_000)
 
-  it('of two finer copies the one from the newer blocks stays, whichever comes last', () => {
+  it('a finer copy is taken only for the copy it was asked for: not once the chunk has other blocks, nor in another field', () => {
     farLods.clear()
     const old = new Uint8Array([1]), now = new Uint8Array([2])
-    farLods.note(key, new Uint8Array(1), 9)
-    farLods.noteFine(key, now, 9)
-    farLods.noteFine(key, old, 8)
+    farLods.note(key, new Uint8Array(1), 8, 100)
+    const first = farLods.get(key)!
+    farLods.noteFine(key, first, old)
+    expect(farLods.get(key)!.fine).toBe(old)
+    // The same blocks under another version: still its own.
+    farLods.note(key, new Uint8Array(1), 9, 100)
+    expect(farLods.get(key)!.fine).toBe(old)
+    // A block mined: the one of before goes at once, and does not come back however late it is answered.
+    farLods.note(key, new Uint8Array(1), 10, 101)
+    expect(farLods.get(key)!.fine).toBeUndefined()
+    farLods.noteFine(key, first, old)
+    expect(farLods.get(key)!.fine).toBeUndefined()
+    const second = farLods.get(key)!
+    farLods.noteFine(key, second, now)
+    farLods.noteFine(key, first, old)
     expect(farLods.get(key)!.fine).toBe(now)
+    // Another identity's field, of the very same ground.
+    farLods.clear()
+    farLods.note(key, new Uint8Array(1), 10, 101)
+    farLods.noteFine(key, second, now)
+    expect(farLods.get(key)!.fine).toBeUndefined()
     farLods.clear()
   })
+
+  it('of a chunk whose copy holds another player\'s blocks the background makes no finer one, and says so', async () => {
+    farLods.clear()
+    const s = field(), theirs = generate(base, null, 5).blocks.slice()
+    theirs.fill(0, 0, 4096)
+    farLods.note(key, lodOf(theirs), 7, blocksSum(theirs))
+    wantFar(s, [{ key, rank: 5, fine: true }]); await farBuildSettled()
+    expect([farLods.get(key)!.fine, farLods.get(key)!.noFine]).toEqual([undefined, true])
+    // Its blocks are others now: it may be asked for again.
+    farLods.note(key, lodOf(generate(base, null, 5).blocks), 8, blocksSum(generate(base, null, 5).blocks))
+    expect(farLods.get(key)!.noFine).toBeUndefined()
+    wantFar(s, [{ key, rank: 5, fine: true }]); await farBuildSettled()
+    expect(farLods.get(key)!.fine).toEqual(fineQuads(generate(base, null, 5).blocks))
+    farLods.clear()
+  }, 60_000)
 
   it('a copy stands for the held chunk only while its blocks are the very ones it was made from', async () => {
     farLods.clear()
     const blocks = generate(base, null, 5).blocks.slice()
     expect(await lodAsync(blocks)).toEqual({ lod: lodOf(blocks), sum: blocksSum(blocks) })
     farLods.note(key, lodOf(blocks), -1, blocksSum(blocks))
-    farLods.noteFine(key, new Uint8Array([3]), -1)
-    const kept = farLods.get(key)!, changes = farLods.changes
+    const kept = farLods.get(key)!, finer = new Uint8Array([3])
+    farLods.noteFine(key, kept, finer)
+    const changes = farLods.changes
     expect(farLods.stands(key, 4, blocksSum(blocks))).toBe(true)
     expect(farLods.get(key)).toBe(kept)
-    expect([farLods.fresh(key, 4), kept.fineOf, farLods.changes]).toEqual([true, 4, changes])
+    expect([farLods.fresh(key, 4), kept.fine === finer, farLods.changes]).toEqual([true, true, changes])
     // One block gone: it does not, and says nothing of the version it was asked for.
     const cell = blocks.findIndex((id) => id !== 0)
     blocks[cell] = 0
     expect(farLods.stands(key, 5, blocksSum(blocks))).toBe(false)
-    expect([farLods.fresh(key, 5), kept.fineOf]).toEqual([false, 4])
+    expect([farLods.fresh(key, 5), kept.version]).toEqual([false, 4])
     farLods.clear()
     expect(farLods.stands(key, 5, blocksSum(blocks))).toBe(false)
   })

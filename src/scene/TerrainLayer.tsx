@@ -468,6 +468,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     for (const slot of [...plain.current.keys()]) dropPlain(slot)
     made.dispose()
     noteAhead(false, [0, 0, 0], [0, 0, 0], false, 2, 0); setAheadEdge(null)
+    // No frame will say that the ship has stopped: the extra workers go now.
+    noteFlying(null, Infinity)
   }, [made])
   useFrame((state, dt) => {
     const g = group.current
@@ -477,7 +479,6 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     sends.current = LAND_PER_FRAME
     for (const m of uncull.current) m.frustumCulled = true
     uncull.current.length = 0
-    noteFlying(chunkMode.old || !shipDrive.seated ? null : shipFlight.speed, performance.now())
     // A new field (another identity, another plane): what the old one drew goes.
     if (field.current !== s) {
       for (const slot of [...meshes.current.keys()]) dropMesh(slot, g)
@@ -498,6 +499,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const zoom = drawnScale()
     const show = fieldVisible(s, cs.plane, zoom, tvIsOn())
     g.visible = show
+    // Extra workers only for land that is drawn: none over TV, or zoomed out past the blocks.
+    noteFlying(chunkMode.old || !show || !shipDrive.seated ? null : shipFlight.speed, performance.now())
     setNebulaFrontTargets(nebulaOwner.current, show ? meshes.current.size : 0)
     if (!s || !show) {
       if ((lookCentre(cs.plane) || lookPending()) && noteLook(null, headNow(), cs.plane, performance.now())) lookMoved()
@@ -588,8 +591,11 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const nowMs = performance.now()
     state.camera.getWorldDirection(aheadDir).transformDirection(lookInverse)
     const leans = !chunkMode.old && cs.walking && r.lookCell === null && cs.atHead()
+    const leant = ahead.on
     const turned = noteAhead(leans, [aheadDir.x, aheadDir.y, aheadDir.z], [at[0] / 32, at[1] / 32, at[2] / 32], shipDrive.seated, fieldRing(), nowMs)
     if (turned) { setAheadEdge(ahead.on ? fullEnd() : null); seen.current = -1 }
+    // Leaning begins (HOP to walking, a view of elsewhere closed): what is on screen is in already, and stays or leaves from there.
+    if (ahead.on && !leant) for (const [slot, ms] of meshes.current) if (ms.some((m) => m.visible)) fullNow.current.add(slot)
     // Half a chunk on, or turned: the field looks again at what it holds.
     const half = ahead.on ? Math.floor(at[0] / 16) + 31 * Math.floor(at[1] / 16) + 1009 * Math.floor(at[2] / 16) : 0
     if (turned || half !== halfWas.current) { halfWas.current = half; aheadTurned(turned) }

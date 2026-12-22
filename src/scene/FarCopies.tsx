@@ -275,6 +275,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The buffers the GPU was given last. */
   const warm = useRef<Buffers | null>(null)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
+  /** The chunks drawn whole in real blocks, with no copy, as last picked. */
+  const stood = useRef(new Set<string>())
   const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, lods: -1, full: -1, reach: -1, near: -1, max: -1, at: 0, shared: -1 })
   /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
   const base = useRef<[number, number, number] | null>(null)
@@ -431,9 +433,10 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       let fines = 0, fineQuads = 0
       for (const f of finer.slice(0, fineMax)) {
         const k = f.c.kept, was = f.c.rank
-        if (!k.fine || (f.slot && k.fineOf !== k.version)) {
-          if (f.slot) askFine(f.slot)
-          else if (f.mine) missing.push({ key: f.c.key, rank: was, fine: true })
+        // What it has is of the blocks as they are now, or it has none (terrain/farTerrain.ts noteFine).
+        if (!k.fine) {
+          if (f.slot) askFine(f.slot, k)
+          else if (f.mine && !k.noFine) missing.push({ key: f.c.key, rank: was, fine: true })
         }
         if (!k.fine || k.fine.length === 0) continue
         f.c.key = fineKey(f.c.key); f.c.fine = true; f.c.quads = k.fine
@@ -463,6 +466,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const k of list) wanted.set(k.key, k)
       // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
       const then = rm.copy()
+      // Leaning ended: what stood in real blocks past the ring stands no more, from one frame to the next, so its copy is there at once and never comes in over nothing.
+      const from = (key: string): number => (!ahead.on && stood.current.has(key) ? 0 : sec)
       for (const [key, seg] of sg) { const k = wanted.get(key); if (k && (k.quads !== seg.quads || k.cells !== seg.cells)) then.give(seg.start, seg.count) }
       // A chunk back before it had all gone comes back from as solid as it was.
       const back = new Map<string, number>()
@@ -510,7 +515,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         sg.clear()
         for (const key of back.keys()) gs.delete(key)
         let at = 0
-        for (const k of list) { const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
+        for (const k of list) { const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? from(k.key)); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
         for (const seg of gs.values()) { seg.start = at; writeChunk(b, seg, bs!); at += seg.count }
         rm.reset(at)
         sent.length = 0; sent.push({ start: 0, count: at }); written = at
@@ -534,7 +539,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
             if (waits && !rm.fits(countOf(k), b.capacity)) { full = true; continue }
           }
           const at = rm.take(countOf(k))
-          const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec)
+          const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? from(k.key))
           writeChunk(b, seg, bs!)
           sg.set(k.key, seg)
           sent.push(seg); written += seg.count
@@ -545,6 +550,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       const keys = new Set((more || full ? list.filter((k) => sg.has(k.key)) : list).map((k) => (k.fine ? otherKey(k.key) : k.key)))
       // Nor a box where the real blocks stand.
       for (const key of whole2) keys.add(key)
+      stood.current = whole2
       farDrawn.keys = keys; farDrawn.version++
       p.lods = farLods.changes
       if (more || full) p.version = -1
@@ -586,11 +592,11 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   })
 
   /** A held chunk's finer copy, made in the blocks worker from its real blocks, one or two at a time. */
-  function askFine(slot: ChunkSlot): void {
-    if (!slot.blocks || fining.current.size >= 2 || fining.current.has(slot.key)) return
-    const { key, version } = slot
+  function askFine(slot: ChunkSlot, of: KeptLod): void {
+    if (!slot.blocks || slot.version !== of.version || fining.current.size >= 2 || fining.current.has(slot.key)) return
+    const { key } = slot
     fining.current.add(key)
-    fineAsync(slot.blocks).then((q) => { fining.current.delete(key); farLods.noteFine(key, q, version) }, () => { fining.current.delete(key) })
+    fineAsync(slot.blocks).then((q) => { fining.current.delete(key); farLods.noteFine(key, of, q) }, () => { fining.current.delete(key) })
   }
 
   /** A chunk key's offset in the field (chunks), kept; null when it is another plane's or too far to hold as numbers. */

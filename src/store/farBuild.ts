@@ -106,13 +106,16 @@ async function pump(): Promise<void> {
         if (field !== s) continue
         // A copy the field made meanwhile is the exact one: kept.
         if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, sum)
-        if (fine && !farLods.get(key)?.fine) {
-          const q = await fineAsync(blocks).catch(() => null)
-          if (field !== s) continue
-          const at = farLods.get(key)
-          // Only while the copy is still of the very blocks it was made from: you may have come by and mined there.
-          if (q && at && !at.fine && at.sum === sum) farLods.noteFine(key, q, at.version)
+        const at = farLods.get(key)
+        if (fine && at && !at.fine) {
+          // Only of the very blocks the copy is of. Not those: asked no more, until the chunk has another copy.
+          if (at.sum !== sum) { if (at === had) at.noFine = true }
+          else {
+            const q = await fineAsync(blocks).catch(() => null)
+            if (q && field === s) farLods.noteFine(key, at, q)
+          }
         }
+        if (field !== s) continue
         const ms = performance.now() - t0
         farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms
         // The page breathes between chunks: a frame, a tap, the field's own work.

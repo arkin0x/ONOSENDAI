@@ -11,6 +11,10 @@
  *
  *   node scripts/live-two-devices.mjs http://localhost:5317 /path/to/out
  * ONLY=takes|refuses|settings runs one.
+ *
+ * OLD=<address of an older version's dev server> ONLY=old: that version beside
+ * two pages of this one, in one room, each walking in turn. Nobody may be
+ * drawn twice, nobody's page may throw, and the older one is sent nothing new.
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, matchFilter, nip19 } from 'nostr-tools'
@@ -29,9 +33,9 @@ const ok = (name, pass, detail = '') => { if (!pass) bad++; console.log(`${pass 
 const browser = await chromium.launch({ args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 
 function relay(takesIt) {
-  const store = [], subs = new Set(), log = []
+  const store = [], subs = new Set(), log = [], given = []
   const answer = (filters) => { const hit = store.filter((e) => filters.some((f) => matchFilter(f, e))).sort((a, b) => b.created_at - a.created_at); return hit.slice(0, Math.min(500, ...filters.map((f) => f.limit ?? Infinity))) }
-  const serve = (ws) => {
+  const serve = (ws, who = '') => {
     if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
     const mine = new Map()
     ws.onClose(() => { for (const s of mine.values()) subs.delete(s) })
@@ -42,7 +46,7 @@ function relay(takesIt) {
         for (const ev of answer(filters)) ws.send(JSON.stringify(['EVENT', id, ev]))
         ws.send(JSON.stringify(['EOSE', id]))
         if (mine.has(id)) subs.delete(mine.get(id))
-        const s = { ws, id, filters }; mine.set(id, s); subs.add(s)
+        const s = { ws, id, filters, who }; mine.set(id, s); subs.add(s)
       } else if (m[0] === 'CLOSE') { subs.delete(mine.get(m[1])); mine.delete(m[1]) }
       else if (m[0] === 'EVENT') {
         const ev = m[1]
@@ -50,19 +54,19 @@ function relay(takesIt) {
         if (ev.kind === LIVE && !takesIt) { ws.send(JSON.stringify(['OK', ev.id, false, 'not allowed: event kind is not whitelisted'])); return }
         if (!EPHEMERAL(ev.kind) && !store.some((e) => e.id === ev.id)) store.push(ev)
         ws.send(JSON.stringify(['OK', ev.id, true, '']))
-        for (const s of subs) if (s.filters.some((f) => matchFilter(f, ev))) s.ws.send(JSON.stringify(['EVENT', s.id, ev]))
+        for (const s of subs) if (s.filters.some((f) => matchFilter(f, ev))) { given.push({ who: s.who, kind: ev.kind }); s.ws.send(JSON.stringify(['EVENT', s.id, ev])) }
       } else if (m[0] === 'AUTH') ws.send(JSON.stringify(['OK', m[1].id, true, '']))
       else if (m[0] === 'COUNT') ws.send(JSON.stringify(['COUNT', m[1], { count: store.filter((e) => m.slice(2).some((f) => matchFilter(f, e))).length }]))
     })
   }
-  return { store, log, serve }
+  return { store, log, given, serve }
 }
 
-async function device(name, r, size = { width: 640, height: 480 }, live = true) {
+async function device(name, r, size = { width: 640, height: 480 }, live = true, base = url) {
   const sk = generateSecretKey(), pk = getPublicKey(sk), nsec = nip19.nsecEncode(sk)
   const ctx = await browser.newContext({ viewport: size, ...(size.width < 500 ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
   await ctx.route((u) => !LOCAL.test(u.toString()), (x) => x.abort())
-  await ctx.routeWebSocket(/.*/, r.serve)
+  await ctx.routeWebSocket(/.*/, (ws) => r.serve(ws, pk))
   await ctx.addInitScript(([pk, ns, live]) => {
     try {
       localStorage.setItem('onosendai:live', live ? '1' : '0')
@@ -71,15 +75,16 @@ async function device(name, r, size = { width: 640, height: 480 }, live = true) 
       localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns }))
     } catch {}
   }, [pk, nsec, live])
-  const page = await ctx.newPage()
+  const page = await ctx.newPage(), errors = []
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|WebGL|GPU|CORS|Failed to fetch/i.test(m.text())) errors.push(m.text().slice(0, 200)) })
   page.on('pageerror', (e) => { if (!/Failed to fetch/.test(e.message)) ok(`${name} page error`, false, e.message) })
   page.setDefaultTimeout(120_000)
-  await page.goto(url, { waitUntil: 'load', timeout: 120_000 })
+  await page.goto(base, { waitUntil: 'load', timeout: 120_000 })
   await page.waitForFunction(() => window.__store && window.__walk, null, { timeout: 120_000 })
   await sleep(6_000)
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 2_000 }).catch(() => {})
-  return { name, pk, ctx, page }
+  return { name, pk, ctx, page, errors }
 }
 
 const until = async (what, ms = 90_000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await what(); if (v) return v; await sleep(400) } return null }
@@ -171,13 +176,14 @@ async function meet(takesIt) {
     const seenAt = await where()
     ok('takes it: and they are in the picture', !!seenAt.ndc && Math.abs(seenAt.ndc[0]) < 0.9 && Math.abs(seenAt.ndc[1]) < 0.9 && seenAt.ndc[2] < 1 && seenAt.size[0] > 0.1, seenAt)
     await watcher.page.screenshot({ path: `${out}/takes-walker-near.png` })
-    await walker.page.evaluate(() => window.__store.getState().setLive(false))
-    await sleep(1_500)
-    const n = r.log.filter((e) => e.kind === LIVE).length
-    await walker.page.keyboard.down('KeyW'); await sleep(8_000); await walker.page.keyboard.up('KeyW')
-    const after = r.log.filter((e) => e.kind === LIVE).length - n
-    ok('takes it: nothing leaves once LOCAL, and the watcher, with nobody left, falls quiet', after <= 1, after)
-    ok('takes it: and they are handed back to their chain', (await until(async () => (await drawn(watcher, walker.pk)).live === null, 20_000)) === true)
+    // Walking as LOCAL is chosen, so there is a stretch gathered that must not leave.
+    await walker.page.keyboard.down('KeyW'); await sleep(2_500)
+    const key = await walker.page.evaluate(async () => { const k = (await import('/src/store/liveState.ts')).liveNow().link.session.pubkey; window.__store.getState().setLive(false); return k })
+    const told = () => r.log.filter((e) => e.kind === LIVE && e.pubkey === key).length, n = told()
+    ok('takes it: they were telling until then', n > 5, n)
+    await sleep(8_000); await walker.page.keyboard.up('KeyW')
+    ok('takes it: nothing at all leaves once LOCAL', told() === n, told() - n)
+    ok('takes it: and they are handed back to their chain', (await until(async () => (await drawn(watcher, walker.pk)).live === null, 60_000)) === true)
   }
   await walker.ctx.close(); await watcher.ctx.close()
 }
@@ -196,7 +202,70 @@ async function settings() {
   }
 }
 
+/** How often `pk` is in `d`'s scene: names over heads, and bodies standing where their avatar is drawn, any version. */
+const bodies = (d, pk) => d.page.evaluate(async (pk) => {
+  const P = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk], mine = window.__store.getState().identity.pubkey
+  const shown = (o) => { for (; o; o = o.parent) if (!o.visible) return false; return true }
+  const names = [], shapes = []
+  window.__scene?.traverse((o) => {
+    if (typeof o.text === 'string' && o.text.startsWith(pk.slice(0, 8).toUpperCase()) && shown(o)) names.push(o.text)
+    if (o.isLineSegments && o.geometry?.attributes?.position?.count === 240 && shown(o)) { const v = o.getWorldPosition(o.position.clone()); shapes.push(v.toArray().map((n) => +n.toFixed(2))) }
+  })
+  return { known: !!P, chain: P && String(P.position.z), names: names.length, shapes, mine: mine === pk }
+}, pk)
+const stand = (d, p, dx, dz) => d.page.evaluate(([p, dx, dz]) => {
+  if (window.__store.getState().walking) window.__walk.getState().exit()
+  const at = { x: BigInt(p.x) + BigInt(dx), y: BigInt(p.y), z: BigInt(p.z) + BigInt(dz) }
+  window.__store.setState({ position: at, cursor: at, anchor: at, headPlane: p.plane, plane: p.plane, anchorPlane: p.plane, genesisId: window.__store.getState().genesisId ?? 'f'.repeat(64), scaleExp: 0 })
+}, [p, dx, dz])
+async function startWalk(d, r) {
+  await d.page.evaluate(async () => { (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter() })
+  await until(async () => (await place(d)).walking, 30_000)
+  await d.page.keyboard.down('KeyW'); await sleep(1_500); await d.page.keyboard.up('KeyW')
+  return until(async () => { const v = await place(d); return v.genesis && r.log.some((e) => e.kind === 3333 && e.pubkey === d.pk) ? v : null }, 60_000)
+}
+
+async function beside(oldUrl) {
+  const r = relay(true), size = { width: 480, height: 360 }
+  const old = await device('old', r, size, true, oldUrl), walker = await device('walker', r, size), watcher = await device('watcher', r, size)
+  ok('old: that page has no live state', (await old.page.evaluate(async () => { try { await import('/src/store/liveState.ts'); return true } catch { return false } })) === false)
+  const watch = async (label, who, seers, live) => {
+    const looks = []
+    await who.page.keyboard.down('KeyW')
+    for (let i = 0; i < 12; i++) { await sleep(700); looks.push(await Promise.all(seers.map((d) => bodies(d, who.pk)))) }
+    await who.page.keyboard.up('KeyW')
+    for (const [i, d] of seers.entries()) {
+      const mine = looks.map((l) => l[i]).filter((l) => l.known)
+      ok(`${label}: ${d.name} knows them`, mine.length > 6, `${mine.length} of 12 looks`)
+      ok(`${label}: ${d.name} never draws them twice`, mine.length > 0 && mine.every((l) => l.names <= 1 && l.shapes.length <= live.others + 1) && mine.some((l) => l.shapes.length > 0), { names: [...new Set(mine.map((l) => l.names))], shapes: mine.at(-1)?.shapes })
+      await d.page.screenshot({ path: `${out}/old-${label.replace(/\W+/g, '-')}-${d.name}.png` })
+    }
+  }
+  // The older version walks; the new one looks on.
+  const p = await startWalk(old, r)
+  ok('the older one walks: on the chain', !!p)
+  if (p) {
+    await stand(watcher, p, 0, -8); await sleep(5_000)
+    await watch('the older one walks', old, [watcher], { others: 1 })
+    ok('the older one walks: drawn from their chain alone', (await drawn(watcher, old.pk)).live === null)
+  }
+  // The new one walks; the older one and another new one look on.
+  const q = await startWalk(walker, r)
+  ok('the new one walks: on the chain', !!q)
+  if (q) {
+    await stand(watcher, q, 0, -8); await stand(old, q, 3, -8); await sleep(6_000)
+    await watch('the new one walks', walker, [watcher, old], { others: 2 })
+    const v = await drawn(watcher, walker.pk)
+    ok('the new one walks: the other new one sees it live', v.live?.source === 'live', v.live)
+  }
+  ok('the older one was given no live message', !r.given.some((g) => g.kind === LIVE && g.who === old.pk), r.given.filter((g) => g.kind === LIVE).length + ' went to the others')
+  ok('the older one sent none', !r.log.some((e) => e.kind === LIVE && e.pubkey === old.pk))
+  for (const d of [old, walker, watcher]) ok(`${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
+  for (const d of [old, walker, watcher]) await d.ctx.close()
+}
+
 const only = process.env.ONLY
+if (process.env.OLD && (!only || only === 'old')) await beside(process.env.OLD.replace(/\/$/, ''))
 if (!only || only === 'settings') await settings()
 if (!only || only === 'takes') await meet(true)
 if (!only || only === 'refuses') await meet(false)

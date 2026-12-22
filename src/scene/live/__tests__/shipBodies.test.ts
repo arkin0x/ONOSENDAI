@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SKIFF } from '../../../lib/ships/shipDef'
-import { shareOf, shipBodyKey, shipBodyOf } from '../shipBodies'
+import { PLAIN, bodyKind, shareOf, shipBodyOf } from '../shipBodies'
 import { plainHullParts, skiffParts } from '../../../lib/ships/skiff/model'
 
 describe("other people's ships, by kind", () => {
@@ -46,9 +46,9 @@ describe("other people's ships, by kind", () => {
       const look = shipBodyOf(kind)
       expect(look).toBe(shipBodyOf(undefined))
       expect(typeof look.width).toBe('number')
-      expect(shipBodyKey(kind)).toBe('')
+      expect(bodyKind(kind)).toBe(PLAIN)
     }
-    expect(shipBodyKey(SKIFF.id)).toBe(SKIFF.id)
+    expect(bodyKind(SKIFF.id)).toBe(SKIFF.id)
   })
   it('a number out of a message is a share, and anything else is nothing', () => {
     expect(shareOf(0.4)).toBe(0.4)

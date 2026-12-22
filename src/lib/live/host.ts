@@ -10,8 +10,12 @@
  * | somebody within NEAR | every message, fewer a second in a crowd |
  * | somebody who asks | one answer, after a short random wait |
  *
- * Nothing but that question leaves without a voucher, and the identity is
- * asked for one only when somebody live has been heard.
+ * Nothing but that question leaves without a voucher. Somebody is near only
+ * when their chain stands where they say they are (`stands`): identities cost
+ * nothing to make up, and a few dozen would slow the whole room.
+ *
+ * There is no goodbye. Told to stop, nothing more leaves at all, the last
+ * moment of movement included; the others fall back to the chain by time.
  */
 
 import type { NostrEvent } from '../events'
@@ -26,11 +30,13 @@ export interface HostDeps {
   /** The voucher of this session, or null; and a wish for one. */
   voucher: () => NostrEvent | null
   wantVoucher: () => void
+  /** Whether this identity's chain stands by `at`. */
+  stands: (identity: string, at: Position) => boolean
   clear?: ClearLine
   random?: () => number
 }
 
-interface Other { at: number; identity: string | null; near: boolean }
+interface Other { at: number; identity: string | null; near: Position | null }
 
 /** Between one question and the next, whatever the reason: two rooms' wall, a socket that comes and goes. */
 const ASK_GAP_MS = 5_000
@@ -38,6 +44,8 @@ const ASK_GAP_MS = 5_000
 const RETRY_MS = 500
 /** A writer at rest speaks every STILL_MS, give or take a frame. */
 const SLACK_MS = 250
+/** Who is near is counted again at least this often: a chain is read some time after its player is heard. */
+const COUNT_MS = 1_000
 
 export class LiveHost {
   private readonly deps: HostDeps
@@ -61,6 +69,7 @@ export class LiveHost {
   private tokensAt = Number.NaN
   private running = false
   private wasNear = false
+  private countedAt = -Infinity
   // How fast they go: since when, from where.
   private last: { t: number; origin: Position; x: number; y: number; z: number } | null = null
   private speed = 0
@@ -74,7 +83,7 @@ export class LiveHost {
 
   /** People heard lately, and the live identities among them near you. */
   get heardCount(): number { return this.others.size }
-  get nearCount(): number { const who = new Set<string>(); for (const o of this.others.values()) if (o.near && o.identity) who.add(o.identity); return who.size }
+  get nearCount(): number { const who = new Set<string>(); for (const o of this.others.values()) if (o.near && o.identity && !who.has(o.identity) && this.deps.stands(o.identity, o.near)) who.add(o.identity); return who.size }
 
   /** One frame of your body, at `now` by a steady clock. */
   frame(f: LiveFrame, now: number): void {
@@ -87,8 +96,8 @@ export class LiveHost {
     if (this.ask && now >= this.askFrom) this.writer.hello()
   }
 
-  /** Somebody was heard. `leaving`: that was their goodbye. */
-  heard(o: { session: string; identity: string | null; near: boolean; asks: boolean; leaving: boolean }, now: number): void {
+  /** Somebody was heard. `near`: where they say they are, when that is near you. `leaving`: that was their goodbye. */
+  heard(o: { session: string; identity: string | null; near: Position | null; asks: boolean; leaving: boolean }, now: number): void {
     this.now = now
     if (o.leaving) this.others.delete(o.session)
     else this.others.set(o.session, { at: now, identity: o.identity, near: o.near })
@@ -116,12 +125,13 @@ export class LiveHost {
     this.askFrom = Math.min(this.askFrom, this.now + ASK_GAP_MS)
   }
 
-  /** One goodbye, to anybody who was being told, and then nothing until the next `frame`. */
+  /** Nothing more, from this moment until the next `frame`: what was being gathered is thrown away. */
   stop(now: number): void {
     if (!this.running) return
     this.now = now
-    this.writer.stop()
     this.running = false
+    this.writer.stop()
+    this.sentAt = this.vouchedAt = -Infinity
     this.ask = false
     this.answering = false
     this.answerAt = Infinity
@@ -132,10 +142,11 @@ export class LiveHost {
   private forget(): void {
     let gone = false
     for (const [k, o] of this.others) if (this.now - o.at > HEARD_MS) { this.others.delete(k); gone = true }
-    if (gone) this.crowd()
+    if (gone || this.now - this.countedAt >= COUNT_MS) this.crowd()
   }
 
   private crowd(): void {
+    this.countedAt = this.now
     const near = this.nearCount
     this.writer.setGap(CROWD_GAPS.find(([upTo]) => near <= upTo)![1])
     // Somebody came near: where you are now, not in up to fifteen seconds.
@@ -164,14 +175,10 @@ export class LiveHost {
   // ---------- What leaves ----------
 
   private out(o: LiveOut): void {
+    // Told to stop: what the writer still had is nobody's.
+    if (!this.running) return
     const m = o.message
     if (m.j && m.j > this.owedJump) this.owedJump = m.j
-    if (m.x) {
-      // A goodbye is only for those who were being shown you.
-      if (this.others.size && this.deps.voucher() && this.now - this.sentAt < HEARD_MS) this.deps.send(o.room, m, o.text)
-      this.sentAt = this.vouchedAt = -Infinity
-      return
-    }
     if (!this.room || !samePosition(this.room, o.room)) {
       this.room = o.room
       this.voucherDue = true

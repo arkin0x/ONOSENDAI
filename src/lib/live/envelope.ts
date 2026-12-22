@@ -8,7 +8,7 @@
  * voucher is never published alone: bare, it would name whose key it is.
  */
 
-import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
+import { getPublicKey } from 'nostr-tools/pure'
 import type { EventTemplate, NostrEvent } from '../events'
 import { decryptForRegion, encryptForRegion } from '../shardCrypto'
 import { EVENT_MAX_BYTES, LIVE_KIND, VOUCHER_KIND } from './tuning'
@@ -24,12 +24,11 @@ const HEX64 = /^[0-9a-f]{64}$/
 /** A room as live state needs it: what it is filed under, and what it is sealed with. */
 export interface RoomKey { lookupId: string; key: Uint8Array }
 
-/** Signs with the session key. */
+/** Signs with the session key, never the identity's (lib/fastVerify.ts signFast). */
 export type SessionSign = (t: EventTemplate, secret: Uint8Array) => NostrEvent
-const plainSign: SessionSign = (t, secret) => finalizeEvent(t as never, secret) as unknown as NostrEvent
 
 /** `text` sealed to `room` and signed by the session key. The room is the only thing its outside says. */
-export async function sealLive(room: RoomKey, text: string, secret: Uint8Array, atS: number, sign: SessionSign = plainSign): Promise<NostrEvent> {
+export async function sealLive(room: RoomKey, text: string, secret: Uint8Array, atS: number, sign: SessionSign): Promise<NostrEvent> {
   const content = await encryptForRegion(room.key, text)
   return sign({ kind: LIVE_KIND, created_at: Math.floor(atS), tags: [['d', room.lookupId]], content }, secret)
 }

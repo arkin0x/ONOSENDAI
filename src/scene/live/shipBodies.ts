@@ -4,6 +4,7 @@
  * other people's ships knows more of one than this.
  */
 
+import { firstShipGeometry } from '../../lib/ships/look/shipItem'
 import type { Object3D } from 'three'
 import { SKIFF } from '../../lib/ships/shipDef'
 import { buildSkiffOutside } from '../../lib/ships/skiff/skiffOutside'
@@ -35,34 +36,37 @@ export interface ShipBodyLook {
   steps?: readonly number[]
 }
 
-/** Nothing to draw with the plain material: every body here brings its own. */
-const none = (): { positions: Float32Array; colors: Float32Array; index: number[] } => ({ positions: new Float32Array(0), colors: new Float32Array(0), index: [] })
+/**
+ * The Skiff: the light build of the ship you fly (lib/ships/skiff/skiffOutside.ts `lite`), in the metal without textures,
+ * which is also the look for a weak phone, so other people's ships cost every device the same little: 2 draws and about
+ * 1,850 triangles each with the fire. 3 gibsons wide: at its full 9 it would go through walls its pilot fits past.
+ * (`geometry`, its blocks, is what the plain drawing would use; with `build` it is not asked for.)
+ */
+const SKIFF_BODY: ShipBodyLook = {
+  geometry: firstShipGeometry, width: 3, engine: { at: [0, 0, 0.45], radius: 0.055 },
+  build: (flight) => buildSkiffOutside({ lite: true, flight }), steps: SKIFF.steps,
+}
 
 /**
  * A ship kind this version does not know: "a ship I don't know yet" (lib/ships/skiff/plainHull.ts). A dark, slim dart of
  * the Skiff's family, and plainly not a Skiff: no rails, no ring, no fire. One draw. A little narrower than a Skiff.
  */
-const PLAIN_BODY: ShipBodyLook = { geometry: none, width: 2.4, engine: { at: [0, 0, 0.4], radius: 0.05 }, build: () => buildPlainHull() }
+const PLAIN_BODY: ShipBodyLook = { geometry: firstShipGeometry, width: 2.4, engine: { at: [0, 0, 0.4], radius: 0.05 }, build: () => buildPlainHull() }
+
+/** The kind every ship this client does not know is drawn as. No ship may have it for its id. */
+export const PLAIN = 'plain'
 
 /**
- * The Skiff: the light build of the ship you fly (lib/ships/skiff/skiffOutside.ts `lite`), in the metal without textures,
- * which is also the look for a weak phone, so other people's ships cost every device the same little: 2 draws and about
- * 1,850 triangles each with the fire.
+ * By kind. A Map and not an object: the name comes out of a stranger's
+ * message, and an object has a `constructor` and a `toString` of its own.
  */
-const SKIFF_BODY: ShipBodyLook = {
-  geometry: none, width: 3, engine: { at: [0, 0, 0.45], radius: 0.055 },
-  build: (flight) => buildSkiffOutside({ lite: true, flight }),
-  steps: SKIFF.steps,
-}
+const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY], [PLAIN, PLAIN_BODY]])
 
-/** By kind, in a Map: a name out of a message is never looked up on an object, where `constructor` or `__proto__` is something. */
-const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY]])
+/** The kind drawn for a name out of a message: itself when there is a body for it, else PLAIN. Asked before the name is the key of anything, so a stranger's words never are. */
+export const bodyKind = (name: unknown): string => (typeof name === 'string' && BODIES.has(name) ? name : PLAIN)
 
-/** The name a body is kept under: the kind if this version knows it, and one name, '', for every other. Never the message's own words. */
-export const shipBodyKey = (kind: unknown): string => (typeof kind === 'string' && BODIES.has(kind) ? kind : '')
-
-/** The body of a ship kind; one this client does not know is drawn as a plain hull. */
-export const shipBodyOf = (kind: unknown): ShipBodyLook => BODIES.get(shipBodyKey(kind)) ?? PLAIN_BODY
+/** The body of a ship kind. */
+export const shipBodyOf = (kind: unknown): ShipBodyLook => BODIES.get(bodyKind(kind))!
 
 /** A number out of a message as a share, 0 to 1: anything that is not a number is 0. */
 export const shareOf = (x: unknown): number => (typeof x === 'number' && x > 0 ? Math.min(1, x) : 0)

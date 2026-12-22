@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../events'
 import { regionKeyAt } from '../../shardCrypto'
-import { VOUCHER_S, openLive, readVoucher, roomOfLive, sealLive, voucherTemplate } from '../envelope'
+import { VOUCHER_S, openLive, readVoucher, roomOfLive, sealLive as sealWith, voucherTemplate } from '../envelope'
 import { LiveInbox } from '../inbox'
 import { roomBase, writeLive, type LiveMessage } from '../message'
 import { LiveSession, type KeptSession } from '../session'
@@ -12,6 +12,7 @@ import { roomId, roomsNear } from '../rooms'
 const NOW = 1_798_000_000
 const verify = (e: NostrEvent): boolean => { try { return verifyEvent(JSON.parse(JSON.stringify(e)) as never) } catch { return false } }
 const signAs = (sk: Uint8Array) => (t: object): NostrEvent => finalizeEvent(t as never, sk) as unknown as NostrEvent
+const sealLive = (r: Parameters<typeof sealWith>[0], text: string, sk: Uint8Array, nowS: number): Promise<NostrEvent> => sealWith(r, text, sk, nowS, (t, k) => signAs(k)(t))
 const AT = { x: 5_000n * 4_096n + 7n, y: 3_000n, z: 99n * 4_096n + 4_000n }
 const real = regionKeyAt(AT, 12, 14)
 const room = { lookupId: real.lookupId, key: real.key, base: roomBase(AT) }
@@ -172,6 +173,38 @@ describe('the inbox', () => {
     for (let i = 0; i < 100; i++) if (await box.hear(flood, i * 10, '')) got++
     expect(got).toBe(11)
     expect(await box.hear(await sealLive(room, writeLive(still()).text, b.session, NOW), 1_000, '')).not.toBeNull()
+  })
+  it('is not worn out by a flood that is for no room of yours, too old or too big', async () => {
+    const box = inbox(), a = someone(), text = writeLive(still({ k: a.k })).text
+    const other = await sealLive({ ...room, lookupId: 'b'.repeat(64) }, text, someone().session, NOW), old = await sealLive(room, text, someone().session, NOW - 60)
+    for (let i = 0; i < 2_000; i++) for (const e of [other, old, { ...other, content: 'A'.repeat(5_000) }]) expect(await box.hear({ ...e, pubkey: i.toString(16).padStart(64, '0') }, 0, '')).toBeNull()
+    expect(box.dropped).toEqual({ room: 2_000, outside: 4_000 })
+    expect(box.remembered).toEqual({ known: 0, strangers: 0, speaks: 0 })
+    expect((await box.hear(await sealLive(room, text, a.session, NOW), 0, ''))!.identity).toBe(a.id)
+  })
+  it('hears those already vouched for through a flood of new keys in the room itself', async () => {
+    const box = inbox(), a = someone()
+    expect((await box.hear(await sealLive(room, writeLive(still({ k: a.k })).text, a.session, NOW), 0, ''))!.identity).toBe(a.id)
+    const junk = await sealLive(room, writeLive(still()).text, generateSecretKey(), NOW)
+    let next = 0
+    for (let ms = 0; ms < 10_000; ms += 10) {
+      await box.hear({ ...junk, pubkey: ms.toString(16).padStart(64, '0') }, ms, '')
+      if (ms % 1_000 === 0) expect((await box.hear(await sealLive(room, writeLive(still({ t: NOW * 1_000 + ++next })).text, a.session, NOW), ms, ''))!.identity).toBe(a.id)
+    }
+    expect(box.dropped.flood).toBeGreaterThan(700)
+    expect(box.remembered.strangers).toBeLessThanOrEqual(200)
+  })
+  it('forgets who a session spoke for with the session, and when it speaks for another', async () => {
+    let now = NOW
+    const box = inbox(() => now), a = someone(), b = someone()
+    const say = async (sk: Uint8Array, k?: Record<string, unknown>): Promise<string | null> => (await box.hear(await sealLive(room, writeLive(still(k ? { k } : {})).text, sk, now), 0, ''))!.identity
+    expect(await say(a.session, a.k)).toBe(a.id)
+    // The same key, vouched for by somebody else a little later.
+    expect(await say(a.session, signAs(b.sk)(voucherTemplate(a.pub, NOW + 5)) as unknown as Record<string, unknown>)).toBe(b.id)
+    expect(box.remembered).toEqual({ known: 1, strangers: 0, speaks: 1 })
+    now = NOW + VOUCHER_S + 10
+    expect(await say(a.session)).toBeNull()
+    expect(box.remembered).toEqual({ known: 0, strangers: 1, speaks: 0 })
   })
 })
 

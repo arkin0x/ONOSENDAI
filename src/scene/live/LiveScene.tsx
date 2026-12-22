@@ -7,7 +7,7 @@
  * drawn live holds and flies; the body itself is OtherAvatar's, as ever.
  */
 
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { Group } from 'three'
 import type { Drawn } from '../../lib/live/viewer'
@@ -15,14 +15,17 @@ import { worldNow } from '../../lib/worldClock'
 import { drawnAvatars } from '../../lib/targets'
 import { setLiveScene, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../../store/liveState'
 import { useCyberspace } from '../../store/useCyberspace'
+import { BodyGuard, useBodyFrame } from './BodyGuard'
 import { HeldThing, drawsItem } from './HeldThing'
 import { ShipBody } from './ShipBody'
 import { liveTurn, turnOfDrawn } from './livePlace'
-import { ownBody } from './ownBody'
+import { forgetOwnBody, ownBody } from './ownBody'
+import { bodyKind } from './shipBodies'
 
 setLiveScene({
   draws: drawsItem,
   turnOf: (pubkey) => { const d = drawnAvatars[pubkey]; return d ? turnOfDrawn(d.quaternion, useCyberspace.getState().axes()) : null },
+  forget: forgetOwnBody,
 })
 
 /** Everybody live, one frame on, before their avatars read it. */
@@ -44,12 +47,15 @@ export function LiveSelf(): null {
 export function LiveCarried(): JSX.Element | null {
   const drawn = useLiveDrawn((s) => s.drawn)
   const who = Object.keys(drawn)
-  return who.length ? <>{who.map((pk) => <Carried key={pk} pubkey={pk} live={drawn[pk]} />)}</> : null
+  return who.length ? <>{who.map((pk) => <BodyGuard key={pk} what="what somebody carries"><Carried pubkey={pk} live={drawn[pk]} /></BodyGuard>)}</> : null
 }
 
 function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element {
   const group = useRef<Group>(null)
-  useFrame(() => {
+  // The ship they are in or were last in, by a kind there is a body for; none until they board one.
+  const [kind, setKind] = useState<string | null>(null)
+  useBodyFrame(() => {
+    if (live.ship) { const k = bodyKind(live.ship[0]); if (k !== kind) setKind(k) }
     const g = group.current
     if (!g) return
     // Where their avatar is drawn, and only while it is: hidden, muted, a target or not is its own to say.
@@ -63,8 +69,8 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
   const held = useMemo(() => () => ({ item: live.size > 0.5 ? live.item : '', size: live.itemSize * live.size * (live.opacity > 0.5 ? 1 : 0) }), [live])
   return (
     <group ref={group} visible={false}>
-      <ShipBody kind={live.ship?.[0]} read={ship} />
-      <HeldThing read={held} />
+      {kind !== null && <BodyGuard key={kind} what="a ship"><ShipBody kind={kind} read={ship} /></BodyGuard>}
+      <BodyGuard what="what somebody holds"><HeldThing read={held} /></BodyGuard>
     </group>
   )
 }

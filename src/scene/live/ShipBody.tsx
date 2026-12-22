@@ -7,10 +7,10 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, Box3, CustomBlending, OneFactor, OneMinusSrcAlphaFactor, SrcAlphaFactor, ZeroFactor, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { AdditiveBlending, Box3, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import type { ShipState } from '../../lib/live/message'
-import { shareOf, shipBodyKey, shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
+import { useBodyFrame } from './BodyGuard'
+import { bodyKind, shareOf, shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
 
 export interface ShipNow { ship: ShipState | null; size: number; opacity: number }
 
@@ -20,11 +20,14 @@ FIRE.translate(0, 0.5, 0)
 FIRE.rotateX(Math.PI / 2)
 const COOL = new Color('#7de8ff'), HOT = new Color('#ffffff')
 
-/** Its hull once for each kind, for every ship of it on screen. */
+/** The hardest an engine is seen to push: a throttle step out of a message may be any number to 255. */
+const PUSH_MAX = 2
+
+/** Its hull once for each kind there is a body for, for every ship of it on screen. */
 const hulls = new Map<string, { geometry: BufferGeometry; scale: number; low: number }>()
-function hullOf(kind: string | undefined): { geometry: BufferGeometry; scale: number; low: number } {
-  const key = shipBodyKey(kind)
-  const held = hulls.get(key)
+export const hullsKept = (): readonly string[] => [...hulls.keys()]
+function hullOf(kind: string): { geometry: BufferGeometry; scale: number; low: number } {
+  const held = hulls.get(kind)
   if (held) return held
   const look = shipBodyOf(kind)
   const g = look.geometry()
@@ -38,7 +41,7 @@ function hullOf(kind: string | undefined): { geometry: BufferGeometry; scale: nu
   geometry.computeBoundingBox()
   const box = geometry.boundingBox!
   const made = { geometry, scale: look.width / Math.max(1e-6, box.max.x - box.min.x), low: box.min.y }
-  hulls.set(key, made)
+  hulls.set(kind, made)
   return made
 }
 
@@ -57,7 +60,7 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
   useEffect(() => () => built.dispose(), [built])
   useLayoutEffect(() => { if (group.current) group.current.visible = false }, [])
   const top = useMemo(() => Math.max(1e-6, ...(look.steps ?? [1])), [look])
-  useFrame(() => {
+  useBodyFrame(() => {
     const g = group.current
     if (!g) return
     const now = read()
@@ -67,31 +70,35 @@ function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }):
     if (!g.visible) return
     g.scale.setScalar(size)
     built.fade(opacity)
-    // What its fire answers: somebody aboard, the throttle step as a share of the fastest, the afterburner. Eased by the fire itself.
+    // What its fire answers: somebody aboard, the throttle step as a share of the fastest, the afterburner. Eased by
+    // the fire itself. A step this ship does not have (the wire allows any number to 255) is its fastest.
     const f = flight.current, ship = now.ship
+    const n = ship && typeof ship[1] === 'number' && ship[1] > 0 ? Math.floor(ship[1]) : 0
+    const step = look.steps ? (n < look.steps.length ? look.steps[n] : top) : 0
     f.on = ship !== null
-    const step = ship && Number.isInteger(ship[1]) && ship[1] >= 0 ? look.steps?.[ship[1]] : undefined
-    f.power = shareOf((step ?? 0) / top)
+    f.power = ship ? shareOf(step / top) : 0
     f.burn = ship ? shareOf(ship[2] / 100) : 0
   })
   return <group ref={group}><primitive object={built.object} /></group>
 }
 
-export function ShipBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.Element {
-  const look = shipBodyOf(kind)
-  return look.build ? <BuiltBody look={look} read={read} /> : <PlainBody kind={kind} read={read} />
+export function ShipBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {
+  const look = shipBodyOf(bodyKind(name))
+  return look.build ? <BuiltBody look={look} read={read} /> : <PlainBody kind={name} read={read} />
 }
 
-function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.Element {
+/** A ship drawn from its body's triangles with the plain fire: for a body with no build of its own. */
+function PlainBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {
   const group = useRef<Group>(null)
   const fire = useRef<Mesh>(null)
   const core = useRef<Mesh>(null)
   const hullMesh = useRef<Mesh>(null)
   const push = useRef(0)
+  const kind = bodyKind(name)
   const hull = useMemo(() => hullOf(kind), [kind])
   const look = shipBodyOf(kind)
   useLayoutEffect(() => { if (group.current) group.current.visible = false }, [])
-  useFrame((state, delta) => {
+  useBodyFrame((state, delta) => {
     const g = group.current
     if (!g) return
     const now = read()
@@ -99,7 +106,7 @@ function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.
     if (!g.visible) { push.current = 0; return }
     g.scale.setScalar(now.size)
     // How hard it pushes: a little on each throttle step, a great deal on the afterburner.
-    const wants = now.ship ? now.ship[1] * 0.16 + (now.ship[2] / 100) * 1.3 : 0
+    const wants = now.ship ? Math.min(PUSH_MAX, now.ship[1] * 0.16 + (now.ship[2] / 100) * 1.3) : 0
     push.current += (wants - push.current) * Math.min(1, delta * 6)
     const p = push.current, flicker = 1 + 0.06 * Math.sin(state.clock.elapsedTime * 47) + 0.04 * Math.sin(state.clock.elapsedTime * 83)
     const r = look.engine.radius * look.width
@@ -112,6 +119,8 @@ function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.
     }
     const m = hullMesh.current?.material as MeshBasicMaterial | undefined
     if (m) {
+      const see = now.opacity < 1
+      if (m.transparent !== see) { m.transparent = see; m.needsUpdate = true }
       m.opacity = now.opacity
     }
   })
@@ -120,16 +129,14 @@ function PlainBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.
     <group ref={group}>
       <group position={[0, -hull.low * hull.scale, 0]}>
         <mesh ref={hullMesh} geometry={hull.geometry} scale={hull.scale}>
-          {/* Laid over what is behind it by its own share, the pixel's alpha left as it was: alpha is the bloom's tag
-              (scene/worldBloom.tsx), and a hull that wrote 1 there glowed white. */}
-          <meshBasicMaterial vertexColors side={DoubleSide} toneMapped={false} fog={false} transparent blending={CustomBlending} blendSrc={SrcAlphaFactor} blendDst={OneMinusSrcAlphaFactor} blendSrcAlpha={ZeroFactor} blendDstAlpha={OneFactor} />
+          <meshBasicMaterial vertexColors side={DoubleSide} forceSinglePass toneMapped={false} fog={false} />
         </mesh>
         <group position={[ex * look.width, ey * look.width, ez * look.width]}>
           <mesh ref={fire} geometry={FIRE} renderOrder={3}>
-            <meshBasicMaterial color={COOL} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} fog={false} />
+            <meshBasicMaterial color={COOL} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} forceSinglePass fog={false} />
           </mesh>
           <mesh ref={core} geometry={FIRE} renderOrder={4}>
-            <meshBasicMaterial color={HOT} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} fog={false} />
+            <meshBasicMaterial color={HOT} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} forceSinglePass fog={false} />
           </mesh>
         </group>
       </group>

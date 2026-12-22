@@ -4,9 +4,8 @@
  * day, and gone for good when its day is over, or its player logs out or
  * becomes somebody else.
  *
- * The signer is asked only when somebody live has been heard, never by being
- * alone, and once: refused, or never answered, nobody is asked again until
- * the player turns live movement on again or loads the page anew.
+ * When the signer is asked is link.ts's to say, and it is asked once: refused,
+ * or never answered, not again until the next such moment (`askAgain`).
  */
 
 import { generateSecretKey } from 'nostr-tools/pure'
@@ -18,6 +17,7 @@ export interface KeptSession { secret: string; voucher: NostrEvent }
 
 /** Where they are kept, by identity. Null deletes one. */
 export interface SessionStore {
+  /** Rejects when the store cannot be read now, which is not the same as empty. */
   read: () => Promise<Record<string, unknown>>
   write: (identity: string, kept: KeptSession | null) => void
 }
@@ -44,10 +44,10 @@ export class LiveSession {
     this.pubkey = sessionOf(this.secret)
   }
 
-  /** The key kept for `identity` while its voucher holds, else a new one. Any that has run out, whosever it is, is deleted. */
-  static async open(identity: string, deps: LiveSession['deps']): Promise<LiveSession> {
+  /** The key kept for `identity` while its voucher holds, else a new one. Any that has run out, whosever it is, is deleted. Rejects when the store cannot be read, unless `without` it. */
+  static async open(identity: string, deps: LiveSession['deps'], without = false): Promise<LiveSession> {
     const s = new LiveSession(identity, deps)
-    for (const [whose, raw] of Object.entries(await deps.store.read().catch(() => ({})) as Record<string, Partial<KeptSession> | null>)) {
+    for (const [whose, raw] of Object.entries((without ? {} : await deps.store.read()) as Record<string, Partial<KeptSession> | null>)) {
       const secret = raw && typeof raw.secret === 'string' && HEX64.test(raw.secret) ? hexToBytes(raw.secret) : null
       const pubkey = secret && sessionOf(secret)
       const says = pubkey && readVoucher(raw!.voucher, pubkey, deps.nowS() + LAST_S, deps.verify)
@@ -63,6 +63,8 @@ export class LiveSession {
     return this.voucher
   }
 
+  /** Whether the signer is being asked now. */
+  get pending(): boolean { return this.asking }
   /** Whether the signer said no, or never answered: live movement is not sent until `askAgain`. */
   get off(): boolean { return this.refused }
   askAgain(): void { this.refused = false }

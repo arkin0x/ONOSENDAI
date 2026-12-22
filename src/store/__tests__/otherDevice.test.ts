@@ -756,6 +756,64 @@ it('two tabs take the same blocks, one of them more than one at once and refused
 }, 180_000)
 
 describe('storage takes nothing for a while', () => {
+  const HOW = [['works', false], ['takes no change of a block', 'changes'], ['takes nothing', 'all']] as const
+  /** Storage works again: what waited is stored, settled with the other device and shared. */
+  async function back(app: App): Promise<void> {
+    h.state.full = false
+    await vi.waitFor(async () => {
+      await app.hear(); await app.send()
+      expect(app.T().waiting).toBe(0)
+      expect(app.share.useShare.getState().words).toBe('Shared with everyone here.')
+    }, { timeout: 40_000, interval: 500 })
+    await app.hear(); await app.send()
+  }
+
+  it.each(HOW)('both built in one cell before either heard, storage %s: the later one stands, the other comes to the bag once', async (_, full) => {
+    let app = await boot(one)
+    const { air } = cells(app)
+    used.add(`${air}`)
+    app.T().carry(GENESIS, 1)
+    const before = now()
+    place(app, air, GENESIS)
+    app = await boot(two, 60, before)
+    app.T().carry(GLOWCORE, 1 - app.held(GLOWCORE))
+    h.state.full = full
+    place(app, air, GLOWCORE)
+    // Now it hears of the other.
+    h.state.only = null
+    for (let i = 0; i < 3; i++) { await app.hear(); await app.send() }
+    await back(app)
+    expect([app.w.blockCs(...air), app.held(GENESIS), app.held(GLOWCORE)]).toEqual([GLOWCORE, 1, 0])
+    for (const [disk, t] of [[one, 300], [two, 400], [one, 500]] as const) {
+      app = await boot(disk, t)
+      await app.hear(); await app.send(); await app.hear()
+      expect([app.w.blockCs(...air), app.held(GENESIS), app.held(GLOWCORE)]).toEqual([GLOWCORE, 1, 0])
+    }
+  }, 180_000)
+
+  it.each(HOW)('both dug one cell and one built in it, storage %s: what was built stands, and is given once', async (_, full) => {
+    let app = await boot(one)
+    const { ground } = cells(app)
+    used.add(`${ground}`)
+    const before = now()
+    expect(mine(app, ground)).toBe(true)
+    app.T().carry(GENESIS, 1)
+    place(app, ground, GENESIS)
+    app = await boot(two, 60, before)
+    h.state.full = full
+    expect(mine(app, ground)).toBe(true)
+    h.state.only = null
+    for (let i = 0; i < 3; i++) { await app.hear(); await app.send() }
+    await back(app)
+    for (const [disk, t] of [[one, 300], [two, 400], [one, 500]] as const) {
+      app = await boot(disk, t)
+      await app.hear(); await app.send(); await app.hear()
+      expect([app.w.blockCs(...ground), app.held(GENESIS)]).toEqual([GENESIS, 0])
+    }
+    expect(mine(app, ground)).toBe(true)
+    expect(app.held(GENESIS)).toBe(1)
+  }, 180_000)
+
   it.each([['no change of a block', 'changes', false], ['no change of a block, the relay silent', 'changes', true], ['nothing', 'all', false]] as const)('%s: a block mined meanwhile is given once, and gone once it is stored', async (_, full, silent) => {
     const { air } = await seenOnTwo()
     let app = await boot(two, 120, null, silent)

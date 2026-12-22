@@ -2123,8 +2123,10 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!f.slot(key)?.own) { s.waiting.delete(key); return }
   if (await owesIn(s, key)) throw new Held('Sharing again soon.')
   const folded = (await host!.fold(key)) ?? undefined
-  // A change over what another device of yours says, not stored yet: it may still be refused, and your other device would have let go by then.
-  if (host?.unstored?.(key).some((e) => typeof e.noted?.theirs === 'number')) throw new Held('Sharing again soon.')
+  // A change not stored yet, in a cell another device of yours says something of, when it was made or now: it may still be
+  // refused, and what they say there is settled only once it is stored (letGo). Never published over before that.
+  const saidNow = saidElsewhere(s, key)
+  if (host?.unstored?.(key).some((e) => typeof e.noted?.theirs === 'number' || saidNow(e.cell) !== null)) throw new Held('Sharing again soon.')
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0

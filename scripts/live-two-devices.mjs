@@ -407,7 +407,22 @@ async function ships() {
 
 /** Two who walk side by side, too slow to say so for a minute, and then in time again. */
 async function quiet() {
-  const r = relay(true), size = { width: 130, height: 282 }, ds = [await device('one', r, size), await device('two', r, size)], [one, two] = ds
+  const r = relay(true), size = { width: 390, height: 844 }, ds = [await device('one', r, size), await device('two', r, size)], [one, two] = ds
+  // Small, so that software graphics keep up with both.
+  for (const d of ds) await d.page.setViewportSize({ width: 130, height: 282 })
+  // A page that stops answering is told of, with what it was doing, in place of a run that only ends.
+  const T0 = Date.now(), step = (w) => console.log(`   ${((Date.now() - T0) / 1000).toFixed(0)} s ${w}`)
+  let beat = Date.now() + 120_000
+  const watch = setInterval(async () => {
+    if (Date.now() - beat < 45_000) return
+    clearInterval(watch); step('no answer for 45 s')
+    for (const d of ds) {
+      const c = await d.ctx.newCDPSession(d.page), at = new Promise((go) => { c.on('Debugger.paused', (e) => go(e.callFrames.slice(0, 14).map((f) => `${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/src\//, '').replace(/\?.*/, '')}:${f.location.lineNumber + 1}`).join('\n      '))); setTimeout(() => go('did not pause: not in script'), 10_000) })
+      c.send('Debugger.enable').catch(() => {}); c.send('Debugger.pause').catch(() => {})
+      console.log(`   ${d.name}: ${await at}`)
+    }
+    process.exit(1)
+  }, 5_000)
   for (const d of ds) await d.page.evaluate(() => {
     // Every frame of the page may be held back by `__every` ms, and the frames drawn are counted.
     const real = window.requestAnimationFrame.bind(window), drop = window.cancelAnimationFrame.bind(window), held = new Map(); let n = 0; window.__every = 0; window.__gaps = []
@@ -417,12 +432,14 @@ async function quiet() {
   })
   const p = await startWalk(one, r)
   ok('quiet: on the chain', !!p)
-  if (!p) return
+  if (!p) { clearInterval(watch); return }
+  beat = Date.now()
   await stand(two, p, 4, 6)
   await two.page.evaluate(async () => { (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter() })
   ok('quiet: the other walks too', !!(await until(async () => (await place(two)).walking, 30_000)))
   // Each is told where the other is, as their chains would say.
   const whereabouts = (d) => d.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.position; return { x: String(p.x), y: String(p.y), z: String(p.z), plane: s.headPlane } })
+  beat = Date.now(); step('both walk')
   const near = async () => { const [a, b] = [await whereabouts(one), await whereabouts(two)]; await introduce(two, one.pk, a); await introduce(one, two.pk, b) }
   await near()
   for (const d of ds) {
@@ -434,11 +451,12 @@ async function quiet() {
       if (without) Object.defineProperty(h, 'missed', { get: () => false, set: () => {} })
     }, process.env.NOASK === '1')
   }
+  beat = Date.now(); step('both links are there')
   // Back and forth, so that neither leaves the room: walking all the while.
   let on = true
   const walking = Promise.all(ds.map(async (d) => { for (let k = 0; on; k++) { const key = k % 2 ? 'KeyS' : 'KeyW'; await d.page.keyboard.down(key); for (let i = 0; i < 8 && on; i++) await sleep(500); await d.page.keyboard.up(key) } }))
   const state = (d, pk) => d.page.evaluate(async (pk) => { const L = await import('/src/store/liveState.ts'), n = L.liveNow().link; const g = window.__gaps.slice(-5); return { source: L.useLiveDrawn.getState().drawn[pk]?.source ?? null, heard: n.heardCount, near: n.nearCount, gapMs: Math.round(Math.max(...g)), said: window.__said.length } }, pk)
-  const both = async () => { await near(); return [await state(one, two.pk), await state(two, one.pk)] }
+  const both = async () => { await near(); const v = [await state(one, two.pk), await state(two, one.pk)]; beat = Date.now(); return v }
   const seen = (v) => v.every((x) => x.source === 'live')
   const said = async (from, to = Infinity) => (await Promise.all(ds.map((d) => d.page.evaluate(() => window.__said)))).map((l) => l.filter((m) => m.at >= from && m.at < to && m.left))
   const slow = (ms) => Promise.all(ds.map((d) => d.page.evaluate((ms) => { window.__every = ms }, ms)))
@@ -446,7 +464,7 @@ async function quiet() {
   const again = (l) => l.filter((m, i) => m.asks && i > 0 && l[i - 1].room === m.room).length
   ok('quiet: each sees the other move', !!(await until(async () => seen(await both()), 60_000)), await both())
   const t0 = Date.now()
-  while (Date.now() - t0 < 60_000) { await near(); await sleep(2_000) }
+  while (Date.now() - t0 < 60_000) { await near(); beat = Date.now(); await sleep(2_000) }
   const plain = await said(t0)
   ok('quiet: a minute in time: both speak, and neither asks again', plain.every((l) => l.length > 20 && again(l) === 0), plain.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length, again: again(l) })))
   for (const round of [1, 2]) {
@@ -465,7 +483,7 @@ async function quiet() {
     ok(`quiet ${round}: in time again, each sees the other move within seconds`, !!back && took < 8_000, { ms: back ? took : null, state: back ?? last })
     ok(`quiet ${round}: one question each at the most, in the room they were in`, after.every((l) => l.filter((m) => m.asks).length <= 1) && new Set(after.flat().map((m) => m.room)).size <= 1, after.map((l) => ({ messages: l.length, asked: l.filter((m) => m.asks).length })))
   }
-  on = false; await walking
+  on = false; await walking; clearInterval(watch)
   for (const d of ds) ok(`quiet: ${d.name}: no errors in the console`, d.errors.length === 0, [...new Set(d.errors)].slice(0, 4))
   for (const d of ds) await d.ctx.close()
 }

@@ -142,6 +142,17 @@ describe('a device too slow to say what it does', () => {
     await t.run(30_000)
     for (const d of [a, b]) { expect(await asks(t, d, from)).toBe(1); expect(d.heard.filter((h) => h.ms > from + 3_000).length).toBeGreaterThan(25) }
   })
+  it('one of them for two minutes, the other in time and walking: the slow one asks, and both are back', async () => {
+    const [t, a, b] = await pair()
+    a.every = 1_200
+    await t.run(120_000)
+    for (const d of [a, b]) expect(d.link.heardCount).toBe(0)
+    a.every = 0
+    const from = t.ms
+    await t.run(4_000)
+    for (const d of [a, b]) expect(d.heard.filter((h) => h.ms > from).length).toBeGreaterThan(0)
+    expect([await asks(t, a, from), await asks(t, b, from)]).toEqual([1, 0])
+  })
   it('one after the other, whenever they come back', async () => {
     for (const first of [38_000, 44_000, 46_000, 60_000]) for (const later of [500, 4_000, 50_000]) {
       const [t, a, b] = await pair()

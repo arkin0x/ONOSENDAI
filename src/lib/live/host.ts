@@ -5,7 +5,7 @@
  *
  * | Who has been heard | What leaves |
  * |---|---|
- * | nobody for HEARD_MS | nothing, but one "who is here?" on entering a room |
+ * | nobody for HEARD_MS | nothing, but one "who is here?" on entering a room, and one after a quiet of your own (below) |
  * | somebody, none within NEAR | one message in STILL_MS |
  * | somebody within NEAR | every message, fewer a second in a crowd |
  * | somebody who asks | one answer, after a short random wait |

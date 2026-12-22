@@ -41,8 +41,8 @@ import { auroraMuteKey } from '../lib/muteList'
 import { inRoom, roomBaseOf } from '../lib/aurora/auroraEntry'
 import { ChangeGate } from '../lib/aurora/auroraSky'
 import {
-  CORE_BLOCK, MAX_WELLS, WELL_HEIGHT, WELL_KIND, fieldsOf, placementKey, placingFields, pickUpFields, pool, readWellEntry,
-  readWellRoom, strengthFields, strengthOf, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
+  CORE_BLOCK, MAX_WELLS, WELL_HEIGHT, WELL_KIND, fieldsOf, placingFields, pickUpFields, pool, readWellEntry,
+  readWellRoom, strengthFields, strengthOf, wellKey, wellOrder, wellTemplate, type Strength, type Well, type WellFields, type WellMutes,
   type WellReadContext,
 } from '../lib/gravityWell/wellRules'
 import type { AppliedWell } from '../lib/gravityWell/wellField'
@@ -155,7 +155,7 @@ export function setWellDeps(next: Partial<WellDeps> | null): void { deps = next 
  * one used: `color` carries the set's print, `c` and `placed` are unused.
  */
 interface Shown { color: string; c: string; placed: number; wells: Well[] }
-const printOf = (wells: readonly Well[]): string => wells.map((w) => `${placementKey(w)}|${w.strength}`).join(',')
+const printOf = (wells: readonly Well[]): string => wells.map(wellKey).join(',')
 const shownOf = (wells: readonly Well[]): Shown | null => (wells.length === 0 ? null : { color: printOf(wells), c: '', placed: 0, wells: [...wells] })
 
 let room: RoomBags | null = null
@@ -283,7 +283,7 @@ function apply(capped = useGravityWells.getState().capped): void {
   for (const o of owners) {
     if (off.has(o.owner)) continue
     for (const w of o.wells) {
-      const key = `${placementKey(w)}|${w.strength}`
+      const key = wellKey(w)
       pulling.push({ key, at: w.at, plane: w.plane, cores: w.cores, strength: strengthOf(w.strength), instant: firstApply && held.has(key) })
       held.add(key)
     }

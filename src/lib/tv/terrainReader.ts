@@ -97,6 +97,27 @@ export const TV_READ_BATCH = 25
 export const TV_RELAY_CAP = 500
 /** A chunk whose read failed, or left a layer undecided, is read again after this long (ms). */
 export const TV_READ_AGAIN_MS = 20_000
+/**
+ * A chunk a layer landed in whose read again failed is asked for again after
+ * this long, then after twice as long each time, REREAD_MOST_MS at most (ms).
+ * One pause for the whole reader when the relay did not answer, however many
+ * chunks wait; a chunk's own when only something about its layers is not
+ * known yet, so that it holds up no other.
+ */
+export const REREAD_FIRST_MS = 12_000
+export const REREAD_MOST_MS = 5 * 60_000
+/**
+ * Once the relay is reachable again (relayBack) the pauses end: asked for
+ * within this long, at random (ms), and like that once each BACK_EVERY_MS at most.
+ */
+export const BACK_SPREAD_MS = 3_000
+export const BACK_EVERY_MS = 60_000
+/** How many times a chunk whose layers cannot all be decided is asked for again, until there is news of it (Due). */
+export const UNDECIDED_TRIES = 6
+/** The pause after `times` failures running: up to a quarter shorter, at random. */
+export function rereadPause(times: number, random: () => number = Math.random): number {
+  return Math.round(Math.min(REREAD_MOST_MS, REREAD_FIRST_MS * 2 ** (times - 1)) * (1 - random() / 4))
+}
 /** Chunks kept read, the least lately used let go first (never one pinned: the drawn set and its neighbours). */
 export const TV_CHUNKS_KEPT = 1024
 /**
@@ -152,10 +173,12 @@ export interface TvReaderLimits {
   batchesInFlight: number
   /** A waiting batch asks only for its chunks still pinned (drawn, or read by what is drawn) when its turn comes. */
   dropUnpinned: boolean
+  /** A chunk whose first read failed, or left a layer undecided, is due again like one a layer landed in (readDue asks; TV has no such tick). */
+  retryUnread: boolean
 }
 export const TV_READER_LIMITS: TvReaderLimits = {
   chunks: TV_CHUNKS_KEPT, layerBytes: TV_LAYER_BYTES_KEPT, blocks: TV_BLOCKS_KEPT, grounds: TV_GROUNDS_KEPT, keys: TV_KEYS_KEPT,
-  batchesInFlight: Infinity, dropUnpinned: false,
+  batchesInFlight: Infinity, dropUnpinned: false, retryUnread: false,
 }
 /** A far focus's batches out at once, at most (review of #1257: the owner, do not overload the relay). */
 export const FAR_BATCHES_IN_FLIGHT = 3
@@ -165,7 +188,7 @@ export function farReaderLimits(phone: boolean): TvReaderLimits {
   const k = phone ? 0.5 : 1
   return {
     chunks: t.chunks * k, layerBytes: t.layerBytes * k, blocks: t.blocks * k, grounds: t.grounds * k, keys: t.keys * k,
-    batchesInFlight: FAR_BATCHES_IN_FLIGHT, dropUnpinned: true,
+    batchesInFlight: FAR_BATCHES_IN_FLIGHT, dropUnpinned: true, retryUnread: true,
   }
 }
 
@@ -228,6 +251,21 @@ export interface ChunkAsOf {
   signature: string
 }
 
+/**
+ * A chunk to read again: how many times running its layers could not all be
+ * decided, and from when it may be asked for (ms). `news`: a layer landed in
+ * it just now, so it waits for nothing. Past UNDECIDED_TRIES it is not asked
+ * for until there is news of it, it is drawn anew (pin) or the relay is back.
+ * `hurried`: its pause was cut short by news of another chunk, once a pause.
+ */
+interface Due {
+  base: ChunkBase
+  undecided: number
+  from: number
+  news: boolean
+  hurried: boolean
+}
+
 interface ChunkRead {
   /** Every layer that counts by §6, at any time; mutes and tape time are applied as asked. */
   layers: StackLayer[]
@@ -236,6 +274,8 @@ interface ChunkRead {
   /** When read (ms), and whether something was left undecided (read again after TV_READ_AGAIN_MS). */
   at: number
   partial: boolean
+  /** Whether a layer that came could not be decided (partial, but not for a cut-off answer alone). */
+  undecided: boolean
 }
 
 const xyzKey = (b: Pick<ChunkBase, 'x' | 'y' | 'z'>): string => `${b.x.toString(16)}:${b.y.toString(16)}:${b.z.toString(16)}`
@@ -245,6 +285,19 @@ export function layerBytes(layers: readonly StackLayer[]): number {
   let n = 0
   for (const l of layers) for (const p of l.planes) n += p.values.byteLength + 8 * p.changed.length
   return n
+}
+
+/**
+ * What a chunk shows after a read that left something open: what counted in
+ * the read before stays, unless its builder key's newer layer counts now or
+ * is decided not to (`refused`). `listed`: the builder keys whose layers the
+ * chunk's list named, when that list came in complete: one no longer in it
+ * goes. Null when the list may be cut off, and then nothing goes for that.
+ */
+export function keepShown(had: readonly StackLayer[], got: readonly StackLayer[], refused: ReadonlySet<string>, listed: ReadonlySet<string> | null): StackLayer[] {
+  const by = new Map(had.filter((l) => !refused.has(l.builder) && (!listed || listed.has(l.builder))).map((l) => [l.builder, l]))
+  for (const l of got) { const was = by.get(l.builder); if (!was || l.createdAt >= was.createdAt) by.set(l.builder, l) }
+  return [...by.values()]
 }
 
 /**
@@ -293,8 +346,21 @@ export class TvTerrainReader {
   /** Chunks never let go (by xyz): the drawn set and what its meshes and light read. */
   private pinned = new Set<string>()
   private failedAt = new Map<string, number>()
-  /** Chunks a layer landed in since they were read (readAgain): read again, whatever was read before. */
-  private due = new Set<string>()
+  /** Chunks a layer landed in since they were read (readAgain): read again, whatever was read before; until one read of it is whole. */
+  private due = new Map<string, Due>()
+  /** How many times running the relay did not answer for them, and when any may be asked for next (rereadPause). */
+  private rereads = { failed: 0, from: 0 }
+  /** When the relay was last found reachable again, and the last time given out for that (soon). */
+  private backAt = -Infinity
+  private soonAt = -Infinity
+  /** A question from readDue is out. */
+  private askingDue = false
+  /** Whether a chunk due may be asked for again now. */
+  private mayAsk(d: Due, now: number): boolean {
+    return d.undecided <= UNDECIDED_TRIES && !this.before(this.rereads.from, now) && !this.before(d.from, now)
+  }
+  /** Whether it is still before `from`. Never longer than the longest pause, should the clock be set back. */
+  private before(from: number, now: number): boolean { return now < from && from - now <= REREAD_MOST_MS }
   private inFlight = new Map<string, Promise<void>>()
   private statuses = new Map<string, { s: KeyStatus; at: number }>()
   /** The earliest `created_at` among the layers each builder key signed, as read (the hint keyStatus looks from). */
@@ -344,6 +410,7 @@ export class TvTerrainReader {
     this.bytesHeld = 0
     this.pinned.clear()
     this.failedAt.clear()
+    this.due.clear()
     this.inFlight.clear()
     this.statuses.clear()
     this.firstUse.clear()
@@ -382,7 +449,10 @@ export class TvTerrainReader {
 
   /** The chunks never to let go while they are drawn (by corner; either plane). */
   pin(bases: Iterable<Pick<ChunkBase, 'x' | 'y' | 'z'>>): void {
+    const was = this.pinned
     this.pinned = new Set([...bases].map(xyzKey))
+    // One given up on (UNDECIDED_TRIES) and drawn anew starts over.
+    for (const [k, d] of this.due) if (d.undecided > UNDECIDED_TRIES && this.pinned.has(k) && !was.has(k)) { d.undecided = 0; d.from = 0 }
   }
 
   /** A question to the relay, unless the reader ended (before or while it was out). */
@@ -393,54 +463,179 @@ export class TvTerrainReader {
     return got
   }
 
+  /** Whether this layer counts in what was read of its chunk. */
+  counts(base: Pick<ChunkBase, 'x' | 'y' | 'z'>, layerId: string): boolean {
+    return this.chunks.get(xyzKey(base))?.layers.some((l) => l.id === layerId) ?? false
+  }
+
   /** Whether a chunk (either plane) has been read. */
   has(base: Pick<ChunkBase, 'x' | 'y' | 'z'>): boolean {
     return this.chunks.has(xyzKey(base))
   }
 
-  /** Read the chunks not read yet (or due a read again); resolves once all of them have been tried. Never throws. */
+  /** Read the chunks not read yet (or in which a layer landed); resolves once all of them have been tried. Never throws. */
   async prepare(bases: readonly ChunkBase[]): Promise<void> {
+    await this.readChunks(bases, false)
+  }
+
+  /** `prepare`; `retry`: those due after a read that failed too, once their pause is over (readDue alone asks for them). */
+  private async readChunks(bases: readonly ChunkBase[], retry: boolean): Promise<void> {
     if (this.ended) return
     const now = this.deps.now()
     const want = new Map<string, ChunkBase>()
     const waits: Promise<void>[] = []
+    /** Those of them due, or due should this read fail (retryUnread), and what was read of them before. */
+    const again = new Map<string, { due: Due; had: ChunkRead | undefined }>()
     for (const b of bases) {
       const k = xyzKey(b)
       if (want.has(k)) continue
       const busy = this.inFlight.get(k)
       if (busy) { waits.push(busy); continue }
       const had = this.chunks.get(k)
-      const due = this.due.has(k)
+      const due = this.due.get(k)
+      if (due && !due.news && !(retry && this.mayAsk(due, now))) continue
       if (had && !due && !(had.partial && now - had.at >= TV_READ_AGAIN_MS)) continue
       const failed = this.failedAt.get(k)
       if (!due && failed !== undefined && now - failed < TV_READ_AGAIN_MS) continue
+      if (due || this.limits.retryUnread) again.set(k, { due: due ?? { base: b, undecided: 0, from: 0, news: false, hurried: false }, had })
       this.due.delete(k)
       want.set(k, b)
     }
     const list = [...want.values()]
     for (let i = 0; i < list.length; i += TV_READ_BATCH) {
       const batch = list.slice(i, i + TV_READ_BATCH)
-      const job = this.askBatch(batch).catch(() => {
+      let failed = false
+      const job = this.askBatch(batch).then((answered) => {
+        // The relay answers: nothing waits for it any more.
+        if (answered) this.rereads = { failed: 0, from: 0 }
+      }, () => {
         if (this.ended) return
+        failed = true
         const at = this.deps.now()
         for (const b of batch) touch(this.failedAt, xyzKey(b), at)
         trim(this.failedAt, TV_FAILED_KEPT)
-      }).finally(() => { for (const b of batch) this.inFlight.delete(xyzKey(b)) })
+      }).finally(() => {
+        for (const b of batch) this.inFlight.delete(xyzKey(b))
+        this.settleDue(batch, again, failed, now)
+      })
       for (const b of batch) this.inFlight.set(xyzKey(b), job)
       waits.push(job)
     }
     await Promise.all(waits)
   }
 
+  /** A moment just ahead, for the first question to a relay that is back (BACK_SPREAD_MS, BACK_EVERY_MS). */
+  private soon(now: number): number {
+    // One further ahead than it can be is from a clock since set back.
+    const last = this.soonAt > now + BACK_EVERY_MS + BACK_SPREAD_MS ? -Infinity : this.soonAt
+    return Math.max(now, last + BACK_EVERY_MS) + Math.round(Math.random() * BACK_SPREAD_MS)
+  }
+
+  /**
+   * The relay is reachable again after it was not (the live subscription is
+   * open again: store/useTvTerrain.ts farTerrainTick): what waits out a pause
+   * is asked for in a moment (readDue), all of it together, and what was
+   * given up on too. `missed`: the chunks a layer landed in meanwhile, as
+   * the relay tells it now; they are asked for with the others.
+   */
+  relayBack(missed: readonly ChunkBase[] = []): void {
+    if (this.ended) return
+    this.backAt = this.deps.now()
+    this.endPauses(this.backAt, missed)
+  }
+
+  private endPauses(now: number, missed: readonly ChunkBase[] = []): void {
+    const at = this.soon(now)
+    let used = missed.length > 0
+    // One due already keeps its count of tries, and is brought forward below.
+    for (const b of missed) if (!this.due.has(xyzKey(b))) this.due.set(xyzKey(b), { base: b, undecided: 0, from: at, news: false, hurried: false })
+    if (this.before(this.rereads.from, now) && at < this.rereads.from) { this.rereads = { failed: Math.min(this.rereads.failed, 2), from: at }; used = true }
+    for (const d of this.due.values()) {
+      const givenUp = d.undecided > UNDECIDED_TRIES
+      if (!givenUp && !(this.before(d.from, now) && at < d.from)) continue
+      if (givenUp) d.undecided = 0
+      d.from = at
+      used = true
+    }
+    if (used) this.soonAt = at
+  }
+
+  /**
+   * After a batch: which of its chunks that were due are due still. One not
+   * read waits with all the others for the relay (rereads); one read, but
+   * with a layer left undecided, waits a pause of its own. `asked`: when.
+   */
+  private settleDue(batch: ChunkBase[], again: ReadonlyMap<string, { due: Due; had: ChunkRead | undefined }>, failed: boolean, asked: number): void {
+    if (this.ended) return
+    const now = this.deps.now()
+    // The same luck for the whole batch: chunks that wait alike are asked for in one question again.
+    const luck = Math.random()
+    let unread = false
+    let open = false
+    let news = false
+    for (const b of batch) {
+      const k = xyzKey(b)
+      const was = again.get(k)
+      if (!was) continue
+      const got = this.chunks.get(k)
+      const read = got !== undefined && got !== was.had
+      if (!read) unread = true
+      else if (got.undecided) open = true
+      else if (was.due.news) news = true
+      // A layer landed in it meanwhile (readAgain): due already.
+      if (this.due.has(k)) continue
+      if (!read) {
+        // One let go of meanwhile is read anew when it is wanted again.
+        if (got || this.pinned.has(k)) this.due.set(k, { ...was.due, from: 0, news: false })
+      } else if (got.undecided) {
+        const undecided = was.due.undecided + 1
+        this.due.set(k, { base: b, undecided, from: now + rereadPause(undecided, () => luck), news: false, hurried: was.due.hurried && was.due.from === 0 })
+      }
+    }
+    // Two batches that failed together are one failure.
+    if (failed && unread && !this.before(this.rereads.from, now)) this.rereads = { failed: this.rereads.failed + 1, from: now + rereadPause(this.rereads.failed + 1, () => luck) }
+    // News read whole: no chunk waits on (each still has its tries, and the pause after one asked early is its own).
+    if (news) for (const d of this.due.values()) if (!d.hurried) { d.from = 0; d.hurried = true }
+    // Asked before the relay came back, and lost after: that says nothing of the relay now.
+    if ((failed && unread || open) && asked < this.backAt) this.endPauses(now)
+  }
+
+  /**
+   * Ask again for the chunks still due after a read of them failed, once
+   * their pause is over, and only those drawn now (pin): one batch at a time
+   * until the relay answers, then as many as may be out. `skip`: those
+   * somebody else draws, unless not read at all yet (what is drawn beside
+   * them needs them). Cheap: from the far focus's tick.
+   */
+  readDue(skip?: (key: string) => boolean): void {
+    if (this.ended || this.askingDue || this.due.size === 0) return
+    const now = this.deps.now()
+    if (this.before(this.rereads.from, now)) return
+    const most = this.rereads.failed > 0 ? TV_READ_BATCH : TV_READ_BATCH * Math.min(this.limits.batchesInFlight, FAR_BATCHES_IN_FLIGHT)
+    const list: ChunkBase[] = []
+    for (const [k, d] of this.due) {
+      if (list.length === most) break
+      if (!this.pinned.has(k)) {
+        if (!this.chunks.has(k)) this.due.delete(k)
+      } else if (this.mayAsk(d, now) && !this.inFlight.has(k) && !(this.chunks.has(k) && skip?.(chunkKey(d.base)))) list.push(d.base)
+    }
+    if (list.length === 0) return
+    // What was not known about a builder key last time is asked again too, not remembered.
+    for (const [k, v] of this.statuses) if (v.s === 'unknown') this.statuses.delete(k)
+    this.askingDue = true
+    void this.readChunks(list, true).finally(() => { this.askingDue = false })
+  }
+
   /**
    * Read these chunks again now, whatever was read before (a layer landed in
    * one: store/useTvTerrain.ts farTerrainTick). What was read stays
    * drawn until the new read is in; a read already under way is let finish
-   * first, as it may have missed the layer.
+   * first, as it may have missed the layer. News waits for no pause: only
+   * asking again after a read that failed does (readDue).
    */
   async readAgain(bases: readonly ChunkBase[]): Promise<void> {
     if (this.ended) return
-    for (const b of bases) this.due.add(xyzKey(b))
+    for (const b of bases) this.due.set(xyzKey(b), { base: b, undecided: 0, from: 0, news: true, hurried: false })
     const busy = bases.map((b) => this.inFlight.get(xyzKey(b))).filter((p): p is Promise<void> => p !== undefined)
     if (busy.length) await Promise.all(busy)
     await this.prepare(bases)
@@ -449,14 +644,16 @@ export class TvTerrainReader {
   /**
    * One batch, in its turn (batchesInFlight). With dropUnpinned, its chunks
    * no longer pinned by then (the focus moved on while it waited) are not
-   * asked for: unread, and asked for again if they are wanted again.
+   * asked for: unread, and asked for again if they are wanted again. Whether
+   * anything was asked and answered.
    */
-  private async askBatch(batch: ChunkBase[]): Promise<void> {
+  private async askBatch(batch: ChunkBase[]): Promise<boolean> {
     await this.turn()
     try {
       this.alive()
       const still = this.limits.dropUnpinned ? batch.filter((b) => this.pinned.has(xyzKey(b))) : batch
       if (still.length) await this.readBatch(still)
+      return still.length > 0
     } finally {
       this.turnDone()
     }
@@ -503,12 +700,15 @@ export class TvTerrainReader {
     // The no-broadcast verdicts of the whole batch, asked once per author.
     await this.judgeBroadcast([...cheap.values()].flat())
     for (const [lookupId, base] of byLookup) {
-      const { layers, partial } = await this.stackChunk(base, lookupId, cheap.get(lookupId) ?? [])
+      const got = await this.stackChunk(base, lookupId, cheap.get(lookupId) ?? [])
+      const { partial } = got
       this.alive()
       const k = xyzKey(base)
-      this.bytesHeld -= this.chunks.get(k)?.bytes ?? 0
+      const had = this.chunks.get(k)
+      const layers = had && (partial || cut) ? keepShown(had.layers, got.layers, got.refused, cut ? null : new Set((cheap.get(lookupId) ?? []).map((ev) => ev.pubkey))) : got.layers
+      this.bytesHeld -= had?.bytes ?? 0
       const bytes = layerBytes(layers)
-      touch(this.chunks, k, { layers, bytes, at: d.now(), partial: partial || cut })
+      touch(this.chunks, k, { layers, bytes, at: d.now(), partial: partial || cut, undecided: partial })
       this.bytesHeld += bytes
       this.failedAt.delete(k)
       this.evictChunks(k)
@@ -550,19 +750,23 @@ export class TvTerrainReader {
       if (this.chunks.size <= this.limits.chunks && this.bytesHeld <= this.limits.layerBytes) break
       if (k === justRead || this.pinned.has(k)) continue
       this.chunks.delete(k)
+      this.due.delete(k)
       this.bytesHeld -= c.bytes
     }
   }
 
   /** A chunk's layers that count by §6, those in no-broadcast stretches left out (judgeBroadcast has judged them). */
-  private async stackChunk(base: ChunkBase, lookupId: string, list: NostrEvent[]): Promise<{ layers: StackLayer[]; partial: boolean }> {
+  private async stackChunk(base: ChunkBase, lookupId: string, list: NostrEvent[]): Promise<{ layers: StackLayer[]; partial: boolean; refused: Set<string> }> {
     const d = this.deps
     let partial = false
+    /** The builder keys whose layer is decided, and does not count. */
+    const refused = new Set<string>()
     const shown: NostrEvent[] = []
     for (const ev of list) {
       const ok = noBroadcast(ev) ? false : this.broadcastable.get(ev.id)
       if (ok === undefined) partial = true
-      if (ok === true) shown.push(ev)
+      else if (ok) shown.push(ev)
+      else refused.add(ev.pubkey)
     }
     const byAuthor = new Map<string, string[]>()
     for (const ev of shown) { const a = layerShape(ev)!.author; byAuthor.set(a, [...(byAuthor.get(a) ?? []), ev.pubkey]) }
@@ -580,8 +784,9 @@ export class TvTerrainReader {
       this.alive()
       if (r === null || r.status === 'pending') partial = true
       else if (r.status === 'counted') layers.push(r.layer)
+      else refused.add(ev.pubkey)
     }
-    return { layers, partial }
+    return { layers, partial, refused }
   }
 
   /**

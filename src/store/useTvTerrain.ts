@@ -42,7 +42,7 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, subscribeOne } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, relayConnected, subscribeOne } from '../lib/relay'
 import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
@@ -59,7 +59,7 @@ import { clearTable } from '../lib/terrain/blocks'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/coords'
 import { isBroadcast } from '../lib/tv/broadcast'
-import { TvTerrainReader, farReaderLimits, type ChunkAsOf, type TvReaderLimits, type TvTerrainDeps } from '../lib/tv/terrainReader'
+import { TV_RELAY_CAP, TvTerrainReader, farReaderLimits, type ChunkAsOf, type TvReaderLimits, type TvTerrainDeps } from '../lib/tv/terrainReader'
 import { beatChunk, flagTerrainBeats, isTerrainShot, mayBeTerrain, neighbourhood, terrainStep, type TerrainCamera } from '../lib/tv/terrainShot'
 import type { TvVoxels } from '../lib/tv/terrainCamera'
 import { BURST_MS, DROP_MS, GHOST_AHEAD_S, diffBlocks, ghostCells, type BlockDiff, type CellList } from '../lib/tv/terrainEdits'
@@ -238,7 +238,12 @@ function clearEdits(): void {
 
 /** Work the drawing out again at `at` (performance.now() ms): a burst's new mesh due. */
 function redrawAt(at: number): void {
-  const tm = setTimeout(() => { editTimers.delete(tm); editVersion++ }, Math.max(0, at - performance.now()))
+  const tm = setTimeout(() => {
+    editTimers.delete(tm)
+    // A timer can come a little early (its wait is cut to whole milliseconds). Drawn then, the new mesh would still be held, and nothing would ask again: wait for the rest.
+    if (performance.now() < at) redrawAt(at)
+    else editVersion++
+  }, Math.max(0, at - performance.now()))
   editTimers.add(tm)
 }
 
@@ -966,16 +971,29 @@ let farReader: TvTerrainReader | null = null
 let farLive: { close: () => void; want: string } | null = null
 /** When the live subscription was closed by the relay (not by us): it is opened again only FAR_LIVE_RETRY_MS later. */
 let farLiveLost = -Infinity
+/** The relay closed it or was not reachable, and it has not answered since; and whether its connection was seen gone. */
+let farRelayLost = false
+let farSocketGone = false
+/** The focus's time (s) when the relay was last heard on the live subscription: what landed since a loss is looked for from there. */
+let farHeard: number | null = null
+/** The focus's time at the last tick. */
+let farNow = 0
+/** While the relay is lost: the chunks a layer landed in meanwhile, as a new subscription brings them, until it has brought all; and how many it brought. */
+let farMissed = new Map<string, ChunkBase>()
+let farMissedSeen = 0
 /**
  * For tests: how the live layers are heard (null: a subscription on the
  * canonical relay alone, where the reads go: lib/relay.ts subscribeOne).
- * `onClose`: the relay closed it.
+ * `onClose`: the relay closed it. `onOpen`: the relay answered it. `connected`:
+ * whether that relay is connected now.
  */
-type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void) => () => void
+type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void, onOpen: () => void) => () => void
 let farSubscribe: FarSubscribe | null = null
-export function setFarSubscribeForTest(sub: FarSubscribe | null): void { farSubscribe = sub }
-const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose) => {
-  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: () => {}, onclose: () => onClose() })
+const canonicalConnected = (): boolean => relayConnected(CYBERSPACE_RELAY)
+let farConnected = canonicalConnected
+export function setFarSubscribeForTest(sub: FarSubscribe | null, connected?: () => boolean): void { farSubscribe = sub; farConnected = connected ?? canonicalConnected }
+const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose, onOpen) => {
+  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: onOpen, onclose: () => onClose() })
   return () => sub.close()
 }
 
@@ -1030,6 +1048,9 @@ export function startFarTerrain(): void {
 export function stopFarTerrain(): void {
   farQuiet()
   farLiveLost = -Infinity
+  farRelayLost = farSocketGone = false
+  farHeard = null
+  farMissed = new Map()
   const mine = farReader
   farReader = null
   if (mine && reader === mine) stopTvTerrain()
@@ -1052,7 +1073,8 @@ export function farReaderForTest(): TvTerrainReader | null {
  * shot's are (drawFor), less the chunks your own field draws; and one live
  * subscription for layers (kind 33339) in those 27 chunks, on the canonical
  * relay alone and from FAR_LIVE_SINCE_S back, so a layer published there is
- * read again as it lands rather than when the focus moves on (those heard
+ * read again as it lands rather than when the focus moves on, and after a
+ * loss from when the relay was last heard (those heard
  * within FAR_REREAD_MS together, never a chunk your field draws). A new
  * centre chunk closes the old subscription first: one at a time.
  */
@@ -1066,6 +1088,7 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     return
   }
   farOwnDraws = f.ownDraws
+  farNow = f.now
   const centre = chunkOf(f.position.x, f.position.y, f.position.z, f.plane)
   const want = chunkKey(centre)
   // Its time moves on only when something it is drawn from changed (or now and then): otherwise drawFor has nothing to do.
@@ -1074,9 +1097,17 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
   const id = `far:${f.id}`
   const shot = { id, pubkey: f.id, beats: [] } as unknown as Shot
   drawFor({ shot, tapeTime: farTime, avatars: { [f.id]: { position: f.position, plane: f.plane } }, terrain: { shot: id } as TvTerrainFrame['terrain'] }, r, f.ownDraws)
+  // A chunk a layer landed in that the relay did not answer about: again after a while.
+  r.readDue(f.ownDraws)
   pump()
   if (farLive?.want === want) return
-  if (!farLive && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+  if (!farLive && farRelayLost) {
+    // Heard again as soon as the connection is back, whoever opened it; else after a while.
+    const up = farConnected()
+    if (!up) farSocketGone = true
+    if (!(up && farSocketGone) && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+    farSocketGone = false
+  }
   farLive?.close()
   farLive = null
   // A new centre: the re-reads waiting for the old ring are let go with it.
@@ -1087,11 +1118,23 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
   const byLookup = new Map(ring.map((b) => [r.regionKey(b).lookupId, b]))
   const sub = farSubscribe ?? canonicalSubscribe
   let mine: { close: () => void; want: string } | null = null
-  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: f.now - FAR_LIVE_SINCE_S }, (ev) => {
+  farMissed = new Map()
+  farMissedSeen = 0
+  // After a loss, from when the relay was last heard, and no further.
+  farHeard ??= f.now
+  const from = farRelayLost ? Math.min(f.now, farHeard) : f.now
+  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: from - FAR_LIVE_SINCE_S }, (ev) => {
     const lookupId = ev.tags.find((t) => t[0] === 'd')?.[1]
     const base = lookupId ? byLookup.get(lookupId) : undefined
-    if (!base || farReader !== r || farLive !== mine) return
-    if (farOwnDraws?.(chunkKey(base))) return
+    if (farReader !== r || farLive !== mine) return
+    if (farRelayLost) {
+      // What the relay kept meanwhile: read once it has all been told, with whatever else waits (relayBack).
+      farMissedSeen++
+      if (base && !farOwnDraws?.(chunkKey(base)) && !r.counts(base, ev.id)) farMissed.set(chunkKey(base), base)
+      return
+    }
+    farHeard = farNow
+    if (!base || farOwnDraws?.(chunkKey(base))) return
     farDue.set(chunkKey(base), base)
     if (farDueTimer === null) farDueTimer = setTimeout(() => {
       farDueTimer = null
@@ -1104,6 +1147,16 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     if (farLive !== mine) return
     farLive = null
     farLiveLost = performance.now()
+    farRelayLost = true
+  }, () => {
+    if (farLive !== mine) return
+    farHeard = farNow
+    if (!farRelayLost) return
+    farRelayLost = false
+    // As many as one answer holds: there may be more than it told, so all of them.
+    const missed = farMissedSeen >= TV_RELAY_CAP ? ring.filter((b) => !farOwnDraws?.(chunkKey(b))) : [...farMissed.values()]
+    farMissed = new Map()
+    r.relayBack(missed)
   })
   mine = { close, want }
   farLive = mine

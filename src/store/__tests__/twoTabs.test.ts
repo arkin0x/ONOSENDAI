@@ -5,7 +5,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore as Store } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
@@ -14,7 +14,8 @@ const h = vi.hoisted(() => {
   const state = { ls: new Map<string, string>() }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
-  page.addEventListener ??= () => {}
+  const heard = new Map<string, Array<() => void>>()
+  page.addEventListener = (name: string, fn: () => void) => { heard.set(name, [...(heard.get(name) ?? []), fn]) }
   page.removeEventListener ??= () => {}
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return state.ls.size },
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => {
     && Object.entries(f).every(([k, v]) => !k.startsWith('#') || !v || e.tags.some((t) => t[0] === k.slice(1) && (v as string[]).includes(t[1])))
   return {
     state, events, sent,
+    fire: (name: string): void => { for (const fn of heard.get(name) ?? []) fn() },
     ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
     take: (e: Ev): void => {
       sent.push(e)
@@ -64,11 +66,12 @@ const Channel = globalThis.BroadcastChannel
 type Cell = [number, number, number]
 const open: Array<() => Promise<void>> = []
 
-/** One more tab on this disk, standing in TERRAIN, the ones before it still open. */
-async function tab(disk: Disk) {
+/** One more tab on this disk, standing in TERRAIN, the ones before it still open. `stored` false: the browser gives it no storage for blocks. */
+async function tab(disk: Disk, stored = true) {
   vi.resetModules()
   h.state.ls = disk.ls
-  ;(globalThis as { indexedDB: unknown }).indexedDB = disk.idb
+  const none = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => { if (/terrain/i.test(name)) throw new DOMException('no', 'SecurityError'); return t.open(name, v) } : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
+  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: none })
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
@@ -90,7 +93,7 @@ async function tab(disk: Disk) {
   const me = useCyberspace.getState().identity.pubkey
   h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
   await share.confirmTags()
-  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 20_000 })
+  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe(stored ? 'ready' : 'memory'), { timeout: 20_000 })
   const key = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0)), s = terrain.terrainSession!
   if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
   await sync.syncInventory()
@@ -105,9 +108,9 @@ async function tab(disk: Disk) {
     sync.resetInventorySync()
   }
   open.push(close)
-  const w = s.world, quarry = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry')
+  const w = s.world, quarry = await import('../useQuarry'), smash = await import('../../lib/blueprint/smashRun'), { makeDrop } = await import('../../lib/terrain/quarry')
   return {
-    T, w, quarry, makeDrop, session: s, key, terrain, close,
+    T, w, quarry, smash, makeDrop, session: s, key, terrain, close,
     held: (id: number): number => T().inventory.counts[id] ?? 0,
     at: (c: Cell): number => w.blockCs(...c),
     send: () => share.flush('test'),
@@ -311,3 +314,282 @@ it('more changes than one log holds, from both tabs in turn', async () => {
   expect(t.at(A)).toBe(197)
   expect(t.held(197)).toBe(0)
 }, 180_000)
+
+/** Open room for a build of its own, touching no ground. */
+const O: Cell = [16, 18, 20]
+function roomFor(t: Tab): void {
+  const room: Cell[] = []
+  for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
+  expect(t.T().clear(room)).toBeNull()
+}
+
+it('both tabs strike one build', async () => {
+  const disk = newDisk(), one = await tab(disk)
+  const { QUARRY_CHARGE_RECIPE: R } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format')
+  const cells: Cell[] = []
+  roomFor(one)
+  for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
+    const id = R.cells[cellIndex(R.size, x, y, z)], c: Cell = [O[0] + x, O[1] + y, O[2] + z]
+    if (!id) continue
+    one.T().carry(id, 1)
+    expect(one.place(c, id), `${one.T().message}`).toBe(true)
+    cells.push(c)
+  }
+  await one.settle()
+  const other = await tab(disk)
+  for (const c of cells) expect(other.at(c)).toBe(one.at(c))
+  const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
+  const kept = async (): Promise<number> => { const d = await openBlueprintDb(); try { return (await readToys(d, one.session.owner)).length } finally { d.close() } }
+  const go = await slowStorage(disk)
+  const struck = [one.smash.strike(cells[0], false), other.smash.strike(cells[0], false)]
+  await go()
+  await new Promise((r) => setTimeout(r, 400))
+  expect(await kept()).toBe(1)
+  await Promise.all(struck)
+  // One is told.
+  expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
+  await new Promise((r) => setTimeout(r, 200))
+  expect(await kept()).toBe(1)
+  const t = await reload(disk)
+  expect(cells.map((c) => t.at(c))).toEqual(cells.map(() => 0))
+}, 120_000)
+
+describe('a page gone in the middle of a smash that wins a prize', () => {
+  type Boot = Awaited<ReturnType<typeof tab>>
+  /** The app opened again: what waits to be taken, what floats, what stands, and it all still so after one more start. */
+  async function prizes(t: Boot): Promise<number> {
+    const { useBlueprints } = await import('../useBlueprints')
+    await useBlueprints.getState().load(t.session.owner)
+    t.smash.startSmashes()
+    const { readSmashes } = await import('../../lib/terrain/terrainDb')
+    await vi.waitFor(async () => expect(await readSmashes(t.session.db!, t.session.owner)).toEqual([]), { timeout: 20_000 })
+    await new Promise((r) => setTimeout(r, 100))
+    return useBlueprints.getState().toys.length
+  }
+  const O2: Cell = [O[0] + 1, O[1] + 1, O[2] + 1]
+  async function built(t: Boot, recipe: 'quarry' | 'flare'): Promise<Cell[]> {
+    const { QUARRY_CHARGE_RECIPE } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format'), { flareRecipeOf } = await import('../../lib/flare/flareRecipe')
+    const R = recipe === 'quarry' ? QUARRY_CHARGE_RECIPE : flareRecipeOf(1)!, cells: Cell[] = []
+    roomFor(t)
+    for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
+      const id = R.cells[cellIndex(R.size, x, y, z)], c: Cell = [O2[0] - 1 + x, O2[1] - 1 + y, O2[2] - 1 + z]
+      if (!id) continue
+      t.T().carry(id, 1)
+      expect(t.place(c, id), `${t.T().message}`).toBe(true)
+      cells.push(c)
+    }
+    await t.settle()
+    return cells
+  }
+  const put = Store.prototype.put, del = Store.prototype.delete
+  /** Storage gone for one kind of write, as for a page that does not get that far. */
+  const never = (what: 'put' | 'delete', which: (store: string, key: string) => boolean): void => {
+    vi.spyOn(Store.prototype, what).mockImplementation(function (this: IDBObjectStore, ...a: unknown[]) {
+      const key = what === 'delete' ? String(a[0]) : String((a[0] as { key?: string; rowKey?: string }).key ?? (a[0] as { rowKey?: string }).rowKey)
+      if (which(this.name, key)) throw new DOMException('gone', 'UnknownError')
+      return ((what === 'put' ? put : del) as (...x: unknown[]) => unknown).apply(this, a)
+    } as never)
+  }
+  const points = [
+    ['before its blocks go', () => never('put', (s) => s === 'ops'), true],
+    ['before the prize is stored', () => never('put', (s) => s === 'toys'), false],
+    ['before the note is cleared', () => never('delete', (_, k) => k.includes('|smash|')), false],
+    ['after all of it', () => {}, false],
+  ] as const
+  for (const recipe of ['quarry', 'flare'] as const) it.each(points)(`${recipe}: %s`, async (_, at, stands) => {
+    const disk = newDisk(), t = await tab(disk)
+    t.T().gainCompiler()
+    for (const tier of [1, 2, 3] as const) { t.T().gainSalvage(tier, `s${tier}`); t.T().fitSalvage('compiler') }
+    const cells = await built(t, recipe), ids = cells.map((c) => t.at(c))
+    at()
+    await t.smash.strike(cells[0], false)
+    await new Promise((r) => setTimeout(r, 300))
+    open.splice(0)
+    ;(t.session as { db: unknown }).db = null
+    vi.restoreAllMocks()
+    const again = await tab(disk)
+    expect(cells.map((c) => again.at(c))).toEqual(stands ? ids : ids.map(() => 0))
+    expect(await prizes(again)).toBe(stands ? 0 : 1)
+    if (stands) return
+    // None of its blocks wait to come back beside it.
+    const { openTerrainDb } = await import('../../lib/terrain/terrainDb'), db = await openTerrainDb()
+    const kept = await new Promise<IDBValidKey[]>((r) => { const q = db.transaction('meta').objectStore('meta').getAllKeys(); q.onsuccess = () => r(q.result) })
+    db.close()
+    expect(kept.filter((k) => /\|(returns|drops?)\|/.test(String(k)))).toEqual([])
+    // Taken, it is given once, however often the app opens after it.
+    const { useBlueprints } = await import('../useBlueprints')
+    expect(await again.smash.takeToy(useBlueprints.getState().toys[0].rowKey)).toBe(true)
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(await prizes(await reload(disk))).toBe(0)
+  }, 120_000)
+
+  it('two tabs open together after it', async () => {
+    const disk = newDisk(), t = await tab(disk), cells = await built(t, 'quarry')
+    never('put', (s) => s === 'toys')
+    await t.smash.strike(cells[0], false)
+    open.splice(0)
+    ;(t.session as { db: unknown }).db = null
+    vi.restoreAllMocks()
+    const one = await tab(disk), b1 = (await import('../useBlueprints')).useBlueprints
+    const two = await tab(disk), b2 = (await import('../useBlueprints')).useBlueprints
+    await Promise.all([b1.getState().load(one.session.owner), b2.getState().load(two.session.owner)])
+    one.smash.startSmashes(); two.smash.startSmashes()
+    await vi.waitFor(() => expect(b1.getState().toys.length + b2.getState().toys.length).toBeGreaterThan(0), { timeout: 20_000 })
+    await new Promise((r) => setTimeout(r, 500))
+    const keys = new Set([...b1.getState().toys, ...b2.getState().toys].map((x) => x.rowKey))
+    expect(keys.size).toBe(1)
+    const [key] = keys
+    const took = await Promise.all([one.smash.takeToy(key), two.smash.takeToy(key)])
+    expect(took.filter(Boolean).length).toBeLessThanOrEqual(1)
+    await new Promise((r) => setTimeout(r, 1500))
+    const bags = [one, two].map((x) => x.T().inventory.charges ?? 0)
+    expect(Math.max(...bags)).toBeLessThanOrEqual(7)
+    const last = await reload(disk)
+    expect([await prizes(last), last.T().inventory.charges]).toEqual([0, 7])
+  }, 120_000)
+})
+
+it('both tabs strike one build that makes nothing', async () => {
+  const disk = newDisk(), one = await tab(disk)
+  roomFor(one)
+  one.T().carry(64, 2)
+  for (const c of [O, [O[0] + 1, O[1], O[2]]] as Cell[]) expect(one.place(c, 64), `${one.T().message}`).toBe(true)
+  await one.settle()
+  const other = await tab(disk)
+  const go = await slowStorage(disk)
+  const struck = [one.smash.strike(O, false), other.smash.strike(O, false)]
+  await go()
+  await Promise.all(struck)
+  expect([one, other].map((t) => t.T().message === t.smash.OTHER_TAB_LINE).sort(), JSON.stringify([one, other].map((t) => t.T().message))).toEqual([false, true])
+}, 120_000)
+
+describe('one tab, whatever its storage does', () => {
+  /** Writes that fail as on a full disk: the next `n` of these stores. Returns what ends it. */
+  function full(stores: readonly string[], n = Infinity): () => void {
+    let left = n
+    const put = Store.prototype.put
+    const spy = vi.spyOn(Store.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (stores.includes(this.name) && left-- > 0) throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this as never, a as never)
+    } as never)
+    return () => spy.mockRestore()
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+  /** Placed, mined back, placed again, mined by a charge and smashed: all of it on what is on screen. */
+  function plays(t: Tab): Array<readonly number[]> {
+    const cells: Cell[] = [A, B]
+    expect(t.place(A, 64)).toBe(true)
+    expect([t.at(A), t.held(64)]).toEqual([64, 2])
+    expect(t.mine(A)).toBe(true)
+    expect([t.at(A), t.held(64)]).toEqual([0, 3])
+    expect([t.place(A, 64), t.place(B, 64), t.place(C, 64)]).toEqual([true, true, true])
+    expect(t.T().blast([C]).map((x) => x.carry)).toEqual([64])
+    expect(t.T().clear(cells)).toBe(null)
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    return cells
+  }
+
+  it('it takes nothing', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops', 'layers', 'meta', 'surveyed'])
+    const cells = plays(t)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    t.T().carry(64, 2)
+    expect(t.place(D, 64)).toBe(true)
+    end()
+    expect(t.place(A, 64)).toBe(true)
+    await t.settle()
+    const again = await reload(disk)
+    expect([[A, B, C, D].map((c) => again.at(c)), again.held(64)]).toEqual([[64, 0, 0, 64], 0])
+  }, 120_000)
+
+  it.each([1, 2, 3, 4, 5])('write %i of them fails, the others do not', async (n) => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    let i = 0
+    const put = Store.prototype.put
+    vi.spyOn(Store.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'ops' && ++i === n) throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this as never, a as never)
+    } as never)
+    const cells = plays(t)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    await t.settle()
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    const again = await reload(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[0, 0, 0], 0])
+  }, 120_000)
+
+  /** The page gone with nothing closed, and the app opened again. */
+  const gone = (disk: Disk): Promise<Tab> => { open.splice(0); return tab(disk) }
+  it.each([['once', 1, 0], ['once, and more follows', 1, 2], ['for a while', 40, 0], ['for a while, and more follows', 40, 2]] as const)('it fails %s, then the page is gone', async (_, n, more) => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops'], n)
+    expect(t.place(A, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 100))
+    for (const c of [B, C].slice(0, more)) expect(t.place(c, 64)).toBe(true)
+    setTimeout(end, 1200)
+    await t.settle()
+    await new Promise((r) => setTimeout(r, 1500))
+    const again = await gone(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[64, more ? 64 : 0, more ? 64 : 0], 2 - more])
+  }, 120_000)
+
+  it('it fails for long, works again, and the page goes', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops'])
+    expect(t.place(A, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 4500))
+    end()
+    h.fire('pagehide')
+    await new Promise((r) => setTimeout(r, 200))
+    const again = await gone(disk)
+    expect([again.at(A), again.held(64)]).toEqual([64, 2])
+  }, 120_000)
+
+  it('it fails once, and a group is struck right after', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); expect([t.place(A, 64), t.place(B, 64)]).toEqual([true, true]); await t.settle()
+    full(['ops'], 1)
+    expect(t.place(D, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 60))
+    const cells: Cell[] = [A, B]
+    expect(t.T().clear(cells)).toBe(null)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    // Known to be this tab's by then: it is stored.
+    const again = await gone(disk)
+    expect([A, B, D].map((c) => again.at(c))).toEqual([0, 0, 64])
+  }, 120_000)
+
+  it('it is slow', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const go = await slowStorage(disk)
+    const cells = plays(t)
+    await new Promise((r) => setTimeout(r, 300))
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    await go()
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    await t.settle()
+    const again = await reload(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[0, 0, 0], 0])
+  }, 120_000)
+
+  it('there is none', async () => {
+    const t = await tab(newDisk(), false)
+    for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c)
+    t.T().carry(64, 3 - t.held(64))
+    expect(t.terrain.alreadyTaken(plays(t))).toBeNull()
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+  }, 120_000)
+})

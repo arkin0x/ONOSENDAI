@@ -53,7 +53,7 @@
  * a screen reader announces them (a region mounted with its words already in it is not announced).
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FocusEvent as ReactFocusEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { KEEPS_LOOK, modalUp, useEscape, useModalUp } from '../hooks/useEscape'
@@ -62,7 +62,7 @@ import { sfx } from '../lib/sfx'
 import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView, firstStep } from '../lib/blueprint/unlockReveal'
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
-import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, inOneNotice, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, noteUnlockOnScreen, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
+import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, inOneNotice, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, noteUnlockHeld, noteUnlockOnScreen, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
 import { recordTitle } from '../lib/blueprint/format'
 import { toolRank } from '../lib/blueprint/gameCard'
 import { useDemo } from '../store/useDemo'
@@ -346,6 +346,9 @@ export function resetUnlockAnnounced(): void {
   announced.clear()
 }
 
+/** How long after a finger lifts its tap's click may still come (ms): the card under it stays until then. */
+export const TAP_DONE_MS = 450
+
 function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUnlock; card: BlueprintCard; views: CardViews; names: readonly string[]; size: number }): JSX.Element {
   const reduced = useReducedMotion()
   // Decided once, as it comes on screen: its moment plays only if it has not, and never under reduced motion.
@@ -359,6 +362,30 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
     const shown = noteUnlockChipShown()
     return () => { drawnChips -= 1; shown() }
   }, [])
+  // In somebody's hands (a finger or the pointer on it, the focus in it), nothing takes its place: a ship's card raised
+  // meanwhile waits until they let go (store/blueprintUnlock.ts orderQueue). The pointer and the focus are held apart,
+  // so a mouse leaving does not let go of a chip the focus is still in. A finger lifted has not let go yet: its tap's
+  // click comes after, and must land on the card the finger went down on, so it is let go TAP_DONE_MS later.
+  const hand = useRef({ pointer: false, focus: false, timer: undefined as ReturnType<typeof setTimeout> | undefined, downHere: false })
+  const tell = (): void => noteUnlockHeld(hand.current.pointer || hand.current.focus)
+  useEffect(() => () => { clearTimeout(hand.current.timer); noteUnlockHeld(false) }, [])
+  const letGoLater = (): void => {
+    clearTimeout(hand.current.timer)
+    hand.current.timer = setTimeout(() => { hand.current.pointer = false; tell() }, TAP_DONE_MS)
+  }
+  const hands = {
+    onPointerEnter: (e: ReactPointerEvent) => { if (e.pointerType === 'mouse') { hand.current.pointer = true; tell() } },
+    onPointerDown: () => { clearTimeout(hand.current.timer); hand.current.pointer = true; hand.current.downHere = true; tell() },
+    onPointerLeave: (e: ReactPointerEvent) => { if (e.pointerType === 'mouse') { hand.current.pointer = false; tell() } else if (hand.current.pointer) letGoLater() },
+    onPointerCancel: (e: ReactPointerEvent) => { if (e.pointerType !== 'mouse') letGoLater() },
+    // A mouse is still over it until it leaves.
+    onPointerUp: (e: ReactPointerEvent) => { if (e.pointerType !== 'mouse') letGoLater() },
+    onFocus: () => { hand.current.focus = true; tell() },
+    onBlur: (e: ReactFocusEvent) => { const to = e.relatedTarget as Node | null; if (!to || !e.currentTarget.contains(to)) { hand.current.focus = false; tell() } },
+  }
+  // A tap or a click acts only on the card it began on: one that began on another card (which this one has since
+  // replaced) does nothing here. A key's press (no pointer, detail 0) always acts.
+  const mine = (e?: { detail?: number }): boolean => !e || !e.detail || hand.current.downHere
   // Esc puts it away, with every one waiting that was raised with it, and opens nothing; the mouse keeps looking with it up.
   useEscape('chip', true, () => dismissBlueprintBatch(unlock.rowKey), KEEPS_LOOK)
 
@@ -396,9 +423,9 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
   // Live: the keycap comes and goes with the key (the tour, /demo, the newcomer view).
   const keyed = useCustomModesApply()
   return (
-    <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
+    <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} {...hands} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
       <div className="bp-unlock__plate chamfered">
-        <button type="button" className="bp-unlock__open" onClick={() => openBlueprintUnlock(unlock.rowKey, many)} aria-label={many ? `${names.length} new blueprints, ${names.join(', ')}: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
+        <button type="button" className="bp-unlock__open" onClick={(e) => { if (mine(e)) openBlueprintUnlock(unlock.rowKey, many) }} aria-label={many ? `${names.length} new blueprints, ${names.join(', ')}: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
           <span className="bp-unlock__thumb">
             {/* Those under the first, dealt out from behind it as it comes: two edges stand for any number. */}
             {many && <span className="bp-unlock__under chamfered" aria-hidden="true" />}
@@ -421,7 +448,7 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
             </span>
           </span>
         </button>
-        <button type="button" className="bp-unlock__close" onClick={() => (many ? dismissBlueprintBatch : dismissBlueprintUnlock)(unlock.rowKey)} aria-label={many ? `Dismiss ${names.length} new blueprints` : `Dismiss ${name}`}>✕</button>
+        <button type="button" className="bp-unlock__close" onClick={(e) => { if (mine(e)) (many ? dismissBlueprintBatch : dismissBlueprintUnlock)(unlock.rowKey) }} aria-label={many ? `Dismiss ${names.length} new blueprints` : `Dismiss ${name}`}>✕</button>
         <span className="bp-unlock__sheen" aria-hidden="true" />
       </div>
     </div>

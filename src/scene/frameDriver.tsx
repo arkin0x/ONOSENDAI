@@ -26,6 +26,7 @@ import { advance, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { FrameGate, IDLE_FRAME_MS, TOUCH_IDLE_FRAME_MS, WAKE_EVENTS, sceneStamp } from '../lib/frameGate'
 import { FramePacer } from '../lib/framePacer'
+import { farFallBack } from '../terrain/farTerrain'
 import { broadcastFrameCap, isBroadcast } from '../lib/tv/broadcast'
 import { useBuilder } from '../store/useBuilder'
 import { useCeremony } from '../store/useCeremony'
@@ -149,6 +150,9 @@ export function FrameDriver(): null {
         // Softened, it never steps itself up past the soft ratio: those frames were not drawn at the higher one.
         if (busy || gate.awake(t)) ratio = governor.frame(t, stalls ?? undefined, soft.on ? SOFT_DPR : Infinity)
         else governor.reset()
+        // Still slow at the lowest ratio: Far terrain, and the nebulas' further levels with it, step back by themselves
+        // (owner, 2026-12-22: "if frames get slower on a weak phone, it must fall back by itself").
+        if (governor.spent && farFallBack()) governor.eased()
         if (ratio !== null) rememberGovernorDpr(ratio)
         // The terrain's group (scene/TerrainLayer.tsx), found once and kept while it stays in the scene.
         if (!terrain?.parent && t - terrainLooked >= TERRAIN_LOOK_MS) {

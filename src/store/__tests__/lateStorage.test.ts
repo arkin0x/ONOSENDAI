@@ -7,6 +7,8 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SAILFIN } from '../../lib/ships/shipDef'
+import { shipsHeld } from '../../lib/terrain/terrainDb'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
 /** The app gives up on storage after this long here, not 8 s. */
@@ -417,6 +419,20 @@ describe('storage opens late', () => {
     expect([kept, app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual([true, 'stored', bag])
     app = await boot(one)
     expect([app.sync.prizeNoted(app.me, 'toy'), bagOf(app)]).toEqual(['stored', bag])
+  })
+
+  it('two ships built meanwhile are two, and stay', async () => {
+    await firstVisit()
+    const door = gate(one)
+    let app = await boot(one, door)
+    for (const toy of ['toy 1', 'toy 2']) app.sync.givingPrize(toy, () => app.T().gainShip(SAILFIN, toy))
+    const ships = (): number => shipsHeld(app.T().inventory, SAILFIN.id)
+    expect(ships()).toBe(2)
+    door.open()
+    await app.stored()
+    expect(ships()).toBe(2)
+    app = await boot(one)
+    expect([ships(), app.T().inventory.hotbar.includes(SAILFIN.itemId)]).toEqual([2, true])
   })
 })
 

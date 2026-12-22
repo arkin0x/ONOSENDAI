@@ -96,5 +96,16 @@ export function edgeNearOf(r: number): number {
 
 /** The band for the ring now: [near, far], blocks from you. */
 export function fieldEdge(): readonly [number, number] {
+  return aheadEdge ?? edge
+}
+
+/** The band while the field leans ahead (terrain/ahead.ts): past every chunk drawn in full, so none is cut by distance; each comes and goes whole, over time. */
+let aheadEdge: readonly [number, number] | null = null
+export function setAheadEdge(far: number | null): void {
+  aheadEdge = far === null ? null : [far - EDGE_BAND, far]
+}
+
+/** The ring's own band, whichever is in use: where the far terrain's look is measured from. */
+export function ringEdge(): readonly [number, number] {
   return edge
 }

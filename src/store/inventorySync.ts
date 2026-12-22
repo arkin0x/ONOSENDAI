@@ -93,6 +93,7 @@ import {
 } from '../lib/inventoryRecord'
 import { emptyInventory, type Inventory, type OwnEntry } from '../lib/terrain/terrainDb'
 import { salvageAdds, salvageOf, type SalvagedAt } from '../lib/salvage/salvage'
+import { shipNamesOf } from '../lib/ships/count'
 import { isMade } from '../lib/terrain/blocks'
 import type { PublishResult } from '../lib/relay'
 
@@ -374,7 +375,7 @@ export function flushInventorySoon(): void {
 
 /** Only missiles spent (a barrage's): a change that may wait for its batch. */
 const onlyMissileSpend = (d: InventoryDelta): boolean =>
-  !d.compiler && !d.pod && !d.salvage && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
+  !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !d.shipNames && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
 
 /** Every store asked for so far has landed (tests, and before a write). */
 export async function inventorySettled(me?: string): Promise<void> {
@@ -433,7 +434,7 @@ function tellMerged(me: string): void {
 }
 
 /** Whether a change gained something crafted: kept at once and sent sooner than a block mined. */
-const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.salvage || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
+const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.tools?.length || !!delta.salvage || !!delta.shipNames || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number, prize?: string | null): InventoryLocal {
@@ -585,7 +586,7 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   if (own && (!l0.migrated || own.d === l0.device)) {
     // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
     const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
-    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}) } }
+    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...shipNamesOf(kept.shipNames), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}) } }
     // The prizes it was given come back with what they gave.
     const noted = (l: InventoryLocal): { given?: string[] } => (own.given?.length ? { given: withGiven(own.given, l.given ?? []) } : {})
     void change(owner, (l) => {
@@ -608,6 +609,67 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   const l = localFor(owner, D)
   if (!l.migrated) return kept
   return withOwn(l, drives(l) ? inventoryFrom(kept, l.rec) : kept)
+}
+
+/** Whether this device's record speaks for the bag: what decideInventory needs. */
+export function inventoryDrives(me: string): boolean {
+  return isPubkey(me) && drives(localFor(me))
+}
+
+const nothing = (d: InventoryDelta | null): d is null => d === null || emptyDelta(d)
+
+/**
+ * A change to this device's entry that is not a change of the bag (a ship's fuel, store/shipFuel.ts): `make` says what,
+ * from the record it lands on. Shown at once and stored in one step, as any change is. `quiet`: kept here, and written
+ * to the relay only with a later change (a long flight's burn). Not quiet, the relay is due a write even if `make` has
+ * nothing more to add (what was quiet goes with it), and TERRAIN's row keeps this device's entry as it stands.
+ */
+export function applyInventory(me: string, make: (r: InventoryRecord) => InventoryDelta | null, quiet = false): Promise<void> {
+  const D = deps
+  if (!isPubkey(me)) return Promise.resolve()
+  const nowS = Math.floor(D.now() / 1000)
+  const done = change(me, (l) => {
+    const d = make(l.rec)
+    const next = nothing(d) ? l : recordInto(l, d, nowS)
+    return quiet ? { ...next, real: l.real } : next === l ? { ...l, real: l.real + 1 } : next
+  }, D)
+  if (quiet) return done
+  if (useInventorySync.getState().enabled && me === D.self()) schedule()
+  return done.then(() => tellMerged(me))
+}
+
+/**
+ * A change that must happen once and only if it still can (one Glowcore for one tank of fuel): `make` is asked once, inside
+ * the store's own step, with the record as stored at that moment and never this tab's copy, so another tab that did it
+ * first is seen. Null from `make` changes nothing. Answers what was done, null when nothing was: also when the store
+ * failed, or this device's record does not speak for the bag yet (`drives`). Nothing shows before it is stored.
+ */
+export async function decideInventory(me: string, make: (r: InventoryRecord) => InventoryDelta | null): Promise<InventoryDelta | null> {
+  const D = deps
+  if (!isPubkey(me)) return null
+  // What this tab still has to store goes first.
+  await change(me, (l) => l, D)
+  let did: InventoryDelta | null = null
+  const run = async (): Promise<void> => {
+    await D.update(recordKey(me), (raw) => {
+      did = null
+      const l = parse(raw)
+      if (!l || !drives(l)) return raw
+      const d = make(l.rec)
+      if (nothing(d)) return raw
+      did = d
+      return JSON.stringify(recordInto(l, d, Math.floor(D.now() / 1000)))
+    })
+    view.delete(me)
+    flip()
+  }
+  const p = (chains.get(me) ?? Promise.resolve()).then(run, run)
+  chains.set(me, p.catch(() => undefined))
+  try { await p } catch { return null }
+  if (did === null) return null
+  if (useInventorySync.getState().enabled && me === D.self()) schedule()
+  tellMerged(me)
+  return did
 }
 
 /** The inventory with the record's totals, for a field already loaded; unchanged before this device migrated (or while a restore waits on the relay). */

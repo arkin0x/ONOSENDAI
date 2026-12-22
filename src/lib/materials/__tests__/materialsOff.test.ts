@@ -78,6 +78,18 @@ describe('materials off', () => {
     const deps: SmashDeps = { known: async () => [], relay: async () => [], remember: () => {}, me: () => 'a'.repeat(64), follows: () => new Set(), muted: () => new Set(), lockHeights: () => [], regionKey: () => null }
     expect(gameGifts()).toEqual([...GAME_GIFTS, ...SALVAGE_GIFTS])
     expect(gameBuilds()).toBe(GAME_BUILDS)
+    // A ship built of the materials: out or not, its blueprint and its build are on no list while the materials are off.
+    // One somebody already has is still theirs, on the bar.
+    const { setShipReleasedForTest, shipOpen } = await import('../../ships/released'), { SAILFIN } = await import('../../ships/shipDef'), { ownsShip, tidyInventory } = await import('../../terrain/terrainDb')
+    for (const out of [false, true]) {
+      setShipReleasedForTest('sailfin', out)
+      expect(shipOpen('sailfin')).toBe(out)
+      expect(gameGifts(), `out ${out}`).toEqual([...GAME_GIFTS, ...SALVAGE_GIFTS])
+      expect(gameBuilds(), `out ${out}`).toBe(GAME_BUILDS)
+    }
+    const kept = tidyInventory({ counts: {}, hotbar: [SAILFIN.itemId, 0, 0, 0, 0, 0, 0, 0, 0], slot: 0, ships: { sailfin: 'made' } })
+    expect([kept.ships, kept.hotbar[0], ownsShip(kept, 'sailfin')]).toEqual([{ sailfin: 'made' }, SAILFIN.itemId, true])
+    setShipReleasedForTest()
     for (const m of MATERIAL_RECIPES) expect(knownName(m.recipe)).toBeNull()
     expect((await compile(MATERIAL_RECIPES[0].recipe, deps)).found).toEqual([])
     const turned = posesOf(MATERIAL_RECIPES[0].recipe).find((p) => p.turned)!, [x, y, z] = turned.blocks[0]

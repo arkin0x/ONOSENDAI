@@ -5,7 +5,7 @@
  *
  * Nothing reaches a relay: every request that is not local is refused, every socket is answered here, LOCAL is set
  * before load. Usage: start the dev server, then
- *   node scripts/hud-batch-b-shots.mjs [http://localhost:5317/] [out dir] [after|before] [390x844,1440x900,844x390]
+ *   node scripts/hud-batch-b-shots.mjs [http://localhost:5317/] [out dir] [after|before] [390x844,1440x900,844x390,320x568,360x740]
  * `before` photographs a build without the four. Exits 1 when a check fails.
  */
 import { chromium } from 'playwright'
@@ -21,11 +21,13 @@ const LONG = 'Basilica of the Drowned Choir, north transept clerestory window wi
 const SIZES = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 },
+  { name: '320x568', viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, panelOnly: true },
+  { name: '360x740', viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, panelOnly: true },
   { name: '844x390', viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
 ].filter((s) => !only || only.split(',').includes(s.name))
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {
-  for (const { name, ...opts } of SIZES) {
+  for (const { name, panelOnly, ...opts } of SIZES) {
     const ctx = await browser.newContext({ ...opts, serviceWorkers: 'block' })
     await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
     await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: local'])) }) })
@@ -97,7 +99,6 @@ try {
     }, LONG)
     await wait(1500)
 
-    // 1. The hotbar.
     const named = async (what, sel, key) => {
       const seen = after ? page.waitForFunction(() => document.querySelector('.slotname__text')?.textContent, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => null) : null
       if (key && !opts.hasTouch) await page.keyboard.press(key); else await press(sel)
@@ -111,13 +112,15 @@ try {
         const t = document.querySelector('.slotname__text'); if (!t) return null
         const b = t.getBoundingClientRect(); const bar = document.querySelector('.terrain-hotbar').getBoundingClientRect()
         const vis = (e) => { const s = getComputedStyle(e), q = e.getBoundingClientRect(); return s.visibility !== 'hidden' && s.display !== 'none' && q.width > 0 }
-        const on = [...document.querySelectorAll('button, .walkstick-home, .compass-3d, .hudline__text:not(.hudline__probe):not(.slotname__text)')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return Math.min(q.right, b.right) - Math.max(q.left, b.left) > 0.5 && Math.min(q.bottom, b.bottom) - Math.max(q.top, b.top) > 0.5 }).map((e) => e.getAttribute('aria-label') || e.textContent || e.className)
+        const on = [...document.querySelectorAll('button, .walkstick-home .walkstick__ring, .compass-3d, .hudline__text:not(.hudline__probe):not(.slotname__text)')].filter(vis).filter((e) => { const q = e.getBoundingClientRect(); return Math.min(q.right, b.right) - Math.max(q.left, b.left) > 0.5 && Math.min(q.bottom, b.bottom) - Math.max(q.top, b.top) > 0.5 }).map((e) => e.getAttribute('aria-label') || e.textContent || e.className)
         return { text: t.textContent, seen: getComputedStyle(t.parentElement).visibility, opacity: getComputedStyle(t).opacity, whole: t.scrollWidth <= t.clientWidth + 1 && t.scrollHeight <= t.clientHeight + 1, box: [b.left, b.top, b.right, b.bottom].map(Math.round), bar: [bar.left, bar.top, bar.right, bar.bottom].map(Math.round), gap: Math.round(bar.top - b.bottom), on, taps: getComputedStyle(t.parentElement).pointerEvents }
       })
-      if (after) say(!!r && r.seen === 'visible' && r.whole && r.on.length === 0 && r.taps === 'none' && r.box[0] >= 0 && r.box[2] <= opts.viewport.width, `${name} ${what}: ${JSON.stringify(r)}`)
+      if (after) say(!!r && r.seen === 'visible' && r.whole && r.on.length === 0 && r.taps === 'none' && r.box[0] >= 0 && r.box[2] <= opts.viewport.width && (!/a block/.test(what) || r.gap === 8), `${name} ${what}: ${JSON.stringify(r)}`)
       else say(r === null, `${name} ${what}: no name shown`)
     }
     const off = () => S(async () => { (await import('/src/terrain/SlotName.tsx').catch(() => null))?.hideSlotName() })
+    // 1. The hotbar.
+    if (!panelOnly) {
     await named('MAIN, long shard name', '[data-hotbar-slot="2"]'); await shot('1-main-long-name'); if (after) await off()
     await named('MAIN, a block', '[data-hotbar-slot="1"]', 'Digit2'); await shot('1-main-block')
     if (after) { await off(); await press('[data-hotbar-slot="2"]'); await wait(4000); say(await S(() => !document.querySelector('.slotname')), `${name} MAIN: gone by itself`) }
@@ -125,7 +128,9 @@ try {
     await named('VIEW, long shard name', '[data-hotbar-slot="2"]'); await shot('1-view-long-name'); if (after) await off()
     await S(async () => { (await import('/src/store/viewToggle.ts')).pressView() }); await wait(3000)
 
-    if (name !== '844x390') {
+    }
+
+    if (name !== '844x390' && !panelOnly) {
       // 2. SHARDS in the Bag.
       const left = () => S(async () => { const { source, query, folder } = (await import('/src/terrain/bagOpen.ts')).useBagOpen.getState(); return { source, query, folder: !!folder, field: document.querySelector('.bagshards__search input')?.value, chip: document.querySelector('.folderchips__here')?.textContent, tiles: [...document.querySelectorAll('.bagshard__name')].map((e) => e.textContent) } })
       const good = (l) => l.query === 'lan' && l.field === 'lan' && l.chip === 'christmas-village' && l.tiles.length === 2
@@ -134,6 +139,8 @@ try {
       await S(() => [...document.querySelectorAll('.bagshards__chips .bagshards__chip')].find((b) => b.textContent === 'christmas-village').click()); await wait(500)
       await page.locator('.bagshards__search input').fill('lan'); await wait(500)
       await page.keyboard.press('Escape'); await wait(700)
+      // With the mouse held by the app, the first Escape only lets it go, on every tab of the bag.
+      if (after && !opts.hasTouch && await S(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet)) { await page.keyboard.press('Escape'); await wait(700) }
       say((await S(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().sheet)) === !after, `${name} Esc ${after ? 'closed the bag' : 'cleared the search'}`)
       await shut(); await bag('shards')
       let l = await left(); say(good(l) === after, `${name} closed and reopened: ${JSON.stringify(l)}`); await shot('2-shards-reopened')
@@ -141,7 +148,8 @@ try {
       await page.reload(); await ready(); await bag('shards'); await wait(2500)
       l = await left(); say(good(l) === after, `${name} after a reload: ${JSON.stringify(l)}`); await shot('2-shards-reloaded')
       await shut()
-
+    }
+    if (name !== '844x390') {
       // 3. The VIEW panel, over a few blocks filed here.
       await S(async () => {
         const st = await import('/src/lib/hyperspace/station.ts'), { getStopIndex } = await import('/src/store/useHyperspace.ts')
@@ -155,11 +163,13 @@ try {
         await wait(2500); await line(state)
         await S(async () => { window.__store.setState((s) => ({ cloud: { ...s.cloud, limits: { max_hop_height: 30, max_sidestep_height: 31, hop_min_msats: 1000, deposit_min_msats: 1, deposit_max_msats: 2, invoice_ttl_seconds: 1, hop_proof_version: 2 } } })); (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(true) })
         await wait(1500)
-        // The line's own sync has no relay here and puts its state back: set it until the panel says it.
-        for (let i = 0; after && i < 12; i++) { const t = await S(() => document.querySelector('.stationline')?.textContent ?? ''); if (state === 'syncing' ? /44%/.test(t) : what === 'too-far' ? /TOO FAR/.test(t) : /IN REACH/.test(t)) break; await line(state); await wait(900) }
         await S(() => { const s = document.querySelector('[data-panel-id="viewat"]'); if (s?.classList.contains('slot--collapsed')) s.querySelector('h2')?.click(); s?.scrollIntoView({ block: 'start' }) }); await wait(700)
-        const r = await S(() => { const e = document.querySelector('.stationline'); if (!e) return null; const w = e.querySelector('.stationline__words'), t = e.querySelector('.stationline__trip'), b = e.getBoundingClientRect(), wb = w.getBoundingClientRect(), tb = t?.getBoundingClientRect(); return { text: w.textContent, trip: t?.textContent, h: b.height, fits: (tb ? tb.right : wb.right) <= b.right + 0.5 && (!tb || wb.right <= tb.left), room: tb ? Math.round(tb.left - wb.right) : null, font: getComputedStyle(w).fontSize, disabled: e.disabled } })
-        if (after) say(!!r && r.h === 28 && r.fits && (state === 'syncing' ? /syncing/.test(r.text) : r.trip === (what === 'too-far' ? 'TOO FAR' : 'IN REACH')), `${name} VIEW panel ${what}: ${JSON.stringify(r)}`)
+        const read = () => { const e = document.querySelector('.stationline'); if (!e) return null; const w = e.querySelector('.stationline__words'), t = e.querySelector('.stationline__trip'), b = e.getBoundingClientRect(), wb = w.getBoundingClientRect(), tb = t?.getBoundingClientRect(); return { text: w.textContent, trip: t?.textContent, h: b.height, fits: (tb ? tb.right : wb.right) <= b.right + 0.5 && (!tb || wb.right <= tb.left), room: tb ? Math.round(tb.left - wb.right) : null, font: getComputedStyle(w).fontSize, disabled: e.disabled } }
+        // The line's own sync has no relay here and puts its state back: set it until the panel says it.
+        const right = (r) => !!r && (state === 'syncing' ? /44%/.test(r.text) : r.trip === (what === 'too-far' ? 'TOO FAR' : 'IN REACH'))
+        let r = await S(read)
+        for (let i = 0; after && i < 12 && !right(r); i++) { await line(state); await wait(400); r = await S(read) }
+        if (after) say(!!r && r.h === 28 && r.fits && right(r), `${name} VIEW panel ${what}: ${JSON.stringify(r)}`)
         await shot(`3-view-${what}`)
       }
       await panel(0, 'in-reach', 'ready'); await panel('1180591620717411303424', 'too-far', 'ready'); await panel(0, 'syncing', 'syncing')
@@ -172,6 +182,7 @@ try {
       await S(async () => { (await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false); window.__store.getState().clearFocus(); (await import('/src/store/padMode.ts')).enterTerrainMode() }); await wait(3500)
 
       // 4. A saved chunk's card.
+      if (!panelOnly) {
       await S(async () => {
         const { chunkKey } = await import('/src/lib/terrain/coords.ts'); const p = window.__place
         const key = window.__chunk = chunkKey({ x: (p.x >> 5n) << 5n, y: (p.y >> 5n) << 5n, z: (p.z >> 5n) << 5n, plane: 0 })
@@ -187,6 +198,7 @@ try {
         const r = await S(() => ({ saved: !!document.querySelector('.saved-modal'), scrub: window.__hyper.store.getState().scrubHeight, body: document.querySelector('.linescrub .explorer__body')?.innerText ?? null }))
         say(!r.saved && r.scrub === 812345 && !!r.body?.includes('BLOCK 812345'), `${name} the chip is open on it: ${JSON.stringify(r)}`)
         await shot('4-chip-open')
+      }
       }
     }
     await ctx.close()

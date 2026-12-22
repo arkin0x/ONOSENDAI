@@ -167,6 +167,8 @@ try {
       await page.waitForTimeout(6000)
       const card = page.getByRole('button', { name: /close|dismiss/i }).first()
       if (await card.isVisible().catch(() => false)) { await press(card); await page.waitForTimeout(800) }
+      // A button under the mouse stands a little larger: off them all.
+      if (!opts.hasTouch) { await page.mouse.move(720, 640); await page.waitForTimeout(600) }
       const start = await now()
       const before = await read()
       await shot(`${mode}-1-before`)

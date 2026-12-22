@@ -408,17 +408,19 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   const watched = (): Array<[string, Mesh]> => terrainSession!.world.slots.flatMap((sl): Array<[string, Mesh]> => { const m = r!.state().scene.getObjectByName(`terrain-chunk-${sl.key}`) as Mesh | undefined; return sl.blocks && m ? [[sl.key, m]] : [] })
   const real = (m: Mesh): number => (m.visible ? (m.material as ShaderMaterial[])[0].uniforms.appear.value as number : 0)
   const turn = async (walking: boolean): Promise<void> => {
-    least.clear()
+    least.clear(); const trail = new Map<string, string[]>()
     // Those drawn, in real blocks, and with a copy to stand in for them.
     const on = watched().filter(([, m]) => real(m) === 1)
     expect(on.length).toBeGreaterThan(8)
     useCyberspace.setState({ walking })
     for (const t = Date.now(); Date.now() - t < 1800;) {
       await r!.frame()
+      for (const [key, m] of on) { const l = trail.get(key) ?? []; trail.set(key, l); l.push(`${Date.now() - t}:${m.parent ? '' : 'x'}${real(m).toFixed(2)}/${copyThere(m).toFixed(2)}`) }
       for (const [key, m] of on) if (m.parent && farLods.get(key)?.lod) least.set(key, Math.min(least.get(key) ?? 1, real(m) < 1 ? real(m) + (1 - real(m)) * copyThere(m) : 1))
       await settle(20)
     }
     for (const [, m] of on) if (!m.visible) gone++; else came++
+    { const bad = [...least].filter(([, v]) => v < 0.6).map(([k]) => k).slice(0, 4); for (const k of bad) console.log('HOLE', walking, k, terrainSession!.world.slotByKey(k)?.off.join(','), JSON.stringify(farLods.get(k)?.lod ? 'lod' : 'none'), (trail.get(k) ?? []).slice(0, 60).join(' ')) ; console.log('HOLE all', walking, on.length, [...least].map(([k, v]) => terrainSession!.world.slotByKey(k)?.off.join(',') + ':' + v.toFixed(2)).join(' ')) }
     await rest(300)
   }
   await turn(true)

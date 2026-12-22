@@ -3,13 +3,14 @@
  * its genome with no file to fetch, as every CODEX picture is (hud/CodexArt.tsx).
  *
  * A sprite is its lights (DECK-0011 §3.5, §6): as many points as it has, 1 to 21, in its own colour (hud/spriteLook.ts
- * spriteCss, the scene's), spread wider the larger its class, each where its genome puts it, so the same sprite is the
- * same picture everywhere. A watched one carries the binoculars in the frame's corner, where a pinned entry carries its pin.
+ * spriteCss, the scene's), a resident's spread wider the larger its class and a traveller's all alike (its class is its
+ * speed, never its size), each where its genome puts it, so the same sprite is the
+ * same picture everywhere. One that is gone (lib/sprites/gone.ts) is its lights gone dim, with the word across the foot of the frame. A watched one carries the binoculars in the frame's corner, where a pinned entry carries its pin.
  */
 
 import type { CSSProperties } from 'react'
 import { Binoculars } from 'lucide-react'
-import { CLASS_MAX, CLASS_MIN } from '../lib/sprites/constants'
+import type { GoneSprite } from '../lib/sprites/gone'
 import type { Sprite } from '../lib/sprites/resident'
 import { Chamfer } from './ui/Chamfer'
 import { spriteCss } from './spriteLook'
@@ -20,12 +21,18 @@ const MID = BOX / 2
 /** The golden angle: each light a turn of it on from the last, so any number of them fills the disc evenly. */
 const GOLDEN = Math.PI * (3 - Math.sqrt(5))
 
-/** How far the lights spread from the middle, by class: a homebody's are close, a legend's fill the frame. */
-export const artSpread = (n: number): number => 7 + (13 * (Math.min(CLASS_MAX, Math.max(CLASS_MIN, n)) - CLASS_MIN)) / (CLASS_MAX - CLASS_MIN)
+/** Every traveller's spread: one size, whatever its class. */
+export const TRAVELLER_SPREAD = 15
+/**
+ * How far the lights spread from the middle: a homebody's are close. The first draft's classes ran to 15 and grew with
+ * it, and a sprite that is gone keeps the picture it had.
+ */
+export const artSpread = (s: Pick<Sprite | GoneSprite, 'kind' | 'n'>): number =>
+  s.kind === 'traveller' ? TRAVELLER_SPREAD : 7 + (13 * (Math.min(15, Math.max(3, s.n)) - 3)) / 12
 
 /** Where a sprite's lights sit in the picture: x, y and how large, from its genome alone. */
-export function artLights(s: Pick<Sprite, 'n' | 'lights' | 'digest' | 'boidSeed'>): Array<{ x: number; y: number; r: number }> {
-  const spread = artSpread(s.n)
+export function artLights(s: Pick<Sprite | GoneSprite, 'kind' | 'n' | 'lights' | 'digest' | 'boidSeed'>): Array<{ x: number; y: number; r: number }> {
+  const spread = artSpread(s)
   const turn = ((s.boidSeed[0] << 8) | s.boidSeed[1]) / 65536 * Math.PI * 2
   const out: Array<{ x: number; y: number; r: number }> = []
   for (let i = 0; i < s.lights; i++) {
@@ -37,11 +44,11 @@ export function artLights(s: Pick<Sprite, 'n' | 'lights' | 'digest' | 'boidSeed'
   return out
 }
 
-export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite; watched?: boolean }): JSX.Element {
+export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite | GoneSprite; watched?: boolean }): JSX.Element {
   const colour = spriteCss(s.side, s.hardness, s.hue)
   return (
     <Chamfer className={`codex-frame is-found${watched ? ' is-pinned' : ''}`}>
-      <span className="codex-art codex-art--sprite" style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
+      <span className={`codex-art codex-art--sprite${s.kind === 'gone' ? ' is-gone' : ''}`} style={{ '--sprite': colour } as CSSProperties} data-colour={colour}>
         <svg viewBox={`0 0 ${BOX} ${BOX}`} width="58" height="58" aria-hidden>
           {artLights(s).map((l, i) => (
             <g key={i}>
@@ -51,6 +58,7 @@ export function SpriteArt({ sprite: s, watched = false }: { sprite: Sprite; watc
           ))}
         </svg>
       </span>
+      {s.kind === 'gone' && <span className="codex-frame__gone">GONE</span>}
       {watched && <span className="codex-frame__pin"><Binoculars size={11} strokeWidth={2.5} aria-hidden /></span>}
     </Chamfer>
   )

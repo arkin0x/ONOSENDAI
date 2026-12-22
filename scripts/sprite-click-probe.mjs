@@ -198,8 +198,17 @@ try {
         await page.evaluate(([a, c]) => window.__probe.put(c.ahead ?? (c.speed ? 16 : 14), a[0] - innerWidth / 2, a[1] - innerHeight / 2, 0, c.middle ? 13 : 1, c.rho ?? 1), [aim, c])
         await rest()
         let at = aim
-        const L = await page.evaluate(() => window.__probe.lights())
+        let L = await page.evaluate(() => window.__probe.lights())
+        // The view still turning as it was put there (a mode just entered) leaves it off the screen, where no click lands: put there again.
+        for (let i = 0; i < 6 && L.length && !(L[0][0] > 0 && L[0][0] < page.viewportSize().width && L[0][1] > 0 && L[0][1] < page.viewportSize().height); i++) {
+          log(m, 'off the screen, put there again')
+          await page.evaluate(([a, c]) => window.__probe.put(c.ahead ?? (c.speed ? 16 : 14), a[0] - innerWidth / 2, a[1] - innerHeight / 2, 0, c.middle ? 13 : 1, c.rho ?? 1), [aim, c]); await rest()
+          L = await page.evaluate(() => window.__probe.lights())
+        }
         if (!L.length) { log(m, 'no light drawn'); continue }
+        // A swarm's lights drift: a press that found one within a press's reach (22 px and up to 18 of its glow) was not between them, and is aimed again.
+        for (let go = 0; go < (c.middle ? 6 : 1); go++) {
+        if (go > 0) { log(m, 'a light drifted near, aimed again', await page.evaluate(() => window.__probe.near)); await clear(); if ((await locked()) !== want) await capture(want); await page.evaluate(([a]) => window.__probe.put(14, a[0] - innerWidth / 2, a[1] - innerHeight / 2, 0, 13, 4), [aim]); await rest() }
         if (c.speed) {
           // It comes from the left at 18 cells a second, and is pressed as it is drawn at the waiting mouse, or at the
           // cross. By the press it has moved on, as it does for a hand (`nearestPx`).
@@ -213,6 +222,8 @@ try {
           await page.evaluate(([x, y, n, rho, ahead]) => window.__probe.put(ahead, x, y, 0, n, rho), [x0 + c.off, y0, c.middle ? 13 : 1, c.rho ?? 1, c.ahead ?? 14]); await rest()
         } else { const g = c.middle ? await page.evaluate(() => window.__probe.gap()) : null; at = g ? [g[0], g[1]] : [L[0][0] + c.off, L[0][1]]; await page.mouse.move(at[0], at[1]) }
         if (phone) { await page.touchscreen.tap(at[0], at[1]); await sleep(400) } else { await clickNow(40); await sleep(400) }
+        if (!c.middle || (await page.evaluate(() => window.__probe.near)) > 40) break
+        }
         if (c.speed) await page.evaluate(() => window.__slow.off())
         const r = await offer()
         const why = await page.evaluate(() => window.__probe.why)

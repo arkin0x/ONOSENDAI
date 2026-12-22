@@ -35,7 +35,7 @@ vi.mock('../../lib/relay', () => {
 })
 
 import { forgeKey, openWithSecret, readContents } from '../../lib/chests'
-import { chestItemOf } from '../../lib/hidden'
+import { bagEntries, chestItemOf, HIDDEN_KIND } from '../../lib/hidden'
 import { doorSecretWithKey } from '../../lib/doors'
 import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
@@ -43,7 +43,7 @@ import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
 import { forceMelodyRelay, forceMelodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY } from '../melodySeal'
 import { melodyStartIn, START_TUNE, startAtMelodyChest } from '../melodyStart'
-import { hexToBytes } from '../../lib/events'
+import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
 import { MELODIES_PREFIX, NOT_KEPT, keptMelody } from '../melodyKept'
 import { MELODIES_D, recoverMelodies, resetMelodySync, saveMelodies } from '../melodySync'
@@ -52,7 +52,7 @@ import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
 import { resetOpenedChests } from '../useOpenedChests'
 import { useStash } from '../../hud/stash'
-import { MELODY_STAYS, positionOf, useShards, type ChestLock, type MyDeployment } from '../useShards'
+import { MELODY_STAYS, positionOf, storedMine, useShards, type ChestLock, type MyDeployment } from '../useShards'
 
 const S = () => useShards.getState()
 const C = () => useCyberspace.getState()
@@ -348,5 +348,95 @@ describe('until melody locks go live, one stays on this device, LIVE or not', ()
     expect(chests()).toHaveLength(1)
     expect(S().selectedSecret).toBe(id)
     expect(melodyOut()).toBe(false)
+  })
+
+  it('the hold lifted sends nothing by itself, not after a reload nor an EDIT: LIVE on its card is what sends it', async () => {
+    const d = (await seal('Tune', melody()))!
+    // Sealing it asked for the private record to be saved, which the hold stops: let that be over first.
+    await new Promise((r) => setTimeout(r, 200))
+    expect(await saveMelodies(me())).toBe(false)
+    forceMelodyRelay(true)
+    useShards.setState({ mine: JSON.parse(storedMine(S().mine)) as MyDeployment[] })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await S().resealChest(d.eventId, { name: 'Tune', requires: '', lock: keep(d), contents: [{ kind: 'message', text: 'inside' }] })).toBeNull()
+    expect(named('Tune').published).toBe(false)
+    expect(relay.events.map((e) => e.kind)).toEqual([])
+    expect(await S().broadcast(d.lookupId)).toBe(true)
+    expect(named('Tune').published).toBe(true)
+    expect((await onRelay(named('Tune')))?.tags.filter((t) => t[0] === 'melody')).toHaveLength(1)
+  })
+
+  it('the hold lifted, something placed beside it LIVE takes it along, as it does anything LOCAL in that bag', async () => {
+    const d = (await seal('Tune', melody()))!
+    forceMelodyRelay(true)
+    await seal('Beside', key('Other'))
+    expect(S().deployError).toBeNull()
+    expect(await onRelay(d)).toBeDefined()
+  })
+})
+
+/** The chest as the bag on the relay has it, or undefined. */
+async function onRelay(d: MyDeployment): Promise<{ id: string; tags: string[][] } | undefined> {
+  const bag = relay.events.find((e) => e.kind === HIDDEN_KIND && e.tags.some((t) => t[0] === 'd' && t[1] === d.lookupId))
+  if (!bag) return undefined
+  return (await bagEntries(bag as NostrEvent, hexToBytes(d.keyHex))).find((e) => !Array.isArray(e) && e.id === d.eventId) as { id: string; tags: string[][] } | undefined
+}
+
+// The hold is on what no relay has. One that is out there already is signed and published again in both states, and must
+// go out with every tag, or nobody opens it again.
+describe.each([['held, as this ships', null], ['the hold lifted', true]] as const)('a melody chest on the relays already, published again: %s', (_state, out) => {
+  const LATER = ['x-later', 'one', 'two']
+  /** Sealed LOCAL, given a tag of a newer client's, and put LIVE: then the hold is as the state says. */
+  const there = async (): Promise<MyDeployment> => {
+    const made = (await seal('Tune', melody()))!
+    const inner = await C().signEvent({ kind: made.inner.kind, created_at: made.inner.created_at, content: made.inner.content, tags: [...made.inner.tags.filter((t) => t[0] !== '-'), LATER, ['-']] })
+    useShards.setState({ mine: S().mine.map((m) => (m.eventId === made.eventId ? { ...m, eventId: inner.id, inner, chest: chestItemOf(inner)! } : m)) })
+    useCyberspace.setState({ live: true })
+    expect(await S().broadcast(made.lookupId)).toBe(true)
+    forceMelodyRelay(out)
+    return named('Tune')
+  }
+  /** Out again as another event, its melody and its later tag as they were, and the same notes open it. */
+  const keptAll = async (before: MyDeployment, now: MyDeployment): Promise<void> => {
+    expect(now.eventId).not.toBe(before.eventId)
+    expect(now.published).toBe(true)
+    const extras = (tags: string[][]): string[][] => tags.filter((t) => t[0] === 'melody' || t[0] === 'x-later')
+    expect(extras(before.inner.tags)).toHaveLength(2)
+    expect(extras((await onRelay(now))!.tags)).toEqual(extras(before.inner.tags))
+    expect(await played(now, TUNE)).not.toBeNull()
+  }
+
+  it('EDIT keeps every tag', async () => {
+    const d = await there()
+    expect(await S().resealChest(d.eventId, { name: 'After', requires: '', lock: keep(d), contents: [{ kind: 'message', text: 'new' }] })).toBeNull()
+    await keptAll(d, named('After'))
+  })
+
+  it('MOVE inside its region keeps every tag', async () => {
+    const d = await there()
+    goTo({ ...CURSOR, x: CURSOR.x + 1n })
+    S().startMoveChest(d.eventId)
+    S().setDeployHeight(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    await keptAll(d, named('Tune'))
+  })
+
+  it('HIDE AGAIN keeps every tag', async () => {
+    const d = await there()
+    relay.events = []
+    useShards.setState({ mine: S().mine.map((m) => ({ ...m, goneFrom: 1 })) })
+    expect(await S().hideAgain(d.eventId)).toBeNull()
+    await keptAll(d, named('Tune'))
+  })
+
+  it('something else placed in its bag leaves it as it was, to the byte', async () => {
+    const d = await there()
+    S().startDeployMessage('neighbour')
+    S().setDeployHeight(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const now = await onRelay(d)
+    expect(JSON.stringify(now?.tags)).toBe(JSON.stringify(d.inner.tags))
   })
 })

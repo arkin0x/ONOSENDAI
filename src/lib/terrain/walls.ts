@@ -187,9 +187,22 @@ function wallsMade(world: TerrainWorld, slot: ChunkSlot): boolean {
 }
 
 /**
+ * Whether all that changed since a chunk's walls were made is that neighbours came where none was held. Its old walls
+ * then have every face it needs, and some between it and them that nothing can reach: they hold as well.
+ */
+function onlyCame(world: TerrainWorld, slot: ChunkSlot): boolean {
+  const had = made.get(slot)
+  if (!had || had.version !== slot.version || had.blocks !== slot.blocks) return false
+  const stamp = neighbourStamp(world, slot, stampNow, heldNow)
+  for (let f = 0; f < 6; f++) if (stamp[f] !== had.neighbours[f] && had.neighbours[f] !== -1) return false
+  return true
+}
+
+/**
  * Every loaded chunk's walls. A chunk's are 64 cubes looked at, some milliseconds, so where `now` says a chunk can wait
  * (the field reaches further ahead than anyone can step), those not made yet are made one a call, the one `now` ranks
- * lowest, and one it ranks Infinity not at all. `owed` is told when any is left out, and whether one is to be made at the
+ * lowest, and one it ranks Infinity not at all. One that cannot wait (null) does all the same, before the others, while
+ * the walls it has hold as well (onlyCame). `owed` is told when any is left out, and whether one is to be made at the
  * next call. Until its turn a chunk keeps the walls it had, or is as one not loaded.
  */
 export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) => number | null, owed?: (more: boolean) => void): WallItem[] {
@@ -198,8 +211,9 @@ export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) =>
   const waits = new Set<ChunkSlot>()
   if (now) for (const slot of world.slots) {
     if (!slot.blocks) continue
-    const rank = now(slot)
-    if (rank === null || wallsMade(world, slot)) continue
+    if (wallsMade(world, slot)) continue
+    const rank = now(slot) ?? (onlyCame(world, slot) ? -1 : null)
+    if (rank === null) continue
     waits.add(slot)
     if (rank < Infinity) turns++
     if (rank < first) { first = rank; next = slot }

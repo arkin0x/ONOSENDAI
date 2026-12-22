@@ -65,3 +65,26 @@ it('one that waits to be made again keeps the walls it had', () => {
   const faces = (x: TerrainWorld): number => terrainWallItems(x).reduce((n, i) => n + i.shard.faces.length, 0)
   expect(terrainWallItems(w, now).reduce((n, i) => n + i.shard.faces.length, 0)).toBe(faces(whole))
 })
+
+it('beside you, a neighbour that comes can wait, one that changes cannot', () => {
+  const w = field(3), near = (): null => null
+  const slot = w.slotAt(1, 0, 0)!
+  const faces = (): number => terrainWallItems(w, near).filter((i) => i.key.includes(slot.key)).reduce((n, i) => n + i.shard.faces.length, 0)
+  const both = faces()
+  // The neighbour gone: open on that side at once.
+  const was = w.slotAt(2, 0, 0)!, blocks = was.blocks!
+  w.drop(was)
+  const open = faces()
+  expect(open).toBeGreaterThan(both)
+  // Back, with another chunk that is all new: that one has walls at once, and this one is first in turn.
+  const back = w.slotAt(2, 0, 0, true)!
+  w.setBlocks(back.key, blocks.slice(), blocks.slice())
+  let more = 0
+  const items = terrainWallItems(w, near, (m) => { if (m) more++ })
+  expect(items.some((i) => i.key.includes(back.key))).toBe(true)
+  expect(more).toBe(0)
+  expect(faces()).toBe(both)
+  // A block of the neighbour's at the border goes: the face behind it is there at the next call.
+  w.setCs(64, 0, 5, 0)
+  expect(faces()).toBeGreaterThan(both)
+})

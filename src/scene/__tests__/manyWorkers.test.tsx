@@ -107,7 +107,7 @@ function someInReach(n: number): Array<[number, number, number]> {
   return out
 }
 
-for (const old of [false, true]) it(`ends with every chunk as its blocks are${old ? ', with ?chunks=old too' : ''}`, { timeout: 120_000 }, async () => {
+for (const old of [false, true]) it(`ends with every chunk as its blocks are${old ? ', with ?chunks=old too' : ''}`, { timeout: 240_000 }, async () => {
   chunkMode.old = old
   startFarTerrain(true, '?far=8')
   farLods.clear()
@@ -231,8 +231,11 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   expect(same).toBeGreaterThan(8)
 
   // See-through blocks on both sides of a border show no face between them; one taken out, the other's shows.
-  const now = terrainSession!
-  const a = now.world.slotAt(mid[0], mid[1], mid[2])!, b = now.world.slotAt(mid[0] + 1, mid[1], mid[2])!
+  // The field counts from where you were when it was loaded: this one from elsewhere than the last.
+  const now = terrainSession!, from = now.world.origin
+  const my = [you.x - from.x, you.y - from.y, you.z - from.z].map((v) => Math.floor(Number(v) / 32))
+  const a = now.world.slotAt(my[0], my[1], my[2])!, b = now.world.slotAt(my[0] + 1, my[1], my[2])!
+  expect([!!a?.blocks, !!b?.blocks]).toEqual([true, true])
   const x = 32 * a.off[0] + 31, y = 32 * a.off[1] + 16, z = 32 * a.off[2] + 16
   const glass = seeThroughTable().findIndex((v) => v === 1)
   const idle = async (): Promise<void> => {

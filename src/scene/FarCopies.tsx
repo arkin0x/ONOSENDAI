@@ -76,6 +76,9 @@ export const FAR_HEADING_MIN = 4
 export const FAR_REBASE_CHUNKS = 48
 /** Dead rectangles (left by chunks gone) under which the buffers are never packed again. */
 export const FAR_PACK_MIN = 2048
+/** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
+const GROW_SPARE = 1.25
+const GROW_STEP = 4096
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
 const FLOATS = 11
 /** Where the copies begin to darken while the real blocks reach further ahead (terrain/ahead.ts): the blocks' own fog has them as dark there. */
@@ -447,9 +450,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       if (!whole && then.dead > Math.max(FAR_PACK_MIN, then.used / 2)) whole = true
       const need = whole ? total + stay : then.used
       if (need > b.capacity) {
-        // With room to spare: growing is all of them written again.
-        let capacity = b.capacity
-        while (capacity < 1.4 * need) capacity *= 2
+        // With room to spare: growing is all of them written again, and all of the room sent in one frame.
+        const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
         dropBuffers(b)
         b = buf.current = buffers(capacity, material)
         h.add(b.group)

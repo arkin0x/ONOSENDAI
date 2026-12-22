@@ -504,6 +504,67 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   return withOwn(l, drives(l) ? inventoryFrom(kept, l.rec) : kept)
 }
 
+/** Whether this device's record speaks for the bag: what decideInventory needs. */
+export function inventoryDrives(me: string): boolean {
+  return isPubkey(me) && drives(localFor(me))
+}
+
+const nothing = (d: InventoryDelta | null): d is null => d === null || emptyDelta(d)
+
+/**
+ * A change to this device's entry that is not a change of the bag (a ship's fuel, store/shipFuel.ts): `make` says what,
+ * from the record it lands on. Shown at once and stored in one step, as any change is. `quiet`: kept here, and written
+ * to the relay only with a later change (a long flight's burn). Not quiet, the relay is due a write even if `make` has
+ * nothing more to add (what was quiet goes with it), and TERRAIN's row keeps this device's entry as it stands.
+ */
+export function applyInventory(me: string, make: (r: InventoryRecord) => InventoryDelta | null, quiet = false): Promise<void> {
+  const D = deps
+  if (!isPubkey(me)) return Promise.resolve()
+  const nowS = Math.floor(D.now() / 1000)
+  const done = change(me, (l) => {
+    const d = make(l.rec)
+    const next = nothing(d) ? l : recordInto(l, d, nowS)
+    return quiet ? { ...next, real: l.real } : next === l ? { ...l, real: l.real + 1 } : next
+  }, D)
+  if (quiet) return done
+  if (useInventorySync.getState().enabled && me === D.self()) schedule()
+  return done.then(() => tellMerged(me))
+}
+
+/**
+ * A change that must happen once and only if it still can (one Glowcore for one tank of fuel): `make` is asked once, inside
+ * the store's own step, with the record as stored at that moment and never this tab's copy, so another tab that did it
+ * first is seen. Null from `make` changes nothing. Answers what was done, null when nothing was: also when the store
+ * failed, or this device's record does not speak for the bag yet (`drives`). Nothing shows before it is stored.
+ */
+export async function decideInventory(me: string, make: (r: InventoryRecord) => InventoryDelta | null): Promise<InventoryDelta | null> {
+  const D = deps
+  if (!isPubkey(me)) return null
+  // What this tab still has to store goes first.
+  await change(me, (l) => l, D)
+  let did: InventoryDelta | null = null
+  const run = async (): Promise<void> => {
+    await D.update(recordKey(me), (raw) => {
+      did = null
+      const l = parse(raw)
+      if (!l || !drives(l)) return raw
+      const d = make(l.rec)
+      if (nothing(d)) return raw
+      did = d
+      return JSON.stringify(recordInto(l, d, Math.floor(D.now() / 1000)))
+    })
+    view.delete(me)
+    flip()
+  }
+  const p = (chains.get(me) ?? Promise.resolve()).then(run, run)
+  chains.set(me, p.catch(() => undefined))
+  try { await p } catch { return null }
+  if (did === null) return null
+  if (useInventorySync.getState().enabled && me === D.self()) schedule()
+  tellMerged(me)
+  return did
+}
+
 /** The inventory with the record's totals, for a field already loaded; unchanged before this device migrated (or while a restore waits on the relay). */
 export function syncedInventory(owner: string, inv: Inventory): Inventory {
   if (!isPubkey(owner)) return inv

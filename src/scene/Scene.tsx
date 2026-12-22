@@ -126,7 +126,7 @@ import { WorldShards } from './WorldShards'
 import { TerrainLayer } from './TerrainLayer'
 import { ShipCockpitLayer } from './ShipCockpitLayer'
 import { shipThumb, useShip } from '../store/useShip'
-import { shipReach } from '../lib/ships/outside'
+import { shipReach, shipViewShare } from '../lib/ships/outside'
 import { FarTerrain } from './FarTerrain'
 import { HxWall } from './HxWall'
 import { PrizeToys } from './PrizeToys'
@@ -1792,7 +1792,9 @@ export function Rig(): JSX.Element {
         shift: continuous,
         up: walkerUp(followUp),
         body,
-        zoom: followZoom.value,
+        // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
+        // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.
+        zoom: followZoom.value * (ship ? shipViewShare(ship.id, state.size.width / Math.max(1, state.size.height), Math.tan((rigCamera.fov * Math.PI) / 360)) : 1),
         // Only a ship may slide into first person where it is tight (owner, 2026-12-21).
         slidesIn: ship !== null,
         free: room.free,

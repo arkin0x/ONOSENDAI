@@ -7,6 +7,9 @@
  * Every speed is gibsons a second. Turn rates are radians a second.
  */
 
+import type { Cockpit } from './look/cockpit'
+import type { ShipFlightState } from './look/shipFlightState'
+
 export interface ShipFlight {
   /** In the ship now. */
   seated: boolean
@@ -32,9 +35,19 @@ export interface ShipFlight {
   lift: number
   /** Back thrust held. */
   reverse: boolean
+  /** Seated, but away from the controls in a free VIEW, the throttle at zero (store/useShip.ts shipParked). */
+  parked?: boolean
+  /** What is left in the tank, 0 to 1 (store/shipFuel.ts): always 1 in a ship that never runs out. */
+  fuel: number
+  /** The tank is low: a fifth or less. */
+  fuelLow: boolean
+  /** The tank is empty. */
+  fuelEmpty: boolean
+  /** How much of its power the ship has, 0 to 1: under 1 only with an empty tank. */
+  thrustShare: number
 }
 
-export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false }
+export const shipFlight: ShipFlight = { seated: false, kind: '', step: 0, speed: 0, asked: 0, top: 0, burn: 0, yawRate: 0, pitchRate: 0, strafe: 0, lift: 0, reverse: false, fuel: 1, fuelLow: false, fuelEmpty: false, thrustShare: 1 }
 
 /** The sound a kind of ship makes (LOOK's): FLIGHT calls these, never the other way round. */
 export interface ShipSound {
@@ -52,6 +65,9 @@ export interface ShipSound {
 export interface ShipLook {
   /** It has a cockpit of its own, drawn in the scene (scene/ShipCockpitLayer.tsx): no plain frame over it. */
   cockpit?: boolean
+  /** That cockpit's builder, with its display and its lights, and the flight as it reads it (lib/ships/looks.ts fills it every frame while seated). */
+  buildCockpit?: () => Cockpit
+  state?: ShipFlightState
   sound?: ShipSound
   /** The ship as a model made in code, in render axes, the nose toward -Z: its prize toy and its cards' pictures. */
   geometry?: () => { positions: Float32Array; colors: Float32Array; index: number[] }

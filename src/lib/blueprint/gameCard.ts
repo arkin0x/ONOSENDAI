@@ -5,7 +5,7 @@
  */
 
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
-import { SHIP_KINDS, shipByCard, shipOfPrize } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, shipByCard, shipOfPrize } from '../ships/shipDef'
 
 /** The game as a blueprint's maker: never a key, shown as ONOSENDAI. */
 export const GAME_MAKER = 'onosendai'
@@ -124,7 +124,7 @@ export function toolWhat(p: { type: string; tool?: string; count?: number }): st
  * the Missile's. A tool blueprint is one of the game's own (gameBlueprint.ts GAME_GIFTS): its row key is
  * `${owner}/${card id}`.
  */
-export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, BATTERY_CARD_ID, AURORA_CARD_ID, ...SHIP_KINDS.map((k) => k.cardId)]
+export const TOOL_CARD_ORDER: readonly string[] = [COMPILER_CARD_ID, QUARRY_CARD_ID, FLARE_CARD_ID, POD_CARD_ID, MISSILE_CARD_ID, BATTERY_CARD_ID, AURORA_CARD_ID, ...BLUEPRINT_SHIPS.map((k) => k.cardId)]
 
 /** A card's place among the tools by its row key, or -1 for every other blueprint. */
 export function toolRank(rowKey: string): number {

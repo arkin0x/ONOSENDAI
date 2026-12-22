@@ -43,7 +43,7 @@ import { gather, smashCells, type Cell } from './arrangement'
 import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
-import { SHIP_KINDS } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS } from '../ships/shipDef'
 import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME } from './gameCard'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
@@ -195,7 +195,7 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
   // The Aurora's recipe (DECK-0010 §8.7) yields one Aurora from the client's own copy; records under its lookup are never read.
   if (sameArrangement(a, AURORA_RECIPE)) return { lookup: AURORA_LOOKUP, found: [{ prize: { type: 'tool', tool: 'aurora' }, name: AURORA_NAME, maker: 'game', lookup: AURORA_LOOKUP, record: null }], offline: false, unknown: 0, more: false }
   // A ship's recipe (lib/ships/shipDef.ts) yields that ship from the client's own copy; records under its lookup are never read.
-  for (const k of SHIP_KINDS) if (sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
+  for (const k of BLUEPRINT_SHIPS) if (sameArrangement(a, k.recipe)) return { lookup: k.lookup, found: [{ prize: { type: 'tool', tool: 'ship', ship: k.id }, name: k.name, maker: 'game', lookup: k.lookup, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts; owner, 2026-12-11), yields that block's flare from
   // the client's own copy, as the Quarry Charge's does: an exact recipe found by its blocks, under its own lookup, and

@@ -46,7 +46,7 @@ describe('one tab at a time sends from one place', () => {
     const [a, b] = [await open(), await open()]
     await a.claim(x)
     a.letGo(x)
-    expect(all.held()).toEqual([])
+    await vi.waitFor(() => expect(all.held()).toEqual([]))
     expect(await b.claim(y)).toBe('ours')
     b.sent(y)
     expect(await a.claim(x)).toBe('taken')
@@ -89,7 +89,7 @@ describe('one tab at a time sends from one place', () => {
     const a = await open()
     const { KEPT_PLACES } = await import('../placeLock')
     for (let i = 0; i < KEPT_PLACES + 5; i++) { const e = move(`m${i}`, `p${i}`); await a.claim(e); a.sent(e) }
-    expect(all.held()).toHaveLength(2 * KEPT_PLACES)
+    await vi.waitFor(() => expect(all.held()).toHaveLength(2 * KEPT_PLACES))
     expect(await (await open()).claim(move('n', `p${KEPT_PLACES + 4}`))).toBe('taken')
   })
 

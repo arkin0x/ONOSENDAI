@@ -664,6 +664,26 @@ describe('another device moved too, and the player keeps the version the relays 
     await vi.waitFor(async () => expect(await asideIds(b)).toEqual([m]), SOON)
   }, 15_000)
 
+  it('a move another tab saved meanwhile, which the tab that chose never had, is set aside with the rest', async () => {
+    const a = await openTab()
+    saveAnAnswer(a)
+    const first = await signMove(a)
+    await saved(a)
+    const b = await openTab()
+    expect(b.S().prevEventId).toBe(first)
+    const unseen = await signMove(a)
+    await saved(a)
+    expect(await rowIds()).toEqual([...base(), first, unseen])
+    const [r] = fromElsewhere(me.chain[5], 1)
+    b.S().adoptChain([r])
+    b.S().resolveBranchConflict('relay')
+    await saved(b)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), r.id]), SOON)
+    expect(markedAside().sort()).toEqual([first, unseen].sort())
+    await vi.waitFor(async () => expect([...new Set(await asideIds(b))].sort()).toEqual([first, unseen].sort()), SOON)
+    expect((await openTab()).S().events.map((e) => e.id)).toEqual([...base(), r.id])
+  })
+
   it('no move a relay has is ever set aside, and none after it is cut off by a mark left behind', async () => {
     const a = await openTab()
     saveAnAnswer(a)

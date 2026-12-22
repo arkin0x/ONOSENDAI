@@ -13,10 +13,12 @@
  * light, a glowing block in hand, the fog, the headlamp's fall, the drop at the edge of the blocks held round you, and
  * the coming in of a new chunk. On its own (`craftMaterials`, the hand, the prize, the ghost) it wears none of them.
  *
- * It writes linear colour and the bloom's tag, alpha 1 on a light and 0 elsewhere, as the rock does.
+ * It writes linear colour and the bloom's tag, alpha 1 on a light and 0 elsewhere, as the rock does. And only ever
+ * numbers: it takes no bare power, normalize or backwards smoothstep, and leaves through the Skiff's guard
+ * (ships/skiff/sound.ts: a phone's chip once made black squares of the ship).
  */
 
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, InterleavedBuffer, InterleavedBufferAttribute, Matrix3, Matrix4, Mesh, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector4, ZeroFactor, type CubeTexture, type IUniform, type Object3D, type Quaternion } from 'three'
 import { STENCIL_MARK } from '../scene/shardFaces'
 import { BRIGHT_MAX, LIGHT_SIDE } from '../lib/terrain/light'
 import { HELD_SIDE } from '../lib/terrain/heldLight'
@@ -27,6 +29,7 @@ import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFa
 import type { CraftPiece } from '../lib/materials/craft/build'
 import { acquireSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
+import { SOUND } from '../lib/ships/skiff/sound'
 
 /** The least a piece shows of its mirror where no light reaches: dimmed, never black, as the Genesis shard's gold is. */
 export const CRAFT_DARK_FLOOR = 0.22
@@ -77,10 +80,18 @@ void main() {
 }
 `
 
+/** The Skiff's guard, its unit() called dirOf() here: the rock's uniforms have a `unit`. */
+const GUARD = SOUND.replace(/\bunit\(/g, 'dirOf(')
+
 const COMMON = /* glsl */ `
+${GUARD}
 varying vec3 vP; varying vec3 vLocal; varying vec2 vU; varying vec3 vL1; varying vec3 vL2;
 flat varying vec3 vN; flat varying vec4 vC; flat varying vec3 vF; flat varying vec4 vC1; flat varying vec4 vC2;
 uniform float uGround; uniform float uKey; uniform float uEnv; uniform float uSimple; uniform float uGhost;
+#ifdef GHOST
+// The ghost's own cell, its middle and half its side: a piece that begins or ends in a neighbour shows only here.
+uniform vec4 uCell;
+#endif
 uniform samplerCube uSky0; uniform samplerCube uSky1; uniform samplerCube uSky2;
 #ifdef FIELD
 precision highp sampler3D;
@@ -117,8 +128,8 @@ vec3 env(vec3 d, float r) {
     c = mix(vec3(0.004, 0.005, 0.01), vec3(0.02, 0.028, 0.045), up * up) + vec3(0.85, 0.92, 1.0) * max(0.0, 1.0 - t * t) * mix(1.9, 0.4, r) + vec3(0.42, 0.5, 0.62) * g * g * mix(0.45, 0.3, r);
   } else c = r < 0.3 ? mix(textureLod(uSky0, d, 0.0).rgb, textureLod(uSky1, d, 0.0).rgb, clamp((r - 0.05) / 0.25, 0.0, 1.0)) : mix(textureLod(uSky1, d, 0.0).rgb, textureLod(uSky2, d, 0.0).rgb, clamp((r - 0.3) / 0.7, 0.0, 1.0));
   c *= uEnv;
-  c += uKey * vec3(0.46, 0.52, 0.64) * pow(max(dot(d, vec3(-0.5016, 0.6220, 0.6019)) * 0.5 + 0.5, 0.0), mix(9.0, 3.0, r)) * mix(0.8, 0.45, r);
-  float g = smoothstep(0.03, -0.1 - 0.35 * r, d.y);
+  c += uKey * vec3(0.46, 0.52, 0.64) * pw(max(dot(d, vec3(-0.5016, 0.6220, 0.6019)) * 0.5 + 0.5, 0.0), mix(9.0, 3.0, r)) * mix(0.8, 0.45, r);
+  float g = down(-0.1 - 0.35 * r, 0.03, d.y);
   return mix(c, uGround * vec3(0.2, 0.215, 0.24), g * 0.85);
 }
 /** A direction as the pictures of the sky hold it: the default view's axes, out of the screen +Z. */
@@ -126,7 +137,7 @@ vec3 env(vec3 d, float r) {
 vec3 seen(vec3 d) { return vec3(d.xy, -d.z); }
 #else
 uniform mat3 uTurn;
-vec3 seen(vec3 d) { return normalize(uTurn * d); }
+vec3 seen(vec3 d) { return dirOf(uTurn * d); }
 #endif
 #ifdef FIELD
 void cutaway() {
@@ -180,23 +191,26 @@ ${COMMON}
 // Chrome's own picture, worked out in a few lines: black ground, a hard white horizon, the sky falling quickly to a
 // deep dark blue, one thin bright bar high up. Contrast is what makes a mirror read as chrome.
 vec3 chrome(vec3 d) {
-  float y = d.y + 0.04 * sin(atan(d.z, d.x) * 2.0 + 1.0);
+  float y = d.y + 0.04 * sin(atan(d.z, abs(d.x) + abs(d.z) < 1e-5 ? 1.0 : d.x) * 2.0 + 1.0);
   vec3 up = mix(vec3(0.02, 0.035, 0.1), vec3(0.003, 0.006, 0.025), smoothstep(0.03, 0.7, y)) + vec3(1.3, 1.36, 1.5) * exp(-max(y, 0.0) / 0.055);
   float bar = (y - 0.6) / 0.03;
   up += vec3(0.75, 0.85, 1.0) * exp(-bar * bar) * 0.6;
-  vec3 dn = mix(vec3(0.0015, 0.002, 0.003), vec3(0.03, 0.032, 0.04), smoothstep(-0.05, -1.0, y));
+  vec3 dn = mix(vec3(0.0015, 0.002, 0.003), vec3(0.03, 0.032, 0.04), down(-1.0, -0.05, y));
   return mix(dn, up, smoothstep(-0.005, 0.005, y)) + sky0(d) * uEnv * smoothstep(0.0, 0.12, d.y);
 }
 vec3 lampAt(vec3 L, vec4 c, vec3 n, vec3 r, float rough) {
   float dd = dot(L, L); vec3 l = L * inversesqrt(dd + 1e-6);
-  return c.rgb * c.a * (pow(max(dot(r, l), 0.0), mix(60.0, 6.0, rough)) * 1.6 + max(dot(n, l), 0.0) * 0.1) / (1.0 + dd * 2.0);
+  return c.rgb * c.a * (pw(max(dot(r, l), 0.0), mix(60.0, 6.0, rough)) * 1.6 + max(dot(n, l), 0.0) * 0.1) / (1.0 + dd * 2.0);
 }
 void main() {
 #ifdef FIELD
   cutaway();
 #endif
-  vec3 v = normalize(-vP);
-  vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+#ifdef GHOST
+  if (any(greaterThan(abs(vLocal - uCell.xyz), vec3(uCell.w)))) discard;
+#endif
+  vec3 v = dirOf(-vP);
+  vec3 n = dirOf(vN); if (dot(n, v) < 0.0) n = -n;
   vec3 side = n;
   float rough = vC.a; vec3 tint = vC.rgb; float seam = 0.0; vec3 line = vec3(0.0);
   int mode = int(vF.y + 0.5);
@@ -207,7 +221,8 @@ void main() {
   vec3 gU = (dFdx(vU.x) * r1 + dFdy(vU.x) * r2) * sgn, gV = (dFdx(vU.y) * r1 + dFdy(vU.y) * r2) * sgn;
   float lU = length(gU), lV = length(gV);
   vec3 tU = lU > 1e-20 ? gU / lU : vec3(0.0), tV = lV > 1e-20 ? gV / lV : vec3(0.0);
-  float fwU = fwidth(vU.x), fwV = fwidth(vU.y);
+  // Held above nothing: they are the edges of smoothsteps, which may not meet.
+  float fwU = max(fwidth(vU.x), 1e-5), fwV = max(fwidth(vU.y), 1e-5);
   if (mode == 1) {
     // Panels: bands of uneven height, each cut on slants of its own at uneven lengths, so nothing lines up and
     // nothing follows the blocks.
@@ -230,42 +245,42 @@ void main() {
     float swV = max(0.0042, fwV * 0.55), swC = max(0.0042, fwC * 0.55);
     seam = max(1.0 - smoothstep(swV - fwV * 0.5, swV + fwV * 0.5, dv), 1.0 - smoothstep(swC - fwC * 0.5, swC + fwC * 0.5, du));
     // Far off, a seam thinner than a pixel fades instead of crawling.
-    seam *= smoothstep(0.35, 0.08, max(fwV, fwC));
+    seam *= down(0.08, 0.35, max(fwV, fwC));
     bool band = dv < du;
     float d = min(dv, du), fw = band ? fwV : fwC, sw = band ? swV : swC;
-    float slope = 0.8 * (1.0 - smoothstep(0.0, 0.03, d)) * smoothstep(0.03, 0.008, fw) * smoothstep(sw * 0.6, sw * 1.6, d);
-    vec3 gdir = band ? tV * (a < b ? 1.0 : -1.0) : (c < d2 ? normalize(tU - s0 * tV) : -normalize(tU - s1 * tV));
-    if (slope > 0.0) n = normalize(n + gdir * slope);
+    float slope = 0.8 * (1.0 - smoothstep(0.0, 0.03, d)) * down(0.008, 0.03, fw) * smoothstep(sw * 0.6, sw * 1.6, d);
+    vec3 gdir = band ? tV * (a < b ? 1.0 : -1.0) : (c < d2 ? dirOf(tU - s0 * tV) : -dirOf(tU - s1 * tV));
+    if (slope > 0.0) n = dirOf(n + gdir * slope);
     // One panel in twelve carries a hairline of light in a groove just inside its lower edge.
     if (pid4 < 0.085) {
       float gw = max(0.0035, fwV * 0.6);
-      line = vec3(1.0, 0.5, 0.06) * 1.5 * (1.0 - smoothstep(gw - fwV * 0.5, gw + fwV * 0.5, abs(a - 0.07))) * smoothstep(0.1, 0.16, c) * smoothstep(0.1, 0.16, d2) * smoothstep(0.05, 0.012, fwV);
+      line = vec3(1.0, 0.5, 0.06) * 1.5 * (1.0 - smoothstep(gw - fwV * 0.5, gw + fwV * 0.5, abs(a - 0.07))) * smoothstep(0.1, 0.16, c) * smoothstep(0.1, 0.16, d2) * down(0.012, 0.05, fwV);
     }
   } else if (mode == 2) {
     // Diamond cut: long mirror facets, four to a diamond, each tilted its own way.
     vec2 qd = vec2(vU.x * 0.75 + vU.y * 2.0, vU.x * 0.75 - vU.y * 2.0), fq = fract(qd) - 0.5;
-    vec3 d1 = normalize(0.75 * tU + 2.0 * tV + 1e-9), d2 = normalize(0.75 * tU - 2.0 * tV + 1e-9);
+    vec3 d1 = dirOf(0.75 * tU + 2.0 * tV), d2 = dirOf(0.75 * tU - 2.0 * tV);
     bool fx = abs(fq.x) > abs(fq.y);
     float fid = hash2(floor(qd) + (fx ? (fq.x > 0.0 ? 1.3 : 2.7) : (fq.y > 0.0 ? 4.1 : 5.9)));
-    n = normalize(n + (fx ? d1 * sign(fq.x) : d2 * sign(fq.y)) * (0.06 + 0.4 * fid));
+    n = dirOf(n + (fx ? d1 * sign(fq.x) : d2 * sign(fq.y)) * (0.06 + 0.4 * fid));
     float fe = abs(abs(fq.x) - abs(fq.y)) * 0.707, fwq = max(fwidth(qd.x), fwidth(qd.y));
-    seam = 0.7 * (1.0 - smoothstep(0.0, max(0.004, fwq * 0.8), min(fe, 0.5 - max(abs(fq.x), abs(fq.y))))) * smoothstep(0.2, 0.05, fwq);
+    seam = 0.7 * (1.0 - smoothstep(0.0, max(0.004, fwq * 0.8), min(fe, 0.5 - max(abs(fq.x), abs(fq.y))))) * down(0.05, 0.2, fwq);
   } else if (mode == 4) {
     // A winding: fine round turns, a helix round the part, each catching the light along its crown.
-    float t = vU.x * 34.0 + vU.y * 2.0, ft = fract(t) - 0.5, fwt = fwU * 34.0, keep = smoothstep(0.7, 0.25, fwt);
-    n = normalize(n + tU * ft * 1.5 * keep);
+    float t = vU.x * 34.0 + vU.y * 2.0, ft = fract(t) - 0.5, fwt = fwU * 34.0, keep = down(0.25, 0.7, fwt);
+    n = dirOf(n + tU * ft * 1.5 * keep);
     seam = 0.85 * keep * (1.0 - smoothstep(0.0, 0.1 + fwt, 0.5 - abs(ft)));
     tint *= mix(1.0, 0.8 + 0.4 * hash1(floor(t) * 1.7), keep);
   } else if (mode == 5) {
-    n = normalize(n + tV * sign(fract(vU.y) - 0.5) * 0.4);
+    n = dirOf(n + tV * sign(fract(vU.y) - 0.5) * 0.4);
   } else if (mode == 6) {
-    n = normalize(n + tU * sign(fract(vU.x) - 0.5) * 0.4);
+    n = dirOf(n + tU * sign(fract(vU.x) - 0.5) * 0.4);
   }
   rough = clamp(rough, 0.03, 1.0);
   vec3 r = reflect(-v, n);
   float ndv = max(dot(n, v), 0.0);
   vec3 f0 = tint * 0.82;
-  vec3 fres = f0 + (vec3(1.0) - f0) * pow(1.0 - ndv, 5.0) * (1.0 - rough * 0.7);
+  vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
   vec3 mir, amb;
   // Chrome is a true mirror; everything else takes most of the colour out of what it mirrors.
   if (vF.z > 0.6) { mir = chrome(seen(r)); amb = vec3(0.0); }
@@ -287,13 +302,13 @@ void main() {
   alpha *= glow * (1.0 - fog);
 #endif
 #ifdef DIRECT
-  col = pow(clamp(col * 2.6 + 0.012, 0.0, 1.0), vec3(1.0 / 2.2));
+  col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
   alpha = 1.0;
 #endif
 #ifdef GHOST
   col = col * 1.4 + vec3(0.02, 0.05, 0.06); alpha = uGhost;
 #endif
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(sound(col), sound(alpha));
 }
 `
 
@@ -303,8 +318,11 @@ void main() {
 #ifdef FIELD
   cutaway();
 #endif
-  vec3 v = normalize(-vP);
-  vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+#ifdef GHOST
+  if (any(greaterThan(abs(vLocal - uCell.xyz), vec3(uCell.w)))) discard;
+#endif
+  vec3 v = dirOf(-vP);
+  vec3 n = dirOf(vN); if (dot(n, v) < 0.0) n = -n;
   vec3 side = n;
   float line = 0.0;
   vec3 dpx = dFdx(vLocal), dpy = dFdy(vLocal);
@@ -317,10 +335,10 @@ void main() {
   if (int(vF.y + 0.5) == 3) {
     vec3 tU = gU / max(length(gU), 1e-20), tV = gV / max(length(gV), 1e-20);
     float up = step(fp.x + fp.y, 1.0), id = hash2(ip + up * 17.3);
-    n = normalize(n + tU * (hash1(id * 7.0) - 0.5) * 0.42 + tV * (hash1(id * 13.0) - 0.5) * 0.42);
+    n = dirOf(n + tU * (hash1(id * 7.0) - 0.5) * 0.42 + tV * (hash1(id * 13.0) - 0.5) * 0.42);
     line = 1.0 - smoothstep(0.0, fw * 1.2 + 0.004, min(min(fp.x, fp.y), abs(fp.x + fp.y - 1.0) * 0.707));
   }
-  float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  float fres = pw(1.0 - max(dot(n, v), 0.0), 4.0);
   vec3 r = reflect(-v, n);
   vec3 col = env(seen(r), 0.03) * (0.14 + 0.86 * fres) * 1.25;
   col = mix(vec3(gray(col)), col, 0.6);
@@ -330,7 +348,7 @@ void main() {
   for (int i = 0; i < 2; i++) {
     vec3 L = i == 0 ? vL1 : vL2; vec4 c = i == 0 ? vC1 : vC2;
     float dd = dot(L, L); vec3 l = L * inversesqrt(dd + 1e-6);
-    col += c.rgb * c.a * pow(max(dot(r, l), 0.0), 50.0) * 1.2 / (1.0 + dd * 2.0);
+    col += c.rgb * c.a * pw(max(dot(r, l), 0.0), 50.0) * 1.2 / (1.0 + dd * 2.0);
   }
   col += vec3(0.006, 0.012, 0.03) + vec3(0.3, 0.42, 0.7) * line * 0.3;
   float a = min(mix(0.74, 0.95, fres) + line * 0.2, 1.0);
@@ -338,12 +356,12 @@ void main() {
   col = mix(col, bg, fogAt());
 #endif
 #ifdef DIRECT
-  col = pow(clamp(col * 2.6 + 0.012, 0.0, 1.0), vec3(1.0 / 2.2));
+  col = pow(clamp(col * 2.6 + 0.012, 1e-5, 1.0), vec3(1.0 / 2.2));
 #endif
 #ifdef GHOST
   a *= uGhost;
 #endif
-  gl_FragColor = vec4(col, a);
+  gl_FragColor = vec4(sound(col), sound(a));
 }
 `
 
@@ -407,6 +425,8 @@ const lookUniforms = (l: CraftLook, ghost = 1): Record<string, IUniform> => ({ u
 export interface LooseCraft extends CraftPair {
   /** Which way the world lies from the piece as it is now turned, so its mirror shows the world's sky and level ground; `camera` where it is drawn by a camera of its own that never turns (the hand). Call it before each draw. */
   turnTo: (piece: Object3D, camera?: Quaternion) => void
+  /** A ghost's: show only what is within `half` of a point in the piece's own frame. */
+  showCell: (x: number, y: number, z: number, half: number) => void
   dispose: () => void
 }
 
@@ -419,15 +439,15 @@ export function craftMaterials(o: CraftOptions = {}): LooseCraft {
   const defines: Record<string, string> = {}
   if (o.ghost !== undefined) defines.GHOST = ''
   if (o.direct) defines.DIRECT = ''
-  const uTurn = { value: new Matrix3() }
-  const p = pair({ ...lookUniforms(o.look ?? HAND_LOOK, o.ghost), uTurn }, defines, '', { ghost: o.ghost !== undefined, direct: o.direct })
+  const uTurn = { value: new Matrix3() }, uCell = { value: new Vector4(0.5, 0.5, 0.5, 9) }
+  const p = pair({ ...lookUniforms(o.look ?? HAND_LOOK, o.ghost), uTurn, uCell }, defines, '', { ghost: o.ghost !== undefined, direct: o.direct })
   const turnTo = (piece: Object3D, camera?: Quaternion): void => {
     turn.copy(piece.matrixWorld)
     if (camera) turn.premultiply(cameraTurn.makeRotationFromQuaternion(camera))
     uTurn.value.setFromMatrix4(turn)
     p.solid.uniformsNeedUpdate = p.glass.uniformsNeedUpdate = true
   }
-  return { ...p, turnTo, dispose: () => { p.solid.dispose(); p.glass.dispose(); giveSky() } }
+  return { ...p, turnTo, showCell: (x, y, z, half) => { uCell.value.set(x, y, z, half) }, dispose: () => { p.solid.dispose(); p.glass.dispose(); giveSky() } }
 }
 
 /**

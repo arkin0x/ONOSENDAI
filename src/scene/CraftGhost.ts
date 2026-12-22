@@ -5,8 +5,7 @@
  */
 
 import { Group, type Mesh } from 'three'
-import { buildCraft } from '../lib/materials/craft/build'
-import { fieldOf } from '../lib/materials/craft/cells'
+import { pieceAt } from '../lib/materials/craft/one'
 import { clearTable } from '../lib/terrain/blocks'
 import type { TerrainWorld } from '../lib/terrain/world'
 import { craftMark, craftMaterials, craftMeshes, type LooseCraft } from '../terrain/craftMaterial'
@@ -33,9 +32,11 @@ export class CraftGhost {
     this.at = [x, y, z]; this.id = id; this.version = version
     this.clear()
     const o = world.origin, place = (v: bigint, d: number): number => Number((v + BigInt(d)) & 255n)
-    const piece = buildCraft(fieldOf(1, [place(o.x, x), place(o.y, y), place(o.z, z)], (i, j, k) => (i === 0 && j === 0 && k === 0 ? id : world.blockCs(x + i, y + j, z + k))), (this.see ??= clearTable()))
+    const { piece, corner, whole } = pieceAt(id, [place(o.x, x), place(o.y, y), place(o.z, z)], (i, j, k) => world.blockCs(x + i, y + j, z + k), (this.see ??= clearTable()))
     if (!piece) return false
     const wear = (this.wear ??= craftMaterials({ ghost: GHOST }))
+    // Just inside the cell, so a neighbour's own face on its side is not drawn again.
+    wear.showCell(corner + 0.5, corner + 0.5, corner + 0.5, whole ? 9 : 0.499)
     for (const m of craftMeshes(piece, wear)) {
       if (craftMark(m)?.far) { m.geometry.dispose(); continue }
       m.renderOrder = 4
@@ -43,7 +44,7 @@ export class CraftGhost {
       m.onBeforeRender = () => wear.turnTo(m)
       this.group.add(m)
     }
-    this.group.position.set(x, y, z)
+    this.group.position.set(x - corner, y - corner, z - corner)
     return true
   }
 

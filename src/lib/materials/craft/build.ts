@@ -34,10 +34,10 @@ const KB = 0.2, KN = 0.38, CH = 0.055
 
 const centre = (p: V): V => [p[0] + 0.5, p[1] + 0.5, p[2] + 0.5]
 
-/** The build of every crafted cell in the field, or null when it has none. */
-export function buildCraft(field: CraftField, see: Uint8Array): CraftPiece | null {
+/** The build of every crafted cell in the field, or null when it has none. With `only`, just the cells it takes, and nothing for far off. */
+export function buildCraft(field: CraftField, see: Uint8Array, only?: (p: V) => boolean): CraftPiece | null {
   const g = new Cells(field, see), own: V[] = []
-  g.each(0, CRAFTED, (p) => { own.push(p) })
+  g.each(0, CRAFTED, (p) => { if (!only || only(p)) own.push(p) })
   if (!own.length) return null
   const lamps = lampsOf(g)
   const solid = new Kit(lamps), glass = new Kit(lamps), far = new Kit(lamps)
@@ -45,7 +45,7 @@ export function buildCraft(field: CraftField, see: Uint8Array): CraftPiece | nul
     solid.cell(p); glass.cell(p); far.cell(p)
     cellOf(g, p, solid, glass, true)
     // The glass is the same at any distance.
-    cellOf(g, p, far, null, false)
+    if (!only) cellOf(g, p, far, null, false)
   }
   return { solid: solid.done(), glass: glass.done(), far: far.done() }
 }
@@ -267,8 +267,8 @@ const HULL_POST = star(0.45, 0.27), CHROME_POST = star(0.36, 0.08)
 
 /** A line along axis a through cell c, as chance sees it: the same for every cell of the line. */
 function lineOf(g: Cells, c: V, a: number): V { const q = g.place(c); q[a] = 0; return q }
-/** A cell's step along the line, in cyberspace, modulo 256. */
-function stepOf(g: Cells, c: V, a: number, i: number): number { return ((i + g.field.at[a]) % 256 + 256) % 256 }
+/** A cell's step along axis a, in cyberspace, modulo 256. */
+function stepOf(g: Cells, a: number, i: number): number { return ((i + g.field.at[a]) % 256 + 256) % 256 }
 
 /**
  * Where a row through c is cut, as places along its axis in the field's own frame: the two ends of its body, z0 and z1
@@ -276,7 +276,7 @@ function stepOf(g: Cells, c: V, a: number, i: number): number { return ((i + g.f
  */
 function cutsNear(g: Cells, c: V, a: number, z0: number, z1: number, at: (i: number, h: number) => number | null, gap: [number, number]): number[] {
   const out = [z0], i0 = c[a]
-  for (let i = i0 - RUN_REACH; i <= i0 + RUN_REACH; i++) { const z = at(i, stepOf(g, c, a, i)); if (z !== null && z > z0 + gap[0] && z < z1 - gap[1]) out.push(z) }
+  for (let i = i0 - RUN_REACH; i <= i0 + RUN_REACH; i++) { const z = at(i, stepOf(g, a, i)); if (z !== null && z > z0 + gap[0] && z < z1 - gap[1]) out.push(z) }
   out.push(z1)
   return out
 }
@@ -297,13 +297,13 @@ function row(g: Cells, c: V, v: number, a: number, k: Kit, fine: boolean): void 
   const cuts = joins
     ? cutsNear(g, c, a, z0, z1, (i, h) => (h % 4 === 0 || H(L[0] + h, L[1], L[2], 9) > 0.25 ? i + 0.15 + 0.7 * H(L[0] + h, L[1], L[2], 5) : null), [0.3, 0.3])
     : cutsNear(g, c, a, z0, z1, (i, h) => (h % LENGTH === 0 ? i : null), [0, 0])
-  const slant = (z: number): number => (!joins || z === z0 || z === z1 ? 0 : (H(L[0] + stepOf(g, c, a, Math.floor(z)), L[1], L[2], 21) - 0.5) * 1.3)
+  const slant = (z: number): number => (!joins || z === z0 || z === z1 ? 0 : (H(L[0] + stepOf(g, a, Math.floor(z)), L[1], L[2], 21) - 0.5) * 1.3)
   const o = centre(c); o[a] = 0
   k.in(along(o, a), () => {
     for (let j = 0; j < cuts.length - 1; j++) {
       const za0 = cuts[j], zb0 = cuts[j + 1]
       if (Math.floor(za0 + 1e-6) !== c[a] || zb0 - za0 < 1e-6) continue
-      const first = za0 === z0, sl0 = slant(za0), sl1 = slant(zb0), sc0 = first || !joins ? 1 : 0.9, i = first ? 300 : stepOf(g, c, a, Math.floor(za0))
+      const first = za0 === z0, sl0 = slant(za0), sl1 = slant(zb0), sc0 = first || !joins ? 1 : 0.9, i = first ? 300 : stepOf(g, a, Math.floor(za0))
       k.loft([ringXY(sec, za0, sc0, cy, sl0), ringXY(sec, zb0, 1, cy, sl1)], (_r, sd) => mat(i, sd))
       if (sc0 < 1) k.loft([ringXY(sec, za0, 1, cy, sl0), ringXY(sec, za0, 0.9, cy, sl0)], GUN)
       if (!fine || thread < 0) continue
@@ -378,7 +378,7 @@ function darkglass(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void 
     if (fb && on === 0) gk.loft([sh(z1)], GLASSM, null, [0, cy, hi - 0.03])
   })
   if (!fine) return
-  const L = lineOf(g, p, r), h = stepOf(g, p, r, p[r]), z = p[r] + 0.2 + 0.6 * H(L[0] + h, L[1], L[2], 6)
+  const L = lineOf(g, p, r), h = stepOf(g, r, p[r]), z = p[r] + 0.2 + 0.6 * H(L[0] + h, L[1], L[2], 6)
   if (H(L[0] + h, L[1], L[2], 2) > 0.4 && z > z0 && z < z1) k.in(along(o, r), () => k.loft([sh(z - 0.02, R + 0.003), sh(z, R + 0.016), sh(z + 0.02, R + 0.003)], STEEL))
 }
 

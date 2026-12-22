@@ -25,7 +25,7 @@ import type { WallItem } from '../../store/walkWalls'
 import { clearTable, solid } from './blocks'
 import { aroundIndex } from './light'
 import { NEIGHBOURS, type ChunkSlot, type TerrainWorld } from './world'
-import { Cells, crafted } from '../materials/craft/cells'
+import { Cells, crafted, fieldSide, PAD } from '../materials/craft/cells'
 import { chunkField, hasCraft, placeOf } from '../materials/craft/field'
 import { solidBoxes, type SolidBox } from '../materials/craft/solid'
 
@@ -190,8 +190,8 @@ export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   return items
 }
 
-/** One chunk's crafted walls as last made: the versions of the chunk and its 26 neighbours they were made from. */
-interface MadeCraft { stamp: string; items: WallItem[] }
+/** One chunk's crafted walls as last made: the versions of the chunk and its 26 neighbours they were made from, and the cells themselves. */
+interface MadeCraft { stamp: string; items: WallItem[]; cells: Uint8Array }
 const madeCraft = new WeakMap<ChunkSlot, MadeCraft>()
 /** Whether a chunk holds crafted blocks, as of a version of it. */
 const holdsCraft = new WeakMap<ChunkSlot, { blocks: Uint8Array; version: number; any: boolean }>()
@@ -210,7 +210,19 @@ function boxShard(boxes: ReadonlyArray<{ x: number; y: number; z: number; b: Sol
   return { ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
 }
 
-/** One chunk's crafted pieces as walls, made again only when it or a chunk round it changed; a cube whose boxes are the same keeps its item. */
+/** Which of a chunk's 8-cubes a change could have touched: those within PAD cells of where two fields differ. Null when they are the same. */
+function touched(was: Uint8Array, now: Uint8Array): ((cx: number, cy: number, cz: number) => boolean) | null {
+  const n = fieldSide(32), lo = [n, n, n], hi = [-1, -1, -1]
+  for (let i = 0; i < now.length; i++) {
+    if (was[i] === now[i]) continue
+    const at = [i % n, Math.floor(i / (n * n)), Math.floor(i / n) % n]
+    for (let a = 0; a < 3; a++) { if (at[a] < lo[a]) lo[a] = at[a]; if (at[a] > hi[a]) hi[a] = at[a] }
+  }
+  // In the field, whose own cells begin at PAD: cube c holds cells PAD + 8c on, and reads PAD more each way.
+  return hi[0] < 0 ? null : (...c) => c.every((v, a) => CUBE * v <= hi[a] && CUBE * v + 2 * PAD + CUBE - 1 >= lo[a])
+}
+
+/** One chunk's crafted pieces as walls. Only the cubes a change could have touched are made again, and one whose boxes are the same keeps its item. */
 export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[] {
   const blocks = slot.blocks
   if (!blocks) return []
@@ -226,16 +238,20 @@ export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   }
   const had = madeCraft.get(slot)
   if (had && had.stamp === stamp) return had.items
-  const g = new Cells(chunkField(around, placeOf(slot.base)), (sees ??= clearTable()))
+  const field = chunkField(around, placeOf(slot.base)), hit = had && touched(had.cells, field.blocks)
+  if (had && !hit) { had.stamp = stamp; return had.items }
+  const g = new Cells(field, (sees ??= clearTable()))
   const cubes = new Map<string, Array<{ x: number; y: number; z: number; b: SolidBox }>>()
   for (let c = 0; c < blocks.length; c++) {
     if (!crafted(blocks[c])) continue
     const x = c & 31, z = (c >> 5) & 31, y = c >> 10, k = `${x >> 3}${y >> 3}${z >> 3}`
+    if (hit && !hit(x >> 3, y >> 3, z >> 3)) continue
     let list = cubes.get(k)
     if (!list) cubes.set(k, (list = []))
     for (const b of solidBoxes(g, [x, y, z])) list.push({ x: x & 7, y: y & 7, z: z & 7, b })
   }
-  const items: WallItem[] = []
+  const cubeOf = (i: WallItem): [number, number, number] => { const k = i.key.slice(-3); return [Number(k[0]), Number(k[1]), Number(k[2])] }
+  const items: WallItem[] = hit ? had!.items.filter((i) => !hit(...cubeOf(i))) : []
   for (const [k, boxes] of cubes) {
     // A cube whose boxes did not change keeps its item, and with it the walls WALK built from it.
     const key = `terrain:${slot.key}:craft:${k}`, was = had?.items.find((i) => i.key === key)
@@ -243,7 +259,7 @@ export function craftWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
     if (was && JSON.stringify(was.shard.vertices) === JSON.stringify(shard.vertices)) { items.push(was); continue }
     items.push({ key, at: { x: slot.base.x + BigInt(CUBE * Number(k[0])), y: slot.base.y + BigInt(CUBE * Number(k[1])), z: slot.base.z + BigInt(CUBE * Number(k[2])) }, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true })
   }
-  madeCraft.set(slot, { stamp, items })
+  madeCraft.set(slot, { stamp, items, cells: field.blocks })
   return items
 }
 

@@ -23,8 +23,8 @@ import { GAME_GIFTS, giftDue, gameGifts, giftRecord, type GameGift } from '../..
 import { craftAny, unlocked } from '../../blueprint/unlockRules'
 import { hiddenRecipeOf, setHiddenRecipesForTest } from '../../blueprint/hiddenRecipes'
 import { compile, prizesOf, type SmashDeps } from '../../blueprint/smash'
-import { knownBuildsOf, knownName } from '../../blueprint/knownBuilds'
-import { posesOf } from '../../blueprint/nearMiss'
+import { gameBuilds, knownBuildsOf, knownName } from '../../blueprint/knownBuilds'
+import { nearMiss, nearMissLine, posesOf } from '../../blueprint/nearMiss'
 import { arrangementFrom } from '../../blueprint/arrangement'
 import { bytesFromCells, isPrize, readRecord, recordTemplate, sealPrize, sheetShape, toBase64, type RecordEvent } from '../../blueprint/format'
 import { keyOf } from '../../blueprint/keyClient'
@@ -75,7 +75,8 @@ describe('the kinds', () => {
       expect(materialTile(id)).toHaveLength(256)
       const s = materialShape(id)!
       expect(s.positions.length).toBe(s.colors.length)
-      expect(s.index.length * 3).toBe(s.positions.length)
+      expect(s.index.length).toBeGreaterThan(20)
+      expect(Math.max(...s.index)).toBe(s.positions.length / 3 - 1)
       expect([...s.positions].every(Number.isFinite)).toBe(true)
     }
     expect(materialPicture(GRIDSTONE)).toBeNull()
@@ -123,6 +124,16 @@ describe('the recipes', () => {
       expect(sameArrangement(a, plate.recipe)).toBe(false)
       expect(knownName(a)).toBeNull()
     }
+  })
+
+  it('built wrong, say so before the smash where they can be made, and nothing on the live site', () => {
+    const plate = MATERIAL_RECIPES[0], turned = posesOf(plate.recipe).find((p) => p.turned)!
+    const read = (x: number, y: number, z: number): number => turned.blocks.find((b) => b[0] === x && b[1] === y && b[2] === z)?.[3] ?? 0
+    const [x, y, z] = turned.blocks[0]
+    expect(nearMissLine(nearMiss(read, [x, y, z])!)).toBe('No Hullplate: turned the wrong way.')
+    expect(gameBuilds().filter((b) => MATERIAL_RECIPES.some((m) => m.title === b.name))).toHaveLength(MATERIAL_RECIPES.length)
+    production()
+    expect(nearMiss(read, [x, y, z])).toBeNull()
   })
 
   it('do nothing on the live site: no name before the smash, no blocks after, no blueprint, no flare of one', async () => {

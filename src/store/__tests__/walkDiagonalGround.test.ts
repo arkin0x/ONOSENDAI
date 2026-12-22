@@ -27,6 +27,7 @@
  * - with BOUNCE about, the ground diagonal is the same, and a diagonal step
  *   up onto a pad launches as a straight one does.
  */
+import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

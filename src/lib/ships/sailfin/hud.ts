@@ -81,9 +81,9 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
 export const WAKE_SPAN = 45
 const NUM_W = 512, NUM_H = 256, HEAD_H = 80
 const CYAN = '#5ff2ff', AMBER = '#ffc259', HOT = '#d8fbff', GREEN = '#58f08a', RED = '#ff4a3a'
-/** At or below this share of fuel the gauge is red (the fuel module's fuelLow). */
 /** An upright screen narrower than this (CSS px) draws no arc: only the speed, the fuel and the target's kite. */
 export const WAKE_BARE_UNDER = 370
+/** At or below this share of fuel the gauge is red (the fuel module's fuelLow). */
 export const FUEL_LOW = 0.2
 const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
 const WEIGHT = 300
@@ -99,7 +99,12 @@ function number(c: Ctx, s: string, x: number, y: number, px: number, color: stri
 /** The two numbers: the heading in the top strip, the speed below. */
 export function drawWakeNumbers(c: Ctx, v: HudValues): void {
   c.clearRect(0, 0, NUM_W, NUM_H)
-  number(c, String(Math.round(v.heading) % 360).padStart(3, '0'), NUM_W / 2, HEAD_H / 2 + 2, 58, AMBER)
+  // The heading: three digits and a degree ring, so it reads as a bearing and not as a distance.
+  const head = String(Math.round(v.heading) % 360).padStart(3, '0')
+  number(c, head, NUM_W / 2, HEAD_H / 2 + 2, 58, AMBER)
+  const wide = c.measureText(head).width
+  c.save(); c.globalAlpha = 0.9; c.strokeStyle = AMBER; c.lineWidth = 3.5
+  c.beginPath(); c.arc(NUM_W / 2 + wide / 2 + 13, HEAD_H / 2 - 13, 6.5, 0, Math.PI * 2); c.stroke(); c.restore()
   number(c, speedText(v.speed), NUM_W / 2, HEAD_H + (NUM_H - HEAD_H) / 2 + 4, 150, v.burn > 0.5 ? HOT : CYAN)
 }
 const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedText(v.speed)}|${v.burn > 0.5 ? 1 : 0}`
@@ -287,8 +292,9 @@ void main() {
   col += fc * (fuel * (1.2 + 0.6 * uSwell) + frame); solid = max(solid, max(fuel, min(1.0, frame * 1.1)));
   shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - keelR))) * inKeel);
 
-  // The numbers, from their canvas: the heading above the caret, with air under it; the speed under the arc.
-  vec2 hb = (p - vec2(0.0, APEX - 0.11)) / vec2(0.12 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.12) + 0.5;
+  // The numbers, from their canvas. The heading stands under the arc to the left of the caret, a place of its own:
+  // the middle under the caret is where the cockpit's core light shows through. The speed is under the arc's middle.
+  vec2 hb = (p - vec2(-0.30, APEX - 0.14)) / vec2(0.12 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.12) + 0.5;
   vec2 sb = (p - vec2(0.0, APEX - 0.37)) / vec2(0.34 * ${(NUM_W / (NUM_H - HEAD_H)).toFixed(4)}, 0.34) + 0.5;
   vec4 t = vec4(0.0);
   if (uBare < 0.5 && hb.x > 0.0 && hb.x < 1.0 && hb.y > 0.0 && hb.y < 1.0) t = texture2D(face, vec2(hb.x, 1.0 - (1.0 - hb.y) * ${(HEAD_H / NUM_H).toFixed(4)}));

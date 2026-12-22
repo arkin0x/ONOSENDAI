@@ -39,7 +39,7 @@ export function ghostCentre(x: number, y: number, touch: boolean, overTop: numbe
 function Face({ load }: { load: BagLoad }): JSX.Element {
   if (load.kind === 'block') return <Swatch id={load.id} size={34} />
   if (load.kind === 'charges') return <img className="terrain-kind__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
-  if (load.kind === 'compiler') return <img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} />
+  if (load.kind === 'compiler') return <img className="compiler-art" src={load.art ?? compilerHead} alt="" aria-hidden draggable={false} />
   return <HeldFace e={load.entry} size={GHOST_PX - 8} />
 }
 

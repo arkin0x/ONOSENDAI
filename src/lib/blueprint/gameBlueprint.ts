@@ -48,6 +48,7 @@ import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLO
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
 import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import { unlocked, type UnlockRule } from './unlockRules'
 import { MATERIAL_GIFTS } from '../materials/materialGifts'
 import { materialsOn } from '../materials/released'
@@ -260,10 +261,13 @@ export const shipGift = (kind: BlueprintShip): GameGift => ({
 export const SHIP_GIFTS: readonly GameGift[] = BLUEPRINT_SHIPS.map(shipGift)
 
 /** The game's gifts, in the order they are checked. */
-export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT, ...SHIP_GIFTS]
+export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
 
-/** Every gift given on this page: the game's, and the materials' where they can be made. */
-export const gameGifts = (): readonly GameGift[] => (materialsOn() ? [...GAME_GIFTS, ...MATERIAL_GIFTS] : GAME_GIFTS)
+/** A ship's gift is given, listed and counted only once that ship is out (lib/ships/released.ts). */
+const shipGifts = (): GameGift[] => SHIP_GIFTS.filter((g) => g.prize.type === 'tool' && g.prize.tool === 'ship' && shipOpen(g.prize.ship))
+
+/** Every gift given on this page: the game's, a ship's once it is out, and the materials' where they can be made. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : [])]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

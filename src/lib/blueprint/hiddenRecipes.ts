@@ -21,6 +21,7 @@
 
 import type { Prize } from './format'
 import { materialsOn } from '../materials/released'
+import { shipOpen } from '../ships/released'
 
 export interface HiddenRecipe {
   /** What the smash preview and the prize call it, whatever the found card's title says. */
@@ -29,15 +30,21 @@ export interface HiddenRecipe {
   prizes: Readonly<Record<string, Prize>>
 }
 
-/** The Skiff (lib/ships/shipDef.ts): the one ship that is found. */
+/** The Skiff (lib/ships/shipDef.ts): the one ship that is found, once it is out (lib/ships/released.ts). */
 let recipes: readonly HiddenRecipe[] = [
   { title: 'The Skiff', prizes: { '06b068d717d87fb5185396abe77ea387c12c74641f1af7eb3aad045cd9f23293': { type: 'tool', tool: 'ship', ship: 'skiff' } } },
 ]
 
-/** The hidden recipe a lookup is, and its prize; null for every other build, and for all of them until the materials they are built of are on. */
+/** A ship that is not out yet (lib/ships/released.ts): its recipe is any unknown build. */
+const closed = (p: Prize): boolean => p.type === 'tool' && p.tool === 'ship' && !shipOpen(p.ship)
+
+/**
+ * The hidden recipe a lookup is, and its prize; null for every other build, for all of them until the materials they are
+ * built of are on, and for a ship's until that ship is out.
+ */
 export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } | null {
   if (!materialsOn()) return null
-  for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return { title: r.title, prize: r.prizes[lookup] }
+  for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return closed(r.prizes[lookup]) ? null : { title: r.title, prize: r.prizes[lookup] }
   return null
 }
 

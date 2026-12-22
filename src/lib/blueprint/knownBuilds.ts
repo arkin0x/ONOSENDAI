@@ -21,6 +21,7 @@
  */
 
 import { BLUEPRINT_SHIPS } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
 import type { BlueprintCard } from './blueprintDb'
 import { arrangementFrom } from './arrangement'
 import { cellsFromBytes, fromBase64, readRecord, type Arrangement } from './format'
@@ -78,14 +79,15 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
   { name: POD_NAME, one: 'Swarm Pod', arrangement: SWARM_POD_RECIPE },
   { makes: MISSILE_NAME, name: MISSILE_NAME, one: 'Missile', arrangement: MISSILE_RECIPE },
   { name: BATTERY_NAME, one: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
-  // A ship's, one per kind (lib/ships/shipDef.ts).
-  ...BLUEPRINT_SHIPS.map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe })),
 ]
 
 const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, one: m.title, arrangement: m.recipe }))
 
-/** Every build the game knows on this page, all of them public: its recipes, and the materials' where they can be made. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() ? [...GAME_BUILDS, ...MATERIAL_BUILDS] : GAME_BUILDS)
+/** A ship's, one per kind whose recipe the code holds and that is out (lib/ships/released.ts): a ship not out yet is no build the game knows. */
+const shipBuilds = (): GameBuild[] => BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => [...GAME_BUILDS, ...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
 
 /**
  * The one list of recipes a player may be told they built wrong (nearMiss.ts), and the only place that decides it: the

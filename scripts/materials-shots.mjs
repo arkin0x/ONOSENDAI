@@ -47,6 +47,15 @@ for (const size of SIZES) {
   })
   console.log(s, 'bag', JSON.stringify(await page.evaluate(async () => { const i = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory; return [i.counts, i.hotbar] })))
   await shot('start')
+  if (TAG !== 'before') {
+    // The blueprints the ingredients earned together: one notice, and what its OPEN shows.
+    console.log(s, 'notice', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.bp-unlock__kicker, .bp-unlock__name')].map((e) => e.textContent))))
+    await page.locator('.bp-unlock__open').click()
+    await page.waitForTimeout(2000)
+    await shot('notice-open')
+    console.log(s, 'notices left', await page.evaluate(async () => { const n = (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.getState().queue.length; (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false); return n }))
+    await page.waitForTimeout(800)
+  }
   // Chips put away, so the scene is in view.
   await page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
   const place = (blocks) => page.evaluate(async (blocks) => {
@@ -73,6 +82,8 @@ for (const size of SIZES) {
     await page.waitForFunction(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().toys.length > 0, null, { timeout: 60000 }).catch(() => console.log(s, 'NO PRIZE'))
     await page.waitForTimeout(12000)
     await shot('prize')
+    // What the prize's label has laid out: its name and the line under it, never one still waiting for a font.
+    console.log(s, 'prize label', JSON.stringify(await page.evaluate(() => { const out = []; window.__scene.getObjectByName('prize-toys')?.traverse((o) => { if (typeof o.text === 'string') out.push({ text: o.text, laidOut: o.textRenderInfo?.parameters?.text ?? null, waiting: !!o._isSyncing }) }); return out })))
     await page.evaluate(async () => { const b = (await import('/src/store/useBlueprints.ts')).useBlueprints.getState(); (await import('/src/store/usePrizePick.ts')).usePrizePick.getState().select(b.toys[0]?.rowKey ?? null) })
     await page.waitForTimeout(800)
     await shot('prize-card')

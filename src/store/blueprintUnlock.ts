@@ -7,7 +7,9 @@
  * (lib/blueprint/gameBlueprint.ts), and a card found in a chest, behind a door, in a bag or a feed the moment it is
  * taken into OBTAINED (store/useBlueprints.ts addFound). Once each: a card already held is never granted or taken
  * again, so nothing is raised on a reload, and a row key raised once on this
- * page is never raised twice. They wait one chip at a time, with no clock, the tool blueprints first and the rest in the
+ * page is never raised twice. Those earned at the same moment (one `batch`: the game's gifts due together, a TAKE ALL)
+ * are one notice for all of them (inOneNotice), opened or put away together; the catch-up's keep a chip each, as the
+ * owner asked for them. The notices wait one chip at a time, with no clock, the tool blueprints first and the rest in the
  * order they came; the one on screen keeps its place (orderQueue). The chip stays
  * until it is opened (the bag on BLUEPRINTS, that row lit and picked: terrain/openBag.ts), put away with its ✕ or
  * Esc, or its card is seen some other way (the BLUEPRINTS list opened: dropBlueprintUnlocks), which is no moment.
@@ -37,7 +39,7 @@ export interface BlueprintUnlock {
    * was looked at long ago, and it waits through the BLUEPRINTS list being opened.
    */
   catchUp?: boolean
-  /** Its place among several raised together, printed on the plate as a plain count ("2 / 5"). */
+  /** Its place in the catch-up, printed on the plate as a plain count ("2 / 5"). */
   of?: { n: number; total: number }
   /** The ones raised together with it (the catch-up, a TAKE ALL, the game's gifts granted at once): Esc puts them all away. */
   batch?: number
@@ -53,6 +55,11 @@ interface UnlockState {
 }
 
 export const useBlueprintUnlock = create<UnlockState>(() => ({ queue: [], openedFor: null, examineFor: null }))
+
+/** Whether two waiting are one notice: the same one, or earned at the same moment (never the catch-up's: a chip each). */
+export function inOneNotice(a: BlueprintUnlock, b: BlueprintUnlock): boolean {
+  return a.rowKey === b.rowKey || (a.batch !== undefined && a.batch === b.batch && a.owner === b.owner && !a.catchUp && !b.catchUp)
+}
 
 /** Every row key raised on this page, so none is raised twice. */
 const raised = new Set<string>()
@@ -110,15 +117,13 @@ function toolsThenLast<T extends { rowKey: string }>(items: readonly T[], max: n
 
 /** Each group raised together has a number of its own. */
 let batches = 0
+export const newUnlockBatch = (): number => ++batches
 let batching = 0
 let batched: BlueprintUnlock[] = []
 
 /**
  * Several taken at once (TAKE ALL on a chest, a bag's finds: hud/ItemRows.tsx takeContents, store/useShards.ts
- * takeFound): what is raised until the returned function is called is one batch. Capped as the catch-up is, the
- * tools first and always kept, then the most recent of the rest (the last taken), CATCH_UP_MAX in all; the rest have
- * no plate and stay NEW in the bag. More than one, and each carries its place among them ("2 / 5"), as the
- * catch-up's do.
+ * takeFound): what is raised until the returned function is called is one batch, so one notice, however many.
  */
 export function batchBlueprintUnlocks(): () => void {
   batching += 1
@@ -128,10 +133,10 @@ export function batchBlueprintUnlocks(): () => void {
     ended = true
     batching -= 1
     if (batching > 0 || batched.length === 0) return
-    const now = toolsThenLast(batched, CATCH_UP_MAX)
+    const batch = newUnlockBatch()
+    const now = batched.map((u) => ({ ...u, batch }))
     batched = []
-    const batch = ++batches
-    enqueue(now.map((u, i) => ({ ...u, batch, ...(now.length > 1 ? { of: { n: i + 1, total: now.length } } : {}) })))
+    enqueue(now)
   }
 }
 
@@ -234,9 +239,12 @@ export function holdBlueprintUnlocks(): () => void {
   }
 }
 
-/** Its moment has played (or was skipped under reduced motion): never again. */
+/** Its notice's moment has played (or was skipped under reduced motion): never again, for any one in it. */
 export function markUnlockPlayed(rowKey: string): void {
-  useBlueprintUnlock.setState((s) => (s.queue.some((u) => u.rowKey === rowKey && !u.played) ? { queue: s.queue.map((u) => (u.rowKey === rowKey ? { ...u, played: true } : u)) } : s))
+  useBlueprintUnlock.setState((s) => {
+    const it = s.queue.find((u) => u.rowKey === rowKey)
+    return it && s.queue.some((u) => !u.played && inOneNotice(u, it)) ? { queue: s.queue.map((u) => (!u.played && inOneNotice(u, it) ? { ...u, played: true } : u)) } : s
+  })
 }
 
 /** Put away, unopened: the card stays in the bag, marked NEW. */

@@ -25,7 +25,8 @@ import { miningRecordFor, setMiningDeps } from '../miningStats'
 import { totalsOf } from '../../lib/miningRecord'
 import { takeToy } from '../../lib/blueprint/smashRun'
 import { setSwarmGrantForTest, swarmHeld } from '../../lib/swarm/swarmGrant'
-import { KIT, setMaterialGrantForTest } from '../../lib/materials/materialGrant'
+import { KIT } from '../../lib/materials/materialGrant'
+import { setMaterialsSwitchForTest } from '../../lib/materials/released'
 import { HULLPLATE } from '../../lib/materials/materialRecipes'
 import { anyDestroyedKept } from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
@@ -40,7 +41,7 @@ beforeEach(async () => {
   if (T().active) await T().exit()
   setTerrainSession(null)
   setSwarmGrantForTest(false)
-  setMaterialGrantForTest(false)
+  setMaterialsSwitchForTest(false)
   me = (++n).toString(16).padStart(64, 'd')
   setMiningDeps({ self: () => me })
   useWalk.setState({ gravity: false })
@@ -64,6 +65,7 @@ describe('a material in TERRAIN', () => {
   it('is taken, placed and mined back, and is no block mined', async () => {
     const cell = await open()
     expect(swarmHeld()).toBe(false)
+    setMaterialsSwitchForTest(true)
     expect(take()).toBe(true)
     expect(T().message).toMatch(/^\+8 Hullplate: slot \d\.$/)
     expect(T().inventory.counts[HULLPLATE]).toBe(8)
@@ -87,9 +89,19 @@ describe('a material in TERRAIN', () => {
     expect(await anyDestroyedKept()).toBe(true)
   })
 
+  it('is not placed on a preview opened without ?materials=1', async () => {
+    const cell = await open()
+    take()
+    T().selectSlot(T().inventory.hotbar.indexOf(HULLPLATE))
+    expect(T().place(null, { cell, eye: null })).toBe(false)
+    expect(T().message).toBe(MATERIALS_NOT_YET)
+    expect(T().inventory.counts[HULLPLATE]).toBe(8)
+  })
+
   it('is not placed on the live site', async () => {
     const cell = await open()
     take()
+    setMaterialsSwitchForTest(true)
     T().selectSlot(T().inventory.hotbar.indexOf(HULLPLATE))
     at('www.onosendai.tech')
     expect(T().place(null, { cell, eye: null })).toBe(false)
@@ -101,7 +113,7 @@ describe('a material in TERRAIN', () => {
 
 describe('the preview\'s ingredients', () => {
   it('top the bag up on load, count as obtained, hold the device, and are never given on the live site', async () => {
-    setMaterialGrantForTest(true)
+    setMaterialsSwitchForTest(true)
     await T().enter()
     for (const [id, count] of KIT) expect(T().inventory.counts[id]).toBe(count)
     expect(T().inventory.hotbar).toEqual(expect.arrayContaining([1, 40, 2]))

@@ -47,7 +47,7 @@ import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
 import { takeToy } from '../lib/blueprint/smashRun'
-import { decodeText } from '../lib/decode'
+import { WORLD_GLYPHS, decodeText } from '../lib/decode'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import type { ToyRow } from '../lib/blueprint/blueprintDb'
 import type { ViewAxes } from '../lib/space'
@@ -203,7 +203,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
     const tick = (): void => {
       const e = performance.now() - start
       if (e >= NAME_MS || start === -Infinity) { setName(label); return }
-      setName(e < 0 ? '' : decodeText(label, e / NAME_MS, index + 1, Math.floor(e / 40)))
+      setName(e < 0 ? '' : decodeText(label, e / NAME_MS, index + 1, Math.floor(e / 40), WORLD_GLYPHS))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)

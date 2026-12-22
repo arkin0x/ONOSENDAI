@@ -6997,7 +6997,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const finds = eventIds.map((id) => discovered[id]).filter((h): h is Hidden => !!h && h.type === 'key' && !findHidden(h, muted, me))
       // A blueprint card is copied into BLUEPRINTS, never ITEMS, and stays where it is for the next finder
       // (DECK-0010 §7.4): left here by its bag's or chest's signer.
-      // Taken together, they are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+      // Taken together, they are one NEW BLUEPRINT notice (store/blueprintUnlock.ts).
       const endBatch = batchBlueprintUnlocks()
       try {
         for (const id of eventIds) {

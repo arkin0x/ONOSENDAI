@@ -16,6 +16,7 @@ if (typeof localStorage === 'undefined') {
 
 import { CHROMEBLADE, COIL, HULLPLATE, MATERIAL_RECIPES, STRUT } from '../materialRecipes'
 import { MATERIAL_GIFTS } from '../materialGifts'
+import { materialsOn, setMaterialsSwitchForTest } from '../released'
 import { materialPicture, materialTile } from '../materialPictures'
 import { materialShape } from '../materialShape'
 import { GAME_GIFTS, giftDue, gameGifts, giftRecord, type GameGift } from '../../blueprint/gameBlueprint'
@@ -38,7 +39,7 @@ import { encodeLayer, applyLayer } from '../../terrain/layer'
 
 /** The page's address: a preview, or the live site. */
 const at = (hostname: string): void => { vi.stubGlobal('location', { hostname, search: '' }) }
-const preview = (): void => at('localhost')
+const preview = (): void => { at('localhost'); setMaterialsSwitchForTest(true) }
 const production = (): void => at('www.onosendai.tech')
 
 const asked: string[] = []
@@ -48,7 +49,20 @@ const deps = (): SmashDeps => ({
 })
 
 beforeEach(() => { asked.length = 0; preview() })
-afterEach(() => { vi.unstubAllGlobals(); setHiddenRecipesForTest([]) })
+afterEach(() => { vi.unstubAllGlobals(); setHiddenRecipesForTest([]); setMaterialsSwitchForTest(false) })
+
+describe('a preview without ?materials=1', () => {
+  it('is as the live site: no recipe compiles, none is granted', async () => {
+    setMaterialsSwitchForTest(false)
+    expect(materialsOn()).toBe(false)
+    expect(gameGifts()).toEqual(GAME_GIFTS)
+    for (const m of MATERIAL_RECIPES) expect(knownName(m.recipe)).toBeNull()
+    setMaterialsSwitchForTest(true)
+    expect(materialsOn()).toBe(true)
+    production()
+    expect(materialsOn()).toBe(false)
+  })
+})
 
 describe('the kinds', () => {
   it('are ids 64 to 70 by name, each with a picture, a tile and a shape', () => {

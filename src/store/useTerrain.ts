@@ -68,8 +68,8 @@ import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { firstClaimGround, inHome, mayDevelop } from '../lib/terrain/blockLayer'
 import { EMPTY, blockName, isMade, kindId, solid as isSolid } from '../lib/terrain/blocks'
-import { MATERIALS_RELEASED, materialsOn } from '../lib/materials/released'
-import { materialsGranted, withMaterialKit } from '../lib/materials/materialGrant'
+import { MATERIALS_RELEASED, materialsOn, materialsSwitched } from '../lib/materials/released'
+import { withMaterialKit } from '../lib/materials/materialGrant'
 import { terrainWallItems } from '../lib/terrain/walls'
 import {
   coresBack, coresSpent, testCoresOf, wellCoresOf, withCoreGrant, withTestCoresClamped, AURORA_ID, COMPILER_ID, FOLD_AT, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, carriedInto, isPod, missilesHeld, ownsPod, spentMissile, withMissiles, withPod, withoutPod, emptyInventory, foldChunk, isCompiler, isQuarry, openTerrainDb, opKey, placeable, readKept, readOwner, slotsFromNewer, withCharges, withCompiler, withoutCompiler, writeInventory, writeOps, writeSurveyed, readDestroyedRow, readSwarmWall, writeDestroyed, writeMadeHeld, writeSwarmWall,
@@ -1594,7 +1594,7 @@ export function flushSpends(): void {
  * reads. Nothing on production, which makes none, nor once they are released.
  */
 function holdMade(inv: Inventory, s: TerrainSession | null): void {
-  if (!previewHost() || !(materialsGranted() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => isMade(Number(id)))))) return
+  if (!previewHost() || !(materialsSwitched() || (!MATERIALS_RELEASED && Object.keys(inv.counts).some((id) => isMade(Number(id)))))) return
   if (s && madeHeld.has(s)) return
   if (s?.db) { madeHeld.add(s); keep(writeMadeHeld(s.db, s.owner)) }
   markSwarmHeld()

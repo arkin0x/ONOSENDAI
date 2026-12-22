@@ -141,7 +141,7 @@ function cardPlacer(entry: ChestEntry, place: HeldPlace | null): string | undefi
 /** A chest's contents taken: cards into BLUEPRINTS, everything else into ITEMS (useInventory take). */
 export function takeContents(entries: ChestEntry[], from: HeldFrom, place: HeldPlace | null): void {
   const rest: ChestEntry[] = []
-  // Cards taken together are one batch of NEW BLUEPRINT plates, counted and capped (store/blueprintUnlock.ts).
+  // Cards taken together are one NEW BLUEPRINT notice (store/blueprintUnlock.ts).
   const endBatch = batchBlueprintUnlocks()
   try {
     for (const e of entries) {

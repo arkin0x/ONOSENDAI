@@ -101,9 +101,7 @@ function pad(): El[] {
 }
 const has = (el: El, cls: string): boolean => (el.props.className ?? '').split(' ').includes(cls)
 const press = (b: El): void => { (b.props.onPointerDown as (e: unknown) => void)({ preventDefault: () => {}, stopPropagation: () => {} }) }
-const ALL: readonly ModeId[] = ['hop', 'walk', 'terrain', 'view', 'build', 'scan']
 
-/** The mode button in a VIEW opened from MAIN, where MAIN's HOP stood. */
 /** Any mode button in VIEW's row besides the lit VIEW (the onward HOP/BUILD/SCAN button there was taken out, #1092). */
 const otherModeButton = (): El | undefined => pad().find((x) => x.type === 'button' && /\btouchops__commit is-(hop|build|scan|walk)\b/.test(String(x.props.className ?? '')))
 

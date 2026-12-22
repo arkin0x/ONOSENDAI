@@ -29,6 +29,7 @@ vi.hoisted(() => {
 
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
+  ...(await import('../../test/offlineRelay')).offlineRelay,
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
@@ -152,6 +153,7 @@ describe('a brand-new visitor on the bare address', () => {
     expect(useTutorial.getState().active).toBe(false)
     stop(); stopTutorial()
     // A reload on the bare address, with no mode.
+    await useTerrain.getState().exit()
     region().exit()
     cs().clearFocus()
     land('/', '')

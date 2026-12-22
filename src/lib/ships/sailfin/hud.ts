@@ -36,10 +36,10 @@ export const clearWindow = (aspect: number): number => (aspect < 1 ? 0.34 * aspe
 
 /** Where the display hangs, for a screen `aspect` wide for one tall (skiff/hud.ts panelBox gives its box on the screen). */
 /** The app's own controls on a phone, CSS pixels, the same on every phone: the throttle's right edge from the left; JUMP's left edge and its top, from the right and the bottom. */
-export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261, margin: 10 } as const
+export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261, margin: 6 } as const
 
 /** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
-export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number } {
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number; thin?: boolean } {
   if (layout === 'open') {
     // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
     const h = 2 * clearWindow(aspect) * 1.8 * 2
@@ -53,13 +53,14 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
     let half = 0.128 * Math.min(1, aspect / 0.462)
     if (width !== undefined && Number.isFinite(width) && width > 0) {
       // In pixels: the panel's height, where the arc stands, and how far its tips may reach from the middle. The
-      // throttle always bounds them; JUMP only where the screen is short enough that it stands beside the arc. Never
-      // under 28 px a side (the number is 20), which a 320 px phone needs: there the tip meets JUMP's rim.
+      // throttle always bounds them; JUMP only where the screen is short enough that it stands beside the arc. Both
+      // tips come in equally until each side has the margin's air; a short arc carries fewer marks (`thin`).
       const high = width / aspect, panel = wake.h * high / 2, arcY = (high / 2) * (1 - wake.y) - 0.2 * panel
       let reach = width / 2 - PHONE_CONTROLS.throttleRight - PHONE_CONTROLS.margin
-      if (arcY + 4 >= high - PHONE_CONTROLS.jumpTop) reach = Math.min(reach, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin + 2)
-      reach = Math.min(58, Math.max(28, reach))
+      if (arcY + 4 >= high - PHONE_CONTROLS.jumpTop) reach = Math.min(reach, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin)
+      reach = Math.min(58, Math.max(10, reach))
       half = Math.asin(Math.min(0.9, reach / (4 * panel)))
+      return { wake, half, thin: reach < 42 }
     }
     return { wake, half }
   }
@@ -94,7 +95,7 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin;
 varying vec2 vUv;
 ${SOUND}
 const float RAD = 4.0; const float APEX = 0.22; const float PI = 3.14159265;
@@ -202,7 +203,9 @@ void main() {
 
   // The compass: a tick each ten degrees, a longer amber one each ninety, sliding with the heading.
   float deg = uHeading + a / per;
-  float d10 = abs(fract(deg / 10.0 + 0.5) - 0.5) * 10.0 * per * RAD;
+  // A short arc (a narrow phone) carries a tick each thirty degrees, not ten, and only the chosen step's notch.
+  float every = mix(10.0, 30.0, uThin);
+  float d10 = abs(fract(deg / every + 0.5) - 0.5) * every * per * RAD;
   float d90 = abs(fract(deg / 90.0 + 0.5) - 0.5) * 90.0 * per * RAD;
   float under = RAD - r;
   float small = ln(d10, px * 0.5, px) * step(0.0, under) * (1.0 - smoothstep(0.035, 0.035 + px, under)) * inArc;
@@ -225,7 +228,7 @@ void main() {
     float s = i == 0 ? uSteps.x : (i == 1 ? uSteps.y : uSteps.z);
     float on = 1.0 - step(0.5, abs(uStep - float(i + 1)));
     float len = mix(0.05, 0.095, on);
-    float notch = ln((abs(a) - reach * s) * RAD, px * 0.5, px) * step(waveR, r) * (1.0 - smoothstep(waveR + len, waveR + len + px, r)) * step(0.001, s);
+    float notch = ln((abs(a) - reach * s) * RAD, px * 0.5, px) * step(waveR, r) * (1.0 - smoothstep(waveR + len, waveR + len + px, r)) * step(0.001, s) * mix(1.0, on, uThin);
     col += cyan * notch * mix(0.5, 1.2, on); solid = max(solid, notch * mix(0.5, 1.0, on));
   }
 
@@ -313,7 +316,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
     uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 }, uThin: { value: 0 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
@@ -338,7 +341,7 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
       if (now === laid) return
       laid = now
       const lay = sailfinHudLayout(aspect, layout, width), p = lay.wake
-      uniforms.uHalf.value = lay.half
+      uniforms.uHalf.value = lay.half; uniforms.uThin.value = lay.thin ? 1 : 0
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))
       const pos = geo.getAttribute('position')

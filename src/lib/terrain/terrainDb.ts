@@ -840,9 +840,10 @@ export function removeDrops(db: IDBDatabase, owner: string, drops: readonly Drop
  * `carry` (null in the place of one another tab carried or let go), and the inventory it gives back written as those
  * rows are deleted. So of two tabs holding one drop exactly one carries it (review of #1413), with what its row says it
  * stands for, and a crash can never leave a drop both carried and still floating. `carry` gives null to carry none:
- * nothing is written then. Touches only the drops named.
+ * nothing is written then; 'rows' to let only the rows go, for a field whose inventory is not this storage's to write
+ * (it never read it). Touches only the drops named.
  */
-export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => Inventory | null): Promise<void> {
+export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLike[], carry: (rows: unknown[]) => Inventory | 'rows' | null): Promise<void> {
   if (!gone.length) return Promise.resolve()
   return inMeta(db, (store, tx) => {
     const rows: unknown[] = gone.map(() => null)
@@ -855,7 +856,7 @@ export function carryDrops(db: IDBDatabase, owner: string, gone: readonly DropLi
         const inv = carry(rows)
         if (!inv) { tx.abort(); return }
         for (const g of gone) store.delete(dropRowKey(owner, g))
-        for (const row of inventoryRows(owner, inv)) store.put(row)
+        if (inv !== 'rows') for (const row of inventoryRows(owner, inv)) store.put(row)
       }
     })
   })
@@ -871,9 +872,20 @@ export function holdReturns(db: IDBDatabase, owner: string, key: string, drops: 
   return inMeta(db, (store) => { store.put({ key: returnsKey(owner, key), value: { at, drops: [...drops] } satisfies ReturnsRow }) })
 }
 
-/** A smash that compiled: its returns forgotten. */
-export function letGoReturns(db: IDBDatabase, owner: string, key: string): Promise<void> {
-  return inMeta(db, (store) => { store.delete(returnsKey(owner, key)) })
+/** Returns still waiting for their answer at `at`, the page that asked still open: no other page takes them for left (floatOldReturns). */
+export function keepReturns(db: IDBDatabase, owner: string, key: string, at: number): Promise<void> {
+  return inMeta(db, (store) => {
+    const get = store.get(returnsKey(owner, key))
+    get.onsuccess = () => { const row = get.result as { key: string; value: ReturnsRow } | undefined; if (row) store.put({ ...row, value: { ...row.value, at } }) }
+  })
+}
+
+/** A smash that compiled: its returns forgotten, those another page floated meanwhile too (this page slept through its answer). */
+export function letGoReturns(db: IDBDatabase, owner: string, key: string, drops: readonly DropLike[]): Promise<void> {
+  return inMeta(db, (store) => {
+    store.delete(returnsKey(owner, key))
+    for (const d of drops) store.delete(dropRowKey(owner, d))
+  })
 }
 
 /**

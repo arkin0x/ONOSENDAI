@@ -144,7 +144,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
     sync.resetInventorySync()
   }
   const hear = async (): Promise<void> => { h.state.silent = false; for (let i = 0; i < 3; i++) { await share.readNear(true); await settle() } }
-  return { T, page, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
+  const unstored = (): number => [...s.pending.values()].flat().filter((p) => p.state).length
+  return { T, page, unstored, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
 }
 type App = Awaited<ReturnType<typeof boot>>
 type Cell = [number, number, number]
@@ -847,6 +848,35 @@ describe('storage takes nothing for a while', () => {
     }
     expect(mine(app, ground)).toBe(true)
     expect(app.held(GENESIS)).toBe(1)
+  }, 180_000)
+
+  it.each([['shared there before', true], ['never shared there', false]])('shared while storage took nothing, over what the other device had just shared: both show the same afterwards, %s', async (_, earlier) => {
+    let app = await boot(two)
+    const at = cells(app).ground
+    used.add(`${at}`)
+    if (earlier) mine(app, cells(app).ground)
+    app = await boot(one, 20)
+    await app.hear()
+    const before = now()
+    mine(app, at)
+    app.T().carry(GENESIS, 1)
+    place(app, at, GENESIS)
+    app = await boot(two, 60, before)
+    await app.hear()
+    app.page.full = 'all'
+    expect(mine(app, at)).toBe(true)
+    await app.send()
+    expect(app.share.useShare.getState().words).toBe('Shared with everyone here.')
+    // The hole is stored after all; what went out was not noted.
+    app.page.full = false
+    await vi.waitFor(() => expect(app.unstored()).toBe(0), { timeout: 40_000, interval: 200 })
+    const seen: number[] = []
+    for (const [disk, t] of [[two, 200], [one, 300], [two, 400], [one, 500]] as const) {
+      app = await boot(disk, t)
+      await app.hear(); await app.send(); await app.hear()
+      seen.push(app.w.blockCs(...at))
+    }
+    expect(seen).toEqual([0, 0, 0, 0])
   }, 180_000)
 
   it.each([['no change of a block', 'changes', false], ['no change of a block, the relay silent', 'changes', true], ['nothing', 'all', false]] as const)('%s: a block mined meanwhile is given once, and gone once it is stored', async (_, full, silent) => {

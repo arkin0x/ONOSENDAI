@@ -25,12 +25,15 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
-].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
+  // Narrower phones, asked for by name (ONLY=360x800,320x693): the Wake must stand between the throttle and JUMP there too.
+  { name: '360x800', only: true, viewport: { width: 360, height: 800 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+  { name: '320x693', only: true, viewport: { width: 320, height: 693 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+].filter((s) => (process.env.ONLY ? process.env.ONLY.split(',').includes(s.name) : !s.only))
 let bad = 0, sent = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 
 for (const screen of SCREENS) {
-  const { name, ...opts } = screen
+  const { name, only: _only, ...opts } = screen
   const ctx = await browser.newContext(opts)
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {

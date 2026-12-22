@@ -106,6 +106,46 @@ for (const screen of SCREENS) {
   await page.screenshot({ path: `${OUT}/t-list-open-${name}.png`, timeout: 90000 })
   check(name, 'the "+1" list opens', open)
   check(name, 'with the list open the lever is exactly where it was', !!before && !!after && before.throttle.top === after.throttle.top && before.throttle.bottom === after.throttle.bottom, `${before?.throttle.top} to ${after?.throttle.top}`)
+  // An opened panel at the top left lies in front of the lever where they meet, takes the tap there, and gives the
+  // lever back the moment it is closed; the ship keeps its speed all the while.
+  await page.evaluate(async () => { const sp = await import('/src/hud/statusPanels.ts'); const o = sp.useStatusPanel.getState().open; if (o) sp.setStatusPanel(o, false) }); await page.waitForTimeout(600)
+  await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
+  await page.evaluate(() => { window.__lever = 0; document.querySelector('.ship-throttle')?.addEventListener('pointerdown', () => { window.__lever++ }, true) })
+  const ship = () => page.evaluate(async () => { const s = (await import('/src/store/useShip.ts')).useShip.getState(); return { seated: !!s.seated, step: s.step } })
+  const PANELS = [
+    ['notices', () => page.evaluate(async () => (await import('/src/hud/statusPanels.ts')).setStatusPanel('notices', true))],
+    ['chain', () => page.evaluate(async () => (await import('/src/store/useChainUi.ts')).useChainUi.setState({ explorerOpen: true }))],
+    ['people', () => page.evaluate(async () => (await import('/src/hud/statusPanels.ts')).setStatusPanel('people', true))],
+  ]
+  for (const [panel, openIt] of PANELS) {
+    await openIt(); await page.waitForTimeout(1500)
+    const meet = await page.evaluate(() => {
+      const t = document.querySelector('.ship-throttle')?.getBoundingClientRect()
+      const p = [...document.querySelectorAll('.instruments .hudpanel')].map((e) => e.getBoundingClientRect()).find((r) => r.width > 0 && r.height > 0)
+      if (!t || !p) return { panel: !!p }
+      const l = Math.max(t.left + 14, p.left), r = Math.min(t.right - 14, p.right), top = Math.max(t.top, p.top), b = Math.min(t.bottom, p.bottom)
+      if (r - l < 8 || b - top < 8) return { panel: true, meet: false, p: [Math.round(p.left), Math.round(p.top), Math.round(p.right), Math.round(p.bottom)], t: [Math.round(t.left), Math.round(t.top), Math.round(t.right), Math.round(t.bottom)] }
+      const x = Math.round((l + r) / 2), y = Math.round((top + b) / 2), on = document.elementFromPoint(x, y)
+      return { panel: true, meet: true, x, y, front: on?.closest('.hudpanel') ? 'panel' : on?.closest('.ship-throttle') ? 'throttle' : (on?.className?.toString() ?? 'nothing') }
+    })
+    if (name === '667x375') await page.screenshot({ path: `${OUT}/t-panel-${panel}-${name}.png`, timeout: 90000 })
+    check(name, `${panel}: the panel opens`, !!meet.panel)
+    if (!meet.meet) { console.log(`[${name}] ${panel}: the panel and the lever do not meet here ${JSON.stringify(meet)}`); await page.keyboard.press('Escape'); await page.waitForTimeout(600); continue }
+    check(name, `${panel}: where they meet the panel is in front`, meet.front === 'panel', `${meet.front} at ${meet.x},${meet.y}`)
+    const heard0 = await page.evaluate(() => window.__lever)
+    await page.touchscreen.tap(meet.x, meet.y); await page.waitForTimeout(500)
+    const held = await ship(), heard1 = await page.evaluate(() => window.__lever)
+    check(name, `${panel}: a tap there is the panel's (the lever hears nothing), the ship keeps its speed`, held.seated && held.step === 2 && heard1 === heard0, JSON.stringify({ ...held, lever: heard1 - heard0 }))
+    check(name, `${panel}: the lever is still drawn`, await page.evaluate(() => { const t = document.querySelector('.ship-throttle'); return !!t && getComputedStyle(t).visibility !== 'hidden' && getComputedStyle(t).display !== 'none' }))
+    await page.evaluate(async () => { (await import('/src/store/useChainUi.ts')).useChainUi.setState({ explorerOpen: false }); const sp = await import('/src/hud/statusPanels.ts'); const o = sp.useStatusPanel.getState().open; if (o) sp.setStatusPanel(o, false) })
+    await page.waitForTimeout(600)
+    const back = await page.evaluate(([x, y]) => { const on = document.elementFromPoint(x, y); return { gone: !document.querySelector('.instruments .hudpanel'), throttle: !!on?.closest('.ship-throttle') } }, [meet.x, meet.y])
+    const still = await ship()
+    check(name, `${panel}: closed, the lever is in front again at once, the speed kept`, back.gone && back.throttle && still.step === 2, JSON.stringify({ ...back, ...still }))
+    await page.touchscreen.tap(meet.x, meet.y); await page.waitForTimeout(500)
+    check(name, `${panel}: a tap at the same place with the panel closed is the lever's`, (await page.evaluate(() => window.__lever)) === heard1 + 1)
+    await page.evaluate(async () => (await import('/src/store/useShip.ts')).setThrottle(2))
+  }
   await page.close(); await ctx.close()
 }
 await browser.close()

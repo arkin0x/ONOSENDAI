@@ -44,7 +44,7 @@
 import { create } from 'zustand'
 import { useTerrain, terrainSession, missilesInHand, salvageTierNow, strikeGate, strikeResists, podInHand, type TerrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
-import { useQuarry } from './useQuarry'
+import { takeBackTaken, useQuarry } from './useQuarry'
 import { noteMining } from './miningStats'
 import { tourBuildsNothing } from './tourBuilds'
 import { cancelSmashHold as cancelHold, startSmashHold, useSmashHold } from '../terrain/smashHold'
@@ -532,9 +532,10 @@ export function flushStrikes(): void {
   if (real) noteMining({ type: 'strike', cells: real }, s.owner)
   const o = s.world.origin
   const now = Date.now()
-  const made: Drop[] = []
   const salvaged = new Set(salvageGranted() ? [] : cells.filter((c) => c.salvaged).map((c) => cellKey(c.at)))
-  for (const t of taken) {
+  const made: Drop[] = []
+  const places: number[] = []
+  for (const [i, t] of taken.entries()) {
     if (!t.loose || t.carry <= 0) continue
     const d = makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)
     // A test drop (the WALL's) floats and carries nothing (lib/terrain/quarry.ts Drop.test). A grant strike's drop on
@@ -544,8 +545,10 @@ export function flushStrikes(): void {
     // A preview grant's counts for nothing, as in MINING.
     else if (!t.grant && t.natural && salvaged.has(cellKey(t.at))) d.salvaged = true
     made.push(d)
+    places.push(i)
   }
   if (made.length) useQuarry.getState().addLoose(s.owner, made)
+  takeBackTaken(s, taken, made, places)
 }
 
 /** For tests: everything back to rest, the pool emptied. */

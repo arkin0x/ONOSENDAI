@@ -23,8 +23,6 @@ export interface SkiffOutsideOptions {
   lite?: boolean
   /** What this ship is doing, asked every frame it is drawn. Left out: the ship you fly. */
   flight?: () => FireState
-  /** Drawn only now and then (a gravity well's reflection of the ship you sit in): the time between its draws says nothing of the device's pace, so it is no part of the watch that moves every ship to the simple look; it goes simple when the others do. */
-  seldom?: boolean
   /** For a picture that goes straight to the screen (the hotbar's). */
   direct?: boolean
   /** For the checks only (skiff/sound.ts). */
@@ -158,7 +156,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
     last = now
     if (now - asked > 2000) { asked = now; still = lessMotion() }
     // A device that cannot keep up is given the simple metal, once (skiff/quality.ts).
-    if (!simple && !opts.quality && !opts.direct && (opts.seldom ? skiffQuality() === 'simple' : skiffStruggles(dt, 'full'))) {
+    if (!simple && !opts.quality && !opts.direct && skiffStruggles(dt, 'full')) {
       if (solid.material === metal.material) toSimple(); else simple = true
       skiffState.outside = solid.material === metal.material ? 'simple' : 'plain'
     }

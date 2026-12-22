@@ -28,7 +28,8 @@ const nose = new Quaternion()
 
 /**
  * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
- * reflection shows it (scene/Avatar.tsx): it points where that camera does, and does not lean.
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship, since it
+ * is made in the middle of a flight, as a room with a well is entered.
  */
 export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)

@@ -73,7 +73,7 @@ const bagOf = async (entries, h, by) => { const k = regionKeyAt(centre, h, 20); 
 const seed = []
 if (MODE === 'town') {
   // Ahead of where the picture is taken from, which looks along +Z, and a little under it: over the roofs.
-  const ahead = (dx, dy, dz) => near(dx, dy - 52, dz + 330)
+  const ahead = (dx, dy, dz) => near(dx, dy - 52, dz + 380)
   const pieces = Array.from({ length: 40 }, (_, i) => publicObject(`tower-${i}`, tower(`tower ${i}`, 1200, i), i % 3 ? builder : neighbour))
   const key = regionKeyAt(centre, 11, 20).key
   const placed = Array.from({ length: 850 }, (_, i) => referenceTo(pieces[i % 40], ahead(((i % 34) - 17) * 24, 0, (Math.floor(i / 34) - 12) * 24), plane, ''))
@@ -110,13 +110,17 @@ try {
   const until = Date.now() + WAIT_S * 1000
   for (let same = 0; Date.now() < until && same < 4 && !crashed;) {
     await page.waitForTimeout(3000)
-    const now = await found()
+    // Null: the dev server reloaded the page under it.
+    const now = await found().catch(() => null)
+    if (!now) { same = 0; continue }
     same = now.found.length > 0 && now.found.length === last.found.length && !now.scanning ? same + 1 : 0
     last = now
   }
   if (MODE === 'town') {
+    // Small, since the runner draws in software.
+    await page.setViewportSize({ width: 1000, height: 600 })
     await page.waitForTimeout(8000)
-    await page.screenshot({ path: `${OUT}/${LABEL}-town.png`, timeout: 120000 })
+    await page.screenshot({ path: `${OUT}/${LABEL}-town.png`, timeout: 480000 })
   }
   await cdp.send('HeapProfiler.collectGarbage')
   const { usedSize } = await cdp.send('Runtime.getHeapUsage')

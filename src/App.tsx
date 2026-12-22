@@ -14,6 +14,7 @@ import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
+import { PaidRideAsk } from './hud/PaidRideAsk'
 import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { BlockHyperspaceLine, LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
@@ -874,6 +875,7 @@ export default function App(): JSX.Element {
       <CreditedModal />
       {/* A held chain that met a chain on the relays: up until answered, over everything. */}
       <ChainConflictPrompt />
+      <PaidRideAsk />
       {/* The explanation behind the chain status strip under the LIVE/LOCAL switch. */}
       <ChainStatusModal />
       <ChainStoreTrial />

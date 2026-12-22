@@ -57,6 +57,14 @@ describe('when the Voidsiren may be heard', () => {
     expect(plucked).toEqual([])
     expect(voiceOpen()).toBe(false)
   })
+  it('raised and never played: let go of too', () => {
+    wakeVoice()
+    expect(voiceOpen()).toBe(true)
+    ac.currentTime = 12.5
+    vi.advanceTimersByTime(300)
+    expect(closed).toBe(1)
+    expect(voiceOpen()).toBe(false)
+  })
   it('rung out: let go of', () => {
     pluckTine(4)
     ac.currentTime = 11

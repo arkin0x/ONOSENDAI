@@ -734,11 +734,11 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
 /** A press held longer than this is not a tap: it does not mine. */
 const LONG_MS = LONG_PRESS_MS
 
-/** PLACE, E or a right click with the mouse captured: what is in hand goes where you look; the Voidsiren is raised to be played, or lowered. */
-function placeAtCross(): void {
+/** PLACE, E or a right click: what is in hand goes where you look (`at` the pointer, for a free mouse); the Voidsiren is raised to be played, or lowered. */
+function placeInHand(at: { x: number; y: number } | null = null): void {
   const { hotbar, slot } = useTerrain.getState().inventory
   if (isVoidsiren(hotbar[slot])) raiseVoidsiren()
-  else terrainInput.action = { kind: 'place', at: null }
+  else terrainInput.action = { kind: 'place', at }
 }
 
 /** Whether an event is on the cyberspace scene's canvas (not the compass's, not a HUD's). */
@@ -871,14 +871,14 @@ export function terrainPointer(on: EventTarget): () => void {
         return
       }
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
-      else if (e.button === 2) placeAtCross()
+      else if (e.button === 2) placeInHand()
       return
     }
     // Freed with Esc: a click on the scene captures the mouse again, and does nothing else.
     // R3F hears the same press below the window: it is swallowed there, so no shard under the pointer opens (scene/TapOccluder.tsx).
     if (e.pointerType === 'mouse' && e.button === 0 && lockWanted() && !mouseLocked()) { terrainInput.swallowTap = true; recapture(c); return }
     if (rests) return
-    if (e.pointerType === 'mouse' && e.button === 2) { terrainInput.action = { kind: 'place', at: ndc(c, e.clientX, e.clientY) }; return }
+    if (e.pointerType === 'mouse' && e.button === 2) { placeInHand(ndc(c, e.clientX, e.clientY)); return }
     if (e.pointerType === 'mouse' && e.button !== 0) return
     press = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: 0, t: performance.now(), canvas: c }
   }
@@ -1357,7 +1357,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     // With NUDGE open over the cards, E only zooms (owner, 2026-12-15: "if the nudge panel is open, E should only reduce
     // zoom, not activate PLACE"), and MAIN stays at 2^0: nothing is placed or sent (hud/PlaceNudge.tsx).
-    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) placeAtCross() }
+    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) placeInHand() }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
@@ -1504,7 +1504,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
             slot is always kept, so nothing moves. Mining is a tap on the scene. */}
         <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
-          <button className={`terrain-act terrain-act--place${siren ? ' terrain-act--play' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; placeAtCross() }} title={siren ? 'Play it (E, or right click)' : 'Place what is in your hand where you look (E, or right click)'} aria-label={siren ? 'Play the Voidsiren (E)' : 'Place (E)'}>{siren ? <><Music size={15} strokeWidth={2.25} aria-hidden />PLAY</> : <><Box size={15} strokeWidth={2.25} aria-hidden />PLACE</>}<Key>E</Key></button>
+          <button className={`terrain-act terrain-act--place${siren ? ' terrain-act--play' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; placeInHand() }} title={siren ? 'Play it (E, or right click)' : 'Place what is in your hand where you look (E, or right click)'} aria-label={siren ? 'Play the Voidsiren (E)' : 'Place (E)'}>{siren ? <><Music size={15} strokeWidth={2.25} aria-hidden />PLAY</> : <><Box size={15} strokeWidth={2.25} aria-hidden />PLACE</>}<Key>E</Key></button>
           {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
           <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>

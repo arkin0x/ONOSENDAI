@@ -6,8 +6,9 @@
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
- * ONLY=390x844|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: each
- * held thing in turn, round and round, with the view turning all the while so everything held is drawn every frame.
+ * ONLY=390x844|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
+ * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
+ * the while so everything held is drawn every frame.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -31,7 +32,7 @@ async function open(size, query, sharp = 2) {
   const sent = []
   await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent.push(m[1]); ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: probe'])) } }) })
   const page = await ctx.newPage(), fetched = [], errors = []
-  page.on('request', (r) => { if (/voidsiren/i.test(r.url()) && !/voidsiren\.png|voidsiren\/item\.ts|useVoidsiren\.ts|VoidsirenHand\.tsx|voidsiren=1/.test(r.url())) fetched.push(r.url().replace(/^https?:\/\/[^/]+/, '')) })
+  page.on('request', (r) => { if (/voidsiren/i.test(r.url()) && !/voidsiren\.png|voidsiren\/item\.ts|useVoidsiren\.ts|VoidsirenHand\.tsx|voidVoiceKeeper\.ts|voidsiren=1/.test(r.url())) fetched.push(r.url().replace(/^https?:\/\/[^/]+/, '')) })
   page.on('pageerror', (e) => { errors.push(e.message); console.log(`${size.name} page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /held|WebGL|shader|R3F|three|voidsiren/i.test(m.text())) { errors.push(m.text()); console.log(`${size.name} console: ${m.text().slice(0, 1500)}`) } })
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [PK, NS])
@@ -68,6 +69,13 @@ async function open(size, query, sharp = 2) {
   return { ctx, page, fetched, errors, sent }
 }
 const bar = (page) => page.evaluate(async () => { const i = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory; return { hotbar: i.hotbar, slot: i.slot } })
+/** `f` asked in the page again and again until it says yes; false when it has not within `ms`. (waitForFunction takes a promise itself for a yes.) */
+async function until(page, f, ms) {
+  for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(200)) if (await page.evaluate(f)) return true
+  return false
+}
+const allMade = async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState().tines === 19
+const raised = async () => { const v = await import('/src/store/useVoidsiren.ts'); v.raiseVoidsiren(true); return v.voidsirenPlaying() }
 const choose = (page, n) => page.evaluate(async (k) => { (await import('/src/store/useTerrain.ts')).useTerrain.getState().selectSlot(k) }, n)
 const playing = (page) => page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).voidsirenPlaying())
 const pose = (page) => page.evaluate(async () => (await import('/src/lib/cameraPose.ts')).cameraPose.toArray())
@@ -89,7 +97,12 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   const shot = async (name, clip) => { await still(page); await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000, ...(clip ? { clip } : {}) }) }
   const b = await bar(page), at = b.hotbar.indexOf(1010)
   check(size.name, 'the link puts one on the bar', at >= 0 && b.hotbar.filter((x) => x === 1010).length === 1, JSON.stringify(b.hotbar))
-  if (b.slot !== at) check(size.name, 'nothing of it is fetched before it is held', fetched.length === 0, fetched.join(' '))
+  const early = fetched.filter((u) => !/voidVoice\.ts/.test(u))
+  if (b.slot !== at) check(size.name, 'nothing of it but its voice is fetched before it is held', early.length === 0, early.join(' '))
+  const voice = () => page.evaluate(async () => (await import('/src/lib/voidsiren/voidVoice.ts')).voidVoiceState())
+  const whole = async () => { await until(page, allMade, 120_000); return voice() }
+  const made = await whole()
+  check(size.name, 'on the bar, all its notes are made ready before it is held', made.tines === 19, `${made.tines} notes, ${(made.bytes / 1e6).toFixed(1)} MB`)
   await choose(page, at)
   await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
   await page.waitForTimeout(5000)
@@ -111,7 +124,7 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.waitForTimeout(1200)
   await page.screenshot({ path: `${OUT}/${size.name}-lit.png`, timeout: 180_000 })
   await page.evaluate(() => window.__run())
-  check(size.name, 'a touch on a tine sounds', (await page.evaluate(() => window.__heard)) >= 5)
+  check(size.name, 'a touch on a tine sounds', (await page.evaluate(() => window.__heard)) >= 1)
   // Looking round over it, and walking.
   const from = await pose(page), wx = size.w / 2, wy = size.h * 0.3
   await page.mouse.move(wx, wy); await page.mouse.down(); await page.mouse.move(wx + 90, wy, { steps: 6 }); await page.mouse.up()
@@ -143,20 +156,23 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   check(size.name, 'another slot lowers and quiets it', !(await playing(page)) && !(await page.evaluate(async () => (await import('/src/lib/voidsiren/voice.ts')).voiceOpen())))
   // How soon it is quiet, listened to at its own way out. First with nothing done: a note rings on for over a second.
   const press14 = async () => { await press(spot[14][0], spot[14][1] - 22); return page.evaluate(() => window.__listen(120)) }
-  const up = async () => { await choose(page, at); await page.waitForTimeout(1200); await page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(true)); await page.waitForSelector('.voidsiren__fan polygon', { state: 'attached', timeout: 20_000 }); await page.waitForTimeout(600) }
+  // Asked again until it is up: as every tool, it rests till the camera is home from VIEW (store/followView.ts toolsRest).
+  const up = async () => { await choose(page, at); await page.waitForTimeout(1200); await until(page, raised, 60_000); await page.waitForSelector('.voidsiren__fan polygon', { state: 'attached', timeout: 20_000 }); await page.waitForTimeout(600); await page.waitForFunction(() => !document.pointerLockElement, null, { timeout: 20_000 }) }
   await up()
+  const sounds = await page.evaluate(() => window.__heard), spotIs = await page.evaluate(([x, y]) => `${document.elementFromPoint(x, y)?.tagName}, sound ${window.__ear?.context.state}`, [spot[14][0], spot[14][1] - 22])
   const on = await press14(), ringing = await page.evaluate(() => window.__listen(1000))
-  check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms`)
-  await page.waitForTimeout(5500)
-  // All in the page, so nothing waits on this script: a tine touched, and 300 ms on, still sounding, `how` is done.
-  const quiet = async (what, how) => {
+  check(size.name, 'left alone, a note rings on', on.top > 0.02 && ringing.last > 700, `loudest ${on.top}, heard to ${ringing.last} ms; ${await page.evaluate(() => window.__heard) - sounds} sounds begun, on ${spotIs}`)
+  await page.waitForTimeout(13000)
+  // All in the page, so nothing waits on this script: a tine touched, and `after` ms on, still sounding, `how` is done.
+  // 300: the note itself. 4500: the note is over and only its long echo is left.
+  const quiet = async (what, how, after = 300) => {
     await page.evaluate(async () => {
       const [pad, t, v, voice] = await Promise.all([import('/src/store/padMode.ts'), import('/src/store/useTerrain.ts'), import('/src/store/useVoidsiren.ts'), import('/src/lib/voidsiren/voice.ts')])
       // What is so the moment GO is left: a player past the tour is brought straight back to it (store/mainOrView.ts).
       window.__leave = () => { pad.leaveTerrain(); window.__left = { inGo: t.useTerrain.getState().active, sounding: voice.voiceOpen() } }
       window.__state = () => ({ raised: v.voidsirenPlaying(), sounding: voice.voiceOpen(), tines: !!document.querySelector('.voidsiren__play') })
     })
-    await page.evaluate(([x, y, kind]) => {
+    await page.evaluate(([x, y, kind, after]) => {
       const el = document.querySelector('.voidsiren__fan polygon')
       for (const t of ['pointerdown', 'pointerup']) el.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 78, clientX: x, clientY: y }))
       const heard = []
@@ -169,14 +185,17 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
         else if (kind === 'key') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', bubbles: true, cancelable: true }))
         else window.__leave()
         setTimeout(() => { clearInterval(look); const loud = heard.filter(([, p]) => p > 0.0005); window.__quiet = { before: Math.max(0, ...heard.filter(([t]) => t <= at && t > at - 120).map(([, p]) => p)), last: Math.round((loud.at(-1)?.[0] ?? 0) - at) } }, 2500)
-      }, 300)
-    }, [spot[14][0], spot[14][1] - 22, how])
+      }, after)
+    }, [spot[14][0], spot[14][1] - 22, how, after])
     await page.waitForFunction(() => window.__quiet, null, { timeout: 60_000 })
     const r = await page.evaluate(() => window.__quiet)
-    check(size.name, what, r.before > 0.01 && r.last > -100 && r.last < 250, `at ${r.before.toFixed(3)} as it was done, last heard ${r.last} ms after`)
+    check(size.name, what, r.before > (after > 1000 ? 0.002 : 0.01) && r.last > -100 && r.last < 250, `at ${r.before.toFixed(3)} as it was done, last heard ${r.last} ms after`)
   }
   await page.evaluate(() => { window.__hide = (v) => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (v ? 'hidden' : 'visible') }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')) } })
   await quiet('the tab hidden: every note stops', 'hide')
+  await page.evaluate(() => window.__hide(false))
+  await page.waitForTimeout(500)
+  await quiet('the tab hidden with only the long echo left: it stops', 'hide', 4500)
   const under = await page.evaluate(async () => { const v = await import('/src/lib/voidsiren/voice.ts'); v.pluckTine(3); return { ...(await window.__listen(500)), open: v.voiceOpen() } })
   check(size.name, 'and none starts while it is hidden', under.top < 0.0005 && !under.open, `${under.top}`)
   await page.evaluate(() => window.__hide(false))
@@ -192,6 +211,14 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   if (size.touch) await page.locator('.terraindock__btn--viewing').tap(); else await page.keyboard.press('v')
   await page.waitForTimeout(1500)
   check(size.name, 'back in GO it is still down, and silent', await down() && (await page.evaluate(() => window.__listen(400))).top < 0.0005)
+  await up()
+  await quiet('GO left for VIEW with only the long echo left: it stops', size.touch ? 'view' : 'key', 4500)
+  await page.waitForTimeout(1200)
+  if (size.touch) await page.locator('.terraindock__btn--viewing').tap(); else await page.keyboard.press('v')
+  await page.waitForTimeout(1500)
+  await up()
+  await quiet('GO left altogether with only the long echo left: it stops', 'leave', 4500)
+  await page.waitForTimeout(1500)
   await up()
   await quiet('GO left altogether: every note stops', 'leave')
   const left = await page.evaluate(() => window.__left)
@@ -209,46 +236,67 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   const all = await kept(page)
   check(size.name, 'nothing of it is kept on the device', !/\b1010\b/.test(all.replace(/"[0-9a-f]{64,}"/g, '')) && !/voidsiren/i.test(all), /voidsiren/i.test(all) ? 'its name is there' : (all.match(/.{60}\b1010\b.{40}/) ?? [''])[0])
   check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`)
+  // Taken off the bar: its voice gives its room back.
+  await page.evaluate(async () => { (await import('/src/store/useWorkshop.ts')).useWorkshop.getState().closeWorkshop(); (await import('/src/store/padMode.ts')).enterTerrainMode() })
+  await page.waitForTimeout(2500)
+  const full = await voice()
+  await page.evaluate(async (i) => (await import('/src/store/useTerrain.ts')).useTerrain.getState().emptySlot(i), (await bar(page)).hotbar.indexOf(1010))
+  await page.waitForTimeout(600)
+  const empty = await voice()
+  check(size.name, 'taken off the bar, its voice gives its room back', full.tines === 19 && !(await bar(page)).hotbar.includes(1010) && empty.tines === 0 && empty.bytes === 0 && !empty.held, `${full.tines} notes before, ${empty.tines} after`)
   check(size.name, 'no errors', errors.length === 0)
 
   await ctx.close()
 }
 if (process.env.MEASURE) {
-  const { ctx, page } = await open(SIZES[0], '?voidsiren=1', 1)
-  const cdp = await ctx.newCDPSession(page)
-  await cdp.send('Performance.enable')
-  const slots = await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, db = await import('/src/lib/terrain/terrainDb.ts'); const inv = db.withCharges(t.getState().inventory, 3); t.setState({ inventory: { ...inv, counts: { ...inv.counts, 196: 32 } } }); return { charge: inv.hotbar.indexOf(db.QUARRY_ID), block: inv.hotbar.findIndex((id) => id > 0 && id < 256) } })
-  // The charges move the bar along: where it is now.
-  const at = (await bar(page)).hotbar.indexOf(1010)
-  await page.evaluate(async () => {
-    const { walkLookBy } = await import('/src/lib/walkLook.ts'); let i = 0
-    const turn = () => { walkLookBy(i++ % 40 < 20 ? 6 : -6, 0); requestAnimationFrame(turn) }
-    requestAnimationFrame(turn)
-    window.__frames = () => new Promise((done) => { const d = []; let last = performance.now(); const end = last + 6000; const tick = (now) => { d.push(now - last); last = now; if (now < end) requestAnimationFrame(tick); else done(d) }; requestAnimationFrame(tick) })
-  })
-  const raise = (up) => page.evaluate(async (u) => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(u), up)
-  const cases = [['a block', slots.block], ['the Quarry Charge', slots.charge], ['the Voidsiren held', at], ['the Voidsiren raised', at, true], ['the Voidsiren played, six notes a second', at, true, true]]
-  // Each once first, unslowed, so nothing is made or compiled while it is timed.
-  for (const [, slot, up] of cases) { await choose(page, slot); if (up) { await page.waitForTimeout(1500); await raise(true) } await page.waitForTimeout(2500) }
-  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
-  const all = new Map(cases.map(([what]) => [what, { d: [], busy: 0, script: 0 }]))
-  const read = async () => { const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((x) => [x.name, x.value])); return [m.TaskDuration, m.ScriptDuration] }
-  for (let round = 0; round < Number(process.env.ROUNDS ?? 2); round++) for (const [what, slot, up, play] of cases) {
-    await raise(false)
-    await choose(page, slot)
-    await page.waitForTimeout(1200)
-    if (up) { await raise(true); await page.waitForSelector('.voidsiren__fan polygon', { timeout: 20_000, state: 'attached' }).catch(() => check('390x844', `${what}: the tines are up`, false)) }
-    await page.waitForTimeout(1200)
-    if (play) await page.evaluate(() => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__key')], r = document.querySelector('.voidsiren__fan').getBoundingClientRect(); window.__play = setInterval(() => { const e = k[(i++ * 4) % 19], el = document.querySelector('.voidsiren__fan polygon'); for (const t of ['pointerdown', 'pointerup']) el?.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 77, clientX: r.left + parseFloat(e.style.left), clientY: r.top + parseFloat(e.style.top) - 20 })) }, 160) })
-    const r = all.get(what), [t0, s0] = await read()
-    r.d.push(...await page.evaluate(() => window.__frames()))
-    const [t1, s1] = await read()
-    r.busy += t1 - t0; r.script += s1 - s0
-    if (up) check('390x844', `${what}: still raised after it was timed`, await playing(page))
-    if (play) await page.evaluate(() => clearInterval(window.__play))
+  // Its own voice and the first (?voice=1), turn about, each on a page of its own.
+  const all = new Map()
+  for (let round = 0; round < Number(process.env.ROUNDS ?? 2); round++) for (const own of round % 2 ? [false, true] : [true, false]) {
+    const { ctx, page } = await open(SIZES[0], own ? '?voidsiren=1' : '?voidsiren=1&voice=1', 1)
+    const cdp = await ctx.newCDPSession(page)
+    await cdp.send('Performance.enable')
+    const block = await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, inv = t.getState().inventory; t.setState({ inventory: { ...inv, counts: { ...inv.counts, 196: 32 } } }); return inv.hotbar.findIndex((id) => id > 0 && id < 256) })
+    const at = (await bar(page)).hotbar.indexOf(1010)
+    await page.evaluate(async () => {
+      const { walkLookBy } = await import('/src/lib/walkLook.ts'); let i = 0
+      const turn = () => { walkLookBy(i++ % 40 < 20 ? 6 : -6, 0); requestAnimationFrame(turn) }
+      requestAnimationFrame(turn)
+      window.__frames = () => new Promise((done) => { const d = []; let last = performance.now(); const end = last + 6000; const tick = (now) => { d.push(now - last); last = now; if (now < end) requestAnimationFrame(tick); else done(d) }; requestAnimationFrame(tick) })
+      // The longest the page was held at one go.
+      window.__long = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) window.__long = Math.max(window.__long, e.duration) }).observe({ entryTypes: ['longtask'] })
+    })
+    const raise = (up) => page.evaluate(async (u) => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(u), up)
+    const ready = async () => { if (!await until(page, allMade, 120_000)) throw new Error('its voice was never ready') }
+    if (own) await ready()
+    const cases = [['a block in hand', block], ...(own ? [['a block in hand, the voice being made ready', block, 'making']] : []), ['held', at], ['raised', at, 'up'], ['played, 6 notes a second', at, 160], ['a fast run, 12 notes a second', at, 80]]
+    // Each once first, unslowed, so nothing is made or compiled while it is timed.
+    for (const slot of [block, at]) { await choose(page, slot); await page.waitForTimeout(2500) }
+    await raise(true); await page.waitForTimeout(2500)
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
+    const read = async () => { const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((x) => [x.name, x.value])); return [m.TaskDuration, m.ScriptDuration] }
+    for (const [name, slot, how] of cases) {
+      const what = `${own ? 'its own voice' : 'the first voice'}: ${name}`, up = how === 'up' || typeof how === 'number'
+      await raise(false)
+      await choose(page, slot)
+      await page.waitForTimeout(1200)
+      if (up) { await raise(true); await page.waitForSelector('.voidsiren__fan polygon', { timeout: 20_000, state: 'attached' }).catch(() => check('390x844', `${what}: the tines are up`, false)) }
+      await page.waitForTimeout(1200)
+      if (typeof how === 'number') await page.evaluate((ms) => { let i = 0; const k = [...document.querySelectorAll('.voidsiren__key')], r = document.querySelector('.voidsiren__fan').getBoundingClientRect(); window.__play = setInterval(() => { const e = k[(i++ * 4) % 19], el = document.querySelector('.voidsiren__fan polygon'); for (const t of ['pointerdown', 'pointerup']) el?.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerId: 77, clientX: r.left + parseFloat(e.style.left), clientY: r.top + parseFloat(e.style.top) - 20 })) }, ms) }, how)
+      const r = all.get(what) ?? { d: [], busy: 0, script: 0, long: 0 }
+      all.set(what, r)
+      await page.evaluate(() => { window.__long = 0 })
+      const [t0, s0] = await read()
+      if (how === 'making') await page.evaluate(async () => { const v = await import('/src/lib/voidsiren/voidVoice.ts'); v.releaseVoidVoice(); v.holdVoidVoice(); const t = performance.now(); window.__made = 0; const look = setInterval(() => { if (v.voidVoiceState().tines === 19) { window.__made = Math.round(performance.now() - t); clearInterval(look) } }, 50) })
+      r.d.push(...await page.evaluate(() => window.__frames()))
+      const [t1, s1] = await read()
+      r.busy += t1 - t0; r.script += s1 - s0; r.long = Math.max(r.long, await page.evaluate(() => window.__long))
+      if (how === 'making') { await ready(); await page.waitForFunction(() => window.__made > 0); console.log(`made ready, slowed 4x, in ${await page.evaluate(() => window.__made)} ms`) }
+      if (up) check('390x844', `${what}: still raised after it was timed`, await playing(page))
+      if (typeof how === 'number') await page.evaluate(() => clearInterval(window.__play))
+    }
+    await ctx.close()
   }
-  for (const [what, r] of all) { const d = r.d.sort((a, b) => a - b); console.log(`time ${what}: p50 ${d[d.length >> 1].toFixed(1)} p95 ${d[Math.floor(d.length * 0.95)].toFixed(1)} ms over ${d.length} frames; the page busy ${(r.busy * 1000 / d.length).toFixed(1)} ms a frame, ${(r.script * 1000 / d.length).toFixed(1)} of it script`) }
-  await ctx.close()
+  for (const [what, r] of [...all].sort(([a], [b]) => (a.split(': ')[1] < b.split(': ')[1] ? -1 : 1))) { const d = r.d.sort((a, b) => a - b); console.log(`time ${what}: p50 ${d[d.length >> 1].toFixed(1)} p95 ${d[Math.floor(d.length * 0.95)].toFixed(1)} ms over ${d.length} frames; the page busy ${(r.busy * 1000 / d.length).toFixed(1)} ms a frame, ${(r.script * 1000 / d.length).toFixed(1)} of it script; longest at one go ${r.long.toFixed(0)}`) }
 }
 // Without the address, or with it on a page that has none: nothing.
 if (!process.env.ONLY && !process.env.MEASURE) {

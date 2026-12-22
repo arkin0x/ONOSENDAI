@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { raiseVoidsiren, useVoidsiren, voidsirenPlaying, voidsirenReady } from '../../../store/useVoidsiren'
 
 describe('raising the Voidsiren', () => {
   beforeEach(() => useVoidsiren.setState({ playing: false, ready: false }))
+  afterEach(() => vi.unstubAllGlobals())
   it('not in hand, or not drawn yet: it stays down, so a tap on the scene is still a tap', () => {
     raiseVoidsiren(true)
     expect(voidsirenPlaying()).toBe(false)
@@ -13,6 +14,17 @@ describe('raising the Voidsiren', () => {
     expect(voidsirenPlaying()).toBe(true)
     raiseVoidsiren()
     expect(voidsirenPlaying()).toBe(false)
+  })
+  it('a mouse the scene holds is let go as it is raised, not a frame later: the first click is on a tine', () => {
+    const exitPointerLock = vi.fn()
+    vi.stubGlobal('document', { pointerLockElement: { tagName: 'CANVAS' }, exitPointerLock, documentElement: { setAttribute() {}, removeAttribute() {} } })
+    raiseVoidsiren(true)
+    expect(exitPointerLock).not.toHaveBeenCalled()
+    voidsirenReady(true)
+    raiseVoidsiren(true)
+    expect(exitPointerLock).toHaveBeenCalledTimes(1)
+    raiseVoidsiren(false)
+    expect(exitPointerLock).toHaveBeenCalledTimes(1)
   })
   it('covered or put away while raised: down, and it stays down when it is back', () => {
     voidsirenReady(true)

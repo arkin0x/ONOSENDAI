@@ -5,6 +5,7 @@ import { emptiedSlot, freeSlot, movedSlot, ownsTool, withHeld, withSlotId, type 
 import { syncedInventory } from '../../../store/inventorySync'
 import { request } from '../../idb'
 import { VOIDSIREN_ID, setVoidsirenLent, withVoidsiren, withoutVoidsiren } from '../item'
+import { setTerrainSession, useTerrain, type TerrainSession } from '../../../store/useTerrain'
 
 const lantern: HeldEntry = { kind: 'shard', id: 'design-1', name: 'Lantern' }
 const inv = (hotbar: number[], extra: Partial<Inventory> = {}): Inventory => ({ ...emptyInventory(), hotbar: [...hotbar, ...new Array(9 - hotbar.length).fill(0)], ...extra })
@@ -73,6 +74,40 @@ describe('a lent Voidsiren', () => {
     const a = withVoidsiren(inv([5])), held = { ...a, slot: 1 }
     expect(placeable(held)).toBeNull()
     expect(freeSlot(held)).not.toBe(1)
+  })
+  describe('on the bar of a field that is read', () => {
+    const me = 'c'.repeat(64), T = () => useTerrain.getState()
+    beforeEach(() => setTerrainSession({ owner: me, plane: 0, kept: 'memory', db: null, pending: new Map(), ready: new Promise(() => {}), world: { origin: { x: 0n, y: 0n, z: 0n } } } as unknown as TerrainSession))
+    afterEach(() => { setTerrainSession(null); useTerrain.setState({ inventory: emptyInventory() }) })
+    const over = (): Inventory => withVoidsiren(inv([1, 2, 3, 4, 5, 6, 7, 0, 1000], { counts: SOME, compiler: 'made', held: [null, null, null, null, null, null, null, lantern, null] }), 7)
+
+    it('what it stands over, deleted where it was kept, does not come back with its slot; undone, it does', () => {
+      useTerrain.setState({ inventory: over() })
+      expect(T().forgetHeld(lantern, me)).toBe(7)
+      expect(withoutVoidsiren(T().inventory).held?.some(Boolean)).toBe(false)
+      expect(T().putBackHeld(lantern, 7, me)).toBe(true)
+      expect(T().inventory.hotbar[7]).toBe(VOIDSIREN_ID)
+      expect(withoutVoidsiren(T().inventory).held?.[7]).toEqual(lantern)
+      T().forgetHeld(lantern, me)
+      T().emptySlot(7)
+      expect(T().inventory.hotbar[7]).toBe(0)
+      expect(T().inventory.held?.[7] ?? null).toBeNull()
+    })
+    it('something else deleted leaves what it stands over', () => {
+      const a = over()
+      useTerrain.setState({ inventory: a })
+      expect(T().forgetHeld({ kind: 'shard', id: 'another' }, me)).toBe(-1)
+      expect(T().inventory).toBe(a)
+    })
+    it('put away by hand, it stays away however often the field is made again; moved, it does not count as put away', () => {
+      useTerrain.setState({ inventory: over() })
+      T().moveSlot(7, 3)
+      expect(T().inventory.hotbar[3]).toBe(VOIDSIREN_ID)
+      expect(withVoidsiren(inv([5])).hotbar).toContain(VOIDSIREN_ID)
+      T().emptySlot(3)
+      expect(T().inventory.hotbar).not.toContain(VOIDSIREN_ID)
+      expect(withVoidsiren(inv([5])).hotbar).not.toContain(VOIDSIREN_ID)
+    })
   })
   it('totals from your other devices leave it where it is', () => {
     const a = withVoidsiren(inv([5], { counts: { 5: 2 } }))

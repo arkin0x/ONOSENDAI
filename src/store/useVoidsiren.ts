@@ -5,18 +5,22 @@
  */
 
 import { create } from 'zustand'
-import { recaptureSoon } from '../hooks/useMouseLock'
+import { freeMouse, recaptureSoon } from '../hooks/useMouseLock'
 
 /** `ready`: it is in your hand, drawn, and nothing covers it (HeldVoidsiren.tsx says so). Only then can it be raised. */
 export const useVoidsiren = create<{ playing: boolean; ready: boolean }>(() => ({ playing: false, ready: false }))
 
 export const voidsirenPlaying = (): boolean => useVoidsiren.getState().playing
 
-/** Raise it, or lower it again. Lowered by a key or a tap, a desktop's mouse goes back to looking. */
+/**
+ * Raise it, or lower it again. Raised, a desktop's mouse is let go at once, not a drawn frame later, so the first click
+ * is on a tine. Lowered by a key or a tap, it goes back to looking.
+ */
 export function raiseVoidsiren(up: boolean = !voidsirenPlaying()): void {
   if (up === voidsirenPlaying() || (up && !useVoidsiren.getState().ready)) return
   useVoidsiren.setState({ playing: up })
-  if (!up) recaptureSoon()
+  if (up) freeMouse()
+  else recaptureSoon()
 }
 
 /** Whether it can be raised. No longer: lowered, whatever took its place. */

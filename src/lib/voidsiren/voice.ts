@@ -13,6 +13,8 @@ import { audioContext, wantSound } from '../audioContext'
 import { whenRunning } from '../audioWake'
 import { sfxAllowed } from '../sfx'
 import { FIRST_VOICE } from './firstVoice'
+import { firstVoiceAsked } from './item'
+import { VOID_VOICE } from './voidVoice'
 
 /** A voice opened: its echo and whatever else every note shares. */
 export interface OpenVoice {
@@ -32,14 +34,15 @@ export const CLOSE_S = 0.06
 /** How often a ringing voice looks whether it may still be heard, ms. */
 const LOOK_MS = 150
 
-let voice: TineVoice = FIRST_VOICE
+const OWN_VOICE: TineVoice = firstVoiceAsked ? FIRST_VOICE : VOID_VOICE
+let voice = OWN_VOICE
 let open: { ac: AudioContext; v: OpenVoice; until: number } | null = null
 let look: ReturnType<typeof setInterval> | null = null
 /** How many times it has been hushed: a note still waiting for the browser to let sound out is not played after one. */
 let hushes = 0
 
-/** Another voice in this one's place; none puts the first back. */
-export function setTineVoice(v: TineVoice = FIRST_VOICE): void { hush(); voice = v }
+/** Another voice in this one's place; none puts its own back. */
+export function setTineVoice(v: TineVoice = OWN_VOICE): void { hush(); voice = v }
 
 const hiddenPage = (): void => { if (!sfxAllowed()) hush() }
 
@@ -53,14 +56,15 @@ function ready(ac: AudioContext): NonNullable<typeof open> {
   return open
 }
 
-/** Make the voice ready ahead of the first note, so that note is not late. */
+/** Make the voice ready ahead of the first note, so that note is not late. With no note after all, it is let go of as after one. */
 export function wakeVoice(): void {
   if (!sfxAllowed()) return
   try {
     const ac = audioContext()
     if (!ac) return
     if (ac.state !== 'running') wantSound()
-    ready(ac)
+    const o = ready(ac)
+    o.until = Math.max(o.until, ac.currentTime + voice.tail)
   } catch { /* no audio here */ }
 }
 

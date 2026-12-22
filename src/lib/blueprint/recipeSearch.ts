@@ -19,6 +19,9 @@
  * Several recipes built touching each other, the same or different (findSeveral), are a mistake of their own: no one of
  * them is a build with a few blocks stuck to it, so the search above has nothing to say of them.
  *
+ * A recipe all of one kind of block (`alone`) has nothing to be told by but how many there are: with more of that block
+ * against it, it is a wall, not a build.
+ *
  * What it costs: the placed blocks round the hit are walked once (never the natural ground, and never past the most a
  * recipe could hold), and their kinds counted. A recipe whose kinds are not nearly all there, or that leaves too many
  * of the build's own blocks over, is passed over without
@@ -106,6 +109,8 @@ interface Plan {
   common: number
   telling: number
   any: number
+  /** All of one kind of block, so only their number tells it from a wall of them. */
+  alone: boolean
   /** Its orientation `i`, the right way round first; null past the last. Laid out when first asked for. */
   laid: (i: number) => Laid | null
 }
@@ -156,6 +161,7 @@ function planOf(recipe: Arrangement): Plan {
   return {
     n, faults: faultsMax(n), faultsTouching: faultsMaxTouching(n), extra: extraMax(n), kinds,
     common: common?.id ?? 0, telling: from - (common?.count ?? 0), any: n - from,
+    alone: kinds.length === 1 && n === from,
     laid: (i) => (i < laid.length || next() ? laid[i] : null),
   }
 }
@@ -214,6 +220,9 @@ export interface Several {
  *
  * Every block is in just one of them, so the lowest one left (by x, then y, then z) is always the lowest of its build:
  * each recipe has one place to be tried there, and only one that fits whole is gone on with.
+ *
+ * At most one of them is a recipe all of one kind of block: a wall of it is as many of those as you like, and nobody
+ * meant any of them.
  */
 export function findSeveral(read: Read, hit: Cell, natural: Natural | undefined, set: RecipeSet): Several | null {
   const nat: Natural = (x, y, z) => !!natural?.(x, y, z)
@@ -245,7 +254,7 @@ export function findSeveral(read: Read, hit: Cell, natural: Natural | undefined,
   const place = new Map(lowFirst.map((b, i) => [key(b.at[0], b.at[1], b.at[2]), i]))
   const taken = new Uint8Array(lowFirst.length)
   // The biggest first, so the fewest are found early and little else is tried after.
-  const tries = set.plans.map((p, recipe) => ({ recipe, n: p.n, at: p.laid(0)!.at })).sort((a, b) => b.n - a.n)
+  const tries = set.plans.map((p, recipe) => ({ recipe, n: p.n, alone: p.alone, at: p.laid(0)!.at })).sort((a, b) => b.n - a.n)
   const lows = tries.map(({ at }) => {
     let low = 0
     for (let j = 4; j < at.length; j += 4) if ((at[j] - at[low] || at[j + 1] - at[low + 1] || at[j + 2] - at[low + 2]) < 0) low = j
@@ -264,18 +273,18 @@ export function findSeveral(read: Read, hit: Cell, natural: Natural | undefined,
   }
   let best: number[] | null = null
   const chosen: number[] = []
-  const go = (from: number, left: number): void => {
+  const go = (from: number, left: number, alone = false): void => {
     if (!left) { best = [...chosen]; return }
     // Only fewer than the best so far is worth going on for.
     if (chosen.length + Math.ceil(left / largest) > (best ? best.length - 1 : SEVERAL_MAX)) return
     while (taken[from]) from++
     for (let t = 0; t < tries.length; t++) {
-      if (tries[t].n > left) continue
+      if (tries[t].n > left || (alone && tries[t].alone)) continue
       const own = fits(t, from)
       if (!own) continue
       for (const i of own) taken[i] = 1
       chosen.push(tries[t].recipe)
-      go(from, left - own.length)
+      go(from, left - own.length, alone || tries[t].alone)
       chosen.pop()
       for (const i of own) taken[i] = 0
     }
@@ -492,6 +501,7 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
     if (!someonePlaced) return null
     let hitIn = own.has(pack(0, 0, 0))
     let touching = null as Fit['touching']
+    let more = false
     const ownCount = q.length
     const near26 = (c: readonly [number, number, number], f: (x: number, y: number, z: number) => void): void => {
       for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (dx || dy || dz) f(c[0] + dx, c[1] + dy, c[2] + dz)
@@ -503,6 +513,7 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
         if (own.has(k) || stuck.has(k)) return
         const v = cell(x, y, z)
         if (!v) return
+        if (plan.alone && v === plan.common) more = true
         // Natural ground anywhere round the recipe's own blocks; what only a stuck block touches is not the recipe's.
         if (isNatural(x, y, z)) { if (i < ownCount) touching = 'ground'; return }
         touching ??= 'block'
@@ -511,7 +522,7 @@ export function findRecipe(read: Read, hit: Cell, natural: Natural | undefined, 
         build.push({ at: [hx + x, hy + y, hz + z], id: v, natural: false })
         if (!x && !y && !z) hitIn = true
       })
-      if (stuck.size > plan.extra) return null
+      if (more || stuck.size > plan.extra) return null
     }
     const faults = missing + wrongs
     if (!hitIn || (touching && faults > plan.faultsTouching)) return null

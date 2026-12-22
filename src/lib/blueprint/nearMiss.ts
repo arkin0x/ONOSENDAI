@@ -46,6 +46,10 @@
  *   column against a Quarry Charge), so the smash takes them all as one build
  *   that makes nothing.
  *
+ * A recipe of one kind of block and nothing else (a Strut: three Ferrovein in a column) is in every wall and pillar of
+ * that block, and nothing tells a wall from Struts side by side. So more of its own block touching it is never a build
+ * of it gone wrong; beside a recipe with a pattern of its own it still counts, once.
+ *
  * A build the player made a blueprint of, or holds one of, is never a near
  * miss, however close to a recipe it is.
  *
@@ -91,14 +95,14 @@ export interface NearMiss {
   /** Cells of the recipe's shape left empty. */
   missing: number
   /** Several recipes, each whole, touching each other: which, and how many of each. `recipe` and `name` are the first's. */
-  several?: Array<{ recipe: RecipeId; name: string; copies: number }>
+  several?: Array<{ recipe: RecipeId; one: string; copies: number }>
 }
 
 /** "The Aurora" as it reads inside a sentence, "the Aurora"; "Missile Battery", "a Missile Battery". */
 const inSentence = (name: string): string => (name.startsWith('The ') ? `the ${name.slice(4)}` : article(name))
 
 /** The beacon flare's guide: its centre (the unknown block) takes any block here, in this hint only (fitsGuide). */
-const FLARE: GameBuild = { id: 'flare', name: 'The Beacon Flare', makes: 'a Beacon Flare', arrangement: FLARE_RECIPE }
+const FLARE: GameBuild = { id: 'flare', name: 'The Beacon Flare', makes: 'a Beacon Flare', one: 'Beacon Flare', arrangement: FLARE_RECIPE }
 
 let searched: { builds: ReadonlyArray<GameBuild>; set: RecipeSet } | null = null
 /** The recipes this player may be told about (knownBuilds.ts toldRecipes), ready to search: made again only when they change. */
@@ -149,8 +153,8 @@ export function nearMiss(read: Read, hit: Cell, natural?: (x: number, y: number,
   // Theirs, whole, or the placed blocks alone when some of it is natural ground. A card of the recipe itself is no other build.
   const theirs = known.filter((k) => !sameArrangement(k.arrangement, b.arrangement))
   if (theirs.length && (isKnownBuild(fit.build, theirs) || (fit.build.some((c) => c.natural) && isKnownBuild(fit.build.filter((c) => !c.natural), theirs)))) return null
-  const named = (g: GameBuild): { recipe: RecipeId; name: string } => ({ recipe: g.id ?? g.name, name: inSentence(g.name) })
-  return { ...named(b), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing, ...(several ? { several: several.parts.map((p) => ({ ...named(builds[p.recipe]), copies: p.copies })) } : {}) }
+  const idOf = (g: GameBuild): RecipeId => g.id ?? g.name
+  return { recipe: idOf(b), name: inSentence(b.name), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing, ...(several ? { several: several.parts.map((p) => ({ recipe: idOf(builds[p.recipe]), one: builds[p.recipe].one, copies: p.copies })) } : {}) }
 }
 
 /** An arrangement alone in the open against every game recipe: null when it is one exactly, or near none. */
@@ -233,7 +237,7 @@ function reasons(m: NearMiss): string {
 /** What it touches, in the owner's words: " Not air gapped: touching the ground."; empty when it is air gapped. */
 function touchOfMiss(m: NearMiss): string {
   if (m.several) {
-    const builds = m.several.map((p) => (p.copies === 1 ? `${article(oneOf(p.name))} build` : `${countWord(p.copies)} ${oneOf(p.name)} builds`))
+    const builds = m.several.map((p) => (p.copies === 1 ? `${article(p.one)} build` : `${countWord(p.copies)} ${p.one} builds`))
     return ` Not air gapped: ${list(builds)} touching each other${m.touching === 'ground' ? ' and the ground' : ''}.`
   }
   return m.touching ? ` Not air gapped: touching ${m.touching === 'ground' ? 'the ground' : 'another block'}.` : ''
@@ -254,9 +258,6 @@ export function nearMissLine(m: NearMiss): string {
 function countWord(n: number): string {
   return ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][n] ?? String(n)
 }
-
-/** A recipe's name before "builds": "the Swarm Pod", "a Missiles" (fifty to a build) give "Swarm Pod", "Missile". */
-const oneOf = (name: string): string => name.replace(/^(the|an?) /, '').replace(/([^s])s$/, '$1')
 
 /** "Rustbands", "Canopy glasses". */
 function plural(name: string): string {

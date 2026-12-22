@@ -345,8 +345,8 @@ describe.skipIf(!HAVE_CHROMIUM)('VIEW\'s bottom in a real browser, on MAIN\'s fr
       const at = (m: Measured, n: string): Box | undefined => m.boxes.find((b) => b.name === n)
       expect(at(home, 'HOP HERE'), 'HOP HERE hidden at home').toBeUndefined()
       expect(at(home, 'ROUTE'), 'ROUTE hidden at home').toBeUndefined()
-      expect(at(home, 'touchops__cancel'), 'no RECALL at home').toBeUndefined()
-      const view = at(home, 'touchops__commit')!
+      // RECALL in both, a free VIEW's button wherever its cursor is (owner, 2026-12-21), in the one place.
+      const view = at(home, 'touchops__cancel')!
       const recall = at(off, 'touchops__cancel')!
       expect(Math.abs(view.l - recall.l) + Math.abs(view.t - recall.t) + Math.abs(view.r - recall.r)).toBeLessThanOrEqual(1)
       for (const n of ['MENU', 'CHAT', 'star', 'BAG', 'NUDGE', 'SCAN', 'PLACE HERE', 'slot 1', 'slot 9']) {
@@ -643,7 +643,7 @@ describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18
     expect(useRoutePlan.getState().on).toBe(false)
   })
 
-  it('with the cursor off your avatar: HOP HERE and ROUTE shown, RECALL in VIEW\'s slot with its word; home: VIEW, the two hidden in place', () => {
+  it('with the cursor off your avatar: HOP HERE and ROUTE shown, RECALL in VIEW\'s slot with its word; home: the two hidden in place, RECALL still (owner, 2026-12-21)', () => {
     const button = (html: string, cls: string): string => new RegExp(`<button[^>]*class="[^"]*${cls}[^"]*"[^>]*>`).exec(html)?.[0] ?? ''
     expect(button(markup, 'viewhop')).not.toContain('touchops__away')
     expect(button(markup, 'routebtn')).not.toContain('touchops__away')
@@ -652,8 +652,8 @@ describe('ROUTE, HOP HERE and RECALL on VIEW\'s bar (owner, 2026-12-07, items 18
     expect(button(markup, 'is-view')).toBe('')
     expect(button(homeMarkup, 'viewhop')).toContain('touchops__away')
     expect(button(homeMarkup, 'routebtn')).toContain('touchops__away')
-    expect(button(homeMarkup, 'touchops__recall')).toBe('')
-    expect(button(homeMarkup, 'is-view')).not.toBe('')
+    expect(button(homeMarkup, 'touchops__recall')).not.toBe('')
+    expect(button(homeMarkup, 'is-view')).toBe('')
   })
 })
 
@@ -676,14 +676,13 @@ describe('VIEW\'s slot after a fly with the cursor left home (owner phone test o
     }
   }
 
-  it('flown off with the cursor on you: VIEW in its slot, no RECALL there', () => {
+  it('flown off with the cursor on you: RECALL, as in any free VIEW (owner, 2026-12-21), one press from behind you', () => {
     expect(useCyberspace.getState().viewing()).toBe(true)
     flownOff(() => {
       const html = draw()
-      expect(button(html, 'touchops__recall')).toBe('')
-      expect(button(html, 'is-view')).not.toBe('')
-      // V and Tab go as the slot does: back to MAIN, no RECALL first.
-      expect(viewSlotRecalls()).toBe(false)
+      expect(button(html, 'touchops__recall')).not.toBe('')
+      expect(button(html, 'is-view')).toBe('')
+      expect(viewSlotRecalls()).toBe(true)
     })
   })
 
@@ -732,30 +731,31 @@ describe('VIEW\'s slot after a hop from VIEW lands on the cursor (owner, 2026-12
     expect(viewSlotRecalls()).toBe(true)
   })
 
-  it('the hop lands on the cursor: VIEW is back in its slot, and V leaves VIEW, the anchor still where VIEW was', () => {
+  // Since 2026-12-21 a free VIEW's button is RECALL whatever its cursor does, one press from behind you.
+  it('the hop lands on the cursor: RECALL stands, and takes the camera behind you, the anchor still where VIEW was', () => {
     land()
     const s = useCyberspace.getState()
     expect(s.anchor).not.toEqual(s.position)
-    expect(slot()).toBe('VIEW')
-    expect(viewSlotRecalls()).toBe(false)
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
   })
 
   it('and stays so through the landing\'s glide and a re-anchor of the view on the new spot', () => {
     land()
     // The view re-anchored on where you now stand (rideView), or not: either way the cursor is on you.
     useCyberspace.setState({ anchor: { ...useCyberspace.getState().position } })
-    expect(slot()).toBe('VIEW')
-    expect(viewSlotRecalls()).toBe(false)
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
   })
 
-  it('a plane switch (the view turned to the other plane, the cursor on you): landed, VIEW', () => {
+  it('a plane switch (the view turned to the other plane, the cursor on you): landed, RECALL', () => {
     const s = useCyberspace.getState()
     const other = s.headPlane === 0 ? 1 : 0
     useCyberspace.setState({ cursor: { ...s.position }, anchorPlane: other, focus: s.focus ? { ...s.focus, plane: other } : s.focus })
     land()
     expect(useCyberspace.getState().headPlane).toBe(other)
-    expect(slot()).toBe('VIEW')
-    expect(viewSlotRecalls()).toBe(false)
+    expect(slot()).toBe('RECALL')
+    expect(viewSlotRecalls()).toBe(true)
   })
 
   it('a hop refused or cancelled lands nothing: the cursor still off you, RECALL stays', () => {
@@ -783,7 +783,7 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
     useCyberspace.setState({ proof: { ...useCyberspace.getState().proof, status: on ? 'computing' : 'idle' } })
   }
 
-  it('with the cursor off your avatar a proof running makes VIEW\'s slot STOP, in place; home, STOP stands in MAIN\'s STOP column and VIEW is VIEW', () => {
+  it('with the cursor off your avatar a proof running makes VIEW\'s slot STOP, in place; home too', () => {
     useShards.setState({ pending: null })
     useBuilder.getState().exit()
     const s = useCyberspace.getState()
@@ -797,9 +797,8 @@ describe('VIEW\'s slot mid-hop, ROUTE\'s light and HOP HERE\'s hold', () => {
       expect(button(html, 'is-view')).toBe('')
       useCyberspace.setState({ cursor: { ...s.position } })
       html = draw()
-      expect(button(html, 'touchops__recall')).toBe('')
-      expect(button(html, 'touchops__cancel')).toContain('<span class="touchops__sr">STOP</span>')
-      expect(button(html, 'is-view')).not.toBe('')
+      expect(button(html, 'touchops__recall')).toContain('<span class="touchops__word">STOP</span>')
+      expect(html.match(/touchops__cancel/g)).toHaveLength(1)
     } finally {
       computing(false)
       useCyberspace.setState({ cursor: { ...s.position, x: s.position.x + 4n } })

@@ -55,6 +55,8 @@ import { useKeyboard } from '../useKeyboard'
 import { useMenuIsOpen, useMenuOpen } from '../useMenuOpen'
 import { usePortalDraft } from '../../store/portalDraft'
 import { turnOffered } from '../../store/buildTurnKey'
+import { following } from '../../store/followView'
+import { useTerrain } from '../../store/useTerrain'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
@@ -303,19 +305,22 @@ describe('G, V and Tab in VIEW', () => {
     }
   })
 
-  it('V and Tab with the cursor off your avatar RECALL it, at once, and VIEW stays; home, they leave VIEW as before', () => {
-    for (const code of ['KeyV', 'Tab']) {
+  it('V and Tab in a free VIEW are RECALL, the cursor off your avatar or on it: behind you, GO going on (owner, 2026-12-21); again, first person', () => {
+    for (const code of ['KeyV', 'Tab']) for (const off of [true, false]) {
+      if (S().walking) useWalk.getState().exit()
+      S().clearFocus()
       S().viewHere()
       useViewToggle.setState({ fromMain: true })
-      away()
-      takeCameraSnap()
+      if (off) away()
       press(code)
-      expect(S().viewing(), code).toBe(true)
+      expect(S().viewing(), code).toBe(false)
+      expect(following(), code).toBe(true)
       expect(S().cursor).toEqual(S().position)
-      expect(takeCameraSnap(), `${code}: RECALL's cut`).toBe(true)
       press(code)
-      expect(S().viewing(), `${code} home`).toBe(false)
+      expect(following(), `${code} again`).toBe(false)
+      expect(S().walking).toBe(true)
     }
+    void useTerrain.getState().exit()
   })
 })
 

@@ -42,6 +42,8 @@ vi.mock('../useCyberspace', async (orig) => {
 })
 
 import { MINTED_KEY, samePosition, useCyberspace } from '../useCyberspace'
+import { closeFollow, following } from '../followView'
+import { useTerrain } from '../useTerrain'
 import { applyArrivalMode, takeArrivalMode, watchArrivalMode } from '../arrivalMode'
 import { startCoordRoute, useCoordRoute } from '../useCoordRoute'
 import { toggleRegion, useRegion } from '../useRegion'
@@ -87,7 +89,8 @@ beforeEach(() => {
   localStorage.setItem(MINTED_KEY, pubkey())
   useTv.setState({ on: false })
 })
-afterEach(() => {
+afterEach(async () => {
+  if (useTerrain.getState().active) await useTerrain.getState().exit()
   if (useTutorial.getState().active) useTutorial.getState().pause()
   region().exit()
   cs().clearFocus()
@@ -168,7 +171,7 @@ describe('a brand-new visitor on the bare address', () => {
     const stop = watchArrivalMode()
     await flush()
     expect(useTutorial.getState().active).toBe(false)
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     expect(readProgress(pubkey())).toEqual({ step: 'box' })
     stop(); stopTutorial()
   })
@@ -177,7 +180,7 @@ describe('a brand-new visitor on the bare address', () => {
     land('/', '?mode=view')
     const stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     expect(samePosition(cs().cursor, cs().position)).toBe(true)
     expect(region().active).toBe(false)
     stop()
@@ -201,7 +204,7 @@ describe('a brand-new visitor on the bare address', () => {
     land('/', '?mode=view')
     const stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stop()
   })
 
@@ -211,7 +214,7 @@ describe('a brand-new visitor on the bare address', () => {
     land('/', '?mode=view')
     const stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stop()
   })
 
@@ -222,13 +225,13 @@ describe('a brand-new visitor on the bare address', () => {
     cs().moveCursor({ axis: right.axis, dir: right.dir as 1 | -1 })
     const aimed = { ...cs().cursor }
     await flush()
-    expect(cs().viewing()).toBe(false)
+    expect(cs().viewing() || following()).toBe(false)
     expect(samePosition(cs().cursor, aimed)).toBe(true)
     // Dropped, not postponed.
     cs().cancel()
     const again = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(false)
+    expect(cs().viewing() || following()).toBe(false)
     stop(); again()
   })
 
@@ -236,12 +239,12 @@ describe('a brand-new visitor on the bare address', () => {
     land('/', '?mode=view')
     let stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stop()
-    cs().clearFocus()
+    closeFollow()
     stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(false)
+    expect(following()).toBe(false)
     stop()
   })
 
@@ -250,7 +253,7 @@ describe('a brand-new visitor on the bare address', () => {
     watchArrivalMode()()
     const stop = watchArrivalMode()
     await flush()
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stop()
   })
 
@@ -427,7 +430,7 @@ describe('the mode and the tutorial (owner, 2026-11-13: the mode wins over a fir
     const stopMode = watchArrivalMode()
     await flush()
     expect(useTutorial.getState().active).toBe(false)
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stopMode(); stopTutorial()
   })
 
@@ -470,7 +473,7 @@ describe('the mode and the tutorial (owner, 2026-11-13: the mode wins over a fir
     const stopMode = watchArrivalMode()
     await flush()
     expect(useTutorial.getState().active).toBe(false)
-    expect(cs().viewing()).toBe(true)
+    expect(following()).toBe(true)
     stopMode(); stopTutorial()
   })
 })

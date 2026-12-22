@@ -103,7 +103,10 @@ function recallBehindYou(): boolean {
   if (currentPadMode() === 'scan') useScan.getState().exit(true)
   if (currentPadMode() !== 'view') return false
   const { fromMain } = useViewToggle.getState()
-  useCyberspace.getState().clearPin()
+  const cs = useCyberspace.getState()
+  cs.clearPin()
+  // A far look's own zoom (EARTH) goes with it: what GO gives back when it closes is the zoom from before the look.
+  if (cs.farLook !== null) useCyberspace.setState({ scaleExp: cs.farLook, farLook: null })
   if (!crossing(() => enterTerrainMode({ noFall: true }))) return false
   if (fromMain) backInMain()
   return openFollow(true)

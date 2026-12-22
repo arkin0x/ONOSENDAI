@@ -107,6 +107,17 @@ describe('the camera behind you', () => {
     expect(r.f.near).toBe(CAMERA_NEAR)
   })
 
+  it('under a low roof with the way behind open, it gives up its height instead of coming in', () => {
+    const r = rig()
+    // A tunnel along the way you look: open straight back, a roof half a cell over your eye.
+    const tunnel = (from: Vector3, dir: Vector3, length: number): number => (dir.y <= 1e-6 ? length : Math.min(length, Math.max(0, (r.eye.y + 0.5 - from.y) / dir.y)))
+    for (let i = 0; i < 90; i++) r.step({ free: tunnel })
+    expect(r.f.distance).toBeGreaterThan(FOLLOW_DISTANCE * 0.8)
+    expect(r.cam.position.y).toBeLessThan(r.eye.y + 0.5)
+    for (let i = 0; i < 90; i++) r.step()
+    expect(r.cam.position.y).toBeGreaterThan(r.eye.y + 0.5)
+  })
+
   it('a ship slides to your eye with no room, and back out when there is', () => {
     const r = rig()
     for (let i = 0; i < 30; i++) r.step({ slidesIn: true })

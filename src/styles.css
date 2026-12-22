@@ -23631,6 +23631,10 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   -webkit-touch-callout: none;
 }
 .ship-throttle.is-terrain { --stick-rgb: var(--terrain-mode-rgb); }
+/* A panel the player opened at the top left (the notice list, CHAIN, who is here) lies in front of the throttle and
+   takes the taps where the two meet: the pad is above the instrument stack (.touchpad, 103), so the stack is lifted
+   over it for as long as one of its panels is open. Closing the panel gives the lever back; it is never hidden. */
+.app:has(.ship-throttle) .instruments:has(.hudpanel) { z-index: 104; }
 .walkstick-slot { position: relative; }
 .ship-throttle__face { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .ship-throttle__plate { fill: rgba(6, 14, 22, 0.5); stroke: rgba(var(--stick-rgb), 0.7); stroke-width: 1.5; }

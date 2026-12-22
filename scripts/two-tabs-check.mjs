@@ -265,7 +265,7 @@ const cases = {
   },
   async walk() {
     const { w, a, b } = await pair('walk')
-    const enter = (t) => t.page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter(); return window.__store.getState().walking })
+    const enter = (t) => ask(t, () => { window.__walk.getState().setGravity(false); if (!window.__store.getState().walking) window.__walk.getState().enter(); return window.__store.getState().walking })
     const leave = (t) => ask(t, () => { window.__walk.getState().exit({ land: true }) })
     const steps = async (t, names) => { for (const n of names) { await ask(t, (n) => { window.__walk.getState().press(n) }, n); await sleep(250) } await ask(t, () => { window.__walk.getState().settle() }) }
     const n0 = chain(w).length
@@ -436,7 +436,7 @@ const cases = {
   async walkleft() {
     // A tab that goes on showing the other tab's move as unsent: for how long, and whether it can move.
     const { w, a, b } = await pair('walkleft')
-    const enter = (t) => t.page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter() })
+    const enter = (t) => ask(t, () => { window.__walk.getState().setGravity(false); if (!window.__store.getState().walking) window.__walk.getState().enter(); return window.__store.getState().walking })
     const steps = async (t, names) => { for (const n of names) { await ask(t, (n) => { window.__walk.getState().press(n) }, n); await sleep(250) } await ask(t, () => { window.__walk.getState().settle() }) }
     let left = null
     for (let i = 0; i < 8 && !left; i++) {

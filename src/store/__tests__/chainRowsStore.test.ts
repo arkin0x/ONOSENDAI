@@ -480,6 +480,23 @@ describe('two tabs, one chain', () => {
     expect((posted[0] as { prevEventId: string }).prevEventId).toBe(moved)
   })
 
+  it('the other tab\'s move, met here before a relay had it, is shown as sent once a relay brings it', async () => {
+    const chain = chainOf(12)
+    await seedOldStores(chain)
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moved = await signMove(a)
+    await a.rows.chainRowsSettled()
+    await press(b)
+    expect(b.S().prevEventId).toBe(moved)
+    expect(b.S().published[moved]).toBe('queued')
+    b.S().adoptChain([a.S().events.find((e) => e.id === moved)!])
+    expect(b.S().published[moved]).toBe('ok')
+    // Only what the relay brought.
+    expect(b.S().published[chain[11].id]).toBe('queued')
+  })
+
   it('a tab with no chain record left to compare still moves: an identity\'s second tab, both before any action', async () => {
     const a = await openTab()
     const b = await openTab()

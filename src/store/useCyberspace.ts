@@ -3236,6 +3236,12 @@ async function foldStaleBuildNow(pubkey: string): Promise<void> {
   setMarker(pubkey, mark)
 }
 
+/**
+ * Another tab's moves this one took from the store before any relay had them. That tab sends them, and this one hears no
+ * answer: a relay bringing one is how it learns that it went out (adoptChain).
+ */
+const otherTabUnsent = new Set<string>()
+
 /** Take in what storage holds beyond the chain in hand. True when it was something another tab can have done. */
 function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published: string[] }): boolean {
   const s = useCyberspace.getState()
@@ -3264,6 +3270,7 @@ function takeInStored(pubkey: string, stored: { events: NostrEvent[]; published:
   // What no relay has goes back to 'queued' here: the kept unsent list must be read again (lib/unsent.ts).
   forgetUnsent()
   if (queued.length > 0) useCyberspace.setState({ published })
+  for (const e of queued) otherTabUnsent.add(e.id)
   if (now.events[0]?.pubkey === pubkey) saveChain(now.events, published, now.chain)
   return true
 }
@@ -8639,7 +8646,12 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
         if (mine.length === 0) return
       }
     }
-    if (mine.every((e) => inHand.has(e.id)) && settledChain(cur.events, cur.prevEventId, me)) return
+    if (mine.every((e) => inHand.has(e.id)) && settledChain(cur.events, cur.prevEventId, me)) {
+      // But another tab's move, shown here as unsent, is sent after all.
+      const sent = foldingStored.has(me) ? [] : mine.filter((e) => otherTabUnsent.delete(e.id))
+      if (sent.length > 0) get().setPublishStatuses(sent.map((e) => [e.id, 'ok'] as const))
+      return
+    }
     // This device's unpublished moves fork against moves the relays already
     // hold (another device of yours moved on while this one was LOCAL or
     // offline). Folding now would decide in silence, and publishing this

@@ -107,7 +107,7 @@ describe('a pass', () => {
     for (let aim = 0.001; aim <= 16; aim += 0.25) {
       const { seen } = pass(SKIFF, w, 32, aim)
       const turned = bent(seen)
-      if (aim < 5) expect(Math.abs(turned - 51)).toBeLessThan(4)
+      if (aim < 5) expect(Math.abs(turned - 49)).toBeLessThan(4)
       if (last) {
         expect(Math.abs(turned - was)).toBeLessThan(4)
         if (aim > 6) expect(turned).toBeLessThan(was)

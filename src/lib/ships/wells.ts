@@ -55,6 +55,8 @@ export const HULL = 2
 /** Rounding a core: the bend begins to come in when missing it would take a turn this fast, and has wholly taken over at SKIM_FULL, radians a second. */
 export const SKIM_FROM = Math.PI / 18
 export const SKIM_FULL = Math.PI / 6
+/** The pull lets go of a course as it closes on a core, from this share of its radius outside it. */
+export const GRAZE = 0.6
 /** The fastest a core turns a ship held at it: past that, `land` holds it. */
 export const SKIM_MAX = (2 * Math.PI) / 3
 
@@ -165,19 +167,18 @@ function awayFrom(up: V3): void {
   for (let c = 0; c < 3; c++) axis[c] *= k
 }
 
-/** `turn`, what the step asks, taken up and let go over TURN_EASE_S, a bend `round` a core taken up over TURN_IN_S (true then): the exact share of a steady turn in `dt`, whatever the frames. */
-function ease(rate: V3, turn: V3, dt: number, round = false): boolean {
-  if (!(dt > 0)) return false
+/** `turn`, what the step asks, taken up and let go over TURN_EASE_S, the share of it that is a bend `round` a core taken up over TURN_IN_S; which it was: the exact share of a steady turn in `dt`, whatever the frames. */
+function ease(rate: V3, turn: V3, dt: number, round = 0): number {
+  if (!(dt > 0)) return TURN_EASE_S
   if (!Number.isFinite(rate[0] + rate[1] + rate[2])) rate.fill(0)
-  const quick = round && len(turn) / dt > len(rate)
-  const tau = quick ? TURN_IN_S : TURN_EASE_S
+  const tau = len(turn) / dt > len(rate) ? TURN_EASE_S + (TURN_IN_S - TURN_EASE_S) * round : TURN_EASE_S
   const k = Math.exp(-dt / tau), run = tau * (1 - k)
   for (let c = 0; c < 3; c++) {
     const want = turn[c] / dt
     turn[c] = want * dt + (rate[c] - want) * run
     rate[c] = want + (rate[c] - want) * k
   }
-  return quick
+  return tau
 }
 
 /** `axis` from the bend's last one, `was`, by SKIM_SIDE at most, round the way the ship goes; kept in `was`. */
@@ -255,6 +256,8 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
       for (let c = 0; c < 3; c++) ride.round[c] -= axis[c] * most * (now - was)
     }
   }
+  let clear = 1
+  let hair = 1
   off[0] = off[1] = off[2] = 0
   for (let i = 0; i < wells.length; i++) {
     const w = wells[i]
@@ -267,18 +270,22 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
     // How near the centre a straight course would pass. The circle that leaves this course and just touches the
     // sphere `min` has the radius (d^2 - min^2) / (2 (min - miss)): held from here, it is one smooth bend.
     const miss = d * Math.sqrt(Math.max(0, 1 - out * out))
+    // A course that only just clears it is let go by the pull, or it would be drawn in and then thrown aside.
+    clear = Math.min(clear, smooth((miss - min) / (GRAZE * min)))
     if (miss >= min) continue
     const bend = d > min ? (2 * speed * (min - miss)) / (d * d - min * min) : Infinity
     if (bend > need) {
       next = need; also.set(off)
       need = bend
+      // Begun as near the core as dead centre would be, however little it would clip it: left late, a hair takes a wrench.
+      hair = Math.max(1e-6, 1 - (miss / min) ** 2)
       off[0] = rx; off[1] = ry; off[2] = rz
     } else if (bend > next) {
       next = bend
       also[0] = rx; also[1] = ry; also[2] = rz
     }
   }
-  const share = smooth((need - SKIM_FROM) / (SKIM_FULL - SKIM_FROM))
+  const share = smooth((need / hair - SKIM_FROM) / (SKIM_FULL - SKIM_FROM))
   skim[0] = skim[1] = skim[2] = 0
   if (share > 0) {
     // Two cores in the way at once (they overlap, or nearly): each would turn it into the other, so it goes over the
@@ -307,13 +314,14 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
   // With the pull's own turn, never sharper than the circle it is on.
   const come = left > 1e-9 && past > 0 ? (past * Math.min(Math.max(0, hold - across * fall) * dt, left * (1 - Math.exp(-dt / ROUND_EASE_S)))) / left : 0
   for (let c = 0; c < 3; c++) {
-    turn[c] = toward[c] * fall * (1 - share) * dt + skim[c] + left0[c] * come
+    turn[c] = toward[c] * fall * Math.min(clear, 1 - share) * dt + skim[c] + left0[c] * come
     left0[c] -= left0[c] * come
   }
   if (!Number.isFinite(turn[0] + turn[1] + turn[2])) { turn[0] = turn[1] = turn[2] = 0; left0.fill(0) }
   // Let go slower than it is taken up, a bend runs on a little: that is paid back as the rest of the swerve is.
   way.set(ride.rate)
-  if (ease(ride.rate, turn, dt, share > 0)) for (let c = 0; c < 3; c++) left0[c] -= (ride.rate[c] - way[c]) * (TURN_EASE_S - TURN_IN_S) * full
+  const early = TURN_EASE_S - ease(ride.rate, turn, dt, share)
+  for (let c = 0; c < 3; c++) left0[c] -= (ride.rate[c] - way[c]) * early * full
 }
 
 /** Turn `a` about `turn` by its length, in place. */

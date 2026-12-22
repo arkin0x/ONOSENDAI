@@ -21,7 +21,9 @@ const M: Record<string, [string, string, string]> = {
 export default async (env: any) => {
   const c: any = typeof base === 'function' ? await (base as any)(env) : base
   const m = M[process.env.MUT ?? '']
+  const seed = /^spawn(\d+)$/.exec(process.env.MUT ?? '')?.[1]
   const plugin = { name: 'break', enforce: 'pre' as const, transform(code: string, id: string) {
+    if (seed && id.split('?')[0].endsWith('/src/test/steadySpawn.ts')) { console.log('broken on purpose: starts from ' + seed); return code.replace('test spawn 1314', 'test spawn ' + seed) }
     if (process.env.MUT === 'before' && /\/src\/(scene\/(FarCopies|TerrainLayer)\.tsx|store\/farBuild\.ts|terrain\/farTerrain\.ts)$/.test(id.split('?')[0])) { console.log('broken on purpose: before ' + id.split('/').pop()); return readFileSync('scripts/before/' + id.split('?')[0].split('/').pop() + '.txt', 'utf8') }
     if (!m || !id.split('?')[0].endsWith('/src/' + m[0])) return null
     if (code.split(m[1]).length !== 2) throw new Error('MUTANT NOT APPLIED ' + process.env.MUT)

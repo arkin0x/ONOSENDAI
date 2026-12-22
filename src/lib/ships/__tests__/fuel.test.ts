@@ -12,19 +12,24 @@ const on = (r: InventoryRecord, dev: string, d: InventoryDelta | null): Inventor
 const cores = (n: number): InventoryDelta => ({ add: { [GLOWCORE]: n }, spend: {}, compiler: false })
 const held = (r: InventoryRecord): number => Object.values(r.devices).reduce((n, d) => n + (d.a[GLOWCORE] ?? 0) - (d.s[GLOWCORE] ?? 0), 0)
 
-/** Fly a throttle that is on at `high` and off at `low` by turns, from rest at `low`: the units burned and the gibsons covered. */
-function pulse(low: number, high: number, onS: number, offS: number, accel: number, decel: number, dt = 1 / 60): { units: number; gibsons: number; mean: number } {
-  let v = low, units = 0, gibsons = 0, t = 0
+/**
+ * Fly a throttle that is on at `high` and off at `low` by turns, from `low`: the units burned, the gibsons covered, and
+ * `burst`, the units a gibson while it went faster than `low` (the taps and their coasts alone).
+ */
+function pulse(low: number, high: number, onS: number, offS: number, accel: number, decel: number, dt = 1 / 60): { units: number; gibsons: number; mean: number; burst: number } {
+  let v = low, units = 0, gibsons = 0, t = 0, burstUnits = 0, burstGibsons = 0
   const cycle = onS + offS
   while (t < cycle * 40) {
     const asked = t % cycle < onS ? high : low
     const was = v
     v = v < asked ? Math.min(asked, v + accel * dt) : Math.max(asked, v - decel * dt)
-    units += burned(dt, was, v, asked, decel)
-    gibsons += ((was + v) / 2) * dt
+    const u = burned(dt, was, v, asked, decel), g = ((was + v) / 2) * dt
+    units += u
+    gibsons += g
+    if (v > low || was > low) { burstUnits += u; burstGibsons += g }
     t += dt
   }
-  return { units, gibsons, mean: gibsons / t }
+  return { units, gibsons, mean: gibsons / t, burst: burstUnits / burstGibsons }
 }
 const perGibson = (v: number): number => (burnRate(v) / 60 / v) * TANK
 
@@ -74,10 +79,11 @@ describe('the burn table', () => {
   it('tapping the afterburner is never cheaper a gibson than holding it', () => {
     for (const [accel, decel] of [[24, 32], [48, 64], [12, 40], [40, 12]]) {
       for (const low of [0, 14, 18, 22]) for (const onS of [0.05, 0.1, 0.25, 0.5, 1, 3]) for (const offS of [0.05, 0.1, 0.25, 0.5, 1]) {
-        // The taps' burst alone, over and above flying the step it goes back to, if it goes back that far.
         const p = pulse(low, 36, onS, offS, accel, decel)
         // Against steady flight at the same average speed, which is the fair price of that ground.
         expect(p.units / p.gibsons, `${low} ${onS}/${offS} ${accel}/${decel}`).toBeGreaterThanOrEqual(perGibson(Math.max(14, p.mean)) * 0.995)
+        // And every gibson the taps carried it past its step, their coasts too, at no less than the afterburner's own price.
+        expect(p.burst, `burst ${low} ${onS}/${offS} ${accel}/${decel}`).toBeGreaterThanOrEqual(perGibson(36) * 0.98)
       }
     }
   })

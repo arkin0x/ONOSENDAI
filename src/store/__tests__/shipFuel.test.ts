@@ -89,9 +89,10 @@ async function seated(kind: ShipKind = EMBER, how: 'made' | 'granted' = 'made', 
   expect(enterShip(kind)).toBe(true)
   await settle()
 }
-/** The tank with this much left, kept. */
+/** The tank with this much left, what this flight has burned and not kept yet counted. */
 async function leave(units: number): Promise<void> {
-  await applyInventory(ME, (r) => ({ add: {}, spend: { fuel_ember: fuelLeft(r, 'ember') - units }, compiler: false }))
+  const flying = Math.max(0, Math.min(kept(), TANK) - Math.round(shipFuel.gauge * TANK))
+  await applyInventory(ME, (r) => ({ add: {}, spend: { fuel_ember: fuelLeft(r, 'ember') - units - flying }, compiler: false }))
   frame()
 }
 

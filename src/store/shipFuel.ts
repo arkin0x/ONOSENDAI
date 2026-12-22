@@ -131,15 +131,19 @@ function askedOfTest(): { gone: boolean; level: number | null } {
   return asked
 }
 
+/** One each a visit, so what one flight still has to store is counted in the next. */
+const testTanks = new Map<string, Tank>()
 function testTank(me: string, kind: string): Tank {
   const key = testKey(me, kind)
+  const had = testTanks.get(key)
+  if (had) return had
   const notes = notesOf(me, kind, 'test')
   /** Burned here and not stored yet. */
   let waiting = 0
   const change = (f: (t: TestTank) => TestTank): Promise<unknown> => kvUpdate(key, (raw) => JSON.stringify(f(readTest(raw))))
   const ask = askedOfTest()
   if (ask.level !== null) { const left = Math.round(ask.level * TANK); ask.level = null; void change((t) => ({ ...t, left })).catch(() => undefined) }
-  return {
+  const tank: Tank = {
     notes,
     left: () => readTest(kvGet(key)).left - waiting,
     cores: () => readTest(kvGet(key)).cores,
@@ -154,6 +158,8 @@ function testTank(me: string, kind: string): Tank {
     },
     claim: () => { const n = takeNotes(notes); if (n > 0) void change((t) => ({ ...t, left: Math.max(0, t.left - n) })).catch(() => leaveNote(notes, n)) },
   }
+  testTanks.set(key, tank)
+  return tank
 }
 
 if (typeof window !== 'undefined' && askedOfTest().gone) {
@@ -281,6 +287,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 /** For tests: as a page just loaded. */
 export function resetShipFuelForTest(): void {
   seat = null; unsaved = 0; quiet = false; was = 0; flown = 0; still = 0; refuelling = false; refuelledAt = -Infinity; asked = null
+  testTanks.clear()
   shipFuel.empty = false
   show()
 }

@@ -228,12 +228,31 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
   const start = (t: number): void => { if (started) return; started = true; for (const s of sources) s.start(t) }
   const set = (p: AudioParam, v: number, t: number, tc: number): void => { p.setTargetAtTime(v, t, tc) }
 
-  /** A sound of a moment, sounded past the seat's fade so getting in and out are heard: its nodes are let go when its source ends. */
+  /**
+   * A sound of a moment, sounded past the seat's fade so getting in and out are heard: its nodes are let go when its
+   * source ends, or at stop() if it is still sounding then (a context put to sleep never ends a source, and nothing of
+   * a voice may outlive it).
+   */
+  const shots = new Set<() => void>()
   const shot = (make: (add: <T extends AudioNode>(n: T) => T) => AudioScheduledSourceNode): void => {
     const mine: AudioNode[] = []
     const add = <T extends AudioNode>(n: T): T => { mine.push(n); live++; return n }
     const last = make(add)
-    last.onended = () => { for (const n of mine) { try { n.disconnect() } catch { /* gone */ } } live -= mine.length }
+    let gone = false
+    const release = (): void => {
+      if (gone) return
+      gone = true
+      shots.delete(cut)
+      for (const n of mine) { try { n.disconnect() } catch { /* gone */ } }
+      live -= mine.length
+    }
+    const cut = (): void => {
+      last.onended = null
+      for (const n of mine) { try { (n as Partial<AudioScheduledSourceNode>).stop?.() } catch { /* never started, or ended */ } }
+      release()
+    }
+    shots.add(cut)
+    last.onended = release
   }
   /** A sine that slides from one note to another and dies away. */
   const sweep = (t: number, from: number, to: number, len: number, peak: number, type: OscillatorType = 'sine'): void => shot((add) => {
@@ -354,6 +373,8 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       for (const s of sources) { try { if (started) s.stop() } catch { /* never started */ } }
       for (const n of nodes) { try { n.disconnect() } catch { /* gone */ } }
       nodes.clear(); sources.length = 0
+      // Whatever sound of a moment is still going: cut and let go, so nothing of this voice is left.
+      for (const cut of [...shots]) cut()
     },
     nodeCount() { return nodes.size + live },
   }

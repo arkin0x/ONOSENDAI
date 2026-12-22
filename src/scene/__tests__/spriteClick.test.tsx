@@ -23,6 +23,8 @@ vi.hoisted(() => {
 })
 vi.mock('../../lib/terrain/blocksClient', () => ({ meshChunkAsync: () => new Promise(() => {}) }))
 vi.mock('../../store/terrainShare', async (real) => ({ ...(await real<object>()), sceneDraws: () => {}, aimAt: () => 'ground' }))
+// Sprites ask the relay for the time while they are mounted (lib/worldClock.ts): nothing leaves a test.
+vi.mock('../../lib/worldClock', async (real) => ({ ...(await real<object>()), noteMoving: () => {} }))
 // The lights straight into the frame: no buffer to draw into here.
 vi.mock('../composerBudget', async (real) => ({ ...(await real<object>()), useComposerBufferType: () => 1009 }))
 

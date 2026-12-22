@@ -9,11 +9,12 @@
  * 5 min), so a worker that can never load is not restarted every frame.
  */
 
-import { handleSprites, SpritesCache, type SpritesRequest, type SpritesResponse } from './job'
+import { handleSprites, handleTravellers, SpritesCache, type SpritesRequest, type SpritesResponse, type TravellersRequest, type TravellersResponse } from './job'
 
 let worker: Worker | null = null
 let nextId = 1
-const pending = new Map<number, (answer: SpritesResponse | null) => void>()
+type Answer = SpritesResponse | TravellersResponse
+const pending = new Map<number, (answer: Answer | null) => void>()
 let inline: SpritesCache | null = null
 let failures = 0
 let retryAt = 0
@@ -29,7 +30,7 @@ function getWorker(): Worker | null {
   } catch {
     return null
   }
-  worker.onmessage = (event: MessageEvent<SpritesResponse>) => {
+  worker.onmessage = (event: MessageEvent<Answer>) => {
     failures = 0
     const done = pending.get(event.data.id)
     if (!done) return
@@ -48,14 +49,26 @@ function getWorker(): Worker | null {
   return worker
 }
 
-/** Residents and targets for a region set and a run of heights: in the worker, or inline without one. Null if the worker failed. */
-export function computeSprites(req: Omit<SpritesRequest, 'id' | 'type'>): Promise<SpritesResponse | null> {
+/** Hand a job to the worker, or do it inline (`here`) without one. Null if the worker failed, or is being held back after it did. */
+function ask<A extends Answer>(req: SpritesRequest | TravellersRequest, here: (cache: SpritesCache) => A): Promise<A | null> {
   if (!worker && failures > 0 && nowMs() < retryAt) return NOTHING
-  const full: SpritesRequest = { ...req, type: 'sprites', id: nextId++ }
   const w = getWorker()
-  if (!w) return Promise.resolve(handleSprites(full, (inline ??= new SpritesCache())).answer)
+  if (!w) return Promise.resolve(here((inline ??= new SpritesCache())))
   return new Promise((resolve) => {
-    pending.set(full.id, resolve)
-    w.postMessage(full)
+    // Answers come back by id, so each is its own request's kind.
+    pending.set(req.id, resolve as (answer: Answer | null) => void)
+    w.postMessage(req)
   })
+}
+
+/** Residents and targets for a region set and a run of heights. */
+export function computeSprites(req: Omit<SpritesRequest, 'id' | 'type'>): Promise<SpritesResponse | null> {
+  const full: SpritesRequest = { ...req, type: 'sprites', id: nextId++ }
+  return ask(full, (cache) => handleSprites(full, cache).answer)
+}
+
+/** The travellers whose homes the currents' ways cross, round a place. */
+export function computeTravellers(req: Omit<TravellersRequest, 'id' | 'type'>): Promise<TravellersResponse | null> {
+  const full: TravellersRequest = { ...req, type: 'travellers', id: nextId++ }
+  return ask(full, (cache) => handleTravellers(full, cache).answer)
 }

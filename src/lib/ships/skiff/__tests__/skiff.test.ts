@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { OneFactor, ZeroFactor } from 'three'
+import { LuminanceMaterial } from 'postprocessing'
 import { skiffParts, SKIFF_EYE, SKIFF_REACH } from '../model'
 import { bakeSkyFaces, cubeDirection, skyAt, SKY_BYTES, SKY_LEVELS } from '../sky'
 import { fireLength, FIRE_LENGTH } from '../fire'
@@ -281,7 +283,7 @@ describe('what the shaders leave with (the black squares on a phone)', () => {
     expect(Object.keys(files).some((f) => f.endsWith('metal.ts'))).toBe(true)
   })
   it('every colour written goes through sound()', () => {
-    for (const s of fragments) for (const line of s.text.split('\n').filter((l) => l.includes('gl_FragColor ='))) expect(line, s.name).toMatch(/gl_FragColor = vec4\((sound\(|0\.0, 0\.0, 0\.0, sound\()/)
+    for (const s of fragments) for (const line of s.text.split('\n').filter((l) => l.includes('gl_FragColor ='))) expect(line, s.name).toMatch(/gl_FragColor = vec4\((sound\(|0\.0, 0\.0, 0\.0, hudTag\()/)
   })
   it('none takes a bare normalize, or a power of something that may be under zero', () => {
     for (const s of shaders) {
@@ -351,9 +353,36 @@ describe("the display's look (owner, 2026-12-22)", () => {
     expect(HUD_LOOK.glass).toBeLessThan(1)
     expect(HUD).toContain('tick !== fontTick')
   })
-  it('tags only its light for the bloom: the tag pass writes no colour and adds to alpha', () => {
-    expect(HUD).toContain('blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { TAG: 1 }')
-    expect(HUD.match(/gl_FragColor = vec4\(0\.0, 0\.0, 0\.0, sound\(lit\(/g)?.length).toBe(2)
+  it('marks only its light for the bloom: the second pass writes no colour and sets the alpha below nothing', async () => {
+    const { HUD_TAG, HUD_TAG_BLEND } = await import('../../look/hudGlow')
+    expect(HUD).toContain('const tag = { ...blend, ...HUD_TAG_BLEND, defines: { TAG: 1 } } as const')
+    expect(HUD_TAG_BLEND).toEqual({ blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: ZeroFactor })
+    expect(HUD.match(/gl_FragColor = vec4\(0\.0, 0\.0, 0\.0, hudTag\(/g)?.length).toBe(2)
+    // Where there is no light the texel is left as it was; where there is, the mark goes through sound().
+    expect(HUD_TAG).toContain('float l = sound(lit(light)); if (l < 0.0005) discard; return -l;')
+  })
+  it('glows at a tenth, by the one number every ship\'s display takes (owner, 2026-12-22)', async () => {
+    const { HUD_GLOW, hudGlow, LUMINANCE_LINE, luminanceTagAware } = await import('../../look/hudGlow')
+    expect(HUD_GLOW).toBe(0.1)
+    expect(hudGlow.share).toBe(HUD_GLOW)
+    // Both sources take it: the halo the display paints for itself, and the bloom.
+    expect(HUD).toContain('c.globalAlpha = 0.16 * hudGlow.share * alpha')
+    const line = luminanceTagAware()
+    expect(line).toContain('texel.rgb*=mix(1.0,0.1000,hud);')
+    // Any texel that is not a display's is read as before: blind under 0.0005 of alpha, whole above.
+    expect(line).toContain('float hud=step(texel.a,-0.0005);texel.a=abs(texel.a);float l=luminance(texel.rgb)*step(0.0005,texel.a);')
+    // The Wake is marked the same way, and has no glow of its own to cut.
+    const WAKE = readFileSync(resolve(__dirname, '../../sailfin/hud.ts'), 'utf8')
+    expect(WAKE).toContain('...blend, ...HUD_TAG_BLEND, defines: { ...defs, TAG: 1 }')
+    expect(WAKE.match(/gl_FragColor = vec4\(0\.0, 0\.0, 0\.0, hudTag\(light\)\);/g)?.length).toBe(1)
+    expect(WAKE).not.toMatch(/float lit\(/)
+    // And the bloom's own shader still has the line this replaces, once.
+    const shader = new LuminanceMaterial(true).fragmentShader
+    expect(shader.split(LUMINANCE_LINE).length).toBe(2)
+    // The light is cut after the bloom has decided the texel is bright enough, so a dim line is not dropped whole.
+    expect(line.indexOf('float l=')).toBeLessThan(line.indexOf('texel.rgb*='))
+  })
+  it('the first pass leaves the mark alone', () => {
     // And the first pass still leaves the tag alone.
     expect(HUD).toContain('blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const')
   })

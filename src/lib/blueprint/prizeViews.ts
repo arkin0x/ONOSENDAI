@@ -24,7 +24,6 @@ import { VIEW_MAX_CHARS, type PrizeView } from './format'
 import { partMatrix, resolveParts, type Placed } from 'sno-core/parts'
 import { fetchOwnFirst } from '../parts'
 import { authorOf } from '../carried'
-import { frameBudget } from '../hopStage'
 
 export type PrizeMode = 'silhouette' | 'render'
 
@@ -127,11 +126,8 @@ export function fitView(points: ReadonlyArray<readonly [number, number]>, px: nu
 const rgb = (c: readonly number[], k: number): string =>
   `rgb(${Math.round(Math.min(1, Math.max(0, c[0] * k)) * 255)}, ${Math.round(Math.min(1, Math.max(0, c[1] * k)) * 255)}, ${Math.round(Math.min(1, Math.max(0, c[2] * k)) * 255)})`
 
-/** The faces drawn between two looks at the clock. */
-const FACES_A_LOOK = 32
-
-/** Draw one view of projected geometry into a context `px` square, giving the page a turn whenever `pause` says it is due. */
-export async function drawPrizeView(ctx: CanvasRenderingContext2D, projected: ReturnType<typeof projectGeometry>, mode: PrizeMode, px: number, pause: () => Promise<void>): Promise<void> {
+/** Draw one view of projected geometry into a context `px` square. */
+export function drawPrizeView(ctx: CanvasRenderingContext2D, projected: ReturnType<typeof projectGeometry>, mode: PrizeMode, px: number): void {
   const all: Array<[number, number]> = []
   for (const t of projected.tris) all.push(...t.pts)
   for (const p of projected.points) all.push([p[0], p[1]])
@@ -141,9 +137,7 @@ export async function drawPrizeView(ctx: CanvasRenderingContext2D, projected: Re
   ctx.clearRect(0, 0, px, px)
   ctx.lineJoin = 'round'
   ctx.lineWidth = Math.max(0.6, px / 400)
-  for (let i = 0; i < projected.tris.length; i++) {
-    if (i % FACES_A_LOOK === 0) await pause()
-    const t = projected.tris[i]
+  for (const t of projected.tris) {
     const fill = mode === 'silhouette' ? SILHOUETTE_INK : rgb(t.color, t.light)
     ctx.fillStyle = fill
     ctx.strokeStyle = fill
@@ -165,33 +159,17 @@ export async function drawPrizeView(ctx: CanvasRenderingContext2D, projected: Re
   }
 }
 
-/** A canvas as a data URL of the type asked, made without holding the page (toBlob); '' when the browser cannot make that type. */
-async function urlOf(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<string> {
-  try {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality))
-    if (blob?.type !== type) return ''
-    return await new Promise<string>((resolve, reject) => {
-      const r = new FileReader()
-      r.onload = () => resolve(String(r.result))
-      r.onerror = () => reject(r.error)
-      r.readAsDataURL(blob)
-    })
-  } catch { return '' }
-}
-
 /** A canvas as a small image: WebP where the browser makes it (a lower quality until it fits), PNG otherwise; '' when nothing fits `max`. */
-async function encode(canvas: HTMLCanvasElement, max: number): Promise<string> {
+function encode(canvas: HTMLCanvasElement, max: number): string {
   for (const q of [0.8, 0.6, 0.4]) {
-    const webp = await urlOf(canvas, 'image/webp', q)
-    if (!webp) break
-    if (webp.length <= max) return webp
+    try {
+      const webp = canvas.toDataURL('image/webp', q)
+      if (!webp.startsWith('data:image/webp')) break
+      if (webp.length <= max) return webp
+    } catch { break }
   }
-  const png = await urlOf(canvas, 'image/png')
-  return png.length <= max ? png : ''
+  try { const png = canvas.toDataURL('image/png'); return png.length <= max ? png : '' } catch { return '' }
 }
-
-/** How long the pictures may be drawn before the page has a turn. */
-const PICTURE_MS = 6
 
 /** The sizes a picture steps down through when it will not fit the spec's limit at the size asked. */
 const SHRINK = [1, 0.75, 0.5, 0.375]
@@ -203,32 +181,25 @@ const SHRINK = [1, 0.75, 0.5, 0.375]
  * views asked are in the answer (and one that fits at no size is left out);
  * where there is no canvas (a test, a worker), the answer is empty.
  */
-export async function prizeImages(shard: ShardModel, mode: PrizeMode, views: readonly PrizeView[], px = 256): Promise<Partial<Record<PrizeView, string>>> {
+export function prizeImages(shard: ShardModel, mode: PrizeMode, views: readonly PrizeView[], px = 256): Partial<Record<PrizeView, string>> {
   if (typeof document === 'undefined' || !views.length) return {}
   return imagesOf(shardGeometry(expandFaceColors(shard)), mode, views, px)
 }
 
-/**
- * Pictures of a geometry in the views asked, each within VIEW_MAX_CHARS. Drawn a few milliseconds at a time, the page's
- * own work and its frames between: eight blueprints earned at one moment are 32 pictures, and drawn in one go they held
- * the page for seconds. The canvas is one the processor draws (willReadFrequently): each picture is read straight back,
- * and from the graphics card every reading waited for all it had queued.
- */
-async function imagesOf(g: Geometry, mode: PrizeMode, views: readonly PrizeView[], px: number): Promise<Partial<Record<PrizeView, string>>> {
+/** Pictures of a geometry in the views asked, each within VIEW_MAX_CHARS. */
+function imagesOf(g: { positions: ArrayLike<number>; colors: ArrayLike<number>; index: ArrayLike<number> }, mode: PrizeMode, views: readonly PrizeView[], px: number): Partial<Record<PrizeView, string>> {
   const out: Partial<Record<PrizeView, string>> = {}
   const canvas = document.createElement('canvas')
-  const pause = frameBudget(PICTURE_MS)
   for (const view of new Set(views)) {
-    await pause()
     const projected = projectGeometry(g, view)
     for (const k of SHRINK) {
       const side = Math.max(32, Math.round(px * k))
       canvas.width = side
       canvas.height = side
-      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      const ctx = canvas.getContext('2d')
       if (!ctx) return out
-      await drawPrizeView(ctx, projected, mode, side, pause)
-      const url = await encode(canvas, VIEW_MAX_CHARS)
+      drawPrizeView(ctx, projected, mode, side)
+      const url = encode(canvas, VIEW_MAX_CHARS)
       if (url) { out[view] = url; break }
     }
   }
@@ -236,7 +207,7 @@ async function imagesOf(g: Geometry, mode: PrizeMode, views: readonly PrizeView[
 }
 
 /** Pictures of a geometry made in code, not read from a shard (the Missile card's dart, lib/swarm/missileModel.ts), as prizeImages draws them. */
-export async function geometryImages(g: Geometry, mode: PrizeMode, views: readonly PrizeView[], px = 256): Promise<Partial<Record<PrizeView, string>>> {
+export function geometryImages(g: Geometry, mode: PrizeMode, views: readonly PrizeView[], px = 256): Partial<Record<PrizeView, string>> {
   if (typeof document === 'undefined' || !views.length) return {}
   return imagesOf(g, mode, views, px)
 }

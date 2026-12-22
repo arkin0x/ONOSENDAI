@@ -267,7 +267,11 @@ export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLAR
 const shipGifts = (): GameGift[] => SHIP_GIFTS.filter((g) => g.prize.type === 'tool' && g.prize.tool === 'ship' && shipOpen(g.prize.ship))
 
 /** Every gift given on this page: the game's, a ship's once it is out, and the materials' where they can be made. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : [])]
+export const gameGifts = (): readonly GameGift[] => {
+  const more = [...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_GIFTS, ...more] : GAME_GIFTS
+}
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

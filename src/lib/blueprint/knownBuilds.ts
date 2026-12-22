@@ -87,7 +87,11 @@ const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({
 const shipBuilds = (): GameBuild[] => BLUEPRINT_SHIPS.filter((k) => shipOpen(k.id)).map((k) => ({ name: k.name, one: k.name.replace(/^The /, ''), arrangement: k.recipe }))
 
 /** Every build the game knows on this page, all of them public: its recipes, a ship's once it is out, and the materials' where they can be made. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => [...GAME_BUILDS, ...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+export const gameBuilds = (): ReadonlyArray<GameBuild> => {
+  const more = [...shipBuilds(), ...(materialsOn() ? MATERIAL_BUILDS : [])]
+  // With nothing more it is the game's own list, itself.
+  return more.length ? [...GAME_BUILDS, ...more] : GAME_BUILDS
+}
 
 /**
  * The one list of recipes a player may be told they built wrong (nearMiss.ts), and the only place that decides it: the

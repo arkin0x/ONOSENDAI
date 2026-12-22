@@ -727,6 +727,19 @@ export function clearSentNotes(pubkey: string): void {
   if (t) clearNotes(pubkey, (id) => t.acked.has(id))
 }
 
+/** Whether this move of the chain in hand was set aside, here or by another tab: it is taken back then, as one that lost. */
+export function takenBackAsAside(pubkey: string, id: string): boolean {
+  if (!isAside(pubkey, id)) return false
+  const t = tracks.get(pubkey)
+  if (t && !t.takingBack && !t.held) {
+    console.warn(`[chain] ${id.slice(0, 8)}… was set aside by another tab: it is taken back, not sent`)
+    if (!t.committedIds.has(id)) t.lost.add(id)
+    t.takingBack = true
+    lostHandler?.(pubkey, [])
+  }
+  return true
+}
+
 /**
  * The last word before a move is handed to a relay, in the same turn as the sending. False, and the move is taken back
  * as one that lost, when it was set aside, here or by another tab, since it came in hand. True notes that it is going.
@@ -734,15 +747,7 @@ export function clearSentNotes(pubkey: string): void {
 export function goingOut(event: NostrEvent): boolean {
   const pubkey = event.pubkey
   const t = tracks.get(pubkey)
-  if (isAside(pubkey, event.id)) {
-    console.warn(`[chain] ${event.id.slice(0, 8)}… was set aside: it is not sent`)
-    if (t && !t.takingBack && !t.held) {
-      if (!t.committedIds.has(event.id)) t.lost.add(event.id)
-      t.takingBack = true
-      lostHandler?.(pubkey, [])
-    }
-    return false
-  }
+  if (takenBackAsAside(pubkey, event.id)) return false
   if (t) noteHanded(pubkey, event, t.committedIds.has(event.id))
   return true
 }

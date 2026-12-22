@@ -22,8 +22,8 @@
  * else fits. Beside the records, by a move's id, where any tab finds them at once:
  *
  *   ...:sent.<id>    a move in the rows was handed to a relay, until the rows say a relay has it
- *   ...:aside.<id>   a move was set aside: no tab sends it, or saves it as the chain (isAside). Holds the move itself
- *                    until the database has the branch, when no record does
+ *   ...:aside.<id>   a move was set aside: no tab sends it, or saves it as the chain (isAside). 1 once the database has
+ *                    the branch; until then 0, or the move itself when no record holds it
  */
 
 import { TAB_ID } from './eventDb/client'
@@ -75,8 +75,8 @@ function parse(raw: string | null): NostrEvent[] {
 
 interface SpareRecord { key: string; events: NostrEvent[]; sent: Sent }
 /** Everything of `pubkey` in the spare key on this device, whichever tab wrote it. One pass over localStorage's keys: for a load, never for a move. */
-function look(pubkey: string): { records: SpareRecord[]; sent: Set<string>; aside: Map<string, NostrEvent | null> } {
-  const out = { records: [] as SpareRecord[], sent: new Set<string>(), aside: new Map<string, NostrEvent | null>() }
+function look(pubkey: string): { records: SpareRecord[]; sent: Set<string>; aside: Map<string, NostrEvent | null>; landed: Set<string> } {
+  const out = { records: [] as SpareRecord[], sent: new Set<string>(), aside: new Map<string, NostrEvent | null>(), landed: new Set<string>() }
   try {
     const keys = [oldKey(pubkey)]
     for (let i = 0; i < localStorage.length; i++) {
@@ -88,8 +88,11 @@ function look(pubkey: string): { records: SpareRecord[]; sent: Set<string>; asid
       if (key.startsWith(sent)) { out.sent.add(key.slice(sent.length)); continue }
       const text = localStorage.getItem(key)
       const events = parse(text)
-      if (key.startsWith(aside)) out.aside.set(key.slice(aside.length), events[0] ?? null)
-      else if (events.length > 0) out.records.push({ key, events, sent: sentOf(text) })
+      if (key.startsWith(aside)) {
+        const id = key.slice(aside.length)
+        out.aside.set(id, events[0] ?? null)
+        if (text === '1') out.landed.add(id)
+      } else if (events.length > 0) out.records.push({ key, events, sent: sentOf(text) })
     }
   } catch { /* no storage */ }
   return out
@@ -244,7 +247,7 @@ export function setAsideInSpare(pubkey: string, moves: readonly NostrEvent[]): v
     } catch { /* no storage */ }
   }
   for (const e of moves) {
-    try { if (localStorage.getItem(asideKey(pubkey, e.id)) === null) localStorage.setItem(asideKey(pubkey, e.id), kept.has(e.id) ? '1' : JSON.stringify([e])) } catch { /* full: its record says so */ }
+    try { if (localStorage.getItem(asideKey(pubkey, e.id)) === null) localStorage.setItem(asideKey(pubkey, e.id), kept.has(e.id) ? '0' : JSON.stringify([e])) } catch { /* full: its record says so */ }
   }
 }
 
@@ -259,7 +262,7 @@ export function asideLanded(pubkey: string, ids: ReadonlySet<string>): void {
     } catch { /* no storage */ }
     written.get(pubkey)?.delete(r.key)
   }
-  for (const [id, move] of here.aside) if (move && ids.has(id)) try { localStorage.setItem(asideKey(pubkey, id), '1') } catch { /* shorter than it was */ }
+  for (const id of here.aside.keys()) if (ids.has(id)) try { localStorage.setItem(asideKey(pubkey, id), '1') } catch { /* shorter than it was */ }
 }
 
 /** Moves set aside that the database did not take yet, for a load to try again. */
@@ -366,8 +369,9 @@ export function clearWritten(pubkey: string, safe: (id: string) => boolean, unan
  * of the old build may be writing it.
  */
 export function clearSafe(pubkey: string, safe: (id: string) => boolean, unanswered: (id: string) => boolean = () => false): void {
-  for (const r of records(pubkey)) {
-    if (!r.events.every((e) => safe(e.id))) continue
+  const here = look(pubkey)
+  for (const r of here.records) {
+    if (!r.events.every((e) => safe(e.id) || here.landed.has(e.id))) continue
     drop(pubkey, r.key, r.key === oldKey(pubkey) ? [] : r.events.map((e) => e.id), unanswered)
     written.get(pubkey)?.delete(r.key)
   }

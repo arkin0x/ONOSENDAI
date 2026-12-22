@@ -10,7 +10,7 @@
  */
 
 import { provedHop } from '../fixtures/provedHop'
-import { spareMoves } from '../fixtures/spareMoves'
+import { spareMoves, spareRecord } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -36,6 +36,8 @@ vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOrigina
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   publish: (e: { id: string }) => { sent.push(e.id); return Promise.resolve(relays.ok ? { ok: true as const } : { ok: false as const, reason: 'no answer' }) },
+  countRelay: async () => 0,
+  askRelay: async () => ({ outcome: 'answered', events: [] }),
   publishOnceTo: (_: string, e: { id: string }) => { sent.push(e.id); return Promise.resolve({ ok: true as const }) },
   publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
 }))
@@ -458,6 +460,18 @@ function goLive(tab: Tab): void {
   tab.S().publishNow()
 }
 const eventOf = (tab: Tab, id: string): NostrEvent => tab.S().events.find((e) => e.id === id)!
+/** `n` moves one after another from `prev`, each its own record, as a page that is gone left them. */
+function keptByAnother(prev: NostrEvent, n: number, state: 0 | 1 | 2 | 3): string[] {
+  const home = coordToXyz(hexToCoord(me.pk))
+  const ids: string[] = []
+  for (let i = 0; i < n; i++) {
+    const to = { x: home.x + 5n, y: home.y + BigInt(i + 1), z: home.z }
+    prev = finalizeEvent(hopTemplate({ createdAt: prev.created_at + 1, genesisId: me.chain[0].id, previousId: prev.id, prevCoordHex: positionHex({ ...to, y: to.y - 1n }, home.plane), to, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }), me.sk) as NostrEvent
+    spareRecord(me.pk, [prev], state)
+    ids.push(prev.id)
+  }
+  return ids
+}
 const base = (): string[] => me.chain.map((e) => e.id)
 
 /** Two tabs with refused moves from one head: `a` made `n` along x, `b` made `m` along y. */
@@ -476,7 +490,9 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
 
 describe('a move that was handed to a relay decides', () => {
   it('its line goes on though the other is longer, OK or not; the note is there before the sending', async () => {
-    const { b, y, room } = await twoLines(3, 1)
+    const { a, b, y, room } = await twoLines(3, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
     relays.ok = false
     goLive(b)
     await vi.waitFor(() => expect(sent).toContain(y[0]), SOON)
@@ -490,20 +506,9 @@ describe('a move that was handed to a relay decides', () => {
 
   it('and though the other one is in the rows, once the relays say they lack that one', async () => {
     const a = await openTab()
-    const b = await openTab()
     const x = await signMove(a, 'x')
     await a.rows.chainRowsSettled()
-    const room = noRoomForMoves(me)
-    const y = await signMove(b, 'y').catch(() => b.S().prevEventId)
-    room()
-    // Whatever this tab made of it, a page that died with the move kept and noted as sent.
-    const { spareRecord } = await import('../fixtures/spareMoves')
-    if (!spareIds().includes(y)) {
-      const at = me.chain[5]
-      const move = finalizeEvent({ ...hopTemplate({ createdAt: at.created_at + 9, genesisId: me.chain[0].id, previousId: at.id, prevCoordHex: positionHex(a.S().positionHistory[5] ?? a.S().position, a.S().plane), to: a.S().position, plane: a.S().plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }) }, me.sk) as NostrEvent
-      spareRecord(me.pk, [move], 1)
-    }
-    const line = spareIds().at(-1)!
+    const [line] = keptByAnother(me.chain[5], 1, 1)
     relays.answer = null
     const c = await openTab()
     expect(c.rows.askingRelays(me.pk)).toBe(true)
@@ -596,6 +601,13 @@ describe('a line that was set aside is never sent', () => {
     expect(sent).not.toContain(y[0])
   })
 
+  it('nor is another move signed onto it', async () => {
+    const { b, y } = await setAsideUnderIt()
+    await signMove(b, 'y')
+    await vi.waitFor(() => expect(b.S().events.map((e) => e.id)).not.toContain(y[0]), SOON)
+    expect(spareMoves(me.pk).filter((e) => e.tags.some((t) => t[1] === y[0]))).toEqual([])
+  })
+
   it('nor saved by it over the line that goes on, when the disk has room again', async () => {
     const { b, c, x, y, room } = await setAsideUnderIt()
     room()
@@ -610,9 +622,7 @@ describe('a line that was set aside is never sent', () => {
 
   it('nor on any start after, though its own tab made it the longest since', async () => {
     const { b, y, x } = await setAsideUnderIt()
-    const more: string[] = []
-    for (let i = 0; i < 3; i++) more.push(await signMove(b, 'y').catch(() => ''))
-    await b.rows.chainRowsSettled()
+    const more = keptByAnother(eventOf(b, y[0]), 3, 0)
     for (let load = 0; load < 3; load++) {
       const d = await openTab()
       expect(d.S().events.map((e) => e.id)).not.toContain(y[0])

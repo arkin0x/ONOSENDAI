@@ -5,13 +5,17 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  *        &hudw=200|300|400 &glass=0..1 &pip=ring|bracket &glow=0 : the display's look (src/lib/ships/skiff/hud.ts HudLook)
- *   &sky=dark|red|bright : the sky behind, the plain dark one, a red nebula, or a bright one
+ *   &sky=dark|red|bright|black : the sky behind, the plain dark one, a red nebula, a bright one, or nothing at all
+ *   pit: &ship=sailfin : the Sailfin's cockpit and its display (the Wake)  &fuel=0..1 &low=1
+ *        &hudglow=<share> : the display's glow, 1 as it was before the owner's cut, 0 none (src/lib/ships/look/hudGlow.ts)
  */
-import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, FloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
+import { buildSailfinCockpit } from '../src/lib/ships/sailfin/sailfinCockpit'
+import { HUD_GLOW, LUMINANCE_LINE, hudGlow, luminanceTagAware } from '../src/lib/ships/look/hudGlow'
 import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
 import { targetScreens } from '../src/lib/targets'
 
@@ -43,6 +47,7 @@ void main() { vec3 d = normalize(vD); vec3 c = mix(vec3(0.003, 0.004, 0.009), ve
     n += a * amp; amp *= 0.5; p = p * 2.03 + 7.1; }
   if (uSky > 0.5 && uSky < 1.5) { float cl = smoothstep(0.38, 0.8, n); c += vec3(0.62, 0.05, 0.09) * cl + vec3(0.9, 0.12, 0.1) * smoothstep(0.03, 0.0, abs(n - 0.62)) * 0.8; }
   if (uSky > 1.5) { c = mix(vec3(0.42, 0.62, 0.74), vec3(0.96, 0.95, 0.88), smoothstep(0.3, 0.75, n)); }
+  if (uSky > 2.5) { c = vec3(0.0); }
   gl_FragColor = vec4(c, 0.0); }`
 const SKY_V = `varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }`
 
@@ -65,22 +70,27 @@ function main(): void {
   let update: (dt: number) => void = () => {}
   let stats: unknown = {}
   if (!icon) {
-    const dome = new Mesh(new SphereGeometry(1500, 48, 32), new ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { uSky: { value: ({ red: 1, bright: 2 } as Record<string, number>)[q.get('sky') ?? ''] ?? 0 } }, side: BackSide, depthWrite: false, depthTest: false, blending: NoBlending }))
+    const dome = new Mesh(new SphereGeometry(1500, 48, 32), new ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, uniforms: { uSky: { value: ({ red: 1, bright: 2, black: 3 } as Record<string, number>)[q.get('sky') ?? ''] ?? 0 } }, side: BackSide, depthWrite: false, depthTest: false, blending: NoBlending }))
     dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome)
   }
+  const glowShare = num('hudglow', HUD_GLOW)
+  hudGlow.share = glowShare
   if (pit) {
     camera.position.copy(origin)
     camera.rotation.set(num('look', 0), num('head', 0), 0, 'YXZ')
     const hud = q.has('hudw') || q.has('glass') || q.has('pip') || q.has('glow') ? { weight: num('hudw', 300), glass: num('glass', 0.8), pip: q.get('pip') === 'bracket' ? 'bracket' as const : 'ring' as const, glow: q.get('glow') !== '0' } : undefined
-    const cockpit = buildSkiffCockpit({ quality, ...(hud ? { hud } : {}) } as Parameters<typeof buildSkiffCockpit>[0])
+    const sailfin = q.get('ship') === 'sailfin'
+    const cockpit = sailfin ? buildSailfinCockpit({ quality }) : buildSkiffCockpit({ quality, ...(hud ? { hud } : {}) } as Parameters<typeof buildSkiffCockpit>[0])
     scene.add(cockpit.group)
     const state = makeShipFlightState(64)
-    state.seated = !q.has('empty'); state.steps = [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', 24); state.speedAsked = state.speed
+    state.seated = !q.has('empty'); state.steps = sailfin ? [0, 14, 18, 22] : [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', sailfin ? 18 : 24); state.speedAsked = state.speed
     state.burn = num('burn', 0); state.yawRate = num('turn', 0)
-    if (q.has('target')) targetScreens.t = { x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((num('target', 0) * Math.PI) / 180), vy: 0, vz: -Math.cos((num('target', 0) * Math.PI) / 180), distance: 100n, px: 0 }
+    state.fuel = num('fuel', 1); state.fuelLow = q.has('low')
+    if (sailfin) { state.topSpeed = 36; state.target = q.has('target') ? num('target', 0) : null }
+    if (q.has('target')) targetScreens.t = { x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((num('target', 0) * Math.PI) / 180), vy: 0, vz: -Math.cos((num('target', 0) * Math.PI) / 180), distance: 100n, px: 0, chosen: 'chunk' }
     update = (dt) => {
       if (q.has('target')) targetScreens.t = { ...targetScreens.t }
-      cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14 }); cockpit.update(state, dt, q.has('still'))
+      cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14, width: w }); cockpit.update(state, dt, q.has('still'))
     }
     stats = cockpit.stats()
   } else {
@@ -110,7 +120,7 @@ function main(): void {
     composer.addPass(new RenderPass(scene, camera))
     const bloom = new BloomEffect({ mipmapBlur: true, levels: 3, intensity: 2.6, luminanceThreshold: 0.001, luminanceSmoothing: 0 })
     const lum = bloom.luminanceMaterial
-    lum.fragmentShader = lum.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=luminance(texel.rgb)*step(0.0005,texel.a);'); lum.needsUpdate = true
+    lum.fragmentShader = lum.fragmentShader.replace(LUMINANCE_LINE, luminanceTagAware(glowShare)); lum.needsUpdate = true
     // The world's own guard (scene/bloomSound.ts), which ?bloomguard=0 takes away to show what it is for.
     if (q.get('bloomguard') !== '0') lum.fragmentShader = lum.fragmentShader.replace(LUMINANCE_READ, LUMINANCE_READ_SOUND)
     composer.addPass(new EffectPass(camera, bloom))
@@ -130,6 +140,15 @@ function main(): void {
     let black = 0
     for (let i = 0; i < out.length; i += 4) if (out[i] + out[i + 1] + out[i + 2] === 0) black++
     return { unsound, black }
+  }
+  // Where the display's light is: the texels it marked for the bloom (alpha below nothing), a character each, top row first. For measuring the glow outside the strokes (scripts/hud-glow-shots.mjs).
+  W.__hudMask = (): string => {
+    const target = new WebGLRenderTarget(w, h, { type: FloatType })
+    const px = new Float32Array(w * h * 4)
+    gl.setRenderTarget(target); gl.render(scene, camera); gl.readRenderTargetPixels(target, 0, 0, w, h, px); gl.setRenderTarget(null); target.dispose()
+    let out = ''
+    for (let y = h - 1; y >= 0; y--) { let row = ''; for (let x = 0; x < w; x++) row += px[(y * w + x) * 4 + 3] < -0.0005 ? '1' : '0'; out += row }
+    return out
   }
   // What a frame costs, for comparing the bloom with and without its guard: rounds of frames, each round finished (a
   // pixel read back) before the clock is read, and the best round kept.

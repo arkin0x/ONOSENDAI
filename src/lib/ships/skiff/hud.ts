@@ -13,8 +13,8 @@
  *
  * Cost: one canvas (drawn only when a number changes, at most twelve times a second) and the tape, which the shader
  * draws and slides, so turning costs no drawing. Four draws, thirty-two triangles: each of the two is drawn
- * once for its light and once more, colour untouched, to tag that light for the bloom (scene/worldBloom.tsx: a texel
- * with alpha above nothing blooms). The dark edges are never tagged, so nothing of the view behind them glows.
+ * once for its light and once more, colour untouched, to mark that light for the bloom, which takes a tenth of it
+ * (look/hudGlow.ts, the one number for every ship's display). The dark edges are never marked.
  *
  * Where it sits is kept clear of the app's own controls on a phone (the owner's screenshot of 2026-12-21: the chips and
  * the map end about a fifth of the way down; the throttle lever starts past halfway; the buttons and the hotbar are
@@ -26,6 +26,7 @@ import {
   ShaderMaterial, Vector3, ZeroFactor, type IUniform,
 } from 'three'
 import { SOUND } from './sound'
+import { HUD_TAG, HUD_TAG_BLEND, hudGlow } from '../look/hudGlow'
 
 export interface HudValues {
   seated: boolean
@@ -151,7 +152,7 @@ function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string
   const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
   smoke(c, alpha, 8, () => { c.lineWidth = width + 6; path(); c.stroke() })
-  if (glow) { c.globalAlpha = 0.16 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
+  if (glow) { c.globalAlpha = 0.16 * hudGlow.share * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
 }
@@ -242,8 +243,7 @@ export const TAPE_SPAN = 70, TAPE_PERIOD = 15
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 // The canvas holds its own dark edges: laid over the scene, the light on top. Colour is written linear. With TAG the
 // same drawing writes no colour at all, only the bloom's tag (alpha) where there is light: never under a dark edge.
-const TAG_OUT = /* glsl */ `
-float lit(vec3 c) { return smoothstep(0.06, 0.3, max(c.r, max(c.g, c.b))); }`
+const TAG_OUT = HUD_TAG
 const FACE_FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; varying vec2 vUv;
 ${SOUND}${TAG_OUT}
@@ -252,7 +252,7 @@ void main() {
   float scan = 0.94 + 0.06 * sin(vUv.y * 700.0);
   vec3 light = pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * scan * 1.25 * uGain;
 #ifdef TAG
-  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(light)));
+  gl_FragColor = vec4(0.0, 0.0, 0.0, hudTag(light));
 #else
   gl_FragColor = vec4(sound(light), sound(c.a * 0.85 * uGain));
 #endif
@@ -297,7 +297,7 @@ void main() {
   o = mix(o, vec4(vec3(0.82), 0.95), on);
   o *= uGain;
 #ifdef TAG
-  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(o.rgb)));
+  gl_FragColor = vec4(0.0, 0.0, 0.0, hudTag(o.rgb));
 #else
   gl_FragColor = vec4(sound(o.rgb), sound(o.a));
 #endif
@@ -347,8 +347,8 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
   const tapeMesh = new Mesh(tapeGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: TAPE_FRAG, uniforms: tapeUniforms, ...blend }))
   const meshes = [faceMesh, tapeMesh]
   if (look.glow) {
-    // The same two again, colour untouched, adding to the bloom's tag where there is light.
-    const tag = { ...blend, blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { TAG: 1 } } as const
+    // The same two again, colour untouched, marking their light for the bloom (look/hudGlow.ts).
+    const tag = { ...blend, ...HUD_TAG_BLEND, defines: { TAG: 1 } } as const
     const faceTag = new Mesh(faceGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FACE_FRAG, uniforms: faceUniforms, ...tag }))
     const tapeTag = new Mesh(tapeGeo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: TAPE_FRAG, uniforms: tapeUniforms, ...tag }))
     faceTag.renderOrder = tapeTag.renderOrder = 1

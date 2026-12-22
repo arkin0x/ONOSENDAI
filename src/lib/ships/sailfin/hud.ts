@@ -22,6 +22,7 @@ import {
 } from 'three'
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
+import { HUD_TAG, HUD_TAG_BLEND } from '../look/hudGlow'
 
 /** Which arrangement: 'low' the whole arc under the clear window, over the nose; 'open' the arc parted and swept round the window. */
 export type WakeLayout = 'low' | 'open'
@@ -114,10 +115,9 @@ const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
 uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf; uniform float uThin; uniform float uBare; uniform float uKeel;
 varying vec2 vUv;
-${SOUND}
+${SOUND}${HUD_TAG}
 const float RAD = 4.0; const float APEX = 0.22; const float PI = 3.14159265;
 #define HALF uHalf
-float lit(vec3 c) { return smoothstep(0.06, 0.3, max(c.r, max(c.g, c.b))); }
 // A line: 1 within w of it, gone a pixel further.
 float ln(float d, float w, float px) { return 1.0 - smoothstep(w, w + px, abs(d)); }
 float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0); return length(pa - ba * h); }
@@ -307,7 +307,7 @@ void main() {
   vec3 light = (col * 0.62 + ink * 1.05) * uGain;
   float alpha = clamp(max(max(solid * 0.85, shade * 0.22), t.a * 0.85), 0.0, 1.0) * uGain;
 #ifdef TAG
-  gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(light)));
+  gl_FragColor = vec4(0.0, 0.0, 0.0, hudTag(light));
 #else
   gl_FragColor = vec4(sound(light), sound(alpha));
 #endif
@@ -351,8 +351,8 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   const ext = { derivatives: true } as never
   const defs: Record<string, number> = layout === 'open' ? { OPEN: 1 } : {}
   const shown = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, defines: defs, ...blend }))
-  // The same again, colour untouched, adding to the bloom's tag where there is light.
-  const tag = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, ...blend, blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { ...defs, TAG: 1 } }))
+  // The same again, colour untouched, marking its light for the bloom (look/hudGlow.ts).
+  const tag = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, ...blend, ...HUD_TAG_BLEND, defines: { ...defs, TAG: 1 } }))
   tag.renderOrder = 1
   const meshes = [shown, tag]
   for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false }

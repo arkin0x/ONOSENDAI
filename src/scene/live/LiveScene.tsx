@@ -3,13 +3,14 @@
  *
  * `LiveStep` runs before anything draws: everybody live is moved a frame on.
  * `LiveSelf` runs after the camera's rig, which is what places your own feet
- * (lib/walkEye.ts), and tells of them. `LiveCarried` draws what an avatar
- * drawn live holds and flies; the body itself is OtherAvatar's, as ever.
+ * (lib/walkEye.ts), and tells of them. `LiveCarried` draws what avatars drawn
+ * live fly, each its own, and hold, all of them together; the bodies
+ * themselves are OtherAvatar's, as ever.
  */
 
 import { useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber'
-import type { Group } from 'three'
+import { Quaternion, type Group } from 'three'
 import type { Drawn } from '../../lib/live/viewer'
 import { worldNow } from '../../lib/worldClock'
 import { drawnAvatars } from '../../lib/targets'
@@ -17,7 +18,7 @@ import { setLiveScene, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../../
 import { useCyberspace } from '../../store/useCyberspace'
 import { cardOpen } from '../../hooks/useMouseLock'
 import { BodyGuard, useBodyFrame } from './BodyGuard'
-import { HeldThing, drawsItem } from './HeldThing'
+import { HeldThings, drawsItem, type PutInHand } from './HeldThing'
 import { ShipBody } from './ShipBody'
 import { liveTurn, turnOfDrawn } from './livePlace'
 import { forgetOwnBody, ownBody } from './ownBody'
@@ -49,7 +50,29 @@ export function LiveSelf(): null {
 export function LiveCarried(): JSX.Element | null {
   const drawn = useLiveDrawn((s) => s.drawn)
   const who = Object.keys(drawn)
-  return who.length ? <>{who.map((pk) => <BodyGuard key={pk} what="what somebody carries"><Carried pubkey={pk} live={drawn[pk]} /></BodyGuard>)}</> : null
+  return who.length ? (
+    <>
+      {who.map((pk) => <BodyGuard key={pk} what="a ship"><Carried pubkey={pk} live={drawn[pk]} /></BodyGuard>)}
+      <BodyGuard what="what people hold"><HeldThings each={eachHand} after={who.join()} /></BodyGuard>
+    </>
+  ) : null
+}
+
+/** Whose hands are not looked at again: a fault in one takes nobody else's with it. */
+const dropped = new WeakSet<Drawn>()
+const turned = new Quaternion()
+/** What is in every hand drawn live, where their avatar is drawn, and only while it is. */
+function eachHand(put: PutInHand): void {
+  const { drawn } = useLiveDrawn.getState()
+  const axes = useCyberspace.getState().axes()
+  for (const pk in drawn) {
+    const live = drawn[pk], body = drawnAvatars[pk]
+    if (!live.item || !body?.parent || live.size <= 0.5 || live.opacity <= 0.5 || dropped.has(live)) continue
+    try { put(pk, live.item, live.itemSize * live.size, body.parent.position, liveTurn(live.turn, axes, 'path', turned)) } catch (e) {
+      dropped.add(live)
+      console.error('live movement: what somebody holds is not drawn', e)
+    }
+  }
 }
 
 function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element {
@@ -59,7 +82,8 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
   useBodyFrame(() => {
     if (live.ship) { const k = bodyKind(live.ship[0]); if (k !== kind) setKind(k) }
     const g = group.current
-    if (!g) return
+    // On foot there is nothing here to place.
+    if (!g || kind === null) return
     // Where their avatar is drawn, and only while it is: hidden, muted, a target or not is its own to say.
     const body = drawnAvatars[pubkey]
     g.visible = !!body?.parent
@@ -68,11 +92,9 @@ function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element
     liveTurn(live.turn, useCyberspace.getState().axes(), 'path', g.quaternion)
   })
   const ship = useMemo(() => () => ({ ship: live.ship, size: live.shipSize, opacity: live.opacity }), [live])
-  const held = useMemo(() => () => ({ item: live.size > 0.5 ? live.item : '', size: live.itemSize * live.size * (live.opacity > 0.5 ? 1 : 0) }), [live])
   return (
     <group ref={group} visible={false}>
-      {kind !== null && <BodyGuard key={kind} what="a ship"><ShipBody kind={kind} read={ship} /></BodyGuard>}
-      <BodyGuard what="what somebody holds"><HeldThing read={held} /></BodyGuard>
+      {kind !== null && <ShipBody key={kind} kind={kind} read={ship} />}
     </group>
   )
 }

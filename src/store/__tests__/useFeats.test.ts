@@ -81,6 +81,23 @@ describe('once per event', () => {
     await turn()
     expect(feat('demolition').value(useFeats.getState().facts)).toBe(13)
   })
+  it('a charge placed, seen by a check, then gone off is one charge, not two', async () => {
+    const pk = fresh(); as(pk)
+    noteMining({ type: 'charge' })
+    await turn()
+    expect(feat('demolition').value(useFeats.getState().facts)).toBe(1)
+    noteMining({ type: 'detonate', burning: 0 })
+    await turn()
+    expect(featsFor(pk).n).toMatchObject({ blast0: 0, blasts: 1 })
+    expect(feat('demolition').value(useFeats.getState().facts)).toBe(1)
+    // Two burning at once: each counts as it goes off.
+    noteMining({ type: 'charge' }); noteMining({ type: 'charge' })
+    await turn()
+    noteMining({ type: 'detonate', burning: 1 })
+    noteMining({ type: 'detonate', burning: 0 })
+    await turn()
+    expect(feat('demolition').value(useFeats.getState().facts)).toBe(3)
+  })
   it('a survey feeds the run once; the same chunk again does nothing', async () => {
     const pk = fresh(); as(pk)
     noteMining({ type: 'survey', chunk: 'a', rare: 1 })

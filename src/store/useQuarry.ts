@@ -406,7 +406,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     // Reach from where you stood when it was armed, as PLACE asked it then (DECK-0009 §6.2): not from where you are now.
     const taken = useTerrain.getState().blast(blastCells(centre), charge.from)
     // It went off, whatever it took (FEATS' DEMOLITION, store/useFeats.ts): heard by MINING's listeners, never counted there.
-    noteMining({ type: 'detonate' }, s.owner)
+    noteMining({ type: 'detonate', burning: get().charges.filter((c) => c.owner === s.owner).length }, s.owner)
     // The smash's shatter and sound, scaled to the whole box (store/useSmashFx.ts minRadius).
     const fx = useSmashFx.getState()
     const show = fx.start({ blocks: taken.map((t) => ({ at: t.at, id: t.id })), centre: [centre[0] + 0.5, centre[1] + 0.5, centre[2] + 0.5], struck: performance.now(), minRadius: BLAST_HALF + 1 })

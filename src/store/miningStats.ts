@@ -240,10 +240,11 @@ export type MiningEvent =
   | { type: 'strike'; cells: number }
   /**
    * Heard by onMining's listeners only (FEATS, store/useFeats.ts): never counted here, so the record is not written
-   * and nothing is signed for them. A Quarry Charge that went off, whatever it took; and a chunk whose surveyed ground
+   * and nothing is signed for them. A Quarry Charge that went off, whatever it took (`burning`: how many more of
+   * that identity's are still to go off); and a chunk whose surveyed ground
    * was mined out to the last block.
    */
-  | { type: 'detonate' }
+  | { type: 'detonate'; burning?: number }
   | { type: 'sweep'; chunk: string }
 
 /** What a listener is told beside the event: for a survey, whether the chunk was new to this device. */

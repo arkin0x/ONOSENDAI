@@ -171,9 +171,12 @@ export function afterSurvey(p: FeatProgress, rare: number, fresh: boolean, nowMs
   return { ...p, runAt: Math.max(nowMs, p.runAt + 1), n: { ...p.n, double, run, bestRun: Math.max(p.n.bestRun, run) } }
 }
 
-/** A Quarry Charge went off. `placed` is how many were ever placed, this one included: where the count starts, the first time. */
-export function afterBlast(p: FeatProgress, placed: number): FeatProgress {
-  const blast0 = p.begun ? p.n.blast0 : Math.max(p.n.blast0, placed - 1, 0)
+/**
+ * A Quarry Charge went off. The first time, the count's start is fixed: the charges ever placed (`placed`, this one
+ * included) less this one and less the `burning` ones still to go off, each of which is counted when it does.
+ */
+export function afterBlast(p: FeatProgress, placed: number, burning = 0): FeatProgress {
+  const blast0 = p.begun ? p.n.blast0 : Math.max(placed - 1 - Math.max(0, burning), 0)
   return { ...p, begun: true, n: { ...p.n, blast0, blasts: p.n.blasts + 1 } }
 }
 

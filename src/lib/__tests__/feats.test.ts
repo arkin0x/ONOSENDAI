@@ -97,6 +97,14 @@ describe('DEMOLITION', () => {
     expect(p.n).toMatchObject({ blast0: 39, blasts: 3 })
     expect(feat('demolition').value(facts(p))).toBe(42)
   })
+  it('charges still burning when the first goes off are counted as they go off, never twice', () => {
+    // Five placed, all burning: the first goes off with four still to go.
+    let p = withMarks(NO_FEATS, { carried: 0, chain: 0, placed: 5 })
+    p = afterBlast(p, 5, 4)
+    expect(p.n).toMatchObject({ blast0: 0, blasts: 1 })
+    for (let left = 3; left >= 0; left--) p = afterBlast(p, 5, left)
+    expect(feat('demolition').value(facts(p))).toBe(5)
+  })
   it('until one goes off here the start follows the charges placed, and never after', () => {
     let p = withMarks(NO_FEATS, { carried: 0, chain: 0, placed: 12 })
     expect(feat('demolition').value(facts(p))).toBe(12)

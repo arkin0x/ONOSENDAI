@@ -79,3 +79,39 @@ describe('the ramp', () => {
     expect(easeMarkerEye(0, 1, 0)).toBe(0)
   })
 })
+
+describe('the shader', () => {
+  it('patches three\'s basic and standard shaders once, alpha only, behind a gate, reading the range given', () => {
+    for (const lib of ['basic', 'standard'] as const) {
+      const s = shaderOf(lib)
+      const range = { value: { x: 1, y: 3 } } as unknown as Parameters<typeof patchNearFade>[1]
+      expect(patchNearFade(s, range)).toBe(true)
+      expect(s.uniforms.uNearFade).toBe(range)
+      expect(s.vertexShader).toContain('vNearFade = mvPosition.xyz;')
+      expect(s.fragmentShader).toContain('gl_FragColor.a *= smoothstep(uNearFade.x, uNearFade.y, length(vNearFade));')
+      expect(s.fragmentShader).toContain('if (uNearFadeOn > 0.5)')
+      const once = s.fragmentShader
+      expect(patchNearFade(s, range)).toBe(true)
+      expect(s.fragmentShader).toBe(once)
+    }
+  })
+
+  it('a world line wears the headlamp and the fade together, on the shared line range and gate; the rooms wear the fade', () => {
+    const s = shaderOf('basic')
+    HEADLAMP_LINES.onBeforeCompile(s as never)
+    expect(s.fragmentShader).toContain('headlampDistance')
+    expect(s.fragmentShader).toContain('length(vNearFade)')
+    expect(s.uniforms.uNearFade).toBe(lineFade.range)
+    expect(s.uniforms.uNearFadeOn).toBe(lineFade.on)
+    expect(HEADLAMP_LINES.customProgramCacheKey()).not.toBe(NEAR_FADE_LINES.customProgramCacheKey())
+    const r = shaderOf('basic')
+    NEAR_FADE_LINES.onBeforeCompile(r as never)
+    expect(r.uniforms.uNearFade).toBe(lineFade.range)
+  })
+
+  it('leaves a shader it does not know as it was', () => {
+    const s = { vertexShader: 'void main() {}', fragmentShader: 'void main() {}', uniforms: {} }
+    expect(patchNearFade(s, lineFade.range)).toBe(false)
+    expect(s.fragmentShader).toBe('void main() {}')
+  })
+})

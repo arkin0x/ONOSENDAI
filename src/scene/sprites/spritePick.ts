@@ -13,14 +13,21 @@
  * Measured from the ray itself, so the pointer's own pixels are never needed
  * (a captured mouse has none): a light `t` along the ray and `d` off it is
  * d x pxPerUnit / t pixels from the tap.
+ *
+ * A finger is judged by pickLight. A mouse (sprites/spritePress.ts) is judged
+ * by pickSprite: the same allowance round each light drawn and its trail, and
+ * round where it was a moment ago, since a hand presses where it saw it. The
+ * space between a swarm's lights is not the swarm's: a click there goes on to
+ * what is seen through it.
  */
 
-/** How near a light a tap must land, in CSS pixels beyond the light itself: a fingertip, and a mouse's smaller one. */
+/** How near a light a tap must land, in CSS pixels beyond the light itself: a fingertip, and as much for a mouse. */
 export const PICK_PAD_TOUCH = 22
-export const PICK_PAD_MOUSE = 14
+export const PICK_PAD_MOUSE = 22
 /**
  * In MAIN a tap is mining: a sprite takes one only when the tap is on the light itself, a smaller allowance and no
- * more of its halo than HALO_MAX_MAIN pixels (sprites/spriteTap.ts).
+ * more of its halo than HALO_MAX_MAIN pixels (sprites/spriteTap.ts). A mouse's click that would mine nothing (no block
+ * it can take, or a click that only takes the mouse back) has the whole of PICK_PAD_MOUSE (sprites/spritePress.ts).
  */
 export const PICK_PAD_MAIN_TOUCH = 10
 export const PICK_PAD_MAIN_MOUSE = 5
@@ -43,6 +50,23 @@ export const PICK_NEAR = 0.15
  * body, at the low of its breath, is about 0.14).
  */
 export const PICK_LIGHT_MIN = 0.1
+/** The same for a mouse, which aims at what it sees: a light at this share is still plain on the dark (about a fifth of white on screen). */
+export const PICK_LIGHT_MIN_MOUSE = 0.03
+
+/**
+ * How far back along its way a moving sprite may still be clicked, and how far ahead, in seconds. A traveller at 18
+ * gibsons a second crosses its own width in a few frames, so by the press it has left the place the hand aimed at; a
+ * hand that leads it lands ahead. Its drawn tail counts whole, however long.
+ */
+export const PICK_BACK_S = 0.2
+export const PICK_AHEAD_S = 0.1
+/**
+ * The fastest a sprite counts as moving for that, in gibsons a second. A class 15 traveller is at about 27 in the
+ * middle of an ordinary glide, and one glide in ten goes past 48, one in a hundred past 74 (DECK-0011 §5.7: a block
+ * sends it up to 16,384 gibsons on an axis, in about ten minutes): past this it is followed back a little less far.
+ * One put somewhere else between two frames reads as hundreds for a moment, and must not be clickable all the way back.
+ */
+export const PICK_SPEED_MAX = 64
 
 /** The light a tap is on: its instance, how far along the ray it lies (world units), and how many pixels off the tap. */
 export interface LightPick {
@@ -94,4 +118,75 @@ export function pickLight(
     if (px < out.px || (px === out.px && t < out.distance)) { out.instance = k; out.distance = t; out.px = px }
   }
   return out.instance >= 0
+}
+
+/** What a mouse's press is judged against: the last frame's lights, and whose they are. */
+export interface SpriteLights {
+  head: ArrayLike<number>
+  look: ArrayLike<number>
+  /** Each light's tail end (its own place when it has none), and its brightness in the fourth float. */
+  tail: ArrayLike<number>
+  n: number
+  /** The matrix that takes the field's cells to the world. */
+  m: ArrayLike<number>
+  /** Whose light an instance is. */
+  spriteOf: (instance: number) => unknown
+  /** An instance's own movement, in the field's cells a second, written into `out`. */
+  velocityOf?: (instance: number, out: Float64Array) => void
+}
+
+const velocity = new Float64Array(3)
+const P = new Float64Array(3)
+const A = new Float64Array(3)
+const B = new Float64Array(3)
+
+/**
+ * The light a mouse's press is on, into `out`: the nearest on screen among those it is within PICK_PAD_MOUSE (and the
+ * light's halo) of, measured to the light, to its drawn tail and to its way a moment back and ahead (PICK_BACK_S,
+ * PICK_AHEAD_S). False for none.
+ *
+ * The ray's origin `o` and direction `d` (length one), and `pxPerUnit`, are pickLight's.
+ */
+export function pickSprite(l: SpriteLights, ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, pxPerUnit: number, out: LightPick): boolean {
+  out.instance = -1
+  out.distance = 0
+  out.px = Infinity
+  const { head, look, tail, m } = l
+  const scale = Math.hypot(m[0], m[1], m[2])
+  /** A place in the field's cells, as pixels off the ray on the plane square to it, into `q`; its distance along the ray. */
+  const project = (x: number, y: number, z: number, q: Float64Array): number => {
+    const wx = m[0] * x + m[4] * y + m[8] * z + m[12] - ox
+    const wy = m[1] * x + m[5] * y + m[9] * z + m[13] - oy
+    const wz = m[2] * x + m[6] * y + m[10] * z + m[14] - oz
+    const t = wx * dx + wy * dy + wz * dz
+    const k = t > PICK_NEAR ? pxPerUnit / t : 0
+    q[0] = (wx - t * dx) * k; q[1] = (wy - t * dy) * k; q[2] = (wz - t * dz) * k
+    return t
+  }
+  for (let k = 0; k < l.n; k++) {
+    if (!(tail[k * 4 + 3] >= PICK_LIGHT_MIN_MOUSE)) continue
+    const x = head[k * 3], y = head[k * 3 + 1], z = head[k * 3 + 2]
+    const t = project(x, y, z, P)
+    if (!(t > PICK_NEAR)) continue
+    let px = Math.hypot(P[0], P[1], P[2])
+    if (project(tail[k * 4], tail[k * 4 + 1], tail[k * 4 + 2], A) > PICK_NEAR) px = Math.min(px, offSegment(P, A))
+    if (l.velocityOf) {
+      l.velocityOf(k, velocity)
+      const back = project(x - velocity[0] * PICK_BACK_S, y - velocity[1] * PICK_BACK_S, z - velocity[2] * PICK_BACK_S, A)
+      const ahead = project(x + velocity[0] * PICK_AHEAD_S, y + velocity[1] * PICK_AHEAD_S, z + velocity[2] * PICK_AHEAD_S, B)
+      if (back > PICK_NEAR) px = Math.min(px, offSegment(P, A))
+      if (ahead > PICK_NEAR) px = Math.min(px, offSegment(P, B))
+    }
+    if (px > PICK_PAD_MOUSE + Math.min(PICK_HALO_MAX, look[k * 4 + 3] * scale * (pxPerUnit / t) * PICK_HALO_SHARE)) continue
+    if (px < out.px || (px === out.px && t < out.distance)) { out.instance = k; out.distance = t; out.px = px }
+  }
+  return out.instance >= 0
+}
+
+/** How far the ray (the origin here) passes from the line between two places, in pixels. */
+function offSegment(a: Float64Array, b: Float64Array): number {
+  const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2]
+  const len = x * x + y * y + z * z
+  const s = len > 0 ? Math.min(1, Math.max(0, -(a[0] * x + a[1] * y + a[2] * z) / len)) : 0
+  return Math.hypot(a[0] + x * s, a[1] + y * s, a[2] + z * s)
 }

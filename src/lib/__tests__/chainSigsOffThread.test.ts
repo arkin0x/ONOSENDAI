@@ -129,7 +129,7 @@ describe('where it is used', () => {
     // The same for a catch-up's pages (queryEach with offThread), and a list read's `stream` rides along.
     // A late window's answer (LateWindow, owner item #46) on this path is checked too: it goes to
     // the caller only through checkedLate, which runs answerChecks' kept on it first.
-    expect(relay).toMatch(/answers = await checks\.kept\(await queryRelays\(relays, filter, maxWait, \{ evenHung: opts\.evenHung, perRelay: opts\.perRelay, written: opts\.written, stream: opts\.stream, untilSilent: opts\.untilSilent, deferChecks: true, onAnswer: checks\.onAnswer, late: checkedLate\(opts\.late, opts\.check\) \}\)\)/)
+    expect(relay).toMatch(/answers = await checks\.kept\(await queryRelays\(relays, filter, maxWait, \{ evenHung: opts\.evenHung, perRelay: opts\.perRelay, written: opts\.written, stream: opts\.stream, untilSilent: opts\.untilSilent, lane: opts\.lane, stop: opts\.stop, deferChecks: true, onAnswer: checks\.onAnswer, late: checkedLate\(opts\.late, opts\.check\) \}\)\)/)
     expect(relay).toMatch(/function checkedLate\(late: LateWindow \| undefined, check: KeepOptions \| undefined\): LateWindow \| undefined \{\n\s*if \(!late\) return undefined\n\s*return \{\n\s*ms: late\.ms,\n\s*onLate: \(a\) => \{\n\s*if \(!a\) \{ late\.onLate\(null\); return \}\n\s*void answerChecks<RelayAnswer>\(check\)\.kept\(\[a\]\)\.then\(\(\[kept\]\) => late\.onLate\(kept\), \(\) => late\.onLate\(null\)\)\n/)
     // The late window reaches askOne in one place only, and never with frames (kept unparsed, unchecked).
     expect(relay.match(/lateWindow: opts\.late/g)).toHaveLength(1)
@@ -144,10 +144,16 @@ describe('where it is used', () => {
     // A list read's `stream` rides along (ReadOptions.stream), and a tape read's `graceMs` stop
     // (relayGrace.test.ts); the checks are still only deferred when asked.
     // One relay's checked copies are shared with the rest of the question (relayShared.test.ts), never where the checks are deferred.
-    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deliberate: opts\.deliberate, deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\), \.\.\.\(opts\.late \? \{ lateWindow: opts\.late \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
+    expect(relay).toMatch(/\? signInWithin\(url, signInMs\)\.then\(\(signedIn\) => askOne\(url, filter, deadlineFor\(url, signedIn\), \{ decides: !!\(opts\.perRelay \|\| opts\.written\), deliberate: opts\.deliberate, lane: opts\.lane, deferChecks: opts\.deferChecks, shared: opts\.deferChecks \|\| opts\.written \|\| opts\.perRelay \? undefined : shared, stop: early\.signal, \.\.\.\(opts\.stream \? \{ quietMs: opts\.stream\.quietMs, capAt: Date\.now\(\) \+ opts\.stream\.capMs \} : \{\}\), \.\.\.\(opts\.untilSilent \? \{ untilSilent: opts\.untilSilent \} : \{\}\), \.\.\.\(opts\.frames \? \{ frames: framesOf\(opts\.frames, url\) \} : \{\}\), \.\.\.\(opts\.late \? \{ lateWindow: opts\.late \} : \{\}\) \}\)\)\.then\(\(a\) => \{/)
     expect(relay).toMatch(/opts\.onAnswer\?\.\(a\)\n\s*return a\n/)
     expect(relay).toMatch(/if \(!opts\.offThread\) \{\n\s*answers = await queryRelays\(relays, filter, maxWait, opts\)/)
     const chains = fs.readFileSync(path.join(SRC, 'lib/chains.ts'), 'utf8')
+    // A side socket (sidePool) checks what lands as the app's own does, unless whoever asked does; and SPECTATE's pages
+    // (fetchNewestFirst), the ones asked there, are all asked with the worker's check.
+    expect(relay).toMatch(/function sidePool\(lane: number\)[^]{0,120}new Pool\(\{ verifyEvent: verifyUnlessDeferred,/)
+    expect(chains).toMatch(/const read = \{ \.\.\.CHAIN_READ, offThread: true, stream: STRETCH_STREAM,/)
+    expect(chains).toMatch(/await queryEach\(f, undefined, \{ \.\.\.read, only: \[url\],/)
+    expect(chains).toMatch(/plainPageAsk\(\(f\) => query\(f, \{ \.\.\.CHAIN_READ, offThread: true, \.\.\.\(stop/)
     // Both: every relay, even a hung one (CHAIN_READ, #556), and off the main thread.
     expect(chains).toMatch(/const CHAIN_READ = \{ evenHung: true, perRelay: true \}/)
     expect(chains).toMatch(/query\(f, \{\n\s*\.\.\.CHAIN_READ, offThread: true, \.\.\.\(only \? \{ only \} : \{\}\),\n\s*onAnswers: \(answers\) => \{[^\n]*opts\.onAnswers\?\.\(answers\) \},/)
@@ -155,7 +161,8 @@ describe('where it is used', () => {
     expect(chains).toMatch(/firstQuestion\(f, maxWait, \{ \.\.\.read, offThread: true, untilSilent: silent\(FIRST_SILENT\), onAnswers: opts\.onAnswers \}/)
     // A page's answers go to onPageAnswers first (selfSync.ts compacts the canonical relay's), then onAnswers.
     expect(chains).toMatch(/const read2: ReadOptions = \{ perRelay: true, offThread: true, onAnswers: \(answers\) => \{ opts\.onPageAnswers\?\.\(answers\); opts\.onAnswers\?\.\(answers\) \} \}/)
-    expect(chains.match(/offThread: true/g)).toHaveLength(3)
+    // Those three, and SPECTATE's two (above).
+    expect(chains.match(/offThread: true/g)).toHaveLength(5)
   })
   it('queryAnyUnverified and queryAnyFrames are used only for builder keys\' pages, which check the events they decide on', () => {
     const usersOf = (call: string): string[] => {

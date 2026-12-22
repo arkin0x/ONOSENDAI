@@ -13,7 +13,7 @@ const V3 = 'cashuA' + btoa(JSON.stringify({ token: [{ mint: 'https://mint.exampl
 
 /** The page as rendered, and the text a reader would see on it (tags and attributes removed). */
 function render(text: string): { html: string; visible: string } {
-  const html = renderToString(createElement(MessageText, { text, words: (t: string) => createElement('blockquote', { className: 'words' }, t) }))
+  const html = renderToString(createElement(MessageText, { text, from: null, words: (t: string) => createElement('blockquote', { className: 'words' }, t) }))
   return { html, visible: html.replace(/<[^>]*>/g, ' ') }
 }
 

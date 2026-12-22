@@ -15,6 +15,7 @@
  * - the reachable heights: a jump onto a ledge 5 up, not 6; a double jump
  *   from the top of a jump onto one 7 up, not 8.
  */
+import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetDownPresses } from '../downGravity'

@@ -14,6 +14,7 @@ import { positionHex } from '../events'
 import { provenanceOf } from '../provenance'
 import { useInventory } from '../../store/useInventory'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 
 const at = { x: 10n, y: 20n, z: 30n }
 const place: HeldPlace = { lookupId: 'l', bagId: 'b', at: { x: '10', y: '20', z: '30' }, plane: 1, height: 6 }
@@ -38,7 +39,7 @@ describe('where an item was obtained', () => {
 })
 
 describe('kept per identity', () => {
-  beforeEach(() => { useInventory.setState({ owner: '', items: {}, storage: 'memory' }) })
+  beforeEach(() => { standAt(at, 1); useInventory.setState({ owner: '', items: {}, storage: 'memory' }) })
 
   it('TAKE records it under the identity that took it, and another identity sees none of it', async () => {
     const a = 'a'.repeat(64), b = 'b'.repeat(64)

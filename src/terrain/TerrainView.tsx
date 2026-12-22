@@ -558,8 +558,8 @@ function BagCard(): JSX.Element {
   // A tile held or dragged onto the hotbar (terrain/bagDrag.ts): the page's listeners while open, any drag put down on close.
   useBagDragGuards()
   // An open window, as every dialog is (hooks/useEscape.ts): Tab and the mode keys stand down behind it, and Esc closes
-  // what is on top first (a card opened from a row, a row's ACTIONS, the Crew picker, what is picked, a search's text,
-  // then the bag), from a focused field too. Closed by hand it gives the menu back when it came from there.
+  // what is on top first (a card opened from a row, a row's ACTIONS, the Crew picker, what is picked, then the
+  // bag), from a focused field too. Closed by hand it gives the menu back when it came from there.
   useEscape('modal', true, closeBagByHand)
   // An action going out into the world (PLACE, VIEW on where an item was found) puts it away, as it does every window.
   useLeftWith(true, shutBag)
@@ -582,9 +582,11 @@ function BagCard(): JSX.Element {
           <h2>BAG</h2>
           <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex, badges and settings">
             {BAG_ICON_TABS.map(({ id, word, title, Icon }) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
                 <Icon size={15} strokeWidth={2} aria-hidden />
                 <span className="sr-only">{word}</span>
+                {/* The plate is its own piece, as the NEXT chip's: its cut corners would cut the dot off (owner, 2026-12-20). */}
+                <span className="terrain-sheet__iconplate chamfered" aria-hidden />
                 {id === 'badges' && badgesNew && <span className="notif__dot terrain-sheet__icondot" role="img" aria-label="New" />}
               </button>
             ))}
@@ -1252,7 +1254,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); tapSlot(slot); return }
+    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.

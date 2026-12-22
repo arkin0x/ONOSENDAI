@@ -20,6 +20,7 @@ import { useShards } from '../store/useShards'
 import { heldAt } from '../lib/terrain/hotbarSlots'
 import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
 import { resolveHeld } from '../store/hotbarPlace'
 import { HUD_LINE_DECK, HUD_LINE_GAP, HUD_LINE_MAX, HUD_LINE_UNDER, LINE_HOLD, planLine, readLine, type LineBox, type LineSpot } from './HudLine'
@@ -39,6 +40,7 @@ export function slotName(inv: Inventory, i: number): string | null {
   if (isQuarry(id)) return 'Quarry Charges'
   if (isPod(id)) return 'The Swarm Pod'
   if (isAurora(id)) return 'The Aurora'
+  if (isVoidsiren(id)) return VOIDSIREN_NAME
   if (isFlareSlot(id)) return `${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return blockName(id)
   const e = heldAt(inv, i)

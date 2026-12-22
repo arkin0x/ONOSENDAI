@@ -33,7 +33,7 @@
 
 import { WellPlaceCard } from '../hud/WellPlaceCard'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
+import { Award, Backpack, BookOpen, Box, Cloud, CloudOff, Hammer, HandFist, LandPlot, Music, Rocket, Radar, ScrollText, SlidersHorizontal, Star, Users } from 'lucide-react'
 import { HeldCharge } from './HeldCharge'
 import { HeldLaunchPanel } from './HeldLaunchPanel'
 import { SwarmTuningPanel } from './SwarmTuningPanel'
@@ -87,6 +87,9 @@ import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
 import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
+import { isVoidsiren, voidsirenLent } from '../lib/voidsiren/item'
+import { raiseVoidsiren, voidsirenPlaying } from '../store/useVoidsiren'
+import { VoidsirenHand } from './voidsiren/VoidsirenHand'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
 import { FlareFace } from '../hud/flare/FlareFace'
 import { useFlares } from '../store/useFlares'
@@ -725,11 +728,18 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
   // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
   const craft = useTerrain((s) => craftInHand(s.inventory))
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard />{voidsirenLent() && <VoidsirenHand covered={covered} />}<TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
 const LONG_MS = LONG_PRESS_MS
+
+/** PLACE, E or a right click with the mouse captured: what is in hand goes where you look; the Voidsiren is raised to be played, or lowered. */
+function placeAtCross(): void {
+  const { hotbar, slot } = useTerrain.getState().inventory
+  if (isVoidsiren(hotbar[slot])) raiseVoidsiren()
+  else terrainInput.action = { kind: 'place', at: null }
+}
 
 /** Whether an event is on the cyberspace scene's canvas (not the compass's, not a HUD's). */
 function onScene(e: Event): HTMLCanvasElement | null {
@@ -760,7 +770,7 @@ export { canLockMouse, escFreedMouse, mouseLocked } from '../hooks/useMouseLock'
  * the scene's drag. The bag is not here: it keeps the mouse captured, worked by the triangle (terrainMouseLock).
  */
 export function terrainMouseBusy(): boolean {
-  return mainPlacing() || inMainHistory()
+  return mainPlacing() || inMainHistory() || voidsirenPlaying()
 }
 
 export function terrainMouseLock(): () => void {
@@ -843,6 +853,8 @@ export function terrainPointer(on: EventTarget): () => void {
     // #1135: a tap mined, and in LIVE a mine publishes), nor opens a shard under it, nor takes the mouse back from the
     // cards. E and the cards' own button place.
     if (mainPlacing()) { terrainInput.swallowTap = true; return }
+    // The Voidsiren raised to be played: a press on the scene only looks round (store/useVoidsiren.ts).
+    if (voidsirenPlaying()) { terrainInput.swallowTap = true; return }
     // The camera still on its way back into your eye from VIEW: a press mines and places nothing (store/followView.ts toolsRest).
     const rests = toolsRest()
     // The mouse captured (terrainMouseLock): a click mines and a right click places at the cross.
@@ -859,7 +871,7 @@ export function terrainPointer(on: EventTarget): () => void {
         return
       }
       if (e.button === 0) terrainInput.action = { kind: 'mine', at: null }
-      else if (e.button === 2) terrainInput.action = { kind: 'place', at: null }
+      else if (e.button === 2) placeAtCross()
       return
     }
     // Freed with Esc: a click on the scene captures the mouse again, and does nothing else.
@@ -1345,7 +1357,7 @@ export function terrainKeys(on: EventTarget): () => void {
     if (e.code === 'KeyQ') { take(); if (!e.repeat) terrainInput.action = { kind: 'mine', at: null }; return }
     // With NUDGE open over the cards, E only zooms (owner, 2026-12-15: "if the nudge panel is open, E should only reduce
     // zoom, not activate PLACE"), and MAIN stays at 2^0: nothing is placed or sent (hud/PlaceNudge.tsx).
-    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) terrainInput.action = { kind: 'place', at: null } }
+    if (e.code === 'KeyE') { take(); if (!e.repeat && !useNudge.getState().open) placeAtCross() }
   }
   // G held: letting it up before the bar fills cancels the survey.
   const up = (ev: Event): void => {
@@ -1422,6 +1434,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The swarm pod in hand: SMASH reads LAUNCH (store/useSwarm.ts), its bar the spin-up, full while firing.
   const launching = useTerrain((s) => isPod(s.inventory.hotbar[s.inventory.slot]))
   const launchPhase = useSwarm((s) => s.phase)
+  // The Voidsiren in hand: PLACE reads PLAY, and raises it (store/useVoidsiren.ts).
+  const siren = useTerrain((s) => isVoidsiren(s.inventory.hotbar[s.inventory.slot]))
   const missilesLeft = useTerrain((s) => missilesHeld(s.inventory))
   const compiling = useCompiling()
   const here = usePrizesHere()
@@ -1490,7 +1504,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
             slot is always kept, so nothing moves. Mining is a tap on the scene. */}
         <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
-          <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
+          <button className={`terrain-act terrain-act--place${siren ? ' terrain-act--play' : ''}`} {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; placeAtCross() }} title={siren ? 'Play it (E, or right click)' : 'Place what is in your hand where you look (E, or right click)'} aria-label={siren ? 'Play the Voidsiren (E)' : 'Place (E)'}>{siren ? <><Music size={15} strokeWidth={2.25} aria-hidden />PLAY</> : <><Box size={15} strokeWidth={2.25} aria-hidden />PLACE</>}<Key>E</Key></button>
           {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
           <span className={`terrain-tools__slot terrain-tools__slot--smash${offering ? ' is-developing' : ''}`}>

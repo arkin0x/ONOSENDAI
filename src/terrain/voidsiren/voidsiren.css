@@ -1,0 +1,58 @@
+/* The Voidsiren in your hand (terrain/voidsiren/HeldVoidsiren.tsx). Fetched with it, the first time it is held.
+   Its box is the lower half of the scene: from the screen's foot to just under the cross, so nothing of it is ever drawn
+   over the middle of the view. The carried block's own hiding rules (.terrain-held) hold. */
+.terrain-held.terrain-held--voidsiren,
+.voidsiren__play {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  top: auto;
+  width: auto;
+  height: calc(50dvh - 12px);
+  perspective: none;
+}
+.terrain-held.terrain-held--voidsiren { overflow: hidden; }
+.voidsiren__view { width: 100%; height: 100%; }
+/* Where its lowest point stands: held, behind the hotbar's top edge; raised, over the bottom row (the hotbar steps aside). */
+.voidsiren__foot { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
+.voidsiren__foot--held { bottom: calc(var(--dock-top) + 2px); }
+.voidsiren__foot--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
+/* It breathes at rest and bobs with a walk, as the Compiler does. Raised it is still: the tines are where they are drawn. */
+.voidsiren__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
+.terrain-held--voidsiren.is-walking .voidsiren__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
+.terrain-held--voidsiren.is-raised .voidsiren__sway { animation: none; }
+@media (prefers-reduced-motion: reduce) { .terrain-held--voidsiren .voidsiren__sway { animation: none; } }
+
+/* Raised: only the fan of its tines takes a finger; the scene round it still looks. */
+.voidsiren__play { z-index: 100; pointer-events: none; }
+.voidsiren__fan { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.voidsiren__fan polygon { fill: transparent; pointer-events: all; touch-action: none; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
+.voidsiren__play { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+/* At the handle's end; on a phone, at the screen's edge. */
+.voidsiren__close { position: absolute; right: max(16px, calc(50% - 212px)); top: 12px; pointer-events: auto; color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
+/* What the thumbs' controls stood on is the tines' now: each steps aside in its place, and comes back in it. */
+.app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk, .walklook, .terrain-hint) { visibility: hidden !important; pointer-events: none !important; }
+
+/* With a keyboard, each tine's key under its point; a sharp's is Shift with the key before it. */
+.voidsiren__key { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .voidsiren__key {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    margin: 3px 0 0 -7px;
+    font-size: 11px;
+    line-height: 1;
+    color: #fff;
+    text-shadow: 0 0 4px #000, 0 0 8px rgba(0, 0, 0, 0.8);
+    pointer-events: none;
+  }
+  .voidsiren__key.is-sharp { opacity: 0.7; filter: drop-shadow(0 0 3px #000); }
+  .voidsiren__play.is-sharp .voidsiren__key.is-sharp { opacity: 1; color: var(--accent, #7cffc4); }
+  .voidsiren__foot--raised { bottom: calc(var(--hotbar-bottom) + 22px); }
+  /* A mouse has no thumb buttons: PLAY stays, with its key on it (styles.css hides the rest). */
+  .app:not(:has(.voidsiren__play)) .terrain-tools.terrain-tools > .terrain-act--play.terrain-act--play { visibility: visible; pointer-events: auto; }
+}

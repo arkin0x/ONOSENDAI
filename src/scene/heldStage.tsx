@@ -49,6 +49,8 @@ export interface HeldViewEntry {
   slot: unknown
   width: number
   height: number
+  /** Its own pixel ratio, where it asks for one (heldDpr otherwise). */
+  dpr?: number
 }
 
 /** What the stage draws with: the one canvas (stageBackend), or a test's stand-in. */
@@ -329,6 +331,9 @@ function stageBackend(): HeldBackend | null {
   const store = _roots.get(canvas)!.store as unknown as { getState(): RootState }
   const gl = store.getState().gl
   const toneMapping = gl.toneMapping
+  /** The held things' own ratio, and whether the view placed last asked for another. */
+  const usual = store.getState().viewport.dpr
+  let own = false
   // Only the stage sizes the renderer (a composer's setSize would size it to its own view's box while another shows).
   const setSize = gl.setSize.bind(gl)
   gl.setSize = (w: number, h: number, style?: boolean) => {
@@ -354,6 +359,9 @@ function stageBackend(): HeldBackend | null {
       // A box not laid out yet (no size) is placed again once it is (HeldView's ResizeObserver).
       if (!(v.width > 0 && v.height > 0)) return
       const st = store.getState()
+      // Its own ratio while it shows, the held things' own for every other.
+      const ratio = v.dpr ?? usual
+      if (v.dpr !== undefined || own) { if (st.viewport.dpr !== ratio) st.setDpr(ratio); own = v.dpr !== undefined }
       if (st.size.width !== v.width || st.size.height !== v.height) st.setSize(v.width, v.height)
       fitCamera(v)
       // Drawn now, before the page paints: the canvas in its new box never shows the last view's picture. The scene as
@@ -383,7 +391,7 @@ function boxSize(el: unknown): { width: number; height: number } {
  * scene, as a Canvas's children were; `camera` its lens, the eye at the origin looking down -z as R3F's was. The scene
  * is mounted while it shows and canvasKeepMs after (scene/canvasKeep.ts); while it shows, the canvas is in this box.
  */
-export function HeldView({ shown, camera, className, children }: { shown: boolean; camera: HeldCamera; className: string; children?: ReactNode }): JSX.Element {
+export function HeldView({ shown, camera, className, dpr, children }: { shown: boolean; camera: HeldCamera; className: string; dpr?: number; children?: ReactNode }): JSX.Element {
   const id = useId()
   const slot = useRef<HTMLDivElement>(null)
   const kept = useCanvasKept(shown)
@@ -409,7 +417,7 @@ export function HeldView({ shown, camera, className, children }: { shown: boolea
   // Each render while kept: its scene as it is now.
   useLayoutEffect(() => {
     if (!kept) return
-    const e: HeldViewEntry = { id, node: children, scene, camera: cam, slot: slot.current, ...size.current }
+    const e: HeldViewEntry = { id, node: children, scene, camera: cam, slot: slot.current, ...size.current, dpr }
     entry.current = e
     keepView(e)
   })

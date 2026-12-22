@@ -50,6 +50,7 @@ import { flaresHeld } from '../flare/flareGrant'
 import { aurorasGranted } from '../aurora/auroraGrant'
 import { previewHost } from '../blueprint/devGrant'
 import { CORE_BLOCK } from '../gravityWell/wellRules'
+import { isVoidsiren, withoutVoidsiren, type Covered } from '../voidsiren/item'
 import { attachHeld, freeSlot, heldFromNewer, heldRow, keptTools, shiftWithHeld, slotEmpty, tidyHeld, type HeldEntry } from './hotbarSlots'
 
 export const TERRAIN_DB = 'onosendai:terrain'
@@ -173,6 +174,8 @@ export interface Inventory {
    * Kept under its own key (`<owner>|slots`), never in the inventory row.
    */
   held?: Array<HeldEntry | null>
+  /** In memory only: what the slot a lent Voidsiren stands in held (lib/voidsiren/item.ts). Never kept (inventoryRows). */
+  covered?: Covered
   /**
    * Beacon flares held, by the block that colours each (lib/flare/flareItem.ts): synced as `flare_<id>`, one a
    * compile, never spent by a lighting. Absent until the first one.
@@ -365,7 +368,7 @@ export function spentMissile(inv: Inventory): Inventory {
 /** What PLACE would put down from the chosen slot: a block with some left, the charges with some left, or null. */
 export function placeable(inv: Inventory): number | null {
   const id = inv.hotbar[inv.slot]
-  if (!id || isCompiler(id) || isPod(id)) return null
+  if (!id || isCompiler(id) || isPod(id) || isVoidsiren(id)) return null
   if (isQuarry(id)) return (inv.charges ?? 0) > 0 ? id : null
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0 ? id : null
   if (isAurora(id)) return aurorasHeld(inv) > 0 ? id : null
@@ -387,7 +390,7 @@ function fitBar(list: Shifted[]): Shifted[] {
   const out = [...list]
   while (out.length > HOTBAR_SLOTS) {
     let k = out.length - 1
-    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id))) k--
+    while (k >= 0 && (isCompiler(out[k].id) || isQuarry(out[k].id) || isPod(out[k].id) || isVoidsiren(out[k].id))) k--
     out.splice(k < 0 ? out.length - 1 : k, 1)
   }
   while (out.length < HOTBAR_SLOTS) out.push({ id: 0, from: -1 })
@@ -639,8 +642,12 @@ function noteSlots(owner: string, slots: unknown): void {
   else newerSlots.delete(owner)
 }
 
-/** The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own row when there are any (never over a later build's). */
-function inventoryRows(owner: string, inv: Inventory): Array<{ key: string; value: unknown }> {
+/**
+ * The meta rows an inventory is kept as: the old row in its old shape (no typed slots in it), and the typed slots' own
+ * row when there are any (never over a later build's). Every write goes through here, so a lent Voidsiren is never in one.
+ */
+function inventoryRows(owner: string, given: Inventory): Array<{ key: string; value: unknown }> {
+  const inv = withoutVoidsiren(given)
   const { held: _held, ...row } = inv
   void _held
   const slots = newerSlots.has(owner) ? null : heldRow(inv)

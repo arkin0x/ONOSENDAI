@@ -1,0 +1,19 @@
+/**
+ * useVoidsiren.ts: whether the Voidsiren in your hand is raised to be played (terrain/voidsiren/). Held, it hangs low
+ * and everything works as with anything else in hand. Raised, its tines are under your thumbs or your keys, the mouse
+ * is free to play them, and a press on the scene only looks round.
+ */
+
+import { create } from 'zustand'
+import { recaptureSoon } from '../hooks/useMouseLock'
+
+export const useVoidsiren = create<{ playing: boolean }>(() => ({ playing: false }))
+
+export const voidsirenPlaying = (): boolean => useVoidsiren.getState().playing
+
+/** Raise it, or lower it again. Lowered by a key or a tap, a desktop's mouse goes back to looking. */
+export function raiseVoidsiren(up: boolean = !voidsirenPlaying()): void {
+  if (up === voidsirenPlaying()) return
+  useVoidsiren.setState({ playing: up })
+  if (!up) recaptureSoon()
+}

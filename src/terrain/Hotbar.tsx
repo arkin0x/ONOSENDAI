@@ -31,6 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld } from '../lib/terrain/terrainDb'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_NAME, isVoidsiren } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { flareWorking, useFlares } from '../store/useFlares'
 import { FlareWork } from '../hud/flare/FlareWork'
@@ -153,14 +154,16 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
     : isQuarry(id) ? `Quarry Charges, ${left} left, slot ${i + 1}`
     : isPod(id) ? `The Swarm Pod, ${left} missiles, slot ${i + 1}`
     : aurora ? `The Aurora, ${left} free, slot ${i + 1}`
+    : isVoidsiren(id) ? `${VOIDSIREN_NAME}, slot ${i + 1}`
     : flareBlock !== null ? `${flareName}, ${left === 0 ? 'lit' : `${left} free`}, slot ${i + 1}`
       : id ? `${blockName(id)}, ${n} carried, slot ${i + 1}`
         : thing ? `${thing.name}, slot ${i + 1}` : `Empty slot ${i + 1}: open the bag to equip something`
-  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
+  const title = offInView && tool ? `${isCompiler(id) ? 'The Compiler' : isPod(id) ? 'The Swarm Pod' : aurora ? 'The Aurora' : isVoidsiren(id) ? VOIDSIREN_NAME : flareBlock !== null ? flareName : 'Quarry Charges'}: works in MAIN, VIEW takes you back there (${i + 1})`
     : flareBlock !== null ? `${flareName} (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isCompiler(id) ? `The Compiler: hold SMASH (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isPod(id) ? `The Swarm Pod: ${left} missiles (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : aurora ? `The Aurora: ${left} free (${i + 1}). Hold for EMPTY SLOT or MOVE`
+    : isVoidsiren(id) ? `${VOIDSIREN_NAME}: play it with E (${i + 1}). Hold for EMPTY SLOT or MOVE`
     : isQuarry(id) ? (left ? `Quarry Charges: ${left}. PLACE one to loosen a 7x7x7 area (${i + 1}). Hold for EMPTY SLOT or MOVE` : `No Quarry Charges left: compile more (${i + 1}). Hold for EMPTY SLOT or MOVE`)
       : offInView ? `${blockName(id)}: places in MAIN, VIEW takes you back there (${i + 1})`
         : id ? `${blockName(id)}: ${n} (${i + 1})`

@@ -27,6 +27,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
 import quarryIcon from '../assets/quarry-charge.png'
 import auroraIcon from '../assets/aurora.png'
+import voidsirenIcon from '../assets/voidsiren.png'
 import { compilerArt, podArt } from './salvageArt'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
@@ -34,6 +35,7 @@ import { useWorkshop } from '../store/useWorkshop'
 import { useInventory } from '../store/useInventory'
 import { isAurora, isCompiler, isPod, isQuarry, type Inventory } from '../lib/terrain/terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
+import { isVoidsiren } from '../lib/voidsiren/item'
 import { blockName } from '../lib/terrain/blocks'
 import { FlareFace } from '../hud/flare/FlareFace'
 import { freeSlot, heldAt, slotOf, tidyHeldEntry, type HeldEntry } from '../lib/terrain/hotbarSlots'
@@ -127,6 +129,8 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />
+  // The Voidsiren, drawn once from its model (assets/voidsiren.png, by scripts/voidsiren-icon.mjs).
+  if (isVoidsiren(id)) return <img className="terrain-slot__aurora-art" src={voidsirenIcon} alt="" aria-hidden draggable={false} />
   if (id) return <Swatch id={id} />
   const e = heldAt(inv, i)
   return e ? <HeldFace e={e} size={size} /> : null
@@ -139,6 +143,7 @@ export function slotWords(inv: Inventory, i: number): string {
   if (isQuarry(id)) return 'the Quarry Charges'
   if (isPod(id)) return 'the Swarm Pod'
   if (isAurora(id)) return 'the Aurora'
+  if (isVoidsiren(id)) return 'the Voidsiren'
   if (isFlareSlot(id)) return `the ${blockName(flareBlockOfSlot(id))} Beacon Flare`
   if (id) return 'blocks'
   const e = heldAt(inv, i)

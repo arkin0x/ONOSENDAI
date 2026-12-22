@@ -82,6 +82,7 @@ import { attachHeld, emptiedSlot, freeSlot, movedSlot, slotEmpty, slotOf, withHe
 import { compilerGranted, previewHost } from '../lib/blueprint/devGrant'
 import { TEST_MISSILES, markSwarmHeld, whenSwarmScanned, noteForcedLocal, noteGrantBar, swarmAskedThisVisit, swarmGranted, swarmLocalDone, takeForcedLocal, takeGrantBar } from '../lib/swarm/swarmGrant'
 import { flareBlockOfSlot, flareSlotOf, isFlareSlot } from '../lib/flare/flareItem'
+import { VOIDSIREN_ID, isVoidsiren, withVoidsiren } from '../lib/voidsiren/item'
 import { flaresHeld } from '../lib/flare/flareGrant'
 import { lightFlare, ownFlareAt, putOutFlare, setFlareSay } from './useFlares'
 import { ownAuroraStandingAt, pickUpAurora, placeAurora, setAuroraSay } from './useAuroras'
@@ -439,7 +440,7 @@ export function compilerInHand(): boolean {
 export function pickUpHand(inv: Pick<Inventory, 'counts'>, id: number | undefined): boolean {
   if (!id) return true
   if (isFlareSlot(id) || isAurora(id)) return true
-  if (isCompiler(id) || isQuarry(id) || isPod(id)) return false
+  if (isCompiler(id) || isQuarry(id) || isPod(id) || isVoidsiren(id)) return false
   return !((inv.counts[id] ?? 0) > 0)
 }
 
@@ -888,6 +889,8 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     const target = placeTarget(hit, hit ? null : air?.cell ?? null)
     let inv = get().inventory
     let id = inv.hotbar[inv.slot]
+    // The Voidsiren is played, never placed (store/useVoidsiren.ts).
+    if (isVoidsiren(id)) return false
     if (!target) {
       // Nothing at the cross with air placing switched off (store/airSwitch.ts): nothing happens, and the first time a
       // page, one quiet word on turning it back on, never a message at every press.
@@ -2074,7 +2077,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       holdMade(inventory, s)
       const kit = withMaterialKit(inventory)
       if (kit !== inventory) inventory = noteInventory(owner, inventory, kit)
-      useTerrain.setState({ inventory })
+      // A lent Voidsiren (lib/voidsiren/item.ts), in the slot it was in when the field is only made again: in memory, never kept.
+      useTerrain.setState({ inventory: withVoidsiren(inventory, useTerrain.getState().inventory.hotbar.indexOf(VOIDSIREN_ID)) })
       // What the load changed (this device's entry beside the counts, the totals across your devices) is kept in the row at
       // once, not only at the next change: the entry is what stops a lost sync record from counting the bag twice (review of #972).
       if (inventory !== kept.inventory) keep(writeInventory(db, owner, inventory))
@@ -2088,7 +2092,9 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
         s.kept = 'memory'
         // Only when this device's record already holds what it kept (store/inventorySync.ts loadedInventory).
         const synced = loadedInventory(owner, null)
-        if (synced) useTerrain.setState({ inventory: synced })
+        const inv = useTerrain.getState().inventory
+        const now = withVoidsiren(synced ?? inv, inv.hotbar.indexOf(VOIDSIREN_ID))
+        if (now !== inv) useTerrain.setState({ inventory: now })
       }
     }
   })()

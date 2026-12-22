@@ -22,6 +22,7 @@
 
 import { AURORA_ID, COMPILER_ID, HOTBAR_SLOTS, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, ownsPod, type Inventory } from './terrainDb'
 import { flareBlockOfSlot, isFlareSlot } from '../flare/flareItem'
+import { isVoidsiren, voidsirenLent, withoutVoidsiren } from '../voidsiren/item'
 import { flaresHeld } from '../flare/flareGrant'
 
 /**
@@ -133,13 +134,14 @@ export function slotOf(inv: Pick<Inventory, 'hotbar' | 'held'>, e: Pick<HeldEntr
  * with something else, and the tool put back in any slot from the bag.
  */
 export function isTool(id: number): boolean {
-  return isCompiler(id) || isQuarry(id) || isFlareSlot(id) || isPod(id) || isAurora(id)
+  return isCompiler(id) || isQuarry(id) || isFlareSlot(id) || isPod(id) || isAurora(id) || isVoidsiren(id)
 }
 
 /** Whether this inventory owns the tool `id`: the Compiler once made (or granted), the charges once any were compiled. */
 export function ownsTool(inv: Pick<Inventory, 'compiler' | 'charges' | 'flares' | 'pod'> & Partial<Pick<Inventory, 'auroras'>>, id: number): boolean {
   if (isFlareSlot(id)) return flaresHeld(inv, flareBlockOfSlot(id)) > 0
   if (isPod(id)) return ownsPod(inv)
+  if (isVoidsiren(id)) return voidsirenLent()
   if (isAurora(id)) return aurorasHeld(inv) > 0
   return isCompiler(id) ? inv.compiler === 'made' || inv.compiler === 'granted' : isQuarry(id) ? inv.charges !== undefined : false
 }
@@ -262,6 +264,8 @@ export function withHeld(inv: Inventory, e: HeldEntry, at: number = inv.slot): I
  */
 export function emptiedSlot(inv: Inventory, i: number): Inventory {
   if (i < 0 || i >= HOTBAR_SLOTS) return inv
+  // A lent Voidsiren put away: what its slot held is back in it.
+  if (isVoidsiren(inv.hotbar[i])) return withoutVoidsiren(inv)
   if (inv.hotbar[i]) return { ...inv, hotbar: inv.hotbar.map((h, j) => (j === i ? 0 : h)) }
   if (!inv.held?.[i]) return inv
   const held = [...inv.held]

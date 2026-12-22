@@ -1189,6 +1189,75 @@ export function buildChain(events: NostrEvent[], pubkey?: string): ActionEvent[]
   return chain
 }
 
+/**
+ * The newest stretch of a chain still being read (chains.ts fetchNewestFirst): the rows from the newest event in hand
+ * back to the oldest one its `previous` links reach, to show while the rest is on its way. The whole chain, by
+ * buildChain, once they reach the spawn. Null when there is nothing sure to show: no event of this chain, a fork among
+ * the links in hand (it may end the whole chain, which only the whole chain can say), or a stretch that is all inside a
+ * game entered before it.
+ *
+ * For showing, never for deciding: each row is read by the rules buildChain reads it by, against the row before it,
+ * but what came before the first one is not known. So a break or a fork further back is not seen here, and the first
+ * row stands where it says it does. Every event must be authentic, as for buildChain.
+ */
+export function newestStretch(events: NostrEvent[], pubkey: string): ActionEvent[] | null {
+  const spawn = newestSpawn(events, pubkey)
+  if (!spawn) return null
+  const byId = new Map<string, { link: Readonly<ActionLink>; ev: NostrEvent }>()
+  const next = new Map<string, string>()
+  let top: Readonly<ActionLink> | null = null
+  for (const ev of events) {
+    const link = actionLink(ev)
+    if (!link || link.genesisId !== spawn.id || link.pubkey !== pubkey || byId.has(link.id)) continue
+    // Two events naming one as previous: a fork.
+    if (next.has(link.previousId)) return null
+    next.set(link.previousId, link.id)
+    byId.set(link.id, { link, ev })
+    if (!top || newer(link, top) < 0) top = link
+  }
+  if (!top) return null
+  // The newest by date may share its second with the one after it: on to the end of the links.
+  let at = top.id
+  const seen = new Set<string>([at])
+  for (let n = next.get(at); n !== undefined && !seen.has(n); n = next.get(at)) { seen.add(n); at = n }
+  const back: Array<{ link: Readonly<ActionLink>; ev: NostrEvent }> = []
+  const walked = new Set<string>()
+  let from = at
+  for (let e = byId.get(at); e && !walked.has(e.link.id); e = byId.get(e.link.previousId)) { back.push(e); walked.add(e.link.id); from = e.link.previousId }
+  if (from === spawn.id) return buildChain(events, pubkey)
+  const run = back.reverse()
+  // Inside a game entered before the stretch, no row says where the identity is until it leaves.
+  let start = 0
+  let entered = false
+  run.forEach(({ link }, i) => {
+    if (link.name === 'enter-virtual') entered = true
+    else if (link.name === 'exit-virtual') { if (!entered) start = i + 1; entered = false }
+  })
+  let first: ActionEvent | null = null
+  for (; start < run.length && !first; start++) {
+    const a = parseAction(run[start].ev)
+    if (a && a.type !== 'other' && a.type !== 'exit-virtual') first = a.type === 'enter-virtual' ? { ...a, bracketId: a.id } : a
+  }
+  if (!first) return null
+  const rows: ActionEvent[] = [first]
+  let head: ActionEvent = first
+  let open: ActionEvent | null = first.role === 'enter' ? first : null
+  let frozenAt: Placed | null = null
+  for (; start < run.length; start++) {
+    let entry = placeInChain(run[start].ev, run[start].link, head, open)
+    if (entry.type === 'hyperjump' && !entry.breaks) {
+      const ride = rideBreak(entry, lookBack(rows, rows.length), run[start].ev)
+      if (ride) entry = { ...entry, breaks: ride }
+    }
+    if (entry.breaks && !frozenAt) frozenAt = { coordHex: head.coordHex, position: head.position, plane: head.plane, sector: head.sector }
+    if (entry.role === 'enter') open = entry
+    else if (entry.role === 'exit') open = null
+    rows.push(frozenAt ? standingAt(entry, frozenAt) : entry)
+    head = entry
+  }
+  return rows
+}
+
 /** Every id an `e` tag of `events` names: what extendChain asks of a new event, gathered once (namedIds) and grown as events are added. */
 export function namedIds(events: readonly NostrEvent[], into: Set<string> = new Set()): Set<string> {
   for (const e of events) for (const t of e.tags) if (t[0] === 'e' && typeof t[1] === 'string') into.add(t[1])

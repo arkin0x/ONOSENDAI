@@ -1,7 +1,8 @@
 /**
  * followRoom.ts - how much room there is behind you, for VIEW's camera (scene/followCam.ts): the field's blocks, read
  * cell by cell along five rays (the middle of the picture and its corners, so no edge of it looks into a block), and the
- * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep). It only looks: no wall is built, moved or
+ * faces of placed shards, chests and doors (store/walkWalls.ts cameraSweep), and the solid cores of gravity wells
+ * (lib/gravityWell/wellField.ts). It only looks: no wall is built, moved or
  * waited for because a camera asked. Asked several times a frame, so the rays make nothing.
  */
 
@@ -11,10 +12,14 @@ import { csDirectionInto } from '../lib/pose'
 import type { Position, ViewAxes } from '../lib/space'
 import { cameraSweep } from '../store/walkWalls'
 import { terrainSession } from '../store/useTerrain'
+import { FIELD_SLOTS } from '../lib/gravityWell/wellField'
+import { wellField } from '../store/wellHold'
 import { cellReaders, drawnScale, fieldMatrix, fieldVisible } from './TerrainLayer'
 
 /** How far off the middle ray the corner rays end, in cells: the near plane's corners and a little. */
 const CORNER = 0.22
+/** A ray passing a core this near over its surface is already shortened, in cells: it comes in along a ball, never all at once. */
+const CORE_SOFT = 0.7
 
 const field = new Matrix4()
 const inverse = new Matrix4()
@@ -31,14 +36,47 @@ export class FollowRoom {
   private cursor: Position | null = null
   private plane = 0
   private readonly gibson = new Vector3()
+  /** The standing cores of this room: centre from the cursor's gibson (cyberspace axes) and radius, four numbers each. */
+  private readonly cores = new Float64Array(4 * FIELD_SLOTS)
+  private readonly core = new Float64Array(4)
+  private coreCount = 0
+  private coresGen = -1
+  private coresAt: Position | null = null
+  private coresPlane = 0
 
   /** Once a frame, before `free`: whose room. `gibson` is the centre of the cursor's own gibson as drawn. */
   frame(axes: ViewAxes, plane: number, cursor: Position, gibson: readonly [number, number, number]): void {
     this.axes = axes; this.plane = plane; this.cursor = cursor
     this.gibson.set(gibson[0], gibson[1], gibson[2])
+    // Bigint work, so only when you are in another gibson or the wells changed.
+    if (this.coresAt !== cursor || this.coresPlane !== plane || this.coresGen !== wellField.gen) this.readCores(cursor, plane)
     const s = terrainSession
     this.blocks = s && fieldVisible(s, plane, drawnScale(), false) ? cellReaders(s).solid : null
     if (this.blocks) { fieldMatrix(s!, axes, drawnScale(), field); inverse.copy(field).invert() }
+  }
+
+  private readCores(cursor: Position, plane: number): void {
+    this.coresAt = cursor; this.coresPlane = plane; this.coresGen = wellField.gen
+    this.coreCount = 0
+    for (let i = 0; i < wellField.n; i++) if (wellField.coreFrom(i, cursor, plane, this.core)) this.cores.set(this.core, 4 * this.coreCount++)
+  }
+
+  /** `length`, or how far it is to the nearest core along the unit `way` from `p` (both cyberspace axes), kept CORNER off it. */
+  private coreAhead(p: readonly number[], way: readonly number[], length: number): number {
+    let best = length
+    for (let i = 0; i < 4 * this.coreCount; i += 4) {
+      const x = this.cores[i] - p[0], y = this.cores[i + 1] - p[1], z = this.cores[i + 2] - p[2]
+      const along = x * way[0] + y * way[1] + z * way[2]
+      if (along <= 0 || along >= best + this.cores[i + 3] + CORNER) continue
+      const r = this.cores[i + 3] + CORNER
+      const miss2 = Math.max(0, x * x + y * y + z * z - along * along)
+      if (miss2 < r * r) best = Math.min(best, Math.max(0, along - Math.sqrt(r * r - miss2)))
+      else if (along < best) {
+        const t = (Math.sqrt(miss2) - r) / CORE_SOFT
+        if (t < 1) best = along + (best - along) * t * t * (3 - 2 * t)
+      }
+    }
+    return best
   }
 
   /** How far from `from` along the unit `dir` is open, up to `length` (render cells, which are gibsons in GO). */
@@ -55,6 +93,10 @@ export class FollowRoom {
     }
     if (this.axes && this.cursor && best > 0) {
       csDirectionInto(sweepFrom, this.axes, from.x - this.gibson.x, from.y - this.gibson.y, from.z - this.gibson.z)
+      if (this.coreCount > 0) {
+        csDirectionInto(sweepWay, this.axes, dir.x, dir.y, dir.z)
+        best = this.coreAhead(sweepFrom, sweepWay, best)
+      }
       csDirectionInto(sweepWay, this.axes, dir.x * best, dir.y * best, dir.z * best)
       const s = cameraSweep(this.plane, this.cursor, sweepFrom, sweepWay)
       if (s !== null) best *= s

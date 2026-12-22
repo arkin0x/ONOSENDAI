@@ -10,9 +10,11 @@
  *   out from how fast you turn and go, not per frame, so 20 frames a second lag exactly as far as 60 do.
  * - **Never through what is behind you**: `free` says how far back is open, and the camera comes in at once and goes
  *   back out slowly.
- * - **On foot it stays third person** (owner, 2026-12-21): never nearer than just past your avatar. With less room than
- *   that, the near plane (`near`) comes out to just behind your back, so whatever stands between the camera and you is
- *   cut away, block and shard alike. `slidesIn` (a ship) goes to your eye instead, and comes back out when there is room.
+ * - **On foot it stays third person** (owner, 2026-12-21): with less room behind you than just past your avatar, it
+ *   climbs over you or goes round your shoulder by the least turn that is clear (`findClear`), and comes back by itself.
+ *   Walled in with nothing clear, the near plane (`near`) comes out to just behind your back, so whatever stands between
+ *   the camera and you is cut away, block and shard alike. `slidesIn` (a ship) goes to your eye instead, and comes back
+ *   out when there is room.
  *
  * Every number is lib/followSettings.ts's. Render space throughout; nothing is allocated in a frame.
  */
@@ -21,6 +23,7 @@ import { Quaternion, Vector3, type Camera } from 'three'
 import { CAMERA_NEAR } from './camera'
 import { followLook } from '../lib/followLook'
 import {
+  FOLLOW_AIM_DEG, FOLLOW_CLEAR_KEEP_DEG, FOLLOW_CLEAR_S, FOLLOW_CLEAR_STEP_DEG, FOLLOW_CLOSER, FOLLOW_SWING_MAX_DEG,
   FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_DUCK_S, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
   FOLLOW_RISE, FOLLOW_ROOM, FOLLOW_TILT_DEG, FOLLOW_TURN_LAG_MAX_DEG, FOLLOW_TURN_LAG_S,
 } from '../lib/followSettings'
@@ -57,6 +60,11 @@ export function lagStep(lag: number, d: number, dt: number, tau: number): number
 
 const smooth01 = (t: number): number => t * t * (3 - 2 * t)
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
+/** `v` on its way to `to`: by `turned` of it at once (you turned, and the camera stays put meanwhile), the share `k` of the rest. */
+const toward = (v: number, to: number, turned: number, k: number): number => {
+  const at = v + clamp(turned, Math.min(0, to - v), Math.max(0, to - v))
+  return Math.abs(to - at) < 1e-4 ? to : at + (to - at) * k
+}
 
 export class FollowCam {
   /** The camera is drawn away from your eye this frame. */
@@ -85,6 +93,12 @@ export class FollowCam {
   private lookPitch = 0
   /** The last cast's rise over your eye (place), to stand there again without casting. */
   private rise = 0
+  /** How far the camera has climbed over you and gone round your shoulder for want of room behind you, radians; where to. */
+  private climb = 0
+  private swing = 0
+  private climbTo = 0
+  private swingTo = 0
+  private wasLook = 0
   private readonly lag = new Vector3()
   private readonly wasEye = new Vector3()
   private readonly wasRight = new Vector3()
@@ -134,6 +148,7 @@ export class FollowCam {
     this.started = false
     this.squeezed = false
     this.duck = 0
+    this.climb = this.swing = this.climbTo = this.swingTo = 0
     this.lookYaw = this.lookPitch = 0
     this.from = false
     this.distance = 0
@@ -141,19 +156,59 @@ export class FollowCam {
   }
 
   /** The camera's turn (`q`), the point it looks at (`pivot`) and its arm's way (`back`), ducked by `duck`; returns how
-   * long the arm may be. `rise` and `room` from an earlier cast at the same `duck` this frame: stood there again, nothing cast. */
-  private place(f: FollowFrame, lookPitch: number, duck: number, want: number, rise = NaN, room = NaN): number {
+   * long the arm may be. `rise` and `room` from an earlier cast at the same `duck` this frame: stood there again, nothing cast.
+   * `climb` and `swing` turn the arm up over you, never past straight down, and round you. */
+  private place(f: FollowFrame, lookPitch: number, duck: number, want: number, rise = NaN, room = NaN, climb = 0, swing = 0): number {
     const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
-    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch))
-    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw - this.lookYaw)).normalize()
+    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt - this.lookPitch - clamp(climb, 0, Math.max(0, lookPitch - tilt - this.lookPitch + Math.PI / 2 - 0.05))))
+    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw - this.lookYaw - swing)).normalize()
     this.back.set(0, 0, 1).applyQuaternion(this.q)
     this.right.set(1, 0, 0).applyQuaternion(this.q)
     this.v.set(0, 1, 0).applyQuaternion(this.q)
     // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
     const up = FOLLOW_RISE * (1 - duck)
-    this.rise = room === room ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
+    this.rise = rise === rise ? rise : up > 0 ? clamp(f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM, 0, up) : 0
     this.pivot.copy(this.eye).addScaledVector(f.up, this.rise).sub(this.lag)
     return room === room ? room : f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
+  }
+
+  /**
+   * The least turn of the arm that leaves `nearest` clear (asked for all of `want`, as the arm itself is), into climbTo
+   * and swingTo: up over you, or round either shoulder with the arm brought level. Failing that the turn with the most
+   * room, if that is little less. False: walled in.
+   */
+  private findClear(f: FollowFrame, lookPitch: number, nearest: number, want: number): boolean {
+    const was = this.swingTo > 0 ? 1 : this.swingTo < 0 ? 2 : 0
+    const level = Math.max(0, lookPitch - this.lookPitch)
+    const step = FOLLOW_CLEAR_STEP_DEG * RAD, rise = this.rise
+    let least = Infinity, most = nearest - FOLLOW_CLOSER, found = false
+    let climbTo = 0, swingTo = 0
+    for (let way = 0; way < 3; way++) {
+      // What a way costs besides its own turn: the climb it begins with, and changing to it.
+      const keep = (way === was ? 0 : FOLLOW_CLEAR_KEEP_DEG * RAD) + (way === 0 ? 0 : level)
+      const max = way === 0 ? lookPitch - this.lookPitch + Math.PI / 2 : FOLLOW_SWING_MAX_DEG * RAD
+      for (let a = step; a < max + step && a - step + keep < least; a += step) {
+        let hi = Math.min(a, max), lo = a - step
+        const room = this.turned(f, lookPitch, want, rise, way, hi, level)
+        if (room < nearest) {
+          if (least === Infinity && room > most) { most = room; found = true; climbTo = way === 0 ? hi : level; swingTo = way === 0 ? 0 : way === 1 ? hi : -hi }
+          continue
+        }
+        for (let n = 0; n < 6; n++) {
+          const mid = (lo + hi) / 2
+          if (this.turned(f, lookPitch, want, rise, way, mid, level) < nearest) lo = mid; else hi = mid
+        }
+        if (hi + keep < least) { least = hi + keep; found = true; climbTo = way === 0 ? hi : level; swingTo = way === 0 ? 0 : way === 1 ? hi : -hi }
+        break
+      }
+    }
+    this.climbTo = climbTo; this.swingTo = swingTo
+    return found
+  }
+
+  private turned(f: FollowFrame, lookPitch: number, want: number, rise: number, way: number, by: number, level: number): number {
+    // Asked a hair farther than needed: the room comes back less what is kept, and must not fall short by a rounding.
+    return this.place(f, lookPitch, this.duck, want + 0.01, rise, NaN, way === 0 ? by : level, way === 0 ? 0 : way === 1 ? by : -by)
   }
 
   /** A drag that waits for you to land turns the camera about you, up and down no further than straight; done, it swings back behind you. */
@@ -181,9 +236,11 @@ export class FollowCam {
     this.fwd.set(0, 0, -1).applyQuaternion(camera.quaternion)
     const pitch = Math.asin(clamp(this.fwd.dot(f.up), -1, 1))
     const first = !this.started
+    let turnedBy = 0
     if (first || f.shift === null) { this.lagYaw = this.lagPitch = 0; this.lag.set(0, 0, 0) } else {
       // How far you turned about your up since the last frame, read off your right, which is square to it at any pitch.
       const yaw = Math.atan2(this.v.crossVectors(this.wasRight, this.right).dot(f.up), this.wasRight.dot(this.right))
+      turnedBy = yaw
       const max = FOLLOW_TURN_LAG_MAX_DEG * RAD
       this.lagYaw = clamp(lagStep(this.lagYaw, yaw, f.dt, FOLLOW_TURN_LAG_S), -max, max)
       this.lagPitch = clamp(lagStep(this.lagPitch, pitch - this.wasPitch, f.dt, FOLLOW_TURN_LAG_S), -max, max)
@@ -216,10 +273,22 @@ export class FollowCam {
     if (this.duck < 0.002) this.duck = 0; else if (this.duck > 0.998) this.duck = 1
     // Asked already at this height: stood there, not asked again.
     room = this.duck === 0 ? this.place(f, lookPitch, 0, want, rise, high) : this.duck === 1 && flat === flat ? this.place(f, lookPitch, 1, want, 0, flat) : this.place(f, lookPitch, this.duck, want)
+    const tight = Math.min(want, room) < nearest
+    let cut = false
+    if (!f.slidesIn) {
+      const straightRise = this.rise, straight = room
+      if (!tight || flat >= nearest) this.climbTo = this.swingTo = 0
+      else cut = !this.findClear(f, lookPitch, nearest, want)
+      const k = first ? 1 : 1 - Math.exp(-f.dt / FOLLOW_CLEAR_S)
+      this.climb = toward(this.climb, this.climbTo, lookPitch - this.wasLook, k)
+      this.swing = toward(this.swing, this.swingTo, turnedBy, k)
+      if (this.climb !== 0 || this.swing !== 0) room = this.place(f, lookPitch, this.duck, want, NaN, NaN, this.climb, this.swing)
+      else if (tight) this.place(f, lookPitch, this.duck, want, straightRise, straight)
+    }
+    this.wasLook = lookPitch
     let goal = Math.min(want, room)
-    const tight = goal < nearest
     if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
-    else { this.squeezed = false; if (tight) goal = nearest }
+    else { this.squeezed = false; if (cut) goal = nearest }
     goal = Math.max(goal, 0)
     // In at once, out slowly.
     this.arm = first || goal < this.arm ? goal : this.arm + (goal - this.arm) * (1 - Math.exp(-f.dt / FOLLOW_OUT_S))
@@ -240,6 +309,8 @@ export class FollowCam {
     this.applied = true
     // From your eye, or on RECALL from where the free camera was, to behind you.
     this.pivot.addScaledVector(this.back, this.arm)
+    // Having climbed, it looks on up over you, as far as leaves you in the picture.
+    if (this.climb > 0) this.q.multiply(this.turn.setFromAxisAngle(X, Math.min(this.climb, FOLLOW_AIM_DEG * RAD)))
     if (this.from) {
       camera.position.copy(this.eye).add(this.fromPos).lerp(this.outward ? this.pivot : this.eye, s)
       camera.quaternion.copy(this.fromQuat).slerp(this.outward ? this.q : this.keptQuat, s)
@@ -251,7 +322,7 @@ export class FollowCam {
       camera.quaternion.copy(this.keptQuat).slerp(this.q, s)
     }
     // No room even for the nearest: what stands between it and your back is not drawn.
-    if (tight && !f.slidesIn) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
+    if (cut) this.near = Math.max(CAMERA_NEAR, this.distance - f.body - 0.1)
     camera.updateMatrixWorld()
   }
 }

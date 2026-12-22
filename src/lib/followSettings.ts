@@ -60,3 +60,18 @@ export const FOLLOW_DRAG_MOUSE_PX = 24
 export const FOLLOW_STICK = { turns: true }
 /** The stick pushed all the way sideways turns you this fast behind you, in degrees a second (it steps sideways in GO). */
 export const FOLLOW_STEER_DEG_S = 150
+
+/**
+ * No room straight behind you, on foot: how the camera finds some (scene/followCam.ts). It climbs over you or goes round
+ * your shoulder by the least turn that is clear, looked for every FOLLOW_CLEAR_STEP_DEG, at most FOLLOW_SWING_MAX_DEG round.
+ */
+export const FOLLOW_CLEAR_STEP_DEG = 12
+export const FOLLOW_SWING_MAX_DEG = 100
+/** It changes from one way to another only for one this much less of a turn. */
+export const FOLLOW_CLEAR_KEEP_DEG = 15
+/** How fast it goes there and back: a time constant, seconds. */
+export const FOLLOW_CLEAR_S = 0.12
+/** Having climbed, how far over you it goes on looking the way you look: you stay in the picture, low in it. */
+export const FOLLOW_AIM_DEG = 13
+/** With nowhere clear at the nearest, how much nearer it may be before what is in between is cut away instead, cells. */
+export const FOLLOW_CLOSER = 0.6

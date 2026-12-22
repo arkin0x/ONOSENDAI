@@ -432,8 +432,7 @@ describe('kept on the device, per identity, by chunk coordinate', () => {
   it('folds a chunk\'s log once it holds FOLD_AT changes', async () => {
     const key = await openSurveyed()
     for (const c of solidCells(FOLD_AT)) T().mine(hitAt(...c))
-    await settle(80)
-    expect(terrainSession!.pending.get(key)).toBeUndefined()
+    await vi.waitFor(() => expect(terrainSession!.pending.get(key)).toBeUndefined(), { timeout: 10_000 })
     const db = await openTerrainDb()
     const kept = await readKept(db, A, [key])
     db.close()

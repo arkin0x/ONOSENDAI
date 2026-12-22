@@ -493,6 +493,7 @@ function catchUpMessage(): string | null {
 
 /** Why a game or a respawn did not go: the player chose the ride already paid for. */
 export const RIDE_FIRST_MESSAGE = 'Your paid ride goes first.'
+export const HOP_FIRST_MESSAGE = 'Your paid hop goes first.'
 
 export function whyNoMove(chain: ActionEvent[]): string | null {
   if (movementBlocked()) return VERSION_BLOCKED_MESSAGE
@@ -4943,7 +4944,7 @@ function planeSwitchHold(s: CyberspaceState): string | null {
 }
 
 /**
- * The question before a move that would waste a paid HOSAKA ride (store/paidRide.ts registers it). `here`: such a ride
+ * The question before a move that would waste a paid HOSAKA ride or hop (store/paidRide.ts registers it). `here`: one
  * is kept for where you stand. `ask`: put the question. Asked by everything that signs a move from your head: a step, a
  * hop, a portal, BOARD, a ride proved here, a game, a respawn.
  */
@@ -4955,9 +4956,12 @@ export function setRideGate(gate: RideGate | null): void {
   rideGate = gate
 }
 
-/** Whether a move may go on with a paid ride kept for where you stand: true at once when there is none (no wait), else the answer. */
+/** Whether a paid ride or hop is kept for where you stand, one a move would ask about. */
+export const paidWaits = (): boolean => rideGate?.here() === true
+
+/** Whether a move may go on with a paid ride or hop kept for where you stand: true at once when there is none (no wait), else the answer. */
 export function mayLeaveRide(): true | Promise<RideAnswer> {
-  return rideGate?.here() ? rideGate.ask() : true
+  return rideGate !== null && paidWaits() ? rideGate.ask() : true
 }
 
 /** Whether something of HOSAKA's is under way. A failure ('error') is over: its words stay in the panel, and moves go on. */
@@ -4969,18 +4973,30 @@ export function cloudBusy(s: Pick<CyberspaceState, 'cloud'>): boolean {
 export function paidMoveKept(): boolean {
   const { identity, cloud, prevEventId } = useCyberspace.getState()
   const job = loadCloudJob(identity.pubkey) ?? cloud.job
-  return job !== null && job.action !== 'ride' && job.pubkey === identity.pubkey && job.stage !== 'awaiting_payment' && job.prevEventId === prevEventId
+  return job !== null && (job.action === 'hop' || job.action === 'sidestep') && job.pubkey === identity.pubkey && job.stage !== 'awaiting_payment' && job.prevEventId === prevEventId
 }
 
-/** Whether a walk's steps wait for HOSAKA: something of its is under way, or it stopped with a paid move kept for where you stand. */
-export function cloudHoldsSteps(s: Pick<CyberspaceState, 'cloud'>): boolean {
-  return cloudBusy(s) || (s.cloud.status === 'error' && paidMoveKept())
+/** Whether a paid hop or sidestep for where you stand is under way at HOSAKA. */
+export const paidMoveBusy = (): boolean => cloudBusy(useCyberspace.getState()) && paidMoveKept()
+
+/** The record on this device `msg`, a finished proof, came from: this identity's, bought from the same head for the same move. */
+function jobOfProof(msg: ProofResponse): PendingCloudJob | null {
+  const { pubkey } = useCyberspace.getState().identity
+  const record = loadCloudJob(pubkey)
+  if (msg.type !== 'done' || !msg.move || !record || record.pubkey !== pubkey || record.prevEventId !== msg.prevEventId) return null
+  return positionHex(positionFromWire(record.to), record.plane) === msg.move.toHex ? record : null
+}
+
+/** Whether the signature your paused route waits for is the kept HOSAKA job's own. */
+export function awaitsKeptJob(): boolean {
+  const waiting = useCyberspace.getState().plan?.awaiting
+  return waiting?.type === 'done' && waiting.source === 'cloud' && jobOfProof(waiting) !== null
 }
 
 /** Why a respawn or a game's action was not signed after the question (mayLeaveRide). */
 function rideAskedWords(events: NostrEvent[], headBefore: string | null, headNow: string | null): string {
   if (headBefore !== headNow) return headMovedWords(events, 'Try again from where you are now.')
-  return rideGate?.here() ? RIDE_FIRST_MESSAGE : 'Try again from where you are now.'
+  return paidWaits() ? (paidMoveKept() ? HOP_FIRST_MESSAGE : RIDE_FIRST_MESSAGE) : 'Try again from where you are now.'
 }
 
 export function setWalkLaneHooks(hooks: WalkLaneHooks | null): void {
@@ -6031,12 +6047,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * The kept job a declined cloud proof came from: the record on disk for
    * this identity, bound to the head the proof was, for the same move.
    */
-  const keptJobFor = (msg: Extract<ProofResponse, { type: 'done' }>): PendingCloudJob | null => {
-    const record = loadCloudJob(get().identity.pubkey)
-    if (!record || record.pubkey !== get().identity.pubkey || !msg.move) return null
-    if (record.prevEventId !== msg.prevEventId) return null
-    return positionHex(positionFromWire(record.to), record.plane) === msg.move.toHex ? record : null
-  }
+  const keptJobFor = jobOfProof
 
   /**
    * A kept HOSAKA proof signed by SIGN AND CONTINUE: the same bookkeeping
@@ -6540,7 +6551,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       return true
     }
 
-    // A paid ride is kept for where you stand, and this move would waste it: asked once, before anything is proved.
+    // A paid ride or hop is kept for where you stand, and this move would waste it: asked once, before anything is proved.
     const may = mayLeaveRide()
     if (may !== true) {
       if ((await may) !== 'go') return
@@ -7123,10 +7134,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     lanesAlive()
     const s = get()
     const empty = lanes.list.length === 0
+    const asks = paidWaits()
+    // A route that stopped with its paid hop kept is no step in hand: the question is what it waits for.
+    const stopped = asks && (s.plan?.status === 'paused' || s.plan?.status === 'failed')
     // The old way has a step in hand: it finishes first.
-    if (empty && (s.proof.status === 'computing' || s.plan !== null || cloudHoldsSteps(s))) return 'full'
-    // A paid ride is kept for where you stand: the old way, whose commit asks first (rideGate).
-    if (rideGate?.here()) return 'serial'
+    if (empty && (s.proof.status === 'computing' || (s.plan !== null && !stopped) || cloudBusy(s))) return 'full'
+    // A paid ride or hop is kept for where you stand: the old way, whose commit asks first (rideGate).
+    if (asks) return 'serial'
     if (lanes.list.length >= WALK_LANES_MAX) return 'full'
     if (!s.walking || !s.atHead() || s.events.length === 0 || !s.genesisId || laneRefusal() || s.plan !== null || s.cloud.status !== 'idle') return 'serial'
     if (!empty && s.plane !== lanes.plane) return 'serial'

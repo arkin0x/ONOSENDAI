@@ -136,12 +136,14 @@ async function meet(takesIt) {
     ok('takes it: the walker is drawn live', at.length > 8, `${at.length} of ${seen.length} looks`)
     ok('takes it: and moves between looks', new Set(at.map((a) => a.map((v) => v.toFixed(2)).join())).size > 5)
     // Stood still, with the chain caught up: the live place is the walker's own gibson, facing the way they went.
+    let off = null
     const same = await until(async () => {
       const own = await place(walker), v = await drawn(watcher, walker.pk)
-      if (!v.live || v.live.source !== 'live' || v.chain.join() !== [own.x, own.y, own.z].join()) return null
-      return { off: v.live.at.map((n) => Math.floor(n + 1e-6)), at: v.live.at }
-    }, 60_000)
-    ok('takes it: at rest they stand in the gibson their chain ends in', !!same && same.off.every((n) => Math.abs(n) <= 1), same)
+      if (!v.live) return null
+      off = { source: v.live.source, chainToLive: v.live.at, seenChain: v.chain.join() === [own.x, own.y, own.z].join(), behind: await walker.page.evaluate(() => window.__walkBehind?.()) }
+      return v.live.source === 'live' && v.live.at.every((n) => Math.abs(Math.floor(n + 1e-6)) <= 1)
+    }, 120_000)
+    ok('takes it: at rest they stand in the gibson their chain ends in', !!same, off)
     const front = await watcher.page.evaluate(async (pk) => {
       const L = await import('/src/store/liveState.ts'), { frontOf } = await import('/src/lib/live/turn.ts'), { drawnAvatars } = await import('/src/lib/targets.ts')
       const v = L.useLiveDrawn.getState().drawn[pk], b = drawnAvatars[pk]

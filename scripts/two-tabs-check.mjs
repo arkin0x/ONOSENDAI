@@ -13,7 +13,7 @@
  * | walk | WALK in turn, then in both at once, then WALK in one and a hop in the other |
  * | close | one is closed in the middle of a send: the move arrived, then the move was lost |
  * | reload | one reloads while the other sends |
- * | off | the relay goes away and comes back, with moves made LOCAL in both meanwhile |
+ * | off | the relay goes away and comes back; then again in the middle of sending moves made LOCAL in both |
  * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
  * | fullsame | storage full, both move at the same moment |
  * | build | both build on one plot, in turn and at once |
@@ -327,12 +327,21 @@ const cases = {
     const [r, s] = [await hop(a, 'x'), await hop(b, 'x')]
     log(`   back, LIVE: A ${short(r)}, B ${short(s)}`)
     await compare(w, 'the relay away and back')
+    const n1 = chain(w).length
     for (const t of [a, b]) await ask(t, () => window.__store.getState().setLive(false))
-    await sleep(1000); await w.relayOff(); const m = w.signed.size
-    for (const t of [a, b, a, b]) { const id = await hop(t, 'z', 1, 40_000); await sleep(1500); log(`   LOCAL and the relay away, tab ${t.name}: ${short(id)}`) }
+    await sleep(1000); const m = w.signed.size
+    // LOCAL moves are signed only while a relay answers, and sent to none.
+    for (const t of [a, b]) { const id = await hop(t, 'z', 1, 40_000); await sleep(2000); log(`   LOCAL, tab ${t.name}: ${short(id)}`) }
     const [c, d] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
-    log(`   LOCAL and the relay away, both at once: A ${short(c)}, B ${short(d)}`)
-    ok('LOCAL with the relay away: moves were made', w.signed.size >= m + 3, `${w.signed.size - m} signed`)
+    log(`   LOCAL, both at once: A ${short(c)}, B ${short(d)}`)
+    ok('LOCAL: moves were made and none was sent', w.signed.size >= m + 3 && chain(w).length === n1, `${w.signed.size - m} signed, ${chain(w).length - n1} sent`)
+    // The relay goes away as the first of them is on its way: it arrived, and nobody heard so.
+    let cut = false; w.onMove = () => { if (!cut) { cut = true; setTimeout(() => void w.relayOff(), 0) } return 'silent' }
+    await Promise.all([a, b].map((t) => ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })))
+    for (let i = 0; i < 100 && !cut; i++) await sleep(200)
+    await sleep(3000); w.onMove = null
+    ok('the relay went away in the middle of a send', cut, `${chain(w).length - n1} had arrived`)
+    await b.page.reload({ waitUntil: 'domcontentloaded' }); await ready(b); await sleep(4000)
     w.relayOn()
     await Promise.all([a, b].map((t) => ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })))
     await sleep(15_000)

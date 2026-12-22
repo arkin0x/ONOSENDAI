@@ -10,7 +10,7 @@ export function webLocks(): { tab: () => { locks: LockManager; close: () => void
   const tab = (): { locks: LockManager; close: () => void } => {
     const clientId = `tab-${++tabs}`
     let open = true
-    const request = async (name: string, a: LockOptions | LockGrantedCallback, b?: LockGrantedCallback): Promise<unknown> => {
+    const request = async (name: string, a: LockOptions | LockGrantedCallback<unknown>, b?: LockGrantedCallback<unknown>): Promise<unknown> => {
       const [options, run] = typeof a === 'function' ? [{} as LockOptions, a] : [a, b!]
       const mode = options.mode ?? 'exclusive'
       const can = (): boolean => held.every((h) => h.name !== name || (h.mode === 'shared' && mode === 'shared'))

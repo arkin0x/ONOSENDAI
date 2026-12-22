@@ -27,7 +27,7 @@ function all(h: Host | string, out: Host[] = []): Host[] {
 const button = (words: string): Host => all(body).find((h) => h.type === 'button' && textOf(h) === words)!
 
 describe('the paid ride question', () => {
-  for (const [word, said] of [['RESUME', 'resume'], ['LEAVE', 'leave'], ['✕', 'aside']] as const) {
+  for (const [word, said] of [['RESUME', 'resume'], ['FORFEIT', 'leave'], ['✕', 'aside']] as const) {
     it.skipIf(hadDocument)(`${word}: never on the press that was already under way, then ${said}`, async () => {
       const answer = vi.fn()
       const m = await mount(createElement(PaidRideAsk))

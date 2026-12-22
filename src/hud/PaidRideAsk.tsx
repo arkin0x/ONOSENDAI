@@ -27,7 +27,7 @@ function PaidRideModal({ ask }: { ask: NonNullable<ReturnType<typeof usePaidRide
       body={ask.toHeight !== null && <p className="smash-ask__words">To block {ask.toHeight}{sats > 0 && `, ${sats} sats`}.</p>}
       confirmLabel="RESUME"
       danger={false}
-      cancelLabel="LEAVE"
+      cancelLabel="FORFEIT"
       onConfirm={say('resume')}
       onCancel={say('leave')}
       onBackdrop={say('aside')}

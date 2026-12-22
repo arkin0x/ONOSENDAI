@@ -49,14 +49,40 @@ async function open(browser) {
     // The machine's own time, which the clock above does not hold: how long the page's own work in a frame takes.
     const real = window.__real
     window.__timed = (list, f) => { const t = real(); try { return f() } finally { list.push(real() - t) } }
-    window.requestAnimationFrame = (f) => setTimeout(() => window.__timed(window.__n.frameMs, () => f(performance.now())), 50)
-    window.cancelAnimationFrame = (id) => clearTimeout(id)
+    // A frame is every callback asked for before it. Its own work is timed without what it spends inside the graphics
+    // calls (this machine draws on the processor, and a call waits for that), which is told apart; so is what it sends
+    // to the card. Between frames the drawing is let finish, so none waits for the one before.
+    let asked = [], ids = 0
+    const frame = () => {
+      const fs = asked; asked = []
+      const n = window.__n, gl0 = n.glMs, up0 = n.sent, t = real()
+      for (const [, f] of fs) f(performance.now())
+      n.frameMs.push(real() - t - (n.glMs - gl0)); n.glFrame.push(n.glMs - gl0); n.sentFrame.push(n.sent - up0)
+      if (n.gl) { const p = new Uint8Array(4); n.read.call(n.gl, 0, 0, 1, 1, 6408, 5121, p) }
+    }
+    window.requestAnimationFrame = (f) => { if (!asked.length) setTimeout(frame, 50); asked.push([++ids, f]); return ids }
+    window.cancelAnimationFrame = (id) => { asked = asked.map((q) => (q[0] === id ? [0, () => {}] : q)) }
     // As a phone of today says.
     Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
     Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 8, configurable: true })
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
-    const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0, frameMs: [], landMs: [] })
+    const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0, frameMs: [], landMs: [], glFrame: [], sentFrame: [], glMs: 0, sent: 0, gl: null, read: null })
     const P = WebGL2RenderingContext.prototype
+    n.read = P.readPixels
+    // What is sent to the card, and the time inside every graphics call.
+    let inside = 0
+    for (const name of Object.getOwnPropertyNames(P)) {
+      const d = Object.getOwnPropertyDescriptor(P, name)
+      if (typeof d.value !== 'function') continue
+      const was = d.value, size = { bufferData: 1, bufferSubData: 2, texImage3D: 9, texSubImage3D: 10 }[name]
+      P[name] = function (...a) {
+        if (size !== undefined) { const v = a[size]; n.sent += typeof v === 'number' ? 0 : ((name === 'bufferSubData' && a[4]) ? a[4] * v.BYTES_PER_ELEMENT : (v?.byteLength ?? 0)) }
+        if (this.canvas?.dataset?.scene !== undefined || this.canvas?.closest?.('[data-scene]')) n.gl = this
+        if (inside) return was.apply(this, a)
+        inside = 1; const t = real()
+        try { return was.apply(this, a) } finally { inside = 0; n.glMs += real() - t }
+      }
+    }
     for (const [name, at] of [['drawElements', 1], ['drawElementsInstanced', 1], ['drawArrays', 2]]) {
       const was = P[name]
       P[name] = function (...a) { n.draws++; if (a[0] === 4) { const t = (a[at] / 3) * (name === 'drawElementsInstanced' ? a[4] : 1); if (Number.isFinite(t)) n.tris += t }; return was.apply(this, a) }
@@ -116,6 +142,9 @@ async function workerHeaps(ctx, page) {
 }
 const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, three longest ${q.slice(-3).reverse().map((v) => v.toFixed(1)).join(' ')} ms of ${q.length}` }
 
+/** Frames between two looks at the counts: the page's own work, the graphics calls', and what was sent to the card. */
+const frames2 = (a, b) => `the page's own work a frame, this machine's: ${spread(b.frameMs.slice(a.frameMs.length))} | inside graphics calls: ${spread(b.glFrame.slice(a.glFrame.length))} | sent to the card a frame, MB: ${spread(b.sentFrame.slice(a.sentFrame.length).map((v) => v / 1e6)).replace(/ ms of/, ' of')} | an answer landing: ${spread(b.landMs.slice(a.landMs.length))}`
+
 const shipDo = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
 
 /** Land: every chunk of these ranges surveyed, by chunk offset from yours now, but `keep`'s; returns the key of `keep`, dead ahead. */
@@ -146,7 +175,7 @@ const say = (page, key) => page.evaluate(async (key) => {
   let meshes = 0, bytes = 0, drawn = 0
   window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-(?!wall|outlines)/.test(o.name)) { meshes++; if (o.visible) drawn++; const g = o.geometry; bytes += (g.index?.array.byteLength ?? 0) + (g.getAttribute('position')?.data?.array.byteLength ?? 0) } })
   const held = [...t.terrainSession.world.chunks.values()].filter((s) => s.blocks).length
-  return { d, real, state, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work }, frameMs: window.__n.frameMs.slice(), landMs: window.__n.landMs.slice() } }
+  return { d, real, state, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work }, gl: null, read: null, frameMs: window.__n.frameMs.slice(), glFrame: window.__n.glFrame.slice(), sentFrame: window.__n.sentFrame.slice(), landMs: window.__n.landMs.slice() } }
 }, key)
 
 async function run(page, ms) { for (let left = ms; left > 0; left -= STEP) { await page.clock.runFor(STEP); await rest(12) } }
@@ -166,7 +195,7 @@ try {
     const t00 = Date.now()
     const { ctx, page } = await open(browser)
     await page.addStyleTag({ content: 'body * { visibility: hidden !important } canvas[data-scene] { visibility: visible !important }' })
-    const flies = what === '22' || what === '64', speed = Number(what)
+    const flies = what === '22' || what === '64', speed = Number(what), foot = what === 'foot'
     if (flies) {
       const got = await page.evaluate(async () => {
         const i = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hotbar.indexOf(1100)
@@ -177,24 +206,28 @@ try {
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
     if (flies) { await shipDo(page, 'setThrottle', 2); if (speed === 64) await shipDo(page, 'holdBurn', true) }
     await run(page, flies ? 3000 : 300)
-    if (flies) {
+    if (flies || foot) {
+      if (foot) await page.keyboard.down('KeyW')
       // Land that begins past what is drawn, and the chunk dead ahead a way into it.
-      const key = await land(page, [-4, 4], [9, 24], [0, 0, 14])
-      const frames = [], marks = [200, 150, 100, 60], rows = []
+      const key = foot ? await land(page, [-4, 4], [4, 14], [0, 0, 7]) : await land(page, [-4, 4], [9, 24], [0, 0, 14])
+      const frames = [], marks = foot ? [150, 120, 90, 60] : [200, 150, 100, 60], rows = []
       let real = null, from = null, last = null, peak = 0
+      const ds = []
       for (let i = 0; i < 2000; i++) {
         const s = await say(page, key)
+        ds.push(s.d)
+        if (foot) s.speed = ds.length > 40 ? Math.round((ds.at(-41) - s.d) / 2) : 99
         if (from && last && s.n.frames > last.frames) peak = Math.max(peak, (s.n.tris - last.tris) / (s.n.frames - last.frames))
         last = s.n
         if (from === null && s.d <= 260) from = { s, t: 0, i }
         if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
         while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
-        if (i % 5 === 0) rows.push({ i, ...s, n: { ...s.n, frameMs: s.n.frameMs.length, landMs: s.n.landMs.length } })
-        if (s.d <= 44 || (i > 20 && s.speed < 3)) {
+        if (i % 5 === 0) rows.push({ i, ...s, n: { ...s.n, frameMs: s.n.frameMs.length, landMs: s.n.landMs.length, glFrame: s.n.glFrame.at(-1), sentFrame: s.n.sentFrame.at(-1) } })
+        if (s.d <= 44 || (i > 20 && s.speed < 2)) {
           const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
           console.log(`${what}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
           console.log(`${what}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
-          console.log(`${what}: the page's own work, this machine's ms: a frame ${spread(b.frameMs.slice(a.frameMs.length).filter((v) => v > 2))} | an answer landing ${spread(b.landMs.slice(a.landMs.length))}`)
+          console.log(`${what}: ${frames2(a, b)}`)
           break
         }
         await run(page, STEP)
@@ -231,8 +264,8 @@ try {
       }
       await run(page, 2000)
       const b = await say(page, key)
-      console.log(`look round quickly: made ${JSON.stringify(Object.fromEntries(Object.entries(b.n.work).map(([k, v]) => [k, v - (a.n.work[k] ?? 0)])))} in 8 s, the most triangles in a frame ${Math.round(most)} | a frame ${spread(b.n.frameMs.slice(a.n.frameMs.length).filter((v) => v > 2))} | an answer landing ${spread(b.n.landMs.slice(a.n.landMs.length))} | memory: ${await workerHeaps(ctx, page)}`)
-      await strip(browser, 'look', frames)
+      console.log(`look round quickly: made ${JSON.stringify(Object.fromEntries(Object.entries(b.n.work).map(([k, v]) => [k, v - (a.n.work[k] ?? 0)])))} in 8 s, the most triangles in a frame ${Math.round(most)} | ${frames2(a.n, b.n)} | memory: ${await workerHeaps(ctx, page)}`)
+      frames.forEach((f, i) => writeFileSync(`${OUT}/look-${i}-${f.say.replace(/ /g, '-')}.png`, Buffer.from(f.png, 'base64')))
     }
     console.log(`(${Math.round((Date.now() - t00) / 1000)} s of this machine)`)
     await ctx.close()

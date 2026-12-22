@@ -49,8 +49,8 @@ export const FAR_QUADS_MOUSE = 120_000
  * The most chunks drawn as their finer copy at once (lib/terrain/fineLod.ts; which: terrain/ahead.ts), beside the cap
  * above: about 2,050 rectangles each, against 13,300 for the chunk in full. 14: the triangles of two chunks in full.
  */
-export const FINE_MAX_TOUCH = 14
-export const FINE_MAX_MOUSE = 40
+export const FINE_MAX_TOUCH = 10
+export const FINE_MAX_MOUSE = 20
 /** How many finer copies the page remembers, about 20 KB each. */
 export const FINES_KEPT = 160
 /** How many chunks' copies the page remembers: 512 bytes each and its rectangles. */
@@ -251,7 +251,8 @@ export class LodMemory {
   /** A chunk's finer copy, made from `version` of it; the oldest go first past FINES_KEPT. */
   noteFine(key: string, fine: Uint8Array, version: number): void {
     const k = this.kept.get(key)
-    if (!k) return
+    // One made from older blocks never takes a newer one's place, however late it comes.
+    if (!k || (k.fineOf !== undefined && k.fineOf > version)) return
     k.fine = fine; k.fineOf = version
     this.fines.delete(key); this.fines.add(key)
     this.changes++

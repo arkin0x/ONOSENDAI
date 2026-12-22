@@ -11,9 +11,10 @@ import { generate } from '../../lib/terrain/generate'
 import { diffLayer, type Layer } from '../../lib/terrain/layer'
 import { OPEN_GROUND } from '../../lib/terrain/groundRevision'
 import { lodOf } from '../../lib/terrain/farLod'
+import { fineQuads } from '../../lib/terrain/fineLod'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { terrainWallItems } from '../../lib/terrain/walls'
-import { farLods } from '../../terrain/farTerrain'
+import { blocksSum, farLods } from '../../terrain/farTerrain'
 import { farBlocks, farBuildSettled, farBuildStats, wantFar } from '../farBuild'
 import type { TerrainSession } from '../useTerrain'
 
@@ -91,6 +92,41 @@ describe('the background', () => {
     expect(farLods.get(key)?.lod).toBe(exact)
     expect(farLods.get(key)?.version).toBe(3)
     wantFar(null, [])
+  })
+
+  it('a finer copy that comes after the chunk was mined is not taken for the mined chunk\'s', async () => {
+    farLods.clear()
+    const s = field()
+    // Between asking and the answer the chunk is held, mined, and its copy noted from its blocks as they are now.
+    const mined = generate(base, null, 5).blocks.slice()
+    mined.fill(0, 0, 4096)
+    const note = farLods.note.bind(farLods)
+    let once = false
+    farLods.note = (...a) => { note(...a); if (!once) { once = true; queueMicrotask(() => note(key, lodOf(mined), 7, blocksSum(mined))) } }
+    try { wantFar(s, [{ key, rank: 5, fine: true }]); await farBuildSettled() } finally { farLods.note = note }
+    expect(farLods.get(key)!.version).toBe(7)
+    expect(farLods.get(key)!.fine).toBeUndefined()
+    // Left alone, it has one.
+    farLods.clear()
+    wantFar(s, [{ key, rank: 5, fine: true }]); await farBuildSettled()
+    expect(farLods.get(key)!.fine).toEqual(fineQuads(generate(base, null, 5).blocks))
+  }, 60_000)
+
+  it('of two finer copies the one from the newer blocks stays, whichever comes last', () => {
+    farLods.clear()
+    const old = new Uint8Array([1]), now = new Uint8Array([2])
+    farLods.note(key, new Uint8Array(1), 9)
+    farLods.noteFine(key, now, 9)
+    farLods.noteFine(key, old, 8)
+    expect(farLods.get(key)!.fine).toBe(now)
+    farLods.clear()
+  })
+
+  it('a chunk that left and is held again never has a version it had before', () => {
+    const at = { x: 0n, y: 0n, z: 0n, plane: 0 as const }
+    const one = new TerrainWorld(at, AXES).slotAt(0, 0, 0, true)!
+    one.version += 5000
+    expect(new TerrainWorld(at, AXES).slotAt(0, 0, 0, true)!.version).toBeGreaterThan(one.version)
   })
 
   it('counts every cell of a chunk', () => { expect(CELLS).toBe(32768) })

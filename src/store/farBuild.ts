@@ -102,12 +102,14 @@ async function pump(): Promise<void> {
         if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
         const lod = lodOf(blocks)
         // A copy the field made meanwhile is the exact one: kept.
-        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, blocksSum(blocks))
+        const sum = blocksSum(blocks)
+        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, sum)
         if (fine && !farLods.get(key)?.fine) {
           const q = await fineAsync(blocks).catch(() => null)
           if (field !== s) continue
           const at = farLods.get(key)
-          if (q && at && !at.fine) farLods.noteFine(key, q, at.version)
+          // Only while the copy is still of the very blocks it was made from: you may have come by and mined there.
+          if (q && at && !at.fine && at.sum === sum) farLods.noteFine(key, q, at.version)
         }
         const ms = performance.now() - t0
         farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms

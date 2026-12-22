@@ -9,18 +9,20 @@
  * the way ahead gives up its place in the line.
  *
  * ONE SHAPE. In full are the chunks beside yours, always (walls, falling, SMASH and PLACE need them), and those whose
- * rank is within `fullRank`: an egg round you, its long end ahead. It holds as many chunks as the even ring it takes
- * the place of (terrain/fieldRing.ts): on the flat, 25 for a ring of two and 49 for a ring of three.
+ * rank is within `fullRank`: an egg round you, its long end ahead. It never holds more chunks than the even ring it
+ * takes the place of (terrain/fieldRing.ts), and in a ship about a third fewer: there more of them are on the screen
+ * at once, and it is what is on the screen that costs. So narrow, a full load of them is as many triangles in view as
+ * the even ring's standing still, the finer copies with them.
  *
  * | | ahead | to the side | behind |
  * |---|---|---|---|
- * | a touch screen, in a ship | 4.6 | 2.3 | 1.5 |
+ * | a touch screen, in a ship | 4.6 | 1.2 | 0.7 |
  * | a touch screen, on foot | 3.9 | 2.6 | 1.9 |
- * | a mouse, in a ship | 6.4 | 3.2 | 2.1 |
+ * | a mouse, in a ship | 6.4 | 1.6 | 0.9 |
  * | a mouse, on foot | 5.4 | 3.6 | 2.7 |
  *
  * CALM. The way ahead is where you look, pulled to where you travel the faster you go. It is followed only once it has
- * been more than TURN_MIN away for TURN_REST_MS, so a glance changes nothing. A chunk drawn in full stays so until its
+ * been more than TURN_MIN away for TURN_REST_MS and has settled there: neither a glance nor spinning round changes it. A chunk drawn in full stays so until its
  * rank is a good way past the line (keepRank), and one no longer drawn in full is kept made, hidden, up to keptMax: a
  * look back finds it there.
  *
@@ -37,10 +39,13 @@ export function startAhead(search: string = typeof location !== 'undefined' ? lo
 /** Chunks, a place or a way (each axis). */
 export type V3 = readonly [number, number, number]
 
-/** How much further a chunk counts for lying aside: in a ship one straight to the side counts double, one behind three times. */
-export const SHIP_LEAN = 1
-/** On foot, half that. */
+/** How much further a chunk counts for lying aside: in a ship one straight to the side counts four times as far, one behind seven. */
+export const SHIP_LEAN = 3
+/** On foot, half as far again, and double. */
 export const FOOT_LEAN = 0.5
+/** How far straight ahead is in full, as a share of the ring's own reach, in a ship and on foot. */
+export const SHIP_REACH = 1.84
+export const FOOT_REACH = 1.56
 /** The way ahead follows a turn of more than this (its cosine: 20 degrees)... */
 export const TURN_MIN = Math.cos((20 * Math.PI) / 180)
 /** ...once it has lasted this long, ms. */
@@ -69,6 +74,8 @@ interface Ahead {
 export const ahead: Ahead = { on: false, dir: [0, 0, 0], lean: 0, at: [0, 0, 0], vel: [0, 0, 0], ring: 2, version: 0 }
 
 let turnedAt: number | null = null
+/** The way it is turning to, as first seen. */
+let turnTo: V3 = [0, 0, 0]
 let was: { at: [number, number, number]; t: number } | null = null
 
 /**
@@ -107,7 +114,7 @@ export function noteAhead(on: boolean, look: V3, at: V3, ship: boolean, ring: nu
     const cos = d[0] * a.dir[0] + d[1] * a.dir[1] + d[2] * a.dir[2]
     if (fresh || (a.dir[0] === 0 && a.dir[1] === 0 && a.dir[2] === 0)) { a.dir = d; turned = true; turnedAt = null }
     else if (cos >= TURN_MIN) turnedAt = null
-    else if (turnedAt === null) turnedAt = now
+    else if (turnedAt === null || d[0] * turnTo[0] + d[1] * turnTo[1] + d[2] * turnTo[2] < TURN_MIN) { turnedAt = now; turnTo = d }
     else if (now - turnedAt >= TURN_REST_MS) { a.dir = d; turned = true; turnedAt = null }
   }
   if (fresh || turned) { a.version++; return true }
@@ -129,12 +136,9 @@ export function chunkRank(off: V3, lean: number = ahead.lean): number {
   return len * (1 + lean * (1 - cos))
 }
 
-/** The rank within which chunks are drawn in full: the egg with the ring's own number of chunks on the flat (see ONE SHAPE). */
+/** The rank within which chunks are drawn in full (see ONE SHAPE): straight ahead, the chunks away. */
 export function fullRank(ring: number = ahead.ring, lean: number = ahead.lean): number {
-  const side = 2 * ring + 1
-  // The flat area inside rank R is R^2 (1 + lean) pi / ((1 + lean)^2 - lean^2)^1.5.
-  const area = ((1 + lean) * Math.PI) / Math.pow((1 + lean) ** 2 - lean ** 2, 1.5)
-  return Math.sqrt((side * side) / area)
+  return (ring + 0.5) * (lean === SHIP_LEAN ? SHIP_REACH : FOOT_REACH)
 }
 
 /**

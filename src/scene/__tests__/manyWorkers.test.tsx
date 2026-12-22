@@ -34,7 +34,11 @@ const w = vi.hoisted(() => {
     onmessage: ((e: unknown) => void) | null = null
     onerror: (() => void) | null = null
     last: Promise<unknown> = Promise.resolve()
-    constructor() { w.alive++; w.peak = Math.max(w.peak, w.alive) }
+    constructor(url: unknown) {
+      // TERRAIN's alone; anything else does its work on the page, as where no worker starts.
+      if (!String(url).includes('blocks.worker')) throw new Error('no worker here')
+      w.alive++; w.peak = Math.max(w.peak, w.alive)
+    }
     postMessage(req: { id: number }): void {
       this.last = this.last.then(() => new Promise<void>((done) => setTimeout(() => {
         w.order.push(req.id)
@@ -62,6 +66,9 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useLayers } from '../../store/useLayers'
 import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../../store/useTerrain'
 import { ahead, chunkMode } from '../../terrain/ahead'
+import { farLods, startFarTerrain } from '../../terrain/farTerrain'
+import { fineQuads } from '../../lib/terrain/fineLod'
+import { lodEmpty, lodOf } from '../../lib/terrain/farLod'
 import { bordersOf, TerrainLayer } from '../TerrainLayer'
 import type { ViewAxes } from '../../lib/space'
 
@@ -97,6 +104,8 @@ function someInReach(n: number): Array<[number, number, number]> {
 
 for (const old of [false, true]) it(`ends with every chunk as its blocks are${old ? ', with ?chunks=old too' : ''}`, { timeout: 120_000 }, async () => {
   chunkMode.old = old
+  startFarTerrain(true, '?far=8')
+  farLods.clear()
   w.order.length = 0; w.peak = w.alive
   await useCyberspace.getState().useNsec(nip19.nsecEncode(generateSecretKey()))
   useCyberspace.setState({ events: [], signerKind: 'local' })
@@ -112,8 +121,8 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   shipDrive.seated = true; shipFlight.speed = 64
   useTerrain.setState({ active: true })
   r = await r3fRoot()
-  r.state().camera.lookAt(100, 0, 10)
   await r.render(createElement(TerrainLayer, { axes: AXES }))
+  r.state().camera.lookAt(100, 0, 10)
   await r.frame()
   void syncTerrain()
 
@@ -149,13 +158,21 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   expect(workersNow()).toBe(1)
 
   const tables = lightTables()
-  let checked = 0
+  const you = useCyberspace.getState().position, o = s.world.origin
+  const mid = [you.x - o.x, you.y - o.y, you.z - o.z].map((v) => Math.floor(Number(v) / 32))
+  let checked = 0, beside = 0
   for (const slot of s.world.slots) {
-    if (!slot.blocks || slot.dirty || slot.lightDirty) continue
+    if (!slot.blocks) continue
+    const near = slot.off.every((v, i) => Math.abs(v - mid[i]) <= 1)
+    if (!near && (slot.dirty || slot.lightDirty)) continue
     const mesh = r.state().scene.getObjectByName(`terrain-chunk-${slot.key}`) as Mesh | undefined
-    if (!mesh) continue
+    if (!mesh && !near) continue
     const answer = handleBlocks({ type: 'mesh', id: 0, blocks: slot.blocks.slice(), borders: bordersOf(s.world, slot), edges: !old }).answer
     if (answer.type !== 'mesh') throw new Error('no mesh')
+    if (answer.mesh.quads === 0) { expect(mesh).toBeUndefined(); continue }
+    // Beside you nothing is left waiting: every one drawn, in full.
+    if (near) { expect([slot.key, mesh?.visible, (mesh!.material as ShaderMaterial[])[0].uniforms.appear.value]).toEqual([slot.key, true, 1]); beside++ }
+    if (!mesh) continue
     expect((mesh.geometry.getAttribute('position') as InterleavedBufferAttribute).data.array).toEqual(answer.mesh.vertices)
     const { around, skyTop } = s.world.lightInputs(slot, (n) => shadedColumns(n.blocks!, tables.pass))
     const light = ((mesh.material as ShaderMaterial[])[0].uniforms.light.value as { image: { data: Uint8Array } }).image.data
@@ -163,6 +180,19 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
     checked++
   }
   expect(checked).toBeGreaterThan(8)
+  expect(beside).toBeGreaterThan(8)
+  // The copies too: each that says it is of these blocks is.
+  let copies = 0, fines = 0
+  for (const slot of s.world.slots) {
+    const k = farLods.get(slot.key)
+    if (!slot.blocks || !k || k.version !== slot.version) continue
+    const lod = lodOf(slot.blocks)
+    expect(k.lod).toEqual(lodEmpty(lod) ? null : lod)
+    copies++
+    if (k.fine && k.fineOf === k.version) { expect(k.fine).toEqual(fineQuads(slot.blocks)); fines++ }
+  }
+  expect(copies).toBeGreaterThan(8)
+  if (!old) expect(fines).toBeGreaterThan(0)
   for (const m of mined) { const slot = s.world.slotByKey(m.key); if (slot?.blocks) expect(slot.blocks[m.cell]).toBe(0) }
 
   // Loaded again from what the device kept: the same blocks.

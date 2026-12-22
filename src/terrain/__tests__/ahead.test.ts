@@ -23,7 +23,7 @@ describe('the shape', () => {
     for (const ship of [true, false]) for (const ring of [2, 3]) for (let a = 0; a < 360; a += 15) {
       stand([Math.sin((a * Math.PI) / 180), 0, Math.cos((a * Math.PI) / 180)], ship, ring)
       expect(flat()).toBeLessThanOrEqual((2 * ring + 1) ** 2 + 4)
-      expect(flat()).toBeGreaterThanOrEqual((2 * ring + 1) ** 2 - 6)
+      expect(flat()).toBeGreaterThanOrEqual(ship ? 5 * ring + 3 : (2 * ring + 1) ** 2 - 8)
       expect(fullOffsets().length).toBeLessThanOrEqual((2 * ring + 1) ** 3)
     }
   })
@@ -59,6 +59,16 @@ describe('calm', () => {
     expect(noteAhead(true, E, HERE, true, 2, 1400)).toBe(false)
     expect(ahead.version).toBe(v)
     expect(noteAhead(true, E, HERE, true, 2, 1400 + TURN_REST_MS)).toBe(true)
+    expect(ahead.dir[0]).toBeCloseTo(1)
+  })
+  it('spinning round changes nothing until you stop', () => {
+    stand(N, true)
+    const v = ahead.version
+    let t = 1000
+    for (; t < 5000; t += 50) { const a = (t / 2000) * 2 * Math.PI; noteAhead(true, [Math.sin(a), 0, Math.cos(a)], HERE, true, 2, t) }
+    expect(ahead.version).toBe(v)
+    for (; t < 6000; t += 50) noteAhead(true, E, HERE, true, 2, t)
+    expect(ahead.version).toBe(v + 1)
     expect(ahead.dir[0]).toBeCloseTo(1)
   })
   it('a small turn is never followed', () => {

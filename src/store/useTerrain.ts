@@ -106,7 +106,7 @@ import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onI
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
-import { ahead, beside, chunkRank, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
@@ -1978,8 +1978,9 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
   const kept = new Set<ChunkSlot>()
   if (leaning) {
-    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off) - chunkRank(b.off))
-    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off) <= KEPT_RANK * fullRank()) kept.add(sl)
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off, FOOT_LEAN) - chunkRank(b.off, FOOT_LEAN))
+    // Kept by a rounder measure than they are drawn by: a look aside or back finds them.
+    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off, FOOT_LEAN) <= KEPT_RANK * fullRank()) kept.add(sl)
   }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {

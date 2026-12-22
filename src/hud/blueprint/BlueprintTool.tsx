@@ -34,7 +34,7 @@ import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
 import { keyOf } from '../../lib/blueprint/keyClient'
-import { hiddenRecipesListed, isHiddenLookup } from '../../lib/blueprint/hiddenRecipes'
+import { neverSent } from '../../lib/blueprint/neverSent'
 import { prizeImagesWhole } from '../../lib/blueprint/prizeViews'
 import { Switch } from '../ui/Switch'
 import { LOCK_HEIGHT_MAX } from '../../lib/blueprint/smashRun'
@@ -475,11 +475,10 @@ function SealStep(): JSX.Element {
       if ('refused' in made) { st.set({ sealing: false, error: made.refused }); return }
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
-      // One that uses a material stays here until materials are released: a ship designed on a preview is not for the relays.
-      // A hidden game recipe always does: its record shows every block, and its card in the world is how it is found. Locked
-      // to a place it has another lookup, so it is known there by the one its blocks have without the lock.
-      const hidden = isHiddenLookup(made.lookup) || (st.lock === 'location' && hiddenRecipesListed() && isHiddenLookup((await keyOf(a)).lookup))
-      const withheld = hidden || (!MATERIALS_RELEASED && a.cells.some(isMade))
+      // One that uses a material stays here where materials are not released, and one on the never-sent list always does:
+      // locked to a place it has another lookup, so it is known by the one its blocks have without the lock.
+      const kept = neverSent(made.lookup) || (st.lock === 'location' && neverSent((await keyOf(a)).lookup))
+      const withheld = kept || (!MATERIALS_RELEASED && a.cells.some(isMade))
       const went = withheld ? 'withheld' : await publishRecord(made.record, useCyberspace.getState().live)
       // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
       useBlueprints.getState().markPublished(card.rowKey, went === 'sent')

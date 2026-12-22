@@ -1,7 +1,7 @@
 /**
  * hiddenBlueprintGuards.test.tsx: what keeps a hidden recipe's record off the relays with the materials off as on
  * (hud/blueprint/BlueprintTool.tsx, lib/blueprint/hiddenRecipes.ts), a ship's prize in an app with nowhere to keep one,
- * and a ship's blueprint earned by crafting any material it is built of, on this device and on the next.
+ * and a blueprint earned by crafting any material it is built of, on this device and on the next.
  */
 
 import 'fake-indexeddb/auto'
@@ -92,7 +92,7 @@ it('a ship as a prize waits where it is: never taken, never spent, there after a
   expect(again.getState().toys).toHaveLength(1)
 }, 60_000)
 
-it('the first ship\'s blueprint comes with the first material crafted that it uses, once, and on the next device too', async () => {
+it('a blueprint earned by crafting comes with the first material crafted that it uses, once, and on the next device too', async () => {
   h.on = true
   const me = 'a'.repeat(64)
   const app = async () => {
@@ -100,19 +100,19 @@ it('the first ship\'s blueprint comes with the first material crafted that it us
     const game = await import('../../lib/blueprint/gameBlueprint'), { craftAny } = await import('../../lib/blueprint/unlockRules'), m = await import('../../lib/materials/materialRecipes')
     const { arrangementFrom } = await import('../../lib/blueprint/arrangement'), { keyOf } = await import('../../lib/blueprint/keyClient'), { useBlueprints } = await import('../../store/useBlueprints')
     const { bytesToHex } = await import('../../lib/events')
-    // A stand-in: Hullplate, Strut and Glowcore in a column.
-    const recipe = arrangementFrom([{ at: [0, 0, 0], id: m.HULLPLATE }, { at: [0, 1, 0], id: m.STRUT }, { at: [0, 2, 0], id: 42 }])!
+    // A made-up column.
+    const recipe = arrangementFrom([{ at: [0, 0, 0], id: m.HULLPLATE }, { at: [0, 1, 0], id: m.STRUT }, { at: [0, 2, 0], id: 2 }])!
     const { key, lookup } = await keyOf(recipe)
-    const gift = { ...game.GAME_GIFTS[0], cardId: 'game:test-ship', title: 'The Test Ship', prize: { type: 'tool', tool: 'ship', ship: 'test' }, recipe, types: [], lookup, keyHex: bytesToHex(key), due: undefined, unlock: craftAny(recipe) } as unknown as import('../../lib/blueprint/gameBlueprint').GameGift
+    const gift = { ...game.GAME_GIFTS[0], cardId: 'game:test-lamp', title: 'The Test Lamp', prize: { type: 'block', block: 1, count: 1 }, recipe, types: [], lookup, keyHex: bytesToHex(key), due: undefined, unlock: craftAny(recipe) } as unknown as import('../../lib/blueprint/gameBlueprint').GameGift
     await useBlueprints.getState().load(me)
     return { m, give: (counts: Record<number, number>) => game.grantGiftIfDue(gift, me, counts, async () => ({})), cards: () => useBlueprints.getState().cards.filter((c) => c.lookup === lookup) }
   }
   const one = await app()
-  expect(await one.give({ 42: 9, [one.m.CHROMEBLADE]: 4 })).toBe(false)
+  expect(await one.give({ 2: 9, [one.m.CHROMEBLADE]: 4 })).toBe(false)
   expect(await one.give({ [one.m.STRUT]: 3 })).toBe(true)
   expect(await one.give({ [one.m.STRUT]: 3 })).toBe(false)
   expect(one.cards()).toHaveLength(1)
-  expect(one.cards()[0].record).toMatchObject({ tags: expect.arrayContaining([['title', 'The Test Ship']]) })
+  expect(one.cards()[0].record).toMatchObject({ tags: expect.arrayContaining([['title', 'The Test Lamp']]) })
   // Another device of the same player: its own storage, and what was ever collected from the record.
   ;(globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory()
   localStorage.clear()

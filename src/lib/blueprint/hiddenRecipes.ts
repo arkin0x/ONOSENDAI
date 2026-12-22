@@ -12,7 +12,7 @@
  * Then seal it in the BLUEPRINT tool, lock STANDARD (a place's lock makes another lookup, which no smash asks this list
  * for), and hide the card. A listed recipe's record is never sent by itself, even LIVE, by anything
  * (lib/relay.ts); one sealed LIVE before it is listed has already gone, and nothing takes it back. Never write the recipe, or a test
- * that builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a ship's light
+ * that builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a light's
  * colour) each choice is a lookup of its own, so `prizes` holds one line for each.
  *
  * WHAT IT DOES NOT HIDE. The name and the prize are here to read, and guesses can be tested offline against the lookup.
@@ -29,7 +29,7 @@ export interface HiddenRecipe {
   prizes: Readonly<Record<string, Prize>>
 }
 
-/** None yet: the Skiff will be the first. */
+/** None yet. */
 let recipes: readonly HiddenRecipe[] = []
 
 /** The hidden recipe a lookup is, and its prize; null for every other build, and for all of them until the materials they are built of are on. */
@@ -38,9 +38,6 @@ export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } 
   for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return { title: r.title, prize: r.prizes[lookup] }
   return null
 }
-
-/** Whether any recipe is listed. */
-export const hiddenRecipesListed = (): boolean => recipes.length > 0
 
 /** Whether a lookup is listed at all, the materials on or off: a listed recipe's record is never sent (lib/relay.ts, where every send passes). */
 export const isHiddenLookup = (lookup: string): boolean => recipes.some((r) => Object.hasOwn(r.prizes, lookup))

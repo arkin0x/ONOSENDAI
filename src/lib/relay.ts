@@ -20,7 +20,7 @@ import { answerChecks, type KeepOptions } from './sigCheck'
 import type { Filter } from 'nostr-tools/filter'
 import type { EventTemplate, VerifiedEvent } from 'nostr-tools/core'
 import type { NostrEvent } from './events'
-import { isHiddenLookup } from './blueprint/hiddenRecipes'
+import { neverSent } from './blueprint/neverSent'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
@@ -1440,15 +1440,15 @@ export const AURORA_ALONE_REASON = 'an Aurora goes only inside a bag'
 export const WELL_KIND_NEVER_ALONE = 3345
 export const WELL_ALONE_REASON = 'a gravity well goes only inside a bag'
 
-/** A listed hidden recipe's record (kind 33343, lib/blueprint/hiddenRecipes.ts) shows every block of it: whoever asks, it is never sent. */
-export const HIDDEN_RECORD_REASON = 'this blueprint stays on this device'
-const hiddenRecord = (event: NostrEvent): boolean => event.kind === 33343 && (event.tags ?? []).some((t) => t[0] === 'd' && isHiddenLookup(t[1]))
+/** A blueprint's record (kind 33343) on the never-sent list (lib/blueprint/neverSent.ts): whoever asks, it is not sent. */
+export const RECORD_KEPT_REASON = 'this blueprint stays on this device'
+const keptRecord = (event: NostrEvent): boolean => event.kind === 33343 && (event.tags ?? []).some((t) => t[0] === 'd' && neverSent(t[1]))
 
 async function publishOnce(listed: string[], event: NostrEvent, onAccept?: (url: string) => void, deliberate = false): Promise<OnceResult> {
   if (event.kind === CARD_KIND_NEVER_ALONE) return { ok: false, reason: CARD_ALONE_REASON }
   if (event.kind === AURORA_KIND_NEVER_ALONE) return { ok: false, reason: AURORA_ALONE_REASON }
   if (event.kind === WELL_KIND_NEVER_ALONE) return { ok: false, reason: WELL_ALONE_REASON }
-  if (hiddenRecord(event)) return { ok: false, reason: HIDDEN_RECORD_REASON }
+  if (keptRecord(event)) return { ok: false, reason: RECORD_KEPT_REASON }
   const relays = skipHung(listed)
   if (relays.length === 0) return { ok: false, reason: HUNG_REASON }
   // Protected events (the `-` tag) are only accepted from an authenticated
@@ -1631,7 +1631,7 @@ export function countMost(filter: Filter, maxWait = MAX_WAIT_MS): Promise<number
  * (store/useTvWatching) is the one caller. Whether it was sent.
  */
 export async function publishLight(event: NostrEvent): Promise<boolean> {
-  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || hiddenRecord(event)) return false
+  if (event.kind === CARD_KIND_NEVER_ALONE || event.kind === AURORA_KIND_NEVER_ALONE || event.kind === WELL_KIND_NEVER_ALONE || keptRecord(event)) return false
   const url = normalizeURL(CYBERSPACE_RELAY)
   if (!pool?.listConnectionStatus().get(url) || authPending(url)) return false
   await paceSends([url], event.kind)

@@ -79,7 +79,7 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
       for (const slot of s.world.slots) if (slot.base) { const r = slot.generated ? slot.revision ?? 2 : 5; own.set(slot.key, { b: new Uint8Array(32768), g: slot.generated?.slice() ?? generate(slot.base, null, r).blocks, r }) }
       const set = (x, y, z, id) => { const at = s.world.locate(x, y, z), o = at.slot && own.get(at.slot.key); if (o) o.b[at.cell] = id }
       if (what === 'build') for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) set(hx - 8 + x, hy - 3 + y, hz + 9 + z, [1, 9, 3, 5][(x + 2 * y + 3 * z) % 4])
-      else for (let x = -30; x <= 30; x++) for (let y = -14; y <= -6; y++) for (let z = -30; z <= 30; z++) set(hx + x, hy + y, hz + z, [1, 9, 3, 5][(x + 2 * y + 3 * z + 900) % 4])
+      else for (let x = -30; x <= 30; x++) for (let y = -14; y <= 14; y++) for (let z = 14; z <= 30; z++) set(hx + x, hy + y, hz + z, [1, 9, 3, 5][(x + 2 * y + 3 * z + 900) % 4])
       const owner = s.owner
       const T = t.useTerrain.getState
       T().gainCompiler()
@@ -109,7 +109,7 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
     const js0 = await script()
     const got = await page.evaluate(async ([act, ms]) => {
       const t = await import('/src/store/useTerrain.ts'), { strike } = await import('/src/lib/blueprint/smashRun.ts'), { useQuarry } = await import('/src/store/useQuarry.ts'), sw = await import('/src/store/useSwarm.ts')
-      const { terrainInput } = await import('/src/terrain/terrainInput.ts')
+      const { terrainCursor } = await import('/src/lib/terrain/terrainCursor.ts')
       const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow())
       const count = () => { let n = 0; for (const slot of s.world.slots) if (slot.own) for (const v of slot.own) if (v) n++; return n }
       useQuarry.setState({ drops: [] })
@@ -124,13 +124,10 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
       requestAnimationFrame(tick)
       let call = 0
       if (act === 'smash') { const a = performance.now(); void strike([hx, hy + 5, hz + 9], false); call = performance.now() - a }
-      else { terrainInput.pitch = -1.2; const T = t.useTerrain.getState; T().selectSlot(T().inventory.hotbar.indexOf(1002)); await new Promise((r) => setTimeout(r, 500)); sw.holdLaunch()
+      else { const from = performance.now(); Object.defineProperty(terrainCursor, 'look', { configurable: true, set() {}, get() { const a = Math.sin((performance.now() - from) / 1700) * 0.7, b = Math.sin((performance.now() - from) / 2900) * 0.3; return [Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b)] } }); const T = t.useTerrain.getState; T().selectSlot(T().inventory.hotbar.indexOf(1002)); await new Promise((r) => setTimeout(r, 500)); sw.holdLaunch()
         await new Promise((r) => setTimeout(r, 300))
-        const { terrainCursor } = await import('/src/lib/terrain/terrainCursor.ts').catch(() => ({}))
-        window.__said = { phase: sw.useSwarm.getState().phase, slot: T().inventory.slot, bar: T().inventory.hotbar, pod: T().inventory.pod, missiles: T().inventory.missiles, hand: t.podInHand(), look: terrainCursor?.look, eye: terrainCursor?.eye, hit: terrainCursor?.hit, at: [hx, hy, hz], floor: s.world.blockCs(hx, hy - 6, hz), here: s.world.blockCs(hx, hy, hz) } }
-      const yaw = setInterval(() => { if (act !== 'smash') terrainInput.yaw += 0.12 }, 100)
+        window.__said = { phase: sw.useSwarm.getState().phase, slot: T().inventory.slot, bar: T().inventory.hotbar, pod: T().inventory.pod, missiles: T().inventory.missiles, hand: t.podInHand(), look: terrainCursor?.look, eye: terrainCursor?.eye, hit: terrainCursor?.hit, at: [hx, hy, hz], wall: s.world.blockCs(hx, hy, hz + 14), here: s.world.blockCs(hx, hy, hz) } }
       await new Promise((r) => setTimeout(r, act === 'smash' ? ms : ms - 3000))
-      clearInterval(yaw)
       if (act !== 'smash') { sw.releaseLaunch(); await new Promise((r) => setTimeout(r, 3000)) }
       on = false; seen.disconnect()
       const w = window.__wrote.slice(seen0).map((x) => Math.round(x - t0)); stored = w[w.length - 1] ?? null
@@ -155,6 +152,7 @@ const mid = (l) => [...l].sort((a, b) => a - b)[l.length >> 1]
 const lines = []
 for (const act of ['smash', 'barrage']) for (const CPU of [1, 4]) for (const kind of ['v2', 'head']) {
   const r = all.filter((x) => x.act === act && x.CPU === CPU && x.kind === kind)
+  if (!r.length) continue
   lines.push(`${act} at ${CPU}x ${kind}: ` + ['cleared', 'floats', 'launched', 'call', 'floated', 'first', 'stored', 'writes', 'left', 'middle', 'p95', 'longest', 'over50', 'longestTask', 'blocked', 'script'].map((k) => `${k} ${mid(r.map((x) => x[k]))} (${r.map((x) => x[k]).join(' ')})`).join(', '))
 }
 console.log(lines.join('\n'))

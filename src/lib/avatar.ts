@@ -198,6 +198,16 @@ export function avatarBodyHeight(shard: ShardModel | null): number {
   return Math.min(MAX_AVATAR_RADIUS, (top / TICKS_PER_UNIT) * avatarScale(shard))
 }
 
+const reaches = new WeakMap<ShardModel, number>()
+
+/** How far what is drawn of an avatar reaches from its origin, in gibsons at true scale: half a gibson for the icosahedron, never past MAX_AVATAR_RADIUS. */
+export function avatarReach(shard: ShardModel | null): number {
+  if (!shard || shard.vertices.length === 0) return AVATAR_MARKER_HALF
+  let r = reaches.get(shard)
+  if (r === undefined) { r = Math.max(AVATAR_MARKER_HALF, Math.min(MAX_AVATAR_RADIUS, shardRadius(shard))); reaches.set(shard, r) }
+  return r
+}
+
 /**
  * How a shard avatar is drawn at zoom 2^scaleExp: its mesh, scaled like
  * everything else, or the marker once the mesh is too small to read.

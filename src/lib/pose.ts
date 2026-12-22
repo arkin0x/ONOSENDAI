@@ -196,6 +196,15 @@ export function csDirection(axes: ViewAxes, render: V3): V3 {
   return [out.x, out.y, out.z]
 }
 
+/** csDirection into `out`, for what is asked many times a frame: nothing is made. */
+export function csDirectionInto(out: V3, axes: ViewAxes, x: number, y: number, z: number): V3 {
+  out[AXIS_AT[axes.right.axis]] = x * axes.right.dir
+  out[AXIS_AT[axes.up.axis]] = y * axes.up.dir
+  out[AXIS_AT[axes.out.axis]] = z * axes.out.dir
+  return out
+}
+const AXIS_AT = { x: 0, y: 1, z: 2 } as const
+
 /** The determinant of a frame's three vectors, in the order (east, up, north). */
 export function frameDeterminant(frame: Frame): number {
   const [a, b, c] = frame.east, [d, e, f] = frame.up, [g, h, i] = frame.north

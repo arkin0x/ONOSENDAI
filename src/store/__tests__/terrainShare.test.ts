@@ -56,7 +56,7 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, IDLE_NEAR_MS, LAYER_CONTENT, LAYER_GAP_MS, NAMING_INDEX_LIMIT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, NAMING_INDEX_LIMIT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
@@ -690,7 +690,7 @@ describe('the cadence (DECK-0009 §5.7)', () => {
     await surveyHere()
     mineSome(1)
     // Not a moment before either: each layer is a send, and a pause of a second is most of building.
-    await settle(IDLE_NEAR_MS - 200)
+    await settle(2_800)
     expect(published).toHaveLength(0)
     await settle(800)
     expect(published).toHaveLength(1)
@@ -745,7 +745,7 @@ describe('the cadence (DECK-0009 §5.7)', () => {
 })
 
 describe('pacing for the relay\'s rate limit', () => {
-  it('layers waiting in several chunks go out one at a time, LAYER_GAP_MS apart, with no refusal to slow them', async () => {
+  it('layers waiting in several chunks go out one at a time, no faster than the relay takes them, with no refusal to slow them', async () => {
     let isLive = false
     setShareDeps({ live: () => isLive })
     await named()
@@ -769,8 +769,9 @@ describe('pacing for the relay\'s rate limit', () => {
     liveChanged(true)
     await vi.waitFor(() => expect(published).toHaveLength(3), { timeout: 5_000 })
     const at = published.map((e) => sentAt.get(e.id)!)
-    expect(at[1] - at[0]).toBeGreaterThanOrEqual(LAYER_GAP_MS - 5)
-    expect(at[2] - at[1]).toBeGreaterThanOrEqual(LAYER_GAP_MS - 5)
+    // The relay's own number, not the app's constant: it takes 3 of these a second.
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(1000 / 3)
+    expect(at[2] - at[1]).toBeGreaterThanOrEqual(1000 / 3)
   }, 10_000)
 
   it('a rate-limit refusal waits and tries again, longer each time, until the layer goes', async () => {
@@ -941,9 +942,8 @@ describe('reading by the Stack', () => {
     await readChunks([base])
     await settle(200)
     expect(othersSurveys(chunkKey(base)).map((x) => x.revision)).toEqual([2])
+    // At once, before the relay is read again.
     muted = new Set([who.pubkey])
-    await readChunks([base])
-    await settle(200)
     expect(othersSurveys(chunkKey(base))).toEqual([])
     await T().survey(chunkKey(base))
     expect(s.revisions.get(chunkKey(base))?.revision).toBe(groundWriteRevision())
@@ -2141,7 +2141,7 @@ describe('reads while you travel (READ_GAP_MS)', () => {
     expect(reads()).toHaveLength(1)
     await settle(READ_GAP_MS + 500)
     expect(reads()).toHaveLength(2)
-    expect(reads()[1] - reads()[0]).toBeGreaterThanOrEqual(READ_GAP_MS)
+    expect(reads()[1] - reads()[0]).toBeGreaterThanOrEqual(2_000)
     const here = chunkRegionKey(chunkOf(p.x + 256n, p.y, p.z, p.plane)).lookupId
     expect(asks.filter((a) => a.at >= reads()[1]).flatMap((a) => a.ids)).toContain(here)
   }, 15_000)

@@ -33,7 +33,8 @@ vi.mock('../../lib/signers', async (orig) => {
   const mod = await orig<typeof import('../../lib/signers')>()
   const { finalizeEvent, generateSecretKey, getPublicKey } = await import('nostr-tools/pure')
   const { attributed } = await import('../../lib/client')
-  const sk = generateSecretKey()
+  // The same key each run: it is the spawn, and one near a region's edge walks into more hops (src/test/steadySpawn.ts).
+  const { STEADY_SECRET: sk } = await import('../../test/steadySpawn')
   return {
     ...mod,
     nip46Signer: vi.fn(async (bunkerUri: string) => ({

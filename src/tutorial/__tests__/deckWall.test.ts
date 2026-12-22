@@ -14,6 +14,7 @@
  * blocks WALK on the deck too, it takes no taps (so the chest is tapped
  * through it), and it stays inside the covering bag's region.
  */
+import '../../test/steadySpawn'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
@@ -150,12 +151,7 @@ beforeEach(async () => {
   await useCyberspace.getState().respawn()
   useCyberspace.getState().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
-  // The middle of the spawn's cover on each axis. The spawn comes from a new key each run, and for about 1 key in 60
-  // it stood so near the cover's edge that the fixed layouts below crossed it. The app picks another layout there
-  // (tutorialLayout), so the course never does: that failed here now and then, on no fault of the wall's.
-  const middle = (v: bigint): bigint => (v & ~4095n) + 2048n
-  const at = useCyberspace.getState().position
-  start = { x: middle(at.x), y: middle(at.y), z: middle(at.z) }
+  start = { ...useCyberspace.getState().position }
 })
 
 afterEach(() => {

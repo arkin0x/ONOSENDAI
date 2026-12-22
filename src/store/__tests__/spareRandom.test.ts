@@ -27,7 +27,7 @@ vi.hoisted(() => {
 })
 /** The relays: what they hold, what they were handed, and whether they answer. */
 const world = vi.hoisted(() => ({
-  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, pk: '', rnd: () => 0, bad: [] as string[], ops: [] as string[],
+  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: () => 0, bad: [] as string[], ops: [] as string[],
   take(e: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
     const id = (e as { id: string }).id
     world.ops.push(`>${id.slice(0, 4)}${world.up ? '' : '?'}`)
@@ -40,7 +40,7 @@ const world = vi.hoisted(() => ({
   look(): unknown[] | null { if (world.up) world.looks++; return world.up ? [...world.held.values()] : null },
 }))
 vi.mock('../../lib/workers', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/workers')>()), postProof: vi.fn(), cancelProof: vi.fn() }))
-vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => world.look()) }))
+vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async (_who: string, _spawn: string, _have: unknown[], o?: { counted?: boolean }) => { if (o?.counted) world.asked++; return world.look() }) }))
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   publish: (e: unknown) => world.take(e),
@@ -158,10 +158,11 @@ type Seen = 'gone' | 'unsent' | 'unknown' | 'handed' | 'aside' | 'confirmed'
 const STEPS: Record<Seen, Seen[]> = {
   gone: ['unsent', 'unknown', 'handed', 'aside', 'confirmed'],
   unsent: ['unknown', 'handed', 'aside', 'confirmed', 'gone'],
-  unknown: ['handed', 'aside', 'confirmed', 'gone'],
-  handed: ['aside', 'confirmed', 'gone'],
+  // To `unsent`: in the rows and its record gone, then kept once more by a page that had read that record.
+  unknown: ['unsent', 'handed', 'aside', 'confirmed', 'gone'],
+  handed: ['aside', 'confirmed'],
   aside: ['confirmed'],
-  confirmed: ['gone'],
+  confirmed: [],
 }
 
 const RUNS = Number(process.env.SPARE_RUNS ?? 150)
@@ -175,7 +176,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     localStorage.clear()
     localStorage.setItem('onosendai:live', '0')
     ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
-    world.held.clear(); world.handed.clear(); world.up = true; world.looks = 0
+    world.held.clear(); world.handed.clear(); world.up = true; world.looks = 0; world.asked = 0
     const ops = world.ops = [] as string[]
     const bad = world.bad = [] as string[]
     const mode = (['', 'respawn', 'device'] as const)[run % 3]
@@ -210,7 +211,9 @@ it('every move goes only from state to state as it may, none is lost, and only a
         if (!was) continue
         const step = `${was.seen} to ${seen}`
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
-        if (!STEPS[was.seen].includes(seen)) bad.push(`${name(id)} went from ${step}`)
+        // Of a chain a respawn ended, what a relay has need not be kept here.
+        const over = mode === 'respawn' && seen === 'gone' && world.held.has(id)
+        if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
       }
@@ -233,6 +236,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     }
     // Two tabs, each with moves from one place the database refused: then anything.
     tabs.push(await open(false), await open(false))
+    world.up = rnd() < 0.5
     room = noRoomForMoves(me)
     for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { await step(t, axis); await settle(t) }
     await look()
@@ -241,9 +245,9 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const t = tabs[Math.floor(rnd() * tabs.length)]
       const which = tabs.indexOf(t)
       if (!t || (r < 0.18 && tabs.length < 4)) { ops.push('open'); tabs.push(await open(rnd() < 0.5)) }
-      else if (r < 0.45) { ops.push(`move${which}`); await step(t, rnd() < 0.5 ? 'x' : 'y'); if (rnd() < 0.7) await settle(t) }
-      else if (r < 0.56) { if (room) { room(); room = null; ops.push('ROOM') } else { room = noRoomForMoves(me); ops.push('FULL') } }
-      else if (r < 0.67) { ops.push(`kill${which}`); if (rnd() < 0.5) t.rows.flushRowsToTail(); else await settle(t); t.store.useCyberspace.setState({ live: false }); tabs.splice(which, 1) }
+      else if (r < 0.4) { ops.push(`move${which}`); await step(t, rnd() < 0.5 ? 'x' : 'y'); if (rnd() < 0.7) await settle(t) }
+      else if (r < 0.5) { if (room) { room(); room = null; ops.push('ROOM') } else { room = noRoomForMoves(me); ops.push('FULL') } }
+      else if (r < 0.6) { ops.push(`kill${which}`); if (rnd() < 0.5) t.rows.flushRowsToTail(); else await settle(t); t.store.useCyberspace.setState({ live: false }); tabs.splice(which, 1) }
       else if (r < 0.8) { const live = !t.S().live; ops.push(`${live ? 'live' : 'local'}${which}`); t.store.useCyberspace.setState({ live }); if (live) t.S().publishNow(); await tick(60) }
       else if (r < 0.88 || mode === '') { world.up = !world.up; ops.push(world.up ? 'relays' : 'norelays') }
       else if (mode === 'respawn') {
@@ -271,7 +275,6 @@ it('every move goes only from state to state as it may, none is lost, and only a
           await settle(u)
         }
       }
-      if (tabs.some((u) => u.rows.askingRelays(me.pk))) count.asked++
       await look()
     }
     room?.()
@@ -284,7 +287,6 @@ it('every move goes only from state to state as it may, none is lost, and only a
       await tick(100)
       await settle(end)
       if (end.rows.askingRelays(me.pk)) {
-        count.asked++
         await vi.waitFor(() => expect(end.rows.askingRelays(me.pk)).toBe(false), { timeout: 5_000 }).catch(() => bad.push('still asking, though the relays answer'))
         await settle(end)
       }
@@ -320,7 +322,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
       if (had !== undefined && world.held.has(had) && world.held.has(id)) bad.push(`${name(had)} and ${name(id)} were sent from one place`)
       sentFrom.set(p, id)
     }
-    count.signed += all.size; count.handed += world.handed.size; count.aside += [...all.keys()].filter((id) => aside.has(id) && !rows.has(id)).length; if (dead) count.dead++
+    count.signed += all.size; count.asked += world.asked; count.handed += world.handed.size; count.aside += [...all.keys()].filter((id) => aside.has(id) && !rows.has(id)).length; if (dead) count.dead++
     for (const b of bad) failures.push(`run ${run} ${mode}: ${b} | ${ops.join(' ')}`)
     for (const t of opened.splice(0)) t.store.useCyberspace.setState({ live: false })
     while (putBack.length > 0) putBack.pop()!()

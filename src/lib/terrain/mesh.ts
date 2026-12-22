@@ -52,7 +52,13 @@ export interface ChunkMesh {
   /** The see-through blocks (Rimeglass, Tidewater, Canopy glass), drawn in a pass of their own. */
   clearVertices: Float32Array
   clearIndices: Uint32Array
+  /** Made in the worker for the field (blocksJob.ts): `indices` laid out as scene/chunkFaces.ts layFaces says, where each run starts, and a ball round the vertices of each pass. */
+  laid?: { starts: number[]; all: number }
+  ball?: Ball
+  clearBall?: Ball
 }
+/** A ball round a mesh: its middle and its radius, blocks from the chunk's corner. */
+export interface Ball { x: number; y: number; z: number; r: number }
 
 export const FLOATS_PER_VERTEX = 5
 
@@ -214,4 +220,19 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
     }
   }
   return { vertices: verts.slice(0, nv * FLOATS_PER_VERTEX), indices: inds.slice(0, ni), quads, faces }
+}
+
+/** The ball round a mesh's vertices, as three's computeBoundingSphere makes it. */
+export function ballOf(vertices: Float32Array): Ball {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (let v = 0; v < vertices.length; v += FLOATS_PER_VERTEX) for (let i = 0; i < 3; i++) {
+    const p = vertices[v + i]
+    if (p < lo[i]) lo[i] = p
+    if (p > hi[i]) hi[i] = p
+  }
+  if (!vertices.length) return { x: 0, y: 0, z: 0, r: 0 }
+  const x = (lo[0] + hi[0]) / 2, y = (lo[1] + hi[1]) / 2, z = (lo[2] + hi[2]) / 2
+  let r2 = 0
+  for (let v = 0; v < vertices.length; v += FLOATS_PER_VERTEX) r2 = Math.max(r2, (vertices[v] - x) ** 2 + (vertices[v + 1] - y) ** 2 + (vertices[v + 2] - z) ** 2)
+  return { x, y, z, r: Math.sqrt(r2) }
 }

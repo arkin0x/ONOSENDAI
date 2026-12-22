@@ -48,7 +48,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
   BoxGeometry, BufferAttribute, BufferGeometry, Color, DoubleSide, EdgesGeometry, Group, InterleavedBuffer, InterleavedBufferAttribute, LineBasicMaterial, Matrix4, Mesh,
-  MeshBasicMaterial, Raycaster, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
+  MeshBasicMaterial, Raycaster, Sphere, Vector2, Vector3, type Data3DTexture, type LineSegments, type Object3D, type Ray, type ShaderMaterial,
 } from 'three'
 import { aheadTurned, airRefusal, cellInReach, headNow, lookGone, lookingBack, lookMoved, offsetOf, slotInReach, surveyTarget, terrainSession, useTerrain, type AirAim, type TerrainSession } from '../store/useTerrain'
 import { cursorLeads, lookCentre, lookPending, noteLook, resetLook } from '../terrain/lookCentre'
@@ -70,7 +70,7 @@ import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, seamsHeld, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
 import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
-import { dropFaces, faceTo, keepFaces, layFaces, type Faces } from './chunkFaces'
+import { dropFaces, faceTo, keepFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
 import { alignedOrigin } from '../store/useCyberspace'
@@ -568,7 +568,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         for (const [slot, ms] of meshes.current) showChunk(slot, ms)
       }
     }
-    for (const [slot, f] of facing.current) faceTo(f, slot.off, chunkMode.old ? null : r.eyeAt)
+    for (const [slot, f] of facing.current) faceTo(f, slot.off, r.eyeAt)
     // Every seam drawn while the blocks are not at rest, or from inside the rock (terrain/terrainMaterial.ts seamsHeld).
     const watch = seamWatch.current
     watch.hidden = waiting.current.size
@@ -674,14 +674,15 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
             geo.setAttribute('position', new InterleavedBufferAttribute(ib, 3, 0))
             geo.setAttribute('tile', new InterleavedBufferAttribute(ib, 1, 3))
             geo.setAttribute('face', new InterleavedBufferAttribute(ib, 1, 4))
-            if (order === 0) {
-              const laid = layFaces(indices, m.faces)
-              geo.setIndex(new BufferAttribute(laid.indices, 1))
-              const f = keepFaces(geo, laid.starts, laid.all)
+            geo.setIndex(new BufferAttribute(indices, 1))
+            if (order === 0 && m.laid) {
+              const f = keepFaces(geo, m.laid.starts, m.laid.all)
               facing.current.set(slot, f)
-              faceTo(f, slot.off, chunkMode.old ? null : reach.current.eyeAt ?? null)
-            } else { geo.setIndex(new BufferAttribute(indices, 1)); geo.addGroup(0, indices.length, 0) }
-            geo.computeBoundingSphere()
+              faceTo(f, slot.off, reach.current.eyeAt ?? null)
+            } else geo.addGroup(0, indices.length, 0)
+            const ball = order === 0 ? m.ball : m.clearBall
+            if (ball) geo.boundingSphere = new Sphere(new Vector3(ball.x, ball.y, ball.z), ball.r)
+            else geo.computeBoundingSphere()
             // A list of one, so that the groups say what is drawn.
             const mesh = new Mesh(geo, [material])
             mesh.matrixAutoUpdate = false

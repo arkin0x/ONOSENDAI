@@ -23,7 +23,7 @@ describe('the shape', () => {
     for (const ship of [true, false]) for (const ring of [2, 3]) for (let a = 0; a < 360; a += 15) {
       stand([Math.sin((a * Math.PI) / 180), 0, Math.cos((a * Math.PI) / 180)], ship, ring)
       expect(flat()).toBeLessThanOrEqual((2 * ring + 1) ** 2 + 4)
-      expect(flat()).toBeGreaterThanOrEqual(ship ? 5 * ring + 3 : (2 * ring + 1) ** 2 - 8)
+      expect(flat()).toBeGreaterThanOrEqual(5 * ring + 3)
       expect(fullOffsets().length).toBeLessThanOrEqual((2 * ring + 1) ** 3)
     }
   })

@@ -1,0 +1,51 @@
+/** Walls far ahead wait their turn, one chunk a call; those near you never do (lib/terrain/walls.ts terrainWallItems). */
+import { expect, it } from 'vitest'
+import { TerrainWorld, type ChunkSlot } from '../world'
+import { terrainWallItems } from '../walls'
+
+const AXES = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as const
+
+function field(n: number): TerrainWorld {
+  const w = new TerrainWorld({ x: 0n, y: 0n, z: 0n, plane: 0 }, AXES)
+  for (let x = 0; x < n; x++) {
+    const slot = w.slotAt(x, 0, 0, true)!
+    const blocks = new Uint8Array(32768)
+    blocks.fill(1, 0, 1024)
+    w.setBlocks(slot.key, blocks, blocks.slice())
+  }
+  return w
+}
+const keys = (items: ReturnType<typeof terrainWallItems>): Set<string> => new Set(items.map((i) => i.key.split(':').slice(1, -1).join(':')))
+
+it('makes those near at once, the rest one a call, the lowest rank first, and ends with every one', () => {
+  const w = field(6), all = keys(terrainWallItems(field(6)))
+  const now = (s: ChunkSlot): number | null => (s.off[0] <= 1 ? null : 10 - s.off[0])
+  let owed = 0
+  const step = (): Set<string> => { owed = 0; return keys(terrainWallItems(w, now, (more) => { if (more) owed++ })) }
+  const has = (got: Set<string>, x: number): boolean => got.has(w.slotAt(x, 0, 0)!.key)
+  const first = step()
+  // The two near, and of the four that can wait the first wanted.
+  expect([0, 1, 2, 3, 4, 5].map((x) => has(first, x))).toEqual([true, true, false, false, false, true])
+  expect(owed).toBe(1)
+  let last = first, calls = 1
+  while (owed && calls < 50) { last = step(); calls++ }
+  expect(last).toEqual(all)
+  // The same walls as made all at once.
+  expect(terrainWallItems(w).map((i) => i.key).sort()).toEqual(terrainWallItems(field(6)).map((i) => i.key).sort())
+})
+
+it('one ranked Infinity is left out, and is no reason to be called again', () => {
+  const w = field(4), said: boolean[] = []
+  const got = keys(terrainWallItems(w, (s) => (s.off[0] <= 1 ? null : Infinity), (more) => said.push(more)))
+  expect([0, 1, 2, 3].map((x) => got.has(w.slotAt(x, 0, 0)!.key))).toEqual([true, true, false, false])
+  expect(said).toEqual([false])
+})
+
+it('a block mined near you is out of the walls at the next call, however many wait', () => {
+  const w = field(6)
+  const now = (s: ChunkSlot): number | null => (s.off[0] <= 0 ? null : s.off[0])
+  const before = terrainWallItems(w, now).find((i) => i.key.endsWith(':000'))!
+  w.setCs(1, 0, 1, 0)
+  const after = terrainWallItems(w, now).find((i) => i.key === before.key)!
+  expect(after.shard.faces.length).not.toBe(before.shard.faces.length)
+})

@@ -17,25 +17,14 @@
 
 import type { BufferGeometry } from 'three'
 
-/** The order they are laid in: -y, +y, then -x, -z, +x, +z and -x, -z again (indices into mesh.ts's -x, +x, -y, +y, -z, +z). */
-const LAID = [2, 3, 0, 4, 1, 5, 0, 4] as const
+export { layFaces } from '../lib/terrain/layFaces'
+
 /** Blocks of slack for the camera: the scene may move it a frame after it is asked. */
 export const FACE_SLACK = 2
 
 export interface Faces { geometry: BufferGeometry; /** Where each of LAID starts, and the end. */ starts: number[]; /** Where the first six end: all of them once. */ all: number; code: number }
 
 const known = new Set<Faces>()
-
-/** The index laid out as above, from one with its faces in mesh.ts's order. */
-export function layFaces(indices: Uint32Array, faces: readonly number[]): { indices: Uint32Array; starts: number[]; all: number } {
-  const from: number[] = [0]
-  for (const n of faces) from.push(from[from.length - 1] + n)
-  const starts = [0]
-  for (const f of LAID) starts.push(starts[starts.length - 1] + faces[f])
-  const out = new Uint32Array(starts[LAID.length])
-  LAID.forEach((f, i) => out.set(indices.subarray(from[f], from[f + 1]), starts[i]))
-  return { indices: out, starts, all: starts[6] }
-}
 
 /** Which side of a chunk's slab the camera is on, an axis: 0 below its low side, 2 past its high side, 1 level with it. */
 const side = (eye: number, low: number): number => (eye < low - FACE_SLACK ? 0 : eye > low + 32 + FACE_SLACK ? 2 : 1)

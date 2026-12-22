@@ -2040,6 +2040,24 @@ const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Ma
 
 /** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
 let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+/** Chunks far ahead whose walls are not made (wallsCanWait): the chunk you were in, and when the last was made (Infinity: none has a turn from there); null when every one is. */
+let wallsOwed: { at: string; when: number } | null = null
+/** One chunk's walls at most this often, ms: a frame. */
+const WALLS_EVERY_MS = 16
+
+/**
+ * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one
+ * past the ring the field had before it did (terrain/fieldRing.ts), so within it blocks hold you from the moment they
+ * are there, as ever. Its rank then, or null for one that cannot; past the next ring Infinity: none yet, as none were
+ * held there before. Once it leans no more, every one still owed has its turn, the nearest first.
+ */
+function wallsCanWait(at: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
+  const ring = fieldRing()
+  return (slot) => {
+    const d = Math.max(Math.abs(slot.off[0] - at[0]), Math.abs(slot.off[1] - at[1]), Math.abs(slot.off[2] - at[2]))
+    return d <= ring ? null : !leaning ? d : d === ring + 1 ? chunkRank(slot.off) : Infinity
+  }
+}
 
 /** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
 function wallsStale(world: TerrainWorld): boolean {
@@ -2066,10 +2084,14 @@ function publishWalls(): void {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (wallsStale(s.world)) {
+    const at = ahead.on || wallsOwed ? TerrainWorld.chunkOf(...offsetOf(s, headNow())) : null, here = at?.join(',') ?? ''
+    if (wallsStale(s.world) || (wallsOwed && (here !== wallsOwed.at || (!ahead.on && wallsOwed.when === Infinity) || performance.now() - wallsOwed.when >= WALLS_EVERY_MS))) {
       const keys: string[] = [], versions: number[] = []
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
-      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+      wallMemo = { world: s.world, keys, versions, items: [] }
+      const wait = at ? wallsCanWait(at, ahead.on) : undefined
+      wallsOwed = null
+      wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

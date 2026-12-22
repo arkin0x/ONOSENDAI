@@ -8,7 +8,8 @@
 import { clearTable, seeThroughTable, tileTable } from './blocks'
 import type { ChunkBase } from './coords'
 import { generate, type GroundRevision } from './generate'
-import { meshChunk, type Borders, type ChunkMesh } from './mesh'
+import { ballOf, meshChunk, type Borders, type ChunkMesh } from './mesh'
+import { layFaces } from './layFaces'
 import { fineQuads } from './fineLod'
 import { computeLight, lightTables, type LightTables } from './light'
 
@@ -51,6 +52,12 @@ export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transf
     clears ??= clearTable()
     seen ??= seeThroughTable()
     const mesh = meshChunk(req.blocks, req.borders, tiles, clears, seen, undefined, undefined, req.edges)
+    // What the page would do as it takes the mesh in, done here (the field's alone).
+    if (req.edges) {
+      const l = layFaces(mesh.indices, mesh.faces)
+      mesh.indices = l.indices; mesh.laid = { starts: l.starts, all: l.all }
+      mesh.ball = ballOf(mesh.vertices); mesh.clearBall = ballOf(mesh.clearVertices)
+    }
     return { answer: { type: 'mesh', id: req.id, mesh, ms: performance.now() - t0 }, transfer: [mesh.vertices.buffer, mesh.indices.buffer, mesh.clearVertices.buffer, mesh.clearIndices.buffer] }
   } catch (err) {
     return { answer: { type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err) }, transfer: [] }

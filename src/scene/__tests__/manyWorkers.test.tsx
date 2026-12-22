@@ -27,7 +27,7 @@ const w = vi.hoisted(() => {
   g.addEventListener ??= () => {}
   g.removeEventListener ??= () => {}
   Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, deviceMemory: 8, userAgent: 'test' }, configurable: true })
-  const w = { run: null as null | ((req: unknown) => unknown), alive: 0, peak: 0, order: [] as number[], seed: 11 }
+  const w = { run: null as null | ((req: unknown) => unknown), alive: 0, peak: 0, order: [] as number[], seed: 11, hold: null as null | Array<() => void>, out: 0 }
   const rnd = (): number => { w.seed = (w.seed * 1103515245 + 12345) & 0x7fffffff; return w.seed / 0x7fffffff }
   // One job at a time, as a worker does; how long each takes is drawn, so two workers' answers cross.
   g.Worker = class {
@@ -40,8 +40,11 @@ const w = vi.hoisted(() => {
       w.alive++; w.peak = Math.max(w.peak, w.alive)
     }
     postMessage(req: { id: number }): void {
+      // Held: answered when the test says, in the order it says.
+      if (w.hold) { w.hold.push(() => this.onmessage?.({ data: (w.run!(req) as { answer: unknown }).answer })); return }
+      w.out++
       this.last = this.last.then(() => new Promise<void>((done) => setTimeout(() => {
-        w.order.push(req.id)
+        w.order.push(req.id); w.out--
         this.onmessage?.({ data: (w.run!(req) as { answer: unknown }).answer })
         done()
       }, 1 + rnd() * 40)))
@@ -68,6 +71,7 @@ import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../.
 import { ahead, chunkMode } from '../../terrain/ahead'
 import { farLods, startFarTerrain } from '../../terrain/farTerrain'
 import { fineQuads } from '../../lib/terrain/fineLod'
+import { seeThroughTable } from '../../lib/terrain/blocks'
 import { lodEmpty, lodOf } from '../../lib/terrain/farLod'
 import { bordersOf, TerrainLayer } from '../TerrainLayer'
 import type { ViewAxes } from '../../lib/space'
@@ -80,6 +84,7 @@ const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, m
 let r: R3fRoot | null = null
 afterEach(async () => {
   await r?.unmount(); r = null
+  w.hold = null
   shipDrive.seated = false; shipFlight.speed = 0; chunkMode.old = false
   setTerrainSession(null)
   useTerrain.setState({ active: false })
@@ -146,13 +151,33 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   } else expect(workersNow()).toBe(1)
   expect(mined.length).toBeGreaterThan(20)
 
+  // The last change of all falls while its chunk is being built from the one before: a block mined, a frame (its mesh and
+  // light are asked for), another mined in the same chunk, two frames more, and only then the answers, the last asked first.
+  const pairs = someInReach(40), first = pairs[0], key = terrainSession!.world.locate(...first).slot!.key
+  const second = pairs.slice(1).reverse().find((c) => terrainSession!.world.locate(...c).slot!.key === key)!
+  // Nothing of this chunk is out any more, so the frame does ask for it.
+  for (let i = 0, quiet = 0; i < 1500 && quiet < 12; i++) { await r.frame(); await settle(8); quiet = w.out ? 0 : quiet + 1 }
+  expect(w.out).toBe(0)
+  w.hold = []
+  for (const cell of [first, second]) {
+    const where = terrainSession!.world.locate(...cell)
+    expect(useTerrain.getState().mine({ cell } as never)).toBe(true)
+    mined.push({ key: where.slot!.key, cell: where.cell })
+    await r.frame()
+  }
+  await r.frame()
+  const late = w.hold
+  w.hold = null
+  expect(late.length).toBeGreaterThan(1)
+  for (const answer of late.reverse()) { answer(); await settle(1) }
+
   // The ship stops: the extra workers go, and what is owed is still made.
   shipFlight.speed = 0
   const s = terrainSession!
   for (let i = 0; i < 600; i++) {
     await r.frame()
     await settle(8)
-    if (i > 200 && !s.building.size && !s.world.dirtySlots().length && !s.world.lightDirtySlots().length) break
+    if (i > 100 && !w.out && !s.building.size && !s.world.dirtySlots().length && !s.world.lightDirtySlots().length) break
   }
   for (let i = 0; i < 60; i++) { await r.frame(); await settle(8) }
   expect(workersNow()).toBe(1)
@@ -204,4 +229,17 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
   let same = 0
   for (const sl of terrainSession!.world.slots) { const b = were.get(sl.key); if (sl.blocks && b) { expect(Buffer.compare(Buffer.from(sl.blocks), Buffer.from(b))).toBe(0); same++ } }
   expect(same).toBeGreaterThan(8)
+
+  // See-through blocks on both sides of a border show no face between them; one taken out, the other's shows.
+  const now = terrainSession!, idle = async (): Promise<void> => { for (let i = 0, quiet = 0; i < 1500 && quiet < 12; i++) { await r!.frame(); await settle(8); quiet = w.out || now.building.size ? 0 : quiet + 1 } }
+  await idle()
+  const a = now.world.slotAt(mid[0], mid[1], mid[2])!, x = 32 * a.off[0] + 31, y = 32 * a.off[1] + 16, z = 32 * a.off[2] + 16
+  const glass = seeThroughTable().findIndex((v) => v === 1)
+  const shown = (): number => ((r!.state().scene.getObjectByName(`terrain-chunk-${a.key}-clear`) as Mesh | undefined)?.geometry.getAttribute('position')?.count ?? 0)
+  now.world.setCs(x, y, z, glass); now.world.setCs(x + 1, y, z, glass)
+  await idle()
+  const joined = shown()
+  now.world.setCs(x + 1, y, z, 0)
+  await idle()
+  expect(shown()).toBeGreaterThan(joined)
 })

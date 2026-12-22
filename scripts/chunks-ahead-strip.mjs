@@ -140,6 +140,29 @@ async function workerHeaps(ctx, page) {
     return `${out.length} blocks workers of ${found.length}: ${out.join(' | ')} MB`
   } catch (e) { return `not counted (${String(e.message).split('\n')[0]})` }
 }
+/** Every stretch of the page's work with no rest in it, from a CPU profile: the longest, and what ran in them (the script's own calls and the wait for the drawing left out). */
+function longest(profile, most = 8) {
+  const node = new Map(profile.nodes.map((n) => [n.id, n])), up = new Map()
+  for (const n of profile.nodes) for (const c of n.children ?? []) up.set(c, n.id)
+  const name = (n) => `${n.callFrame.functionName || '(anonymous)'} ${n.callFrame.url.split('/').pop().split('?')[0]}:${n.callFrame.lineNumber + 1}`
+  const stack = (id) => { const s = []; for (let i = id; i !== undefined; i = up.get(i)) s.push(node.get(i)); return s }
+  const kinds = new Map(profile.nodes.map((n) => { const s = stack(n.id), f = n.callFrame.functionName; return [n.id, f === '(idle)' || f === '(program)' || f === '(root)' ? 'rest' : s.some((q) => q.callFrame.functionName === 'readPixels' || /UtilityScript|evaluate/.test(q.callFrame.functionName)) ? 'ours' : 'page'] }))
+  const runs = []
+  let cur = null
+  profile.samples.forEach((id, i) => {
+    const d = profile.timeDeltas[i + 1] ?? 0, k = kinds.get(id)
+    if (k === 'rest') { if (cur && (cur.gap += d) > 1500) { runs.push(cur); cur = null } return }
+    if (k === 'ours') return
+    cur ??= { us: 0, gap: 0, by: new Map() }
+    cur.us += d; cur.gap = 0
+    const seen = new Set()
+    for (const n of stack(id)) { if (!/\/src\//.test(n.callFrame.url)) continue; const w = name(n); if (!seen.has(w)) { seen.add(w); cur.by.set(w, (cur.by.get(w) ?? 0) + d) } }
+    const self = `self:${name(node.get(id))}`; cur.by.set(self, (cur.by.get(self) ?? 0) + d)
+  })
+  if (cur) runs.push(cur)
+  runs.sort((a, b) => b.us - a.us)
+  return `${runs.length} stretches, ${spread(runs.map((r) => r.us / 1000))}\n${runs.slice(0, most).map((r) => `   ${(r.us / 1000).toFixed(0)} ms: ${[...r.by].sort((x, y) => y[1] - x[1]).slice(0, 14).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)}`).join(', ')}`).join('\n')}`
+}
 const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, three longest ${q.slice(-3).reverse().map((v) => v.toFixed(1)).join(' ')} ms of ${q.length}` }
 
 /** Frames between two looks at the counts: the page's own work, the graphics calls', and what was sent to the card. */
@@ -208,6 +231,8 @@ try {
     await run(page, flies ? 3000 : 300)
     if (flies || foot) {
       if (foot) await page.keyboard.down('KeyW')
+      const cdp = process.env.PROFILE ? await ctx.newCDPSession(page) : null
+      await cdp?.send('Profiler.enable'); await cdp?.send('Profiler.setSamplingInterval', { interval: 500 })
       // Land that begins past what is drawn, and the chunk dead ahead a way into it.
       const key = foot ? await land(page, [-4, 4], [4, 14], [0, 0, 7]) : await land(page, [-4, 4], [9, 24], [0, 0, 14])
       const frames = [], marks = foot ? [150, 120, 90, 60] : [200, 150, 100, 60], rows = []
@@ -219,13 +244,14 @@ try {
         if (foot) s.speed = ds.length > 40 ? Math.round((ds.at(-41) - s.d) / 2) : 99
         if (from && last && s.n.frames > last.frames) peak = Math.max(peak, (s.n.tris - last.tris) / (s.n.frames - last.frames))
         last = s.n
-        if (from === null && s.d <= 260) from = { s, t: 0, i }
+        if (from === null && s.d <= 260) { from = { s, t: 0, i }; await cdp?.send('Profiler.start') }
         if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
         while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
         if (i % 5 === 0) rows.push({ i, ...s, n: { ...s.n, frameMs: s.n.frameMs.length, landMs: s.n.landMs.length, glFrame: s.n.glFrame.at(-1), sentFrame: s.n.sentFrame.at(-1) } })
         if (s.d <= 44 || (i > 20 && s.speed < 2)) {
           const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
           console.log(`${what}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
+          if (cdp) console.log(`${what}: work with no rest: ${longest((await cdp.send('Profiler.stop')).profile)}`)
           console.log(`${what}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
           console.log(`${what}: ${frames2(a, b)}`)
           break

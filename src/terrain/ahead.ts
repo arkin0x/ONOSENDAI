@@ -10,21 +10,21 @@
  *
  * ONE SHAPE. In full are the chunks beside yours, always (walls, falling, SMASH and PLACE need them), and those whose
  * rank is within `fullRank`: an egg round you, its long end ahead. It never holds more chunks than the even ring it
- * takes the place of (terrain/fieldRing.ts), and in a ship about a third fewer: there more of them are on the screen
- * at once, and it is what is on the screen that costs. So narrow, a full load of them is as many triangles in view as
+ * takes the place of (terrain/fieldRing.ts), and mostly about a third fewer: more of them are on the screen at once,
+ * and it is what is on the screen that costs. So narrow, a full load of them is as many triangles in view as
  * the even ring's standing still, the finer copies with them.
  *
  * | | ahead | to the side | behind |
  * |---|---|---|---|
- * | a touch screen, in a ship | 4.6 | 1.2 | 0.7 |
- * | a touch screen, on foot | 3.9 | 2.6 | 1.9 |
- * | a mouse, in a ship | 6.4 | 1.6 | 0.9 |
- * | a mouse, on foot | 5.4 | 3.6 | 2.7 |
+ * | a touch screen, in a ship | 4.6 | 1.0 | 0.6 |
+ * | a touch screen, on foot | 3.8 | 1.9 | 1.3 |
+ * | a mouse, in a ship | 6.4 | 1.4 | 0.8 |
+ * | a mouse, on foot | 5.3 | 2.6 | 1.8 |
  *
  * CALM. The way ahead is where you look, pulled to where you travel the faster you go. It is followed only once it has
- * been more than TURN_MIN away for TURN_REST_MS and has settled there: neither a glance nor spinning round changes it. A chunk drawn in full stays so until its
- * rank is a good way past the line (keepRank), and one no longer drawn in full is kept made, hidden, up to keptMax: a
- * look back finds it there.
+ * been more than TURN_MIN away for TURN_REST_MS and has settled there: neither a glance nor spinning round changes it.
+ * A chunk drawn in full stays so until its rank is a good way past the line (keepRank), and one no longer drawn in full
+ * is kept made, hidden, up to keptMax: a look back finds it there.
  *
  * Away from first-person walking (VIEW, HOP, zoomed out) none of this holds: the even ring, and the look centre
  * (terrain/lookCentre.ts), as before.
@@ -39,13 +39,13 @@ export function startAhead(search: string = typeof location !== 'undefined' ? lo
 /** Chunks, a place or a way (each axis). */
 export type V3 = readonly [number, number, number]
 
-/** How much further a chunk counts for lying aside: in a ship one straight to the side counts four times as far, one behind seven. */
-export const SHIP_LEAN = 3
-/** On foot, half as far again, and double. */
-export const FOOT_LEAN = 0.5
+/** How much further a chunk counts for lying aside: in a ship one straight to the side counts four and a half times as far, one behind eight. */
+export const SHIP_LEAN = 3.5
+/** On foot, twice as far, and three times. */
+export const FOOT_LEAN = 1
 /** How far straight ahead is in full, as a share of the ring's own reach, in a ship and on foot. */
 export const SHIP_REACH = 1.84
-export const FOOT_REACH = 1.56
+export const FOOT_REACH = 1.5
 /** The way ahead follows a turn of more than this (its cosine: 20 degrees)... */
 export const TURN_MIN = Math.cos((20 * Math.PI) / 180)
 /** ...once it has lasted this long, ms. */

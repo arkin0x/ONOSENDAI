@@ -180,9 +180,32 @@ export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[]
   return items
 }
 
-/** Every loaded chunk's walls. */
-export function terrainWallItems(world: TerrainWorld): WallItem[] {
+/** Whether a chunk's walls are made and none of what they were read from has changed. */
+function wallsMade(world: TerrainWorld, slot: ChunkSlot): boolean {
+  const had = made.get(slot)
+  return !!had && had.version === slot.version && same(had.neighbours, neighbourStamp(world, slot, stampNow, heldNow))
+}
+
+/**
+ * Every loaded chunk's walls. A chunk's are 64 cubes looked at, some milliseconds, so where `now` says a chunk can wait
+ * (the field reaches further ahead than anyone can step), those not made yet are made one a call, the one `now` ranks
+ * lowest, and one it ranks Infinity not at all. `owed` is told when any is left out, and whether one is to be made at the
+ * next call. Until its turn a chunk is as one not loaded.
+ */
+export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) => number | null, owed?: (more: boolean) => void): WallItem[] {
   const out: WallItem[] = []
-  for (const slot of world.slots) if (slot.blocks) out.push(...chunkWallItems(world, slot))
+  let next: ChunkSlot | null = null, first = Infinity, turns = 0
+  const waits = new Set<ChunkSlot>()
+  if (now) for (const slot of world.slots) {
+    if (!slot.blocks) continue
+    const rank = now(slot)
+    if (rank === null || wallsMade(world, slot)) continue
+    waits.add(slot)
+    if (rank < Infinity) turns++
+    if (rank < first) { first = rank; next = slot }
+  }
+  if (next) waits.delete(next)
+  if (waits.size) owed?.(turns > 1)
+  for (const slot of world.slots) if (slot.blocks && !waits.has(slot)) out.push(...chunkWallItems(world, slot))
   return out
 }

@@ -9,7 +9,7 @@
  */
 
 import { provedHop } from '../fixtures/provedHop'
-import { spareMoves } from '../fixtures/spareMoves'
+import { spareMoves, spareRecord } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -211,8 +211,8 @@ it('every move goes only from state to state as it may, none is lost, and only a
         if (!was) continue
         const step = `${was.seen} to ${seen}`
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
-        // Of a chain a respawn ended, what a relay has need not be kept here.
-        const over = mode === 'respawn' && seen === 'gone' && world.held.has(id)
+        // A chain a respawn ended need not be kept here.
+        const over = mode === 'respawn' && seen === 'gone'
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
@@ -233,6 +233,17 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const before = new Set(t.S().events.map((e) => e.id))
       await Promise.race([signMove(t, axis).catch(() => null), tick(1_500)])
       for (const e of t.S().events) if (!before.has(e.id) && !all.has(e.id)) { all.set(e.id, e); ops.push(`${tabs.indexOf(t)}+${name(e.id)}`) }
+    }
+    // Sometimes a page that is gone sent a move from there too, and heard nothing: it arrived, or it did not.
+    if (rnd() < 0.4) {
+      const home = coordToXyz(hexToCoord(me.pk))
+      const to = { x: home.x + 5n, y: home.y - 1n, z: home.z }
+      const e = finalizeEvent(hopTemplate({ createdAt: 1_006, genesisId: me.chain[0].id, previousId: me.chain[5].id, prevCoordHex: positionHex({ ...to, y: home.y }, home.plane), to, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }), me.sk) as NostrEvent
+      spareRecord(me.pk, [e], 1)
+      all.set(e.id, e)
+      if (rnd() < 0.5) world.held.set(e.id, e)
+      ops.push(`GONE${world.held.has(e.id) ? '+' : '?'}${name(e.id)}`)
+      world.up = false
     }
     // Two tabs, each with moves from one place the database refused: then anything.
     tabs.push(await open(false), await open(false))

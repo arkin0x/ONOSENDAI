@@ -60,8 +60,9 @@ let writes = 0
  */
 const seen = new Map<string, Map<string, string[]>>()
 
-/** Moves this page handed to a relay, and moves it read from the old key, whose build did not say. */
-const handed = new Set<string>()
+/** Moves this page handed to a relay, and whether one has them since; those whose notes are looked after; and moves it read from the old key, whose build did not say. */
+const handed = new Map<string, boolean>()
+const noted = new Set<string>()
 /** The notes of moves this page handed over and the rows say a relay has, oldest first: the last NOTES_KEPT stay. */
 const oldNotes: string[] = []
 const NOTES_KEPT = 50
@@ -195,7 +196,7 @@ export function keepSpare(pubkey: string, moves: readonly NostrEvent[], inHand: 
     confirmMoves(pubkey, moves.filter((e) => kept.has(e.id) && onRelay(e.id)))
     const add = moves.filter((e) => !kept.has(e.id))
     if (add.length === 0) return true
-    const says = (e: NostrEvent): Sent => (onRelay(e.id) ? CONFIRMED : handed.has(e.id) ? SENT : fromOld.has(e.id) ? UNKNOWN : UNSENT)
+    const says = (e: NostrEvent): Sent => (onRelay(e.id) || handed.get(e.id) === true ? CONFIRMED : handed.has(e.id) ? SENT : fromOld.has(e.id) ? UNKNOWN : UNSENT)
     // Of a whole chain, a record for each thing said: one says the same of all its moves.
     const lists = add.length > ONE_EACH ? [CONFIRMED, SENT, UNKNOWN, UNSENT].map((s) => add.filter((e) => says(e) === s)).filter((l) => l.length > 0) : add.map((e) => [e])
     if (!put(pubkey, lists, mine, says)) {
@@ -311,6 +312,7 @@ export function confirmMoves(pubkey: string, events: readonly NostrEvent[]): voi
   const some = events.length <= ONE_EACH ? events : (() => { const here = look(pubkey); const ids = new Set([...here.aside.keys(), ...here.sent.keys(), ...here.records.flatMap((r) => r.events.map((e) => e.id))]); return events.filter((e) => ids.has(e.id)) })()
   const now = new Set(events.map((e) => e.id))
   for (const e of some) {
+    if (handed.has(e.id)) handed.set(e.id, true)
     try {
       for (const key of recordsWith(pubkey, e.id)) {
         const text = localStorage.getItem(key)
@@ -348,7 +350,8 @@ export function handedRival(pubkey: string, event: NostrEvent): string | null {
  * `inRows`: the rows hold it, so no record does.
  */
 export function noteHanded(pubkey: string, event: NostrEvent, inRows: boolean): void {
-  handed.add(event.id)
+  handed.set(event.id, handed.get(event.id) ?? false)
+  noted.add(event.id)
   heard.delete(event.id)
   try {
     let noted = false
@@ -367,8 +370,8 @@ export function noteHanded(pubkey: string, event: NostrEvent, inRows: boolean): 
 
 /** The rows say a relay has these: their notes go in time. Only what this page noted is looked at. */
 export function answered(pubkey: string, ids: Iterable<string>): void {
-  if (handed.size === 0) return
-  for (const id of ids) if (handed.delete(id)) oldNotes.push(sentKey(pubkey, id))
+  if (noted.size === 0) return
+  for (const id of ids) if (noted.delete(id)) oldNotes.push(sentKey(pubkey, id))
   for (const key of oldNotes.splice(0, Math.max(0, oldNotes.length - NOTES_KEPT))) try { localStorage.removeItem(key) } catch { /* no storage */ }
 }
 
@@ -393,7 +396,7 @@ export function moveStates(pubkey: string, ackedInRows: (id: string) => boolean)
   for (const r of here.records) for (const e of r.events) { const had = said.get(e.id); if (had === undefined || rank(r.sent) > rank(had)) said.set(e.id, r.sent) }
   return (id) => {
     const s = said.get(id)
-    if (ackedInRows(id) || confirmed.has(id) || heard.get(id) === true) return 'confirmed'
+    if (ackedInRows(id) || confirmed.has(id) || handed.get(id) === true || heard.get(id) === true) return 'confirmed'
     if (aside.has(id)) return 'aside'
     const lacking = heard.get(id) === false
     if (here.sent.has(id) || handed.has(id) || s === SENT) return lacking ? 'refused' : 'handed'

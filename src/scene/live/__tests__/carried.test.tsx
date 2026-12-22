@@ -87,6 +87,10 @@ describe('a ship by a name nobody here knows', () => {
     r!.state().scene.traverse((o) => { if ((o as Mesh).isMesh && o.renderOrder >= 3) long = Math.max(long, o.scale.z) })
     expect(long).toBeGreaterThan(0)
     expect(long).toBeLessThan(12)
+    // The Skiff's own fire is one mesh the shader shortens: its length is a share, never past 1, whatever the step.
+    let fires = 0
+    r!.state().scene.traverse((o) => { const u = ((o as Mesh).material as { uniforms?: Record<string, { value: number }> } | undefined)?.uniforms; if (u?.uLen) { fires++; expect(u.uLen.value).toBeLessThanOrEqual(1); expect(u.uBurn.value).toBeLessThanOrEqual(1); expect(u.uPower.value).toBeLessThanOrEqual(1) } })
+    expect(fires).toBe(1)
   })
 })
 

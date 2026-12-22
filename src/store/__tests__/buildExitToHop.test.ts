@@ -51,6 +51,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import { newShard, type ShardModel } from 'sno-core/shards'
+import { following } from '../followView'
 import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
 import { BUILD_FOCUS_LABEL, useBuilder } from '../useBuilder'
 import { useSecrets } from '../useSecrets'
@@ -284,8 +285,8 @@ describe('what leaving BUILD does not change', () => {
 
   it('?mode=view on arrival still opens VIEW, and region mode still starts from it', () => {
     expect(applyArrivalMode('view')).toBe(true)
-    expect(currentPadMode()).toBe('view')
-    S().clearFocus()
+    // Behind you (owner, 2026-12-21), which stands on MAIN.
+    expect(following()).toBe(true)
     expect(applyArrivalMode('region')).toBe(true)
     expect(useRegion.getState().active).toBe(true)
     expect(currentPadMode()).toBe('view')

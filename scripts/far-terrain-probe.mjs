@@ -123,6 +123,22 @@ try {
   await page.evaluate(async () => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.pitch = -0.12; ti.yaw = 0.6 })
   await page.waitForTimeout(4000)
   await page.screenshot({ path: `${OUT}/${LABEL}-level.png` })
+  // A flight: 12 chunks along +X, one chunk a step, and what each crossing wrote (only what changed, unless it packs).
+  const flight = []
+  for (let i = 0; i < 12; i++) {
+    await page.evaluate(async () => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      const p = { ...cs.getState().position }
+      p.x += 32n
+      cs.setState({ position: p, cursor: { ...p }, anchor: { ...p } })
+    })
+    await page.waitForTimeout(2500)
+    const f = await stats()
+    flight.push(`${f.written}/${f.quads} in ${f.buildMs.toFixed(1)} ms`)
+  }
+  const end = await stats()
+  console.log(`${LABEL}: a flight of 12 chunks, rectangles written of those drawn at the last pick after each crossing: ${flight.join(', ')}; ${end.whole} of ${end.picks} picks wrote everything afresh; draws ${end.draws}, boxes ${end.boxes}`)
+  await page.screenshot({ path: `${OUT}/${LABEL}-after-flight.png` })
   console.log(`${LABEL}: events answered at the socket (none reached a relay): ${sent}`)
 } finally {
   await browser.close()

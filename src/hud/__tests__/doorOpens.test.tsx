@@ -47,6 +47,7 @@ import type { Position } from '../../lib/space'
 import { mount, settled } from '../../test/elementRoot'
 import { doorSecretOnlySaid, resetDoorSecrets } from '../../store/rooms'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { openedByHand, resetOpenedChests } from '../../store/useOpenedChests'
 import { useShards } from '../../store/useShards'
@@ -76,6 +77,7 @@ async function door(text = 'behind it'): Promise<{ lock: ReturnType<typeof forge
 }
 
 beforeEach(() => {
+  standAt(AT, 1)
   relay.answer = null
   relay.asked = 0
   relay.events = []

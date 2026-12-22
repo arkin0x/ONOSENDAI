@@ -17,7 +17,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { DETENT_PX, ThrottleDrag, type ThrottleAsk } from '../lib/ships/throttleDrag'
-import { allStop, holdBurn, holdReverse, pushSide, setThrottle, useShip } from '../store/useShip'
+import { allStop, holdBurn, holdReverse, pushSide, setThrottle, shipThumb, useShip } from '../store/useShip'
 import { noCallout } from '../hooks/useRepeatable'
 
 const W = 122
@@ -43,6 +43,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     const g = drag.current
     if (!g || (id !== null && g.id !== id)) return
     drag.current = null
+    shipThumb.on = false
     const stay = g.d.end(g.last)
     holdBurn(false)
     holdReverse(false)
@@ -78,6 +79,7 @@ export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: bo
     if (drag.current || e.pointerType === 'mouse') return
     e.preventDefault(); e.stopPropagation()
     try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* the window hears the lift */ }
+    shipThumb.on = true
     const d = new ThrottleDrag(useShip.getState().step, n - 1, performance.now())
     drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, d, last: { step: useShip.getState().step, burn: false, reverse: false, side: 0 } }
   }

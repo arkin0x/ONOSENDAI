@@ -6,11 +6,11 @@
  * one function, read each frame, and never re-renders for a frame's sake.
  */
 
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { AdditiveBlending, Box3, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import type { ShipState } from '../../lib/live/message'
 import { useBodyFrame } from './BodyGuard'
-import { bodyKind, shipBodyOf } from './shipBodies'
+import { bodyKind, shareOf, shipBodyOf, type ShipBodyLook, type ShipFlightNow } from './shipBodies'
 
 export interface ShipNow { ship: ShipState | null; size: number; opacity: number }
 
@@ -45,7 +45,50 @@ function hullOf(kind: string): { geometry: BufferGeometry; scale: number; low: n
   return made
 }
 
+/** A ship that brings its own materials and fire (shipBodies.ts `build`): drawn `width` wide, standing on its lowest point. */
+function BuiltBody({ look, read }: { look: ShipBodyLook; read: () => ShipNow }): JSX.Element {
+  const group = useRef<Group>(null)
+  const flight = useRef<ShipFlightNow>({ on: false, power: 0, burn: 0 })
+  const built = useMemo(() => {
+    const b = look.build!(() => flight.current)
+    const box = new Box3().setFromObject(b.object)
+    const scale = look.width / Math.max(1e-6, box.max.x - box.min.x)
+    b.object.scale.setScalar(scale)
+    b.object.position.set(0, -box.min.y * scale, 0)
+    return b
+  }, [look])
+  useEffect(() => () => built.dispose(), [built])
+  useLayoutEffect(() => { if (group.current) group.current.visible = false }, [])
+  const top = useMemo(() => Math.max(1e-6, ...(look.steps ?? [1])), [look])
+  useBodyFrame(() => {
+    const g = group.current
+    if (!g) return
+    const now = read()
+    // Every number here may have come out of a message: held to a share before it reaches a matrix or a shader.
+    const size = shareOf(now.size), opacity = shareOf(now.opacity)
+    g.visible = size > 0.01 && opacity > 0.01
+    if (!g.visible) return
+    g.scale.setScalar(size)
+    built.fade(opacity)
+    // What its fire answers: somebody aboard, the throttle step as a share of the fastest, the afterburner. Eased by
+    // the fire itself. A step this ship does not have (the wire allows any number to 255) is its fastest.
+    const f = flight.current, ship = now.ship
+    const n = ship && typeof ship[1] === 'number' && ship[1] > 0 ? Math.floor(ship[1]) : 0
+    const step = look.steps ? (n < look.steps.length ? look.steps[n] : top) : 0
+    f.on = ship !== null
+    f.power = ship ? shareOf(step / top) : 0
+    f.burn = ship ? shareOf(ship[2] / 100) : 0
+  })
+  return <group ref={group}><primitive object={built.object} /></group>
+}
+
 export function ShipBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {
+  const look = shipBodyOf(bodyKind(name))
+  return look.build ? <BuiltBody look={look} read={read} /> : <PlainBody kind={name} read={read} />
+}
+
+/** A ship drawn from its body's triangles with the plain fire: for a body with no build of its own. */
+function PlainBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {
   const group = useRef<Group>(null)
   const fire = useRef<Mesh>(null)
   const core = useRef<Mesh>(null)

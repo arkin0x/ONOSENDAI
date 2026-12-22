@@ -4,7 +4,8 @@
  * structure can be seen (arkinox, 2026-11-08).
  *
  * Only while the Builder is on (useBuilder `active`, BUILD and DEPLOY alike),
- * never in WALK or the ordinary view. Which shards block is lib/occluders.ts:
+ * never in WALK's first person or the ordinary view (VIEW behind you counts:
+ * what stands between the camera and you, store/followView.ts). Which shards block is lib/occluders.ts:
  * rays from the camera to the cursor's cell, its centre and its corners,
  * against the shards' own faces, within PICK_BUDGET_MS. Asked at most every RECOMPUTE_MS, and only
  * when the camera, the cursor, the zoom, the view or the set of shards has
@@ -53,6 +54,7 @@ import { avatarInBuild, buildPlane, cubeAt, type AvatarSource, type BuildCursorS
 import { cellPoints, fadeToward, nineVectors, pickWithin, settleDimmed, type OccluderTarget } from '../lib/occluders'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { useBuilder } from '../store/useBuilder'
+import { useFollowView } from '../store/followView'
 import { occluderTargets, occludersMoved, occluderVersion, registerOccluder, setDimmed, useBuildDim } from '../store/useBuildDim'
 
 /** The share of its own opacity a blocking shard is drawn at. */
@@ -88,7 +90,7 @@ export function dimsOccluders(builderActive: boolean, walking: boolean): boolean
  */
 export function tapsPassThrough(key: string | undefined): boolean {
   if (key === undefined || !useBuildDim.getState().dimmed.has(key)) return false
-  return dimsOccluders(useBuilder.getState().active, useCyberspace.getState().walking)
+  return dimsOccluders(useBuilder.getState().active, useCyberspace.getState().walking) || useFollowView.getState().outside
 }
 
 /** The key your own avatar registers under (Avatar, useAvatarOccluder). */
@@ -252,7 +254,9 @@ const points = nineVectors()
 export function BuildOccluders({ axes }: { axes: ViewAxes }): JSX.Element | null {
   const active = useBuilder((s) => s.active)
   const walking = useCyberspace((s) => s.walking)
-  const on = dimsOccluders(active, walking)
+  // VIEW behind you too (store/followView.ts): a shard you walk through, which the camera does not stop at, never hides you.
+  const behind = useFollowView((s) => s.outside)
+  const on = dimsOccluders(active, walking) || behind
   const frame = useRef<Group>(null)
   const seen = useRef(new Map<string, number>())
   const last = useRef({ cursor: null as unknown, anchor: null as unknown, scaleExp: NaN, axes: null as unknown, version: -1, targets: [] as OccluderTarget[], next: 0, blocking: new Set<string>() as ReadonlySet<string>, computed: -Infinity, dirtyAt: -1, frames: 0, recheck: Infinity })

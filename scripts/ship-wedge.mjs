@@ -15,6 +15,10 @@
  * square with the LOOK ball, then JUMP, DOWN, the side push, back thrust or a notch of throttle, whichever way is open,
  * by a finger on each control, until the ship is under open sky; then its slot tapped where it had been stuck.
  *
+ * AT='x,y,z,fx,fy,fz;...' (the last five digits of a cell, and where in it) starts from those cells: the rock 28 cells
+ * round each is read from the real ground, set up round the ship, and flown out of the same way, each control held until
+ * the ship stops, as a person holds it.
+ *
  *   node scripts/ship-wedge.mjs http://localhost:5400/ <out dir>     SHIP=skiff|sailfin  PLACE=1  SPOTS=3
  */
 import { chromium } from 'playwright'
@@ -79,7 +83,7 @@ const copy = (page) => page.evaluate(async (R) => {
   return { ids, frac: { ...st.frac }, walls: D.filter(([, a, b, c]) => !open(a, b, c)).map((d) => d[0]), openWays: D.filter(([, a, b, c]) => open(a, b, c)).map((d) => d[0]), inRock: !open(0, 0, 0), wayOut: out ? path.join(' ') : null }
 }, R)
 /** That rock round the ship again, wherever it is now, and nothing else, the ship standing in its cell as it stood. */
-const again = (page, spot) => page.evaluate(async ([R, spot]) => {
+const again = (page, spot, r = R) => page.evaluate(async ([R, spot]) => {
   const t = await import('/src/store/useTerrain.ts'), { fluidState } = await import('/src/store/walkFluid.ts'), sh = await import('/src/store/useShip.ts')
   sh.allStop(); for (const slot of t.terrainSession.world.slots) t.terrainSession.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768))
   t.terrainSession.version++; await new Promise((r) => setTimeout(r, 1500))
@@ -87,7 +91,7 @@ const again = (page, spot) => page.evaluate(async ([R, spot]) => {
   let i = 0; for (let x = -R; x <= R; x++) for (let y = -R; y <= R; y++) for (let z = -R; z <= R; z++) { const b = spot.ids[i++]; if (b === 0) continue; if (s.world.setCs(h[0] + x, h[1] + y, h[2] + z, b)) n++; else missed++ }
   s.version++; st.frac = { ...spot.frac }; st.glide = { x: 0, y: 0, z: 0 }; st.v = { x: 0, y: 0, z: 0 }; st.held.clear(); st.open.clear()
   return { n, missed }
-}, [R, spot])
+}, [r, spot])
 
 const { ctx, page } = await open(PLACE)
 const cdp = await ctx.newCDPSession(page)
@@ -120,6 +124,28 @@ const lead = (page) => page.evaluate(async () => {
   let n = 0; while (n < way.length && way[n] === way[0]) n++
   return { way: way.join(' '), length: way.length, dir: way[0] ?? null, n, walls }
 })
+const FAR = 28
+/** The rock FAR cells round a cell of the real ground, named by its last five digits, read from here. */
+const read = (page, c) => page.evaluate(async ([R, c]) => {
+  const t = await import('/src/store/useTerrain.ts'), { cellReaders } = await import('/src/scene/TerrainLayer.tsx'), s = t.terrainSession, now = t.headNow(), { blockAt, solid } = cellReaders(s)
+  const near = (v, l) => { const M = 100000n, b = BigInt(v) - (BigInt(v) % M) + BigInt(l); return [b - M, b, b + M].reduce((p, q) => { const d = (k) => (k > BigInt(v) ? k - BigInt(v) : BigInt(v) - k); return d(q) < d(p) ? q : p }) }
+  const h = t.offsetOf(s, { ...now, x: near(now.x, c[0]), y: near(now.y, c[1]), z: near(now.z, c[2]) }), ids = []
+  for (let x = -R; x <= R; x++) for (let y = -R; y <= R; y++) for (let z = -R; z <= R; z++) { const b = blockAt(h[0] + x, h[1] + y, h[2] + z); ids.push(solid(h[0] + x, h[1] + y, h[2] + z) ? (b > 0 ? b : 1) : 0) }
+  return { ids, frac: { x: c[3], y: c[4], z: c[5] }, away: h.map((v, i) => v - t.offsetOf(s, now)[i]) }
+}, [FAR, c])
+/**
+ * The way out by holds: each one goes on till the rock stops it, from the cell `at` in the rock read. Found: open sky
+ * passed on the way (nothing over it nor beside that for 14 cells, all of it inside the rock that was read).
+ */
+function holds(spot, at) {
+  const W = 2 * FAR + 1, ins = (...p) => Math.max(...p.map(Math.abs)) <= FAR, shut = (x, y, z) => !ins(x, y, z) || spot.ids[((x + FAR) * W + y + FAR) * W + z + FAR] !== 0
+  const sky = (x, y, z) => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let k = 0; k <= 14; k++) if (shut(x + a, y + k, z + b)) return false; return true }
+  const D = [['+y', 0, 1, 0], ['+x', 1, 0, 0], ['-x', -1, 0, 0], ['+z', 0, 0, 1], ['-z', 0, 0, -1], ['-y', 0, -1, 0]], walls = D.filter(([, a, b, c]) => shut(at[0] + a, at[1] + b, at[2] + c)).map((d) => d[0])
+  if (sky(...at)) return { way: [], walls }
+  const seen = new Map([[at.join(), null]]), q = [at], back = (k, last) => { const w = [last]; for (; seen.get(k); k = seen.get(k)[0]) w.unshift(seen.get(k)[1]); return w }
+  for (let i = 0; i < q.length; i++) for (const [n, a, b, c] of D) { let p = q[i], g = 0; while (!shut(p[0] + a, p[1] + b, p[2] + c)) { p = [p[0] + a, p[1] + b, p[2] + c]; g++; if (sky(...p)) return { way: back(q[i].join(), [n, g]), walls } } if (g && !seen.has(p.join())) { seen.set(p.join(), [q[i].join(), [n, g]]); q.push(p) } }
+  return { way: null, walls }
+}
 /** The nose levelled and square to the ground's grid by drags on the LOOK ball. */
 async function square() {
   const angles = (l) => ({ yaw: Math.atan2(l[0], l[2]), pitch: Math.asin(Math.max(-1, Math.min(1, l[1]))) })
@@ -142,10 +168,31 @@ async function holdFor(sel, text, d, i, dir, cells) {
   const at = await middle(sel, text); if (!at) { bad++; console.log(`FAIL no control ${sel} ${text ?? ''}`); return 0 }
   const a = await where(page), far = async () => { const b = await where(page); return dir * (Number(BigInt(b.at[i]) - BigInt(a.at[i])) + b.frac[i] - a.frac[i]) }
   await touch('touchStart', [at]); if (d) for (let k = 1; k <= 3; k++) await touch('touchMove', [[at[0] + (d[0] * k) / 3, at[1] + (d[1] * k) / 3]])
-  const t0 = Date.now(); let g = 0; while (Date.now() - t0 < 9000) { await page.waitForTimeout(150); g = await far(); if (g >= cells) break }
+  const t0 = Date.now(); let g = 0, top = 0, since = t0; while (Date.now() - t0 < 9000) { await page.waitForTimeout(150); g = await far(); if (g >= cells) break; if (g > top + 0.05) { top = g; since = Date.now() } else if (Date.now() - since > 4000) break }
   // A notch of throttle is taken off by the same finger before it lifts.
   if (d) for (let k = 2; k >= 0; k--) await touch('touchMove', [[at[0] + (d[0] * k) / 3, at[1] + (d[1] * k) / 3]])
   await page.waitForTimeout(120); await touch('touchEnd', []); await page.waitForTimeout(700); return g
+}
+/** The control that pushes along axis `i` toward `dir` with the nose level and square. */
+async function control(i, dir) {
+  const { look: f, right } = await where(page)
+  return i === 1 ? (dir > 0 ? ['JUMP', 'button', 'JUMP', null] : ['DOWN', 'button', 'DOWN', null])
+    : Math.abs(f[i]) > 0.7 ? (f[i] * dir > 0 ? ['a notch of throttle', '.ship-throttle', null, [0, -32]] : ['back thrust', '.ship-throttle', null, [0, 60]])
+      : [right[i] * dir > 0 ? 'side push right' : 'side push left', '.ship-throttle', null, [right[i] * dir > 0 ? 60 : -60, 0]]
+}
+/** Out to open sky from the middle of the rock read, by holds. */
+async function holdOut(spot, start) {
+  if (!(await square())) console.log('    (the nose would not come square)')
+  const o = await where(page); console.log(`    nose level and square: moved ${JSON.stringify(way(start, o))} meanwhile`)
+  for (let leg = 1; leg <= 25; leg++) {
+    const at = [0, 1, 2].map((i) => Number(BigInt((leg === 1 ? o : start.now).at[i]) - BigInt(start.at[i]))), l = holds(spot, at)
+    if (l.way === null) { console.log(`    no way out by holds from ${at}, walls ${l.walls.join(' ')}`); return false }
+    if (!l.way.length) { console.log(`    under open sky after ${leg - 1} holds`); return true }
+    const [n, g] = l.way[0], i = 'xyz'.indexOf(n[1]), dir = n[0] === '+' ? 1 : -1, how = await control(i, dir)
+    const went = await holdFor(how[1], how[2], how[3], i, dir, l.way.length === 1 ? g : g + 0.15); start.now = await where(page)
+    console.log(`    hold ${leg}: ${how[0]}, ${n} ${g} cells: went ${went.toFixed(1)}; walls had been ${l.walls.join(' ') || 'none'}, ${l.way.length} holds were left`)
+  }
+  return false
 }
 /** Out to open sky by hand. */
 async function flyOut() {
@@ -196,6 +243,20 @@ try {
   if ((await where(page)).seated !== SHIP) throw new Error('not seated by a tap on its slot')
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000)
   const spots = []
+  if (process.env.AT) {
+    const places = []; for (const c of process.env.AT.split(';')) { const v = c.split(',').map(Number); places.push({ v, spot: await read(page, v) }) }
+    for (const [k, { v, spot }] of places.entries()) {
+      const put = await again(page, spot, FAR), start = await where(page), l = holds(spot, [0, 0, 0])
+      console.log(`\nPLACE ${k + 1}: ${v}, ${JSON.stringify(spot.away)} from where it was read, ${put.n} cells of rock${put.missed ? `, ${put.missed} NOT SET` : ''}, walls ${l.walls.join(' ')}, way out by holds ${l.way ? l.way.map(([n, g]) => `${n} ${g}`).join(', ') : 'NONE'}`)
+      await face(page, [0.1, 1, 0.1]); await page.waitForTimeout(1500); await shot(page, `at-${k + 1}`)
+      await tapSlot(); const foot = await where(page); await tapSlot(); const back = await where(page), left = !foot.seated && !!back.seated; if (!left) bad++
+      console.log(`${left ? 'ok  ' : 'FAIL'} its slot tapped there: out ${!foot.seated}, in again ${!!back.seated}, moved ${JSON.stringify(way(start, back))}`)
+      const ok = await holdOut(spot, start); if (!ok) bad++
+      console.log(`${ok ? 'ok  ' : 'FAIL'} flown out by hand: ${JSON.stringify(way(start, await where(page)))} cells from where it was stuck`); await shot(page, `at-${k + 1}-end`)
+      if (!(await where(page)).seated) throw new Error('no longer in the ship')
+    }
+    throw new Error('done')
+  }
   if (process.env.FLYOUT === '1') {
     let n = 0
     for (const v of [[0.8, -0.5, -0.3], [-0.2, -1, -0.2], [-0.8, -0.4, 0.4], [0.56, -0.55, 0.83]]) {

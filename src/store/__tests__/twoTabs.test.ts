@@ -106,9 +106,9 @@ async function tab(disk: Disk, stored = true) {
     sync.resetInventorySync()
   }
   open.push(close)
-  const w = s.world, quarry = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry')
+  const w = s.world, quarry = await import('../useQuarry'), smash = await import('../../lib/blueprint/smashRun'), { makeDrop } = await import('../../lib/terrain/quarry')
   return {
-    T, w, quarry, makeDrop, session: s, key, terrain, close,
+    T, w, quarry, smash, makeDrop, session: s, key, terrain, close,
     held: (id: number): number => T().inventory.counts[id] ?? 0,
     at: (c: Cell): number => w.blockCs(...c),
     send: () => share.flush('test'),
@@ -313,6 +313,36 @@ it('more changes than one log holds, from both tabs in turn', async () => {
   expect(t.held(197)).toBe(0)
 }, 180_000)
 
+it('both tabs strike one build', async () => {
+  const disk = newDisk(), one = await tab(disk)
+  const { QUARRY_CHARGE_RECIPE: R } = await import('../../lib/blueprint/recipes'), { cellIndex } = await import('../../lib/blueprint/format')
+  const O: Cell = [16, 18, 20], room: Cell[] = [], cells: Cell[] = []
+  for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
+  expect(one.T().clear(room)).toBeNull()
+  for (let x = 0; x < R.size[0]; x++) for (let y = 0; y < R.size[1]; y++) for (let z = 0; z < R.size[2]; z++) {
+    const id = R.cells[cellIndex(R.size, x, y, z)], c: Cell = [O[0] + x, O[1] + y, O[2] + z]
+    if (!id) continue
+    one.T().carry(id, 1)
+    expect(one.place(c, id), `${one.T().message}`).toBe(true)
+    cells.push(c)
+  }
+  await one.settle()
+  const other = await tab(disk)
+  for (const c of cells) expect(other.at(c)).toBe(one.at(c))
+  const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
+  const kept = async (): Promise<number> => { const d = await openBlueprintDb(); try { return (await readToys(d, one.session.owner)).length } finally { d.close() } }
+  const go = await slowStorage(disk)
+  const struck = [one.smash.strike(cells[0], false), other.smash.strike(cells[0], false)]
+  await go()
+  await new Promise((r) => setTimeout(r, 400))
+  expect(await kept()).toBe(1)
+  await Promise.all(struck)
+  await new Promise((r) => setTimeout(r, 200))
+  expect(await kept()).toBe(1)
+  const t = await reload(disk)
+  expect(cells.map((c) => t.at(c))).toEqual(cells.map(() => 0))
+}, 120_000)
+
 describe('one tab, whatever its storage does', () => {
   /** Writes that fail as on a full disk: the next `n` of these stores. Returns what ends it. */
   function full(stores: readonly string[], n = Infinity): () => void {
@@ -350,8 +380,6 @@ describe('one tab, whatever its storage does', () => {
     t.T().carry(64, 2)
     expect(t.place(D, 64)).toBe(true)
     end()
-    // Working again: the next change takes with it what waited.
-    await new Promise((r) => setTimeout(r, 3100))
     expect(t.place(A, 64)).toBe(true)
     await t.settle()
     const again = await reload(disk)
@@ -374,6 +402,38 @@ describe('one tab, whatever its storage does', () => {
     expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
     const again = await reload(disk)
     expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[0, 0, 0], 0])
+  }, 120_000)
+
+  /** The page gone with nothing closed, and the app opened again. */
+  const gone = (disk: Disk): Promise<Tab> => { open.splice(0); return tab(disk) }
+  it.each([['once', 1, 0], ['once, and more follows', 1, 2], ['for a while', 40, 0], ['for a while, and more follows', 40, 2]] as const)('it fails %s, then the page is gone', async (_, n, more) => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops'], n)
+    expect(t.place(A, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 100))
+    for (const c of [B, C].slice(0, more)) expect(t.place(c, 64)).toBe(true)
+    setTimeout(end, 1200)
+    await t.settle()
+    await new Promise((r) => setTimeout(r, 1500))
+    const again = await gone(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[64, more ? 64 : 0, more ? 64 : 0], 2 - more])
+  }, 120_000)
+
+  it('it fails once, and a group is struck right after', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); expect([t.place(A, 64), t.place(B, 64)]).toEqual([true, true]); await t.settle()
+    full(['ops'], 1)
+    expect(t.place(D, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 60))
+    const cells: Cell[] = [A, B]
+    expect(t.T().clear(cells)).toBe(null)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    // Known to be this tab's by then: it is stored.
+    const again = await gone(disk)
+    expect([A, B, D].map((c) => again.at(c))).toEqual([0, 0, 64])
   }, 120_000)
 
   it('it is slow', async () => {

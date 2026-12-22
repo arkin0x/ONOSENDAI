@@ -666,14 +666,15 @@ export async function prepareChunk(key: string, schedule = true): Promise<void> 
 const HEX64 = /^[0-9a-f]{64}$/
 
 function loadCrew(s: Session): Promise<void> {
+  // With no database open yet nothing is read, and nothing is kept as read: asked again the next time.
+  if (!s.crewRead && !db()) return Promise.resolve()
   s.crewRead ??= readCrew(s)
   return s.crewRead
 }
 
 async function readCrew(s: Session): Promise<void> {
   const d = db()
-  // Not read yet (no database open yet): asked again next time, so a later change never overwrites what is kept.
-  if (!d) { s.crewRead = null; return }
+  if (!d) return
   try {
     const got = await request(d.transaction([META], 'readonly').objectStore(META).get(crewKey(s.owner))) as { value?: { list?: unknown; republish?: unknown } } | undefined
     const list = Array.isArray(got?.value?.list) ? (got!.value!.list as unknown[]).filter((p): p is string => typeof p === 'string' && HEX64.test(p)) : []

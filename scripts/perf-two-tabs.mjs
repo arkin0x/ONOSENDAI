@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path'
 import { getPublicKey, nip19 } from 'nostr-tools'
 const OUT = process.argv[3] ?? 'shots', ROUNDS = Number(process.env.ROUNDS ?? 3)
 mkdirSync(OUT, { recursive: true })
+const KINDS = (process.env.KINDS ?? 'v2,head').split(','), CPUS = (process.env.CPUS ?? '1,4').split(',').map(Number), ACTS = (process.env.ACTS ?? 'smash,barrage').split(',')
 const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
 const sk = new Uint8Array(32).fill(9), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
 const all = [], errors = []
@@ -38,7 +39,7 @@ for (const kind of ['v2', 'head']) {
   }
   await ctx.close()
 }
-for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['head', 'v2'] : ['v2', 'head']) for (const CPU of [1, 4]) {
+for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(process.env.FIRST ?? 0)) % 2 ? KINDS.toReversed() : KINDS) for (const CPU of CPUS) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
   await ctx.route((u) => !LOCAL.test(u.toString()) && !/^(data|blob):/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { if (LOCAL.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
@@ -48,6 +49,10 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
   await page.addInitScript(([pk, ns]) => {
     // Nothing is rasterised (there is no graphics chip here): a frame is the page's own work, all of it.
     for (const P of [WebGL2RenderingContext.prototype, WebGLRenderingContext.prototype]) for (const n of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'blitFramebuffer', 'clear']) if (P[n]) P[n] = function () {}
+    // When blocks were last written to the device, whichever way: the same clock for both versions.
+    window.__wrote = []
+    const open = IDBDatabase.prototype.transaction
+    IDBDatabase.prototype.transaction = function (names, mode, ...more) { const tx = open.call(this, names, mode, ...more), l = [names].flat(); if (mode === 'readwrite' && (l.includes('ops') || l.includes('layers'))) tx.addEventListener('complete', () => window.__wrote.push(performance.now())); return tx }
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
   }, [pk, ns])
   await page.goto(`http://127.0.0.1:${PORT[kind]}/`, { waitUntil: 'load' })
@@ -107,34 +112,40 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
       const { terrainInput } = await import('/src/terrain/terrainInput.ts')
       const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow())
       const count = () => { let n = 0; for (const slot of s.world.slots) if (slot.own) for (const v of slot.own) if (v) n++; return n }
-      const before = count()
+      useQuarry.setState({ drops: [] })
+      const before = count(), seen0 = window.__wrote.length
       const blocks = () => useQuarry.getState().drops.reduce((n, d) => n + (d.n ?? 1), 0)
       const long = [], frames = [], seen = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration) })
       seen.observe({ entryTypes: ['longtask'] })
       let last = performance.now(), on = true, floated = null, stored = null, launched = 0
       const t0 = last, waits = () => [...s.pending.values()].reduce((n, l) => n + l.length, 0)
-      const tick = (now) => { frames.push(now - last); last = now; if (floated === null && blocks() > 0) floated = Math.round(performance.now() - t0); if (stored === null && performance.now() - t0 > 60 && waits() === 0 && (act === 'smash')) stored = Math.round(performance.now() - t0); launched = Math.max(launched, sw.useSwarm.getState().launched); if (on) requestAnimationFrame(tick) }
+      const tick = (now) => { frames.push(now - last); last = now; if (floated === null && blocks() > 0) floated = Math.round(performance.now() - t0); launched = Math.max(launched, sw.useSwarm.getState().launched); if (on) requestAnimationFrame(tick) }
       await new Promise((r) => requestAnimationFrame((n) => { last = n; r() }))
       requestAnimationFrame(tick)
       let call = 0
       if (act === 'smash') { const a = performance.now(); void strike([hx, hy + 5, hz + 9], false); call = performance.now() - a }
-      else { terrainInput.pitch = -1.2; const T = t.useTerrain.getState; T().selectSlot(T().inventory.hotbar.indexOf(1002)); await new Promise((r) => setTimeout(r, 500)); sw.holdLaunch() }
+      else { terrainInput.pitch = -1.2; const T = t.useTerrain.getState; T().selectSlot(T().inventory.hotbar.indexOf(1002)); await new Promise((r) => setTimeout(r, 500)); sw.holdLaunch()
+        await new Promise((r) => setTimeout(r, 300))
+        const { terrainCursor } = await import('/src/lib/terrain/terrainCursor.ts').catch(() => ({}))
+        window.__said = { phase: sw.useSwarm.getState().phase, slot: T().inventory.slot, bar: T().inventory.hotbar, pod: T().inventory.pod, missiles: T().inventory.missiles, hand: t.podInHand(), look: terrainCursor?.look, eye: terrainCursor?.eye, hit: terrainCursor?.hit, at: [hx, hy, hz], floor: s.world.blockCs(hx, hy - 6, hz), here: s.world.blockCs(hx, hy, hz) } }
       const yaw = setInterval(() => { if (act !== 'smash') terrainInput.yaw += 0.12 }, 100)
       await new Promise((r) => setTimeout(r, act === 'smash' ? ms : ms - 3000))
       clearInterval(yaw)
       if (act !== 'smash') { sw.releaseLaunch(); await new Promise((r) => setTimeout(r, 3000)) }
       on = false; seen.disconnect()
+      const w = window.__wrote.slice(seen0).map((x) => Math.round(x - t0)); stored = w[w.length - 1] ?? null
       const f = frames.slice(1).sort((a, b) => a - b)
-      return { cleared: before - count(), floats: blocks(), launched, call: Math.round(call), floated, stored, left: waits(), frames: f.length, middle: Math.round(f[f.length >> 1]), p95: Math.round(f[Math.floor(f.length * 0.95)]), longest: Math.round(f[f.length - 1]), over50: f.filter((x) => x > 50).length, tasks: long.length, longestTask: Math.round(Math.max(0, ...long)), blocked: Math.round(long.reduce((a, b) => a + b, 0)) }
+      return { cleared: before - count(), floats: blocks(), launched, call: Math.round(call), floated, first: w[0] ?? null, stored, writes: w.length, left: waits(), frames: f.length, middle: Math.round(f[f.length >> 1]), p95: Math.round(f[Math.floor(f.length * 0.95)]), longest: Math.round(f[f.length - 1]), over50: f.filter((x) => x > 50).length, tasks: long.length, longestTask: Math.round(Math.max(0, ...long)), blocked: Math.round(long.reduce((a, b) => a + b, 0)) }
     }, [act, ms])
     got.script = Math.round(await script() - js0)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
     return got
   }
-  for (const act of ['smash', 'barrage']) {
+  for (const act of ACTS) {
     await seed(act === 'smash' ? 'build' : 'floor')
     if (act === 'barrage') await page.evaluate(async () => { const T = (await import('/src/store/useTerrain.ts')).useTerrain.getState; T().gainPod(); T().gainMissiles(400); if (!T().inventory.hotbar.includes(1002)) T().assignSlot(1002, 4) })
     const row = { act, kind, CPU, round, ...(await watch(act, act === 'smash' ? 12_000 : 16_000)) }
+    if (act === 'barrage' && !row.launched) { console.log(kind, 'no launch', JSON.stringify(await page.evaluate(() => window.__said))); await page.screenshot({ path: `${OUT}/no-launch.png` }) }
     all.push(row); console.log(JSON.stringify(row))
   }
   await ctx.close()
@@ -144,7 +155,7 @@ const mid = (l) => [...l].sort((a, b) => a - b)[l.length >> 1]
 const lines = []
 for (const act of ['smash', 'barrage']) for (const CPU of [1, 4]) for (const kind of ['v2', 'head']) {
   const r = all.filter((x) => x.act === act && x.CPU === CPU && x.kind === kind)
-  lines.push(`${act} at ${CPU}x ${kind}: ` + ['cleared', 'floats', 'launched', 'call', 'floated', 'stored', 'left', 'middle', 'p95', 'longest', 'over50', 'longestTask', 'blocked', 'script'].map((k) => `${k} ${mid(r.map((x) => x[k]))} (${r.map((x) => x[k]).join(' ')})`).join(', '))
+  lines.push(`${act} at ${CPU}x ${kind}: ` + ['cleared', 'floats', 'launched', 'call', 'floated', 'first', 'stored', 'writes', 'left', 'middle', 'p95', 'longest', 'over50', 'longestTask', 'blocked', 'script'].map((k) => `${k} ${mid(r.map((x) => x[k]))} (${r.map((x) => x[k]).join(' ')})`).join(', '))
 }
 console.log(lines.join('\n'))
 for (const p of servers) p.kill()

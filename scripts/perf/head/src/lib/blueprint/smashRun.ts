@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
@@ -234,15 +234,38 @@ export async function strike(target: readonly [number, number, number], bare: bo
     const lo = { x: o.x + BigInt(g.lo[0]), y: o.y + BigInt(g.lo[1]), z: o.z + BigInt(g.lo[2]) }
     try { ({ found, offline, unknown, more } = await compile(g.arrangement, depsFor(lo, g.size))) } catch { found = [] }
   }
-  await wait(struck + RESOLVE_AFTER_MS - performance.now())
-  // A prize only once it is known whose its blocks were.
+  // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
-  // The prizes are the identity's that struck: one switched away from while it compiled gets none, and the new one none
-  // of its (review of #952). Prizes are kept per identity, not per field, so a change of place alone keeps them (#960).
-  // Compiled into something, one this client cannot open included: nothing comes back.
-  if (held) { if (found.length || unknown || lost) forgetReturns(held); else { floats = true; floatReturns(s.owner, back, { ...at, plane: s.plane }, held) } }
-  if (lost) { useSmashFx.getState().resolve(id, 'miss'); return }
+  if (lost) {
+    if (held) forgetReturns(held)
+    await wait(struck + RESOLVE_AFTER_MS - performance.now())
+    useSmashFx.getState().resolve(id, 'miss')
+    useTerrain.getState().say(OTHER_TAB_LINE)
+    return
+  }
+  // A prize is stored the moment it is won, and never before its blocks' own change is stored: its row is on the device as soon as the compile answers, the striker's own,
+  // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
+  const owner = striker
+  const now = Math.floor(Date.now() / 1000)
+  const toys: ToyRow[] = found.map((f, i) => ({
+    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
+    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
+    record: f.record ?? undefined,
+    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
+    made: now,
+  }))
+  if (toys.length) useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined)
+  // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
+  // write, not after the effect, so the two are never both there after a reload.
+  const compiled = found.length > 0 || unknown > 0
+  if (held && compiled) forgetReturns(held)
+  await wait(struck + RESOLVE_AFTER_MS - performance.now())
+  if (held && !compiled) { if (lost) forgetReturns(held); else { floats = true; floatReturns(s.owner, back, { ...at, plane: s.plane }, held) } }
+  // The prizes are the identity's that struck (review of #952): switched away from while it compiled, the new identity
+  // gets none of them and sees none. The striker's own wait on the device for when they are back. Prizes are kept per
+  // identity, not per field, so a change of place alone keeps them (#960).
   if (useCyberspace.getState().identity.pubkey !== striker) {
+    useBlueprints.getState().addToys(toys, false)
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(SWITCHED_LINE)
     return
@@ -255,15 +278,6 @@ export async function strike(target: readonly [number, number, number], bare: bo
   }
   useSmashFx.getState().resolve(id, 'match')
   noteMining({ type: 'compile' }, s.owner)
-  const owner = striker
-  const now = Math.floor(Date.now() / 1000)
-  const toys: ToyRow[] = found.map((f, i) => ({
-    rowKey: `${owner}/${f.lookup}/${f.record?.id ?? f.maker}/${Date.now()}-${toyCount++}/${i}`,
-    owner, prize: f.prize, name: f.name, maker: f.maker, lookup: f.lookup,
-    record: f.record ?? undefined,
-    at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
-    made: now,
-  }))
   useBlueprints.getState().addToys(toys)
   for (const l of new Set(found.map((f) => f.lookup))) useBlueprints.getState().noteBuilt(l)
   // More matched than were opened (PRIZES_MAX, or more location-lock heights than are tried): said, never hidden.
@@ -276,6 +290,9 @@ export { OFFLINE_LINE, UNKNOWN_LINE } from './smash'
 export const SWITCHED_LINE = 'Smash stopped: identity changed.'
 /** When a waiting prize is not the identity's on screen, or its blocks have not loaded yet. */
 export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back to take it.'
+/** When another tab of this device had taken a block of what was struck first. */
+export const OTHER_TAB_LINE = 'Another tab changed this.'
+
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 

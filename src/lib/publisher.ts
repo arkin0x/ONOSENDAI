@@ -35,7 +35,7 @@ import { AUTH_STALLED } from './relayOutcome'
 import { unsentOf } from './unsent'
 import { confirmChainEvents } from './chains'
 import { noteChainHolders } from './chainHolders'
-import { chainLanded, goingOut, onReleased } from './chainStore'
+import { chainLanded, goingOut, onReleased, relayHas } from './chainStore'
 import { isAside } from './spareKey'
 import type { NostrEvent } from './events'
 import { chainFacts, gateAfter, maySend, useReleaseGate } from './release'
@@ -241,6 +241,7 @@ async function pump(): Promise<void> {
   // no longer in the chain is dropped by setPublishStatus itself.
   const now = useCyberspace.getState()
   if (result.ok) {
+    relayHas(next.pubkey, [next])
     // Published once any relay took it (arkinox's ruling of 2026-10-08,
     // option B). The canonical relay is where every other device looks, so
     // when it was not among them it is asked again in the background.

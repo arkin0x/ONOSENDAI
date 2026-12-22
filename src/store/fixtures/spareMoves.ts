@@ -18,7 +18,7 @@ export function spareMoves(pubkey: string): NostrEvent[] {
 }
 
 let made = 0
-/** A record as a page that is gone left it (lib/spareKey.ts): `sent` 1 when it was handed to a relay. */
-export function spareRecord(pubkey: string, moves: NostrEvent[], sent: 0 | 1 | 2 | 3): void {
+/** A record as a page that is gone left it (lib/spareKey.ts): `sent` 1 when it was handed to a relay, 4 when one has it. */
+export function spareRecord(pubkey: string, moves: NostrEvent[], sent: 0 | 1 | 2 | 3 | 4): void {
   localStorage.setItem(`onosendai:chain-unsaved:${pubkey}:gone.${++made}`, JSON.stringify({ sent, moves }))
 }

@@ -475,8 +475,21 @@ function goLive(tab: Tab): void {
   tab.S().publishNow()
 }
 const eventOf = (tab: Tab, id: string): NostrEvent => tab.S().events.find((e) => e.id === id)!
+/** Moves another device made, one after another from `prev`. */
+function fromElsewhere(prev: NostrEvent, n: number): NostrEvent[] {
+  const home = coordToXyz(hexToCoord(me.pk))
+  const out: NostrEvent[] = []
+  for (let i = 0; i < n; i++) {
+    const to = { x: home.x + 5n, y: home.y, z: home.z + BigInt(i + 1) }
+    prev = finalizeEvent(hopTemplate({ createdAt: Math.floor(Date.now() / 1000), genesisId: me.chain[0].id, previousId: prev.id, prevCoordHex: positionHex({ ...to, z: to.z - 1n }, home.plane), to, plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }), me.sk) as NostrEvent
+    out.push(prev)
+  }
+  return out
+}
+/** The moves marked as set aside, on this device. */
+const markedAside = (): string[] => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).filter((k) => k.startsWith(`onosendai:chain-unsaved:${me.pk}:aside.`)).map((k) => k.split('.').at(-1)!)
 /** `n` moves one after another from `prev`, each its own record, as a page that is gone left them. */
-function keptByAnother(prev: NostrEvent, n: number, state: 0 | 1 | 2 | 3): string[] {
+function keptByAnother(prev: NostrEvent, n: number, state: 0 | 1 | 2 | 3 | 4): string[] {
   const home = coordToXyz(hexToCoord(me.pk))
   const ids: string[] = []
   for (let i = 0; i < n; i++) {
@@ -538,7 +551,8 @@ describe('a move that was handed to a relay decides', () => {
     expect(sent).not.toContain(x)
   })
 
-  it('both handed over: shown as the fork it is, both kept, no move and nothing more sent', async () => {
+  /** `b` sent the first of two moves, and a page that is gone sent one from the same place: neither was answered. */
+  async function bothHandedOver(): Promise<{ b: Tab; x: string[]; y: string[]; room: () => void }> {
     // By a page that did not look, or in the same moment: no tab of this build does it knowing (below).
     const b = await openTab()
     const room = noRoomForMoves(me)
@@ -546,10 +560,49 @@ describe('a move that was handed to a relay decides', () => {
     await b.rows.chainRowsSettled()
     expect(b.rows.goingOut(eventOf(b, y[0]))).toBe(true)
     const x = keptByAnother(me.chain[5], 1, 1)
+    return { b, x, y, room }
+  }
+
+  it('both handed over with no OK: no fork is spoken of, nothing is signed or sent, and the relays are asked until one answers', async () => {
+    const { x, y, room } = await bothHandedOver()
+    room()
+    relays.answer = null
+    const c = await openTab()
+    goLive(c)
+    for (const load of [c, await openTab()]) {
+      expect(load.rows.askingRelays(me.pk)).toBe(true)
+      expect(load.S().actions()[0].fork).toBeUndefined()
+      expect(load.toast()?.label).toBe('CHAIN HELD')
+      expect(await signMove(load, 'x')).toBe(me.chain[5].id)
+    }
+    await tick(1_300)
+    expect(relays.asked).toBeGreaterThan(2)
+    expect(sent).toEqual([])
+    expect(spareIds()).toEqual(expect.arrayContaining([...x, ...y]))
+    // One of them arrived: that line goes on, though it is the shorter.
+    relays.answer = [spareMoves(me.pk).find((e) => e.id === x[0])!]
+    await vi.waitFor(() => expect(c.S().prevEventId).toBe(x[0]), { timeout: 6_000 })
+    expect(c.S().actions()[0].fork).toBeUndefined()
+    expect(sent).not.toContain(y[0])
+  }, 20_000)
+
+  it('both handed over and neither arrived: the longest', async () => {
+    const { x, y, room } = await bothHandedOver()
     room()
     const c = await openTab()
+    await vi.waitFor(() => expect(c.S().prevEventId).toBe(y[1]), SOON)
     await c.rows.chainRowsSettled()
-    expect(c.S().actions()[0].fork).toBeDefined()
+    expect(await rowIds()).toEqual([...base(), ...y])
+    await vi.waitFor(async () => expect(await asideIds(c)).toEqual(x), SOON)
+  })
+
+  it('a relay has both: shown as the fork it is, both kept, no move and nothing more sent', async () => {
+    const { b, x, y, room } = await bothHandedOver()
+    room()
+    relays.answer = [spareMoves(me.pk).find((e) => e.id === x[0])!, eventOf(b, y[0])]
+    const c = await openTab()
+    await vi.waitFor(() => expect(c.S().actions()[0].fork).toBeDefined(), SOON)
+    await c.rows.chainRowsSettled()
     expect(c.S().events.map((e) => e.id)).toEqual(expect.arrayContaining([x[0], y[0]]))
     expect(c.store.whyNoMove(c.S().actions())).not.toBeNull()
     goLive(c)
@@ -564,8 +617,104 @@ describe('a move that was handed to a relay decides', () => {
   })
 })
 
+describe('another device moved too, and the player keeps the version the relays have', () => {
+  const saved = (t: Tab): Promise<void> => t.rows.chainRowsSettled()
+
+  it('a move of this device that was handed over and never arrived is out of it, and the chain lives', async () => {
+    const a = await openTab()
+    saveAnAnswer(a)
+    const room = noRoomForMoves(me)
+    const m = await signMove(a, 'x')
+    await saved(a)
+    expect(a.rows.goingOut(eventOf(a, m))).toBe(true)
+    const [r] = fromElsewhere(me.chain[5], 1)
+    a.S().adoptChain([r])
+    expect(a.S().chainConflict?.kind).toBe('branch')
+    a.S().resolveBranchConflict('relay')
+    await saved(a)
+    room()
+    saveAnAnswer(a)
+    await saved(a)
+    const b = await openTab()
+    expect(b.S().actions()[0].fork).toBeUndefined()
+    expect(b.S().prevEventId).toBe(r.id)
+    expect(b.rows.askingRelays(me.pk)).toBe(false)
+    const next = await signMove(b, 'y')
+    await saved(b)
+    expect(await rowIds()).toEqual([...base(), r.id, next])
+    await vi.waitFor(async () => expect(await asideIds(b)).toContain(m), SOON)
+  })
+
+  it('and with no choice made, when another tab took the other device\'s move in: the relays are asked, never a fork', async () => {
+    const a = await openTab()
+    saveAnAnswer(a)
+    await saved(a)
+    const [m] = keptByAnother(me.chain[5], 1, 1)
+    const [r] = fromElsewhere(me.chain[5], 1)
+    a.S().adoptChain([r])
+    await saved(a)
+    expect(await rowIds()).toEqual([...base(), r.id])
+    relays.answer = null
+    const b = await openTab()
+    expect(b.rows.askingRelays(me.pk)).toBe(true)
+    expect(b.S().actions()[0].fork).toBeUndefined()
+    relays.answer = [r]
+    await vi.waitFor(() => expect(b.rows.askingRelays(me.pk)).toBe(false), { timeout: 6_000 })
+    expect(b.S().prevEventId).toBe(r.id)
+    await vi.waitFor(async () => expect(await asideIds(b)).toEqual([m]), SOON)
+  }, 15_000)
+
+  it('no move a relay has is ever set aside, and none after it is cut off by a mark left behind', async () => {
+    const a = await openTab()
+    saveAnAnswer(a)
+    await saved(a)
+    const b = await openTab()
+    let room = noRoomForMoves(me)
+    const x = [await signMove(b, 'x'), await signMove(b, 'x')]
+    await saved(b)
+    const [r] = fromElsewhere(me.chain[5], 1)
+    a.S().adoptChain([r])
+    await saved(a)
+    room()
+    const c = await openTab()
+    // The relays have it, and nothing of this device's own went out.
+    expect(c.S().prevEventId).toBe(r.id)
+    expect(markedAside()).not.toContain(r.id)
+    c.S().adoptChain([r])
+    if (c.S().chainConflict) c.S().resolveBranchConflict('relay')
+    await saved(c)
+    const d = await openTab()
+    const more = [await signMove(d, 'y'), await signMove(d, 'y')]
+    await saved(d)
+    room = noRoomForMoves(me)
+    more.push(await signMove(d, 'y'))
+    await saved(d)
+    room()
+    const f = await openTab()
+    await saved(f)
+    expect(f.S().events.map((e) => e.id)).toEqual([...base(), r.id, ...more])
+    expect(await rowIds()).toEqual([...base(), r.id, ...more])
+    expect((await asideIds(f)).sort()).toEqual([...x].sort())
+  })
+
+  it.each([['the relays bring it', false], ['the player keeps the version it is in', true]])('a mark goes at once when %s', async (_, choose) => {
+    const a = await openTab()
+    saveAnAnswer(a)
+    await saved(a)
+    const [r] = fromElsewhere(me.chain[5], 1)
+    localStorage.setItem(`onosendai:chain-unsaved:${me.pk}:aside.${r.id}`, '1')
+    if (choose) await signMove(a, 'x')
+    a.S().adoptChain([r])
+    if (choose) a.S().resolveBranchConflict('relay')
+    expect(markedAside()).not.toContain(r.id)
+    expect(a.S().prevEventId).toBe(r.id)
+    await saved(a)
+    expect(await rowIds()).toEqual([...base(), r.id])
+  })
+})
+
 describe('a respawn the database refused', () => {
-  const kept = (at: number, state: 0 | 1): NostrEvent => { const e = finalizeEvent(spawnTemplate(me.pk, at), me.sk) as NostrEvent; spareRecord(me.pk, [e], state); return e }
+  const kept = (at: number, state: 0 | 1 | 4): NostrEvent => { const e = finalizeEvent(spawnTemplate(me.pk, at), me.sk) as NostrEvent; spareRecord(me.pk, [e], state); return e }
 
   it('still ends the old chain at the next load, with nothing to say about it', async () => {
     const old = keptByAnother(me.chain[5], 1, 0)
@@ -586,10 +735,20 @@ describe('a respawn the database refused', () => {
     expect(c.toast()).toMatchObject({ label: '1 MOVE SET ASIDE' })
   })
 
-  it('and one that was sent does all the same, as it does for every reader', async () => {
-    const spawn = kept(1_004, 1)
+  it('and one a relay has does all the same, as it does for every reader', async () => {
+    const spawn = kept(1_004, 4)
     const c = await openTab()
     expect(c.S().genesisId).toBe(spawn.id)
+  })
+
+  it('and one handed over with no OK: the relays say', async () => {
+    const spawn = kept(1_004, 1)
+    relays.answer = null
+    const c = await openTab()
+    expect(c.rows.askingRelays(me.pk)).toBe(true)
+    expect(c.S().prevEventId).toBe(me.chain[5].id)
+    relays.answer = [spareMoves(me.pk).find((e) => e.id === spawn.id)!]
+    await vi.waitFor(() => expect(c.S().genesisId).toBe(spawn.id), { timeout: 6_000 })
   })
 })
 

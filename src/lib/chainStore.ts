@@ -39,7 +39,7 @@ import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 import { grownFrom } from './unsent'
-import { answered, asideLanded, asideOf, clearNotes, clearSafe, clearWritten, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
+import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -535,23 +535,44 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
   }
 }
 
+const wentTo = (s: ReturnType<ReturnType<typeof moveStates>>): boolean => s === 'handed' || s === 'refused'
+
+/** The word that no tab sends these or saves them as the chain, at once. Never on a move a relay has; on one that was handed to one, only when that was `decided`. */
+export function markAside(pubkey: string, events: readonly NostrEvent[], decided = false): void {
+  if (events.length === 0) return
+  const state = whatWentOut(pubkey)
+  setAsideInSpare(pubkey, events.filter((e) => state(e.id) !== 'confirmed' && (decided || !wentTo(state(e.id)))))
+}
+
 /**
  * Set a branch aside. Once it is, its actions come out of the spare key. A failure is said, and the branch's old copy
  * (if any) stands, in the spare key too, for a later load to set aside.
  */
-export async function setAsideRows(pubkey: string, branch: ChainSource): Promise<void> {
+export async function setAsideRows(pubkey: string, branch: ChainSource, decided = false): Promise<void> {
   // First the word that no tab sends them (isAside), for what is neither the chain in the rows nor on a relay. A move
   // that was handed to one is not to be decided about here: its record stays, and the next load has it (chooseLine).
+  // `decided`: it was, by chooseLine or by the player.
   const known = tracks.get(pubkey)?.committedIds
   const out = new Set(branch.published)
   const state = whatWentOut(pubkey)
-  const sent = new Set(branch.events.filter((e) => state(e.id) === 'sent').map((e) => e.id))
-  setAsideInSpare(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id) && !sent.has(e.id)))
+  const sent = new Set(decided ? [] : branch.events.filter((e) => wentTo(state(e.id))).map((e) => e.id))
+  markAside(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id)), decided)
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err); return }
   const aside = new Set(branch.events.map((e) => e.id).filter((id) => !sent.has(id)))
   const t = tracks.get(pubkey)
   asideLanded(pubkey, aside)
   clearSafe(pubkey, (id) => aside.has(id) || (t !== undefined && landed(t)(id)), t && unanswered(t))
+}
+
+/**
+ * The player kept the relays' version: `events` are this device's moves it leaves out. They are set aside though some
+ * may have been handed to a relay, since the player has chosen. `kept` is the relays' chain, no part of it aside.
+ */
+export function setAsideByChoice(pubkey: string, events: NostrEvent[], kept: readonly NostrEvent[]): void {
+  confirmMoves(pubkey, kept)
+  if (events.length === 0) return
+  markAside(pubkey, events, true)
+  void setAsideRows(pubkey, { events, published: [], stats: {}, held: false, savedAt: Date.now() }, true)
 }
 
 /** The branches set aside in rows for `pubkey`, oldest first. */
@@ -720,8 +741,22 @@ export function whatWentOut(pubkey: string): ReturnType<typeof moveStates> {
 }
 
 /** The relays answered for these moves: which of them they hold. */
-export function noteWentOut(pubkey: string, ids: readonly string[], held: (id: string) => boolean): void {
-  heardFromRelays(pubkey, ids, held)
+export function noteWentOut(pubkey: string, moves: readonly NostrEvent[], held: (id: string) => boolean): void {
+  heardFromRelays(pubkey, moves, held)
+}
+
+/** The line was chosen (lib/spareKey.ts choiceMade). */
+export const lineChosen = choiceMade
+
+/**
+ * A relay has these moves: it said OK, or brought them. A mark that one was set aside goes, and so does that it lost a
+ * commit on this page: with that it would never be saved from here again, though it is part of the chain. Not while a
+ * lost commit is being taken back, which that mark is for.
+ */
+export function relayHas(pubkey: string, events: readonly NostrEvent[]): void {
+  confirmMoves(pubkey, events)
+  const t = tracks.get(pubkey)
+  if (t && t.lost.size > 0 && !t.takingBack) for (const e of events) t.lost.delete(e.id)
 }
 
 /** The rows as read say what the relays have: notes about those moves are done with. */
@@ -1210,21 +1245,22 @@ function writeTailOf(pubkey: string, t: Pick<Track, 'committedIds'>, w: ChainWan
   if (notCommitted.length === 0) return false
   let chars = 0
   for (const e of notCommitted) { chars += eventBytes(e); if (chars > TAIL_TRY_CHARS) break }
-  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted, w.events)) return true
+  if (chars <= TAIL_TRY_CHARS && writeTail(pubkey, notCommitted, w.events, w.isPublished)) return true
   return writeTail(pubkey, notCommitted.filter((e) => !w.isPublished(e.id)), w.events)
 }
 
 /**
- * Keep actions no store has yet in the spare key. `chain` is the whole chain in hand, when `events` is only part of it.
+ * Keep actions no store has yet in the spare key. `chain` is the whole chain in hand, when `events` is only part of it,
+ * and `onRelay` says which of them a relay has.
  * False when localStorage refused them: it is full too, the chain stays in this tab, and the toast has said so.
  */
-export function writeTail(pubkey: string, events: NostrEvent[], chain: readonly NostrEvent[] = events): boolean {
+export function writeTail(pubkey: string, events: NostrEvent[], chain: readonly NostrEvent[] = events, onRelay?: (id: string) => boolean): boolean {
   // An action that lost is never kept to come back on a load.
   const lost = tracks.get(pubkey)?.lost
   const keep = lost && lost.size > 0 ? events.filter((e) => !lost.has(e?.id)) : events
   // Asked only when there is no room, so the ids are gathered then.
   let ids: Set<string> | null = null
-  return keepSpare(pubkey, keep, (id) => !lost?.has(id) && (ids ??= new Set(chain.map((e) => e.id))).has(id))
+  return keepSpare(pubkey, keep, (id) => !lost?.has(id) && (ids ??= new Set(chain.map((e) => e.id))).has(id), onRelay)
 }
 
 /** Whether an action needs the spare key no more: it is in the rows, and on WebKit a relay has it too. */

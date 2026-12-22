@@ -497,7 +497,8 @@ describe('the question never traps anyone', () => {
         const was = useNewcomer.getState().record
         on()
         try {
-          expect(customModesApply()).toBe(false)
+          // MAIN and VIEW here too, as everywhere (store/modeOrder.ts).
+          expect(customModesApply()).toBe(true)
           await move()
           await vi.waitFor(() => expect(asking()).not.toBeNull())
           expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })

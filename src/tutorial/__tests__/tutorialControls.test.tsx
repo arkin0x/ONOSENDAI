@@ -188,6 +188,7 @@ const DRAWN: Record<string, string> = {
   LIVE: 'hud/LiveSwitch.tsx',
   LOCAL: 'hud/LiveSwitch.tsx',
   OPEN: 'hud/ItemRows.tsx',
+  NEXT: 'hud/TutorialCoach.tsx',
   'OTHER LOOT': 'hud/InventoryPanel.tsx',
   'PLACE HERE': 'terrain/Hotbar.tsx',
   RIDE: 'hud/HyperspacePanel.tsx',

@@ -129,9 +129,6 @@ interface Props {
   live?: Drawn
 }
 
-/** While live fades somebody out or in, their shape is drawn see-through at about this, and the share of the moment is written on it. */
-const FADING_DIM = 0.999
-
 /** A worn shape's name is measured from its origin, its feet (lib/avatarNameLabel.ts). */
 const ORIGIN: [number, number, number] = [0, 0, 0]
 
@@ -301,7 +298,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   return (
     <group ref={placed}>
       <group ref={drawn}>
-        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={fading ? dim * FADING_DIM : dim} fades={fading} />
+        <AvatarShape pubkey={pubkey} color={color} keepShape={keepShape} dim={dim} fades={fading} />
       </group>
       {tappable && <TapTarget measure={drawn} occluder={occluder} onTap={() => usePersonCard.getState().open(pubkey)} />}
       {/* Keyed by which rule places it: WorldLabel lifts its text itself under `clear` and leaves it lifted when `clear` goes. */}

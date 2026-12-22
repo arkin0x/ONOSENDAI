@@ -37,7 +37,7 @@ vi.mock('../../hooks/useEscape', () => ({ useEscape: () => undefined }))
 
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 import { useTutorial } from '../../store/useTutorial'
-import { useMenuIsOpen } from '../../hooks/useMenuOpen'
+import { setMenuOpen, useMenuIsOpen, useMenuOpen } from '../../hooks/useMenuOpen'
 import { TUTORIAL_SCRIPT } from '../../tutorial/script'
 import { MENU_UNDER_CARD, pointsIntoMenu } from '../../tutorial/coachPlace'
 import { TutorialCoach } from '../TutorialCoach'
@@ -46,41 +46,82 @@ const cls = (h: Host): string => String(h.props.className ?? '')
 const box = (card: Mounted): Host => card.all().find((h) => /^demo( |$)/.test(cls(h)))!
 const folded = (card: Mounted): boolean => cls(box(card)).includes('demo--min')
 const atFoot = (card: Mounted): boolean => cls(box(card)).includes('demo--bottom')
-const menu = async (open: boolean): Promise<void> => { useMenuIsOpen.setState({ open }); await settled() }
+const menu = async (open: boolean): Promise<void> => { setMenuOpen(open); await settled() }
 const at = (id: string): void => { useTutorial.setState({ active: true, script: TUTORIAL_SCRIPT, index: TUTORIAL_SCRIPT.steps.findIndex((s) => s.id === id), done: false, minimized: false }) }
+
+/** The card beside the menu's own open state, as App holds it. */
+function App(): JSX.Element {
+  useMenuOpen(false)
+  return <TutorialCoach />
+}
 
 let upright = true
 let card: Mounted | null = null
+const vars = new Map<string, string>()
+/** Every element's box: the test's elements are plain records (test/elementRoot.ts), so it is lent to them all, unlisted. */
+const BOX = { top: 8, bottom: 208, left: 8, right: 382, width: 374, height: 200 }
 beforeEach(() => {
   upright = true
-  const w = globalThis as unknown as { window?: Record<string, unknown> }
-  w.window ??= {}
-  vi.stubGlobal('window', Object.assign(w.window, { innerWidth: 390, innerHeight: 844, addEventListener: () => undefined, removeEventListener: () => undefined, matchMedia: (q: string) => ({ matches: q === MENU_UNDER_CARD && upright, addEventListener: () => undefined, removeEventListener: () => undefined }) }))
+  vars.clear()
+  localStorage.clear()
+  Object.defineProperty(Object.prototype, 'getBoundingClientRect', { configurable: true, enumerable: false, writable: true, value: () => BOX })
+  const listens = { addEventListener: () => undefined, removeEventListener: () => undefined }
+  vi.stubGlobal('window', { ...listens, innerWidth: 390, innerHeight: 844, matchMedia: (q: string) => ({ ...listens, matches: q === MENU_UNDER_CARD && upright }) })
+  vi.stubGlobal('document', {
+    ...listens,
+    body: { nodeType: 1, appendChild: () => undefined },
+    documentElement: { style: { setProperty: (k: string, v: string) => { vars.set(k, v) }, removeProperty: (k: string) => { vars.delete(k) } } },
+    createElement: () => ({ style: {}, remove: () => undefined }),
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  })
+  vi.stubGlobal('getComputedStyle', () => ({ paddingTop: '0px', paddingBottom: '0px' }))
+  vi.stubGlobal('MutationObserver', class { observe(): void {} disconnect(): void {} })
   useMenuIsOpen.setState({ open: false, toggleable: true })
 })
-afterEach(() => { card?.unmount(); card = null; useTutorial.setState({ active: false, minimized: false }); useMenuIsOpen.setState({ open: false, toggleable: true }); vi.unstubAllGlobals() })
+afterEach(async () => {
+  await card?.unmount()
+  card = null
+  useTutorial.setState({ active: false, minimized: false })
+  useMenuIsOpen.setState({ open: false, toggleable: true })
+  delete (Object.prototype as { getBoundingClientRect?: unknown }).getBoundingClientRect
+  vi.unstubAllGlobals()
+})
 
 const cards = TUTORIAL_SCRIPT.steps.filter((s) => !s.modal)
 
 describe('the card over the menu of an upright phone', () => {
   it.each(cards.map((s) => s.id))('%s: never open over the menu, and open again as it shuts', async (id) => {
     at(id)
-    card = mount(<TutorialCoach />)
-    await settled()
+    card = await mount(<App />)
     expect(folded(card)).toBe(false)
     await menu(true)
     const about = pointsIntoMenu(TUTORIAL_SCRIPT.steps.find((s) => s.id === id))
     expect([folded(card), atFoot(card)]).toEqual(about ? [false, true] : [true, false])
+    // The menu has the room above the card at the foot (8 px up, 200 high), or below its bar.
+    expect([...vars]).toEqual(about ? [['--menu-foot', '208px']] : [['--menu-top', '208px']])
     // Only drawn so: the blueprint cards still wait for the tutorial's card (tutorialCardUp).
     expect(useTutorial.getState().minimized).toBe(false)
     await menu(false)
+    expect(folded(card)).toBe(false)
+    expect(vars.size).toBe(0)
+  })
+
+  it('its folded bar pressed over the menu shuts the menu and shows the words', async () => {
+    at('city')
+    card = await mount(<App />)
+    await menu(true)
+    const bar = card.all().find((h) => cls(h).includes('demo__bar'))!
+    ;(bar.props.onClick as () => void)()
+    await settled()
+    expect(useMenuIsOpen.getState().open).toBe(false)
     expect(folded(card)).toBe(false)
   })
 
   it('a card the player folded stays folded as the menu shuts', async () => {
     at('city')
     useTutorial.setState({ minimized: true })
-    card = mount(<TutorialCoach />)
+    card = await mount(<App />)
     await menu(true)
     await menu(false)
     expect(folded(card)).toBe(true)
@@ -88,7 +129,7 @@ describe('the card over the menu of an upright phone', () => {
 
   it('a menu open but not drawn (a friend watched) folds nothing', async () => {
     at('city')
-    card = mount(<TutorialCoach />)
+    card = await mount(<App />)
     useMenuIsOpen.setState({ toggleable: false })
     await menu(true)
     expect(folded(card)).toBe(false)
@@ -97,7 +138,7 @@ describe('the card over the menu of an upright phone', () => {
   it('a wide or sideways screen is as it was', async () => {
     upright = false
     at('city')
-    card = mount(<TutorialCoach />)
+    card = await mount(<App />)
     await menu(true)
     expect([folded(card), atFoot(card)]).toEqual([false, false])
   })

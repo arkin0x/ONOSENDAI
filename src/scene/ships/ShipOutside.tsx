@@ -10,7 +10,8 @@ import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, Group, Mesh, MeshBasicMaterial, Quaternion, SphereGeometry, Vector3 } from 'three'
 import { shipFlight } from '../../lib/ships/flight'
 import { shipOutside } from '../../lib/ships/outside'
-import { reflectedShip } from '../../lib/ships/reflected'
+import { useShipReady } from '../../lib/ships/ready'
+import { lightShipMade, outsideShip, reflectedShip } from '../../lib/ships/reflected'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { followCam } from '../followCam'
 
@@ -29,14 +30,13 @@ const nose = new Quaternion()
 
 /**
  * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
- * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship, made as
- * you sat down and kept (lib/ships/reflected.ts).
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, does not lean, and is the light ship. Either is
+ * made while you sit and kept (lib/ships/reflected.ts); looked at before the whole ship is ready, the light one stands in.
  */
 export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
-  const made = useMemo(() => (fromSeat ? null : look?.build() ?? null), [look, fromSeat])
-  useEffect(() => () => made?.dispose(), [made])
-  const hull = fromSeat ? reflectedShip(id) : made?.object ?? null
+  const ready = useShipReady(id, fromSeat ? 'lite' : 'outside')
+  const hull = fromSeat ? (ready ? reflectedShip(id) : null) : ready ? outsideShip(id) : lightShipMade(id)
   const glow = useMemo(() => {
     const g = new SphereGeometry(0.5, 14, 10)
     const core = new MeshBasicMaterial({ color: '#ffd9a0', transparent: true, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
@@ -72,7 +72,7 @@ export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: nu
   return (
     <group position={[0, eye, 0]}>
       <group ref={group} name="ship-outside" scale={look.scale}>
-        <primitive object={hull} />
+        <primitive key={hull.uuid} object={hull} />
         <primitive object={glow.group} position={look.engine.at as unknown as [number, number, number]} />
       </group>
     </group>

@@ -8,6 +8,8 @@
 
 import { Group, Matrix3, Matrix4, Mesh, type Camera, type Material, type WebGLRenderer } from 'three'
 import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
+import { shipPieces } from '../cut'
+import { SAILFIN } from '../shipDef'
 import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
@@ -30,7 +32,7 @@ export interface SailfinCockpitOptions { quality?: SkiffQuality; /** For picture
 /** Build the Sailfin's cockpit. */
 export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
   let quality = opts.quality ?? skiffQuality()
-  const parts = sailfinParts('seat')
+  const parts = shipPieces(SAILFIN.id, 'seat', () => sailfinParts('seat'))
   let metal = sailfinMetal({ rig: true, inside: true, simple: quality === 'simple' })
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
   const geometry = parts.solid.geometry()

@@ -13,7 +13,7 @@
  */
 
 import { Matrix4, Mesh, NoBlending, ShaderMaterial, Vector3, type IUniform } from 'three'
-import type { Kit } from '../skiff/kit'
+import type { Piece } from '../cut'
 import { SOUND, probeDefines, type SoundProbe } from '../skiff/sound'
 import { SAILFIN_CORE, SAILFIN_REACH } from './model'
 
@@ -104,7 +104,7 @@ export interface SailfinLights {
 const share = (v: number | undefined): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v as number)) : 0)
 
 /** The lights of one build (`parts.lights`, or the blade's). `rig`: drawn in the eye's space through this matrix, as the cockpit's hull is. */
-export function buildSailfinLights(kit: Kit, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): SailfinLights {
+export function buildSailfinLights(kit: Piece, opts: { rig?: Matrix4; direct?: boolean; probe?: SoundProbe } = {}): SailfinLights {
   const uniforms: Record<string, IUniform> = {
     uThrottle: { value: 0 }, uBurn: { value: 0 }, uStrafe: { value: 0 }, uBrake: { value: 0 }, uBeat: { value: 0 }, uTarget: { value: 0 }, uGlint: { value: 0 }, uWake: { value: 0 }, uFuel: { value: 1 },
     uCoreAt: { value: new Vector3(...SAILFIN_CORE) }, uReach: { value: SAILFIN_REACH + 2.5 },

@@ -9,6 +9,8 @@
 
 import { AddEquation, ConstantAlphaFactor, CustomBlending, Group, Mesh, NoBlending, OneFactor, OneMinusConstantAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
+import { shipPieces } from '../cut'
+import { SAILFIN } from '../shipDef'
 import { type FireState } from '../skiff/fire'
 import { noteTrouble, plainMetal, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
@@ -48,7 +50,8 @@ function lessMotion(): boolean {
 export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOutside {
   const lite = !!opts.lite
   let simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
-  const parts = sailfinParts(lite ? 'lite' : 'outside')
+  const view = lite ? 'lite' : 'outside'
+  const parts = shipPieces(SAILFIN.id, view, () => sailfinParts(view))
   const object = new Group(), ship = new Group()
   ship.position.set(-SAILFIN_EYE[0], -SAILFIN_EYE[1], -SAILFIN_EYE[2])
   object.add(ship)

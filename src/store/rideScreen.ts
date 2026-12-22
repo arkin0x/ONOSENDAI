@@ -113,7 +113,7 @@ export function rideScreenNow(): RideScreen {
   const mode = currentPadMode()
   if (mode === 'terrain') return 'off'
   if (!rideNow()) {
-    const between = mode === 'hop' && cs.exploreIndex === null && cs.focus === null && (useRideRun.getState().boarding || useRideFrom.getState().over)
+    const between = mode === 'hop' && cs.exploreIndex === null && (cs.focus === null || rideLookUp()) && (useRideRun.getState().boarding || useRideFrom.getState().over)
     return between ? 'home' : 'off'
   }
   const b = useBuilder.getState()

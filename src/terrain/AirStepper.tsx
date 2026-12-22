@@ -27,7 +27,7 @@ import { airPlacing, toggleAirPlacing, useAirPlacing } from '../store/airSwitch'
 import { AIR_MAX, AIR_MIN } from '../lib/terrain/airPlace'
 import { noCallout } from '../hooks/useRepeatable'
 
-export function AirStepper({ resting = false }: { resting?: boolean }): JSX.Element {
+export function AirStepper({ resting = false }: { resting?: boolean } = {}): JSX.Element {
   const ghost = useAirPlace((s) => s.ghost)
   const distance = useAirPlace((s) => s.distance)
   const on = useAirPlacing()

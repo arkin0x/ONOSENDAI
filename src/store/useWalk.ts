@@ -157,6 +157,7 @@
  * open segment with the queue.
  */
 
+import { rideUnderWay } from './rideRun'
 import { create } from 'zustand'
 import { estimateHopCost } from 'cyberspace-core'
 import { HOP_AXIS_BUDGET_MS, projectCantorMs, recommendedHopHeight, useCalibration } from '../lib/calibration'
@@ -528,7 +529,8 @@ export const useWalk = create<WalkState>((set, get) => ({
     // abandoned, a cloud flow ended the way X ends it (cancel). What was
     // signed and landed stays.
     dropWalkLanes()
-    if (moveBusy() || cs.plan) cs.cancel()
+    // Never a ride's work: GO ending as a ride chained from a stop begins (store/mainOrView.ts) stops the walk alone.
+    if ((moveBusy() || cs.plan) && !rideUnderWay(cs)) cs.cancel()
     const now = useCyberspace.getState()
     useCyberspace.setState({
       cursor: { ...now.position },

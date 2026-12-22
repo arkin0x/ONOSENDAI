@@ -78,7 +78,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTerrain } from '../../store/useTerrain'
 import { useWalk } from '../../store/useWalk'
 import { useRideRun } from '../../store/rideRun'
-import { padShows, RIDE_LOOK_LABEL, rideLook, rideScreenNow, useRideFrom } from '../../store/rideScreen'
+import { padShows, RIDE_LOOK_LABEL, rideLook, rideNow, rideScreenNow, useRideFrom } from '../../store/rideScreen'
 import { currentPadMode } from '../../store/padMode'
 import { oldPadHeld, watchMainOrView } from '../../store/mainOrView'
 import { useNewcomer } from '../../newcomer/useNewcomer'
@@ -188,11 +188,13 @@ const RIDES = {
   'only boarded': board,
   'HOSAKA, chained from a stop (no boarding)': () => hosaka(),
 } as const
+/** startRide's end: the ride's own look goes with the ride. */
+const lookOff = (): void => { if (S().focus?.label === RIDE_LOOK_LABEL && !S().viewing()) { useHyperspace.setState({ viewOwned: false }); S().clearFocus() } }
 /** The ways a ride ends. */
 const ENDS = {
-  'it lands': land,
-  'CANCEL': () => { endRide(); useRideRun.setState(IDLE_RUN); if (S().focus?.label === RIDE_LOOK_LABEL) { useHyperspace.setState({ viewOwned: false }); S().clearFocus() } },
-  'HOSAKA fails and you leave the line': () => { useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', job: { ...JOB } as never, rideError: 'no' } }); useRideRun.setState(IDLE_RUN); if (S().focus?.label === RIDE_LOOK_LABEL) { useHyperspace.setState({ viewOwned: false }); S().clearFocus() } if (S().transit) endRide() },
+  'it lands': () => { land(); lookOff() },
+  'CANCEL': () => { endRide(); useRideRun.setState(IDLE_RUN); lookOff() },
+  'HOSAKA fails and you leave the line': () => { useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', job: { ...JOB } as never, rideError: 'no' } }); useRideRun.setState(IDLE_RUN); lookOff(); if (S().transit) endRide() },
 } as const
 
 for (const from of ['go', 'view'] as const) {
@@ -207,6 +209,8 @@ for (const from of ['go', 'view'] as const) {
         await flush()
         expect(currentPadMode()).toBe('hop')
         expect(rideScreenNow()).toBe('home')
+        // GO closing took nothing of the ride with it.
+        expect(rideNow()).toBe(true)
         expect(oldPadUp()).toBe(false)
         const hud = html(RideDock)
         // GO's own layer, so GO's own measures place it; the row in it is GO's to the letter.
@@ -230,6 +234,7 @@ for (const from of ['go', 'view'] as const) {
           if (from === 'view') { openFollow(); await flush() }
           ride()
           await flush()
+          expect(rideNow()).toBe(true)
           later()
           const seen: boolean[] = []
           const offs = [useCyberspace, useRideRun, useTerrain].map((st) => (st as { subscribe: (l: () => void) => () => void }).subscribe(() => seen.push(oldPadUp())))
@@ -262,6 +267,7 @@ describe('ridden from a free VIEW', () => {
       await flush()
       expect(currentPadMode()).toBe('view')
       expect(rideScreenNow()).toBe('view')
+      expect(rideNow()).toBe(true)
       expect(html(RideDock)).toBe('')
       const mid = html(TouchControls)
       expect(mid).toContain('terraindock--view')

@@ -70,6 +70,25 @@ try {
     await page.waitForTimeout(1000)
     if (await page.locator('.hud__col, .mobile-overlay').first().isVisible().catch(() => false)) { await page.locator('.hamburger-menu').click(); await page.waitForTimeout(800) }
 
+    // A page that stops answering says where it is stuck, and the run ends there.
+    const cdp = await ctx.newCDPSession(page)
+    await cdp.send('Debugger.enable')
+    const answers = async (what, run) => {
+      const done = run().then(() => true)
+      if (await Promise.race([done, new Promise((r) => setTimeout(() => r(false), 60000))])) return
+      say(false, `[${name}] ${what}: the page stopped answering`)
+      for (let i = 0; i < 4; i++) {
+        const paused = new Promise((r) => cdp.once('Debugger.paused', r))
+        await cdp.send('Debugger.pause')
+        const p = await Promise.race([paused, new Promise((r) => setTimeout(() => r(null), 10000))])
+        console.log(p ? p.callFrames.slice(0, 25).map((f) => `  ${f.functionName || '(anonymous)'} ${f.url.replace(/^.*?\/(src|node_modules)\//, '$1/').split('?')[0]}:${f.location.lineNumber + 1}`).join('\n') : '  no stack')
+        console.log('  --')
+        if (p) await cdp.send('Debugger.resume')
+        await new Promise((r) => setTimeout(r, 1500))
+      }
+      process.exit(1)
+    }
+
     const mode = () => page.evaluate(async () => (await import('/src/store/padMode.ts')).currentPadMode())
     /** Into GO, VIEW behind you, or a free VIEW. */
     const into = async (from) => {
@@ -97,7 +116,7 @@ try {
       else { rr.setState({ progress: { done: 12, total: 35, etaMs: 95000, price: null }, path: null }); (await import('/src/store/rideScreen.ts')).rideLook() }
     }, kind)
     /** The landing completeRide makes, or HOSAKA failing off the line. */
-    const end = (how) => page.evaluate(async (how) => {
+    const end = (how) => answers(`the ride ending (${how})`, () => page.evaluate(async (how) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
       const rr = (await import('/src/store/rideRun.ts')).useRideRun
       const s = cs.getState()
@@ -107,7 +126,7 @@ try {
       const rs = await import('/src/store/rideScreen.ts')
       rr.setState({ progress: null, path: null })
       if (rs.rideLookUp()) { if (cs.getState().viewing()) (await import('/src/store/padMode.ts')).viewHome(); else (await import('/src/store/viewToggle.ts')).returnToAvatar() }
-    }, how)
+    }, how))
     const read = () => page.evaluate((solid) => {
       const seen = (e) => { const c = getComputedStyle(e), r = e.getBoundingClientRect(); return c.visibility !== 'hidden' && c.display !== 'none' && r.width > 0 && r.height > 0 }
       const box = {}
@@ -160,6 +179,9 @@ try {
     const is = async (want, at) => { const m = await mode(); say(m === want, `[${name}] ${at}: the mode is ${m}`) }
 
     await into('go')
+    // The card the block in hand earned is no part of this.
+    const card = page.getByRole('button', { name: /close|dismiss/i }).first()
+    if (await card.isVisible().catch(() => false)) { await card.click(); await wait(800) }
     await shot('go-1-before', { first: true })
     await ride('hosaka'); await wait()
     await shot('go-2-ride', { bar: true })

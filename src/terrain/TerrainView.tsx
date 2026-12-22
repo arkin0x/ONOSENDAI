@@ -287,7 +287,7 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
 }
 
 /** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off (not at rest mid-ride: hud/RideDock.tsx). Its own component, so a gravity change renders only it. */
-export function GravityChip({ resting = false }: { resting?: boolean }): JSX.Element {
+export function GravityChip({ resting = false }: { resting?: boolean } = {}): JSX.Element {
   const gravity = useWalk((w) => w.gravity)
   return (
     <button

@@ -141,17 +141,21 @@ const font = (px: number, weight: number): string => `${Math.min(400, Math.max(1
  * over a bright one the light still has something to stand on. It fades with the mark.
  */
 function smoke(c: Ctx, alpha: number, blur: number, draw: () => void): void {
+  // Only the shadow lands on the canvas: the drawing that casts it is made far off to the side, so there is no dark
+  // shape with an edge under the light, only its blur.
   c.save()
-  c.shadowColor = `rgba(0,0,0,${(0.95 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = 0; c.shadowOffsetY = 0
-  c.globalAlpha = 0.3 * alpha; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
-  draw(); draw(); draw()
+  c.shadowColor = `rgba(0,0,0,${(0.6 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = SMOKE_AWAY; c.shadowOffsetY = 0
+  c.translate(-SMOKE_AWAY, 0)
+  c.globalAlpha = 1; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
+  draw()
   c.restore()
 }
+const SMOKE_AWAY = 4096
 /** A line over its smoke; `glow` adds a soft halo round a bright one. */
 function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, glow = true): void {
   const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
-  smoke(c, alpha, 9, () => { c.lineWidth = width + 1.5; path(); c.stroke() })
+  smoke(c, alpha, 8, () => { c.lineWidth = width + 6; path(); c.stroke() })
   if (glow) { c.globalAlpha = 0.16 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
@@ -160,7 +164,7 @@ function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string
 function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign, look: HudLook, alpha = 1): void {
   const a = clamp01(alpha)
   c.font = font(px, look.weight); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  smoke(c, a, Math.max(9, px * 0.2), () => { c.fillText(s, x, y) })
+  smoke(c, a, Math.max(8, px * 0.14), () => { c.lineWidth = Math.max(5, px * 0.13); c.strokeText(s, x, y); c.fillText(s, x, y) })
   c.globalAlpha = a; c.fillStyle = color; c.fillText(s, x, y)
   c.globalAlpha = 1
 }
@@ -272,7 +276,7 @@ void main() {
   float tall = 1.0 - step(0.5, abs(fract(floor(at / step5 + 0.5) / 3.0 + 0.5) - 0.5) * 3.0);
   float reach = step(vUv.y, mix(0.52, 0.94, tall));
   float tick = (1.0 - smoothstep(0.55, 1.25, px)) * reach;
-  float shade = (1.0 - smoothstep(1.0, 4.5, px)) * reach * 0.45;
+  float shade = (1.0 - smoothstep(1.0, 5.0, px)) * reach * 0.5;
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
   vec4 o = mix(vec4(0.0, 0.0, 0.0, shade), vec4(mix(${lin(MINT)} * 0.85, ${lin(AMBER)}, tall) * 1.3, 0.9), tick) * edge;
     // The way to the target, in white, the one white thing here: the app's own target ring riding the tape (or a pair of
@@ -294,7 +298,7 @@ void main() {
   float on = mix(here, there, off) * uShow;
   float halo = (1.0 - smoothstep(0.3, 0.62, off > 0.5 ? length(q + vec2(0.2, 0.0)) * 0.8 : r * mix(1.0, 0.85, uPip))) * uShow * 0.28;
   o = mix(o, vec4(0.0, 0.0, 0.0, 0.3), halo * (1.0 - on));
-  o = mix(o, vec4(vec3(1.0), 0.95), on);
+  o = mix(o, vec4(vec3(0.82), 0.95), on);
   o *= uGain;
 #ifdef TAG
   gl_FragColor = vec4(0.0, 0.0, 0.0, sound(lit(o.rgb)));

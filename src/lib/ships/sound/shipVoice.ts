@@ -52,6 +52,8 @@ export interface ShipVoiceFlavor {
   engineWave?: OscillatorType
   engineSpread?: number
   engineLevel?: number
+  /** How open the engine's tone is at rest, Hz (320 is the first ship's). */
+  engineOpen?: number
   /** An unevenness at idle that the throttle smooths out: how fast it wavers, Hz, and how far, 0 to 1. */
   wobble?: { hz: number; depth: number }
   /** The rails' note: how narrow its band is (30 is a thin metal note, under 10 a breath with a pitch: a whistle), how loud, and a second band over it as a multiple. */
@@ -174,7 +176,7 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
 
   // ENGINE: two saws and their fundamental, through the lowpass the throttle opens.
   const e1 = osc(fl.engineWave ?? 'sawtooth', def.engineHz), e2 = osc(fl.engineWave ?? 'sawtooth', def.engineHz * spread), e3 = osc('sine', def.engineHz)
-  const engTone = filter('lowpass', 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
+  const engTone = filter('lowpass', fl.engineOpen ?? 320, 1.6), engOut = gain(0.02), engLow = gain(0.008)
   e1.connect(engTone); e2.connect(engTone); engTone.connect(engOut); engOut.connect(bus); e3.connect(engLow); engLow.connect(bus)
   // An engine that is not quite even at idle: one slow waver on a reed's pitch and on the engine's level.
   const wobblePitch = fl.wobble ? gain(0) : null, wobbleAmp = fl.wobble ? gain(0) : null
@@ -268,7 +270,7 @@ export function buildShipVoice(ac: BaseAudioContext, def: ShipVoiceDef, dest: Au
       const engHz = def.engineHz * (1 + (def.engineRise - 1) * drive + 0.5 * b)
       set(e1.frequency, engHz, t, 0.07); set(e2.frequency, engHz * spread, t, 0.07); set(e3.frequency, engHz, t, 0.07)
       set(e2.detune, 34 * strain, t, 0.08)
-      set(engTone.frequency, 320 + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
+      set(engTone.frequency, (fl.engineOpen ?? 320) + 1500 * Math.pow(drive, 1.3) + 1500 * push + 1900 * b, t, 0.03)
       set(engOut.gain, (0.02 + 0.1 * drive + 0.2 * push + 0.05 * b) * engLevel, t, 0.03)
       if (fl.wobble && wobblePitch && wobbleAmp) { const idle = Math.max(0, 1 - 2.2 * drive) * (1 - b); set(wobblePitch.gain, 26 * fl.wobble.depth * idle, t, 0.1); set(wobbleAmp.gain, 0.012 * fl.wobble.depth * idle * engLevel, t, 0.1) }
       set(engLow.gain, 0.008 + 0.03 * drive, t, 0.06)

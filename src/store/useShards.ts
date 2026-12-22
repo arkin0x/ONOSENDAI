@@ -61,7 +61,7 @@ import { forgetRegionAsks, freshRescan, noteRescan } from '../lib/regionAsks'
 import { forgetReference, resolveReference, resolveReferenceSure, UNSURE_MISS_MS } from '../lib/references'
 import { heardDeletions, unbagRemembered } from '../lib/foundCache'
 import { openInTurn } from '../lib/placeRoom'
-import { bagAddressOf, bagsToOpen, retractedAt, staleFinds } from '../lib/bagVersions'
+import { bagAddressOf, bagsToOpen, retractedAt, staleFinds, withContents } from '../lib/bagVersions'
 import { itemTargetOf, type ItemTarget } from '../lib/comments'
 import { bytesToHex, hexToBytes, positionHex, type EventTemplate, type NostrEvent } from '../lib/events'
 import { getEventHash } from 'nostr-tools/pure'
@@ -2230,6 +2230,8 @@ interface ShardsState {
    * still holds keeps what is in it.
    */
   dropStale: (bags: readonly NostrEvent[], deletions: readonly NostrEvent[], refiled: readonly Hidden[]) => void
+  /** Take these finds off the screen, with what came out of the chests and stood behind the doors among them. */
+  dropFinds: (which: (h: Hidden) => boolean) => void
   /**
    * Take one content out of a chest of yours that this device opened: the
    * chest is sealed again without it and the bag rewritten with the new chest
@@ -6733,6 +6735,15 @@ export const useShards = create<ShardsState>((set, get) => {
       }
       // And out of storage (store/useFound.ts): a kept copy of a bag these confirm deleted would open again at the next load.
       heardDeletions(deletions)
+    },
+
+    dropFinds: (which) => {
+      const discovered = get().discovered
+      const gone = withContents(discovered, Object.values(discovered).filter(which).map((h) => h.eventId))
+      if (gone.size === 0) return
+      const next = { ...discovered }
+      for (const id of gone) delete next[id]
+      set({ discovered: next })
     },
 
     honorRetractions: (lookupIds, bags, deletions) => {

@@ -26,7 +26,7 @@ import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
 import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, refName, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
-import { forgetPlaceRoom, roomFor, type Turn } from './placeRoom'
+import { forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
 import { signalRescan } from './rescanSignal'
 import { bytesToHex, hexToBytes } from './events'
 import type { NostrEvent } from './events'
@@ -86,6 +86,9 @@ function originIn(o: FoundOrigin | undefined): RegionOrigin | undefined {
   try { return { at: { x: BigInt(o.at.x), y: BigInt(o.at.y), z: BigInt(o.at.z) }, plane: o.plane } } catch { return undefined }
 }
 
+/** Where a row's bag was read, when it says. */
+export const originOf = (row: Pick<FoundBag, 'origin'>): RegionOrigin | undefined => originIn(row.origin)
+
 /** The row for a bag that opened to `items`. */
 export function foundRow(owner: string, outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, seenAt: number, watched = false): FoundBag | null {
   const rowKey = rowKeyOf(owner, outer)
@@ -99,7 +102,7 @@ export function foundRow(owner: string, outer: NostrEvent, keyHex: string, items
  * longer opens it, nothing inside that verifies), and the row is then dropped.
  * Throws BagLeftOut for one there is no room for in its place now: the row stays.
  */
-export async function openRow(row: FoundBag, open: typeof unbag = unbag): Promise<Hidden[] | null> {
+export async function openRow(row: FoundBag, open: typeof unbag = unbag, turn?: Turn): Promise<Hidden[] | null> {
   const { outer } = row
   if (!outer || outer.kind !== HIDDEN_KIND) return null
   // The bag and the events stored for its references, checked ahead in the
@@ -119,7 +122,7 @@ export async function openRow(row: FoundBag, open: typeof unbag = unbag): Promis
   }
   let items: Hidden[]
   try {
-    items = await open(outer, hexToBytes(row.keyHex), resolve, originIn(row.origin), row.height)
+    items = await open(outer, hexToBytes(row.keyHex), resolve, originOf(row), row.height, turn && { references: 0, turn })
   } catch (e) {
     if (e instanceof BagLeftOut) throw e
     return null
@@ -162,14 +165,15 @@ export function deletedRows(rows: FoundBag[], deletions: NostrEvent[]): string[]
 
 /**
  * Which rows to evict to bring the total under `budget`: the oldest seen
- * first, never one `exempt` keeps (something starred, something held).
+ * first, never one `exempt` keeps (something starred, something held), and
+ * your own bags after everyone else's.
  */
 export function toEvict(rows: FoundBag[], budget: number, exempt: (row: FoundBag) => boolean): string[] {
   let total = 0
   for (const r of rows) total += bytesOf(r)
   if (total <= budget) return []
   const out: string[] = []
-  for (const r of [...rows].filter((x) => !exempt(x)).sort((a, b) => a.seenAt - b.seenAt || (a.rowKey < b.rowKey ? -1 : 1))) {
+  for (const r of [...rows].filter((x) => !exempt(x)).sort((a, b) => Number(a.outer.pubkey === a.owner) - Number(b.outer.pubkey === b.owner) || a.seenAt - b.seenAt || (a.rowKey < b.rowKey ? -1 : 1))) {
     if (total <= budget) break
     total -= bytesOf(r)
     out.push(r.rowKey)
@@ -177,8 +181,8 @@ export function toEvict(rows: FoundBag[], budget: number, exempt: (row: FoundBag
   return out
 }
 
-/** Where a bag that opened goes: set by store/useFound.ts, and nothing until it is. */
-export type FoundSink = (outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched: boolean) => void
+/** Where a bag that opened goes (`partly`: something in it was left out for want of room, lib/placeRoom.ts): set by store/useFound.ts, and nothing until it is. */
+export type FoundSink = (outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched: boolean, partly: boolean) => void
 let sink: FoundSink | null = null
 export function setFoundSink(fn: FoundSink | null): void { sink = fn }
 
@@ -194,25 +198,25 @@ export function setDeletionSink(fn: DeletionSink | null): void { deletionSink = 
 
 /** Deletions (kind 5) a scan was told of, for the kept bags (setDeletionSink). */
 export function heardDeletions(deletions: readonly NostrEvent[]): void {
-  if (deletions.length === 0 || !deletionSink) return
+  if (deletions.length === 0) return
+  // What a deleted bag took in its place is free again (lib/placeRoom.ts).
+  const valid = validDeletions(deletions)
+  if (valid.length > 0) giveBack((b) => deletedAmong(b, valid))
+  if (!deletionSink) return
   try { deletionSink(deletions) } catch { /* a cache that fails never fails a scan */ }
 }
 
 /**
- * unbag, with the events its references resolved to recorded on the way
- * through, so the row can be opened again later without asking anyone for
- * them. Nothing is kept yet: rememberBag does that.
+ * unbag, with the events its references resolved to, those it took in, so
+ * the row can be opened again later without asking anyone for them. Nothing
+ * is kept yet: rememberBag does that.
  */
 export async function unbagRecording(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening): Promise<{ items: Hidden[]; refs: Record<string, NostrEvent> }> {
-  const refs: Record<string, NostrEvent> = {}
-  const recording: ResolveReference | undefined = resolve
-    ? async (ref) => {
-      const ev = await resolve(ref)
-      if (ev) refs[refName(ref)] = ev
-      return ev
-    }
-    : undefined
-  const items = await unbag(outer, regionKey, recording, origin, height, seen)
+  const said: Opening = seen ?? { references: 0 }
+  const items = await unbag(outer, regionKey, resolve, origin, height, said)
+  const refs = said.taken ?? {}
+  // Handed on, not held by whoever keeps `seen`.
+  delete said.taken
   return { items, refs }
 }
 
@@ -221,9 +225,9 @@ export async function unbagRecording(outer: NostrEvent, regionKey: Uint8Array, r
  * and for Cyberspace TV only once it shows the bag, since TV opens bags
  * ahead of the moment on tape that shows them (lib/tv/scan.ts).
  */
-export function rememberBag(outer: NostrEvent, regionKey: Uint8Array, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched = false): void {
+export function rememberBag(outer: NostrEvent, regionKey: Uint8Array, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched = false, partly = false): void {
   if (items.length === 0 || !sink) return
-  try { sink(outer, bytesToHex(regionKey), items, refs, height, origin, watched) } catch { /* a cache that fails never fails a find */ }
+  try { sink(outer, bytesToHex(regionKey), items, refs, height, origin, watched, partly) } catch { /* a cache that fails never fails a find */ }
 }
 
 /**
@@ -318,11 +322,9 @@ export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
 
 /**
  * Whether each reference a kept opening asked about comes to the same event
- * as then, and there is no more room for what it left out: the events by
- * name when so, else null, and the bag is opened again.
+ * as then: the events by name when so, else null, and the bag is opened again.
  */
-async function sameAsBefore(from: Opening, outer: NostrEvent, resolve: ResolveReference, origin: RegionOrigin | undefined, height: number | undefined, turn?: Turn): Promise<Record<string, NostrEvent> | null> {
-  if (from.left && (turn?.again || roomFor(outer, origin, height, turn).room() > (from.room ?? 0))) return null
+async function sameAsBefore(from: Opening, resolve: ResolveReference): Promise<Record<string, NostrEvent> | null> {
   const refs: Record<string, NostrEvent> = {}
   let same = true
   await Promise.all([...(from.events ?? [])].map(async ([name, was]) => {
@@ -338,20 +340,21 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   const key = openedKey(outer, regionKey, origin, height)
   const hit = key !== null ? openedBags.get(key) : undefined
   // Nothing it was opened from has changed: with no references, the bag itself says so.
-  const same = hit && (hit.from ? resolve ? await sameAsBefore(hit.from, outer, resolve, origin, height, turn) : null : {})
+  // One whose room was given to another, or that left something out worth reading for now, is (lib/placeRoom.ts).
+  const stands = hit && (hit.items === null || (stillHeld(outer, origin, height) && !(hit.from?.left && (turn?.again || worthReading(outer, origin, height)))))
+  const same = stands && (hit.from ? resolve ? await sameAsBefore(hit.from, resolve) : null : {})
   if (key !== null && hit && same) {
     // The most recently opened goes last, so it is the last to go.
     if (openedBags.get(key) === hit) { openedBags.delete(key); openedBags.set(key, hit) }
     if (hit.items === null) throw new BagUnreadable(outer.id)
     // A part of an object still missing needs telling to ask again (lib/hidden.ts fromReference).
     if (hit.items.some((h) => h.ref && h.shard?.objects)) signalRescan()
-    rememberBag(outer, regionKey, hit.items, same, height, origin)
+    rememberBag(outer, regionKey, hit.items, same, height, origin, false, !!hit.from?.left)
     return hit.items
   }
   const under = key !== null ? opening.get(key) : undefined
   if (under) {
-    const { items, refs } = await under
-    rememberBag(outer, regionKey, items, refs, height, origin)
+    const { items } = await under
     return items
   }
   // Whether it holds a reference is read from its entries, not from whether
@@ -371,7 +374,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   }
   const { items, refs } = opened
   if (key !== null && seen.references === 0) keepOpened(key, items, openedSize(outer))
-  else if (key !== null && resolve) keepOpened(key, items, openedSize(outer) + (seen.size ?? 0), seen)
-  rememberBag(outer, regionKey, items, refs, height, origin)
+  else if (key !== null && resolve) keepOpened(key, items, openedSize(outer) + (seen.size ?? 0), { ...seen, turn: undefined })
+  rememberBag(outer, regionKey, items, refs, height, origin, false, !!seen.left)
   return items
 }

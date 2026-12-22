@@ -220,7 +220,7 @@ export class TvScanner {
         const key = id ? fresh.get(id) : undefined
         return key ? [{ bag, key }] : []
       })
-      const read = await openInTurn(bags, ({ bag, key }) => ({ author: bag.pubkey, height: key.height }), ({ bag, key }, turn) => this.deps.open(bag, key, turn).catch(() => null))
+      const read = await openInTurn(bags, ({ bag, key }) => ({ author: bag.pubkey, height: key.height, origin: { at: key.base, plane: key.plane } }), ({ bag, key }, turn) => this.deps.open(bag, key, turn).catch(() => null))
       for (const [i, { bag, key }] of bags.entries()) {
         const got = read[i]
         if (!got) continue

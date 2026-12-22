@@ -321,7 +321,7 @@ export async function askAndOpen(
         const entry = id ? byId.get(id) : undefined
         return entry ? [{ ev, entry }] : []
       })
-      const read = await openInTurn(held, ({ ev, entry }) => ({ author: ev.pubkey, height: entry.height ?? 0 }), ({ ev, entry }, turn) => open(ev, entry, turn).catch(() => null))
+      const read = await openInTurn(held, ({ ev, entry }) => ({ author: ev.pubkey, height: entry.height ?? 0, ...(entry.origin ? { origin: entry.origin } : {}) }), ({ ev, entry }, turn) => open(ev, entry, turn).catch(() => null))
       for (const [i, { ev, entry }] of held.entries()) {
         const items = read[i]
         // Current only once it opened. A newest bag that would not open

@@ -68,7 +68,8 @@ import { capsFromTags, tryParseDna } from 'sno-core/seeds'
 import { withAuthoredConstrain } from './walkConstrain'
 import { keepOwnTable } from './carried'
 import { signalRescan } from './rescanSignal'
-import { noteSize, roomFor, sizeOf, standingAt, MOST_ASKED, type BagRoom, type Turn } from './placeRoom'
+import { Arrivals } from './arrivals'
+import { EDIT_CHARS, roomFor, sizeOf, standingAt, type BagRoom, type Turn } from './placeRoom'
 import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
 import { SECTOR_HINT, hintFits, hintTags, parseHint, type HintHeights } from './hint'
@@ -149,7 +150,7 @@ export type Rumor = Omit<NostrEvent, 'sig'> & { sig?: string }
 /** One entry of a bag's list: an inline item, signed or a rumor, or a reference. */
 export type BagEntry = NostrEvent | Rumor | Reference
 /** Fetches the event a reference names, or null. Injected so this file stays pure. */
-export type ResolveReference = (ref: Reference) => Promise<NostrEvent | null>
+export type ResolveReference = (ref: Reference, arrivals?: Arrivals) => Promise<NostrEvent | null>
 
 /** What a reference names, without its point: an address or an event id. A bag opens each once, however many entries name it. */
 export function refName(ref: Reference): string {
@@ -1407,9 +1408,10 @@ export interface Opening {
   events?: Map<string, { ref: Reference; from: string | null }>
   /** What the referenced events come to together, in characters. */
   size?: number
-  /** Placements left out, and the room there was afterwards: with more room, another opening may hold more. */
+  /** Placements left out for want of room. */
   left?: number
-  room?: number
+  /** The referenced events taken in, by name: what is worth keeping to open the bag again without a relay. */
+  taken?: Record<string, NostrEvent>
 }
 
 /**
@@ -1425,17 +1427,19 @@ export interface Opening {
  * BagLeftOut for one there is no room for.
  */
 export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening, room?: { doorId: string }): Promise<Hidden[]> {
-  const taken = roomFor(outer, origin, height ?? heightHint(outer) ?? undefined, seen?.turn)
+  const taken = roomFor(outer, origin, height ?? heightHint(outer) ?? undefined, seen?.turn, room !== undefined)
+  let items: Hidden[]
   try {
-    const items = await openBag(outer, regionKey, taken, resolve, origin, height, seen, room)
+    items = await openBag(outer, regionKey, taken, resolve, origin, height, seen, room)
     // Nothing of it to show, for want of room alone.
     if (items.length === 0 && taken.left > 0) throw new BagLeftOut(outer.id)
-    taken.keep()
-    return items
   } catch (e) {
-    taken.release()
+    if (e instanceof BagLeftOut) taken.refuse()
+    else taken.fail()
     throw e
   }
+  taken.keep()
+  return items
 }
 
 async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom, resolve?: ResolveReference, origin?: RegionOrigin, height?: number, seen?: Opening, room?: { doorId: string }): Promise<Hidden[]> {
@@ -1462,7 +1466,14 @@ async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom,
   const fetched = refs.slice(0, MAX_REFERENCES_PER_BAG)
   const skipped = resolve ? refs.length - fetched.length : 0
   const tally: { refused: number; auroras?: unknown[] } = { refused: 0, auroras: [] }
-  // Each reference is asked for once, in a few large steps, so a batching
+  // What stands in the bag itself is there now, and need not wait for what it
+  // refers to. Not from a bag that says it holds money: whether it does is
+  // known once its sealed entries are open (below).
+  if (resolve && fetched.length > 0 && seen?.turn?.inline && !facts.bag.money) {
+    const inline = firstOfEach(out.filter((h): h is Hidden => h !== null))
+    if (inline.length > 0) seen.turn.inline(inline)
+  }
+  // Each reference is asked for once, ASKED_AT_ONCE under way, so a batching
   // resolver (lib/references.ts) fetches a bag's sealed entries in a few
   // queries; they are then opened a few at a time. An entry that cannot be
   // fetched or opened is a missing entry, dropped like an item that fails to
@@ -1500,55 +1511,108 @@ async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom,
   return items
 }
 
+/** How many of a bag's references are asked for at once: four full questions (lib/references.ts REFERENCE_BATCH, REFERENCE_CHUNKS_AT_ONCE). */
+export const ASKED_AT_ONCE = 400
+/** How many must have come before more are asked for, so each question is a full one. */
+const ASKED_TOGETHER = 100
+/** What an object takes, in characters, until the ones that came say otherwise. */
+const USUAL_CHARS = 20_000
+
 /**
- * The events a bag's references name, by refName, each asked for once: what is
- * open in this place already first, then what stands nearest you, in steps,
- * until there is no more room (lib/placeRoom.ts).
+ * The events a bag's references name, by refName, each asked for once, what
+ * stands nearest you first, until there is no more room (lib/placeRoom.ts).
+ * No more is asked for than should fit, and what arrives for it is held to
+ * twice the room there is (lib/arrivals.ts). What is open in this place
+ * already for another bag is placed whatever the room.
  */
 async function fetchOnce(refs: readonly Reference[], signer: string, resolve: ResolveReference, taken: BagRoom, seen: Opening | undefined, tally: { refused: number }): Promise<Map<string, NostrEvent>> {
-  const placements = new Map<string, { ref: Reference; n: number; far: bigint }>()
+  const placements = new Map<string, { name: string; ref: Reference; n: number; far: bigint }>()
   const here = standingAt()
   for (const ref of refs) {
     if (foreignSealed(ref, signer)) { tally.refused++; continue }
     const name = refName(ref)
     const far = farFrom(ref, here)
     const was = placements.get(name)
-    if (!was) placements.set(name, { ref, n: 1, far })
+    if (!was) placements.set(name, { name, ref, n: 1, far })
     else { was.n++; if (far < was.far) was.far = far }
   }
-  taken.naming(new Set(placements.keys()))
+  const near = [...placements.values()].sort((a, b) => (a.far < b.far ? -1 : a.far > b.far ? 1 : 0))
+  // What you wrote yourself in a bag of yours takes no room: all of it, and first.
+  const yours = near.filter((w) => taken.isYours(authorOf(w.ref)))
+  const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
+  taken.naming(all.map((w) => w.name))
   const events = new Map<string, NostrEvent>()
-  if (seen) { seen.events = new Map(); seen.size = 0 }
-  // Ask for these, and take in what fits: whether all of it did.
-  const ask = async (some: ReadonlyArray<{ name: string; ref: Reference; n: number }>): Promise<boolean> => {
-    let fits = true
-    const got = await Promise.all(some.map((w) => resolve(w.ref).catch(() => null)))
-    for (const [k, w] of some.entries()) {
-      const ev = got[k]
-      if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null }); continue }
-      const size = sizeOf(ev)
-      noteSize(size)
-      if (!taken.take(w.name, size, ev.pubkey)) { fits = false; taken.left += w.n; continue }
-      taken.takePlaced(w.name, w.n)
-      events.set(w.name, ev)
-      if (seen) { seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}` }); seen.size = (seen.size ?? 0) + size }
+  if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
+  /** What came for one of them: taken in when it fits. */
+  const take = (w: (typeof all)[number], ev: NostrEvent | null): boolean => {
+    if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null }); return true }
+    const size = sizeOf(ev)
+    if (!taken.take(w.name, size, ev.pubkey)) { taken.leaveOut(w.name, w.n); return false }
+    taken.takePlaced(w.name, w.n)
+    events.set(w.name, ev)
+    if (seen) {
+      seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}` })
+      seen.size = (seen.size ?? 0) + size
+      seen.taken![w.name] = ev
     }
-    return fits
+    return true
   }
-  const all = [...placements].map(([name, p]) => ({ name, ...p, held: taken.has(name) }))
-  const open = all.filter((w) => w.held)
-  for (let i = 0; i < open.length; i += MOST_ASKED) await ask(open.slice(i, i + MOST_ASKED))
-  const rest = all.filter((w) => !w.held).sort((a, b) => (a.far < b.far ? -1 : a.far > b.far ? 1 : 0))
-  let i = 0
-  for (let fits = true; fits && i < rest.length;) {
-    const some = rest.slice(i, i + taken.step())
-    i += some.length
-    fits = await ask(some)
+  const later: typeof all = []
+  /** Ask for the `from`th to the `to`th, and take them in in that order; what there is no room for goes to `later`. */
+  const read = async (from: number, to: number, arrivals: Arrivals | null): Promise<void> => {
+    const came = new Map<number, NostrEvent | null>()
+    let asked = from
+    let landed = from
+    let chars = 0
+    let sized = 0
+    let full = false
+    let wake = (): void => {}
+    const ask = (): void => {
+      const under = asked - landed
+      const free = ASKED_AT_ONCE - under
+      if (full || arrivals?.spent || asked === to || (under > 0 && free < ASKED_TOGETHER)) return
+      // As many as should fit; at least one, since the first may be smaller than most.
+      const fits = arrivals ? Math.ceil(taken.could() / (sized ? chars / sized : USUAL_CHARS)) - under : free
+      const until = Math.min(to, asked + Math.min(free, Math.max(under === 0 ? 1 : 0, fits)))
+      for (; asked < until; asked++) {
+        const i = asked
+        void resolve(all[i].ref, arrivals ?? undefined).catch(() => null).then((ev) => {
+          came.set(i, ev)
+          landed++
+          if (ev) { chars += sizeOf(ev); sized++ }
+          ask()
+          wake()
+        })
+      }
+    }
+    for (let i = from; i < to; i++) {
+      ask()
+      if (i >= asked) { later.push(...all.slice(i, to)); return }
+      while (!came.has(i)) await new Promise<void>((done) => { wake = done })
+      const ev = came.get(i) ?? null
+      came.delete(i)
+      // Cut off with the rest: not missing, only more than there is room for.
+      if (!ev && arrivals?.spent) { later.push(all[i]); continue }
+      taken.passing(i)
+      if (!take(all[i], ev)) { full = true; arrivals?.end() }
+    }
   }
-  for (const w of rest.slice(i)) taken.left += w.n
-  if (seen) { seen.left = taken.left; seen.room = taken.room() }
+  await read(0, yours.length, null)
+  await read(yours.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
+  // No more room: only what another bag holds here already, which takes none.
+  const open = later.filter((w) => taken.has(w.name))
+  for (const w of later) if (!taken.has(w.name)) taken.leaveOut(w.name, w.n)
+  for (let i = 0; i < open.length; i += ASKED_AT_ONCE) {
+    const some = open.slice(i, i + ASKED_AT_ONCE)
+    const got = await Promise.all(some.map((w) => resolve(w.ref).catch(() => null)))
+    for (const [k, w] of some.entries()) { taken.passing(all.length); take(w, got[k]) }
+  }
+  if (seen) seen.left = taken.left
   return events
 }
+
+/** Who wrote what a reference names, when it says so: an `e` reference does not. */
+function authorOf(ref: Reference): string | null { return ref[0] === 'a' ? ref[1].split(':')[1] ?? null : null }
 
 const FAR = 1n << 90n
 /** How far a reference's point is from where you stand, by the sum over its axes; one in the other plane, or with no point, last. */

@@ -23,6 +23,7 @@ import type { NostrEvent } from './events'
 import { currentRelays, DEFAULT_RELAY, PINNED_RELAYS, READ_FALLBACK_RELAY, isReadFallbackRelay, isRetiredRelay, readRelays } from '../store/useRelays'
 import { LiveRegistry, type Transport } from './liveSub'
 import { signerHeld } from './authOpen'
+import type { Arrivals } from './arrivals'
 import { AUTH_STALLED, classifyClose, mergeAnswers, type RelayAnswer } from './relayOutcome'
 import { normalizeURL } from 'nostr-tools/utils'
 import { useCyberspace } from '../store/useCyberspace'
@@ -1700,6 +1701,8 @@ export interface LateWindow { ms: number; onLate: (answer: RelayAnswer | null) =
 
 /** How askOne times a question; without any, the answer is due by its deadline. */
 interface AskOptions {
+  /** Counts what lands, and closes the question once there is no room for more (lib/arrivals.ts). */
+  arrivals?: Arrivals
   /** Listen on past the deadline, and hand what comes then to its `onLate` (LateWindow). Not with `untilSilent` or `frames`. */
   lateWindow?: LateWindow
   /**
@@ -1841,11 +1844,11 @@ function askedFor(filter: Filter | Filter[]): number | undefined {
  * without asking the signer (heldBack, isDead: #600's "a DENY stands until the person acts"), and the relay was
  * reported as wanting a sign-in it was never asked for (the owner, 2026-12-18).
  */
-export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow; deliberate?: boolean }
+export interface ReadOptions { evenHung?: boolean; offThread?: boolean; check?: KeepOptions; stream?: { quietMs: number; capMs: number }; untilSilent?: UntilSilent; graceMs?: number; written?: boolean; perRelay?: boolean; only?: string[]; onAnswers?: (answers: RelayAnswer[]) => void; late?: LateWindow; deliberate?: boolean; arrivals?: Arrivals }
 
 /** `filter` may be several: one REQ, one EOSE, the union of their matches (NIP-01). */
 async function askOne(url: string, filter: Filter | Filter[], deadline: number, opts: AskOptions = {}): Promise<RelayAnswer> {
-  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames, deliberate } = opts
+  const { answerMs, onSent, stop, onEvent, deferChecks, quietMs, capAt, shared, decides, untilSilent, frames, deliberate, arrivals } = opts
   // A late window only where the answer is the events themselves (LateWindow).
   const lateWindow = untilSilent || frames ? undefined : opts.lateWindow
   const remaining = (): number => Math.max(0, deadline - Date.now())
@@ -1968,12 +1971,13 @@ async function askOne(url: string, filter: Filter | Filter[], deadline: number, 
         // One event, kept for this relay's answer: it landed here, or another relay of the question had it checked already.
         const take = (e: NostrEvent): void => {
           // In the late window: kept for onLate, and nothing else (the read was answered already).
-          if (lateOpen) { if (!events.has(e.id)) events.set(e.id, e); return }
+          if (lateOpen) { if (!events.has(e.id)) { events.set(e.id, e); arrivals?.count(e) } return }
           if (settled || events.has(e.id)) return
           events.set(e.id, e)
           ownAt = Date.now()
           stretch()
           onEvent?.(e)
+          arrivals?.count(e)
           // More than it was asked for, and the slack besides: a relay that would never stop (untilSilent).
           if (events.size + (frames?.length ?? 0) > most) outOfTime()
         }
@@ -2100,13 +2104,16 @@ async function queryRelays(relays: string[], filter: Filter, maxWait = MAX_WAIT_
   // `graceMs`: once a pinned relay has answered, the others have this long
   // more, then end as no answer in time with what they sent. Ended early, none hung.
   const early = new AbortController()
+  // And once no more is wanted (lib/arrivals.ts), what each sent so far is its answer.
+  if (opts.arrivals?.spent) early.abort()
+  opts.arrivals?.signal.addEventListener('abort', () => early.abort(), { once: true })
   const pinned = PINNED_RELAYS.map((r) => normalizeURL(r))
   // What one relay sent and passed, for the others to take without parsing it
   // again. Not where the asker checks the signatures afterwards (deferChecks):
   // nothing has passed yet when it lands.
   const shared = new Map<string, NostrEvent>()
   const answers = await Promise.all(urls.map((url): Promise<RelayAnswer> => asked.includes(url)
-    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deliberate: opts.deliberate, deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}) })).then((a) => {
+    ? signInWithin(url, signInMs).then((signedIn) => askOne(url, filter, deadlineFor(url, signedIn), { decides: !!(opts.perRelay || opts.written), deliberate: opts.deliberate, deferChecks: opts.deferChecks, shared: opts.deferChecks || opts.written || opts.perRelay ? undefined : shared, stop: early.signal, ...(opts.stream ? { quietMs: opts.stream.quietMs, capAt: Date.now() + opts.stream.capMs } : {}), ...(opts.untilSilent ? { untilSilent: opts.untilSilent } : {}), ...(opts.frames ? { frames: framesOf(opts.frames, url) } : {}), ...(opts.late ? { lateWindow: opts.late } : {}), ...(opts.arrivals ? { arrivals: opts.arrivals } : {}) })).then((a) => {
       if (opts.graceMs !== undefined && a.outcome === 'answered' && pinned.includes(url)) setTimeout(() => early.abort(), opts.graceMs)
       opts.onAnswer?.(a)
       return a
@@ -2157,7 +2164,7 @@ async function askChecked(relays: string[], filter: Filter, maxWait: number, opt
     answers = await queryRelays(relays, filter, maxWait, opts)
   } else {
     const checks = answerChecks<RelayAnswer>(opts.check)
-    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer, late: checkedLate(opts.late, opts.check) }))
+    answers = await checks.kept(await queryRelays(relays, filter, maxWait, { evenHung: opts.evenHung, perRelay: opts.perRelay, written: opts.written, stream: opts.stream, untilSilent: opts.untilSilent, deferChecks: true, onAnswer: checks.onAnswer, late: checkedLate(opts.late, opts.check), arrivals: opts.arrivals }))
   }
   opts.onAnswers?.(answers)
   return answers
@@ -2523,7 +2530,7 @@ export function askEach(
  * the read was whole (answersWhole), before they merge: for a read that asks again for what it missed when a
  * relay did not answer (lib/references.ts). `late` as for ReadOptions.
  */
-export interface AnyOptions { offThread?: boolean; check?: KeepOptions; onAnswers?: (answers: RelayAnswer[], whole: boolean) => void; late?: LateWindow }
+export interface AnyOptions { offThread?: boolean; check?: KeepOptions; onAnswers?: (answers: RelayAnswer[], whole: boolean) => void; late?: LateWindow; arrivals?: Arrivals }
 
 /**
  * Whether a read's answers leave nothing out that the relays asked hold: the canonical relay answered, where it
@@ -2553,8 +2560,8 @@ export async function queryAny(relays: string[], filter: Filter, maxWait?: numbe
     return answers
   }
   if (!up.length) { told([]); return [] }
-  if (!opts.offThread) return mergeAnswers(told(await collect(up, filter, maxWait, { late: opts.late })))
-  return mergeAnswers(told(await askChecked(up, filter, maxWait ?? MAX_WAIT_MS, { offThread: true, check: opts.check, late: opts.late })))
+  if (!opts.offThread) return mergeAnswers(told(await collect(up, filter, maxWait, { late: opts.late, arrivals: opts.arrivals })))
+  return mergeAnswers(told(await askChecked(up, filter, maxWait ?? MAX_WAIT_MS, { offThread: true, check: opts.check, late: opts.late, arrivals: opts.arrivals })))
 }
 
 /** A live subscription across the configured relays; the returned function closes it. */

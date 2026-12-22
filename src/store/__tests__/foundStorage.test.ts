@@ -11,7 +11,8 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { finalizeEvent, generateSecretKey, type NostrEvent } from 'nostr-tools/pure'
 import { regionKeyAt } from '../../lib/shardCrypto'
-import { bagTemplate, messageInnerTemplate, type Hidden } from '../../lib/hidden'
+import { bagTemplate, messageInnerTemplate, referenceTo, type Hidden } from '../../lib/hidden'
+import { newShard, toPayload } from 'sno-core/shards'
 
 const ME = 'ee'.repeat(32)
 const OTHER = 'dd'.repeat(32)
@@ -33,7 +34,7 @@ type IdentityListener = (s: { identity: { pubkey: string } }, prev: { identity: 
 let identityListeners: IdentityListener[] = []
 vi.mock('../useCyberspace', () => ({
   useCyberspace: {
-    getState: () => ({ identity: { pubkey: identity, npub: '' }, position: standing, headPlane: 0 }),
+    getState: () => ({ identity: { pubkey: identity, npub: '' }, position: standing, headPlane: 0, anchor: standing, anchorPlane: 0 }),
     subscribe: (fn: IdentityListener) => { identityListeners.push(fn); return () => undefined },
   },
 }))
@@ -467,4 +468,67 @@ describe('on load, the nearest first and handed over as they open', () => {
     expect(added.length).toBe(1)
     expect(texts()).toEqual([])
   })
+})
+
+describe('bags there is not room for all of (lib/placeRoom.ts)', () => {
+  const stone = { ...newShard('stone'), mode: 'points' as const, unit: 4, vertices: [{ p: [0, 0, 0] as [number, number, number], c: [1, 0, 0] as [number, number, number] }] }
+  const large = (d: string, by: Uint8Array): NostrEvent => finalizeEvent({ kind: 33331, created_at: 50, tags: [['d', d], ['alt', 'x'.repeat(240_000)]], content: JSON.stringify(toPayload({ ...stone, name: d })) }, by)
+  const origin = { at: { x: at.x - (at.x % 64n), y: at.y - (at.y % 64n), z: at.z - (at.z % 64n) }, plane: 0 as const }
+  const other = generateSecretKey()
+
+  /** A bag of `n` large pieces by this author, found in the current page. */
+  async function findLarge(p: { cache: Cache; found: Mod }, name: string, n: number, by: Uint8Array): Promise<{ outer: NostrEvent; items: Hidden[] }> {
+    const pieces = Array.from({ length: n }, (_, i) => large(`${name} ${i}`, by))
+    const outer = finalizeEvent(await bagTemplate(pieces.map((o) => referenceTo(o, at, 0, '')), rk.key, rk.lookupId, 6, 100), by)
+    const items = await p.cache.unbagRemembered(outer, rk.key, async (r) => pieces.find((e) => r[1].endsWith(`:${e.tags[0][1]}`)) ?? null, origin, 6)
+    await p.found.flushFound()
+    return { outer, items }
+  }
+
+  it('keeps only what was taken in, and gives each author its share again on the next load', async () => {
+    standing = at
+    const a = await boot()
+    // The other's first, so the first author's is what the limit falls on.
+    const small = await findLarge(a, 'other', 12, other)
+    const { items } = await findLarge(a, 'first', 60, hider)
+    expect(small.items).toHaveLength(12)
+    expect(items.length).toBeLessThan(40)
+    const row = a.found.loadedRows().find((r) => r.outer.pubkey !== small.outer.pubkey)!
+    expect(Object.keys(row.refs)).toHaveLength(items.length)
+    discovered = {}
+    await boot()
+    const names = Object.values(discovered).map((h) => h.shard!.name)
+    expect(names.filter((n) => n.startsWith('other'))).toHaveLength(12)
+    expect(names.length).toBeGreaterThanOrEqual(items.length + 12 - 1)
+  }, 60_000)
+
+  it('a star in the cube of a bag read in part keeps its row, wherever in the cube it is', async () => {
+    standing = at
+    const a = await boot()
+    const { items } = await findLarge(a, 'first', 60, hider)
+    expect(items.length).toBeLessThan(60)
+    // What stands at the star may be what was left out.
+    starred = [{ input: `${at.x + 20n} ${at.y} ${at.z}`, plane: 0 }]
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(1)
+    starred = [{ input: `${at.x + 20_000n} ${at.y} ${at.z}`, plane: 0 }]
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(0)
+  }, 60_000)
+
+  it('a held find a later reading of the same bag leaves out still keeps its row', async () => {
+    standing = at
+    const a = await boot()
+    const { outer, items } = await findLarge(a, 'first', 60, hider)
+    const kept = a.found.loadedRows()[0].refs
+    // Read again in part, without the first of them.
+    const { refName } = await import('../../lib/hidden')
+    const without = Object.fromEntries(Object.entries(kept).filter(([name]) => name !== refName(items[0].ref!)))
+    a.cache.rememberBag(outer, rk.key, items.slice(1), without, 6, origin, false, true)
+    await a.found.flushFound()
+    expect(Object.keys(a.found.loadedRows()[0].refs)).toHaveLength(items.length - 1)
+    held = { k: { id: items[0].eventId } }
+    await a.found.enforceBudgetForTests(0)
+    expect(a.found.loadedRows()).toHaveLength(1)
+  }, 60_000)
 })

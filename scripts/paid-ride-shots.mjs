@@ -63,6 +63,8 @@ try {
       await page.mouse.down()
       await page.mouse.up()
     }
+    // Its own moves of a captured mouse are kept out (backwards, and a jump of minus the mouse's place within a press), first of all.
+    await page.addInitScript(() => { window.addEventListener('pointermove', (e) => { if (e.isTrusted && document.pointerLockElement) e.stopImmediatePropagation() }, true) })
     const press = async (loc) => {
       if (opts.hasTouch) return loc.tap()
       const b = await loc.boundingBox()

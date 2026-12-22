@@ -31,6 +31,9 @@ for (const size of SIZES) for (const look of LOOKS) {
     await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
     await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: shots'])) }) })
     const page = await ctx.newPage()
+    // Chromium now and then loses the promise of a dynamic import under load; the ask is made again.
+    const ask = page.evaluate.bind(page)
+    page.evaluate = async (...a) => { for (let i = 0; ; i++) try { return await ask(...a) } catch (e) { if (i > 4 || !/garbage collected/.test(e.message)) throw e } }
     page.on('pageerror', (e) => { bad++; console.log('page error', e.message) })
     page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|THREE|WebGL/i.test(m.text())) { bad++; console.log('console', m.text().slice(0, 600)) } })
     await page.addInitScript(([pk, ns]) => {
@@ -56,6 +59,8 @@ for (const size of SIZES) for (const look of LOOKS) {
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
     await page.evaluate(async () => {
+      if (window.__setting) return
+      window.__setting = true
       const tu = (await import('/src/store/useTutorial.ts')).useTutorial
       if (tu.getState().active) tu.getState().end('skipped')
       const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
@@ -65,19 +70,22 @@ for (const size of SIZES) for (const look of LOOKS) {
       useWalk.getState().setGravity(false)
       ;(await import('/src/store/padMode.ts')).switchMode('walk')
       // The flight: `speed` gibsons a second along the way the eye looks, the store's place moved as a walk's crossing moves it.
-      const f = window.__fly = { speed: 0, at: 0, last: performance.now(), from: useCyberspace.getState().position }
+      const f = window.__fly = { speed: 0, at: 0, last: performance.now(), age: null }
       const tick = () => {
         const now = performance.now(); const dt = Math.min(0.25, (now - f.last) / 1000); f.last = now
         const was = Math.floor(f.at); f.at += f.speed * dt
         const is = Math.floor(f.at)
         if (is !== was) {
           const s = useCyberspace.getState(); const out = s.axes().out
-          const p = { ...s.position, [out.axis]: f.from[out.axis] - BigInt(is) * BigInt(out.dir) }
+          const p = { ...s.position, [out.axis]: s.position[out.axis] - (BigInt(is - was) << BigInt(s.scaleExp)) * BigInt(out.dir) }
           useCyberspace.setState({ position: p, cursor: p, anchor: p })
         }
-        requestAnimationFrame(tick)
+        // Every dot held at the same moment of its turn, for a picture that takes a second to draw.
+        const ring = window.__dots?.drawn
+        if (f.age !== null && ring) { for (let s = 0; s < ring.values.length; s++) if (ring.values[s] !== 255) ring.cells[s * 2 + 1] = now / 1000 - f.age; ring.lo = 0; ring.hi = ring.values.length - 1 }
       }
-      requestAnimationFrame(tick)
+      // A timer and not a frame: the place goes on moving while this machine draws, as it does under a real throttle.
+      setInterval(tick, 25)
       const css = document.createElement('style'); css.id = 'bare'; css.textContent = 'body.bare :not(:has(canvas)):not(canvas){visibility:hidden!important}'; document.head.append(css)
     })
     await page.waitForTimeout(5000)
@@ -91,11 +99,19 @@ for (const size of SIZES) for (const look of LOOKS) {
     const fly = (v) => page.evaluate((v) => { window.__fly.speed = v }, v)
     const bare = (on) => page.evaluate((on) => document.body.classList.toggle('bare', on), on)
 
+    // Out of WALK, with the view zoomed to 2^e.
+    const zoom = (e) => page.evaluate(async (e) => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      if (cs.getState().walking) (await import('/src/store/padMode.ts')).switchMode('hop')
+      cs.setState({ scaleExp: e })
+    }, e)
+
     if (COST) {
       const cdp = await ctx.newCDPSession(page)
       await cdp.send('Performance.enable')
       await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 })
-      for (const v of [0, 16, 32, 64]) {
+      for (const [v, e] of [[0, 0], [16, 0], [32, 0], [64, 0], [0, 4], [24, 4]]) {
+        if (e) await zoom(e)
         await fly(v)
         await page.waitForTimeout(1500)
         await page.evaluate(() => { const r = window.__rec = { frames: [], long: 0, on: true, heap: performance.memory?.usedJSHeapSize ?? 0 }; let last = performance.now(); const t = (n) => { if (!r.on) return; r.frames.push(n - last); last = n; requestAnimationFrame(t) }; requestAnimationFrame(t); new PerformanceObserver((l) => { for (const e of l.getEntries()) r.long = Math.max(r.long, e.duration) }).observe({ entryTypes: ['longtask'] }) })
@@ -104,7 +120,7 @@ for (const size of SIZES) for (const look of LOOKS) {
         const m1 = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]))
         const r = await page.evaluate(() => { const r = window.__rec; r.on = false; return { frames: r.frames.slice(1), long: r.long } })
         const s = r.frames.sort((a, b) => a - b); const q = (p) => +(s[Math.floor(p * (s.length - 1))] ?? 0).toFixed(1)
-        const row = { size: size.name, look, speed: v, frames: s.length, p50: q(0.5), p95: q(0.95), max: q(1), scriptMsPerFrame: +((m1.ScriptDuration - m0.ScriptDuration) * 1000 / s.length).toFixed(2), taskMsPerFrame: +((m1.TaskDuration - m0.TaskDuration) * 1000 / s.length).toFixed(2), longest: Math.round(r.long), ...(await state()) }
+        const row = { size: size.name, look, speed: v, zoom: e, frames: s.length, p50: q(0.5), p95: q(0.95), max: q(1), scriptMsPerFrame: +((m1.ScriptDuration - m0.ScriptDuration) * 1000 / s.length).toFixed(2), taskMsPerFrame: +((m1.TaskDuration - m0.TaskDuration) * 1000 / s.length).toFixed(2), longest: Math.round(r.long), ...(await state()) }
         costs.push(row); console.log(JSON.stringify(row))
       }
       continue
@@ -120,12 +136,18 @@ for (const size of SIZES) for (const look of LOOKS) {
       await fly(32); await page.waitForTimeout(3500); await shoot('32-held')
       await fly(0); await page.waitForTimeout(1500)
       await page.evaluate(() => window.__letGo())
-      for (const i of [1, 2, 3, 4]) { await page.waitForTimeout(150); await shoot(`turn-${i}`) }
-      await page.waitForTimeout(3000); await shoot('turn-done')
+      await page.waitForTimeout(700)
+      for (const age of [0.4, 0.8, 1.2, 1.6, 2.4]) { await page.evaluate((a) => { window.__fly.age = a }, age); await page.waitForTimeout(1200); await shoot(`turn-${age}`) }
+      await page.evaluate(() => { window.__fly.age = null })
     }
     await bare(false)
     await page.waitForTimeout(500)
     await fly(32); await page.waitForTimeout(3000); await shoot('32-hud')
+    // From outside, on the cursor: at rest, then at 2^4 at VIEW's own flying speed.
+    await fly(0)
+    await zoom(0); await page.waitForTimeout(4000); await bare(true); await shoot('orbit')
+    await zoom(4); await page.waitForTimeout(2500); await shoot('orbit-2^4')
+    await fly(24); await page.waitForTimeout(3000); await shoot('orbit-2^4-24')
   } finally { await browser.close() }
 }
 if (COST) writeFileSync(`${OUT}/costs.json`, JSON.stringify(costs, null, 1))

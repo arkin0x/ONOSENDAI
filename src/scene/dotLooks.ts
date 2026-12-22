@@ -20,8 +20,8 @@ export interface DotLook {
 }
 
 export const DOT_LOOKS: Readonly<Record<string, DotLook>> = {
-  white: { colour: [1, 1, 1], alpha: 1, px: 0.8, nearPx: 2 },
-  soft: { colour: [0.86, 0.94, 1], alpha: 0.3, px: 1.3, nearPx: 3.2 },
+  white: { colour: [1, 1, 1], alpha: 1, px: 0.95, nearPx: 2.2 },
+  soft: { colour: [0.86, 0.94, 1], alpha: 0.38, px: 1.3, nearPx: 3.2 },
   purple: { colour: [0.42, 0.2, 1], alpha: 0.75, px: 1.3, nearPx: 3.2 },
 }
 

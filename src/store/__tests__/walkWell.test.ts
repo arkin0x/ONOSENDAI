@@ -192,7 +192,7 @@ import { sameRoom } from '../../lib/gravityWell/wellRules'
 import { noPull, tellPull, useWellPull } from '../wellPull'
 import { NOW } from '../../lib/gravityWell/wellField'
 import inspector from 'node:inspector'
-import { leastOf } from '../../test/leastOf'
+import { afterFirst } from '../../test/leastOf'
 
 /** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
 function wellAbove(dy: number, cores = 1): Position {
@@ -1164,7 +1164,7 @@ describe('no allocation in the walk\'s substep under the wells', () => {
     frames(3000)
     expect(wellHold.active).toBe(true)
     expect(wellWalker.grounded).toBe(true)
-    expect(await leastOf(substepsKb, 64)).toBeLessThan(64)
+    expect(await afterFirst(substepsKb, 64)).toBeLessThan(64)
     expect(wellWalker.grounded).toBe(true)
   })
 
@@ -1175,7 +1175,7 @@ describe('no allocation in the walk\'s substep under the wells', () => {
     frames(3000)
     expect(wellHold.active).toBe(true)
     expect(wellWalker.grounded).toBe(true)
-    expect(await leastOf(substepsKb, 64)).toBeLessThan(64)
+    expect(await afterFirst(substepsKb, 64)).toBeLessThan(64)
     expect(rel(start)).toEqual([0, 0, 0])
   })
 })

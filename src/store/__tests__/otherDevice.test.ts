@@ -12,8 +12,8 @@ import { generateSecretKey, nip19 } from 'nostr-tools'
 interface Disk { ls: Map<string, string>; idb: IDBFactory }
 const h = vi.hoisted(() => {
   type Ev = { id: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string; sig: string }
-  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay answers nothing. */
-  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false }
+  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. */
+  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
   page.addEventListener ??= () => {}
@@ -75,19 +75,20 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
+  // Before anything can read: a first read through the real relay code would hear an empty answer, which is an answer.
+  const share = await import('../terrainShare'), { verifyEvent } = await import('nostr-tools'), { generate } = await import('../../lib/terrain/generate'), { builderKeyValid } = await import('../../lib/terrain/blockLayer'), { spawnTemplate } = await import('../../lib/events')
+  share.sceneDraws(true)
+  share.setShareDeps({
+    live: () => true, publish: async (e) => { h.take(e as never); return { ok: true } }, query: async (f) => { if (h.state.silent) throw new Error('no answer'); return h.layers(f as never) as never },
+    keyStatus: async (author, keys) => new Map(keys.map((k) => [k, h.state.unchecked ? 'unknown' : builderKeyValid(k, h.events.filter((e) => e.pubkey === author && e.kind === 3333) as never) ? 'valid' : 'void'] as const)),
+    ground: async (b, r) => generate(b, null, r).blocks, muted: () => new Set(), follows: async () => [], othersNear: () => false, verify: (e) => verifyEvent(e as never), now: () => Date.now() + 1000 * h.state.ahead,
+  })
   await chainReadyToDraw()
   await vi.waitFor(() => expect(chainStand()).not.toBe('reading'), { timeout: 20_000 })
   const here = { ...PLACE, x: PLACE.x + east }
   useCyberspace.setState({ position: { ...here }, cursor: { ...here }, anchor: { ...here }, plane: 0, headPlane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: true })
   startInventorySync()
   const T = terrain.useTerrain.getState
-  const share = await import('../terrainShare'), { verifyEvent } = await import('nostr-tools'), { generate } = await import('../../lib/terrain/generate'), { builderKeyValid } = await import('../../lib/terrain/blockLayer'), { spawnTemplate } = await import('../../lib/events')
-  share.sceneDraws(true)
-  share.setShareDeps({
-    live: () => true, publish: async (e) => { h.take(e as never); return { ok: true } }, query: async (f) => { if (h.state.silent) throw new Error('no answer'); return h.layers(f as never) as never },
-    keyStatus: async (author, keys) => new Map(keys.map((k) => [k, builderKeyValid(k, h.events.filter((e) => e.pubkey === author && e.kind === 3333) as never) ? 'valid' : 'void'] as const)),
-    ground: async (b, r) => generate(b, null, r).blocks, muted: () => new Set(), follows: async () => [], othersNear: () => false, verify: (e) => verifyEvent(e as never), now: () => Date.now() + 1000 * h.state.ahead,
-  })
   await T().enter()
   const me = useCyberspace.getState().identity.pubkey
   h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
@@ -135,7 +136,7 @@ function cells(app: App): { air: Cell; ground: Cell } {
 }
 const GRIDSTONE = 1, GLOWCORE = 42, GENESIS = 197, HULLPLATE = 64
 let one: Disk, two: Disk
-beforeEach(() => { h.events.length = 0; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
+beforeEach(() => { h.events.length = 0; h.state.unchecked = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
 afterEach(async () => { await shut?.(); shut = null })
 
 /** Device one carries 5 of a block and builds with 2: one where air was, one where ground was. */
@@ -207,6 +208,29 @@ describe.each([['Gridstone', GRIDSTONE], ['a Glowcore', GLOWCORE], ['a Genesis s
     }
   }, 180_000)
 })
+
+it('the device that lets go keeps a note of what, when and for which layer', async () => {
+  const { air, ground } = await build(GLOWCORE)
+  let app = await boot(two, 60)
+  await shows(app, air, GLOWCORE)
+  mine(app, air); mine(app, ground)
+  app = await boot(one, 120)
+  await shows(app, air, 0); await shows(app, ground, 0)
+  await app.send()
+  const { terrainSession } = await import('../useTerrain'), { META } = await import('../../lib/terrain/terrainDb')
+  const got = await new Promise<{ value: unknown[][] } | undefined>((done, fail) => {
+    const q = terrainSession!.db!.transaction([META], 'readonly').objectStore(META).get(`${app.me}|letgo|${app.key}`)
+    q.onsuccess = () => done(q.result as never)
+    q.onerror = () => fail(q.error)
+  })
+  const at = [air, ground].map((c) => app.w.locate(...c).cell).sort((a, b) => a - b)
+  expect(got?.value.map((v) => v[0] as number).sort((a, b) => a - b)).toEqual(at)
+  for (const [, block, when, layer] of got!.value) {
+    expect(block).toBe(GLOWCORE)
+    expect(when).toBeGreaterThan(Date.now() / 1000)
+    expect(layer).toHaveLength(16)
+  }
+}, 120_000)
 
 it('built after the other device had already built there, and built again in the same cell', async () => {
   const { air, ground } = await build(GLOWCORE)
@@ -361,6 +385,22 @@ describe('mined before the relay has answered', () => {
     app = await boot(two, 300)
     await app.hear()
     expect(app.held(GLOWCORE)).toBe(4)
+  }, 120_000)
+
+  it('no answer, and an answer before the key is checked, settle nothing; an answer with nothing new does', async () => {
+    const { app } = await early()
+    // Asked again, and again no answer.
+    await app.share.readNear(true); await app.settle(); await app.send()
+    expect([app.held(GLOWCORE), app.share.chunkRead(app.key)]).toEqual([3, false])
+    // It answers, but not on whose key it is.
+    h.state.unchecked = true
+    await app.hear()
+    expect([app.held(GLOWCORE), app.share.chunkRead(app.key)]).toEqual([3, true])
+    // The key is asked after again half a minute later.
+    h.state.unchecked = false
+    h.state.ahead += 60
+    await app.hear()
+    await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(4), { timeout: 20_000 })
   }, 120_000)
 
   it('one the other device had mined meanwhile is not', async () => {

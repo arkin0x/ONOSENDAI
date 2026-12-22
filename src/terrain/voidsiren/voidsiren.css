@@ -49,8 +49,9 @@
 .app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkside, .walklook, .terrain-hint, .walkstick-home--keys) { visibility: hidden !important; pointer-events: none !important; }
 
 /* In the hand, the stick's ring at rest is behind the instrument: both are at the foot of the page's order, and the
-   instrument comes after it. The ring under a thumb is still over everything. */
-.app:has(.terrain-held--voidsiren.is-shown) .touchpad--mode-walk { z-index: 0; }
+   instrument comes after it. The ring under a thumb is still over everything; and raised where the stick stays at the
+   foot (a tablet), the ring at rest is over the instrument's scroll, to be seen. */
+.app:has(.terrain-held--voidsiren.is-shown:not(.is-raised)) .touchpad--mode-walk { z-index: 0; }
 /* Raised on a phone held upright, the stick goes up with it, in one movement (HeldVoidsiren.tsx RAISE_MS), to stand
    over the yoke's left end: the instrument takes the whole width under it (pose.ts: 340 tall in a drawing 390 wide, no
    taller than its box). The zone is then just the ring's own box, so a drag anywhere else looks round;
@@ -64,6 +65,7 @@
   }
   .app:has(.voidsiren__play) :is(.touchpad--mode-walk, .walkstick) { translate: var(--hud-shift-l) calc(-1 * var(--stick-rise)); }
   .app:has(.voidsiren__play) .walkstick { height: var(--walkside-width); }
+  .app:has(.voidsiren__play) .touchpad--mode-walk { z-index: 0; }
 }
 @media (prefers-reduced-motion: reduce) { :root:not([data-hud-slide]) .app:has(.terrain-held--voidsiren) .touchpad--mode-walk { transition: none; } }
 

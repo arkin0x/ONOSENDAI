@@ -6,10 +6,10 @@
  * LOCAL only: a throwaway identity, every other host refused, every socket answered here, nothing published.
  *
  *   node scripts/ship-wells-flight.mjs http://localhost:5392/ <out dir>
- *   VIEW=seat|behind  SIZE=phone|desktop  WELLS=small,large,middle,beside,close,huge  FPS=24  SHIP=1101 (the Sailfin; 1100 the Skiff)
+ *   VIEW=seat|behind  SIZE=phone|desktop  WELLS=small,large,middle,beside,close,flank,huge  FPS=24  SHIP=1101 (the Sailfin; 1100 the Skiff)
  *
  * `beside` is no pass: the ship at rest beside a core of 32, looking at it. `close`: the same by a core of 4, near enough
- * to see the ship in it (with PULL=0). A frame where the eye or the nose moves out
+ * to see the ship in it (with PULL=0). `flank`: the same with the well abeam, so its faces hold the ship from the side. A frame where the eye or the nose moves out
  * of line is told in full, with the one before it: where the walk stood, its scale, what was said on the screen.
  *
  * It fails when the ship goes into a core, stops, never tops its own speed, or the view jumps between two frames.
@@ -25,7 +25,7 @@ const PHONE = (process.env.SIZE ?? 'phone') === 'phone'
 const FPS = Number(process.env.FPS ?? 24)
 const SHIP = Number(process.env.SHIP ?? 1101)
 /** Each pass: the well's cores, how far off the straight course passes it, how far short of it the clip begins, and its length. */
-const PASSES = { small: { cores: 1, aim: 5, from: 62, s: 8 }, large: { cores: 16, aim: 25, from: 190, s: 13 }, middle: { cores: 1, aim: 0, from: 50, s: 7 }, beside: { cores: 32, aim: 0, from: 44, s: 4, rest: true }, close: { cores: 4, aim: 0, from: 10, s: 1, rest: true }, huge: { cores: 32, aim: 46, from: 150, s: 9 } }
+const PASSES = { small: { cores: 1, aim: 5, from: 62, s: 8 }, large: { cores: 16, aim: 25, from: 190, s: 13 }, middle: { cores: 1, aim: 0, from: 50, s: 7 }, beside: { cores: 32, aim: 0, from: 44, s: 4, rest: true }, close: { cores: 4, aim: 0, from: 10, s: 1, rest: true }, flank: { cores: 4, aim: 8, from: 0, s: 1, rest: true }, huge: { cores: 32, aim: 46, from: 150, s: 9 } }
 const WELLS = (process.env.WELLS ?? 'small,large').split(',')
 /** LONG=14: every pass that many seconds. PULL=0: the wells drawn and not acting on the ship. FACES=1: the mirror's six faces too, as they are and with parts of the scene left out. */
 const PULL = process.env.PULL !== '0'

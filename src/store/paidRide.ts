@@ -155,7 +155,7 @@ async function question(): Promise<RideAnswer> {
     if (!job && !orderHere()) {
       // Kept all the same, only not asked about now (a spectation began while the order was out).
       const still = loadCloudJob(pubkey)
-      return still?.action === 'ride' && still.stage !== 'awaiting_payment' && still.prevEventId === head ? letGo('stay') : go()
+      return still !== null && still.stage !== 'awaiting_payment' && still.prevEventId === head ? letGo('stay') : go()
     }
     note(job)
     const looked = job ? gone(job, look.signal) : new Promise<boolean>(() => {})

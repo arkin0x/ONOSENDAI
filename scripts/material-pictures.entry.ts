@@ -7,7 +7,7 @@
  *   picture  on its own for the hotbar, the bag and the cards: one camera and one light for all, framed by the piece's
  *            own corners so it fills the square. Clear behind.
  *   views    as its blueprint shows its prize (src/lib/blueprint/prizeViews.ts projectPrizePoint): facing the sun, from
- *            above and from +X, each fitted to its square. The isometric one is the iso picture, cut to the piece.
+ *            above, from +X and isometric, each fitted to its square.
  *
  * Every picture has the same second light, straight behind the piece, a touch under it (so a top face seen aslant stays dark): the mirror shows it only where a
  * face turns away from the eye, so a dark piece has a thin bright rim against a dark slot.
@@ -224,10 +224,9 @@ async function main(): Promise<void> {
     turned[kind.id] = Math.round((yaw * 180) / Math.PI)
 
     // views: the prize as its blueprint's sheet looks at it, the rows of each the picture's right, up and nearness in the piece's axes.
-    // A hair is shown as its crossing here too, as close as in its picture, and then has an isometric view of its own (in a cell it stands alone).
+    // A hair is shown as its crossing here too, seen from close.
     const views: Record<string, string> = {}, c = Math.cos(Math.PI / 6), hair = shown !== meshes
     for (const [name, rows] of [['z', [1, 0, 0, 0, 1, 0, 0, 0, -1]], ['y', [1, 0, 0, 0, 0, 1, 0, 1, 0]], ['x', [0, 0, 1, 0, 1, 0, 1, 0, 0]], ['iso', [c, 0, c, -0.5, 1, 0.5, d, d, -d]]] as const) {
-      if (name === 'iso' && !hair) continue
       const r = rows as readonly number[]
       const look = new Matrix4().set(r[0], r[1], r[2], 0, r[3], r[4], r[5], 0, r[6], r[7], r[8], 0, 0, 0, 0, 1)
       let at = fitted(piece, look, VIEW)

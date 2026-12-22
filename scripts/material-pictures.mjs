@@ -55,10 +55,10 @@ try {
 
 if (!pictures.length) throw new Error('no crafted material was found: is lib/materials/released.ts off?')
 const table = (name, key) => `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const ${name}: Readonly<Record<number, string>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: '${p[key]}',\n`).join('')}}\n`
-const prize = `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const PIECE_PRIZE: Readonly<Record<number, Readonly<Record<'x' | 'y' | 'z', string> & { iso?: string }>>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: {\n${['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => `    ${v}: '${p.views[v]}',\n`).join('')}  },\n`).join('')}}\n`
+const prize = `// Made by scripts/material-pictures.mjs from the pieces themselves: do not edit by hand.\nexport const PIECE_PRIZE: Readonly<Record<number, Readonly<Record<'iso' | 'x' | 'y' | 'z', string>>>> = {\n${pictures.map((p) => `  // ${p.name}\n  ${p.id}: {\n${['iso', 'z', 'y', 'x'].filter((v) => p.views[v]).map((v) => `    ${v}: '${p.views[v]}',\n`).join('')}  },\n`).join('')}}\n`
 const files = { 'src/lib/materials/pieceIso.gen.ts': table('PIECE_ISO', 'iso'), 'src/lib/materials/piecePictures.gen.ts': table('PIECE_PICTURES', 'picture'), 'src/lib/materials/piecePrize.gen.ts': prize }
 console.log(JSON.stringify(meta))
-for (const p of pictures) console.log(`${p.id} ${p.name}: ${p.triangles} triangles, iso ${p.iso.length} chars, picture ${p.picture.length} chars, views ${['z', 'y', 'x'].map((v) => p.views[v].length).join(' ')} chars`)
+for (const p of pictures) console.log(`${p.id} ${p.name}: ${p.triangles} triangles, iso ${p.iso.length} chars, picture ${p.picture.length} chars, views ${['iso', 'z', 'y', 'x'].map((v) => p.views[v].length).join(' ')} chars`)
 console.log(`all three files: ${(Object.values(files).reduce((s, t) => s + t.length, 0) / 1024).toFixed(1)} KB`)
 for (const [file, text] of Object.entries(files)) {
   console.log(`${file}: ${(text.length / 1024).toFixed(1)} KB${WRITE ? ' (written)' : ''}`)

@@ -434,6 +434,12 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
     const id = view.revealed.get(j)
     return id === undefined || !blockKind(id)?.clear
   }
+  /** Whether the cell at a place is a pane of crafted glass, drawn. */
+  const veils = (x: number, y: number, z: number): boolean => {
+    if (x < 0 || y < 0 || z < 0 || x >= sx || y >= sy || z >= sz) return false
+    const j = cellIndex(size, x, y, z), id = drawn.has(j) ? view.revealed.get(j) : undefined
+    return id !== undefined && !!materialTint(id) && !!blockKind(id)?.clear
+  }
   // Known cells no face of which shows from this side, to be outlined through what covers them; and those that show one.
   const buried: Array<[number, Pt, string]> = []
   const shown = new Set<number>()
@@ -459,7 +465,11 @@ export function drawIso(ctx: CanvasRenderingContext2D, view: FinderView, opts: I
       const kind = blockKind(id)
       if (!kind) continue
       const tint = materialTint(id)
+      // A face behind a pane of crafted glass is open but hardly seen (the pane is nearly solid, its piece on it): a
+      // cell with no other open face is outlined as a buried one is.
+      const veiled = !(top && !(e === 0 && veils(X, Y + 1, Z))) && !(zf && !veils(X, Y, Z - 1)) && !(xf && !veils(X + 1, Y, Z))
       if (!top && !zf && !xf) { if (L.u >= PIECE_MIN_UNIT) buried.push([i, p(X, Y, Z), tint?.edge ?? kind.edge]); else continue }
+      else if (veiled && L.u >= PIECE_MIN_UNIT) buried.push([i, p(X, Y, Z), tint?.edge ?? kind.edge])
       else shown.add(i)
       if (!top && !zf && !xf) continue
       if (tint) {

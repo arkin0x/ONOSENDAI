@@ -14858,6 +14858,7 @@ button.items-tile:active > .chamfer { --chamfer-line: #fff; }
 .items-res__grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 .items-res__tile > .chamfer { --chamfer-cut: 7px; }
 .items-res__tile .terrain-swatch { width: 58% !important; height: 58% !important; }
+.items-res__tile .terrain-swatch--piece:not(.is-tinted) { width: 82% !important; height: 82% !important; }
 .items-res__charge { width: 82%; height: 82%; pointer-events: none; }
 .items-res__tile.is-out .items-res__charge { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
 .items-res__count {
@@ -22116,6 +22117,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .slotstrip__slot:focus-visible .slotstrip__face { --border-w: 2px; --border-c: #fff; }
 .slotstrip__num { position: absolute; top: 0; left: 2px; font-size: 7px; opacity: 0.75; }
 .slotstrip__slot .terrain-swatch { width: 13px !important; height: 13px !important; }
+/* A crafted piece fills the face as it fills its hotbar slot. */
+.slotstrip__slot .terrain-swatch--piece:not(.is-tinted) { width: 22px !important; height: 22px !important; }
 .slotstrip__slot .terrain-slot__charge { width: 16px; height: 16px; margin: 0; }
 .slotstrip__slot .terrain-slot__art { width: 16px; height: 16px; }
 

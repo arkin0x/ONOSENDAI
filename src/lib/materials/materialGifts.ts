@@ -16,11 +16,11 @@ export const MATERIAL_GIFTS: readonly GameGift[] = MATERIAL_RECIPES.map((m) => {
     recipe: m.recipe, keyHex: m.keyHex, lookup: m.lookup, prize: { type: 'block' as const, block: m.id, count: m.count },
     types: unlock.kind === 'obtained' ? unlock.blocks : [], unlock, found: `You found the ${m.title} blueprint`,
     // The designer's shapes, then the piece in its own dark metal and glass (2026-12-22): cards already granted are drawn again (redrawIfStale).
-    lookAt: 1_797_900_001,
+    lookAt: 1_797_900_002,
     draw: async () => {
       // The real piece's pictures (prizePictures.ts); the flat facets only where those cannot be made.
       const real = await (await import('./prizePictures')).materialPrizeViews(m.id)
-      if (real.iso && real.z && real.y && real.x) return real
+      if (real.iso) return real
       const shape = materialShape(m.id)
       return shape ? (await import('../blueprint/prizeViews')).geometryImages(shape, 'render', ['iso', 'z', 'y', 'x']) : {}
     },

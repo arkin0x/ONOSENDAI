@@ -612,7 +612,6 @@ function lens(g: Cells, p: V, k: Kit, gk: Kit | null, fine: boolean): void {
 
 // ---- Chromeblade, second round ----
 
-/** A wall's mirror: A dead flat; B with a slow swell four blocks long, so the horizon's light spreads into wide soft bands. */
 /** A wall's mirror: every course one flat mirror leaning a little to the sky, a crisp line between courses. */
 function chromeTop(): Mat { return { ...MIRROR, mode: SMOOTH } }
 function chromeUVs(g: Cells, q: V[], na: number): [number, number][] {

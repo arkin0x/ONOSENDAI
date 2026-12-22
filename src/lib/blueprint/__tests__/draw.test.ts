@@ -175,6 +175,22 @@ describe('isometric painter order', () => {
     expect(through(smokeInside, 300, core)).toBe(0)
   })
 
+  it('a cell seen only through panes of crafted glass is outlined as a buried one is; one open face to the air and it is not', () => {
+    const through = (v: FinderView, color: string): number => {
+      const { ctx, calls } = fakeCtx()
+      drawIso(ctx, v, { x: 0, y: 0, size: 300, tiles: { get: tile }, pieces: false })
+      return calls.filter((c) => c.fn === 'stroke' && c.state.strokeStyle === color && c.state.globalAlpha === 0.6).length
+    }
+    const core = blockKind(42)!.edge, glass = materialTint(66)!.edge
+    // A Glowcore wrapped in Darkglass (66) on all six sides.
+    const wrap: Array<[number, number, number, number]> = [[0, 1, 1, 66], [2, 1, 1, 66], [1, 0, 1, 66], [1, 2, 1, 66], [1, 1, 0, 66], [1, 1, 2, 66]]
+    expect(through(viewOf([3, 3, 3], [[1, 1, 1, 42], ...wrap]), core)).toBe(1)
+    // The pane on the viewer's +X side taken away: the core shows a face to the air.
+    expect(through(viewOf([3, 3, 3], [[1, 1, 1, 42], ...wrap.filter((c) => c[0] !== 2)]), core)).toBe(0)
+    // Glass all through: the inner panes are told by the outer ones.
+    expect(through(solid([3, 3, 3], 66), glass)).toBe(0)
+  })
+
   it('rock keeps its tile, a hidden cell its smoke, and Darkglass stays clear: what is behind it keeps its faces', () => {
     const { ctx, calls } = fakeCtx()
     // Rock behind Darkglass (66) on both near sides, a hidden cell on top of the rock.

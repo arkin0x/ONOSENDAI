@@ -4,16 +4,16 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Mesh, Object3D } from 'three'
-import type { ShipJob, ShipPart } from '../cutJob'
+import type { ShipPart, ShipWant } from '../cutJob'
 
 const workers: FakeWorker[] = []
 class FakeWorker {
   onmessage: ((e: { data: ShipPart | null }) => void) | null = null
   onerror: ((e: object) => void) | null = null
-  jobs: ShipJob[] = []
+  wants: ShipWant[] = []
   ended = false
   constructor() { workers.push(this) }
-  postMessage(job: ShipJob): void { this.jobs.push(job) }
+  postMessage(want: ShipWant): void { this.wants.push(want) }
   terminate(): void { this.ended = true }
 }
 
@@ -28,12 +28,15 @@ beforeEach(() => { vi.resetModules(); vi.useFakeTimers(); workers.length = 0; vi
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
 const load = async () => ({ ...(await import('../ready')), ...(await import('../cutJob')), ...(await import('../shipDef')), outside: await import('../outside') })
-/** Do what the worker was asked, as it would. */
-async function answer(w: FakeWorker, job: ShipJob): Promise<void> {
-  const { doShipJob } = await import('../cutJob')
-  doShipJob(job, (part, transfer) => w.onmessage!({ data: structuredClone(part, { transfer }) as ShipPart }))
-  w.onmessage!({ data: null })
+/** The worker answers what it was given last. */
+async function answer(w: FakeWorker): Promise<void> {
+  const { doShipWant } = await import('../cutJob')
+  const done = doShipWant(w.wants[w.wants.length - 1])!
+  w.onmessage!({ data: structuredClone(done.part, { transfer: done.transfer }) as ShipPart })
 }
+/** Until it is given nothing more. */
+async function answerAll(w: FakeWorker): Promise<void> { while (!w.ended) await answer(w) }
+const named = (w: FakeWorker): string[] => w.wants.map((x) => ('sky' in x ? 'sky' : `${x.id} ${x.view}`))
 
 describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
   it('is not ready until the worker has handed over its parts, and is asked for once', async () => {
@@ -41,8 +44,9 @@ describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
     expect(m.shipReady(id, 'seat')).toBe(false)
     m.prepareShip(id); m.prepareShip(id)
     expect(workers).toHaveLength(1)
-    expect(workers[0].jobs).toEqual([{ id, sky: true, views: ['seat', 'lite', 'outside'] }])
-    await answer(workers[0], workers[0].jobs[0])
+    await answerAll(workers[0])
+    expect(named(workers[0])).toEqual(['sky', `${id} seat`, `${id} lite`, `${id} outside`])
+    expect(workers).toHaveLength(1)
     for (const view of ['seat', 'lite', 'outside'] as const) expect(m.shipReady(id, view)).toBe(true)
     expect(workers[0].ended).toBe(true)
   }, 60_000)
@@ -53,7 +57,7 @@ describe.each(['SKIFF', 'SAILFIN'] as const)('the %s', (which) => {
     vi.resetModules(); workers.length = 0
     const m = await load()
     m.prepareShip(id)
-    await answer(workers[0], workers[0].jobs[0])
+    await answerAll(workers[0])
     const kit = await import('../skiff/kit'), sky = await import('../skiff/sky')
     const cut = vi.spyOn(kit.Kit.prototype, 'add')
     const maps = sky.acquireSky()
@@ -89,14 +93,57 @@ describe('no help from a worker', () => {
     expect(m.shipReady(m.SKIFF.id, 'seat')).toBe(true)
     expect(workers[0].ended).toBe(true)
   })
-  it('a second ship asked for meanwhile is done by the same worker, which ends after both', async () => {
-    const m = await load()
-    m.prepareShip(m.SKIFF.id); m.prepareShip(m.SAILFIN.id)
-    expect(workers).toHaveLength(1)
-    await answer(workers[0], workers[0].jobs[0])
+  it('the page stands still or is out of sight for long: the worker is not given up on', async () => {
+    const m = await load(), id = m.SKIFF.id
+    m.prepareShip(id)
+    // Five seconds pass, then a minute in which nothing ran, twice over.
+    vi.advanceTimersByTime(m.WAIT_MS - 1000)
+    for (let i = 0; i < 2; i++) { vi.setSystemTime(Date.now() + 60_000); vi.advanceTimersByTime(1000) }
+    expect(m.shipReady(id, 'seat')).toBe(false)
     expect(workers[0].ended).toBe(false)
-    await answer(workers[0], workers[0].jobs[1])
-    expect(workers[0].ended).toBe(true)
-    expect(m.shipReady(m.SAILFIN.id, 'outside')).toBe(true)
+    await answerAll(workers[0])
+    expect(m.shipReady(id, 'outside')).toBe(true)
+    expect(workers).toHaveLength(1)
+  }, 60_000)
+})
+
+describe('two ships on the bar', () => {
+  it('one worker does both, both cockpits first and the sky once, and then it goes', async () => {
+    const m = await load(), a = m.SKIFF.id, b = m.SAILFIN.id
+    m.prepareShip(a); m.prepareShip(b)
+    await answerAll(workers[0])
+    expect(workers).toHaveLength(1)
+    expect(named(workers[0])).toEqual(['sky', `${a} seat`, `${b} seat`, `${a} lite`, `${b} lite`, `${a} outside`, `${b} outside`])
+  }, 60_000)
+
+  it('sat down in the second one, its cockpit is next, whatever was asked for first, and then the rest of it', async () => {
+    const m = await load(), a = m.SKIFF.id, b = m.SAILFIN.id
+    m.prepareShip(a); m.prepareShip(b)
+    m.sitInShip(b)
+    await answer(workers[0]); await answer(workers[0])
+    expect(m.shipReady(b, 'seat')).toBe(true)
+    expect(m.shipReady(a, 'seat')).toBe(false)
+    await answerAll(workers[0])
+    expect(named(workers[0])).toEqual(['sky', `${b} seat`, `${a} seat`, `${b} lite`, `${b} outside`, `${a} lite`, `${a} outside`])
+  }, 60_000)
+
+  it('nobody sits without a cockpit for longer than the wait, however busy the worker is: it is drawn as ever then', async () => {
+    const m = await load(), a = m.SKIFF.id, b = m.SAILFIN.id
+    m.prepareShip(a)
+    m.sitInShip(b)
+    vi.advanceTimersByTime(m.WAIT_MS - 1000)
+    await answer(workers[0])
+    vi.advanceTimersByTime(999)
+    expect(m.shipReady(b, 'seat')).toBe(false)
+    vi.advanceTimersByTime(2)
+    expect(m.shipReady(b, 'seat')).toBe(true)
+    // The other ship's, and yours seen from outside, still come from the worker.
+    expect(m.shipReady(a, 'seat')).toBe(false)
+    expect(m.shipReady(b, 'outside')).toBe(false)
+    expect(workers[0].ended).toBe(false)
+    m.sitInShip(null)
+    expect(m.shipReady(b, 'seat')).toBe(false)
+    await answerAll(workers[0])
+    expect(m.shipReady(b, 'seat')).toBe(true)
   }, 60_000)
 })

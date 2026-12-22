@@ -1,6 +1,6 @@
 /**
  * cutJob.ts - everything about a ship that takes long to work out and needs no page: the sky its metal mirrors
- * (skiff/sky.ts) and its hulls (cut.ts). Done in a worker (workers/ships.worker.ts), each part handed over as it is done.
+ * (skiff/sky.ts) and its hulls (cut.ts). Done in a worker (workers/ships.worker.ts), a part at a time.
  */
 
 import { cutShip, type CutShip, type ShipView } from './cut'
@@ -11,18 +11,18 @@ import { bakeSkyLevels, type SkyFaces } from './skiff/sky'
 
 const MODELS: Record<string, (view: ShipView) => object> = { [SKIFF.id]: skiffParts, [SAILFIN.id]: sailfinParts }
 
-export interface ShipJob { id: string; sky: boolean; views: ShipView[] }
+/** One thing to work out: the sky, or a view of a ship. */
+export type ShipWant = { sky: true } | { id: string; view: ShipView }
 export type ShipPart = { id: string; view: ShipView; ship: CutShip } | { sky: SkyFaces }
 
-/** Do `job`, telling each part as it is ready, in the order they are wanted. */
-export function doShipJob(job: ShipJob, tell: (part: ShipPart, transfer: ArrayBuffer[]) => void): void {
-  if (job.sky) {
+/** Work out `want`, and what of it can be handed over rather than copied. Null for a ship that has no model here. */
+export function doShipWant(want: ShipWant): { part: ShipPart; transfer: ArrayBuffer[] } | null {
+  if ('sky' in want) {
     const sky = bakeSkyLevels()
-    tell({ sky }, sky.flat().map((f) => f.buffer))
+    return { part: { sky }, transfer: sky.flat().map((f) => f.buffer) }
   }
-  const model = MODELS[job.id]
-  if (model) for (const view of job.views) {
-    const ship = cutShip(model(view))
-    tell({ id: job.id, view, ship }, Object.values(ship).flatMap((mesh) => Object.values(mesh).map((a) => a.array.buffer)))
-  }
+  const model = MODELS[want.id]
+  if (!model) return null
+  const ship = cutShip(model(want.view))
+  return { part: { ...want, ship }, transfer: Object.values(ship).flatMap((mesh) => Object.values(mesh).map((a) => a.array.buffer)) }
 }

@@ -18780,6 +18780,34 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .prize-row__by { font-size: 11px; color: rgba(255, 255, 255, 0.6); }
 .prize-row__take { flex: none; height: 34px; padding: 0 12px; border: 1px solid #ffc27a; background: rgba(255, 154, 60, 0.14); color: #ffe0b8; font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; cursor: pointer; }
 
+/* A Salvage (lib/salvage/salvage.ts): its picture in the bag, on its prize card and in a list, and the card that fits it
+   to a tool (terrain/SalvageCard.tsx). The FIT button keeps its place's height, so a row never moves when it goes. */
+.terrain-kind__salvage-art { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.prize-card__art { height: 100%; object-fit: contain; pointer-events: none; }
+.salvage-card__face { display: flex; justify-content: center; height: 132px; filter: drop-shadow(0 0 16px rgba(255, 0, 255, 0.35)); }
+.salvage-card__face img { height: 100%; pointer-events: none; }
+.salvage-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.salvage-row { display: flex; align-items: center; gap: 12px; min-height: 72px; }
+.salvage-row .chamfer { flex: none; --chamfer-line: rgba(255, 194, 122, 0.55); }
+.salvage-row.is-out .chamfer img { filter: grayscale(1) brightness(1.2); opacity: 0.28; }
+.salvage-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.salvage-row__name { font-size: 13px; color: #fff; }
+.salvage-row__tier { font-size: 11px; color: rgba(255, 255, 255, 0.72); }
+.salvage-row.is-out .salvage-row__name { color: rgba(255, 255, 255, 0.6); }
+.salvage-row__lock { flex: none; margin-right: 10px; color: rgba(255, 255, 255, 0.5); }
+.salvage-row__fit {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 96px; height: 44px; padding: 0 12px 0 6px; border: 0;
+  --cham-cut: 9px; --cham-fill: rgba(60, 14, 66, 0.92); --cham-line: #ff7dff;
+  color: #fff; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: 0.12em; cursor: pointer;
+}
+.salvage-row__fit img { width: 34px; height: 34px; pointer-events: none; }
+.salvage-next { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; margin-top: 4px; font-size: 12px; color: #fff; }
+.salvage-next__count { font-weight: 700; font-variant-numeric: tabular-nums; }
+.salvage-next__bar { grid-column: 1 / -1; height: 3px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
+.salvage-next__bar i { display: block; height: 100%; background: linear-gradient(90deg, #c81fd6, #ff7dff); transform-origin: left; }
+
 /* A taken toy flying to the menu: a hot dot with a short trail. */
 .prize-flights { position: fixed; inset: 0; z-index: 400; pointer-events: none; }
 .prize-flight {
@@ -23565,6 +23593,9 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }
+/* On a tab it stands inside the corner: the row of tabs is cut at its edge. */
+.terrain-sheet__tab:has(> .terrain-sheet__tabdot) { position: relative; }
+.notif__dot.terrain-sheet__tabdot { top: 6px; right: 5px; width: 7px; height: 7px; }
 
 /* ---- MELODY LOCKS (hud/melody/): the pads, the marks and the music bar. ----
    Every pad is cut and lined by the house chamfer; its note's light is a layer

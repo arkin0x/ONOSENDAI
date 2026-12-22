@@ -78,7 +78,29 @@
   display: grid;
   place-items: center;
   padding: 3px;
+  position: relative;
 }
+/* Several in one notice: the others lie under the first picture, a little up and to the right, as a deck of cards does.
+   The last lies lowest. */
+.bp-unlock__under {
+  --chamfer: 10px;
+  --border-c: color-mix(in srgb, var(--bpu) 70%, transparent);
+  --deal-x: 5px;
+  --deal-y: -4px;
+  position: absolute;
+  inset: 3px;
+  z-index: -1;
+  translate: var(--deal-x) var(--deal-y);
+  background: color-mix(in srgb, var(--bpu) 20%, #05070d);
+}
+.bp-unlock__under--last {
+  --border-c: color-mix(in srgb, var(--bpu) 42%, transparent);
+  --deal-x: 10px;
+  --deal-y: -8px;
+  z-index: -2;
+  background: color-mix(in srgb, var(--bpu) 10%, #05070d);
+}
+.bp-unlock[data-many] .bp-unlock__thumb { isolation: isolate; margin-right: 6px; }
 
 .bp-unlock__text {
   flex: 1 1 auto;
@@ -218,6 +240,8 @@
 .bp-unlock--small .bp-unlock__plate { --chamfer: 8px; height: 54px; }
 .bp-unlock--small .bp-unlock__open { align-items: center; gap: 3px; padding: 0 3px; }
 .bp-unlock--small .bp-unlock__thumb { padding: 1px; }
+.bp-unlock--small .bp-unlock__under { --chamfer: 5px; --deal-x: 3px; --deal-y: -2px; inset: 1px; }
+.bp-unlock--small .bp-unlock__under--last { --deal-x: 6px; --deal-y: -4px; }
 .bp-unlock--small :is(.bp-unlock__kicker, .bp-unlock__rule, .bp-unlock__key, .bp-unlock__count) { display: none; }
 .bp-unlock--small .bp-unlock__name { margin-right: 14px; font-size: 11px; letter-spacing: 0; line-height: 13px; }
 .bp-unlock--small .bp-unlock__act { margin-top: 3px; }
@@ -234,6 +258,8 @@
 .bp-unlock.is-revealing .bp-unlock__rule { animation: bpu-draw 360ms cubic-bezier(0.2, 0.7, 0.2, 1) 160ms 1 both; }
 .bp-unlock.is-revealing .bp-unlock__name { animation: bpu-rise 260ms ease-out 260ms 1 both; }
 .bp-unlock.is-revealing .bp-unlock__act { animation: bpu-rise 260ms ease-out 520ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__under { animation: bpu-deal 420ms cubic-bezier(0.2, 0.9, 0.2, 1) 700ms 1 both; }
+.bp-unlock.is-revealing .bp-unlock__under--last { animation-delay: 840ms; }
 .bp-unlock.is-revealing .bp-unlock__sheen {
   display: block;
   position: absolute;
@@ -244,6 +270,7 @@
   animation: bpu-sheen 560ms cubic-bezier(0.3, 0.1, 0.3, 1) 640ms 1 both;
 }
 
+@keyframes bpu-deal { from { translate: 0 0; opacity: 0; } }
 @keyframes bpu-in {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -276,6 +303,7 @@
   .bp-unlock.is-revealing .bp-unlock__kicker,
   .bp-unlock.is-revealing .bp-unlock__rule,
   .bp-unlock.is-revealing .bp-unlock__name,
+  .bp-unlock.is-revealing .bp-unlock__under,
   .bp-unlock.is-revealing .bp-unlock__act { animation: none; }
   .bp-unlock.is-revealing .bp-unlock__sheen { display: none; animation: none; }
 }

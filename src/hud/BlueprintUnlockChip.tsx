@@ -7,7 +7,8 @@
  * item blueprint, with its hammer tab), NEW BLUEPRINT, its name, and OPEN. It stays until it is opened or put away
  * with its ✕ (that one) or Esc (it and every one raised with it: a TAKE ALL, the catch-up): no clock
  * (store/blueprintUnlock.ts). Several earned at the same moment are ONE notice, not a queue: the plate the same size,
- * the first one's picture (a tool's first), "8 NEW BLUEPRINTS" and their names, and OPEN opens the bag on BLUEPRINTS at
+ * the first one's picture (a tool's first) on top of a small deck of them, "8 NEW BLUEPRINTS" and "Hullplate and 7 more"
+ * (two are both named), and OPEN opens the bag on BLUEPRINTS at
  * the first of them, with no sheet; its ✕ or Esc puts all of them away. Different moments wait their turn.
  *
  * WHERE. The instrument stack's very last line (BlueprintUnlockLine, App.tsx), under the fold arrow, the shard's OPEN
@@ -62,7 +63,7 @@ import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView, firstStep } from '../lib/blueprint/unlockReveal'
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
 import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, inOneNotice, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, noteUnlockOnScreen, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
-import { readRecord } from '../lib/blueprint/format'
+import { recordTitle } from '../lib/blueprint/format'
 import { toolRank } from '../lib/blueprint/gameCard'
 import { useDemo } from '../store/useDemo'
 import { customModesApply, useCustomModesApply } from '../store/modeOrder'
@@ -85,6 +86,8 @@ import { Chamfer, THUMB_PX } from './ui/Chamfer'
 export const NEW_BLUEPRINT_LABEL = 'NEW BLUEPRINT'
 /** The same for several earned at the same moment. */
 export const newBlueprintsLabel = (count: number): string => (count > 1 ? `${count} NEW BLUEPRINTS` : NEW_BLUEPRINT_LABEL)
+/** What it says under that: every name for one or two, else the first and how many more. A gift, not a list: the bag has every one, marked NEW. */
+export const unlockName = (names: readonly string[]): string => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(', '))
 /** Its one action. */
 export const OPEN_LABEL = 'OPEN'
 /** Its picture at each of the card's sizes (hud/cardPlace.ts CARD_SIZES). */
@@ -136,7 +139,7 @@ export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, ca
     const card = due(unlock)
     const views = card && cardViews(card)
     if (!card || !views) continue
-    const others = queue.filter((u) => u !== unlock && inOneNotice(u, unlock)).map((u) => { const c = due(u); return c && readRecord(c.record)?.title })
+    const others = queue.filter((u) => u !== unlock && inOneNotice(u, unlock)).map((u) => { const c = due(u); return c && recordTitle(c.record) })
     return { unlock, card, views, names: [views.record.title, ...others.filter((t): t is string => typeof t === 'string')] }
   }
   return null
@@ -273,7 +276,7 @@ export function useBlueprintUnlockWatch(): void {
   const newcomer = useNewcomerView()
   const quiet = demo || touring || newcomer || !keyed
   useEffect(() => {
-    if (me && loadedFor === me && !quiet) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(readRecord(c.record)?.title))
+    if (me && loadedFor === me && !quiet) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
   }, [me, loadedFor, quiet])
   const close = useCallback(() => { closeBagOpenedByChip() }, [])
   useCloseByKey(stillThat && keyed, close)
@@ -400,8 +403,11 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
   return (
     <div className={`bp-unlock${size > 0 ? ' bp-unlock--small' : ''}${revealing && !reduced ? ' is-revealing' : ''}`} style={ITEM_STYLE} data-unlock={unlock.rowKey} data-item={thumb.item || undefined} data-many={many || undefined}>
       <div className="bp-unlock__plate chamfered">
-        <button type="button" className="bp-unlock__open" onClick={() => openBlueprintUnlock(unlock.rowKey, many)} aria-label={many ? `${names.length} new blueprints: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
+        <button type="button" className="bp-unlock__open" onClick={() => openBlueprintUnlock(unlock.rowKey, many)} aria-label={many ? `${names.length} new blueprints, ${names.join(', ')}: open them in your bag` : `${name}, a new blueprint: open it in your bag`} aria-keyshortcuts={keyed ? SHARD_OFFER_KEY : undefined}>
           <span className="bp-unlock__thumb">
+            {/* Those under the first, dealt out from behind it as it comes: two edges stand for any number. */}
+            {many && <span className="bp-unlock__under chamfered" aria-hidden="true" />}
+            {names.length > 2 && <span className="bp-unlock__under bp-unlock__under--last chamfered" aria-hidden="true" />}
             <Chamfer size={px} className={thumb.className || undefined}>
               {/* Still once whole: drawn once, no smoke drifting and nothing cycling while the chip waits. */}
               <BlueprintModel view={assembledView(whole, at)} size={px} label={name} still={at >= REVEAL_STEPS} />
@@ -411,7 +417,7 @@ function UnlockPlate({ unlock, card, views, names, size }: { unlock: BlueprintUn
           <span className="bp-unlock__text">
             <span className="bp-unlock__kicker">{newBlueprintsLabel(names.length)}</span>
             <span className="bp-unlock__rule" aria-hidden="true" />
-            <span className="bp-unlock__name">{names.join(', ')}</span>
+            <span className="bp-unlock__name">{unlockName(names)}</span>
             <span className="bp-unlock__act" aria-hidden="true">
               <span className="bp-unlock__go chamfered">{OPEN_LABEL}<ChevronRight size={12} strokeWidth={3} /></span>
               {keyed && <kbd className="bp-unlock__key">{SHARD_OFFER_KEY}</kbd>}

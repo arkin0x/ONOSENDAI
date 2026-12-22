@@ -28,6 +28,12 @@
  * (terrain/lookCentre.ts), as before.
  */
 
+/** `?chunks=old` on the address: every chunk as it was before this file, for this visit. */
+export const chunkMode = { old: false }
+export function startAhead(search: string = typeof location !== 'undefined' ? location.search : ''): void {
+  try { chunkMode.old = new URLSearchParams(search).get('chunks') === 'old' } catch { chunkMode.old = false }
+}
+
 /** Chunks, a place or a way (each axis). */
 export type V3 = readonly [number, number, number]
 

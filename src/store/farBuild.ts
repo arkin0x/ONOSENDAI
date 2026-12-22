@@ -18,13 +18,13 @@
  */
 
 import { CELLS, parseChunkKey } from '../lib/terrain/coords'
-import { FIELD_WORKERS } from '../lib/terrain/makeBlocksClient'
+import { workersNow } from '../lib/terrain/fieldWorkers'
 import { fineAsync, generateChunk, generateChunkLoose } from '../lib/terrain/blocksClient'
 import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
 import { applyLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import { readChunkKept } from '../lib/terrain/terrainDb'
 import { lodEmpty, lodOf } from '../lib/terrain/farLod'
-import { farLods } from '../terrain/farTerrain'
+import { blocksSum, farLods } from '../terrain/farTerrain'
 import type { TerrainSession } from './useTerrain'
 
 /** What the background has done this visit, for the diagnostics and the tests. */
@@ -43,8 +43,8 @@ let field: Field | null = null
 let running = 0
 /** Those being made now: a new list naming one never makes it twice. */
 const making = new Set<string>()
-/** How many are made at once: one, or two where the field has three workers, so one is always left for what is near. */
-const AT_ONCE = Math.max(1, FIELD_WORKERS - 1)
+/** How many are made at once: one, or two while the field has three workers, so one is always left for what is near. */
+const atOnce = (): number => Math.max(1, workersNow() - 1)
 
 const groundAt = async (key: string, r: BaseGround, keep = false): Promise<Uint8Array | null> => {
   if (r === OPEN_GROUND) return new Uint8Array(CELLS)
@@ -84,10 +84,10 @@ export async function farBlocks(s: Field, key: string, keep = false): Promise<Ui
 const hidden = (): boolean => typeof document !== 'undefined' && document.hidden
 
 async function pump(): Promise<void> {
-  if (running >= AT_ONCE) return
+  if (running >= atOnce()) return
   running++
   try {
-    while (queue.length && field) {
+    while (queue.length && field && running <= atOnce()) {
       if (hidden()) break
       const s = field
       const { key, rank, fine } = queue.shift() as FarWant
@@ -102,7 +102,7 @@ async function pump(): Promise<void> {
         if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
         const lod = lodOf(blocks)
         // A copy the field made meanwhile is the exact one: kept.
-        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1)
+        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, blocksSum(blocks))
         if (fine && !farLods.get(key)?.fine) {
           const q = await fineAsync(blocks).catch(() => null)
           if (field !== s) continue
@@ -128,7 +128,7 @@ export function wantFar(s: Field | null, keys: ReadonlyArray<string | FarWant>):
   if (field !== s) { field = s; queue = [] }
   queue = keys.map((k) => (typeof k === 'string' ? { key: k } : k))
   farBuildStats.waiting = queue.length
-  if (queue.length && field) for (let i = running; i < AT_ONCE; i++) void pump()
+  if (queue.length && field) for (let i = running; i < atOnce(); i++) void pump()
 }
 
 /** For tests: everything asked for so far is made. */

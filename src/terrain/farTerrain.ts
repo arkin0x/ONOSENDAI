@@ -209,6 +209,18 @@ export interface KeptLod {
   fineOf?: number
   /** What it was made from: the held chunk's version, or -1 for one made in the background. */
   version: number
+  /** The blocks it was made from, told apart (blocksSum). */
+  sum?: number
+}
+
+/** A number that tells one chunk's blocks from another's: two that differ by a single block never share it by accident of place. */
+export function blocksSum(blocks: Uint8Array): number {
+  let h = 0x811c9dc5
+  if (blocks.byteOffset % 4 === 0 && blocks.length % 4 === 0) {
+    const w = new Uint32Array(blocks.buffer, blocks.byteOffset, blocks.length >> 2)
+    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 0x01000193) ^ (h >>> 15)
+  } else for (let i = 0; i < blocks.length; i++) h = Math.imul(h ^ blocks[i], 0x01000193) ^ (h >>> 15)
+  return h >>> 0
 }
 
 /** The copies the page holds, by chunk key, the least recently noted let go first past LODS_KEPT. */
@@ -226,11 +238,12 @@ export class LodMemory {
     return this.kept.get(key)?.version === version
   }
 
-  note(key: string, lod: Uint8Array | null, version: number): void {
+  note(key: string, lod: Uint8Array | null, version: number, sum?: number): void {
     const had = this.kept.get(key)
     this.kept.delete(key)
     // The finer one it had is drawn until it is made again.
-    this.kept.set(key, { lod, version, fine: had?.fine, fineOf: had?.fineOf })
+    // From the very same blocks, it is as good as made again.
+    this.kept.set(key, { lod, version, sum, fine: had?.fine, fineOf: sum !== undefined && had?.sum === sum && had.fineOf === had.version ? version : had?.fineOf })
     this.changes++
     while (this.kept.size > LODS_KEPT) this.kept.delete(this.kept.keys().next().value as string)
   }

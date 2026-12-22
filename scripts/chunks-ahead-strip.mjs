@@ -42,15 +42,18 @@ async function open(browser) {
   const page = await ctx.newPage()
   page.setDefaultTimeout(180_000)
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
+  // The machine's own clock, kept before the page's is held.
+  await ctx.addInitScript(() => { const now = performance.now.bind(performance); window.__real = () => now() })
   await page.clock.install({ time: new Date('2026-12-22T00:00:00Z') })
   await page.addInitScript(([pk, ns]) => {
     // The machine's own time, which the clock above does not hold: how long the page's own work in a frame takes.
-    const real = () => new Event('t').timeStamp
+    const real = window.__real
     window.__timed = (list, f) => { const t = real(); try { return f() } finally { list.push(real() - t) } }
     window.requestAnimationFrame = (f) => setTimeout(() => window.__timed(window.__n.frameMs, () => f(performance.now())), 50)
     window.cancelAnimationFrame = (id) => clearTimeout(id)
     // As a phone of today says.
     Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
+    Object.defineProperty(Navigator.prototype, 'deviceMemory', { get: () => 8, configurable: true })
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
     const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0, frameMs: [], landMs: [] })
     const P = WebGL2RenderingContext.prototype
@@ -63,7 +66,7 @@ async function open(browser) {
   await page.route(/\/src\/lib\/terrain\/makeBlocksClient\.ts/, async (route) => {
     const res = await route.fetch(), was = await res.text()
     // A worker is as busy as the phone's would be: its job counts as done when its answer is let through.
-    const idle = 'workers.set(w, (workers.get(w) ?? 1) - 1);', done = was.includes(idle) ? `() => { ${idle} job.resolve(event.data) }` : '() => job.resolve(event.data)'
+    const idle = /hand\.jobs--;\s*letGo\(\);/, done = idle.test(was) ? '() => { hand.jobs--; letGo(); job.resolve(event.data) }' : '() => job.resolve(event.data)'
     const body = was.replace(idle, '').replace('job.resolve(event.data);', `__hold(w, event.data.type, ${done});`)
     if (body === was) { bad++; console.log('PROBLEM the worker is not held back') }
     await route.fulfill({ response: res, body: `${body}
@@ -74,7 +77,7 @@ async function open(browser) {
         const at = Math.max(now, __at.get(w) ?? 0) + ms; __at.set(w, at); if (window.__n) window.__n.workers = __at.size; setTimeout(() => (window.__timed ? window.__timed(window.__n.landMs, done) : done()), at - now);
       }` })
   })
-  await page.goto(`${URL}?ship=1&far=8`)
+  await page.goto(`${URL}?ship=1&far=8${process.env.CHUNKS ? `&chunks=${process.env.CHUNKS}` : ''}`)
   await page.waitForTimeout(Number(process.env.LOAD ?? 12000))
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -91,6 +94,27 @@ async function open(browser) {
   await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0, z: 1 }))
   return { ctx, page }
 }
+
+/** What each worker of the page holds, MB, by the browser's own count: its heap, and the buffers outside it. */
+async function workerHeaps(ctx, page) {
+  try {
+    const cdp = await ctx.newCDPSession(page), found = [], waits = new Map()
+    cdp.on('Target.attachedToTarget', (e) => { if (e.targetInfo.type === 'worker') found.push({ id: e.sessionId, url: e.targetInfo.url }) })
+    cdp.on('Target.receivedMessageFromTarget', (e) => { const m = JSON.parse(e.message); waits.get(`${e.sessionId}:${m.id}`)?.(m.result) })
+    await cdp.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: false })
+    await rest(500)
+    const out = []
+    for (const f of found.filter((f) => /blocks/.test(f.url))) {
+      const ask = (id, method) => Promise.race([new Promise((r) => { waits.set(`${f.id}:${id}`, r); void cdp.send('Target.sendMessageToTarget', { sessionId: f.id, message: JSON.stringify({ id, method }) }) }), rest(4000)])
+      await ask(1, 'HeapProfiler.collectGarbage')
+      const h = await ask(2, 'Runtime.getHeapUsage')
+      out.push(h ? `${((h.usedSize + (h.embedderHeapUsedSize ?? 0)) / 1e6).toFixed(1)} used of ${(h.totalSize / 1e6).toFixed(1)} + ${((h.backingStorageSize ?? 0) / 1e6).toFixed(1)} buffers` : 'no answer')
+    }
+    await cdp.detach()
+    return `${out.length} blocks workers of ${found.length}: ${out.join(' | ')} MB`
+  } catch (e) { return `not counted (${String(e.message).split('\n')[0]})` }
+}
+const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, three longest ${q.slice(-3).reverse().map((v) => v.toFixed(1)).join(' ')} ms of ${q.length}` }
 
 const shipDo = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
 
@@ -157,9 +181,11 @@ try {
       // Land that begins past what is drawn, and the chunk dead ahead a way into it.
       const key = await land(page, [-4, 4], [9, 24], [0, 0, 14])
       const frames = [], marks = [200, 150, 100, 60], rows = []
-      let real = null, from = null
+      let real = null, from = null, last = null, peak = 0
       for (let i = 0; i < 2000; i++) {
         const s = await say(page, key)
+        if (from && last && s.n.frames > last.frames) peak = Math.max(peak, (s.n.tris - last.tris) / (s.n.frames - last.frames))
+        last = s.n
         if (from === null && s.d <= 260) from = { s, t: 0, i }
         if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
         while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
@@ -167,7 +193,7 @@ try {
         if (s.d <= 44 || (i > 20 && s.speed < 3)) {
           const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
           console.log(`${what}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
-          const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, longest ${at(1)} ms of ${q.length}` }
+          console.log(`${what}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
           console.log(`${what}: the page's own work, this machine's ms: a frame ${spread(b.frameMs.slice(a.frameMs.length).filter((v) => v > 2))} | an answer landing ${spread(b.landMs.slice(a.landMs.length))}`)
           break
         }
@@ -192,6 +218,20 @@ try {
       }
       const frames = []
       await turn(0, 1, 'ahead'); await turn(1, 0, 'right'); await turn(0, 1, 'ahead again'); await turn(0, -1, 'behind'); await turn(0, 1, 'ahead again')
+      // Looked round quickly: three times round in six seconds, up and down a little, then still.
+      const a = await say(page, key)
+      let most = 0, prev = a.n
+      for (let i = 0; i < 120; i++) {
+        const t = (i / 40) * 2 * Math.PI
+        await page.evaluate(async (d) => (await import('/src/lib/walkLook.ts')).faceWalkToward(d), { x: Math.sin(t), y: 0.3 * Math.sin(t * 1.7), z: Math.cos(t) })
+        await run(page, STEP)
+        const s = await say(page, key)
+        if (s.n.frames > prev.frames) most = Math.max(most, (s.n.tris - prev.tris) / (s.n.frames - prev.frames))
+        prev = s.n
+      }
+      await run(page, 2000)
+      const b = await say(page, key)
+      console.log(`look round quickly: made ${JSON.stringify(Object.fromEntries(Object.entries(b.n.work).map(([k, v]) => [k, v - (a.n.work[k] ?? 0)])))} in 8 s, the most triangles in a frame ${Math.round(most)} | a frame ${spread(b.n.frameMs.slice(a.n.frameMs.length).filter((v) => v > 2))} | an answer landing ${spread(b.n.landMs.slice(a.n.landMs.length))} | memory: ${await workerHeaps(ctx, page)}`)
       await strip(browser, 'look', frames)
     }
     console.log(`(${Math.round((Date.now() - t00) / 1000)} s of this machine)`)

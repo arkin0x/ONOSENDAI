@@ -2,9 +2,8 @@
  * makeBlocksClient.ts - a client of its own for the blocks worker
  * (workers/blocks.worker.ts): a chunk's ground, mesh or light.
  *
- * Each client starts its own worker the first time it is asked (more of them
- * for one that may, workersFor), and lets them
- * go on release(), so one owner's release never cancels another's jobs.
+ * Each client starts its own worker the first time it is asked (more, for one
+ * told it may: atMost), and lets them go on release(), so one owner's release never cancels another's jobs.
  * TERRAIN's field uses the one in lib/terrain/blocksClient.ts; Cyberspace
  * TV's terrain (store/useTvTerrain.ts) has its own, let go when TV ends.
  * Where no worker can start, or the one there fails, the same code runs on
@@ -30,45 +29,49 @@ export interface BlocksClient {
   fineAsync: (blocks: Uint8Array) => Promise<Uint8Array>
   /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns. */
   lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null) => Promise<Uint8Array<ArrayBuffer>>
+  /** How many workers it may run from now on; those past it finish what they are at and go. One at first. */
+  atMost: (n: number) => void
   /** Let the worker go. Jobs still out are answered with an error carrying `why`. */
   release: (why: string) => void
 }
 
-/**
- * How many workers a field's client may run: a flight over land asks for more than one can make (a chunk's ground, mesh
- * and light are about 65 ms of work on a computer, two or three times that on a phone), and a phone has cores to spare.
- * The work is the same, only sooner done.
- */
-export function workersFor(cores: number = typeof navigator === 'undefined' ? 1 : navigator.hardwareConcurrency || 2): number {
-  return cores >= 8 ? 3 : cores >= 4 ? 2 : 1
-}
+interface Hand { w: Worker; jobs: number }
 
-/** How many workers TERRAIN's field may run (lib/terrain/blocksClient.ts). */
-export const FIELD_WORKERS = workersFor()
-
-/** `most`: at most this many workers, each started only when all there are busy. */
-export function makeBlocksClient(most = 1): BlocksClient {
-  const workers = new Map<Worker, number>()
+export function makeBlocksClient(): BlocksClient {
+  /** The workers there are, the first the one that stays. */
+  let hands: Hand[] = []
+  /** How many there may be (atMost). */
+  let most = 1
   let broken = false
   let nextId = 1
   const waiting = new Map<number, { resolve: (a: BlocksAnswer) => void; req: BlocksRequest }>()
 
   const inline = (req: BlocksRequest): Promise<BlocksAnswer> => Promise.resolve(handleBlocks(req).answer)
 
-  const getWorker = (): Worker | null => {
+  /** Those past the number allowed go, each as soon as it has nothing to do. */
+  const letGo = (): void => {
+    if (hands.length <= most) return
+    hands = hands.filter((h, i) => { if (i < most || h.jobs > 0) return true; h.w.terminate(); return false })
+  }
+
+  const getWorker = (light: boolean): Hand | null => {
     if (broken || typeof Worker === 'undefined') return null
-    // The least busy; another is started only when none is idle.
-    let least: Worker | null = null
-    for (const [w, jobs] of workers) if (!least || jobs < workers.get(least)!) least = w
-    if (least && (workers.get(least) === 0 || workers.size >= most)) return least
+    // Light is worked out in tables of some megabytes (light.ts): the first worker's alone, so the others never hold them.
+    if (light && hands.length) return hands[0]
+    // The least busy, one of the others before the first; another is started only when none is idle.
+    let least: Hand | null = null
+    for (const h of hands.slice(0, most)) if (!least || h.jobs <= least.jobs) least = h
+    if (least && (least.jobs === 0 || hands.length >= most)) return least
     try {
       const w = new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module' })
+      const hand: Hand = { w, jobs: 0 }
       w.onmessage = (event: MessageEvent<BlocksAnswer>) => {
         const job = waiting.get(event.data.id)
         if (event.data.type !== 'error') { const w2 = (blocksWork[event.data.type] ??= { jobs: 0, ms: 0 }); w2.jobs++; w2.ms += event.data.ms }
         if (!job) return
         waiting.delete(event.data.id)
-        workers.set(w, (workers.get(w) ?? 1) - 1)
+        hand.jobs--
+        letGo()
         job.resolve(event.data)
       }
       // A worker that fails gives every job back to the page, and the page does the rest itself. A mesh or light job
@@ -76,8 +79,8 @@ export function makeBlocksClient(most = 1): BlocksClient {
       // asks again, on the page this time.
       w.onerror = () => {
         broken = true
-        for (const o of workers.keys()) o.terminate()
-        workers.clear()
+        for (const h of hands) h.w.terminate()
+        hands = []
         const jobs = [...waiting.values()]
         waiting.clear()
         for (const job of jobs) {
@@ -85,8 +88,8 @@ export function makeBlocksClient(most = 1): BlocksClient {
           else job.resolve({ type: 'error', id: job.req.id, message: 'the blocks worker failed' })
         }
       }
-      workers.set(w, 0)
-      return w
+      hands.push(hand)
+      return hand
     } catch {
       // One more that will not start: the ones there go on.
       if (least) return least
@@ -96,12 +99,12 @@ export function makeBlocksClient(most = 1): BlocksClient {
   }
 
   const ask = (req: BlocksRequest, transfer: Transferable[] = []): Promise<BlocksAnswer> => {
-    const w = getWorker()
-    if (!w) return inline(req)
+    const hand = getWorker(req.type === 'light')
+    if (!hand) return inline(req)
     return new Promise((resolve) => {
       waiting.set(req.id, { resolve, req })
-      workers.set(w, (workers.get(w) ?? 0) + 1)
-      w.postMessage(req, transfer)
+      hand.jobs++
+      hand.w.postMessage(req, transfer)
     })
   }
 
@@ -137,10 +140,11 @@ export function makeBlocksClient(most = 1): BlocksClient {
       if (a.type !== 'light') throw new Error('unexpected answer')
       return a.light
     },
+    atMost(n) { most = Math.max(1, n); letGo() },
     release(why) {
-      if (!workers.size) return
-      for (const w of workers.keys()) w.terminate()
-      workers.clear()
+      if (!hands.length) return
+      for (const h of hands) h.w.terminate()
+      hands = []
       const jobs = [...waiting.values()]
       waiting.clear()
       for (const job of jobs) job.resolve({ type: 'error', id: job.req.id, message: why })

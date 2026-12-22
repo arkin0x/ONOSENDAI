@@ -62,13 +62,14 @@ import { eyePoint } from './followCam'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
-import { FIELD_WORKERS } from '../lib/terrain/makeBlocksClient'
+import { noteFlying, workersNow } from '../lib/terrain/fieldWorkers'
+import { shipFlight } from '../lib/ships/flight'
 import { blockKind, seeThroughTable, solid as isSolid } from '../lib/terrain/blocks'
 import { lightTables, shadedColumns } from '../lib/terrain/light'
 import { terrainInput } from '../terrain/terrainInput'
 import { blockDropped, chunkDrawn, lightTexture, makeTerrainMaterial, seamsHeld, type FieldReach, type SeamWatch } from '../terrain/terrainMaterial'
 import { comesIn, fieldRing, setAheadEdge } from '../terrain/fieldRing'
-import { ahead, beside, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
+import { ahead, beside, chunkMode, chunkRank, drawnFull, fullEnd, keepRank, noteAhead } from '../terrain/ahead'
 import { dropFaces, faceTo, keepFaces, layFaces, type Faces } from './chunkFaces'
 import { headlampUniforms } from './headlamp'
 import { NO_BLOOM_BLEND } from './shardFaces'
@@ -112,9 +113,9 @@ import { ChunkOutlines } from './ChunkOutlines'
 import { shipDrive } from '../lib/ships/drive'
 
 /** Chunks meshing at once. */
-const MESH_IN_FLIGHT = Math.max(2, FIELD_WORKERS)
+const meshInFlight = (): number => Math.max(2, workersNow())
 /** Chunks' light being worked out at once. */
-const LIGHT_IN_FLIGHT = Math.max(2, FIELD_WORKERS)
+const LIGHT_IN_FLIGHT = 2
 /** The longest a chunk's light waits for neighbours still to come. */
 const LIGHT_WAIT_MS = 1500
 /** And one that is not beside you, where a moment of light through a chunk not there yet is not seen, and coming sooner is. */
@@ -127,6 +128,13 @@ const RELIGHT_NEAR_MS = 250
 const RELIGHT_FAR_MS = 700
 /** How long a chunk's far copy has to be there before its real blocks begin to leave it. */
 const LEAVE_AFTER_MS = 350
+/**
+ * However many workers hand chunks in at once, a frame takes this many new ones in, and shows this many for the first
+ * time (which is when their 1.4 MB go to the graphics card); the rest wait a frame each, the first wanted first. A chunk
+ * meshed again in place (you mined in it) is not new: REMESH_PER_FRAME.
+ */
+const LAND_PER_FRAME = 1
+const REMESH_PER_FRAME = 2
 /** How long a chunk drawn for the first time takes to come in, a few blocks at a time (terrain/terrainMaterial.ts `appear`). */
 export const APPEAR_MS = 450
 
@@ -250,7 +258,7 @@ export function drawnScale(): number {
 }
 
 /** The borders a chunk's mesh reads from its neighbours (mesh.ts Borders). */
-function bordersOf(world: TerrainWorld, slot: ChunkSlot): Borders {
+export function bordersOf(world: TerrainWorld, slot: ChunkSlot): Borders {
   const out: Array<Uint8Array | null> = []
   const steps: Array<[number, number, number]> = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]]
   steps.forEach(([ax, ay, az], face) => {
@@ -291,12 +299,23 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     const way = coming.current.get(slot)
     // While the field leans ahead each chunk comes and goes whole, by its rank (terrain/ahead.ts); one on its way out is still drawn.
     const on = !waiting.current.has(slot) && (ahead.on ? fullNow.current.has(slot) || way === 'out' : chunkDrawn(slot.off, youAt.current, lookAtCell.current))
+    const first = on && !chunkMode.old && ms.length > 0 && !sent.current.has(slot)
+    if (first && sends.current <= 0) { toSend.current.add(slot); for (const m of ms) m.visible = false; noteFullShown(slot, false); return }
+    // Sent to the graphics card now, in view or not, so that a quick look round finds it there and sends nothing.
+    if (first) { sends.current--; sent.current.add(slot); for (const m of ms) { m.frustumCulled = false; uncull.current.push(m) } }
     for (const m of ms) m.visible = on
     // Its far copy is drawn cell by cell only once all its real blocks are on screen (terrain/farTerrain.ts).
     noteFullShown(slot, on && way !== 'out' && ms.length > 0 && appearFor(slot).value >= 1)
     // Coming in from when it is first seen.
     if (on && appearing.current.get(slot) === null) appearing.current.set(slot, performance.now())
   }
+  /** The chunks whose mesh has been drawn once, those waiting for their first turn, how many turns this frame has left, and the meshes sent this frame. */
+  const sent = useRef(new WeakSet<ChunkSlot>())
+  const toSend = useRef(new Set<ChunkSlot>())
+  const sends = useRef(0)
+  const uncull = useRef<Mesh[]>([])
+  /** Meshes handed in and not taken in yet (LAND_PER_FRAME). */
+  const landing = useRef(new Map<ChunkSlot, () => void>())
   /** The chunks drawn in full while the field leans ahead, and those on their way in or out. */
   const fullNow = useRef(new Set<ChunkSlot>())
   const coming = useRef(new Map<ChunkSlot, 'in' | 'out'>())
@@ -318,6 +337,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     meshes.current.delete(slot)
     const f = facing.current.get(slot)
     if (f) { dropFaces(f); facing.current.delete(slot) }
+    sent.current.delete(slot); toSend.current.delete(slot)
   }
   /** Which chunks are drawn in full now (terrain/ahead.ts drawnFull), and the ones that change set on their way. */
   const lean = (s: TerrainSession, now: number): void => {
@@ -423,10 +443,16 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     if (!g) return
     const s = terrainSession
     const cs = useCyberspace.getState()
+    sends.current = LAND_PER_FRAME
+    for (const m of uncull.current) m.frustumCulled = true
+    uncull.current.length = 0
+    noteFlying(chunkMode.old || !shipDrive.seated ? null : shipFlight.speed, performance.now())
     // A new field (another identity, another plane): what the old one drew goes.
     if (field.current !== s) {
       for (const slot of [...meshes.current.keys()]) dropMesh(slot, g)
       fullNow.current.clear(); coming.current.clear(); aheadFor.current.version = -1
+      for (const slot of landing.current.keys()) inFlight.current.delete(slot)
+      landing.current.clear()
       for (const slot of [...lights.current.keys()]) dropLight(slot)
       for (const slot of [...plain.current.keys()]) dropPlain(slot)
       waiting.current.clear()
@@ -472,6 +498,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
       appearing.current.delete(slot)
       coming.current.delete(slot)
     }
+    for (const slot of landing.current.keys()) if (s.world.chunks.get(slot.off.join(',')) !== slot) { landing.current.delete(slot); inFlight.current.delete(slot) }
     for (const slot of [...lights.current.keys()]) if (s.world.chunks.get(slot.off.join(',')) !== slot || !slot.blocks) dropLight(slot)
     for (const slot of [...plain.current.keys()]) if (!meshes.current.has(slot) && !inFlight.current.has(slot)) dropPlain(slot)
     if (replace) for (const [slot, ms] of meshes.current) for (const m of ms) { fieldMatrix(s, axes, zoom, m.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]]); m.matrixWorldNeedsUpdate = true }
@@ -523,7 +550,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     // The way ahead, while you walk or fly in first person or follow behind yourself: what is drawn in full leans that way (terrain/ahead.ts).
     const nowMs = performance.now()
     state.camera.getWorldDirection(aheadDir).transformDirection(lookInverse)
-    const leans = cs.walking && r.lookCell === null && cs.atHead()
+    const leans = !chunkMode.old && cs.walking && r.lookCell === null && cs.atHead()
     const turned = noteAhead(leans, [aheadDir.x, aheadDir.y, aheadDir.z], [at[0] / 32, at[1] / 32, at[2] / 32], shipDrive.seated, fieldRing(), nowMs)
     if (turned) { setAheadEdge(ahead.on ? fullEnd() : null); seen.current = -1 }
     // Half a chunk on, or turned: the field looks again at what it holds.
@@ -541,7 +568,7 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         for (const [slot, ms] of meshes.current) showChunk(slot, ms)
       }
     }
-    for (const [slot, f] of facing.current) faceTo(f, slot.off, r.eyeAt)
+    for (const [slot, f] of facing.current) faceTo(f, slot.off, chunkMode.old ? null : r.eyeAt)
     // Every seam drawn while the blocks are not at rest, or from inside the rock (terrain/terrainMaterial.ts seamsHeld).
     const watch = seamWatch.current
     watch.hidden = waiting.current.size
@@ -577,6 +604,21 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
         if (t >= 1) { appearing.current.delete(slot); coming.current.delete(slot); showChunk(slot) }
       }
     }
+    // What the workers handed in: a chunk a frame, and those waiting to be shown for the first time.
+    if (landing.current.size) {
+      let fresh = LAND_PER_FRAME, again = REMESH_PER_FRAME
+      for (const slot of inOrder([...landing.current.keys()], s)) {
+        if (meshes.current.has(slot) ? again-- <= 0 : fresh-- <= 0) continue
+        const land = landing.current.get(slot)!
+        landing.current.delete(slot)
+        land()
+      }
+    }
+    if (toSend.current.size && sends.current > 0) for (const slot of inOrder([...toSend.current], s)) {
+      if (sends.current <= 0) break
+      toSend.current.delete(slot)
+      if (meshes.current.has(slot)) showChunk(slot)
+    }
     const st = useTerrain.getState()
     const ask = heldAsk.current
     ask.world = st.active ? s.world : null
@@ -591,63 +633,69 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     seen.current = s.version
     // A light held back for neighbours still to come is looked at again when its wait runs out (or sooner, when the field changes).
     holdUntil.current = shading ? scheduleLight(s, state.camera.position) : null
-    const line = inFlight.current.size < MESH_IN_FLIGHT ? s.world.dirtySlots().filter((slot) => {
+    const line = inFlight.current.size < meshInFlight() ? s.world.dirtySlots().filter((slot) => {
       if (inFlight.current.has(slot)) return false
       // A neighbour came or went, and nothing of this one's own: its mesh is right as it is.
       const from = meshedFrom.current.get(slot)
-      if (from && from.version === slot.version && !from.border) { slot.dirty = false; return false }
+      if (!chunkMode.old && from && from.version === slot.version && !from.border) { slot.dirty = false; return false }
       return !ahead.on || beside(slot.off) || chunkRank(slot.off) <= keepRank()
     }) : []
     // The nearest first, the way ahead before the sides, what is behind you last.
-    inOrder(line, s)
+    if (!chunkMode.old) inOrder(line, s)
     for (const slot of line) {
-      if (inFlight.current.size >= MESH_IN_FLIGHT) break
+      if (inFlight.current.size >= meshInFlight()) break
       slot.dirty = false
       const version = slot.version, border = clearAtBorder(slot.blocks!)
       inFlight.current.add(slot)
-      void meshChunkAsync(slot.blocks!, bordersOf(s.world, slot), true).then((m) => {
-        inFlight.current.delete(slot)
-        seen.current = -1
-        if (terrainSession !== s || s.world.chunks.get(slot.off.join(',')) !== slot) return
-        meshedFrom.current.set(slot, { version, border })
-        const old = meshes.current.get(slot)
-        if (old) dropMesh(slot, g)
-        if (m.quads === 0) { noteFullShown(slot, false); return }
-        const made2: Mesh[] = []
-        const lit = lights.current.get(slot)
-        // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
-        // `appear`, terrain/fieldRing.ts comesIn). Nearer, at once: your own edits show as they land.
-        if (!old && (ahead.on ? !beside(slot.off) : comesIn(slot.off, youAt.current))) { appearFor(slot).value = 0; appearing.current.set(slot, null) }
-        // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
-        if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
-        // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
-        for (const [vertices, indices, material, order] of [[m.vertices, m.indices, matsFor(slot).material, 0], [m.clearVertices, m.clearIndices, matsFor(slot).clearMaterial, 1]] as const) {
-          if (indices.length === 0) continue
-          const geo = new BufferGeometry()
-          const ib = new InterleavedBuffer(vertices, FLOATS_PER_VERTEX)
-          geo.setAttribute('position', new InterleavedBufferAttribute(ib, 3, 0))
-          geo.setAttribute('tile', new InterleavedBufferAttribute(ib, 1, 3))
-          geo.setAttribute('face', new InterleavedBufferAttribute(ib, 1, 4))
-          if (order === 0) {
-            const laid = layFaces(indices, m.faces)
-            geo.setIndex(new BufferAttribute(laid.indices, 1))
-            const f = keepFaces(geo, laid.starts, laid.all)
-            facing.current.set(slot, f)
-            faceTo(f, slot.off, reach.current.eyeAt ?? null)
-          } else { geo.setIndex(new BufferAttribute(indices, 1)); geo.addGroup(0, indices.length, 0) }
-          geo.computeBoundingSphere()
-          // A list of one, so that the groups say what is drawn.
-          const mesh = new Mesh(geo, [material])
-          mesh.matrixAutoUpdate = false
-          mesh.renderOrder = order
-          fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
-          mesh.name = `terrain-chunk-${slot.key}${order ? '-clear' : ''}`
-          g.add(mesh)
-          made2.push(mesh)
+      void meshChunkAsync(slot.blocks!, bordersOf(s.world, slot), !chunkMode.old).then((m) => {
+        const land = (): void => {
+          inFlight.current.delete(slot)
+          seen.current = -1
+          if (terrainSession !== s || s.world.chunks.get(slot.off.join(',')) !== slot) return
+          meshedFrom.current.set(slot, { version, border })
+          const old = meshes.current.get(slot)
+          const wasSent = sent.current.has(slot)
+          if (old) dropMesh(slot, g)
+          // Meshed again in place: shown at once, never a hole while it waits for a turn.
+          if (old && wasSent) sent.current.add(slot)
+          if (m.quads === 0) { noteFullShown(slot, false); return }
+          const made2: Mesh[] = []
+          const lit = lights.current.get(slot)
+          // Drawn for the first time past the old ring of two: it comes in a few blocks at a time (terrain/terrainMaterial.ts
+          // `appear`, terrain/fieldRing.ts comesIn). Nearer, at once: your own edits show as they land.
+          if (!old && (ahead.on ? !beside(slot.off) : comesIn(slot.off, youAt.current))) { appearFor(slot).value = 0; appearing.current.set(slot, null) }
+          // First drawn with Block shading on: hidden until its light comes (a chunk meshed again while it waits keeps waiting).
+          if (useLayers.getState().blockShading && !lit && (!old || waiting.current.has(slot))) waiting.current.add(slot)
+          // The solid blocks, then the see-through ones (drawn after, blended over what is behind).
+          for (const [vertices, indices, material, order] of [[m.vertices, m.indices, matsFor(slot).material, 0], [m.clearVertices, m.clearIndices, matsFor(slot).clearMaterial, 1]] as const) {
+            if (indices.length === 0) continue
+            const geo = new BufferGeometry()
+            const ib = new InterleavedBuffer(vertices, FLOATS_PER_VERTEX)
+            geo.setAttribute('position', new InterleavedBufferAttribute(ib, 3, 0))
+            geo.setAttribute('tile', new InterleavedBufferAttribute(ib, 1, 3))
+            geo.setAttribute('face', new InterleavedBufferAttribute(ib, 1, 4))
+            if (order === 0) {
+              const laid = layFaces(indices, m.faces)
+              geo.setIndex(new BufferAttribute(laid.indices, 1))
+              const f = keepFaces(geo, laid.starts, laid.all)
+              facing.current.set(slot, f)
+              faceTo(f, slot.off, chunkMode.old ? null : reach.current.eyeAt ?? null)
+            } else { geo.setIndex(new BufferAttribute(indices, 1)); geo.addGroup(0, indices.length, 0) }
+            geo.computeBoundingSphere()
+            // A list of one, so that the groups say what is drawn.
+            const mesh = new Mesh(geo, [material])
+            mesh.matrixAutoUpdate = false
+            mesh.renderOrder = order
+            fieldMatrix(s, axes, drawnScale(), mesh.matrix, [32 * slot.off[0], 32 * slot.off[1], 32 * slot.off[2]])
+            mesh.name = `terrain-chunk-${slot.key}${order ? '-clear' : ''}`
+            g.add(mesh)
+            made2.push(mesh)
+          }
+          meshes.current.set(slot, made2)
+          if (ahead.on && drawnFull(slot.off, fullNow.current.has(slot))) fullNow.current.add(slot)
+          showChunk(slot, made2)
         }
-        meshes.current.set(slot, made2)
-        if (ahead.on && drawnFull(slot.off, fullNow.current.has(slot))) fullNow.current.add(slot)
-        showChunk(slot, made2)
+        if (chunkMode.old) land(); else landing.current.set(slot, land)
       }, () => { inFlight.current.delete(slot); slot.dirty = true; seen.current = -1 })
     }
   })

@@ -60,7 +60,7 @@ import { fineAsync } from '../lib/terrain/blocksClient'
 import { touchScreen } from './renderBudget'
 import { edgeHash } from '../terrain/terrainMaterial'
 import {
-  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, FINE_MAX_MOUSE, FINE_MAX_TOUCH, aheadRank, farBand, farCome, farDrawn, farFadeStart, farLeaving, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
+  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, FINE_MAX_MOUSE, FINE_MAX_TOUCH, aheadRank, blocksSum, farBand, farCome, farDrawn, farFadeStart, farLeaving, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
 } from '../terrain/farTerrain'
 import { STENCIL_MARK } from './shardFaces'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible, lookCell } from './TerrainLayer'
@@ -367,7 +367,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         held.set(slot.key, slot)
         if (!farLods.fresh(slot.key, slot.version)) {
           const lod = lodOf(slot.blocks)
-          farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version)
+          farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version, blocksSum(slot.blocks))
         }
       }
       const list: Candidate[] = []
@@ -404,8 +404,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       let fines = 0, fineQuads = 0
       for (const f of finer.slice(0, fineMax)) {
         const k = f.c.kept, was = f.c.rank
-        // One made in the background stands until the chunk is in full, soon after; one made from held blocks follows them.
-        if (!k.fine || (f.slot && k.fineOf !== k.version && k.fineOf !== -1)) {
+        if (!k.fine || (f.slot && k.fineOf !== k.version)) {
           if (f.slot) askFine(f.slot)
           else if (f.mine) missing.push({ key: f.c.key, rank: was, fine: true })
         }
@@ -416,7 +415,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       farStats.fine = fines; farStats.fineQuads = fineQuads
       list.sort((x, y) => x.rank - y.rank)
       missing.sort((x, y) => x.rank - y.rank)
-      wantFar(s, missing.slice(0, FAR_WANT_MAX))
+      wantFar(s, missing.slice(0, FAR_WANT_MAX).map((m) => (ahead.on ? m : { key: m.key })))
       // As many as the cap allows, the nearest first.
       let total = 0, n = 0, fineIn = 0
       for (; n < list.length; n++) {

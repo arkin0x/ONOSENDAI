@@ -1,0 +1,177 @@
+/**
+ * manyWorkers.test.tsx - three workers answering in any order while you fly
+ * and mine: at the end every chunk on screen is what its blocks say, your own
+ * changes included.
+ *
+ * The real scene layer (scene/TerrainLayer.tsx) in a real R3F root, over a
+ * field surveyed round you, its workers stand-ins that run the real job and
+ * answer after a delay of their own drawing, so answers cross. Blocks are
+ * mined while chunks round them are being meshed and lit. Then, at rest, each
+ * chunk's mesh and light are compared with ones worked out from its blocks
+ * there and then, and its blocks with a field loaded again from what the
+ * device kept. Nothing here reaches a relay, and the key is a throwaway.
+ */
+import 'fake-indexeddb/auto'
+import { afterEach, expect, it, vi } from 'vitest'
+import { createElement } from 'react'
+import type { InterleavedBufferAttribute, Mesh, ShaderMaterial } from 'three'
+
+const w = vi.hoisted(() => {
+  const m = new Map<string, string>()
+  const g = globalThis as unknown as Record<string, unknown>
+  g.localStorage = {
+    get length() { return m.size }, clear: () => m.clear(), getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null, removeItem: (k: string) => { m.delete(k) }, setItem: (k: string, v: string) => { m.set(k, String(v)) },
+  }
+  g.window ??= globalThis
+  g.addEventListener ??= () => {}
+  g.removeEventListener ??= () => {}
+  Object.defineProperty(globalThis, 'navigator', { value: { hardwareConcurrency: 8, deviceMemory: 8, userAgent: 'test' }, configurable: true })
+  const w = { run: null as null | ((req: unknown) => unknown), alive: 0, peak: 0, order: [] as number[], seed: 11 }
+  const rnd = (): number => { w.seed = (w.seed * 1103515245 + 12345) & 0x7fffffff; return w.seed / 0x7fffffff }
+  // One job at a time, as a worker does; how long each takes is drawn, so two workers' answers cross.
+  g.Worker = class {
+    onmessage: ((e: unknown) => void) | null = null
+    onerror: (() => void) | null = null
+    last: Promise<unknown> = Promise.resolve()
+    constructor() { w.alive++; w.peak = Math.max(w.peak, w.alive) }
+    postMessage(req: { id: number }): void {
+      this.last = this.last.then(() => new Promise<void>((done) => setTimeout(() => {
+        w.order.push(req.id)
+        this.onmessage?.({ data: (w.run!(req) as { answer: unknown }).answer })
+        done()
+      }, 1 + rnd() * 40)))
+    }
+    terminate(): void { w.alive--; this.onmessage = null }
+  }
+  return w
+})
+vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+
+import { generateSecretKey } from 'nostr-tools/pure'
+import { nip19 } from 'nostr-tools'
+import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
+import { handleBlocks, type BlocksRequest } from '../../lib/terrain/blocksJob'
+import { workersNow } from '../../lib/terrain/fieldWorkers'
+import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { computeLight, lightTables, shadedColumns } from '../../lib/terrain/light'
+import { openTerrainDb, writeSurveyed } from '../../lib/terrain/terrainDb'
+import { shipDrive } from '../../lib/ships/drive'
+import { shipFlight } from '../../lib/ships/flight'
+import { useCyberspace } from '../../store/useCyberspace'
+import { useLayers } from '../../store/useLayers'
+import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../../store/useTerrain'
+import { ahead, chunkMode } from '../../terrain/ahead'
+import { bordersOf, TerrainLayer } from '../TerrainLayer'
+import type { ViewAxes } from '../../lib/space'
+
+w.run = (req) => handleBlocks(req as BlocksRequest)
+const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: -1 } }
+const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const settle = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+let r: R3fRoot | null = null
+afterEach(async () => {
+  await r?.unmount(); r = null
+  shipDrive.seated = false; shipFlight.speed = 0; chunkMode.old = false
+  setTerrainSession(null)
+  useTerrain.setState({ active: false })
+})
+
+const at = (x: bigint): void => {
+  const p = { ...HEAD, x }
+  useCyberspace.setState({ position: p, cursor: p, anchor: p, plane: 0, walking: true, spectate: null, exploreIndex: null, transit: null })
+}
+
+/** The nearest blocks in reach that are solid, some of them. */
+function someInReach(n: number): Array<[number, number, number]> {
+  const s = terrainSession!, o = s.world.origin, p = useCyberspace.getState().position
+  const c = [Number(p.x - o.x), Number(p.y - o.y), Number(p.z - o.z)]
+  const out: Array<[number, number, number]> = []
+  for (let d = 0; d < 12 && out.length < n; d++) for (let y = -d; y <= d; y += 2) for (let z = -d; z <= d && out.length < n; z += 2) for (const x of [-d, d]) {
+    const cell: [number, number, number] = [c[0] + x, c[1] + y, c[2] + z]
+    if (s.world.blockCs(...cell) > 0) out.push(cell)
+  }
+  return out
+}
+
+for (const old of [false, true]) it(`ends with every chunk as its blocks are${old ? ', with ?chunks=old too' : ''}`, { timeout: 120_000 }, async () => {
+  chunkMode.old = old
+  w.order.length = 0; w.peak = w.alive
+  await useCyberspace.getState().useNsec(nip19.nsecEncode(generateSecretKey()))
+  useCyberspace.setState({ events: [], signerKind: 'local' })
+  useLayers.setState({ blockShading: true })
+  const me = useCyberspace.getState().identity.pubkey
+  const db = await openTerrainDb()
+  const here = chunkOf(HEAD.x, HEAD.y, HEAD.z, 0)
+  for (let x = -2; x <= 6; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) {
+    await writeSurveyed(db, me, chunkKey({ x: here.x + 32n * BigInt(x), y: here.y + 32n * BigInt(y), z: here.z + 32n * BigInt(z), plane: 0 }), Date.now(), { revision: 2, surveyed: 1_790_000_000 })
+  }
+  db.close()
+  at(HEAD.x)
+  shipDrive.seated = true; shipFlight.speed = 64
+  useTerrain.setState({ active: true })
+  r = await r3fRoot()
+  r.state().camera.lookAt(100, 0, 10)
+  await r.render(createElement(TerrainLayer, { axes: AXES }))
+  await r.frame()
+  void syncTerrain()
+
+  // Two chunks' flight, mining all the way.
+  const mined: Array<{ key: string; cell: number }> = []
+  for (let i = 0; i < 130; i++) {
+    if (i % 2 === 0) at(HEAD.x + BigInt(i >> 1))
+    await r.frame()
+    await settle(8)
+    if (i > 10 && i % 5 === 0 && terrainSession) for (const cell of someInReach(3)) {
+      const where = terrainSession.world.locate(...cell)
+      if (useTerrain.getState().mine({ cell } as never)) mined.push({ key: where.slot!.key, cell: where.cell })
+    }
+  }
+  if (!old) {
+    expect(ahead.on).toBe(true)
+    expect(workersNow()).toBe(3)
+    expect(w.peak).toBe(3)
+    // Answers did cross: a job asked later was done sooner.
+    expect(w.order.some((id, i) => i > 0 && id < w.order[i - 1])).toBe(true)
+  } else expect(workersNow()).toBe(1)
+  expect(mined.length).toBeGreaterThan(20)
+
+  // The ship stops: the extra workers go, and what is owed is still made.
+  shipFlight.speed = 0
+  const s = terrainSession!
+  for (let i = 0; i < 600; i++) {
+    await r.frame()
+    await settle(8)
+    if (i > 200 && !s.building.size && !s.world.dirtySlots().length && !s.world.lightDirtySlots().length) break
+  }
+  for (let i = 0; i < 60; i++) { await r.frame(); await settle(8) }
+  expect(workersNow()).toBe(1)
+
+  const tables = lightTables()
+  let checked = 0
+  for (const slot of s.world.slots) {
+    if (!slot.blocks || slot.dirty || slot.lightDirty) continue
+    const mesh = r.state().scene.getObjectByName(`terrain-chunk-${slot.key}`) as Mesh | undefined
+    if (!mesh) continue
+    const answer = handleBlocks({ type: 'mesh', id: 0, blocks: slot.blocks.slice(), borders: bordersOf(s.world, slot), edges: !old }).answer
+    if (answer.type !== 'mesh') throw new Error('no mesh')
+    expect((mesh.geometry.getAttribute('position') as InterleavedBufferAttribute).data.array).toEqual(answer.mesh.vertices)
+    const { around, skyTop } = s.world.lightInputs(slot, (n) => shadedColumns(n.blocks!, tables.pass))
+    const light = ((mesh.material as ShaderMaterial[])[0].uniforms.light.value as { image: { data: Uint8Array } }).image.data
+    expect(Buffer.compare(Buffer.from(light), Buffer.from(computeLight(around, skyTop, tables)))).toBe(0)
+    checked++
+  }
+  expect(checked).toBeGreaterThan(8)
+  for (const m of mined) { const slot = s.world.slotByKey(m.key); if (slot?.blocks) expect(slot.blocks[m.cell]).toBe(0) }
+
+  // Loaded again from what the device kept: the same blocks.
+  const were = new Map(s.world.slots.filter((sl) => sl.blocks).map((sl) => [sl.key, sl.blocks!.slice()]))
+  await settle(200)
+  setTerrainSession(null)
+  await syncTerrain()
+  for (let i = 0; i < 400 && terrainSession!.world.slots.some((sl) => sl.inSpace && terrainSession!.surveyedKeys.has(sl.key) && !sl.blocks); i++) await settle(20)
+  let same = 0
+  for (const sl of terrainSession!.world.slots) { const b = were.get(sl.key); if (sl.blocks && b) { expect(Buffer.compare(Buffer.from(sl.blocks), Buffer.from(b))).toBe(0); same++ } }
+  expect(same).toBeGreaterThan(8)
+})

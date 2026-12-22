@@ -2,7 +2,7 @@
  * blocksClient.ts - TERRAIN's field asks the blocks worker for a chunk's
  * ground, mesh or light.
  *
- * A worker or up to three (makeBlocksClient.ts workersFor), made the first time TERRAIN needs them and let go when TERRAIN
+ * One worker, up to three while a ship flies (fieldWorkers.ts), made the first time TERRAIN needs it and let go when TERRAIN
  * closes (releaseBlocksWorker), so nothing runs while you are not building.
  * Where no worker can start, or the one there fails, the same code runs here
  * on the page (lib/terrain/blocksJob.ts): slower for a frame, never wrong.
@@ -14,9 +14,12 @@
 import { chunkKey, type ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
 import type { Borders, ChunkMesh } from './mesh'
-import { FIELD_WORKERS, makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
+import { onWorkers, workersNow } from './fieldWorkers'
+import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
 
-const field = makeBlocksClient(FIELD_WORKERS)
+const field = makeBlocksClient()
+field.atMost(workersNow())
+onWorkers((n) => field.atMost(n))
 
 /** How many grounds are kept, about 32 KB each (5 MB): the field's 5 by 5 by 5 at one revision, and room for a second revision of some. */
 export const GROUNDS_KEPT = 160

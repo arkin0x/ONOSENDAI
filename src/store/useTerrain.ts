@@ -63,7 +63,7 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, isLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
-import { FIELD_WORKERS } from '../lib/terrain/makeBlocksClient'
+import { workersNow } from '../lib/terrain/fieldWorkers'
 import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
@@ -2003,12 +2003,12 @@ async function syncOnce(): Promise<TerrainSession | null> {
     order.sort((a, b) => by.get(a)! - by.get(b)!)
   } else order.sort((a, b) => rank(a) - rank(b))
   // Leaning ahead: as many at once as there are workers.
-  if (leaning && FIELD_WORKERS > 1) {
+  if (leaning && workersNow() > 1) {
     let i = 0
     const one = async (): Promise<void> => {
       while (i < order.length && !again && terrainSession === s) { const slot = order[i++]; await build(s!, slot, !near(slot)).catch(() => { /* the next sync tries again */ }) }
     }
-    await Promise.all(Array.from({ length: FIELD_WORKERS }, one))
+    await Promise.all(Array.from({ length: workersNow() }, one))
     return terrainSession === s ? s : null
   }
   for (const slot of order) {

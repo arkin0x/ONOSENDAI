@@ -365,7 +365,7 @@ function onlyCame(world: TerrainWorld, slot: ChunkSlot): boolean {
 }
 
 /** How long a call goes on making walls that can wait, ms. */
-const WALLS_MS = 2
+const WALLS_MS = 3
 
 /**
  * Every loaded chunk's walls. A chunk's are 64 cubes looked at, some milliseconds, so where `now` says a chunk can wait

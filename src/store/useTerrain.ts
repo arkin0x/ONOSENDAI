@@ -2126,8 +2126,8 @@ const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Ma
 let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
 /** Chunks far ahead whose walls are not made (wallsCanWait): the chunk you were in, and when the last was made (Infinity: none has a turn from there); null when every one is. */
 let wallsOwed: { at: string; when: number } | null = null
-/** One chunk's walls at most this often, ms: a frame. */
-const WALLS_EVERY_MS = 16
+/** One chunk's walls at most this often, ms: every other frame, as each list that comes is sorted into WALK's index again. */
+const WALLS_EVERY_MS = 33
 
 /** Blocks this near you, and as far as you go in this many seconds, have their walls as soon as they are there. */
 const WALLS_NEAR = 4

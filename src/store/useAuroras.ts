@@ -106,6 +106,9 @@ export function setAuroraSay(fn: ((words: string) => void) | null): void { sayHo
 
 // ---- what the store reaches, replaceable in tests ----
 
+/** A room's bags as the relays gave them, and whether the main one answered (loot.ts readPages `trouble`). */
+export interface BagsRead { events: NostrEvent[]; answered: boolean }
+
 export interface AuroraDeps {
   now: () => number
   me: () => string
@@ -114,7 +117,7 @@ export interface AuroraDeps {
   write: (entry: NostrEvent, key: Uint8Array, lookupId: string, place: { at: Position; plane: Plane }) => Promise<{ published: boolean; reason?: string }>
   regionKey: (at: Position) => Promise<{ key: Uint8Array; lookupId: string }>
   /** Every bag of the room, read until `alive` says the room was left. */
-  readBags: (lookupId: string, alive: () => boolean) => Promise<NostrEvent[]>
+  readBags: (lookupId: string, alive: () => boolean) => Promise<BagsRead>
   subscribeBags: (lookupId: string, sinceS: number, on: (ev: NostrEvent) => void) => () => void
   openBag: (bag: NostrEvent, key: Uint8Array) => Promise<unknown[]>
   verify: (ev: NostrEvent) => boolean
@@ -130,7 +133,11 @@ const APP_DEPS: AuroraDeps = {
   write: (entry, key, lookupId, place) => useShards.getState().writeAurora(entry, key, lookupId, place),
   regionKey: (at) => regionKeyOffThread(at, AURORA_HEIGHT, MAX_COMPUTE_HEIGHT),
   // Each author's newest bag only, held while paging: a flood of old versions is never kept.
-  readBags: async (lookupId, alive) => (await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, PAGE, MAX_PAGES, { oneEach: (e) => e.pubkey, alive })).events,
+  readBags: async (lookupId, alive) => {
+    const r = await readPages(queryChecked, { kinds: [HIDDEN_KIND], '#d': [lookupId] }, PAGE, MAX_PAGES, { oneEach: (e) => e.pubkey, alive })
+    // The main relay silent, or asking to be signed in to: what came is not all of it.
+    return { events: r.events, answered: r.trouble === null }
+  },
   subscribeBags: (lookupId, sinceS, on) => subscribe({ kinds: [HIDDEN_KIND], '#d': [lookupId], since: sinceS }, on),
   openBag: openWithSealed,
   verify: verifyOnce,
@@ -258,11 +265,11 @@ export function enterRoom(r: { lookupId: string; key: Uint8Array; base: Position
   try {
     c.stop = deps.subscribeBags(r.lookupId, Math.floor(deps.now() / 1000) - 5, (ev) => { if (current === c && takeBag(c, ev)) evaluateSoon() })
   } catch { c.stop = null }
-  readRoomBags(r.lookupId).then((events) => {
+  readRoomBags(r.lookupId).then(({ events, answered }) => {
     if (current !== c) return
     let any = false
     for (const ev of events) if (takeBag(c, ev)) any = true
-    c.answered = true
+    c.answered = answered
     // Nothing new: the wells are told all the same that this is all of it.
     if (any) void evaluate(c)
     else tellRoom(c)
@@ -270,18 +277,18 @@ export function enterRoom(r: { lookupId: string; key: Uint8Array; base: Position
 }
 
 /** The read of a room's bags under way, by lookup id: one at a time, a room entered again while it runs waits on it. */
-const reading = new Map<string, Promise<NostrEvent[]>>()
+const reading = new Map<string, Promise<BagsRead>>()
 
 /** A room's bags, read once at a time; the read stops when you are no longer in that room. */
-function readRoomBags(lookupId: string): Promise<NostrEvent[]> {
+function readRoomBags(lookupId: string): Promise<BagsRead> {
   const under = reading.get(lookupId)
   if (under) return under
   let stopped = false
   const alive = (): boolean => { if (current?.lookupId === lookupId) return true; stopped = true; return false }
-  const p: Promise<NostrEvent[]> = deps.readBags(lookupId, alive).then((events) => {
+  const p: Promise<BagsRead> = deps.readBags(lookupId, alive).then((read) => {
     if (reading.get(lookupId) === p) reading.delete(lookupId)
     // Stopped when the room was left, and entered again before the answer: that answer is partial, so read anew.
-    return stopped && current?.lookupId === lookupId ? readRoomBags(lookupId) : events
+    return stopped && current?.lookupId === lookupId ? readRoomBags(lookupId) : read
   }, (err: unknown) => {
     if (reading.get(lookupId) === p) reading.delete(lookupId)
     throw err

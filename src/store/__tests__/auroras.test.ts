@@ -15,7 +15,7 @@ import { auroraMuteKey } from '../../lib/muteList'
 import { resetOwnAurorasForTest } from '../auroraOwn'
 import {
   NONE_LEFT, TOO_FAR, aurorasFree, enterRoom, evaluateNowForTest, onRoomBags, ownAuroraStandingAt, pickUpAurora, placeAurora, recolourAurora,
-  resetAurorasForTest, setAuroraDeps, takeBag, tickGateForTest, toggleAurora, useAuroras,
+  resetAurorasForTest, setAuroraDeps, takeBag, tickGateForTest, toggleAurora, useAuroras, type BagsRead,
 } from '../useAuroras'
 
 const MY_SK = generateSecretKey()
@@ -60,7 +60,7 @@ beforeEach(() => {
     sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent,
     write,
     regionKey: async () => ({ key: KEY, lookupId: LOOKUP }),
-    readBags: async () => [],
+    readBags: async () => ({ events: [], answered: true }),
     subscribeBags: () => () => {},
     openBag: async (bag) => opened.get(bag.id) ?? [],
     verify: () => true,
@@ -72,19 +72,19 @@ beforeEach(() => {
 afterEach(() => { resetAurorasForTest(); setAuroraDeps(null) })
 
 describe('the room handed on to the gravity wells', () => {
-  it('says when the relays have answered: not before, with nothing there too, and never when none did', async () => {
+  it('says when the relays have answered: not before, with nothing there too, and never when the main one was silent or wanted signing in to', async () => {
     const heard: boolean[] = []
     const off = onRoomBags((r) => { if (r) heard.push(r.answered) })
-    let answer: (e: NostrEvent[]) => void = () => {}
+    let answer: (e: BagsRead) => void = () => {}
     setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: () => new Promise((r) => { answer = r }), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush()
     expect(heard).toEqual([false])
-    answer([])
+    answer({ events: [], answered: true })
     await flush()
     expect(heard).toEqual([false, true])
     heard.length = 0
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: async () => { throw new Error('no relay answered') }, subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: async () => ({ events: [], answered: false }), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: '8'.repeat(64), key: KEY, base: BASE })
     await flush()
     expect(heard).toEqual([false])
@@ -201,7 +201,7 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
 
   it('a signer that takes 20 s: nothing counts until it has signed, then the one step', async () => {
     let sign: (() => void) | null = null
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: (t) => new Promise<NostrEvent>((res) => { sign = () => res(finalizeEvent(t, MY_SK) as NostrEvent) }) })
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => ({ events: [], answered: true }), sign: (t) => new Promise<NostrEvent>((res) => { sign = () => res(finalizeEvent(t, MY_SK) as NostrEvent) }) })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush()
     placeAurora(HEAD, 0, HEAD, 1)
@@ -216,7 +216,7 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
   })
 
   it('a signer that refuses, and a placing in another room: no quick fade is owed', async () => {
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: async () => { throw new Error('refused') } })
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => ({ events: [], answered: true }), sign: async () => { throw new Error('refused') } })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush()
     placeAurora(HEAD, 0, HEAD, 1)
@@ -224,7 +224,7 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
     expect(useAuroras.getState().acted).toBe(0)
     // Signed, but for a room you do not stand in (its key is another's).
     const OTHER = '8'.repeat(64)
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => [], sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, regionKey: async () => ({ key: KEY, lookupId: OTHER }) })
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, write, subscribeBags: () => () => {}, openBag: async (bag: NostrEvent) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null, readBags: async () => ({ events: [], answered: true }), sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, regionKey: async () => ({ key: KEY, lookupId: OTHER }) })
     const there = { x: HEAD.x + 10n, y: HEAD.y + 4096n, z: HEAD.z }
     placeAurora(there, 0, { x: there.x, y: there.y - 5n, z: there.z }, 1)
     await flush(); await flush()
@@ -239,7 +239,7 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
     const s = nowS()
     let bags = [bagOf(A_SK, '#ff0000', s - 100)]
     let push: ((ev: NostrEvent) => void) | null = null
-    setAuroraDeps({ readBags: async () => bags, subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: bags, answered: true }), subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBe('#ff0000')
@@ -270,7 +270,7 @@ describe('colour and pick-up (§8.8.6, §8.8.10)', () => {
   it('yours picked up from under another\'s: theirs is the sky at once', async () => {
     const s = nowS()
     const ba = bagOf(A_SK, '#ff0000', s - 100)
-    setAuroraDeps({ readBags: async () => [ba], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: [ba], answered: true }), now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     placeAurora(HEAD, 0, HEAD, 1)
@@ -297,7 +297,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
     const s = nowS()
     const ba = bagOf(A_SK, '#ff0000', s - 100)
     const bb = bagOf(B_SK, '#0000ff', s - 50)
-    setAuroraDeps({ readBags: async () => [ba, bb], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: [ba, bb], answered: true }), now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBe('#ff0000')
@@ -321,7 +321,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
   it('yours is always yours to see', async () => {
     const s = nowS()
     const ba = bagOf(A_SK, '#ff0000', s - 100)
-    setAuroraDeps({ readBags: async () => [ba], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: [ba], answered: true }), now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBe('#ff0000')
@@ -334,7 +334,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
     const s = nowS()
     let bags = [bagOf(A_SK, '#ff0000', s - 100)]
     let push: ((ev: NostrEvent) => void) | null = null
-    setAuroraDeps({ readBags: async () => bags, subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: bags, answered: true }), subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBe('#ff0000')
@@ -352,7 +352,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
   it('an owner met before but gone from a later read has none: their sky fades out', async () => {
     const s = nowS()
     let push: ((ev: NostrEvent) => void) | null = null
-    setAuroraDeps({ readBags: async () => [bagOf(A_SK, '#ff0000', s - 100)], subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: [bagOf(A_SK, '#ff0000', s - 100)], answered: true }), subscribeBags: (_l, _s, on) => { push = on; return () => {} }, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBe('#ff0000')
@@ -369,7 +369,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
   it('a room\'s first read finding yours picked up never holds back placing it again', async () => {
     const s = nowS()
     const mine = bagOf(MY_SK, '#3a2fd0', s - 300, s - 200, true)
-    setAuroraDeps({ readBags: async () => [mine], now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
+    setAuroraDeps({ readBags: async () => ({ events: [mine], answered: true }), now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     await flush(); await flush()
     expect(useAuroras.getState().sky).toBeNull()
@@ -384,7 +384,7 @@ describe('the room\'s sky (§8.8.7, §8.8.8)', () => {
     let release!: () => void
     const held = new Promise<void>((r) => { release = r })
     const alives: Array<() => boolean> = []
-    const readBags = vi.fn(async (_l: string, alive: () => boolean) => { alives.push(alive); await held; return [] as NostrEvent[] })
+    const readBags = vi.fn(async (_l: string, alive: () => boolean) => { alives.push(alive); await held; return { events: [] as NostrEvent[], answered: true } })
     setAuroraDeps({ readBags, now: () => now, me: () => ME, head: () => HEAD, sign: async (t) => finalizeEvent(t, MY_SK) as NostrEvent, write, regionKey: async () => ({ key: KEY, lookupId: LOOKUP }), subscribeBags: () => () => {}, openBag: async (bag) => opened.get(bag.id) ?? [], verify: () => true, mutes: () => mutes, storage: null })
     enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
     // Entered again while its read runs: the same read, not a second.

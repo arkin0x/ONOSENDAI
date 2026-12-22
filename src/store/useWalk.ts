@@ -387,9 +387,8 @@ export interface WalkState {
    * so WALK started by the app itself (MODES' default mode at load,
    * store/startMode.ts) never falls, makes a hop or turns gravity off
    * before the player does anything.
-   * `byApp`: WALK started by the app itself, on a page load or put back into MAIN (store/mainOrView.ts): a floor below
-   * is fallen to at once as ever, but with nothing below, gravity waits to switch itself off until the gravity wells
-   * here are read (waitsForWells).
+   * `byApp`: WALK started by the app itself, on a page load or put back into MAIN (store/mainOrView.ts): nobody who has
+   * not pressed anything is moved, and gravity waits for the gravity wells here before it switches itself off (Opening).
    */
   enter: (opts?: { noFall?: boolean; byApp?: boolean }) => void
   /**
@@ -448,6 +447,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   from: 'hop',
 
   setGravity: (on) => {
+    walkPressed()
     if (get().gravity === on) return
     saveGravity(on)
     set({ gravity: on })
@@ -498,13 +498,16 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
-    wellHold.opening = false
-    openedByApp = opts?.byApp ? { at: { ...position }, until: nowMs() + WELLS_WAIT_MS } : null
-    if (get().gravity && !opts?.noFall) fallIfAirborne()
+    wellHold.opening = get().gravity && opts?.byApp === true
+    opening = wellHold.opening ? { pressed: false, waiting: true, asked: false, waited: 0, last: null, looked: 0 } : null
+    // Opened by the app: asked in its first frame (openingFrame).
+    if (get().gravity && !opts?.noFall && !opening) fallIfAirborne()
   },
 
   exit: (opts) => {
     if (!useCyberspace.getState().walking) return
+    opening = null
+    wellHold.opening = false
     forgetWaitingMove()
     // A mode switch, at once, every time (#1202): what the walk owes, closed
     // where you stand, lands behind the switch (THE DRAIN), never before it.
@@ -555,6 +558,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   press: (name, strafe = 0, view = false) => {
     const cs = useCyberspace.getState()
     if (!cs.walking || !cs.atHead()) return
+    walkPressed()
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
@@ -1008,41 +1012,140 @@ export const GRAVITY_OFF_VOID = { label: 'GRAVITY OFF', meta: 'nothing below to 
  * Hard Mode Gravity is on, gravity goes off, kept on this device as Z would
  * keep it, and the GRAVITY OFF chip says why. It never comes back on by
  * itself. The caller ends a fall in the air where it is, as (D). True when
- * gravity went off. Where the app itself opened WALK and you have not moved
- * since, it is not kept: only your own choice is.
+ * gravity went off. Where the app itself opened WALK and you have pressed
+ * nothing since, it is neither said nor kept yet (keepOff).
  */
 function gravityOffOverVoid(): boolean {
   const walk = useWalk.getState()
   if (walk.hardGravity || !walk.gravity) return false
   // A gravity well reaching the walker: its core is ground to fall onto, so gravity stays on (store/wellHold.ts).
   if (wellHold.active || wellHold.reaches?.()) return false
-  if (!openedByApp || !samePosition(openedByApp.at, useCyberspace.getState().cursor)) saveGravity(false)
   useWalk.setState({ gravity: false })
+  // Where the app itself opened WALK, before you have pressed anything: not your choice, so not kept until you move with
+  // it, and nothing said on every page load to someone floating over nothing. The button shows it.
+  if (opening && !opening.pressed) {
+    const { pubkey } = useCyberspace.getState().identity
+    const at = { ...useCyberspace.getState().position }
+    quietOff?.()
+    quietOff = useCyberspace.subscribe((cs) => {
+      if (cs.identity.pubkey !== pubkey) { quietOff?.(); quietOff = null } else if (!samePosition(cs.position, at)) keepOff()
+    })
+    return true
+  }
+  saveGravity(false)
   useToast.getState().show({ ...GRAVITY_OFF_VOID, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
   return true
 }
 
-/** The longest, in ms, the wells of the place the app opened WALK at are waited for. */
+/** The longest, in ms of frames drawn, the wells of the place the app opened WALK at are waited for. */
 export const WELLS_WAIT_MS = 4000
-/** How often, in ms, that wait looks again. */
-const WELLS_LOOK_MS = 100
-/** WALK as the app opened it (enter `byApp`): where, and until when its wells are waited for. */
-let openedByApp: { at: Position; until: number } | null = null
-let wellsLook: ReturnType<typeof setTimeout> | null = null
+/** How often, in ms of those, that wait looks again. */
+const OPENING_LOOK_MS = 100
 
 /**
- * Whether the decision "nothing below, gravity goes off" is held: the app opened this WALK, and the gravity wells here
- * are not read yet (one of them may reach you: a page opened beside a well turned gravity off a second before the well
- * was there). You stay where you are; it is asked again until they are read or WELLS_WAIT_MS is up, and then until one
- * that reaches you takes you.
+ * WALK as the app itself opened it (enter `byApp`: a page load, or put back into MAIN), until you press something.
+ *
+ * THE RULE: opening the app never moves anyone who has not pressed anything; in doubt, you stay where you are.
+ *
+ * | Under you | What happens |
+ * |---|---|
+ * | a floor under the feet, at once or built later | you stand on it |
+ * | a floor lower down, there at the first frame | the fall to it, as ever |
+ * | one that came later, or to the side, or not built yet | nothing: you stay until you press something |
+ * | nothing, and the gravity wells here not read yet | you stay: one of them may reach you |
+ * | a well that reaches you | you stay until it has eased in, then it takes you (store/walkFluid.ts wellFrame) |
+ * | nothing, no well | gravity goes off, not kept as your choice and not said: the button shows it |
+ *
+ * It lives in the frames (tickFall), never on a timer: a page in a hidden tab, or a phone slow to its first frame, has
+ * decided nothing and begun no fall by the time it is seen.
  */
+interface Opening {
+  /** You pressed something: the walk is yours, and falls as it always has. */
+  pressed: boolean
+  /** Whether the wells here are still waited for. */
+  waiting: boolean
+  /** Whether it has been asked once what is under you. */
+  asked: boolean
+  /** Frames drawn since, ms (a frame counts 100 at most), the last frame and when it last looked. */
+  waited: number
+  last: number | null
+  looked: number
+}
+let opening: Opening | null = null
+/** Lets go of the watch for your first move after the app switched gravity off by itself (keepOff); null when it has not. */
+let quietOff: (() => void) | null = null
+
+/** The app's own GRAVITY off is yours, and kept, from your first press or move with it. */
+function keepOff(): void {
+  if (!quietOff) return
+  quietOff()
+  quietOff = null
+  saveGravity(useWalk.getState().gravity)
+}
+
+/** You pressed something (press, setGravity, fluid WALK's push): what the app opened is yours now. */
+export function walkPressed(): void {
+  if (opening) opening.pressed = true
+  keepOff()
+}
+
+/** Nothing more to wait for. */
+function doneWaiting(o: Opening): void {
+  o.waiting = false
+  wellHold.opening = false
+}
+
+/** Whether "nothing below, gravity goes off" is held still: the wells here are not read yet, or one reaches you and is easing in. */
 function waitsForWells(): boolean {
-  wellHold.opening = openedByApp !== null && wellHold.known !== null
-    // One that reaches you is on its way: it takes you once it has eased in (store/walkFluid.ts wellFrame).
-    && ((nowMs() < openedByApp.until + RAMP_MS && (wellHold.reaches?.() ?? false)) || (nowMs() < openedByApp.until && !wellHold.known(useCyberspace.getState().cursor)))
-  if (!wellHold.opening) return false
-  if (wellsLook === null) wellsLook = setTimeout(() => { wellsLook = null; fallIfAirborne() }, WELLS_LOOK_MS)
-  return true
+  const o = opening
+  if (!o || !o.waiting) return false
+  const reaches = wellHold.reaches?.() ?? false
+  wellHold.opening = wellHold.known !== null && (reaches
+    // Pressed, the walk's own rules stand again in the end; not pressed, you stay for as long as it takes.
+    ? !o.pressed || o.waited < WELLS_WAIT_MS + RAMP_MS
+    : o.waited < WELLS_WAIT_MS && !wellHold.known(useCyberspace.getState().cursor))
+  return wellHold.opening
+}
+
+/** What is under a walker who has pressed nothing (Opening's table). */
+function lookUnder(o: Opening): void {
+  const cs = useCyberspace.getState()
+  const walk = useWalk.getState()
+  if (!walk.gravity || fall || wellHold.active) { doneWaiting(o); return }
+  const first = !o.asked
+  o.asked = true
+  const from = walkFrom()
+  const items = wallItemsAt(cs.plane, from)
+  const g = down
+  takeWallWait()
+  const stands = standing(from, items, true, g)
+  const limit = stands ? null : limitAt(from, items, cs.plane, g)
+  const unbuilt = takeWallWait()
+  if (stands || !limit) { doneWaiting(o); return }
+  if (first && !unbuilt && limit.lands && limit.drop > 0n) {
+    doneWaiting(o)
+    beginFall(from, 0, 0n, -limit.drop, true, items, cs.plane, g)
+    return
+  }
+  if (waitsForWells() || (unbuilt && o.waited < WELLS_WAIT_MS)) return
+  doneWaiting(o)
+  if (!unbuilt && nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop)) gravityOffOverVoid()
+}
+
+/** One frame of what the app opened. */
+function openingFrame(now: number): void {
+  const o = opening
+  if (!o) return
+  o.waited += o.last === null ? 0 : Math.min(100, Math.max(0, now - o.last))
+  o.last = now
+  if (o.asked && o.waited - o.looked < OPENING_LOOK_MS) return
+  o.looked = o.waited
+  if (!useCyberspace.getState().walking) { doneWaiting(o); return }
+  if (!o.pressed) { if (o.waiting) lookUnder(o); return }
+  // Yours now: the walk's own falls, with only its "nothing below" held while the wells are not read.
+  o.asked = true
+  if (!waitsForWells()) { doneWaiting(o); opening = null }
+  fallIfAirborne()
 }
 
 /** How often, in ms, a fall with nothing below asks again whether any input could still land it (tickFall). */
@@ -1153,6 +1256,8 @@ function fallIfAirborne(v0 = 0): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   if (!cs.walking || fall || !walk.gravity || wellHold.active) return
+  // Opened by the app, and you have pressed nothing: only its first look may begin a fall (Opening).
+  if (opening && !opening.pressed) return
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
@@ -1274,6 +1379,7 @@ function reachedPoint(f: Fall, now: number): Position {
  * True while there was a fall to draw.
  */
 export function tickFall(now: number = nowMs()): boolean {
+  openingFrame(now)
   const f = fall
   if (!f) return false
   meetCeiling(f, now)
@@ -1284,7 +1390,7 @@ export function tickFall(now: number = nowMs()): boolean {
   if (f.unsure && now - f.rescuedAt >= RESCUE_MS) settleUnsure(f, now)
   // Nothing below to catch it, and no input left could land it anywhere: it
   // would fall forever, so gravity goes off here (D).
-  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && gravityOffOverVoid()) {
+  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && (waitsForWells() || gravityOffOverVoid())) {
     endFall(reachedPoint(f, now))
     return true
   }

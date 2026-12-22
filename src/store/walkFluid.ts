@@ -34,7 +34,7 @@ import { walkNow } from '../lib/stallDt'
 import { walkEyeLead, walkFacing, walkFall, walkFallUp, walkGlide, walkFrac, walkRide, walkRise } from '../lib/walkEye'
 import { WORLD_DOWN, heightOf, raised, sameDir, upOf } from '../lib/walkDown'
 import { useCyberspace } from './useCyberspace'
-import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, wellsLetGo, wellsTakeHold } from './useWalk'
+import { fluidCross, fallState, setWalkerMoving, standsAlong, useWalk, walkDown, walkPressed, wellsLetGo, wellsTakeHold } from './useWalk'
 import { NOW, UP_TAU_S, easeUp, vec3 } from '../lib/gravityWell/wellField'
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
@@ -1067,6 +1067,7 @@ function wishNow(now: number, gravity: boolean, g: AxisDirection): Vec {
   const pushes = (x: { fwd: number; strafe: number; vert: number }): boolean => x.fwd !== 0 || x.strafe !== 0 || (!gravity && x.vert !== 0)
   if (!pushes(d) && now < fluidNudge.until) d = { fwd: sgn(fluidNudge.fwd), strafe: sgn(fluidNudge.strafe), vert: sgn(fluidNudge.vert), view: fluidNudge.view }
   if (!pushes(d)) return zero()
+  walkPressed()
   const cs = useCyberspace.getState()
   const axes = cs.screenAxes ?? cs.axes()
   const up: AxisName = gravity ? g.axis : axes.up.axis
@@ -1430,6 +1431,7 @@ function wellWishNow(now: number, speed: number): void {
     w.fwd = level.fwd
     w.strafe = level.strafe
     if (w.fwd === 0 && w.strafe === 0 && now < fluidNudge.until) { w.fwd = sgn(fluidNudge.fwd); w.strafe = sgn(fluidNudge.strafe) }
+    if (w.fwd !== 0 || w.strafe !== 0) walkPressed()
   }
   // The way you look (scene/Scene.tsx ScreenAxes), turned with the up the camera follows.
   if (walkFacing.valid) {

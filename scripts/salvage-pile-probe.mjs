@@ -99,26 +99,35 @@ frames.sort((a, b) => a - b)
 console.log(`frames over the pile: ${frames.length} in ${PICK_NOW ? 0.2 : 8} s, middle ${Math.round(frames[frames.length >> 1])} ms, longest ${Math.round(frames[frames.length - 1])} ms, ${(js / frames.length).toFixed(1)} ms of script a frame`)
 await page.screenshot({ path: `${OUT}/pile.png`, timeout: 180_000 })
 
-// All of it picked up at once.
-const pick = await page.evaluate(async (blocks) => {
+// All of it picked up at once: until storage says it is in the bag, it is still seen floating.
+await page.evaluate(async () => {
   const { useQuarry } = await import('/src/store/useQuarry.ts')
   const long = []
-  const seen = new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration) })
-  seen.observe({ entryTypes: ['longtask'] })
+  new PerformanceObserver((l) => { for (const e of l.getEntries()) long.push(e.duration) }).observe({ entryTypes: ['longtask'] })
   const t0 = performance.now()
   useQuarry.getState().collectDrops([...useQuarry.getState().drops])
-  const call = performance.now() - t0
-  // In the bag once storage has said their rows were still there.
-  const { useTerrain } = await import('/src/store/useTerrain.ts')
-  const total = () => Object.values(useTerrain.getState().inventory.counts).reduce((x, y) => x + y, 0)
-  let inBag = null
-  while (inBag === null && performance.now() - t0 < 200_000) { if (total() >= blocks) inBag = Math.round(performance.now() - t0); else await new Promise((r) => setTimeout(r, 10)) }
-  await new Promise((r) => setTimeout(r, 4000))
-  seen.disconnect()
-  return { call: Math.round(call), inBag, longest: Math.round(Math.max(0, ...long)), left: useQuarry.getState().drops.length }
-}, had + SMASHES * 3072)
+  window.__pick = { t0, call: Math.round(performance.now() - t0), long }
+})
+const blocks = had + SMASHES * 3072
+/** What the player has and sees now, and how long since the pickup. */
+const now = () => page.evaluate(async () => {
+  const q = (await import('/src/store/useQuarry.ts')).useQuarry.getState()
+  const counts = Object.values((await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.counts).reduce((a, b) => a + b, 0)
+  return { ms: Math.round(performance.now() - window.__pick.t0), bag: counts, seen: [...q.drops, ...(q.landing ?? [])].reduce((n, d) => n + (d.n ?? 1), 0) }
+})
+await page.waitForTimeout(1500)
+const waiting = await now()
+console.log(`waiting: ${JSON.stringify(waiting)}`)
+await page.screenshot({ path: `${OUT}/pile-waiting.png`, timeout: 180_000 })
+let state = await now()
+while (state.bag < blocks && state.ms < 200_000) { await page.waitForTimeout(250); state = await now() }
+await page.waitForTimeout(1500)
+state = { inBag: state.ms, ...(await now()) }
+await page.screenshot({ path: `${OUT}/pile-done.png`, timeout: 180_000 })
+const pick = { ...(await page.evaluate(() => ({ call: window.__pick.call, longest: Math.round(Math.max(0, ...window.__pick.long)) }))), inBag: state.inBag, left: state.seen }
 const bag = await held() - had
 console.log(`picked up: ${JSON.stringify(pick)}, ${bag} blocks in the bag of ${SMASHES * 3072}`)
 await browser.close()
+if (waiting.bag + waiting.seen < blocks) { console.log('blocks neither seen nor in the bag while waiting'); process.exit(1) }
 if (bag !== SMASHES * 3072 || pick.left) { console.log('blocks lost or made'); process.exit(1) }
 console.log('every block accounted for')

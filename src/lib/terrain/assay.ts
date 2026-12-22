@@ -36,7 +36,7 @@
  */
 
 import { CELLS } from './coords'
-import { blockName, clearTable } from './blocks'
+import { blockName, clearTable, isMade } from './blocks'
 import type { ChunkSlot, TerrainWorld } from './world'
 import { aroundIndex, type Around } from './light'
 import { COMPILER_RECIPE, QUARRY_CHARGE_RECIPE, recipeNeeds } from '../blueprint/recipes'
@@ -198,7 +198,7 @@ export function assayBlocks(blocks: Uint8Array, around: Around = []): Assay {
     for (let id = 1; id < 256; id++) {
       const n = layer[(y << 8) | id]
       solid += n
-      if (n > most) { most = n; best = id }
+      if (n > most && !isMade(id)) { most = n; best = id }
     }
     strata[y] = solid >= STRATA_MIN ? best : 0
   }
@@ -472,6 +472,8 @@ export function surveyCard(assay: Assay, facts: GroundFacts | null | undefined, 
   let total = 0
   let minedTotal = 0
   for (let id = 1; id < 256; id++) {
+    // What was made and placed here is not what the ground holds.
+    if (isMade(id)) continue
     const n = assay.counts[id]
     const m = opts.mined?.[id] ?? 0
     total += n

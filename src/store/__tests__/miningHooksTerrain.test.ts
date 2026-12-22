@@ -156,7 +156,7 @@ describe('TERRAIN counts for MINING', () => {
     const toy = useBlueprints.getState().toys[0]
     expect(toy?.prize.type).toBe('tool')
     expect(miningRecordFor(A).first.compiler).toBeUndefined()
-    expect(takeToy(toy.rowKey)).toBe(true)
+    expect(await takeToy(toy.rowKey)).toBe(true)
     expect(totals().prizes).toBe(1)
     expect(miningRecordFor(A).first.compiler).toBeGreaterThan(0)
   }, 15_000)

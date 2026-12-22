@@ -43,7 +43,7 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
   fetchContacts: async () => [],
 }))
 
-const field = vi.hoisted(() => ({ ready: true, opened: 0 }))
+const field = vi.hoisted(() => ({ ready: true, opened: 0, noFall: undefined as boolean | undefined }))
 vi.mock('../padMode', async (importOriginal) => {
   const real = await importOriginal<typeof import('../padMode')>()
   const { useTerrain } = await import('../useTerrain')
@@ -51,18 +51,20 @@ vi.mock('../padMode', async (importOriginal) => {
   return {
     ...real,
     // MAIN as padMode opens it: out of any view, TERRAIN on and walking under it; refused while the field is not in.
-    enterTerrainMode: () => {
+    enterTerrainMode: (opts?: { noFall?: boolean }) => {
       if (real.currentPadMode() === 'terrain') return true
       if (!field.ready) return false
       if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
       useCyberspace.setState({ walking: true })
       useTerrain.setState({ active: true })
       field.opened++
+      field.noFall = opts?.noFall
       return true
     },
   }
 })
 
+import { following } from '../followView'
 import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
 import { useTerrain } from '../useTerrain'
 import { useShards } from '../useShards'
@@ -73,7 +75,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { oldPadHeld, RETRY_MS, strandedInHop, strandedInWalk, useOldPadHeld, watchMainOrView } from '../mainOrView'
 import { setMenuOpen, toggleMenuOpen, useMenuOpen } from '../../hooks/useMenuOpen'
-import { pressView, useViewToggle } from '../viewToggle'
+import { openFreeView, pressView, useViewToggle } from '../viewToggle'
 import { useViewBag } from '../../terrain/TerrainDock'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useWalk } from '../useWalk'
@@ -126,6 +128,8 @@ describe('start-up', () => {
     release()
     await flush()
     expect(currentPadMode()).toBe('terrain')
+    // Nobody pressed anything: the walk is told so, and moves nobody before their first press (useWalk enter).
+    expect(field.noFall).toBe(true)
   })
 
   it('a touch before the chain loaded (the cursor moved in HOP) opens VIEW there instead, HOP HERE ready', async () => {
@@ -413,7 +417,7 @@ describe('?mode=view on arrival wins over the watcher', () => {
     await flush()
     expect(currentPadMode()).toBe('terrain')
     expect(applyArrivalMode('view')).toBe(true)
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
   })
 })
 
@@ -467,7 +471,7 @@ describe('past the tour the old pad never shows: a load, the menu opened and clo
     h = harness()
     await flush()
     await look('loaded')
-    expect(pressView()).toBe('view')
+    expect(openFreeView()).toBe('view')
     await look('VIEW')
     setMenuOpen(true)
     await look('menu opened in VIEW')

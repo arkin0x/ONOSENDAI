@@ -8,7 +8,7 @@
  * goes in whole-gibson steps, as every walk is recorded.
  */
 
-import type { AxisDirection } from '../lib/space'
+import type { AxisDirection, Position } from '../lib/space'
 import { WellField, vec3 } from '../lib/gravityWell/wellField'
 import { wellBody } from '../lib/gravityWell/wellWalk'
 
@@ -41,6 +41,21 @@ export const wellHold = {
    * onto. Null until it is set.
    */
   reaches: null as (() => boolean) | null,
+  /**
+   * Whether the wells of the room the point is in have been read, from the relays as from this device
+   * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
+   */
+  known: null as ((at: Position) => boolean) | null,
+  /**
+   * WALK the app opened by itself, and the walker held where it is (store/useWalk.ts Opening):
+   *
+   * | | A well takes it |
+   * |---|---|
+   * | 'still': nothing pressed yet | at its full strength, where its own pull is stronger than what is left of the world's: further out the world's would have the walker, down through a floor still loading |
+   * | 'waiting': pressed, over nothing, for the wells there | at its full strength: easing in over 2 s it would only fade the world's gravity, which threw the walker down past it and out of its reach |
+   * | null | as ever |
+   */
+  opening: null as 'still' | 'waiting' | null,
 }
 
 /**

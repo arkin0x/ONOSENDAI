@@ -21,7 +21,9 @@
  * two tabs' lines goes on (lib/spareLines.ts). 3 is set aside. Always one digit, so it can be written when nothing
  * else fits. Beside the records, by a move's id, where any tab finds them at once:
  *
- *   ...:sent.<id>    a move in the rows was handed to a relay, until the rows say a relay has it
+ *   ...:sent.<id>    a move with no record was handed to a relay, and the move it follows: what another tab made from
+ *                    that same move is not handed over then (handedRival). It stays a while after the rows say a relay
+ *                    has it, since a tab the database refuses may not have read them
  *   ...:aside.<id>   a move was set aside: no tab sends it, or saves it as the chain (isAside). 1 once the database has
  *                    the branch; until then 0, or the move itself when no record holds it
  */
@@ -59,6 +61,9 @@ const seen = new Map<string, Map<string, string[]>>()
 
 /** Moves this page handed to a relay, and moves it read from the old key, whose build did not say. */
 const handed = new Set<string>()
+/** The notes of moves this page handed over and the rows say a relay has, oldest first: the last NOTES_KEPT stay. */
+const oldNotes: string[] = []
+const NOTES_KEPT = 50
 const fromOld = new Set<string>()
 /** What the relays answered on this page about moves nothing here could tell of. */
 const heard = new Map<string, boolean>()
@@ -75,8 +80,8 @@ function parse(raw: string | null): NostrEvent[] {
 
 interface SpareRecord { key: string; events: NostrEvent[]; sent: Sent }
 /** Everything of `pubkey` in the spare key on this device, whichever tab wrote it. One pass over localStorage's keys: for a load, never for a move. */
-function look(pubkey: string): { records: SpareRecord[]; sent: Set<string>; aside: Map<string, NostrEvent | null>; landed: Set<string> } {
-  const out = { records: [] as SpareRecord[], sent: new Set<string>(), aside: new Map<string, NostrEvent | null>(), landed: new Set<string>() }
+function look(pubkey: string): { records: SpareRecord[]; sent: Map<string, string>; aside: Map<string, NostrEvent | null>; landed: Set<string> } {
+  const out = { records: [] as SpareRecord[], sent: new Map<string, string>(), aside: new Map<string, NostrEvent | null>(), landed: new Set<string>() }
   try {
     const keys = [oldKey(pubkey)]
     for (let i = 0; i < localStorage.length; i++) {
@@ -85,7 +90,7 @@ function look(pubkey: string): { records: SpareRecord[]; sent: Set<string>; asid
     }
     const [sent, aside] = [sentKey(pubkey, ''), asideKey(pubkey, '')]
     for (const key of keys) {
-      if (key.startsWith(sent)) { out.sent.add(key.slice(sent.length)); continue }
+      if (key.startsWith(sent)) { out.sent.set(key.slice(sent.length), localStorage.getItem(key) ?? ''); continue }
       const text = localStorage.getItem(key)
       const events = parse(text)
       if (key.startsWith(aside)) {
@@ -284,6 +289,21 @@ export function noLongerAside(pubkey: string, events: readonly NostrEvent[]): vo
   }
 }
 
+const noteSent = (pubkey: string, e: NostrEvent): void => localStorage.setItem(sentKey(pubkey, e.id), actionLink(e)?.previousId ?? '')
+
+/**
+ * Another move from the point `event` was made from that was handed to a relay, by any tab: handing this one over too
+ * would fork the chain. One that was set aside is not: it is not the chain's.
+ */
+export function handedRival(pubkey: string, event: NostrEvent): string | null {
+  const from = actionLink(event)?.previousId
+  if (from === undefined) return null
+  const here = look(pubkey)
+  for (const [id, prev] of here.sent) if (prev === from && id !== event.id && !here.aside.has(id)) return id
+  for (const r of here.records) if (r.sent === SENT) for (const e of r.events) if (e.id !== event.id && !here.aside.has(e.id) && actionLink(e)?.previousId === from) return e.id
+  return null
+}
+
 /**
  * This move is about to be handed to a relay: noted before it is, because it may arrive though no answer comes.
  * `inRows`: the rows hold it, so no record does.
@@ -299,16 +319,17 @@ export function noteHanded(pubkey: string, event: NostrEvent, inRows: boolean): 
       noted = true
     }
     if (noted) return
-    if (inRows) { localStorage.setItem(sentKey(pubkey, event.id), '1'); return }
+    if (inRows) { noteSent(pubkey, event); return }
     const mine = written.get(pubkey) ?? new Map<string, string[]>()
     if (put(pubkey, [[event]], mine)) written.set(pubkey, mine)
   } catch { /* full: for a move in the rows a later load asks the relays */ }
 }
 
-/** The rows say a relay has these: nothing more to note. Only what this page noted is looked at. */
+/** The rows say a relay has these: their notes go in time. Only what this page noted is looked at. */
 export function answered(pubkey: string, ids: Iterable<string>): void {
   if (handed.size === 0) return
-  for (const id of ids) if (handed.delete(id)) try { localStorage.removeItem(sentKey(pubkey, id)) } catch { /* no storage */ }
+  for (const id of ids) if (handed.delete(id)) oldNotes.push(sentKey(pubkey, id))
+  for (const key of oldNotes.splice(0, Math.max(0, oldNotes.length - NOTES_KEPT))) try { localStorage.removeItem(key) } catch { /* no storage */ }
 }
 
 /** The relays answered for these moves of `pubkey`: noted for this page, and in their records. */
@@ -337,17 +358,20 @@ export function moveStates(pubkey: string, ackedInRows: (id: string) => boolean)
   }
 }
 
-/** Notes of moves the rows say a relay has, left by a page that went away. */
-export function clearNotes(pubkey: string, acked: (id: string) => boolean): void {
-  for (const id of look(pubkey).sent) if (acked(id)) try { localStorage.removeItem(sentKey(pubkey, id)) } catch { /* no storage */ }
+/** At a load: the notes go of moves the rows say a relay has, and of moves that are nowhere here any more (a chain a respawn ended). */
+export function clearNotes(pubkey: string, acked: (id: string) => boolean, inRows: (id: string) => boolean): void {
+  const here = look(pubkey)
+  const kept = new Set(here.records.flatMap((r) => r.events.map((e) => e.id)))
+  for (const id of here.sent.keys()) if (acked(id) || (!inRows(id) && !kept.has(id))) try { localStorage.removeItem(sentKey(pubkey, id)) } catch { /* no storage */ }
 }
 
-/** A record of moves the rows have goes. One that was handed to a relay with no answer yet is still noted. */
+/** A record of moves the rows have goes. A move that was handed to a relay is still noted: of a whole chain, one with no answer yet. */
 function drop(pubkey: string, key: string, ids: readonly string[], unanswered: (id: string) => boolean): void {
   try {
-    const sent = sentOf(localStorage.getItem(key)) === SENT
+    const text = localStorage.getItem(key)
     localStorage.removeItem(key)
-    if (sent) for (const id of ids) if (unanswered(id)) localStorage.setItem(sentKey(pubkey, id), '1')
+    if (sentOf(text) !== SENT) return
+    for (const e of parse(text)) if (ids.includes(e.id) && (ids.length === 1 || unanswered(e.id))) noteSent(pubkey, e)
   } catch { /* no storage */ }
 }
 

@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
+import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -3436,6 +3436,8 @@ onChainLost((pubkey, out) => {
   takeBackLost(pubkey, 0)
 })
 
+onRival((pubkey) => { void chooseAgain(pubkey, 0) })
+
 onChainRefused((pubkey, quota) => {
   if (useCyberspace.getState().identity.pubkey !== pubkey) return
   useToast.getState().show(quota
@@ -4231,8 +4233,12 @@ async function moveToRows(pubkey: string, startedAt: number): Promise<void> {
  * made (a full disk, a page closed mid-write) join them when they still
  * reassemble, and are set aside when they do not. True when such actions were
  * added, so they are written now.
+ *
+ * `inHand`, for a choice made again after the load, is the chain in hand: its moves are compared like the ones the
+ * spare key kept, and what goes on takes its place.
  */
-function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): boolean {
+function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, inHand: readonly NostrEvent[] = []): boolean {
+  const take = (chain: ChainRead): void => { if (inHand.length > 0) putLineInHand(pubkey, chain); else takeStoredChain(pubkey, chain, blindSince) }
   rowsDown.delete(pubkey)
   // The rows answer again: what the spare key brought back is now compared and committed like any save.
   vouch(pubkey)
@@ -4246,7 +4252,14 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   const held = new Set(read.events.map((e) => e.id))
   // Decided again below, from what is known now.
   if (askingRelays(pubkey)) setAskingRelays(pubkey, false)
-  const tail = readTail(pubkey).filter((e) => !held.has(e.id))
+  const kept = readTail(pubkey).filter((e) => !held.has(e.id))
+  const known = new Set(kept.map((e) => e.id))
+  // What was set aside since is out of it already.
+  const here = inHand.filter((e) => !held.has(e.id) && !known.has(e.id))
+  // Of a move of this tab that has no record, this tab knows whether it went out.
+  const status = useCyberspace.getState().published
+  noteWentOut(pubkey, here.map((e) => e.id), (id) => status[id] === 'ok')
+  const tail = kept.concat(here)
   clearSentNotes(pubkey)
   // Set aside before, and the database could not take them then: said already.
   const waiting = asideWaiting(pubkey)
@@ -4255,7 +4268,7 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   const replaced = asideOf(pubkey, read.events.filter((e) => !acked.has(e.id))).length > 0
   if (tail.length === 0 && !replaced) {
     clearTail(pubkey)
-    takeStoredChain(pubkey, read, blindSince)
+    take(read)
     endTakeBack(pubkey, read)
     return false
   }
@@ -4277,7 +4290,7 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
     void setAsideRows(pubkey, { events: aside, published: [], stats: {}, held: false, savedAt: Date.now() })
   }
   if (!goesOn || (choice.kind === 'line' && choice.events.length === read.events.length && choice.events.every((e) => held.has(e.id)))) {
-    takeStoredChain(pubkey, read, blindSince)
+    take(read)
     endTakeBack(pubkey, read)
     saySetAside(aside.length)
     return false
@@ -4292,7 +4305,7 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
     // chain dead where it forked, and no move until a respawn. Nothing of it is sent again (lib/publisher.ts).
     console.warn('[chain] two tabs sent moves from the same place: the chain has forked')
     putLineInHand(pubkey, merged)
-  } else if (read.events.every((e) => goes.has(e.id))) takeStoredChain(pubkey, merged, blindSince)
+  } else if (read.events.every((e) => goes.has(e.id))) take(merged)
   else putLineInHand(pubkey, merged)
   endTakeBack(pubkey, read)
   saySetAside(told)
@@ -4342,11 +4355,30 @@ async function askWhichWentOut(pubkey: string, shared: NostrEvent[], ids: string
   if (read === null || read === 'unreadable' || read === 'timeout') { again(); return }
   if (useToast.getState().toast?.meta === ASKING_RELAYS_MESSAGE) useToast.getState().dismiss()
   setAskingRelays(pubkey, false)
-  takeRows(pubkey, read, null)
+  takeRows(pubkey, read, null, useCyberspace.getState().events)
   if (!current()) return
   const now = useCyberspace.getState()
   if (now.events[0]?.pubkey === pubkey) saveChain(now.events, now.published, now.chain, now.held)
   foldNow(got)
+}
+
+/**
+ * Another tab handed a relay a move from the same place as the one this tab was about to send (lib/chainStore.ts
+ * goingOut). Sent too, it would be a fork, so it was not, and which line goes on is chosen again as at a load, from the
+ * rows, the spare key and what is in hand. Nothing is signed or sent until then; rows that cannot be read are read again.
+ */
+async function chooseAgain(pubkey: string, attempt: number): Promise<void> {
+  flushPublishMarksNow()
+  const read = await readRows(pubkey)
+  // Another identity since: the load of this one chooses.
+  if (useCyberspace.getState().identity.pubkey !== pubkey || !askingRelays(pubkey)) return
+  if (read === null || read === 'unreadable' || read === 'timeout') {
+    setTimeout(() => { void chooseAgain(pubkey, attempt + 1) }, Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS))
+    return
+  }
+  takeRows(pubkey, read, null, useCyberspace.getState().events)
+  const now = useCyberspace.getState()
+  if (now.identity.pubkey === pubkey && now.events[0]?.pubkey === pubkey && !askingRelays(pubkey)) saveChain(now.events, now.published, now.chain, now.held)
 }
 
 /** Moves the player made are not in the chain that goes on: said, and it stays until tapped. */

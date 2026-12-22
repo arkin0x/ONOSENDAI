@@ -627,6 +627,49 @@ describe('moves a build kept that did not say whether they went out', () => {
   })
 })
 
+describe('two tabs with a move each from one place, both LIVE', () => {
+  it.each([['the database refuses', false], ['the first is saved and answered', true]])('only the first to go out does; %s', async (_, saved) => {
+    const { a, b, x, y, room } = await twoLines(1, 3)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    if (saved) {
+      room()
+      saveAnAnswer(a)
+      await vi.waitFor(async () => expect(await rowIds()).toContain(x[0]), SOON)
+    }
+    goLive(b)
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(x[0]), SOON)
+    b.S().publishNow()
+    await tick(300)
+    for (const id of y) expect(sent).not.toContain(id)
+    expect(b.S().actions()[0].fork).toBeUndefined()
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), x[0]])
+    await vi.waitFor(async () => expect((await asideIds(c)).sort()).toEqual([...y].sort()), SOON)
+  })
+
+  it('nor does the one in the rows, when one that is not in them went first', async () => {
+    const { a, b, x, y, room } = await twoLines(2, 1)
+    saveAnAnswer(b)
+    goLive(b)
+    await vi.waitFor(() => expect(sent).toContain(y[0]), SOON)
+    room()
+    saveAnAnswer(a)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), ...x]), SOON)
+    goLive(a)
+    await vi.waitFor(() => expect(a.S().prevEventId).toBe(y[0]), SOON)
+    await tick(300)
+    for (const id of x) expect(sent).not.toContain(id)
+    await a.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y[0]])
+    await vi.waitFor(async () => expect((await asideIds(a)).sort()).toEqual([...x].sort()), SOON)
+  })
+})
+
 describe('a line that was set aside is never sent', () => {
   /** `b` still has its line in hand, unsent, when another tab's load sets it aside. */
   async function setAsideUnderIt(): Promise<{ b: Tab; c: Tab; x: string[]; y: string[]; room: () => void }> {

@@ -216,11 +216,16 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
 import { appendFileSync } from 'node:fs'
 describe('random runs', () => {
   beforeEach(() => {
+    const real = console.warn
+    console.warn = (...x: unknown[]) => { world.ops.push(`{${String(x[0]).replace('[chain] ', '').slice(0, 60)}}`) }
+    putBack.push(() => { console.warn = real })
+  })
+  beforeEach(() => {
     const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
     const real = proto.put
     proto.put = function (this: IDBObjectStore, ...x: unknown[]) {
       const v = x[0] as { headId?: string; length?: number; ids?: string[] }
-      if (this.name === 'chains') world.ops.push(`rows${v.length}:${v.headId!.slice(0, 4)}`)
+      if (this.name === 'chains' && world.ops.at(-1) !== `rows${v.length}:${v.headId!.slice(0, 4)}`) world.ops.push(`rows${v.length}:${v.headId!.slice(0, 4)}`)
       if (this.name === 'parted') world.ops.push(`parted:${v.ids!.map((i) => i.slice(0, 4))}`)
       return real.apply(this, x)
     }
@@ -260,8 +265,10 @@ describe('random runs', () => {
         else { world.up = !world.up; ops.push(world.up ? 'relays' : 'norelays') }
       }
       room?.(); world.up = true; await tick(50); for (const t of tabs) await settle(t)
+      world.ops.push('==Z')
       const z = await open(); await tick(100); await settle(z); await tick(60)
       if (z.rows.askingRelays(me.pk)) { asked++; await tick(2_500); if (z.rows.askingRelays(me.pk)) world.bad.push(`run ${runs} STILL ASKING: ${ops.join(' ')}`) }
+      world.ops.push('==Y')
       const y = await open(); await tick(100); await settle(y); await tick(60)
       const rows = await rowIds(), aside = new Set(await asideIds(y)), spare = new Set(spareIds())
       for (const id of all.keys()) if (!rows.includes(id) && !aside.has(id) && !spare.has(id) && !world.held.has(id)) world.bad.push(`run ${runs} LOST ${id.slice(0, 6)} aside ${localStorage.getItem(`onosendai:chain-unsaved:${me.pk}:aside.${id}`)?.slice(0, 5)} in tabs ${tabs.map((t, i) => (t.S().events.some((e) => e.id === id) ? `${i}(back ${t.rows.takingBack(me.pk)} held ${t.rows.chainHeld(me.pk)} lost ${t.rows.chainLost(me.pk, id)} conflict ${t.S().chainConflict?.kind})` : '')).join('')}: ${ops.join(' ')}`)

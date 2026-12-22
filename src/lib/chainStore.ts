@@ -39,7 +39,7 @@ import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 import { grownFrom } from './unsent'
-import { answered, asideLanded, asideOf, clearNotes, clearSafe, clearWritten, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
+import { answered, asideLanded, asideOf, clearNotes, clearSafe, clearWritten, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -637,7 +637,7 @@ interface Track {
    * its transaction may land after one (N3).
    */
   maybeLanded: Array<{ headId: string; length: number }>
-  /** Two tabs' lines from one move, and only the relays can say which went out (askingRelays): nothing goes out or is signed. */
+  /** Two tabs' lines from one move, and it is not known yet which goes on (askingRelays): nothing goes out or is signed. */
   asking: boolean
   /** A load put moves of the spare key in hand, whoever kept them there: they come out of it with the next commit that has them (tookTail). */
   tookTail: boolean
@@ -727,7 +727,7 @@ export function noteWentOut(pubkey: string, ids: readonly string[], held: (id: s
 /** The rows as read say what the relays have: notes about those moves are done with. */
 export function clearSentNotes(pubkey: string): void {
   const t = tracks.get(pubkey)
-  if (t) clearNotes(pubkey, (id) => t.acked.has(id))
+  if (t) clearNotes(pubkey, (id) => t.acked.has(id), (id) => t.committedIds.has(id))
 }
 
 /** Whether this move of the chain in hand was set aside, here or by another tab: it is taken back then, as one that lost. */
@@ -743,15 +743,28 @@ export function takenBackAsAside(pubkey: string, id: string): boolean {
   return true
 }
 
+/** What the store does when another tab handed over a move from the same place as this tab's next one: it chooses again. Installed by the store. */
+let rivalHandler: ((pubkey: string) => void) | null = null
+export function onRival(handler: (pubkey: string) => void): void { rivalHandler = handler }
+
 /**
  * The last word before a move is handed to a relay, in the same turn as the sending. False, and the move is taken back
- * as one that lost, when it was set aside, here or by another tab, since it came in hand. True notes that it is going.
+ * as one that lost, when it was set aside, here or by another tab, since it came in hand. False too when another tab
+ * handed over a move from the same place: then nothing goes out until the store has chosen again (onRival). True notes
+ * that it is going.
  */
 export function goingOut(event: NostrEvent): boolean {
   const pubkey = event.pubkey
   const t = tracks.get(pubkey)
   if (takenBackAsAside(pubkey, event.id)) return false
-  if (t) noteHanded(pubkey, event, t.committedIds.has(event.id))
+  if (!t) return true
+  const rival = handedRival(pubkey, event)
+  if (rival !== null) {
+    console.warn(`[chain] another tab sent ${rival.slice(0, 8)}… from the same place as ${event.id.slice(0, 8)}…: this one is not sent`)
+    if (!t.asking) { t.asking = true; rivalHandler?.(pubkey) }
+    return false
+  }
+  noteHanded(pubkey, event, t.committedIds.has(event.id))
   return true
 }
 

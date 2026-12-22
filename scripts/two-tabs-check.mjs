@@ -15,6 +15,7 @@
  * | reload | one reloads while the other sends |
  * | off | the relay goes away and comes back, with moves made LOCAL in both meanwhile |
  * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
+ * | fullsame | storage full, both move at the same moment |
  * | build | both build on one plot, in turn and at once |
  * | held | pictures of the CHAIN HELD line, 390x844 and 1440x900 |
  *
@@ -123,6 +124,7 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
           w.sends.push(send)
           // What a case does with a move on its way: 'lost' (never arrives), 'silent' (arrives, no OK), or the usual.
           const fate = ev.kind === 3333 && w.onMove ? w.onMove(ev, tab, at) : 'ok'
+          if (ev.kind === 3333) log(`   ${label} ${name} sends ${short(ev.id)} from ${short(prevOf(ev))} to ${at.slice(6, 22)}${fate === 'ok' ? '' : ` (${fate})`}`)
           if (fate === 'lost') return
           w.keep(ev)
           if (fate === 'silent') return
@@ -145,7 +147,7 @@ const state = (tab) => tab.page.evaluate(async () => {
   const rows = await import('/src/lib/chainStore.ts')
   return {
     head: s.prevEventId, ids: s.events.map((e) => e.id), msg: s.proof.message, status: s.proof.status, conflict: s.chainConflict?.kind ?? null, fork: s.actions()[0]?.fork !== undefined, live: s.live,
-    unsent: s.events.filter((e) => s.published[e.id] !== 'ok').length, asking: rows.askingRelays(s.identity.pubkey), back: rows.takingBack(s.identity.pubkey), holds: rows.chainHeld(s.identity.pubkey), sync: s.chainSync?.status ?? null, walking: s.walking,
+    unsent: s.events.filter((e) => s.published[e.id] !== 'ok').length, asking: rows.askingRelays?.(s.identity.pubkey) ?? false, back: rows.takingBack(s.identity.pubkey), holds: rows.chainHeld(s.identity.pubkey), sync: s.chainSync?.status ?? null, walking: s.walking,
   }
 })
 const until = async (tab, pred, ms) => { const end = Date.now() + ms; for (;;) { const s = await state(tab); if (pred(s)) return s; if (Date.now() > end) return null; await sleep(200) } }
@@ -157,7 +159,9 @@ async function hop(tab, axis = 'x', dir = 1, ms = 60_000) {
   await press(tab, axis, dir)
   const s = await until(tab, (s) => s.status !== 'computing' && s.status !== 'signing' && (s.ids.some((id) => !had.has(id)) || ['infeasible', 'error', 'failed'].includes(s.status)), ms)
   if (!s) { log(`   tab ${tab.name}: nothing came of the press in ${ms} ms: ${JSON.stringify({ ...(await state(tab)), ids: undefined })}`); return null }
-  return s.ids.find((id) => !had.has(id)) ?? null
+  const id = s.ids.find((id) => !had.has(id)) ?? null
+  if (!id) log(`   tab ${tab.name} refused: ${s.msg}`)
+  return id
 }
 const chain = (w) => w.store.filter((e) => e.kind === 3333 && e.pubkey === w.pk)
 const tips = (w) => { const c = chain(w); const named = new Set(c.map(prevOf)); return c.filter((e) => !named.has(e.id)).map((e) => e.id) }
@@ -177,7 +181,7 @@ async function compare(w, name) {
   const step = await inStep(w)
   const c = chain(w)
   const froms = new Map(); const forks = []
-  for (const e of c) { const p = prevOf(e); if (!p) continue; if (froms.has(p)) forks.push(`${short(p)} -> ${short(froms.get(p))} and ${short(e.id)}`); froms.set(p, e.id) }
+  for (const e of c) { const p = prevOf(e); if (!p) continue; if (froms.has(p)) forks.push(`from ${short(p)}: ${[froms.get(p), e.id].map((id) => `${short(id)} (${w.sends.filter((x) => x.id === id).slice(0, 3).map((x) => `${x.tab} ${x.t - T0} ms`).join(', ')})`).join(' and ')}`); froms.set(p, e.id) }
   ok(`${name}: no fork on the relay`, forks.length === 0, forks.join(', ') || `${c.length} moves in one line`)
   const ss = await Promise.all(w.tabs.map(state))
   ok(`${name}: both tabs show the relay's chain`, step && ss.every((s) => s.ids.length === c.length && s.ids.every((id) => c.some((e) => e.id === id)) && !s.fork && !s.conflict && !s.asking && !s.back && !s.holds), ss.map((s, i) => `${w.tabs[i].name} ${s.ids.length} moves, head ${short(s.head)}, unsent ${s.unsent}${s.fork ? ', FORK' : ''}${s.conflict ? `, asks ${s.conflict}` : ''}${s.asking ? ', asking' : ''}${s.back ? ', taking back' : ''}${s.holds ? ', held' : ''}`).join('; ') + `; relay ${c.length}, head ${tips(w).map(short)}`)
@@ -323,6 +327,17 @@ const cases = {
     log(`   B opened again: ${short(await hop(b2, 'z'))}, then A: ${short(await hop(a, 'z'))}`)
     await compare(w, 'storage full and room again')
   },
+  async fullsame() {
+    for (let i = 0; i < ROUNDS; i++) {
+      const { w, a, b } = await pair(`fullsame-${i}`)
+      const cdp = await w.ctx.newCDPSession(a.page)
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
+      for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(2000) }
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
+      await compare(w, `storage full, at the same moment, ${i}`)
+      await w.ctx.close()
+    }
+  },
   async build() {
     const { w, a, b } = await pair('build')
     const plot = (t) => t.page.evaluate(async () => {
@@ -394,7 +409,7 @@ const cases = {
         return out
       })
       await w.close(a)
-      const helper = await w.ctx.newPage(); await helper.goto(new URL('/favicon.ico', url).href).catch(() => {})
+      const helper = await w.ctx.newPage(); await helper.route('**/blank-page', (x) => x.fulfill({ contentType: 'text/html', body: '<p>blank' })); await helper.goto(new URL('/blank-page', url).href)
       await helper.evaluate(([pk, two]) => { two.forEach((e, i) => localStorage.setItem(`onosendai:chain-unsaved:${pk}:gone${i}.1`, JSON.stringify({ sent: 1, moves: [e] }))) }, [w.pk, two])
       await helper.close()
       w.mute = true
@@ -420,6 +435,12 @@ const cases = {
   },
 }
 
+// The dev server finds what the app needs on its first load, and reloads the page for it: that is over before a case starts.
+{
+  const w = await world('warm'); const t = await w.open('W'); await sleep(8000); await ready(t)
+  for (const m of ['store/useWalk.ts', 'store/padMode.ts', 'store/useTerrain.ts', 'store/fixtures/provedHop.ts', 'lib/chainStore.ts', 'lib/events.ts']) await t.page.evaluate((m) => import(`/src/${m}`).then(() => {}), m).catch(async () => { await sleep(3000); await ready(t) })
+  await sleep(3000); await w.ctx.close()
+}
 for (const [name, run] of Object.entries(cases)) {
   if (ONLY && !ONLY.has(name)) continue
   log(`== ${name}`)

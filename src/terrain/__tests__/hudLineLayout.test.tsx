@@ -110,6 +110,10 @@ beforeAll(async () => {
   useTerrain.setState({ active: true, loading: false, sheet: false, inventory: inv })
   const main = (): string => [TouchControls, WalkLookSphere, TerrainView].map((c) => renderToString(createElement(c))).join('')
   scenes.main = main()
+  // As it comes, without the LOOK ball (a setting, off): the smallest phones have room for the line only so.
+  useLayers.setState({ walkLookSphere: false })
+  scenes.mainPlain = main()
+  useLayers.setState({ walkLookSphere: true })
   // The placing cards up over MAIN.
   useCyberspace.setState({ placeAim: { ...useCyberspace.getState().cursor } })
   useShards.getState().startDeployShard('lantern-1')
@@ -233,8 +237,8 @@ const shotAt = (name: string): string | null => (SHOTS ? `${SHOTS}/line-${name}`
 
 describe.skipIf(!HAVE_CHROMIUM)('the line over the real controls', () => {
   const cases: Array<[string, string, number, number, boolean]> = [
-    ['main', 'main-360x740', 360, 740, true],
-    ['main', 'main-390x844', 390, 844, true],
+    ['mainPlain', 'main-360x740', 360, 740, true],
+    ['mainPlain', 'main-390x844', 390, 844, true],
     ['main', 'main-568x320', 568, 320, true],
     ['main', 'main-844x390', 844, 390, true],
     ['view', 'view-568x320', 568, 320, true],

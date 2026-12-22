@@ -6,8 +6,8 @@
  *
  * All of it is worked out in the blocks' own axes and in blocks, +Y up, whichever way the view is turned: a mirror's
  * horizon stays level with the ground. The mirror shows the Skiff's three small baked pictures (ships/skiff/sky.ts),
- * one set shared with every ship; a weak phone gets a sky worked out in a few lines and no pictures (the same choice as
- * the Skiff's, ships/skiff/quality.ts, one uniform, so nothing is compiled again when it changes).
+ * one set shared with every ship; a weak phone gets a sky worked out in a few lines and no pictures (chosen as the
+ * Skiff's is, ships/skiff/quality.ts, and by any phone that does not say its memory; one uniform, so nothing is compiled again when it changes).
  *
  * In the field (`forChunk`, called by terrainMaterial.ts) a piece wears what the rock round it wears: the chunk's
  * light, a glowing block in hand, the fog, the headlamp's fall, the drop at the edge of the blocks held round you, and
@@ -29,6 +29,7 @@ import { BYTES, EMIT_SCALE, FLOATS, LAMP_REACH, LAMP_SCALE, SIGNED, type CraftFa
 import type { CraftPiece } from '../lib/materials/craft/build'
 import { bakeSky, releaseSky } from '../lib/ships/skiff/sky'
 import { skiffQuality, skiffStruggles } from '../lib/ships/skiff/quality'
+import { touchFirst } from '../lib/frameGate'
 import { SOUND } from '../lib/ships/skiff/sound'
 
 /** The least a piece shows of its mirror where no light reaches: dimmed, never black, as the Genesis shard's gold is. */
@@ -373,8 +374,12 @@ export interface CraftPair { solid: ShaderMaterial; glass: ShaderMaterial }
  */
 const sky = { uSky0: { value: null as CubeTexture | null }, uSky1: { value: null as CubeTexture | null }, uSky2: { value: null as CubeTexture | null }, uSimple: { value: 1 } }
 let asked = false
+/** A device worked by touch that does not say how much memory it has keeps the simple look for the blocks; the ship on it goes by the Skiff's own rule. `?skiff=full` shows it the full one. */
+function unsaid(): boolean {
+  try { return touchFirst() && !(navigator as unknown as { deviceMemory?: number }).deviceMemory && new URLSearchParams(window.location.search).get('skiff') !== 'full' } catch { return false }
+}
 function takeSky(): void {
-  if (asked || skiffQuality() === 'simple') return
+  if (asked || skiffQuality() === 'simple' || unsaid()) return
   asked = true
   bakeSky((maps) => {
     if (skiffQuality() === 'simple') { releaseSky(); return }

@@ -1,6 +1,6 @@
 /**
  * quality.ts - which of the Skiff's two looks this device gets (skiff/metal.ts): the full one, or the simple one for a
- * weak phone. Asked once. A phone that says it has little memory or few cores, or does not say, gets the simple look; anything can be
+ * weak phone. Asked once. A phone that says it has little memory or few cores gets the simple look; anything can be
  * told which to use from the address bar (?skiff=simple or ?skiff=full), for trying one on the other.
  *
  * And a device that turns out to be struggling is moved to the simple look by itself: while a Skiff is drawn, the frames
@@ -8,16 +8,13 @@
  * look does not flicker between the two). Not when the address bar asked for one.
  */
 
-import { touchFirst } from '../../frameGate'
-
 export type SkiffQuality = 'full' | 'simple'
 
-/** The look for a device with this much memory (GB, as the browser rounds it; undefined where it does not say) and this many cores; `touch`, one worked by touch. One of those that does not say how much memory it has is taken for a weak one. */
-export function qualityFor(memoryGb: number | undefined, cores: number | undefined, asked?: string | null, touch = false): SkiffQuality {
+/** The look for a device with this much memory (GB, as the browser rounds it; undefined where it does not say) and this many cores. */
+export function qualityFor(memoryGb: number | undefined, cores: number | undefined, asked?: string | null): SkiffQuality {
   if (asked === 'simple' || asked === 'full') return asked
   if (typeof memoryGb === 'number' && memoryGb > 0 && memoryGb <= 2) return 'simple'
   if (typeof cores === 'number' && cores > 0 && cores <= 4 && typeof memoryGb === 'number' && memoryGb <= 4) return 'simple'
-  if (touch && !(typeof memoryGb === 'number' && memoryGb > 0)) return 'simple'
   return 'full'
 }
 
@@ -30,7 +27,7 @@ export function skiffQuality(): SkiffQuality {
   try { want = new URLSearchParams(window.location.search).get('skiff') } catch { /* no window */ }
   asked = want === 'simple' || want === 'full'
   try { memory = (navigator as unknown as { deviceMemory?: number }).deviceMemory; cores = navigator.hardwareConcurrency } catch { /* no navigator */ }
-  picked = qualityFor(memory, cores, want, touchFirst())
+  picked = qualityFor(memory, cores, want)
   return picked
 }
 

@@ -1,6 +1,6 @@
 /** claimToy.test.ts - a prize waiting on this device is given once, however many tabs show it (lib/claimRow.ts). */
 import 'fake-indexeddb/auto'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 vi.hoisted(() => {
   const m = new Map<string, string>()
@@ -13,23 +13,40 @@ vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true }
 
 const me = 'c'.repeat(64)
 const toy = (n: number) => ({ rowKey: `${me}/${n}`, owner: me, prize: { type: 'tool' as const, tool: 'missile' as const, count: 50 }, name: 'Missiles', maker: 'game', lookup: 'l', at: { x: '0', y: '0', z: '0', plane: 0 }, made: 1 })
+/** What this device keeps of the inventory, in every tab. */
+const kept = new Map<string, string>()
 /** The same page loaded again: another tab, on the same device. */
 async function tab() {
   vi.resetModules()
+  const sync = await import('../inventorySync')
+  sync.setInventoryDeps({ storage: { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => { kept.set(k, v) }, removeItem: (k) => { kept.delete(k) } }, self: () => me, blind: () => false })
   const { useBlueprints } = await import('../useBlueprints')
   await useBlueprints.getState().load(me)
-  return useBlueprints
+  return Object.assign(useBlueprints, { sync })
 }
-beforeEach(() => { vi.resetModules() })
+const shown = (t: Awaited<ReturnType<typeof tab>>): string[] => t.getState().toys.map((x) => x.rowKey)
+/** Every connection opened since. */
+let opened: IDBDatabase[] = []
+const realOpen = indexedDB.open.bind(indexedDB)
+beforeEach(() => {
+  vi.resetModules()
+  kept.clear()
+  opened = []
+  vi.spyOn(indexedDB, 'open').mockImplementation((...a: Parameters<IDBFactory['open']>) => { const r = realOpen(...a); r.addEventListener('success', () => { opened.push(r.result) }); return r })
+})
+afterEach(() => { vi.restoreAllMocks() })
 
-it('two tabs that both show it: one takes it, and it is gone from both and after a reload', async () => {
+it('two tabs that both show it: one takes it, and once it is given it is gone from both and after a reload', async () => {
   const a = await tab()
   a.getState().addToys([toy(1)])
-  await vi.waitFor(async () => { expect((await tab()).getState().toys).toHaveLength(1) })
+  await vi.waitFor(async () => { expect(shown(await tab())).toEqual([toy(1).rowKey]) })
   const b = await tab()
   const took = await Promise.all([a.getState().claimToy(toy(1).rowKey), b.getState().claimToy(toy(1).rowKey)])
   expect(took.filter(Boolean)).toHaveLength(1)
-  expect([a.getState().toys, b.getState().toys, (await tab()).getState().toys]).toEqual([[], [], []])
+  expect([shown(a), shown(b), shown(await tab())]).toEqual([[], [], []])
+  a.getState().toyGiven(toy(1).rowKey)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 90_000)
+  await vi.waitFor(async () => { expect(shown(await tab())).toEqual([]) })
 })
 
 it('one taken the moment it appears is given, a second tap takes nothing, and one given back waits again', async () => {
@@ -37,6 +54,69 @@ it('one taken the moment it appears is given, a second tap takes nothing, and on
   a.getState().addToys([toy(2)])
   expect(await Promise.all([a.getState().claimToy(toy(2).rowKey), a.getState().claimToy(toy(2).rowKey)])).toEqual([true, false])
   a.getState().returnToy(toy(2))
-  await vi.waitFor(async () => { expect((await tab()).getState().toys).toHaveLength(1) })
+  await vi.waitFor(async () => { expect(shown(await tab())).toContain(toy(2).rowKey) })
   expect(await a.getState().claimToy(toy(2).rowKey)).toBe(true)
+  a.getState().toyGiven(toy(2).rowKey)
+})
+
+it('a phone that closed the storage in the background between the smash and TAKE: taken all the same, once, and the next one stored', async () => {
+  const a = await tab()
+  a.getState().addToys([toy(3)])
+  await vi.waitFor(async () => { expect(shown(await tab())).toContain(toy(3).rowKey) })
+  for (const d of opened) d.close()
+  expect(await a.getState().claimToy(toy(3).rowKey)).toBe(true)
+  expect(shown(await tab())).toEqual([])
+  a.getState().toyGiven(toy(3).rowKey)
+  for (const d of opened) d.close()
+  a.getState().addToys([toy(4)])
+  await vi.waitFor(async () => { expect(shown(await tab())).toEqual([toy(4).rowKey]) })
+  expect(await a.getState().claimToy(toy(4).rowKey)).toBe(true)
+  a.getState().toyGiven(toy(4).rowKey)
+})
+
+it('storage that refuses for good never keeps a prize from its owner', async () => {
+  const a = await tab()
+  a.getState().addToys([toy(5)])
+  await vi.waitFor(async () => { expect(shown(await tab())).toContain(toy(5).rowKey) })
+  for (const d of opened) d.close()
+  vi.spyOn(indexedDB, 'open').mockImplementation(() => { throw new Error('refused') })
+  expect(await a.getState().claimToy(toy(5).rowKey)).toBe(true)
+  expect([shown(a), await a.getState().claimToy(toy(5).rowKey)]).toEqual([[], false])
+  vi.restoreAllMocks()
+  const b = await tab()
+  expect(await b.getState().claimToy(toy(5).rowKey)).toBe(true)
+  b.getState().toyGiven(toy(5).rowKey)
+})
+
+it('a page that died after taking it and before giving it: shown again after a minute, by one tab, and given once', async () => {
+  const a = await tab()
+  a.getState().addToys([toy(6)])
+  expect(await a.getState().claimToy(toy(6).rowKey)).toBe(true)
+  // The page is gone here. Another opened at once cannot know that yet.
+  expect(shown(await tab())).toEqual([])
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+  const b = await tab(), c = await tab()
+  expect([shown(b), shown(c)]).toEqual([[toy(6).rowKey], []])
+  expect(await b.getState().claimToy(toy(6).rowKey)).toBe(true)
+  b.getState().toyGiven(toy(6).rowKey)
+  vi.spyOn(Date, 'now').mockReturnValue(now + 200_000)
+  await vi.waitFor(async () => { expect(shown(await tab())).toEqual([]) })
+})
+
+it('a page that died after giving it and before its row went: never given again', async () => {
+  const { emptyInventory } = await import('../../lib/terrain/terrainDb')
+  const a = await tab(), key = toy(7).rowKey
+  a.getState().addToys([toy(7)])
+  expect(await a.getState().claimToy(key)).toBe(true)
+  a.sync.givingPrize(key, () => { a.sync.noteInventory(me, emptyInventory(), { ...emptyInventory(), missiles: 50 }) })
+  await a.sync.prizeKept(me, key)
+  expect(a.sync.prizeGiven(me, key)).toBe(true)
+  const now = Date.now()
+  vi.spyOn(Date, 'now').mockReturnValue(now + 61_000)
+  const b = await tab()
+  expect([shown(b), b.sync.localFor(me).rec.devices[b.sync.localFor(me).device].a.missile]).toEqual([[], 50])
+  // Its row went too: nothing is left to look at again.
+  const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
+  await vi.waitFor(async () => { expect((await readToys(await openBlueprintDb(), me)).filter((t) => t.rowKey === key)).toEqual([]) })
 })

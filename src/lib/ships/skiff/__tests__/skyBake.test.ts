@@ -1,4 +1,4 @@
-/** skyBake.test.ts - the metal's sky is worked out a little at a time, and is what it would be all at once; and who gets the light look. */
+/** skyBake.test.ts - the metal's sky is worked out a little at a time, and is what it would be all at once, and an iPhone's ship is not made plainer for not stating its memory. */
 import { expect, it, vi } from 'vitest'
 import type { CubeTexture } from 'three'
 import { acquireSky, BAKE_SLICE_MS, bakeSky, bakeSkyFaces, releaseSky, SKY_LEVELS } from '../sky'
@@ -21,9 +21,7 @@ it('no turn of it lasts long, the maps are the same, and one bake serves everyon
   expect(acquireSky()).toBe(maps)
 }, 60_000)
 
-it('a phone that does not say how much memory it has gets the light look; a computer, or one that says enough, the full one', () => {
-  expect(qualityFor(undefined, 6, null, true)).toBe('simple')
-  expect(qualityFor(undefined, 6, null, false)).toBe('full')
-  expect(qualityFor(8, 8, null, true)).toBe('full')
-  expect(qualityFor(undefined, 6, 'full', true)).toBe('full')
+it('a phone that does not say how much memory it has keeps the ship\'s full look', () => {
+  expect(qualityFor(undefined, 6)).toBe('full')
+  expect(qualityFor(2, 8)).toBe('simple')
 })

@@ -21,3 +21,9 @@ it('waits longer each time after the second failure, up to five minutes, and sta
   r.done('a')
   expect([r.times('a'), r.ready('a', now)]).toEqual([0, true])
 })
+
+it('one that has changed since it was asked for waits for nothing, and one that has not still waits', () => {
+  const r = new Retries<string>()
+  for (let k = 0; k < 12; k++) r.failed('a', 0, 5)
+  expect([r.ready('a', 1, () => 5), r.ready('a', 1, () => 6), r.ready('a', 1)]).toEqual([false, true, false])
+})

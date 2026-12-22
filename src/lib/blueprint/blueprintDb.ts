@@ -19,7 +19,7 @@
  * Nothing here is published.
  */
 
-import { claimRow } from '../claimRow'
+import { claimRow, type Claim } from '../claimRow'
 import { openDatabase, putMany, request } from '../idb'
 import type { NostrEvent } from '../events'
 import type { Prize, RecordEvent } from './format'
@@ -116,7 +116,12 @@ export interface ToyRow {
   /** Where it waits: a cyberspace gibson (decimal strings) and its plane. */
   at: { x: string; y: string; z: string; plane: number }
   made: number
+  /** When a tab took it to give it (ms): the row goes once the inventory holds it, and one still here after TAKEN_FOR_MS was never given. */
+  taken?: number
 }
+
+/** How long a prize being given has before it counts as left behind by a page that died. */
+export const TAKEN_FOR_MS = 60_000
 
 export function openBlueprintDb(): Promise<IDBDatabase> {
   return openDatabase(BLUEPRINT_DB, DB_VERSION, [
@@ -162,5 +167,9 @@ export function writeToys(db: IDBDatabase, rows: ToyRow[]): Promise<void> {
   return rows.length ? putMany(db, TOYS, rows) : Promise.resolve()
 }
 
-/** Take a waiting prize's row (lib/claimRow.ts): true for the one tab that got it. */
-export const claimToyRow = (db: IDBDatabase, rowKey: string): Promise<boolean> => claimRow(db, TOYS, rowKey)
+/** Take a waiting prize's row for this tab, `seen` the mark it was read with (lib/claimRow.ts). */
+export const claimToyRow = (db: IDBDatabase, rowKey: string, seen: number | undefined, at: number): Promise<Claim> => claimRow(db, TOYS, rowKey, seen, at)
+
+export async function deleteToy(db: IDBDatabase, rowKey: string): Promise<void> {
+  await request(db.transaction(TOYS, 'readwrite').objectStore(TOYS).delete(rowKey))
+}

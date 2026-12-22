@@ -397,9 +397,9 @@ export function craftStruggles(dt: number): void {
 }
 
 /** How bright the mirror's sky, its key light and the ground in it are, by where the piece is seen. */
-export interface CraftLook { env: number; key: number; ground: number }
-export const FIELD_LOOK: CraftLook = { env: 0.6, key: 0.25, ground: 0.5 }
-export const HAND_LOOK: CraftLook = { env: 1.2, key: 1.1, ground: 0.6 }
+export interface CraftLook { env: number; key: number; earth: number }
+export const FIELD_LOOK: CraftLook = { env: 0.6, key: 0.25, earth: 0.5 }
+export const HAND_LOOK: CraftLook = { env: 1.2, key: 1.1, earth: 0.6 }
 
 export interface CraftOptions {
   look?: CraftLook
@@ -420,7 +420,7 @@ function pair(uniforms: Record<string, IUniform>, defines: Record<string, string
   return { solid, glass }
 }
 
-const lookUniforms = (l: CraftLook, ghost = 1): Record<string, IUniform> => ({ uEnv: { value: l.env }, uKey: { value: l.key }, uGround: { value: l.ground }, uGhost: { value: ghost }, ...sky })
+const lookUniforms = (l: CraftLook, ghost = 1): Record<string, IUniform> => ({ uEnv: { value: l.env }, uKey: { value: l.key }, uGround: { value: l.earth }, uGhost: { value: ghost }, ...sky })
 
 export interface LooseCraft extends CraftPair {
   /** Which way the world lies from the piece as it is now turned, so its mirror shows the world's sky and level ground; `camera` where it is drawn by a camera of its own that never turns (the hand). Call it before each draw. */

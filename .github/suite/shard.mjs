@@ -27,7 +27,8 @@ const why = (f, errors) => {
 
 const t0 = Date.now()
 const whole = vitest('all', [`--shard=${n}/${of}`])
-const out = { shard: n, of, files: whole.report?.files ?? [], retried: [], failed: [], fatal: [] }
+// The attempt, so a part kept from an earlier one is told from this one's (attempt.mjs).
+const out = { shard: n, of, attempt: Number(process.env.GITHUB_RUN_ATTEMPT), files: whole.report?.files ?? [], retried: [], failed: [], fatal: [] }
 if (!whole.report) out.fatal.push(`vitest exited ${whole.exit} and wrote no report: see the log of shard ${n}`)
 else {
   const { files, errors } = whole.report

@@ -20,21 +20,22 @@ for (const rate of (process.env.RATES ?? '1').split(',').map(Number)) {
   page.setDefaultTimeout(180_000)
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|WebGL/i.test(m.text())) console.log(`console: ${m.text().slice(0, 400)}`) })
-  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  const sk = new Uint8Array(32).fill(7); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => {
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* no storage */ }
+    let seed = 1; Math.random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647 }
     // The page's clock, held once asked.
     const real = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window), caf = window.cancelAnimationFrame.bind(window)
     const c = { held: false, now: 0, id: 1e9, q: new Map() }
     performance.now = () => (c.held ? c.now : real())
     window.requestAnimationFrame = (f) => { if (!c.held) return raf(f); c.q.set(++c.id, f); return c.id }
     window.cancelAnimationFrame = (id) => { if (!c.q.delete(id)) caf(id) }
-    window.__hold = () => { if (!c.held) { c.now = real(); c.held = true } }
+    window.__hold = () => { if (!c.held) { c.now = Math.max(real(), 900000); c.held = true } }
     // The frame already asked of the browser comes when it can: until it has, there is nothing to tick.
     window.__held = async () => { while (c.q.size === 0) await new Promise((r) => setTimeout(r, 50)) }
     window.__tick = (ms) => { c.now += ms; if (!c.held) return 0; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
   }, [pk, ns])
-  await page.goto(`${URL}?ship=1`)
+  await page.goto(`${URL}?ship=1&skiff=full`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -65,19 +66,26 @@ for (const rate of (process.env.RATES ?? '1').split(',').map(Number)) {
   }, which)
   if (SHOWN) { console.log(`PROGRAMS ${SHIP} light, seated, not yet drawn: ${await programs('light')}`); console.log(`PROGRAMS ${SHIP} whole, seated, not yet drawn: ${await programs('whole')}`) }
   const still = async (name) => { await page.evaluate(async () => { window.__hold(); await window.__held(); for (let i = 0; i < 6; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 120)) } }); await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 180000 }) }
-  await page.evaluate(async () => {
-    const G = (await import('/src/store/useGravityWells.ts')).useGravityWells, cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
-    const w = { at: { x: cs.cursor.x + 3n, y: cs.cursor.y, z: cs.cursor.z + 16n }, plane: cs.plane, cores: 8, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'clip', id: 'one' }
-    window.__keep = setInterval(() => { if (G.getState().owners[0]?.wells[0] !== w) G.setState((s) => ({ owners: [{ owner: 'clip', wells: [w] }], version: s.version + 1 })) }, 50)
-  })
-  await page.waitForTimeout(15000)
-  const on = await page.evaluate(async () => { const m = await import('/src/scene/wellMirror.ts'); return `reflecting ${m.mirrorWellsForTest().map((w) => w.mat.uniforms.uReflOn.value.toFixed(2)).join()}, faces drawn ${m.wellMirrorStats.views}` })
-  if (SHOWN) console.log(`PROGRAMS ${SHIP} light, after the reflection (${on}): ${await programs('light')}`); else console.log(on)
+  const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
+  if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(1500) }
   await still('seat')
   await page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
   await page.evaluate(async () => { for (let i = 0; i < 90; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 60)) } })
   if (SHOWN) console.log(`PROGRAMS ${SHIP} whole, after VIEW: ${await programs('whole')}`)
   await still('view')
+  await page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
+  await page.evaluate(async () => { for (let i = 0; i < 60; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 60)) } })
+  await page.evaluate(async () => {
+    const G = (await import('/src/store/useGravityWells.ts')).useGravityWells, cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+    const w = { at: { x: cs.cursor.x, y: cs.cursor.y, z: cs.cursor.z + 24n }, plane: cs.plane, cores: 4, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'clip', id: 'one' }
+    const F = (await import('/src/lib/gravityWell/wellField.ts')).wellField, { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
+    F.set([{ key: `${placementKey(w)}|1`, at: w.at, plane: w.plane, cores: 4, strength: '1' }], performance.now(), true)
+    window.__keep = setInterval(() => { if (G.getState().owners[0]?.wells[0] !== w) G.setState((s) => ({ owners: [{ owner: 'clip', wells: [w] }], version: s.version + 1 })) }, 50)
+  })
+  await page.evaluate(async () => { for (let i = 0; i < 120; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 60)) } })
+  const on = await page.evaluate(async () => { const m = await import('/src/scene/wellMirror.ts'); return `reflecting ${m.mirrorWellsForTest().map((w) => w.mat.uniforms.uReflOn.value.toFixed(2)).join()}, faces drawn ${m.wellMirrorStats.views}` })
+  if (SHOWN) console.log(`PROGRAMS ${SHIP} light, after the reflection (${on}): ${await programs('light')}`); else console.log(on)
+  await still('mirror')
   await ctx.close()
 }
 await browser.close()

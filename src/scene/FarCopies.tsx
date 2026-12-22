@@ -81,8 +81,8 @@ export const FAR_PACK_MIN = 2048
 /** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
 const GROW_SPARE = 1.25
 const GROW_STEP = 4096
-/** A touch screen takes the room of a full load at the start (12 MB): growing in flight would be a frame lost. */
-const TOUCH_ROOM = 14 * GROW_STEP
+/** A touch screen takes the room of a full load, and of what is leaving, at the start (16 MB, what it grew to): growing in flight would be a frame lost. */
+const TOUCH_ROOM = 18 * GROW_STEP
 /** Copies filling less of the room than this wait for a place in it; more, and it grows. */
 const WAIT_FILL = 0.85
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
@@ -222,6 +222,8 @@ function buffers(capacity: number, m: FarMaterials): Buffers {
   const geometry = new BufferGeometry(), faded = new BufferGeometry(), deep = new BufferGeometry()
   for (const [name, size] of WRITTEN) {
     const a = new BufferAttribute(new Float32Array(capacity * 4 * size), size).setUsage(DynamicDrawUsage)
+    // Its first sending is all of it: what was asked for before that is done, and would be sent again.
+    a.onUpload(() => { a.clearUpdateRanges() })
     geometry.setAttribute(name, a); faded.setAttribute(name, a); deep.setAttribute(name, a)
   }
   for (const g of [geometry, faded]) { g.setIndex(new BufferAttribute(new Uint32Array(capacity * 6), 1).setUsage(DynamicDrawUsage)); g.setDrawRange(0, 0) }

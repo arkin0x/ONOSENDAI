@@ -348,6 +348,8 @@ interface Session {
   again: boolean
   failed: string | null
   readKey: string
+  /** The chunk whose surroundings were last drawn from what this device kept (readNear). */
+  drawnKey: string
   closed: boolean
   /** Its identity is being switched away from while it was LIVE: what waits goes out first, signed by its builder key (identityLeaving). */
   leaving: boolean
@@ -457,7 +459,7 @@ function sessionFor(): Session | null {
     if (session) closeSession(session)
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
-      crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
+      crew: [], crewRead: null, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', drawnKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
@@ -514,6 +516,27 @@ export function chunkRegionKey(base: ChunkBase): { key: Uint8Array; lookupId: st
     while (keys.size > 2048) keys.delete(keys.keys().next().value as string)
   }
   return v
+}
+
+/** How long (ms) the keys of chunks newly come to are worked out for before the rest waits for the next turn (warmKeys). */
+const WARM_MS = 2
+/**
+ * The keys of these chunks worked out ahead of use, a few at a time while the field leans ahead (terrain/ahead.ts): each
+ * new one is a hash, and flying comes to dozens at once, which was a frame lost at every chunk crossed. Else nothing:
+ * whoever asks for a key first works it out, as ever.
+ */
+async function warmKeys(s: Session, bases: readonly ChunkBase[]): Promise<void> {
+  if (!ahead.on) return
+  let t0 = performance.now()
+  for (const b of bases) {
+    if (keys.has(`${b.x}:${b.y}:${b.z}`)) continue
+    if (performance.now() - t0 >= WARM_MS) {
+      await new Promise<void>((r) => setTimeout(r, 12))
+      if (s.closed) return
+      t0 = performance.now()
+    }
+    chunkRegionKey(b)
+  }
 }
 
 const groundKey = (key: string, revision: GroundRevision): string => `${key}|${revision}`
@@ -1993,14 +2016,17 @@ export function readNear(force = false): Promise<void> {
     Math.abs(Number((b.y - c.y) / 32n)),
     Math.abs(Number((b.z - c.z) / 32n)),
   )
-  const bases = chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
+  const near = (): ChunkBase[] => chunksAround(at, s.plane).sort((a, b) => away(a) - away(b))
   // What this device kept of these chunks is drawn now, nearest first, before the relay is asked and whatever read is
   // under way: a read of the last ring (its key lookups can take a while) never holds back the chunks you came to.
   // Out to the field's whole ring across (terrain/fieldRing.ts), READ_RING up and down: the chunks past READ_RING are
   // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
   // region key) at 245 with a ring of three, not 343.
-  const ring = fieldRing()
-  void drawCached(s, ahead.on ? [...bases, ...aheadBases(at, s.plane)] : ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
+  // Once a chunk: while a read waits for its turn (READ_GAP_MS) this is asked again at every step.
+  const drawn = !force && rk === s.drawnKey
+  s.drawnKey = rk
+  const ring = fieldRing(), bases = drawn ? null : near()
+  if (bases) void drawCached(s, ahead.on ? [...bases, ...aheadBases(at, s.plane)] : ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -2010,7 +2036,11 @@ export function readNear(force = false): Promise<void> {
   lastRead = now
   s.readKey = rk
   reading = (async () => {
-    try { await readChunks(bases) } catch { /* read again on the next move */ }
+    const round = bases ?? near()
+    try {
+      if (ahead.on) await warmKeys(s, round)
+      if (!s.closed) await readChunks(round)
+    } catch { /* read again on the next move */ }
   })().finally(() => {
     reading = null
     if (readAgain) { readAgain = false; void readNear(true) }
@@ -2259,6 +2289,10 @@ function loadCached(s: Session, chunks: ReadonlyArray<readonly [string, ChunkBas
  * is left as that read drew it.
  */
 async function drawCached(s: Session, bases: readonly ChunkBase[]): Promise<void> {
+  if (ahead.on) {
+    await warmKeys(s, bases)
+    if (s.closed) return
+  }
   const now = current().now()
   const pairs: Array<[string, ChunkBase]> = []
   for (const b of bases) {

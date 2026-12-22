@@ -2131,10 +2131,14 @@ function publishWalls(): void {
     if (wallsStale(s.world) || (wallsOwed && (here !== wallsOwed.at || (!ahead.on && wallsOwed.when === Infinity) || performance.now() - wallsOwed.when >= WALLS_EVERY_MS))) {
       const keys: string[] = [], versions: number[] = []
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
+      const had = wallMemo.world === s.world ? wallMemo.items : null
       wallMemo = { world: s.world, keys, versions, items: [] }
       const wait = cell ? wallsCanWait(cell, ahead.on) : undefined
       wallsOwed = null
       wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
+      // The same walls, the same list: WALK sorts a new one into its index again.
+      const made = wallMemo.items
+      if (had && had.length === made.length && had.every((w, i) => w === made[i])) wallMemo.items = had
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

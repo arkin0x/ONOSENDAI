@@ -513,7 +513,7 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
       flatGround(TOP)
       const slot = s.world.slotAtCs(32, TOP, 16)!
       const ground = new Uint8Array(32 ** 3)
-      for (let y = 0; y <= TOP; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) ground[x | (y << 5) | (z << 10)] = 1
+      for (let y = 0; y <= TOP; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) ground[s.world.locate(32 + x, y, z).cell] = 1
       s.world.setBlocks(slot.key, ground, ground.slice())
       shown.add(slot.key)
       return slot.key

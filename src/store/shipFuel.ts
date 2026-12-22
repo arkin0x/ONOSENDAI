@@ -149,7 +149,8 @@ function testTank(me: string, kind: string): Tank {
     cores: () => readTest(kvGet(key)).cores,
     burn: (units) => {
       waiting += units
-      void change((t) => ({ ...t, left: Math.max(0, t.left - units) })).catch(() => undefined).finally(() => { waiting -= units })
+      // Counted as stored in the step that stores it, never both.
+      void change((t) => { waiting -= units; return { ...t, left: Math.max(0, t.left - units) } }).catch(() => undefined)
     },
     refuel: async () => {
       let did = false
@@ -180,6 +181,8 @@ let was = 0
 /** Seconds of thrust since the last save, and seconds since the thrust stopped. */
 let flown = 0
 let still = 0
+/** Frames in a row with nothing left. */
+let dry = 0
 let refuelling = false
 let refuelledAt = -Infinity
 
@@ -195,12 +198,15 @@ function save(soft: boolean): void {
 /** What is left now, everything counted, in units. */
 const leftNow = (): number => (seat ? Math.max(0, seat.tank.left() - unsaved) : TANK)
 
-function show(): void {
+function show(sure = true): void {
   const left = leftNow()
   const cores = seat ? seat.tank.cores() : 0
   shipFuel.gauge = Math.min(1, left / TANK)
   shipFuel.low = shipFuel.gauge <= FUEL_LOW
-  const empty = left < 1
+  dry = left < 1 ? dry + 1 : 0
+  // In flight, two frames in a row: a save just landing is in the record and still among this tab's changes for a moment
+  // (inventorySync.ts change), and near the end that would put the afterburner out early.
+  const empty = left < 1 && (sure || shipFuel.empty || dry > 1)
   const p: FuelPlate = seat ? { on: true, cores, ready: cores > 0 && left < TANK, low: shipFuel.low } : NO_PLATE
   const q = useFuelPlate.getState()
   if (p.on !== q.on || p.cores !== q.cores || p.ready !== q.ready || p.low !== q.low) useFuelPlate.setState(p)
@@ -210,7 +216,7 @@ function show(): void {
 /** You sat in `kind`, as `me`. Nothing here for a ship that never runs out. */
 export function fuelEnter(kind: ShipKind, me: string): void {
   if (seat) fuelExit()
-  unsaved = 0; quiet = false; was = 0; flown = 0; still = 0
+  unsaved = 0; quiet = false; was = 0; flown = 0; still = 0; dry = 0
   if (kind.power === 'glowcore') {
     const made = useTerrain.getState().inventory.ships?.[kind.id] === 'made' && /^[0-9a-f]{64}$/.test(me)
     seat = { kind, tank: made ? recordTank(me, kind.id) : testTank(me, kind.id) }
@@ -231,18 +237,18 @@ export function fuelExit(): void {
 export function fuelFrame(dt: number): void {
   if (!seat) return
   const m = fluidMotion()
-  // Not walking just now (a pause, a crossing waited for): not moving.
+  // Not walking just now (a pause, the camera away): not moving, and what was last asked asks nothing.
   const now = m.anchor ? Math.hypot(m.velocity.x, m.velocity.y, m.velocity.z) * m.stepGibsons : 0
-  const thrust = shipDrive.asking
+  const thrust = m.anchor ? shipDrive.asking : 0
   if (!shipFuel.empty) {
     // Never past the bottom: the fuel that is not there was not burned.
     unsaved = Math.min(unsaved + burned(dt, was, now, thrust, seat.kind.decel), Math.max(0, seat.tank.left()))
   }
   was = now
   if (thrust > 0) { flown += dt; still = 0 } else still += dt
-  const dry = shipFuel.empty
-  show()
-  if (shipFuel.empty && !dry) save(false)
+  const wasEmpty = shipFuel.empty
+  show(false)
+  if (shipFuel.empty && !wasEmpty) save(false)
   else if (flown >= SAVE_EVERY_S) save(true)
   else if (still >= STOPPED_S && (unsaved >= 1 || quiet)) save(false)
 }
@@ -286,7 +292,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 
 /** For tests: as a page just loaded. */
 export function resetShipFuelForTest(): void {
-  seat = null; unsaved = 0; quiet = false; was = 0; flown = 0; still = 0; refuelling = false; refuelledAt = -Infinity; asked = null
+  seat = null; unsaved = 0; quiet = false; was = 0; flown = 0; still = 0; dry = 0; refuelling = false; refuelledAt = -Infinity; asked = null
   testTanks.clear()
   shipFuel.empty = false
   show()

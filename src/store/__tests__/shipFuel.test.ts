@@ -206,7 +206,7 @@ describe('a tank that runs dry', () => {
     expect(shipFlight.fuelLow).toBe(true)
     expect(shipFuel.empty).toBe(false)
     let before = speed()
-    while (!shipFuel.empty) { before = speed(); frame() }
+    for (let i = 0; i < 1000 && !shipFuel.empty; i++) { before = speed(); frame() }
     expect(useShip.getState()).toMatchObject({ seated: EMBER, burn: false, step: 2 })
     expect(shipFlight).toMatchObject({ fuel: 0, fuelLow: true, fuelEmpty: true })
     // Never all at once.

@@ -73,11 +73,14 @@ function same(a: Uint8Array | Float64Array, b: Uint8Array | Float64Array): boole
   return true
 }
 
+/** The ticks and the colour of every corner here (each lies between two cells): one of each for all, as a chunk has thousands of corners. */
+const HALF: [number, number, number] = [60, 60, 60]
+const WHITE: [number, number, number] = [1, 1, 1]
+
 /** A half-integer model coordinate as whole units and ticks (120 a unit). */
 function vertex(x: number, y: number, z: number): ShardVertex {
   const p: [number, number, number] = [Math.floor(x), Math.floor(y), Math.floor(z)]
-  const t: [number, number, number] = [Math.round((x - p[0]) * 120), Math.round((y - p[1]) * 120), Math.round((z - p[2]) * 120)]
-  return t.some((v) => v !== 0) ? { p, t, c: [1, 1, 1] } : { p, c: [1, 1, 1] }
+  return { p, t: HALF, c: WHITE }
 }
 
 /** The faces of one 8-cube of a chunk as a shard: two triangles per open face, unit boxes centred on the cells. */
@@ -140,43 +143,59 @@ function onSide(f: number, cx: number, cy: number, cz: number): boolean {
  * solidity is the same (Swarm Pod barrage, 2026-12-18: a strike's six neighbours look at 16 cubes each, not 64).
  */
 export function chunkWallItems(world: TerrainWorld, slot: ChunkSlot): WallItem[] {
+  return makeWalls(world, slot, Infinity)!
+}
+
+/** Walls begun and not done: what they are made from, as in Made, and the cubes done, in order. Let go once done, or once what they were made from is not what is there. */
+interface Making { version: number; blocks: Uint8Array; neighbours: Float64Array; held: Float64Array; sides: number; items: WallItem[]; cubes: MadeCube[]; /** Those done before a change, to look at first. */ before?: MadeCube[] }
+const making = new WeakMap<ChunkSlot, Making>()
+
+/** chunkWallItems, for as long as `until` (performance.now) allows, a cube at least: null when more is left, which the next call goes on with. */
+function makeWalls(world: TerrainWorld, slot: ChunkSlot, until: number): WallItem[] | null {
   const blocks = slot.blocks
   if (!blocks) return []
   const stamp = neighbourStamp(world, slot, stampNow, heldNow)
   const had = made.get(slot)
   if (had && had.version === slot.version && same(had.neighbours, stamp)) return had.items
-  // The sides whose neighbour changed, as bits; all six (and every cube) when the chunk itself may have.
-  // had.blocks and the held-at-its-offset check are defensive: today contents never change without a version bump,
-  // and terrainWallItems only passes held chunks. Known and kept from before: a neighbour dropped and reloaded with
-  // different blocks at the same version is not noticed here (serialOf catches the reload only when it is asked).
-  let sides = 63
-  if (had && had.version === slot.version && had.blocks === blocks && world.slotAt(slot.off[0], slot.off[1], slot.off[2]) === slot) {
-    sides = 0
-    for (let f = 0; f < 6; f++) if (had.neighbours[f] !== stamp[f] || had.held[f] !== heldNow[f]) sides |= 1 << f
+  let at = making.get(slot)
+  if (!at || at.version !== slot.version || at.blocks !== blocks || !same(at.neighbours, stamp) || !same(at.held, heldNow)) {
+    // The sides whose neighbour changed, as bits; all six (and every cube) when the chunk itself may have.
+    // had.blocks and the held-at-its-offset check are defensive: today contents never change without a version bump,
+    // and terrainWallItems only passes held chunks. Known and kept from before: a neighbour dropped and reloaded with
+    // different blocks at the same version is not noticed here (serialOf catches the reload only when it is asked).
+    let sides = 63
+    if (had && had.version === slot.version && had.blocks === blocks && world.slotAt(slot.off[0], slot.off[1], slot.off[2]) === slot) {
+      sides = 0
+      for (let f = 0; f < 6; f++) if (had.neighbours[f] !== stamp[f] || had.held[f] !== heldNow[f]) sides |= 1 << f
+    }
+    at = { version: slot.version, blocks, neighbours: stamp.slice(), held: heldNow.slice(), sides, items: [], cubes: [], before: at?.cubes }
+    making.set(slot, at)
   }
-  const items: WallItem[] = []
-  const cubes: MadeCube[] = []
-  for (let cy = 0; cy < PER_CHUNK; cy++) for (let cz = 0; cz < PER_CHUNK; cz++) for (let cx = 0; cx < PER_CHUNK; cx++) {
+  const { sides, items, cubes, before } = at
+  while (cubes.length < PER_CHUNK ** 3) {
     const c = cubes.length
-    const was = had?.cubes[c]
+    const cx = c % PER_CHUNK, cz = Math.floor(c / PER_CHUNK) % PER_CHUNK, cy = Math.floor(c / PER_CHUNK ** 2)
+    const own = had?.cubes[c], was = own ?? before?.[c]
     let cube: MadeCube
-    let look = sides === 63 || !was
+    let look = sides === 63 || !own
     for (let f = 0; f < 6 && !look; f++) if (sides & (1 << f) && onSide(f, cx, cy, cz)) look = true
-    if (!look) cube = was!
+    if (!look) cube = own!
     else {
       const solidity = cubeSolidity(world, slot, cx, cy, cz, scratch)
       if (was && same(was.solid, solidity)) cube = was
       else {
         const shard = cubeShard(world, slot, cx, cy, cz)
-        const at = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
-        const item: WallItem | null = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
+        const place = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
+        const item: WallItem | null = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at: place, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
         cube = { solid: solidity.slice(), item }
       }
     }
     cubes.push(cube)
     if (cube.item) items.push(cube.item)
+    if (until !== Infinity && cubes.length < PER_CHUNK ** 3 && performance.now() >= until) return null
   }
-  made.set(slot, { version: slot.version, blocks, neighbours: stamp.slice(), held: heldNow.slice(), items, cubes })
+  making.delete(slot)
+  made.set(slot, { version: at.version, blocks, neighbours: at.neighbours, held: at.held, items, cubes })
   return items
 }
 
@@ -198,14 +217,17 @@ function onlyCame(world: TerrainWorld, slot: ChunkSlot): boolean {
   return true
 }
 
+/** How long a call goes on making walls that can wait, ms. */
+const WALLS_MS = 4
+
 /**
  * Every loaded chunk's walls. A chunk's are 64 cubes looked at, some milliseconds, so where `now` says a chunk can wait
- * (the field reaches further ahead than anyone can step), those not made yet are made one a call, the one `now` ranks
- * lowest, and one it ranks Infinity not at all. One that cannot wait (null) does all the same, before the others, while
+ * (the field reaches further ahead than anyone can step), those not made yet are made one at a time, `ms` of it a call,
+ * the one `now` ranks lowest first, and one it ranks Infinity not at all. One that cannot wait (null) does all the same, before the others, while
  * the walls it has hold as well (onlyCame). `owed` is told when any is left out, and whether one is to be made at the
  * next call. Until its turn a chunk keeps the walls it had, or is as one not loaded.
  */
-export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) => number | null, owed?: (more: boolean) => void): WallItem[] {
+export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) => number | null, owed?: (more: boolean) => void, ms = WALLS_MS): WallItem[] {
   const out: WallItem[] = []
   let next: ChunkSlot | null = null, first = Infinity, turns = 0
   const waits = new Set<ChunkSlot>()
@@ -218,8 +240,8 @@ export function terrainWallItems(world: TerrainWorld, now?: (slot: ChunkSlot) =>
     if (rank < Infinity) turns++
     if (rank < first) { first = rank; next = slot }
   }
-  if (next) waits.delete(next)
-  if (waits.size) owed?.(turns > 1)
+  if (next && makeWalls(world, next, performance.now() + ms)) { waits.delete(next); turns-- }
+  if (waits.size) owed?.(turns > 0)
   for (const slot of world.slots) if (slot.blocks) out.push(...(waits.has(slot) ? made.get(slot)?.items ?? [] : chunkWallItems(world, slot)))
   return out
 }

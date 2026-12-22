@@ -2048,7 +2048,7 @@ const WALLS_EVERY_MS = 16
 /**
  * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one
  * that does not touch yours, so the blocks round you hold you from the moment they are there, as ever. Its rank then,
- * the nearest first, or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
+ * those nearest and ahead first (chunkRank), or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
  * Infinity: none yet, as none were held there before, and each neighbour that came would have them made again. Once it
  * leans no more, every one still owed has its turn.
  */
@@ -2056,7 +2056,7 @@ function wallsCanWait(at: readonly number[], leaning: boolean): (slot: ChunkSlot
   const ring = fieldRing()
   return (slot) => {
     const d = Math.max(Math.abs(slot.off[0] - at[0]), Math.abs(slot.off[1] - at[1]), Math.abs(slot.off[2] - at[2]))
-    return d <= 1 ? null : leaning && d > ring ? Infinity : d
+    return d <= 1 ? null : !leaning ? d : d > ring ? Infinity : chunkRank(slot.off)
   }
 }
 

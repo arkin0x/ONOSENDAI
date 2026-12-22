@@ -54,7 +54,7 @@ import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
 import { fieldEdge, ringEdge } from '../terrain/fieldRing'
-import { ahead, chunkRank, fineWanted } from '../terrain/ahead'
+import { ahead, chunkMode, chunkRank, fineWanted } from '../terrain/ahead'
 import { FINE_BYTES, FINE_CELL, FINE_CORNER } from '../lib/terrain/fineLod'
 import { Room, type Gap } from '../terrain/room'
 import { fineAsync } from '../lib/terrain/blocksClient'
@@ -79,6 +79,8 @@ export const FAR_PACK_MIN = 2048
 /** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
 const GROW_SPARE = 1.25
 const GROW_STEP = 4096
+/** A touch screen takes the room of a full load at once, as the first come (12 MB): growing in flight would be a frame lost. */
+const TOUCH_ROOM = 14 * GROW_STEP
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
 const FLOATS = 11
 /** Where the copies begin to darken while the real blocks reach further ahead (terrain/ahead.ts): the blocks' own fog has them as dark there. */
@@ -451,7 +453,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       const need = whole ? total + stay : then.used
       if (need > b.capacity) {
         // With room to spare: growing is all of them written again, and all of the room sent in one frame.
-        const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
+        const capacity = Math.max(touchScreen() && !chunkMode.old ? TOUCH_ROOM : 0, Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP)
         dropBuffers(b)
         b = buf.current = buffers(capacity, material)
         h.add(b.group)

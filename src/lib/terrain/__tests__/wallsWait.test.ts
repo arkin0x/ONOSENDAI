@@ -1,7 +1,10 @@
 /** Walls far ahead wait their turn, one chunk a call; those near you never do (lib/terrain/walls.ts terrainWallItems). */
 import { expect, it } from 'vitest'
 import { TerrainWorld, type ChunkSlot } from '../world'
-import { terrainWallItems } from '../walls'
+import { terrainWallItems as walls } from '../walls'
+
+/** With all the time they need, unless said. */
+const terrainWallItems = (w: TerrainWorld, now?: (s: ChunkSlot) => number | null, owed?: (more: boolean) => void, ms = Infinity): ReturnType<typeof walls> => walls(w, now, owed, ms)
 
 const AXES = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as const
 
@@ -87,4 +90,19 @@ it('beside you, a neighbour that comes can wait, one that changes cannot', () =>
   // A block of the neighbour's at the border goes: the face behind it is there at the next call.
   w.setCs(64, 0, 5, 0)
   expect(faces()).toBeGreaterThan(both)
+})
+
+it('with no time, a cube a call: ends the same, also when a block goes halfway', () => {
+  const w = field(3), all = (): null | number => 1
+  let more = true, calls = 0
+  while (more && calls < 1000) {
+    more = false
+    terrainWallItems(w, (s) => (s.off[0] === 1 ? all() : null), (m) => { more = m }, 0)
+    if (++calls === 30) w.setCs(32 + 1, 0, 1, 0)
+  }
+  expect(calls).toBeGreaterThan(64)
+  const whole = field(3)
+  whole.setCs(32 + 1, 0, 1, 0)
+  const plain = (x: TerrainWorld): unknown[] => terrainWallItems(x).map((i) => [i.key, i.shard.vertices, i.shard.faces]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  expect(plain(w)).toEqual(plain(whole))
 })

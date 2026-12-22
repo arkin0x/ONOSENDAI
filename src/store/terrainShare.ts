@@ -478,7 +478,7 @@ function sessionFor(): Session | null {
 
 function closeSession(s: Session): void {
   s.closed = true
-  if (s.crewKept) crewHeld.set(s.owner, { list: s.crew, v: s.crewV })
+  if (s.crewKept) crewHeld.set(s.owner, { list: s.crew, v: s.crewV, republish: s.republish })
   if (s.idle) clearTimeout(s.idle)
   if (s.retry) clearTimeout(s.retry)
 }
@@ -695,7 +695,7 @@ function crewRow(row: unknown): CrewRow {
 }
 
 /** The Crew this page last held, by identity, once read: what a field opened later in the same visit starts from. */
-const crewHeld = new Map<string, { list: string[]; v: number }>()
+const crewHeld = new Map<string, { list: string[]; v: number; republish: boolean }>()
 
 /**
  * Whom you added (true) or took off (false) here, not stored yet, by identity: done to the list as kept, never the whole
@@ -753,8 +753,8 @@ async function readCrew(s: Session): Promise<void> {
     const changes = unsavedOf(s)
     s.crew = crewAfter(list, changes)
     s.crewV = Math.max(at.v, held?.v ?? 0)
-    // With a change not stored, neither is that the layers sent before it go out again.
-    s.republish = s.republish || at.republish || changes.length > 0
+    // That what was sent goes out again may not have been stored either.
+    s.republish = s.republish || at.republish || !!held?.republish || changes.length > 0
     s.crewKept = true
     if (changes.length || !sameCrew(s.crew, at.list ?? []) || s.republish !== at.republish) void saveCrew(s)
     else if (s === session) useShare.setState({ crew: [...s.crew] })

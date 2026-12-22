@@ -344,6 +344,21 @@ describe('refused moves of two tabs', () => {
     expect(c.toast()).toMatchObject({ label: '1 MOVE SET ASIDE', sticky: true })
   })
 
+  it('the word about it is not lost to STORAGE FULL, which comes right after it', async () => {
+    const { a, b } = { a: await openTab(), b: await openTab() }
+    noRoomForMoves(me)
+    await signMove(a, 'x')
+    await signMove(b, 'y')
+    await a.rows.chainRowsSettled()
+    await b.rows.chainRowsSettled()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    const { useToast } = await import('../useToast')
+    expect(c.toast()?.label).toBe('STORAGE FULL')
+    useToast.getState().dismiss()
+    expect(c.toast()?.label).toBe('1 MOVE SET ASIDE')
+  })
+
   it('one that cannot be set aside yet stays in the spare key for a load that can', async () => {
     const a = await openTab()
     const b = await openTab()
@@ -542,6 +557,35 @@ describe('a move that was handed to a relay decides', () => {
     goLive(d)
     await tick(300)
     expect(sent).toEqual([])
+  })
+})
+
+describe('a respawn the database refused', () => {
+  const kept = (at: number, state: 0 | 1): NostrEvent => { const e = finalizeEvent(spawnTemplate(me.pk, at), me.sk) as NostrEvent; spareRecord(me.pk, [e], state); return e }
+
+  it('still ends the old chain at the next load, with nothing to say about it', async () => {
+    const old = keptByAnother(me.chain[5], 1, 0)
+    const spawn = kept(2_000, 0)
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(c.S().genesisId).toBe(spawn.id)
+    expect(await rowIds()).toEqual([spawn.id])
+    expect(c.toast()).toBeNull()
+    await vi.waitFor(() => expect(spareIds()).toEqual([]), SOON)
+    expect(await asideIds(c)).toEqual(old)
+  })
+
+  it('but not one never sent, when the old chain has moved on since', async () => {
+    kept(1_004, 0)
+    const c = await openTab()
+    expect(c.S().prevEventId).toBe(me.chain[5].id)
+    expect(c.toast()).toMatchObject({ label: '1 MOVE SET ASIDE' })
+  })
+
+  it('and one that was sent does all the same, as it does for every reader', async () => {
+    const spawn = kept(1_004, 1)
+    const c = await openTab()
+    expect(c.S().genesisId).toBe(spawn.id)
   })
 })
 

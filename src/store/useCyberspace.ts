@@ -4012,16 +4012,28 @@ function oneLine(pubkey: string, events: NostrEvent[]): boolean {
 /**
  * What goes on of `chain` and the moves the spare key kept beside it: all of it when it reads as one line. When it does
  * not, two tabs moved from one place, and lib/spareLines.ts says which goes on. With no chain, from the newest spawn kept.
+ *
+ * A respawn the database refused ends the chain in the rows, as the newest spawn does for every reader (§8.7.3): once it
+ * was handed to a relay, and otherwise unless that chain has moved on since, which another tab did not knowing of it.
  */
 function lineOf(pubkey: string, chain: NostrEvent[], tail: NostrEvent[]): LineChoice {
   const state = whatWentOut(pubkey)
   const whole = chain.concat(tail)
   if (!whole.some((e) => state(e.id) === 'aside') && oneLine(pubkey, whole)) return { kind: 'line', events: whole, aside: [] }
-  const spawn = chain.length === 0 ? newestSpawn(tail, pubkey) : null
+  let spawn = newestSpawn(tail, pubkey)
+  if (spawn && chain.length > 0) {
+    const genesis = spawn.id
+    const known = tail.filter((e) => e.id === genesis || actionLink(e)?.genesisId === genesis).map((e) => state(e.id))
+    if (newestSpawn([chain[0], spawn], pubkey) !== spawn || state(genesis) === 'aside') spawn = null
+    else if (!known.includes('sent') && chain[chain.length - 1].created_at > spawn.created_at) {
+      if (known.includes('unknown')) return { kind: 'ask', shared: chain, ids: tail.map((e) => e.id).filter((id) => state(id) === 'unknown') }
+      spawn = null
+    }
+  }
   const from = spawn ? [spawn] : chain
   // A chain that is no line itself (a fork the relays brought): nothing goes on from it.
   if (from.length === 0 || !oneLine(pubkey, from)) return { kind: 'line', events: chain, aside: tail }
-  const choice = chooseLine(from, spawn ? tail.filter((e) => e.id !== spawn.id) : tail, state)
+  const choice = chooseLine(from, spawn ? tail.filter((e) => e !== spawn) : tail, state)
   // A line that does not reassemble after all is no line: the chain as it was, and the rest apart.
   if (choice.kind === 'line' && !oneLine(pubkey, choice.events)) return { kind: 'line', events: chain, aside: tail }
   return choice
@@ -4261,6 +4273,9 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
     saySetAside(aside.length)
     return false
   }
+  // Moves of a chain the player ended with a respawn are kept with the rest, and nothing to tell of.
+  const ended = choice.events[0].id !== read.events[0]?.id ? read.events[0]?.id : undefined
+  const told = ended === undefined ? aside.length : aside.filter((e) => actionLink(e)?.genesisId !== ended).length
   tookTail(pubkey)
   const goes = new Set(choice.events.map((e) => e.id))
   if (choice.kind === 'fork') {
@@ -4271,7 +4286,7 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   } else if (read.events.every((e) => goes.has(e.id))) takeStoredChain(pubkey, merged, blindSince)
   else putLineInHand(pubkey, merged)
   endTakeBack(pubkey, read)
-  saySetAside(aside.length)
+  saySetAside(told)
   return true
 }
 

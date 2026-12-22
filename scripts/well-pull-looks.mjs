@@ -77,14 +77,14 @@ try {
       for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const [n, make] of [['a', g.swellGround], ['b', g.terraceGround]]) mine.push({ key: `t${n}${i}${k}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...make(), id: `t${n}`, extent: 32 }, at: { x: h.x + BigInt(i * 64 - 10), y: h.y - 2n, z: h.z + BigInt(k * 64) } })
       S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
     }
-    // A plain path 3 wide, straight ahead, over the core: from 6 behind you to 90 ahead.
+    // A path of lines alone, 8 wide, straight ahead over the core: walked on, and seen through.
     if (path) {
       const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
       const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems; const mine = []
-      for (let n = 0; n < 4; n++) {
-        const a = n * 24 - 6, b = a + 24; const P = (d, side) => [lx * d - lz * side, 0, lz * d + lx * side]
-        const vertices = [P(a, -1), P(b, -1), P(b, 2), P(a, 2)].map((p) => ({ p, c: [0.16, 0.18, 0.22] }))
-        mine.push({ key: `path${n}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...swellGround(), name: 'Path', id: `path${n}`, extent: 96, vertices, faces: [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]] }, at: { x: h.x, y: h.y - 1n, z: h.z } })
+      for (let n = 0; n < 6; n++) {
+        const a = n * 16 - 8, b = a + 16; const P = (d, side) => [lx * d - lz * side, 0, lz * d + lx * side]
+        const vertices = [P(a, -4), P(b, -4), P(b, 4), P(a, 4)].map((p) => ({ p, c: [0.1, 0.35, 0.32] }))
+        mine.push({ key: `path${n}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...swellGround(), name: 'Path', id: `path${n}`, mode: 'lines', extent: 128, vertices, faces: [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]] }, at: { x: h.x, y: h.y - 1n, z: h.z } })
       }
       S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
     }

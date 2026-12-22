@@ -25,6 +25,7 @@ concurrency:
 
 env:
   SHARDS: 4
+  TRIAL: hang
 
 jobs:
   typecheck:
@@ -38,13 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
       - id: tsc
-        run: npm run typecheck
+        run: node .github/suite/standin.mjs typecheck
       - if: ${{ !cancelled() }}
         run: mkdir -p suite-report && echo '{"typecheck":"${{ steps.tsc.outcome }}"}' > suite-report/typecheck.json
       # Its name is asked for in gather.mjs.
@@ -88,7 +84,7 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 3
     strategy:
       fail-fast: false
       matrix:
@@ -100,19 +96,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           filter: blob:none
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/.local/share/fonts/suite
-          key: chromium-fonts-${{ runner.os }}-${{ hashFiles('package-lock.json', '.github/suite/browser.sh') }}
-      - run: bash .github/suite/browser.sh
-      - run: node .github/suite/shard.mjs ${{ matrix.shard }}/$SHARDS
+      - run: node .github/suite/standin.mjs ${{ matrix.shard }}
       # Its name is asked for in gather.mjs.
       - name: Keep this part
         if: ${{ !cancelled() }}

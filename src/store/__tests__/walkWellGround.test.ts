@@ -38,6 +38,7 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+import '../../test/probeSpawn'
 import { createHash } from 'node:crypto'
 import { useCyberspace } from '../useCyberspace'
 import { tickFall, tickRide, useWalk } from '../useWalk'
@@ -82,6 +83,7 @@ beforeEach(async () => {
   await useCyberspace.getState().respawn(); useCyberspace.getState().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
   start = { ...useCyberspace.getState().position }
+  if (process.env.PROBE_KEY) (await import('node:fs')).writeFileSync(process.env.PROBE_OUT + '.start', [start.x, start.y, start.z].map((v) => String(v & 4095n)).join(',') + ',' + useCyberspace.getState().plane)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
 })
 afterEach(() => { walkKeysReleased(); useWalk.getState().exit(); walkFacing.valid = false; resetFluid(); wellField.clear(); resetWellHold(); vi.useRealTimers(); vi.restoreAllMocks() })

@@ -135,11 +135,43 @@ const MAX_UNKNOWN = 64
 const RECORD_FIELDS = new Set(['v', 'devices', 'first', 'best', 'days'])
 const DEVICE_FIELDS = new Set(['c', 'k', 'u'])
 
-/** The fields of `o` outside `known`, or undefined when there are none (lib/inventoryRecord.ts carries them the same way). */
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * CARRIED FIELDS. Fields from newer versions are passed on unchanged. In memory they sit apart, under `x`; on the
+ * relay they sit beside the record's own fields (encodeRecord). The device keeps the record as it is in memory, so
+ * what is read back from the device has them under `x`: an object under `x` is therefore never a field of its own
+ * but the carrier, and its fields are this object's. Read any other way they sank one level deeper at every reload
+ * ({ x: { x: { ... } } }), and that is undone here too: a carrier inside a carrier is followed to the end, so a
+ * record wrapped any number of times reads back as it was first written, nothing lost. Where the same name is at two
+ * depths, the outer one stands: it is the one read last.
+ *
+ * `o` with its carriers' fields as its own. Every reader reads from this, the known fields too: a version that starts
+ * to read a field finds it where an older tab on the same device left it, in the carrier.
+ *
+ * WHAT A NEWER VERSION MUST NOT CHOOSE, as an older one would not hand it on as it was: a field named `x`; a counter,
+ * a first or a best that is not a whole number in range; a block kind outside 1 to 255 in `k`; more than MAX_UNKNOWN
+ * new names in one object; and, in the inventory record, a field inside a fold or of a device that may be folded
+ * (lib/inventoryRecord.ts foldIdle keeps a folded device's numbers only).
+ */
+export function flatOf(o: Record<string, unknown>): Record<string, unknown> {
+  if (!isObject(o.x)) return o
+  const out: Record<string, unknown> = {}
+  // Outermost first: a name already there stands.
+  for (let layer: Record<string, unknown> | null = o; layer; layer = isObject(layer.x) ? layer.x : null) {
+    for (const [key, value] of Object.entries(layer)) {
+      if (!FIELD_NAME.test(key) || (key === 'x' && isObject(value)) || Object.hasOwn(out, key)) continue
+      out[key] = value
+    }
+  }
+  return out
+}
+
+/** The fields of `o` outside `known`, or undefined when there are none (lib/inventoryRecord.ts carries them the same way). At most MAX_UNKNOWN, the outermost first. */
 export function extrasOf(o: Record<string, unknown>, known: ReadonlySet<string>): Extra | undefined {
   const out: Extra = {}
   let n = 0
-  for (const [key, value] of Object.entries(o)) {
+  for (const [key, value] of Object.entries(flatOf(o))) {
     if (known.has(key) || !FIELD_NAME.test(key) || value === undefined) continue
     if (++n > MAX_UNKNOWN) break
     out[key] = value
@@ -183,7 +215,7 @@ function okDay(d: unknown): d is number { return typeof d === 'number' && Number
 /** A device's entry as read, or null: one malformed number is dropped alone. */
 export function validDevice(o: unknown): DeviceStats | null {
   if (!o || typeof o !== 'object') return null
-  const v = o as Record<string, unknown>
+  const v = flatOf(o as Record<string, unknown>)
   const out = emptyDevice()
   for (const [name, n] of Object.entries(numbersOf(v.c, okCount, COUNTERS))) if (n > 0) out.c[name] = n
   const k = v.k && typeof v.k === 'object' ? (v.k as Record<string, unknown>) : {}
@@ -210,7 +242,7 @@ export function normalDays(days: ReadonlyArray<readonly [number, number]>): Arra
 export function validRecord(o: unknown): MiningRecord {
   const out = emptyRecord()
   if (!o || typeof o !== 'object') return out
-  const v = o as Record<string, unknown>
+  const v = flatOf(o as Record<string, unknown>)
   const devices = v.devices && typeof v.devices === 'object' ? (v.devices as Record<string, unknown>) : {}
   for (const [id, d] of Object.entries(devices)) {
     if (!isDeviceId(id)) continue

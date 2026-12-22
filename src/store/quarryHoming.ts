@@ -24,6 +24,8 @@
  *   is carried exactly once: the other finds it gone.
  * - Drops further than HOME_RADIUS float as they always did, and set off once
  *   you come within it.
+ * - While pickups wait for a busy storage (useQuarry landing), none sets off: it
+ *   would arrive with nowhere to go. They float until the bag has the last ones.
  * - With reduced motion a drop does not fly: it fades where it is for
  *   HOME_REDUCED_MS, then is carried.
  *
@@ -150,6 +152,7 @@ export function tickHoming(now: number = Date.now(), reduced: boolean = reducedN
   else readBody(s, bodyPoint)
   bodyPoint.valid = true
   const o = s.world.origin
+  const busy = q.landing.length > 0
   let started = false
   let inAir = false
   due.length = 0
@@ -161,7 +164,7 @@ export function tickHoming(now: number = Date.now(), reduced: boolean = reducedN
       else inAir = true
       continue
     }
-    if (d.plane !== s.plane || d.expires <= now) continue
+    if (busy || d.plane !== s.plane || d.expires <= now) continue
     const at = dropPlace(d, o)
     const dist = homeDistance(at.x - bodyPoint.x, at.y - bodyPoint.y, at.z - bodyPoint.z)
     if (!homesFrom(dist)) continue

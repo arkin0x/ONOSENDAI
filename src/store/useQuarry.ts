@@ -85,6 +85,12 @@ export interface QuarryState {
   /** Whose drops these are (the identity on screen when they were read or made). */
   owner: string
   drops: Drop[]
+  /**
+   * Picked up, and not in the bag LAND_SHOW_MS later: storage is busy (ten big smashes keep a slow phone's writing for a
+   * minute). They float where they were again until they are, so nothing looks lost, and the page closed meanwhile finds
+   * them floating there as they were seen. Drawn, and nothing else: they are being picked up already.
+   */
+  landing: Drop[]
   /** Bumped whenever the drops change, so the scene builds its instances again (and only then). */
   version: number
   /** Charges placed and blocks quarried on this page. */
@@ -215,6 +221,11 @@ function putOff(c: ArmedCharge): void {
 
 /** The database a field of this identity keeps its drops in, while it is on screen. */
 const dbOf = (owner: string): IDBDatabase | null => (terrainSession?.owner === owner ? terrainSession.db : null)
+
+/** How long a pickup may take to reach the bag before its drops are shown where they were again, ms. */
+export const LAND_SHOW_MS = 300
+/** The drops the scene draws: those floating, and those picked up that are not in the bag yet. */
+export const drawnDrops = (q: Pick<QuarryState, 'drops' | 'landing'>): readonly Drop[] => (q.landing.length ? [...q.drops, ...q.landing] : q.drops)
 
 /**
  * The drops known to have a row in storage. One of these is carried only while its row is there (take): gone, another
@@ -428,14 +439,30 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   // writing them all at every pickup was most of what made the frames drop: owner, 2026-12-03). A stream of flying
   // drops is carried in batches (store/quarryHoming.ts BATCH_MS), so it writes at most once a batch.
   if (!s.db) give(real)
-  else void carryDrops(s.db, st.owner, real, (rows) => {
-    // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
-    if (terrainSession !== s) return null
-    const there = real.flatMap((d, i) => (rows[i] ? tidyDrops([rows[i]], now) : stored.has(d) ? [] : [d]))
-    return there.length ? give(there) : null
-  }).catch(() => { if (terrainSession === s && !given) give(real) }).then(() => {
-    if (!given && terrainSession !== s) for (const d of real) gone.delete(dropId(d))
-  })
+  else {
+    // Still not in the bag a moment later: back in view until they are.
+    const late = setTimeout(() => {
+      const q = useQuarry.getState()
+      if (terrainSession === s && q.owner === s.owner) useQuarry.setState({ landing: [...q.landing, ...real], version: q.version + 1 })
+    }, LAND_SHOW_MS)
+    void carryDrops(s.db, st.owner, real, (rows) => {
+      // Its field gone meanwhile (another identity's inventory is on screen): none carried, all still there for next time.
+      if (terrainSession !== s) return null
+      const there = real.flatMap((d, i) => (rows[i] ? tidyDrops([rows[i]], now) : stored.has(d) ? [] : [d]))
+      return there.length ? give(there) : null
+    }).catch(() => { if (terrainSession === s && !given) give(real) }).then(() => {
+      clearTimeout(late)
+      if (!given && terrainSession !== s) for (const d of real) gone.delete(dropId(d))
+      const q = useQuarry.getState()
+      if (!q.landing.length) return
+      const these = new Set(real)
+      const landing = q.landing.filter((d) => !these.has(d))
+      if (landing.length === q.landing.length) return
+      useQuarry.setState({ landing, version: q.version + 1 })
+      // Seen to go only now, so heard now.
+      if (given) pickupSound()
+    })
+  }
   const t = performance.now()
   // A rare block among them (lib/sfxFiles.ts RARE_TIERS): its blast's tier sound in place of the pickup, once a blast
   // (blastTierSound), one sound for the pickup, never both, as mining one (store/useTerrain.ts mine). A stream's gap
@@ -452,6 +479,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
   charges: [],
   owner: '',
   drops: [],
+  landing: [],
   version: 0,
   tally: { placed: 0, quarried: 0 },
 
@@ -610,6 +638,8 @@ quarryHooks.fieldReady.push((s) => {
   const owner = s.owner
   const mine = useQuarry.getState().owner === owner ? useQuarry.getState().drops : []
   if (useQuarry.getState().owner !== owner) useQuarry.setState({ owner, drops: [], version: useQuarry.getState().version + 1 })
+  // Those on their way in another field: none is carried there any more, so the read finds them.
+  if (useQuarry.getState().landing.length) useQuarry.setState({ landing: [], version: useQuarry.getState().version + 1 })
   const db = s.db
   if (!db) return
   // First, in a transaction before the read's: what a smash was bringing back when its page closed.

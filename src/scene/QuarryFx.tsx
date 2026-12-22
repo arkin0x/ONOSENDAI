@@ -29,7 +29,7 @@ import type { ClockReading } from 'sno-core/animClock'
 import type { ShardModel } from 'sno-core/shards'
 import { terrainSession, type TerrainSession } from '../store/useTerrain'
 import { useCyberspace } from '../store/useCyberspace'
-import { useQuarry, type ArmedCharge } from '../store/useQuarry'
+import { drawnDrops, useQuarry, type ArmedCharge } from '../store/useQuarry'
 import { FUSE_FINAL_MS, FUSE_MS, blinkLit, secondsLeft } from '../lib/terrain/quarry'
 import { bodyPoint, flights, homing, idleHoming, tickHoming } from '../store/quarryHoming'
 import { ITEM_ORANGE } from '../lib/blueprint/itemMark'
@@ -205,7 +205,7 @@ export function QuarryFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const plane = useCyberspace.getState().plane
     const zoom = drawnScale()
     const q = useQuarry.getState()
-    const on = !!s && s.plane === plane && zoom <= MAX_SCALE && (q.charges.length > 0 || q.drops.length > 0)
+    const on = !!s && s.plane === plane && zoom <= MAX_SCALE && (q.charges.length > 0 || q.drops.length > 0 || q.landing.length > 0)
     f.visible = on
     // Nothing drawing the drops, or none left: no flight is kept waiting (store/quarryHoming.ts idleHoming).
     if (!s || !on || !q.drops.length) idleHoming()
@@ -218,7 +218,7 @@ export function QuarryFx({ axes }: { axes: ViewAxes }): JSX.Element {
     const st = useQuarry.getState()
     // The drops: written again only when they change, one sets off, or the field changes; a frame moves only their time
     // and the body's middle they fly to.
-    drops.update(s, st.owner === s.owner ? st.drops : NO_DROPS, st.version, flights, homing.version)
+    drops.update(s, st.owner === s.owner ? drawnDrops(st) : NO_DROPS, st.version, flights, homing.version)
     drops.tick(now, bodyPoint.valid ? bodyPoint : undefined)
   })
 

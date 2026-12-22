@@ -269,6 +269,83 @@ describe('a big smash', () => {
   }, 60_000)
 })
 
+describe('storage too busy to answer at once', () => {
+  /** Nothing else is written until the returned `free` is called: a transaction of its own kept going, as a long queue of saves is. */
+  async function busy(): Promise<() => Promise<void>> {
+    const db = await openTerrainDb()
+    let on = true
+    const over = new Promise<void>((resolve) => {
+      const tx = db.transaction('meta', 'readwrite')
+      const again = (): void => { tx.objectStore('meta').get('none').onsuccess = () => { if (on) again() } }
+      again()
+      tx.oncomplete = () => { db.close(); resolve() }
+    })
+    return () => { on = false; return over }
+  }
+  async function floating(): Promise<Tab> {
+    const t = await tab()
+    t.fit(3)
+    t.stand(-26)
+    await t.strike(t.build([4, 4, 4], [4, 4, 4], () => 1), false)
+    expect(blocksOf(t.drops())).toBe(48)
+    await settle()
+    return t
+  }
+
+  it('what was picked up is seen where it was until it is in the bag, and none more sets off', async () => {
+    const t = await floating()
+    const { tickHoming, flights } = await import('../../../store/quarryHoming')
+    const had = t.held()
+    const free = await busy()
+    const [first, rest] = [t.drops().slice(0, 40), t.drops().slice(40)]
+    t.Q().collectDrops(first)
+    expect(t.Q().landing).toEqual([])
+    await vi.waitFor(() => expect(t.Q().landing).toEqual(first), 3000)
+    expect(t.held()).toBe(had)
+    // Among the rest, near enough to fly to you.
+    const at = rest[0], o = t.field().world.origin
+    const near = { x: Number(BigInt(at.x) - o.x) + 1, y: Number(BigInt(at.y) - o.y) + 1, z: Number(BigInt(at.z) - o.z) + 1 }
+    tickHoming(Date.now(), false, near)
+    expect(flights.size).toBe(0)
+    await free()
+    await vi.waitFor(() => expect(t.held()).toBe(had + 40), 5000)
+    await vi.waitFor(() => expect(t.Q().landing).toEqual([]), 5000)
+    expect(t.drops()).toEqual(rest)
+    tickHoming(Date.now(), false, near)
+    expect(flights.size).toBeGreaterThan(0)
+  }, 60_000)
+
+  it('left before then: they float there when it opens again, and none is in the bag', async () => {
+    const t = await floating()
+    const had = t.held()
+    const free = await busy()
+    t.Q().collectDrops([...t.drops()])
+    await vi.waitFor(() => expect(blocksOf(t.Q().landing)).toBe(48), 3000)
+    t.terrain.setTerrainSession(null)
+    await free()
+    const later = await tab()
+    await vi.waitFor(() => expect(blocksOf(later.drops())).toBe(48), 5000)
+    expect(later.held()).toBe(had)
+  }, 60_000)
+
+  it('an ordinary pickup never shows them again', async () => {
+    const t = await floating()
+    const { LAND_SHOW_MS, useQuarry } = await import('../../../store/useQuarry')
+    let shown = 0
+    const stop = useQuarry.subscribe((q) => { shown = Math.max(shown, q.landing.length) })
+    const had = t.held()
+    const at = performance.now()
+    t.Q().collectDrops([...t.drops()])
+    await vi.waitFor(() => expect(t.held()).toBe(had + 48), { timeout: 5000, interval: 5 })
+    const took = performance.now() - at
+    await settle(400)
+    stop()
+    // A test machine too busy for that is a busy storage too.
+    if (took < LAND_SHOW_MS / 2) expect(shown).toBe(0)
+    expect(t.Q().landing).toEqual([])
+  }, 60_000)
+})
+
 describe('two tabs', () => {
   it('both reach for the same drops: each block is carried once, and what one took is gone for the other', async () => {
     const one = await tab()

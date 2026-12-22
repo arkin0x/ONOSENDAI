@@ -231,10 +231,14 @@ describe('random runs', () => {
       const all = new Map<string, NostrEvent>(); const tabs: Tab[] = []; let room: (() => void) | null = null
       const settle = (t: Tab): Promise<unknown> => Promise.race([t.rows.chainRowsSettled(), tick(1_500)])
       const open = async (): Promise<Tab> => { const t = await openTab(); t.S().setPublishStatuses([[me.chain[5].id, 'ok']]); await settle(t); t.publisher.startPublisher(); if (rnd() < 0.5) t.store.useCyberspace.setState({ live: true }); return t }
-      for (let n = 0; n < 12; n++) {
+      // Two tabs with a refused move each from one place, unsent: then anything.
+      for (let i = 0; i < 2; i++) { const t = await openTab(); t.S().setPublishStatuses([[me.chain[5].id, 'ok']]); await settle(t); t.publisher.startPublisher(); tabs.push(t) }
+      room = noRoomForMoves(me)
+      for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { const before = new Set(t.S().events.map((e) => e.id)); await signMove(t, axis).catch(() => null); await settle(t); for (const e of t.S().events) if (!before.has(e.id)) all.set(e.id, e) }
+      for (let n = 0; n < 9; n++) {
         const r = rnd()
         const t = tabs[Math.floor(rnd() * tabs.length)]
-        if (!t || (r < 0.15 && tabs.length < 3)) { tabs.push(await open()); ops.push('open') }
+        if (!t || (r < 0.2 && tabs.length < 4)) { tabs.push(await open()); ops.push('open') }
         else if (r < 0.5) {
           const axis = rnd() < 0.5 ? 'x' as const : 'y' as const; const before = new Set(t.S().events.map((e) => e.id))
           await Promise.race([signMove(t, axis).catch(() => null), tick(1_500)]); for (const e of t.S().events) if (!before.has(e.id)) all.set(e.id, e)

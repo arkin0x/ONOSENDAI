@@ -34,6 +34,7 @@ vi.mock('../../lib/relay', async (importOriginal) => ({
 vi.mock('react-dom', async (importOriginal) => ({ ...(await importOriginal<typeof import('react-dom')>()), createPortal: (el: unknown) => el }))
 vi.mock('../../hooks/useCover', () => ({ useCover: () => () => undefined }))
 vi.mock('../../hooks/useEscape', () => ({ useEscape: () => undefined }))
+vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 
 import { mount, settled, type Host, type Mounted } from '../../test/elementRoot'
 import { useTutorial } from '../../store/useTutorial'

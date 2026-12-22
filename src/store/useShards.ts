@@ -2391,7 +2391,7 @@ function loadMine(owner: string): MyDeployment[] {
   for (const { row, sig } of entriesIn(owner)) {
     if (!isListed(row) || unreadable(row)) continue
     const d = normalizedRow(row)
-    noteStored(d, sig)
+    noteStored(d, sig, owner)
     out.push(d)
   }
   return out

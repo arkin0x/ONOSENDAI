@@ -1,0 +1,144 @@
+/**
+ * shutLog.ts: what was changed in what you hid while the database was shut
+ * (store/hiddenStorage.ts, local mode), and how it is played onto the database's rows
+ * by the next load that opens it.
+ *
+ * Such a session shows the rows as they were when they moved, never as the database last
+ * kept them, so a whole row from it can carry an old door and an old key. The log keeps
+ * only the fields that changed, each with its time and a signature of what it was. A field
+ * goes in where the database still has what the session saw; where both changed it, the
+ * newest does. What does not go in is set aside in the database, never dropped.
+ *
+ *   situation                                      what wins               why
+ *   a field only the shut session changed          its value               nothing else touched it
+ *   a field both changed                           the newest              it is what you did last
+ *   the same time, or a time in the future         the database's          a wrong clock proves nothing
+ *   a bag's fields, the row in another bag by now  the database's          they are about the old bag
+ *   moved to another bag there                     the whole place, or none a bag needs its own key
+ *   taken off there, by you or unchanged since     the removal, if newest  you took it off
+ *   taken off there by the app, changed since      the row                 it tidied an old copy
+ *   changed there, taken off in the database       the removal             it was off already, unseen there
+ *   hidden or put back there, not in the database  the row, if newest      it is what you did last
+ *
+ * In localStorage itself, not lib/kvStore.ts: another database can be shut too. It can hold
+ * keys: never print it, never send it.
+ */
+import type { RowRecord } from './hiddenDb'
+
+export const SHUT_KEY = 'onosendai:deployments-shut'
+
+/** One field: when, a signature of its value before, and its value now, as JSON (absent: taken off). */
+export interface FieldEdit { at: number; was: string; now?: string }
+export interface RowEdits {
+  bucket: string
+  key: string
+  seq: number
+  /** The bag the session saw the row in. */
+  lookupId?: string
+  /** A row first kept in such a session, as it is now: the old lists hold it too, but they can be shut in with another database. */
+  whole?: { at: number; json: string }
+  set?: Record<string, FieldEdit>
+  /** The row as it was first seen (rowSig). */
+  was?: string
+  /** Taken off, when, and as it was then, for one put back. */
+  gone?: { at: number; json?: string }
+}
+export interface ShutLog {
+  rows: Record<string, RowEdits>
+  /** Doors closed or opened again, by `owner\0door id`: what they are now is in the copy closedDoors.ts keeps. */
+  closed: Record<string, number>
+  /** Door secrets learned or changed, the same way: the old list holds them. */
+  secrets: Record<string, number>
+}
+
+type Fields = Record<string, unknown>
+
+/** Where a row stands and what opens it: these go together, or a row would name one bag and hold the key of another. */
+const PLACE = ['at', 'plane', 'height', 'lookupId', 'keyHex', 'room', 'bagId', 'bagAt', 'bag', 'relays', 'published', 'goneFrom', 'rotating']
+
+const text = (v: unknown): string => JSON.stringify(v) ?? ''
+
+/** A row's signature, whatever order its fields are in. */
+export function rowSig(json: string, sigOf: (s: string) => string): string {
+  const row = JSON.parse(json) as Fields
+  return sigOf(text(Object.keys(row).sort().map((k) => [k, row[k]])))
+}
+
+/** The fields two versions of a row differ in. */
+export function changedFields(prev: object | null | undefined, next: object): string[] {
+  const a = (prev ?? {}) as Fields
+  const b = next as Fields
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => a[f] !== b[f] && text(a[f]) !== text(b[f]))
+}
+
+/** Note in the log that a row, stored as `before`, is now `after` (both JSON). */
+export function noteEdit(log: ShutLog, id: string, row: { bucket: string; key: string; seq: number }, before: string | null, after: string, at: number, sigOf: (s: string) => string): void {
+  const r = (log.rows[id] ??= { ...row })
+  // Put back: only what differs from the row taken off is a change of its own.
+  if (before === null || r.whole) r.whole = { at, json: after }
+  before ??= r.gone?.json ?? null
+  delete r.gone
+  if (before === null) return
+  const a = JSON.parse(before) as Fields
+  const b = JSON.parse(after) as Fields
+  const fields = changedFields(a, b)
+  r.was ??= rowSig(before, sigOf)
+  r.lookupId ??= a.lookupId as string | undefined
+  // Moved to another bag: all of its place, so none of it is left from the old one.
+  if (fields.includes('lookupId')) for (const f of PLACE) if (!fields.includes(f)) fields.push(f)
+  for (const f of fields) (r.set ??= {})[f] = { at, was: r.set?.[f]?.was ?? sigOf(text(a[f])), ...(b[f] === undefined ? {} : { now: text(b[f]) }) }
+}
+
+export function noteGone(log: ShutLog, id: string, row: { bucket: string; key: string; seq: number }, before: string | null, at: number, sigOf: (s: string) => string): void {
+  const r = (log.rows[id] ??= { ...row })
+  if (before !== null) r.was ??= rowSig(before, sigOf)
+  delete r.whole
+  r.gone = { at, ...(before === null ? {} : { json: before }) }
+}
+
+function put(row: Fields, f: string, e: FieldEdit): void {
+  if (e.now === undefined) delete row[f]
+  else row[f] = JSON.parse(e.now)
+}
+
+/**
+ * What a row's edits come to on the database's own row. `aside`: something of it did not
+ * go in, or went in over a change of the database's own. A time in the future is a wrong
+ * clock's: it wins nothing, and a removal with one takes nothing off. `removed`: when the
+ * database took it off, if it did.
+ */
+export function play(rec: RowRecord | undefined, removed: number | undefined, r: RowEdits, now: number, sigOf: (s: string) => string, deletedByPlayer: boolean): { put?: RowRecord; del?: true; aside?: true } {
+  if (!rec) {
+    if (r.gone) return {}
+    // Removed there: it stays off, whatever a session that could not see that did to it, unless put back since.
+    if (!r.whole || (removed !== undefined && !(r.whole.at <= now && r.whole.at > removed))) return { aside: true }
+    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json } }
+  }
+  const times = rec.times ?? {}
+  if (r.gone) {
+    // Taken off by the player, or a row nothing changed since: anything else may be the app's own tidying of an old copy.
+    const newest = Math.max(0, ...Object.values(times))
+    let same = deletedByPlayer
+    try { same ||= rowSig(rec.json, sigOf) === r.was } catch { /* cannot be read: not the same */ }
+    return same && r.gone.at <= now && r.gone.at > newest ? { del: true } : { aside: true }
+  }
+  if (!r.set) return {}
+  let row: Fields
+  try { row = JSON.parse(rec.json) as Fields } catch { return r.whole ? { put: { ...rec, json: r.whole.json }, aside: true } : { aside: true } }
+  const set = r.set
+  const wins = (f: string): boolean => sigOf(text(row[f])) === set[f].was || (set[f].at <= now && set[f].at > (times[f] ?? 0))
+  const place = set.lookupId ? wins('lookupId') : row.lookupId === r.lookupId
+  const next = { ...row }
+  const at = { ...times }
+  let aside = false
+  for (const [f, e] of Object.entries(set)) {
+    if ((e.now ?? '') === text(row[f])) continue
+    const goes = PLACE.includes(f) ? place && (!!set.lookupId || wins(f)) : wins(f)
+    if (!goes || sigOf(text(row[f])) !== e.was) aside = true
+    if (!goes) continue
+    put(next, f, e)
+    at[f] = e.at
+  }
+  const json = JSON.stringify(next)
+  return { ...(json !== rec.json ? { put: { ...rec, json, times: at } } : {}), ...(aside ? { aside: true as const } : {}) }
+}

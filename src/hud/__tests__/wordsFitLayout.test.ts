@@ -37,8 +37,8 @@ const STEP = (explain: string): string => '<div class="demo tutorial"><div class
   + '<p class="demo__caption"><span id="first">Hold SURVEY (G) for 5 seconds to reveal the ground.</span> Everyone who comes here sees the same ground.</p>' + explain + '</div><div class="demo__wait"><span>Hold SURVEY (G) until the bar fills.</span></div>'
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
   + '<div class="terrain-tools"><div class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act">SURVEY</button></div></div>'
-/** A card of the tour as hud/DemoCoach.tsx draws it: in VIEW with NUDGE's pad open or shut, or, `pad` null, in a look somewhere else, which has neither. */
-const TOUR = (o: { title: string; words: string; hint?: string; panel?: boolean; pad: boolean | null }): string => (o.pad === null ? '' : `<div class="terraindock terraindock--view"></div><div class="touchpad touchpad--mode-view touchpad--nudge${o.pad ? ' is-open' : ''}"><button style="grid-area:up"></button></div>`)
+/** A card of the tour as hud/DemoCoach.tsx draws it: in VIEW with NUDGE's pad open or shut, or, `pad` null, in a look somewhere else, which has the zoom keys alone. */
+const TOUR = (o: { title: string; words: string; hint?: string; panel?: boolean; pad: boolean | null }): string => (o.pad === null ? '<div class="touchpad touchpad--mode-hop touchpad--scale"><button style="grid-area:hub"></button></div>' : `<div class="terraindock terraindock--view"></div><div class="touchpad touchpad--mode-view touchpad--nudge${o.pad ? ' is-open' : ''}"><button style="grid-area:up"></button></div>`)
   + '<div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Distance costs work</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
   + `<div class="demo__bar-track"><div class="demo__bar-fill" style="width:3%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">${o.title}</h2><span class="demo__progress">10/10 · 4/4</span></div>`
   + `<p class="demo__caption">${o.words}</p>${o.panel ? '<div class="demo__panel" style="height:120px"></div>' : ''}</div>${o.hint ? `<div class="demo__wait"><span>${o.hint}</span></div>` : ''}<div class="demo__foot"><button class="demo__btn">&lt; BACK</button><button class="demo__btn">SPEAK</button><button class="demo__btn demo__btn--next">NEXT &gt;</button></div></div>`
@@ -154,13 +154,15 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
           const q = (sel: string) => document.querySelector(sel)!
           const body = q('.demo__body'), line = document.createRange(), text = q('.demo__caption').firstChild!
           line.setStart(text, 0); line.setEnd(text, 12)
-          const seen = { all: r(q('.demo')), body: r(body), title: r(q('.demo__title')), first: line.getBoundingClientRect().bottom, words: r(q('.demo__caption')), tag: r(q('.demo__tag')), icon: r(q('.demo__icon')), close: r(q('.modal-close')), foot: r(q('.demo__foot')), pad: document.querySelector('.touchpad') ? r(q('.touchpad')) : null, hidden: body.scrollHeight - body.clientHeight }
+          const seen = { all: r(q('.demo')), body: r(body), title: r(q('.demo__title')), first: line.getBoundingClientRect().bottom, words: r(q('.demo__caption')), tag: r(q('.demo__tag')), icon: r(q('.demo__icon')), close: r(q('.modal-close')), foot: r(q('.demo__foot')), pad: r(q('.touchpad')), hidden: body.scrollHeight - body.clientHeight }
           body.scrollTop = body.scrollHeight
           return { ...seen, end: r(body.lastElementChild!).b }
         }, false)
         const says = (ok: boolean, what: string): void => { if (!ok) wrong.push(`${step.id}${pad ? ', NUDGE open' : pad === null ? ', a look' : ''}: ${what} ${JSON.stringify(at)}`) }
         places.add([at.all.l, at.all.t, at.all.r].map(Math.round).join())
-        if (pad) says(at.all.l >= at.pad!.r, 'clear of the pad')
+        if (pad) says(at.all.l >= at.pad.r, 'clear of the pad')
+        // The compass stands 12px under the box and is 52px tall (.compassdock).
+        if (pad === null) says(at.all.b + 64 <= at.pad.t && at.pad.b <= h, 'the zoom keys under the compass')
         if (i === 0) says(at.hidden <= 0 && at.words.b <= at.body.b + 0.5, 'every word of the first card in sight')
         says(at.title.t >= at.body.t - 0.5 && at.title.l >= at.tag.r && at.title.r <= at.icon.l, 'the title between the tag and the buttons')
         says(at.first <= at.body.b + 0.5, 'its first line in sight')

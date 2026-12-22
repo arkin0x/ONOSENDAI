@@ -169,7 +169,7 @@ async function tour(name) {
   const look = () => page.evaluate(() => {
     const r = (sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null }
     const b = document.querySelector('.demo.tour .demo__body')
-    return { box: r('.demo.tour'), pad: r('.touchpad--nudge.is-open'), title: r('.demo.tour .demo__title'), hidden: b.scrollHeight - b.clientHeight, sees: b.clientHeight, mode: document.querySelector('.terraindock--view') ? 'view' : document.querySelector('.terrainview') ? 'main' : 'look' }
+    return { box: r('.demo.tour'), pad: r('.touchpad--nudge.is-open'), keys: r('.touchpad--scale'), compass: r('.compassdock'), title: r('.demo.tour .demo__title'), hidden: b.scrollHeight - b.clientHeight, sees: b.clientHeight, mode: document.querySelector('.terraindock--view') ? 'view' : document.querySelector('.terrainview') ? 'main' : 'look' }
   })
   for (const [w, t] of [[844, 390], [740, 360], [667, 331], [640, 310], [568, 320]]) {
     await page.setViewportSize({ width: w, height: t })
@@ -183,7 +183,8 @@ async function tour(name) {
         const now = await look()
         if (now.mode !== 'view' || id === 'chat') {
           if (now.mode !== 'main') places.add(`${now.box[0]},${now.box[1]},${now.box[2]}`)
-          check(now.box[3] <= t / 2, `${w}x${t} ${id}, ${now.mode}: ${JSON.stringify(now)}`)
+          const clear = now.mode !== 'look' || !now.keys || (now.box[3] <= now.keys[1] && (!now.compass || now.compass[3] <= now.keys[1]))
+          check(now.box[3] <= t / 2 && clear, `${w}x${t} ${id}, ${now.mode}: ${JSON.stringify(now)}`)
           await shot(`tour-${w}x${t}-${id}-${now.mode}`)
           break
         }

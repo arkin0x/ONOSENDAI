@@ -14710,6 +14710,11 @@ html.tv-broadcast body { overflow: hidden; }
   .demo.tour .demo__titlerow { flex: none; position: sticky; top: 0; z-index: 1; background: rgb(6, 14, 22); min-height: 26px; align-items: center; padding: 0 72px 0 44px; }
   .demo.tour .demo__progress { padding-top: 0; }
 }
+/* In a look somewhere else the compass steps down under that box, to where the zoom keys stand: nothing is under them
+   there, so the keys go down to the bottom, clear of both. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .app:has(.demo.tour):not(:has(.terraindock--view, .terrainview, .touchops)) .touchpad--scale { bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+}
 @media (orientation: landscape) and (max-height: 520px) and (max-width: 800px) { .demo.tour .demo__progress { display: none; } }
 @media (orientation: landscape) and (max-height: 380px) { .demo.tour .demo__caption { font-size: 12px; } }
 @media (orientation: landscape) and (max-height: 350px) {

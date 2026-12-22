@@ -63,14 +63,15 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
     ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
     return [went, pad.currentPadMode()]
   })
-  const ready = async () => { for (let i = 0; i < 90; i++) { if (await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept === 'ready' && s.world.slots.length > 0 && s.world.slots.every((x) => x.blocks) })) return; await page.waitForTimeout(1000); if (i % 4 === 3 && !await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)) { const w = await enter(); if (i % 12 === 3) console.log(kind, 'entering again', JSON.stringify(w)) } } await page.screenshot({ path: `${OUT}/not-ready.png` }).catch(() => {}); throw new Error(`${kind} not ready`) }
+  const ready = async (n = 0) => { for (let i = 0; i < 60; i++) { if (await page.evaluate(async (n) => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept === 'ready' && s.world.slots.length > 0 && (!n || s.world.slots.filter((x) => x.blocks && x.own).length >= n) }, n)) return; await page.waitForTimeout(1000); if (i % 4 === 3 && !await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)) { const w = await enter(); if (i % 12 === 3) console.log(kind, 'entering again', JSON.stringify(w)) } } await page.screenshot({ path: `${OUT}/not-ready.png` }).catch(() => {}); console.log(kind, 'state', JSON.stringify(await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return s && { kept: s.kept, slots: s.world.slots.length, blocks: s.world.slots.filter((x) => x.blocks).length, own: s.world.slots.filter((x) => x.own).length, building: s.building.size } }))); throw new Error(`${kind} not ready`) }
   await enter(); await ready()
   /** Your own blocks in storage, `what` a build or a floor, and TERRAIN opened again on them. */
   const seed = async (what) => {
-    await page.evaluate(async (what) => {
+    const n = await page.evaluate(async (what) => {
       const t = await import('/src/store/useTerrain.ts'), db0 = await import('/src/lib/terrain/terrainDb.ts'), { encodeLayer } = await import('/src/lib/terrain/layer.ts')
       const s = t.terrainSession, [hx, hy, hz] = t.offsetOf(s, t.headNow()), own = new Map()
-      for (const slot of s.world.slots) if (slot.generated) own.set(slot.key, { b: new Uint8Array(32768), g: slot.generated.slice(), r: slot.revision ?? 2 })
+      const { generate } = await import('/src/lib/terrain/generate.ts')
+      for (const slot of s.world.slots) if (slot.base) { const r = slot.generated ? slot.revision ?? 2 : 5; own.set(slot.key, { b: new Uint8Array(32768), g: slot.generated?.slice() ?? generate(slot.base, null, r).blocks, r }) }
       const set = (x, y, z, id) => { const at = s.world.locate(x, y, z), o = at.slot && own.get(at.slot.key); if (o) o.b[at.cell] = id }
       if (what === 'build') for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) set(hx - 8 + x, hy - 3 + y, hz + 9 + z, [1, 9, 3, 5][(x + 2 * y + 3 * z) % 4])
       else for (let x = -30; x <= 30; x++) for (let y = -14; y <= -6; y++) for (let z = -30; z <= 30; z++) set(hx + x, hy + y, hz + z, [1, 9, 3, 5][(x + 2 * y + 3 * z + 900) % 4])
@@ -87,8 +88,10 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
       for (const [key, o] of own) tx.objectStore('layers').put({ rowKey: `${owner}|${key}`, owner, chunk: key, layer: encodeLayer(o.g, o.b, 0, o.r), t: Date.now() })
       await new Promise((r) => { tx.oncomplete = r })
       db.close()
+      return own.size
     }, what)
-    await enter(); await ready(); await page.waitForTimeout(6000)
+    console.log(kind, what, 'seeded chunks', n)
+    await enter(); await ready(Math.min(n, 27)); await page.waitForTimeout(6000)
   }
   const cdp = await ctx.newCDPSession(page)
   await cdp.send('Performance.enable')

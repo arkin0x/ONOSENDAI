@@ -142,6 +142,11 @@ export function walkLookSphereBy(dx: number, dy: number, ballPx: number): void {
   add(spherePending, dx * k, dy * k)
 }
 
+/** Turn WALK's view by `rad`, positive to the right: the stick steering behind you (store/followView.ts steerNow). */
+export function walkSteerBy(rad: number): void {
+  add(spherePending, rad, 0)
+}
+
 /** This frame's share of LOOK's drags, in radians. */
 export function takeWalkLookRad(dt: number): [number, number] {
   return take(spherePending, dt)

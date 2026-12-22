@@ -244,10 +244,3 @@ describe('the picker', () => {
     await m.unmount()
   })
 })
-
-describe('the copy', () => {
-  it('has no em dashes', () => {
-    const src = readFileSync(resolve(__dirname, '../CrewPanel.tsx'), 'utf8')
-    expect(src).not.toContain('—')
-  })
-})

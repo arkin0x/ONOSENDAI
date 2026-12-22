@@ -64,6 +64,7 @@ vi.mock('../padMode', async (importOriginal) => {
   }
 })
 
+import { following } from '../followView'
 import { useCyberspace, VIEW_FOCUS_LABEL } from '../useCyberspace'
 import { useTerrain } from '../useTerrain'
 import { useShards } from '../useShards'
@@ -74,7 +75,7 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { oldPadHeld, RETRY_MS, strandedInHop, strandedInWalk, useOldPadHeld, watchMainOrView } from '../mainOrView'
 import { setMenuOpen, toggleMenuOpen, useMenuOpen } from '../../hooks/useMenuOpen'
-import { pressView, useViewToggle } from '../viewToggle'
+import { openFreeView, pressView, useViewToggle } from '../viewToggle'
 import { useViewBag } from '../../terrain/TerrainDock'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useWalk } from '../useWalk'
@@ -416,7 +417,7 @@ describe('?mode=view on arrival wins over the watcher', () => {
     await flush()
     expect(currentPadMode()).toBe('terrain')
     expect(applyArrivalMode('view')).toBe(true)
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
   })
 })
 
@@ -470,7 +471,7 @@ describe('past the tour the old pad never shows: a load, the menu opened and clo
     h = harness()
     await flush()
     await look('loaded')
-    expect(pressView()).toBe('view')
+    expect(openFreeView()).toBe('view')
     await look('VIEW')
     setMenuOpen(true)
     await look('menu opened in VIEW')

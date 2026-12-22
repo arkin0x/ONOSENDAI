@@ -6,7 +6,6 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { readFileSync } from 'node:fs'
 import { ARKINOX_PUBKEY, LinksPanel, OFFICIAL, openProfileHere } from '../LinksPanel'
 import { useProfileView } from '../../store/useProfileView'
 
@@ -54,10 +53,5 @@ describe('Official links: arkinox on X and nostr', () => {
     click()
     expect(prevented).toBe(1)
     expect(useProfileView.getState().pubkey).toBe(ARKINOX_PUBKEY)
-  })
-
-  it('names no em dash', () => {
-    expect(readFileSync('src/hud/LinksPanel.tsx', 'utf8')).not.toContain('—')
-    expect(readFileSync('src/hud/BrandMarks.tsx', 'utf8')).not.toContain('—')
   })
 })

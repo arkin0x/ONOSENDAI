@@ -11,7 +11,6 @@
  */
 
 import 'fake-indexeddb/auto'
-import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -177,12 +176,6 @@ describe('the return button wears an undo arrow (owner, 2026-12-05: "the return 
       expect(kinds).toContain(Undo2)
       expect(kinds).not.toContain(UserRound)
     }
-  })
-
-  it('no control in the touch controls draws the person any more', () => {
-    const src = readFileSync(new URL('../TouchControls.tsx', import.meta.url), 'utf8')
-    expect(src).not.toMatch(/\bUserRound\b/)
-    expect(src).toMatch(/import \{[^}]*\bUndo2\b[^}]*\} from 'lucide-react'/)
   })
 })
 

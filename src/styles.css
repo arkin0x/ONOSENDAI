@@ -13956,6 +13956,8 @@ a.feed__act { text-decoration: none; }
 .demo__btn--next { color: var(--bg); background: var(--accent); }
 /* What the step asks for (OPEN STRAYLIGHT CAFE) says the most: more of the row, and two lines inside its height. */
 .demo__btn.tutorial__action { flex-grow: 1.6; line-height: 1.15; }
+/* On the narrowest phones its words took a third line, out of the button. */
+@media (max-width: 340px) { .demo__btn.tutorial__action { padding: 0 4px; letter-spacing: 0.07em; } }
 .demo__btn--next.is-skip { color: var(--accent); background: rgba(0, 229, 255, 0.06); }
 .demo__btn--live { flex: 0 0 auto; color: var(--bg); background: var(--ok); border-color: var(--ok); padding: 0 14px; }
 .demo__btn--read { color: var(--accent); background: rgba(0, 229, 255, 0.06); border-color: rgba(0, 229, 255, 0.5); }
@@ -14658,11 +14660,12 @@ html.tv-broadcast body { overflow: hidden; }
    stand closer, and the words have what that frees: the title and two lines on a screen 310px tall. Never on the cross:
    the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
    Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
-   and from 740px wide it leaves MOVE's ring clear as well. */
+   and from 740px wide it leaves MOVE's ring clear as well. It starts right of the LIVE chip (44px, the stack's one chip
+   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE. */
 @media (orientation: landscape) and (max-height: 520px) {
   .demo.tutorial {
     --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
-    --coach-w: min(460px, calc(100vw - var(--coach-r) - 8px), max(400px, calc(100vw - var(--coach-r) - 124px)));
+    --coach-w: min(460px, calc(100vw - var(--coach-r) - var(--instruments-x) - 48px), max(400px, calc(100vw - var(--coach-r) - 124px)));
     left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
     transform: none;
     width: var(--coach-w);
@@ -14682,6 +14685,11 @@ html.tv-broadcast body { overflow: hidden; }
   .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
   .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
   .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+}
+/* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
+  .demo.tutorial:not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo.tutorial > .demo__body { gap: 2px; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
@@ -19942,31 +19950,46 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 1px solid rgba(255, 207, 74, 0.55);
   cursor: pointer;
 }
-/* The block nearest the chunk, under WHERE IT IS: a finger's height, the words where the facts start. */
+/* WHERE IT IS: the map, and beside it the nearest block and where the chunk is. */
+.saved-where { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
+/* Beside the map, as tall as it: the block's line at the top (owner, 2026-12-22), its place kept while there is none,
+   and where the chunk is in the middle, or right under the block's line where its words run long. */
+.saved-where__side { align-self: stretch; display: flex; flex-direction: column; min-width: 0; container: savedside / inline-size; }
+.saved-where__side::after { content: ""; flex: 1 1 0; }
+.saved-where__near { flex: 1 1 0; min-height: 20px; }
+/* One line, never cut: 13px, a little less only where 18 letters would not fit. A finger has more room than the words show. */
 .saved-near {
-  display: inline-flex;
+  position: relative;
+  display: flex;
   align-items: center;
   gap: 7px;
-  min-height: 36px;
-  margin: 0 0 4px;
-  padding: 0 8px 0 0;
+  height: 18px;
+  margin: 0;
+  padding: 0;
   border: 0;
   background: none;
   color: #fff;
   font: inherit;
   font-size: 13px;
+  font-size: min(13px, 100cqi / 11);
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   text-align: left;
   cursor: pointer;
 }
+.saved-near::before { content: ""; position: absolute; inset: -11px -12px -11px -10px; }
 .saved-near > svg { flex: none; color: var(--sv-gold); }
-.saved-near__words { text-decoration: underline; text-decoration-color: rgba(255, 207, 74, 0.55); text-underline-offset: 4px; }
+/* Tight: the bolt goes, the words stay (a block of seven figures needs a little more). */
+@container savedside (max-width: 155px) { .saved-near > svg { display: none; } }
+@container savedside (max-width: 163px) { .saved-near--long > svg { display: none; } }
+.saved-near__words { text-decoration: underline; text-decoration-color: rgba(255, 207, 74, 0.55); text-underline-offset: 3px; }
 .saved-near:disabled { cursor: default; color: var(--sv-dim); }
 .saved-near:disabled .saved-near__words { text-decoration: none; }
 .saved-near:focus-visible { outline: 1px solid var(--sv-gold); outline-offset: 2px; }
-.saved-where { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
 .saved-where__facts { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.saved-where__big { font-size: 20px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+/* On one line: a little smaller only where its letters (--n) would not fit beside the map. */
+.saved-where__big { font-size: 20px; font-size: min(20px, 100cqi / (var(--n, 12) * 0.605)); white-space: nowrap; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
 .saved-where__line { font-size: 11.5px; color: var(--sv-ink); }
 .saved-where__line--num { font-variant-numeric: tabular-nums; color: var(--sv-amber); }
 .saved-where__way { display: inline-flex; align-items: center; gap: 6px; }
@@ -21397,6 +21420,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 :is(.terraindock__btn--go, .touchops__commit.is-view.is-on) .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
+/* VIEW behind you (store/followView.ts; owner, 2026-12-21): MAIN's row stays, and its mode button is VIEW's, lit in
+   VIEW's yellow as the lit VIEW is (.touchops__commit.is-view.is-on), GO's place and size. */
+.terraindock__btn--viewing { --fill: var(--warn, #ffb020); --border-c: var(--warn, #ffb020); color: #05070d; font-weight: 700; }
+.terraindock__btn--viewing .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* The tools are first person's: they, the hint over them and the thing in hand step aside, their places kept. */
+.terrainview.is-behind :is(.terrain-tools, .terrain-hint, .terrain-smash-preview) { visibility: hidden; pointer-events: none; }
+.terrainview.is-behind .terrain-tools * { visibility: hidden !important; pointer-events: none !important; }
+body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
 .terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }

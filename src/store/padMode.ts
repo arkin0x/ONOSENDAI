@@ -197,8 +197,8 @@ export function commitSettling(now: number = Date.now()): boolean {
   return now - hopAt < HOP_COMMIT_SETTLE_MS
 }
 
-/** Out of `from` to HOP at your head. False when it could not (a deploy lined up in BUILD). */
-function toHop(from: PadMode): boolean {
+/** Out of `from` to HOP at your head. False when it could not (a deploy lined up in BUILD). `keepZoom`: TERRAIN leaves the zoom at its 2^0. */
+function toHop(from: PadMode, keepZoom = false): boolean {
   // Mid-ride, out of WALK or TERRAIN (which walks under WALK) is a STOP first (rideOff).
   if ((from === 'walk' || from === 'terrain') && !rideOff()) return false
   if (from !== 'hop') hopAt = Date.now()
@@ -215,7 +215,7 @@ function toHop(from: PadMode): boolean {
     case 'scan': scanToHop(); return !useScan.getState().active
     case 'view': viewToHop(); return !useCyberspace.getState().viewing()
     case 'terrain':
-      void useTerrain.getState().exit()
+      void useTerrain.getState().exit(keepZoom ? { keepZoom } : undefined)
       return !useTerrain.getState().active && !useCyberspace.getState().walking
   }
 }
@@ -239,16 +239,18 @@ function fromHop(to: PadMode): void {
  * SCAN share their view; BUILD to VIEW at its cursor). Anything else leaves
  * the mode for HOP at your head and enters `to` from there. Nothing while a
  * deploy is lined up in BUILD (buildHeld). WALK is entered the pad's way
- * (enterWalk), so it remembers where it came from.
+ * (enterWalk), so it remembers where it came from. `keepZoom`: out of
+ * TERRAIN at the zoom on screen, not the one from before it (VIEW letting go
+ * of you, store/viewToggle.ts openFreeView: the picture must not jump).
  */
-export function switchMode(to: PadMode, opts?: { noFall?: boolean }): void {
+export function switchMode(to: PadMode, opts?: { noFall?: boolean; keepZoom?: boolean }): void {
   const from = currentPadMode()
   if (from === to) return
   if (from === 'build' && buildHeld()) return
   if (to === 'walk') { enterWalk(opts); return }
   if (to === 'terrain') { enterTerrainMode(opts); return }
   if (from === 'walk' || from === 'terrain') {
-    if (!toHop(from)) return
+    if (!toHop(from, opts?.keepZoom)) return
     fromHop(to)
     return
   }
@@ -529,6 +531,12 @@ export function leaveWalk(): void {
   else if (back !== 'hop') fromHop(back)
 }
 
+/** RECALL's way back behind you, handed in by store/viewToggle.ts (which loads this module): whether it took you there. */
+let recallBehind: () => boolean = () => false
+export function setRecallBehind(f: () => boolean): void {
+  recallBehind = f
+}
+
 /**
  * RECALL in VIEW (arkinox, 2026-11-12): the cursor, and the view with it,
  * home to your avatar, still in VIEW and at the zoom you are at; from a far
@@ -538,9 +546,14 @@ export function leaveWalk(): void {
  * first, so it cannot carry the cursor off again. What the view was a look
  * at goes as the old RECALL's RETURN let it go: the pin, and the Nearby
  * list, door card or Secrets list a later RETURN would have reopened.
+ *
+ * Past the tour, home is behind you (owner, 2026-12-21: "VIEW should open
+ * behind you always"; setRecallBehind), at the controls again. SCAN, a
+ * placing session and region mode keep the RECALL they had.
  */
 export function viewToAvatar(): void {
   if (!useCyberspace.getState().viewing()) return
+  if (recallBehind()) return
   // Instant: the next frame cuts the camera home, no glide from where the cursor was (lib/cameraSnap.ts; owner, item 20).
   askCameraSnap()
   landFly(true)
@@ -599,7 +612,8 @@ function openTerrain(from: PadMode, opts?: { noFall?: boolean }): void {
  * ring ends it (BUILD to HOP, VIEW and SCAN let their view go), and is kept
  * as the way back. Refused in a short toast where there is no head of yours
  * to walk from (spectating, in history, in transit) or while something is
- * lined up to place.
+ * lined up to place. `noFall`: in the air under GRAVITY you hang there until
+ * the first press, so opening it moves nobody (useWalk `enter`).
  */
 export function enterTerrainMode(opts?: { noFall?: boolean }): boolean {
   const from = currentPadMode()

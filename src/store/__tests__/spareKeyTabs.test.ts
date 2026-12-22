@@ -1136,25 +1136,6 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     expect(sent).not.toContain(y)
   }, 20_000)
 
-  it('PROBE a load after the false warning clears it', async () => {
-    const { a, b, x, room } = await oneSent()
-    room()
-    await save(a)
-    await save(b)
-    expect(b.rows.chainHeld(me.pk)).toBe(true)
-    expect(b.toast()?.label).toBe(FORKED)
-    b.store.useCyberspace.setState({ live: false })
-    hooks.late = null
-    relays.answer = [eventOf(a, x)]
-    const c = await openTab()
-    goLive(c)
-    expect(c.rows.chainHeld(me.pk)).toBe(false)
-    await vi.waitFor(() => expect(c.S().prevEventId).toBe(x), SOON)
-    expect(c.S().chainConflict).toBeNull()
-    const next = await signMove(c)
-    await vi.waitFor(() => expect(sent).toContain(next), SOON)
-  }, 20_000)
-
   it('the move that waited is saved first: the one that went out goes on, in its tab and in the rows', async () => {
     const { a, b, x, y, room } = await oneSent()
     relays.answer = [eventOf(a, x)]

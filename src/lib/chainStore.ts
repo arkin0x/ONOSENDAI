@@ -39,7 +39,7 @@ import { eventBytes } from './slimEvent'
 import { rulesHeld, type NostrEvent } from './events'
 import { laneNow, laneSince } from './walkLaneStats'
 import { grownFrom } from './unsent'
-import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
+import { answered, asideLanded, asideOf, choiceMade, clearNotes, confirmMoves, clearSafe, clearWritten, handedHere, handedRival, heardFromRelays, isAside, keepSpare, moveStates, noteHanded, readSpare, setAsideInSpare } from './spareKey'
 
 /** The patience of a read: the same 3 s the old store's reads have (lib/chainDb.ts). */
 let readPatienceMs = 3_000
@@ -911,9 +911,14 @@ export function unvouchedAction(pubkey: string, id: string): boolean {
   return unvouched.get(pubkey)?.has(id) === true
 }
 
-/** Whether this action was let go before it landed: it may be on the relays though no commit has it. */
+/** Whether this tab's last save was refused, a full disk mostly: what it sent since is in no rows, and another tab's move may be there in its place. */
+export function saveRefused(pubkey: string): boolean {
+  return tracks.get(pubkey)?.refusedSaid === true
+}
+
+/** Whether this action was let go before it landed and handed to a relay: it may be on the relays though no commit has it. */
 export function wentOut(pubkey: string, id: string): boolean {
-  return tracks.get(pubkey)?.blind.has(id) === true
+  return handedHere(id) && tracks.get(pubkey)?.blind.has(id) === true
 }
 
 /** What the store does when a write was refused: once per identity per page, until one lands. */
@@ -980,7 +985,7 @@ function loseCommit(pubkey: string, t: Track, w: ChainWant): void {
   const lostNow = [...w.events, ...behind.events].filter((e) => !t.committedIds.has(e.id))
   for (const e of lostNow) t.lost.add(e.id)
   t.takingBack = true
-  const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || t.blind.has(e.id)).map((e) => e.id))]
+  const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || wentOut(pubkey, e.id)).map((e) => e.id))]
   settleLanders(t, (id) => (t.committedIds.has(id) ? true : false))
   lostHandler?.(pubkey, out)
 }

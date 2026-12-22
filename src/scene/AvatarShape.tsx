@@ -63,7 +63,8 @@ interface Props {
   fades?: boolean
 }
 
-export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim = 1, fades = false }: Props): JSX.Element | null {
+export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, firstPerson = false, outline = false, keepShape = false, dim: asked = 1, fades = false }: Props): JSX.Element | null {
+  const dim = fades ? asked * FADING_DIM : asked
   const worn = useAvatarShard(pubkey)
   // SET EYE's TRY WALK: your own avatar drawn as the workshop shard you look from, on this device only (store/tryEye.ts).
   const tried = useTryEye((t) => (t.pubkey === pubkey ? t.shard : null))
@@ -77,7 +78,7 @@ export function AvatarShape({ pubkey, color, renderOrder = 0, depthTest = true, 
       <group scale={[k, k, k]}>
         {/* An avatar is opaque whatever its shard says (DECK-0003 §3.3); only the build dim sees through it. */}
         {/* An avatar ignores `anim` (DECK-0003 §1.14, §3.3). */}
-        <ShardMesh shard={shard} world cull={firstPerson} still ignoreOpacity dim={fades ? dim * FADING_DIM : dim} />
+        <ShardMesh shard={shard} world cull={firstPerson} still ignoreOpacity dim={dim} />
       </group>
     )
   }

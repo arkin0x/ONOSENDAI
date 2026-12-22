@@ -43,6 +43,7 @@ import { chestInnerTemplate, chestItemOf, keyInnerTemplate, messageInnerTemplate
 import { heldFromEntry, heldFromPasted, placeOf } from '../../lib/inventory'
 import { openChestHere } from '../../hud/ItemRows'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { openedByHand, openedKey, resetOpenedChests, useOpenedChests } from '../useOpenedChests'
 import { useShards } from '../useShards'
@@ -93,6 +94,7 @@ function reload(): void {
 }
 
 beforeEach(() => {
+  standAt(at)
   localStorage.removeItem('onosendai:chests-opened')
   resetOpenedChests()
   useShards.setState({ mine: [], discovered: {}, deleted: {} })

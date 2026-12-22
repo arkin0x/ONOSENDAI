@@ -13,7 +13,7 @@ import { DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedBufferAt
 import { CRISP_LINE_BLEND } from './shardFaces'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { keepOutOfViews } from './portalRegistry'
-import { WellCurrent as Current } from '../lib/gravityWell/wellCurrent'
+import { MOVING, WellCurrent as Current } from '../lib/gravityWell/wellCurrent'
 import { vec3 } from '../lib/gravityWell/wellField'
 import { reducedMotionNow } from '../lib/reducedMotion'
 import type { Position, ViewAxes } from '../lib/space'
@@ -103,7 +103,10 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     // The walker's own step said how hard each well pulled it (wellField.ts pulls); standing on a core it has arrived.
     let pull = 0
     if (wellHold.active && !wellWalker.onCore && !reducedMotionNow()) for (let i = 0; i < wellField.n; i++) pull += wellField.pulls[i]
-    if (pull === 0 && current.show === 0) { if (m.visible) m.visible = false; return }
+    const v = wellWalker.v
+    const speed = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    // Nothing shows and nothing is to come (not pulled, or standing still): not a sum is done.
+    if (current.show === 0 && (pull === 0 || speed <= MOVING)) { if (m.visible) m.visible = false; return }
     const t0 = performance.now()
     const cs = useCyberspace.getState()
     // Everything from the gibson you are in, as the walk and the compass measure it.
@@ -127,8 +130,6 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     const cam = state.camera as PerspectiveCamera
     const tall = Math.tan(((cam.fov ?? 60) * Math.PI) / 360)
     current.half = Math.atan((tall * state.size.width) / state.size.height)
-    const v = wellWalker.v
-    const speed = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     const on = current.step(wellField, cs.plane, kit.at, pull, speed, Math.min(0.05, delta))
     kit.geometry.instanceCount = current.live
     if (m.visible !== on) m.visible = on

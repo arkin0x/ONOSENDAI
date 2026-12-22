@@ -20955,11 +20955,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* A well pulling you (AuroraChip.tsx; owner, 2026-12-20): a red triangle in the chip's corner and beside each well that
    does, rising and falling slowly. In the corner and in a place of its own, so nothing moves as it comes and goes. */
-.pullmark { color: #fff; fill: #e8202c; filter: drop-shadow(0 0 4px rgba(255, 45, 45, 0.9)); animation: pullmark 2.2s ease-in-out infinite; }
-@keyframes pullmark {
-  0%, 100% { opacity: 0.6; filter: drop-shadow(0 0 1px rgba(255, 45, 45, 0.5)); }
-  50% { opacity: 1; filter: drop-shadow(0 0 7px rgba(255, 45, 45, 1)); }
-}
+.pullmark { color: #fff; fill: #e8202c; filter: drop-shadow(0 0 5px rgba(255, 45, 45, 0.9)); animation: pullmark 2.2s ease-in-out infinite; }
+/* Its opacity alone, glow and all: the browser fades it without painting it again. */
+@keyframes pullmark { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
 .statchip--aurora { position: relative; }
 .statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }

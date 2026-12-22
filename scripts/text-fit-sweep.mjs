@@ -268,7 +268,7 @@ for (const size of SIZES) {
     await state('view', async () => { const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); c.cancel?.(); c.viewHere() })
     await page.keyboard.press('d')
     await state('view-moved', null)
-    // The tutorial's box over VIEW: with the cursor moved (HOP HERE), then with NUDGE's pad open.
+    // The tutorial's box over VIEW, then with NUDGE's pad open too.
     const box = async (on) => { const t = (await import('/src/store/useTutorial.ts')).useTutorial; t.setState({ active: on, index: t.getState().script.steps.findIndex((s) => s.id === 'survey'), minimized: false, explaining: on, done: false }) }
     for (const pad of ['', '-nudge']) await state(`view-tutorial${pad}`, box, { arg: true, after: pad ? null : async () => { document.querySelector('.nudgebtn:not(.is-on)')?.click() } })
     await page.evaluate(box, false).catch(() => {})

@@ -8,7 +8,7 @@
  * | Part | Look |
  * |---|---|
  * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
- * | inside the core | you inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl drawn on the core's inside, darkest at the screen's edges and thin at its centre, so you still see yourself; faded in and out over the last few hundredths of the radius either side of the surface. One draw, under the HUD (a page layer over the scene) |
+ * | inside the core | the camera inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl drawn on the core's inside, darkest at the screen's edges and thin at its centre, so you still see yourself; faded in and out over the last few hundredths of the radius either side of the surface. One draw, under the HUD (a page layer over the scene) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
  *
  * Both come in as the camera comes within about twice the well's radius, fade with the well's own 2 s ramp

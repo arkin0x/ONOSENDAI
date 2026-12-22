@@ -65,7 +65,7 @@ void main() {
   vec3 v = normalize(-vP), n = normalize(vN);
   if (vKind > 2.5) {
     // The slot: an ember with nobody aboard, bright with the throttle, white on the afterburner.
-    float lit = mix(0.12, 0.45 + 0.75 * uPower, uOn) + 0.7 * uBurn + 0.6 * uFlash;
+    float lit = min(1.35, mix(0.12, 0.45 + 0.6 * uPower, uOn) + 0.35 * uBurn) + 0.5 * uFlash;
     lit *= 1.0 + 0.06 * sin(uTime * 37.0 + vSide * 2.0);
     gl_FragColor = vec4(mix(vC, vec3(1.0, 0.85, 0.65), uBurn * 0.7) * lit * 1.3, 1.0);
     return;
@@ -80,7 +80,7 @@ void main() {
   float flick = 0.86 + 0.14 * sin(uTime * 53.0 + vSide * 1.9) * sin(uTime * 17.3);
   // On the afterburner, bright beads stand in the jet.
   float beads = 1.0 + uBurn * 0.9 * pow(0.5 + 0.5 * sin(vT * 30.0 - uTime * 9.0), 4.0) * (1.0 - vT);
-  float gain = vKind > 1.5 ? uBurn * 1.5 : mix(0.0, 0.55 + 0.65 * uPower, uOn) + uBurn * (vKind > 0.5 ? 0.9 : 0.8);
+  float gain = vKind > 1.5 ? uBurn * 1.1 : mix(0.0, 0.55 + 0.55 * uPower, uOn) + uBurn * (vKind > 0.5 ? 0.5 : 0.35);
   gain *= (0.72 + 0.28 * lanes) * flick * beads * (1.0 + 1.2 * uFlash);
   gl_FragColor = vec4(hot * fade * body * gain, 1.0);
 }`

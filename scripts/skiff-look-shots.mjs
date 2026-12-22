@@ -37,7 +37,8 @@ for (const [name, size, query] of JOBS) {
   const page = await ctx.newPage()
   page.setDefaultTimeout(120_000); page.setDefaultNavigationTimeout(120_000)
   page.on('pageerror', (e) => { bad++; console.log(`[${name}] page error: ${e.message}`) })
-  page.on('console', (m) => { if (m.type() === 'error' || (m.type() === 'warning' && /shader|WebGL|GLSL|program/i.test(m.text()))) { if (!/ReadPixels|favicon/.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 900)}`) } } })
+  const said = new Set()
+  page.on('console', (m) => { if (m.type() === 'error' || (m.type() === 'warning' && /shader|WebGL|GLSL|program/i.test(m.text()))) { const t = m.text(); if (!/ReadPixels|favicon/.test(t) && !said.has(t)) { said.add(t); bad++; console.log(`[${name}] console: ${t.slice(0, 1500)}`) } } })
   try {
     await page.goto(`${BASE}__skiff-look?${query}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 150_000 })

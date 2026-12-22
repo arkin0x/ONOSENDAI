@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { skiffParts, SKIFF_EYE, SKIFF_REACH } from '../model'
 import { bakeSkyFaces, cubeDirection, skyAt, SKY_BYTES, SKY_LEVELS } from '../sky'
 import { fireLength, FIRE_LENGTH } from '../fire'
-import { headingOf, hudKey, hudLayout, panelBox, speedText, type HudValues } from '../hud'
+import { headingOf, hudKey, hudLayout, ladderAt, panelBox, speedText, type HudValues } from '../hud'
 import { qualityFor } from '../quality'
 import { nearestTarget } from '../skiffCockpit'
 import { skiffToyGeometry } from '../skiffItem'
@@ -137,6 +137,16 @@ describe('the head-up display', () => {
       expect(panelBox(l.ladder, aspect).right).toBeLessThan(0.42)
       expect(panelBox(l.speed, aspect).left).toBeGreaterThan(0.58)
     }
+  })
+  it('stands the rungs apart: the steps over the lower seven tenths, the afterburner above', () => {
+    expect(ladderAt(0, 32, 64)).toBe(0)
+    expect(ladderAt(16, 32, 64)).toBeCloseTo(0.35, 6)
+    expect(ladderAt(32, 32, 64)).toBeCloseTo(0.7, 6)
+    expect(ladderAt(48, 32, 64)).toBeCloseTo(0.85, 6)
+    expect(ladderAt(64, 32, 64)).toBe(1)
+    expect(ladderAt(900, 32, 64)).toBe(1)
+    expect(ladderAt(10, 0, 20)).toBeCloseTo(0.5, 6)
+    expect(ladderAt(-5, 32, 64)).toBe(0)
   })
   it('draws again only when something it shows has changed', () => {
     const v: HudValues = { seated: true, speed: 24, top: 64, steps: [16, 24, 32], step: 2, burn: 0, heading: 47.2, target: null }

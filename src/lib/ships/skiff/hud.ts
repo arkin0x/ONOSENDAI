@@ -47,13 +47,13 @@ export function hudLayout(aspect: number): HudLayout {
     ladder: { x: -0.6, y: 0.2, h: 0.5, depth: 1.7, ratio: 0.5, turn: 0.4 },
     speed: { x: 0.61, y: 0.2, h: 0.5, depth: 1.7, ratio: 0.5, turn: -0.4 },
     number: { x: 0, y: 0.55, h: 0.085, depth: 2.4, ratio: 2, turn: 0 },
-    tape: { x: 0, y: 0.478, h: 0.04, depth: 2.4, ratio: 9, turn: 0 },
+    tape: { x: 0, y: 0.474, h: 0.048, depth: 2.4, ratio: 8, turn: 0 },
   }
   return {
     ladder: { x: -0.36, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: 0.45 },
     speed: { x: 0.37, y: -0.02, h: 0.6, depth: 1.7, ratio: 0.5, turn: -0.45 },
     number: { x: 0, y: 0.56, h: 0.13, depth: 2.4, ratio: 2, turn: 0 },
-    tape: { x: 0, y: 0.445, h: 0.06, depth: 2.4, ratio: 9, turn: 0 },
+    tape: { x: 0, y: 0.44, h: 0.07, depth: 2.4, ratio: 8, turn: 0 },
   }
 }
 
@@ -82,24 +82,23 @@ export function speedText(speed: number): string {
 export const HUD_W = 512, HUD_H = 640
 /** The canvas's parts, in its own pixels: [x, y, w, h]. */
 export const HUD_PARTS = { ladder: [0, 0, 256, 512], speed: [256, 0, 256, 512], number: [128, 512, 256, 128] } as const
-const MINT = '#7cffc4', WHITE = '#ffffff', AMBER = '#ffb03c', DARK = 'rgba(0,0,0,0.6)'
+const MINT = '#7cffc4', WHITE = '#ffffff', AMBER = '#ffb03c', DARK = 'rgba(0,0,0,0.5)'
 const FONT = "'Monaspace Krypton', ui-monospace, 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace"
 const font = (px: number): string => `600 ${Math.round(px)}px ${FONT}`
 type Ctx = CanvasRenderingContext2D
 
-/** A line with a dark edge under it and a soft halo round it. */
-function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, close = false): void {
-  const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); if (close) c.closePath() }
+/** A line with a thin dark edge under it; `glow` adds a soft halo round a bright one. */
+function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, glow = true): void {
+  const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
-  c.globalAlpha = 1; c.strokeStyle = DARK; c.lineWidth = width + 7; path(); c.stroke()
-  c.globalAlpha = 0.22 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke()
-  c.globalAlpha = alpha; c.lineWidth = width; path(); c.stroke()
+  c.globalAlpha = 0.5; c.strokeStyle = '#000000'; c.lineWidth = width + 4; path(); c.stroke()
+  if (glow) { c.globalAlpha = 0.18 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.4; path(); c.stroke() }
+  c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
 }
 function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign): void {
   c.font = font(px); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  c.globalAlpha = 1; c.strokeStyle = DARK; c.lineWidth = Math.max(5, px * 0.16); c.strokeText(s, x, y)
-  c.globalAlpha = 0.25; c.strokeStyle = color; c.lineWidth = Math.max(2, px * 0.07); c.strokeText(s, x, y)
+  c.globalAlpha = 0.5; c.strokeStyle = '#000000'; c.lineWidth = Math.max(3, px * 0.09); c.strokeText(s, x, y)
   c.globalAlpha = 1; c.fillStyle = color; c.fillText(s, x, y)
 }
 function inPart(c: Ctx, part: readonly [number, number, number, number], draw: (w: number, h: number) => void): void {
@@ -108,33 +107,47 @@ function inPart(c: Ctx, part: readonly [number, number, number, number], draw: (
   draw(part[2], part[3]); c.restore()
 }
 
+/**
+ * Where a speed stands on the ladder, 0 its foot to 1 its top: the throttle's steps fill the lower seven tenths evenly
+ * by speed, the afterburner's reach the rest, so the rungs stand apart whatever the ship's numbers are.
+ */
+export function ladderAt(speed: number, cruise: number, top: number): number {
+  const s = Math.max(0, speed)
+  if (!(cruise > 0)) return top > 0 ? Math.min(1, s / top) : 0
+  if (s <= cruise) return 0.7 * (s / cruise)
+  return top > cruise ? Math.min(1, 0.7 + 0.3 * ((s - cruise) / (top - cruise))) : 1
+}
+
 function drawLadder(c: Ctx, v: HudValues): void {
   inPart(c, HUD_PARTS.ladder, (w, h) => {
-    const top = v.top > 0 ? v.top : 1
-    const x = w * 0.8, y0 = h * 0.93, y1 = h * 0.07, y = (s: number): number => y0 + (y1 - y0) * Math.min(1, Math.max(0, s))
-    const cruise = v.steps.length ? Math.max(...v.steps) / top : 1
-    line(c, [[x, y0], [x, y(cruise)]], MINT, w * 0.05, 0.4)
-    line(c, [[x, y(cruise)], [x, y1]], AMBER, w * 0.05, 0.65)
-    const now = Math.abs(v.speed) / top
-    if (now > 0.004) {
-      line(c, [[x, y0], [x, y(Math.min(now, cruise))]], MINT, w * 0.1)
-      if (now > cruise) line(c, [[x, y(cruise)], [x, y(now)]], AMBER, w * 0.1)
+    const cruise = v.steps.length ? Math.max(...v.steps) : 0
+    const x = w * 0.8, y0 = h * 0.94, y1 = h * 0.06, y = (speed: number): number => y0 + (y1 - y0) * ladderAt(speed, cruise, v.top)
+    // The rail: the throttle's part, and the afterburner's above it in amber.
+    line(c, [[x, y0], [x, y(cruise)]], MINT, w * 0.025, 0.55, false)
+    line(c, [[x, y(cruise)], [x, y1]], AMBER, w * 0.025, 0.8, false)
+    line(c, [[x - w * 0.07, y1], [x + w * 0.07, y1]], AMBER, w * 0.025, 0.8, false)
+    // Filled to the speed you are doing.
+    const now = Math.abs(v.speed)
+    if (now > 0.05) {
+      line(c, [[x, y0], [x, y(Math.min(now, cruise || now))]], MINT, w * 0.085)
+      if (cruise > 0 && now > cruise) line(c, [[x, y(cruise)], [x, y(now)]], AMBER, w * 0.085)
     }
     v.steps.forEach((s, i) => {
-      const on = i + 1 === v.step, at = y(s / top)
-      line(c, [[x - w * (on ? 0.44 : 0.26), at], [x + w * 0.12, at]], on ? WHITE : MINT, w * (on ? 0.04 : 0.022), on ? 1 : 0.6)
-      text(c, String(s), x - w * 0.5, at, on ? WHITE : MINT, w * (on ? 0.24 : 0.19), 'right')
+      const on = i + 1 === v.step, at = y(s)
+      line(c, [[x - w * (on ? 0.4 : 0.22), at], [x + w * 0.12, at]], on ? WHITE : MINT, w * (on ? 0.035 : 0.02), on ? 1 : 0.75, on)
+      text(c, String(s), x - w * (on ? 0.46 : 0.3), at, on ? WHITE : MINT, w * (on ? 0.25 : 0.17), 'right')
     })
   })
 }
 function drawSpeed(c: Ctx, v: HudValues): void {
   inPart(c, HUD_PARTS.speed, (w, h) => {
     const s = speedText(v.speed)
-    text(c, s, w * 0.14, h * 0.42, WHITE, w * (s.length > 2 ? 0.42 : 0.6), 'left')
-    text(c, 'G/S', w * 0.16, h * 0.6, MINT, w * 0.17, 'left')
-    line(c, [[w * 0.16, h * 0.72], [w * 0.86, h * 0.72]], AMBER, w * 0.055, 0.4)
-    if (v.burn > 0.02) line(c, [[w * 0.16, h * 0.72], [w * (0.16 + 0.7 * Math.min(1, v.burn)), h * 0.72]], AMBER, w * 0.055)
-    line(c, [[w * 0.2, h * 0.08], [w * 0.05, h * 0.08], [w * 0.05, h * 0.93], [w * 0.2, h * 0.93]], MINT, w * 0.022, 0.55)
+    text(c, s, w * 0.16, h * 0.4, WHITE, w * (s.length > 2 ? 0.42 : 0.6), 'left')
+    text(c, 'G/S', w * 0.17, h * 0.575, MINT, w * 0.16, 'left')
+    // The afterburner: a short track, filled in amber as it comes on.
+    line(c, [[w * 0.17, h * 0.69], [w * 0.86, h * 0.69]], AMBER, w * 0.02, 0.7, false)
+    if (v.burn > 0.02) line(c, [[w * 0.17, h * 0.69], [w * (0.17 + 0.69 * Math.min(1, v.burn)), h * 0.69]], AMBER, w * 0.07)
+    line(c, [[w * 0.2, h * 0.08], [w * 0.06, h * 0.08], [w * 0.06, h * 0.92], [w * 0.2, h * 0.92]], MINT, w * 0.02, 0.7, false)
   })
 }
 function drawNumber(c: Ctx, v: HudValues): void {
@@ -163,8 +176,8 @@ function drawTape(c: Ctx, w: number, h: number): void {
   // A tall tick every fifteen degrees, a short one every five; the strip repeats, so the tall one is drawn at both ends.
   for (const [deg, tall] of [[0, 1], [5, 0], [10, 0], [15, 1]] as const) {
     const x = (deg / TAPE_PERIOD) * w
-    c.globalAlpha = 1; c.fillStyle = DARK; c.fillRect(x - 4, h * (tall ? 0.02 : 0.42), 8, h)
-    c.globalAlpha = tall ? 1 : 0.7; c.fillStyle = MINT; c.fillRect(x - 1.5, h * (tall ? 0.1 : 0.5), 3, h)
+    c.globalAlpha = 1; c.fillStyle = DARK; c.fillRect(x - 4, h * (tall ? 0 : 0.4), 8, h)
+    c.globalAlpha = tall ? 1 : 0.85; c.fillStyle = tall ? WHITE : MINT; c.fillRect(x - 2, h * (tall ? 0.08 : 0.48), 4, h)
   }
   c.globalAlpha = 1
 }

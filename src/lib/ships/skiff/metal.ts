@@ -84,7 +84,7 @@ vec3 env(vec3 d, float r) {
 #endif`
 
 const FRAG = /* glsl */ `
-uniform float uInside; uniform float uLit; uniform float uBurn;
+uniform float uInside; uniform float uLit; uniform float uBurn; uniform vec3 uCoreAt;
 varying vec3 vN; varying vec3 vNo; varying vec3 vP; varying vec3 vO; varying vec3 vC; varying vec4 vF; varying vec3 vU; varying vec3 vLc;
 ${ENV}
 float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }

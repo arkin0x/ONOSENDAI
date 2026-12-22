@@ -1486,19 +1486,19 @@ function tryAgain(s: TerrainSession, soon = false): void {
     if (s.storeTimer.at <= at) return
     clearTimeout(s.storeTimer.id)
   }
-  s.storeTimer = { at, id: setTimeout(() => storeLost(s), at - performance.now()) }
+  s.storeTimer = { at, id: setTimeout(() => { void storeLost(s) }, at - performance.now()) }
 }
-function storeLost(s: TerrainSession): void {
+async function storeLost(s: TerrainSession): Promise<void> {
   if (s.storeTimer) clearTimeout(s.storeTimer.id)
   s.storeTimer = undefined
   if (!s.db) return
   const lost = new Map([...s.pending].map(([chunk, l]) => [chunk, l.filter((p) => p.state === 'lost')] as const).filter(([, l]) => l.length))
-  if (lost.size) void store(s, lost, true)
+  if (lost.size) await store(s, lost, true)
 }
 // The page is hidden or going: what is not stored yet is tried at once.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('pagehide', () => { if (terrainSession) storeLost(terrainSession) })
-  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden' && terrainSession) storeLost(terrainSession) })
+  window.addEventListener('pagehide', () => { if (terrainSession) void storeLost(terrainSession) })
+  if (typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if (document.visibilityState === 'hidden' && terrainSession) void storeLost(terrainSession) })
 }
 
 /**
@@ -2085,6 +2085,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
 
 /** Close a field: everything waiting folded, the database let go. */
 async function closeField(s: TerrainSession): Promise<void> {
+  await storeLost(s)
   for (const key of [...s.pending.keys()]) await foldKey(s, key)
   if (s.db) releaseBuilderDb(s.owner, s.db)
   s.db?.close()

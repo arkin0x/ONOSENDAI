@@ -17,7 +17,7 @@ import { useSmashPreview } from './smashPreview'
 import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { useTerrain, terrainSession, alreadyTaken, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
+import { useTerrain, terrainSession, alreadyTaken, blocksStored, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
 import { floatReturns, forgetReturns, holdBack, takeBack } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
@@ -243,7 +243,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
     useTerrain.getState().say(OTHER_TAB_LINE)
     return
   }
-  // A prize is stored the moment it is won: its row is on the device as soon as the compile answers, the striker's own,
+  // A prize is stored the moment it is won, and never before its blocks' own change is stored: its row is on the device as soon as the compile answers, the striker's own,
   // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
   const owner = striker
   const now = Math.floor(Date.now() / 1000)
@@ -254,7 +254,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
     at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane },
     made: now,
   }))
-  if (toys.length) useBlueprints.getState().keepToys(toys)
+  if (toys.length) useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined)
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0
@@ -291,7 +291,7 @@ export const SWITCHED_LINE = 'Smash stopped: identity changed.'
 /** When a waiting prize is not the identity's on screen, or its blocks have not loaded yet. */
 export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back to take it.'
 /** When another tab of this device had taken a block of what was struck first. */
-export const OTHER_TAB_LINE = 'Your other tab got there first.'
+export const OTHER_TAB_LINE = 'Another tab changed this.'
 
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'

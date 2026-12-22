@@ -215,7 +215,13 @@ describe('a build smashed as soon as it is placed', () => {
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
     await strike(byHand(COMPILER_RECIPE), false)
     expect(useBlueprints.getState().toys).toHaveLength(1)
-  }, 15_000)
+    // Its blocks are not gone from the device yet, so the prize is not on it either; then both.
+    vi.restoreAllMocks()
+    const kept = async () => { const d = await openBlueprintDb(); try { return (await readToys(d, A)).length } finally { d.close() } }
+    expect(await kept()).toBe(0)
+    await vi.waitFor(async () => expect(await kept()).toBe(1), { timeout: 18_000 })
+    expect([...terrainSession!.pending.values()].flat().some((p) => p.state)).toBe(false)
+  }, 40_000)
 
   it('and storage is slow', async () => {
     room()

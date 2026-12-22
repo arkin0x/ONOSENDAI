@@ -459,6 +459,26 @@ describe('changed in another tab of this device', () => {
     expect(await row()).toMatchObject({ list: want, republish: false })
   })
 
+  it('added and taken off again while saves fail: stored once when they work, and not at every sharing', async () => {
+    const a = someone(), c = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(150)
+    const v = (await row())!.v!, works = crewWritesFail()
+    await addCrew(c); await settle(100)
+    await removeCrew(c); await settle(100)
+    works()
+    for (let i = 0; i < 3; i++) { await flush('test'); await settle(150) }
+    const now = (await row())!
+    expect(now).toMatchObject({ list: [a], republish: false })
+    for (let i = 0; i < 3; i++) { await flush('test'); await settle(100) }
+    expect((await row())!.v).toBe(now.v)
+    expect(now.v!).toBeGreaterThan(v)
+    // Nothing of it is left to undo what another tab does later.
+    await there((list) => [...list, c], false)
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([a, c])
+  })
+
   it('a change stored while the way to the other plane is under way is not done a second time', async () => {
     const a = someone(), c = someone()
     await addCrew(a); await addCrew(c); await settle(100)

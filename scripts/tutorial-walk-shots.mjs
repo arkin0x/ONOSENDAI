@@ -209,6 +209,7 @@ async function walk(name) {
     }
     if (!check(await want.isVisible().catch(() => false), `a tap on the chest shows ${words}`)) { await shot(`stuck-${which}-${String(words).replace(/\W/g, '')}`); return }
     await shot(`chest-${which}-${String(words).replace(/\W/g, '')}`)
+    await pace(`the ${which} chest's card`)
     await press(want)
   }
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
@@ -237,6 +238,18 @@ async function walk(name) {
       await sleep(700)
     }
   }
+  /** PACE=1: how the page keeps up, as frames drawn in five seconds and the longest wait between two. Says when it cannot answer at all. */
+  const pace = async (what) => {
+    if (!process.env.PACE) return
+    const t0 = Date.now()
+    const got = await Promise.race([sleep(55_000).then(() => null), page.evaluate(() => new Promise((done) => {
+      const t = performance.now(); let n = 0, last = t, worst = 0
+      const f = () => { const now = performance.now(); n++; worst = Math.max(worst, now - last); last = now; if (now - t > 5000) done({ frames: n, worst: Math.round(worst), nodes: document.querySelectorAll('*').length, canvases: document.querySelectorAll('canvas').length, held: !!document.pointerLockElement }); else requestAnimationFrame(f) }
+      requestAnimationFrame(f)
+    })).catch((e) => e.message)])
+    console.log(`${name}: pace, ${what}: ${JSON.stringify(got)} (${Date.now() - t0} ms)`)
+  }
+
   /** Back to first person as the card says: RECALL, which brings the camera behind you, then VIEW. */
   const ownEyes = async (tag) => {
     if (await seen('.touchops__recall')) { await tap('.touchops__recall'); await sleep(1200); await shot(`${tag}-behind`); check(/tap VIEW|press V/.test((await tut(page)).note ?? ''), 'behind you, the card says VIEW') }
@@ -263,6 +276,7 @@ async function walk(name) {
     })
     await part('take', async () => {
       await arrive('take')
+      await pace('VIEW, no card')
       if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) {
         // As a tap beside the chest leaves it: the cursor, and the view, off at the course. Then back the way the card says.
         await run(page, `const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace; const c = cs.getState().cursor; cs.setState({ cursor: { ...c, x: c.x + 30n } })`)
@@ -276,11 +290,14 @@ async function walk(name) {
         if (finger) await tap('.terraindock__btn--viewing'); else await page.keyboard.press('KeyV')
         await sleep(2500)
         await shot('04-take-facing')
+        await pace('facing the chest, no card')
         for (let i = 0; i < 6 && !(await button(/^TAKE ALL$/).isVisible().catch(() => false)); i++) {
           const at = { x: size.viewport.width / 2, y: size.viewport.height / 2 }
           if (finger) await tapAt({ x: at.x, y: at.y - 12 * (i % 3) }); else { await page.mouse.down(); await sleep(60); await page.mouse.up() }
           await sleep(1500)
         }
+        await pace('the open chest from your own eyes')
+        if (!finger && process.env.PACE) { await page.evaluate(() => document.exitPointerLock()); await sleep(1000); await pace('the same, the mouse let go') }
         if (check(await button(/^TAKE ALL$/).isVisible().catch(() => false), 'facing the chest, a tap on it shows TAKE ALL')) await press(button(/^TAKE ALL$/))
         else await chest('chest', /^TAKE ALL$/)
       }
@@ -290,6 +307,7 @@ async function walk(name) {
     })
     await part('inventory', async () => {
       await arrive('inventory')
+      if (process.env.PACE) throw new Error('PACE=1 stops here')
       await tap('.tutorial__next')
     })
     // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).

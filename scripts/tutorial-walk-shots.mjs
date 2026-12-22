@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -196,12 +196,13 @@ async function walk(name) {
       const at = await onScreen(await place(which))
       const inside = !at.behind && at.x > 0 && at.y > 0 && at.x < size.viewport.width && at.y < size.viewport.height
       if (i === 0) check(inside, `the chest is on screen (${Math.round(at.x)}, ${Math.round(at.y)})`)
-      if (inside) await tapAt(at)
+      // Its middle first, then up its front, as a player's next tries go.
+      if (inside) await tapAt({ x: at.x, y: at.y - 14 * (i % 4) })
       await sleep(1500)
       const chip = page.locator('.statchip--offer:visible, [class*="offer"] button:visible').first()
       if (i > 2 && await chip.isVisible().catch(() => false)) console.log(`${name}: a chip offers it: ${await chip.textContent()}`)
     }
-    if (!check(await want.isVisible().catch(() => false), `a tap on the chest shows ${words}`)) { await shot(`stuck-${which}-${words}`); return }
+    if (!check(await want.isVisible().catch(() => false), `a tap on the chest shows ${words}`)) { await shot(`stuck-${which}-${String(words).replace(/\W/g, '')}`); return }
     await shot(`chest-${which}-${String(words).replace(/\W/g, '')}`)
     await want.click()
   }
@@ -209,143 +210,172 @@ async function walk(name) {
   const closeChest = async () => { await sleep(1200); if (await page.locator('.modal--top .modal-close').first().isVisible().catch(() => false)) await tap('.modal--top .modal-close') }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
 
+  const from = Math.max(0, ORDER.indexOf(process.env.FROM ?? 'welcome'))
+  const part = async (id, play) => { if (ORDER.indexOf(id) >= from) await play() }
   try {
-    await arrive('welcome')
-    await tap('.tutorial-card__go')
-
-    await arrive('box')
-    await hop('box', true)
-
-    await arrive('open')
-    await chest('chest', /^OPEN$/)
-    await onward('open')
-    await arrive('take')
-    if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
-    else await button(/^TAKE ALL$/).click()
-    await closeChest()
-    await onward('take')
-
-    await arrive('inventory')
-    await tap('.tutorial__next')
-
+    if (from) await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, ORDER[from])
+    await part('welcome', async () => {
+      await arrive('welcome')
+      await tap('.tutorial-card__go')
+    })
+    await part('box', async () => {
+      await arrive('box')
+      await hop('box', true)
+    })
+    await part('open', async () => {
+      await arrive('open')
+      await chest('chest', /^OPEN$/)
+      await onward('open')
+    })
+    await part('take', async () => {
+      await arrive('take')
+      if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
+      else await button(/^TAKE ALL$/).click()
+      await closeChest()
+      await onward('take')
+    })
+    await part('inventory', async () => {
+      await arrive('inventory')
+      await tap('.tutorial__next')
+    })
     // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).
-    await arrive('to-chunk')
-    await hop('to-chunk')
-
-    await arrive('open-terrain')
-    await tap('.touchops__commit.is-view, .touchops__recall')
-    await onward('open-terrain')
-
-    await arrive('survey')
-    if (finger) { const at = await waitSeen('.terrain-act--survey'); if (check(!!at?.clear, 'SURVEY is on screen and clear')) { await down(at); await sleep(2500); await shot('hold-survey'); await sleep(3500); await up() } }
-    else { await page.keyboard.down('KeyG'); await sleep(2500); await shot('hold-survey'); await sleep(3500); await page.keyboard.up('KeyG') }
-    await onward('survey')
-
-    await arrive('mine')
-    if (finger) {
-      await page.reload({ waitUntil: 'domcontentloaded' })
-      await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
-      await sleep(6000)
-      // In MAIN already, or asked for it first (MAIN opens by itself on a load).
-      if (await step() === 'open-terrain') await tap('.touchops__commit.is-view, .touchops__recall')
-      check(await until(async () => await step() === 'mine', 20_000), 'a reload in the middle comes back to the step it was on')
+    await part('to-chunk', async () => {
+      await arrive('to-chunk')
+      await hop('to-chunk')
+    })
+    await part('open-terrain', async () => {
+      await arrive('open-terrain')
+      await tap('.touchops__commit.is-view, .touchops__recall')
+      await onward('open-terrain')
+    })
+    await part('survey', async () => {
+      await arrive('survey')
+      if (finger) { const at = await waitSeen('.terrain-act--survey'); if (check(!!at?.clear, 'SURVEY is on screen and clear')) { await down(at); await sleep(2500); await shot('hold-survey'); await sleep(3500); await up() } }
+      else { await page.keyboard.down('KeyG'); await sleep(2500); await shot('hold-survey'); await sleep(3500); await page.keyboard.up('KeyG') }
+      await onward('survey')
+    })
+    await part('mine', async () => {
+      await arrive('mine')
+      if (finger) {
+        await page.reload({ waitUntil: 'domcontentloaded' })
+        await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
+        await sleep(6000)
+        // In MAIN already, or asked for it first (MAIN opens by itself on a load).
+        if (await step() === 'open-terrain') await tap('.touchops__commit.is-view, .touchops__recall')
+        check(await until(async () => await step() === 'mine', 20_000), 'a reload in the middle comes back to the step it was on')
+        await sleep(3000)
+        await shot('09-mine-reloaded')
+      }
+      for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
+        await faceBlock(h)
+        await sleep(900)
+        if (i === 0) await shot('09-mine-facing')
+        if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
+        else if (i % 2) await page.keyboard.press('KeyQ')
+        else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }
+        await sleep(900)
+      }
+      console.log(`${name}: ${JSON.stringify(await blocks())}`)
+      await onward('mine')
+    })
+    await part('place-blocks', async () => {
+      await arrive('place-blocks')
+      { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
+      for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
+        await faceBlock(h, i % 5)
+        await sleep(900)
+        if (finger) await tap('.terrain-act--place')
+        else if (i % 2) await page.keyboard.press('KeyE')
+        else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
+        await sleep(900)
+      }
+      console.log(`${name}: ${JSON.stringify(await blocks())}`)
+      await onward('place-blocks')
+    })
+    await part('back-to-course', async () => {
+      await arrive('back-to-course')
+      await hop('back-to-course')
+    })
+    await part('to-course', async () => {
+      await arrive('to-course')
+      await tap('.nudgebtn')
+      await sleep(600)
+      await shot('12-to-course-nudge')
+      const target = await place('target')
+      for (let i = 0; i < 80; i++) {
+        const press = await run(page, `
+          const mv = await m('/src/lib/moves.ts'), cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState()
+          const axes = cs.screenAxes ?? cs.axes(), want = { x: BigInt(arg[0]), y: BigInt(arg[1]), z: BigInt(arg[2]) }
+          for (const name of ['up', 'right', 'left', 'away', 'toward', 'down']) { const d = mv.moveDirection(axes, name); const off = want[d.axis] - cs.cursor[d.axis]; if (off !== 0n && (off > 0n) === (d.dir > 0)) return name }
+          return null`, target)
+        if (!press) break
+        const at = await seen(`.touchpad--nudge .touchpad__key--${press}`)
+        if (!at?.clear) { check(false, `the ${press} arrow is on screen and clear${at ? `, under ${at.over}` : ''}`); break }
+        await tapAt(at)
+        await sleep(120)
+      }
+      check(/viewhop/.test((await tut(page)).glow ?? ''), 'on the target, HOP HERE glows')
+      await shot('12-to-course-on-target')
+      await hop('to-course')
+    })
+    await part('walk', async () => {
+      await arrive('walk')
+      await tap('.touchops__commit.is-view, .touchops__recall')
+      await onward('walk')
+    })
+    await part('gravity', async () => {
+      await arrive('gravity')
+      if (finger) { 
+        // Sent together: a page at a few frames a second must still hear them as one quick double tap.
+        const at = await waitSeen('.touchpad__key--down'), t = (type) => h.cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchStart' ? [{ x: at.x, y: at.y, id: 1 }] : [] })
+        for (let i = 0; i < 6 && await step() === 'gravity' && !(await tut(page)).done; i++) { await Promise.all([t('touchStart'), t('touchEnd'), t('touchStart'), t('touchEnd')]); await sleep(1500) }
+      } else await page.keyboard.press('KeyZ')
+      await onward('gravity')
+    })
+    await part('run', async () => {
+      await arrive('run')
+      let ran = false
+      for (let attempt = 0; attempt < 3 && !ran; attempt++) ran = await runCourse(h, attempt)
+      if (!ran) {
+        console.log(`${name}: the course was not run at this frame rate; standing the player on the finish deck instead`)
+        await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'); const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, [0, 10, 29]); (await m('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: at, cursor: { ...at }, anchor: { ...at } })`)
+      }
+      await onward('run', 60_000)
+    })
+    await part('finish', async () => {
+      await arrive('finish')
+      await faceCourse(h, 'FINISH_CHEST')
+      await sleep(800)
+      await shot('16-finish-facing')
+      await chest('finish', /^OPEN$/)
+      await sleep(1500)
+      if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await button(/^TAKE ALL$/).click(); else await chest('finish', /^TAKE ALL$/)
+      await closeChest()
+      await onward('finish')
+    })
+    await part('workshop', async () => {
+      await arrive('workshop')
+      if (!finger && await page.evaluate(() => !!document.pointerLockElement)) console.log(`${name}: the mouse is still caught on the workshop card`)
+      await tap('.tutorial__action')
       await sleep(3000)
-      await shot('09-mine-reloaded')
-    }
-    for (let i = 0; i < 20 && await step() === 'mine' && !(await tut(page)).done; i++) {
-      await faceBlock(h)
-      await sleep(900)
-      if (i === 0) await shot('09-mine-facing')
-      if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 })
-      else if (i % 2) await page.keyboard.press('KeyQ')
-      else { await page.mouse.move(size.viewport.width / 2, size.viewport.height / 2); await page.mouse.down(); await sleep(60); await page.mouse.up() }
-      await sleep(900)
-    }
-    console.log(`${name}: ${JSON.stringify(await blocks())}`)
-    await onward('mine')
-
-    await arrive('place-blocks')
-    for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
-      await faceBlock(h, i % 5)
-      await sleep(900)
-      if (finger) await tap('.terrain-act--place')
-      else if (i % 2) await page.keyboard.press('KeyE')
-      else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
-      await sleep(900)
-    }
-    console.log(`${name}: ${JSON.stringify(await blocks())}`)
-    await onward('place-blocks')
-
-    await arrive('back-to-course')
-    await hop('back-to-course')
-
-    await arrive('to-course')
-    await tap('.nudgebtn')
-    await sleep(600)
-    await shot('12-to-course-nudge')
-    const target = await place('target')
-    for (let i = 0; i < 80; i++) {
-      const press = await run(page, `
-        const mv = await m('/src/lib/moves.ts'), cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState()
-        const axes = cs.screenAxes ?? cs.axes(), want = { x: BigInt(arg[0]), y: BigInt(arg[1]), z: BigInt(arg[2]) }
-        for (const name of ['up', 'right', 'left', 'away', 'toward', 'down']) { const d = mv.moveDirection(axes, name); const off = want[d.axis] - cs.cursor[d.axis]; if (off !== 0n && (off > 0n) === (d.dir > 0)) return name }
-        return null`, target)
-      if (!press) break
-      const at = await seen(`.touchpad--nudge .touchpad__key--${press}`)
-      if (!at?.clear) { check(false, `the ${press} arrow is on screen and clear${at ? `, under ${at.over}` : ''}`); break }
-      await tapAt(at)
-      await sleep(120)
-    }
-    check(/viewhop/.test((await tut(page)).glow ?? ''), 'on the target, HOP HERE glows')
-    await shot('12-to-course-on-target')
-    await hop('to-course')
-
-    await arrive('walk')
-    await tap('.touchops__commit.is-view, .touchops__recall')
-    await onward('walk')
-
-    await arrive('gravity')
-    if (finger) { const at = await waitSeen('.touchpad__key--down'); await tapAt(at, 40); await sleep(120); await tapAt(at, 40) } else await page.keyboard.press('KeyZ')
-    await onward('gravity')
-
-    await arrive('run')
-    let ran = false
-    for (let attempt = 0; attempt < 3 && !ran; attempt++) ran = await runCourse(h, attempt)
-    if (!ran) {
-      console.log(`${name}: the course was not run at this frame rate; standing the player on the finish deck instead`)
-      await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'); const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, [0, 10, 29]); (await m('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: at, cursor: { ...at }, anchor: { ...at } })`)
-    }
-    await onward('run', 60_000)
-
-    await arrive('finish')
-    await faceCourse(h, 'FINISH_CHEST')
-    await sleep(800)
-    await shot('16-finish-facing')
-    await chest('finish', /^OPEN$/)
-    await sleep(1500)
-    if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await button(/^TAKE ALL$/).click(); else await chest('finish', /^TAKE ALL$/)
-    await closeChest()
-    await onward('finish')
-
-    await arrive('workshop')
-    if (!finger && await page.evaluate(() => !!document.pointerLockElement)) console.log(`${name}: the mouse is still caught on the workshop card`)
-    await tap('.tutorial__action')
-    await sleep(3000)
-    await shot('17-workshop-open')
-    await run(page, `(await m('/src/store/useWorkshop.ts')).useWorkshop.getState().closeWorkshop()`)
-    await onward('workshop')
-
-    await arrive('city')
-    await tap('.tutorial__next')
+      await shot('17-workshop-open')
+      await run(page, `(await m('/src/store/useWorkshop.ts')).useWorkshop.getState().closeWorkshop()`)
+      await onward('workshop')
+    })
+    await part('city', async () => {
+      await arrive('city')
+      await tap('.tutorial__next')
+    })
     await arrive('choice')
     await button(/BUILD SOMETHING/).click()
     await arrive('build-place')
+    // MAIN with no card over it, as it is again once the tutorial has ended.
+    const pad = () => page.evaluate(() => [...document.querySelectorAll('.terraindock__btn, .terrain-act, .terrain-hotbar, .touchpad__key--jump, .touchpad__key--down, .terrain-gravity')].filter((e) => getComputedStyle(e).visibility === 'visible' && e.getBoundingClientRect().width).map((e) => { const r = e.getBoundingClientRect(); return `${e.className.toString().split(' ').slice(0, 2).join('.')} ${/hotbar/.test(e.className) ? '' : e.textContent.trim()} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` }).sort())
+    const before = await pad()
     await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo('choice')`)
     await arrive('choice', '-again')
     await tap('.tutorial-card__go')
     await arrive('done')
-    const pad = () => page.evaluate(() => [...document.querySelectorAll('.terraindock__btn, .terrain-act, .terrain-hotbar, .touchpad__key--jump, .touchpad__key--down, .terrain-gravity')].filter((e) => getComputedStyle(e).visibility === 'visible' && e.getBoundingClientRect().width).map((e) => { const r = e.getBoundingClientRect(); return `${e.className.toString().split(' ').slice(0, 2).join('.')} ${/hotbar/.test(e.className) ? '' : e.textContent.trim()} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` }).sort())
-    const before = await pad()
     await tap('.tutorial-card__go')
     await sleep(3000)
     const after = await pad()

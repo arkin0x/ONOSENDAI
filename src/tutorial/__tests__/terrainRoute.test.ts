@@ -44,6 +44,7 @@ import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { readProgress, setTutorialSwitch } from '../gate'
 import { TUTORIAL_SCRIPT } from '../script'
+import { CORE_BLOCK } from '../../lib/gravityWell/wellRules'
 import { alreadyNote, BLOCKS, COURSE_CHUNK, outOfBlocks, pickABlock, SURVEY_INSTEAD, minedNote, placedNote, terrainRouteMemory } from '../terrainRoute'
 import { useTutorialStage } from '../director'
 import { CONTROLS, HOP_FROM_MAIN } from '../controls'
@@ -246,6 +247,21 @@ describe('each card is done by the real thing', () => {
     T().selectSlot(held)
     expect(tut().stepNote).toBe(null)
     expect(tut().stepHighlight).toBe(null)
+  })
+
+  it('gravity cores in hand are no block to place: the slot with the mined blocks glows instead', async () => {
+    await toolsOut()
+    await terrainSession!.ready
+    await T().survey(headKey())
+    tut().goTo('place-blocks')
+    expect(mineAt(cellToMine())).toBe(true)
+    const inv = T().inventory
+    const mined = inv.slot
+    const cores = mined === 8 ? 7 : mined + 1
+    useTerrain.setState({ inventory: { ...inv, hotbar: inv.hotbar.map((id, i) => (i === cores ? CORE_BLOCK : id)), counts: { ...inv.counts, [CORE_BLOCK]: 32 }, slot: cores } })
+    await settle(0)
+    expect(tut().stepNote).toBe(pickABlock())
+    expect(tut().stepHighlight).toBe(`.terrain-hotbar > .terrain-slot:nth-child(${mined + 1})`)
   })
 
   it('ground surveyed already counts at once, and the mine card says so', async () => {

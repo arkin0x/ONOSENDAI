@@ -256,7 +256,7 @@ export const TO_COURSE: TutorialStep = {
   title: 'The course',
   caption: 'HOPs are the basic way to move through cyberspace, but running and jumping is a bit more fun! See the platform course? Use NUDGE to move your cursor onto the target above it.',
   hint: `${C.nudge.word} (${C.nudge.key}) opens the arrows. On the target, hold ${C.hop.word} (or Space).`,
-  hintFinger: `${C.nudge.word} opens the arrows. On the target, hold ${C.hop.word}.`,
+  hintFinger: `Tap ${C.nudge.word}. On the target, hold ${C.hop.word}.`,
   home: 'view',
   holdsGravity: true,
   scene: { target: 'self', highlight: C.nudge.at, pad: true },

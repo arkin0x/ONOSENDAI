@@ -37,6 +37,7 @@
 import { onTutorialLifecycle, registerTutorialEffect, registerTutorialWatcher, tutorialRunFor, useTutorial } from '../store/useTutorial'
 import { guardClaims, hereSurveyedBy, terrainSession, useTerrain } from '../store/useTerrain'
 import { parseChunkKey } from '../lib/terrain/coords'
+import { CORE_BLOCK } from '../lib/gravityWell/wellRules'
 import { useCyberspace } from '../store/useCyberspace'
 import { useWalk } from '../store/useWalk'
 import { loadGravity } from '../store/walkGravity'
@@ -87,18 +88,19 @@ export function inTerrainRoute(step: TutorialStep | undefined): boolean {
   return step?.allows?.includes('terrain') ?? false
 }
 
+type Hand = { hotbar: readonly number[]; counts: Readonly<Record<number, number>>; slot: number }
+/** Whether a slot holds a block PLACE sets down. Singularity cores are carried as blocks are, but PLACE opens the GRAVITY WELL card for them. */
+const carries = (inv: Hand, i: number): boolean => { const id = inv.hotbar[i]; return !!id && id !== CORE_BLOCK && (inv.counts[id] ?? 0) > 0 }
+
 /** The hotbar slot to pick: the one in hand when it holds a block, else the first that does; -1 for none. */
-export function slotToPick(inv: { hotbar: readonly number[]; counts: Readonly<Record<number, number>>; slot: number }): number {
-  const carries = (i: number): boolean => { const id = inv.hotbar[i]; return !!id && (inv.counts[id] ?? 0) > 0 }
-  if (carries(inv.slot)) return inv.slot
-  return inv.hotbar.findIndex((_, i) => carries(i))
+export function slotToPick(inv: Hand): number {
+  return carries(inv, inv.slot) ? inv.slot : inv.hotbar.findIndex((_, i) => carries(inv, i))
 }
 
 /** The block in hand is one carried. */
 function holding(): boolean {
   const inv = useTerrain.getState().inventory
-  const id = inv.hotbar[inv.slot]
-  return !!id && (inv.counts[id] ?? 0) > 0
+  return carries(inv, inv.slot)
 }
 
 const tally = (): ReturnType<typeof useTerrain.getState>['tally'] => useTerrain.getState().tally

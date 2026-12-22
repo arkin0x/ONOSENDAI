@@ -14,24 +14,28 @@
  * a game, on a ride, with a chain held back or in conflict, on Cyberspace TV,
  * or with the tab hidden.
  *
+ * THE SIGNER is asked to vouch for this device within a minute of a login, of
+ * LIVE turned on, or of the switch turned on, and never because somebody was
+ * heard (lib/live/link.ts). Without a voucher you only watch.
+ *
  * WHERE THE RELAY DOES NOT TAKE IT, all of this comes to one refused message
  * and one subscription an hour, and everybody is drawn as before.
  */
 
 import { create } from 'zustand'
-import { worldNow } from '../lib/worldClock'
+import { noteMoving, worldNow } from '../lib/worldClock'
 import { hexToBytes, type NostrEvent } from '../lib/events'
 import { CYBERSPACE_RELAY, publishLive, subscribeOne } from '../lib/relay'
-import { readCached, writeCached } from '../lib/deviceCache'
+import { readCachedOrFail, writeCached } from '../lib/deviceCache'
 import { loadFastVerify, signFast, verifyFast } from '../lib/fastVerify'
 import { LiveLink } from '../lib/live/link'
 import type { KeptSession } from '../lib/live/session'
-import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LIVE_KIND, NEAR, ROOM_HEIGHT } from '../lib/live/tuning'
+import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LEASH, LIVE_KIND, NEAR, ROOM_HEIGHT } from '../lib/live/tuning'
 import type { Quat } from '../lib/live/turn'
 import { LiveViewer, type ChainStand, type Drawn } from '../lib/live/viewer'
 import type { ClearLine, LiveFrame } from '../lib/live/writer'
 import { holdingBroadcast } from '../lib/noBroadcast'
-import { SignerTimeout } from '../lib/signWithin'
+import { signerRefused } from '../lib/signWithin'
 import type { Position } from '../lib/space'
 import { isBroadcast } from '../lib/tv/broadcast'
 import type { RegionRequest, RegionResponse } from '../workers/region.worker'
@@ -98,14 +102,15 @@ function roomKey(base: Position): Promise<{ lookupId: string; key: Uint8Array } 
 
 const SESSIONS = 'live-sessions'
 let writing: Promise<unknown> = Promise.resolve()
+/** Rejects when the store will not open: it is asked again later, and nothing in it is taken for gone. */
 const readSessions = async (): Promise<Record<string, unknown>> => {
   await writing
-  const all = await readCached(SESSIONS)
+  const all = await readCachedOrFail(SESSIONS)
   return all && typeof all === 'object' ? all as Record<string, unknown> : {}
 }
 function writeSession(identity: string, kept: KeptSession | null): void {
   writing = writing.then(async () => {
-    const all = await readCached(SESSIONS)
+    const all = await readCachedOrFail(SESSIONS)
     const next = { ...(all && typeof all === 'object' ? all as Record<string, unknown> : {}) }
     if (kept) next[identity] = kept
     else if (identity in next) delete next[identity]
@@ -144,8 +149,8 @@ const SETTLED_MS = 1_500
 const NEAR_KEPT = NEAR * 1.25
 /** Near enough by their chain that live messages could be drawn of them soon. */
 const FOLLOWED = 1_536
-/** What the scene knows and this store does not: which items it has a model for, and which way somebody it draws is turned. */
-let scene: { draws: (item: string) => boolean; turnOf: (pubkey: string) => Quat | null } = { draws: () => false, turnOf: () => null }
+/** What the scene knows and this store does not: which items it has a model for, and which way somebody it draws is turned; and your own body, to be forgotten with the identity it was. */
+let scene: { draws: (item: string) => boolean; turnOf: (pubkey: string) => Quat | null; forget: () => void } = { draws: () => false, turnOf: () => null, forget: () => {} }
 export function setLiveScene(s: typeof scene): void { scene = s }
 
 const standOf = (p: Person): ChainStand => ({ position: p.position, at: p.lastActive, kind: p.type, plane: p.plane as 0 | 1 })
@@ -174,7 +179,13 @@ function follow(now: number): void {
   }
 }
 
-const near = (a: Position, b: Position): boolean => Math.hypot(Number(a.x - b.x), Number(a.y - b.y), Number(a.z - b.z)) <= FOLLOWED
+const near = (a: Position, b: Position, within = FOLLOWED): boolean => Math.hypot(Number(a.x - b.x), Number(a.y - b.y), Number(a.z - b.z)) <= within
+
+/** Whether somebody's chain, whole, stands by a place in your plane: as near as it must be for them to be drawn there. */
+function standsBy(pubkey: string, at: Position): boolean {
+  const p = usePresence.getState().people[pubkey]
+  return !!p && !p.frozen && p.plane === useCyberspace.getState().headPlane && near(p.position, at, LEASH)
+}
 
 function personOf(pubkey: string): Shown | null {
   const held = people.get(pubkey)
@@ -220,6 +231,18 @@ export function stepLivePeople(now: number): void {
 
 let link: LiveLink | null = null
 let myPlane = 0
+/** Whether the clock is being kept right for this (lib/worldClock.ts): what is told and heard is told by it. */
+let clocked = false
+function keepClock(on: boolean): void {
+  if (on === clocked) return
+  clocked = on
+  noteMoving(on ? 1 : -1)
+}
+/** Nobody sees this page, or you are not in the world. */
+function sleep(now: number): void {
+  link?.sleep(now)
+  keepClock(false)
+}
 
 function makeLink(): LiveLink {
   void loadFastVerify()
@@ -229,11 +252,18 @@ function makeLink(): LiveLink {
     subscribe: (ids, on) => subscribeOne(CYBERSPACE_RELAY, { kinds: [LIVE_KIND], '#d': ids, limit: 0 }, { onevent: on.event, oneose: on.ready, onclose: () => on.close() }).close,
     roomKey,
     store: { read: readSessions, write: writeSession },
-    sign: (t) => useCyberspace.getState().signEvent(t).catch((e: unknown) => {
-      // No answer at all is not a no: it is asked again on the next visit. A no turns the switch off, where it can be seen and turned on again.
-      if (!(e instanceof SignerTimeout)) liveShare.set(false)
-      throw e
-    }),
+    sign: async (t, identity) => {
+      const s = useCyberspace.getState()
+      if (s.identity.pubkey !== identity) throw new Error('that identity is not here any more')
+      return s.signEvent(t).catch((e: unknown) => {
+        // The person's own no turns the switch off, for the identity asked, where it can be seen and turned on again. Any other fault is no answer: asked again at the next login.
+        if (signerRefused(e instanceof Error ? e.message : String(e))) liveShare.set(false, identity)
+        throw e
+      })
+    },
+    silent: () => useCyberspace.getState().signerKind === 'local',
+    may: (identity) => useCyberspace.getState().identity.pubkey === identity && mayTell() && mayHear(),
+    stands: standsBy,
     verify: verifyFast as (ev: NostrEvent) => boolean,
     signSession: signFast,
     clear: clearIn(() => myPlane),
@@ -252,23 +282,28 @@ function makeLink(): LiveLink {
 /** One frame of your body (scene/live/LiveScene.tsx), or null when there is none to tell of. */
 export function stepLiveSelf(body: LiveFrame | null, now: number): void {
   const me = useCyberspace.getState().identity.pubkey
-  if (!body || !mayHear()) { link?.sleep(now); return }
+  if (!body || !mayHear()) { sleep(now); return }
   link ??= makeLink()
   myPlane = body.plane
   link.frame(me, body, mayTell(), now)
+  keepClock(link.state !== 'closed')
 }
 
 let started = false
-/** Begin: a hidden tab says goodbye at once, since no frame will come to say it; and turned on again by hand, a signer that said no may be asked. Idempotent. */
+/** Begin: a hidden tab stops listening at once, since no frame will come to say so. Idempotent. */
 export function startLiveState(): void {
   if (started) return
   started = true
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') link?.sleep(performance.now()) })
-  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => link?.sleep(performance.now()))
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') sleep(performance.now()) })
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => sleep(performance.now()))
   // Another identity: nothing of the last one's leaves after this moment, frame or no frame.
   useCyberspace.subscribe((s, was) => {
-    if (s.identity.pubkey === was.identity.pubkey) return
+    if (s.identity.pubkey === was.identity.pubkey) {
+      if (s.live && !was.live) link?.moment(performance.now())
+      return
+    }
     link?.leave(performance.now())
+    scene.forget()
     for (const pk of [...people.keys()]) show(pk, null)
     people.clear()
     madeFrom = null
@@ -278,13 +313,14 @@ export function startLiveState(): void {
 /** Share live movement, from its row in Settings. */
 export function setLiveShare(on: boolean): void {
   liveShare.set(on)
-  if (on) link?.askAgain()
+  if (on) link?.moment(performance.now())
 }
 
 /** For the DEV handle and tests. */
 export const liveNow = (): { link: LiveLink | null; people: ReadonlyMap<string, Shown> } => ({ link, people })
 /** For tests: everything forgotten, as a reload does. */
 export function resetLiveState(): void {
+  keepClock(false)
   link = null; people.clear(); madeFrom = null; walls = null; worker = null; answers.clear()
   useLiveDrawn.setState({ drawn: {} })
 }

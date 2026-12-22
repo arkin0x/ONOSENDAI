@@ -6,13 +6,16 @@
  * near its chain it must be is LiveViewer's.
  *
  * Bounded whatever is sent: each session by a rate, all of them together by
- * another, and the sessions remembered by a number.
+ * another, and the sessions remembered by a number. The one for all of them
+ * is spent last, after the questions that cost nothing, and those already
+ * vouched for have their own share of it: a flood of new keys, or of messages
+ * for no room of yours, silences nobody who is here.
  */
 
 import type { NostrEvent } from '../events'
 import { openLive, readVoucher, roomOfLive, type Voucher } from './envelope'
 import { readLive, type LiveMessage } from './message'
-import { ALL_BURST, ALL_PER_S, SESSION_BURST, SESSION_PER_S, SESSIONS_KEPT } from './tuning'
+import { KNOWN_BURST, KNOWN_PER_S, SESSION_BURST, SESSION_PER_S, SESSIONS_KEPT, STRANGERS_BURST, STRANGERS_KEPT, STRANGERS_PER_S } from './tuning'
 import type { Position } from '../space'
 
 /** A room this client can open: its key, and the corner places are counted from. */
@@ -42,10 +45,13 @@ class Bucket {
 interface Session { rate: Bucket; voucher: Voucher | null; voucherSig: string }
 
 export class LiveInbox {
-  private readonly sessions = new Map<string, Session>()
+  /** The sessions heard, those vouched for and the rest, each with the one heard last at the end. */
+  private readonly known = new Map<string, Session>()
+  private readonly strangers = new Map<string, Session>()
   /** Which session speaks for an identity now: the voucher signed last, then the lower key. */
   private readonly speaks = new Map<string, string>()
-  private readonly all = new Bucket(ALL_PER_S, ALL_BURST)
+  private readonly forKnown = new Bucket(KNOWN_PER_S, KNOWN_BURST)
+  private readonly forStrangers = new Bucket(STRANGERS_PER_S, STRANGERS_BURST)
   private readonly deps: {
     /** The room filed under this id, when this client holds its key. */
     room: (lookupId: string) => OpenRoom | undefined
@@ -63,11 +69,11 @@ export class LiveInbox {
     if (ev.pubkey === me) return null
     const id = roomOfLive(ev, this.deps.nowS())
     if (id === null) return this.drop('outside')
-    if (!this.all.take(now)) return this.drop('flood')
-    const s = this.sessionOf(ev.pubkey)
-    if (!s.rate.take(now)) return this.drop('rate')
     const room = this.deps.room(id)
     if (!room) return this.drop('room')
+    const s = this.sessionOf(ev.pubkey)
+    if (!s.rate.take(now)) return this.drop('rate')
+    if (!(s.voucher ? this.forKnown : this.forStrangers).take(now)) return this.drop('flood')
     const text = await openLive(ev, room.key)
     if (text === null) return this.drop('seal')
     if (!this.deps.verify(ev)) return this.drop('signature')
@@ -80,17 +86,27 @@ export class LiveInbox {
   private drop(why: string): null { this.dropped[why] = (this.dropped[why] ?? 0) + 1; return null }
 
   private sessionOf(pubkey: string): Session {
-    let s = this.sessions.get(pubkey)
-    // Last heard goes last, so the one forgotten is the one longest silent.
-    if (s) this.sessions.delete(pubkey)
-    else s = { rate: new Bucket(SESSION_PER_S, SESSION_BURST), voucher: null, voucherSig: '' }
-    this.sessions.set(pubkey, s)
-    if (this.sessions.size > SESSIONS_KEPT) {
-      const [oldest, gone] = this.sessions.entries().next().value!
-      this.sessions.delete(oldest)
-      if (gone.voucher && this.speaks.get(gone.voucher.identity) === oldest) this.speaks.delete(gone.voucher.identity)
-    }
+    const among = this.known.has(pubkey) ? this.known : this.strangers
+    const s = among.get(pubkey) ?? { rate: new Bucket(SESSION_PER_S, SESSION_BURST), voucher: null, voucherSig: '' }
+    among.delete(pubkey)
+    this.keep(among, pubkey, s)
     return s
+  }
+
+  /** Last heard goes last, so the one forgotten is the one longest silent. */
+  private keep(among: Map<string, Session>, pubkey: string, s: Session): void {
+    among.set(pubkey, s)
+    if (among.size <= (among === this.known ? SESSIONS_KEPT : STRANGERS_KEPT)) return
+    const [oldest, gone] = among.entries().next().value!
+    among.delete(oldest)
+    this.silence(oldest, gone)
+  }
+
+  /** What `session` spoke for, it speaks for no longer. */
+  private silence(session: string, s: Session): void {
+    if (s.voucher && this.speaks.get(s.voucher.identity) === session) this.speaks.delete(s.voucher.identity)
+    s.voucher = null
+    s.voucherSig = ''
   }
 
   /** A voucher counts only here, inside a message its own session signed. The same one again is not checked again. */
@@ -98,17 +114,27 @@ export class LiveInbox {
     if (!k || (s.voucher && k.sig === s.voucherSig)) return
     const says = readVoucher(k, session, this.deps.nowS(), this.deps.verify)
     if (!says || (s.voucher && says.at < s.voucher.at)) return
+    // One key speaks for one identity: vouched for by another, it is that one's from here.
+    this.silence(session, s)
     s.voucher = says
     s.voucherSig = String(k.sig)
+    this.strangers.delete(session)
+    this.known.delete(session)
+    this.keep(this.known, session, s)
     const other = this.speaks.get(says.identity)
-    const theirs = other !== undefined && other !== session ? this.sessions.get(other)?.voucher : undefined
+    const theirs = other === undefined ? undefined : this.known.get(other)?.voucher
     if (!theirs || theirs.until <= this.deps.nowS() || says.at > theirs.at || (says.at === theirs.at && session < other!)) this.speaks.set(says.identity, session)
   }
 
   private identityOf(session: string, s: Session): string | null {
-    const v = s.voucher
-    if (!v) return null
-    if (v.until <= this.deps.nowS()) { s.voucher = null; if (this.speaks.get(v.identity) === session) this.speaks.delete(v.identity); return null }
-    return this.speaks.get(v.identity) === session ? v.identity : null
+    if (s.voucher && s.voucher.until <= this.deps.nowS()) {
+      this.silence(session, s)
+      this.known.delete(session)
+      this.keep(this.strangers, session, s)
+    }
+    return s.voucher && this.speaks.get(s.voucher.identity) === session ? s.voucher.identity : null
   }
+
+  /** For tests: how much is remembered. */
+  get remembered(): { known: number; strangers: number; speaks: number } { return { known: this.known.size, strangers: this.strangers.size, speaks: this.speaks.size } }
 }

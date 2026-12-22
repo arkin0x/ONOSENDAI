@@ -7,10 +7,10 @@
  */
 
 import { useLayoutEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, Color, ConeGeometry, DoubleSide, type Group, type Mesh, type MeshBasicMaterial } from 'three'
 import type { ShipState } from '../../lib/live/message'
-import { shipBodyOf } from './shipBodies'
+import { useBodyFrame } from './BodyGuard'
+import { bodyKind, shipBodyOf } from './shipBodies'
 
 export interface ShipNow { ship: ShipState | null; size: number; opacity: number }
 
@@ -20,11 +20,14 @@ FIRE.translate(0, 0.5, 0)
 FIRE.rotateX(Math.PI / 2)
 const COOL = new Color('#7de8ff'), HOT = new Color('#ffffff')
 
-/** Its hull once for each kind, for every ship of it on screen. */
+/** The hardest an engine is seen to push: a throttle step out of a message may be any number to 255. */
+const PUSH_MAX = 2
+
+/** Its hull once for each kind there is a body for, for every ship of it on screen. */
 const hulls = new Map<string, { geometry: BufferGeometry; scale: number; low: number }>()
-function hullOf(kind: string | undefined): { geometry: BufferGeometry; scale: number; low: number } {
-  const key = kind ?? ''
-  const held = hulls.get(key)
+export const hullsKept = (): readonly string[] => [...hulls.keys()]
+function hullOf(kind: string): { geometry: BufferGeometry; scale: number; low: number } {
+  const held = hulls.get(kind)
   if (held) return held
   const look = shipBodyOf(kind)
   const g = look.geometry()
@@ -38,20 +41,21 @@ function hullOf(kind: string | undefined): { geometry: BufferGeometry; scale: nu
   geometry.computeBoundingBox()
   const box = geometry.boundingBox!
   const made = { geometry, scale: look.width / Math.max(1e-6, box.max.x - box.min.x), low: box.min.y }
-  hulls.set(key, made)
+  hulls.set(kind, made)
   return made
 }
 
-export function ShipBody({ kind, read }: { kind?: string; read: () => ShipNow }): JSX.Element {
+export function ShipBody({ kind: name, read }: { kind: string; read: () => ShipNow }): JSX.Element {
   const group = useRef<Group>(null)
   const fire = useRef<Mesh>(null)
   const core = useRef<Mesh>(null)
   const hullMesh = useRef<Mesh>(null)
   const push = useRef(0)
+  const kind = bodyKind(name)
   const hull = useMemo(() => hullOf(kind), [kind])
   const look = shipBodyOf(kind)
   useLayoutEffect(() => { if (group.current) group.current.visible = false }, [])
-  useFrame((state, delta) => {
+  useBodyFrame((state, delta) => {
     const g = group.current
     if (!g) return
     const now = read()
@@ -59,7 +63,7 @@ export function ShipBody({ kind, read }: { kind?: string; read: () => ShipNow })
     if (!g.visible) { push.current = 0; return }
     g.scale.setScalar(now.size)
     // How hard it pushes: a little on each throttle step, a great deal on the afterburner.
-    const wants = now.ship ? now.ship[1] * 0.16 + (now.ship[2] / 100) * 1.3 : 0
+    const wants = now.ship ? Math.min(PUSH_MAX, now.ship[1] * 0.16 + (now.ship[2] / 100) * 1.3) : 0
     push.current += (wants - push.current) * Math.min(1, delta * 6)
     const p = push.current, flicker = 1 + 0.06 * Math.sin(state.clock.elapsedTime * 47) + 0.04 * Math.sin(state.clock.elapsedTime * 83)
     const r = look.engine.radius * look.width
@@ -82,14 +86,14 @@ export function ShipBody({ kind, read }: { kind?: string; read: () => ShipNow })
     <group ref={group}>
       <group position={[0, -hull.low * hull.scale, 0]}>
         <mesh ref={hullMesh} geometry={hull.geometry} scale={hull.scale}>
-          <meshBasicMaterial vertexColors side={DoubleSide} toneMapped={false} fog={false} />
+          <meshBasicMaterial vertexColors side={DoubleSide} forceSinglePass toneMapped={false} fog={false} />
         </mesh>
         <group position={[ex * look.width, ey * look.width, ez * look.width]}>
           <mesh ref={fire} geometry={FIRE} renderOrder={3}>
-            <meshBasicMaterial color={COOL} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} fog={false} />
+            <meshBasicMaterial color={COOL} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} forceSinglePass fog={false} />
           </mesh>
           <mesh ref={core} geometry={FIRE} renderOrder={4}>
-            <meshBasicMaterial color={HOT} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} fog={false} />
+            <meshBasicMaterial color={HOT} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} side={DoubleSide} forceSinglePass fog={false} />
           </mesh>
         </group>
       </group>

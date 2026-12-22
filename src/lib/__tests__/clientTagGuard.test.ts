@@ -14,6 +14,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { signFast } from '../fastVerify'
 
 const SRC = join(__dirname, '..', '..')
 
@@ -28,11 +29,13 @@ function sources(dir: string): string[] {
 }
 
 describe('the client tag cannot be signed around', () => {
-  it('only lib/signers.ts signs with a raw key', () => {
+  it('only lib/signers.ts signs with a raw key, and lib/fastVerify.ts live messages with a throwaway one', () => {
     const raw = sources(SRC)
       .filter((f) => /\b(finalizeEvent|schnorr\.sign)\s*\(/.test(readFileSync(f, 'utf8')))
       .map((f) => relative(SRC, f))
-    expect(raw).toEqual(['lib/signers.ts'])
+    expect(raw).toEqual(['lib/fastVerify.ts', 'lib/signers.ts'])
+    // Live movement's kind and no other: its one tag is its room (lib/live/envelope.ts), never published as the player.
+    expect(() => signFast({ kind: 1, created_at: 0, tags: [], content: '' }, new Uint8Array(32).fill(1))).toThrow('live messages only')
   })
 
   it('every signer in lib/signers.ts attributes its template or delegates to a signer that does', () => {

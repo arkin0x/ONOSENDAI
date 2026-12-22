@@ -144,7 +144,7 @@ export const LIVE_SHARE_PREFIX = 'onosendai:live-movement:'
 /**
  * Share live movement: people near you see you walk, turn, fly and hold things
  * as you do them (store/liveState.ts). On by default while you are LIVE (owner,
- * 2026-12-22). Off, one goodbye is sent and then nothing; you
+ * 2026-12-22). Off, nothing more is sent from that moment; you
  * still see those who are sharing with each other near you.
  */
 export const liveShare = identitySwitch(LIVE_SHARE_PREFIX, true)

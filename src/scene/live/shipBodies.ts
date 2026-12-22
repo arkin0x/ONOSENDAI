@@ -19,7 +19,18 @@ export interface ShipBodyLook {
 /** The Skiff as its blocks make it, brought down to 3 gibsons: at its full 9 it would go through walls its pilot fits past. */
 const SKIFF_BODY: ShipBodyLook = { geometry: firstShipGeometry, width: 3, engine: { at: [0, 0, 0.45], radius: 0.055 } }
 
-const BODIES: Readonly<Record<string, ShipBodyLook>> = { [SKIFF.id]: SKIFF_BODY }
+/** The kind every ship this client does not know is drawn as. No ship may have it for its id. */
+export const PLAIN = 'plain'
 
-/** The body of a ship kind; one this client does not know is drawn as the first ship. */
-export const shipBodyOf = (kind: string | undefined): ShipBodyLook => (kind !== undefined && BODIES[kind]) || SKIFF_BODY
+/**
+ * By kind. A Map and not an object: the name comes out of a stranger's
+ * message, and an object has a `constructor` and a `toString` of its own.
+ * PLAIN has the first ship's blocks until it has a hull of its own.
+ */
+const BODIES: ReadonlyMap<string, ShipBodyLook> = new Map([[SKIFF.id, SKIFF_BODY], [PLAIN, SKIFF_BODY]])
+
+/** The kind drawn for a name out of a message: itself when there is a body for it, else PLAIN. Asked before the name is the key of anything, so a stranger's words never are. */
+export const bodyKind = (name: unknown): string => (typeof name === 'string' && BODIES.has(name) ? name : PLAIN)
+
+/** The body of a ship kind. */
+export const shipBodyOf = (kind: unknown): ShipBodyLook => BODIES.get(bodyKind(kind))!

@@ -22,6 +22,7 @@
 
 import { finalizeEvent, validateEvent, verifyEvent as nobleVerify, type VerifiedEvent } from 'nostr-tools/pure'
 import type { EventTemplate, NostrEvent } from './events'
+import { LIVE_KIND } from './live/tuning'
 
 interface WasmNostr { verifyEvent: (e: NostrEvent) => void; finalizeEvent?: (e: NostrEvent, secret: Uint8Array) => void }
 
@@ -75,9 +76,13 @@ export function verifyFast(e: NostrEvent): boolean {
  * An event signed by a throwaway key of this device's own, through the wasm
  * once it is loaded: live movement (lib/live/link.ts) signs one a second while
  * you walk, which in pure JS is a dropped frame each time on a phone. Never
- * the identity's key: that one is its signer's alone (signEvent).
+ * the identity's key: that one is its signer's alone (signEvent), which is
+ * also where the client tag is added. A live message has none: its one tag is
+ * its room, so that it says nothing else on the outside. Any other kind is
+ * refused, so nothing is signed around that tag here.
  */
 export function signFast(t: EventTemplate, secret: Uint8Array): NostrEvent {
+  if (t.kind !== LIVE_KIND) throw new Error('signFast signs live messages only')
   if (wasm?.finalizeEvent) {
     try {
       const e: NostrEvent = { kind: t.kind, created_at: t.created_at, tags: t.tags, content: t.content, id: '', pubkey: '', sig: '' }

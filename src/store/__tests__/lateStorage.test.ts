@@ -394,11 +394,46 @@ describe('storage opens late', () => {
     door.open()
     await app.stored()
     await shows(app, v.was.ground, GLOWCORE); await shows(app, v.was.air, 0)
-    // The one set is spent; the one mined was not known to be yours when it was mined, and gives nothing.
-    expect(bagOf(app)).toEqual(plus(v.bag, [GLOWCORE, -1]))
+    expect(bagOf(app)).toEqual(plus(v.bag))
     app = await boot(one)
     await shows(app, v.was.ground, GLOWCORE); await shows(app, v.was.air, 0)
-    expect(bagOf(app)).toEqual(plus(v.bag, [GLOWCORE, -1]))
+    expect(bagOf(app)).toEqual(plus(v.bag))
+  })
+
+  for (const [what, over, how] of [['in open air, mined', false, 'mine'], ['where you had mined the ground, mined', true, 'mine'], ['in open air, blasted', false, 'blast']] as const) {
+    it(`a block you set on the visit before, ${what}: it comes into the bag as itself, once`, async () => {
+      const v = await firstVisit()
+      if (over) { place(v.app, v.was.ground, GLOWCORE); await v.app.settle() }
+      const had = bagOf(v.app), cell = over ? v.was.ground : v.was.air
+      for (const shut of open.splice(0)) await shut()
+      const door = gate(one)
+      let app = await boot(one, door)
+      await shows(app, cell, GLOWCORE)
+      if (how === 'mine') expect(mine(app, cell)).toBe(true)
+      else for (const t of app.T().blast([cell])) { expect(t.carry).toBe(GLOWCORE); app.T().carry(t.carry, 1) }
+      const bag = plus(had, [GLOWCORE, 1])
+      expect(bagOf(app)).toEqual(bag)
+      door.open()
+      await app.stored()
+      expect([app.at(cell), bagOf(app)]).toEqual([0, bag])
+      app = await boot(one)
+      await shows(app, cell, 0)
+      expect(bagOf(app)).toEqual(bag)
+    })
+  }
+
+  it('a block only your other device set, mined before storage opens: it stands again, and the bag is as it was', async () => {
+    const v = await firstVisit()
+    for (const shut of open.splice(0)) await shut()
+    const door = gate(two)
+    const app = await boot(two, door)
+    await shows(app, v.was.air, GLOWCORE)
+    expect(mine(app, v.was.air)).toBe(true)
+    door.open()
+    await app.stored()
+    await shows(app, v.was.air, GLOWCORE)
+    // The bag is the one you have on both, as it was.
+    await vi.waitFor(() => expect(bagOf(app)).toEqual(plus(v.bag)))
   })
 
   it('a prize taken meanwhile is kept with what it was made of, once', async () => {

@@ -582,6 +582,15 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
 }
 
 /**
+ * Whether a block is your own from a visit before, on screen from the layer you shared while what is kept has not been
+ * read: your own copy here knows only its ground. It gives itself, and its change goes in only where this device has it stored.
+ */
+function ownFromRelay(s: TerrainSession | null, slot: ChunkSlot | null | undefined, cell: number, shown: number): boolean {
+  if (s?.kept !== 'memory' || shown <= EMPTY || !slot?.own || !slot.generated) return false
+  return slot.own[cell] === slot.generated[cell] && shown !== slot.own[cell] && cellAuthor(slot.key, cell) === s.owner
+}
+
+/**
  * What mining a cell carries: your own block there, or, where you never
  * changed it and it shows the base (no layer changed it), the base you were
  * shown: the ground at the base revision, which is not your own revision's
@@ -591,6 +600,7 @@ function builtBlocks(s: TerrainSession, key: string, generated: Uint8Array, revi
  */
 function yieldOf(slot: ChunkSlot & { own: Uint8Array }, cell: number, shown: number): number {
   const yours = slot.own[cell]
+  if (ownFromRelay(terrainSession, slot, cell, shown)) return shown
   // The common case first: a cell you changed gives your own block.
   if (!slot.generated || yours !== slot.generated[cell]) return yours
   const base = shownRevision(slot.key)
@@ -1673,6 +1683,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   changes.forEach((change, i) => {
     const slot = s.world.slotByKey(change.chunk)
     const ownBefore = slot?.own ? slot.own[change.cell] : change.was
+    const relayed = !whole && ownFromRelay(s, slot, change.cell, change.was)
     if (slot?.own) slot.own[change.cell] = change.id
     // What it was, for the layer: setting a cell to its ground over someone else's block is written as a change (DECK-0009 §5.4).
     const notes = noted.get(change.chunk) ?? []
@@ -1686,7 +1697,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       seq: s.nextSeq++, change, state: s.db ? 'flight' : 'lost', bag: bag?.(i),
       edit: {
         // With what is kept not read, nobody knows whether it was explicit.
-        cell: change.cell, id, before: ownBefore, ...(s.kept === 'memory' ? { shown: change.was } : {}), explicit: s.kept === 'memory' ? undefined : explicit?.has(change.cell),
+        cell: change.cell, id, before: relayed ? change.was : ownBefore, ...(s.kept === 'memory' && !relayed ? { shown: change.was } : {}), explicit: s.kept === 'memory' ? undefined : explicit?.has(change.cell),
         ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),

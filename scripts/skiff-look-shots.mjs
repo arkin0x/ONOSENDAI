@@ -30,6 +30,8 @@ const JOBS = [
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
   // guard taken away the check does see them. fault-bloom: and then the world's bloom still refuses to spread them;
   // fault-spread: which, with that guard taken away too, it does (the owner's black rectangle).
+  // The bloom's guard, what it costs a frame (software drawing here: the difference is what to read, not the size).
+  ['time-guard-a', P, 'view=back&time=1'], ['time-bare-a', P, 'view=back&time=1&bloomguard=0'], ['time-guard-b', P, 'view=back&time=1'], ['time-bare-b', P, 'view=back&time=1&bloomguard=0'],
   ['sound-full', P, 'view=back&burn=1&count=1'], ['sound-simple', P, 'view=back&burn=1&simple=1&count=1'], ['sound-lite', P, 'view=back&burn=1&lite=1&count=1'],
   ['fault-kept', P, 'view=back&burn=1&fault=1&count=1'], ['fault-seen', P, 'view=back&burn=1&fault=open&bloomguard=0&count=1'],
   ['fault-bloom', P, 'view=back&burn=1&fault=open&count=1'], ['fault-spread', P, 'view=back&burn=1&fault=open&bloomguard=0&count=1'],

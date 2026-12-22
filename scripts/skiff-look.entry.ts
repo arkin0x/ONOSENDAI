@@ -121,13 +121,26 @@ function main(): void {
     for (let i = 0; i < out.length; i += 4) if (out[i] + out[i + 1] + out[i + 2] === 0) black++
     return { unsound, black }
   }
+  // What a frame costs, for comparing the bloom with and without its guard: rounds of frames, each round finished (a
+  // pixel read back) before the clock is read, and the best round kept.
+  const timed = (): { frameMs: number } => {
+    const ctx = gl.getContext(), one = new Uint8Array(4)
+    let best = Infinity
+    for (let round = 0; round < 6; round++) {
+      const start = performance.now()
+      for (let i = 0; i < 20; i++) render()
+      ctx.bindFramebuffer(ctx.FRAMEBUFFER, null); ctx.readPixels(0, 0, 1, 1, ctx.RGBA, ctx.UNSIGNED_BYTE, one)
+      best = Math.min(best, (performance.now() - start) / 20)
+    }
+    return { frameMs: Math.round(best * 100) / 100 }
+  }
   const t0 = performance.now()
   const tick = (): void => {
     update(1 / 30)
     render()
     frame++
     if (frame >= frames) {
-      W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}) }
+      W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}), ...(q.has('time') ? timed() : {}) }
       W.__ready = true; if (!q.has('live')) return
     }
     setTimeout(tick, 33)

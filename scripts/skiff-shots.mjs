@@ -27,16 +27,18 @@ const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=sw
 const SCREENS = [
   { name: '390x844', viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '390x844-simple', simple: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
+  // The report a phone gives of itself (?skiff=check, src/lib/ships/skiff/check.ts): seen once, at phone size.
+  { name: '390x844-check', report: true, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '844x390', viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
   { name: '1440x900', viewport: { width: 1440, height: 900 }, hasTouch: false, isMobile: false, deviceScaleFactor: 1 },
-].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
+].filter((s) => !process.env.ONLY || process.env.ONLY.split(',').includes(s.name))
 let bad = 0, sent = 0
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 /** The app's own controls the display must stay clear of. */
 const CONTROLS = ['.terrain-hotbar', '.ship-throttle', '.walkside', '.terraindock__plate--menu', '.terraindock__plate--chat', '.terrain-tools', '.lookball', '.terrain-act', '.terrain-shipkeys', '.chips', '.minimap', '.compass', '.terraindock']
 
 for (const screen of SCREENS) {
-  const { name, simple, ...opts } = screen
+  const { name, simple, report, ...opts } = screen
   const ctx = await browser.newContext(opts)
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   // Never to a relay: every REQ and EVENT is answered here and goes nowhere.
@@ -50,7 +52,7 @@ for (const screen of SCREENS) {
   page.on('console', (m) => { if (m.type() === 'error' && /shader|WebGL|GLSL|program/i.test(m.text())) { bad++; console.log(`[${name}] console: ${m.text().slice(0, 600)}`) } })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
-  await page.goto(`${URL}?ship=1${simple ? '&skiff=simple' : ''}`)
+  await page.goto(`${URL}?ship=1${simple ? '&skiff=simple' : ''}${report ? '&skiff=check' : ''}`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -72,7 +74,7 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(5000)
   await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
   const quality = await page.evaluate(async () => (await import('/src/lib/ships/skiff/quality.ts')).skiffQuality())
-  check(name, `the look is ${simple ? 'simple' : 'full'}`, quality === (simple ? 'simple' : 'full'), quality)
+  if (!report) check(name, `the look is ${simple ? 'simple' : 'full'}`, quality === (simple ? 'simple' : 'full'), quality)
 
   // The slot's picture, large.
   const slot = page.locator('.terrain-slot--ship').first()
@@ -92,6 +94,14 @@ for (const screen of SCREENS) {
     return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? 'not seated'
   })
   check(name, 'seated in the Skiff', seated === 'skiff', String(seated))
+  if (report) {
+    await page.waitForTimeout(4000)
+    const text = await page.evaluate(() => document.querySelector('[data-skiff-check]')?.textContent ?? null)
+    await page.screenshot({ path: `${OUT}/k9-check-${name}.png`, timeout: 90000 })
+    console.log(`[${name}] the report:\n${text}`)
+    check(name, 'the report is on the page, with the chip, the three questions and the look', !!text && /chip: /.test(text) && /power of under zero: /.test(text) && /cockpit look: (full|simple)/.test(text) && /shader trouble: none/.test(text))
+    await ctx.close(); continue
+  }
   const ship = (fn, arg) => page.evaluate(async ([fn, arg]) => { (await import('/src/store/useShip.ts'))[fn](arg) }, [fn, arg])
   const drawn = () => page.evaluate(async () => {
     const f = (await import('/src/lib/ships/flight.ts')).shipFlight
@@ -183,6 +193,27 @@ for (const screen of SCREENS) {
     }, rest)
     check(name, 'the throttle, JUMP and DOWN are not over the ship', over.hit.length === 0, `${over.hit.join(', ')} (${over.seen} controls looked at)`)
   } else check(name, 'the ship is in front of the camera from behind', false)
+
+  // A slide on the side thrusters, seen from behind: the ship leans into it, the wing on that side the lower one.
+  const tips = () => page.evaluate(() => {
+    let ship = null
+    window.__scene?.traverse((o) => { if (o.name === 'ship-outside') ship = o })
+    const cam = window.__camera
+    if (!ship || !cam) return null
+    ship.updateWorldMatrix(true, false); cam.updateMatrixWorld()
+    const mul = (m, [x, y, z, k]) => [0, 1, 2, 3].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12] * k)
+    const at = (x) => { const p = mul(cam.projectionMatrix.elements, mul(cam.matrixWorldInverse.elements, mul(ship.matrixWorld.elements, [x, 0, 2, 1]))); return { x: p[0] / p[3], down: -p[1] / p[3] } }
+    return { left: at(-4.75), right: at(4.75) }
+  }).catch(() => null)
+  for (const [side, push] of [['right', 1], ['left', -1]]) {
+    await ship('pushSide', push); await page.waitForTimeout(1800)
+    const t = await tips()
+    await page.screenshot({ path: `${OUT}/k8-slide-${side}-${name}.png`, timeout: 90000 })
+    const state = await page.evaluate(async () => { const d = (await import('/src/lib/ships/drive.ts')).shipDrive; const f = await import('/src/store/followView.ts'); return { side: d.side, steer: f.steerNow(), behind: f.following() } }).catch((e) => ({ error: String(e).slice(0, 120) }))
+    const lower = t ? (t.right.down > t.left.down ? 'right' : 'left') : 'none'
+    check(name, `the throttle pushed ${side} from behind slides (no turn), and the ${side} wing is the lower one`, !!t && lower === side && state.side === push && state.steer === 0, `${JSON.stringify(state)} tips ${JSON.stringify(t)}`)
+    await ship('pushSide', 0); await page.waitForTimeout(900)
+  }
 
   // Getting out, in open space and next to terrain: on foot again, WALK still on, the stick back, the throttle gone.
   const terrain = (near) => page.evaluate(async (near) => {

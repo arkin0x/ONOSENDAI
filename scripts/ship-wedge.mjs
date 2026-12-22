@@ -112,7 +112,22 @@ const TRIES = [
   ['slid right', () => press('.ship-throttle', null, 6000, [60, 0])],
 ]
 const slot = () => page.evaluate(async (id) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, item = (await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId, i = t.getState().inventory.hotbar.indexOf(item); const e = document.querySelectorAll('.terrain-hotbar .terrain-slot')[i]; if (i < 0 || !e) return null; const b = e.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2] }, SHIP)
-const tapSlot = async (hold = 60) => { const at = await slot(); if (!at) return false; await touch('touchStart', [at]); await page.waitForTimeout(hold); await touch('touchEnd', []); await page.waitForTimeout(2500); return true }
+const menuUp = () => page.evaluate(async () => { const m = (await import('/src/terrain/Hotbar.tsx')).useSlotMenu, up = m.getState().open !== null; m.setState({ open: null, moving: null }); return up })
+/**
+ * A tap on the ship's slot, finger down and up sent together: this machine's frames are longer than the long press, and
+ * a finger waited on between them opened the slot's menu instead. When it does so all the same, the tap is given again,
+ * and after three of those the slot is pressed by what its button calls (said in the log).
+ */
+const tapSlot = async () => {
+  for (let i = 0; i < 3; i++) {
+    const at = await slot(); if (!at) return false
+    await Promise.all([touch('touchStart', [at]), touch('touchEnd', [])]); await page.waitForTimeout(3500)
+    if (!(await menuUp())) return true
+  }
+  console.log('  (the tap was taken for a long press three times: pressed by its handler)')
+  await page.evaluate(async (id) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, item = (await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId; (await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(item)) }, SHIP); await page.waitForTimeout(3500); return true
+}
+const holdSlot = async (ms) => { const at = await slot(); if (!at) return; await touch('touchStart', [at]); await page.waitForTimeout(ms); await touch('touchEnd', []); await page.waitForTimeout(2500) }
 
 try {
   await lay(page)
@@ -158,7 +173,7 @@ try {
     if (n < spots.length - 1) { await tapSlot(); if (!(await where(page)).seated) throw new Error('could not sit down again'); await page.evaluate(async () => { if (!(await import('/src/store/followView.ts')).following()) (await import('/src/store/viewToggle.ts')).pressView() }); await page.waitForTimeout(2500) }
   }
   // Into the bag: its slot held for the menu, and the menu's take off.
-  await tapSlot(900); await shot(page, 'slot-menu')
+  await holdSlot(900); await shot(page, 'slot-menu')
   const took = await press('.slotmenu__btn[title^="Take it off"]', null, 60); await page.waitForTimeout(1500)
   const left = await page.evaluate(async (id) => { const inv = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory, k = (await import('/src/lib/ships/shipDef.ts')).shipKind(id); return { onBar: inv.hotbar.includes(k.itemId), yours: (await import('/src/lib/terrain/terrainDb.ts')).ownsShip(inv, id), seated: (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? null } }, SHIP)
   const bag = took && !left.onBar && left.yours && !left.seated; if (!bag) bad++

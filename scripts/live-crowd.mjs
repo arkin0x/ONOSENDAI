@@ -66,7 +66,7 @@ const serve = (ws) => {
 const rooms = new Map()
 const roomKey = async (b) => { const id = `${b.x},${b.y},${b.z}`; if (!rooms.has(id)) { const k = regionKeyAt(b, 12, 14); rooms.set(id, { lookupId: k.lookupId, key: k.key }) } return rooms.get(id) }
 const HANDS = ['tool:compiler', 'tool:missile', 'block:5', '']
-let centre = null, how = 'none', count = 0, close = false
+let centre = null, plane = 0, how = 'none', count = 0, close = false
 /** Where person `i` is at `t` seconds, which way they look, and what they carry. */
 function pose(i, t) {
   const ship = how === 'ships', r = close ? 4 + (i % 5) * 2.2 : 8 + (i % 7) * 4, at = i * 2.399, speed = ship ? 16 : 6
@@ -90,11 +90,13 @@ const people = Array.from({ length: 20 }, (_, i) => {
 })
 const T0 = Date.now()
 const ticking = setInterval(() => {
-  if (!centre || how === 'none' || how === 'today') return
-  const now = performance.now(), t = (Date.now() - T0) / 1000
-  for (const p of people.slice(0, count)) {
+  if (!centre) return
+  const now = performance.now(), t = (Date.now() - T0) / 1000, here = how === 'none' || how === 'today' ? 0 : count
+  // Somebody not in this case is a tab nobody looks at: it sleeps, and asks who is here when it is back.
+  for (const p of people.slice(here)) p.link.sleep(now)
+  for (const p of people.slice(0, here)) {
     const q = pose(p.i, t)
-    p.link.frame(p.id, { t: Date.now(), origin: centre, x: q.x, y: q.y, z: q.z, mode: q.mode, plane: 0, look: q.look, up: [0, 1, 0], item: q.item, ship: q.ship }, true, now)
+    p.link.frame(p.id, { t: Date.now(), origin: centre, x: q.x, y: q.y, z: q.z, mode: q.mode, plane, look: q.look, up: [0, 1, 0], item: q.item, ship: q.ship }, true, now)
   }
 }, 50)
 
@@ -110,7 +112,7 @@ await ctx.addInitScript(([pk, ns]) => {
   const G = window.WebGL2RenderingContext?.prototype
   if (G) for (const [name, at] of [['drawArrays', 2], ['drawElements', 1], ['drawArraysInstanced', 2], ['drawElementsInstanced', 1]]) {
     const real = G[name]
-    G[name] = function (...a) { n.draws++; if (a[0] === 4) n.tris += (a[at] / 3) * (/Instanced/.test(name) ? a[a.length - 1] : 1); return real.apply(this, a) }
+    G[name] = function (...a) { n.draws++; if (a[0] === 4 && Number.isFinite(a[at])) n.tris += (a[at] / 3) * (/Instanced/.test(name) ? a[a.length - 1] : 1); return real.apply(this, a) }
   }
   let was = 0; const f = () => { if (n.draws !== was) { was = n.draws; n.frames++ } requestAnimationFrame(f) }; requestAnimationFrame(f)
 }, [me, nsec])
@@ -129,8 +131,9 @@ try {
     if (!s.genesisId) window.__store.setState({ genesisId: 'f'.repeat(64) })
     window.__store.setState({ scaleExp: 0 }); window.__walk.getState().enter()
     const p = window.__store.getState().position
-    return [p.x, p.y, p.z].map(String)
+    return [p.x, p.y, p.z, window.__store.getState().headPlane].map(String)
   })
+  plane = Number(centre[3])
   centre = { x: BigInt(centre[0]), y: BigInt(centre[1]), z: BigInt(centre[2]) }
   console.log('standing, walking:', await page.evaluate(() => ({ walking: window.__store.getState().walking, plane: window.__store.getState().headPlane, live: window.__store.getState().live })))
 
@@ -146,7 +149,7 @@ try {
   }
   const shown = () => page.evaluate(async () => {
     const d = Object.values((await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn), L = (await import('/src/store/liveState.ts')).liveNow().link
-    let ships = 0; window.__scene?.traverse((o) => { if (o.material?.uniforms?.uLen) { let v = true; for (let p = o; p; p = p.parent) v &&= p.visible; if (v) ships++ } })
+    let ships = 0; window.__scene?.traverse((o) => { if (o.isMesh && o.material?.uniforms?.uLen) { let v = true; for (let p = o; p; p = p.parent) v &&= p.visible; if (v) ships++ } })
     return { live: d.filter((v) => v.source === 'live').length, ships: d.filter((v) => v.ship).map((v) => v.ship[0]).sort().join(' '), fires: ships, held: d.map((v) => v.item).filter(Boolean).length, link: L && { state: L.state, near: L.nearCount, ...L.counts } }
   })
   const set = async (h, n) => { how = h; count = n; await chains(); for (let i = 0; i < 2; i++) { await sleep(4_000); await chains() } }
@@ -178,7 +181,7 @@ try {
     for (let r = 0; r < ROUNDS; r++) for (const [h, n] of r % 2 ? [...CASES].reverse() : CASES) {
       await set(h, n)
       const s = await shown()
-      if (r === 0) ok(`${h} ${n}: as many drawn live as there are`, s.live === (h === 'walk' || h === 'ships' ? n : 0) && (h !== 'ships' || s.ships.split(' ').length === n), s)
+      if (r === 0 || s.live !== (h === 'walk' || h === 'ships' ? n : 0)) ok(`round ${r + 1} ${h} ${n}: as many drawn live as there are`, s.live === (h === 'walk' || h === 'ships' ? n : 0) && (h !== 'ships' || (s.ships.split(' ').length === n && s.fires === n)), s)
       const a = await metric(), d0 = await page.evaluate(() => ({ ...window.__drawn })), m0 = toPage, b0 = toPageBytes, t0 = Date.now()
       await cdp.send('Profiler.start')
       while (Date.now() - t0 < SECONDS * 1000) { await sleep(5_000); await chains() }
@@ -191,14 +194,14 @@ try {
     const mid = (rows, k) => { const v = rows.map((r) => r[k]).sort((a, b) => a - b); return v[v.length >> 1] }
     console.log(`\nMIDDLE OF ${ROUNDS}, processor ${SLOW}x slowed\ncase        script/frame  live/frame  live messages/s(ms)  draws  triangles  msgs/s  kB/s`)
     for (const [k, rows] of got) console.log(`${k.padEnd(10)}  ${mid(rows, 'scriptPerFrame').toFixed(2).padStart(10)}  ${mid(rows, 'liveFrame').toFixed(3).padStart(9)}  ${mid(rows, 'livePerS').toFixed(2).padStart(14)}  ${mid(rows, 'draws').toFixed(1).padStart(8)}  ${mid(rows, 'tris').toFixed(0).padStart(8)}  ${mid(rows, 'msgs').toFixed(1).padStart(6)}  ${mid(rows, 'kB').toFixed(1).padStart(5)}`)
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }); await page.screenshot({ path: `${OUT}/cost-view.png`, timeout: 120_000 })
   }
   if (ONLY !== 'cost') {
     close = true
     await page.evaluate(async () => { (await import('/src/store/hudSwitches.ts')).noHud.set(true); (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0.12, z: -1 }) })
     for (const [name, width, height] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
       await page.setViewportSize({ width, height })
-      for (const [h, n] of [['walk', 5], ['ships', 5], ['ships', 20]]) { await set(h, n); await page.screenshot({ path: `${OUT}/${name}-${h}-${n}.png`, timeout: 120_000 }); console.log(name, h, n, JSON.stringify(await shown())) }
+      for (const [h, n] of [['walk', 5], ['ships', 5], ['ships', 20]]) { await set(h, n); const s = await shown(); ok(`${name} ${h} ${n}: drawn live`, s.live === n, s); await page.screenshot({ path: `${OUT}/${name}-${h}-${n}.png`, timeout: 120_000 }) }
     }
   }
   ok('the page told of itself', fromPage > 0, fromPage)

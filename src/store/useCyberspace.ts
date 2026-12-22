@@ -3319,12 +3319,17 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   // What of this tab's may be on the relays already: sent, on its way, or let go before it landed.
   const mayBeOut = ours.filter((e) => s.published[e.id] === 'ok' || s.published[e.id] === 'sending' || wentOut(pubkey, e.id))
   const have = new Set(s.events.map((e) => e.id))
-  if (unsent.length > 0) void setAsideRows(pubkey, { events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: { ...s.chain }, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0 })
+  // What a relay has and follows the rows' last move stays on the chain, though the commit it was in lost.
+  const goOn: NostrEvent[] = []
+  for (const e of ours) if (s.published[e.id] === 'ok' && actionLink(e)?.previousId === (goOn.at(-1) ?? read.events.at(-1))?.id) goOn.push(e)
+  if (unsent.length > 0) void setAsideRows(pubkey, { events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: { ...s.chain }, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0 }, false, new Set(goOn.map((e) => e.id)))
   putInHand(pubkey, fromDb, have)
   chainAt.delete(pubkey)
-  // A lost action is never folded back, whatever it is marked: the relays bring it if they have it.
+  // A lost action is not folded back before the take-back is over: its mark would keep that from ending.
   foldNow(ours.filter((e) => s.published[e.id] === 'ok' && !chainLost(pubkey, e.id)))
   if (endTakeBack(pubkey, read, mayBeOut)) return { taken: true, message: CHAIN_HELD_MESSAGE }
+  // Nothing of this tab's that may be out leaves the rows' line: what a relay has of it goes on from there.
+  if (goOn.length > 0 && !takingBack(pubkey)) { relayHas(pubkey, goOn); foldNow(goOn) }
   if (unsent.length === 0) return { taken: true, message: null }
   console.warn(`[chain] another tab moved first: ${unsent.length} action(s) of this tab were set aside, unsent`)
   useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: OTHER_TAB_FIRST_MESSAGE } })

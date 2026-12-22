@@ -548,17 +548,18 @@ export function markAside(pubkey: string, events: readonly NostrEvent[], decided
  * Set a branch aside. Once it is, its actions come out of the spare key. A failure is said, and the branch's old copy
  * (if any) stands, in the spare key too, for a later load to set aside.
  */
-export async function setAsideRows(pubkey: string, branch: ChainSource, decided = false): Promise<void> {
+export async function setAsideRows(pubkey: string, branch: ChainSource, decided = false, goOn: ReadonlySet<string> = new Set()): Promise<void> {
   // First the word that no tab sends them (isAside), for what is neither the chain in the rows nor on a relay. A move
   // that was handed to one is not to be decided about here: its record stays, and the next load has it (chooseLine).
-  // `decided`: it was, by chooseLine or by the player.
+  // `decided`: it was, by chooseLine or by the player. `goOn`: moves of the branch that stay on the chain too, and in
+  // the spare key until the rows have them.
   const known = tracks.get(pubkey)?.committedIds
   const out = new Set(branch.published)
   const state = whatWentOut(pubkey)
   const sent = new Set(decided ? [] : branch.events.filter((e) => wentTo(state(e.id))).map((e) => e.id))
   markAside(pubkey, branch.events.filter((e) => !known?.has(e.id) && !out.has(e.id)), decided)
   try { await callEventDb('setAsideBranch', [pubkey, branch]) } catch (err) { console.warn('[chain] a branch could not be set aside', err); return }
-  const aside = new Set(branch.events.map((e) => e.id).filter((id) => !sent.has(id)))
+  const aside = new Set(branch.events.map((e) => e.id).filter((id) => !sent.has(id) && !goOn.has(id)))
   const t = tracks.get(pubkey)
   asideLanded(pubkey, aside)
   clearSafe(pubkey, (id) => aside.has(id) || (t !== undefined && landed(t)(id)), t && unanswered(t))

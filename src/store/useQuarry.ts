@@ -35,7 +35,7 @@
  */
 
 import { create } from 'zustand'
-import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, useTerrain, type TerrainSession } from './useTerrain'
+import { blastReady, fieldLoaded, headNow, offsetOf, syncTerrain, terrainSession, alreadyTaken, putBagRight, useTerrain, type TerrainSession } from './useTerrain'
 import { quarryHooks } from './quarryHooks'
 import { useCyberspace } from './useCyberspace'
 import { useSmashFx } from './useSmashFx'
@@ -263,7 +263,7 @@ let turns = 0
  * none (storage opened too late for it, or could not be read then). Those run one after another, and anything asked
  * while one waits runs after it: a pickup never comes before the write of what it picks up.
  */
-function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
+export function withDb<T>(owner: string, f: (db: IDBDatabase) => Promise<T>): Promise<T> {
   const db = dbOf(owner)
   if (db && !turns) return f(db)
   turns++
@@ -287,6 +287,29 @@ function showDrops(owner: string, found: readonly Drop[]): void {
   useQuarry.setState({ drops: [...st.drops, ...add], version: st.version + 1 })
   schedulePrune()
   collectWhereYouAre(null)
+}
+
+/**
+ * Drops of blocks another tab of this device had taken first, gone again: that tab has them (useTerrain.ts alreadyTaken).
+ * Picked up already, or joined to another drop, their blocks go out of the bag instead.
+ */
+export function takeBack(s: TerrainSession, drops: readonly Drop[]): void {
+  if (!drops.length) return
+  const st = useQuarry.getState()
+  const floating = new Set(st.owner === s.owner ? st.drops : [])
+  const here = drops.filter((d) => floating.has(d)), gone = drops.filter((d) => !floating.has(d) && !d.test)
+  if (here.length) {
+    const away = new Set(here)
+    useQuarry.setState({ drops: st.drops.filter((d) => !away.has(d)), version: st.version + 1 })
+    forgetDrops(s.owner, here)
+  }
+  const by = new Map<number, number>()
+  for (const d of gone) by.set(d.id, (by.get(d.id) ?? 0) + dropBlocks(d))
+  putBagRight(s, by)
+}
+/** The drops a blast or a strike left, `places` where in `taken` each comes from: those another tab was first at taken back. */
+export function takeBackTaken(s: TerrainSession, taken: object, drops: readonly Drop[], places: readonly number[]): void {
+  void alreadyTaken(taken)?.then((no) => { if (no.size) takeBack(s, drops.filter((_, i) => no.has(places[i]))) })
 }
 
 /* ---- What a smash brings back (Salvage: lib/blueprint/smashRun.ts) ---- */
@@ -641,7 +664,8 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     // What mining would have carried floats where it was, for the walk to collect.
     const now = Date.now()
     const made: Drop[] = []
-    for (const t of taken) if (t.carry > 0) made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now))
+    const places: number[] = []
+    for (const [i, t] of taken.entries()) if (t.carry > 0) { places.push(i); made.push(makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), s.plane, t.carry, now)) }
     const st = get()
     const drops = st.owner === s.owner ? [...st.drops, ...made] : made
     set({ owner: s.owner, drops, version: st.version + 1, tally: { ...st.tally, quarried: st.tally.quarried + taken.length } })
@@ -651,6 +675,7 @@ export const useQuarry = create<QuarryState>((set, get) => ({
     schedulePrune()
     // Standing in the blast: what is round you now is collected at once.
     collectWhereYouAre(null)
+    takeBackTaken(s, taken, made, places)
   },
 
   collect: (keys) => (keys.size ? take((d) => keys.has(d.key), false) : 0),

@@ -82,9 +82,10 @@ export function fireEveryNow(): number {
   return profileValuesNow().fireEveryMs
 }
 
-/** The salvage chance per missile in use. */
-export function salvageNow(): number {
-  return swarmGranted() ? useSwarmTuning.getState().salvage : SALVAGE_SHARE
+/** The salvage chance per missile in use: `fitted`, the pod's own (lib/salvage/salvage.ts), or a preview's slider once it was moved. */
+export function salvageNow(fitted: number = SALVAGE_SHARE): number {
+  const tuned = useSwarmTuning.getState().salvage
+  return swarmGranted() && tuned !== SALVAGE_SHARE ? tuned : fitted
 }
 
 /** How far a missile flies on in use, cells. */

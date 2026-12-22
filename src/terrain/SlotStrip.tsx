@@ -26,9 +26,8 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { create } from 'zustand'
 import quarryIcon from '../assets/quarry-charge.png'
-import podIcon from '../assets/swarm-pod.png'
 import auroraIcon from '../assets/aurora.png'
-import compilerHead from '../assets/compiler-head.png'
+import { compilerArt, podArt } from './salvageArt'
 import { MessageFace } from '../hud/MessageThumb'
 import { fieldLoaded, terrainSession, useTerrain } from '../store/useTerrain'
 import { useWorkshop } from '../store/useWorkshop'
@@ -121,10 +120,10 @@ export function SlotFace({ inv, i, size }: { inv: Inventory; i: number; size?: n
   const id = inv.hotbar[i]
   // The Compiler's head close up, filling the slot inside its line, the handle running down and to the left out of the
   // frame (owner, 2026-12-06): a picture drawn once from its model, as the charges' is (styles.css .terrain-slot__compiler).
-  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerHead} alt="" aria-hidden draggable={false} />
+  if (isCompiler(id)) return <img className="terrain-slot__compiler" src={compilerArt(inv)} alt="" aria-hidden draggable={false} />
   if (isQuarry(id)) return <img className="terrain-slot__charge" src={quarryIcon} alt="" aria-hidden draggable={false} />
   // The Hex Hive launcher, drawn once from the pod's model (assets/swarm-pod.png, by scripts/swarm-pod-icon.mjs), as the charges' picture is.
-  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podIcon} alt="" aria-hidden draggable={false} />
+  if (isPod(id)) return <img className="terrain-slot__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} />
   if (isFlareSlot(id)) return <FlareFace block={flareBlockOfSlot(id)} size={size ?? 34} />
   // The Aurora: the Sky Projector, drawn once from its model (assets/aurora.png, by scripts/aurora-icon.mjs), as the pod's picture is.
   if (isAurora(id)) return <img className="terrain-slot__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} />

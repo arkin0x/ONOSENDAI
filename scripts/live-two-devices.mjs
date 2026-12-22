@@ -147,9 +147,9 @@ async function meet(takesIt) {
     const front = await watcher.page.evaluate(async (pk) => {
       const L = await import('/src/store/liveState.ts'), { frontOf } = await import('/src/lib/live/turn.ts'), { drawnAvatars } = await import('/src/lib/targets.ts')
       const v = L.useLiveDrawn.getState().drawn[pk], b = drawnAvatars[pk]
-      return { front: v && [...frontOf(v.turn)], body: !!b?.parent, place: b?.parent && b.parent.position.toArray(), visible: b?.visible }
+      return { front: v && [...frontOf(v.turn, [0, 0, 0])], body: !!b?.parent, place: b?.parent && b.parent.position.toArray(), visible: b?.visible }
     }, walker.pk)
-    const went = [0, 1, 2].map((i) => at[at.length - 1][i] - at[0][i]), far = Math.hypot(...went) || 1
+    const end = await place(walker), went = ['x', 'y', 'z'].map((k) => Number(BigInt(end[k]) - BigInt(p[k]))), far = Math.hypot(...went) || 1
     ok('takes it: facing the way they walked', !!front.front && front.body && front.front.reduce((a, n, i) => a + (n * went[i]) / far, 0) > 0.8, { ...front, went })
     await watcher.page.evaluate(async (pk) => {
       const P = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk], at = { ...P.position }

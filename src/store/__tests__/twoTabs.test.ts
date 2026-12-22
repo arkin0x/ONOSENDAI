@@ -387,7 +387,7 @@ describe('a page gone in the middle of a smash that wins a prize', () => {
     vi.spyOn(Store.prototype, what).mockImplementation(function (this: IDBObjectStore, ...a: unknown[]) {
       const key = what === 'delete' ? String(a[0]) : String((a[0] as { key?: string; rowKey?: string }).key ?? (a[0] as { rowKey?: string }).rowKey)
       if (which(this.name, key)) throw new DOMException('gone', 'UnknownError')
-      return (what === 'put' ? put : del).apply(this as never, a as never)
+      return ((what === 'put' ? put : del) as (...x: unknown[]) => unknown).apply(this, a)
     } as never)
   }
   const points = [

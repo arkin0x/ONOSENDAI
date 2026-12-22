@@ -250,7 +250,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // Only once it is known whose its blocks were: another tab's, and nothing is won here, nor comes back.
   if (found.length) await theirs
   const asked = note as SmashNote | null
-  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost) }
+  if (!found.length || lost) { note = null; if (asked) smashAnswered(asked, unknown > 0 && !lost, !!blocksStored(g.smash)) }
   const notOurs = (): void => {
     if (held) forgetReturns(held)
     useSmashFx.getState().resolve(id, 'miss')
@@ -261,7 +261,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
   // Stored once: showing it writes nothing again.
   const toys = asked ? prizesWon(asked, found) : []
-  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true) })
+  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true, !!blocksStored(g.smash)) })
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0

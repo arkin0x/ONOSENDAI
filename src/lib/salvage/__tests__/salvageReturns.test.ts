@@ -684,12 +684,13 @@ describe('an answer that takes longer than returns wait', () => {
     expect(later.drops()).toEqual([])
   }, 60_000)
 
-  it('this page asleep, another floated them, and then it compiled: they are gone there too', async () => {
+  it('this page asleep for long, and then it compiled: another tab never had them', async () => {
     const { t, done, free } = await asking()
     const now = Date.now
     vi.spyOn(Date, 'now').mockImplementation(() => now() + 30_000)
     const other = await tab(A, away)
-    await vi.waitFor(() => expect(other.drops().length).toBeGreaterThan(0), { timeout: 2000 })
+    await settle(200)
+    expect(other.drops()).toEqual([])
     const had = other.held()
     free()
     await done

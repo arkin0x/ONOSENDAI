@@ -17,8 +17,9 @@
 # it was built from (vite.config.ts versionFile). Every commit after that one is
 # looked at, not only the newest: a merge of tests alone must still build when it
 # follows an app change whose own build was superseded, failed or is not live yet.
-# VERCEL_GIT_PREVIOUS_SHA (the last successful deployment) is not used: Vercel's
-# own pages disagree on what it holds, and the live site cannot be wrong about it.
+# VERCEL_GIT_PREVIOUS_SHA (documented as the branch's last successful deployment,
+# empty on its first) is not used: a deployment can succeed and not be the one
+# that is live, and what the site itself says can be checked by anyone.
 #
 # To build anyway: push an empty commit, or Redeploy in Vercel's dashboard with
 # "Use project's Ignore Build Step" unticked.

@@ -8,7 +8,7 @@ import { headingOf, hudKey, hudLayout, ladderAt, panelBox, speedText, type HudVa
 import { qualityFor, struggleWatch } from '../quality'
 import { nearestTarget } from '../skiffCockpit'
 import { skiffToyGeometry } from '../skiffItem'
-import type { TargetScreen } from '../../../targets'
+import { STARRED_CHUNK_TARGET, chosenKind, type TargetScreen } from '../../../targets'
 import { LIGHT_MOST, SOUND, probeDefines } from '../sound'
 import { checkAsked } from '../check'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../../../../scene/bloomSound'
@@ -168,16 +168,47 @@ describe('the head-up display', () => {
     expect(hudKey({ ...v, burn: 0.5 })).not.toBe(k)
     expect(hudKey({ ...v, heading: 48.6 })).not.toBe(k)
   })
-  it('marks the nearest thing you have marked, and forgets one the scene stopped writing', () => {
-    const at = (deg: number, distance: bigint): TargetScreen => ({ x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((deg * Math.PI) / 180), vy: 0, vz: -Math.cos((deg * Math.PI) / 180), distance, px: 0 })
+  const at = (deg: number, distance: bigint, chosen?: 'chunk' | 'player'): TargetScreen => ({ x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((deg * Math.PI) / 180), vy: 0, vz: -Math.cos((deg * Math.PI) / 180), distance, px: 0, ...(chosen ? { chosen } : {}) })
+  it('the mark points only at what the player chose, and forgets one the scene stopped writing', () => {
     const last = new Map<string, TargetScreen>()
-    const screens: Record<string, TargetScreen> = { far: at(-40, 9000n), near: at(25, 300n), you: at(0, 0n) }
+    const screens: Record<string, TargetScreen> = { far: at(-40, 9000n, 'player'), near: at(25, 300n, 'player'), you: at(0, 0n, 'player') }
     expect(nearestTarget(screens, last)).toBeCloseTo(25, 4)
     // The same records again: nothing wrote them this frame.
     expect(nearestTarget(screens, last)).toBeNull()
-    screens.far = at(-40, 9000n)
+    screens.far = at(-40, 9000n, 'player')
     expect(nearestTarget(screens, last)).toBeCloseTo(-40, 4)
     expect(nearestTarget({}, last)).toBeNull()
+  })
+  it('never at Earth, YOU, a stranger in the sector or a flare: with nothing chosen there is no mark', () => {
+    const fresh = (): Map<string, TargetScreen> => new Map()
+    // What the projector writes for each of them carries no `chosen`, however near.
+    expect(nearestTarget({ earth: at(10, 50n) }, fresh())).toBeNull()
+    expect(nearestTarget({ you: at(10, 50n) }, fresh())).toBeNull()
+    expect(nearestTarget({ ['c'.repeat(64)]: at(10, 50n) }, fresh())).toBeNull()
+    expect(nearestTarget({ ['flare:' + 'd'.repeat(64)]: at(10, 50n) }, fresh())).toBeNull()
+    expect(nearestTarget({ earth: at(10, 50n), you: at(20, 60n), ['c'.repeat(64)]: at(30, 70n), ['flare:' + 'd'.repeat(64)]: at(40, 80n) }, fresh())).toBeNull()
+    // And none of them takes the mark from what was chosen, though each is nearer.
+    expect(nearestTarget({ earth: at(10, 50n), ['c'.repeat(64)]: at(30, 70n), friend: at(-70, 5000n, 'player') }, fresh())).toBeCloseTo(-70, 4)
+  })
+  it('the saved chunk set as the HUD target comes first, else the nearest player on the targets list', () => {
+    const fresh = (): Map<string, TargetScreen> => new Map()
+    expect(nearestTarget({ chunk: at(120, 90000n, 'chunk'), friend: at(-15, 40n, 'player') }, fresh())).toBeCloseTo(120, 4)
+    expect(nearestTarget({ chunk: at(120, 90000n, 'chunk') }, fresh())).toBeCloseTo(120, 4)
+    expect(nearestTarget({ a: at(-15, 400n, 'player'), b: at(33, 40n, 'player') }, fresh())).toBeCloseTo(33, 4)
+  })
+  it('the projector says which is which: a saved chunk, a player on the list, and nothing else', () => {
+    const pk = 'ab'.repeat(32)
+    expect(chosenKind({ id: STARRED_CHUNK_TARGET })).toBe('chunk')
+    expect(chosenKind({ id: pk })).toBe('player')
+    // A flare on a target's own marker is still that target.
+    expect(chosenKind({ id: pk, presence: false })).toBe('player')
+    expect(chosenKind({ id: pk, presence: true })).toBeUndefined()
+    expect(chosenKind({ id: 'earth' })).toBeUndefined()
+    expect(chosenKind({ id: 'you' })).toBeUndefined()
+    expect(chosenKind({ id: `flare:${pk}` })).toBeUndefined()
+    const src = readFileSync(resolve(__dirname, '../../../../scene/TargetProjector.tsx'), 'utf8')
+    expect(src).toContain('const chosen = chosenKind(t)')
+    expect(src).toContain('...(chosen ? { chosen } : {})')
   })
 })
 
@@ -250,7 +281,7 @@ describe('what the shaders leave with (the black squares on a phone)', () => {
     expect(Object.keys(files).some((f) => f.endsWith('metal.ts'))).toBe(true)
   })
   it('every colour written goes through sound()', () => {
-    for (const s of fragments) for (const line of s.text.split('\n').filter((l) => l.includes('gl_FragColor ='))) expect(line, s.name).toMatch(/gl_FragColor = vec4\(sound\(/)
+    for (const s of fragments) for (const line of s.text.split('\n').filter((l) => l.includes('gl_FragColor ='))) expect(line, s.name).toMatch(/gl_FragColor = vec4\((sound\(|0\.0, 0\.0, 0\.0, sound\()/)
   })
   it('none takes a bare normalize, or a power of something that may be under zero', () => {
     for (const s of shaders) {

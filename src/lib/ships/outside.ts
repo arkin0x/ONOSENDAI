@@ -9,7 +9,9 @@
 import type { Object3D } from 'three'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL } from '../followSettings'
 import { shipFlight } from './flight'
-import { SKIFF } from './shipDef'
+import { SAILFIN, SKIFF } from './shipDef'
+import { SAILFIN_ENGINE, SAILFIN_REACH, SAILFIN_SPAN, SAILFIN_TIPS } from './sailfin/model'
+import { buildSailfinOutside } from './sailfin/sailfinOutside'
 import { SKIFF_REACH } from './skiff/model'
 import { buildSkiffOutside } from './skiff/skiffOutside'
 import './looks'
@@ -37,6 +39,15 @@ const LOOKS: Record<string, ShipOutsideLook> = {
     span: 9.5,
     tips: 2.8,
     build: () => buildSkiffOutside(),
+  },
+  // The Sailfin (sailfin/sailfinOutside.ts): its own fire, lights and leaning blade, which read the flight themselves.
+  [SAILFIN.id]: {
+    scale: 0.34,
+    reach: SAILFIN_REACH,
+    engine: { at: [0, SAILFIN_ENGINE[1], SAILFIN_ENGINE[2]], size: 0 },
+    span: SAILFIN_SPAN,
+    tips: SAILFIN_TIPS,
+    build: () => buildSailfinOutside({ cruise: Math.max(...SAILFIN.steps) }),
   },
 }
 

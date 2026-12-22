@@ -14,6 +14,7 @@ import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { hullOnce } from '../look/hullOnce'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
+import { nearestTarget } from '../look/senses'
 import { buildHud, headingOf, type HudLook, type HudValues } from './hud'
 import { skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
@@ -25,23 +26,7 @@ const DIP = 0.03
 
 const ease = (now: number, to: number, dt: number, rate: number): number => now + (to - now) * (1 - Math.exp(-dt * rate))
 
-/**
- * The way to the nearest marked thing from the nose, degrees, above zero to the right; null with nothing marked. Read
- * from what the scene's projector wrote this frame (lib/targets.ts targetScreens); a record it did not write again since
- * the last look is one whose target is gone.
- */
-export function nearestTarget(screens: Record<string, TargetScreen>, last: Map<string, TargetScreen>): number | null {
-  let best: TargetScreen | null = null
-  for (const id in screens) {
-    const s = screens[id]
-    const fresh = last.get(id) !== s
-    last.set(id, s)
-    if (!fresh || s.distance <= 1n) continue
-    if (!Number.isFinite(s.vx) || !Number.isFinite(s.vz) || (s.vx === 0 && s.vz === 0)) continue
-    if (!best || s.distance < best.distance) best = s
-  }
-  return best ? (Math.atan2(best.vx, -best.vz) * 180) / Math.PI : null
-}
+export { nearestTarget }
 
 export interface SkiffCockpitOptions { quality?: SkiffQuality; /** The display's look, for pictures of the choices; the shipped one when left out. */ hud?: HudLook }
 

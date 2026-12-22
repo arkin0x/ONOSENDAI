@@ -27,7 +27,7 @@ vi.hoisted(() => {
 })
 /** The relays: what they hold, what they were handed, and whether they answer. */
 const world = vi.hoisted(() => ({
-  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: (): number => 0, bad: [] as string[], ops: [] as string[],
+  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, answered: 0, asked: 0, pk: '', rnd: (): number => 0, bad: [] as string[], ops: [] as string[],
   take(e: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
     const id = (e as { id: string }).id
     world.ops.push(`>${id.slice(0, 4)}${world.up ? '' : '?'}`)
@@ -37,10 +37,10 @@ const world = vi.hoisted(() => ({
     if (world.up || world.rnd() < 0.4) world.held.set(id, e)
     return Promise.resolve(world.up ? { ok: true } : { ok: false, reason: 'no answer' })
   },
-  look(): unknown[] | null { if (world.up) world.looks++; return world.up ? [...world.held.values()] : null },
+  look(): unknown[] | null { return world.up ? [...world.held.values()] : null },
 }))
 vi.mock('../../lib/workers', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/workers')>()), postProof: vi.fn(), cancelProof: vi.fn() }))
-vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async (_who: string, _spawn: string, _have: unknown[], o?: { counted?: boolean }) => { if (o?.counted) world.asked++; return world.look() }) }))
+vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async (_who: string, _spawn: string, _have: unknown[], o?: { counted?: boolean }) => { if (o?.counted) { world.asked++; if (world.up) world.answered++ } return world.look() }) }))
 vi.mock('../../lib/relay', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/relay')>()),
   publish: (e: unknown) => world.take(e),
@@ -164,9 +164,9 @@ type Seen = 'gone' | 'unsent' | 'unknown' | 'handed' | 'aside' | 'confirmed'
 /** The steps a move may take between two looks. What was set aside, or handed over, or is on a relay, is never forgotten. */
 const STEPS: Record<Seen, Seen[]> = {
   gone: ['unsent', 'unknown', 'handed', 'aside', 'confirmed'],
-  unsent: ['unknown', 'handed', 'aside', 'confirmed', 'gone'],
+  unsent: ['unknown', 'handed', 'aside', 'confirmed'],
   // To `unsent`: in the rows and its record gone, then kept once more by a page that had read that record.
-  unknown: ['unsent', 'handed', 'aside', 'confirmed', 'gone'],
+  unknown: ['unsent', 'handed', 'aside', 'confirmed'],
   handed: ['aside', 'confirmed'],
   aside: ['confirmed'],
   confirmed: [],
@@ -183,7 +183,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     localStorage.clear()
     localStorage.setItem('onosendai:live', '0')
     ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
-    world.held.clear(); world.handed.clear(); world.up = true; world.looks = 0; world.asked = 0
+    world.held.clear(); world.handed.clear(); world.up = true; world.answered = 0; world.asked = 0
     const ops = world.ops = [] as string[]
     const bad = world.bad = [] as string[]
     const mode = (['', 'respawn', 'device', 'device, all told'] as const)[run % 4]
@@ -204,7 +204,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     const db = await import('../../lib/eventDb/connection')
     const { readChain, partedBranches } = await import('../../lib/eventDb/chainRows')
     const { moveStates } = await import('../../lib/spareKey')
-    const last = new Map<string, { seen: Seen; looks: number; chose: number }>()
+    const last = new Map<string, { seen: Seen; answered: number; chose: number }>()
     const look = async (): Promise<Set<string>> => {
       const r = await db.withEventDb((d) => readChain(d, me.pk))
       const put = new Set(((await db.withEventDb((d) => partedBranches(d, me.pk))) ?? []).flatMap((b) => b.events.map((e) => e.id)))
@@ -214,23 +214,25 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).join(' ')
       const records = new Set(spareMoves(me.pk).map((e) => e.id))
       const of = moveStates(me.pk, (id) => acked.has(id))
+      // The newest spawn this device goes by: of the rows, or one the database refused and the spare key has.
+      const spawns = [r!.events[0], ...[...all.values()].filter((e) => prevOf(e) === undefined && records.has(e.id) && of(e.id) !== 'aside')]
+      const now = spawns.reduce((a, b) => (b.created_at > a.created_at ? b : a)).id
       for (const id of all.keys()) {
         const seen: Seen = rows.has(id) || records.has(id) || keys.includes(id) ? of(id) as Seen : 'gone'
         const was = last.get(id)
         if (was?.seen === seen) continue
-        last.set(id, { seen, looks: world.looks, chose })
+        last.set(id, { seen, answered: world.answered, chose })
         if (!was) continue
         const step = `${was.seen} to ${seen}`
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
         // A chain a respawn ended need not be kept here. But a mark goes only once a relay has the move.
-        const now = r!.events[0]?.id
         const ended = id !== now && !all.get(id)!.tags.some((g) => g[1] === now)
         // And of a real fork the side a relay has is kept with the branches put by, with no mark on it.
-        const over = seen === 'gone' && ((mode === 'respawn' && (was.seen === 'aside' ? world.held.has(id) : ended)) || (was.seen === 'confirmed' && put.has(id)))
+        const over = seen === 'gone' && ((ended && (was.seen !== 'aside' || world.held.has(id))) || (was.seen === 'confirmed' && put.has(id) && forkedOut()))
         // The rows of an ended chain said a relay has it, and a page long gone only noted that it sent it.
-        const older = mode === 'respawn' && ended && was.seen === 'confirmed' && seen === 'handed'
+        const older = ended && was.seen === 'confirmed' && seen === 'handed'
         if (!STEPS[was.seen].includes(seen) && !over && !older) bad.push(`${name(id)} went from ${step}`)
-        if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
+        if (step === 'handed to aside' && !ended && !forkedOut() && was.answered === world.answered && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
       }
       return rows

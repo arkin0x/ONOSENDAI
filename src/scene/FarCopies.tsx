@@ -49,7 +49,7 @@ import { othersVersion, sharedKeys } from '../store/terrainShare'
 import { wantFar } from '../store/farBuild'
 import { useCyberspace } from '../store/useCyberspace'
 import { parseChunkKey } from '../lib/terrain/coords'
-import { FACE_AXES, LOD_CELL, QUAD_BYTES, lodColour, lodEmpty, lodOf, lodQuads, quadCorners, quadCount } from '../lib/terrain/farLod'
+import { FACE_AXES, LOD_CELL, QUAD_BYTES, blocksSum, lodColour, lodEmpty, lodOf, lodQuads, quadCorners, quadCount } from '../lib/terrain/farLod'
 import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
@@ -61,7 +61,7 @@ import { fineAsync } from '../lib/terrain/blocksClient'
 import { touchScreen } from './renderBudget'
 import { edgeHash } from '../terrain/terrainMaterial'
 import {
-  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, FINE_MAX_MOUSE, FINE_MAX_TOUCH, aheadRank, blocksSum, farBand, farCome, farDrawn, farFadeStart, farLeaving, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
+  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, FINE_MAX_MOUSE, FINE_MAX_TOUCH, aheadRank, farBand, farCome, farDrawn, farFadeStart, farLeaving, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
 } from '../terrain/farTerrain'
 import { STENCIL_MARK } from './shardFaces'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible, lookCell } from './TerrainLayer'
@@ -389,8 +389,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         if (!slot.blocks) continue
         held.set(slot.key, slot)
         if (!farLods.fresh(slot.key, slot.version)) {
-          const lod = lodOf(slot.blocks)
-          farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version, blocksSum(slot.blocks))
+          const sum = blocksSum(slot.blocks)
+          // Made in the background from these very blocks: nothing to make, write or send again.
+          if (chunkMode.old || !farLods.stands(slot.key, slot.version, sum)) {
+            const lod = lodOf(slot.blocks)
+            farLods.note(slot.key, lodEmpty(lod) ? null : lod, slot.version, sum)
+          }
         }
       }
       const list: Candidate[] = []

@@ -36,6 +36,8 @@ export interface BlocksClient {
   meshChunkAsync: (blocks: Uint8Array, borders: Borders, craft?: CraftField, edges?: boolean) => Promise<ChunkDrawing>
   /** A chunk's fine copy (lib/terrain/fineLod.ts), from a copy of its blocks. */
   fineAsync: (blocks: Uint8Array) => Promise<Uint8Array>
+  /** A chunk's far copy (lib/terrain/farLod.ts) and its blocks' sum, from a copy of its blocks. */
+  lodAsync: (blocks: Uint8Array) => Promise<{ lod: Uint8Array; sum: number }>
   /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns; `crafted`, whether any of them holds a crafted block. */
   lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null, crafted: boolean) => Promise<Uint8Array<ArrayBuffer>>
   /** How many workers it may run from now on; those past it finish what they are at and go. One at first. */
@@ -152,6 +154,13 @@ export function makeBlocksClient(): BlocksClient {
       if (a.type === 'error') throw new Error(a.message)
       if (a.type !== 'fine') throw new Error('unexpected answer')
       return a.quads
+    },
+    async lodAsync(blocks) {
+      const copy = blocks.slice()
+      const a = await ask({ type: 'lod', id: nextId++, blocks: copy }, [copy.buffer])
+      if (a.type === 'error') throw new Error(a.message)
+      if (a.type !== 'lod') throw new Error('unexpected answer')
+      return { lod: a.lod, sum: a.sum }
     },
     async lightChunkAsync(around, skyTop, crafted) {
       const copies = around.map((b) => (b ? b.slice() : null))

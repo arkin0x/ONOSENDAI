@@ -251,16 +251,6 @@ export interface KeptLod {
   sum?: number
 }
 
-/** A number that tells one chunk's blocks from another's: two that differ by a single block never share it by accident of place. */
-export function blocksSum(blocks: Uint8Array): number {
-  let h = 0x811c9dc5
-  if (blocks.byteOffset % 4 === 0 && blocks.length % 4 === 0) {
-    const w = new Uint32Array(blocks.buffer, blocks.byteOffset, blocks.length >> 2)
-    for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 0x01000193) ^ (h >>> 15)
-  } else for (let i = 0; i < blocks.length; i++) h = Math.imul(h ^ blocks[i], 0x01000193) ^ (h >>> 15)
-  return h >>> 0
-}
-
 /** The copies the page holds, by chunk key, the least recently noted let go first past LODS_KEPT. */
 export class LodMemory {
   private readonly kept = new Map<string, KeptLod>()
@@ -274,6 +264,16 @@ export class LodMemory {
   /** Whether a copy from this version of the held chunk is kept. */
   fresh(key: string, version: number): boolean {
     return this.kept.get(key)?.version === version
+  }
+
+  /** The chunk is held at this version, and its blocks are the very ones its copy was made from: the copy stands as it is, and what is drawn of it. */
+  stands(key: string, version: number, sum: number): boolean {
+    const k = this.kept.get(key)
+    if (!k || k.sum !== sum) return false
+    if (k.fineOf === k.version) k.fineOf = version
+    k.version = version
+    this.kept.delete(key); this.kept.set(key, k)
+    return true
   }
 
   note(key: string, lod: Uint8Array | null, version: number, sum?: number): void {

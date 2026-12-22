@@ -11,6 +11,7 @@ import { generate, type GroundRevision } from './generate'
 import { ballOf, meshChunk, type Borders, type ChunkMesh } from './mesh'
 import { layFaces } from './layFaces'
 import { fineQuads } from './fineLod'
+import { blocksSum, lodOf } from './farLod'
 import { computeLight, craftedForLight, lightTables, type LightTables } from './light'
 import { materialsOn } from '../materials/released'
 import { crafted, type CraftField } from '../materials/craft/cells'
@@ -20,6 +21,7 @@ export type BlocksRequest =
   | { type: 'generate'; id: number; base: ChunkBase; revision: GroundRevision }
   | { type: 'mesh'; id: number; blocks: Uint8Array; borders: Borders; craft?: CraftField; /** mesh.ts meshChunk `edges`. */ edges?: boolean }
   | { type: 'fine'; id: number; blocks: Uint8Array }
+  | { type: 'lod'; id: number; blocks: Uint8Array }
   | { type: 'light'; id: number; around: Array<Uint8Array | null>; skyTop: Uint8Array | null; crafted: boolean }
 
 export type BlocksAnswer =
@@ -27,6 +29,7 @@ export type BlocksAnswer =
   | { type: 'mesh'; id: number; mesh: ChunkMesh; craft: CraftPiece | null; ms: number }
   | { type: 'light'; id: number; light: Uint8Array<ArrayBuffer>; ms: number }
   | { type: 'fine'; id: number; quads: Uint8Array; ms: number }
+  | { type: 'lod'; id: number; lod: Uint8Array; sum: number; ms: number }
   | { type: 'error'; id: number; message: string }
 
 let tiles: Uint8Array | null = null
@@ -58,6 +61,10 @@ export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transf
     if (req.type === 'fine') {
       const quads = fineQuads(req.blocks)
       return { answer: { type: 'fine', id: req.id, quads, ms: performance.now() - t0 }, transfer: [quads.buffer] }
+    }
+    if (req.type === 'lod') {
+      const lod = lodOf(req.blocks)
+      return { answer: { type: 'lod', id: req.id, lod, sum: blocksSum(req.blocks), ms: performance.now() - t0 }, transfer: [lod.buffer] }
     }
     tiles ??= tileTable()
     clears ??= clearTable()

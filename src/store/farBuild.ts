@@ -19,12 +19,13 @@
 
 import { CELLS, parseChunkKey } from '../lib/terrain/coords'
 import { workersNow } from '../lib/terrain/fieldWorkers'
-import { fineAsync, generateChunk, generateChunkLoose } from '../lib/terrain/blocksClient'
+import { fineAsync, generateChunk, generateChunkLoose, lodAsync } from '../lib/terrain/blocksClient'
 import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
 import { applyLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import { readChunkKept } from '../lib/terrain/terrainDb'
-import { lodEmpty, lodOf } from '../lib/terrain/farLod'
-import { blocksSum, farLods } from '../terrain/farTerrain'
+import { blocksSum, lodEmpty, lodOf } from '../lib/terrain/farLod'
+import { chunkMode } from '../terrain/ahead'
+import { farLods } from '../terrain/farTerrain'
 import type { TerrainSession } from './useTerrain'
 
 /** What the background has done this visit, for the diagnostics and the tests. */
@@ -100,9 +101,10 @@ async function pump(): Promise<void> {
         const blocks = await farBlocks(s, key, rank !== undefined && rank <= KEEP_GROUND_RANK).catch(() => null)
         if (field !== s) continue
         if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
-        const lod = lodOf(blocks)
+        // In the worker, where the page has frames to keep.
+        const { lod, sum } = (chunkMode.old ? null : await lodAsync(blocks).catch(() => null)) ?? { lod: lodOf(blocks), sum: blocksSum(blocks) }
+        if (field !== s) continue
         // A copy the field made meanwhile is the exact one: kept.
-        const sum = blocksSum(blocks)
         if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, sum)
         if (fine && !farLods.get(key)?.fine) {
           const q = await fineAsync(blocks).catch(() => null)

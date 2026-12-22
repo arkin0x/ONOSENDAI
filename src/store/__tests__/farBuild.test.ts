@@ -10,11 +10,12 @@ import { CELLS, chunkKey, idx, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
 import { diffLayer, type Layer } from '../../lib/terrain/layer'
 import { OPEN_GROUND } from '../../lib/terrain/groundRevision'
-import { lodOf } from '../../lib/terrain/farLod'
+import { blocksSum, lodOf } from '../../lib/terrain/farLod'
+import { lodAsync } from '../../lib/terrain/blocksClient'
 import { fineQuads } from '../../lib/terrain/fineLod'
 import { TerrainWorld } from '../../lib/terrain/world'
 import { terrainWallItems } from '../../lib/terrain/walls'
-import { blocksSum, farLods } from '../../terrain/farTerrain'
+import { farLods } from '../../terrain/farTerrain'
 import { farBlocks, farBuildSettled, farBuildStats, wantFar } from '../farBuild'
 import type { TerrainSession } from '../useTerrain'
 
@@ -120,6 +121,25 @@ describe('the background', () => {
     farLods.noteFine(key, old, 8)
     expect(farLods.get(key)!.fine).toBe(now)
     farLods.clear()
+  })
+
+  it('a copy stands for the held chunk only while its blocks are the very ones it was made from', async () => {
+    farLods.clear()
+    const blocks = generate(base, null, 5).blocks.slice()
+    expect(await lodAsync(blocks)).toEqual({ lod: lodOf(blocks), sum: blocksSum(blocks) })
+    farLods.note(key, lodOf(blocks), -1, blocksSum(blocks))
+    farLods.noteFine(key, new Uint8Array([3]), -1)
+    const kept = farLods.get(key)!, changes = farLods.changes
+    expect(farLods.stands(key, 4, blocksSum(blocks))).toBe(true)
+    expect(farLods.get(key)).toBe(kept)
+    expect([farLods.fresh(key, 4), kept.fineOf, farLods.changes]).toEqual([true, 4, changes])
+    // One block gone: it does not, and says nothing of the version it was asked for.
+    const cell = blocks.findIndex((id) => id !== 0)
+    blocks[cell] = 0
+    expect(farLods.stands(key, 5, blocksSum(blocks))).toBe(false)
+    expect([farLods.fresh(key, 5), kept.fineOf]).toEqual([false, 4])
+    farLods.clear()
+    expect(farLods.stands(key, 5, blocksSum(blocks))).toBe(false)
   })
 
   it('a chunk that left and is held again never has a version it had before', () => {

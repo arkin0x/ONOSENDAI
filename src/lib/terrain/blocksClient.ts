@@ -73,6 +73,11 @@ export function fineAsync(blocks: Uint8Array): Promise<Uint8Array> {
   return field.fineAsync(blocks)
 }
 
+/** A chunk's far copy (lib/terrain/farLod.ts) and its blocks' sum, from a copy of its blocks. */
+export function lodAsync(blocks: Uint8Array): Promise<{ lod: Uint8Array; sum: number }> {
+  return field.lodAsync(blocks)
+}
+
 /**
  * A chunk's light (light.ts computeLight): from copies of the chunk and its
  * 26 neighbours' blocks (null where open space), and which columns are open

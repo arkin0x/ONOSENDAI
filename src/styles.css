@@ -20923,15 +20923,16 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 /* A well pulling you (AuroraChip.tsx; owner, 2026-12-20): a red triangle in the chip's corner and beside each well that
    does, rising and falling slowly. In the corner and in a place of its own, so nothing moves as it comes and goes. */
-.pullmark { color: #ff3b3b; fill: rgba(60, 0, 0, 0.85); filter: drop-shadow(0 0 3px rgba(255, 45, 45, 0.8)); animation: pullmark 2.2s ease-in-out infinite; }
+.pullmark { color: #fff; fill: #e8202c; filter: drop-shadow(0 0 4px rgba(255, 45, 45, 0.9)); animation: pullmark 2.2s ease-in-out infinite; }
 @keyframes pullmark {
-  0%, 100% { opacity: 0.5; filter: drop-shadow(0 0 1px rgba(255, 45, 45, 0.5)); }
-  50% { opacity: 1; filter: drop-shadow(0 0 5px rgba(255, 45, 45, 0.95)); }
+  0%, 100% { opacity: 0.6; filter: drop-shadow(0 0 1px rgba(255, 45, 45, 0.5)); }
+  50% { opacity: 1; filter: drop-shadow(0 0 7px rgba(255, 45, 45, 1)); }
 }
 @media (prefers-reduced-motion: reduce) { .pullmark { animation: none; } }
 .statchip--aurora { position: relative; }
-.statchip__pull { position: absolute; top: 4px; right: 4px; pointer-events: none; }
-.welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; }
+.statchip__pull { position: absolute; top: 1px; right: 1px; pointer-events: none; }
+/* In the space under the owner's picture, so a well's line is exactly as wide as it was. */
+.welllist__pull { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin-left: -28px; }
 
 /* Placing a gravity well (WellPlaceCard.tsx): over the hotbar, as a deploy card stands. It lives inside .terrainview,
    which lets the pointer through to the scene: the card takes it back, so a click or a tap (the captured mouse's

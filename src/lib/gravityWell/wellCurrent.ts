@@ -9,7 +9,7 @@
  * | What | How |
  * |---|---|
  * | how much of it | with the pull on you as your last step had it (wellField.ts `pulls`), and only while you move: at rest it is gone |
- * | where a streak begins | up to BACK_MAX gibsons up the current from your eye, CLEAR to WIDE to the side of it, so none crosses the middle of the view near you |
+ * | where a streak begins | up to BACK_MAX gibsons up the current from your eye, CLEAR to WIDE to the side of it; IN_VIEW of them where you look across the current, to either side of the middle of the view, so none crosses your aim and you see them on a narrow screen too |
  * | where it ends | at the core's surface, or after LIFE seconds, faded out |
  *
  * Numbers in typed arrays, made once; a frame allocates nothing but when you cross into another gibson.
@@ -28,17 +28,20 @@ export const CLEAR = 1.6
 const WIDE = 5.5
 /** The longest a streak lives, and how long it takes to come in and go out, seconds. */
 const LIFE = 2.4
-const FADE_IN = 0.35
+const FADE_IN = 0.1
 const FADE_OUT = 0.5
 /** A streak is as long as it goes in TRAIL seconds, within these, gibsons. */
-const TRAIL = 0.055
-const SHORTEST = 0.12
-const LONGEST = 2.6
+const TRAIL = 0.09
+const SHORTEST = 0.3
+const LONGEST = 4
+/** The share of them that begin in view, and how near the middle of it, as a share of half its width. */
+const IN_VIEW = 0.75
+const AIM = 0.22
 /** Within so many core radii of a core's middle a streak fades out, and is gone at its surface. */
 const CORE_FADE = 2.2
 /** The speed you count as moving at, gibsons a second, and how fast the whole of it comes and goes (a time constant, s). */
 export const MOVING = 0.6
-const EASE_S = 0.35
+const EASE_S = 0.2
 /** A pull this strong, in g, shows it whole. */
 const FULL_PULL = 0.7
 /** A jump of the point it is measured from longer than this is not a step: every streak is let go. */
@@ -57,6 +60,9 @@ export class WellCurrent {
   readonly tail: Float32Array
   readonly alpha: Float32Array
   base: Position | null = null
+  /** The way you look (a unit vector; none: all round you alike) and half the view's width, radians: set before `step`. */
+  readonly look: V3 = vec3()
+  half = 0.5
   private readonly p: Float64Array
   private readonly v: Float64Array
   /** Seconds lived; below 0, not begun: the wait before it does. */
@@ -124,7 +130,7 @@ export class WellCurrent {
       for (let c = 0; c < 3; c++) { v[j + c] += G[c] * CURRENT_G * dt; p[j + c] += v[j + c] * dt; q[c] = p[j + c] }
       const age = (this.age[i] += dt)
       const away = field.coresAway(q, plane)
-      if (age >= LIFE || away <= 1) { this.age[i] = -1e-6 - this.rand() * 0.5; continue }
+      if (age >= LIFE || away <= 1) { this.age[i] = -1e-6 - this.rand() * 0.25; continue }
       let a = Math.min(1, age / FADE_IN) * Math.min(1, (LIFE - age) / FADE_OUT) * Math.min(1, (away - 1) / (CORE_FADE - 1))
       a *= this.show
       const s = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
@@ -136,7 +142,7 @@ export class WellCurrent {
     return this.live > 0
   }
 
-  /** Streak `i` let go behind you: up the current from your eye, to one side of it, already moving a little faster than you. */
+  /** Streak `i` let go behind you: up the current from your eye, to one side of it, already going past you. */
   private begin(i: number, field: WellField, plane: number, eye: V3, speed: number): boolean {
     const G = this.G
     field.gravityAt(eye, plane, this.none, G)
@@ -149,7 +155,13 @@ export class WellCurrent {
     const l = Math.sqrt(ax * ax + ay * ay + az * az)
     ax /= l; ay /= l; az /= l
     const bx = y * az - z * ay, by = z * ax - x * az, bz = x * ay - y * ax
-    const turn = this.rand() * Math.PI * 2
+    let turn = this.rand() * Math.PI * 2
+    // In view: about the way you look, across the current, to one side of its middle or the other.
+    const la = this.look[0] * ax + this.look[1] * ay + this.look[2] * az, lb = this.look[0] * bx + this.look[1] * by + this.look[2] * bz
+    if (la * la + lb * lb > 0.12 && this.rand() < IN_VIEW) {
+      const off = this.half * (AIM + (1 - AIM) * this.rand())
+      turn = Math.atan2(lb, la) + (turn < Math.PI ? off : -off)
+    }
     const r = CLEAR + (WIDE - CLEAR) * Math.sqrt(this.rand())
     const c = Math.cos(turn) * r, s = Math.sin(turn) * r
     const back = BACK_MIN + (BACK_MAX - BACK_MIN) * this.rand()
@@ -157,7 +169,7 @@ export class WellCurrent {
     this.p[j] = eye[0] - x * back + ax * c + bx * s
     this.p[j + 1] = eye[1] - y * back + ay * c + by * s
     this.p[j + 2] = eye[2] - z * back + az * c + bz * s
-    const v0 = 3 + speed * (0.8 + 0.5 * this.rand())
+    const v0 = 8 + speed * (1.05 + 0.4 * this.rand())
     this.v[j] = x * v0; this.v[j + 1] = y * v0; this.v[j + 2] = z * v0
     return true
   }

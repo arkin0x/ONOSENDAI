@@ -21,10 +21,10 @@ import { useCyberspace } from '../store/useCyberspace'
 import { wellField, wellHold, wellWalker } from '../store/wellHold'
 
 /** How many streaks, and on a touch screen. */
-export const STREAKS = 64
-export const STREAKS_TOUCH = 40
+export const STREAKS = 96
+export const STREAKS_TOUCH = 64
 /** The strongest a streak ever is. */
-const ALPHA = 0.42
+const ALPHA = 0.72
 
 const VERTEX = `
 attribute vec3 aHead;
@@ -91,7 +91,7 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
       uniforms: { uPx: { value: 0 }, uWide: { value: HALF_WIDTH } },
       transparent: true, depthWrite: false, side: DoubleSide, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
     })
-    return { current, geometry, material, head, tail, alpha, back: new Matrix4(), eye: new Vector3(), at: vec3(), was: { base: null as Position | null, anchor: null as Position | null, zoom: NaN, axes: null as ViewAxes | null } }
+    return { current, geometry, material, head, tail, alpha, back: new Matrix4(), eye: new Vector3(), look: new Vector3(), at: vec3(), was: { base: null as Position | null, anchor: null as Position | null, zoom: NaN, axes: null as ViewAxes | null } }
   }, [])
   useEffect(() => () => { kit.geometry.dispose(); kit.material.dispose() }, [kit])
   useEffect(() => (mesh.current ? keepOutOfViews(mesh.current) : undefined), [])
@@ -121,6 +121,11 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     }
     const eye = kit.eye.copy(state.camera.position).applyMatrix4(kit.back)
     kit.at[0] = eye.x; kit.at[1] = eye.y; kit.at[2] = eye.z
+    const look = state.camera.getWorldDirection(kit.look).transformDirection(kit.back)
+    current.look[0] = look.x; current.look[1] = look.y; current.look[2] = look.z
+    const cam = state.camera as PerspectiveCamera
+    const tall = Math.tan(((cam.fov ?? 60) * Math.PI) / 360)
+    current.half = Math.atan((tall * state.size.width) / state.size.height)
     const v = wellWalker.v
     const speed = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
     const on = current.step(wellField, cs.plane, kit.at, pull, speed, Math.min(0.05, delta))
@@ -129,9 +134,8 @@ export function WellCurrent({ axes }: { axes: ViewAxes }): JSX.Element {
     if (on) {
       kit.head.needsUpdate = true; kit.tail.needsUpdate = true; kit.alpha.needsUpdate = true
       const k = 1 / 2 ** zoom
-      const cam = state.camera as PerspectiveCamera
       kit.material.uniforms.uWide.value = HALF_WIDTH * k
-      kit.material.uniforms.uPx.value = (2 * Math.tan(((cam.fov ?? 60) * Math.PI) / 360)) / state.size.height
+      kit.material.uniforms.uPx.value = (2 * tall) / state.size.height
       for (let i = 0; i < current.live; i++) current.alpha[i] *= ALPHA
     }
     wellCurrentStats.frames++

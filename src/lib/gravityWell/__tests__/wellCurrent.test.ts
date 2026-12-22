@@ -24,9 +24,9 @@ describe('the streaks', () => {
     const f = well(20)
     const c = new WellCurrent(1, rand(7))
     c.rebase(AT)
-    const seen: Array<{ x: number; side: number; long: number }> = []
+    const seen: Array<{ x: number; y: number; z: number; side: number; long: number }> = []
     for (let i = 0; i < 1200; i++) {
-      if (c.step(f, 0, eye, 0.6, 5, DT)) seen.push({ x: c.head[0], side: Math.hypot(c.head[1], c.head[2]), long: Math.hypot(c.head[0] - c.tail[0], c.head[1] - c.tail[1], c.head[2] - c.tail[2]) })
+      if (c.step(f, 0, eye, 0.6, 5, DT)) seen.push({ x: c.head[0], y: c.head[1], z: c.head[2], side: Math.hypot(c.head[1], c.head[2]), long: Math.hypot(c.head[0] - c.tail[0], c.head[1] - c.tail[1], c.head[2] - c.tail[2]) })
       else if (seen.length) break
     }
     expect(seen.length).toBeGreaterThan(20)
@@ -34,9 +34,9 @@ describe('the streaks', () => {
     expect(seen[0].side).toBeGreaterThan(CLEAR * 0.95)
     // To the core's surface, never through it.
     expect(seen[seen.length - 1].x).toBeGreaterThan(17)
-    const speed = seen.slice(1).map((s, i) => Math.hypot(s.x - seen[i].x, s.side - seen[i].side))
+    const speed = seen.slice(1).map((s, i) => Math.hypot(s.x - seen[i].x, s.y - seen[i].y, s.z - seen[i].z))
     for (let i = 1; i < speed.length; i++) expect(speed[i]).toBeGreaterThanOrEqual(speed[i - 1] - 1e-3)
-    expect(speed[speed.length - 1]).toBeGreaterThan(speed[0] * 2)
+    expect(speed[speed.length - 1]).toBeGreaterThan(speed[0] * 1.5)
     // Longer the faster it goes.
     expect(seen[seen.length - 1].long).toBeGreaterThan(seen[0].long * 1.5)
   })
@@ -51,6 +51,33 @@ describe('the streaks', () => {
     }
   })
 
+  it('looking across the current, most fall through the view, to both sides of your aim and never over it, on a phone too', () => {
+    const f = well(24)
+    for (const half of [0.25, 0.75]) {
+      const c = new WellCurrent(64, rand(11))
+      c.rebase(AT)
+      c.look[2] = -1; c.half = half
+      let seen = 0, all = 0, left = 0, near = 0
+      for (let i = 0; i < 900; i++) {
+        c.step(f, 0, eye, 0.6, 5, DT)
+        for (let k = 0; k < c.live; k++) {
+          const x = c.head[3 * k], y = c.head[3 * k + 1], z = c.head[3 * k + 2]
+          if (Math.abs(x) > 1.5) continue
+          all++
+          const off = Math.atan2(Math.abs(y), -z)
+          if (Math.abs(y) < 0.2) near++
+          if (off < half * 1.05) { seen++; if (y > 0) left++;  }
+        }
+      }
+      expect(all).toBeGreaterThan(100)
+      // Never over your aim: a crowd there would hide it.
+      expect(near / all).toBeLessThan(0.05)
+      expect(seen / all).toBeGreaterThan(0.6)
+      expect(left / seen).toBeGreaterThan(0.3)
+      expect(left / seen).toBeLessThan(0.7)
+    }
+  })
+
   it('show only while pulled and moving, coming and going smoothly, and at rest nothing is left to draw', () => {
     const f = well(20)
     const c = new WellCurrent(64, rand(5))
@@ -58,9 +85,9 @@ describe('the streaks', () => {
     for (let i = 0; i < 300; i++) expect(c.step(f, 0, eye, 0, 5, DT)).toBe(false)
     for (let i = 0; i < 300; i++) expect(c.step(f, 0, eye, 0.6, 0, DT)).toBe(false)
     let was = 0
-    for (let i = 0; i < 300; i++) { c.step(f, 0, eye, 0.6, 5, DT); expect(c.show - was).toBeLessThan(0.06); was = c.show }
+    for (let i = 0; i < 300; i++) { c.step(f, 0, eye, 0.6, 5, DT); expect(c.show - was).toBeLessThan(0.1); was = c.show }
     expect(c.live).toBeGreaterThan(20)
-    for (let i = 0; i < 180; i++) { c.step(f, 0, eye, 0.6, 0, DT); expect(was - c.show).toBeLessThan(0.06); was = c.show }
+    for (let i = 0; i < 180; i++) { c.step(f, 0, eye, 0.6, 0, DT); expect(was - c.show).toBeLessThan(0.1); was = c.show }
     expect([c.show, c.live]).toEqual([0, 0])
     expect(c.step(f, 0, eye, 0.6, 0, DT)).toBe(false)
   })

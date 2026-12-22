@@ -213,7 +213,7 @@ function PullMark({ w }: { w: Well }): JSX.Element {
   const pulls = useWellPull((s) => s.wells.has(wellKey(w)))
   return (
     <span className="welllist__pull" role={pulls ? 'img' : undefined} aria-label={pulls ? 'Pulling you' : undefined} title={pulls ? 'Pulling you' : undefined}>
-      {pulls && <TriangleAlert className="pullmark" size={13} strokeWidth={2.5} aria-hidden />}
+      {pulls && <TriangleAlert className="pullmark" size={18} strokeWidth={2} aria-hidden />}
     </span>
   )
 }
@@ -425,7 +425,7 @@ export function AuroraChip(): JSX.Element | null {
         {active.length > 0 && <span className={`aurora-mark${glowing ? '' : ' is-still'}`}><Sparkles size={14} strokeWidth={2.25} aria-hidden /></span>}
         {wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? '' : ' is-still'}`}><CircleLetterG size={14} strokeWidth={2.25} aria-hidden /></span>}
         {more > 0 && <span className="statchip__plus">+{more}</span>}
-        {pulled && <TriangleAlert className="pullmark statchip__pull" size={12} strokeWidth={2.5} aria-hidden />}
+        {pulled && <TriangleAlert className="pullmark statchip__pull" size={18} strokeWidth={2} aria-hidden />}
       </button>
       {open && (
         <div className="hyperbar presence is-open hudplate hudpanel chamfered auroralist">

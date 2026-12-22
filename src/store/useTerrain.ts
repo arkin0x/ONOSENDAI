@@ -157,8 +157,9 @@ export interface TerrainSession {
   stamps?: Map<string, string>
   /** Blocks a refused change still owes, when they were gone from the bag already: the next one placed pays (putBagRight). */
   debt?: Map<number, number>
-  /** When storage is asked again after a write failed (performance.now()). */
-  storeAgainAt?: number
+  /** How many writes failed in a row, and the next try after one (tryAgain). */
+  storeFails?: number
+  storeTimer?: ReturnType<typeof setTimeout>
   /** Layers folded so far, by chunk. */
   layers: Map<string, Layer>
   /** Every chunk this identity has surveyed, by key (the coordinate): the lookup that finds them wherever you are. */
@@ -1396,7 +1397,7 @@ async function foldKey(s: TerrainSession, key: string, always = false): Promise<
     return undefined
   }
   const lost = (s.pending.get(key) ?? []).filter((p) => p.state === 'lost')
-  if (lost.length) await store(s, new Map([[key, lost]]), always)
+  if (lost.length) await store(s, new Map([[key, lost]]), true)
   // Storage still takes nothing: they wait in memory.
   if (s.pending.get(key)?.some((p) => p.state === 'lost')) return undefined
   return foldWith(s, slot, {})
@@ -1471,8 +1472,21 @@ export function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>):
 
 /** Each group of changes that goes in whole or not at all has a number of its own. */
 let groups = 0
-/** After a write failed, how long until the next change tries again (ms): meanwhile changes are kept in memory at once. */
-const STORE_AGAIN_MS = 3000
+/** So many writes failed in a row: storage takes nothing for now, and changes wait in memory for the next try (tryAgain). */
+const STORE_FAILS = 3
+/** From a failed write to the next try (ms), twice as long after each more. */
+const STORE_AGAIN_MS = 250, STORE_AGAIN_MOST_MS = 15_000
+
+/** Everything a write failed to store, in every chunk, tried again until it is stored, whether anything else changes or not. */
+function tryAgain(s: TerrainSession): void {
+  if (s.storeTimer !== undefined) return
+  s.storeTimer = setTimeout(() => {
+    s.storeTimer = undefined
+    if (!s.db) return
+    const lost = new Map([...s.pending].map(([chunk, l]) => [chunk, l.filter((p) => p.state === 'lost')] as const).filter(([, l]) => l.length))
+    if (lost.size) void store(s, lost, true)
+  }, Math.min(STORE_AGAIN_MOST_MS, STORE_AGAIN_MS * 2 ** Math.max(0, (s.storeFails ?? 1) - 1)))
+}
 
 /**
  * Changes into storage, checked there against what other tabs of this device wrote meanwhile. Resolves to those
@@ -1483,7 +1497,7 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   const refused = new Set<PendingChange>()
   let by = fresh as Map<string, PendingChange[]>
   const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) p.state = 'lost'; return refused }
-  if (!force && performance.now() < (s.storeAgainAt ?? 0)) return lost()
+  if (!force && (s.storeFails ?? 0) >= STORE_FAILS) { tryAgain(s); return lost() }
   for (const l of fresh.values()) for (const p of l) p.state = 'flight'
   const changes = (): ChunkEdits[] => {
     by = new Map([...fresh].map(([chunk, l]) => {
@@ -1498,11 +1512,13 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
   }
   let got: EditsKept
   try { got = await writeEdits(s.db!, s.owner, [...fresh.keys()], changes, Date.now()) } catch {
-    // Kept in memory for this session, and tried again with a later change or the fold.
-    s.storeAgainAt = performance.now() + STORE_AGAIN_MS
-    return lost()
+    // Kept in memory for this session, and tried again (tryAgain): with the next change too, unless it keeps failing.
+    s.storeFails = (s.storeFails ?? 0) + 1
+    lost()
+    tryAgain(s)
+    return refused
   }
-  s.storeAgainAt = 0
+  s.storeFails = 0
   const bag = new Map<number, number>()
   const again: string[] = []
   for (const [chunk, l] of by) {
@@ -1590,7 +1606,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const stored = s.db ? store(s, made) : null
   for (const [chunk, notes] of noted) noteChanges(chunk, notes, !!stored)
   useTerrain.setState({ waiting: countWaiting(s) })
-  for (const chunk of full) void foldKey(s, chunk)
+  if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldKey(s, chunk)
   return stored && stored.then((no) => new Set(all.flatMap((p, i) => (no.has(p) ? [i] : []))))
 }
 

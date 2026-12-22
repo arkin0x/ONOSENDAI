@@ -603,13 +603,13 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                     {parts.map(([id, n]) => {
                       const kind = blockKind(id)
                       if (!kind) return null
-                      // The material's tint in the drawing above, so the list and the drawing match.
+                      // A crafted material's picture stands on its tint in the drawing above, so picture and colour are one thing.
                       const tint = materialTint(id)
                       return (
                         <div className="bp-ex__part" key={id}>
-                          <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
+                          <Chamfer><img className={`bp-ex__tile${tint ? ' bp-ex__tile--piece' : ''}`} style={tint ? { background: tint.face, borderColor: tint.edge } : undefined} src={tileUrl(kind, 1)} alt="" /></Chamfer>
                           {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
-                          <span className="bp-ex__pname">{tint && <i className="bp-ex__tint" style={{ background: tint.face, borderColor: tint.edge }} aria-hidden />}{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
+                          <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
                           <span className="bp-ex__pcount">× {n}</span>
                         </div>
                       )

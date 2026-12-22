@@ -304,6 +304,9 @@ function tileFace(ctx: CanvasRenderingContext2D, img: CanvasImageSource | null, 
   if (kind.clear) ctx.globalAlpha = 0.74
   // A material's picture is smooth lines, not the 16 by 16 pixels rock is.
   if (isMade(kind.id)) ctx.imageSmoothingEnabled = true
+  // A material's picture is clear behind: it stands on its tint here as in the isometric drawing.
+  const tint = img ? materialTint(kind.id) : null
+  if (tint) { ctx.fillStyle = tint.face; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
   if (img) ctx.drawImage(img, -0.01, -0.01, 1.02, 1.02)
   else { ctx.fillStyle = kind.color; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }
   if (shade) { ctx.fillStyle = `rgba(0, 0, 0, ${shade})`; ctx.fillRect(-0.01, -0.01, 1.02, 1.02) }

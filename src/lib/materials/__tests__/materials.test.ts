@@ -55,7 +55,7 @@ describe('the kinds', () => {
     ])
     KINDS.forEach((k, i) => expect(k.index).toBe(i))
     for (const { id } of KINDS.filter((k) => isMade(k.id))) {
-      expect(materialPicture(id)).toMatch(/^data:image\/svg\+xml;base64,/)
+      expect(materialPicture(id)).toMatch(/^data:image\/webp;base64,/)
       expect(materialTile(id)).toHaveLength(256)
       const s = materialShape(id)!
       expect(s.positions.length).toBe(s.colors.length)

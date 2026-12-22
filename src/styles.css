@@ -16307,6 +16307,9 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   --chamfer: 4px;
 }
 .terrain-swatch--glow { filter: drop-shadow(0 0 4px var(--sw-edge)); }
+/* A crafted material: the real piece's picture, smooth and whole; on its tint with a thin edge in its colour, or plain. */
+.terrain-swatch--piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
+.terrain-swatch--piece.is-tinted { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sw-edge) 65%, transparent); }
 .terrain-slot .terrain-swatch { width: calc(var(--terrain-slot) * 0.56) !important; height: calc(var(--terrain-slot) * 0.56) !important; }
 
 /* TERRAIN's few controls fit WALK's own layout (owner, 2026-11-24: "it should just borrow walk's layout"):
@@ -18371,8 +18374,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-ex__pstack > * { grid-area: 1 / 1; min-width: 0; }
 .bp-ex__pstack > .is-off { visibility: hidden; }
 .bp-ex__tile { display: block; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; }
-/* A crafted material's tint in the drawing (lib/materials/materialTints.ts), by its name. */
-.bp-ex__tint { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border: 1px solid; vertical-align: -1px; }
+/* A crafted material: the real piece's picture, smooth, on its tint in the drawing (lib/materials/materialTints.ts). */
+.bp-ex__tile--piece { object-fit: contain; image-rendering: auto; box-sizing: border-box; border: 1px solid; }
 .bp-ex__smoke {
   display: block; width: 100%; height: 100%;
   background:
@@ -19102,6 +19105,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-field input, .bpt-text { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid rgba(143, 233, 255, 0.35); border-radius: 0; background: #030a16; color: #fff; font: inherit; font-size: 12px; letter-spacing: 0; color-scheme: dark; }
 .bpt-swatch { display: inline-block; flex: none; background-size: 100% 100%; image-rendering: pixelated; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4); }
 .bpt-swatch.is-glow { box-shadow: 0 0 6px rgba(143, 233, 255, 0.6); }
+.bpt-swatch.is-piece { image-rendering: auto; background-size: contain; background-repeat: no-repeat; background-position: center; }
 /* Model previews stand on their own dark plate, so the paper's grid never runs through a drawing. */
 .bpt .bp-model { background: #02050b; outline: 1px solid rgba(143, 233, 255, 0.22); }
 

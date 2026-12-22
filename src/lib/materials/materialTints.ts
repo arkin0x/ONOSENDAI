@@ -42,3 +42,6 @@ export function greyOf(hex: string): number {
   const n = parseInt(hex.slice(1), 16)
   return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255
 }
+
+/** Whether a material's picture stands on its tint in the hotbar and the bag too, as it does in a blueprint's parts list; plain on the slot when not. */
+export const SLOT_ON_TINT = false

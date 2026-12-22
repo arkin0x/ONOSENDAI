@@ -35,6 +35,9 @@ import { FLARE_RECIPE, flareRecipeOf } from '../../flare/flareRecipe'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import * as keyClient from '../keyClient'
 
+/** The limit of the two tests that run hundreds of searches (four with smashWarningMaterials.test.ts): measured 4.6 s and 5.7 s alone, over the usual 5 s on a busy machine. */
+const SLOW = 15_000
+
 type B = readonly [number, number, number, number]
 type Read = (x: number, y: number, z: number) => number
 
@@ -147,7 +150,7 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     const p = world([...right, stray])
     for (const b of [...right, stray]) expect(said(p, b).label).toBe('NOT AIR GAPPED')
     expect(said(p, stray).line).toMatch(/Not air gapped: touching another block\.$/)
-  })
+  }, SLOW)
 
   it('other builds of its size stay silent: its own blocks shuffled in its own box, random ones, and a plain box', () => {
     const box = recipe.size[0] * recipe.size[1] * recipe.size[2]
@@ -276,7 +279,7 @@ describe('several of one recipe built touching each other', () => {
         }
       }
     }
-  })
+  }, SLOW)
 
   it('a recipe of one block alone counts beside a build that has a pattern, once: two of it there are a wall', () => {
     for (const r of RECIPES.filter((q) => plain(q.recipe))) {

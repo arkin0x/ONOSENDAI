@@ -55,6 +55,7 @@ vi.mock('../RegionSelectBox', async (real) => ({ ...(await real<object>()), Regi
 vi.mock('../Rooms', async (real) => ({ ...(await real<object>()), Rooms: stub('Rooms') }))
 vi.mock('../SectorBox', async (real) => ({ ...(await real<object>()), SectorBox: stub('SectorBox') }))
 vi.mock('../ShaderPointField', async (real) => ({ ...(await real<object>()), ShaderPointField: stub('ShaderPointField') }))
+vi.mock('../FollowDots', async (real) => ({ ...(await real<object>()), FollowDots: stub('FollowDots') }))
 vi.mock('../TerrainNebula', async (real) => ({ ...(await real<object>()), TerrainNebula: stub('TerrainNebula') }))
 vi.mock('../Sprites', async (real) => ({ ...(await real<object>()), Sprites: stub('Sprites') }))
 vi.mock('../SpriteTrails', async (real) => ({ ...(await real<object>()), SpriteTrails: stub('SpriteTrails') }))
@@ -112,7 +113,7 @@ describe('a landing in the world', () => {
     for (let i = 1n; i <= 5n; i++) { land(1000n + i); await settled() }
     const again = [...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name).sort()
     // Each of these follows the landing by itself in the app; mocked here, nothing of theirs moves them.
-    expect(again).toEqual(['ShaderPointField', 'SpriteTrails', 'Sprites', 'TargetProjector', 'TerrainNebula'])
+    expect(again).toEqual(['FollowDots', 'SpriteTrails', 'Sprites', 'TargetProjector', 'TerrainNebula'])
   })
 
   it('under Cyberspace TV re-renders only the point field and the nebulas', async () => {
@@ -122,6 +123,6 @@ describe('a landing in the world', () => {
     const before = new Map(rendered)
     expect(before.get('TvLayer')).toBe(1)
     for (let i = 1n; i <= 5n; i++) { land(2000n + i); await settled() }
-    expect([...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name).sort()).toEqual(['ShaderPointField', 'TerrainNebula'])
+    expect([...rendered].filter(([name, n]) => n !== before.get(name)).map(([name]) => name).sort()).toEqual(['FollowDots', 'TerrainNebula'])
   })
 })

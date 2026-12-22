@@ -45,6 +45,9 @@ import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
+import { shipOpen, shipReleased } from '../ships/released'
+import { shipKind } from '../ships/shipDef'
+import { tankBuilt } from '../../store/shipFuel'
 import { blockName } from '../terrain/blocks'
 import { flareRecipeOf } from '../flare/flareRecipe'
 import { sameArrangement } from './recipes'
@@ -57,7 +60,7 @@ import { MISSILE_BATTERY_MARK, noteCraft } from '../../store/craftMarks'
 import { isBatteryPrize } from './gameCard'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from '../../store/tourBuilds'
 import { TOO_BIG_LINE, nearMiss, nearMissLine, naturalOf, tooBigBare } from './nearMiss'
-import { askBeforeSmash, dropSmashAsk, smashAsk, smashAsking, smashAskingFor } from './smashConfirm'
+import { askBeforeSmash, askDue, dropSmashAsk, smashAsk, smashAsking } from './smashConfirm'
 
 // Whether the Compiler is the chosen slot (otherwise the hand is bare): with the terrain store, where the preview asks it too.
 export { compilerInHand } from '../../store/useTerrain'
@@ -99,7 +102,7 @@ export function holdSmash(): void {
       setTimeout(() => { void strike(target, b, { field, me }) }, SWING_MS)
     }
     // A recipe built wrong, or a smash that will not compile and would destroy placed rare materials, asks first (smashConfirm.ts).
-    const ask = terrainSession === field && smashAskingFor(me) ? smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow()) : null
+    const ask = terrainSession === field ? askDue(me, smashAsk((x, y, z) => field.world.blockCs(x, y, z), target, b, naturalOf(field.world), knownNow(), shipHeldBy(me))) : null
     if (!ask) { go(); return true }
     askBeforeSmash(ask, () => { startSwing(); go() })
     return false
@@ -295,6 +298,13 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
   return { id, pubkey: record?.pubkey ?? maker, created_at: record?.created_at ?? Math.floor(Date.now() / 1000), kind: SHARD_KIND, tags: [], content, sig: '' }
 }
 
+/**
+ * Whether `me` already has the ship `id`, for the question before a second build is smashed (smashConfirm.ts): one made,
+ * or one smashed and still waiting to be taken (review of 2dcb51a72: a waiting ship is a prize row, not yet in the bag).
+ */
+export const shipHeldBy = (me: string) => (id: string): boolean =>
+  useTerrain.getState().inventory.ships?.[id] === 'made' || useBlueprints.getState().toys.some((t) => t.owner === me && t.prize.type === 'tool' && t.prize.tool === 'ship' && t.prize.ship === id)
+
 /** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
 export function takeToy(rowKey: string): Promise<boolean> {
   let p = taking.get(rowKey)
@@ -302,6 +312,14 @@ export function takeToy(rowKey: string): Promise<boolean> {
   return p
 }
 const taking = new Map<string, Promise<boolean>>()
+
+/**
+ * Whether this version can give `prize`: one it can read (format.ts isPrize), a ship of a kind it knows. One it cannot
+ * is never claimed: claimed, it would give nothing and its row would be gone.
+ */
+export function canGive(prize: Prize): boolean {
+  return isPrize(prize) && (prize.type !== 'tool' || prize.tool !== 'ship' || !!shipKind(prize.ship))
+}
 
 async function takeNow(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
@@ -320,9 +338,10 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
-  // One this version cannot give (a newer version made it; this is an older tab, or a deploy rolled back) waits where it
-  // is and is never spent: claimed, it would give nothing and its row would be gone.
-  if (!isPrize(toy.prize)) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
+  // A prize this version cannot give waits where it is and is never spent: a tool it has no name for (an older tab, a
+  // deploy rolled back), a ship of a kind it does not know, or one whose kind is not open on this page.
+  const ship = toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? shipKind(toy.prize.ship) : null
+  if (!canGive(toy.prize) || (ship && !shipOpen(ship.id))) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.
@@ -347,6 +366,19 @@ async function takeNow(rowKey: string): Promise<boolean> {
       useTerrain.getState().gainPod()
       const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
       useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'ship') {
+      // Built once, like the pod: made again while off the bar, it comes back to the bar.
+      const kind = ship
+      if (!kind) return
+      const had = useTerrain.getState().inventory.ships?.[kind.id] === 'made'
+      useTerrain.getState().gainShip(kind)
+      // Its Glowcore is a tank of fuel, a second ship's too (store/shipFuel.ts); this prize taken twice is one.
+      // Not where only the grant opens the kind: that ship is the grant's, and nothing of it goes into the record.
+      if (shipReleased(kind.id)) tankBuilt(me, kind, toy.rowKey)
+      const at = useTerrain.getState().inventory.hotbar.indexOf(kind.itemId)
+      // No slot empty and none whose block has run out: it waits in the bag, and the line says so.
+      // A second one built: its Glowcore is a tank, and the line says what it gave.
+      useTerrain.getState().say(had && kind.power === 'glowcore' && shipReleased(kind.id) ? `${kind.name.replace(/^The /, '')}: a full tank of fuel.` : had ? `You already have ${kind.name}${slotWord(at)}.` : at < 0 ? `${kind.name} is in your bag.` : `${kind.name}${slotWord(at)}.`)
     } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
       // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
       useTerrain.getState().gainAurora()

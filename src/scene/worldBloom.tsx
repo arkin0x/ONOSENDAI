@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from './bloomSound'
+import { LUMINANCE_LINE, luminanceTagAware } from '../lib/ships/look/hudGlow'
 import { Bloom } from '@react-three/postprocessing'
 import { BlendFunction, Effect, type BloomEffect, type EffectComposer as PostComposer } from 'postprocessing'
 
@@ -43,8 +44,7 @@ class OpaqueTaggedEffect extends Effect {
 }
 
 /** The luminance line the bloom ships with, and the same line blind to tagged texels. */
-const LUMINANCE_LINE = 'float l=luminance(texel.rgb);'
-const LUMINANCE_TAG_AWARE = 'float l=luminance(texel.rgb)*step(0.0005,texel.a);'
+const LUMINANCE_TAG_AWARE = luminanceTagAware()
 
 /**
  * The bloom, blind to the world's shard faces.

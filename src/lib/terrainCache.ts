@@ -74,7 +74,12 @@ export function blockKey(x: bigint, y: bigint, z: bigint, plane: Plane): string 
   if (bx !== lastX) { lastX = bx; textX = bx.toString(16) }
   if (by !== lastY) { lastY = by; textY = by.toString(16) }
   if (bz !== lastZ) { lastZ = bz; textZ = bz.toString(16) }
-  return `${textX},${textY},${textZ},${plane}`
+  return keyOfTexts(textX, textY, textZ, plane)
+}
+
+/** The same key from the three block numbers already written out in hex, for a caller that keeps them (lib/terrainRing.ts). */
+export function keyOfTexts(x: string, y: string, z: string, plane: Plane): string {
+  return `${x},${y},${z},${plane}`
 }
 
 export function readK(

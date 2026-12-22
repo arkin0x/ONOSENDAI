@@ -64,6 +64,8 @@ export class FollowCam {
   /** Your eye's own camera as of the last frame drawn, while applied: what the keys go by. */
   readonly head = new Quaternion()
   headValid = false
+  /** Where you look this frame, while applied: a ship's nose (scene/ships/ShipOutside.tsx). */
+  get pilot(): Quaternion { return this.keptQuat }
   /** Your eye now, render space, while applied. */
   readonly eye = new Vector3()
   /** How far behind you the camera is drawn, in cells: 0 at your eye. */
@@ -218,7 +220,8 @@ export class FollowCam {
     room = this.duck === 0 ? this.place(f, lookPitch, 0, want, rise, high) : this.duck === 1 && flat === flat ? this.place(f, lookPitch, 1, want, 0, flat) : this.place(f, lookPitch, this.duck, want)
     let goal = Math.min(want, room)
     const tight = goal < nearest
-    if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
+    // Out again with some room to spare, but never more than is asked for: zoomed in close, that is all the room there will be.
+    if (f.slidesIn) this.squeezed = this.squeezed ? goal < Math.min(want, nearest * 1.35) : tight
     else { this.squeezed = false; if (tight) goal = nearest }
     goal = Math.max(goal, 0)
     // In at once, out slowly.

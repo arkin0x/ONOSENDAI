@@ -49,7 +49,9 @@ import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLO
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, salvageWhat } from './gameCard'
 import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
-import { unlocked, type UnlockRule } from './unlockRules'
+import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
+import { shipOpen } from '../ships/released'
+import { craftAny, unlocked, type UnlockRule } from './unlockRules'
 import { MATERIAL_GIFTS } from '../materials/materialGifts'
 import { materialsOn } from '../materials/released'
 
@@ -239,8 +241,33 @@ export const AURORA_GIFT: GameGift = {
   draw: () => drawModel(async () => (await import('../aurora/auroraModel')).auroraModel()),
 }
 
+/** A ship's card pictures: the look side's model of it (lib/ships/looks.ts), or its recipe as cubes (lib/ships/shipToy.ts). */
+async function drawShip(kind: ShipKind): Promise<Pictures> {
+  try {
+    const [{ shipToyGeometry }, { geometryImages }, { shipLook }] = await Promise.all([import('../ships/shipToy'), import('./prizeViews'), import('../ships/flight'), import('../ships/looks')])
+    return geometryImages((shipLook(kind.id).geometry ?? (() => shipToyGeometry(kind)))(), 'render', ['iso', 'z', 'y', 'x'])
+  } catch { return {} }
+}
+
+/**
+ * A ship's blueprint (owner, 2026-12-21; lib/ships/shipDef.ts): one per kind whose recipe the code holds, shown once
+ * you hold one of the kind's unlock blocks, or have crafted a material it is built of.
+ */
+export const shipGift = (kind: BlueprintShip): GameGift => ({
+  cardId: kind.cardId, title: kind.name, text: `${kind.name}: a ship you fly. Tap its slot to get in, and again to get out.`,
+  recipe: kind.recipe, keyHex: kind.keyHex, lookup: kind.lookup, prize: { type: 'tool', tool: 'ship', ship: kind.id },
+  // With no block named to hold, it is earned by crafting any material its recipe asks for (owner, 2026-12-21).
+  types: kind.unlock, ...(kind.unlock.length ? {} : { unlock: craftAny(kind.recipe) }), found: `You found the ${kind.name.replace(/^The /, '')} blueprint`, lookAt: 1_795_000_007,
+  draw: () => drawShip(kind),
+})
+/** One for each kind whose recipe the code holds (lib/ships/shipDef.ts BLUEPRINT_SHIPS). */
+export const SHIP_GIFTS: readonly GameGift[] = BLUEPRINT_SHIPS.map(shipGift)
+
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
+
+/** A ship's gift is given, listed and counted only once that ship is out (lib/ships/released.ts). */
+const shipGifts = (): GameGift[] => SHIP_GIFTS.filter((g) => g.prize.type === 'tool' && g.prize.tool === 'ship' && shipOpen(g.prize.ship))
 
 /**
  * When each Salvage's blueprint is due (owner, 2026-12-21), one at a time, whatever blocks are held: I once you made the
@@ -268,8 +295,8 @@ const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
 
 /** Salvage's three, in order. Not among GAME_GIFTS, whose recipes are everyone's: these come later (knownBuilds.ts CARD_BUILDS). */
 export const SALVAGE_GIFTS: readonly GameGift[] = [salvageGift(1, SALVAGE_1_RECIPE), salvageGift(2, SALVAGE_2_RECIPE), salvageGift(3, SALVAGE_3_RECIPE)]
-/** Every gift given on this page, in the order they are checked: the game's, the materials' where they can be made, and Salvage's. */
-export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...(materialsOn() ? MATERIAL_GIFTS : []), ...SALVAGE_GIFTS]
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

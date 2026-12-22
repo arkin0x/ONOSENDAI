@@ -83,7 +83,8 @@ import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import type { EventTemplate, NostrEvent } from './events'
 import { fromBase64, newRecordKey, openShard, sealShard, shardContent, toBase64 } from './hidesRecord'
 import { extrasOf, flatOf, isDeviceId, mergeExtra, newDeviceId, type Extra } from './miningRecord'
-import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, type Inventory } from './terrain/terrainDb'
+import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withCompiler, withMissiles, withPod, withShip, type Inventory } from './terrain/terrainDb'
+import { SHIP_KINDS, shipToolName } from './ships/shipDef'
 import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
@@ -391,6 +392,8 @@ export interface InventoryDelta {
   compiler: boolean
   /** The swarm pod made from its recipe (a preview's grant never counts). Absent counts as not. */
   pod?: boolean
+  /** Other tools made from their recipes, by name (a ship: `ship_<kind>`, lib/ships/shipDef.ts; a preview's grant never counts). Absent counts as none. */
+  tools?: string[]
   /** Salvages made or fitted: their names with their dates (lib/salvage/salvage.ts). Absent counts as none. */
   salvage?: Record<string, number>
 }
@@ -399,6 +402,8 @@ export interface InventoryDelta {
 export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const out: InventoryDelta = { add: {}, spend: {}, compiler: next.compiler === 'made' && prev.compiler !== 'made' }
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
+  const ships = SHIP_KINDS.filter((k) => next.ships?.[k.id] === 'made' && prev.ships?.[k.id] !== 'made').map(shipToolName)
+  if (ships.length) out.tools = ships
   for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
@@ -413,7 +418,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   return out
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.salvage && !Object.keys(d.add).length && !Object.keys(d.spend).length
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.tools?.length && !d.salvage && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** `delta` on device `id`'s entry, at `nowS`: only ever raising its numbers. The Compiler's date the earlier of `madeAt` and what was there. */
 export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta, nowS: number, madeAt: number = nowS): InventoryRecord {
@@ -424,6 +429,7 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
   for (const [k, n] of Object.entries(delta.spend)) if (isItem(k) && n > 0) s[k] = (s[k] ?? 0) + n
   let tools = delta.compiler ? { ...r.tools, [COMPILER]: Math.min(r.tools[COMPILER] ?? madeAt, madeAt) } : r.tools
   if (delta.pod) tools = { ...tools, [SWARM_POD]: Math.min(r.tools[SWARM_POD] ?? nowS, nowS) }
+  for (const t of delta.tools ?? []) if (NAME_KEY.test(t)) tools = { ...tools, [t]: Math.min(r.tools[t] ?? nowS, nowS) }
   if (delta.salvage) {
     tools = { ...tools }
     for (const [k, t] of Object.entries(delta.salvage)) if (isSalvageName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
@@ -473,6 +479,8 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   // The swarm pod once any device made it (joining the bar the first time, terrainDb.ts withPod), and its missiles.
   if (r.tools[SWARM_POD] !== undefined && out.pod !== 'made') out = withPod(out, 'made')
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
+  // A ship once any device made it (joining the bar the first time, terrainDb.ts withShip). An older client carries it through.
+  for (const k of SHIP_KINDS) if (r.tools[shipToolName(k)] !== undefined && out.ships?.[k.id] !== 'made') out = withShip(out, k, 'made')
   // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
   if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
   // Salvages made and fitted, on any device (lib/salvage/salvage.ts).

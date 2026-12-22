@@ -84,7 +84,13 @@ import { useGuard } from '../hooks/useCover'
 import { ShareLine } from './ShareLine'
 import { TerrainCrew, crewChipAsking } from './TerrainCrew'
 import { CrewLayer, CrewPanel, closeCrewLayer } from './CrewPanel'
-import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, missilesHeld, ownsPod as ownsPodOf } from '../lib/terrain/terrainDb'
+import { AURORA_ID, COMPILER_ID, POD_ID, QUARRY_ID, aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld, ownsPod as ownsPodOf, ownsShip } from '../lib/terrain/terrainDb'
+import { SHIP_KINDS } from '../lib/ships/shipDef'
+import { ShipFace } from './ShipFace'
+import { ShipCockpit } from './ShipCockpit'
+import { useShip } from '../store/useShip'
+import { ShipSpeed } from './ShipSpeed'
+import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -248,6 +254,8 @@ export function terrainWheel(on: EventTarget): () => void {
       if (Math.abs(acc) >= WHEEL_STEP) { useSwarmProfile.getState().choose(acc < 0 ? 'scatter' : 'focus'); acc = 0 }
       return
     }
+    // In a ship the wheel never picks a slot: that would get you out mid flight (store/useShip.ts). Its slot's tap does.
+    if (useShip.getState().seated) { acc = 0; return }
     // The ghost at arm's length showing: the wheel moves it along the look. Air placing switched off (store/airSwitch.ts,
     // ghost 'hidden'), it never touches the distance: it picks slots, as it does when the look meets a block.
     const air = useAirPlace.getState()
@@ -289,6 +297,34 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
     was.current = { id, n }
   }, [id, n])
   return <span key={bump} className={`terrain-slot__count${bump ? ' is-bump' : ''}`}>{n ?? ''}</span>
+}
+
+/**
+ * In a ship, with a mouse: the throttle beside the hotbar, where GRAVITY stands on foot (gravity is held off in the
+ * seat). A pip a step, lit up to the one you are on, amber on the afterburner, and each key printed by what it does
+ * (hooks/useKeyboard.ts walkKeyDown). Hidden with a finger, as GRAVITY is: the lever is the throttle there
+ * (hud/ShipThrottle.tsx).
+ */
+export function ShipKeysChip(): JSX.Element | null {
+  const kind = useShip((s) => s.seated)
+  const step = useShip((s) => s.step)
+  const burn = useShip((s) => s.burn)
+  if (!kind) return null
+  return (
+    <span className={`terrain-gravity terrain-shipkeys chamfered${burn ? ' is-burn' : ''}`} role="status" aria-label={`Throttle ${burn ? 'afterburner' : step}`}>
+      <span className="terrain-shipkeys__pips" aria-hidden>{kind.steps.slice(1).map((_, i) => <span key={i} className={i < step || burn ? 'is-lit' : ''} />)}</span>
+      THROTTLE<Key>W</Key><Key>S</Key>
+      <span className="terrain-shipkeys__gap" />BURN<Key>SHIFT</Key>
+      <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
+      <ShipRefuel chip />
+    </span>
+  )
+}
+
+/** Beside the hotbar with a mouse: the ship's throttle while you sit in one, else GRAVITY. */
+function ShipOrGravityChip(): JSX.Element {
+  const seated = useShip((s) => s.seated !== null)
+  return seated ? <ShipKeysChip /> : <GravityChip />
 }
 
 /** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
@@ -388,7 +424,8 @@ function BagResources(): JSX.Element {
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
-  const tools = compiler || charges || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0
+  const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
+  const tools = compiler || charges || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
   return (
     <>
       {tools && (
@@ -416,6 +453,13 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
             )}
+            {ships.map((k) => (
+              <button key={k.id} className={`terrain-kind terrain-kind--quarry terrain-kind--ship${inv.hotbar[inv.slot] === k.itemId ? ' is-on' : ''}`} onClick={() => tileToSlot(k.itemId)} aria-label={`${k.name}: ${inv.hotbar.includes(k.itemId) ? 'choose it' : 'equip it'}`}>
+                <Chamfer size={64}><ShipFace id={k.itemId} size={40} /></Chamfer>
+                <span className="terrain-kind__name">{k.name.replace(/^The /, '')}</span>
+                <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
+              </button>
+            ))}
             {salvage && (
               <button className="terrain-kind terrain-kind--salvage" onClick={openSalvageCard} aria-haspopup="dialog" aria-label={salvage.count ? `${salvageName(salvage.tier)}, ${salvage.count} to fit` : 'Salvage'} title="Salvage: on the Compiler and the Swarm Pod">
                 <Chamfer size={64}><img className="terrain-kind__salvage-art" src={salvageArt(salvage.tier)} alt="" aria-hidden draggable={false} /></Chamfer>
@@ -723,9 +767,11 @@ export function TerrainView({ covered = false }: { covered?: boolean }): JSX.Ele
   const [ownsGenesis, setOwnsGenesis] = useState(ownsNow)
   useEffect(() => { if (ownsNow) setOwnsGenesis(true) }, [ownsNow])
   const genesis = useTerrain((s) => genesisInHand(s.inventory))
+  // A ship in the chosen slot holds nothing in the hand; seated, its cockpit is drawn over the scene (ShipCockpit.tsx).
+  const ship = useTerrain((s) => isShip(s.inventory.hotbar[s.inventory.slot]))
   // A crafted material in hand (HeldCraft.tsx), from the first one held this visit.
   const craft = useTerrain((s) => craftInHand(s.inventory))
-  return active ? <>{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
+  return active ? <><ShipCockpit />{owns && <HeldCompiler shown={compiler} />}{ownsCharges && <HeldCharge shown={charge} />}{ownsPod && <HeldLaunchPanel shown={pod} />}{!charge && !compiler && !pod && !ship && <HeldBlock />}{ownsGenesis && <HeldGenesis shown={genesis} />}<HeldCraft id={craft} /><HeldFlare /><HeldShard /><TerrainScreen covered={covered} /></> : null
 }
 
 /** A press held longer than this is not a tap: it does not mine. */
@@ -1299,7 +1345,7 @@ export function terrainKeys(on: EventTarget): () => void {
     const cardsG = e.code === 'KeyG' && useSurveyCard.getState().open !== null
     if (HISTORY_BACK_CODES.has(e.code) && !cardsG && inMainHistory()) { take(); if (!e.repeat) backToLatest(); return }
     const slot = slotKey(e.code)
-    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot); return }
+    if (slot !== null) { take(); if (!e.repeat) tapSlot(slot, following()); return }
     // K: the prize strip's TAKE ALL, while it shows (PrizePanel.tsx takeAllByKey); otherwise left alone.
     if (e.code === TAKE_ALL_CODE && !e.repeat && !following() && takeAllByKey()) { take(); return }
     // Space with G held: SAVED CHUNKS, never a jump (its repeats taken too). Otherwise noted, and left to WALK's jump.
@@ -1307,10 +1353,13 @@ export function terrainKeys(on: EventTarget): () => void {
       if (gHeld) { take(); if (!e.repeat) chord(true); return }
       if (!e.repeat) { spaceHeld = true; spaceAt = performance.now() }
     }
+    // In a ship SMASH (F), MINE (Q), SURVEY (G) and PLACE (E) do nothing: taken, so nothing else answers them either.
+    if (useShip.getState().seated && (e.code === 'KeyF' || e.code === 'KeyQ' || e.code === 'KeyG' || e.code === 'KeyE')) { take(); return }
     // Behind you in VIEW the tools' keys rest; the arrows and Q are VIEW's own, on a cursor and a zoom that leave you.
     if (following()) {
       const arrow = VIEW_ARROW_KEYS[e.code]
-      if (arrow || e.code === 'KeyQ') {
+      // In a ship the arrows are the throttle's (hooks/useKeyboard.ts), and Q rests (above).
+      if ((arrow || e.code === 'KeyQ') && !useShip.getState().seated) {
         take()
         letGo(() => { if (arrow) stepCursor(arrow); else useCyberspace.getState().adjustScale(1) })
         return
@@ -1437,6 +1486,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
   // The /demo tour's walk step is MAIN for walking (tour-main-view PLAN.md 3.1): no blocks course card, and the tools
   // stand hidden in their slots (nothing moves when the tour ends).
   const demo = useDemo((s) => s.active)
+  // In a ship PLACE, SMASH and SURVEY are hidden where they stand (owner, 2026-12-21): every slot kept, so they are back in the same places on getting out.
+  const flying = useShip((s) => s.seated !== null)
 
   // TERRAIN's own keys, ahead of the rest (capture): the tools, T and Esc. WALK's keys go on to WALK (hooks/useKeyboard.ts).
   useEffect(() => terrainKeys(window), [])
@@ -1455,7 +1506,9 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           regardless of the underlying color"; styles.css .terrain-crosshair, backdrop-filter). Beside the box, not in
           it, with nothing over it that would cut its backdrop off from the scene's canvas. Under it, the tutorial's
           pulse ring (the MINE step), which the reticle's clip paths would cut away. */}
-      <span className={`terrain-crosshair${covered || resting ? ' is-covered' : ''}`} aria-hidden />
+      {/* In a ship there is nothing to aim: PLACE, SMASH and SURVEY are hidden, and the middle of the view stays clear
+          (owner, 2026-12-22), on every screen, as it already is in VIEW. */}
+      <span className={`terrain-crosshair${covered || resting || flying ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
       <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}
@@ -1489,7 +1542,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
             under PLACE, SURVEY (a hold, while one is offered) under SMASH, the bottom row level with the pad's row under
             FORWARD: just right of WALK's walk pad (owner, 2026-11-24), clear of the right column the menu opens over. Every
             slot is always kept, so nothing moves. Mining is a tap on the scene. */}
-        <div ref={toolsGuard} className={`terrain-tools${demo ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || undefined}>
+        <div ref={toolsGuard} className={`terrain-tools${demo || flying ? ' is-tour-hidden' : ''}`} aria-label="Place, smash and survey" aria-hidden={demo || flying || undefined}>
           <button className="terrain-act terrain-act--place" {...noCallout} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); if (backToLatest()) return; terrainInput.action = { kind: 'place', at: null } }} title="Place what is in your hand where you look (E, or right click)" aria-label="Place (E)"><Box size={15} strokeWidth={2.25} aria-hidden />PLACE<Key>E</Key></button>
           {/* SMASH, a hold (smashHold.ts; the times are lib/blueprint/smash.ts COMPILER_HOLD_MS and BARE_HOLD_MS). A hammer
               with the Compiler in hand, a fist with a bare hand (owner, 2026-11-27). Its slot is always there. */}
@@ -1587,7 +1640,8 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         </div>
 
         <TerrainCrew />
-        <HotbarSlots view={behind} after={<GravityChip />} />
+        <HotbarSlots view={behind} after={<ShipOrGravityChip />} />
+        <ShipSpeed />
         {/* PLACE with Singularity cores in hand: the gravity well's card (WellPlaceCard.tsx; DECK-0010 §8.12.3). */}
         <WellPlaceCard />
         {/* MAIN's bottom row under the hotbar (menu, chat, the star, STOP, the bag, VIEW). No key line under it: every

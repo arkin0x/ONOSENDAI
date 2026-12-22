@@ -96,7 +96,7 @@ const small = (t: Tab, at: readonly number[] = [18, 14, 18]) => t.build(at, [4, 
 let run = 0
 let A = '', B = ''
 let open: Tab[] = []
-const tab = async (me = A): Promise<Tab> => { const t = await openTab(me); open.push(t); return t }
+const tab = async (me = A, at = HEAD): Promise<Tab> => { const t = await openTab(me, at); open.push(t); return t }
 
 beforeEach(() => {
   run++
@@ -249,8 +249,9 @@ describe('a big smash', () => {
     expect(Math.min(...t.drops().map((d) => d.expires))).toBeGreaterThan(first)
     expect(Math.max(...t.drops().map((d) => d.expires))).toBeLessThanOrEqual(Date.now() + DROP_LIFE_MS)
     await settle()
-    // Kept as they float: another page finds the same.
-    const other = await tab()
+    // Kept as they float: another page finds the same. It opens out of reach too: which blocks come back is by chance,
+    // so one opened where they float now and then stands in one, and picks it up.
+    const other = await tab(A, { ...HEAD, x: HEAD.x - 26n })
     await vi.waitFor(() => expect(blocksOf(other.drops())).toBe(all), { timeout: 3000 })
     expect(other.drops()).toHaveLength(t.drops().length)
     const n = t.held()

@@ -193,7 +193,7 @@ describe('making one and putting it on', () => {
     await strike(build(SALVAGE_1_RECIPE)[0], false)
     const toy = useBlueprints.getState().toys[0]
     expect(toy?.prize).toEqual({ type: 'tool', tool: 'salvage', tier: 1 })
-    expect(takeToy(toy.rowKey)).toBe(true)
+    expect(await takeToy(toy.rowKey)).toBe(true)
     expect(salvageState(T().inventory.salvage).unused[1]).toBe(1)
     // The same prize again (another tab's copy of it): still one.
     T().gainSalvage(1, toy.rowKey)

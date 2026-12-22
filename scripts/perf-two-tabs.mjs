@@ -46,10 +46,12 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of round % 2 ? ['he
     if (tu.getState().active) tu.getState().end('skipped')
     const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
     nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
-    ;(await import('/src/store/padMode.ts')).enterTerrainMode()
+    const pad = await import('/src/store/padMode.ts')
+    const went = pad.enterTerrainMode()
     ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
+    return [went, pad.currentPadMode()]
   })
-  const ready = async () => { for (let i = 0; i < 90; i++) { if (await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept === 'ready' && s.world.slots.length > 0 && s.world.slots.every((x) => x.blocks) })) return; await page.waitForTimeout(1000) } console.log(kind, 'not ready') }
+  const ready = async () => { for (let i = 0; i < 90; i++) { if (await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept === 'ready' && s.world.slots.length > 0 && s.world.slots.every((x) => x.blocks) })) return; await page.waitForTimeout(1000); if (i % 4 === 3 && !await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)) { const w = await enter(); if (i % 12 === 3) console.log(kind, 'entering again', JSON.stringify(w)) } } await page.screenshot({ path: `${OUT}/not-ready.png` }).catch(() => {}); throw new Error(`${kind} not ready`) }
   await enter(); await ready()
   /** Your own blocks in storage, `what` a build or a floor, and TERRAIN opened again on them. */
   const seed = async (what) => {

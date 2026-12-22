@@ -152,11 +152,13 @@ export class WalkEyeRig {
     // Render cells to cyberspace gibsons: the view's axes, the zoom.
     const lead = csDirection(f.axes, [f.lead[0], f.lead[1], f.lead[2]]).map((v) => v * g) as [number, number, number]
     const off = csDirection(f.axes, [eye.x, eye.y, eye.z]).map((v) => v * g) as [number, number, number]
+    // The walker's own up where gravity wells turned it.
+    const lean = f.turn ? csDirection(f.axes, this.lower.set(0, 1, 0).applyQuaternion(f.turn).toArray()) : null
     const step = EYE_ROOM * g * KEY_STEP
     const q = (v: number): number => Math.round(v / step)
     const key = `${cell}|${f.scaleExp}|${f.up.axis}${f.up.dir}|${f.stand ?? ''}|${lead.map(q).join(',')}|${off.map(q).join(',')}`
     if (key === this.askKey) return
-    const p = eyePlace(c, lead, off, EYE_ROOM * g, this.items, f.up, this.pending, f.stand ?? false, this.place)
+    const p = eyePlace(c, lead, off, EYE_ROOM * g, this.items, f.up, this.pending, f.stand ?? false, this.place, lean)
     // A shard still being built is asked about again next frame; until then
     // the last answer stands while the eye is about where it was asked (the
     // same gibson, within EYE_ROOM): the camera is not dropped to the

@@ -58,7 +58,7 @@ const WAYS = (['x', 'y', 'z'] as const).map((axis) => [{ axis, dir: 1 }, { axis,
 
 /** The walker's up under gravity wells, as one of cyberspace's six ways: off the face it stands on, else the nearest. Null when no well turns it. */
 export function wellUp(): AxisDirection | null {
-  if (!wellView.turned) return null
+  if (!wellView.turned || !wellHold.active) return null
   if (wellHold.stand) return upOf(wellHold.stand)
   const u = wellView.up
   const x = Math.abs(u[0]), y = Math.abs(u[1]), z = Math.abs(u[2])

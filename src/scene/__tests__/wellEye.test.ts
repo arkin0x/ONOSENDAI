@@ -56,6 +56,7 @@ function gibsonOf(p: V3): V3 {
 /** One frame of the camera for a walker at `p` from the ball's middle, its up `up`, as the rig draws it (Scene.tsx Rig): where it is, and its own up. */
 function camera(rig: WalkEyeRig, p: V3, up: V3, look: V3, now: number): { at: V3; up: V3 } {
   wellView.turned = true
+  wellHold.active = true
   wellView.up.set(up)
   const c = gibsonOf(p)
   const cursor: Position = { x: MID.x + BigInt(c[0]), y: MID.y + BigInt(c[1]), z: MID.z + BigInt(c[2]) }
@@ -121,6 +122,52 @@ describe('the eye round a ball a well holds you on', () => {
         expect(dot(c.at, u) - (ground + over)).toBeGreaterThan(EYE - EYE_ROOM)
         expect(dot(c.at, u) - (ground + over)).toBeLessThan(EYE + EYE_ROOM)
         expect(dot(c.up, u)).toBeGreaterThan(1 - 1e-9)
+      }
+    }
+  })
+
+  // In the air a step can draw the feet a little inside a slanted face, for a frame (walkRoundBallEye.test.ts). As deep
+  // as they can be drawn there, the middle of the walker's gibson is still outside, and the eye is found from it.
+  for (const [where, way] of places) it(`${where}, feet drawn inside the ground in the air keep the camera over it`, () => {
+    const u = unit(way)
+    for (const deep of [0.02, 0.05, 0.1, 0.2, 0.3]) {
+      const high = skin(u) - deep
+      const c = camera(new WalkEyeRig(), [u[0] * high, u[1] * high, u[2] * high], u, [0, 0, -1], 1000)
+      expect(dot(c.at, u) - skin(u)).toBeGreaterThan(EYE - 0.2)
+    }
+  })
+
+  it('a low ceiling over a slanted up keeps the camera under it, standing or in the air', async () => {
+    // A second ball the other way over the walker, the gap between them lower than the eye.
+    const gaps: Array<{ to: V3; u: V3; ground: number; gap: number }> = []
+    for (let x = 40; x < 56; x++) for (let y = 40; y < 56; y++) for (let z = 40; z < 56; z++) {
+      const to: V3 = [-x, -y, z]
+      const l = Math.hypot(...to)
+      if (l < 2 * R - 0.2 || l > 2 * R + 1) continue
+      const u = unit(to)
+      const ground = skin(u)
+      const gap = l - ground - skin([-u[0], -u[1], -u[2]])
+      if (gap < 0.4 || gap > 0.7) continue
+      const c = gibsonOf([u[0] * (ground + 0.1), u[1] * (ground + 0.1), u[2] * (ground + 0.1)])
+      const over: V3 = [c[0] - to[0], c[1] - to[1], c[2] - to[2]]
+      if (Math.hypot(...over) > skin(unit(over)) + 0.02) gaps.push({ to, u, ground, gap })
+    }
+    expect(gaps.length).toBeGreaterThan(0)
+    const { to, u, ground, gap } = gaps[0]
+    const at2: Position = { x: MID.x + BigInt(to[0]), y: MID.y + BigInt(to[1]), z: MID.z + BigInt(to[2]) }
+    const items = [MID, at2].map((at, i) => ({ key: `ball${i}`, type: 'shard', at, plane: PLANE, height: 84, mine: false, shard: ball })) as unknown as WorldItem[]
+    useShards.setState({ worldItems: () => items })
+    clearWalls()
+    const over = (h: number): V3 => [u[0] * (ground + h), u[1] * (ground + h), u[2] * (ground + h)]
+    camera(new WalkEyeRig(), over(0.1), u, [0, 0, -1], 0)
+    await wallsBuilt()
+    for (const stand of [null, { axis: 'y', dir: 1 }] as Array<AxisDirection | null>) {
+      wellHold.stand = stand
+      // The last two with the ceiling nearer over the feet than the lift (EYE_CREASE), and just touching it.
+      for (const h of [0.1, gap / 2, gap - 0.04, gap - 0.005]) {
+        const c = camera(new WalkEyeRig(), over(h), u, [0, 0, -1], 1000)
+        expect(dot(c.at, u), `${h.toFixed(3)} of ${gap.toFixed(3)}`).toBeLessThan(ground + gap)
+        expect(dot(c.at, u)).toBeGreaterThan(ground)
       }
     }
   })

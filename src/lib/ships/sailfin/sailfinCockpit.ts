@@ -132,7 +132,7 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
       {
         const more = state as unknown as { strafe?: number; brake?: number; ground?: number | null; target?: number | null; fuel?: number }
         const cruise = Math.max(0, ...(state.steps ?? [0]))
-        lights.update({ on: state.seated, throttle: cruise > 0 ? (state.steps?.[state.step] ?? 0) / cruise : 0, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, ground: more.ground ?? null, target: more.target ?? target, fuel: more.fuel }, step, still)
+        lights.update({ on: state.seated, throttle: cruise > 0 ? (state.steps?.[state.step] ?? 0) / cruise : 0, speed: speedShare(state), burn, strafe: more.strafe ?? 0, brake: more.brake ?? 0, ground: more.ground ?? null, target: more.target !== undefined ? more.target : target, fuel: more.fuel }, step, still)
       }
 
       if (hud) {

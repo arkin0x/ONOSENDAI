@@ -35,6 +35,7 @@
 
 import { create } from 'zustand'
 import { FLUID_PAUSE_AT, FLUID_RESUME_AT } from '../lib/fluidWalk'
+import { shipDrive } from '../lib/ships/drive'
 
 /** Fluid WALK when nothing says otherwise. ON for the preview: flip it here before merging to keep the step WALK the default. */
 export const FLUID_WALK_DEFAULT = true
@@ -100,7 +101,8 @@ export const useFluidWalk = create<FluidSwitch>((set) => ({
 /** Whether WALK is fluid now: switched on, and not paused for the chain. */
 export function fluidOn(): boolean {
   const s = useFluidWalk.getState()
-  return s.on && !s.paused
+  // A ship flies on fluid WALK alone (lib/ships/drive.ts): seated, the walk is fluid whatever the switch says.
+  return (s.on || shipDrive.seated) && !s.paused
 }
 
 /** How long the "back on" notice shows after fluid comes back on by itself, in ms. */
@@ -120,7 +122,7 @@ export function fluidPauseCheck(ahead: number, limits: boolean, now: number = pe
     if (!limits || ahead <= FLUID_RESUME_AT) useFluidWalk.setState({ paused: false, resumedAt: walking ? now : 0 })
     return
   }
-  if (limits && s.on && ahead >= FLUID_PAUSE_AT) useFluidWalk.setState({ paused: true, resumedAt: 0 })
+  if (limits && (s.on || shipDrive.seated) && ahead >= FLUID_PAUSE_AT) useFluidWalk.setState({ paused: true, resumedAt: 0 })
 }
 
 /** Forget a pause without the notice (an identity switch: the next walk starts from your choice). */

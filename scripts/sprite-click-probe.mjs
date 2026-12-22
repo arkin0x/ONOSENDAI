@@ -37,7 +37,7 @@ try {
     const realNow = performance.now.bind(performance), raf = window.requestAnimationFrame.bind(window)
     let virt = null
     performance.now = () => (virt === null ? realNow() : virt)
-    const step = () => { if (virt !== null) { virt += 33; raf(step) } }
+    const step = () => { if (virt !== null) { virt += 16; raf(step) } }
     window.__slow = { on() { virt = realNow(); raf(step) }, off() { virt = null } }
   })
   await page.addInitScript(([pk, ns]) => { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) }, [pk, ns])
@@ -57,7 +57,7 @@ try {
   await page.evaluate(async () => {
     const T = await import('/src/scene/Sprites.tsx')
     void T
-    const P = window.__probe = { W: [0, 0, 0], V: [0, 0, 0], t0: 0, on: false, n: 5, log: [] }
+    const P = window.__probe = { W: [0, 0, 0], V: [0, 0, 0], t0: 0, on: false, n: 5 }
     const mk = (n) => [{ id: n === 1 ? '000000000000000000000000000000000000000000000000000000000804d800:3' : `probe${n}`, idBytes: Uint8Array.from({ length: 33 }, (_, i) => (i * 37 + n * 11) & 255), lights: n, reachQ: 200, boidSeed: Uint8Array.from([1, 2, 3, n]), side: 'blue', hardness: 7, hue: 128 }]
     const lists = {}
     const frame = { state: 'glide', block: 1, count: 1, sprites: [], centre: new Float64Array(3), units: new Float64Array(3), rho: new Float32Array([1]), cls: new Uint8Array([4]) }
@@ -92,18 +92,31 @@ try {
       for (let k = 0; k < mesh.geometry.instanceCount; k++) { const v = c.position.clone().set(H[k * 3], H[k * 3 + 1], H[k * 3 + 2]).applyMatrix4(mesh.matrixWorld).project(c); out.push([Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight), +T[k * 4 + 3].toFixed(2)]) }
       return out
     }
-    for (const name of ['sprite-tap', 'tap-occluder']) {
-      const o = window.__scene.getObjectByName(name); if (!o) { P.log.push('no ' + name); continue }
-      const was = o.raycast
-      o.raycast = function (r, hits) { const n = hits.length; was.call(this, r, hits); const e = window.__lastType; if (e) P.log.push(`${e}:${name === 'sprite-tap' ? 'sprite' : 'blocks'}=${hits.length > n ? hits[hits.length - 1].distance.toFixed(1) : '-'}`) }
-    }
-    for (const t of ['pointerdown', 'pointerup', 'click']) window.addEventListener(t, (e) => { if (t === 'pointerdown') { const c = document.pointerLockElement ? [innerWidth / 2, innerHeight / 2] : [e.clientX, e.clientY]; const d = P.lights().map((l) => Math.hypot(l[0] - c[0], l[1] - c[1])); P.near = d.length ? Math.round(Math.min(...d)) : null } window.__lastType = t; setTimeout(() => { window.__lastType = '' }, 0) }, true)
+    window.addEventListener('pointerdown', (e) => { const c = document.pointerLockElement ? [innerWidth / 2, innerHeight / 2] : [e.clientX, e.clientY]; const d = P.lights().map((l) => Math.hypot(l[0] - c[0], l[1] - c[1])); P.near = d.length ? Math.round(Math.min(...d)) : null }, true)
+  })
+  // What the press found, told after every other listener has had it: whether a sprite took it, what else claims it, how long it was held.
+  await page.evaluate(async () => {
+    const press = await import('/src/scene/sprites/spritePress.ts'), S = await import('/src/scene/Sprites.tsx'), tap = await import('/src/scene/sprites/spriteTap.ts'), earth = await import('/src/scene/StopField.tsx')
+    const P = window.__probe
+    window.addEventListener('pointerdown', (e) => {
+      const why = P.why = { took: press.spritePressTook(), heldMs: null }
+      P.at = e.timeStamp
+      try {
+        why.busy = S.spritePressBusy(!!document.pointerLockElement)
+        const st = window.__scene.__r3f.root.getState(), r = st.raycaster
+        const c = document.pointerLockElement ? [0, 0] : [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2]
+        r.setFromCamera(st.camera.position.clone().set(c[0], c[1], 0), st.camera)
+        why.others = st.internal.interaction.filter((o) => tap.othersTake(r, [o], Infinity)).map((o) => o.name || o.type + ':' + (o.parent?.name || o.parent?.type) + ':' + Object.keys(o.userData ?? {}).join('+'))
+        why.earth = earth.behindEarth(r.ray, 16)
+      } catch (x) { why.error = String(x).slice(0, 120) }
+    })
+    window.addEventListener('pointerup', (e) => { if (P.why) P.why.heldMs = Math.round(e.timeStamp - P.at) }, true)
   })
   await page.evaluate(async () => { window.__pm = await import('/src/store/padMode.ts'); window.__wl = await import('/src/lib/walkLook.ts'); window.__tt = await import('/src/store/useTerrain.ts') })
   const mode = async (m) => { await page.evaluate(async (m) => { const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer; nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: m === 'walk' ? 'newcomer' : undefined } }); if (m === 'terrain') window.__pm.enterTerrainMode(); else window.__pm.switchMode(m) }, m); await sleep(6000); return page.evaluate(() => window.__pm.currentPadMode()) }
   const locked = () => page.evaluate(() => !!document.pointerLockElement)
-  const offer = () => page.evaluate(() => ({ offer: window.__spriteOffer.offer.getState().offer?.id ?? null, mined: window.__mined ?? 0, log: window.__probe.log.splice(0) }))
-  const clear = () => page.evaluate(() => { window.__spriteOffer.offer.setState({ offer: null }); window.__probe.log.length = 0 })
+  const offer = () => page.evaluate(() => ({ offer: window.__spriteOffer.offer.getState().offer?.id ?? null }))
+  const clear = () => page.evaluate(() => { window.__spriteOffer.offer.setState({ offer: null }) })
   const capture = async (want) => {
     for (let i = 0; i < 6 && (await locked()) !== want; i++) {
       if (want) { await page.evaluate(() => { window.__probe.on = false }); await sleep(300); await page.mouse.move(1000, 300); await page.mouse.down(); await page.mouse.up() } else await page.evaluate(() => document.exitPointerLock())
@@ -116,7 +129,8 @@ try {
     { what: 'still, on a light', speed: 0, off: 0 },
     { what: 'still, 12 px off a light', speed: 0, off: 12 },
     { what: 'still, between the lights', speed: 0, off: 0, middle: true, rho: 1.6 },
-    { what: 'moving 18/s, aimed where it was drawn', speed: 18, off: 0 },
+    { what: 'still, 100 px off a light', speed: 0, off: 100, none: true },
+    { what: 'moving 18/s, pressed as it passes', speed: 18, off: 0 },
   ]
   for (const m of (process.env.MODES ?? 'view,walk,terrain').split(',')) {
     const now = await mode(m)
@@ -136,23 +150,25 @@ try {
         const L = await page.evaluate(() => window.__probe.lights())
         if (!L.length) { log(m, 'no light drawn'); continue }
         if (c.speed) {
-          // It comes from the left at 18 cells a second. Free: the mouse goes to where the light is drawn, then presses.
-          // Captured: pressed as it is drawn at the cross. Either way it has moved on by the press, as it does for a hand.
-          await page.evaluate(([a, sp]) => { window.__slow.on(); const P = window.__probe; P.put(24, a[0] - 720, a[1] - 450, sp, 1, 1); for (let i = 0; i < 3; i++) P.W[i] -= P.V[i] * 0.9 }, [aim, c.speed])
-          await page.waitForFunction((x) => { const l = window.__probe.lights()[0]; return l && l[0] > x }, want ? 690 : aim[0] - 60, { polling: 'raf', timeout: 60000 }).catch(() => log('never crossed'))
-          if (!want) { const l = await page.evaluate(() => window.__probe.lights()[0]); at = [l[0], l[1]]; await page.mouse.move(at[0], at[1]) }
+          // It comes from the left at 18 cells a second, and is pressed as it is drawn at the waiting mouse, or at the
+          // cross. By the press it has moved on, as it does for a hand (`nearestPx`).
+          if (!want) await page.mouse.move(at[0], at[1])
+          await page.evaluate(([a, sp]) => { window.__slow.on(); const P = window.__probe; P.coming = false; P.put(24, a[0] - 720, a[1] - 450, sp, 1, 1); for (let i = 0; i < 3; i++) P.W[i] -= P.V[i] * 0.9 }, [aim, c.speed])
+          await page.waitForFunction((x) => { const P = window.__probe, l = P.lights()[0]; if (l && l[0] < x - 100) P.coming = true; return P.coming && l && l[0] >= x }, aim[0], { polling: 'raf', timeout: 60000 }).catch(() => log('never crossed'))
         } else if (want) {
           // The one light under the cross, `off` pixels to its right.
           const x0 = c.middle ? 0 : 720 - L[0][0], y0 = c.middle ? 0 : 450 - L[0][1]
-          await page.evaluate(([a, n, rho]) => window.__probe.put(14, a[0], a[1], 0, n, rho), [x0 + c.off, y0, c.middle ? 13 : 1, c.rho ?? 1]); await sleep(300)
+          await page.evaluate(([x, y, n, rho]) => window.__probe.put(14, x, y, 0, n, rho), [x0 + c.off, y0, c.middle ? 13 : 1, c.rho ?? 1]); await sleep(1600)
         } else { at = c.middle ? aim : [L[0][0] + c.off, L[0][1]]; await page.mouse.move(at[0], at[1]) }
-        if (phone) { await page.touchscreen.tap(at[0], at[1]); await sleep(400) } else { await page.mouse.down(); await sleep(60); await page.mouse.up(); await sleep(400) }
+        if (phone) { await page.touchscreen.tap(at[0], at[1]); await sleep(400) } else { await page.mouse.down(); await sleep(30); await page.mouse.up(); await sleep(400) }
         if (c.speed) await page.evaluate(() => window.__slow.off())
         const r = await offer()
+        const why = await page.evaluate(() => window.__probe.why)
         const near = await page.evaluate(() => window.__probe.near)
-        results.push({ mode: now, mouse: want ? 'captured' : 'free', what: c.what, card: !!r.offer, nearestPx: near, stillCaptured: await locked(), log: r.log.join(' ') })
-        if (!r.offer) bad++
-        log(r.offer ? 'ok   ' : 'WRONG', JSON.stringify(results.at(-1)))
+        results.push({ mode: now, mouse: want ? 'captured' : 'free', what: c.what, card: !!r.offer, nearestPx: near, stillCaptured: await locked(), why })
+        const right = !!r.offer !== !!c.none
+        if (!right) bad++
+        log(right ? 'ok   ' : 'WRONG', JSON.stringify(results.at(-1)))
         if (process.env.SHOTS && !c.speed && !c.off && !c.middle && (now === 'terrain' || phone)) await page.screenshot({ timeout: 120000, path: `${OUT}/${now}-${want ? 'captured' : 'free'}-${phone ? '390x844' : '1440x900'}.png` })
         // Y opens the offered sprite's card, the mouse as it is.
         if (r.offer && !c.speed && !c.off && !c.middle && !phone) {
@@ -166,11 +182,19 @@ try {
   }
   if (!phone) {
     // MAIN, captured, a block in reach at the cross and the sprite in front of it: the block has the press. And a press held on a sprite over open sky.
-    await page.evaluate(() => { window.__mines = 0; const T = window.__tt.useTerrain, was = T.getState().mine; T.setState({ mine: (hit) => { if (hit) window.__mines++; return was(hit) } }) })
+    await page.evaluate(() => { window.__mines = 0; const T = window.__tt.useTerrain, was = T.getState().mine; void was; T.setState({ mine: (hit) => { if (hit) window.__mines++; return false } }) })
     for (const [what, ms, down] of [['a block at the cross behind the sprite', 60, true], ['a press held over open sky', 900, false]]) {
       await capture(true); await clear()
       await page.evaluate((d) => { window.__probe.on = false; window.__wl.walkLookBy(0, d ? 900 : -900) }, down); await sleep(2500)
       await page.evaluate(() => window.__probe.put(1.2, 0, 0, 0, 1, 0.2)); await sleep(1500)
+      // A block of the probe's own where the cross's reach ends, on this page only.
+      if (down) await page.evaluate(async () => {
+        const c = (await import('/src/lib/terrain/terrainCursor.ts')).terrainCursor, { idx } = await import('/src/lib/terrain/coords.ts'), w = window.__tt.terrainSession.world
+        const a = c.ahead?.cell ?? c.air?.cell; if (!a) return
+        const s = w.slotAt(Math.floor(a[0] / 32), Math.floor(a[1] / 32), Math.floor(a[2] / 32), true), at = idx(a[0] & 31, a[1] & 31, a[2] & 31)
+        s.blocks ??= new Uint8Array(32768); s.blocks = s.blocks.slice(); s.blocks[at] = 1
+      })
+      await sleep(1000)
       const aimed = await page.evaluate(async () => { const c = (await import('/src/lib/terrain/terrainCursor.ts')).terrainCursor; const s = window.__tt; return !!c.hit && s.cellInReach(s.terrainSession, c.hit.cell) })
       await page.evaluate(() => { window.__mines = 0 })
       await page.mouse.down(); await sleep(ms); await page.mouse.up(); await sleep(900)

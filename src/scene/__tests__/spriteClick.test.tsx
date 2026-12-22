@@ -371,6 +371,24 @@ describe('MAIN, the mouse captured: what the press is for keeps it', () => {
   })
 })
 
+describe('a sprite put somewhere else at once', () => {
+  it('is not clickable all the way back to where it was', async () => {
+    flock.at = [-20, 0, -50]
+    await enter('VIEW', false)
+    camera().position.set(0, 0, 10); camera().lookAt(new Vector3(0, 0, -50))
+    useCyberspace.setState({ walking: false } as never); setTerrainSession(null)
+    await frames(2)
+    const was = lights()[0].x
+    flock.at = [0, 0, -50]; await frames(6)
+    const l = lights()[0]
+    expect(l.x - was).toBeGreaterThan(150)
+    await click((was + l.x) / 2, l.y)
+    expect(offered()).toBeNull()
+    await click(l.x, l.y)
+    expect(offered()).toBe('s1')
+  })
+})
+
 describe('a drag, and a finger', () => {
   it('a drag that began on a sprite is the camera\'s', async () => {
     await enter('VIEW', false)

@@ -60,6 +60,11 @@ export const PICK_LIGHT_MIN_MOUSE = 0.03
 export const PICK_BACK_S = 0.2
 export const PICK_AHEAD_S = 0.1
 /**
+ * The fastest a sprite counts as moving for that, in gibsons a second: a little over the fastest traveller. One put
+ * somewhere else between two frames reads as far faster for a moment, and must not be clickable all the way back.
+ */
+export const PICK_SPEED_MAX = 24
+/**
  * The widest a sprite's lights may stand from their middle, in pixels, for a click between them to be on it. Past this
  * the sprite is all round the view, and only its lights and tails are.
  */

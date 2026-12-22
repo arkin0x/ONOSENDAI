@@ -52,7 +52,7 @@ import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { behindEarth } from './StopField'
 import { installSpritePress } from './sprites/spritePress'
-import type { SpriteLights } from './sprites/spritePick'
+import { PICK_SPEED_MAX, type SpriteLights } from './sprites/spritePick'
 import { blockOcclusion } from './TerrainLayer'
 import { crossToy } from './toySpots'
 import { lockSwallowedPress, lockWanted, mouseLocked } from '../hooks/useMouseLock'
@@ -229,7 +229,8 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       velocityOf: (k, out) => {
         field.velocityOf(k, out)
         const x = out[0], y = out[1], z = out[2]
-        for (let i = 0; i < 3; i++) out[i] = ((fv.axis[i] === 0 ? x : fv.axis[i] === 1 ? y : z) * fv.dir[i]) / fv.cell
+        const share = Math.min(1, PICK_SPEED_MAX / Math.max(Math.hypot(x, y, z), 1e-6)) / fv.cell
+        for (let i = 0; i < 3; i++) out[i] = (fv.axis[i] === 0 ? x : fv.axis[i] === 1 ? y : z) * fv.dir[i] * share
       },
     }
     return installSpritePress(window, {

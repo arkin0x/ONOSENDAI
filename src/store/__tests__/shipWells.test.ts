@@ -58,7 +58,7 @@ import { useCalibration } from '../../lib/calibration'
 import { resetWalkClock } from '../../lib/stallDt'
 import { len } from '../../lib/fluidWalk'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
-import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
+import { walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { SKIFF } from '../../lib/ships/shipDef'
 import { shipDrive } from '../../lib/ships/drive'
@@ -103,9 +103,6 @@ function frame(ms = 16): void {
   tickFluid(clock)
   tickFall(clock)
   tickShip(clock)
-}
-function frames(ms: number, each = 16): void {
-  for (let t = 0; t < ms; t += each) frame(each)
 }
 const speed = (): number => len(fluidState().v)
 

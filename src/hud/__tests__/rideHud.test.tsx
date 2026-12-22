@@ -193,7 +193,8 @@ const lookOff = (): void => { if (S().focus?.label === RIDE_LOOK_LABEL && !S().v
 /** The ways a ride ends. */
 const ENDS = {
   'it lands': () => { land(); lookOff() },
-  'CANCEL': () => { endRide(); useRideRun.setState(IDLE_RUN); lookOff() },
+  'CANCEL, nothing paid': () => { if (S().cloud.job) useCyberspace.setState({ cloud: { ...S().cloud, status: 'awaiting_payment', job: { ...JOB, stage: 'awaiting_payment' } as never } }); endRide(); useRideRun.setState(IDLE_RUN); lookOff() },
+  'CANCEL on a paid ride, then EXIT': () => { endRide(); useRideRun.setState(IDLE_RUN); lookOff(); if (S().transit) endRide() },
   'HOSAKA fails and you leave the line': () => { useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', job: { ...JOB } as never, rideError: 'no' } }); useRideRun.setState(IDLE_RUN); lookOff(); if (S().transit) endRide() },
 } as const
 
@@ -325,20 +326,27 @@ describe('the ride\'s bar', () => {
     hosaka()
     await flush()
     const bar = html(HyperspaceBar)
-    expect(bar).toContain('RIDING VIA HOSAKA 34%')
+    expect(bar).toMatch(/hyperbar__label[^>]*>HOSAKA<span class="hyperbar__pct">34(<!-- -->)?%/)
+    expect(bar).toContain('scaleX(0.34)')
+    // The whole sentence is for a screen reader only.
+    expect(bar).toMatch(/sr-only" role="status">Riding via HOSAKA 34%: HOSAKA is computing the proof</)
     expect(bar).toMatch(/hyperbar__end[^>]*>CANCEL/)
     pressView()
     expect(rideScreenNow()).toBe('view')
     expect(html(HyperspaceBar)).toBe(bar)
+    // No share known: a light along the bar, and no number.
+    useCyberspace.setState({ cloud: { ...S().cloud, progress: null } })
+    expect(html(HyperspaceBar)).toContain('hyperbar__track is-unknown')
+    expect(html(HyperspaceBar)).not.toContain('hyperbar__pct')
     rideOver()
-    useRideRun.setState({ progress: PROGRESS })
-    expect(html(HyperspaceBar)).toContain('RIDING 32%')
-    expect(html(HyperspaceBar)).toContain('BLOCK 12/35')
+    useRideRun.setState({ progress: PROGRESS, path: { fromHeight: 1, toHeight: 850000 } })
+    expect(html(HyperspaceBar)).toMatch(/hyperbar__label[^>]*>#850000<span class="hyperbar__pct">32(<!-- -->)?%/)
+    expect(html(HyperspaceBar)).toContain('block 12 of 35')
   })
 
   it('boarded: says so with no instruction line, and why a ride failed', () => {
     board()
-    expect(html(HyperspaceBar)).toMatch(/HYPERSPACE<.*BOARDED<.*EXIT/)
+    expect(html(HyperspaceBar)).toMatch(/>BOARDED<.*EXIT/)
     expect(html(HyperspaceBar)).not.toContain('PICK A BLOCK')
     useRideRun.setState({ error: 'The signer refused' })
     expect(html(HyperspaceBar)).toContain('The signer refused')

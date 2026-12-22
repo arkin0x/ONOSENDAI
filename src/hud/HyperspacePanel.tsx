@@ -105,8 +105,12 @@ let rideAbort: AbortController | null = null
  */
 let keptRide: CompletedRide | null = null
 
+/** Counts every stop pressed: a ride still being planned as it was pressed never begins (startRide, startHosakaRide). */
+let stops = 0
+
 /** Stop the pool. The boarded state survives; EXIT clears that separately. */
 export function abortRide(): void {
+  stops++
   rideAbort?.abort()
 }
 
@@ -302,9 +306,10 @@ export async function startRide(): Promise<void> {
     return
   }
   // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
+  const asked = stops
   const planned = await afterDrainStep(planRide)
-  // Another RIDE may have started while this one waited on THE DRAIN.
-  if (!planned || riding || useRideRun.getState().hosaka) return
+  // Another RIDE may have started while this one waited on THE DRAIN, or CANCEL or EXIT was pressed.
+  if (!planned || stops !== asked || riding || useRideRun.getState().hosaka) return
   const { previousId, fromHeight, asOf, destination, destStop } = planned
   const kept = keptRide && keptRide.previousId === previousId && keptRide.fromHeight === fromHeight && keptRide.toHeight === destination ? keptRide : null
   // Only a proof still to compute needs every block's hash.
@@ -378,9 +383,11 @@ export async function startRide(): Promise<void> {
 export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
   useRideRun.setState({ hosaka: true, error: null })
+  const asked = stops
   try {
     const planned = await afterDrainStep(planRide)
-    if (!planned || riding) return
+    // Cancelled meanwhile: nothing was sent, so nothing is bought.
+    if (!planned || stops !== asked || riding) return
     if (planned.fromHeight !== offer.fromHeight || planned.destination !== offer.toHeight) {
       useRideRun.setState({ error: `The ride changed since HOSAKA priced it (it now runs from block ${planned.fromHeight} to block ${planned.destination}). Check the new price and ride again.` })
       return
@@ -392,6 +399,7 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
       asOf: planned.asOf,
       toCoordHex: coordToHex(stopCoordExact(planned.destStop)),
       estSeconds: offer.estSeconds,
+      cancelled: () => stops !== asked,
     })
     if (signed) useHyperspace.getState().setDestination(null)
   } finally {

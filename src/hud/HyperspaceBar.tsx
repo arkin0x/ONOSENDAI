@@ -73,30 +73,39 @@ export function HyperspaceViewBar(): JSX.Element | null {
 }
 
 /**
- * A ride of yours past the tour: what it is doing, how far it is, and its way out in two presses. The one sign of the
+ * A ride of yours past the tour: its name, how far it is, and its way out in two presses. One line and a slim bar, as
+ * tall as the chips above it (owner's round, 2026-12-22); a screen reader hears the whole sentence. The one sign of the
  * ride on the HUD, which is otherwise the mode's you rode from (hud/RideDock.tsx, store/rideScreen.ts).
  */
 function RideBar(): JSX.Element | null {
   const transit = useCyberspace((s) => s.transit)
   const cloud = useCyberspace((s) => s.cloud)
   const progress = useRideRun((s) => s.progress)
+  const path = useRideRun((s) => s.path)
+  // Being planned or sent to HOSAKA, before there is a job.
+  const hosaka = useRideRun((s) => s.hosaka)
   // A ride that failed leaves you boarded: its reason, in the words the panel uses.
   const runError = useRideRun((s) => s.error)
-  const failed = runError ?? cloud.rideError
-  const riding = useHosakaRiding()
-  const line = rideLineOf({ transit, cloud }, progress)
+  const line = rideLineOf({ transit, cloud }, { progress, path, hosaka })
   // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
   const { armed, press } = useTwoPress(endRide, undefined, line.end)
-  if (!riding && transit === null && progress === null) return null
-  const why = line.end === 'EXIT' ? failed : null
+  if (!line.moving && transit === null) return null
+  const why = line.moving ? null : runError ?? cloud.rideError
+  const pct = line.share === null ? null : Math.round(line.share * 100)
   return (
-    <div className="hyperbar hyperbar--ride" role="status">
+    <div className="hyperbar hyperbar--ride">
       <span className="hyperbar__glyph" aria-hidden="true">◆</span>
+      <span className="sr-only" role="status">{line.said}</span>
       <span className="hyperbar__text">
-        <span className="hyperbar__label">{line.label}</span>
-        <span className={`hyperbar__meta${why ? ' is-why' : ''}`}>{why ?? line.meta}</span>
+        <span className="hyperbar__label" aria-hidden="true">{line.name}{pct !== null && <span className="hyperbar__pct">{pct}%</span>}</span>
+        {line.moving && (
+          <span className={`hyperbar__track${line.share === null ? ' is-unknown' : ''}`} aria-hidden="true">
+            <span className="hyperbar__fill" style={line.share === null ? undefined : { transform: `scaleX(${line.share})` }} />
+          </span>
+        )}
+        {why && <span className="hyperbar__meta is-why">{why}</span>}
       </span>
-      <button className={`hyperbar__end${armed ? ' is-armed' : ''}`} title={riding ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+      <button className={`hyperbar__end${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
     </div>
   )
 }

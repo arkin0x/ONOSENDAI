@@ -23341,6 +23341,20 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 }
 /* The ride's bar: CANCEL holds the room CANCEL? takes, so its first press moves nothing. */
 .hyperbar--ride .hyperbar__end { min-width: 74px; }
+/* One line and a slim bar in the same orange, the bar no taller than the chips above it (owner's round, 2026-12-22).
+ * The room for the words is fixed, so a number growing moves nothing. */
+.hyperbar--ride .hyperbar__text { flex: 0 1 112px; gap: 6px; }
+.hyperbar--ride .hyperbar__label { display: flex; justify-content: space-between; gap: 6px; line-height: 1; white-space: nowrap; }
+.hyperbar--ride .hyperbar__pct { font-variant-numeric: tabular-nums; }
+.hyperbar__track { position: relative; display: block; height: 3px; overflow: hidden; background: rgba(247, 147, 26, 0.24); }
+.hyperbar__fill { position: absolute; inset: 0; background: #f7931a; transform-origin: 0 50%; transition: transform 1s linear; }
+/* How far is not known: a quiet light runs along the bar. */
+.hyperbar__track.is-unknown .hyperbar__fill { right: 65%; opacity: 0.7; transition: none; background: linear-gradient(90deg, transparent, #f7931a, transparent); animation: ride-light 2.4s linear infinite; }
+@keyframes ride-light { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
+@media (prefers-reduced-motion: reduce) {
+  .hyperbar__fill { transition: none; }
+  .hyperbar__track.is-unknown .hyperbar__fill { right: 0; opacity: 0.4; background: #f7931a; animation: none; }
+}
 .hyperbar--ride .hyperbar__meta.is-why { white-space: normal; color: #fff; }
 
 /* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size

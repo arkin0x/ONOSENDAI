@@ -38,7 +38,7 @@ const PARTS = {
   air: '.terrain-air', place: '.terrain-act--place', smash: '.terrain-act--smash', gravity: '.terrain-gravity', nudge: '.nudgebtn', scan: '.scanvisor', compass: '.compass-3d',
 }
 /** Everything of the HUD that may not stand on another part of it. */
-const SOLID = { ...PARTS, mark: '.hosaka-pulse', bar: '.hyperbar--ride', survey: '.terrain-act--survey', next: '.nextchip' }
+const SOLID = { ...PARTS, mark: '.hosaka-pulse', line: '.linescrub__chip', bar: '.hyperbar--ride', survey: '.terrain-act--survey', next: '.nextchip' }
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {
@@ -111,15 +111,15 @@ try {
       await page.waitForTimeout(4500)
     }
     /** As BOARD and the ride leave it. */
-    const ride = (kind) => page.evaluate(async (kind) => {
+    const ride = (kind, paid = true) => page.evaluate(async ([kind, paid]) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
       const rr = (await import('/src/store/rideRun.ts')).useRideRun
       ;(await import('/src/hud/HyperspacePanel.tsx')).returnToAvatarForRide()
       const s = cs.getState()
       cs.setState({ transit: { stage: 'boarded', enterEventId: 'e'.repeat(64), enterCoordHex: '0'.repeat(64) } })
-      if (kind === 'hosaka') cs.setState({ cloud: { ...s.cloud, status: 'computing', progress: 0.34, rideError: null, startedAt: Date.now() - 60000, job: { version: 1, jobId: 'stand-in', pollToken: 'x', action: 'ride', stage: 'computing', pubkey: s.identity.pubkey, from: { x: '0', y: '0', z: '0' }, to: { x: '0', y: '0', z: '0' }, plane: s.plane, prevEventId: 'e'.repeat(64), costMsats: 21000, createdAt: Date.now() - 60000 } } })
-      else { rr.setState({ progress: { done: 12, total: 35, etaMs: 95000, price: null }, path: null }); (await import('/src/store/rideScreen.ts')).rideLook() }
-    }, kind)
+      if (kind === 'hosaka') cs.setState({ cloud: { ...s.cloud, status: 'computing', progress: 0.34, rideError: null, startedAt: Date.now() - 60000, job: { version: 1, jobId: 'stand-in', pollToken: 'x', action: 'ride', stage: paid ? 'computing' : 'awaiting_payment', pubkey: s.identity.pubkey, from: { x: '0', y: '0', z: '0' }, to: { x: '0', y: '0', z: '0' }, plane: s.plane, prevEventId: 'e'.repeat(64), costMsats: 21000, createdAt: Date.now() - 60000 } } })
+      else { rr.setState({ progress: { done: 12, total: 35, etaMs: 95000, price: null }, path: { fromHeight: 849965, toHeight: 850000 } }); (await import('/src/store/rideScreen.ts')).rideLook() }
+    }, [kind, paid])
     /** The landing completeRide makes, or HOSAKA failing off the line. */
     const end = (how) => answers(`the ride ending (${how})`, () => page.evaluate(async (how) => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
@@ -156,6 +156,7 @@ try {
       if (first) before = s
       say(s.old.length === 0, `${at}: none of the old pad ${s.old.join(' | ')}`)
       say(s.worded === false, `${at}: CHAT is the square button`)
+      if (s.box.bar) say(s.box.bar[3] - s.box.bar[1] <= (s.box.line ? s.box.line[3] - s.box.line[1] : 44) + 0.5, `${at}: the bar is no taller than HYPERSPACE above it ${JSON.stringify([s.box.bar, s.box.line])}`)
       say(!!s.box.bar === bar, `${at}: the ride's bar is ${bar ? 'up' : 'gone'}`)
       const moved = Object.keys(PARTS).filter((k) => {
         const a = before.box[k], b = s.box[k]
@@ -199,7 +200,7 @@ try {
     await end('land'); await wait(6500)
     await is('terrain', 'landed from GO')
     await shot('go-3-landed')
-    await ride('hosaka'); await wait(3000)
+    await ride('hosaka', false); await wait(3000)
     await cancel('go-4-cancel')
     await wait(6500)
     await is('terrain', 'cancelled from GO')
@@ -214,6 +215,16 @@ try {
     await shot('go-6-ride-here', { bar: true })
     await end('stop'); await wait(6500)
     await is('terrain', 'a ride here ended, from GO')
+    // No share known, then CANCEL on a paid ride: still boarded, so nothing paid for is walked away from.
+    await ride('hosaka')
+    await page.evaluate(async () => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; cs.setState({ cloud: { ...cs.getState().cloud, progress: null } }) })
+    await wait(3000)
+    await shot('go-7-unknown', { bar: true })
+    await cancel('go-8-paid')
+    await wait(3000)
+    say((await page.locator('.hyperbar--ride .hyperbar__label').innerText()) === 'BOARDED', `[${name}] a paid ride cancelled: still boarded`)
+    await shot('go-8-boarded', { bar: true })
+    await end('stop'); await wait(6500)
 
     await into('view')
     await shot('view-1-before', { first: true })
@@ -225,7 +236,7 @@ try {
 
     await into('free')
     await shot('free-1-before', { first: true })
-    await ride('hosaka'); await wait()
+    await ride('hosaka', false); await wait()
     await shot('free-2-ride', { bar: true })
     await cancel('free-3-cancel')
     await wait()

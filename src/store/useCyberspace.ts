@@ -882,6 +882,8 @@ export interface CloudRideAsk {
   toCoordHex: string
   /** HOSAKA's quoted seconds; how patiently the job is polled. */
   estSeconds: number | null
+  /** CANCEL was pressed before anything was sent: nothing is bought. */
+  cancelled?: () => boolean
 }
 
 /** What the camera is looking at, when it is not looking at your own head. */
@@ -9229,6 +9231,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // answer is in hand.
     const versionLook = lookBeforeMove()
     if (versionLook instanceof Promise) await versionLook
+    if (ask.cancelled?.()) return false
     const { cloud, cloudPrefs, plan, proof, prevEventId, identity } = get()
     const refuse = (message: string): false => {
       set({ cloud: { ...get().cloud, rideError: message } })

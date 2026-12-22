@@ -6,47 +6,69 @@
 import { formatMs } from '../lib/space'
 import { rideFraction } from '../lib/hyperspace/ridePool'
 import { useCyberspace } from '../store/useCyberspace'
-import { hosakaRideUnderWay, type RideRun } from '../store/rideRun'
+import { hosakaRideUnderWay, useRideRun, type RideRun } from '../store/rideRun'
 import { abortRide } from './HyperspacePanel'
 
-/** The ride's words and its way out. */
+/** What the ride's bar shows, what is said of it, and its way out. */
 export interface RideLine {
-  label: string
-  meta: string
+  /** One short name: HOSAKA, the block ridden to, or BOARDED. */
+  name: string
+  /** How far it is, 0 to 1; null when that is not known. */
+  share: number | null
+  /** Riding, so there is a progress bar: with no share known, a light runs along it. */
+  moving: boolean
+  /** The whole sentence, for a screen reader. */
+  said: string
   end: 'CANCEL' | 'EXIT'
 }
 
-/** What the bar says, from the identity's cloud state, the ride proved here and the boarding. Pure. */
+/** What the bar says, from the identity's cloud state and the ride this device runs. Pure. */
 export function rideLineOf(
   cs: { transit: unknown | null; cloud: { status: string; progress: number | null; job: { action: string } | null } },
-  progress: RideRun['progress'],
+  run: Pick<RideRun, 'progress' | 'path' | 'hosaka'>,
 ): RideLine {
-  if (hosakaRideUnderWay(cs)) {
-    const status = cs.cloud.status
-    const meta = status === 'awaiting_payment' ? 'AWAITING PAYMENT'
-      : status === 'verifying' ? 'CHECKING THE PROOF HERE'
-        : status === 'computing' ? 'HOSAKA IS COMPUTING THE PROOF'
-          : 'STARTING'
-    const pct = status === 'computing' && cs.cloud.progress !== null ? ` ${Math.round(cs.cloud.progress * 100)}%` : ''
-    return { label: `RIDING VIA HOSAKA${pct}`, meta, end: 'CANCEL' }
+  if (hosakaRideUnderWay(cs) || run.hosaka) {
+    const { status, progress } = cs.cloud
+    const share = status === 'computing' && progress !== null ? Math.max(0, Math.min(1, progress)) : null
+    const meta = status === 'awaiting_payment' ? 'awaiting payment'
+      : status === 'verifying' ? 'checking the proof here'
+        : status === 'computing' ? 'HOSAKA is computing the proof'
+          : 'starting'
+    return {
+      // An invoice waiting is the one thing here that is yours to do.
+      name: status === 'awaiting_payment' ? 'PAY HOSAKA' : 'HOSAKA',
+      share,
+      moving: true,
+      said: `Riding via HOSAKA${share === null ? '' : ` ${Math.round(share * 100)}%`}: ${meta}`,
+      end: 'CANCEL',
+    }
   }
+  const { progress, path } = run
   if (progress !== null) {
     // Every block first, then the re-roll price (§5.5): attempts against the expected count, which an unlucky search can pass.
-    const eta = progress.etaMs != null ? ` · ETA ${formatMs(progress.etaMs)}` : ''
-    const meta = progress.price === null ? `BLOCK ${progress.done}/${progress.total}${eta}` : `PRICE ${progress.price.attempts}/~${progress.price.expected}${eta}`
-    return { label: `RIDING ${Math.round(rideFraction(progress) * 100)}%`, meta, end: 'CANCEL' }
+    const share = Math.max(0, Math.min(1, rideFraction(progress)))
+    const eta = progress.etaMs != null ? `, ${formatMs(progress.etaMs)} left` : ''
+    const meta = progress.price === null ? `block ${progress.done} of ${progress.total}${eta}` : `price ${progress.price.attempts} of about ${progress.price.expected}${eta}`
+    return { name: path ? `#${path.toHeight}` : 'RIDE', share, moving: true, said: `Riding${path ? ` to block ${path.toHeight}` : ''} ${Math.round(share * 100)}%: ${meta}`, end: 'CANCEL' }
   }
-  return { label: 'HYPERSPACE', meta: 'BOARDED', end: 'EXIT' }
+  return { name: 'BOARDED', share: null, moving: false, said: 'Boarded on the hyperspace line', end: 'EXIT' }
 }
 
 /**
- * The ride's way out: HOSAKA's job let go (unpaid, nothing is charged; paid, the job is kept for RESUME in the Cloud
- * compute panel), a ride proved here stopped, and the boarding forgotten, so the mode you rode from goes on where you
- * stand (store/rideScreen.ts). The wire needs nothing: the next ordinary hop cancels a boarding there (§3.3).
+ * The ride's way out: HOSAKA's job let go, a ride proved here stopped, one still being planned never begun, and the
+ * boarding forgotten, so the mode you rode from goes on where you stand (store/rideScreen.ts). The wire needs nothing:
+ * the next ordinary hop cancels a boarding there (§3.3).
+ *
+ * A HOSAKA ride that is paid for, or was sent and may be (the balance pays on arrival), keeps you boarded: its proof is
+ * bound to where you stand, so the first step after leaving the line would throw away what was paid. RESUME, or the same
+ * ride again, finishes it from there; EXIT is a press of its own.
  */
 export function endRide(): void {
   const cs = useCyberspace.getState()
-  if (hosakaRideUnderWay(cs)) cs.cancelCloud()
+  const { hosaka } = useRideRun.getState()
+  const underWay = hosakaRideUnderWay(cs)
+  const mayBePaid = underWay ? cs.cloud.job?.stage !== 'awaiting_payment' : hosaka && cs.cloud.status === 'quoting'
+  if (underWay || hosaka) cs.cancelCloud()
   abortRide()
-  useCyberspace.getState().cancelTransit()
+  if (!mayBePaid) useCyberspace.getState().cancelTransit()
 }

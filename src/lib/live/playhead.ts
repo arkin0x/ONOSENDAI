@@ -62,6 +62,9 @@ export class Playhead {
     this.measure(now)
   }
 
+  /** Their clock was put back: the arrivals so far were told by another one. */
+  forget(): void { this.heardAt.length = this.took.length = this.gaps.length = 0 }
+
   private measure(now: number): void {
     while (this.heardAt.length > 1 && now - this.heardAt[0] > ARRIVALS_KEPT_MS) { this.heardAt.shift(); this.took.shift() }
     // Several in a row, each later than any spare makes up for: their clock was put back, and the trips before that say nothing any more.

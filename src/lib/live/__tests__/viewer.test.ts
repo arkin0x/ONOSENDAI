@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Position } from '../../space'
 import { frontOf, topOf, turnBetween, type Vec3 } from '../turn'
-import { DELAY, EPOCH, FRAME, ORIGIN, holds, near, play, position, walkThrough, type Played, type Pose, type Shot } from './harness'
+import { DELAY, TRIP, EPOCH, FRAME, ORIGIN, holds, near, play, position, walkThrough, type Played, type Pose, type Shot } from './harness'
 
 const RUN = 12.5
 const line = walkThrough([[0.5, 0, 0.5], [200.5, 0, 0.5]], RUN, 1_000)
@@ -389,17 +389,34 @@ describe('the leash', () => {
 })
 
 describe('a clock that was fast is put right', () => {
-  const cut = 12_000
-  for (const by of [2_000, 5_000, 10_000, 30_000]) for (const rest of [false, true]) it(`${by / 1_000} s, ${rest ? 'as they set off' : 'as they walk'}: they are not left standing for as long as it was fast`, () => {
-    const w = walkThrough([[0.5, 0, 0.5], [900.5, 0, 0.5]], RUN, rest ? cut + 500 : 1_000)
-    const p = play({ ms: 60_000, path: w.at, chain: keeps(w.at, 60_000), fast: { by, at: cut } }), s = since(p, cut)
-    holds(p, { top: RUN, lost: true })
+  /** The longest they stood still after `from`. */
+  const stood = (s: Shot[]): number => {
     let most = 0, from = s[0].ms
     for (let i = 1; i < s.length; i++) if (near(s[i], s[i - 1]) > 0.02) from = s[i].ms; else most = Math.max(most, s[i].ms - from)
-    expect(most).toBeLessThan(rest ? 3_500 : 2_000)
+    return most
+  }
+  for (const by of [2_000, 5_000, 10_000, 30_000]) for (const rest of [false, true]) it(`${by / 1_000} s, ${rest ? 'as they set off' : 'as they walk'}: they are not left standing for as long as it was fast`, () => {
+    const cut = 12_000, w = walkThrough([[0.5, 0, 0.5], [900.5, 0, 0.5]], RUN, rest ? cut + 500 : 1_000)
+    const p = play({ ms: 60_000, path: w.at, chain: keeps(w.at, 60_000), fast: { by, at: cut } }), s = since(p, cut)
+    holds(p, { top: RUN, lost: true })
+    expect(stood(s)).toBeLessThan(rest ? 3_500 : 2_000)
     // And then they play evenly: the trip is measured by the new clock.
     const after = s.filter((x) => x.ms > cut + 8_000)
     expect(after.every((x) => x.source === 'live' && x.speed > 0.85)).toBe(true)
     expect(Math.max(...after.map((x) => Math.abs(x.x - w.at(x.ms - DELAY).x)))).toBeLessThan(6)
+  })
+  // In a crowd: a message every 2 s (it takes a walk of some twenty seconds to get there), and no two trips alike.
+  for (const by of [2_000, 5_000, 10_000, 30_000]) for (const uneven of [0, 400]) it(`${by / 1_000} s, told every 2 s, the trips ${uneven ? 'uneven' : 'even'}: nor then`, () => {
+    for (const cut of [36_000, 36_600, 37_250, 37_600]) {
+      const w = walkThrough([[0.5, 0, 0.5], [1_000.5, 0, 0.5]], RUN, 1_000)
+      const chance = (i: number): number => { const x = Math.sin(i * 12.9898 + cut) * 43_758.5453; return x - Math.floor(x) }
+      const p = play({ ms: 70_000, path: w.at, chain: keeps(w.at, 70_000), fast: { by, at: cut }, gap: () => 2_000, net: (i, ms) => ms + TRIP + chance(i) * uneven }), s = since(p, cut)
+      // A clock put back by less than what is still to be drawn: the end of the one path is joined to the other in a tenth of a second of hurry.
+      holds(p, { top: 2 * RUN, lost: true })
+      expect(stood(s)).toBeLessThan(6_500)
+      const after = s.filter((x) => x.ms > cut + 8_000)
+      expect(after.every((x) => x.source === 'live' && x.speed > 0.85)).toBe(true)
+      expect(Math.max(...after.map((x) => Math.abs(x.x - w.at(x.ms - DELAY - 1_000).x)))).toBeLessThan(10)
+    }
   })
 })

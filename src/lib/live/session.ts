@@ -15,11 +15,11 @@ import { readVoucher, sessionOf, voucherTemplate } from './envelope'
 /** What is kept on the device. The key is on it only once it is vouched for: until then a reload may as well make another. */
 export interface KeptSession { secret: string; voucher: NostrEvent }
 
-/** Where they are kept, by identity. Null deletes one. */
+/** Where they are kept, by identity, for every window of the device. Null deletes one: with `was`, only while the key kept is that one, since another window may have put a new one there. */
 export interface SessionStore {
   /** Rejects when the store cannot be read now, which is not the same as empty. */
   read: () => Promise<Record<string, unknown>>
-  write: (identity: string, kept: KeptSession | null) => void
+  write: (identity: string, kept: KeptSession | null, was?: string) => void
 }
 
 /** A voucher this near its end is not carried: a new key is made first. */
@@ -55,13 +55,23 @@ export class LiveSession {
   static async open(identity: string, deps: LiveSession['deps'], without = false): Promise<LiveSession> {
     const s = new LiveSession(identity, deps)
     for (const [whose, raw] of Object.entries((without ? {} : await deps.store.read()) as Record<string, Partial<KeptSession> | null>)) {
-      const secret = raw && typeof raw.secret === 'string' && HEX64.test(raw.secret) ? hexToBytes(raw.secret) : null
-      const pubkey = secret && sessionOf(secret)
-      const says = pubkey && readVoucher(raw!.voucher, pubkey, deps.nowS() + LAST_S, deps.verify)
-      if (!says || says.identity !== whose) deps.store.write(whose, null)
-      else if (whose === identity) { s.secret = secret!; s.pubkey = pubkey!; s.voucher = raw!.voucher!; s.until = says.until }
+      const kept = s.reads(whose, raw)
+      if (!kept) deps.store.write(whose, null, typeof raw?.secret === 'string' ? raw.secret : undefined)
+      else if (whose === identity) s.take(kept)
     }
     return s
+  }
+
+  /** What is kept for `whose`, while its voucher holds. */
+  private reads(whose: string, raw: Partial<KeptSession> | null | undefined): { secret: Uint8Array; pubkey: string; voucher: NostrEvent; until: number } | null {
+    if (!raw || typeof raw.secret !== 'string' || !HEX64.test(raw.secret)) return null
+    const secret = hexToBytes(raw.secret), pubkey = sessionOf(secret)
+    const says = readVoucher(raw.voucher, pubkey, this.deps.nowS() + LAST_S, this.deps.verify)
+    return says?.identity === whose ? { secret, pubkey, voucher: raw.voucher!, until: says.until } : null
+  }
+
+  private take(k: { secret: Uint8Array; pubkey: string; voucher: NostrEvent; until: number }): void {
+    this.secret = k.secret; this.pubkey = k.pubkey; this.voucher = k.voucher; this.until = k.until
   }
 
   /** The voucher to carry, while there is one. One at the end of its day takes its key with it. */
@@ -76,12 +86,15 @@ export class LiveSession {
   get off(): boolean { return this.refused }
   askAgain(): void { this.refused = false }
 
-  /** Ask the identity to vouch for this key, unless it has, is being asked, or said no. Resolves true when there is a new voucher. */
+  /** Ask the identity to vouch for this key, unless it has, is being asked, or said no, or another window of theirs has a voucher by now: that one is used. Resolves true when there is a new voucher. */
   async vouch(): Promise<boolean> {
     if (this.ended || this.asking || this.refused || this.vouched()) return false
     this.asking = true
-    const session = this.pubkey
     try {
+      const kept = this.reads(this.identity, (await this.deps.store.read().catch(() => ({} as Record<string, unknown>)))[this.identity] as Partial<KeptSession> | undefined)
+      if (this.ended) return false
+      if (kept) { this.take(kept); return true }
+      const session = this.pubkey
       const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS() - VOUCHER_BACK_S))
       // Asked as one identity and answered after a switch: this session is over, and its key says nothing.
       if (this.ended) return false
@@ -99,12 +112,12 @@ export class LiveSession {
 
   /** Its day is over: another key, not vouched for yet. */
   private renew(): void {
+    this.deps.store.write(this.identity, null, bytesToHex(this.secret))
     this.secret.fill(0)
     this.secret = generateSecretKey()
     this.pubkey = sessionOf(this.secret)
     this.voucher = null
     this.until = Infinity
-    this.deps.store.write(this.identity, null)
   }
 
   /** The identity logged out or changed: the key is deleted, here and from the device. */

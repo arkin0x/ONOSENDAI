@@ -7142,6 +7142,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   moveCursor: (dir) => {
     const { scaleExp } = get()
     if (!get().canDrive()) return
+    // Mid-ride, chained from a stop (your head, no boarding), nothing lines up a move of yours: only a view's cursor moves.
+    if (get().atHead() && rideUnderWay(get())) return
     // VIEW's fly not yet landed (lib/viewFly.ts flyLanding): the press steps
     // from where the view has flown, not from where the cursor still waits.
     const cursor = flyLanding() ?? get().cursor
@@ -7178,6 +7180,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const { scaleExp, view } = get()
     const focus = get().focus
     const viewing = !get().atHead() && focus?.drive === true
+    if (!viewing && rideUnderWay(get())) return
     // Cells are counted from the field's origin: your head, or the view's anchor.
     const position = viewing ? get().anchor : get().position
     const axes = viewAxes(view)

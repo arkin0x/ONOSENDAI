@@ -17,8 +17,8 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
-import { useRideScreen } from '../store/rideScreen'
 import { useCustomModesApply } from '../store/modeOrder'
+import { endRide, rideLineOf } from './rideLine'
 import { useTwoPress } from './twoPress'
 
 /**
@@ -72,7 +72,42 @@ export function HyperspaceViewBar(): JSX.Element | null {
   )
 }
 
+/**
+ * A ride of yours past the tour: what it is doing, how far it is, and its way out in two presses. The one sign of the
+ * ride on the HUD, which is otherwise the mode's you rode from (hud/RideDock.tsx, store/rideScreen.ts).
+ */
+function RideBar(): JSX.Element | null {
+  const transit = useCyberspace((s) => s.transit)
+  const cloud = useCyberspace((s) => s.cloud)
+  const progress = useRideRun((s) => s.progress)
+  // A ride that failed leaves you boarded: its reason, in the words the panel uses.
+  const runError = useRideRun((s) => s.error)
+  const failed = runError ?? cloud.rideError
+  const riding = useHosakaRiding()
+  const line = rideLineOf({ transit, cloud }, progress)
+  // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
+  const { armed, press } = useTwoPress(endRide, undefined, line.end)
+  if (!riding && transit === null && progress === null) return null
+  const why = line.end === 'EXIT' ? failed : null
+  return (
+    <div className="hyperbar hyperbar--ride" role="status">
+      <span className="hyperbar__glyph" aria-hidden="true">◆</span>
+      <span className="hyperbar__text">
+        <span className="hyperbar__label">{line.label}</span>
+        <span className={`hyperbar__meta${why ? ' is-why' : ''}`}>{why ?? line.meta}</span>
+      </span>
+      <button className={`hyperbar__end${armed ? ' is-armed' : ''}`} title={riding ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+    </div>
+  )
+}
+
 export function HyperspaceBar(): JSX.Element | null {
+  const modes = useCustomModesApply()
+  return modes ? <RideBar /> : <TourRideBar />
+}
+
+/** The bar on the teaching list, whose steps name its words and its one-press EXIT (tutorial/script.ts EARTH_BOARD). */
+function TourRideBar(): JSX.Element | null {
   const transit = useCyberspace((s) => s.transit)
   const progress = useRideRun((s) => s.progress)
   // A ride HOSAKA is computing (arkinox, 2026-10-11): ten minutes with the
@@ -80,14 +115,6 @@ export function HyperspaceBar(): JSX.Element | null {
   const cloudStatus = useCyberspace((s) => s.cloud.status)
   const cloudProgress = useCyberspace((s) => s.cloud.progress)
   const riding = useHosakaRiding()
-  // Past the tour the ride's plate says it, where MAIN says what is under way (hud/RideDock.tsx). Still here past the
-  // tour while you watch someone mid-ride, and there too CANCEL and EXIT take two presses, as on the plate.
-  const rideScreen = useRideScreen()
-  const twice = useCustomModesApply()
-  const hosakaEnd = useTwoPress(() => useCyberspace.getState().cancelCloud())
-  // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
-  const lineEnd = useTwoPress(() => { abortRide(); useCyberspace.getState().cancelTransit() }, undefined, progress !== null ? 'CANCEL' : 'EXIT')
-  if (rideScreen !== 'off') return null
   if (riding) {
     const meta = cloudStatus === 'awaiting_payment' ? 'AWAITING PAYMENT'
       : cloudStatus === 'verifying' ? 'CHECKING THE PROOF HERE'
@@ -101,7 +128,7 @@ export function HyperspaceBar(): JSX.Element | null {
           <span className="hyperbar__label">RIDING VIA HOSAKA{pct}</span>
           <span className="hyperbar__meta">{meta}</span>
         </span>
-        <button className={`hyperbar__end${twice && hosakaEnd.armed ? ' is-armed' : ''}`} title="Unpaid, nothing is charged; paid, the job is kept for RESUME" onClick={() => { if (twice) hosakaEnd.press(); else useCyberspace.getState().cancelCloud() }}>{twice && hosakaEnd.armed ? 'CANCEL?' : 'CANCEL'}</button>
+        <button className="hyperbar__end" title="Unpaid, nothing is charged; paid, the job is kept for RESUME" onClick={() => useCyberspace.getState().cancelCloud()}>CANCEL</button>
       </div>
     )
   }
@@ -134,7 +161,7 @@ export function HyperspaceBar(): JSX.Element | null {
         <span className="hyperbar__label">{label}</span>
         <span className="hyperbar__meta">{meta}</span>
       </span>
-      <button className={`hyperbar__end${twice && lineEnd.armed ? ' is-armed' : ''}`} onClick={() => { if (twice) lineEnd.press(); else exit() }}>{progress !== null ? 'CANCEL' : 'EXIT'}{twice && lineEnd.armed ? '?' : ''}</button>
+      <button className="hyperbar__end" onClick={exit}>{progress !== null ? 'CANCEL' : 'EXIT'}</button>
     </div>
   )
 }

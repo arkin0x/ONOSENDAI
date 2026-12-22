@@ -76,7 +76,7 @@ export function CloudPanel(): JSX.Element {
   const [topUpSats, setTopUpSats] = useState('1000')
   const [urlDraft, setUrlDraft] = useState(prefs.apiUrl)
   const store = useCyberspace.getState
-  // Mid-ride past the tour, cancelling HOSAKA's work here takes two presses, as the ride's plate does (hud/twoPress.tsx).
+  // Mid-ride past the tour, cancelling HOSAKA's work here takes two presses, as the ride's bar does (hud/twoPress.tsx).
   const modes = useCustomModesApply()
   const riding = useRideNow()
   const twice = modes && riding

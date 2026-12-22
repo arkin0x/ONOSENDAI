@@ -52,6 +52,7 @@ import { lookingBack, useTerrain } from './useTerrain'
 import { useScan } from './useScan'
 import { useHyperspace } from './useHyperspace'
 import { rideUnderWay, useRideRun } from './rideRun'
+import { rideScreenOn } from './rideScreen'
 import { usePortals } from './usePortals'
 import { useGame } from './useGame'
 import { useWorkshop } from './useWorkshop'
@@ -99,7 +100,8 @@ export function hopInProgress(): boolean {
   // left the old HOP standing for good, its CONTROLS chip the only way on).
   if (shownPlan(cs) !== null || shownProof(cs).status === 'computing' || (cs.cloud.status !== 'idle' && cs.cloud.status !== 'error') || moveUnderWay(cs)) return true
   // A ride proved here, chained from a stop too (no boarding then): the ride screen's until it lands (store/rideScreen.ts).
-  if (rideUnderWay(cs)) return true
+  // And a BOARD from a look, brought home and not answered yet: GO never opens for the moment between.
+  if (rideUnderWay(cs) || useRideRun.getState().boarding) return true
   const sh = useShards.getState()
   if (sh.pending !== null || sh.deployStatus === 'working') return true
   if (usePortals.getState().entering) return true
@@ -204,6 +206,12 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     const pubkey = useCyberspace.getState().identity.pubkey
     if (!pubkey) return
     if (readyFor !== pubkey) { awaitReady(pubkey); return }
+    // A ride chained from a stop leaves you at your head, with no boarding to end the walk: GO ends here as a BOARD ends
+    // it, or its controls would stand live over a ride that nothing may move (store/rideScreen.ts, hud/RideDock.tsx).
+    if (rideScreenOn()) {
+      if (useTerrain.getState().active) void useTerrain.getState().exit()
+      else if (useCyberspace.getState().walking) useWalk.getState().exit({ land: true })
+    }
     // The address's mode still to come: look again in a while, as it applies or is dropped with no change seen here.
     if (arrivalModePending() && currentPadMode() === 'hop') { later(RETRY_MS); return }
     const walk = strandedInWalk()
@@ -258,7 +266,7 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     useShards.subscribe((s, prev) => { if (s.pending !== prev.pending || s.deployStatus !== prev.deployStatus) schedule() }),
     useHyperspace.subscribe((s, prev) => { if (s.viewOwned !== prev.viewOwned) schedule() }),
     // A ride proved here starting or ending (its look ends with it: hud/HyperspacePanel.tsx startRide).
-    useRideRun.subscribe((s, prev) => { if ((s.progress === null) !== (prev.progress === null) || s.hosaka !== prev.hosaka) schedule() }),
+    useRideRun.subscribe((s, prev) => { if ((s.progress === null) !== (prev.progress === null) || s.hosaka !== prev.hosaka || s.boarding !== prev.boarding) schedule() }),
     usePortals.subscribe((s, prev) => { if (s.entering !== prev.entering) schedule() }),
     useWalk.subscribe((s, prev) => { if (s.riding !== prev.riding) schedule() }),
     useTryEye.subscribe((s, prev) => { if (s.shard !== prev.shard) schedule() }),

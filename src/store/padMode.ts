@@ -555,6 +555,11 @@ export function setRecallBehind(f: () => boolean): void {
 export function viewToAvatar(): void {
   if (!useCyberspace.getState().viewing()) return
   if (recallBehind()) return
+  viewHome()
+}
+
+/** VIEW and its cursor home to your avatar, still free: viewToAvatar's move, and a ride's landing in VIEW (store/rideScreen.ts). */
+export function viewHome(): void {
   // Instant: the next frame cuts the camera home, no glide from where the cursor was (lib/cameraSnap.ts; owner, item 20).
   askCameraSnap()
   landFly(true)
@@ -585,7 +590,7 @@ export function recall(): void {
   const region = useRegion.getState()
   // A SCAN's HOSAKA purchase is not a move: RECALL leaves it to finish (store/useScan.ts).
   const cloudBusy = cs.cloud.status !== 'idle' && !scanBuying()
-  // A ride's work is not RECALL's (nor X's) to stop: the ride's plate has its own CANCEL, two presses (hud/RideDock.tsx).
+  // A ride's work is not RECALL's (nor X's) to stop: the ride's bar has its own CANCEL, two presses (hud/HyperspaceBar.tsx).
   const ride = rideUnderWay(cs)
   if (!ride && (shownProof(cs).status === 'computing' || cloudBusy || shownPlan(cs) !== null)) { cs.cancel(); return }
   if (region.active && !regionAtOriginalSize(region)) { region.resetSize(); return }

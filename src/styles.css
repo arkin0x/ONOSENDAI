@@ -23316,164 +23316,32 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* LAUNCH with no missiles: dimmed, still holdable (the cover opens, nothing fires). */
 .terrain-act--smash.is-launch.is-out { opacity: 0.5; }
 
-/* The ride screen's row on VIEW's row measures, MENU and CHAT moved onto its plates as VIEW's row has them (the same
-   rules as VIEW's, above, for .ridedock: kept apart so VIEW's own selectors stay as they are). */
-.app:has(.ridedock) {
-  --dock-gap: 2px;
-  --dock-slot: min(42px, calc((100vw - 28px) / 9));
-  --dock-row: 44px;
-  --dock-bottom: max(6px, env(safe-area-inset-bottom, 0px));
-  --dock-w: calc(9 * var(--dock-slot) + 8 * var(--dock-gap));
-  /* Two columns of VIEW's top bar: NUDGE, PLACE HERE, SCAN and HOP HERE ("VIEW's top bar"). */
-  --bar-pair: calc(2 * var(--dock-slot) + var(--dock-gap));
-  --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 5px);
-  /* The gap the hotbar keeps over the bottom row (5px a finger, 8px a mouse). */
-  --dock-rise: calc(var(--hotbar-bottom) - var(--dock-bottom) - var(--dock-row));
-  /* NUDGE and GOAL over the hotbar with the same gap the hotbar keeps over the row (owner, 2026-12-05: "why is there so
-     much space above the hotbar? that space should not be there. bring the nudge row of buttons down"; it was 26px,
-     room for VIEW's line, which now stands over NUDGE's row), whether the hotbar is shown or not (a placement, SCAN, a
-     VIEW not opened from MAIN): one height, so nothing moves when it comes or goes (review of #1109). */
-  --nudge-bottom: calc(var(--hotbar-bottom) + max(44px, var(--dock-slot)) + var(--dock-rise));
-}
-.app:has(.ridedock) .hamburger-menu {
-  left: calc(50% - var(--dock-w) / 2);
-  bottom: var(--dock-bottom);
-  width: var(--dock-slot);
-  height: var(--dock-row);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  backdrop-filter: none;
-  translate: var(--hud-skew) 0;
-}
-.app:has(.ridedock) .hamburger-icon { transform: scale(0.75); }
-.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) {
-  left: calc(50% - var(--dock-w) / 2 + var(--dock-slot) + var(--dock-gap));
-  bottom: var(--dock-bottom);
-  width: var(--dock-slot);
-  height: var(--dock-row);
-  padding: 0;
-  justify-content: center;
-  border: 0;
-  background: transparent;
-  backdrop-filter: none;
-  box-shadow: none;
-  translate: var(--hud-skew) 0;
-}
-.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) .chatdock__word { display: none; }
-.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) svg { width: 18px; height: 18px; }
-.app:has(.ridedock) .chatdock__chip:not(.goalgroup, .starchip, .goalchip) :is(.chatdock__dot, .chatdock__at) { top: 5px; right: 5px; }
-.app:not(.app--nohud):has(.ridedock) > .hamburger-menu.chamfered { --border-w: 0px; --fill: transparent; }
-.app:has(.ridedock) .chip.chatdock__chip.chamfered:not(.goalchip) { --border-w: 0px; --fill: transparent; }
-.app:has(.ridedock) :is(.goalgroup > .chip.starchip, .chip.chatdock__chip:not(.goalgroup, .starchip, .goalchip)) { min-width: 0; }
-@media (hover: hover) and (pointer: fine) {
-  .app:has(.ridedock) {
-    --dock-gap: 4px;
-    /* A mouse's window as narrow as a phone (a phone with a keyboard): the phone's fit, nine slots across. */
-    --dock-slot: min(48px, calc((100vw - 28px - 8 * var(--dock-gap)) / 9));
-    --dock-bottom: 16px;
-    --hotbar-bottom: calc(var(--dock-bottom) + var(--dock-row) + 8px);
-  }
-}
+/* ---- During a ride (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18 and 12-19) ----
+   The HUD is the mode's you rode from, in its own places (.terrainview, .terraindock and the rest, above), so only two
+   things are said here: what rests, and where the HOSAKA mark stands. */
+/* At rest: the same faces dimmed in their places, taking no touch. */
+.terrainview.is-riding .terrain-tools,
+.terrainview.is-riding .terrain-gravity,
+.orbsquare.walklook.is-riding { opacity: 0.38; }
+.touchpad.is-riding .walkstick-home { opacity: 0.32; }
+.terrainview.is-riding .terrain-tools *,
+.terrainview.is-riding .terrain-gravity,
+.walkside.is-riding .touchpad__key,
+.orbsquare.walklook.is-riding,
+.orbsquare.walklook.is-riding * { pointer-events: none; cursor: default; }
+/* MOVE never steps aside for the HOSAKA mark, which comes and goes with the ride: the mark stands just over MOVE instead,
+   clear of the hotbar and the row, or beside it on a phone on its side. With a mouse there is no stick, and it keeps its
+   corner. */
+.app:has(.terrainview.is-riding) { --walkpad-left: var(--menu-left); }
 @media (hover: none), (pointer: coarse) {
-  .ridedock .terrain-key--desktop { display: none; }
+  .app:has(.terrainview.is-riding) .hosaka-pulse { bottom: calc(var(--walkside-bottom) + var(--walkside-width) + 6px); }
 }
-
-/* ---- The ride screen (hud/RideDock.tsx, store/rideScreen.ts; owner, 2026-12-18) ----
-   MAIN's shell mid-ride: the ride's plate in the hotbar's band, the row's nine columns wide, and MAIN's bottom row under
-   it (MENU, CHAT, the pinned blueprint, BAG and VIEW in MAIN's columns; the rest held empty). In VIEW over the ride the
-   plate keeps its place and VIEW's hotbar and NUDGE's bar stand on top of it. The ride keeps hyperspace's orange. */
-.app:has(.rideplate) {
-  --ride-gap: 5px;
-  --ride-h: max(44px, var(--dock-slot));
-  --ride-bottom: calc(var(--dock-bottom) + var(--dock-row) + var(--ride-gap));
+@media (hover: none) and (max-height: 520px), (pointer: coarse) and (max-height: 520px) {
+  .app:has(.terrainview.is-riding) .hosaka-pulse { left: calc(var(--menu-left) + var(--walkside-width) + 8px); bottom: var(--walkside-bottom); width: 44px; }
 }
-@media (hover: hover) and (pointer: fine) {
-  .app:has(.rideplate) { --ride-gap: 8px; --ride-h: 48px; }
-}
-.app:has(.rideplate):is(:has(.terraindock--view), :has(.ridedock)) { --hotbar-bottom: calc(var(--ride-bottom) + var(--ride-h) + var(--ride-gap)); }
-/* The ride screen's hotbar (hud/RideDock.tsx RideHotbar): VIEW's bar on VIEW's measures, over the plate, so VIEW opened
-   from the ride moves no slot. With the bag open the card ends over it, as over MAIN's and VIEW's. */
-.app:has(.ridedock) .ridebar { bottom: var(--hotbar-bottom); translate: var(--hud-skew) 0; }
-.app:has(.ridedock) .ridebar .terrain-viewline { position: absolute; min-height: 0; pointer-events: none; }
-.app:has(.ridedock) .ridebar .terrain-hotbar { --terrain-slot: var(--dock-slot); gap: var(--dock-gap); }
-.app--bag:has(.ridebar) .terrain-bagroom--alone .terrain-sheet { padding-bottom: calc(var(--hotbar-bottom, 56px) + max(44px, var(--dock-slot, 44px)) + 10px); }
-.ridedock__view { grid-column: 8 / span 2; color: #e6fbff; }
-.ridedock__view .terrain-key { position: static; }
-.rideplate {
-  --chamfer: 6px;
-  --border-c: rgba(247, 147, 26, 0.55);
-  --fill: rgba(6, 14, 22, 0.82);
-  position: fixed;
-  z-index: 40;
-  left: calc(50% - var(--dock-w) / 2);
-  bottom: var(--ride-bottom);
-  width: var(--dock-w);
-  height: var(--ride-h);
-  translate: var(--hud-skew) 0;
-  display: grid;
-  grid-template-columns: var(--dock-slot) minmax(0, 1fr) calc(2 * var(--dock-slot) + var(--dock-gap));
-  align-items: center;
-  column-gap: var(--dock-gap);
-  pointer-events: auto;
-  color: #fff;
-}
-.rideplate__glyph { display: flex; align-items: center; justify-content: center; color: #f7931a; }
-.rideplate__glyph img { width: 22px; height: auto; display: block; }
-.rideplate__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding-left: 2px; }
-.rideplate__label,
-.rideplate__meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 2px #000; }
-.rideplate__label { font-size: 10px; letter-spacing: 0.16em; color: #f7931a; }
-.rideplate__meta { font-size: 8px; letter-spacing: 0.12em; color: #fff; opacity: 0.85; }
-/* CANCEL: STOP's octagon and amber, in the plate's last two columns, right over the row's mode button. */
-.rideplate__end {
-  --chamfer: 6px;
-  --border-c: rgba(255, 176, 32, 0.7);
-  --fill: rgba(255, 176, 32, 0.12);
-  height: calc(100% - 8px);
-  margin-right: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0;
-  border: 0;
-  font: inherit;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: #ffb020;
-  cursor: pointer;
-  touch-action: manipulation;
-  user-select: none;
-  -webkit-user-select: none;
-}
-/* Lit, waiting for the second press: the amber face with dark ink, as a lit mode button. Same size, so nothing moves. */
-.rideplate__end.is-armed { --fill: #ffb020; --border-c: #ffb020; color: #05070d; font-weight: 700; }
-.rideplate__end:focus-visible { --border-w: 2px; --border-c: #fff; }
-/* The ride's progress: a hairline along the plate's foot, inside its chamfer. */
-.rideplate__bar {
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 3px;
-  height: 2px;
-  background: rgba(247, 147, 26, 0.18);
-  pointer-events: none;
-}
-.rideplate__bar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  transform-origin: left center;
-  transform: scaleX(var(--ride-f, 0));
-  background: #f7931a;
-  box-shadow: 0 0 6px rgba(247, 147, 26, 0.7);
-  transition: transform 400ms ease-out;
-}
-@media (hover: hover) and (pointer: fine) {
-  .rideplate__label { font-size: 11px; }
-  .rideplate__meta { font-size: 9px; }
-}
+/* The ride's bar: CANCEL holds the room CANCEL? takes, so its first press moves nothing. */
+.hyperbar--ride .hyperbar__end { min-width: 74px; }
+.hyperbar--ride .hyperbar__meta.is-why { white-space: normal; color: #fff; }
 
 /* NEXT, the milestone ladder's goal (hud/NextChip.tsx; owner, 2026-12-19: "i want the next chip to be the same size
  * vertically as the fold chip and I want the next chip to sit left of the fold chip. the text should match the CHAIN text

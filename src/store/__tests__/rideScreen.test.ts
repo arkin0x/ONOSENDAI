@@ -1,5 +1,5 @@
 /**
- * rideScreen.test.ts - the ride screen past the tour (store/rideScreen.ts, hud/RideDock.tsx; owner, 2026-12-18): while a
+ * rideScreen.test.ts - the ride screen past the tour (store/rideScreen.ts, hud/rideLine.ts; owner, 2026-12-18): while a
  * ride is under way the old HOP stays held, nothing moves you, VIEW opens over the ride and comes back to it, and every
  * way a ride ends (landing, CANCEL, EXIT, a HOSAKA error, a paid job cancelled) opens MAIN again.
  *
@@ -72,7 +72,7 @@ import { oldPadHeld, RETRY_MS, watchMainOrView } from '../mainOrView'
 import { pressView, useViewToggle } from '../viewToggle'
 import { rideScreenNow, rideScreenOn } from '../rideScreen'
 import { rideUnderWay, useRideRun } from '../rideRun'
-import { endRide, rideLineOf } from '../../hud/RideDock'
+import { endRide, rideLineOf } from '../../hud/rideLine'
 import { useTwoPress, TwoPressButton } from '../../hud/twoPress'
 import { hopRefusal, startHopHold, useHopHold } from '../hopHold'
 import { mountHook, settle } from '../../test/hookRoot'
@@ -247,7 +247,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     await vi.advanceTimersByTimeAsync(RETRY_MS * 2)
     expect(currentPadMode()).toBe('hop')
     expect(rideScreenNow()).toBe('home')
-    expect(rideLineOf(S(), null)).toMatchObject({ label: 'BOARDED', end: 'EXIT' })
+    expect(rideLineOf(S(), null)).toMatchObject({ meta: 'BOARDED', end: 'EXIT' })
     endRide()
     await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
     expect(currentPadMode()).toBe('terrain')
@@ -260,7 +260,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     useCyberspace.setState({ cloud: { ...S().cloud, status: 'computing', job: rideJob('paid') } })
     await vi.advanceTimersByTimeAsync(RETRY_MS)
     expect(currentPadMode()).toBe('hop')
-    expect(rideLineOf(S(), null)).toMatchObject({ hosaka: true, end: 'CANCEL' })
+    expect(rideLineOf(S(), null)).toMatchObject({ label: 'RIDING VIA HOSAKA', end: 'CANCEL' })
     endRide()
     expect(S().cloud.status).toBe('idle')
     expect(S().cloud.job).toMatchObject({ jobId: 'j1' })

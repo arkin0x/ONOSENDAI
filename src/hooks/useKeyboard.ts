@@ -890,7 +890,7 @@ export function useKeyboard(): void {
         // In SCAN, X stops a scan under way first, as STOP stops a proof.
         if (scanning && (useScan.getState().job || useScan.getState().confirm)) { useScan.getState().cancel(); return }
         // A SCAN's HOSAKA purchase is no move: X leaves it to finish (store/useScan.ts).
-        // A ride's work is the ride's own: X never cancels it (its plate's CANCEL takes two presses, hud/RideDock.tsx).
+        // A ride's work is the ride's own: X never cancels it (its bar's CANCEL takes two presses, hud/HyperspaceBar.tsx).
         const ride = rideUnderWay(store)
         const idle = ride || (shownProof(store).status !== 'computing' && (store.cloud.status === 'idle' || scanBuying()) && shownPlan(store) === null)
         if (building && idle) useBuilder.getState().toAvatar()

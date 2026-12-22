@@ -1,8 +1,8 @@
 /**
  * twoPress.ts - CANCEL in two presses (owner, 2026-12-18: "maybe cancel should be 2 presses"): the first lights the
  * button as CANCEL? for CONFIRM_MS, a second within that time acts, otherwise it goes back as it was. No words beside it.
- * Shared by the ride's plate (hud/RideDock.tsx), the old ride bar (hud/HyperspaceBar.tsx) and the menu's ride and HOSAKA
- * panels (hud/HyperspacePanel.tsx, hud/CloudPanel.tsx), so every way to cancel a ride asks the same way.
+ * Shared by the ride's bar (hud/HyperspaceBar.tsx) and the menu's ride and HOSAKA panels (hud/HyperspacePanel.tsx,
+ * hud/CloudPanel.tsx), so every way to cancel a ride asks the same way.
  */
 
 import { useEffect, useRef, useState } from 'react'

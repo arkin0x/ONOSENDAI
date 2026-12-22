@@ -485,8 +485,8 @@ export function TouchControls(): JSX.Element {
   const modeKey = (m: PadMode): { 'data-key'?: string } => { const k = modeInfo(m).key; return k ? { 'data-key': k } : {} }
   const opsUp = home || viewing || (building && !spectating)
 
-  // Mid-ride (store/rideScreen.ts) the proof running is the ride's, HOSAKA's included: its CANCEL is the ride's plate's,
-  // two presses (hud/RideDock.tsx), so nothing here shows STOP for it; and nothing here moves you (HOP HERE, ROUTE).
+  // Mid-ride (store/rideScreen.ts) the proof running is the ride's, HOSAKA's included: its CANCEL is its bar's,
+  // two presses (hud/HyperspaceBar.tsx), so nothing here shows STOP for it; and nothing here moves you (HOP HERE, ROUTE).
   const rideOn = useRideNow()
   const computing = proof.status === 'computing' && !rideOn
   const armed = !(position.x === cursor.x && position.y === cursor.y && position.z === cursor.z)

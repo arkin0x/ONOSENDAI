@@ -27,12 +27,13 @@ import { airPlacing, toggleAirPlacing, useAirPlacing } from '../store/airSwitch'
 import { AIR_MAX, AIR_MIN } from '../lib/terrain/airPlace'
 import { noCallout } from '../hooks/useRepeatable'
 
-export function AirStepper(): JSX.Element {
+export function AirStepper({ resting = false }: { resting?: boolean }): JSX.Element {
   const ghost = useAirPlace((s) => s.ghost)
   const distance = useAirPlace((s) => s.distance)
   const on = useAirPlacing()
-  const shown = ghost !== 'off'
-  const live = shown && on
+  // At rest mid-ride (hud/RideDock.tsx): shown as it stood, every part of it off.
+  const shown = resting || ghost !== 'off'
+  const live = shown && on && !resting
   // A press on the stepper is the stepper's alone: nothing under it (the scene, the pad) hears it.
   const press = (act: () => void) => (e: React.PointerEvent<HTMLButtonElement>): void => {
     e.preventDefault(); e.stopPropagation()
@@ -52,7 +53,7 @@ export function AirStepper(): JSX.Element {
         <button
           className="terrain-air__value"
           {...noCallout}
-          disabled={!shown}
+          disabled={!shown || resting}
           tabIndex={shown ? 0 : -1}
           onPointerDown={press(() => { toggleAirPlacing() })}
           // Enter and Space: a click the keyboard made (no pointer, detail 0). A pointer's own click after its press is

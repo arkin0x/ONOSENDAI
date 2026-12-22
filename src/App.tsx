@@ -103,8 +103,8 @@ import { BrokenChainChip, BrokenChainModal } from './hud/BrokenChain'
 import { VersionChip } from './hud/VersionChip'
 import { startVersionGate, useVersionGate } from './lib/versionGate'
 import { HosakaPulse } from './hud/HosakaPulse'
-import { RideDock } from './hud/RideDock'
-import { padShows, useRideScreen } from './store/rideScreen'
+import { RideDock, RidePad } from './hud/RideDock'
+import { padShows, rideScreenNow, useRideScreen } from './store/rideScreen'
 import { useOfferView } from './store/useOffer'
 import { useDiscovery } from './hooks/useDiscovery'
 import { Hud } from './hud/Hud'
@@ -412,8 +412,11 @@ export default function App(): JSX.Element {
   // own (bagAlone), so the menu's ITEMS buttons always open it and no mode is changed to show it.
   const viewBag = useViewBag()
   const sheetOpen = useTerrain((s) => s.sheet)
-  const bagAlone = sheetOpen && !terrainOn && !viewBag
-  const bagOpen = sheetOpen && (terrainOn || viewBag || bagAlone)
+  // Mid-ride the bag is in GO's layer, as in GO (hud/RideDock.tsx).
+  const rideScreen = useRideScreen()
+  const rideHome = rideScreen === 'home'
+  const bagAlone = sheetOpen && !terrainOn && !viewBag && !rideHome
+  const bagOpen = sheetOpen && (terrainOn || viewBag || rideHome || bagAlone)
   const crowded = menuCrowded || bagOpen
   // The menu, the workshop, a game, the tour (/demo) or TV starting puts the bag away, so it never comes back over them.
   const workshopOpen = useWorkshop((s) => s.open)
@@ -488,9 +491,8 @@ export default function App(): JSX.Element {
   // Past the tour the old pad never shows: not while MAIN or VIEW is about to open (a load, a switch, MAIN closing into
   // HOP), and so not when the menu closes over it either (store/mainOrView.ts oldPadHeld; owner, 2026-12-05).
   const oldPadHeld = useOldPadHeld()
-  // Mid-ride past the tour the screen is MAIN's shell (hud/RideDock.tsx, store/rideScreen.ts): no old pad on the ride
-  // screen and no CONTROLS chip; VIEW over the ride draws VIEW's row as any VIEW does.
-  const rideScreen = useRideScreen()
+  // Mid-ride past the tour the screen keeps the HUD you rode from (hud/RideDock.tsx, store/rideScreen.ts): no old pad and
+  // no CONTROLS chip; VIEW over the ride draws VIEW's row as any VIEW does.
   const showPad = padShows({ open: padOpen, menuCrowded, held: oldPadHeld, ride: rideScreen })
   // No HUD on (below), hidden or back for a moment: read by the scene tap, which then never folds the controls.
   const noHudOnRef = useRef(false)
@@ -519,7 +521,8 @@ export default function App(): JSX.Element {
     // VIEW's row folds for nothing either, a finger's tap included (a tap there that placed no cursor: a placing
     // session's, a region's, a spectation's): folded, VIEW fell back to the old layout, its star and ROUTE over CHAT
     // (owner, 2026-12-09, the touch part of item 25).
-    tapScene(!fingerInput() || viewDockNow())
+    // Nor does the HUD during a ride (hud/RideDock.tsx), as GO's never does.
+    tapScene(!fingerInput() || viewDockNow() || rideScreenNow() !== 'off')
   }, [viewMenuOpen])
   // VIEW's row is always out: folded by anything while VIEW is up (or VIEW opened with them folded in a mode that still
   // folds), the controls come back, unless the chat is open over them on a phone, which hands them back as it folds
@@ -527,10 +530,10 @@ export default function App(): JSX.Element {
   const viewDockUp = useViewDock()
   const chatOpenNow = useChat((s) => s.open)
   useEffect(() => {
-    if (!viewDockUp || padOpen) return
+    if (!(viewDockUp || rideHome) || padOpen) return
     if (chatOpenNow && window.matchMedia?.(CHAT_COVERS_PAD).matches) return
     usePad.getState().setOpen(true)
-  }, [viewDockUp, padOpen, chatOpenNow])
+  }, [viewDockUp, rideHome, padOpen, chatOpenNow])
   // Cyberspace TV has the screen to itself: the panels, chips, pad and
   // modals are about you, and the picture is not. A tap on the picture
   // does nothing (it used to fold the hidden pad: review of #370).
@@ -771,6 +774,8 @@ export default function App(): JSX.Element {
             (WalkLookSphere.tsx). It folds away with the pad, which a tap on
             the scene folds; not while the menu covers the scene or while placing. */}
         {!crowded && !offerUp && !deploying && <WalkLookSphere />}
+        {/* GO's MOVE, JUMP and DOWN at rest during a ride (RideDock.tsx). */}
+        {!crowded && !offerUp && !deploying && <RidePad />}
         {/* VIEW's fly, forward and back, in the dock above the menu button
             (ViewFlyButtons.tsx). */}
         {!crowded && !offerUp && !deploying && <ViewFlyButtons />}
@@ -806,6 +811,8 @@ export default function App(): JSX.Element {
       {/* TERRAIN's controls over the scene while it is on (store/useTerrain.ts); its blocks are drawn in the scene (scene/TerrainLayer.tsx). */}
       {/* Hidden under the open menu on a phone, as WALK's pad is (crowded); the carried block stays under everything. */}
       <TerrainView covered={menuCrowded} />
+      {/* GO's HUD during a ride, in GO's own places (hud/RideDock.tsx). */}
+      <RideDock covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
       {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
@@ -851,10 +858,7 @@ export default function App(): JSX.Element {
       <HopHoldPanel />
       <HosakaOffer hidden={crowded || secretOpen} />
       {/* While the panels are open the job is on screen in Cloud compute; the pulse is for when it is not. */}
-      {/* Mid-ride the ride's plate carries the HOSAKA mark instead. */}
-      {!showPanels && rideScreen === 'off' && <HosakaPulse />}
-      {/* The ride's plate and, on the ride screen, MAIN's bottom row (hud/RideDock.tsx). */}
-      <RideDock covered={menuCrowded || offerUp} />
+      {!showPanels && <HosakaPulse />}
       <CloudApproval />
       <InvoiceModal />
       <PaidModal />
@@ -875,7 +879,7 @@ export default function App(): JSX.Element {
         panelsOpen={panelsOpen}
         setPanelsOpen={setPanelsOpen}
         covering={menuCrowded}
-        terrainOn={terrainOn}
+        terrainOn={terrainOn || rideHome}
         noHudNow={noHudHides}
         offerUp={offerUp}
         spectating={spectating}

@@ -286,8 +286,8 @@ export function SlotCount({ id, n }: { id: number; n: number | null }): JSX.Elem
   return <span key={bump} className={`terrain-slot__count${bump ? ' is-bump' : ''}`}>{n ?? ''}</span>
 }
 
-/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off. Its own component, so a gravity change renders only it. */
-export function GravityChip(): JSX.Element {
+/** GRAVITY, Z, beside the hotbar with a mouse: lit while on, a click turns it on or off (not at rest mid-ride: hud/RideDock.tsx). Its own component, so a gravity change renders only it. */
+export function GravityChip({ resting = false }: { resting?: boolean }): JSX.Element {
   const gravity = useWalk((w) => w.gravity)
   return (
     <button
@@ -296,6 +296,7 @@ export function GravityChip(): JSX.Element {
       aria-pressed={gravity}
       aria-keyshortcuts="Z"
       title="Gravity (Z)"
+      disabled={resting}
       onClick={(e) => { e.currentTarget.blur(); if (backToLatest()) return; useWalk.getState().setGravity(!gravity) }}
     >GRAVITY<Key>Z</Key></button>
   )

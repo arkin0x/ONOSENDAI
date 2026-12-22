@@ -1360,6 +1360,13 @@ export function inItsBag(d: Pick<MyDeployment, 'goneFrom'>): boolean {
  * without them on this device it stays.
  */
 export const MELODY_STAYS = 'This chest opens to a melody that only works where it stands, so it moves only inside its own region, at its own height.'
+/** The same where several things move at once: which of them it is, by name. */
+export function melodyStaysNamed(rows: readonly Pick<MyDeployment, 'chest'>[]): string {
+  const names = rows.map((r) => `"${r.chest?.name || 'chest'}"`).join(', ')
+  return rows.length === 1
+    ? `${names} opens to a melody that only works where it stands, so it moves only inside its own region, at its own height.`
+    : `${names} open to melodies that only work where they stand, so they move only inside their own region, at their own height.`
+}
 /** Whether moving a row to `at`, `height` would leave a melody lock behind (MELODY_STAYS). */
 function melodyLeftBehind(d: MyDeployment, at: Position, height: number): boolean {
   if (d.type !== 'chest' || !hasMelodyTag(d.inner)) return false
@@ -4300,7 +4307,8 @@ export const useShards = create<ShardsState>((set, get) => {
     // Begun as `owner`, after awaits of the caller's own: never staged from, or signed as, one signed in since.
     if (cs.identity.pubkey !== owner) throw new Error(SWITCHED)
     const me = owner
-    if (rows.some((r) => melodyLeftBehind(r, positionOf(r), to.height) && !relockable(r))) throw new Error(MELODY_STAYS)
+    const staying = rows.filter((r) => melodyLeftBehind(r, positionOf(r), to.height) && !relockable(r))
+    if (staying.length > 0) throw new Error(melodyStaysNamed(staying))
     const src = rows[0]
     const srcKey = hexToBytes(src.keyHex)
     const sourceLive = get().mine.some((d) => d.lookupId === src.lookupId && d.published)
@@ -4611,7 +4619,8 @@ export const useShards = create<ShardsState>((set, get) => {
     try {
       const room = await roomBagOf(door, secret)
       // Asked of every bag they come from at once, before the first of them moves.
-      if (rows.some((r) => melodyLeftBehind(r, positionOf(r), room.height) && !relockable(r))) return MELODY_STAYS
+      const staying = rows.filter((r) => melodyLeftBehind(r, positionOf(r), room.height) && !relockable(r))
+      if (staying.length > 0) return melodyStaysNamed(staying)
       const apart = melodyApart(get().mine, room.lookupId, { held: rows.some(melodyHeld), out: rows.some((r) => r.published) }, new Set(rows.map((r) => r.eventId)))
       if (apart) return apart
       const to: MoveTarget = { key: room.key, lookupId: room.lookupId, height: room.height, room: { doorId: door.eventId } }

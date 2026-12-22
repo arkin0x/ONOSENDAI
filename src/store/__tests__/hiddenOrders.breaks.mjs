@@ -31,7 +31,7 @@ const FAULTS = [
   ['a write the database refused is called saved', STORE, [['  putBack(batch)\n  const trouble', '  if (err) return SAVED\n  const trouble']]],
   ['other tabs are not told', STORE, [['    const c = channel ?? new', '    if (rows) return\n    const c = channel ?? new']]],
   ['what was taken off is forgotten', DB, [['tx.objectStore(TOMBSTONES).put({ ...c.del, at: Date.now() })', 'void 0']]],
-  ["a bag's fields go to another bag's row", LOG, [["PLACE.includes(f) ? place && (!!set.lookupId || wins(f)) : wins(f)", "wins(f)"]]],
+  ["a bag's fields go to another bag's row", LOG, [["PLACE.includes(f) ? moves || (here && wins(f)) : wins(f)", "wins(f)"]]],
   ["the log always wins a field", LOG, [["return set[f].at <= now && set[f].at > there", "return true"]]],
   ["a time in the future wins", LOG, [["set[f].at <= now && set[f].at > there", "set[f].at > there"]]],
   ["a removal always wins", LOG, [["same && r.gone.at <= now && r.gone.at > newest", "same"]]],
@@ -64,6 +64,10 @@ const FAULTS = [
   ['a change to what it is already has no time', LOG, [['{ if (goes) newer(f, e.at); continue }', 'continue']]],
   ['a move that is over keeps a bag out', LOG, [['if (place && !moved && place.at < at', 'if ((false as boolean) && place && !moved && place.at < at']]],
   ['a change made before the database has opened is not in the log', STORE, [["return mode === 'pending' || logs()", 'return logs()']]],
+  ['a bag published since goes back to an older one', LOG, [['moves || (here && wins(f))', 'moves || (here && (!!set.lookupId || wins(f)))']]],
+  ['a move the log was not sure of is forgotten', LOG, [['    Object.assign(set, r.over)\n', '']]],
+  ['a move the log was not sure of always stands', LOG, [['if (over <= now && over > Math.max(times.lookupId ?? 0, times[WHOLE] ?? 0, set.lookupId?.at ?? 0))', 'if (over > 0)']]],
+  ['only the last round played is compared as played', STORE, [['      const round = await playLog(d)\n', '      const round = await playLog(d)\n      Object.assign(played, { rows: {}, closed: {}, secrets: {} })\n']]],
   ['a time in the future in the database keeps a row from being put back', LOG, [['(r.whole.at > removed || removed > now)', '(r.whole.at > removed)']]],
 ]
 

@@ -7,7 +7,7 @@
  * damaged before it was checked, a full localStorage, a tab closed). Then one statement:
  * what the player did last is there, in its order, what they took off is not back, and no
  * secret, closed door or row of nobody's is gone. Each order has a number: ORDER=<n> runs
- * that one, ORDERS=<n> runs more.
+ * that one, ORDERS=<n> runs more, FROM=<n> starts there.
  *
  * Left out, as it is a fault of its own (commitDirty, putBack, heard): a write the database
  * refused stays in hand and is written later over what another tab changed in that row
@@ -21,7 +21,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 
 /** Whether the database can also fail after the move, with another tab open meanwhile (lib/shutLog.ts). */
 const ANY_TIME: boolean = true
-const ORDERS = Number(process.env.ORDERS ?? 400)
+const FROM = Number(process.env.ORDER ?? process.env.FROM ?? 1)
+const ORDERS = process.env.ORDER ? 1 : Number(process.env.ORDERS ?? 400)
 
 const h = vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -154,7 +155,7 @@ async function run(order: number): Promise<{ told: string[]; wrong: string[] }> 
   }
   const wrongAtOnce: string[] = []
 
-  const load = async (i: number, how: number, quietly = false): Promise<void> => {
+  const load = async (i: number, how: number): Promise<void> => {
     const t = tabs[i]
     gone(t)
     if (inHand?.i === i) inHand = null
@@ -168,7 +169,7 @@ async function run(order: number): Promise<{ told: string[]; wrong: string[] }> 
     t.up = true
     const loading = t.st.hydrateHidden()
     // The first draw does not wait for ever: the player may act while the load is still deciding.
-    if (ANY_TIME && !quietly && pick(3) === 0) { for (let n = pick(40); n > 0; n--) await new Promise((r) => setImmediate(r)); told.push(`tab ${i} is still loading`); await act(i, true) }
+    if (ANY_TIME && pick(3) === 0) { for (let n = pick(40); n > 0; n--) await new Promise((r) => setImmediate(r)); told.push(`tab ${i} is still loading`); await act(i, true) }
     const mode = await loading
     await quiet()
     Object.assign(h.state, { probe: false, bad: 0, noConfirm: false, slowAt: '' })
@@ -259,8 +260,6 @@ async function run(order: number): Promise<{ told: string[]; wrong: string[] }> 
   for (const look of ['first', 'second']) {
     h.state.now += 1_000
     await load(0, 0)
-    // Changed too often while it loaded, it stays on the old lists: nothing is lost, and the next load has it.
-    if (ANY_TIME && tabs[0].st.storageMode() === 'local') await load(0, 0, true)
     if (tabs[0].st.storageMode() !== 'indexeddb') { wrong.push(`${look} good load: ${tabs[0].st.storageMode()}`); break }
     const list = rowsOf(tabs[0]).map((d) => d.eventId)
     const all = new Map(rowsOf(tabs[0]).map((d) => [d.eventId, d]))
@@ -307,9 +306,8 @@ async function run(order: number): Promise<{ told: string[]; wrong: string[] }> 
 }
 
 it('whatever the order, what was done last is there, what was taken off is not back, and no secret is gone', { timeout: 1_100_000 }, async () => {
-  const only = process.env.ORDER
   const bad: string[] = []
-  for (let n = only ? Number(only) : 1; n <= (only ? Number(only) : ORDERS) && bad.length < 5; n++) {
+  for (let n = FROM; n < FROM + ORDERS && bad.length < 5; n++) {
     const { told, wrong } = await run(n)
     if (wrong.length) bad.push(`ORDER ${n}\n  ${told.join('\n  ')}\n  WRONG ${wrong.join('\n  WRONG ')}`)
   }

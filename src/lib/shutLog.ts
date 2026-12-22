@@ -39,6 +39,8 @@ export interface RowEdits {
   /** A row first kept in such a session, as it is now: the old lists hold it too, but they can be shut in with another database. */
   whole?: { at: number; json: string }
   set?: Record<string, FieldEdit>
+  /** An older move, where the row has since been seen in a third bag: the database knows which of the two is newer (play). */
+  over?: Record<string, FieldEdit>
   /** The row as it was first seen (rowSig). */
   was?: string
   /** Taken off, when, and as it was then, for one put back. */
@@ -100,8 +102,9 @@ export function noteEdit(log: ShutLog, id: string, row: { bucket: string; key: s
   // go by the bag, not by their own times: a newer one about a bag the row has left says nothing of the new one.
   const moved = fields.includes('lookupId')
   let place: FieldEdit | undefined = set.lookupId
-  // Seen in a third bag: it was moved again since, and the log, played meanwhile, no longer says so. The older move is over.
+  // Seen in a third bag: moved again since, and the log, played meanwhile, no longer says so; or this tab has not heard of the move.
   if (place && !moved && place.at < at && fields.some((f) => PLACE.includes(f)) && text(a.lookupId) !== place.now && sigOf(text(a.lookupId)) !== place.was) {
+    if ((r.over?.lookupId.at ?? 0) <= place.at) r.over = Object.fromEntries(PLACE.filter((f) => set[f]).map((f) => [f, set[f]]))
     for (const f of PLACE) delete set[f]
     r.lookupId = a.lookupId as string | undefined
     place = undefined
@@ -142,7 +145,7 @@ export function play(rec: RowRecord | undefined, removed: number | undefined, r:
     if (r.gone) return {}
     // Removed there: it stays off, whatever a session that could not see that did to it, unless put back since.
     if (!r.whole || (removed !== undefined && !(r.whole.at <= now && (r.whole.at > removed || removed > now)))) return { aside: true }
-    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json, times: { [WHOLE]: Math.min(r.whole.at, now) } } }
+    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json, times: { [WHOLE]: Math.min(r.whole.at, now) } }, ...(r.over ? { aside: true as const } : {}) }
   }
   const times = rec.times ?? {}
   if (r.gone) {
@@ -157,22 +160,30 @@ export function play(rec: RowRecord | undefined, removed: number | undefined, r:
   }
   let row: Fields
   try { row = JSON.parse(rec.json) as Fields } catch { return r.whole ? { put: { ...rec, json: r.whole.json }, aside: true } : { aside: true } }
-  const set = r.set ?? {}
+  const set = { ...r.set }
+  // The move the log was not sure of is newer than any the database knows: it stands, whole.
+  const over = r.over?.lookupId.at ?? 0
+  if (over <= now && over > Math.max(times.lookupId ?? 0, times[WHOLE] ?? 0, set.lookupId?.at ?? 0)) {
+    for (const f of PLACE) delete set[f]
+    Object.assign(set, r.over)
+  }
   const wins = (f: string): boolean => {
     const there = Math.max(times[f] ?? 0, times[WHOLE] ?? 0)
     // As the session saw it: not changed there since, or changed and changed back, which is newer.
     if (sigOf(text(row[f])) === set[f].was) return !(there <= now && there > set[f].at)
     return set[f].at <= now && set[f].at > there
   }
-  const place = set.lookupId ? wins('lookupId') : row.lookupId === r.lookupId
+  // In that bag already: each of its fields by its own time, or a bag published again since would go back to an older one.
+  const here = text(row.lookupId) === (set.lookupId ? set.lookupId.now ?? '' : text(r.lookupId))
+  const moves = !here && !!set.lookupId && wins('lookupId')
   const next = { ...row }
   const at = { ...times }
   // Also of what is the same already: an older change noted late must not go over it.
   const newer = (f: string, t: number): void => { if (t <= now && t > (at[f] ?? 0)) at[f] = t }
   if (r.whole) newer(WHOLE, r.whole.at)
-  let aside = false
+  let aside = !!r.over
   for (const [f, e] of Object.entries(set)) {
-    const goes = PLACE.includes(f) ? place && (!!set.lookupId || wins(f)) : wins(f)
+    const goes = PLACE.includes(f) ? moves || (here && wins(f)) : wins(f)
     if ((e.now ?? '') === text(row[f])) { if (goes) newer(f, e.at); continue }
     if (!goes || sigOf(text(row[f])) !== e.was) aside = true
     if (!goes) continue

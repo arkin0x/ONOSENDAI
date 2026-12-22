@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
   const mem = new Map<string, string>()
-  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null as null | 'rows' | 'secrets' | 'closed', failConfirm: false, confirmsLeft: Infinity, confirms: 0, holdConfirm: null as null | Promise<void> }
+  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null as null | 'rows' | 'secrets' | 'closed', failConfirm: false, confirmsLeft: Infinity, confirms: 0, holdConfirm: null as null | Promise<void>, onRead: null as null | (() => void) }
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return mem.size },
     key: (i: number) => [...mem.keys()][i] ?? null,
@@ -69,6 +69,7 @@ vi.mock('../../lib/hiddenDb', async (orig) => {
     // The disk giving back less than was written: the row cut short, the secret or the closed door not there.
     readEverything: async (...a: Parameters<typeof real.readEverything>) => {
       const all = await real.readEverything(...a)
+      h.state.onRead?.()
       if (h.state.badRead === 'rows') return { ...all, rows: all.rows.map((r, i) => (i === 0 ? { ...r, json: r.json.slice(0, -1) } : r)) }
       return h.state.badRead ? { ...all, [h.state.badRead]: [] } : all
     },
@@ -141,7 +142,7 @@ beforeEach(() => {
   h.mem.clear()
   h.events = []
   h.sent = []
-  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null, failConfirm: false, confirmsLeft: Infinity, confirms: 0, holdConfirm: null })
+  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null, failConfirm: false, confirmsLeft: Infinity, confirms: 0, holdConfirm: null, onRead: null })
   vi.unstubAllGlobals()
 })
 
@@ -780,7 +781,7 @@ describe('changed in a session where the database did not open', { timeout: 40_0
     expect(JSON.parse(play({ ...at, json: was }, undefined, log.rows.x1, 10, sigOf, false).put!.json)).toEqual(JSON.parse(next))
   })
 
-  it('a move that was not saved, and a bag published where another tab moved the row since: the bag', async () => {
+  it.each([['moved the row since: the bag', 6, 'C/1'], ['had moved the row before, unheard of here: the move', 3, 'B/0']])('a move noted there, and a bag published where another tab %s', async (_what, there, bag) => {
     const { noteEdit, play } = await import('../../lib/shutLog')
     const { sigOf } = await import('../hiddenStorage')
     const at = { bucket: X, key: 'x1', seq: 1 }
@@ -788,7 +789,38 @@ describe('changed in a session where the database did not open', { timeout: 40_0
     const log: Parameters<typeof noteEdit>[0] = { rows: {}, closed: {}, secrets: {} }
     noteEdit(log, 'x1', at, A, B, 5, sigOf)
     noteEdit(log, 'x1', at, C, C.replace('C/0', 'C/1'), 9, sigOf)
-    expect(JSON.parse(play({ ...at, json: C, times: { lookupId: 6, keyHex: 6, bagId: 6 } }, undefined, log.rows.x1, 10, sigOf, false).put!.json)).toEqual(JSON.parse(C.replace('C/0', 'C/1')))
+    expect(JSON.parse(play({ ...at, json: C, times: { lookupId: there, keyHex: there, bagId: there } }, undefined, log.rows.x1, 10, sigOf, false).put!.json)).toEqual({ lookupId: bag[0], keyHex: `key of ${bag[0]}`, bagId: bag })
+    expect(play({ ...at, json: C, times: { lookupId: there, keyHex: there, bagId: there } }, undefined, log.rows.x1, 10, sigOf, false).aside).toBe(true)
+  })
+
+  it('moved away and back there, and its bag published in the database since: the newer bag', async () => {
+    const a = await open()
+    rows(a)
+    const b = await shut({ keepLast: true })
+    at(1_000_000); await change(b, 'x1', { lookupId: 'l-else', keyHex: '11'.repeat(32), bagId: 'bag-else' })
+    at(2_000_000); await change(b, 'x1', { ...BAG, bagId: 'bag-x1' })
+    at(3_000_000); await change(a, 'x1', { bagId: 'published since' })
+    b.st.resetHiddenForTests()
+    a.st.resetHiddenForTests()
+    at(4_000_000)
+    for (let i = 0; i < 2; i++) expect(find(await open(), 'x1')).toMatchObject({ ...BAG, bagId: 'published since' })
+  })
+
+  it('a row this load added, taken off while it looks, and one more save while that is played: on the database', async () => {
+    h.mem.clear()
+    ;(globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory()
+    h.mem.set(BARE, JSON.stringify([row(X, 'x1', BAG), row(X, 'x2')]))
+    const p = await page({ hydrate: false })
+    const saves: Array<Promise<boolean>> = []
+    // The third look: at what the load goes on with, once the removal is played.
+    let reads = 0
+    h.state.onRead = () => { if (++reads === 3) saves.push(change(p, 'x2', { text: 'second' })) }
+    const loading = p.st.hydrateHidden()
+    saves.push(save(p, rows(p).filter((d) => d.eventId !== 'x1')))
+    expect(await loading).toBe('indexeddb')
+    h.state.onRead = null
+    expect(await Promise.all(saves)).toEqual([true, true])
+    expect(rows(await open()).map((d) => `${d.eventId} ${d.text}`)).toEqual(['x2 second'])
   })
 
   it('a change to what the database says already counts as made: an older one noted late does not go over it', async () => {

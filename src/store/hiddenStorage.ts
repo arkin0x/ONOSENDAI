@@ -793,9 +793,11 @@ async function decide(): Promise<HiddenStorage> {
     }
     compare({ rows: {}, closed: {}, secrets: {} })
     if (expired) { d.close(); return 'local' }
-    // More than once only when something is changed here meanwhile.
+    // More than once only when something is changed here meanwhile: what any round played is compared there, not with what was added.
+    const played: ShutLog = { rows: {}, closed: {}, secrets: {} }
     for (let i = 0; i < 3 && (edits.length > 0 || localStorage.getItem(SHUT_KEY) !== null); i++) {
-      const played = await playLog(d)
+      const round = await playLog(d)
+      for (const part of ['rows', 'closed', 'secrets'] as const) Object.assign(played[part], round[part])
       all = await readEverything(d)
       // This read is the one the session goes on with, so it is compared too; what was played was, there.
       compare(played)

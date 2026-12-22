@@ -8,6 +8,7 @@
  *   - the tutorial's OPEN STRAYLIGHT CAFE stays inside its button, in the row with BACK and FINISH;
  *   - a blueprint's row and card say who made it and its name whole;
  *   - the placing panel gives the name of what is placed its whole line, and SECTOR HINT's raised figures are not cut.
+ * On a phone on its side: the tutorial box shows a step's title and sentence whole, clear of its tag and buttons.
  * scripts/text-fit-sweep.mjs looks for the same over the whole app. Skipped, saying so, without Playwright's Chromium.
  */
 
@@ -28,6 +29,10 @@ const UNLOCK = '<div class="bp-unlock" data-item="1"><div class="bp-unlock__plat
 const CHAT = '<ul class="chat__list" style="width:300px"><li class="chat__line"><button class="profile__tap"><img alt="" width="22" height="22" style="width:22px;height:22px" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E"></button>'
   + '<div class="chat__body"><span class="chat__meta"><button class="chat__who">bbbbbbbb</button></span><span class="chat__text">https://www.onosendai.tech/C/529d6e3 is where the gate goes up tonight, bring Cinderrock and the Silver Key</span></div></li></ul>'
 const FOOT = '<div class="demo tutorial" style="width:300px"><div class="demo__foot"><button class="demo__btn demo__btn--next tutorial__action">OPEN STRAYLIGHT CAFE</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">FINISH &gt;</button></div></div>'
+const STEP = '<div class="demo tutorial"><div class="demo__head"><span class="demo__tag">TUTORIAL</span><span class="demo__chapter"></span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
+  + '<div class="demo__bar-track"><div class="demo__bar-fill" style="width:20%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">The green box</h2></div>'
+  + '<p class="demo__caption">The chest is in the green box. Being somewhere is how you find what\'s hidden there.</p></div><div class="demo__wait"><span>Tap GO to move into the box.</span></div>'
+  + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">NEXT &gt;</button></div></div>'
 const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
   + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
 const LAND = '<div style="width:122px"><span class="bp-land__name">A Found Blueprint of the Skyway</span></div>'
@@ -85,6 +90,23 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       })
       expect(placing.cut, 'the name of what is placed').toBeLessThanOrEqual(0)
       for (const over of placing.sup) expect(over, 'the raised figures inside the foot').toBeLessThanOrEqual(0.5)
+    }, 60_000)
+  }
+
+  for (const [w, h] of [[667, 375], [740, 360], [844, 390]] as const) {
+    it(`the tutorial at ${w}x${h}`, async () => {
+      const at = await measure(w, h, STEP, () => {
+        const box = (q: string) => { const r = document.querySelector(q)!.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
+        const body = document.querySelector('.demo__body')!
+        return { hidden: body.scrollHeight - body.clientHeight, words: box('.demo__body'), head: box('.demo__head'), tag: box('.demo__tag'), hint: box('.demo__wait'), close: box('.modal-close'), icon: box('.demo__icon'), all: box('.demo') }
+      })
+      expect(at.hidden, 'the words out of sight').toBeLessThanOrEqual(1)
+      expect(at.words.r, 'the words clear of the tag').toBeLessThanOrEqual(at.head.l)
+      expect(at.icon.t, 'its two buttons on one line').toBeCloseTo(at.close.t, 0)
+      expect(at.tag.t).toBeGreaterThanOrEqual(at.close.b)
+      expect(at.tag.l).toBeGreaterThanOrEqual(at.words.r)
+      expect(at.tag.b, 'the tag clear of the line under it').toBeLessThanOrEqual(at.hint.t)
+      expect(at.all.b, 'the middle of the screen, where the chest is, stays open').toBeLessThanOrEqual(h / 2)
     }, 60_000)
   }
 })

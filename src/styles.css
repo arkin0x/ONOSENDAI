@@ -14612,6 +14612,18 @@ html.tv-broadcast body { overflow: hidden; }
 @media (max-width: 600px) { .straylight-id__key { font-size: 16px; } }
 /* The identity step has the key's warning, the key and its buttons, and nothing in the scene to look at:
    its coach may take a little over half the screen, so SHOW MY KEY and COPY KEY are not below the fold on a phone. */
+/* A phone on its side: a third of the screen is 137px, and the box's own rows left none of it for the step's words
+   (2026-12-22: the title was cut in half and the sentence under it was out of sight on every step). The tag and its two
+   buttons stand beside the words, the progress line lies on the box's top edge, and the words have those rows. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .demo.tutorial:not(.demo--min) { max-height: 48vh; max-height: 48dvh; }
+  .demo.tutorial > .demo__head { position: absolute; top: 10px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
+  .demo.tutorial > .demo__head > .modal-close { margin-left: 0; }
+  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; }
+}
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
 /* ITEMS in the menu: two buttons, KEY ITEMS and OTHER LOOT, each opening its

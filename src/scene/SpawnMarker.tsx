@@ -26,7 +26,7 @@ import { Vector2, Vector3, type Group, type Material, type Mesh, type MeshStanda
 import { GRID_RADIUS, placeCentre, type Position, type ViewAxes } from '../lib/space'
 import { alignedOrigin, useCyberspace } from '../store/useCyberspace'
 import { WorldLabel } from './WorldLabel'
-import { MARKER_FADE_FROM_RADII, MARKER_FADE_TO_RADII, lineFade, patchNearFade, type NearFadeRange } from './nearFade'
+import { MARKER_FADE_FROM_RADII, MARKER_FADE_TO_RADII, MARKER_REACH_RADII, easeMarkerFrom, lineFade, markerFadeFrom, patchNearFade, type NearFadeRange } from './nearFade'
 import { useDrawReach } from './buildZoom'
 
 const MODEL = '/spawn.glb'
@@ -123,7 +123,9 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
   // (scene/nearFade.ts): after the tutorial's first hop the camera sits just
   // over the avatar's shoulder, a few cells from its spawn, and the shells
   // crossed the frame as bars of light (owner, 2026-11-13). One range for
-  // all ten, in render cells, set with the mark's scale below.
+  // all ten, in render cells, set with the mark's scale below. With the eye on
+  // the avatar (WALK, GO) the ramp starts past the mark's own reach, so somebody
+  // standing at their spawn sees none of it (owner, 2026-12-22).
   const fade = useMemo<NearFadeRange>(() => ({ value: new Vector2(MARKER_FADE_FROM_RADII * SCALE, MARKER_FADE_TO_RADII * SCALE) }), [])
   const materials = useMemo(() => {
     const out: Record<string, Material> = {}
@@ -133,9 +135,9 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
       const copy = m.clone()
       copy.toneMapped = false
       copy.emissiveIntensity = 1.6
-      // Off in WALK, as the lines' is: a newcomer walking at their spawn stands inside the rings.
-      copy.onBeforeCompile = (shader) => { patchNearFade(shader, fade, lineFade.on) }
-      copy.customProgramCacheKey = () => 'spawn-marker-near-fade-1'
+      // Always on, in WALK and GO too (the lines' is off there): a newcomer at their spawn stands inside the rings.
+      copy.onBeforeCompile = (shader) => { patchNearFade(shader, fade) }
+      copy.customProgramCacheKey = () => 'spawn-marker-near-fade-2'
       out[name] = copy
     }
     return out
@@ -145,17 +147,24 @@ function Model({ pubkey, axes }: Props): JSX.Element | null {
   // A model unit, the rings' radius, is at.scale render cells. Set in the
   // commit, so no frame draws the old zoom's range (an empty one is undefined in GLSL).
   const scale = at?.scale ?? SCALE
-  useLayoutEffect(() => { fade.value.set(MARKER_FADE_FROM_RADII * scale, MARKER_FADE_TO_RADII * scale) }, [fade, scale])
+  // Where the ramp starts now, in ring radii: it moves between the two starts over a moment when the eye goes onto the avatar or off it.
+  const from = useRef(markerFadeFrom(lineFade.on.value < 0.5))
+  useLayoutEffect(() => { fade.value.set(from.current * scale, MARKER_FADE_TO_RADII * scale) }, [fade, scale])
   // See-through only while the camera is near enough for the fade to show,
   // so from anywhere else it is drawn exactly as before, opaque, in its turn.
   const group = useRef<Group>(null)
   const centre = useMemo(() => new Vector3(), [])
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, dt) => {
     const g = group.current
     if (!g) return
+    const want = markerFadeFrom(lineFade.on.value < 0.5)
+    if (from.current !== want) {
+      from.current = easeMarkerFrom(from.current, want, dt)
+      fade.value.x = from.current * scale
+    }
     g.getWorldPosition(centre)
-    // Its shells reach about two ring radii from the centre (the triads stand out past the rings).
-    const near = lineFade.on.value > 0.5 && camera.position.distanceTo(centre) < MARKER_FADE_TO_RADII * scale + 2 * scale
+    // Within the ramp's end of the nearest its shells can be (they reach MARKER_REACH_RADII from the centre).
+    const near = camera.position.distanceTo(centre) < (MARKER_FADE_TO_RADII + MARKER_REACH_RADII) * scale
     for (const m of Object.values(materials)) if (m.transparent !== near) m.transparent = near
   })
 

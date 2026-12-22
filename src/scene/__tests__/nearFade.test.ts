@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { ShaderLib } from 'three'
 import { HEADLAMP_LINES } from '../headlamp'
 import { ORBIT_MIN_DISTANCE } from '../camera'
-import { LINE_FADE_FROM, LINE_FADE_TO, MARKER_FADE_FROM_RADII, MARKER_FADE_TO_RADII, NEAR_FADE_LINES, lineFade, nearFadeShare, patchNearFade } from '../nearFade'
+import { LINE_FADE_FROM, LINE_FADE_TO, MARKER_FADE_EASE_S, MARKER_FADE_FROM_RADII, MARKER_REACH_RADII, MARKER_FADE_TO_RADII, NEAR_FADE_LINES, easeMarkerFrom, lineFade, markerFadeFrom, nearFadeShare, patchNearFade } from '../nearFade'
 
 const shaderOf = (lib: 'basic' | 'standard') => ({ vertexShader: ShaderLib[lib].vertexShader, fragmentShader: ShaderLib[lib].fragmentShader, uniforms: {} as Record<string, { value: unknown }> })
 
@@ -37,6 +37,47 @@ describe('the ramp', () => {
     expect(nearFadeShare(5, from, to)).toBeLessThan(0.3)
     expect(nearFadeShare(9, from, to)).toBe(1)
     expect(nearFadeShare(26, from, to)).toBe(1)
+  })
+
+  it('with the eye on the avatar the marker is gone from its own centre, comes back as the eye leaves, and is whole from where it was whole before', () => {
+    const r = 3
+    const [from, to] = [markerFadeFrom(true) * r, MARKER_FADE_TO_RADII * r]
+    const reach = MARKER_REACH_RADII * r
+    // The eye at the centre: every part of it is within its reach, and none is drawn.
+    for (const d of [0, 1, 2, 3, reach]) expect(nearFadeShare(d, from, to)).toBe(0)
+    // The eye `away` cells from the centre: its nearest part is away - reach off, its furthest away + reach.
+    const nearest = (away: number): number => nearFadeShare(Math.max(0, away - reach), from, to)
+    const furthest = (away: number): number => nearFadeShare(away + reach, from, to)
+    // 5 cells out: what is beside the eye is gone, the far side is back.
+    expect(nearest(5)).toBe(0)
+    expect(furthest(5)).toBe(1)
+    // 15 and 40 cells out: all of it, as from anywhere else.
+    for (const away of [15, 40]) { expect(nearest(away)).toBe(1); expect(furthest(away)).toBe(1) }
+    // It comes back smoothly, never in a step and never less for being further.
+    let last = 0
+    for (let d = 0; d <= 12; d += 0.05) { const now = nearFadeShare(d, from, to); expect(now).toBeGreaterThanOrEqual(last); expect(now - last).toBeLessThan(0.05); last = now }
+    // Whole from the same distance as with an orbiting camera: nobody's marker looks different from afar.
+    expect(to).toBe(MARKER_FADE_TO_RADII * r)
+    expect(markerFadeFrom(false)).toBe(MARKER_FADE_FROM_RADII)
+    expect(markerFadeFrom(true)).toBeGreaterThan(MARKER_REACH_RADII)
+    expect(markerFadeFrom(true)).toBeLessThan(MARKER_FADE_TO_RADII)
+  })
+
+  it('the ramp\'s start moves between the two over a moment, never in one frame and never past where it is going', () => {
+    const [a, b] = [markerFadeFrom(false), markerFadeFrom(true)]
+    // One frame at 60 a second is a small part of the way.
+    const one = easeMarkerFrom(a, b, 1 / 60)
+    expect(one).toBeGreaterThan(a)
+    expect(one - a).toBeLessThan((b - a) / 10)
+    // It arrives in MARKER_FADE_EASE_S, either way, and then stays.
+    let now = a, t = 0
+    while (now !== b && t < 5) { now = easeMarkerFrom(now, b, 1 / 60); t += 1 / 60 }
+    expect(t).toBeGreaterThan(MARKER_FADE_EASE_S * 0.9)
+    expect(t).toBeLessThan(MARKER_FADE_EASE_S * 1.1 + 1 / 60)
+    expect(easeMarkerFrom(b, b, 1 / 60)).toBe(b)
+    // A long frame goes straight there, not past it; no time, no move.
+    expect(easeMarkerFrom(b, a, 3)).toBe(a)
+    expect(easeMarkerFrom(a, b, 0)).toBe(a)
   })
 })
 

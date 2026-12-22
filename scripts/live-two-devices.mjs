@@ -157,6 +157,19 @@ async function meet(takesIt) {
       window.__store.setState({ anchor: at, cursor: at, scaleExp: 0 })
     }, walker.pk)
     await sleep(3_000)
+    const where = () => watcher.page.evaluate(async (pk) => {
+      const b = (await import('/src/lib/targets.ts')).drawnAvatars[pk], cam = window.__camera, S = window.__store.getState()
+      const L = (await import('/src/store/liveState.ts')).useLiveDrawn.getState().drawn[pk]
+      if (!b) return { body: false, live: !!L }
+      b.updateWorldMatrix(true, true)
+      const at = b.getWorldPosition(b.position.clone()), size = b.getWorldScale(b.position.clone()), ndc = at.clone().project(cam), chain = []
+      for (let o = b; o; o = o.parent) chain.push(`${o.name || o.type}:${o.visible}`)
+      const parts = []
+      b.traverse((o) => { if (o.material) parts.push(`${o.type} seen=${o.visible} opacity=${o.material.opacity} count=${o.geometry?.drawRange?.count}/${o.geometry?.attributes?.position?.count}`) })
+      return { at: at.toArray(), size: size.toArray(), ndc: ndc.toArray(), far: at.distanceTo(cam.position), chain, parts, live: L && { source: L.source, opacity: L.opacity, size: L.size }, scale: S.scaleExp, plane: S.anchorPlane }
+    }, walker.pk)
+    const seenAt = await where()
+    ok('takes it: and they are in the picture', !!seenAt.ndc && Math.abs(seenAt.ndc[0]) < 0.9 && Math.abs(seenAt.ndc[1]) < 0.9 && seenAt.ndc[2] < 1 && seenAt.size[0] > 0.1, seenAt)
     await watcher.page.screenshot({ path: `${out}/takes-walker-near.png` })
     await walker.page.evaluate(() => window.__store.getState().setLive(false))
     await sleep(1_500)

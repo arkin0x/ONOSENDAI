@@ -44,6 +44,7 @@ import { doorSecret, resetDoorSecrets } from '../doorSecrets'
 import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY, melodyWords, START_TUNE } from '../melodySeal'
 import { melodyStartAsked, melodyStartIn, startAtMelodyChest } from '../melodyStart'
 import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { newRecordKey, openShard, sealShard, shardContent } from '../../lib/hidesRecord'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
 import { publishMany, queryEach } from '../../lib/relay'
@@ -361,7 +362,7 @@ const record = (): (typeof relay.events)[number] | undefined => relay.events.fin
 const writes = (): number => vi.mocked(publishMany).mock.calls.filter(([, e]) => e.tags.some((t) => t[1] === MELODIES_D)).length
 /** Melodies made up by the number, the first the oldest. */
 const many = (n: number): Melodies => Object.fromEntries(Array.from({ length: n }, (_, i) => {
-  const hex = (seed: number, chars: number): string => Array.from({ length: chars }, (_x, j) => ((Math.imul(i * 7919 + j * 104729 + seed, 2654435761) >>> 13) & 15).toString(16)).join('')
+  const hex = (seed: number, chars: number): string => bytesToHex(sha256(new TextEncoder().encode(`${seed}:${i}`))).slice(0, chars)
   return [hex(1, 64), { key: hex(2, 64), salt: hex(3, 32), notes: Array.from({ length: 16 }, (_x, j) => 71 + ((i * 31 + j * 17) % 19)), gaps: Array.from({ length: 15 }, (_x, j) => 100 + ((i * 131 + j * 977) % 900)), at: 1000 + i }]
 }))
 
@@ -614,7 +615,7 @@ describe('the preview’s test chest never goes to a relay, LIVE on or not', () 
     expect(relay.events).toEqual([])
   })
 
-  it('not with something placed beside it, nor moved, renamed or made a door', async () => {
+  it('not with something placed beside it, nor renamed or moved', async () => {
     const d = await placed()
     await seal('Beside', { pubkey: forgeKey('Key').itemPubkey, label: 'Key' })
     expect(S().deployError).toBe(melodyWords().keepsBag)
@@ -625,8 +626,17 @@ describe('the preview’s test chest never goes to a relay, LIVE on or not', () 
     await S().deploy()
     expect(S().deployError).toBeNull()
     expect(await played(named('Renamed'), START_TUNE.notes)).toEqual(['x'])
-    expect(await S().convertToDoor(named('Renamed').eventId)).toBeNull()
     expect(chests().map((c) => c.published)).toEqual([false])
+    expect(relay.events).toEqual([])
+  })
+
+  it('nor made a door, by itself or by LIVE on its card then', async () => {
+    const d = await placed()
+    expect(await S().convertToDoor(d.eventId)).toBeNull()
+    const door = chests()[0]
+    expect(door.chest?.door).toBe(HEIGHT)
+    expect(await S().broadcast(door.lookupId)).toBe(false)
+    expect(S().mine.map((r) => r.published)).toEqual(S().mine.map(() => false))
     expect(relay.events).toEqual([])
   })
 

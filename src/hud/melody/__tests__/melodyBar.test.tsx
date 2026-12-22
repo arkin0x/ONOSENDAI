@@ -112,11 +112,14 @@ beforeEach(() => {
 /** The tune in any form it is ever written in: a list, the bytes the key is made from, or a song's tags. */
 const says = (text: string): boolean => [TUNE.join(','), TUNE.join(' '), TUNE.map((n) => n.toString(16)).join(''), btoa(String.fromCharCode(...TUNE)).replace(/=+$/, ''), TUNE.map((n) => `["note","${n}"`).join()].some((form) => text.includes(form))
 
+/** A value of the store's written out, its places included. */
+const written = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => (typeof x === 'bigint' ? String(x) : x))
+
 describe('OPEN on somebody’s melody chest', () => {
   it('a visitor’s page never holds its notes: not in the chest, on the bar, or in storage, before or after it opens', async () => {
     expect(says(JSON.stringify({ notes: TUNE }))).toBe(true)
     const c = await theirs()
-    expect(says(JSON.stringify(useShards.getState().discovered))).toBe(false)
+    expect(says(written(useShards.getState().discovered))).toBe(false)
     const at = await card(c)
     ;(button(at, 'OPEN')!.props.onClick as () => void)()
     await settled()
@@ -124,14 +127,14 @@ describe('OPEN on somebody’s melody chest', () => {
     // Nothing to hear, and nothing lit: only how many.
     expect(button(bar, 'HEAR IT')).toBeUndefined()
     expect(marks(bar)).toBe('0 of 4 notes')
-    expect(says(JSON.stringify(useMelody.getState().at))).toBe(false)
+    expect(says(written(useMelody.getState().at))).toBe(false)
     await press(bar, TUNE)
     await until(() => openedByHand(me(), c.id, c.lock))
     await until(() => !!keptMelody(me(), c.lock))
     const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i)!)!).join('\n')
     expect(stored).toContain(c.lock)
     expect(says(stored)).toBe(false)
-    expect(says(JSON.stringify(useShards.getState().discovered))).toBe(false)
+    expect(says(written(useShards.getState().discovered))).toBe(false)
     sentNothing()
   }, 20_000)
 

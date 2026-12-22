@@ -22,11 +22,15 @@
   pointer-events: auto;
   /* One width for every blueprint, so the next one waiting never moves its right edge. Where that would lie on the
      compass, it stands clear of it (hud/cardPlace.ts, which has these sizes too). */
+  flex: none;
   width: 240px;
 }
 /* Its line, the stack's last (App.tsx): under the fold arrow and the lines above with the gap they keep (.shardoffer-line). */
 .bpunlock-line {
   display: flex;
+  /* No width of its own: the tutorial's box pushes the stack down when the stack reaches under it (hud/DemoCoach.tsx
+     useCoachOffsets), and a card would make it reach. The card steps clear of that box by itself. */
+  width: 0;
   margin-top: 7px;
   pointer-events: none;
 }

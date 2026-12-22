@@ -134,6 +134,8 @@ for (const size of SIZES) {
         const now = await page.evaluate(boxes), c = await page.evaluate(() => { const r = document.querySelector('.bp-unlock')?.getBoundingClientRect(); return r ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null })
         await page.screenshot({ path: `${OUT}/${size}-${mode}-${step}.png`, timeout: 60_000 }).catch(() => console.log(`     ${size}: no picture, too slow here`))
         const wrong = c ? Object.entries(now).filter(([, o]) => c[0] < o[2] - 1 && c[2] > o[0] + 1 && c[1] < o[3] - 1 && c[3] > o[1] + 1).map(([k, o]) => `on ${k} ${o}`) : []
+        const move = Object.entries(now).find(([k]) => k.includes('walkstick-home'))?.[1]
+        if (move) for (const [k, o] of Object.entries(now)) if (k.includes('statchip') && o[0] < move[2] && o[2] > move[0] && o[1] < move[3] && o[3] > move[1]) wrong.push(`${k} pushed onto MOVE`)
         if (wrong.length) bad++
         console.log(`${wrong.length ? 'BAD ' : 'ok  '} ${size} ${mode}-${step}: ${c ?? 'waits, no room'} ${wrong.join('; ')}`)
       }

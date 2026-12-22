@@ -112,6 +112,13 @@ describe.skipIf(!HAVE_CHROMIUM)('the card as drawn', () => {
     }, 60_000)
   }
 
+  it('makes the stack no wider, so the tutorial opening pushes no chip down for it', async () => {
+    const page = await open(844, 390, `<div style="width:44px;height:44px"></div><div class="bpunlock-line">${card(0, 80)}</div>`)
+    const w = await page.evaluate(() => document.querySelector('.instruments')!.getBoundingClientRect().width)
+    await page.close()
+    expect(w).toBe(44)
+  }, 60_000)
+
   it("counts MOVE's place while a thumb hides it, and nothing of its own or hidden", async () => {
     const page = await open(844, 390, `<div class="bpunlock-line">${card(0, 80)}</div>`)
     const n = await page.evaluate(([fn, sel]) => {

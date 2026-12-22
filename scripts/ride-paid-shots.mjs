@@ -72,6 +72,13 @@ try {
     await page.addInitScript(() => { window.addEventListener('pointermove', (e) => { if (e.isTrusted && document.pointerLockElement) e.stopImmediatePropagation() }, true) })
     const press = async (loc) => {
       if (opts.hasTouch) return loc.tap()
+      // GO's mouse looks around until Esc frees it, as for every button of the HUD.
+      if (await page.evaluate(() => document.pointerLockElement !== null) && !await at()) {
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(400)
+        const held = await page.evaluate(() => document.pointerLockElement !== null)
+        console.log(`     [${name}] Esc: the mouse is ${held ? 'still captured' : 'free'}`)
+      }
       const b = await loc.boundingBox()
       return pressAt([Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)], (await loc.innerText()) || 'button')
     }
@@ -145,7 +152,7 @@ try {
     // What HOSAKA's side of it goes through here, and why: the network is refused, so nothing answers.
     await page.evaluate(async () => {
       const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-      cs.subscribe((s, was) => { if (s.cloud.status !== was.cloud.status) console.log(`TRACE cloud ${was.cloud.status} -> ${s.cloud.status} ${s.cloud.message ?? s.cloud.rideError ?? ''} ${new Error().stack.split('\n').slice(2, 9).map((l) => l.trim().replace(/\(?http.*?\/src\//, '').replace(/\?t=\d+/, '')).join(' < ')}`) })
+      cs.subscribe((s, was) => { if (s.cloud.status !== was.cloud.status) console.log(`TRACE cloud ${was.cloud.status} -> ${s.cloud.status} ${s.cloud.message ?? s.cloud.rideError ?? ''} ${new Error().stack.split('\n').slice(5, 9).map((l) => l.trim().replace(/\(?http.*?\/src\//, '').replace(/\?t=\d+/, '')).join(' < ')}`) })
     })
     page.on('console', (m) => { if (m.text().startsWith('TRACE')) console.log(`     [${name}] ${m.text()}`) })
     const dialog = page.locator('.modal[aria-label="You have a paid ride from here."]')

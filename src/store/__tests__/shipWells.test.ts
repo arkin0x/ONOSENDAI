@@ -6,6 +6,8 @@
  * - the switch off, or no well near: every frame of a flight is exactly what it is without wells;
  * - on, a pass bends toward the well, tops the ship's own speed and eases back, and nothing jumps;
  * - never inside a core, never through a block, and a block that stops the ship stops the wells' part too;
+ * - a round solid with a well at its middle, 60, 120 and 200 across: flown past, touched and landed on, never through
+ *   it, never stuck to it;
  * - what a well lends costs no fuel; a ship nobody touches for 10 minutes stops, a held afterburner is a touch.
  */
 import { Quaternion, Vector3 } from 'three'
@@ -59,7 +61,7 @@ import { len } from '../../lib/fluidWalk'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { walkKeysReleased } from '../../hooks/useKeyboard'
 import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
-import { SKIFF } from '../../lib/ships/shipDef'
+import { SAILFIN, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
 import { enterShip, exitShip, holdBurn, setThrottle, tickShip, useShip } from '../useShip'
@@ -115,9 +117,9 @@ let start: Position
 let closeInput = false
 addWalkInputCloser(() => closeInput)
 
-/** TERRAIN open with the Skiff granted, in slot 1 (index 0), a block in slot 2. */
-function terrain(): void {
-  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, SKIFF, 'granted')
+/** TERRAIN open with the ship granted, in slot 1 (index 0), a block in slot 2. */
+function terrain(kind: ShipKind): void {
+  const inv = withShip({ ...emptyInventory(), counts: { 5: 4 }, hotbar: [0, 5, 0, 0, 0, 0, 0, 0, 0] }, kind, 'granted')
   useTerrain.setState({ active: true, sheet: false, inventory: { ...inv, slot: 0 } })
 }
 
@@ -128,13 +130,13 @@ function walk(gravity = false): void {
   frame(16)
 }
 
-/** In WALK, in TERRAIN, seated in the Skiff. */
-async function seated(gravity = false): Promise<void> {
-  terrain()
+/** In WALK, in TERRAIN, seated in the ship. */
+async function seated(gravity = false, kind: ShipKind = SKIFF): Promise<void> {
+  terrain(kind)
   if (gravity) floor(start)
   walk(gravity)
   await wallsBuilt()
-  expect(enterShip(SKIFF)).toBe(true)
+  expect(enterShip(kind)).toBe(true)
 }
 
 beforeEach(async () => {
@@ -220,10 +222,10 @@ function fly(ms: number, well: V3, each = 16): Pass {
   out.turned = (Math.acos(Math.max(-1, Math.min(1, f.x * FACING.x + f.y * FACING.y + f.z * FACING.z))) * 180) / Math.PI
   return out
 }
-async function cruising(step = 1): Promise<void> {
-  await seated()
+async function cruising(step = 1, kind: ShipKind = SKIFF, steer?: () => void): Promise<void> {
+  await seated(false, kind)
   setThrottle(step)
-  for (let t = 0; t < 1500; t += 16) flown()
+  for (let t = 0; t < 1500; t += 16) { steer?.(); flown() }
 }
 
 afterEach(() => { setShipWellsForTest(false); wellField.set([], clock, true); wellField.set([], clock + 60_000, true) })
@@ -365,4 +367,162 @@ describe('left alone', () => {
     clock += 700_000; tickShip(clock)
     expect(useShip.getState().step).toBe(1)
   })
+})
+
+// ---------------------------------------------------------------------------
+// A round solid with a well at its middle: a small moon.
+
+/** A plain ball of radius `r` gibsons, cut from an icosahedron `cuts` times, stopping whoever meets it as a published one does. */
+function ball(r: number, cuts: number): ShardModel {
+  const t = (1 + Math.sqrt(5)) / 2
+  const on = (p: V3): V3 => { const n = Math.hypot(...p); return [p[0] / n, p[1] / n, p[2] / n] }
+  const vs = ([[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]] as V3[]).map(on)
+  let fs: V3[] = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
+  for (let c = 0; c < cuts; c++) {
+    const mids = new Map<string, number>()
+    const mid = (a: number, b: number): number => {
+      const k = a < b ? `${a},${b}` : `${b},${a}`
+      let i = mids.get(k)
+      if (i === undefined) { i = vs.push(on([vs[a][0] + vs[b][0], vs[a][1] + vs[b][1], vs[a][2] + vs[b][2]])) - 1; mids.set(k, i) }
+      return i
+    }
+    fs = fs.flatMap(([a, b, d]) => { const x = mid(a, b), y = mid(b, d), z = mid(d, a); return [[a, x, z], [b, y, x], [d, z, y], [x, y, z]] as V3[] })
+  }
+  return withConstrain({ ...newShard('Ball'), mode: 'solid', vertices: vs.map((v) => ({ p: [v[0] * r, v[1] * r, v[2] * r] as V3, c: [1, 1, 1] as V3 })), faces: fs }, 'opaque')
+}
+const upright = (): void => { const f = walkFacing.forward; const n = Math.hypot(f.x, f.z) || 1; walkFacing.right = { x: -f.z / n, y: 0, z: f.x / n } }
+/** The nose turned toward `way`, `deg` degrees a second at most. */
+function turnTo(way: V3, deg: number, ms = 16): void {
+  const f = walkFacing.forward, n = Math.hypot(...way)
+  const a = vecQ.set(f.x, f.y, f.z).normalize().clone(), b = new Vector3(way[0] / n, way[1] / n, way[2] / n)
+  const angle = a.angleTo(b)
+  if (angle < 1e-6) return
+  const axis = a.clone().cross(b)
+  if (axis.lengthSq() < 1e-9) axis.set(0, 1, 0)
+  a.applyQuaternion(turnQ.setFromAxisAngle(axis.normalize(), Math.min(angle, (deg * Math.PI * ms) / 180_000)))
+  walkFacing.forward = { x: a.x, y: a.y, z: a.z }
+  upright()
+}
+
+describe('a round solid with a well at its middle', () => {
+  for (const kind of [SAILFIN, SKIFF]) for (const [across, cores, cuts] of [[60, 4, 3], [120, 8, 2], [120, 16, 4], [200, 8, 4]] as const) {
+    const R = across / 2
+    const name = `${kind.id}, ${across} across, ${20 * 4 ** cuts} faces`
+    /** How far a flat face lies under the round at most, and a little. */
+    const SAG = (cuts === 2 ? 0.05 : 0.02) * R + 0.5
+    const setUp = async (aim: number, step: number, steer?: () => void): Promise<V3> => {
+      setShipWellsForTest(true)
+      const C: V3 = [aim, 0, -(R + 70)]
+      const plane = useCyberspace.getState().plane as WorldItem['plane']
+      const shard = ball(R, cuts)
+      const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: { x: start.x + BigInt(aim), y: start.y, z: start.z + BigInt(C[2]) }, plane, height: 84, mine: true, shard }]
+      useShards.setState({ worldItems: () => items })
+      wells({ at: C, cores, strength: 2 })
+      await cruising(step, kind, steer)
+      return C
+    }
+
+    it(`${name}: flown past at the top step with a light hand on the course, never touched, never slowed, and lent speed`, async () => {
+      const hand = (): void => turnTo([0, 0, -1], 25)
+      const C = await setUp(R + 14, 3, hand)
+      let near = Infinity, low = Infinity, top = 0
+      for (let t = 0; t < 7000; t += 16) {
+        hand()
+        flown()
+        near = Math.min(near, dist(at(), C)); low = Math.min(low, speed()); top = Math.max(top, speed())
+      }
+      expect(near).toBeGreaterThan(R + 5)
+      expect(low).toBeGreaterThan(kind.steps[3] - 1)
+      expect(top).toBeGreaterThan(kind.steps[3] + 5)
+      expect(at()[2]).toBeLessThan(C[2] - R)
+    }, 120_000)
+
+    // How wide a pass the well draws down onto the ball is the wells' feel, and not held here: only that it stops you.
+    it(`${name}: flown past with nobody steering, it may draw you down onto it, never through`, async () => {
+      for (const miss of [14, 44]) {
+        const C = await setUp(R + miss, 3)
+        expect(fly(7000, C).near).toBeGreaterThan(R - SAG)
+        wellField.set([], clock, true)
+        wellField.set([], clock + 60_000, true)
+        exitShip()
+        useWalk.getState().exit()
+        clearWalls()
+        resetFluid()
+        resetWalkClock()
+        await useCyberspace.getState().respawn()
+        useCyberspace.getState().cancel()
+        start = { ...useCyberspace.getState().position }
+        face(0)
+      }
+    }, 120_000)
+
+    it(`${name}: brushed at the top step, it never goes through, and turned away it leaves`, async () => {
+      const C = await setUp(R - 4, 3)
+      let near = Infinity
+      for (let t = 0; t < 6000; t += 16) { flown(); near = Math.min(near, dist(at(), C)) }
+      expect(near).toBeGreaterThan(R - SAG)
+      expect(near).toBeLessThan(R + 6)
+      const from = at()
+      for (let t = 0; t < 12_000 && dist(at(), C) < R + 40; t += 16) {
+        const p = at()
+        turnTo([p[0] - C[0], p[1] - C[1], p[2] - C[2]], 120)
+        flown(); near = Math.min(near, dist(at(), C))
+      }
+      expect(near).toBeGreaterThan(R - SAG)
+      expect(dist(at(), C), `from ${dist(from, C)}`).toBeGreaterThanOrEqual(R + 40)
+    }, 120_000)
+
+    it(`${name}: into it on the afterburner at 10 frames a second, never through`, async () => {
+      const C = await setUp(Math.round(R * 0.4), 3)
+      holdBurn(true)
+      const p = fly(6000, C, 100)
+      expect(p.near).toBeGreaterThan(R - SAG)
+      holdBurn(false)
+      setThrottle(0)
+      fly(1500, C, 100)
+      // Out with gravity off, as somebody who came in over nothing has it: you stay where you got out.
+      exitShip()
+      const out = at()
+      for (let t = 0; t < 2000; t += 16) frame()
+      expect(dist(at(), out)).toBeLessThan(1.5)
+      expect(dist(at(), C)).toBeGreaterThan(R - SAG)
+    }, 120_000)
+
+    it(`${name}: landed on nose first, you get out onto it, stand, and fly off again`, async () => {
+      const C = await setUp(0, 1)
+      let near = Infinity
+      for (let t = 0; t < 12_000; t += 16) {
+        // Held at it by hand.
+        const p = at()
+        turnTo([C[0] - p[0], C[1] - p[1], C[2] - p[2]], 120)
+        flown(); near = Math.min(near, dist(at(), C))
+      }
+      expect(near).toBeGreaterThan(R - SAG)
+      expect(near).toBeLessThan(R + 3)
+      setThrottle(0)
+      for (let t = 0; t < 1500; t += 16) flown()
+      expect(speed()).toBeLessThan(0.01)
+      expect(lentNow()).toBeLessThan(0.01)
+      const sat = at()
+      for (let t = 0; t < 2000; t += 16) flown()
+      expect(dist(at(), sat)).toBeLessThan(0.05)
+      // Out, with gravity: the well holds you on the ball.
+      useWalk.getState().setGravity(true)
+      exitShip()
+      for (let t = 0; t < 5000; t += 16) { frame(); near = Math.min(near, dist(at(), C)) }
+      expect(near).toBeGreaterThan(R - SAG)
+      expect(dist(at(), C)).toBeLessThan(R + 3)
+      expect(speed()).toBeLessThan(0.05)
+      // Back in, turned away, and off.
+      expect(enterShip(kind)).toBe(true)
+      setThrottle(1)
+      for (let t = 0; t < 14_000 && dist(at(), C) < R + 40; t += 16) {
+        const p = at()
+        turnTo([p[0] - C[0], p[1] - C[1], p[2] - C[2]], 120)
+        flown(); near = Math.min(near, dist(at(), C))
+      }
+      expect(near).toBeGreaterThan(R - SAG)
+      expect(dist(at(), C)).toBeGreaterThanOrEqual(R + 40)
+    }, 180_000)
+  }
 })

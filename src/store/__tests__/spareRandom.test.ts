@@ -27,7 +27,7 @@ vi.hoisted(() => {
 })
 /** The relays: what they hold, what they were handed, and whether they answer. */
 const world = vi.hoisted(() => ({
-  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: () => 0, bad: [] as string[], ops: [] as string[],
+  held: new Map<string, unknown>(), handed: new Set<string>(), up: true, looks: 0, asked: 0, pk: '', rnd: (): number => 0, bad: [] as string[], ops: [] as string[],
   take(e: unknown): Promise<{ ok: true } | { ok: false; reason: string }> {
     const id = (e as { id: string }).id
     world.ops.push(`>${id.slice(0, 4)}${world.up ? '' : '?'}`)
@@ -202,11 +202,12 @@ it('every move goes only from state to state as it may, none is lost, and only a
 
     vi.resetModules()
     const db = await import('../../lib/eventDb/connection')
-    const { readChain } = await import('../../lib/eventDb/chainRows')
+    const { readChain, partedBranches } = await import('../../lib/eventDb/chainRows')
     const { moveStates } = await import('../../lib/spareKey')
     const last = new Map<string, { seen: Seen; looks: number; chose: number }>()
     const look = async (): Promise<Set<string>> => {
       const r = await db.withEventDb((d) => readChain(d, me.pk))
+      const put = new Set(((await db.withEventDb((d) => partedBranches(d, me.pk))) ?? []).flatMap((b) => b.events.map((e) => e.id)))
       db.closeEventDb()
       const rows = new Set(r!.events.map((e) => e.id))
       const acked = new Set(r!.published)
@@ -221,8 +222,11 @@ it('every move goes only from state to state as it may, none is lost, and only a
         if (!was) continue
         const step = `${was.seen} to ${seen}`
         count.steps.set(step, (count.steps.get(step) ?? 0) + 1)
-        // A chain a respawn ended need not be kept here.
-        const over = mode === 'respawn' && seen === 'gone'
+        // A chain a respawn ended need not be kept here. But a mark goes only once a relay has the move.
+        const now = r!.events[0]?.id
+        const ended = id !== now && !all.get(id)!.tags.some((g) => g[1] === now)
+        // And of a real fork the side a relay has is kept with the branches put by, with no mark on it.
+        const over = seen === 'gone' && ((mode === 'respawn' && (was.seen === 'aside' ? world.held.has(id) : ended)) || (was.seen === 'confirmed' && put.has(id)))
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
         if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)

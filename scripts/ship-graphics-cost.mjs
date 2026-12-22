@@ -388,7 +388,7 @@ try {
     await facing(); await page.waitForTimeout(where === 'ground' ? 20000 : 2000)
     if (where === 'ground') { await far(page, 0); await settle(page); await scene(page, `${where}-walk-far0`); await far(page, 8) }
     await settle(page)
-    await scene(page, `${where}-walk`)
+    if (!process.env.PARKED) await scene(page, `${where}-walk`)
     const s = await seat(page)
     console.log(`SEAT ${JSON.stringify(s)}`)
     if (!/skiff/i.test(s.seated)) { bad++; console.log('PROBLEM not in the Skiff') }
@@ -399,6 +399,12 @@ try {
       await ship(page, 'setThrottle', 2); if (burn) await ship(page, 'holdBurn', true)
       await scene(page, `${where}-${name}`)
       if (burn) await ship(page, 'holdBurn', false)
+    }
+    if (process.env.PARKED) {
+      // Seen from behind, parked: nothing has moved it, so two runs stand at one place.
+      await view(page); await facing(); await page.waitForTimeout(4000)
+      await scene(page, `${where}-behind-parked`)
+      await ctx.close(); continue
     }
     await fly('seat-cruise', false)
     await ship(page, 'allStop'); await page.waitForTimeout(1500); await view(page)

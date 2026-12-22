@@ -126,6 +126,10 @@ export const HOLD_MS = 12_000
 export const NEAR = 512
 /** Somebody heard within this long is there. With nobody, nothing is sent. */
 export const HEARD_MS = 45_000
+/** No frame for this long is time nothing is known about: what was done in it is not told. */
+export const FRAME_LOST_MS = 1_000
+/** Lost frames kept you from saying anything for this long, with somebody there: who is here is asked again. Longer than STILL_MS, less than HEARD_MS less STILL_MS. */
+export const QUIET_MS = 20_000
 /** The gap between messages with up to so many live people near. */
 export const CROWD_GAPS: ReadonlyArray<readonly [people: number, gapMs: number]> = [[10, 1_000], [20, 2_000], [Infinity, 5_000]]
 /** An answer to "who is here?" waits this long at least and at most, so a full room does not answer at once; and one answer serves everybody who asks for this long. */

@@ -22,7 +22,7 @@
 import type { Position } from '../space'
 import { ABOARD, IN_AIR, ON_FOOT, roomBase, samePosition, toRoom, writeLive, type HeldPoint, type LiveMessage, type LookPoint, type PathPoint, type ShipState } from './message'
 import { degreesBetween } from './turn'
-import { CORNER_DEG, EARLY_BURST, EARLY_PER_S, GAP_MS, GAP_STEP_MS, LOOK_TOLERANCES, MAX_ITEMS, MAX_LOOKS, MAX_POINTS, NEXT_MIN_MS, PATH_TOLERANCES, PER_GIBSON, REST_AFTER_MS, ROOM_GIBSONS, SPAN_MAX_MS, STILL_MS, UP_CHANGE_DEG } from './tuning'
+import { CORNER_DEG, EARLY_BURST, EARLY_PER_S, FRAME_LOST_MS, GAP_MS, GAP_STEP_MS, LOOK_TOLERANCES, MAX_ITEMS, MAX_LOOKS, MAX_POINTS, NEXT_MIN_MS, PATH_TOLERANCES, PER_GIBSON, REST_AFTER_MS, ROOM_GIBSONS, SPAN_MAX_MS, STILL_MS, UP_CHANGE_DEG } from './tuning'
 
 /** One moment of the body. */
 export interface LiveFrame {
@@ -55,8 +55,6 @@ export interface LiveOut {
   text: string
 }
 
-/** No frame for this long is time nothing is known about, ms. */
-const FRAME_LOST_MS = 1_000
 const LOOSEST = PATH_TOLERANCES[PATH_TOLERANCES.length - 1]
 
 interface Sample { t: number; x: number; y: number; z: number; mode: number; lx: number; ly: number; lz: number; item: string }

@@ -168,7 +168,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
   // A known build is never also a game recipe built wrong (smashPreview.ts).
-  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural)
+  const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural, knownNow())
   // Bare-handed, an isolated build too long for the bare reach: said after (nearMiss.ts tooBigBare).
   const tooBig = !miss && !compiles(g.arrangement) && !g.naturalOnly && tooBigBare(read, target, bare, g)
   // What goes is the smash set (a construction whole, else the reach's box round the hit), spent whether or not it

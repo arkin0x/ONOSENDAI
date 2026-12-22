@@ -28,6 +28,9 @@ permissions:
 
 jobs:
   shots:
+    # A script that fails is normal while somebody works on it, and a red run is an email to the owner. So the run is
+    # green, the job in it is red, and result.txt beside the pictures has the script's exit code.
+    continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

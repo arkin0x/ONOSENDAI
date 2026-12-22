@@ -117,7 +117,7 @@ export function smashPreview(read: (x: number, y: number, z: number) => number, 
   // A known build is what it is: never also called a game recipe built wrong (review of #984).
   const name = knownName(g.arrangement, known)
   // Built wrong: touching or in the wrong hand only breaks; turned may compile, as another shape (nearMiss.ts).
-  const miss = name ? null : nearMiss(read, hit, natural)
+  const miss = name ? null : nearMiss(read, hit, natural, known)
   const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, hit, bare, g)
   const p = { hit: [hit[0], hit[1], hit[2]] as Cell, bare, cells: g.smash, state: (compiled ? 'compiles' : 'breaks') as PreviewState, known: name, miss, tooBig, keys, label: '' }
   p.label = previewLabel(p)

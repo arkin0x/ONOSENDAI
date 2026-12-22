@@ -1,0 +1,291 @@
+/**
+ * chestTagsKept.test.ts: a chest or door signed again keeps every tag this
+ * client does not write itself. A tag a newer client wrote (a melody lock's
+ * salt first of all, without which nobody can open that lock again) must
+ * survive an EDIT, a MOVE, a REMOVE FROM CHEST, a SEAL into a room, a room's
+ * rotation, a CONVERT TO DOOR and a HIDE AGAIN made by this one.
+ *
+ * A melody tag belongs to its lock: it stays under the same lock and goes with
+ * an old one. Its lock is made with its region's key, so a move out of its
+ * region or height is refused. Relays are mocked; no network.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+vi.mock('../../lib/relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  queryAny: vi.fn(async () => []),
+  queryEach: vi.fn(async () => [{ url: 'wss://relay.test', outcome: 'answered', events: [] }]),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+import { newShard, type ShardModel } from 'sno-core/shards'
+import { forgeKey, openWithSecret, readContents } from '../../lib/chests'
+import { CHEST_KIND, bagEntries, chestInnerTemplate, chestItemOf, keptChestTags, type ChestItem, type KeyItem } from '../../lib/hidden'
+import { doorSecretWithKey } from '../../lib/doors'
+import { hexToBytes, type NostrEvent } from '../../lib/events'
+import { publishMany } from '../../lib/relay'
+import type { Position } from '../../lib/space'
+import { doorSecret, keepDoorSecret, resetDoorSecrets } from '../doorSecrets'
+import { useBuilder } from '../useBuilder'
+import { useCyberspace } from '../useCyberspace'
+import { useInventory } from '../useInventory'
+import { useWorkshop } from '../useWorkshop'
+import { resetOpenedChests } from '../useOpenedChests'
+import { useStash } from '../../hud/stash'
+import { MELODY_STAYS, melodyStaysNamed, storedMine, useShards, type LookChoice, type MyDeployment } from '../useShards'
+
+const S = () => useShards.getState()
+const C = () => useCyberspace.getState()
+const me = (): string => C().identity.pubkey
+const CURSOR: Position = { x: (1n << 70n) + 0x1d3c5a7f0n, y: (1n << 60n) + 0x2b0n, z: (1n << 72n) + 0x7e0n }
+const HEIGHT = 4
+
+const MELODY = ['melody', '1', '4', '5a'.repeat(16)]
+const LATER = ['x-later', 'one', 'two']
+const LATER_AGAIN = ['x-later', 'three']
+
+let lock: KeyItem
+const row = (id: string): MyDeployment => S().mine.find((d) => d.eventId === id)!
+const chests = (): MyDeployment[] => S().mine.filter((d) => d.type === 'chest')
+const named = (name: string): MyDeployment => chests().find((d) => d.chest?.name === name)!
+const goTo = (p: Position): void => { useCyberspace.setState({ cursor: p, position: p, anchor: p }) }
+const extras = (d: MyDeployment): string[][] => d.inner.tags.filter((t) => t[0] === 'melody' || t[0] === 'x-later')
+
+/** The row as a newer client would have signed it: the same chest, with tags this one does not write. */
+async function withTags(d: MyDeployment, tags: string[][]): Promise<MyDeployment> {
+  const inner = await C().signEvent({ kind: CHEST_KIND, created_at: d.inner.created_at, content: d.inner.content, tags: [...d.inner.tags.filter((t) => t[0] !== '-'), ...tags, ['-']] })
+  const secret = doorSecret(me(), d.eventId)
+  if (secret) keepDoorSecret(me(), inner.id, secret)
+  // The chest as this client reads it back, which knows nothing of the new tags.
+  const next: MyDeployment = { ...d, eventId: inner.id, inner, chest: chestItemOf(inner)! }
+  useShards.setState({ mine: S().mine.map((m) => (m.eventId === d.eventId ? next : m.room?.doorId === d.eventId ? { ...m, room: { doorId: inner.id } } : m)) })
+  return next
+}
+
+async function seal(name: string, door: boolean, key = lock, height = HEIGHT, look?: LookChoice): Promise<MyDeployment> {
+  if (door) S().startPlaceDoor()
+  else S().startPlaceChest()
+  S().setDeployHeight(height)
+  if (look) S().setDeployLook(look)
+  S().placeChest()
+  await S().sealPlacedChest({ name, lock: { pubkey: key.itemPubkey, label: key.name }, requires: 'a tune', contents: door ? [] : [{ kind: 'message', text: 'inside' }, { kind: 'message', text: 'beside' }] })
+  expect(S().deployError).toBeNull()
+  S().cancelDeploy()
+  return named(name)
+}
+const chest = async (tags = [LATER, MELODY, LATER_AGAIN], height = HEIGHT, look?: LookChoice): Promise<MyDeployment> => withTags(await seal('Chest', false, lock, height, look), tags)
+const door = async (name: string, key = lock, tags = [LATER, MELODY]): Promise<MyDeployment> => withTags(await seal(name, true, key), tags)
+const move = async (d: MyDeployment, to: Position, height = HEIGHT): Promise<void> => {
+  goTo(to)
+  S().startMoveChest(d.eventId)
+  S().setDeployHeight(height)
+  await S().deploy()
+}
+const lockTo = (k: KeyItem) => ({ pubkey: k.itemPubkey, label: k.name })
+const sealedContents = async (id: string) => ((await S().chestEntries(id)) as never[]).map((entry) => ({ kind: 'sealed' as const, entry, label: 'x', type: 'message' as const }))
+
+beforeEach(() => {
+  lock = forgeKey('Silver Key')
+  localStorage.clear()
+  resetDoorSecrets()
+  resetOpenedChests()
+  useShards.setState({ mine: [], deleted: {}, deletedBags: {}, discovered: {}, pending: null, chestBack: null, deployHeight: 0, deployUnit: 0, deployTurn: [0, 0, 0], deployStatus: 'idle', deployError: null, selectedSecret: null, deployLeaveOut: [], deployRoomSnap: null, deployInto: null, placedLast: null })
+  useBuilder.getState().exit()
+  useStash.getState().close()
+  useInventory.setState({ owner: me(), items: {}, storage: 'memory' })
+  useCyberspace.setState({ live: false, position: CURSOR, anchor: CURSOR, cursor: CURSOR, spectate: null, exploreIndex: null, transit: null })
+  vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here */ })
+})
+
+describe('what a chest signed again keeps', () => {
+  const item: ChestItem = { name: 'New', lockPubkey: 'a'.repeat(64), senderPubkey: 'b'.repeat(64), requires: 'r', payload: 'p' }
+  const before = { tags: [['C', 'old'], ['title', 'Old'], ['name', 'Old'], ['lock', 'a'.repeat(64), 'c'.repeat(64)], ['requires', 'old'], ['look', 'old'], ['door', '4'], LATER, MELODY, LATER_AGAIN, ['-']] }
+
+  it('every tag it does not write itself, in order, and none of its own twice', () => {
+    expect(keptChestTags(before, item.lockPubkey)).toEqual([LATER, MELODY, LATER_AGAIN])
+    const tags = chestInnerTemplate(item, CURSOR, 0, 1, before).tags
+    expect(tags.map((t) => t[0])).toEqual(['C', 'title', 'lock', 'requires', 'x-later', 'melody', 'x-later', '-'])
+    expect(tags.find((t) => t[0] === 'title')).toEqual(['title', 'New'])
+  })
+
+  it('a melody only under the lock it was made for', () => {
+    expect(keptChestTags(before, 'd'.repeat(64))).toEqual([LATER, LATER_AGAIN])
+  })
+
+  it('a chest that is new writes only its own', () => {
+    expect(chestInnerTemplate(item, CURSOR, 0, 1).tags.map((t) => t[0])).toEqual(['C', 'title', 'lock', 'requires', '-'])
+  })
+})
+
+describe('a chest', () => {
+  it('EDIT and ADD under the same lock keep them all, and the lock opens it', async () => {
+    const d = await chest()
+    expect(await S().resealChest(d.eventId, { name: 'Renamed', requires: 'a riddle', lock: lockTo(lock), contents: [...(await sealedContents(d.eventId)), { kind: 'message', text: 'more' }] })).toBeNull()
+    const now = named('Renamed')
+    expect(now.eventId).not.toBe(d.eventId)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+    expect(readContents(openWithSecret(chestItemOf(now.inner)!, lock.secretHex)).map((e) => e.body.text)).toEqual(['inside', 'beside', 'more'])
+  })
+
+  it('EDIT to another lock lets the melody go and keeps the rest', async () => {
+    const d = await chest()
+    expect(await S().resealChest(d.eventId, { name: 'Chest', requires: '', lock: lockTo(forgeKey('Gold Key')), contents: await sealedContents(d.eventId) })).toBeNull()
+    expect(extras(named('Chest'))).toEqual([LATER, LATER_AGAIN])
+  })
+
+  it('REMOVE FROM CHEST keeps them', async () => {
+    const d = await chest()
+    const key = { id: lock.itemPubkey, itemPubkey: lock.itemPubkey, secretHex: lock.secretHex }
+    // Its lock's key is on this device, as a key you placed and never picked up.
+    S().startDeployKey(lock)
+    S().setDeployHeight(5)
+    await S().deploy()
+    S().cancelDeploy()
+    const inside = readContents(openWithSecret(d.chest!, key.secretHex), me())
+    useShards.setState({ discovered: { [inside[0].id]: { eventId: inside[0].id, author: me(), chestId: d.eventId, type: 'message', text: 'inside', lookupId: d.lookupId, bagId: d.bagId, keyHex: d.keyHex, at: CURSOR, plane: 0, height: HEIGHT, createdAt: 1, inner: inside[0].event } as never } })
+    expect(await S().removeFromChest(inside[0].id)).toBeNull()
+    const now = named('Chest')
+    expect(now.eventId).not.toBe(d.eventId)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+    expect(readContents(openWithSecret(chestItemOf(now.inner)!, lock.secretHex)).map((e) => e.body.text)).toEqual(['beside'])
+  })
+
+  it('MOVE inside its region keeps them', async () => {
+    const d = await chest()
+    await move(d, { ...CURSOR, x: CURSOR.x + 3n })
+    expect(S().deployError).toBeNull()
+    const now = named('Chest')
+    expect(now.at).not.toEqual(d.at)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+  })
+
+  it('MOVE to another region or height is refused with a melody, and nothing changes', async () => {
+    const d = await chest()
+    await move(d, { ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    expect(S().deployError).toBe(MELODY_STAYS)
+    S().cancelDeploy()
+    await move(d, CURSOR, HEIGHT + 2)
+    expect(S().deployError).toBe(MELODY_STAYS)
+    expect(chests()).toEqual([d])
+  })
+
+  it('MOVE anywhere keeps the rest of a chest that has no melody', async () => {
+    const d = await chest([LATER, LATER_AGAIN])
+    await move(d, { ...CURSOR, x: CURSOR.x + (1n << 20n) }, HEIGHT + 2)
+    expect(S().deployError).toBeNull()
+    expect(named('Chest').lookupId).not.toBe(d.lookupId)
+    expect(extras(named('Chest'))).toEqual([LATER, LATER_AGAIN])
+  })
+
+  it('SEAL into a room of its own height keeps them, its model sealed again under the room key', async () => {
+    const vertices = Array.from({ length: 1400 }, (_, i) => ({ p: [i % 8, (i >> 3) % 8, (i >> 6) % 8] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] }))
+    const big: ShardModel = { ...newShard('Monument'), unit: 4, vertices, faces: [[0, 1, 2]] }
+    useWorkshop.setState({ shards: [big] })
+    const c = await chest(undefined, HEIGHT, { from: 'mine', shardId: big.id })
+    const d = await seal('Door', true, forgeKey('Gold Key'))
+    expect(await S().sealIntoRoom(d.eventId, [c.eventId])).toBeNull()
+    const now = named('Chest')
+    expect(now.room).toEqual({ doorId: d.eventId })
+    // Signed again, for its model: the case that rebuilds its tags.
+    expect(now.eventId).not.toBe(c.eventId)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+  })
+
+  it('SEAL into a room of another height is refused with a melody, and nothing beside it moves', async () => {
+    const c = await chest(undefined, HEIGHT + 1)
+    const plain = await seal('Plain', false)
+    const d = await seal('Door', true, forgeKey('Gold Key'))
+    const why = await S().sealIntoRoom(d.eventId, [plain.eventId, c.eventId])
+    // Which one it is, by name, and only that one.
+    expect(why).toBe(melodyStaysNamed([c]))
+    expect(why).toMatch(/^"Chest" opens to a melody/)
+    expect(row(c.eventId).room).toBeUndefined()
+    expect(row(plain.eventId).room).toBeUndefined()
+  })
+
+  it('CONVERT TO DOOR keeps them: the same lock, the same place', async () => {
+    const d = await chest()
+    expect(await S().convertToDoor(d.eventId)).toBeNull()
+    const now = named('Chest')
+    expect(now.chest?.door).toBe(HEIGHT)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+    expect(doorSecretWithKey(chestItemOf(now.inner)!, lock.secretHex)).toBe(doorSecret(me(), now.eventId))
+  })
+
+  it('HIDE AGAIN keeps them', async () => {
+    const d = await chest()
+    useShards.setState({ mine: S().mine.map((m) => ({ ...m, goneFrom: 1 })) })
+    expect(await S().hideAgain(d.eventId)).toBeNull()
+    const now = named('Chest')
+    expect(now.eventId).not.toBe(d.eventId)
+    expect(extras(now)).toEqual([LATER, MELODY, LATER_AGAIN])
+  })
+
+  it('something else placed in its bag, or a BROADCAST, leaves it as it was, on the relays too', async () => {
+    const d = await chest()
+    useCyberspace.setState({ live: true })
+    vi.mocked(publishMany).mockClear()
+    S().startDeployMessage('neighbour')
+    S().setDeployHeight(HEIGHT)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const bag = vi.mocked(publishMany).mock.calls.map((c) => c[1] as unknown as NostrEvent).filter((e) => e.tags.some((t) => t[0] === 'd' && t[1] === d.lookupId)).at(-1)!
+    const held = await bagEntries(bag, hexToBytes(d.keyHex))
+    expect(held.some((e) => !Array.isArray(e) && e.id === d.eventId && JSON.stringify(e.tags) === JSON.stringify(d.inner.tags))).toBe(true)
+  })
+
+  it('a reload has them still, so the next EDIT does too', async () => {
+    const d = await chest()
+    useShards.setState({ mine: JSON.parse(storedMine(S().mine)) as MyDeployment[] })
+    expect(await S().resealChest(d.eventId, { name: 'After', requires: '', lock: lockTo(lock), contents: await sealedContents(d.eventId) })).toBeNull()
+    expect(extras(named('After'))).toEqual([LATER, MELODY, LATER_AGAIN])
+  })
+})
+
+describe('a door', () => {
+  it('a new name under the same lock keeps them', async () => {
+    const d = await door('North')
+    expect(await S().resealDoor(d.eventId, { name: 'Renamed', requires: 'a riddle', lock: lockTo(lock) })).toBeNull()
+    expect(extras(named('Renamed'))).toEqual([LATER, MELODY])
+  })
+
+  it('MOVE inside its room keeps them', async () => {
+    const d = await door('North')
+    await move(d, { ...CURSOR, x: CURSOR.x + 3n })
+    expect(S().deployError).toBeNull()
+    expect(named('North').eventId).not.toBe(d.eventId)
+    expect(extras(named('North'))).toEqual([LATER, MELODY])
+  })
+
+  it('a new lock on one door turns the room, and every other door keeps its own melody', async () => {
+    const gold = forgeKey('Gold Key')
+    const other = ['melody', '1', '7', 'c3'.repeat(16)]
+    const a = await door('North')
+    goTo({ ...CURSOR, x: CURSOR.x + 3n })
+    await door('East', gold, [other, LATER])
+    expect(await S().resealDoor(a.eventId, { name: 'North', requires: '', lock: lockTo(forgeKey('New Key')) })).toBeNull()
+    expect(extras(named('North'))).toEqual([LATER])
+    expect(extras(named('East'))).toEqual([other, LATER])
+    expect(doorSecretWithKey(chestItemOf(named('East').inner)!, gold.secretHex)).toBe(doorSecret(me(), named('East').eventId))
+  })
+
+  it('a melody chest behind it stays as it was when the room turns', async () => {
+    const c = await chest()
+    const d = await seal('Door', true)
+    expect(await S().sealIntoRoom(d.eventId, [c.eventId])).toBeNull()
+    expect(await S().resealDoor(d.eventId, { name: 'Door', requires: '', lock: lockTo(forgeKey('New Key')) })).toBeNull()
+    expect(named('Chest').room).toEqual({ doorId: named('Door').eventId })
+    expect(extras(named('Chest'))).toEqual([LATER, MELODY, LATER_AGAIN])
+  })
+})

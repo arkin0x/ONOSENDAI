@@ -5,9 +5,10 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  */
-import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer } from 'three'
+import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
+import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
 import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
 import { targetScreens } from '../src/lib/targets'
@@ -75,7 +76,8 @@ function main(): void {
   } else {
     const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
     const on = !q.has('off') && !icon
-    const ship = buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
+    const fault = q.get('fault')
+    const ship = buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, probe: fault ? { broken: true, unguarded: fault === 'open' } : undefined, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
     holder.add(ship.object)
     if (icon) {
       // At a slot's size a thin light is nothing: the picture's own lights are drawn broad. The rails' amber, the ring's
@@ -99,15 +101,35 @@ function main(): void {
     const bloom = new BloomEffect({ mipmapBlur: true, levels: 3, intensity: 2.6, luminanceThreshold: 0.001, luminanceSmoothing: 0 })
     const lum = bloom.luminanceMaterial
     lum.fragmentShader = lum.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=luminance(texel.rgb)*step(0.0005,texel.a);'); lum.needsUpdate = true
+    // The world's own guard (scene/bloomSound.ts), which ?bloomguard=0 takes away to show what it is for.
+    if (q.get('bloomguard') !== '0') lum.fragmentShader = lum.fragmentShader.replace(LUMINANCE_READ, LUMINANCE_READ_SOUND)
     composer.addPass(new EffectPass(camera, bloom))
     render = () => composer.render()
+  }
+  // The fault check: how many texels the ship leaves that are not numbers (the scene drawn to a float target and read
+  // back, each channel by its exponent bits), and how many pixels of the finished picture are black.
+  const count = (): { unsound: number; black: number } => {
+    const target = new WebGLRenderTarget(w, h, { type: HalfFloatType })
+    const px = new Uint16Array(w * h * 4)
+    gl.setRenderTarget(target); gl.render(scene, camera); gl.readRenderTargetPixels(target, 0, 0, w, h, px); gl.setRenderTarget(null); target.dispose()
+    let unsound = 0
+    for (let i = 0; i < px.length; i += 4) if ((px[i] & 0x7c00) === 0x7c00 || (px[i + 1] & 0x7c00) === 0x7c00 || (px[i + 2] & 0x7c00) === 0x7c00 || (px[i + 3] & 0x7c00) === 0x7c00) unsound++
+    render()
+    const ctx = gl.getContext(), out = new Uint8Array(w * h * 4)
+    ctx.bindFramebuffer(ctx.FRAMEBUFFER, null); ctx.readPixels(0, 0, w, h, ctx.RGBA, ctx.UNSIGNED_BYTE, out)
+    let black = 0
+    for (let i = 0; i < out.length; i += 4) if (out[i] + out[i + 1] + out[i + 2] === 0) black++
+    return { unsound, black }
   }
   const t0 = performance.now()
   const tick = (): void => {
     update(1 / 30)
     render()
     frame++
-    if (frame >= frames) { W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls }; W.__ready = true; if (!q.has('live')) return }
+    if (frame >= frames) {
+      W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls, ...(q.has('count') ? count() : {}) }
+      W.__ready = true; if (!q.has('live')) return
+    }
     setTimeout(tick, 33)
   }
   W.__bake = Math.round(performance.now() - (W.__t0 as number))

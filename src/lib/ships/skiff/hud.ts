@@ -19,6 +19,7 @@ import {
   AddEquation, BufferGeometry, CanvasTexture, CustomBlending, DoubleSide, Float32BufferAttribute, LinearFilter, Matrix4, Mesh, OneFactor, OneMinusSrcAlphaFactor,
   RepeatWrapping, ShaderMaterial, Vector3, ZeroFactor, type IUniform,
 } from 'three'
+import { SOUND } from './sound'
 
 export interface HudValues {
   seated: boolean
@@ -189,18 +190,20 @@ const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv
 // The canvas holds its own dark edges: laid over the scene, the light on top. Colour is written linear; the bloom's tag is left alone.
 const FACE_FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; varying vec2 vUv;
+${SOUND}
 void main() {
   vec4 c = texture2D(face, vUv);
   float scan = 0.94 + 0.06 * sin(vUv.y * 700.0);
-  gl_FragColor = vec4(pow(c.rgb, vec3(2.2)) * c.a * scan * 1.1, c.a * 0.85) * uGain;
+  gl_FragColor = vec4(sound(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * scan * 1.1 * uGain), sound(c.a * 0.85 * uGain));
 }`
 const TAPE_FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; varying vec2 vUv;
+${SOUND}
 void main() {
   float deg = (vUv.x - 0.5) * ${TAPE_SPAN.toFixed(1)};
   vec4 c = texture2D(face, vec2((uHeading + deg) / ${TAPE_PERIOD.toFixed(1)}, vUv.y));
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
-  vec4 o = vec4(pow(c.rgb, vec3(2.2)) * c.a * 1.2, c.a * 0.85) * edge;
+  vec4 o = vec4(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * 1.2, c.a * 0.85) * edge;
   // The way to the target: an amber diamond on the tape, held at the tape's end when it is further round than the tape shows.
   float lim = ${(TAPE_SPAN / 2 - 3).toFixed(1)};
   float tx = clamp(uTarget, -lim, lim);
@@ -210,7 +213,8 @@ void main() {
   float dim = abs(uTarget) > lim ? 0.55 : 1.0;
   o = mix(o, vec4(0.0, 0.0, 0.0, 0.6), dark);
   o = mix(o, vec4(pow(vec3(1.0, 0.69, 0.235), vec3(2.2)) * dim, 0.9), on);
-  gl_FragColor = o * uGain;
+  o *= uGain;
+  gl_FragColor = vec4(sound(o.rgb), sound(o.a));
 }`
 
 export interface SkiffHud {

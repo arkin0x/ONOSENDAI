@@ -7,13 +7,15 @@
  * and its fire, told what that ship is doing through `flight`.
  */
 
-import { AddEquation, CanvasTexture, CustomBlending, Group, LinearFilter, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, ZeroFactor, type Object3D } from 'three'
+import { AddEquation, CanvasTexture, CustomBlending, Group, LinearFilter, Mesh, OneFactor, OneMinusSrcAlphaFactor, PlaneGeometry, ShaderMaterial, SrcAlphaFactor, ZeroFactor, type Material, type Object3D, type WebGLRenderer } from 'three'
 import { shipFlight } from '../flight'
 import { SKIFF } from '../shipDef'
 import { buildFire, type FireState } from './fire'
 import { skiffGlass, skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from './quality'
+import { SOUND, type SoundProbe } from './sound'
+import { noteTrouble, plainMetal, shaderTrouble, skiffCheck, skiffState } from './check'
 
 export interface SkiffOutsideOptions {
   quality?: SkiffQuality
@@ -23,6 +25,8 @@ export interface SkiffOutsideOptions {
   flight?: () => FireState
   /** For a picture that goes straight to the screen (the hotbar's). */
   direct?: boolean
+  /** For the checks only (skiff/sound.ts). */
+  probe?: SoundProbe
 }
 
 export interface SkiffOutside {
@@ -46,7 +50,9 @@ function lessMotion(): boolean {
 }
 
 const DECAL_VERT = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
-const DECAL_FRAG = /* glsl */ `uniform sampler2D face; varying vec2 vUv; void main() { vec4 c = texture2D(face, vUv); gl_FragColor = vec4(pow(c.rgb, vec3(2.2)) * 0.5, c.a * 0.85); }`
+const DECAL_FRAG = /* glsl */ `uniform sampler2D face; varying vec2 vUv;
+${SOUND}
+void main() { vec4 c = texture2D(face, vUv); gl_FragColor = vec4(sound(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * 0.5), sound(c.a * 0.85)); }`
 
 /** The marking on the left wing: a stencilled number and a row of chevrons. */
 function decal(): CanvasTexture | null {
@@ -75,7 +81,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
   const undo: Array<() => void> = []
   let draws = 0, triangles = 0
 
-  let metal = skiffMetal({ simple, direct: opts.direct })
+  let metal = skiffMetal({ simple, direct: opts.direct, probe: opts.probe })
   const solidGeo = parts.solid.geometry()
   const solid = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
@@ -83,7 +89,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
   let glassMesh: Mesh | null = null, glassMetal: ReturnType<typeof skiffGlass> | null = null
 
   if (parts.glass.triangles > 0) {
-    const glassy = skiffGlass({ simple, direct: opts.direct })
+    const glassy = skiffGlass({ simple, direct: opts.direct, probe: opts.probe })
     const glassGeo = parts.glass.geometry()
     const glass = new Mesh(glassGeo, glassy.material)
     glass.renderOrder = 12; ship.add(glass); draws++; triangles += parts.glass.triangles
@@ -92,6 +98,7 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
   }
 
   const mark = lite ? null : decal()
+  let markMesh: Mesh | null = null
   if (mark) {
     const geo = new PlaneGeometry(1.5, 0.75)
     const mat = new ShaderMaterial({
@@ -99,17 +106,49 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
       blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor,
     })
     const mesh = new Mesh(geo, mat)
+    markMesh = mesh
     mesh.position.set(-2.5, 0.024, 1.4); mesh.rotation.set(-Math.PI / 2, 0, 0.66 + Math.PI, 'YXZ'); mesh.renderOrder = 11
     const lean = new Group(); lean.rotation.z = 0.05; lean.add(mesh); ship.add(lean); draws++; triangles += 2
     undo.push(() => { geo.dispose(); mat.dispose(); mark.dispose() })
   }
 
-  const fire = buildFire(lite)
+  const fire = buildFire(lite, opts.probe)
   fire.mesh.renderOrder = 13; ship.add(fire.mesh); draws++; triangles += fire.triangles
   undo.push(() => fire.dispose())
   const flight = opts.flight ?? ownFlight
   let last = 0, still = lessMotion(), asked = 0
-  fire.mesh.onBeforeRender = () => {
+  // The safety net (skiff/check.ts): a shader this chip would not build is replaced, the full metal by the simple one,
+  // the simple one by flat dark metal; the fire or the mark is left out. Looked at for the first frames only.
+  let frames = 0
+  const plain: Material[] = []
+  undo.push(() => { for (const m of plain) m.dispose() })
+  const toSimple = (): void => {
+    simple = true
+    const old = metal
+    metal = skiffMetal({ simple: true, direct: opts.direct }); solid.material = metal.material; old.dispose()
+    if (glassMesh && glassMetal) { const was = glassMetal; glassMetal = skiffGlass({ simple: true, direct: opts.direct }); glassMesh.material = glassMetal.material; was.dispose() }
+  }
+  const net = (renderer: WebGLRenderer): void => {
+    const where = lite ? 'light ship' : 'outside'
+    if (solid.material === metal.material) {
+      const bad = shaderTrouble(renderer, metal.material)
+      if (bad) {
+        noteTrouble(`${where} ${simple ? 'simple' : 'full'} metal`, bad)
+        if (!simple) toSimple()
+        else { const m = plainMetal(); plain.push(m); solid.material = m }
+      }
+    }
+    if (glassMesh && glassMetal && glassMesh.material === glassMetal.material) {
+      const bad = shaderTrouble(renderer, glassMetal.material)
+      if (bad) { noteTrouble(`${where} glass`, bad); const m = plainMetal(true); plain.push(m); glassMesh.material = m }
+    }
+    if (fire.mesh.visible) { const bad = shaderTrouble(renderer, fire.mesh.material as Material); if (bad) { noteTrouble(`${where} fire`, bad); fire.mesh.visible = false } }
+    if (markMesh && markMesh.visible) { const bad = shaderTrouble(renderer, markMesh.material as Material); if (bad) { noteTrouble(`${where} mark`, bad); markMesh.visible = false } }
+    if (!lite) skiffState.outside = solid.material === metal.material ? (simple ? 'simple' : 'full') : 'plain'
+  }
+  fire.mesh.onBeforeRender = (renderer: WebGLRenderer) => {
+    if (frames < 240) { frames++; net(renderer) }
+    if (!lite && !opts.direct) skiffCheck(renderer)
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 0
     // Drawn more than once a frame (a mirror, a second view): the fire moves on once.
@@ -118,10 +157,8 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
     if (now - asked > 2000) { asked = now; still = lessMotion() }
     // A device that cannot keep up is given the simple metal, once (skiff/quality.ts).
     if (!simple && !opts.quality && !opts.direct && skiffStruggles(dt, 'full')) {
-      simple = true
-      const old = metal
-      metal = skiffMetal({ simple: true }); solid.material = metal.material; old.dispose()
-      if (glassMesh && glassMetal) { const was = glassMetal; glassMetal = skiffGlass({ simple: true }); glassMesh.material = glassMetal.material; was.dispose() }
+      if (solid.material === metal.material) toSimple(); else simple = true
+      skiffState.outside = solid.material === metal.material ? 'simple' : 'plain'
     }
     const f = flight()
     fire.update(f, dt, still)

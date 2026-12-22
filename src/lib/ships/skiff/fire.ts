@@ -9,6 +9,7 @@
 import { AddEquation, CustomBlending, DoubleSide, Mesh, OneFactor, ShaderMaterial, type IUniform } from 'three'
 import { Kit, sweep, type V3 } from './kit'
 import { SLOT_A, SLOT_B } from './model'
+import { SOUND, probeDefines, type SoundProbe } from './sound'
 
 /** What the fire is told each frame. */
 export interface FireState {
@@ -22,6 +23,8 @@ export interface FireState {
 
 /** The longest the fire gets (the afterburner's), in the ship's units, and where it starts. */
 export const FIRE_LENGTH = 3.4
+/** The fire's clock starts again after this long, in seconds: one flicker's skip. */
+const CLOCK_ROUND = 600
 const Z0 = (SLOT_A[2] + SLOT_B[2]) / 2 + 0.02
 
 /**
@@ -61,28 +64,33 @@ void main() {
 const FRAG = /* glsl */ `
 uniform float uPower; uniform float uBurn; uniform float uTime; uniform float uFlash; uniform float uOn;
 varying vec3 vC; varying float vT; varying float vKind; varying float vRound; varying vec3 vN; varying vec3 vP; varying float vSide;
+${SOUND}
 void main() {
-  vec3 v = normalize(-vP), n = normalize(vN);
+  vec3 v = unit(-vP), n = unit(vN);
+  // How far along the flame, held inside it: between two corners a chip may carry it a hair past the end.
+  float t = clamp(vT, 0.0, 1.0), left = 1.0 - t;
   if (vKind > 2.5) {
     // The slot: an ember with nobody aboard, bright with the throttle, white on the afterburner.
     float lit = min(1.35, mix(0.12, 0.45 + 0.6 * uPower, uOn) + 0.35 * uBurn) + 0.5 * uFlash;
     lit *= 1.0 + 0.06 * sin(uTime * 37.0 + vSide * 2.0);
-    gl_FragColor = vec4(mix(vC, vec3(1.0, 0.85, 0.65), uBurn * 0.7) * lit * 1.3, 1.0);
+    gl_FragColor = vec4(sound(mix(vC, vec3(1.0, 0.85, 0.65), uBurn * 0.7) * lit * 1.3), 1.0);
     return;
   }
   // Along the flame: white at the slot, the ship's amber, then gone. Thickest seen through its middle.
-  float body = pow(abs(dot(n, v)), 1.4);
-  float fade = pow(1.0 - vT, 1.7) * smoothstep(0.0, 0.04, vT);
-  vec3 hot = mix(vec3(1.0, 0.95, 0.85), vC, smoothstep(0.0, 0.35 + 0.12 * uBurn, vT));
-  hot = mix(hot, vec3(0.55, 0.3, 1.0), uBurn * smoothstep(0.15, 0.8, vT) * 0.6);
+  float body = pw(min(abs(dot(n, v)), 1.0), 1.4);
+  // (left to the power of one and a half, by a root: a power of a number a hair under zero has no answer.)
+  float fade = left * sqrt(left) * smoothstep(0.0, 0.04, t);
+  vec3 hot = mix(vec3(1.0, 0.95, 0.85), vC, smoothstep(0.0, 0.35 + 0.12 * uBurn, t));
+  hot = mix(hot, vec3(0.55, 0.3, 1.0), uBurn * smoothstep(0.15, 0.8, t) * 0.6);
   // Lanes of brighter fire run down it and wander, and the whole sheet flickers.
-  float lanes = 0.5 + 0.5 * sin(vRound * 62.83 + sin(uTime * 3.1 + vSide) * 2.0) * sin(vT * 14.0 - uTime * (16.0 + 14.0 * uBurn) + vSide * 3.0);
+  float lanes = 0.5 + 0.5 * sin(vRound * 62.83 + sin(uTime * 3.1 + vSide) * 2.0) * sin(t * 14.0 - uTime * (16.0 + 14.0 * uBurn) + vSide * 3.0);
   float flick = 0.86 + 0.14 * sin(uTime * 53.0 + vSide * 1.9) * sin(uTime * 17.3);
   // On the afterburner, bright beads stand in the jet.
-  float beads = 1.0 + uBurn * 0.9 * pow(0.5 + 0.5 * sin(vT * 30.0 - uTime * 9.0), 4.0) * (1.0 - vT);
+  float bead = clamp(0.5 + 0.5 * sin(t * 30.0 - uTime * 9.0), 0.0, 1.0); bead *= bead; bead *= bead;
+  float beads = 1.0 + uBurn * 0.9 * bead * left;
   float gain = vKind > 1.5 ? uBurn * 1.1 : mix(0.0, 0.55 + 0.55 * uPower, uOn) + uBurn * (vKind > 0.5 ? 0.5 : 0.35);
   gain *= (0.72 + 0.28 * lanes) * flick * beads * (1.0 + 1.2 * uFlash);
-  gl_FragColor = vec4(hot * fade * body * gain, 1.0);
+  gl_FragColor = vec4(sound(hot * fade * body * gain), 1.0);
 }`
 
 export interface SkiffFire {
@@ -95,7 +103,7 @@ export interface SkiffFire {
 }
 
 /** The fire for one Skiff, in the ship's own axes. */
-export function buildFire(lite = false): SkiffFire {
+export function buildFire(lite = false, probe?: SoundProbe): SkiffFire {
   const k = new Kit()
   const L = FIRE_LENGTH
   const mx = (SLOT_A[0] + SLOT_B[0]) / 2, mz = Z0
@@ -111,7 +119,7 @@ export function buildFire(lite = false): SkiffFire {
   k.add(sweep([[SLOT_A[0] + 0.03, 0.02, SLOT_A[2] + 0.042], [SLOT_B[0] - 0.03, 0.02, SLOT_B[2] + 0.042]], 0.012, 0.1, 4, 2, 4), { c: FIRE, rough: 1, seed: 3 }, { mirror: true })
   const uniforms: Record<string, IUniform> = { uLen: { value: 0 }, uPower: { value: 0 }, uBurn: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 }, uOn: { value: 0 } }
   const material = new ShaderMaterial({
-    vertexShader: VERT, fragmentShader: FRAG, uniforms, side: DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: probeDefines(probe, {}), side: DoubleSide, transparent: true, depthWrite: false,
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
   })
   const geometry = k.geometry()
@@ -131,7 +139,8 @@ export function buildFire(lite = false): SkiffFire {
       if (wantBurn > lastBurn + 0.02 && lastBurn < 0.5 && !still) flash = 1
       lastBurn = wantBurn
       flash = Math.max(0, flash - step * 3.2)
-      if (!still) clock += step
+      // The clock goes round, so that an hour in the seat does not wear down the sines that read it.
+      if (!still) clock = (clock + step) % CLOCK_ROUND
       uniforms.uLen.value = fireLength({ on: true, power, burn }) * on
       uniforms.uPower.value = power; uniforms.uBurn.value = burn; uniforms.uOn.value = on
       uniforms.uTime.value = still ? 0 : clock

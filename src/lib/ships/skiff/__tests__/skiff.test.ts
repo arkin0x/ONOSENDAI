@@ -7,6 +7,9 @@ import { qualityFor, struggleWatch } from '../quality'
 import { nearestTarget } from '../skiffCockpit'
 import { skiffToyGeometry } from '../skiffItem'
 import type { TargetScreen } from '../../../targets'
+import { LIGHT_MOST, SOUND, probeDefines } from '../sound'
+import { checkAsked } from '../check'
+import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../../../../scene/bloomSound'
 import { SHIP_BURN_BACK, SHIP_FILL_UPRIGHT, shipReach, shipViewShare } from '../../outside'
 import { FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_NEAREST } from '../../../followSettings'
 
@@ -231,5 +234,49 @@ describe('the camera behind the ship', () => {
     expect(burn / rest).toBeCloseTo(1 + SHIP_BURN_BACK, 6)
     expect(shipViewShare('skiff', 390 / 844, tan120, 0.5)).toBeGreaterThan(rest)
     expect(shipViewShare('skiff', 390 / 844, tan120, 9)).toBeCloseTo(burn, 6)
+  })
+})
+
+describe('what the shaders leave with (the black squares on a phone)', () => {
+  // Every shader of the ship, as text: the files themselves, so a new one is read too.
+  const files = import.meta.glob('../*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+  const shaders = Object.entries(files).filter(([name]) => !/sound\.ts$|check\.ts$/.test(name)).flatMap(([name, text]) =>
+    [...text.matchAll(/\/\* glsl \*\/ `([\s\S]*?)`/g)].map((m) => ({ name, text: m[1] })))
+  const fragments = shaders.filter((s) => s.text.includes('gl_FragColor'))
+  it('reads every one of them', () => {
+    expect(fragments.length).toBeGreaterThanOrEqual(6)
+    expect(Object.keys(files).some((f) => f.endsWith('metal.ts'))).toBe(true)
+  })
+  it('every colour written goes through sound()', () => {
+    for (const s of fragments) for (const line of s.text.split('\n').filter((l) => l.includes('gl_FragColor ='))) expect(line, s.name).toMatch(/gl_FragColor = vec4\(sound\(/)
+  })
+  it('none takes a bare normalize, or a power of something that may be under zero', () => {
+    for (const s of shaders) {
+      expect(s.text, s.name).not.toMatch(/\bnormalize\(/)
+      // A power only of a number held at nothing or above: a clamp, a max, or a constant.
+      for (const m of s.text.matchAll(/\bpow\(([^;]*);/g)) expect(m[1], s.name).toMatch(/^(clamp\(|max\(|vec3\(1\.0, 0\.69)/)
+    }
+  })
+  it('none has a smoothstep with its edges the wrong way round', () => {
+    for (const s of shaders) for (const m of s.text.matchAll(/smoothstep\((-?[\d.]+), (-?[\d.]+),/g)) expect(Number(m[1]), `${s.name}: ${m[0]}`).toBeLessThan(Number(m[2]))
+  })
+  it('the guard reads the bits, and the checks can take it away', () => {
+    expect(SOUND).toContain('bool unsound(float v) { return (floatBitsToUint(v) & 0x7f800000u) == 0x7f800000u; }')
+    expect(probeDefines({ broken: true }, {})).toEqual({ BREAK: '' })
+    expect(probeDefines({ broken: true, unguarded: true }, {})).toEqual({ BREAK: '', UNGUARDED: '' })
+    expect(probeDefines(undefined, {})).toEqual({})
+    expect(LIGHT_MOST).toBe(64)
+  })
+  it("the world's bloom refuses such a texel at its first step", () => {
+    expect(LUMINANCE_READ_SOUND.startsWith(LUMINANCE_READ)).toBe(true)
+    expect(LUMINANCE_READ_SOUND).toContain('floatBitsToUint(texel)&uvec4(0x7f800000u)')
+  })
+  it('the report is shown on a preview or a local server only, and only when asked for', () => {
+    expect(checkAsked('?ship=1&skiff=check', 'preview', false)).toBe(true)
+    expect(checkAsked('?skiff=check', '', true)).toBe(true)
+    expect(checkAsked('?skiff=check', 'production', false)).toBe(false)
+    expect(checkAsked('?skiff=check', '', false)).toBe(false)
+    expect(checkAsked('?skiff=simple', 'preview', true)).toBe(false)
+    expect(checkAsked('', 'preview', true)).toBe(false)
   })
 })

@@ -26,8 +26,16 @@ const JOBS = [
   ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'], ['pit-burn-same', P, 'view=pit&burn=1&speed=64&head=0.8&target=-12'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
+  // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
+  // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
+  // guard taken away the check does see them. fault-bloom: and then the world's bloom still refuses to spread them;
+  // fault-spread: which, with that guard taken away too, it does (the owner's black rectangle).
+  ['sound-full', P, 'view=back&burn=1&count=1'], ['sound-simple', P, 'view=back&burn=1&simple=1&count=1'], ['sound-lite', P, 'view=back&burn=1&lite=1&count=1'],
+  ['fault-kept', P, 'view=back&burn=1&fault=1&count=1'], ['fault-seen', P, 'view=back&burn=1&fault=open&bloomguard=0&count=1'],
+  ['fault-bloom', P, 'view=back&burn=1&fault=open&count=1'], ['fault-spread', P, 'view=back&burn=1&fault=open&bloomguard=0&count=1'],
 ].filter(([name]) => !process.env.ONLY || process.env.ONLY.split(',').includes(name))
 let bad = 0
+const counts = {}
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
 for (const [name, size, query] of JOBS) {
   const [w, h] = size.split('x').map(Number)
@@ -43,7 +51,14 @@ for (const [name, size, query] of JOBS) {
     await page.goto(`${BASE}__skiff-look?${query}`)
     await page.waitForFunction(() => window.__ready === true, null, { timeout: 150_000 })
     await page.screenshot({ path: `${OUT}/${name}.png`, omitBackground: name.startsWith('icon') })
-    console.log(`[${name}] ${size} ${JSON.stringify(await page.evaluate(() => window.__stats))}`)
+    const stats = await page.evaluate(() => window.__stats)
+    console.log(`[${name}] ${size} ${JSON.stringify(stats)}`)
+    counts[name] = stats
+    const must = (ok, what) => { if (!ok) { bad++; console.log(`[${name}] FAIL ${what}: ${JSON.stringify({ unsound: stats.unsound, black: stats.black })}`) } }
+    if (/^sound-|^fault-kept$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
+    if (name === 'fault-seen') must(stats.unsound > 500, 'the check did not see the fault put in by hand')
+    if (name === 'fault-bloom' && counts['fault-seen']) must(stats.black <= counts['fault-seen'].unsound * 1.25 + 200, 'the bloom spread what is not a number')
+    if (name === 'fault-spread' && counts['fault-bloom']) console.log(`[${name}] black pixels with the bloom unguarded ${stats.black}, guarded ${counts['fault-bloom'].black}`)
   } catch (e) { bad++; console.log(`[${name}] FAIL ${String(e).slice(0, 300)}`) }
   await ctx.close()
 }

@@ -19,6 +19,7 @@
 import { AddEquation, CustomBlending, DoubleSide, Matrix3, Matrix4, NoBlending, OneFactor, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector3, ZeroFactor, type CubeTexture, type IUniform } from 'three'
 import { acquireSky, releaseSky } from './sky'
 import { SKIFF_CORE } from './model'
+import { SOUND, probeDefines, type SoundProbe } from './sound'
 
 export interface MetalOptions {
   /** Drawn in the eye's space through `uRig` (the cockpit), not in the world. */
@@ -29,6 +30,8 @@ export interface MetalOptions {
   inside?: boolean
   /** Straight to the screen with no pass after it (the hotbar picture's render): encoded and lifted here. */
   direct?: boolean
+  /** For the checks only (skiff/sound.ts). */
+  probe?: SoundProbe
 }
 
 export interface Metal {
@@ -86,6 +89,7 @@ vec3 env(vec3 d, float r) {
 const FRAG = /* glsl */ `
 uniform float uInside; uniform float uLit; uniform float uBurn; uniform vec3 uCoreAt;
 varying vec3 vN; varying vec3 vNo; varying vec3 vP; varying vec3 vO; varying vec3 vC; varying vec4 vF; varying vec3 vU; varying vec3 vLc;
+${SOUND}
 ${ENV}
 float hash1(float n) { return fract(sin(n * 127.1) * 43758.5453); }
 float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -98,8 +102,8 @@ void part(float x, float f, float jit, float seed, float period, out float id, o
   id = period > 0.0 ? mod(i, period) : i; lo = x - b0; hi = b1 - x;
 }
 void main() {
-  vec3 v = normalize(-vP);
-  vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
+  vec3 v = unit(-vP);
+  vec3 n = unit(vN); if (dot(n, v) < 0.0) n = -n;
   float rough = vF.y; vec3 tint = vC; float seam = 0.0, rivet = 0.0;
   float fwV = fwidth(vU.y), fwU = fwidth(vU.x) * vU.z;
 #ifndef SIMPLE
@@ -132,7 +136,7 @@ void main() {
     // Each seam is measured along its own direction only. (Taking the larger of the two made a seam swell and
     // stair-step wherever the surface was seen at a slant, which close to the eye read as a bad weld.)
     float swV = max(0.0042, fwV * 0.55), swU = max(0.0042, fwU * 0.55);
-    seam = max(1.0 - smoothstep(swV - fwV * 0.5, swV + fwV * 0.5, dv), 1.0 - smoothstep(swU - fwU * 0.5, swU + fwU * 0.5, du));
+    seam = max(down(swV - fwV * 0.5, swV + fwV * 0.5 + 1e-6, dv), down(swU - fwU * 0.5, swU + fwU * 0.5 + 1e-6, du));
 #ifndef SIMPLE
     float d = min(dv, du);
     bool ring = dv < du;
@@ -140,23 +144,24 @@ void main() {
     float sw = ring ? swV : swU;
     // The chamfer along every panel edge: the surface dips to the seam, so the edge catches light as the ship turns.
     // Its slope is known exactly (the edge's distance is one of the two smooth coordinates), so it is as clean as the seam.
-    float slope = mix(0.55, 0.3, uInside) * (1.0 - smoothstep(0.0, 0.03, d)) * smoothstep(0.03, 0.008, fw);
+    float slope = mix(0.55, 0.3, uInside) * down(0.0, 0.03, d) * down(0.008, 0.03, fw);
     float sgn = ring ? (a < b ? 1.0 : -1.0) : (c2 < d2 ? 1.0 : -1.0);
     vec3 gdir = ring ? gV : gU;
-    float gl = length(gdir);
     // Inside the seam itself the surface is left alone: it is black there anyway.
     slope *= smoothstep(sw * 0.6, sw * 1.6, d);
-    if (gl > 1e-20) n = normalize(n + gdir / gl * sgn * slope);
+    // The direction alone is wanted: scaled up first, so that a small one is not lost, and left out where there is none.
+    vec3 gs = gdir * 4096.0; float g2 = dot(gs, gs);
+    if (g2 > 1e-12) n = unit(n + gs * inversesqrt(g2) * sgn * slope);
     // Fasteners along the ring seams of some panels.
     vec2 rp = vec2(dv - 0.024, (fract(cu / 0.075) - 0.5) * 0.075);
-    rivet = step(0.45, pid2) * (1.0 - smoothstep(0.0055, 0.0075, length(rp))) * smoothstep(0.012, 0.004, max(fwV, fwU)) * (1.0 - uInside);
+    rivet = step(0.45, pid2) * down(0.0055, 0.0075, length(rp)) * down(0.004, 0.012, max(fwV, fwU)) * (1.0 - uInside);
 #endif
   }
   rough = clamp(rough, 0.04, 1.0);
   vec3 r = reflect(-v, n);
-  float ndv = max(dot(n, v), 0.0);
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
   vec3 f0 = tint * 0.82;
-  vec3 fres = f0 + (vec3(1.0) - f0) * pow(1.0 - ndv, 5.0) * (1.0 - rough * 0.7);
+  vec3 fres = f0 + (vec3(1.0) - f0) * pow5(1.0 - ndv) * (1.0 - rough * 0.7);
   // Black metal takes most of the colour out of what it mirrors: gray first, a breath of the sky's colour after.
   vec3 mir = env(r, rough), amb = env(n, 1.0);
   float ml = dot(mir, vec3(0.3, 0.5, 0.2));
@@ -169,12 +174,12 @@ void main() {
   mir /= 1.0 + 0.3 * max(ml - 1.0, 0.0);
   vec3 col = mir * fres + amb * tint * 0.07;
   // The core's violet on what faces it, and the rail lights' amber along the rails.
-  vec3 toCore = uCoreAt - vO; float cd = dot(toCore, toCore); vec3 lc = normalize(vLc);
-  float cs = pow(max(dot(r, lc), 0.0), mix(60.0, 6.0, rough));
+  vec3 toCore = uCoreAt - vO; float cd = dot(toCore, toCore); vec3 lc = unit(vLc);
+  float cs = pw(clamp(dot(r, lc), 0.0, 1.0), mix(60.0, 6.0, rough));
   col += vec3(0.62, 0.3, 1.0) * (cs * 1.6 + max(dot(n, lc), 0.0) * 0.06) * tint / (1.0 + cd * 3.0) * uLit;
   vec3 railP = vec3(sign(vO.x) * 1.12, 0.13, clamp(vO.z, -4.6, -1.2));
   vec3 toRail = railP - vO; float rd = dot(toRail, toRail);
-  col += vec3(1.0, 0.5, 0.06) * tint * max(dot(normalize(vNo), normalize(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
+  col += vec3(1.0, 0.5, 0.06) * tint * max(dot(unit(vNo), unit(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
   // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
   // washed in it read as mustard).
   float back = smoothstep(0.55, 1.0, vNo.z);
@@ -189,26 +194,27 @@ void main() {
 #ifdef DIRECT
   // A small picture on a dark plate, with no bloom to help: the hull is lifted to steel blue, its edges rimmed with
   // light, and its own lights made strong, so the shape reads at a hotbar slot's size.
-  col = col * 2.5 + vec3(0.04, 0.048, 0.07) * (0.6 + tint.r) + vec3(0.26, 0.32, 0.46) * pow(1.0 - ndv, 2.5) + vC * glow * 1.2;
+  col = col * 2.5 + vec3(0.04, 0.048, 0.07) * (0.6 + tint.r) + vec3(0.26, 0.32, 0.46) * pw(1.0 - ndv, 2.5) + vC * glow * 1.2;
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)); alpha = 1.0;
 #endif
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(sound(col), alpha);
 }`
 
 const GLASS_FRAG = /* glsl */ `
 varying vec3 vN; varying vec3 vP;
+${SOUND}
 ${ENV}
 void main() {
-  vec3 v = normalize(-vP);
-  vec3 n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
-  float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+  vec3 v = unit(-vP);
+  vec3 n = unit(vN); if (dot(n, v) < 0.0) n = -n;
+  float fres = 1.0 - clamp(dot(n, v), 0.0, 1.0); fres *= fres; fres *= fres;
   vec3 col = env(reflect(-v, n), 0.05) * (0.08 + 0.92 * fres);
   col = mix(vec3(dot(col, vec3(0.3, 0.5, 0.2))), col, 0.5);
 #ifdef DIRECT
   col = pow(clamp(col * 2.0, 0.0, 1.0), vec3(1.0 / 2.2));
 #endif
   // Smoked glass with the sky in it.
-  gl_FragColor = vec4(col, 0.72);
+  gl_FragColor = vec4(sound(col), 0.72);
 }`
 
 function make(opts: MetalOptions, fragmentShader: string, glass: boolean): Metal {
@@ -216,6 +222,7 @@ function make(opts: MetalOptions, fragmentShader: string, glass: boolean): Metal
   if (opts.rig) defines.RIG = ''
   if (opts.simple) defines.SIMPLE = ''
   if (opts.direct) defines.DIRECT = ''
+  probeDefines(opts.probe, defines)
   const uniforms: Record<string, IUniform> = {
     uCoreAt: { value: new Vector3(...SKIFF_CORE) },
     uInside: { value: opts.inside ? 1 : 0 },

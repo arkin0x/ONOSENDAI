@@ -242,9 +242,10 @@ export interface KeptLod {
   merged?: Uint8Array
   /** One rectangle a cell's face, for a chunk the field holds, made when first drawn. */
   cells?: Uint8Array
-  /** Its finer copy (lib/terrain/fineLod.ts), once made, and the version it was made from. */
+  /** Its finer copy (lib/terrain/fineLod.ts), once made: always of the very blocks `lod` is of (LodMemory.noteFine). */
   fine?: Uint8Array
-  fineOf?: number
+  /** The background cannot make the finer one: these are not the blocks the device has (another player's are in them). */
+  noFine?: boolean
   /** What it was made from: the held chunk's version, or -1 for one made in the background. */
   version: number
   /** The blocks it was made from, told apart (blocksSum). */
@@ -270,7 +271,6 @@ export class LodMemory {
   stands(key: string, version: number, sum: number): boolean {
     const k = this.kept.get(key)
     if (!k || k.sum !== sum) return false
-    if (k.fineOf === k.version) k.fineOf = version
     k.version = version
     this.kept.delete(key); this.kept.set(key, k)
     return true
@@ -279,26 +279,28 @@ export class LodMemory {
   note(key: string, lod: Uint8Array | null, version: number, sum?: number): void {
     const had = this.kept.get(key)
     this.kept.delete(key)
-    // The finer one it had is drawn until it is made again.
-    // From the very same blocks, it is as good as made again.
-    this.kept.set(key, { lod, version, sum, fine: had?.fine, fineOf: sum !== undefined && had?.sum === sum && had.fineOf === had.version ? version : had?.fineOf })
+    // Other blocks: the finer one it had is not theirs, and goes with the copy it belonged to. An old one is never shown.
+    this.kept.set(key, { lod, version, sum, fine: sum !== undefined && had?.sum === sum ? had.fine : undefined })
     this.changes++
     while (this.kept.size > LODS_KEPT) this.kept.delete(this.kept.keys().next().value as string)
   }
 
-  /** A chunk's finer copy, made from `version` of it; the oldest go first past FINES_KEPT. */
-  noteFine(key: string, fine: Uint8Array, version: number): void {
-    const k = this.kept.get(key)
-    // One made from older blocks never takes a newer one's place, however late it comes.
-    if (!k || (k.fineOf !== undefined && k.fineOf > version)) return
-    k.fine = fine; k.fineOf = version
+  /**
+   * A chunk's finer copy, made for the copy `of` from the very blocks that one was made from; the oldest go first past
+   * FINES_KEPT. The one rule for them all: it is taken only while `of` is still the chunk's copy. Mined, placed in or
+   * changed by another player since, or another identity's field by now, the chunk has another copy, and this is dropped
+   * however late it comes; so what `fine` holds is never older than what is known of the chunk.
+   */
+  noteFine(key: string, of: KeptLod, fine: Uint8Array): void {
+    if (this.kept.get(key) !== of) return
+    of.fine = fine
     this.fines.delete(key); this.fines.add(key)
     this.changes++
     while (this.fines.size > FINES_KEPT) {
       const old = this.fines.values().next().value as string
       this.fines.delete(old)
       const o = this.kept.get(old)
-      if (o) { o.fine = undefined; o.fineOf = undefined }
+      if (o) o.fine = undefined
     }
   }
   private readonly fines = new Set<string>()

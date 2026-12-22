@@ -140,8 +140,9 @@ if (process.env.MEASURE) {
   const { ctx, page } = await open(SIZES[0], '?voidsiren=1', 1)
   const cdp = await ctx.newCDPSession(page)
   await cdp.send('Performance.enable')
-  const at = (await bar(page)).hotbar.indexOf(1010)
   const slots = await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain, db = await import('/src/lib/terrain/terrainDb.ts'); const inv = db.withCharges(t.getState().inventory, 3); t.setState({ inventory: { ...inv, counts: { ...inv.counts, 196: 32 } } }); return { charge: inv.hotbar.indexOf(db.QUARRY_ID), block: inv.hotbar.findIndex((id) => id > 0 && id < 256) } })
+  // The charges move the bar along: where it is now.
+  const at = (await bar(page)).hotbar.indexOf(1010)
   await page.evaluate(async () => {
     const { walkLookBy } = await import('/src/lib/walkLook.ts'); let i = 0
     const turn = () => { walkLookBy(i++ % 40 < 20 ? 6 : -6, 0); requestAnimationFrame(turn) }

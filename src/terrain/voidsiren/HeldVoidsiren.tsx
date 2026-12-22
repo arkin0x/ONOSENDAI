@@ -30,7 +30,7 @@ import { useReducedMotion } from '../../hooks/useReducedMotion'
 import { useFollowView } from '../../store/followView'
 import { useTerrain } from '../../store/useTerrain'
 import { useWalk } from '../../store/useWalk'
-import { raiseVoidsiren, useVoidsiren } from '../../store/useVoidsiren'
+import { raiseVoidsiren, useVoidsiren, voidsirenReady } from '../../store/useVoidsiren'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterial } from '../../lib/voidsiren/material'
@@ -236,12 +236,13 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const bag = useTerrain((s) => s.sheet)
   const raised = useVoidsiren((s) => s.playing)
   const free = shown && !covered && !away && !bag
-  const playing = raised && free && parts !== null
+  const ready = free && parts !== null
+  const playing = raised && ready
   const { ref, box, el } = useBox()
   // Whatever takes the screen lowers it; put away or out of GO, it is quiet too.
-  useEffect(() => { if (!free) raiseVoidsiren(false) }, [free])
+  useEffect(() => { voidsirenReady(ready) }, [ready])
   useEffect(() => { if (!shown || away) hush() }, [shown, away])
-  useEffect(() => () => { raiseVoidsiren(false); hush() }, [])
+  useEffect(() => () => { voidsirenReady(false); hush() }, [])
   const frame = useRef<{ box: Box | null; el: Element | null }>({ box: null, el: null }).current
   frame.box = box
   frame.el = el

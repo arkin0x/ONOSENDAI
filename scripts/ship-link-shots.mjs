@@ -133,9 +133,13 @@ for (const screen of SCREENS) {
   }
   if (TERRAIN) {
     for (const kind of ['skiff', 'sailfin']) {
-      await lay(page); check(name, `${kind}: the ground is built, near and far`, await settle(page))
-      await face(page, { x: 0.56, y: -0.1, z: 0.83 })
+      // Up into open air first (the ship before may have ended against rock), then ground laid under where that is.
       check(name, `seated in the ${kind}`, (await sit(kind)) === kind)
+      await face(page, { x: 0.1, y: 1, z: 0.1 })
+      await ship('setThrottle', 2); await page.waitForTimeout(4000)
+      await ship('setThrottle', 0); await page.waitForTimeout(2000)
+      await lay(page); check(name, `${kind}: the ground is built, near and far`, await settle(page))
+      await face(page, { x: 0.56, y: -0.06, z: 0.83 })
       await ship('setThrottle', 2); await page.waitForTimeout(3000)
       const a = await shot(`${kind}-t1-cruise`); console.log(`[${name}] far ${JSON.stringify(await farStats(page))}`)
       check(name, `${kind}: cruising over the ground`, a.kind === kind && a.step === 2 && a.speed > 10, JSON.stringify(a))

@@ -32,7 +32,7 @@ import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import { onSite, type TakenFrom } from './onSite'
 import {
-  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
@@ -209,12 +209,22 @@ function keepGameCard(card: BlueprintCard): Promise<boolean> {
  */
 export async function gameCardKept(rowKey: string): Promise<boolean> {
   const done = wrote.get(rowKey)
-  const held = (): BlueprintCard | undefined => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)
   // Not written by this page: it was read from the device.
-  if (!done) return !!held()
+  if (!done) return !!heldCard(rowKey)
   if (await done) return true
-  const card = held()
+  const card = heldCard(rowKey)
   return card ? keepGameCard(card) : false
+}
+const heldCard = (rowKey: string): BlueprintCard | undefined => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)
+
+/**
+ * Whether a game card never reached this device: not held, and its row was never written. The device is asked for the
+ * row itself, since a list that could not be read is empty too. A deleted card leaves a tombstone, so it is not missing;
+ * nor is anything while the device does not answer.
+ */
+export async function gameCardMissing(rowKey: string): Promise<boolean> {
+  if (heldCard(rowKey) || await wrote.get(rowKey)) return false
+  return onDb((d) => hasCardRow(d, rowKey)).then((there) => !there, () => false)
 }
 
 /** Prizes known to be in this device's storage, where another tab may show them too. */

@@ -5,6 +5,7 @@
  */
 
 import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
@@ -184,5 +185,79 @@ describe('a milestone\'s reward is marked as given only once its card is on this
     a.checkLadder()
     await vi.waitFor(() => expect(a.given()).toBeGreaterThan(0), { timeout: 4000 })
     expect(await stored(pk)).toEqual([a.g.QUARRY_CARD_ID])
+  }, 60_000)
+})
+
+describe('a milestone marked as given with no card', () => {
+  const PREFIX = 'onosendai:ladder:'
+  /** A page whose ladder has FIRST DIG earned, and its reward marked as given or not. */
+  const open = async (pk: string, marked: boolean, before?: (a: Awaited<ReturnType<typeof page>>) => Promise<void>) => {
+    const a = await page(pk)
+    await before?.(a)
+    const { checkLadder, ladderFor, resetLadderForTest } = await import('../../../store/useLadder')
+    const { useTerrain } = await import('../../../store/useTerrain')
+    localStorage.setItem(PREFIX + pk, JSON.stringify({ v: 1, earned: { 'first-dig': 1_790_000_000 }, rewarded: marked ? { 'first-dig': 1_790_000_001 } : {}, seen: 0 }))
+    resetLadderForTest(undefined, four)
+    const bag = JSON.stringify(useTerrain.getState().inventory)
+    checkLadder()
+    return { ...a, checkLadder, ladderFor, nothingElse: () => { expect(JSON.stringify(useTerrain.getState().inventory)).toBe(bag); expect(a.useBlueprints.getState().toys).toEqual([]) } }
+  }
+
+  it('is given back once, with its pictures, no notice and no prize', async () => {
+    const pk = fresh(), a = await open(pk, true)
+    await vi.waitFor(() => expect(a.views(a.g.QUARRY_CARD_ID)).toBe(4), { timeout: 4000 })
+    a.checkLadder()
+    a.checkLadder()
+    await pause(200)
+    expect(a.cards()).toHaveLength(1)
+    expect(a.waiting()).toEqual([])
+    a.nothingElse()
+    expect(await stored(pk)).toEqual([a.g.QUARRY_CARD_ID])
+    const b = await open(pk, true)
+    await pause(300)
+    expect(b.cards()).toHaveLength(1)
+    expect(b.waiting()).toEqual([])
+  }, 60_000)
+
+  it('is left alone when it was removed on purpose', async () => {
+    const pk = fresh()
+    const a = await open(pk, true, async (p) => {
+      const d = await p.db.openBlueprintDb()
+      await p.db.writeTombstones(d, [{ rowKey: `${pk}/${p.g.QUARRY_CARD_ID}`, owner: pk, id: p.g.QUARRY_CARD_ID, deleted: 1_790_000_002 }])
+      d.close()
+    })
+    await pause(400)
+    expect(a.cards()).toEqual([])
+    expect(await stored(pk)).toEqual([])
+  }, 60_000)
+
+  it('is not made over a card the bag could not read', async () => {
+    const pk = fresh(), a = await page(pk)
+    await a.g.grantGiftIfDue(a.g.QUARRY_GIFT, pk, { [RUSTBAND]: 1 }, four)
+    await vi.waitFor(() => expect(a.views(a.g.QUARRY_CARD_ID)).toBe(4), { timeout: 4000 })
+    a.useBlueprints.getState().noteBuilt(a.g.QUARRY_LOOKUP)
+    await pause(100)
+    vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementation(() => { throw new DOMException('no answer', 'UnknownError') })
+    const b = await open(pk, true)
+    await pause(400)
+    vi.restoreAllMocks()
+    expect(b.cards()).toEqual([])
+    const c = await page(pk)
+    expect(c.cards()).toHaveLength(1)
+    expect(c.cards()[0]!.built).toBe(1)
+  }, 60_000)
+
+  it('on a second device, which has neither: the same blueprint there, and no prize', async () => {
+    const pk = fresh(), a = await open(pk, false)
+    await vi.waitFor(() => expect(a.ladderFor(pk).rewarded['first-dig']).toBeGreaterThan(0), { timeout: 4000 })
+    a.nothingElse()
+    const one = globalThis.indexedDB
+    globalThis.indexedDB = new IDBFactory()
+    try {
+      const b = await open(pk, false)
+      await vi.waitFor(() => expect(b.ladderFor(pk).rewarded['first-dig']).toBeGreaterThan(0), { timeout: 4000 })
+      expect(b.cards().map((c) => c.rowKey)).toEqual(a.cards().map((c) => c.rowKey))
+      b.nothingElse()
+    } finally { globalThis.indexedDB = one }
   }, 60_000)
 })

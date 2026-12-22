@@ -33,7 +33,7 @@
  */
 
 import type { NostrEvent } from '../events'
-import { gameCardKept, useBlueprints } from '../../store/useBlueprints'
+import { gameCardKept, gameCardMissing, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
@@ -305,9 +305,9 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
 /**
  * Grant `gift` to `owner` now: the card into BLUEPRINTS and its NEW BLUEPRINT chip at once, its pictures after
  * (drawSoon). Drawn first, a page closed while they were drawn had not granted it yet, and pictures that never came
- * held back the card and every gift after it.
+ * held back the card and every gift after it. `quiet`: with no chip (giveBackGift).
  */
-async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>, batch?: number): Promise<boolean> {
+async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>, batch?: number, quiet = false): Promise<boolean> {
   const busy = `${gift.cardId}|${owner}`
   const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
@@ -318,7 +318,7 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
     if (now.owner !== owner || now.cards.some((c) => c.rowKey === rowKey)) return false
     now.addGame({ prizeKind: gift.prize.type, lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
     // Its moment: the NEW BLUEPRINT chip, which stays until it is opened or put away (store/blueprintUnlock.ts; owner, 2026-12-16).
-    try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found, ...(batch === undefined ? {} : { batch }) }) } catch { /* no chip here */ }
+    if (!quiet) try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found, ...(batch === undefined ? {} : { batch }) }) } catch { /* no chip here */ }
     if (staleLook(gift, record)) drawSoon(gift, owner, draw)
     return true
   } finally {
@@ -362,6 +362,18 @@ export async function grantGiftReward(gift: GameGift, owner: string, draw: () =>
   if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(`${gift.cardId}|${owner}`)) return 'not-ready'
   const is = held() ? 'held' : await grantNow(gift, owner, draw) ? 'granted' : held() ? 'held' : 'not-ready'
   return is === 'not-ready' || await gameCardKept(rowKey) ? is : 'not-ready'
+}
+
+/**
+ * A reward marked as given whose card never reached this device (the mark was once written before the card was): the
+ * card now, quietly. Told from one removed on purpose by the row: the game's own cards refuse DELETE, and a deleted
+ * card leaves a tombstone. Only the blueprint, as ever: no prize. Returns whether it was given back.
+ */
+export async function giveBackGift(gift: GameGift, owner: string, draw: () => Promise<Pictures> = gift.draw): Promise<boolean> {
+  if (!await gameCardMissing(`${owner}/${gift.cardId}`)) return false
+  const bp = useBlueprints.getState()
+  if (!owner || bp.loadedFor !== owner || granting.has(`${gift.cardId}|${owner}`)) return false
+  return grantNow(gift, owner, draw, undefined, true)
 }
 
 /** The game's gift whose card id is `cardId`, or null. */

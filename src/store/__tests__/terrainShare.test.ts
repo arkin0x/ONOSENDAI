@@ -25,6 +25,7 @@
  *   key with a word, as the canonical relay does.
  */
 
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'

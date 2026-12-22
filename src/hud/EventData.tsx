@@ -14,6 +14,8 @@
  * the event shown will not verify. A message's nonfungible.cash claim link
  * is the same kind of thing: its key, after the `#`, claims the NFT, so the
  * key is hidden here too, and the link's id is left to read (lib/nftLink).
+ * A Cashu token in someone else's letter is hidden while you are not where
+ * the letter is (`withholdToken`; store/onSite.ts).
  *
  * Its kind is named too, and for a thing this device hid the card passes
  * the wire facts (WireData) as children, between these fields and the JSON:
@@ -27,6 +29,7 @@ import type { NostrEvent } from 'nostr-tools'
 import { formatStamp } from '../lib/time'
 import { CHEST_KIND, KEY_KIND, MESSAGE_KIND, OBJECT_KIND, SHARD_KIND } from '../lib/hidden'
 import { AUDIO_KIND } from '../lib/audioItem'
+import { cashuTokensAsWritten } from '../lib/cashu'
 import { hasNftLink, maskNftKeys } from '../lib/nftLink'
 import { CopyValue } from './ui/CopyValue'
 
@@ -51,8 +54,9 @@ export function shownEvent(ev: NostrEvent): { event: NostrEvent; hidden: boolean
     return masked ? { event: { ...ev, tags }, hidden: true, which: 'audio' } : { event: ev, hidden: false }
   }
   if (ev.kind === MESSAGE_KIND && typeof ev.content === 'string') {
-    if (!hasNftLink(ev.content)) return { event: ev, hidden: false }
-    return { event: { ...ev, content: maskNftKeys(ev.content, HIDDEN_SECRET) }, hidden: true, which: 'nft' }
+    if (!hasNftLink(ev.content) && !ev.tags.some((t) => t.some(hasNftLink))) return { event: ev, hidden: false }
+    const mask = (s: string): string => maskNftKeys(s, HIDDEN_SECRET)
+    return { event: { ...ev, content: mask(ev.content), tags: ev.tags.map((t) => t.map(mask)) }, hidden: true, which: 'nft' }
   }
   if (ev.kind !== KEY_KIND) return { event: ev, hidden: false }
   let hidden = false
@@ -94,9 +98,20 @@ export function kindName(kind: number): string | null {
   }
 }
 
-export function EventData({ event: raw, children }: { event: NostrEvent; children?: ReactNode }): JSX.Element {
+/** The event with every Cashu token in it hidden, wherever it is written; the same event when it holds none. */
+export function withoutTokens(ev: NostrEvent): NostrEvent {
+  const mask = (s: string): string => cashuTokensAsWritten(s).reduce((out, t) => out.replace(t, HIDDEN_SECRET), s)
+  const event = { ...ev, content: mask(ev.content), tags: ev.tags.map((t) => t.map(mask)) }
+  return JSON.stringify(event) === JSON.stringify(ev) ? ev : event
+}
+
+export function EventData({ event: raw, withholdToken = false, children }: { event: NostrEvent; withholdToken?: boolean; children?: ReactNode }): JSX.Element {
   // Once per event: a card re-renders on every store change, and a shard's event runs to tens of KB.
-  const { event, which } = useMemo(() => shownEvent(raw), [raw])
+  const { event, which, tokens } = useMemo(() => {
+    const shown = shownEvent(raw)
+    const event = withholdToken ? withoutTokens(shown.event) : shown.event
+    return { event, which: shown.which, tokens: event !== shown.event }
+  }, [raw, withholdToken])
   const json = useMemo(() => eventJson(event), [event])
   const d = event.tags.find((t) => t[0] === 'd')?.[1]
   const name = kindName(event.kind)
@@ -124,6 +139,7 @@ export function EventData({ event: raw, children }: { event: NostrEvent; childre
       {children}
       {which === 'key' && <p className="eventdata__note">The key's secret is hidden here, so the event shown will not verify.</p>}
       {which === 'nft' && <p className="eventdata__note">The NFT link's key is hidden here, so the event shown will not verify.</p>}
+      {tokens && <p className="eventdata__note">The token is hidden here, so the event shown will not verify.</p>}
       {which === 'audio' && <p className="eventdata__note">The file's key is hidden here.</p>}
       <div className="eventdata__json">
         <pre>{json}</pre>

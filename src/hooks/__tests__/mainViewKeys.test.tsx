@@ -1045,11 +1045,11 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     expect(fly()).toEqual({ key: 0, strafe: 0, vert: 0 })
   })
 
-  it('NUDGE open: each press steps the cursor one cell (W FAR, S NEAR, A left, D right, R up, F and C down), and nothing flies', () => {
+  it('NUDGE open: each press steps the cursor one cell (W up, S and C down, A left, D right, R into the screen, F out of it), and nothing flies', () => {
     inView()
     useNudge.setState({ open: true })
     const steps: Array<[string, 'away' | 'toward' | 'left' | 'right' | 'up' | 'down']> = [
-      ['KeyW', 'away'], ['KeyS', 'toward'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'up'], ['KeyF', 'down'], ['KeyC', 'down'],
+      ['KeyW', 'up'], ['KeyS', 'down'], ['KeyA', 'left'], ['KeyD', 'right'], ['KeyR', 'away'], ['KeyF', 'toward'], ['KeyC', 'down'],
     ]
     for (const [code, name] of steps) {
       const from = { ...S().cursor }
@@ -1085,11 +1085,11 @@ describe('VIEW\'s keys past the tour (owner, 2026-12-04): W A S D, R, F and C fl
     useChat.setState({ open: false })
   })
 
-  it('NUDGE open: C steps the cursor down as F, R up; W and S stay FAR and NEAR (owner, 2026-12-11)', () => {
+  it('NUDGE open: C steps the cursor down as S, W up; R and F are FAR and NEAR (owner, 2026-12-20)', () => {
     inView()
     useNudge.setState({ open: true })
     const axes = () => S().screenAxes ?? S().axes()
-    for (const [code, twin, name] of [['KeyR', 'KeyR', 'up'], ['KeyC', 'KeyF', 'down'], ['KeyW', 'KeyW', 'away'], ['KeyS', 'KeyS', 'toward']] as const) {
+    for (const [code, twin, name] of [['KeyW', 'KeyW', 'up'], ['KeyC', 'KeyS', 'down'], ['KeyR', 'KeyR', 'away'], ['KeyF', 'KeyF', 'toward']] as const) {
       const from = { ...S().cursor }
       const d = moveDirection(axes(), name)
       press(code)

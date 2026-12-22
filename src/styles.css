@@ -2860,6 +2860,7 @@ select.avatars__input option:checked {
 }
 
 .cashucard__act:hover { background: rgba(247, 147, 26, 0.18); }
+.cashucard__act:disabled { opacity: 0.45; cursor: default; background: rgba(247, 147, 26, 0.08); }
 
 .cashucard__act.is-on {
   color: #05070d;
@@ -3058,6 +3059,7 @@ select.avatars__input option:checked {
 }
 
 .nftcard__act:hover { background: rgba(176, 124, 255, 0.18); }
+.nftcard__act:disabled { opacity: 0.45; cursor: default; background: rgba(176, 124, 255, 0.08); }
 
 .nftcard__act.is-on {
   color: #05070d;
@@ -6013,7 +6015,7 @@ select.avatars__input option:checked {
   cursor: pointer;
   touch-action: none;
 }
-/* PLACE's E on the main button while the cards are up over MAIN (store/mainPlace.ts), as MAIN prints its keys. */
+/* The main button's key: E while the cards are up over MAIN (store/mainPlace.ts), SPACE in VIEW, as MAIN prints its keys. */
 .deploybar__deploy .terrain-key { display: inline-block; padding: 1px 4px; background: rgba(5, 7, 13, 0.2); font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
 @media (hover: none), (pointer: coarse) {
   .deploybar__deploy .terrain-key--desktop { display: none; }
@@ -12563,6 +12565,10 @@ a.feed__act { text-decoration: none; }
 /* A found keypair item: its line, then TAKE at the row's end. */
 .keyline { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .chest__status { font-size: 9px; line-height: 1.4; color: var(--warn); }
+/* A line, or "Too far away" in its place (hud/ui/TooFar.tsx): one over the other, the taller keeping the space. */
+.ortoofar { display: grid; }
+.ortoofar > span { grid-area: 1 / 1; min-width: 0; }
+.ortoofar > [data-off] { visibility: hidden; }
 /* Under OPEN: which key you carry fits (DECK-0004 §3.8). */
 .chest__fits { font-size: 9px; line-height: 1.4; color: var(--ok); }
 /* The chest's card: OPEN or CLOSE across the card, under what opens it (tutorial feedback 2026-11-12, item 3). */
@@ -16360,27 +16366,37 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-sheet__tabkey { display: none; }
 }
 /* CODEX, BADGES, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
-   when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
+   when chosen; a finger's reach round each, down to the worded tabs and no farther. Their words are the tooltip and the accessible name. The plate
+   lies under the icon as its own piece (.terrain-sheet__iconplate), so BADGES' dot stands whole on its corner. */
 .terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
 .terrain-sheet__icontab {
-  --chamfer: 6px;
-  --border-c: rgba(124, 255, 196, 0.3);
-  --fill: rgba(124, 255, 196, 0.03);
   position: relative;
+  isolation: isolate;
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 26px;
   padding: 0;
   border: 0;
+  background: none;
   color: #fff;
   cursor: pointer;
 }
-.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px; }
-.terrain-sheet__icontab.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
-.terrain-sheet__icontab:focus-visible { --border-w: 2px; --border-c: #fff; }
+.terrain-sheet__iconplate {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.03);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px -4px; }
+.terrain-sheet__icontab.is-on { color: var(--terrain); }
+.terrain-sheet__icontab.is-on .terrain-sheet__iconplate { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); }
+.terrain-sheet__icontab:focus-visible { outline: none; }
+.terrain-sheet__icontab:focus-visible .terrain-sheet__iconplate { --border-w: 2px; --border-c: #fff; }
 @media (hover: hover) and (pointer: fine) {
-  .terrain-sheet__icontab:not(.is-on):hover { --border-c: rgba(124, 255, 196, 0.6); }
+  .terrain-sheet__icontab:not(.is-on):hover .terrain-sheet__iconplate { --border-c: rgba(124, 255, 196, 0.6); }
 }
 .terrain-sheet__icontabs + .modal-close { margin-left: 4px; }
 /* Words for assistive tech (and a test's press) where a picture says it on screen. */
@@ -19628,10 +19644,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-row.is-prized .survey-row__name { color: var(--sv-amber); font-weight: 700; text-shadow: 0 0 8px rgba(255, 181, 71, 0.35); }
 .survey-row.is-prized .chamfer { --chamfer-line: var(--sv-amber); }
 
+/* Its two sentences at the two ends of one line, or, where they do not both fit, one under the other, each whole (owner,
+   2026-12-21: side by side they each broke in two). */
 .survey-card__foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 3px 10px;
   margin: 14px 0 0;
   padding-top: 8px;
   border-top: 1px dashed var(--sv-rule);
@@ -19707,27 +19726,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .survey-star__undo { margin-left: auto; }
-
-/* MINING's SAVED CHUNKS: one wide chamfered button over the stats. */
-.mining__saved {
-  --cham-line: rgba(255, 207, 74, 0.6);
-  --cham-fill: linear-gradient(90deg, rgba(42, 30, 8, 0.96), rgba(12, 10, 6, 0.96));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  margin-bottom: 10px;
-  padding: 0 12px;
-  color: #ffe08a;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-align: left;
-  cursor: pointer;
-}
-.mining__saved-label { flex: 1 1 auto; }
 
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 /* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
@@ -22000,7 +21998,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .app .touchpad .touchpad__key--region.chamfered.is-on { --border-c: rgba(255, 225, 77, 0.75); --fill: rgba(255, 225, 77, 0.2); }
 .app .touchpad .touchpad__key.is-zoomhint.chamfered { --border-c: var(--accent, #00e5ff); }
 /* The key's letter, a little larger on the bigger key, clear of the cut corner. */
-.app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
+.app .touchpad :is(.touchpad__key, .touchpad__hub).chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
 
 /* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
@@ -22397,6 +22395,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   color: var(--warn, #ffb020);
 }
 .touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* X is the 2^x's while NUDGE is open (store/nudgeReset.ts): its box keeps its room. */
+.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }
 /* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
 .app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
 

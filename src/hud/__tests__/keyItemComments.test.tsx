@@ -57,6 +57,7 @@ import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { useSecrets } from '../../store/useSecrets'
 import { useShards } from '../../store/useShards'
@@ -124,6 +125,7 @@ let open: Mounted[] = []
 const keep = (m: Mounted): Mounted => { open.push(m); return m }
 
 beforeEach(() => {
+  standAt(AT)
   relay.published = []
   useCyberspace.setState({ live: true, signerKind: 'local' })
   useInventory.setState({ owner: me(), items: {}, storage: 'memory' })

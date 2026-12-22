@@ -589,9 +589,11 @@ function BagCard(): JSX.Element {
           <h2>BAG</h2>
           <span className="terrain-sheet__icontabs" role="tablist" aria-label="Codex, badges and settings">
             {BAG_ICON_TABS.map(({ id, word, title, Icon }) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab chamfered${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
+              <button key={id} type="button" role="tab" aria-selected={tab === id} data-tab={id} className={`terrain-sheet__icontab${tab === id ? ' is-on' : ''}`} title={title} onClick={() => showTab(id)}>
                 <Icon size={15} strokeWidth={2} aria-hidden />
                 <span className="sr-only">{word}</span>
+                {/* The plate is its own piece, as the NEXT chip's: its cut corners would cut the dot off (owner, 2026-12-20). */}
+                <span className="terrain-sheet__iconplate chamfered" aria-hidden />
                 {id === 'badges' && badgesNew && <span className="notif__dot terrain-sheet__icondot" role="img" aria-label="New" />}
               </button>
             ))}

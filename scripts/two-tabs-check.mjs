@@ -48,14 +48,25 @@ const ok = (name, pass, detail = '') => { results.push({ name, pass }); log(`${p
 /** A profile with its own key and its own relay. */
 async function world(label, view = { width: 1000, height: 700 }, phone = false) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const nsec = nip19.nsecEncode(sk)
-  const w = { label, pk, sk, store: [], subs: new Set(), sockets: new Set(), sends: [], signed: new Map(), says: [], tabs: [], down: false, onMove: null, errors: [], mute: false }
+  const w = { label, pk, sk, store: [], subs: new Set(), sockets: new Set(), sends: [], signed: new Map(), says: [], tabs: [], down: false, onMove: null, errors: [], notes: [], mute: false }
   w.ctx = await browser.newContext({ viewport: view, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
   w.ctx.setDefaultTimeout(120_000); w.ctx.setDefaultNavigationTimeout(120_000)
   await w.ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
   // Every move a tab's chain ever held, and every word it showed.
   await w.ctx.exposeBinding('__signed', (src, ev) => { if (!w.signed.has(ev.id)) w.signed.set(ev.id, { ...ev, by: w.tabs.find((t) => t.page === src.page)?.name }) })
   await w.ctx.exposeBinding('__said', (src, text) => { const t = w.tabs.find((x) => x.page === src.page)?.name ?? '?'; w.says.push(`${t}: ${text}`); log(`   ${label} tab ${t} says: ${text}`) })
+  await w.ctx.exposeBinding('__note', (src, n) => { w.notes.push({ ...n, tab: w.tabs.find((t) => t.page === src.page)?.name }) })
   await w.ctx.addInitScript(([pk, ns]) => {
+    const put = Storage.prototype.setItem
+    Storage.prototype.setItem = function (k, v) {
+      const mine = this === localStorage && k.startsWith('onosendai:chain-unsaved:')
+      let others = null
+      if (mine) { others = []; for (let i = 0; i < this.length; i++) { const x = this.key(i); if (x.startsWith('onosendai:chain-unsaved:')) others.push(x.split(':').slice(3).join(':').slice(0, 24) + '=' + (this.getItem(x).match(/"sent":\d/)?.[0] ?? '')) } }
+      put.call(this, k, v)
+      if (mine) window.__note?.({ t: Date.now(), key: k.split(':').slice(3).join(':').slice(0, 24), ids: [...String(v).matchAll(/"id":"([0-9a-f]{6})/g)].map((m) => m[1]), sent: String(v).match(/"sent":(\d)/)?.[1] ?? null, others })
+    }
+    // How long a write in one tab takes to be read in the other.
+    window.__poll = (key, ms) => new Promise((res) => { const end = Date.now() + ms; const go = () => { const v = localStorage.getItem(key); if (v !== null) return res(Date.now() - Number(v)); if (Date.now() > end) return res(null); setTimeout(go, 0) }; go() })
     try {
       if (!localStorage.getItem('onosendai:signer')) {
         localStorage.setItem('onosendai:live', '1'); localStorage.setItem('onosendai:nsec', ns)
@@ -344,9 +355,24 @@ const cases = {
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
       for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(2000) }
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
+      const seen = new Map()
+      for (const e of chain(w)) { const p = prevOf(e); if (p && seen.has(p)) { const two = [seen.get(p), short(e.id)]; for (const n of w.notes.filter((n) => two.some((id) => n.ids.includes(id) || n.key.includes(id)))) log(`   note ${n.tab} at ${n.t - T0} ms: ${n.key} sent ${n.sent} moves ${n.ids}; it could read: ${n.others.join(' ')}`) } if (p) seen.set(p, short(e.id)) }
       await compare(w, `storage full, at the same moment, ${i}`)
       await w.ctx.close()
     }
+  },
+  async lag() {
+    const { w, a, b } = await pair('lag')
+    const got = []
+    for (let i = 0; i < 30; i++) {
+      const seen = b.page.evaluate((k) => window.__poll(k, 5000), `lag-${i}`)
+      await sleep(100)
+      if (i >= 15) await Promise.all([press(a, 'x', i % 2 ? 1 : -1), press(b, 'y', i % 2 ? 1 : -1)])
+      await a.page.evaluate((k) => localStorage.setItem(k, String(Date.now())), `lag-${i}`)
+      got.push(await seen)
+    }
+    log(`   ms until the other tab reads a write, both idle: ${got.slice(0, 15)}`); log(`   and with both moving: ${got.slice(15)}`)
+    ok('lag: measured', got.every((x) => x !== null)); void w
   },
   async build() {
     const { w, a, b } = await pair('build')

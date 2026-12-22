@@ -69,7 +69,7 @@ import { withAuthoredConstrain } from './walkConstrain'
 import { keepOwnTable } from './carried'
 import { signalRescan } from './rescanSignal'
 import { Arrivals } from './arrivals'
-import { EDIT_CHARS, roomFor, sizeOf, standingAt, type BagRoom, type Turn } from './placeRoom'
+import { EDIT_CHARS, PLACE_CHARS, roomFor, sizeOf, standingAt, type BagRoom, type Turn } from './placeRoom'
 import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
 import { SECTOR_HINT, hintFits, hintTags, parseHint, type HintHeights } from './hint'
@@ -1487,6 +1487,8 @@ export interface Opening {
   left?: number
   /** Some of those only for its author's share (lib/placeRoom.ts Turn heldBack): a second turn may take them in. */
   heldBack?: boolean
+  /** The most that landed for it at once (lib/arrivals.ts): relays may hold larger, older versions of what it refers to. */
+  landed?: number
   /** The referenced events taken in, by the entry that places each (entryKey), all of one name the same event: what is worth keeping to open the bag again without a relay. */
   taken?: Record<string, NostrEvent>
 }
@@ -1615,6 +1617,8 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
   // What you wrote yourself in a bag of yours takes no room: all of it, and first.
   const yours = near.filter((w) => taken.isYours(authorOf(w.ref)))
   const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
+  // What landed for it when it was read before.
+  const landed = Math.max(seen?.landed ?? 0, taken.landedBefore)
   taken.naming(all.map((w) => w.name))
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
@@ -1668,17 +1672,19 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
       const ev = came.get(i) ?? null
       came.delete(i)
       // Cut off with the rest: not missing, only more than there is room for. A known limit of nearest first: this one may be nearer than some that had landed.
-      if (!ev && arrivals?.spent) { later.push(all[i]); continue }
+      // One that is open here already is asked for again below: this may not be its newest version.
+      if (arrivals?.spent && (!ev || taken.has(all[i].name))) { later.push(all[i]); continue }
       taken.passing(i)
       if (!take(all[i], ev)) { full = true; arrivals?.end() }
     }
   }
   await read(0, yours.length, null)
-  await read(yours.length, all.length, new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could())))
+  const arrivals = new Arrivals(Math.max(EDIT_CHARS, 2 * taken.could(), landed ? likeBefore(0, landed) : 0))
+  await read(yours.length, all.length, arrivals)
   // No more room: only what another bag holds here already, which takes none.
   const open = later.filter((w) => taken.has(w.name))
   for (const w of later) if (!taken.has(w.name)) taken.leaveOut(w.name, w.n)
-  const again = new Arrivals(open.reduce((n, w) => n + taken.sizeHeld(w.name), 0) + EDIT_CHARS)
+  const again = new Arrivals(likeBefore(open.reduce((n, w) => n + taken.sizeHeld(w.name), 0), landed))
   for (let i = 0; i < open.length; i += ASKED_AT_ONCE) {
     const some = open.slice(i, i + ASKED_AT_ONCE)
     const got = await Promise.all(some.map((w) => resolve(w.ref, again).catch(() => null)))
@@ -1688,9 +1694,13 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
       take(w, got[k])
     }
   }
-  if (seen) seen.left = taken.left
+  taken.landed = Math.max(landed, arrivals.landed, again.landed)
+  if (seen) { seen.left = taken.left; seen.landed = taken.landed }
   return events
 }
+
+/** What was `size` in all, and may have landed as `landed` with what older versions relays hold, asked for again: as much, and an edit's worth more. */
+export function likeBefore(size: number, landed = 0): number { return Math.min(2 * PLACE_CHARS, Math.max(size, landed) + EDIT_CHARS) }
 
 /** Who wrote what a reference names, when it says so: an `e` reference does not. */
 function authorOf(ref: Reference): string | null { return ref[0] === 'a' ? ref[1].split(':')[1] ?? null : null }

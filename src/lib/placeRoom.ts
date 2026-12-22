@@ -154,6 +154,8 @@ export class BagRoom {
   private gone: GaveWay[] = []
   /** Placements left out, and the names of what they place. */
   left = 0
+  /** The most that landed for this bag at once (lib/arrivals.ts). */
+  landed = 0
   private readonly leftNames = new Set<string>()
 
   constructor(
@@ -174,6 +176,8 @@ export class BagRoom {
   private get superseded(): boolean { return (this.place.bags.get(this.address)?.bag.created_at ?? 0) > this.bag.created_at }
   /** The reading before this one. */
   private get before(): BagRoom | undefined { const b = this.place.bags.get(this.address); return b === this || this.superseded ? undefined : b }
+
+  get landedBefore(): number { return this.before?.landed ?? 0 }
 
   /** How much more this bag may take in as things stand, with its share or without. */
   room(share: number = this.turn.share): number {

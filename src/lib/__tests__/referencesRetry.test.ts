@@ -34,6 +34,7 @@ vi.mock('../../store/useRelays', () => ({ readRelays: () => ['wss://relay.onosen
 
 import { REFERENCE_BATCH, REFERENCE_CHUNKS_AT_ONCE, REFERENCE_LATE_MS, UNSURE_MISS_MS, forgetReferences, resolveReference, resolveReferenceSure, tallyingResolver } from '../references'
 import { READ_RETRY_MS } from '../readRetry'
+import { Arrivals } from '../arrivals'
 
 const ref = (d: string): string[] => ['a', `33331:${author}:${d}`, '', '']
 
@@ -125,5 +126,38 @@ describe('a reference the relays did not answer in time', () => {
     release()
     await all
     expect(relay.asked).toHaveLength(REFERENCE_CHUNKS_AT_ONCE + 1)
+  })
+})
+
+describe('a question closed for want of room (lib/arrivals.ts)', () => {
+  it('is not known to have come to the newest version of an object: the next to ask, asks the relays', async () => {
+    const [older, newer] = [{ ...obj('one'), id: 'a'.repeat(64) }, { ...obj('one'), id: 'b'.repeat(64), created_at: 2 }]
+    const arrivals = new Arrivals(10)
+    relay.answer = { events: [older], whole: true }
+    const first = resolveReferenceSure(ref('one'), undefined, arrivals)
+    // Closed while the first relay's version is all that has landed.
+    relay.hold = Promise.resolve().then(() => arrivals.end())
+    expect(await first).toEqual({ event: older, sure: false, cut: true })
+    relay.answer = { events: [older, newer], whole: true }
+    expect((await resolveReference(ref('one')))?.id).toBe(newer.id)
+    expect(relay.asked).toHaveLength(2)
+  })
+})
+
+describe('what counts as arrived', () => {
+  it('is the largest version of an object, however many relays send however many, and every other event once', () => {
+    const a = new Arrivals(100)
+    const v = (id: string, n: number): NostrEvent => ({ ...obj('one'), id, tags: [['d', 'one']], content: 'x'.repeat(n) })
+    a.count(v('1', 40))
+    a.count(v('2', 60))
+    a.count(v('3', 50))
+    a.count(v('2', 60))
+    expect(a.landed).toBe(64)
+    a.count({ ...v('4', 20), kind: 1 })
+    a.count({ ...v('4', 20), kind: 1 })
+    expect(a.landed).toBe(88)
+    expect(a.spent).toBe(false)
+    a.count({ ...v('5', 20), kind: 1 })
+    expect(a.spent).toBe(true)
   })
 })

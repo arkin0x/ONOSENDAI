@@ -502,6 +502,55 @@ describe('objects replaced by larger ones since the bag was opened', () => {
   }, 120_000)
 })
 
+/** Two relays that hold different versions of the same objects: the first answers whole before the second starts, and a question closed early comes to the newest of what landed by then. */
+function twoRelays(first: NostrEvent[], second: NostrEvent[]): (r: Reference, arrivals?: Arrivals) => Promise<NostrEvent | null> {
+  const nameOf = (e: NostrEvent): string => `${e.kind}:${e.pubkey}:${e.tags[0][1]}`
+  let asked: Array<{ name: string; arrivals?: Arrivals; done: (e: NostrEvent | null) => void }> = []
+  return (r, arrivals) => new Promise((done) => {
+    if (asked.length === 0) setTimeout(() => {
+      const now = asked
+      asked = []
+      const best = new Map<string, NostrEvent>()
+      for (const sent of [first, second]) for (const w of now) {
+        const e = sent.find((x) => nameOf(x) === w.name)
+        if (!e || w.arrivals?.spent) continue
+        w.arrivals?.count(e)
+        if ((best.get(w.name)?.created_at ?? 0) < e.created_at) best.set(w.name, e)
+      }
+      for (const w of now) w.done(best.get(w.name) ?? null)
+    }, 0)
+    asked.push({ name: r[1], ...(arrivals ? { arrivals } : {}), done })
+  })
+}
+
+describe('relays that hold different versions of the same objects', () => {
+  const versions = (n: number, chars: number, createdAt: number): NostrEvent[] => Array.from({ length: n }, (_, i) => object(`v ${i}`, chars, stranger, createdAt))
+
+  it.each([['as large', 100_000, 100_000], ['larger', 240_000, 1_000]])('an unchanged bag is answered from memory, and the newest stand, the older ones %s', async (_, older, newer) => {
+    const fresh = versions(20, newer, 60)
+    const resolve = twoRelays(versions(20, older, 40), fresh)
+    const outer = await bag(fresh.map((o) => refTo(o)))
+    const had = await open(outer, { resolve })
+    expect(had.map((h) => h.inner!.id)).toEqual(fresh.map((o) => o.id))
+    for (let look = 0; look < 3; look++) expect(await open(outer, { resolve })).toBe(had)
+  }, 60_000)
+
+  it('a piece on screen stays when its bag is read again in a place that is full', async () => {
+    const other = generateSecretKey()
+    const fresh = versions(20, 1_000, 60)
+    const resolve = twoRelays([...versions(20, 240_000, 40), ...made('large', 60, other)], fresh)
+    const outer = await bag(fresh.map((o) => refTo(o)))
+    expect(await open(outer, { resolve })).toHaveLength(20)
+    await open(await bag(made('large', 60, other).map((o) => refTo(o)), 6, other), { resolve })
+    const again = await open(outer, { resolve }, 6, { share: 1, again: true })
+    expect(again.map((h) => h.inner!.id)).toEqual(fresh.map((o) => o.id))
+    // And by a newer version of the bag.
+    const next = await open(await bag(fresh.map((o) => refTo(o)), 6, stranger, 101), { resolve })
+    expect(next.map((h) => h.inner!.id)).toEqual(fresh.map((o) => o.id))
+    expect(gone).toEqual([])
+  }, 60_000)
+})
+
 describe('whom you stop following', () => {
   it('has what their bags hold counted with everyone else\'s at once, and it gives way as theirs does', async () => {
     const was = generateSecretKey()

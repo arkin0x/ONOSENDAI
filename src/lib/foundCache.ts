@@ -25,9 +25,9 @@ import { forgetSealedLooks } from './looks'
 import { verifyOnce } from './verifiedSigs'
 import { precheck } from './sigCheck'
 import { forgetSealedItems } from './sealed'
-import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
+import { BagLeftOut, BagUnreadable, HIDDEN_KIND, ciphertextOf, entryKey, forgetParsedObjects, likeBefore, unbag, type Hidden, type Opening, type Reference, type RegionOrigin, type ResolveReference } from './hidden'
 import { Arrivals } from './arrivals'
-import { EDIT_CHARS, forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
+import { forgetPlaceRoom, giveBack, stillHeld, worthReading, type Turn } from './placeRoom'
 import { signalRescan } from './rescanSignal'
 import { bytesToHex, hexToBytes } from './events'
 import type { NostrEvent } from './events'
@@ -333,12 +333,13 @@ export function forgetOpened(budget: number = OPENED_KEPT_CHARS): number {
 async function sameAsBefore(from: Opening, resolve: ResolveReference): Promise<Record<string, NostrEvent> | null> {
   const refs: Record<string, NostrEvent> = {}
   let same = true
-  const arrivals = new Arrivals((from.size ?? 0) + EDIT_CHARS)
+  const arrivals = new Arrivals(likeBefore(from.size ?? 0, from.landed))
   await Promise.all([...(from.events ?? new Map()).values()].map(async (was) => {
     const ev = await resolve(was.ref, arrivals).catch(() => null)
     if ((ev ? `${ev.id}:${ev.sig}` : null) !== was.from) same = false
     if (ev) for (const k of was.keys) refs[k] = ev
   }))
+  from.landed = Math.max(from.landed ?? 0, arrivals.landed)
   return same && !arrivals.spent ? refs : null
 }
 
@@ -380,7 +381,7 @@ export async function unbagRemembered(outer: NostrEvent, regionKey: Uint8Array, 
   // Whether it holds a reference is read from its entries, not from whether
   // the resolver was asked: one opened with no resolver drops its references,
   // and that opening must not stand in for one that could fetch them.
-  const seen: Opening = { references: 0, ...(turn ? { turn } : {}) }
+  const seen: Opening = { references: 0, ...(turn ? { turn } : {}), ...(hit?.from?.landed ? { landed: hit.from.landed } : {}) }
   const run = unbagRecording(outer, regionKey, resolve, origin, height, seen)
   const mine = { run, seen }
   if (key !== null) opening.set(key, mine)

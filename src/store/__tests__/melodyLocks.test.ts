@@ -43,7 +43,8 @@ import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
 import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY, melodyWords, START_TUNE } from '../melodySeal'
 import { melodyStartAsked, melodyStartIn, startAtMelodyChest } from '../melodyStart'
-import { hexToBytes, type NostrEvent } from '../../lib/events'
+import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
+import { newRecordKey, openShard, sealShard, shardContent } from '../../lib/hidesRecord'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
 import { publishMany, queryEach } from '../../lib/relay'
 import { MELODIES_PREFIX, NOT_KEPT, NOT_READ, keptMelody, type Melodies } from '../melodyKept'
@@ -475,12 +476,90 @@ describe('when the record is written', () => {
     expect(record()).toBeDefined()
   })
 
-  it('a relay that does not answer may hold a newer one: nothing is written until every one does', async () => {
-    await seal('Tune', melody())
-    vi.mocked(queryEach).mockResolvedValueOnce([{ url: 'wss://relay.test', outcome: 'answered', reason: '', events: [] }, { url: 'wss://other.test', outcome: 'unreachable', reason: 'down', events: [] }])
-    expect(await saveMelodies(me())).toBe(false)
-    expect(writes()).toBe(0)
-    expect(await saveMelodies(me())).toBe(true)
+  describe('with a relay that does not answer', () => {
+    const DAY = 86_400_000
+    /** What the second relay holds, and whether each answers; what is published reaches those that do. */
+    let other: NostrEvent[] = []
+    let up = { first: true, second: true }
+    beforeEach(() => {
+      other = []
+      up = { first: true, second: true }
+      const ask = vi.mocked(queryEach).getMockImplementation()!
+      const send = vi.mocked(publishMany).getMockImplementation()!
+      const down = (url: string) => ({ url, outcome: 'unreachable' as const, reason: 'down', events: [] })
+      const isRecord = (e: { tags: string[][] }): boolean => e.tags.some((t) => t[1] === MELODIES_D)
+      vi.mocked(queryEach).mockImplementation(async (f, ...rest) => {
+        if (!f['#d']?.includes(MELODIES_D)) return ask(f, ...rest)
+        return [...(up.first ? await ask(f) : [down('wss://relay.test')]), up.second ? { url: 'wss://other.test', outcome: 'answered' as const, reason: '', events: other } : down('wss://other.test')]
+      })
+      vi.mocked(publishMany).mockImplementation(async (to, e, ...rest) => {
+        if (isRecord(e) && up.second) other = [e]
+        return isRecord(e) && !up.first ? { ok: true } : send(to, e, ...rest)
+      })
+      return () => { vi.mocked(queryEach).mockImplementation(ask); vi.mocked(publishMany).mockImplementation(send) }
+    })
+    /** A record another device of yours wrote, under a record key of its own. */
+    const fromElsewhere = async (all: Melodies, createdAt: number): Promise<NostrEvent> => {
+      const key = newRecordKey()
+      return C().signEvent({ kind: 30078, created_at: createdAt, tags: [['d', MELODIES_D]], content: sealShard(recordOf(all).text, key, await C().selfCrypto().nip44Encrypt!(bytesToHex(key))) })
+    }
+    const inRecord = async (e: { content: string }): Promise<string[]> => {
+      const { wrapped, body } = shardContent(e.content)!
+      return Object.keys(decodeMelodies(openShard(body, hexToBytes(await C().selfCrypto().nip44Decrypt!(wrapped))))).sort()
+    }
+
+    it('waits three days for it, then goes on without it', async () => {
+      await seal('Tune', melody())
+      up.second = false
+      open()
+      await pass(due() + 1000)
+      expect(Object.keys(planOf(me())!.silent)).toEqual(['wss://other.test'])
+      await pass(3 * DAY - 60_000)
+      expect(writes()).toBe(0)
+      await pass(2 * 3_600_000)
+      expect(record()).toBeDefined()
+      expect(writes()).toBe(1)
+    })
+
+    it('one that answers within them ends the wait, and is counted from nothing the next time', async () => {
+      await seal('Tune', melody())
+      up.second = false
+      open()
+      await pass(due() + 2 * DAY)
+      expect(writes()).toBe(0)
+      up.second = true
+      await pass(2 * 3_600_000)
+      expect(writes()).toBe(1)
+      expect(planOf(me())!.silent).toEqual({})
+    })
+
+    it.each([['newer', 10 * DAY], ['older', -10 * DAY]])('back with a %s copy from another device: both sets end up in the record, on both relays', async (_age, by) => {
+      const mine = (await seal('Tune', melody()))!.chest!.lockPubkey
+      const theirs = many(3)
+      up.second = false
+      open()
+      await pass(due() + 3 * DAY + 2 * 3_600_000)
+      expect(await inRecord(record()!)).toEqual([mine])
+      other = [await fromElsewhere(theirs, record()!.created_at + Math.floor(by / 1000))]
+      up.second = true
+      await pass(3 * DAY)
+      const both = [mine, ...Object.keys(theirs)].sort()
+      expect(await inRecord(record()!)).toEqual(both)
+      expect(other.map((e) => e.id)).toEqual([record()!.id])
+      expect(Object.keys(theirs).every((lock) => !!keptMelody(me(), lock)?.notes)).toBe(true)
+    })
+
+    it('while none answers at all, it keeps waiting, however long', async () => {
+      await seal('Tune', melody())
+      up = { first: false, second: false }
+      open()
+      await pass(due() + 10 * DAY)
+      expect(writes()).toBe(0)
+      expect(planOf(me())!.silent).toEqual({})
+      up = { first: true, second: true }
+      await pass(2 * 3_600_000)
+      expect(record()).toBeDefined()
+    })
   })
 
   it('an older copy written over it: this device puts back what is missing, and keeps what the other had', async () => {

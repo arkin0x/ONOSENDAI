@@ -31,10 +31,16 @@
  * lost something, to two devices writing at once or a relay that was away, is
  * put right by whichever device still has it. Never in LOCAL or during the
  * tutorial, nor while melody locks are off (store/melodySeal.ts
- * melodyGoesOut). Never written over a record that did not open, nor when any
- * relay it goes to did not answer the read: that one may hold a newer one. It
- * is tried again within the hour, RETRY_MS, or at CHECK_MS when it was the
- * signer that would not.
+ * melodyGoesOut). Never written over a record that did not open. It is tried
+ * again within the hour, RETRY_MS, or at CHECK_MS when it was the signer that
+ * would not.
+ *
+ * A RELAY THAT DOES NOT ANSWER may hold what no other has, so nothing is
+ * written until it does, for three days of failed tries (SILENT_MS): then it is
+ * gone on without, or one dead relay in a list would end this for good. When
+ * it answers again, what it holds is laid together with the rest, as every
+ * copy any relay has always is: nothing is replaced by less. While none
+ * answers at all, nothing is written and no time is counted.
  *
  * ITS LIMIT. One record holds some two hundred melodies. Past that the newest
  * are in it and the oldest are only on the devices that keep them (recordOf).
@@ -67,6 +73,9 @@ export const LATEST_MS = 6 * 60 * MINUTE
 const OVERDUE_MS = [MINUTE / 2, 5 * MINUTE] as const
 const RETRY_MS = [10 * MINUTE, 60 * MINUTE] as const
 const CHECK_MS = [24 * 60 * MINUTE, 48 * 60 * MINUTE] as const
+/** How long a relay may fail to answer, and how many tries in a row at least, before it is gone on without. */
+const SILENT_MS = 3 * 24 * 60 * MINUTE
+const SILENT_TRIES = 3
 const within = ([from, to]: readonly [number, number]): number => Math.round(from + Math.random() * (to - from))
 
 /** Your own, the only ones that travel; the preview's test chest has no other device to go to. */
@@ -102,15 +111,30 @@ const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
   return next
 }
 
-const newest = (events: readonly NostrEvent[], me: string): NostrEvent | null =>
-  events.filter((e) => e.pubkey === me && e.kind === MELODIES_KIND && e.tags.some((t) => t[0] === 'd' && t[1] === MELODIES_D)).sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))[0] ?? null
+/** The copies among these, each once, the newest first. */
+const copiesIn = (events: readonly NostrEvent[], me: string): NostrEvent[] =>
+  [...new Map(events.filter((e) => e.pubkey === me && e.kind === MELODIES_KIND && e.tags.some((t) => t[0] === 'd' && t[1] === MELODIES_D)).map((e) => [e.id, e])).values()].sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
 
 const still = (me: string): boolean => useCyberspace.getState().identity.pubkey === me && useCyberspace.getState().live
 
-/** The newest record on the relays, or null; and whether every relay it goes to answered. */
-async function askRecord(me: string): Promise<{ event: NostrEvent | null; whole: boolean }> {
+/** Every copy of the record on the relays it goes to, the newest first; and which of those answered. */
+async function askRecord(me: string): Promise<{ copies: NostrEvent[]; answered: string[]; silent: string[] }> {
   const answers = await queryEach({ kinds: [MELODIES_KIND], authors: [me], '#d': [MELODIES_D] }, READ_WAIT_MS, { written: true })
-  return { event: newest(answers.flatMap((a) => a.events), me), whole: answers.length > 0 && answers.every((a) => a.outcome === 'answered') }
+  const of = (yes: boolean): string[] => answers.filter((a) => (a.outcome === 'answered') === yes).map((a) => a.url)
+  return { copies: copiesIn(answers.flatMap((a) => a.events), me), answered: of(true), silent: of(false) }
+}
+
+/** Whether enough of them answered to write: all, or all but those silent for SILENT_MS by now. Keeps count of the silent ones. */
+function heardEnough(me: string, { answered, silent }: { answered: string[]; silent: string[] }): boolean {
+  if (answered.length === 0) return false
+  const plan = planOf(me)
+  const now = Date.now()
+  const count = Object.fromEntries(silent.map((url): [string, Silence] => {
+    const was = plan?.silent[url]
+    return [url, { since: was?.since ?? now, tries: (was?.tries ?? 0) + 1 }]
+  }))
+  if (plan) keepPlan(me, { ...plan, silent: count })
+  return Object.values(count).every((s) => s.tries >= SILENT_TRIES && now - s.since >= SILENT_MS)
 }
 
 interface OpenRecord { event: NostrEvent; wrapped: string; key: Uint8Array; melodies: Melodies }
@@ -136,9 +160,10 @@ export function recoverMelodies(me: string): Promise<void> {
   return inTurn(async () => {
     if (!still(me) || Date.now() - (readAt.get(me) ?? 0) < READ_AGAIN_MS) return
     readAt.set(me, Date.now())
-    const { event } = await askRecord(me)
-    const got = event && await openRecord(event, me)
-    if (got) await commitMelodies(me, got.melodies)
+    for (const copy of (await askRecord(me)).copies) {
+      const got = await openRecord(copy, me)
+      if (got) await commitMelodies(me, got.melodies)
+    }
   }).catch(() => undefined)
 }
 
@@ -155,13 +180,23 @@ function save(me: string, whole: string, may: () => boolean): Promise<Saved> {
     const ready = (): boolean => still(me) && melodySealing() && melodyGoesOut() && !tutorialRunFor(me) && may()
     if (!ready()) return 'later'
     const asked = await askRecord(me)
-    if (!asked.whole) return 'later'
-    if (asked.event && asked.event.id === whole) return { id: whole }
-    const got = asked.event && await openRecord(asked.event, me)
-    if (asked.event && !got) return 'signer'
-    if (got) await commitMelodies(me, got.melodies)
-    const { text, holds } = recordOf(ownMelodies(mergeMelodies(got?.melodies ?? {}, melodiesOf(me))))
-    if (got && Object.keys(holds).every((lock) => got.melodies[lock])) return { id: got.event.id }
+    if (!heardEnough(me, asked)) return 'later'
+    if (asked.copies.length === 1 && asked.copies[0].id === whole) return { id: whole }
+    const opened: OpenRecord[] = []
+    for (const copy of asked.copies) {
+      const one = await openRecord(copy, me)
+      if (!one) return 'signer'
+      opened.push(one)
+    }
+    const got = opened[0]
+    const there = opened.reduce<Melodies>((all, one) => mergeMelodies(all, one.melodies), {})
+    await commitMelodies(me, there)
+    const { text, holds } = recordOf(ownMelodies(mergeMelodies(there, melodiesOf(me))))
+    if (got && Object.keys(holds).every((lock) => got.melodies[lock])) {
+      // A relay with an older copy is given this one, as it was signed.
+      if (opened.length > 1 && ready()) await publishMany(relaySet(), got.event)
+      return { id: got.event.id }
+    }
     if (Object.keys(holds).length === 0) return 'later'
     let event: NostrEvent
     try {
@@ -187,13 +222,16 @@ export async function saveMelodies(me: string): Promise<boolean> {
 
 // ---- When --------------------------------------------------------------------
 
-/** Kept on this device: the next time, the locks it was set for, and the record last seen to hold everything. */
-interface Plan { due: number; locks: string[]; id: string }
+/** A relay that did not answer: when that began, unix ms, and how many tries in a row. */
+interface Silence { since: number; tries: number }
+/** Kept on this device: the next time, the locks it was set for, the record last seen to hold everything, and the relays that do not answer. */
+interface Plan { due: number; locks: string[]; id: string; silent: Record<string, Silence> }
 const planKey = (me: string): string => `onosendai:melodies-out:${me}`
+const silences = (raw: unknown): Record<string, Silence> => Object.fromEntries(Object.entries((raw ?? {}) as Record<string, Partial<Silence>>).flatMap(([url, s]) => (typeof s?.since === 'number' && typeof s.tries === 'number' ? [[url, { since: s.since, tries: s.tries }]] : [])))
 export function planOf(me: string): Plan | null {
   try {
     const p = JSON.parse(kvGet(planKey(me)) ?? 'null') as Partial<Plan> | null
-    return p && typeof p.due === 'number' && Array.isArray(p.locks) ? { due: p.due, locks: p.locks.filter((l) => typeof l === 'string'), id: typeof p.id === 'string' ? p.id : '' } : null
+    return p && typeof p.due === 'number' && Array.isArray(p.locks) ? { due: p.due, locks: p.locks.filter((l) => typeof l === 'string'), id: typeof p.id === 'string' ? p.id : '', silent: silences(p.silent) } : null
   } catch { return null }
 }
 const keepPlan = (me: string, plan: Plan): void => { try { kvSet(planKey(me), JSON.stringify(plan)) } catch { /* set again next time */ } }
@@ -213,7 +251,7 @@ function look(): void {
   if (locks.length === 0) { halt(); return }
   let plan = planOf(me)
   if (!plan || locks.some((l) => !plan!.locks.includes(l))) {
-    plan = { due: Date.now() + within([SOONEST_MS, LATEST_MS]), locks, id: '' }
+    plan = { due: Date.now() + within([SOONEST_MS, LATEST_MS]), locks, id: '', silent: plan?.silent ?? {} }
     keepPlan(me, plan)
   }
   if (timer?.me === me && timer.due === plan.due) return

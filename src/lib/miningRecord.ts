@@ -151,9 +151,13 @@ const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
  *
  * WHAT A NEWER VERSION MUST NOT CHOOSE, as an older one would not hand it on as it was: a field named `x`; a counter,
  * a first or a best that is not a whole number in range; a block kind outside 1 to 255 in `k`; more than MAX_UNKNOWN
- * new names in one object; and, in the inventory record, a field inside a fold's own entry. (A device's own fields
- * are kept when it is folded, lib/inventoryRecord.ts FOLDED FIELDS, but as one set for all folded devices: where two
- * carried the same name, the one that wrote last stands.)
+ * new names in one object; and, in the inventory record, a field inside a fold's own entry. A device's own fields
+ * are kept when it is folded (lib/inventoryRecord.ts FOLDED FIELDS), but as one set for all folded devices, so:
+ * - no names made per device: the MAX_UNKNOWN names count over all folded devices together, and where two carried
+ *   the same name the one that wrote last stands; and the values small, since they give way when the record would
+ *   be too large to save;
+ * - nothing beside `x` and `t` inside `folded`: anything else there is dropped;
+ * - a version that starts to read a field of a device's entry must look for it in `folded.x` too.
  */
 export function flatOf(o: Record<string, unknown>): Record<string, unknown> {
   if (!isObject(o.x)) return o

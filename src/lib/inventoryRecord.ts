@@ -147,6 +147,8 @@ export interface InventoryRecord {
  * added up, because this version does not know what the field means. Decided per field, by `t`; at the very same
  * second, the value whose JSON sorts later, so that two copies merge to the same thing either way round.
  *
+ * They never stop a save: when the record would be too large to write, they give way, the largest first (planRecord).
+ *
  * At the top of the record and not inside a fold's entry, because a version before this one keeps a top-level field
  * it does not read and hands it on unchanged, and keeps nothing it does not read inside a fold.
  */
@@ -637,12 +639,30 @@ export class InventoryTooLarge extends Error {
 /**
  * The record's text to write, and the record it says: past RETIRE_AT, the
  * idlest devices folded first into `folder`'s entry (the device writing).
- * Throws only when even then it is past MAX_RECORD_CHARS.
+ * Folded devices' kept fields give way before a save fails (largest first). Throws only when even then it is past
+ * MAX_RECORD_CHARS.
  */
 export function planRecord(r: InventoryRecord, folder = '', nowS = Math.floor(Date.now() / 1000)): { text: string; rec: InventoryRecord } {
   let rec = r
   let text = encodeRecord(rec)
   if (text.length > RETIRE_AT) { rec = foldIdle(rec, folder, nowS); text = encodeRecord(rec) }
+  // A save never fails because of something this version does not even read: the folded devices' kept fields give
+  // way, the largest first, until the record fits (FOLDED FIELDS).
+  if (text.length > MAX_RECORD_CHARS && rec.folded) {
+    const size = (name: string): number => JSON.stringify(rec.folded!.x[name]).length
+    const names = Object.keys(rec.folded.x).sort((p, q) => size(q) - size(p) || (p < q ? -1 : 1))
+    for (const name of names) {
+      const x = { ...rec.folded!.x }
+      const t = { ...rec.folded!.t }
+      delete x[name]
+      delete t[name]
+      const rest = { ...rec }
+      delete rest.folded
+      rec = Object.keys(x).length ? { ...rest, folded: { x, t } } : rest
+      text = encodeRecord(rec)
+      if (text.length <= MAX_RECORD_CHARS) break
+    }
+  }
   if (text.length > MAX_RECORD_CHARS) throw new InventoryTooLarge()
   return { text, rec }
 }

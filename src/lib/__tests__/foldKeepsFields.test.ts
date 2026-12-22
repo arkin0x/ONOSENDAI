@@ -9,7 +9,8 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  decodeRecord, emptyRecord, encodeRecord, foldIdle, mergeRecords, totalsOf, validRecord, type InventoryRecord,
+  InventoryTooLarge, MAX_RECORD_CHARS, RETIRE_AT, RETIRE_TO, decodeRecord, emptyRecord, encodeRecord, foldIdle, mergeRecords, planRecord, totalsOf, validRecord,
+  type InventoryRecord,
 } from '../inventoryRecord'
 
 const FOLDER = 'aaaaaaaaaaaaaaaa'
@@ -118,5 +119,84 @@ describe('a version without the field: the reader of v2 73a1ece84', () => {
       expect(back.tools).toEqual({ compiler: NOW - 90 * DAY })
       expect(back.x).toBeUndefined()
     }
+  })
+})
+
+describe('a real write (planRecord)', () => {
+  let seed = 7
+  const rnd = (): number => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed }
+  /** Text that does not compress: `n` characters. */
+  const noise = (n: number): string => { let out = ''; while (out.length < n) out += rnd().toString(36); return out.slice(0, n) }
+  /** `n` devices with numbers of their own, idle since about 400 days, each with fields from a newer version. */
+  function crowd(n: number, fields: (i: number) => Record<string, unknown>): InventoryRecord {
+    const r: InventoryRecord = { devices: {}, tools: { compiler: NOW - 500 * DAY } }
+    for (let i = 0; i < n; i++) {
+      const a: Record<string, number> = {}
+      for (let k = 1; k <= 40; k++) a[String((rnd() % 254) + 1)] = rnd() % 100_000
+      r.devices[(0x1000000000000000n + BigInt(i)).toString(16)] = { a, s: {}, u: NOW - 400 * DAY + i, x: fields(i) }
+    }
+    return r
+  }
+  it('many idle devices that each carry fields: folded under the limit, their fields kept, the last writer\'s values', () => {
+    const r = crowd(420, (i) => ({ hangar: { bays: i }, paint: `c${i % 5}` }))
+    expect(encodeRecord(r).length).toBeGreaterThan(RETIRE_AT)
+    const folder = Object.keys(r.devices)[0]
+    const plan = planRecord(r, folder, NOW)
+    expect(plan.text.length).toBeLessThanOrEqual(RETIRE_TO)
+    expect(totalsOf(plan.rec)).toEqual(totalsOf(r))
+    const back = decodeRecord(plan.text)
+    expect(totalsOf(back)).toEqual(totalsOf(r))
+    // Of the devices folded, the one that changed last.
+    const ids = back.retired![folder].ids
+    const last = Object.keys(ids).sort((p, q) => ids[q] - ids[p])[0]
+    const i = Number(BigInt(`0x${last}`) - 0x1000000000000000n)
+    expect(Object.keys(ids).length).toBeGreaterThan(10)
+    expect(back.folded?.x).toEqual({ hangar: { bays: i }, paint: `c${i % 5}` })
+    expect(back.folded?.t).toEqual({ hangar: ids[last], paint: ids[last] })
+  })
+  it('a save never fails because of the kept fields: too large to write, they give way, the largest first', () => {
+    // No device idle enough to fold: only the kept fields can give way.
+    const base = rec({ [A]: { a: { 1: 30 }, s: { 1: 4 }, u: ago(1) } })
+    const kept = { huge: noise(60_000), large: noise(50_000), mid: noise(2_000), small: { bays: 3 } }
+    const t = { huge: ago(40), large: ago(41), mid: ago(42), small: ago(43) }
+    const r: InventoryRecord = { ...base, folded: { x: kept, t } }
+    expect(encodeRecord(r).length).toBeGreaterThan(MAX_RECORD_CHARS)
+    const plan = planRecord(r, FOLDER, NOW)
+    expect(plan.text.length).toBeLessThanOrEqual(MAX_RECORD_CHARS)
+    // The two largest went; what fits stays, with its time.
+    expect(plan.rec.folded).toEqual({ x: { mid: kept.mid, small: kept.small }, t: { mid: t.mid, small: t.small } })
+    expect(decodeRecord(plan.text).folded).toEqual(plan.rec.folded)
+    expect(totalsOf(plan.rec)).toEqual(totalsOf(base))
+    expect(plan.rec.devices).toEqual(base.devices)
+    // One alone that cannot fit: all of it goes, and the record is written as one without any.
+    const one = planRecord({ ...base, folded: { x: { huge: kept.huge }, t: { huge: t.huge } } }, FOLDER, NOW)
+    expect(one.rec.folded).toBeUndefined()
+    expect(one.text).toBe(encodeRecord(base))
+    // A record that fits is not touched.
+    const fits: InventoryRecord = { ...base, folded: { x: { mid: kept.mid }, t: { mid: t.mid } } }
+    expect(planRecord(fits, FOLDER, NOW).rec).toBe(fits)
+  })
+  it('what this version does count still fails loudly when it cannot fit, kept fields or not', () => {
+    const fresh = crowd(560, () => ({ hangar: 1 }))
+    for (const d of Object.values(fresh.devices)) d.u = NOW - DAY
+    expect(() => planRecord({ ...fresh, folded: { x: { small: 1 }, t: { small: 5 } } }, '', NOW)).toThrow(InventoryTooLarge)
+  })
+})
+
+describe('a kept field with no time', () => {
+  it('is read as the oldest: any copy with a time stands over it, either way round, and two without merge the same both ways', () => {
+    const untimed = validRecord({ devices: {}, tools: {}, folded: { x: { hull: 'old', deck: 1 } } })
+    expect(untimed.folded).toEqual({ x: { hull: 'old', deck: 1 }, t: { hull: 0, deck: 0 } })
+    const timed = validRecord({ devices: {}, tools: {}, folded: { x: { hull: 'new' }, t: { hull: 5 } } })
+    const want = { x: { hull: 'new', deck: 1 }, t: { hull: 5, deck: 0 } }
+    expect(mergeRecords(untimed, timed).folded).toEqual(want)
+    expect(mergeRecords(timed, untimed).folded).toEqual(want)
+    const other = validRecord({ devices: {}, tools: {}, folded: { x: { hull: 'other' }, t: { hull: 'soon' } } })
+    expect(other.folded?.t).toEqual({ hull: 0 })
+    expect(mergeRecords(untimed, other).folded).toEqual(mergeRecords(other, untimed).folded)
+    // Anything beside `x` and `t` in it is dropped, and so is one of another shape.
+    expect(validRecord({ devices: {}, tools: {}, folded: { x: { hull: 1 }, t: { hull: 5 }, more: true } }).folded).toEqual({ x: { hull: 1 }, t: { hull: 5 } })
+    expect(validRecord({ devices: {}, tools: {}, folded: [1, 2] }).folded).toBeUndefined()
+    expect(validRecord({ devices: {}, tools: {}, folded: { t: { hull: 5 } } }).folded).toBeUndefined()
   })
 })

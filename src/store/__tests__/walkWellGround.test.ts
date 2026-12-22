@@ -38,6 +38,9 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+// The same spawn each run, in the middle of its 2^12 region: a well does not reach over that grid's lines (wellField.ts
+// setAnchor), so from a random spawn within 32 gibsons of one, a core on the far side let the walker go.
+import '../../test/steadySpawn'
 import { createHash } from 'node:crypto'
 import { useCyberspace } from '../useCyberspace'
 import { tickFall, tickRide, useWalk } from '../useWalk'

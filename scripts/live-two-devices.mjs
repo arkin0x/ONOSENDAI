@@ -152,9 +152,9 @@ async function meet(takesIt) {
     const end = await place(walker), went = ['x', 'y', 'z'].map((k) => Number(BigInt(end[k]) - BigInt(p[k]))), far = Math.hypot(...went) || 1
     ok('takes it: facing the way they walked', !!front.front && front.body && front.front.reduce((a, n, i) => a + (n * went[i]) / far, 0) > 0.8, { ...front, went })
     await watcher.page.evaluate(async (pk) => {
-      const P = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk], at = { ...P.position, z: P.position.z - 5n }
+      const P = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk], at = { ...P.position, z: P.position.z - 7n }
       ;(await import('/src/store/hudSwitches.ts')).noHud.set(true)
-      window.__store.setState({ anchor: at, cursor: { ...at, y: at.y + 40n }, scaleExp: 0 })
+      window.__store.setState({ anchor: at, cursor: at, scaleExp: 0 })
     }, walker.pk)
     await sleep(3_000)
     const where = () => watcher.page.evaluate(async (pk) => {

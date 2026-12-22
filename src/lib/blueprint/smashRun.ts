@@ -236,6 +236,9 @@ export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back 
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 
+/** A prize this version knows of but has nowhere to keep: it is not taken. */
+export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
+
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
@@ -304,6 +307,10 @@ export function takeToy(rowKey: string): boolean {
     const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)
     useTerrain.getState().say(had ? `You already have the Compiler${slotWord(at)}.` : `The Compiler${slotWord(at)}.`)
     if (!had) noteMining({ type: 'compiler' })
+  } else if (toy.prize.type === 'tool') {
+    // A ship, until this app has ships (lib/ships): it waits where it is and is never spent.
+    useTerrain.getState().say(PRIZE_LATER_LINE)
+    return false
   } else {
     const event = prizeEvent(toy.prize, toy.record, toy.maker)
     const body = readItem(event, event.pubkey)

@@ -19189,6 +19189,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-switch b { display: block; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
 .bpt-switch small { display: block; margin-top: 2px; min-height: 1.3em; font-size: 10px; color: rgba(255, 255, 255, 0.62); }
 .bpt-sum__k { font-size: 9px; letter-spacing: 0.12em; color: var(--bp-ink); }
+/* The lookup a blueprint is sealed under, on one line, cut where the row ends: COPY takes it whole. */
+.bpt-lookup { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bpt-lookup code { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; font-size: 11px; color: rgba(255, 255, 255, 0.85); user-select: all; }
+.bpt-lookup .bpt-mini { flex: none; }
 /* Item blueprints and item prizes (lib/blueprint/itemMark.ts): an orange chamfered tab with a hammer on the thumbnail's
    top-right, an orange outline in lists, and an ITEM chip by a title. --item is the Compiler's orange. */
 .item-chip { flex: none; display: inline-flex; align-items: center; padding: 2px 6px; font-size: 9px; font-weight: 700; letter-spacing: 0.14em; color: #120600; background: var(--item, #f47000); --chamfer: 4px; }

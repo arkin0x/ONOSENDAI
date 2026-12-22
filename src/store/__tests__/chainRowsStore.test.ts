@@ -2194,6 +2194,42 @@ describe('follow-ups of #576', () => {
     putBack.push(() => { index.getAll = realGetAll })
   }
 
+  // Scratch: one database, two tabs. B's move was refused by a full disk and is only in the spare key; A, healthy, saves something else.
+  for (const other of [false, true]) for (const how of ['killed', 'reloaded', 'switched'] as const) {
+    it(`PROBE spare key: B ${how}, A ${other ? 'saved an ack meanwhile' : 'did nothing'}`, async () => {
+      const chain = chainOf(6)
+      await seedOldStores(chain, { published: chain.slice(0, 5).map((e) => e.id) })
+      await openTab()
+      const a = await openTab()
+      const b = await openTab()
+      const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
+      const realPut = proto.put
+      proto.put = function (this: IDBObjectStore, ...x: unknown[]) {
+        if (this.name === 'chains') throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+        return realPut.apply(this, x)
+      }
+      let m: string
+      try { m = await signMove(b); await b.rows.chainRowsSettled() } finally { proto.put = realPut }
+      const before = readTailIds().includes(m)
+      if (other) { a.S().setPublishStatuses([[chain[5].id, 'ok']]); await a.rows.chainRowsSettled(); await tick(50) }
+      const after = readTailIds().includes(m)
+      const rows = (await rowsNow())!
+      let inHand: boolean
+      if (how === 'switched') {
+        await b.S().useNsec(nip19.nsecEncode(generateSecretKey()))
+        await b.S().useNsec(nip19.nsecEncode(sk))
+        await b.store.savedChainLoaded()
+        inHand = b.S().events.some((e) => e.id === m)
+      } else {
+        if (how === 'reloaded') b.rows.flushRowsToTail()
+        const c = await openTab()
+        inHand = c.S().events.some((e) => e.id === m)
+      }
+      const said = (await import('../useToast')).useToast.getState().toast?.label ?? null
+      expect({ before, after, rowsHaveIt: rows.events.some((e) => e.id === m), acked: rows.published.includes(chain[5].id), inHand, said }).toBe('shown')
+    })
+  }
+
   it('held moves are free once the rows answer again, with the relays silent', { timeout: 90_000 }, async () => {
     const { m } = await moveOnlyInSpareKey()
     relays.confirm = null

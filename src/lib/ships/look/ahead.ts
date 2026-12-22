@@ -14,7 +14,10 @@
  */
 
 import type { Camera, Material, Mesh, Object3D, Scene, WebGLRenderer } from 'three'
-import { SKIFF } from '../shipDef'
+import { SAILFIN, SKIFF } from '../shipDef'
+import { sailfinParts } from '../sailfin/model'
+import { buildSailfinCockpit } from '../sailfin/sailfinCockpit'
+import { buildSailfinOutside } from '../sailfin/sailfinOutside'
 import { skiffParts } from '../skiff/model'
 import { acquireSky } from '../skiff/sky'
 import { buildSkiffCockpit } from '../skiff/skiffCockpit'
@@ -24,13 +27,20 @@ import { buildSkiffOutside } from '../skiff/skiffOutside'
 export type AheadPiece = () => Object3D | void
 
 /** What each kind of ship is made ready from, in order: first what the seat needs, then what is seen from behind. */
-const AHEAD: Record<string, readonly AheadPiece[]> = {
+export const AHEAD: Record<string, readonly AheadPiece[]> = {
   [SKIFF.id]: [
     () => { acquireSky() },
     () => { skiffParts('seat') },
     () => buildSkiffCockpit().group,
     () => { skiffParts('outside') },
     () => buildSkiffOutside().object,
+  ],
+  [SAILFIN.id]: [
+    () => { acquireSky() },
+    () => { sailfinParts('seat') },
+    () => buildSailfinCockpit().group,
+    () => { sailfinParts('outside') },
+    () => buildSailfinOutside().object,
   ],
 }
 

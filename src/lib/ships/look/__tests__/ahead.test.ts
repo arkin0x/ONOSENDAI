@@ -1,7 +1,9 @@
 /** A ship made ready before it is first sat in (look/ahead.ts): one piece at a time, no frame waiting for a shader. */
 import { describe, expect, it, vi } from 'vitest'
 import { BoxGeometry, Group, Mesh, ShaderMaterial, type Camera, type Material, type Object3D, type Scene, type WebGLRenderer } from 'three'
-import { makeAhead } from '../ahead'
+import { AHEAD, makeAhead } from '../ahead'
+import { SHIP_KINDS } from '../../shipDef'
+import { SHIP_PARTS } from '../../looks'
 
 const shader = (n: string): ShaderMaterial => new ShaderMaterial({ vertexShader: `// ${n}`, fragmentShader: `// ${n}` })
 const LINKED = 1
@@ -58,6 +60,13 @@ describe('a ship made ready ahead', () => {
     r.props.get(m)!.currentProgram!.ready = true
     a.step(r.gl, r.atEnd)
     expect(r.props.get(m)!.currentProgram!.diagnostics).toEqual({ runnable: false, programLog: 'no' })
+  })
+  it('every kind of ship with a cockpit has its line, and its pieces make its cockpit and its outside', () => {
+    for (const k of SHIP_KINDS) if (SHIP_PARTS[k.id]) {
+      const made = (AHEAD[k.id] ?? []).map((piece) => piece()).filter(Boolean) as Object3D[]
+      expect(made, k.id).toHaveLength(2)
+      expect(made[0].getObjectByProperty('isMesh', true), k.id).toBeTruthy()
+    }
   })
   it('goes on past a piece that cannot be made', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), next = vi.fn(), r = rig()

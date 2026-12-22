@@ -10,6 +10,8 @@
  * off, as it is in built code: with it on, it is most of the wait, and it is not there for a player. LOGS=1 leaves it on.
  * AHEAD=0: with nothing made ready ahead (lib/ships/look/ahead.ts), as before.
  *
+ * SHIP=sailfin: into the Sailfin; the Skiff when left out.
+ *
  *   node scripts/ship-first-seat.mjs http://localhost:5400/ <out dir>
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -18,6 +20,7 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5400/'
 const OUT = process.argv[3] ?? 'ship-first-seat'
+const SHIP = process.env.SHIP ?? 'skiff'
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 
@@ -116,11 +119,11 @@ async function settle(page) {
   console.log(`NOT settled ${JSON.stringify(s)}`); return s
 }
 /** Press the ship's slot and watch `ms` of frames. */
-const press = (page, ms) => page.evaluate(async (ms) => {
+const press = (page, ms) => page.evaluate(async ([ms, id]) => {
   const t = (await import('/src/store/useTerrain.ts')).useTerrain
   const { pressSlot } = await import('/src/terrain/Hotbar.tsx')
   const { useShip } = await import('/src/store/useShip.ts')
-  const i = t.getState().inventory.hotbar.indexOf(1100), T = window.__calls
+  const i = t.getState().inventory.hotbar.indexOf((await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId), T = window.__calls
   const watch = async (span, act) => {
     T.list = []; T.total = {}; T.t0 = performance.now(); T.on = true
     const frames = []; let last = T.t0
@@ -133,7 +136,7 @@ const press = (page, ms) => page.evaluate(async (ms) => {
   const before = await watch(4000, null)
   const during = await watch(ms, () => pressSlot(i))
   return { seated: useShip.getState().seated?.id ?? null, before, during }
-}, ms)
+}, [ms, SHIP])
 
 /** The processor's time by function while `f` runs: self time, over 8 ms. */
 async function profiled(page, f) {

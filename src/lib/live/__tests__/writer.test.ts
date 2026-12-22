@@ -103,12 +103,11 @@ describe('LiveWriter', () => {
     expect(end[end.length - 1].slice(1, 4)).toEqual(end[end.length - 2].slice(1, 4))
   })
 
-  it('straight on is two points; a goodbye is said once and then nothing', () => {
+  it('straight on is two points; told to stop it says nothing more, not even what it had gathered', () => {
     const w = walkThrough([[0.5, 0, 0.5], [200.5, 0, 0.5]], 12.5, 0)
     const m = messages(w.at, 12_000, { stopAt: 5_500 })
     expect(m[3].m.length).toBe(2)
-    expect(m.filter((x) => x.x === 1).length).toBe(1)
-    expect(m[m.length - 1].x).toBe(1)
-    expect(m[m.length - 1].t + m[m.length - 1].g - EPOCH).toBeGreaterThan(5_400)
+    expect(m[m.length - 1].t + m[m.length - 1].g - EPOCH).toBeLessThan(5_500)
+    expect(m).toEqual(messages(w.at, 5_400))
   })
 })

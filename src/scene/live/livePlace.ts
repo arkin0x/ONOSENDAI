@@ -12,7 +12,7 @@ import { Matrix4, Quaternion, Vector3, type Object3D } from 'three'
 import { yawOnly } from '../../lib/avatarEye'
 import type { FaceMode } from '../../lib/facing'
 import type { Drawn } from '../../lib/live/viewer'
-import { frontOf, topOf, type Quat, type Vec3 } from '../../lib/live/turn'
+import { facing, frontOf, topOf, type Quat, type Vec3 } from '../../lib/live/turn'
 import { CONTINUOUS_SCALE_MIN, alignTo, renderDirection, type Position, type ViewAxes } from '../../lib/space'
 
 const basis = new Matrix4()
@@ -42,6 +42,13 @@ export function liveTurn(turn: Quat, axes: ViewAxes, face: FaceMode, out: Quater
   right.crossVectors(top, back)
   out.setFromRotationMatrix(basis.makeBasis(right, top, back))
   return face === 'upright' ? yawOnly(out, out) : out
+}
+
+/** `liveTurn` the other way: how a drawn body is turned, in Cyberspace axes. */
+export function turnOfDrawn(q: Quaternion, axes: ViewAxes): Quat {
+  lookUp(axes)
+  const part = (v: Vector3): Vec3 => [v.x * dirX[0] + v.y * dirX[1] + v.z * dirX[2], v.x * dirY[0] + v.y * dirY[1] + v.z * dirY[2], v.x * dirZ[0] + v.y * dirZ[1] + v.z * dirZ[2]]
+  return facing(part(back.set(0, 0, -1).applyQuaternion(q)), part(top.set(0, 1, 0).applyQuaternion(q)), null, [0, 0, 0, 1])
 }
 
 /** One avatar's place, remembering what its bigints came to. */

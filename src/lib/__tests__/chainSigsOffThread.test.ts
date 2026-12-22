@@ -180,9 +180,11 @@ describe('where it is used', () => {
     expect(tv).toMatch(/keyStatus: \(author, keys, hints\) => keyChecks\.status\(askUnverified, author, keys, hints\)/)
     expect(tv.match(/askUnverified/g)).toHaveLength(2)
   })
-  it('the pool checks everything else as it lands', () => {
+  it('the pool checks everything else as it lands, but live movement, which its own reader checks', () => {
     const relay = fs.readFileSync(path.join(SRC, 'lib/relay.ts'), 'utf8')
-    expect(relay).toMatch(/verifyEvent: \(ev\) => \(ev\.kind === 321 \? true : verifyUnlessDeferred\(ev\)\)/)
+    expect(relay).toMatch(/verifyEvent: \(ev\) => \(ev\.kind === 321 \|\| ev\.kind === LIVE_KIND \? true : verifyUnlessDeferred\(ev\)\)/)
+    // lib/live/__tests__/liveEnvelope.test.ts: a changed signature is turned away there.
+    expect(fs.readFileSync(path.join(SRC, 'lib/live/inbox.ts'), 'utf8')).toMatch(/if \(!this\.deps\.verify\(ev\)\) return this\.drop\('signature'\)/)
   })
   it('the frame still goes alreadyHaveEvent then verifyEvent, in one stack, in this nostr-tools', () => {
     const relay = fs.readFileSync(path.resolve(SRC, '../node_modules/nostr-tools/lib/esm/abstract-relay.js'), 'utf8')

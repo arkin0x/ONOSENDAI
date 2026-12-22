@@ -5,12 +5,12 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useFrame } from '@react-three/fiber'
 import { BufferAttribute, BufferGeometry, Color, DoubleSide, type Group } from 'three'
 import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from '../../lib/blueprint/compilerModel'
 import { missileGeometry } from '../../lib/swarm/missileModel'
 import { ShardMesh } from '../ShardMesh'
+import { useBodyFrame } from './BodyGuard'
 
 const ITEMS = ['tool:compiler', 'tool:missile'] as const
 export const drawsItem = (item: string): boolean => (ITEMS as readonly string[]).includes(item)
@@ -51,7 +51,7 @@ export function HeldThing({ read }: { read: () => { item: string; size: number }
   const [compiler, setCompiler] = useState<ShardModel | null>(null)
   useEffect(() => { let on = true; void compilerModel().then((m) => { if (on) setCompiler(m) }); return () => { on = false } }, [])
   const fitted = useMemo(() => (compiler ? fit(compiler) : null), [compiler])
-  useFrame(() => {
+  useBodyFrame(() => {
     const g = group.current
     if (!g) return
     const { item, size } = read()
@@ -69,7 +69,7 @@ export function HeldThing({ read }: { read: () => { item: string; size: number }
         {compiler && fitted && <group scale={fitted.scale}><group position={fitted.middle}><ShardMesh shard={compiler} world still /></group></group>}
       </group>
       <group ref={missile} rotation={[-0.9, 0, 0]}>
-        <mesh geometry={dartGeometry()}><meshBasicMaterial vertexColors side={DoubleSide} toneMapped={false} fog={false} /></mesh>
+        <mesh geometry={dartGeometry()}><meshBasicMaterial vertexColors side={DoubleSide} forceSinglePass toneMapped={false} fog={false} /></mesh>
       </group>
     </group>
   )

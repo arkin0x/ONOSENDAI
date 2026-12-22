@@ -18,11 +18,13 @@
  * few seconds.
  */
 
-import { ARRIVALS_KEPT_MS, BRAKE_MS, CATCH_UP_MAX, CATCH_UP_PER_S, DRIFT, GAP_MS, RESUME_MS, SKIP_BEHIND_MS, SPARE_MAX_MS, SPARE_MS, SPAN_MAX_MS } from './tuning'
+import { ARRIVALS_KEPT_MS, BRAKE_MS, CATCH_UP_MAX, CATCH_UP_PER_S, DRIFT, GAP_MS, RESUME_MS, SKIP_BEHIND_MS, SPARE_MAX_MS, SPARE_MS, SPAN_MAX_MS, STALE_MS } from './tuning'
 import { clamp } from './turn'
 
 /** The arrivals the length of a message is taken from: the longest of these. */
 const GAPS_KEPT = 3
+/** So many arrivals in a row, over STALE_MS, say that the clock they are told by has changed. */
+const SET_BACK = 3
 const DRIFT_FULL_MS = DRIFT * 1_000
 
 export class Playhead {
@@ -60,8 +62,17 @@ export class Playhead {
     this.measure(now)
   }
 
+  /** Their clock was put back: the arrivals so far were told by another one. */
+  forget(): void { this.heardAt.length = this.took.length = this.gaps.length = 0 }
+
   private measure(now: number): void {
     while (this.heardAt.length > 1 && now - this.heardAt[0] > ARRIVALS_KEPT_MS) { this.heardAt.shift(); this.took.shift() }
+    // Several in a row, each later than any spare makes up for: their clock was put back, and the trips before that say nothing any more.
+    const n = this.took.length - SET_BACK
+    if (n > 0 && now - this.heardAt[n] >= STALE_MS) {
+      const since = Math.min(...this.took.slice(n))
+      if (since - Math.min(...this.took.slice(0, n)) > SPARE_MAX_MS) { this.heardAt.splice(0, n); this.took.splice(0, n) }
+    }
     let least = Infinity, most = -Infinity, second = -Infinity
     for (const d of this.took) {
       if (d < least) least = d

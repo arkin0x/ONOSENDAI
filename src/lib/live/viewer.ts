@@ -27,7 +27,7 @@ import { AvatarLerp, glideMsFor, stepOf, walkStepsBetween } from '../avatarLerp'
 import type { Position } from '../space'
 import { ABOARD, IN_AIR, ON_FOOT, samePosition, type LiveMessage, type ShipState } from './message'
 import { Playhead } from './playhead'
-import { AWAY_MS, BOARD_MS, FADE_IN_MS, FADE_OUT_MS, GAP_MS, GHOST_GIBSONS, GHOST_MS, GROW_MS, HOLD_MS, HOP_GLIDE_MAX, HOP_GLIDE_MS, ITEM_DOWN_MS, ITEM_UP_MS, LEASH, PASS_MS, PER_GIBSON, SILENT_GAPS, SLIDE_MAX, SLIDE_MAX_MS, SLIDE_MIN_MS, SLIDE_SPEED, SPEED_MAX, SPEED_MAX_AIR, TURN_BLEND_MS } from './tuning'
+import { AWAY_MS, BOARD_MS, FADE_IN_MS, FADE_OUT_MS, GAP_MS, GHOST_GIBSONS, GHOST_MS, GROW_MS, HOLD_MS, HOP_GLIDE_MAX, HOP_GLIDE_MS, ITEM_DOWN_MS, ITEM_UP_MS, LEASH, PASS_MS, PER_GIBSON, SILENT_GAPS, SLIDE_MAX, SLIDE_MAX_MS, SLIDE_MIN_MS, SLIDE_SPEED, SPEED_MAX, SPEED_MAX_AIR, STALE_MS, TURN_BLEND_MS } from './tuning'
 import { BREAK, CUT, FLOW, HOP, LiveTrack, newMoment, type ClearHere, type Moment, type Taken } from './track'
 import { apart, clamp, copyQuat, facing, slerp, smooth, turnBetween, turned, type Quat, type Vec3 } from './turn'
 import type { ClearLine } from './writer'
@@ -75,6 +75,8 @@ export interface ViewerOptions {
   clear?: ClearLine
   /** Whether you know how to draw an item: one you do not is an empty hand. */
   knows?: (item: string) => boolean
+  /** The way they are drawn facing already, when they are. */
+  turn?: Quat
 }
 
 /** Moves that are never drawn as travel. */
@@ -108,7 +110,11 @@ export class LiveViewer {
 
   // Live.
   private source: Source = 'chain'
+  /** When something that could be used was last heard. */
   private heardAt = 0
+  /** Since then only messages of moments already drawn have come: from when, and the last one's moment. */
+  private staleAt = Number.NaN
+  private staleT = 0
   private promised = 0
   private passingSince = Number.NEGATIVE_INFINITY
   private failed = false
@@ -149,6 +155,7 @@ export class LiveViewer {
     this.track = new LiveTrack(this.clear)
     this.stand = stand
     this.drawn = { origin: stand.position, x: 0.5, y: 0, z: 0.5, turn: [0, 0, 0, 1], mode: ON_FOOT, item: '', itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 0, source: 'chain', cut: false, blending: false }
+    if (opts.turn) { copyQuat(opts.turn, this.chainTurn); copyQuat(opts.turn, this.drawn.turn) }
     this.track.addChain({ t: stand.at * 1_000, x: 0.5, y: 0, z: 0.5, jump: JUMPS.has(stand.kind) })
   }
 
@@ -210,8 +217,11 @@ export class LiveViewer {
     if (!within || tooFast(msg)) { this.fail(now); return 'refused' }
     if (this.failed) { this.failed = false; this.passingSince = now }
     const time = this.head.time
-    const first = this.track.empty || this.over(now)
-    if (first) this.track.clearAll()
+    const back = this.setBack(msg, now)
+    const first = this.track.empty || this.over(now) || back
+    if (first) { this.track.clearAll(); this.staleAt = Number.NaN }
+    // What was measured by the old clock says nothing of the new one.
+    if (back) this.head.forget()
     // Live had ended, and no frame has passed since to say so.
     if (first && this.source === 'live') this.hold(now)
     const drawing = this.source === 'live' && !first
@@ -221,7 +231,10 @@ export class LiveViewer {
     const taken = this.track.add(msg, ox, oy, oz, drawing ? time : Number.NEGATIVE_INFINITY)
     if (taken === 'repeat') return taken
     this.head.heard(now, msg.t + msg.g, msg.g, msg.w)
-    this.heardAt = now
+    if (taken === 'used') { this.heardAt = now; this.staleAt = Number.NaN } else {
+      if (Number.isNaN(this.staleAt)) this.staleAt = now
+      this.staleT = msg.t
+    }
     if (this.track.end <= msg.t + msg.g) this.promised = msg.w
     if (first) this.head.snap(now)
     if (this.ghost && this.atChain(msg, ox, oy, oz)) this.ghost = false
@@ -302,11 +315,15 @@ export class LiveViewer {
     this.heldTime = this.head.time
   }
 
-  /** Live has ended: they said so, or nothing came for long enough. */
+  /** Live has ended: nothing came for long enough. */
   private over(now: number): boolean {
     if (this.track.empty) return true
-    if (this.track.leaving && this.head.time >= this.track.end) return true
     return now - this.heardAt > SILENT_GAPS * this.promised
+  }
+
+  /** Their clock was put back: for STALE_MS all that comes, one after the other, is of moments already drawn. Waited for, they would stand still for as long as the clock had been fast. */
+  private setBack(msg: LiveMessage, now: number): boolean {
+    return now - this.staleAt >= STALE_MS && msg.t > this.staleT && msg.t + msg.g <= this.track.end
   }
 
   /** A check failed: the chain, and live again only after it has passed every one for PASS_MS. */

@@ -8,7 +8,7 @@
  * Twenty-three Field rows with a Switch each, in five groups under subheadings
  * with a rule between them (arkinox, 2026-11-22): Protocol visualization
  * (Chain trail, Chain settling, Terrain dots, hX boxes, Region keys, Spatial Audio), Movement
- * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain), Interface
+ * (Gravity in WALK, Hard Mode Gravity, Fluid WALK, Optimize chain, Share live movement), Interface
  * (Look sphere in WALK, Ask before a wasted smash, No HUD, XOR BITS), Effects (Headlamp, Glow, Hide avatar in WALK, Sound
  * effects, kept per identity in IndexedDB; owner, 2026-11-24, mute all) and
  * Sync (Sync hidden list). Each drives the flag its old control drove and is
@@ -60,6 +60,7 @@ import { LAYERS_KEY, useLayers } from '../../store/useLayers'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWalk } from '../../store/useWalk'
 import { GRAVITY_KEY, HARD_GRAVITY_KEY } from '../../store/walkGravity'
+import { LIVE_MOVEMENT_HINT, LIVE_MOVEMENT_TITLE } from '../ViewPanel'
 import { HARD_GRAVITY_HINT, HARD_GRAVITY_TITLE, SPATIAL_AUDIO_HINT, SPATIAL_AUDIO_TITLE } from '../ViewPanel'
 import { FLUID_KEY, useFluidWalk } from '../../store/fluidSwitch'
 import { SFX_PREFIX, forgetSfxSwitch, sfxOn } from '../../store/sfxSwitch'
@@ -119,6 +120,7 @@ const ROWS: Array<[string, string, string]> = [
   ['view-walk-gravity-hard', 'Hard Mode Gravity', 'Gravity will not turn off if there is nothing to catch your fall.'],
   ['view-walk-fluid', 'Fluid WALK', 'Hold to glide. Moves still land on whole gibsons.'],
   ['view-walk-limits', 'Optimize chain', WALK_LIMITS_HINT],
+  ['view-live-movement', LIVE_MOVEMENT_TITLE, LIVE_MOVEMENT_HINT],
   ['view-chain-trail', 'Chain trail', 'The red line of your movement history.'],
   // Under Chain trail while it is off (owner, 2026-12-14), as it is by default: no gray line.
   ['view-chain-trail-recent', 'Show only last 1,000 movements', ''],
@@ -140,7 +142,7 @@ const ROWS: Array<[string, string, string]> = [
 const GROUPS: Array<[string, string[]]> = [
   // The two chunk rows moved here from Interface (owner, item #49b, 2026-12-10: "the chunk visualization settings should be in the visualization category").
   ['Protocol visualization', ['view-chain-trail', 'view-chain-trail-recent', 'view-chain-settle', 'view-terrain-dots', 'view-nebulas', 'view-sprites', 'view-hx-boxes', 'view-hx-walls', 'view-chunk-outlines', 'view-chunk-walls', 'view-region-keys', 'view-spatial-audio']],
-  ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits']],
+  ['Movement', ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', 'view-walk-limits', 'view-live-movement']],
   ['Interface', ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits']],
   ['Effects', ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx', 'view-mute-all']],
   ['Sync', ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync']],

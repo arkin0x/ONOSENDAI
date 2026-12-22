@@ -219,7 +219,8 @@ export function watchMainOrView(ready: (pubkey: string) => Promise<unknown> = ch
     const now = Date.now()
     if (now < waitUntil) { later(waitUntil - now); return }
     if (walk) enterTerrainMode()
-    else viewOrMain()
+    // The app's doing, not a press: nobody is moved before their first one (useWalk enter `noFall`).
+    else viewOrMain({ noFall: true })
     // Refused: the old pad shows as the way on until a try opens MAIN or VIEW (oldPadHeld).
     setRefused(currentPadMode() === 'hop' || currentPadMode() === 'walk')
     // MAIN would not open (the field not in yet, a refusal): try again in a while, not on every change. Opened, the next

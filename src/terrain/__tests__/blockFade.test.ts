@@ -12,6 +12,7 @@
  * blending, and a tap meets exactly what is drawn.
  */
 
+import '../../test/materialsOn'
 import { describe, expect, it } from 'vitest'
 import { Color } from 'three'
 import {
@@ -98,7 +99,8 @@ describe('one program for every chunk', () => {
     const tex = lightTexture(new Uint8Array(LIGHT_SIDE ** 3 * 4))
     const lit = made.forChunk(tex, [1, 0, -1])
     const plain = made.forChunk(null, [0, 0, 0])
-    expect(Object.keys(lit).sort()).toEqual(['clearMaterial', 'material'])
+    // The rock's two, and the crafted pieces' two only when asked for (the next test).
+    expect(Object.keys(lit).filter((k) => typeof lit[k as keyof typeof lit] !== 'function').sort()).toEqual(['clearMaterial', 'material'])
     const all = [made.material, made.clearMaterial, lit.material, lit.clearMaterial, plain.material, plain.clearMaterial]
     for (const m of all) {
       expect(m.vertexShader).toBe(made.material.vertexShader)
@@ -114,6 +116,25 @@ describe('one program for every chunk', () => {
     expect(made.material.vertexShader).not.toContain('discard')
     for (const m of [lit.material, lit.clearMaterial, plain.material, plain.clearMaterial]) m.dispose()
     tex.dispose(); made.dispose()
+  })
+
+  it('crafted pieces wear two programs of their own, shared by every chunk, following the field as the rock does; the rock\'s is left as it was', () => {
+    const made = field()
+    const rock = made.material.fragmentShader
+    const a = made.forChunk(null, [0, 0, 0]), b = made.forChunk(null, [1, 0, -1])
+    const x = a.craft(), y = b.craft()
+    expect(a.craft()).toBe(x)
+    for (const k of ['solid', 'glass'] as const) {
+      expect(y[k].fragmentShader).toBe(x[k].fragmentShader)
+      expect(y[k].vertexShader).toBe(x[k].vertexShader)
+      expect(y[k].defines).toEqual(x[k].defines)
+      expect(y[k].uniforms.edgeNear).toBe(made.material.uniforms.edgeNear)
+      expect(y[k].uniforms.fogFar).toBe(made.material.uniforms.fogFar)
+      expect(y[k].uniforms.chunkRel).toBe(b.material.uniforms.chunkRel)
+    }
+    expect(x.solid.transparent).toBe(false)
+    expect([made.material.fragmentShader, a.material.fragmentShader, b.material.fragmentShader]).toEqual([rock, rock, rock])
+    a.dispose(); b.dispose(); made.dispose()
   })
 
   it('lights a seam face (a dropped group\'s floor) with SEAM_LIGHT, not the solid cell in front of it', () => {

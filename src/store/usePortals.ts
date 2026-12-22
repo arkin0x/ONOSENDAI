@@ -365,12 +365,13 @@ export { moveInFlight, walkIdle }
  * walks, never WALK as a mode of its own (owner, 2026-12-03: only MAIN and VIEW). Replaced in tests.
  */
 export async function walkAgainAfterPortal(): Promise<void> {
+  // Past the tour you fall as soon as you are out, as after any press of yours: ENTER was one.
   const [m, o] = await Promise.all([import('./padMode'), import('./modeOrder')])
   if (o.customModesApply()) m.enterTerrainMode()
   else m.enterWalk({ noFall: true })
 }
-let rewalk: () => void = () => { void walkAgainAfterPortal() }
-export function setRewalk(fn: () => void): void { rewalk = fn }
+let rewalk: () => void | Promise<void> = walkAgainAfterPortal
+export function setRewalk(fn: () => void | Promise<void>): void { rewalk = fn }
 
 /**
  * ENTER: the offered portal's hop. Steps WALK still owes land first, then the
@@ -391,8 +392,14 @@ export async function enterPortal(): Promise<void> {
   }
   usePortals.setState({ entering: true })
   const done = (patch: Partial<PortalsState> = {}): void => usePortals.setState({ entering: false, ...patch })
+  // WALK (MAIN) opens again while `entering` still stands: let go first, the watcher of an empty HOP (store/mainOrView.ts)
+  // opened MAIN before this did, as a thing the app does by itself, and you hung in the air until a press of your own.
+  const walkAgain = async (): Promise<void> => {
+    if (!wasWalking) return
+    try { await rewalk() } catch { /* the watcher opens MAIN */ }
+  }
   // A hop that does not land (refused, cancelled with X, a declined signature): WALK comes back as it was.
-  const giveUp = (): void => { done(); if (wasWalking) rewalk() }
+  const giveUp = async (): Promise<void> => { await walkAgain(); done() }
   if (wasWalking) {
     useWalk.getState().settle()
     if (!(await waitFor(walkIdle, WALK_SETTLE_WAIT_MS))) {
@@ -410,17 +417,17 @@ export async function enterPortal(): Promise<void> {
   }
   // hopTo returns once COMMIT has started the move, or quietly when it did not
   // (a plane switch held, a refusal): with nothing on its way, it is over.
-  if (!arrived() && !moveInFlight()) { giveUp(); return }
+  if (!arrived() && !moveInFlight()) { await giveUp(); return }
   // Nothing on its way any more and not there; looked at on every change, and each second besides, so ENTER never sticks.
   const stopped = (): boolean => useCyberspace.getState().proof.status === 'infeasible' || !moveInFlight()
   const ok = await waitFor(() => arrived() || stopped(), 24 * 60 * 60 * 1000)
-  if (!ok || !arrived()) { giveUp(); return }
+  if (!ok || !arrived()) { await giveUp(); return }
+  await walkAgain()
   // The way back leads to the portal you came through, where it is hidden (owner, 2026-11-30).
   // Offered once the portals round the arrival are indexed (indexPortals), never against those round where you left.
   awaitingReturn = { to: portalTo(positionHex(offer.portal.at, offer.portal.plane)), boxes: offer.portal.boxes, near: { ...to.position }, nearPlane: to.plane }
   done({ offer: null, returnOffer: null, arrival: { at: { ...to.position }, plane: to.plane, t: Date.now() } })
   void indexPortals(true)
-  if (wasWalking) rewalk()
 }
 
 let watching: (() => void) | null = null

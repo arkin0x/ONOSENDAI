@@ -187,6 +187,7 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 
@@ -385,8 +386,9 @@ export interface WalkState {
    * Turn WALK on. Only at your own head; a VIEW in progress ends first.
    * `noFall`: GRAVITY waits for the first press before it asks for a floor,
    * so WALK started by the app itself (MODES' default mode at load,
-   * store/startMode.ts) never falls, makes a hop or turns gravity off
-   * before the player does anything.
+   * store/startMode.ts; MAIN on a page load, or put back into it,
+   * store/mainOrView.ts) never falls, makes a hop or turns gravity off
+   * before the player does anything (Opening).
    */
   enter: (opts?: { noFall?: boolean }) => void
   /**
@@ -445,6 +447,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   from: 'hop',
 
   setGravity: (on) => {
+    walkPressed()
     if (get().gravity === on) return
     saveGravity(on)
     set({ gravity: on })
@@ -495,11 +498,15 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
-    if (get().gravity && !opts?.noFall) fallIfAirborne()
+    wellHold.opening = get().gravity && opts?.noFall === true ? 'still' : null
+    opening = wellHold.opening ? { waited: 0, last: null, looked: 0, pressed: null } : null
+    if (get().gravity) fallIfAirborne()
   },
 
   exit: (opts) => {
     if (!useCyberspace.getState().walking) return
+    opening = null
+    wellHold.opening = null
     forgetWaitingMove()
     // A mode switch, at once, every time (#1202): what the walk owes, closed
     // where you stand, lands behind the switch (THE DRAIN), never before it.
@@ -551,6 +558,7 @@ export const useWalk = create<WalkState>((set, get) => ({
   press: (name, strafe = 0, view = false) => {
     const cs = useCyberspace.getState()
     if (!cs.walking || !cs.atHead()) return
+    walkPressed()
     // A press waiting for walls on their way (waitedForWalls) goes first; a
     // held key's repeats meanwhile are not stacked behind it.
     if (againWhenBuilt) return
@@ -1017,6 +1025,75 @@ function gravityOffOverVoid(): boolean {
   return true
 }
 
+/** The longest, in ms of frames drawn since WALK began, the wells where it began are waited for. */
+export const WELLS_WAIT_MS = 4000
+/** How often, in ms of those, that wait looks again. */
+const OPENING_LOOK_MS = 100
+
+/**
+ * WALK begun without a press of yours (enter `noFall`: a page load, put back into MAIN, back from your chain's history).
+ *
+ * THE RULE: nobody is moved before their first press. Gravity stays on, and you stay where you are, whatever is under
+ * you: a floor right under the feet holds you, a floor lower down does not make you fall (your own things load before
+ * other people's, so the floor you stood on may still be on its way), and over nothing gravity does not switch itself
+ * off. Two exceptions:
+ *
+ * - a gravity well at its full strength takes you, where its own pull is stronger than what is left of the world's
+ *   (store/walkFluid.ts wellFrame). One still easing in does not, whenever it arrives, nor its outer edge: the world's
+ *   own gravity would have you there, past the well or through a floor still to load;
+ * - a moving object carries you, as it always has, when you are on it as WALK opens or it comes to touch you (the ride,
+ *   below): a lift would leave without you (ruling of 2026-12-22).
+ *
+ * Your first press starts the walk as it always was. Only "nothing below, gravity goes off" waits a little longer, when
+ * the wells here are not read yet or one that reaches you is easing in (waitsForWells).
+ *
+ * It lives in the frames (tickFall), never on a timer: a page in a hidden tab has begun nothing by the time it is seen.
+ */
+interface Opening {
+  /** Frames drawn since WALK began, ms (a frame counts 100 at most), the last frame, and when it last looked. */
+  waited: number
+  last: number | null
+  looked: number
+  /** `waited` at your first press; null before it. */
+  pressed: number | null
+}
+let opening: Opening | null = null
+
+/** You pressed something (press, setGravity, fluid WALK's push): from here the walk falls as it always has. */
+export function walkPressed(): void {
+  if (opening && opening.pressed === null) { opening.pressed = opening.waited; opening.looked = -OPENING_LOOK_MS }
+}
+
+/** Whether the wells where you are are still to be read, and worth waiting for. */
+function wellsUnread(o: Opening): boolean {
+  return wellHold.known !== null && o.waited < WELLS_WAIT_MS && !wellHold.known(useCyberspace.getState().cursor)
+}
+
+/** Whether "nothing below, gravity goes off" is held still: the wells here are not read yet, or one reaches you and is easing in. */
+function waitsForWells(): boolean {
+  const o = opening
+  if (!o || o.pressed === null) return false
+  const waits = wellHold.known !== null && (wellHold.reaches?.() ? o.waited < Math.max(WELLS_WAIT_MS, o.pressed) + RAMP_MS : wellsUnread(o))
+  wellHold.opening = waits ? 'waiting' : null
+  return waits
+}
+
+/** One frame of a WALK begun without a press. */
+function openingFrame(now: number): void {
+  const o = opening
+  if (!o) return
+  o.waited += o.last === null ? 0 : Math.min(100, Math.max(0, now - o.last))
+  o.last = now
+  if (o.pressed === null) { wellHold.opening = 'still'; return }
+  if (o.waited - o.looked < OPENING_LOOK_MS) return
+  o.looked = o.waited
+  wellHold.opening = null
+  // The first press starts the fall, whatever it was; then again while "nothing below" is held (waitsForWells). Never off
+  // a moving object carrying you: between two whole gibsons on a lift there is no floor at the feet, and the ride holds you.
+  if (!ride) fallIfAirborne()
+  if (!wellHold.opening && !wellsUnread(o) && !againWhenBuilt) opening = null
+}
+
 /** How often, in ms, a fall with nothing below asks again whether any input could still land it (tickFall). */
 export const RESCUE_MS = 50
 
@@ -1125,6 +1202,8 @@ function fallIfAirborne(v0 = 0): void {
   const cs = useCyberspace.getState()
   const walk = useWalk.getState()
   if (!cs.walking || fall || !walk.gravity || wellHold.active) return
+  // Nobody falls before their first press (Opening).
+  if (opening && opening.pressed === null) return
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)
   const g = down
@@ -1138,7 +1217,7 @@ function fallIfAirborne(v0 = 0): void {
   if (limit.drop === 0n) return
   // Nothing below to catch you, and nothing a double jump or steering could
   // reach either: gravity off, and you stay where the step put you.
-  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && gravityOffOverVoid()) return
+  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
 
@@ -1246,6 +1325,7 @@ function reachedPoint(f: Fall, now: number): Position {
  * True while there was a fall to draw.
  */
 export function tickFall(now: number = nowMs()): boolean {
+  openingFrame(now)
   const f = fall
   if (!f) return false
   meetCeiling(f, now)
@@ -1256,7 +1336,7 @@ export function tickFall(now: number = nowMs()): boolean {
   if (f.unsure && now - f.rescuedAt >= RESCUE_MS) settleUnsure(f, now)
   // Nothing below to catch it, and no input left could land it anywhere: it
   // would fall forever, so gravity goes off here (D).
-  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && gravityOffOverVoid()) {
+  if (!f.lands && !f.unsure && now - f.rescuedAt >= RESCUE_MS && !useWalk.getState().hardGravity && lostInAir(f, now, r, t) && (waitsForWells() || gravityOffOverVoid())) {
     endFall(reachedPoint(f, now))
     return true
   }
@@ -3197,7 +3277,7 @@ function turnGravity(): void {
   downInAirAt = null
   if (waits) { endFall(at); return }
   // Nothing along the new down to catch you: gravity off, and the fall ends at the bend, as (D).
-  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && gravityOffOverVoid()) { endFall(at); return }
+  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) { endFall(at); return }
   if (limit.drop === 0n) { endFall(at, !limit.lands); return }
   f.h0 = heightOf(at, g)
   f.t0 = now

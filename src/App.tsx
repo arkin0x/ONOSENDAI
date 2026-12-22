@@ -54,6 +54,8 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
+import { watchMelodyStart } from './store/melodyStart'
+import { startMelodySync } from './store/melodySync'
 import { useOldPadHeld, watchMainOrView } from './store/mainOrView'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
 import './tutorial/director'
@@ -71,6 +73,7 @@ import { GameView } from './game/GameView'
 import { useGuard } from './hooks/useCover'
 import { InventorySheet, TerrainView } from './terrain/TerrainView'
 import { ViewHotbar } from './terrain/Hotbar'
+import { MelodyBar } from './hud/melody/MelodyBar'
 import { SlotPulse } from './terrain/SlotPulse'
 import { useViewBag } from './terrain/TerrainDock'
 import { useTerrain } from './store/useTerrain'
@@ -254,6 +257,10 @@ export default function App(): JSX.Element {
   useEffect(() => { startModes() }, [])
   useEffect(() => watchLastRing(), [])
   useEffect(() => watchStartMode(), [])
+  // ?melody=1, on previews only: a melody chest where you stand, its card up (store/melodyStart.ts).
+  useEffect(() => watchMelodyStart(), [])
+  // Your melodies to your other devices, hours after a lock is made (store/melodySync.ts).
+  useEffect(() => startMelodySync(), [])
   // Past the tour the old HOP is never left standing empty: MAIN, or VIEW where a flow set the cursor (store/mainOrView.ts).
   useEffect(() => watchMainOrView(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).
@@ -815,6 +822,8 @@ export default function App(): JSX.Element {
       <RideDock covered={menuCrowded} />
       {/* The hotbar stays in a VIEW opened from MAIN: a typed slot places at the cursor (terrain/Hotbar.tsx ViewHotbar). */}
       {!menuCrowded && <ViewHotbar />}
+      {/* The music bar OPEN brings up on a chest or a door that opens to a melody (hud/melody/MelodyBar.tsx). */}
+      <MelodyBar />
       {/* The outline that closes in on a hotbar slot as it takes something (terrain/SlotPulse.tsx), over whichever bar is drawn. */}
       <SlotPulse />
       {/* The bag anywhere MAIN and VIEW's hotbar are not (bagAlone above): the same card, in a room of its own. */}

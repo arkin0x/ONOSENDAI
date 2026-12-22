@@ -315,7 +315,7 @@ export function toggleScanVisor(): boolean {
  * mode bar and no way back but the CHAIN chip's RETURN TO LATEST, which nobody saw (owner, 2026-12-14: only a reload
  * got out). So it comes back to the latest first, and MAIN or VIEW opens there.
  */
-export function viewOrMain(): PadMode | null {
+export function viewOrMain(opts?: { noFall?: boolean }): PadMode | null {
   if (!customModesApply() || currentPadMode() !== 'hop') return null
   let cs = useCyberspace.getState()
   if (cs.exploreIndex !== null && lookingBack(cs)) {
@@ -326,7 +326,7 @@ export function viewOrMain(): PadMode | null {
   const home = samePosition(cs.cursor, ownStand(cs)) && cs.plane === cs.headPlane
   // After a ride, the mode it was ridden from: VIEW behind you opens behind you again (store/rideScreen.ts).
   const { from, over } = useRideFrom.getState()
-  if (home) { if (enterTerrainMode() && over && from === 'view') openFollow() }
+  if (home) { if (enterTerrainMode(opts) && over && from === 'view') openFollow() }
   else { cs.viewAt({ ...cs.cursor }, cs.plane, VIEW_FOCUS_LABEL); claimMainView() }
   return currentPadMode()
 }

@@ -50,6 +50,9 @@ export const TILT = 0.34
 export const TURN = -0.6
 export const LEAN = -0.08
 
+/** The canvas is VIEW_SHARE boxes across and 2 * DEPTH * HALF_TAN units at the model's depth: a held thing's tallest or widest reach, in those units. */
+export const HELD_REACH = (2 * DEPTH * HALF_TAN * HELD_SHARE) / VIEW_SHARE
+
 /**
  * How the model sits in its canvas: scaled so that, tilted and turned, its
  * tallest or widest reach is HELD_SHARE of the carried block's box, and
@@ -59,10 +62,8 @@ export function heldChargeFit(box: { min: readonly number[]; max: readonly numbe
   const w = box.max[0] - box.min[0], h = box.max[1] - box.min[1], d = box.max[2] - box.min[2]
   const tall = h * Math.cos(TILT) + d * Math.abs(Math.sin(TILT))
   const wide = w * Math.cos(TURN) + d * Math.abs(Math.sin(TURN))
-  // The canvas, VIEW_SHARE boxes across, is 2 * DEPTH * HALF_TAN units across at the model's depth.
-  const target = (2 * DEPTH * HALF_TAN * HELD_SHARE) / VIEW_SHARE
   const centre: [number, number, number] = [(box.max[0] + box.min[0]) / 2, (box.max[1] + box.min[1]) / 2, (box.max[2] + box.min[2]) / 2]
-  return { scale: target / Math.max(tall, wide), centre, depth: DEPTH }
+  return { scale: HELD_REACH / Math.max(tall, wide), centre, depth: DEPTH }
 }
 
 /** Draws every frame while shown (the model's hub ring turns), otherwise nothing. */

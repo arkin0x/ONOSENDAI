@@ -1,0 +1,144 @@
+/**
+ * materials-look-shots.mjs: the crafted materials' own shapes in the real terrain, beside the designer's pictures
+ * (ideation/shots/materials/): a gateway built of all seven, each material's board, each in the hand, the placing ghost
+ * in the air and against a wall, and a town of ten gateways with what it costs. LOCAL, a throwaway key; every socket is
+ * answered here and every other host blocked, so nothing reaches a relay.
+ *
+ *   node scripts/materials-look-shots.mjs http://localhost:5341 <out dir> [tag]     (W=390 one size, ONLY=gate,hand, IDS=64,69)
+ */
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+import { mkdirSync } from 'node:fs'
+
+const BASE = process.argv[2] ?? 'http://localhost:5341', OUT = process.argv[3] ?? 'materials-look', TAG = process.argv[4] ?? 'look'
+mkdirSync(OUT, { recursive: true })
+const only = process.env.ONLY?.split(','), IDS = (process.env.IDS?.split(',') ?? [64, 65, 66, 67, 68, 69, 70]).map(Number)
+const does = (n) => !only || only.includes(n)
+const NAMES = { 64: 'hullplate', 65: 'chromeblade', 66: 'darkglass', 67: 'strut', 68: 'coil', 69: 'thruster', 70: 'lens' }
+
+/** Cells as [x, y, z, id], z toward the viewer (the designer's gateway, main.ts room()). */
+function cells(fill) {
+  const m = new Map()
+  fill((x0, y0, z0, x1, y1, z1, v) => { for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) m.set(`${x},${y},${z}`, [x, y, z, v]) })
+  return [...m.values()]
+}
+const GATE = cells((box) => {
+  box(-5, 0, -3, 5, 0, 2, 64)
+  box(-5, 1, -3, 5, 7, -3, 64); box(-1, 1, -3, 1, 5, -3, 0); box(-5, 7, -3, -5, 7, -3, 0); box(5, 7, -3, 5, 7, -3, 0)
+  box(-2, 1, -3, -2, 6, -3, 65); box(2, 1, -3, 2, 6, -3, 65); box(-2, 6, -3, 2, 6, -3, 65)
+  for (const s of [-1, 1]) { box(Math.min(3 * s, 4 * s), 2, -3, Math.max(3 * s, 4 * s), 4, -3, 66); box(Math.min(3 * s, 4 * s), 5, -3, Math.max(3 * s, 4 * s), 5, -3, 70) }
+  box(-1, 8, -3, 1, 8, -3, 68); box(0, 8, -3, 0, 8, -3, 193); box(0, 9, -3, 0, 9, -3, 67)
+  for (const x of [-5, 5]) box(x, 1, -2, x, 4, 0, 64)
+  box(-4, 1, -2, -2, 1, -2, 68); box(2, 1, -2, 4, 1, -2, 68); box(-2, 0, 2, 2, 0, 2, 70)
+  box(6, 1, -3, 9, 3, -3, 67); box(7, 1, 0, 9, 1, 1, 69)
+  box(-3, 1, 3, -3, 1, 6, 65); box(3, 1, 3, 3, 1, 6, 65)
+  for (const x of [-6, 6]) { box(x, 1, 5, x, 3, 5, 67); box(x, 4, 5, x, 4, 5, 70) }
+  box(0, 1, 6, 0, 1, 6, 64); box(-5, 1, 7, -5, 1, 7, 66)
+})
+const board = (v) => cells((box) => {
+  box(0, 1, 3, 0, 1, 3, v); box(2, 1, 2, 6, 1, 2, v)
+  if (v === 69) { box(1, 1, -3, 5, 1, -1, v); box(8, 1, -2, 9, 3, -2, 64); box(8, 2, -1, 9, 3, -1, v) } else { box(1, 1, -2, 6, 3, -2, v); box(6, 1, -1, 6, 3, 0, v); box(8, 1, 1, 8, 3, 1, v) }
+})
+const TOWN = [0, 1, 2, 3, 4].flatMap((i) => [0, 1].flatMap((j) => GATE.map(([x, y, z, v]) => [x + 18 * i - 36, y, z - 16 * j, v])))
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?\//
+let sent = 0
+for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: true }].filter((z) => !process.env.W || Number(process.env.W) === z.w)) {
+  const s = `${size.w}x${size.h}`
+  const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
+  await ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
+  // FAULT=guarded puts not-a-number into every pixel the materials write, as a phone's chip can; FAULT=open does so with
+  // the guard (ships/skiff/sound.ts) taken away, to show that these pictures would tell.
+  if (process.env.FAULT) await ctx.route(/\/src\/terrain\/craftMaterial\.ts/, async (route) => {
+    const res = await route.fetch(), was = await res.text()
+    const now = was.replace('const GUARD = ', `const GUARD = "\\n#define BREAK\\n${process.env.FAULT === 'open' ? '#define UNGUARDED\\n' : ''}" + `)
+    if (now === was) throw new Error('no GUARD to break')
+    await route.fulfill({ response: res, body: now })
+  })
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, true, ''])) } })
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(120_000)
+  page.on('pageerror', (e) => console.log(`${s} page error: ${e.message}`))
+  page.on('console', (m) => { if (m.type() === 'error' && /shader|program|webgl|worker/i.test(m.text())) console.log(`${s} console: ${m.text().slice(0, 900)}`) })
+  const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
+  await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
+  /** The scene alone, or with the app's own panels and buttons over it (`hud`). */
+  const shot = async (name, hud = false) => {
+    await page.evaluate((hud) => { let e = document.getElementById('look-bare'); if (!e) { e = document.createElement('style'); e.id = 'look-bare'; document.head.append(e) } e.textContent = hud ? '' : 'body * { visibility: hidden !important } canvas { visibility: visible !important }' }, hud)
+    await page.waitForTimeout(300)
+    await page.screenshot({ path: `${OUT}/${TAG}-${name}-${s}.png` }); console.log(`${s} ${name}`)
+  }
+  await page.goto(`${BASE}/?materials=1`)
+  await page.waitForFunction(() => !!window.__scene, null, { timeout: 120000 }).catch(() => console.log(s, 'no scene handle'))
+  await page.waitForTimeout(6000)
+  await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped'); (await import('/src/store/useWalk.ts')).useWalk.setState({ gravity: false }) })
+  await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
+  await page.waitForTimeout(5000)
+  await page.evaluate(async () => { (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }); const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(); for (let id = 64; id <= 70; id++) t.carry(id, 40) })
+  /** Only this in the world, on a floor of real blocks `down` below the eye, its z = 0 `far` ahead. */
+  const stand = (put, { far = 12, down = 3, side = 0, yaw = 0, pitch = -0.1 } = {}) => page.evaluate(async ({ put, far, down, side, yaw, pitch }) => {
+    const t = await import('/src/store/useTerrain.ts'), g = await import('/src/lib/terrain/generate.ts')
+    const w = t.terrainSession.world, [hx, hy, hz] = t.offsetOf(t.terrainSession, t.headNow())
+    void g
+    for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
+    // Hills of the game's own ground, as the designer's.
+    const h = (x, z) => { const r = Math.imul((x * 374761393 + z * 668265263) | 0, 1274126177); return ((r ^ (r >>> 16)) >>> 0) / 4294967296 }
+    const kinds = [1, 2, 3, 1, 40]
+    for (let x = -34; x <= 34; x++) for (let z = -8; z <= 40; z++) {
+      const flat = Math.abs(x - side) <= 11 && z <= far + 5
+      const top = flat ? 0 : Math.round(Math.max(0, 6 * (1 - Math.hypot(x - 15, z - far - 9) / 9), 5 * (1 - Math.hypot(x + 14, z - far - 8) / 9), 4 * (1 - Math.hypot(x, z - far - 18) / 14)) + h(x, z) * 0.9)
+      for (let y = Math.max(-1, top - 3); y <= top; y++) w.setCs(hx + x, hy - down + y, hz + z, kinds[Math.floor(h(x + y * 7, z) * 4.3)])
+    }
+    for (const [x, y, z, id] of put) w.setCs(hx + side - x, hy - down + y, hz + far - z, id)
+    t.terrainSession.version++
+    const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.yaw = yaw; ti.pitch = pitch
+  }, { put, far, down, side, yaw, pitch })
+  const hold = (id) => page.evaluate(async (id) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; if (!t.getState().inventory.hotbar.includes(id)) t.getState().assignSlot(id, 8); t.getState().selectSlot(t.getState().inventory.hotbar.indexOf(id)) }, id)
+  /** The craft meshes shown, their triangles, and the renderer's own counts for the last frame. */
+  const costs = () => page.evaluate(async () => {
+    let triangles = 0, corners = 0, meshes = 0
+    window.__scene.traverse((o) => { if (o.isMesh && o.userData?.craft) { let v = o; while (v && v.visible) v = v.parent; if (v) return; meshes++; triangles += o.geometry.index.count / 3; corners += o.geometry.attributes.position.count } })
+    const st = window.__scene.__r3f?.root?.getState?.() ?? null
+    return { meshes, triangles, corners, calls: st?.gl.info.render.calls, frameTriangles: st?.gl.info.render.triangles }
+  })
+  if (does('gate')) {
+    await stand(GATE, { far: 13 }); await page.waitForTimeout(7000); await shot('gate')
+    console.log(s, 'gate', JSON.stringify(await costs()))
+    await stand(GATE, { far: 10, down: 2, side: 4, yaw: -0.35, pitch: 0.05 }); await page.waitForTimeout(6000); await shot('gate-side')
+    await stand(GATE, { far: 5, down: 1, pitch: 0.1 }); await page.waitForTimeout(6000); await shot('gate-close')
+  }
+  if (does('board')) for (const id of IDS) { await stand(board(id), { far: 8, down: 3, side: 4, pitch: -0.25 }); await page.waitForTimeout(4500); await shot(`board-${NAMES[id]}`) }
+  if (does('hand')) { await stand(GATE, { far: 13 }); await page.waitForTimeout(5000); for (const id of IDS) { await hold(id); await page.waitForTimeout(2500); await shot(`hand-${NAMES[id]}`, true) } }
+  if (does('ghost')) {
+    // In the air, then in a gap in a wall of its own: the shape it would take there.
+    for (const id of IDS.filter((i) => i !== 70 && i !== 65)) {
+      await stand([], { far: 9, down: 2, pitch: 0.05 }); await hold(id); await page.waitForTimeout(3500); await shot(`ghost-air-${NAMES[id]}`)
+      // A wall with one cell of it missing, just where the ghost stands (3 ahead, level).
+      await stand(cells((box) => { box(-2, 1, 0, 2, 3, 0, id); box(0, 3, 0, 0, 3, 0, 0) }), { far: 3, down: 3, pitch: 0 }); await page.waitForTimeout(3500); await shot(`ghost-join-${NAMES[id]}`)
+    }
+  }
+  if (does('limits')) {
+    // A ship's hangar of over 4,000 pieces keeps every shape; a mass of Struts through and through is past one chunk's limit.
+    const hangar = await page.evaluate(async () => [...(await import('/src/lib/materials/craft/__tests__/builds.ts')).HANGAR].map(([k, v]) => [...k.split(',').map(Number), v]))
+    const mass = cells((box) => { box(-14, 1, -16, 14, 14, 0, 67); box(-3, 1, -5, 3, 6, 0, 0) })
+    for (const [name, put, at] of [['hangar', hangar.filter(([, , z]) => z < 13), { far: 14, down: 5, pitch: -0.05 }], ['hangar-out', hangar, { far: 34, down: 8, side: 10, yaw: -0.3 }], ['mass', mass, { far: 12, down: 4 }]]) {
+      await stand(put, at); await page.waitForTimeout(14000); await shot(name)
+      console.log(s, name, put.length, 'pieces', JSON.stringify(await costs()))
+    }
+  }
+  if (does('town')) {
+    await stand(TOWN, { far: 13, down: 4 }); await page.waitForTimeout(12000); await shot('town')
+    const frame = () => page.evaluate(() => new Promise((done) => { const t = []; let was = performance.now(); const f = (now) => { t.push(now - was); was = now; if (t.length < 25) requestAnimationFrame(f); else done(Math.round(t.slice(5).sort((a, b) => a - b)[10])) }; requestAnimationFrame(f) }))
+    // No graphics chip here, so only the two against each other mean anything: the same town, then the same cells as stone.
+    console.log(s, 'town', JSON.stringify(await costs()), 'frame ms', await frame())
+    await stand(TOWN.map(([x, y, z, v]) => [x, y, z, v ? 1 : 0]), { far: 13, down: 4 }); await page.waitForTimeout(9000)
+    console.log(s, 'the same in stone', JSON.stringify(await costs()), 'frame ms', await frame())
+  }
+  await ctx.close()
+}
+await browser.close()
+console.log('events sent to the stand-in relay:', sent)

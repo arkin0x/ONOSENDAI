@@ -200,7 +200,7 @@ async function walk(name) {
     await want.click()
   }
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
-  const closeChest = async () => { await sleep(1200); if (await page.locator('.modal-close').first().isVisible().catch(() => false)) await tap('.modal-close') }
+  const closeChest = async () => { await sleep(1200); if (await page.locator('.modal--top .modal-close').first().isVisible().catch(() => false)) await tap('.modal--top .modal-close') }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
   /** Turn the head: a drag over the open scene (with the mouse free or caught, its movement). */
   const look = async (dx, dy) => {

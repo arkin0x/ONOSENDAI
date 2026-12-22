@@ -25,7 +25,7 @@ import { create } from 'zustand'
 import { clearCloudJob, loadCloudJob, type PendingCloudJob } from '../lib/cloud'
 import { HosakaError } from '../lib/hosaka'
 import { lineStateOf } from '../lib/hyperspace/ride'
-import { cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
+import { awaitsKeptJob, cloudBusy, cloudClient, paidMoveKept, rideOrderOut, setRideGate, useCyberspace, whyNoMove, type RideAnswer } from './useCyberspace'
 import { useDemo } from './useDemo'
 import { useWalk } from './useWalk'
 
@@ -89,13 +89,22 @@ function giveUp(job: PendingCloudJob | null): void {
     useCyberspace.getState().discardCloudJob()
     useCyberspace.setState({ cloud: { ...useCyberspace.getState().cloud, rideError: null } })
   }
-  const route = useCyberspace.getState().plan?.status
-  if (job.action !== 'ride' && (route === 'paused' || route === 'failed')) useCyberspace.getState().cancelPlan()
+  if (job.action !== 'ride' && routeStopped()) useCyberspace.getState().cancelPlan()
 }
 
-/** It goes on: nothing to do while it is still under way, else the kept job is picked up again, a declined signature where it was asked. */
+/** The route a hop was a part of has stopped: paused on a signature or on HOSAKA, or failed. */
+const routeStopped = (): boolean => ['paused', 'failed'].includes(useCyberspace.getState().plan?.status ?? '')
+
+/**
+ * It goes on: nothing to do while it is still under way, else the kept job is picked up again. A hop whose own signature
+ * was declined is asked for it again, its route with it; any other route that stopped is over first, or it would hold
+ * the walk after the hop has landed.
+ */
 function resume(): void {
-  if (useCyberspace.getState().plan?.awaiting && paidHopHere()) { useCyberspace.getState().resumePlan(); return }
+  if (paidHopHere() && routeStopped()) {
+    if (awaitsKeptJob()) { useCyberspace.getState().resumePlan(); return }
+    useCyberspace.getState().cancelPlan()
+  }
   const order = orderHere()
   if (order) { void order.settled.then(() => { if (paidRideHere()) void useCyberspace.getState().resumeCloudJob() }); return }
   if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob()

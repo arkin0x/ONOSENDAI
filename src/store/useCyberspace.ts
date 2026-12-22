@@ -4973,6 +4973,23 @@ export function paidMoveKept(): boolean {
   return job !== null && (job.action === 'hop' || job.action === 'sidestep') && job.pubkey === identity.pubkey && job.stage !== 'awaiting_payment' && job.prevEventId === prevEventId
 }
 
+/** Whether a paid hop or sidestep for where you stand is under way at HOSAKA. */
+export const paidMoveBusy = (): boolean => cloudBusy(useCyberspace.getState()) && paidMoveKept()
+
+/** The record on this device `msg`, a finished proof, came from: this identity's, bought from the same head for the same move. */
+function jobOfProof(msg: ProofResponse): PendingCloudJob | null {
+  const { pubkey } = useCyberspace.getState().identity
+  const record = loadCloudJob(pubkey)
+  if (msg.type !== 'done' || !msg.move || !record || record.pubkey !== pubkey || record.prevEventId !== msg.prevEventId) return null
+  return positionHex(positionFromWire(record.to), record.plane) === msg.move.toHex ? record : null
+}
+
+/** Whether the signature your paused route waits for is the kept HOSAKA job's own. */
+export function awaitsKeptJob(): boolean {
+  const waiting = useCyberspace.getState().plan?.awaiting
+  return waiting?.type === 'done' && waiting.source === 'cloud' && jobOfProof(waiting) !== null
+}
+
 /** Why a respawn or a game's action was not signed after the question (mayLeaveRide). */
 function rideAskedWords(events: NostrEvent[], headBefore: string | null, headNow: string | null): string {
   if (headBefore !== headNow) return headMovedWords(events, 'Try again from where you are now.')
@@ -6027,12 +6044,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
    * The kept job a declined cloud proof came from: the record on disk for
    * this identity, bound to the head the proof was, for the same move.
    */
-  const keptJobFor = (msg: Extract<ProofResponse, { type: 'done' }>): PendingCloudJob | null => {
-    const record = loadCloudJob(get().identity.pubkey)
-    if (!record || record.pubkey !== get().identity.pubkey || !msg.move) return null
-    if (record.prevEventId !== msg.prevEventId) return null
-    return positionHex(positionFromWire(record.to), record.plane) === msg.move.toHex ? record : null
-  }
+  const keptJobFor = jobOfProof
 
   /**
    * A kept HOSAKA proof signed by SIGN AND CONTINUE: the same bookkeeping

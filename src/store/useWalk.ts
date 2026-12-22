@@ -165,7 +165,7 @@ import { moveDirection, type MoveName } from '../lib/moves'
 import { verticalAlong } from '../lib/walkKeys'
 import { clampAxis, stepFor, type AxisDirection, type AxisName, type Position } from '../lib/space'
 import { WORLD_DOWN, atHeight, heightOf, raised, sameDir, upOf, viewDown } from '../lib/walkDown'
-import { cloudBusy, mayLeaveRide, paidWaits, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
+import { cloudBusy, mayLeaveRide, paidMoveBusy, paidWaits, SIGNER_ASKS_SPENT_MESSAGE, abortQuietStep, cancelWaitingMoves, capSignerAsks, drainShouldYield, drainSignerAsks, drainYieldOver, lastSigningFailure, quietStepAborts, type MovePlan } from './useCyberspace'
 import { AIM_CHANGED_MESSAGE, CATCHING_UP_MESSAGE, CATCH_UP_STUCK_MESSAGE, CHAIN_SYNC_MESSAGE, CHECKING_RELAYS_MESSAGE, HEAD_RETRYING_MESSAGE, HEAD_UNCONFIRMED_MESSAGE, HEAD_UNCONFIRMED_SIGNER_MESSAGE, MAX_COMPUTE_HEIGHT, OTHER_TAB_SAVING_MESSAGE, PLANE_WAITS_FALL, PLANE_WAITS_STEP, ROWS_DOWN_MESSAGE, ROWS_WIPED_MESSAGE, WAITING_SIGNER_MESSAGE, checkWalkLanes, dropWalkLanes, samePosition, setPlaneGuard, setWalkLaneHooks, useCyberspace, type ProofState } from './useCyberspace'
 import { SIGNER_GONE_MESSAGE, SIGNER_STUCK_MESSAGE, SIGNING_FAILED_PREFIX, bigSilenceWords, signerOtherAccount, signerRefused } from '../lib/signWithin'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
@@ -4168,6 +4168,8 @@ function resumeTail(): void {
   if (!Array.isArray(tail?.targets) || typeof tail.t !== 'number') { dropTail(key); return }
   // Another tab of this key, alive, is landing it: left to that tab, never landed twice (a fork).
   if (typeof tail.tab === 'string' && tail.tab !== TAB_ID && tabAlive(tail.tab)) return
+  // A paid hop is under way from here: what was owed stays kept beside it, for if it does not land.
+  if (paidMoveBusy()) return
   dropTail(key)
   // Held by a tab that is gone, and not stamped by it for long (TAIL_RESUME_MS): the chain head stands, and no move
   // comes back to be signed out of the blue. This tab's own is never too old: it was alive all along.
@@ -4193,7 +4195,7 @@ useWalk.subscribe(() => {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.genesisId || walkUnlanded()) return
   const key = tailKey(cs.identity.pubkey, cs.genesisId)
-  if (written.has(key)) dropTail(key)
+  if (written.has(key) && !paidMoveBusy()) dropTail(key)
 })
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {

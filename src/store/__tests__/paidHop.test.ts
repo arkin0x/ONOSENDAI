@@ -33,7 +33,7 @@ vi.mock('../../lib/chains', async (o) => ({ ...(await o() as object), fetchChain
 
 import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core'
 import { useCalibration } from '../../lib/calibration'
-import { loadCloudJob } from '../../lib/cloud'
+import { loadCloudJob, saveCloudJob } from '../../lib/cloud'
 import { hopTemplate } from '../../lib/events'
 import { HosakaError } from '../../lib/hosaka'
 import type { Position } from '../../lib/space'
@@ -132,6 +132,13 @@ const MOVES: Record<string, () => Promise<void>> = {
   'COMMIT': async () => { useCyberspace.setState({ cursor: { ...from, y: from.y + 1n } }); void S().commit(); await quiet() },
   'a portal': async () => { void S().hopTo({ ...from, y: from.y + 1n }, S().plane); await quiet() },
 }
+/** After RESUME nothing of the hop's holds the walk: its route is over, and a step in GO lands. */
+const goStepLands = async (): Promise<void> => {
+  expect({ plan: S().plan, cloud: S().cloud.status, awaited: S().proof.status === 'computing' }).toEqual({ plan: null, cloud: 'idle', awaited: false })
+  const y = S().position.y
+  await step()
+  await vi.waitFor(() => expect(S().position.y).toBe(y + 1n), { timeout: 10_000 })
+}
 const landedOneUp = () => vi.waitFor(() => expect(S().position).toEqual({ ...from, y: from.y + 1n }), { timeout: 10_000 })
 
 describe('a paid hop is asked about before a move wastes it', () => {
@@ -165,9 +172,59 @@ describe('a paid hop is asked about before a move wastes it', () => {
         await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
         await quiet()
         expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey), asking: asking() }).toEqual({ at: to, charged: 1, record: null, asking: null })
+        await goStepLands()
       })
     }
   }
+
+  it('RESUME signs the hop, never another signature that was waiting: bought in another tab beside a route paused here', async () => {
+    worker.hold = false
+    useCyberspace.setState({ cloudPrefs: { ...S().cloudPrefs, mode: 'off' }, cursor: { ...to }, signEvent: async () => { throw new Error('user rejected') } })
+    void S().commit()
+    await vi.waitFor(() => expect(S().plan?.awaiting).toBeTruthy(), { timeout: 10_000 })
+    useCyberspace.setState({ signEvent: realSign, cloudPrefs: { ...S().cloudPrefs, mode: 'auto' } })
+    const head = S().prevEventId
+    const n = S().events.length
+    const wire = (p: Position) => ({ x: String(p.x), y: String(p.y), z: String(p.z) })
+    const far = { ...from, y: from.y + 2n }
+    saveCloudJob({ version: 1, jobId: 'hop-1', pollToken: 'tok', action: 'hop', pubkey: S().identity.pubkey, from: wire(from), to: wire(far), plane: S().headPlane, prevEventId: head, costMsats: 1000, createdAt: Date.now(), stage: 'computing', deposit: null } as never)
+    api.waitForJob.mockResolvedValue(hopJob(from, far, head))
+    await MOVES.COMMIT()
+    await answer('resume')
+    await vi.waitFor(() => expect(S().events.length).toBe(n + 1), { timeout: 10_000 })
+    await quiet()
+    expect({ at: S().position, signed: S().events.length - n, record: loadCloudJob(S().identity.pubkey) }).toEqual({ at: far, signed: 1, record: null })
+    await goStepLands()
+  })
+
+  it('GO opened while the hop is still computing, with steps owed on disk: they are not taken up, and the hop lands', async () => {
+    useWalk.getState().enter()
+    useWalk.getState().press('up'); useWalk.getState().settle()
+    useWalk.getState().exit({ land: true })
+    await vi.waitFor(() => expect(worker.held.length).toBeGreaterThan(0))
+    const saved = [...Array(localStorage.length).keys()].map((i) => localStorage.key(i)!).filter((k) => /tail/i.test(k)).map((k) => [k, localStorage.getItem(k)!] as const)
+    expect(saved.length).toBe(1)
+    // The page closed with them owed, and opened again with the hop under way.
+    useWalk.getState().enter(); useWalk.getState().exit()
+    await vi.waitFor(() => expect(walkDraining()).toBe(false))
+    await quiet()
+    worker.hold = false
+    const head = S().prevEventId
+    let done: (j: unknown) => void = () => {}
+    api.waitForJob.mockImplementation(() => new Promise((r) => { done = r }))
+    useCyberspace.setState({ cursor: { ...to } })
+    void S().commit()
+    await vi.waitFor(() => expect(S().cloud.status).toBe('computing'), { timeout: 10_000 })
+    localStorage.setItem(...saved[0])
+    useWalk.getState().enter()
+    await quiet()
+    expect({ queue: useWalk.getState().queue, head: S().prevEventId, asking: asking() }).toEqual({ queue: [], head, asking: null })
+    done(hopJob(from, to, head))
+    await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+    await quiet()
+    expect({ at: S().position, queue: useWalk.getState().queue }).toEqual({ at: to, queue: [] })
+    await goStepLands()
+  })
 
   it('a respawn asks too', async () => {
     useCyberspace.setState({ cursor: { ...to } })
@@ -230,6 +287,7 @@ describe('steps on their way ask about a hop you paid for', () => {
       await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
       await quiet()
       expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey) }).toEqual({ at: to, charged: 1, record: null })
+      await goStepLands()
     })
 
     it(`${how}: put aside, they wait; the hop discarded, they go on`, async () => {

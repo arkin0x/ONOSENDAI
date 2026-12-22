@@ -101,6 +101,7 @@ import { useHereSaved } from '../terrain/savedHere'
 import { useViewDock } from '../hooks/useViewTouch'
 import { DockBag, DockPinned, useViewBag } from '../terrain/TerrainDock'
 import { nudgeOwnClick, shutNudge, toggleNudge, useNudge } from '../store/nudge'
+import { resetScale, useXResetsScale } from '../store/nudgeReset'
 import { usePlacingLayout } from '../terrain/placingLayout'
 import { usePlaceCrossing } from '../store/placeCrossing'
 import { downFace, otherPadPress, pressDown, pressGravityOff } from '../store/downGravity'
@@ -434,6 +435,8 @@ export function TouchControls(): JSX.Element {
   const viewDock = useViewDock()
   const viewBag = useViewBag()
   const nudgeOpen = useNudge((n) => n.open)
+  // X is the 2^x's while it resets the scale, else RECALL's (store/nudgeReset.ts): printed on the one it presses.
+  const xIsScale = useXResetsScale()
   // The pointer that last pressed NUDGE (and toggled it), so that press's own click is not a second toggle.
   const nudgePressId = useRef<number | null>(null)
   // While placing, NUDGE is the cards' own, at their top left (hud/PlaceNudge.tsx; owner, 2026-12-18: "This nudge button
@@ -538,9 +541,9 @@ export function TouchControls(): JSX.Element {
   // exactly how many cells a 3x3 pad has. WALK's are its own (walkPad).
   // VIEW past the tour, SCAN's visor and a placing session in it too: W A S D, R, F and C fly the camera (with NUDGE
   // open they step these same arrows), so the four screen arrows print the arrow keys that always step them
-  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There R and F step up and down (C down too), and W and S FAR and NEAR
-  // (owner, 2026-12-11), so up and down print R and F and FAR and NEAR W and S, each in its own place: FAR, up, NEAR over
-  // left, down, right (owner, 2026-12-19, #1263's swap undone). The tour's BUILD and SCAN, and /demo, keep the letters,
+  // (hooks/useKeyboard.ts VIEW_ARROW_KEYS). There W and S step up and down (C down too), and R and F FAR and NEAR, into
+  // the screen and out of it (owner, 2026-12-20), so up and down print W and S and FAR and NEAR R and F, each in its own
+  // place: FAR, up, NEAR over left, down, right (owner, 2026-12-19, #1263's swap undone). The tour's BUILD and SCAN, and /demo, keep the letters,
   // which still step the cursor there, and R and F on FAR and NEAR.
   const arrowKeys = modes === MAIN_VIEW_MODES && viewing && !buildMode
   const padHint = (letter: string, arrow: string): string => (arrowKeys ? arrow : letter)
@@ -760,7 +763,7 @@ export function TouchControls(): JSX.Element {
   const cancelButton = (inViewSlot: boolean): JSX.Element => (
     <button
       key={inViewSlot ? 'recall-view' : 'cancel'}
-      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
+      className={`touchops__cancel${inViewSlot ? ' touchops__recall' : ''}${xIsScale ? ' is-keyless' : ''}${veil('pad.recall')}${recallAway ? ' touchops__away' : ''}${cham}`}
       aria-hidden={recallAway || undefined}
       tabIndex={recallAway ? -1 : undefined}
       title={walking && riding ? 'Stop the ride and go back to where you got on (X)'
@@ -771,8 +774,8 @@ export function TouchControls(): JSX.Element {
         : regionActive && regionGrown ? 'Reset the region to its size when region mode started (RECALL)'
         : building ? 'Bring the build cursor back to your avatar, still in BUILD (X)'
         : regionActive ? 'Recall the cursor to where region mode started; there already, end region mode and recall it home, still in VIEW'
-        : scanning ? 'Recall the cursor and the view to your avatar, still in SCAN (X)'
-        : viewing ? 'Recall the cursor and the view to your avatar, still in VIEW (X)' : 'Recall cursor (X)'}
+        : scanning ? `Recall the cursor and the view to your avatar, still in SCAN${xIsScale ? '' : ' (X)'}`
+        : viewing ? `Recall the cursor and the view to your avatar, still in VIEW${xIsScale ? '' : ' (X)'}` : 'Recall cursor (X)'}
       {...noCallout}
       onPointerDown={(e) => {
         e.preventDefault(); e.stopPropagation()
@@ -794,7 +797,8 @@ export function TouchControls(): JSX.Element {
         // be like an undo arrow"), not LocateFixed, which the recentre button uses (review 2 of #1133).
         ? <>{computing || stopping ? <Octagon size={17} strokeWidth={2} aria-hidden /> : regionActive && regionGrown ? <RotateCcw size={17} strokeWidth={2} aria-hidden /> : <Undo2 size={inViewSlot ? 16 : 17} strokeWidth={2} aria-hidden />}<span className={inViewSlot ? 'touchops__word' : 'touchops__sr'}>{computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : 'RECALL'}</span></>
         : withKey(computing || stopping ? 'STOP' : regionActive && regionGrown ? 'RESET' : say('RECALL', plain), 'X')}
-      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse. */}
+      {/* Its key boxed, as MAIN prints keys (terrain/TerrainKey.tsx), on VIEW's row with a mouse; unseen in its place
+          while X is the 2^x's (is-keyless), so the icon and the word never move. */}
       {viewDock && !plain && !walking && <Key desktop>X</Key>}
     </button>
   )
@@ -898,14 +902,11 @@ export function TouchControls(): JSX.Element {
         {!walking && <button
           className={`touchpad__hub${plated ? ' chamfered' : ''}${veil('pad.zoom')}`}
           aria-label={`Scale 2^${scaleExp}. Tap to reset scale to 2^0.`}
-          title="Reset scale to 2^0"
+          title={xIsScale ? 'Reset scale to 2^0 (X)' : 'Reset scale to 2^0'}
+          aria-keyshortcuts={xIsScale ? 'X' : undefined}
           {...noCallout}
-          onPointerDown={(e) => {
-            e.preventDefault(); e.stopPropagation()
-            const s = useCyberspace.getState()
-            s.adjustScale(-s.scaleExp)
-          }}
-        >2^{scaleExp}</button>}
+          onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); resetScale() }}
+        >2^{scaleExp}{xIsScale && <span className="touchpad__keyhint" aria-hidden>X</span>}</button>}
       </div>
 
       {/* The stick's zone: the lower left, under every button, a finger's only (hud/WalkStick.tsx). With the menu

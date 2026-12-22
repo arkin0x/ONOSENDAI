@@ -315,8 +315,10 @@ describe('storage that answers late', () => {
     expect(done).toBe(false)
     const { base, chunk, cell } = await buildAtOnce()
     await over
-    await sharedByItself(named(move)[0])
+    // As the pause after building does.
+    await flush('idle')
     const [key, ...more] = await kept()
+    expect(published.map((e) => e.pubkey)).toEqual([key])
     expect(more).toEqual([])
     expect(named(move)).toEqual([key])
     expect(await stranger(base, cell)).toEqual({ builders: [key], value: EMPTY })

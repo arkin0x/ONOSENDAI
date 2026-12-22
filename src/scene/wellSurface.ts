@@ -9,7 +9,7 @@
  *
  * | Mark | Size and spacing | Seen |
  * |---|---|---|
- * | grains and stars | one lattice of MARK_CELL gibsons, MARK_KEEP of its cells filled: most with a pointed grain a tenth to a fifth of a gibson long, one in six with a slim needle star up to a third long; each set and turned its own way; pale silver, one in eight a soft cyan or violet, a dark hairline seat round each so it shows on bright metal as on dark; each brightens and dims as the eye passes it | close: each goes as a pixel nears its own width, the grains first, and all are gone by MARK_FADE[1] gibsons from the eye |
+ * | grains and stars | one lattice of MARK_CELL gibsons, MARK_KEEP of its cells filled: most with a pointed grain a tenth to a fifth of a gibson long, one in six with a slim needle star up to three tenths long; each set and turned its own way; pale silver, one in eight a soft cyan or violet, a dark hairline seat round each so it shows on bright metal as on dark; each brightens and dims as the eye passes it | close: each goes as a pixel nears its own width, the grains first, and all are gone by MARK_FADE[1] gibsons from the eye |
  * | roses | an engraved eight pointed rose in two fine rings, about 2.3 gibsons across, one to each cell of about ROSE_CELL gibsons, a cyan stone at its heart; none on a core under ROSE_SMALL[0] gibsons | further: gone by ROSE_FADE[1] gibsons |
  *
  * Nothing repeats evenly, so nothing strobes at walking speed (9.5 gibsons a second is a third of a gibson a frame).
@@ -26,14 +26,14 @@
  */
 
 /** The lattices' cells, gibsons (each face of the cube takes the whole number of cells nearest to this). */
-export const MARK_CELL = 0.8
+export const MARK_CELL = 0.6
 export const ROSE_CELL = 13
 /** The share of the marks' cells that carry one, and of all cells that carry a star, not a grain. */
-export const MARK_KEEP = 0.8
+export const MARK_KEEP = 0.85
 export const STAR_SHARE = 0.16
 /** A grain's and a star's long half arm, gibsons: least and most. */
-export const GRAIN_REACH: readonly [number, number] = [0.05, 0.11]
-export const STAR_REACH: readonly [number, number] = [0.13, 0.18]
+export const GRAIN_REACH: readonly [number, number] = [0.045, 0.1]
+export const STAR_REACH: readonly [number, number] = [0.11, 0.155]
 export const ROSE_REACH = 1.15
 /** How far a mark is set off its cell's middle at most, as a share of the cell (each way half of it): small enough that it stays inside its cell. */
 export const GRAIN_JITTER = 0.45

@@ -2073,8 +2073,11 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
   if (terrainSession?.owner !== owner) useTerrain.setState({ inventory: emptyInventory() })
   s.ready = (async () => {
     let db: IDBDatabase | null = null
+    let gap = 0, last = Date.now(), why = 'open'
+    const from = last, tick = setInterval(() => { gap = Math.max(gap, Date.now() - last); last = Date.now() }, 20)
     try {
       db = await openTerrainDb()
+      why = 'read'
       const kept = await readOwner(db, owner)
       // The database joins the field only once what it kept is read: a change in between never overwrites the saved inventory.
       if (terrainSession !== s) { db.close(); return }
@@ -2110,7 +2113,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       s.kept = 'ready'
       nudgeInventory('read')
       for (const f of quarryHooks.fieldReady) { try { f(s) } catch { /* one listener failing never stops the field */ } }
-    } catch {
+    } catch (e) {
+      ;(globalThis as { process?: { stderr: { write(s: string): void } } }).process?.stderr.write(`WHY at ${why} after ${Date.now() - from} ms, longest pause ${Math.max(gap, Date.now() - last)} ms: ${String(e)}\n`)
       db?.close()
       // No storage here (a private window, a refusal): the inventory in memory is this visit's own, never overwritten.
       if (terrainSession === s) {

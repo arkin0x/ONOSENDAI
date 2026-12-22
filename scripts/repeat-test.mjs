@@ -13,6 +13,7 @@ for (let i = 0; i < n; i++) {
   const count = out.match(/Tests\s+(.*)/)?.[1] ?? 'no count'
   if (/\d+ passed|\d+ failed/.test(count)) ran++
   if (r.status !== 0) { failed++; said.push(`${i}${busy.length ? ' busy' : ''}: ${out.match(/AssertionError.*|Error: .*/)?.[0]} ${out.match(/❯ src\S+:\d+:\d+/)?.[0]}`) }
+  for (const l of out.match(/WHY.*/g) ?? []) said.push(`${i} ${l}`)
   console.log(`${i + 1}/${n}${busy.length ? ' busy' : ''} ${r.status === 0 ? 'passed' : 'FAILED'} ${count}`)
 }
 const last = `REPEATED ${file} "${name}": ${ran} ran, ${failed} failed of ${n}`

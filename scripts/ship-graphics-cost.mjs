@@ -35,7 +35,7 @@ function hooks() {
   const of = (gl) => { let c = ctxs.get(gl); if (!c) { c = { unit: 0, tex: new Map(), rb: null, bound: new Map(), bytes: new Map(), buf: new Map(), arr: new Map() }; ctxs.set(gl, c) } return c }
   const B = { 0x8058: 4, 0x8C43: 4, 0x881A: 8, 0x8814: 16, 0x822D: 2, 0x822E: 4, 0x8229: 1, 0x822B: 2, 0x822F: 4, 0x8230: 8, 0x8C3A: 4, 0x8C3D: 4, 0x8051: 3, 0x8C41: 3, 0x81A5: 2, 0x81A6: 4, 0x8CAC: 4, 0x88F0: 4, 0x8CAD: 8, 0x1908: 4, 0x1907: 3, 0x1903: 1, 0x1909: 1, 0x190A: 2, 0x1902: 4, 0x84F9: 4, 0x8D48: 1, 0x8059: 4, 0x8236: 4, 0x8232: 1, 0x8D7C: 4, 0x8D8E: 4 }
   const px = (f, type) => (f === 0x1908 && type === 0x140B ? 8 : f === 0x1908 && type === 0x1406 ? 16 : B[f] ?? (window.__unknownFormat = f, 4))
-  const wrap = (name, f) => { const real = P[name]; if (typeof real !== 'function') return; P[name] = function (...a) { const r = real.apply(this, a); try { f.call(this, of(this), a, r) } catch (e) { window.__hookError = String(e) } return r } }
+  const wrap = (name, f) => { const real = P[name]; if (typeof real !== 'function') return; P[name] = function (...a) { const r = real.apply(this, a); if (window.__count?.busy) return r; try { f.call(this, of(this), a, r) } catch (e) { window.__hookError = String(e) } return r } }
   const face = (t) => (t >= 0x8515 && t <= 0x851A ? 0x8513 : t)
   const cur = (c, t) => c.bound.get(`${c.unit}:${face(t)}`)
   wrap('activeTexture', (c, [u]) => { c.unit = u })
@@ -127,11 +127,13 @@ function hooks() {
     if (S.on && !S.busy && this.canvas === window.__gl?.domElement) {
       const t = target(this)
       if (t.depth) {
+        S.busy = true
         const f = counting(this, t.w, t.h, true), was = this.getParameter(this.DRAW_FRAMEBUFFER_BINDING), wasR = this.getParameter(this.READ_FRAMEBUFFER_BINDING)
         real.bindFramebuffer.call(this, this.FRAMEBUFFER, f.fb)
         if (mask & 0x4000) f.sum.fill(0)
         if (mask & 0x500) real.clear.call(this, mask & 0x500)
         real.bindFramebuffer.call(this, this.DRAW_FRAMEBUFFER, was); real.bindFramebuffer.call(this, this.READ_FRAMEBUFFER, wasR)
+        S.busy = false
         S.draws.push({ clear: mask, target: t.name })
       }
     }
@@ -160,9 +162,9 @@ function hooks() {
     copyInto: { gl.useProgram(tw.q); copy(gl, p, tw) }
     draw.apply(gl, args)
     real.readPixels.call(gl, 0, 0, t.w, t.h, gl.RGBA, gl.FLOAT, f.data)
-    let px = 0, cover = 0, most = 0
-    for (let i = 0, k = 0; i < f.data.length; i += 4, k++) { const v = f.data[i]; if (v > 0) { px += v; cover++; if (v > most) most = v; f.sum[k] += v } }
-    row.px = px; row.cover = cover; row.most = most
+    let px = 0, cover = 0, most = 0, under = 0
+    for (let i = 0, k = 0; i < f.data.length; i += 4, k++) { const v = f.data[i]; if (v > 0) { px += v; cover++; under += f.sum[k]; if (v > most) most = v; f.sum[k] += v } }
+    row.px = px; row.cover = cover; row.most = most; row.under = under
     // The draw itself, twice: the first leaves its depth and warms its shader, the second is timed.
     gl.useProgram(p)
     if (was.blend) { gl.blendEquationSeparate(...was.eq); gl.blendFuncSeparate(...was.fn) } else gl.disable(gl.BLEND)
@@ -180,6 +182,8 @@ function hooks() {
     if (was.pack) gl.bindBuffer(gl.PIXEL_PACK_BUFFER, was.pack)
     real.bindFramebuffer.call(gl, gl.DRAW_FRAMEBUFFER, was.d); real.bindFramebuffer.call(gl, gl.READ_FRAMEBUFFER, was.r)
     S.draws.push(row)
+    // The frame's last pass is the one to the canvas: one whole frame, and no more.
+    if (t.name === 'canvas') { S.frames++; S.on = false }
   }
   for (const n of Object.keys(D)) P[n] = function (...a) {
     if (S.on && !S.busy) {
@@ -205,11 +209,11 @@ function hooks() {
     for (let tries = 0; tries < 12; tries++) {
       S.draws = []; S.others.clear()
       window.dispatchEvent(new Event('pointermove'))
-      S.on = true; await raf(); await raf(); S.on = false
+      S.on = true; S.frames = 0; await raf(); await raf(); S.on = false
       if (S.draws.some((d) => d.px !== undefined && d.w > 500)) break
     }
     const main = [...fbos.entries()].filter(([, f]) => f.w > 500).sort((a, b) => b[1].w * b[1].h - a[1].w * a[1].h)
-    return { draws: S.draws, others: [...S.others], buffers: main.map(([k]) => k), canvas: [r.domElement.width, r.domElement.height], ratio: r.getPixelRatio(), errors: [window.__twinError, window.__hookError, window.__unknownFormat].filter(Boolean) }
+    return { draws: S.draws, frames: S.frames, others: [...S.others], buffers: main.map(([k]) => k), canvas: [r.domElement.width, r.domElement.height], ratio: r.getPixelRatio(), errors: [window.__twinError, window.__hookError, window.__unknownFormat].filter(Boolean) }
   }
 }
 
@@ -232,9 +236,9 @@ async function open(browser) {
   await page.addInitScript(hooks)
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+  // The resolution stays where a phone starts: the governor hears nothing, from its first frame.
+  await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
   await page.goto(`${URL}?ship=1&skiff=${SKIFF}`)
-  // The resolution stays where a phone starts: the governor hears nothing.
-  await page.evaluate(async () => { (await import('/src/scene/renderBudget.ts')).DprGovernor.prototype.frame = () => null })
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -277,9 +281,23 @@ const stats = (page) => page.evaluate(async () => {
 })
 async function settle(page) {
   let s
-  for (let i = 0; i < 100; i++) { await page.waitForTimeout(2000); s = await stats(page); if (i > 3 && s.waiting === 0 && s.missing === 0 && s.building === 0) return s }
+  for (let i = 0; i < 100; i++) { await page.waitForTimeout(2000); s = await stats(page); if (i > 3 && s.building === 0 && (s.reach === 0 || (s.waiting === 0 && s.missing === 0))) return s }
   console.log(`NOT settled ${JSON.stringify(s)}`); return s
 }
+/** Back to where the scene is measured from: the ship flies off between two pictures, and a walk this page cannot prove
+ * puts you back at the spawn. The ground marked again if GO began anew there. */
+const keep = (page) => page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); window.__home = { p: { ...s.position }, plane: s.plane } })
+async function home(page, laid) {
+  await page.evaluate(async () => {
+    (await import('/src/store/useShip.ts')).allStop()
+    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace, { p, plane } = window.__home
+    cs.setState({ position: { ...p }, cursor: { ...p }, anchor: { ...p }, scaleExp: 0, plane, anchorPlane: plane, headPlane: plane })
+  })
+  await page.waitForTimeout(4000)
+  if (await page.evaluate(async () => !((await import('/src/store/useTerrain.ts')).terrainSession?.surveyedKeys.size > 9))) await laid()
+  await settle(page)
+}
+const awayBy = (page) => page.evaluate(async () => { const { cursor: a } = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), b = window.__home.p; return Number([a.x - b.x, a.y - b.y, a.z - b.z].reduce((m, d) => { const v = d < 0n ? -d : d; return v > m ? v : m }, 0n)) })
 const setPos = (page, dy) => page.evaluate(async (dy) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; const p = { ...cs.getState().position }; p.y += BigInt(dy); cs.setState({ position: p, cursor: { ...p }, anchor: { ...p } }) }, dy)
 const look = (page, pitch, yaw) => page.evaluate(async ([pitch, yaw]) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.pitch = pitch; ti.yaw = yaw }, [pitch, yaw])
 const ship = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
@@ -303,7 +321,7 @@ const seat = (page) => page.evaluate(async () => {
 
 const MB = (n) => Math.round((n / 1048576) * 10) / 10
 async function scene(page, name) {
-  await page.waitForTimeout(2500)
+  await page.waitForTimeout(1500)
   const r = await page.evaluate(() => window.__oneFrame())
   const s = await stats(page)
   const st = await page.evaluate(async () => { const f = await import('/src/store/followView.ts'); const sh = (await import('/src/store/useShip.ts')).useShip.getState(); let sk = null; try { sk = (await import('/src/lib/ships/skiff/check.ts')).skiffState } catch {} ; return { seated: sh.seated?.id ?? null, step: sh.step, outside: f.useFollowView.getState().outside, skiff: sk && { cockpit: sk.cockpit, outside: sk.outside } } })
@@ -314,16 +332,20 @@ async function scene(page, name) {
   const sum = (a, k) => a.reduce((x, d) => x + (d[k] ?? 0), 0)
   const inScene = draws.filter((d) => d.w === W && d.h === H && d.target !== 'canvas' && /x\d+ x\d/.test(d.target))
   const rest = draws.filter((d) => !inScene.includes(d))
-  const group = (list, key) => { const m = new Map(); for (const d of list) { const k = key(d); const g = m.get(k) ?? { draws: 0, tris: 0, px: 0, ms: 0, most: 0 }; g.draws++; g.tris += d.tris; g.px += d.px ?? 0; g.ms += d.ms ?? 0; g.most = Math.max(g.most, d.most ?? 0); m.set(k, g) } return [...m].sort((a, b) => b[1].px - a[1].px) }
+  const group = (list, key) => { const m = new Map(); for (const d of list) { const k = key(d); const g = m.get(k) ?? { draws: 0, tris: 0, px: 0, ms: 0, most: 0 }; g.draws++; g.tris += d.tris; g.px += d.px ?? 0; g.ms += d.ms ?? 0; g.most = Math.max(g.most, d.most ?? 0); g.cover = (g.cover ?? 0) + (d.cover ?? 0); g.under = (g.under ?? 0) + (d.under ?? 0); m.set(k, g) } return [...m].sort((a, b) => b[1].px - a[1].px) }
   const tidy = (d) => `${(d.path || '(unnamed)').replace(/terrain-chunk-[^ ]*?(-clear)?(?= |$)/g, 'terrain-chunk$1')} | ${d.type} ${d.material} order ${d.order ?? '-'}${d.blend ? ' blended' : ''}`
   console.log(`\n=== ${name} (${SKIFF}) canvas ${W}x${H} ratio ${r.ratio} ${JSON.stringify(st)} ${JSON.stringify(s)}`)
+  const off = await awayBy(page)
+  console.log(`  ${off} blocks from where it began`)
+  if (off > 80) { bad++; console.log('PROBLEM it is somewhere else') }
   if (r.errors.length) { bad++; console.log(`PROBLEM ${r.errors.join(' / ')}`) }
+  if (r.frames !== 1) { bad++; console.log(`PROBLEM ${r.frames} frames counted`) }
   if (r.ratio !== 1.5) { bad++; console.log('PROBLEM the ratio moved') }
   if (!inScene.length) { bad++; console.log('PROBLEM no scene draws seen') }
   console.log(`TOTAL ${draws.length} draws, ${Math.round(sum(draws, 'tris'))} triangles, ${(sum(draws, 'px') / screen).toFixed(2)} screens shaded | scene ${inScene.length} draws, ${Math.round(sum(inScene, 'tris'))} tris, ${(sum(inScene, 'px') / screen).toFixed(2)} screens | other passes ${rest.length} draws, ${(sum(rest, 'px') / screen).toFixed(2)} screens | software ${sum(draws, 'ms').toFixed(0)} ms`)
-  for (const [k, g] of group(inScene, tidy).slice(0, 24)) console.log(`  ${(g.px / screen).toFixed(3).padStart(7)} screens ${String(g.draws).padStart(4)} draws ${String(Math.round(g.tris)).padStart(8)} tris ${g.ms.toFixed(1).padStart(7)} ms  deepest ${g.most}  ${k}`)
-  for (const [k, g] of group(rest, (d) => `pass ${d.target} ${d.material}${d.path ? ` ${d.path}` : ''}`)) console.log(`  ${(g.px / screen).toFixed(3).padStart(7)} screens ${String(g.draws).padStart(4)} draws ${String(Math.round(g.tris)).padStart(8)} tris ${g.ms.toFixed(1).padStart(7)} ms  deepest ${g.most}  ${k}`)
-  for (const [k, o] of r.others) console.log(`  other canvas ${k}: ${o.draws} draws ${Math.round(o.tris)} tris (two frames' span)`)
+  for (const [k, g] of group(inScene, tidy).slice(0, 24)) console.log(`  ${(g.px / screen).toFixed(3).padStart(7)} screens ${String(g.draws).padStart(4)} draws ${String(Math.round(g.tris)).padStart(8)} tris ${g.ms.toFixed(1).padStart(7)} ms  deepest ${g.most} covers ${(g.cover / screen).toFixed(3)} over ${(g.under / screen).toFixed(3)} already shaded  ${k}`)
+  for (const [k, g] of group(rest, (d) => `pass ${d.target} ${d.material}${d.path ? ` ${d.path}` : ''}`)) console.log(`  ${(g.px / screen).toFixed(3).padStart(7)} screens ${String(g.draws).padStart(4)} draws ${String(Math.round(g.tris)).padStart(8)} tris ${g.ms.toFixed(1).padStart(7)} ms  deepest ${g.most} covers ${(g.cover / screen).toFixed(3)} over ${(g.under / screen).toFixed(3)} already shaded  ${k}`)
+  for (const [k, o] of r.others) console.log(`  other canvas ${k}: ${o.draws} draws ${Math.round(o.tris)} tris `)
   for (const m of mem) console.log(`  memory ${m.main ? 'MAIN VIEW' : 'other'} ${m.canvas}${m.lost ? ' lost' : ''}: textures ${MB(m.textures)} MB, renderbuffers ${MB(m.renderbuffers)} MB, geometry ${MB(m.buffers)} MB`)
   const main = mem.find((m) => m.main)
   if (main) for (const [n, what] of main.list.slice(0, 14)) console.log(`      ${MB(n)} MB ${what}`)
@@ -364,9 +386,13 @@ try {
     console.log(`\n##### ${where}: ${await place(page, where)}`)
     await go(page, where !== 'ground')
     if (where === 'over') { await setPos(page, 40); await page.waitForTimeout(3000) }
-    console.log(`laid ${await lay(page, where === 'over', where === 'over' ? 2 : 1)} chunks`)
-    await look(page, where === 'over' ? -0.25 : -0.12, where === 'nebula' ? 0 : 0.6)
-    if (where === 'nebula') await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0.02, z: 1 }))
+    const laid = () => lay(page, where === 'over', where === 'over' ? 2 : 1)
+    console.log(`laid ${await laid()} chunks`)
+    const facing = async () => {
+      if (where === 'nebula') await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0.02, z: 1 }))
+      else await look(page, where === 'over' ? -0.25 : -0.12, 0.6)
+    }
+    await facing(); await page.waitForTimeout(2000); await keep(page)
     if (where === 'ground') { await far(page, 0); await settle(page); await scene(page, `${where}-walk-far0`); await far(page, 8) }
     await settle(page)
     await scene(page, `${where}-walk`)
@@ -374,12 +400,16 @@ try {
     console.log(`SEAT ${JSON.stringify(s)}`)
     if (!/skiff/i.test(s.seated)) { bad++; console.log('PROBLEM not in the Skiff') }
     if (where === 'ground') console.log(`BAKE ${JSON.stringify(await page.evaluate(async () => { const m = await import('/src/lib/ships/skiff/sky.ts'); const out = []; for (let k = 0; k < 2; k++) for (const [size, blur] of m.SKY_LEVELS) { const t = performance.now(); m.bakeSkyFaces(size, blur); out.push([size, Math.round(performance.now() - t)]) } return out }))} ms by side of a face, twice`)
-    await ship(page, 'setThrottle', 2)
-    await scene(page, `${where}-seat-cruise`)
-    if (where === 'ground') { await ship(page, 'holdBurn', true); await scene(page, `${where}-seat-burn`); await ship(page, 'holdBurn', false) }
-    await view(page)
-    await scene(page, `${where}-behind-cruise`)
-    if (where === 'ground') { await ship(page, 'holdBurn', true); await scene(page, `${where}-behind-burn`); await ship(page, 'holdBurn', false) }
+    const fly = async (name, burn) => {
+      await home(page, laid); await facing()
+      await ship(page, 'setThrottle', 2); if (burn) await ship(page, 'holdBurn', true)
+      await scene(page, `${where}-${name}`)
+      if (burn) await ship(page, 'holdBurn', false)
+    }
+    await fly('seat-cruise', false)
+    await home(page, laid); await view(page)
+    await fly('behind-cruise', false)
+    if (where === 'ground') await fly('behind-burn', true)
     await ctx.close()
   }
 } finally { await browser.close() }

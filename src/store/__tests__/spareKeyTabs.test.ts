@@ -14,18 +14,19 @@ import { spareMoves, spareRecord } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { webLocks } from '../fixtures/webLocks'
 
 const sent = vi.hoisted(() => [] as string[])
 /** What the relays answer a look with (null: nobody answered), what they say to a move, and to the canonical relay's second send. */
 const relays = vi.hoisted(() => ({ answer: [] as unknown[] | null, asked: 0, ok: true }))
-/** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it. */
-const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null }))
+/** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it; a key that is `late` cannot be read yet. */
+const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null, late: null as ((key: string, value: string) => boolean) | null }))
 vi.hoisted(() => {
   const m = new Map<string, string>()
   ;(globalThis as { localStorage?: Storage }).localStorage = {
     get length() { return m.size },
     clear: () => m.clear(),
-    getItem: (k: string) => m.get(k) ?? null,
+    getItem: (k: string) => { const v = m.get(k) ?? null; return v !== null && hooks.late?.(k, v) ? null : v },
     key: (i: number) => [...m.keys()][i] ?? null,
     removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { if (k.startsWith('onosendai:chain-unsaved:')) hooks.beforeSet?.(k); m.set(k, String(v)) },
@@ -149,6 +150,7 @@ beforeEach(async () => {
   sent.length = 0
   Object.assign(relays, { answer: [], asked: 0, ok: true })
   hooks.beforeSet = null
+  hooks.late = null
   localStorage.clear()
   localStorage.setItem('onosendai:live', '0')
   vi.stubGlobal('fetch', async (url: unknown) => {
@@ -162,6 +164,7 @@ beforeEach(async () => {
 }, 20_000)
 afterEach(async () => {
   hooks.beforeSet = null
+  hooks.late = null
   while (putBack.length > 0) putBack.pop()!()
   for (const t of opened.splice(0)) {
     await Promise.race([t.rows.chainRowsSettled(), tick(3_000)])
@@ -945,6 +948,57 @@ describe('two tabs with a move each from one place, both LIVE', () => {
     await c.rows.chainRowsSettled()
     const kept = [...await rowIds(), ...await asideIds(c)]
     expect(kept).toEqual(expect.arrayContaining(x))
+  })
+})
+
+describe('and the note of the one that went first reaches the other tab late, as between two tabs of a browser', () => {
+  /** Both tabs sign from one head on a full disk, and A sends first; B cannot read that yet. */
+  async function firstWithLateNote(): Promise<{ a: Tab; b: Tab; x: string; y: string; seen: () => void }> {
+    vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
+    const { a, b, x, y } = await twoLines(1, 1)
+    saveAnAnswer(a)
+    saveAnAnswer(b)
+    goLive(a)
+    await vi.waitFor(() => expect(sent).toContain(x[0]), SOON)
+    hooks.late = (k, v) => k.startsWith(oldKey(me.pk)) && (k.includes(x[0]) || v.includes(`"id":"${x[0]}"`))
+    return { a, b, x: x[0], y: y[0], seen: () => { hooks.late = null } }
+  }
+
+  it('the other waits for the note, and then goes on with that move', async () => {
+    const { b, x, y, seen } = await firstWithLateNote()
+    goLive(b)
+    await tick(400)
+    expect(sent).not.toContain(y)
+    seen()
+    await vi.waitFor(() => expect(b.S().prevEventId).toBe(x), SOON)
+    await tick(300)
+    expect(sent).not.toContain(y)
+    expect(b.S().actions()[0].fork).toBeUndefined()
+  })
+
+  it('and when it never comes, nothing goes out before the relays are asked, which have that move', async () => {
+    const { a, b, x, y } = await firstWithLateNote()
+    const asked = relays.asked
+    relays.answer = [eventOf(a, x)]
+    goLive(b)
+    await vi.waitFor(() => expect(b.S().chainConflict?.kind ?? b.S().prevEventId).toBeOneOf(['branch', x]), { timeout: 12_000 })
+    expect(relays.asked).toBeGreaterThan(asked)
+    expect(sent).not.toContain(y)
+    expect(b.S().events.map((e) => e.id)).toContain(y)
+  }, 20_000)
+
+  it('a tab that is gone does not hold the other one back', async () => {
+    const all = webLocks()
+    const gone = all.tab()
+    vi.stubGlobal('navigator', { locks: gone.locks })
+    const { a, b, y } = await twoLines(1, 1)
+    saveAnAnswer(b)
+    const { claimPlace } = await import('../../lib/placeLock')
+    expect(await claimPlace(eventOf(a, a.S().prevEventId))).toBe('ours')
+    vi.stubGlobal('navigator', { locks: all.tab().locks })
+    gone.close()
+    goLive(b)
+    await vi.waitFor(() => expect(sent).toContain(y[0]), SOON)
   })
 })
 

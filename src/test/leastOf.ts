@@ -9,6 +9,10 @@
  * So a first one over the limit is not the answer, but every one after it is. Not the lowest of them: a list or a Map that
  * only grows makes memory when it doubles and none in between, so some of its measurements are 0. One that doubles in the
  * first measurement and in none of the next four still passes.
+ *
+ * So these tests do not catch every growing list. Two are weaker still: the nebula's (terrainNebula) takes the least of
+ * five, since its later measurements jump as well, and one entry a call added to a Map stays under the sight line's limit
+ * (sightLineDense), as it mostly did when it was measured once.
  */
 
 /** The first measurement when it is under `limit`; or else the highest of the `again` after it, all of which must be. */

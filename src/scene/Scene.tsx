@@ -1021,6 +1021,15 @@ export function Rig(): JSX.Element {
       reposeTour(arrived)
       return
     }
+    // In WALK, and you stand where the last frame drew you: a chain of its own has begun under you (its first moves landing,
+    // which move the anchor as well), and there is nothing to frame. The per-frame origin shift below carries the camera; a
+    // cut here lost it the frame it carries from, and the eye stood as far off as the walk had come (a ship ten seconds
+    // out: 200 gibsons) and eased back for over a second.
+    if (s.walking && before !== null && before.view === view && before.focusPubkey === focusPubkey && prevOrigin.current && prevScale.current === s.scaleExp) {
+      const by = originShift(prevOrigin.current, alignedOrigin(s.anchor, s.scaleExp), s.scaleExp, s.axes())
+      const to = s.cursorOffset()
+      if (smooth.current.toArray().every((v, i) => Math.abs(v + by[i] - to[i]) < 3)) { trace('walk-in-place'); return }
+    }
     trace('reframe')
     glideLeft.current = 0
     viewRig.reset()

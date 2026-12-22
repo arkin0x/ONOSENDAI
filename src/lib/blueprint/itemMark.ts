@@ -6,6 +6,7 @@
  * shard. Driven by the prize's kind, never a name, so a new item blueprint
  * gets the mark by itself. A found card's prize is sealed until it is built,
  * so only what this device knows can be marked: the game's own, and your own.
+ * A material's prize is blocks, not an item, so its blueprint wears none.
  */
 
 import type { BlueprintCard } from './blueprintDb'
@@ -15,7 +16,7 @@ export const ITEM_ORANGE = '#f47000'
 
 /** Whether a card is an item blueprint, by its prize's kind (a tool or an item). */
 export function isItemBlueprint(card: Pick<BlueprintCard, 'prizeKind' | 'source'>): boolean {
-  return card.prizeKind === 'tool' || card.prizeKind === 'item' || card.source === 'game'
+  return card.prizeKind === 'tool' || card.prizeKind === 'item' || (card.source === 'game' && card.prizeKind !== 'block')
 }
 
 /** Whether a prize is an item (not a shard): for prizes already opened, as the smash's reveal shows them. */

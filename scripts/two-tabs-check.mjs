@@ -16,6 +16,8 @@
  * | off | the relay goes away and comes back; then again in the middle of sending moves made LOCAL in both |
  * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
  * | fullsame | storage full, both move at the same moment |
+ * | slow | the database is kept busy 5 s, then 14 s, while both hop at the same moment |
+ * | walkleft | a move of the other tab that a tab shows as unsent after WALK in both: how long, and can it move |
  * | build | both build on one plot, in turn and at once |
  * | held | pictures of the CHAIN HELD line, 390x844 and 1440x900 |
  *
@@ -25,7 +27,8 @@
  *
  *   node scripts/two-tabs-check.mjs http://localhost:5400/ shots      (ONLY=turn,same ROUNDS=3)
  */
-import { chromium } from 'playwright'
+import * as playwright from 'playwright'
+import { execSync } from 'node:child_process'
 import { generateSecretKey, getPublicKey, nip19, matchFilter } from 'nostr-tools'
 import fs from 'node:fs'
 
@@ -41,7 +44,11 @@ const prevOf = (e) => e.tags.find((t) => t[0] === 'e' && t[3] === 'previous')?.[
 const T0 = Date.now()
 const log = (...x) => console.log(`${((Date.now() - T0) / 1000).toFixed(1)}s`, ...x)
 
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+// BROWSER=firefox or webkit: the same cases there, but for those that need Chromium to limit the storage.
+const BROWSER = process.env.BROWSER ?? 'chromium'
+if (BROWSER !== 'chromium') execSync(`npx --no-install playwright install --with-deps ${BROWSER}`, { stdio: 'inherit' })
+const browser = await playwright[BROWSER].launch(BROWSER === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : BROWSER === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true, 'webgl.disabled': false } } : {})
+console.log(`${BROWSER} ${browser.version()}`)
 const results = []
 const ok = (name, pass, detail = '') => { results.push({ name, pass }); log(`${pass ? 'PASS' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`) }
 
@@ -373,17 +380,31 @@ const cases = {
     await compare(w, 'storage full and room again')
   },
   async fullsame() {
-    for (let i = 0; i < ROUNDS; i++) {
+    let rounds = 0, forked = 0
+    for (let i = 0; i < ROUNDS * 2 && rounds < ROUNDS; i++) {
       const { w, a, b } = await pair(`fullsame-${i}`)
       const cdp = await w.ctx.newCDPSession(a.page)
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
+      // The browser takes a while to go by it: full is when it refuses a write.
+      const refused = await ask(a, async () => {
+        const db = await new Promise((ok, no) => { const q = indexedDB.open('two-tabs-check'); q.onupgradeneeded = () => q.result.createObjectStore('x', { autoIncrement: true }); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error) }).catch(() => null)
+        if (!db) return true
+        for (let n = 0; n < 40; n++) { const said = await new Promise((done) => { const t = db.transaction('x', 'readwrite'); t.objectStore('x').add('.'.repeat(200_000)); t.oncomplete = () => done(null); t.onabort = () => done(t.error?.name ?? 'aborted') }); if (said) { db.close(); return said } await new Promise((r) => setTimeout(r, 500)) }
+        db.close(); return false
+      })
+      const from = w.says.length
       for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(2000) }
       await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
       const seen = new Map()
       for (const e of chain(w)) { const p = prevOf(e); if (p && seen.has(p)) { const two = [seen.get(p), short(e.id)]; for (const n of w.notes.filter((n) => two.some((id) => n.ids.includes(id) || n.key.includes(id)))) log(`   note ${n.tab} at ${n.t - T0} ms: ${n.key} sent ${n.sent} moves ${n.ids}; it could read: ${n.others.join(' ')}`) } if (p) seen.set(p, short(e.id)) }
-      await compare(w, `storage full, at the same moment, ${i}`)
+      const full = refused && ['A', 'B'].every((t) => w.says.some((s) => s.startsWith(`${t}: STORAGE FULL`))); void from
+      log(`   ${i}: a write was refused: ${refused}; both tabs were out of room: ${full}`)
+      if (full) { rounds++; if (new Set(chain(w).map(prevOf)).size < chain(w).length) forked++ }
+      await compare(w, `storage ${full ? 'full' : 'NOT full'}, at the same moment, ${i}`)
       await w.ctx.close()
     }
+    log(`   ${rounds} rounds with storage full in both tabs, ${forked} forked`)
+    ok('storage full: there were rounds', rounds > 0)
   },
   async lag() {
     const { w, a, b } = await pair('lag')
@@ -397,6 +418,46 @@ const cases = {
     }
     log(`   ms until the other tab reads a write, both idle: ${got.slice(0, 15)}`); log(`   and with both moving: ${got.slice(15)}`)
     ok('lag: measured', got.filter((x) => x !== null).length > 20); void w
+  },
+  async slow() {
+    // Another page of the site keeps the chain's database to itself: a commit of a tab waits that long.
+    for (const [name, ms, hops] of [['slow', 5000, 1], ['silent', 14_000, 2]]) for (let i = 0; i < ROUNDS; i++) {
+      const { w, a, b } = await pair(`${name}-${i}`)
+      const busy = await w.ctx.newPage(); await busy.route('**/blank-page', (x) => x.fulfill({ contentType: 'text/html', body: '<p>blank' })); await busy.goto(new URL('/blank-page', url).href)
+      const keep = busy.evaluate((ms) => new Promise((done, no) => {
+        const q = indexedDB.open('onosendai:events'); q.onerror = () => no(q.error)
+        q.onsuccess = () => { const db = q.result; const names = [...db.objectStoreNames]; const t = db.transaction(names, 'readwrite'); const end = performance.now() + ms; let had = null; const more = () => { had ??= performance.now(); if (performance.now() < end) t.objectStore(names[0]).get('none').onsuccess = more }; more(); t.oncomplete = () => { db.close(); done(Math.round(performance.now() - had)) } }
+      }), ms)
+      await sleep(300)
+      for (let k = 0; k < hops; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${name} ${i}.${k}: A ${short(x)}, B ${short(y)}`) }
+      log(`   the database was kept for ${await keep} ms`); await busy.close(); await sleep(3000)
+      await compare(w, `the database ${name}, at the same moment, ${i}`)
+      await w.ctx.close()
+    }
+  },
+  async walkleft() {
+    // A tab that goes on showing the other tab's move as unsent: for how long, and whether it can move.
+    const { w, a, b } = await pair('walkleft')
+    const enter = (t) => t.page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter() })
+    const steps = async (t, names) => { for (const n of names) { await ask(t, (n) => { window.__walk.getState().press(n) }, n); await sleep(250) } await ask(t, () => { window.__walk.getState().settle() }) }
+    let left = null
+    for (let i = 0; i < 8 && !left; i++) {
+      await Promise.all([enter(a), enter(b)])
+      await Promise.all([steps(a, ['away', 'left', 'away', 'left']), steps(b, ['toward', 'right', 'toward', 'right'])])
+      await sleep(12_000); await Promise.all([a, b].map((t) => ask(t, () => { window.__walk.getState().exit({ land: true }) })))
+      await sleep(15_000)
+      for (const t of [a, b]) { const s = await state(t); if (s.unsent > 0 && s.head === tips(w)[0]) left = t }
+      log(`   try ${i}: ${left ? `tab ${left.name} shows ${(await state(left)).unsent} unsent that the relay has` : 'both show all sent'}`)
+    }
+    if (!left) { ok('WALK leftover: met', false); return }
+    const said = () => ask(left, () => { const s = window.__store.getState(); return s.events.filter((e) => s.published[e.id] !== 'ok').map((e) => `${e.id.slice(0, 6)} ${s.published[e.id] ?? 'none'}`).join(', ') })
+    log(`   it says: ${await said()}`)
+    const t0 = Date.now(); const by = await until(left, (s) => s.unsent === 0, 240_000)
+    log(`   by itself: ${by ? `cleared after ${Math.round((Date.now() - t0) / 1000)} s more` : 'still there after 4 minutes more'}`)
+    const id = await hop(left, 'z'); const after = await until(left, (s) => s.unsent === 0, 30_000)
+    log(`   a hop in that tab: ${short(id)}, ${id && chain(w).some((e) => e.id === id) ? 'on the relay' : 'not on the relay'}; then ${after ? 'all sent' : `still unsent: ${await said()}`}`)
+    ok('WALK leftover: that tab can move meanwhile', !!id)
+    await compare(w, 'WALK leftover')
   },
   async build() {
     const { w, a, b } = await pair('build')

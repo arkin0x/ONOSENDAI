@@ -1,0 +1,90 @@
+/**
+ * wordsFitLayout.test.ts - words that were cut, or lay on something else, on real phones while the layout tests passed
+ * (2026-12-21: they measured with letters a sixth narrower than any phone's; .github/suite/fonts.conf).
+ *
+ * Each piece as its component writes it, with the app's own stylesheet, in headless Chromium at 360, 390 and 1440px:
+ *   - NEW BLUEPRINT stands clear of its chip's ✕;
+ *   - CHAT: the picture of who said a long line keeps its size, and their name starts after it;
+ *   - the tutorial's OPEN STRAYLIGHT CAFE stays inside its button, in the row with BACK and FINISH;
+ *   - a blueprint's row and card say who made it and its name whole;
+ *   - the placing panel gives the name of what is placed its whole line, and SECTOR HINT's raised figures are not cut.
+ * scripts/text-fit-sweep.mjs looks for the same over the whole app. Skipped, saying so, without Playwright's Chromium.
+ */
+
+import { existsSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { chromium, type Browser } from 'playwright'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+const read = (p: string): string => readFileSync(fileURLToPath(new URL(p, import.meta.url)), 'utf8')
+const CSS = [read('../ui/chamfer.css'), read('../../styles.css'), read('../blueprint/unlock.css')].join('\n')
+const HAVE_CHROMIUM = (() => { try { return existsSync(chromium.executablePath()) } catch { return false } })()
+if (!HAVE_CHROMIUM) console.warn('wordsFitLayout: Playwright Chromium is not installed here; the test is skipped')
+
+const UNLOCK = '<div class="bp-unlock" data-item="1"><div class="bp-unlock__plate chamfered"><button class="bp-unlock__open">'
+  + '<span class="bp-unlock__thumb"><span style="display:block;width:80px;height:80px"></span></span>'
+  + '<span class="bp-unlock__text"><span class="bp-unlock__kicker">NEW BLUEPRINT</span><span class="bp-unlock__rule"></span><span class="bp-unlock__name">The Quarry Charge</span></span></button>'
+  + '<button class="bp-unlock__close">✕</button></div></div>'
+const CHAT = '<ul class="chat__list" style="width:300px"><li class="chat__line"><button class="profile__tap"><img alt="" width="22" height="22" style="width:22px;height:22px" src="data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\'/%3E"></button>'
+  + '<div class="chat__body"><span class="chat__meta"><button class="chat__who">bbbbbbbb</button></span><span class="chat__text">https://www.onosendai.tech/C/529d6e3 is where the gate goes up tonight, bring Cinderrock and the Silver Key</span></div></li></ul>'
+const FOOT = '<div class="demo tutorial" style="width:300px"><div class="demo__foot"><button class="demo__btn demo__btn--next tutorial__action">OPEN STRAYLIGHT CAFE</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">FINISH &gt;</button></div></div>'
+const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
+  + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
+const LAND = '<div style="width:122px"><span class="bp-land__name">A Found Blueprint of the Skyway</span></div>'
+const PLACING = '<div class="terraindock terraindock--view"></div><div class="deploybar deploybar--placing" style="height:200px"><div class="deploybar__head"><div class="deploybar__titleline"><svg class="deploybar__eye" width="14" height="14"></svg><span class="deploybar__title"><strong>Basilica Arch, west wing</strong></span><span class="deploybar__local">LOCAL</span></div>'
+  + '<div class="deploybar__actions"><button class="deploybar__deploy">HIDE</button><button class="deploybar__cancel">CANCEL</button></div></div>'
+  + '<div class="dcards"><div class="dcards__track"><div class="dcard is-current"><span class="dcard__foot">SEARCH 2<sup>75</sup> REGIONS, NOT 2<sup>240</sup></span></div></div></div></div>'
+
+let browser: Browser | null = null
+beforeAll(async () => { if (HAVE_CHROMIUM) browser = await chromium.launch() }, 30_000)
+afterAll(async () => { await browser?.close() })
+
+async function measure<T>(w: number, h: number, html: string, fn: () => T): Promise<T> {
+  const ctx = await browser!.newContext({ viewport: { width: w, height: h }, isMobile: w < 500, hasTouch: w < 500 })
+  try {
+    const page = await ctx.newPage()
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${CSS}</style></head><body><div class="app"><div class="terrainview"></div>${html}</div></body></html>`)
+    return await page.evaluate(fn)
+  } finally {
+    await ctx.close()
+  }
+}
+
+describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
+  for (const [w, h] of [[360, 740], [390, 844], [1440, 900]] as const) {
+    it(`${w}x${h}`, async () => {
+      const unlock = await measure(w, h, UNLOCK, () => {
+        const words = document.createRange(); words.selectNodeContents(document.querySelector('.bp-unlock__kicker')!)
+        return document.querySelector('.bp-unlock__close')!.getBoundingClientRect().left - words.getBoundingClientRect().right
+      })
+      expect(unlock, 'NEW BLUEPRINT short of the ✕').toBeGreaterThanOrEqual(1)
+
+      const chat = await measure(w, h, CHAT, () => {
+        const pic = document.querySelector('.chat__line > :first-child')!.getBoundingClientRect(), name = document.querySelector('.chat__who')!.getBoundingClientRect()
+        return { pic: pic.width, gap: name.left - document.querySelector('img')!.getBoundingClientRect().right }
+      })
+      expect(chat.pic).toBeGreaterThanOrEqual(22)
+      expect(chat.gap, 'the name after the picture').toBeGreaterThanOrEqual(6)
+
+      const foot = await measure(w, h, FOOT, () => {
+        const b = document.querySelector('.tutorial__action')!, t = document.createRange(); t.selectNodeContents(b)
+        const r = b.getBoundingClientRect(), x = t.getBoundingClientRect()
+        return { over: Math.max(r.top - x.top, x.bottom - r.bottom), last: document.querySelector('.tutorial__next')!.getBoundingClientRect().right - document.querySelector('.demo__foot')!.getBoundingClientRect().right }
+      })
+      expect(foot.over, 'OPEN STRAYLIGHT CAFE inside its button').toBeLessThanOrEqual(0)
+      expect(foot.last, 'the row inside the box').toBeLessThanOrEqual(0.5)
+
+      const cut = (): string[] => [...document.querySelectorAll('.held__src, .bp-land__name')].filter((e) => e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1).map((e) => e.textContent ?? '')
+      expect(await measure(w, h, ROW, cut)).toEqual([])
+      expect(await measure(w, h, LAND, cut)).toEqual([])
+
+      const placing = await measure(w, h, PLACING, () => {
+        const title = document.querySelector('.deploybar__title')!, foot = document.querySelector('.dcard__foot')!.getBoundingClientRect()
+        const t = document.createRange()
+        return { cut: title.scrollWidth - title.clientWidth, sup: [...document.querySelectorAll('.dcard__foot sup')].map((s) => { t.selectNodeContents(s); const r = t.getBoundingClientRect(); return foot.top - (r.top + r.height * 0.2) }) }
+      })
+      expect(placing.cut, 'the name of what is placed').toBeLessThanOrEqual(0)
+      for (const over of placing.sup) expect(over, 'the raised figures inside the foot').toBeLessThanOrEqual(0.5)
+    }, 60_000)
+  }
+})

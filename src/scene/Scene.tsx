@@ -66,6 +66,8 @@ import { tickWalkClock } from '../lib/stallDt'
 import { tickFall, tickRide, useWalk, walkDown } from '../store/useWalk'
 import { groundFluid, stepFloor, tickFluid } from '../store/walkFluid'
 import { rollCamera, walkerUp, unrollCamera } from './wellRoll'
+import { ShipRoll } from './shipRoll'
+import { takeShipTurn } from '../store/shipWells'
 import { GravityWells } from './GravityWells'
 import { footstepFrame } from '../store/footsteps'
 import { STEP_UP_MAX } from '../store/walkStep'
@@ -826,6 +828,9 @@ export function Rig(): JSX.Element {
   // point plus `eyeShift`, which is the eye's offset times `eyeMix`, 0 out of
   // WALK and 1 in it, glided between with the camera's distance.
   const eyeRig = useMemo(() => new WalkEyeRig(), [])
+  // The view swinging with a ship a gravity well turns (scene/shipRoll.ts).
+  const shipRoll = useMemo(() => new ShipRoll(), [])
+  const shipTurn = useMemo(() => new Quaternion(), [])
   const eyeShift = useRef(new Vector3())
   const eyeMix = useRef(0)
   const eyeVec = useMemo(() => new Vector3(), [])
@@ -1151,6 +1156,7 @@ export function Rig(): JSX.Element {
     drawn.valid = followCam.applied
     if (drawn.valid) { drawn.pos.copy(state.camera.position).sub(smooth.current); drawn.quat.copy(state.camera.quaternion) }
     followCam.restore(state.camera)
+    shipRoll.restore(state.camera)
     unrollCamera(state.camera)
     if (following()) {
       // Two fingers dragging the scene let go of you as one does; spreading or closing, they set how far behind you the
@@ -1586,6 +1592,8 @@ export function Rig(): JSX.Element {
         if (st !== 0) walkSteerBy(st * Math.abs(st) * ((FOLLOW_STEER_DEG_S * Math.PI) / 180) * handDt)
         const [rx, ry] = takeWalkLookRad(handDt)
         if (rx !== 0 || ry !== 0) along.copy(orbitOffset(along, rx, ry, 1))
+        // A gravity well turning the ship you sit in turns your look with it, this same frame (store/shipWells.ts).
+        shipRoll.step(along, takeShipTurn(shipTurn) ? shipTurn : null, s.axes(), handDt, useShip.getState().seated === null)
       }
       // The camera looks from the avatar's eye (lib/avatarEye.ts), not its
       // origin: above the floor the walker's point is in, turned with the
@@ -1769,6 +1777,8 @@ export function Rig(): JSX.Element {
     if (s.walking) (walkLook.current ??= new Vector3()).copy(c.object.position).sub(c.target).normalize()
     // Under gravity wells the camera follows the walker's up (DECK-0010 §8.12.7), turned about its point: display only.
     rollCamera(state.camera, smooth.current, s.axes(), walkBody, s.walking ? walkLook.current : null)
+    if (s.walking) shipRoll.apply(state.camera, smooth.current, walkBody)
+    else shipRoll.reset()
     // VIEW behind you, last of all (followCam.ts): a picture of the frame above, nothing more.
     const b = behind.current
     const ship = useShip.getState().seated
@@ -1790,7 +1800,7 @@ export function Rig(): JSX.Element {
         on,
         dt: handDt,
         shift: continuous,
-        up: walkerUp(followUp),
+        up: shipRoll.tilt(walkerUp(followUp)),
         body,
         // Seated, on a screen taller than wide, the camera comes in until the ship fills about half the width, and eases
         // back on the afterburner (lib/ships/outside.ts shipViewShare). 1 on foot and on a wide screen.

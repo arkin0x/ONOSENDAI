@@ -52,8 +52,10 @@ const FLOOR = { x: [-120, 120], z: [-60, 240], step: 4 } as const
 
 function floorLines(): BufferGeometry {
   const p: number[] = []
-  for (let x = FLOOR.x[0]; x <= FLOOR.x[1]; x += FLOOR.step) p.push(x, 0, -FLOOR.z[0], x, 0, -FLOOR.z[1])
-  for (let z = FLOOR.z[0]; z <= FLOOR.z[1]; z += FLOOR.step) p.push(FLOOR.x[0], 0, -z, FLOOR.x[1], 0, -z)
+  // In short pieces: fog is worked out at a line's ends, and one long line has both of its ends deep in it.
+  const { x: [x0, x1], z: [z0, z1], step } = FLOOR
+  for (let x = x0; x <= x1; x += step) for (let z = z0; z < z1; z += step) p.push(x, 0, -z, x, 0, -z - step)
+  for (let z = z0; z <= z1; z += step) for (let x = x0; x < x1; x += step) p.push(x, 0, -z, x + step, 0, -z)
   const g = new BufferGeometry()
   g.setAttribute('position', new BufferAttribute(new Float32Array(p), 3))
   return g

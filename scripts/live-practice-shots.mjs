@@ -42,6 +42,8 @@ for (const size of [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'des
   let fps = 0
   for (const at of times) {
     await page.waitForFunction((ms) => window.__practice === undefined || window.__practice.time >= ms, 14_000 + at * 1_000, { polling: 100 })
+    // Held still, so both are the same moment.
+    await page.evaluate(() => { if (window.__practice) window.__practice.step = () => {} })
     for (const how of ['NEW', 'TODAY']) {
       await page.getByRole('radio', { name: how }).click()
       await page.waitForTimeout(120)
@@ -49,6 +51,7 @@ for (const size of [{ name: 'phone', w: 390, h: 844, touch: true }, { name: 'des
       if (share < 0.01) problems.push(`${size.name} at ${at} s, ${how}: the scene is empty (${(share * 100).toFixed(2)}% drawn)`)
     }
     await page.getByRole('radio', { name: 'NEW' }).click()
+    await page.evaluate(() => { if (window.__practice) delete window.__practice.step })
   }
   fps = await page.evaluate(() => new Promise((done) => { let n = 0; const s = performance.now(); const f = () => { n++; if (performance.now() - s > 2_000) done(n / 2); else requestAnimationFrame(f) }; requestAnimationFrame(f) }))
   await page.getByRole('radio', { name: 'BAD' }).click()

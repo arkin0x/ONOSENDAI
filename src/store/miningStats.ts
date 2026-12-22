@@ -253,13 +253,29 @@ type MiningListener = (ev: MiningEvent, me: string, heard: MiningHeard) => void
 const listeners = new Set<MiningListener>()
 
 /**
- * Hear everything counted, once per event, after it is counted and for the identity it was counted for; never during
- * a tutorial run, as nothing is counted then. Returns the way to stop.
+ * Hear everything counted, once per event and for the identity it was counted for, just before the record that counts
+ * it is kept; never during a tutorial run, as nothing is counted then. Returns the way to stop.
  */
 export function onMining(f: MiningListener): () => void {
   listeners.add(f)
   return () => { listeners.delete(f) }
 }
+
+/**
+ * What rides in the record beside MINING's own numbers (FEATS, lib/feats/feats.ts ridersOf): counters of this device
+ * under names MINING does not count itself, and bests. Asked only when the record is being written for something
+ * counted anyway, so a rider never costs a write or a signature of its own. A counter only ever rises; a best is the
+ * larger. A name of MINING's own (COUNTERS, the streak) is never a rider's to set.
+ */
+export type MiningRider = (me: string) => { c?: Readonly<Record<string, number>>; best?: Readonly<Record<string, number>> } | null
+const riders = new Set<MiningRider>()
+export function onMiningWrite(f: MiningRider): () => void {
+  riders.add(f)
+  return () => { riders.delete(f) }
+}
+
+const RIDER_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
+const rides = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0
 
 function tell(ev: MiningEvent, me: string, heard: MiningHeard): void {
   for (const f of [...listeners]) { try { f(ev, me, heard) } catch { /* a listener's trouble is its own */ } }
@@ -322,8 +338,16 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   const rec: MiningRecord = { ...local.rec, devices: { ...local.rec.devices, [local.device]: { c, k, u: nowS } }, first, days }
   rec.best = { ...rec.best, streak: Math.max(rec.best.streak ?? 0, longestStreak(rec)) || undefined }
   if (!rec.best.streak) delete rec.best.streak
-  changed(me, { ...local, rec, rev: local.rev + 1, real: local.real + 1 }, D, true)
+  // Heard first, so what a listener counts for this very thing rides in this write.
   tell(ev, me, heard)
+  for (const f of [...riders]) {
+    let ride: ReturnType<MiningRider> = null
+    try { ride = f(me) } catch { /* a rider's trouble is its own */ }
+    if (!ride) continue
+    for (const [name, n] of Object.entries(ride.c ?? {})) if (RIDER_NAME.test(name) && !(COUNTERS as readonly string[]).includes(name) && rides(n) && n > (c[name] ?? 0)) c[name] = n
+    for (const [name, n] of Object.entries(ride.best ?? {})) if (RIDER_NAME.test(name) && name !== 'streak' && rides(n) && n > (rec.best[name] ?? 0)) rec.best[name] = n
+  }
+  changed(me, { ...local, rec, rev: local.rev + 1, real: local.real + 1 }, D, true)
 }
 
 /** Time in TERRAIN on screen, for `who`. Whole seconds are counted; the rest waits for the next call. */

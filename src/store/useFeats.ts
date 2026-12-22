@@ -2,9 +2,14 @@
  * useFeats.ts - FEATS on this device: each identity's own numbers and the tiers it has earned (lib/feats/feats.ts), the
  * rows under FEATS in the Bag's BADGES (hud/FeatsPanel.tsx), and their share of the dot on the Bag's BADGES button.
  *
- * DEVICE-LOCAL, AND NOTHING IS SENT. No award, no issuer, no CLAIM, no event of any kind: a claim needs a badge key
- * only the owner can make. Six feats read MINING's numbers, which already follow a player between devices; the others
- * keep their own numbers here, per identity on this device.
+ * NO AWARD, NO CLAIM. No issuer and no event of FEATS' own: a claim needs a badge key only the owner can make. Six
+ * feats read MINING's numbers, which already follow a player between devices; the others keep their own numbers here,
+ * per identity on this device.
+ *
+ * BETWEEN DEVICES those numbers ride in MINING's sealed record (lib/feats/feats.ts ridersOf; store/miningStats.ts
+ * onMiningWrite): put in only when that record is written for something counted anyway, so never a write or a
+ * signature of their own, and read back from it by the higher value at every check (another device's bests; its
+ * counts of charges gone off and chunks swept added to this device's own).
  *
  * KEPT PER IDENTITY IN INDEXEDDB as the ladder is (store/useLadder.ts): one record per pubkey,
  * `onosendai:feats:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). So it survives a reload and
@@ -32,7 +37,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { bytesToHex } from '../lib/events'
 import { kvGet, kvSet } from '../lib/kvStore'
 import {
-  FEATS, NO_FEATS, afterBlast, afterSurvey, afterSweep, evaluateFeats, mergeFeats, readFeats, withMarks, writeFeats,
+  FEATS, NO_FEATS, adoptRiders, afterBlast, afterSurvey, afterSweep, elsewhereOf, evaluateFeats, mergeFeats, readFeats, ridersOf, withMarks, writeFeats,
   type Feat, type FeatFacts, type FeatProgress,
 } from '../lib/feats/feats'
 import { RARE_BAND } from '../lib/feats/ground'
@@ -42,7 +47,7 @@ import { distanceOf, taggedIds, validPrefixLength } from '../lib/countingRules'
 import { realCoresOf } from '../lib/terrain/terrainDb'
 import { SINGULARITY_CORE } from '../lib/ladder/rungs'
 import { useCyberspace } from './useCyberspace'
-import { miningRecordFor, onMining, useMiningStats, type MiningEvent, type MiningHeard } from './miningStats'
+import { localFor, miningRecordFor, onMining, onMiningWrite, useMiningStats, type MiningEvent, type MiningHeard } from './miningStats'
 import { inventoryRecordFor, useInventorySync } from './inventorySync'
 import { terrainSession, useTerrain } from './useTerrain'
 
@@ -145,7 +150,20 @@ export function gatherFeatFacts(me: string, p: FeatProgress): FeatFacts {
   const { c, k } = miningTotals(rec)
   let rareKinds = 0
   for (const id of RARE_BAND) if ((k[id] ?? 0) > 0) rareKinds++
-  return factsOf(p, c, longestStreak(rec), rareKinds)
+  return { ...factsOf(p, c, longestStreak(rec), rareKinds), elsewhere: elsewhereOf(rec.devices, ownDevice(me)) }
+}
+
+/** This device's id in `me`'s MINING record, or '' before it has one. Never makes one. */
+function ownDevice(me: string): string {
+  const id = localFor(me, undefined, false).device
+  return miningRecordFor(me).devices[id] ? id : ''
+}
+
+/** `p` with what MINING's record holds of FEATS read in by the higher value (another device's bests, this device's own counts). */
+function withRecord(me: string, p: FeatProgress): FeatProgress {
+  const rec = miningRecordFor(me)
+  const own = ownDevice(me)
+  return adoptRiders(p, rec.best, own ? rec.devices[own].c : {})
 }
 
 /** The table in use (tests hand their own). */
@@ -157,10 +175,13 @@ export function checkFeats(): void {
   const me = useCyberspace.getState().identity.pubkey
   if (!me) { if (useFeats.getState().owner) useFeats.setState({ owner: '', progress: NO_FEATS, facts: factsOf(NO_FEATS) }); return }
   const before = featsFor(me)
-  const marked = withMarks(before, { carried: carriedNow(me), chain: chainNow(me) })
+  const adopted = withRecord(me, before)
+  const marked = withMarks(adopted, { carried: carriedNow(me), chain: chainNow(me) })
   const { progress, fresh } = evaluateFeats(feats, marked, gatherFeatFacts(me, marked), nowS())
   let kept = progress
-  if (fresh.length > 0 || (progress !== before && worthSaving(progress, stored.get(me) ?? NO_FEATS))) kept = save(me, progress)
+  // Kept at once: a tier earned, and what another device brought (not this device's to lose). A high mark of its own
+  // waits until it has risen enough.
+  if (fresh.length > 0 || adopted !== before || (progress !== before && worthSaving(progress, stored.get(me) ?? NO_FEATS))) kept = save(me, progress)
   else if (progress !== before) memory.set(me, progress)
   const was = useFeats.getState()
   if (was.owner !== me || was.progress !== kept) useFeats.setState({ owner: me, progress: kept, facts: gatherFeatFacts(me, kept) })
@@ -180,7 +201,7 @@ function sameFacts(a: FeatFacts, b: FeatFacts): boolean {
 /** One counted thing, for the identity it was counted for (store/miningStats.ts onMining): this record's counters. */
 export function hearMining(ev: MiningEvent, me: string, heard: MiningHeard): void {
   if (ev.type !== 'survey' && ev.type !== 'detonate' && ev.type !== 'sweep') return
-  const base = latest(me)
+  const base = withRecord(me, latest(me))
   const next = ev.type === 'survey' ? afterSurvey(base, ev.rare ?? 0, heard.fresh === true, Date.now())
     : ev.type === 'detonate' ? afterBlast(base, miningTotals(miningRecordFor(me)).c.charges ?? 0, ev.burning ?? 0)
       : afterSweep(base, sweptHash(me, ev.chunk))
@@ -203,6 +224,7 @@ export function markFeatsSeen(): void {
 let started = false
 let queued = false
 let unhear: (() => void) | null = null
+let unride: (() => void) | null = null
 
 /** One check for every change in the same turn. */
 function soon(): void {
@@ -216,6 +238,8 @@ export function startFeats(): void {
   if (started) return
   started = true
   unhear = onMining(hearMining)
+  // Between devices: FEATS' numbers ride in MINING's record whenever it is written anyway (lib/feats/feats.ts ridersOf).
+  unride = onMiningWrite((me) => ridersOf(featsFor(me)))
   useCyberspace.subscribe((s, p) => { if (s.identity.pubkey !== p.identity.pubkey || s.events !== p.events) soon() })
   useMiningStats.subscribe((s, p) => { if (s.flips !== p.flips) soon() })
   useInventorySync.subscribe((s, p) => { if (s.flips !== p.flips) soon() })
@@ -245,6 +269,8 @@ export function resetFeatsForTest(table: readonly Feat[] = FEATS): void {
   measured = null
   unhear?.()
   unhear = null
+  unride?.()
+  unride = null
   started = false
   useFeats.setState({ owner: '', progress: NO_FEATS, facts: factsOf(NO_FEATS) })
 }

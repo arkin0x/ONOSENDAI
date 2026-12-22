@@ -42,7 +42,7 @@
  */
 
 import { create } from 'zustand'
-import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, subscribeOne } from '../lib/relay'
+import { CYBERSPACE_RELAY, queryAnyChecked, queryAnyUnverified, relayConnected, subscribeOne } from '../lib/relay'
 import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
@@ -53,7 +53,6 @@ import type { CraftField } from '../lib/materials/craft/cells'
 import type { ChunkDrawing } from '../lib/terrain/makeBlocksClient'
 import { chunkField, hasCraft, placeOf } from '../lib/materials/craft/field'
 import { askOf, CORNERS_VIEW } from '../lib/materials/craft/limit'
-import { materialsOn } from '../lib/materials/released'
 import { craftLooks, type CraftAsk, type CraftLook } from '../terrain/craftBudget'
 import { Retries } from '../lib/terrain/retries'
 import { clearTable } from '../lib/terrain/blocks'
@@ -239,7 +238,12 @@ function clearEdits(): void {
 
 /** Work the drawing out again at `at` (performance.now() ms): a burst's new mesh due. */
 function redrawAt(at: number): void {
-  const tm = setTimeout(() => { editTimers.delete(tm); editVersion++ }, Math.max(0, at - performance.now()))
+  const tm = setTimeout(() => {
+    editTimers.delete(tm)
+    // A timer can come a little early (its wait is cut to whole milliseconds). Drawn then, the new mesh would still be held, and nothing would ask again: wait for the rest.
+    if (performance.now() < at) redrawAt(at)
+    else editVersion++
+  }, Math.max(0, at - performance.now()))
   editTimers.add(tm)
 }
 
@@ -639,8 +643,8 @@ export async function describeStays(shot: Shot, r: TvTerrainReader, id: number):
 /**
  * The chunks read round a drawn ring's centre: the ring, and its face
  * neighbours (unlit, 81), or every neighbour of it and the rows over each
- * drawn chunk's sky (lit, 175). Where there are crafted pieces, whose shapes
- * follow every neighbour, never fewer than all 125.
+ * drawn chunk's sky (lit, 175). A drawn chunk seen to hold crafted pieces has
+ * the rest of its neighbours read then (readsOf).
  */
 export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   const out = new Map<string, ChunkBase>()
@@ -650,15 +654,15 @@ export function readRing(centre: ChunkBase, lit: boolean): ChunkBase[] {
   }
   for (let dy = -2; dy <= 2; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
     const far = [dx, dy, dz].filter((v) => Math.abs(v) === 2).length
-    if (lit || materialsOn() || far <= 1) add([dx, dy, dz])
+    if (lit || far <= 1) add([dx, dy, dz])
   }
   if (lit) for (const dy of [3, 4]) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) add([dx, dy, dz])
   return [...out.values()]
 }
 
-/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit; all 26 where there are crafted pieces, whose shapes follow every one), or its 26 neighbours and its sky (lit). */
-function readsOf(b: ChunkBase, lit: boolean): ChunkBase[] {
-  return (lit ? [...AROUND, ...SKY] : materialsOn() ? AROUND : FACES).map((o) => step(b, o)).filter(chunkInSpace)
+/** The chunks a drawn chunk's mesh and light read: its face neighbours (unlit; all 26 only for one that holds crafted pieces, whose shapes follow every one), or its 26 neighbours and its sky (lit). */
+function readsOf(b: ChunkBase, lit: boolean, holds: boolean): ChunkBase[] {
+  return (lit ? [...AROUND, ...SKY] : holds ? AROUND : FACES).map((o) => step(b, o)).filter(chunkInSpace)
 }
 
 /** The six face neighbours, in mesh.ts Borders order: -x, +x, -y, +y, -z, +z. */
@@ -720,6 +724,8 @@ function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number, loo
       if (!own) { keepMesh(key, null); return }
       const around: Array<Uint8Array | null> = new Array(27).fill(null)
       const holds = hasCraft(own)
+      // Its corner neighbours are read for no other chunk's sake where nothing is lit.
+      if (holds) { await r.prepare(readsOf(base, false, true)); if (id !== run) return }
       await Promise.all((holds ? AROUND : FACES).map(async (o) => {
         const n = step(base, o)
         around[aroundIndex(o[0], o[1], o[2])] = chunkInSpace(n) ? await r.blocksAsOf(n, t) : null
@@ -897,7 +903,8 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
   const ghosted = new Set<string>()
   // The drawn set and what its meshes and light read: never let go while it is drawn.
   const looks = looksFor(ring, centre, asOfOnce)
-  const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit))])
+  const holdsCraft = (a: ChunkAsOf | null): boolean => !!a && craftAsks.has(a.signature)
+  const reads = distinct([...ring, ...ring.flatMap((b) => readsOf(b, lit, holdsCraft(asOfOnce(b))))])
   r.pin(reads)
   for (const b of ring) {
     if (next.length >= MAX_DRAWN) break
@@ -905,7 +912,7 @@ function drawFor(s: TvTerrainFrame, r: TvTerrainReader, ownDraws?: (key: string)
     const asOf = asOfOnce(b)
     if (!asOf) unread.push(b)
     if (!asOf || (!asOf.surveyed && !asOf.cells)) continue
-    for (const n of readsOf(b, lit)) if (!r.has(n)) unread.push(n)
+    for (const n of readsOf(b, lit, holdsCraft(asOf))) if (!r.has(n)) unread.push(n)
     const key = asOf.key
     const mk = queueMesh(r, asOf, s.tapeTime, far1(b, centre), looks.get(asOf.signature))
     const lk = lit ? queueLight(r, asOf, s.tapeTime, far1(b, centre)) : null
@@ -964,16 +971,22 @@ let farReader: TvTerrainReader | null = null
 let farLive: { close: () => void; want: string } | null = null
 /** When the live subscription was closed by the relay (not by us): it is opened again only FAR_LIVE_RETRY_MS later. */
 let farLiveLost = -Infinity
+/** The relay closed it or was not reachable, and it has not answered since; and whether its connection was seen gone. */
+let farRelayLost = false
+let farSocketGone = false
 /**
  * For tests: how the live layers are heard (null: a subscription on the
  * canonical relay alone, where the reads go: lib/relay.ts subscribeOne).
- * `onClose`: the relay closed it.
+ * `onClose`: the relay closed it. `onOpen`: the relay answered it. `connected`:
+ * whether that relay is connected now.
  */
-type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void) => () => void
+type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void, onOpen: () => void) => () => void
 let farSubscribe: FarSubscribe | null = null
-export function setFarSubscribeForTest(sub: FarSubscribe | null): void { farSubscribe = sub }
-const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose) => {
-  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: () => {}, onclose: () => onClose() })
+const canonicalConnected = (): boolean => relayConnected(CYBERSPACE_RELAY)
+let farConnected = canonicalConnected
+export function setFarSubscribeForTest(sub: FarSubscribe | null, connected?: () => boolean): void { farSubscribe = sub; farConnected = connected ?? canonicalConnected }
+const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose, onOpen) => {
+  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: onOpen, onclose: () => onClose() })
   return () => sub.close()
 }
 
@@ -1028,6 +1041,7 @@ export function startFarTerrain(): void {
 export function stopFarTerrain(): void {
   farQuiet()
   farLiveLost = -Infinity
+  farRelayLost = farSocketGone = false
   const mine = farReader
   farReader = null
   if (mine && reader === mine) stopTvTerrain()
@@ -1072,9 +1086,17 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
   const id = `far:${f.id}`
   const shot = { id, pubkey: f.id, beats: [] } as unknown as Shot
   drawFor({ shot, tapeTime: farTime, avatars: { [f.id]: { position: f.position, plane: f.plane } }, terrain: { shot: id } as TvTerrainFrame['terrain'] }, r, f.ownDraws)
+  // A chunk a layer landed in that the relay did not answer about: again after a while.
+  r.readDue(f.ownDraws)
   pump()
   if (farLive?.want === want) return
-  if (!farLive && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+  if (!farLive && farRelayLost) {
+    // Heard again as soon as the connection is back, whoever opened it; else after a while.
+    const up = farConnected()
+    if (!up) farSocketGone = true
+    if (!(up && farSocketGone) && performance.now() - farLiveLost < FAR_LIVE_RETRY_MS) return
+    farSocketGone = false
+  }
   farLive?.close()
   farLive = null
   // A new centre: the re-reads waiting for the old ring are let go with it.
@@ -1102,6 +1124,11 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     if (farLive !== mine) return
     farLive = null
     farLiveLost = performance.now()
+    farRelayLost = true
+  }, () => {
+    if (farLive !== mine || !farRelayLost) return
+    farRelayLost = false
+    r.relayBack()
   })
   mine = { close, want }
   farLive = mine

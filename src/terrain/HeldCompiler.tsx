@@ -31,12 +31,13 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { HeldView } from '../scene/heldStage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  BoxGeometry, BufferAttribute, BufferGeometry, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
+  BoxGeometry, BufferAttribute, BufferGeometry, DoubleSide, DynamicDrawUsage, PlaneGeometry, TorusGeometry,
   Vector3, type Group, type Mesh, type PerspectiveCamera, type PointLight, type Points, type ShaderMaterial,
 } from 'three'
 import type { ShardModel } from 'sno-core/shards'
 import { ShardMesh } from '../scene/ShardMesh'
-import { ShardLights } from '../scene/shardLight'
+import { SHARD_FACES_TONE_MAPPED, ShardLights } from '../scene/shardLight'
+import { litFaceProps } from '../scene/shardFaces'
 import { glowProfile } from '../scene/glowBudget'
 import { compilerModel } from '../lib/blueprint/compilerModel'
 import { SWING_MS } from '../lib/blueprint/smash'
@@ -47,6 +48,9 @@ import { preloadSmashSounds } from '../lib/blueprint/smashSound'
 import { useSmashHold } from './smashHold'
 import { hammerClock } from './hammerClock'
 import { useWalk } from '../store/useWalk'
+import { salvageTierNow, useTerrain } from '../store/useTerrain'
+import { wornRings } from '../lib/salvage/salvageModel'
+import type { SalvageTier } from '../lib/salvage/salvage'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 
 const FOV = 50
@@ -164,7 +168,24 @@ function throwSpark(sim: { vel: Float32Array; left: Float32Array; span: Float32A
   Z[i] = big
 }
 
+/** Salvage's rings round the neck, one for each tier (lib/salvage/salvageModel.ts), lit as the hammer is. */
+function useWornRings(tier: 0 | SalvageTier): BufferGeometry | null {
+  const g = useMemo(() => {
+    if (!tier) return null
+    const { positions, colors } = wornRings('compiler', tier)
+    const b = new BufferGeometry()
+    b.setAttribute('position', new BufferAttribute(positions, 3))
+    b.setAttribute('color', new BufferAttribute(colors, 3))
+    b.computeVertexNormals()
+    return b
+  }, [tier])
+  useEffect(() => () => { g?.dispose() }, [g])
+  return g
+}
+
 function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Element {
+  const rings = useWornRings(useTerrain((s) => salvageTierNow('compiler', s.inventory)))
+  const orbit = useRef<Group>(null)
   const budget = useMemo(() => SPARKS[glowProfile()], [])
   const kit = useGlowKit(budget.pool)
   const pivot = useRef<Group>(null)
@@ -208,6 +229,9 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
     p.rotation.set(-pose.pitch, pose.yaw, pose.roll + jr, 'ZXY')
     p.updateMatrixWorld(true)
     sim.head.set(0, HEAD_Y, 0).applyMatrix4(m.matrixWorld)
+
+    // Salvage's rings turn round the neck as it charges, and rest with it.
+    if (orbit.current && !calm) orbit.current.rotation.y += dt * 5 * pose.charge
 
     // The light: the rings first, then the edges, then the striking faces, flickering a little as it fills.
     const flicker = 1 - 0.12 * pose.charge * (0.5 + 0.5 * Math.sin(s * 41.0) * Math.sin(s * 17.3))
@@ -305,6 +329,13 @@ function Held({ shard, calm }: { shard: ShardModel; calm: boolean }): JSX.Elemen
       <group ref={pivot} position={[0, -10, -5]}>
         <group ref={model} scale={MODEL_SCALE} position={[0, -GRIP_Y * MODEL_SCALE, 0]}>
           <ShardMesh shard={shard} lit />
+          {rings && (
+            <group ref={orbit}>
+              <mesh geometry={rings}>
+                <meshLambertMaterial vertexColors flatShading side={DoubleSide} forceSinglePass toneMapped={SHARD_FACES_TONE_MAPPED} {...litFaceProps(1, false)} />
+              </mesh>
+            </group>
+          )}
           {/* The glow: the two ember rings, the head's edges and its striking faces, each lit by the charge. */}
           {[-1, 1].map((side) => (
             <group key={side}>

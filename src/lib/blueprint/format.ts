@@ -118,6 +118,8 @@ export type Prize = { type: 'sno'; payload: Record<string, unknown> } | { type: 
   | { type: 'tool'; tool: 'beacon-flare'; block: number; count?: number }
   /** The Aurora (DECK-0010 §8.7, §8.8): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'aurora'; count?: number }
+  /** A Salvage of `tier` 1, 2 or 3 (lib/salvage/salvage.ts): a game recipe's prize only, never sealed in a record. */
+  | { type: 'tool'; tool: 'salvage'; tier: 1 | 2 | 3; count?: number }
   /** Blocks of one made kind (DECK-0009 ids 64 to 191): a game recipe's prize only, never sealed in a record (lib/materials/materialRecipes.ts). */
   | { type: 'block'; block: number; count?: number }
 
@@ -132,6 +134,7 @@ export function isPrize(v: unknown): v is Prize {
   const p = v as Prize | null
   if (!p || typeof p !== 'object') return false
   if (p.type === 'tool' && p.tool === 'beacon-flare') return Number.isInteger(p.block) && p.block >= 1 && p.block <= 254 && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'tool' && p.tool === 'salvage') return p.tier === 1 || p.tier === 2 || p.tier === 3
   if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'block') return Number.isInteger(p.block) && isMade(p.block) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   return p.type === 'sno' && !!p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload)
@@ -450,11 +453,13 @@ export function readRecord(ev: RecordEvent): RecordView | null {
   const cells = readSheetShape(sheet)!
   const views: Partial<Record<PrizeView, string>> = {}
   for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri)) views[k as PrizeView] = uri
-  const title = ev.tags.find((t) => t[0] === 'title')?.[1]?.trim()
   // Shown trimmed, with runs of whitespace as one space (§5.3); a record with an empty one never got this far.
   const prizeName = typeof sheet.prize.name === 'string' ? sheet.prize.name.trim().replace(/\s+/g, ' ') : null
-  return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: title || 'blueprint', sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }
+  return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: recordTitle(ev), sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }
 }
+
+/** A held record's title, as readRecord gives it, without checking the whole record again (its pictures are most of it). */
+export const recordTitle = (ev: Pick<RecordEvent, 'tags'>): string => ev.tags.find((t) => t[0] === 'title')?.[1]?.trim() || 'blueprint'
 
 /** The lookup a record answers to, or null. */
 export function recordLookup(ev: Pick<RecordEvent, 'kind' | 'tags'>): string | null {

@@ -39,6 +39,7 @@ import { NOW, UP_TAU_S, W_OUT, easeUp, vec3 } from '../lib/gravityWell/wellField
 import { UP_HOLD } from '../lib/gravityWell/wellRules'
 import { GRIP_STATIC, wellDoubleJump, wellJump, wellScratch, wellStandOn, wellStep, wishAcross, type WellStepEnv, type WishInput } from '../lib/gravityWell/wellWalk'
 import { wellField, wellHold, wellView, wellWalker } from './wellHold'
+import { noPull, tellPull } from './wellPull'
 import { clearFluidPause, fluidNudge, fluidOn, fluidPauseCheck, useFluidWalk } from './fluidSwitch'
 import { heldLevel, heldNow, runHeld } from './walkHold'
 import { aheadOfState, eventsAhead } from './walkAhead'
@@ -184,6 +185,7 @@ export function fluidFeetFalling(): boolean {
 export function resetFluid(): void {
   resetFoot()
   if (wellHold.active) wellHold.active = false
+  noPull()
   wellHold.stand = null
   wellSettle.axis = -1
   walkRise.offset = 0
@@ -266,6 +268,7 @@ export function tickFluid(now: number = walkNow()): boolean {
     // Out of fluid WALK the wells hold nothing, and an up they turned eases home.
     wellHold.active = false
     wellHold.stand = null
+    noPull()
     wellHome(walkDown(), dt)
     decay(dt)
     writeEye(false)
@@ -1353,6 +1356,7 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
   } else if (!reach && wellHold.active) {
     // Letting go: the walk's own gravity again; in the air, a fall, at the speed it had up (store/useWalk.ts wellsLetGo).
     wellHold.active = false
+    noPull()
     wellSettle.axis = -1
     clearAsked()
     // Standing on ground that is the walk's own too: the feet stay on it.
@@ -1431,6 +1435,7 @@ function wellWalk(dt: number, now: number, length: bigint, plane: number): void 
   easeUp(b.up, wellScratch.G, wellEase)
   wellView.up.set(b.up)
   wellView.turned = true
+  tellPull(dt)
 }
 
 /** What is held now (or a tap's nudge), laid across the walker's up, gibsons a second, into the step's wish. */
@@ -1639,13 +1644,13 @@ const pushInto = vec3()
 
 /**
  * At a dead stop (deadStop) in the corner of a step, touching the face it stands on (`on`) and a riser, and pushed
- * into the one and off the other: the way down a steep side. The pull into the riser outdoes the push, and the ground
- * is in the way, so held by both the walker would stand there for good (laps round a ball, 2026-12-22). Two ways out,
- * by which face holds it:
+ * off the riser: the way down a steep side, or away from a wall the pull leans you on, however lightly (the step never
+ * lets go of a face the pull presses you into, lib/gravityWell/wellWalk.ts wellStep). Held by both the walker would stand
+ * there for good (laps round a ball, 2026-12-22). Two ways out, by which face holds it:
  *
  * | The ground is | What happens |
  * |---|---|
- * | pressed harder than the riser, or it is the walk's own ground and grips on its own (GRIP_STATIC) | it lets go of the riser and walks off it along the ground |
+ * | pressed harder than the riser, or it is the walk's own ground and grips on its own once every riser pushed off is let go (GRIP_STATIC) | it lets go of them and walks off it along the ground |
  * | anything else | the riser is its ground now, and the old ground a step to climb |
  *
  * Gives the ground it stands on now. Pushed any other way, nothing changes.
@@ -1662,18 +1667,21 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint, now: number): Read
   if (c[o] === 0) return on
   if (faces < 2) return pushedDown(on, length, now) ?? on
   // The push laid flat on the faces it touches, as the step lays it (lib/gravityWell/wellWalk.ts wellStep).
-  let full = 0
   let riser = -1
   for (let j = 0; j < 3; j++) {
-    full += w[j] * w[j]
     pushInto[j] = c[j] === 0 ? 0 : (w[j] - (wn * G[j]) / n2) * c[j]
     if (j !== o && pushInto[j] < 0 && (riser < 0 || Math.abs(G[j]) > Math.abs(G[riser]))) riser = j
   }
-  if (riser < 0 || pushInto[o] <= 0.05 * Math.sqrt(full)) return on
+  if (riser < 0) return on
   const N = Math.abs(G[o])
-  const along = Math.sqrt(Math.max(0, G[0] * G[0] + G[1] * G[1] + G[2] * G[2] - N * N))
-  const own = wellEnv.down[o] * c[o] > 0
-  if (own ? along > GRIP_STATIC * N : Math.abs(G[riser]) > N) return FACES[AXES[riser]][c[riser] > 0 ? 1 : 0]
+  if (Math.abs(G[riser]) > N) {
+    // Its own ground grips, unless what is left to pull along it, every riser let go, drags the walker back (wellStep).
+    let along = 0
+    let held = N * N
+    for (let j = 0; j < 3; j++) if (j !== o) { if (c[j] !== 0 && pushInto[j] >= 0) held += G[j] * G[j]; else along += G[j] * G[j] }
+    const own = wellEnv.down[o] * c[o] > 0
+    if (!own || along > GRIP_STATIC * GRIP_STATIC * held) return FACES[AXES[riser]][c[riser] > 0 ? 1 : 0]
+  }
   for (let j = 0; j < 3; j++) if (j !== o && pushInto[j] < 0) c[j] = 0
   wellWalker.sliding = false
   return on

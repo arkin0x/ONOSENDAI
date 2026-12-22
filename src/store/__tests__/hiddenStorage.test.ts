@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => {
   const mem = new Map<string, string>()
-  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0 }
+  const state = { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [] as unknown[], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null as null | 'rows' | 'secrets' | 'closed' }
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return mem.size },
     key: (i: number) => [...mem.keys()][i] ?? null,
@@ -59,6 +59,12 @@ vi.mock('../../lib/hiddenDb', async (orig) => {
     },
     probe: (...a: Parameters<typeof real.probe>) => (h.state.hangProbe ? new Promise<void>(() => {}) : h.state.failProbe ? Promise.reject(new Error('private mode')) : real.probe(...a)),
     addMissing: (...a: Parameters<typeof real.addMissing>) => (h.state.failAdd ? Promise.reject(new Error('crash')) : real.addMissing(...a)),
+    // The disk giving back less than was written: the row cut short, the secret or the closed door not there.
+    readEverything: async (...a: Parameters<typeof real.readEverything>) => {
+      const all = await real.readEverything(...a)
+      if (h.state.badRead === 'rows') return { ...all, rows: all.rows.map((r, i) => (i === 0 ? { ...r, json: r.json.slice(0, -1) } : r)) }
+      return h.state.badRead ? { ...all, [h.state.badRead]: [] } : all
+    },
   }
 })
 
@@ -127,7 +133,7 @@ beforeEach(() => {
   h.mem.clear()
   h.events = []
   h.sent = []
-  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0 })
+  Object.assign(h.state, { full: false, failCommit: false, failProbe: false, failAdd: false, hangProbe: false, commitErrors: [], hangCommit: false, slowCommitMs: 0, commits: 0, badRead: null })
   vi.unstubAllGlobals()
 })
 
@@ -270,6 +276,18 @@ describe('the move', () => {
     again.signIn(X)
     expect(again.ids()).toEqual(['x1', 'x2'])
     expect((await dbRows()).length).toBe(2)
+  })
+
+  it.each(['rows', 'secrets', 'closed'] as const)('%s that do not read back as written leave the old list in use, and nothing is lost', async (what) => {
+    seed([row(X, 'x1'), row(X, 'x2')], { [X]: { d1: 'a'.repeat(64) } })
+    h.mem.set('onosendai:doors-closed', JSON.stringify({ [X]: { d2: { lock: 'c'.repeat(64), room: 'r', shut: true } } }))
+    h.state.badRead = what
+    const p = await page()
+    expect(p.st.storageMode()).toBe('local')
+    p.signIn(X)
+    expect(p.ids()).toEqual(['x1', 'x2'])
+    expect(p.secrets.doorSecret(X, 'd1')).toBe('a'.repeat(64))
+    expect((await import('../closedDoors')).closedByMe(X, 'd2', 'c'.repeat(64))).toBe(true)
   })
 
   it('two tabs moving at once add each row once', async () => {

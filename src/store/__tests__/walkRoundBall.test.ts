@@ -132,13 +132,13 @@ function walk(gravity = false): void {
 
 afterEach(() => { wellField.clear(); resetWellHold() })
 
-/** Gibsons across, cores, strength. */
-const BALLS: Array<[number, number, number]> = [[60, 4, 1], [120, 8, 1], [120, 4, 2], [120, 8, 2], [200, 16, 1], [200, 8, 2]]
+/** Gibsons across, cores, strength, and how high over the ball a stride off a step may take you, gibsons: the small one curves away under a run. */
+const BALLS: Array<[number, number, number, number]> = [[60, 4, 1, 10], [120, 8, 1, 4], [120, 4, 2, 4], [120, 8, 2, 2], [200, 16, 1, 3.5], [200, 8, 2, 2.5]]
 /** The longest it may be without getting on, with the key held, in ms. */
 const STILL_MS = 1000
 
 describe('a lap round a ball', () => {
-  for (const [across, cores, strength] of BALLS) for (const heading of [0, 7, 45, 90, 123]) for (const run of [false, true]) {
+  for (const [across, cores, strength, high] of BALLS) for (const heading of [0, 7, 45, 90, 123]) for (const run of [false, true]) {
     it(`${across} across, ${cores} cores at ${strength}x, setting off at ${heading} degrees, ${run ? 'running' : 'walking'}`, async () => {
       const R = across / 2
       const mid: Position = { x: start.x, y: start.y - BigInt(R + 2), z: start.z }
@@ -179,7 +179,7 @@ describe('a lap round a ball', () => {
         expect(wellHold.active && useWalk.getState().gravity).toBe(true)
         // On the ground or a step off it, never inside and never thrown off.
         expect(l - R).toBeGreaterThan(-1.5)
-        expect(l - R).toBeLessThan(12)
+        expect(l - R).toBeLessThan(high)
         if (round >= 180 && !stood) {
           stood = true
           up('KeyW')

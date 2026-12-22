@@ -39,6 +39,12 @@ export const wellHold = {
    * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
    */
   known: null as ((at: Position) => boolean) | null,
+  /**
+   * The app opened WALK over nothing and the walker is held where it is until its wells are read (store/useWalk.ts
+   * waitsForWells). They take it once they are as strong as they will be: easing in over 2 s they would only fade the
+   * world's gravity, which threw the walker down past them and out of their reach.
+   */
+  opening: false,
 }
 
 /**

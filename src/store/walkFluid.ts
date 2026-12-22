@@ -1268,6 +1268,10 @@ function wellFrame(gravity: boolean, g: AxisDirection, plane: number, length: bi
     field.setAnchor(st.anchor)
     b.p[0] = st.frac.x * k; b.p[1] = st.frac.y * k; b.p[2] = st.frac.z * k
     reach = field.reaches(b.p, plane)
+    if (reach && !wellHold.active && wellHold.opening) {
+      if (field.easing(realNow)) reach = false
+      else wellHold.opening = false
+    }
   }
   if (reach && !wellHold.active) {
     // Taking hold: the drawn walker (its feet on the ground, groundFluid) is where the eye glides from.

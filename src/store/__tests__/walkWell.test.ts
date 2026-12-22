@@ -337,6 +337,10 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     useWalk.getState().enter({ byApp: true })
     useCyberspace.setState({ screenAxes: AXES })
   }
+  /** A well as a page reads one: easing in over 2 s, to one side, so the world's gravity could throw you past it. */
+  function wellHere(dx: number, dy: number): void {
+    wellField.set([{ key: 'w', at: { ...start, x: start.x + BigInt(dx), y: start.y + BigInt(dy) }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock)
+  }
   afterEach(() => { wellHold.known = known })
 
   it('its wells arrive late: you stay put with gravity on, then the well takes you', () => {
@@ -346,8 +350,11 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     expect(useWalk.getState().gravity).toBe(true)
     expect(useWalk.getState().falling).toBe(false)
     expect(rel(start)).toEqual([0, 0, 0])
-    wellAbove(6); read = true
-    frames(3000)
+    wellHere(6, 3); read = true
+    frames(1500)
+    // Still easing in: it has not let the world's gravity have you.
+    expect(rel(start)).toEqual([0, 0, 0])
+    frames(4000)
     expect(useWalk.getState().gravity).toBe(true)
     expect(wellHold.active).toBe(true)
     expect(wellWalker.onCore).toBe(true)
@@ -357,8 +364,8 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     world(start)
     opened()
     frames(300)
-    wellAbove(6)
-    frames(3000)
+    wellHere(6, 3)
+    frames(5000)
     expect(wellHold.active).toBe(true)
     expect(useWalk.getState().gravity).toBe(true)
   })
@@ -368,7 +375,7 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     opened()
     frames(800)
     expect(useWalk.getState().gravity).toBe(true)
-    wellAbove(40); read = true
+    wellHere(0, 40); read = true
     frames(200)
     expect(useWalk.getState().gravity).toBe(false)
     expect(rel(start)).toEqual([0, 0, 0])
@@ -383,7 +390,7 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     frames(500)
     expect(useWalk.getState().gravity).toBe(false)
     expect(saved()).toBe('on')
-    wellAbove(6); read = true
+    wellHere(6, 3); read = true
     frames(3000)
     expect(useWalk.getState().gravity).toBe(false)
     expect(wellHold.active).toBe(false)
@@ -414,7 +421,7 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     frames(300)
     useWalk.getState().setGravity(false)
     expect(saved()).toBe('off')
-    wellAbove(6); read = true
+    wellHere(6, 3); read = true
     frames(1000)
     expect(useWalk.getState().gravity).toBe(false)
     expect(wellHold.active).toBe(false)

@@ -186,6 +186,7 @@ import { noteHeldAtEdge } from '../terrain/stayLock'
 import { FLUID_EASE_FROM, FLUID_LINE_SLACK, FLUID_RUN_SPEED, FLUID_WALK_SPEED, onLine } from '../lib/fluidWalk'
 import { countingLanes, laneRecord } from '../lib/walkLaneStats'
 import { walkNow } from '../lib/stallDt'
+import { RAMP_MS } from '../lib/gravityWell/wellField'
 import { wellHold } from './wellHold'
 import { ANCHOR_EVERY_MS, anchorPath, noteAnchorMiss, splitStep, type Clear } from '../lib/walkAnchor'
 
@@ -497,6 +498,7 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
+    wellHold.opening = false
     openedByApp = opts?.byApp ? { at: { ...position }, until: nowMs() + WELLS_WAIT_MS } : null
     if (get().gravity && !opts?.noFall) fallIfAirborne()
   },
@@ -1019,11 +1021,14 @@ let wellsLook: ReturnType<typeof setTimeout> | null = null
 /**
  * Whether the decision "nothing below, gravity goes off" is held: the app opened this WALK, and the gravity wells here
  * are not read yet (one of them may reach you: a page opened beside a well turned gravity off a second before the well
- * was there). You stay where you are; it is asked again until they are read or WELLS_WAIT_MS is up.
+ * was there). You stay where you are; it is asked again until they are read or WELLS_WAIT_MS is up, and then until one
+ * that reaches you takes you.
  */
 function waitsForWells(): boolean {
-  if (!openedByApp || nowMs() >= openedByApp.until) return false
-  if (!wellHold.known || wellHold.known(useCyberspace.getState().cursor)) return false
+  wellHold.opening = openedByApp !== null && wellHold.known !== null
+    // One that reaches you is on its way: it takes you once it has eased in (store/walkFluid.ts wellFrame).
+    && ((nowMs() < openedByApp.until + RAMP_MS && (wellHold.reaches?.() ?? false)) || (nowMs() < openedByApp.until && !wellHold.known(useCyberspace.getState().cursor)))
+  if (!wellHold.opening) return false
   if (wellsLook === null) wellsLook = setTimeout(() => { wellsLook = null; fallIfAirborne() }, WELLS_LOOK_MS)
   return true
 }

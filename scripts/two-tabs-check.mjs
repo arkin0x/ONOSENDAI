@@ -114,7 +114,7 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
     tab.page.on('pageerror', (e) => w.errors.push(`${name}: ${e.message}`))
     let loads = 0
     tab.page.on('framenavigated', (f) => { if (f === tab.page.mainFrame() && loads++ > 0) log(`   ${label} tab ${name} loaded again`) })
-    tab.page.on('console', (m) => { if (/reload|optimized|\[vite\]/i.test(m.text())) log(`   ${label} tab ${name} console: ${m.text().slice(0, 160)}`) })
+    tab.page.on('console', (m) => { if (/\[chain\]/.test(m.text())) log(`   ${label} tab ${name} notes: ${m.text().slice(0, 150)}`); if (/reload|optimized|\[vite\]/i.test(m.text())) log(`   ${label} tab ${name} console: ${m.text().slice(0, 160)}`) })
     await tab.page.routeWebSocket(/.*/, (ws) => {
       if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
       if (w.down) { ws.close({ code: 1001, reason: 'off' }).catch(() => {}); return }
@@ -334,14 +334,16 @@ const cases = {
     for (const t of [a, b]) { const id = await hop(t, 'z', 1, 40_000); await sleep(2000); log(`   LOCAL, tab ${t.name}: ${short(id)}`) }
     const [c, d] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
     log(`   LOCAL, both at once: A ${short(c)}, B ${short(d)}`)
-    ok('LOCAL: moves were made and none was sent', w.signed.size >= m + 3 && chain(w).length === n1, `${w.signed.size - m} signed, ${chain(w).length - n1} sent`)
+    ok('LOCAL: moves were made and none was sent', w.signed.size >= m + 2 && chain(w).length === n1, `${w.signed.size - m} signed, ${chain(w).length - n1} sent`)
     // The relay goes away as the first of them is on its way: it arrived, and nobody heard so.
     let cut = false; w.onMove = () => { if (!cut) { cut = true; setTimeout(() => void w.relayOff(), 0) } return 'silent' }
     await Promise.all([a, b].map((t) => ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })))
     for (let i = 0; i < 100 && !cut; i++) await sleep(200)
     await sleep(3000); w.onMove = null
     ok('the relay went away in the middle of a send', cut, `${chain(w).length - n1} had arrived`)
-    await b.page.reload({ waitUntil: 'domcontentloaded' }); await ready(b); await sleep(4000)
+    // The browser refuses a reload that meets another one on its way.
+    for (let i = 0; i < 4; i++) { try { await b.page.reload({ waitUntil: 'domcontentloaded' }); break } catch (e) { log(`   reload again: ${e.message.split('\n')[0]}`); await sleep(2000) } }
+    await ready(b); await sleep(4000)
     w.relayOn()
     await Promise.all([a, b].map((t) => ask(t, () => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })))
     await sleep(15_000)

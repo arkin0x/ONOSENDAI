@@ -378,6 +378,8 @@ interface Session {
    * a newcomer's builder key to be named).
    */
   heldBack: Set<string>
+  /** Chunks another tab of this device has changed and not shared yet, and when this one read that (Unix seconds). */
+  unshared: Map<string, number>
   /** Chunks whose layers have been read from the relay at least once this session: DEVELOP waits for it (§3.10a rule 1). */
   read: Set<string>
   /**
@@ -480,7 +482,7 @@ function sessionFor(): Session | null {
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
       key: builderRecord(f.owner)?.current ?? null, crew: [], crewRead: null, crewKept: false, crewV: 0, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
-      held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
+      held: new Map(), heldBack: new Set(), unshared: new Map(), read: new Set(), mineClaims: new Map(),
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), unsure: new Set(), heardAt: new Map(), arrived: new Map(),
     }
     // Another identity (or plane): its own Crew, read from the device, never the one before's.
@@ -1003,7 +1005,7 @@ export function viewOf(key: string, ground: Uint8Array, own: Uint8Array | null, 
     ownLayer: locked ? lockedOwnLayer(s, key) : null,
     explicit: new Set(s.rows.get(key)?.explicit ?? []), others: s.others.get(key)?.layers ?? [], plane: s.plane as 0 | 1,
     view: stackView(d.me() || null, base), myCrew: s.crew, mutes: d.muted(), now,
-    ownAt: (() => { const r = s.rows.get(key); return r && !r.dirty && r.createdAt ? r.createdAt : now })(),
+    ownAt: (() => { const r = s.rows.get(key); return r && !r.dirty && r.createdAt ? Math.max(r.createdAt, s.unshared.get(key) ?? 0) : now })(),
   })
   // The base is another revision's ground, not made yet: drawn over this one meanwhile, and again once it is.
   if (v.missing !== null) {
@@ -1583,6 +1585,14 @@ export function saidByYourOthers(key: string): (cell: number) => number | null {
   return s ? saidElsewhere(s, key, true) : () => null
 }
 
+/** When your other devices last said something of a cell (Unix seconds), 0 where none did. */
+export function saidAtByYourOthers(key: string): (cell: number) => number {
+  const s = sessionFor()
+  const theirs = s && builderKnown(s.owner) ? (s.others.get(key)?.layers ?? []).filter((l) => l.author === s.owner).sort(withinRank) : []
+  const sets = theirs.map((l) => new Set(l.planes.find((p) => p.plane === s!.plane)?.changed ?? []))
+  return (cell) => theirs[sets.findIndex((x) => x.has(cell))]?.createdAt ?? 0
+}
+
 /**
  * Whether a cell is written as an explicit change at its ground value
  * (§5.4): yes when you set it to the ground over a block or a hole someone
@@ -2126,7 +2136,9 @@ export async function rereadRow(key: string): Promise<void> {
     if (!have || s.closed) return
     const now = { explicit: new Set(mine.explicit), carried: new Set(mine.carried), taken: new Map(mine.taken.map((t) => [t[0], t])), knew: new Map(mine.knew) }
     for (const e of host?.unstored?.(key) ?? []) noteEdit(e, now)
-    // Whether it waits stays this tab's own: the tab that changed it shares it.
+    // Whether it waits stays this tab's own: the tab that changed it shares it. Here it is drawn as of now (viewOf).
+    if (mine.dirty) s.unshared.set(key, Math.floor(current().now() / 1000))
+    else s.unshared.delete(key)
     s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...now.explicit], carried: [...now.carried], taken: [...now.taken.values()], knew: [...now.knew] })
   } catch { /* as this tab has it */ }
 }

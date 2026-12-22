@@ -94,7 +94,7 @@ import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/ai
 import {
   aboutToLetGo, addExplicit, applyCarried, connectShareHost, explicitAfter, explicitCells, explicitKnown, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, owesShown, oweStored, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, rereadRow, READ_RING, identityLeaving,
   drawLook, readNear, sharedKeys, shownFromBase, shownFromYourOtherDevice, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
-  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
+  authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, saidAtByYourOthers, saidByYourOthers, takenBy, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
 import { quarryHooks } from './quarryHooks'
@@ -1607,6 +1607,8 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const knew = new Map<string, Set<number> | null>()
   const said = new Map<string, (cell: number) => number | null>()
   const owes: Array<[string, PendingChange]> = []
+  const when = new Map<string, (cell: number) => number>()
+  const saidWhen = (chunk: string): ((cell: number) => number) => { const w = when.get(chunk) ?? saidAtByYourOthers(chunk); when.set(chunk, w); return w }
   const group = groups++
   changes.forEach((change, i) => {
     const slot = s.world.slotByKey(change.chunk)
@@ -1628,7 +1630,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       edit: {
         cell: change.cell, id, before: ownBefore, explicit: explicit?.has(change.cell),
         ...(owe ? { owe } : {}),
-        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note), noted: { theirs: note.theirs ?? null, taken: note.taken ?? null } } : {}),
+        ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note), noted: { theirs: note.theirs ?? null, taken: note.taken ?? null, ...(note.taken && note.taken[1] === note.theirs ? { at: saidWhen(change.chunk)(change.cell) } : {}) } } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
         ...(also && i === 0 ? { also } : {}),

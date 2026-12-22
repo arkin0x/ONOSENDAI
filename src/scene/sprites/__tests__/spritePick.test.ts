@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { SpriteField, type FieldFrame, type FieldSprite, type FieldView } from '../spriteField'
 import { MAX_INSTANCES } from '../spriteLights'
-import { newLightPick, pickLight, pickSprite, PICK_AHEAD_S, PICK_BACK_S, PICK_BODY_MAX, PICK_HALO_MAX, PICK_LIGHT_MIN, PICK_LIGHT_MIN_MOUSE, PICK_NEAR, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
+import { newLightPick, pickLight, pickSprite, PICK_AHEAD_S, PICK_BACK_S, PICK_HALO_MAX, PICK_LIGHT_MIN, PICK_LIGHT_MIN_MOUSE, PICK_NEAR, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from '../spritePick'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 /** The eye at z = 20 looking down -z; 800 px a unit at a depth of one, so 40 px a unit at the lights' depth of 20. */
@@ -205,10 +205,12 @@ describe('a mouse\'s click is judged by the whole of what is seen of a sprite', 
     expect(click([[[0, 0, 0]]], -18 * PICK_BACK_S * PER_UNIT, 4)).toBeNull()
   })
 
-  it('between its lights; not where they stand all round the view; and a light under the pointer wins over a swarm round it', () => {
+  it("near one of a swarm's lights, and never in the space between them", () => {
     const ring = (r: number): Array<[number, number, number]> => Array.from({ length: 6 }, (_, i) => [r * Math.cos(i), r * Math.sin(i), 0])
-    expect(click([ring(2)], 0, 0)?.whose).toBe(0)
-    expect(click([ring((PICK_BODY_MAX * 1.5) / PER_UNIT)], 0, 0)).toBeNull()
+    // 40 px a unit: the middle is 80 px from every light, then 20.
+    expect(click([ring(2)], 0, 0)).toBeNull()
+    expect(click([ring(2)], 2 * PER_UNIT - PICK_PAD_MOUSE + 2, 0)?.whose).toBe(0)
+    expect(click([ring(0.5)], 0, 0)?.whose).toBe(0)
     expect(click([ring(2), [[0.1, 0, 0]]], 0, 0)?.whose).toBe(1)
   })
 

@@ -15,9 +15,10 @@
  * d x pxPerUnit / t pixels from the tap.
  *
  * A finger is judged by pickLight. A mouse (sprites/spritePress.ts) is judged
- * by pickSprite: the same allowance, and besides it the whole of what is seen
- * of the sprite (its trail, and the space between its lights), and where it
- * was a moment ago, since a hand presses where it saw it.
+ * by pickSprite: the same allowance round each light drawn and its trail, and
+ * round where it was a moment ago, since a hand presses where it saw it. The
+ * space between a swarm's lights is not the swarm's: a click there goes on to
+ * what is seen through it.
  */
 
 /** How near a light a tap must land, in CSS pixels beyond the light itself: a fingertip, and as much for a mouse. */
@@ -64,11 +65,6 @@ export const PICK_AHEAD_S = 0.1
  * somewhere else between two frames reads as far faster for a moment, and must not be clickable all the way back.
  */
 export const PICK_SPEED_MAX = 24
-/**
- * The widest a sprite's lights may stand from their middle, in pixels, for a click between them to be on it. Past this
- * the sprite is all round the view, and only its lights and tails are.
- */
-export const PICK_BODY_MAX = 200
 
 /** The light a tap is on: its instance, how far along the ray it lies (world units), and how many pixels off the tap. */
 export interface LightPick {
@@ -131,7 +127,7 @@ export interface SpriteLights {
   n: number
   /** The matrix that takes the field's cells to the world. */
   m: ArrayLike<number>
-  /** Whose light an instance is: one sprite's stand together. */
+  /** Whose light an instance is. */
   spriteOf: (instance: number) => unknown
   /** An instance's own movement, in the field's cells a second, written into `out`. */
   velocityOf?: (instance: number, out: Float64Array) => void
@@ -143,9 +139,9 @@ const A = new Float64Array(3)
 const B = new Float64Array(3)
 
 /**
- * The sprite a mouse's press is on: the one with a light nearest it on screen, among those it is within
- * PICK_PAD_MOUSE (and the light's halo) of, measured to the light, to its drawn tail and to its way a moment back and
- * ahead (PICK_BACK_S, PICK_AHEAD_S), or whose lights it stands between. `out` is that light. False for none.
+ * The light a mouse's press is on, into `out`: the nearest on screen among those it is within PICK_PAD_MOUSE (and the
+ * light's halo) of, measured to the light, to its drawn tail and to its way a moment back and ahead (PICK_BACK_S,
+ * PICK_AHEAD_S). False for none.
  *
  * The ray's origin `o` and direction `d` (length one), and `pxPerUnit`, are pickLight's.
  */
@@ -165,44 +161,22 @@ export function pickSprite(l: SpriteLights, ox: number, oy: number, oz: number, 
     q[0] = (wx - t * dx) * k; q[1] = (wy - t * dy) * k; q[2] = (wz - t * dz) * k
     return t
   }
-  let k = 0
-  while (k < l.n) {
-    // One sprite's lights, together: the nearest of them, and the disc they stand in.
-    const whose = l.spriteOf(k)
-    const from = k
-    let best = -1, bestPx = Infinity, bestT = 0, on = false
-    let lit = 0, mx = 0, my = 0, mz = 0
-    for (; k < l.n && (k === from || l.spriteOf(k) === whose); k++) {
-      if (!(tail[k * 4 + 3] >= PICK_LIGHT_MIN_MOUSE)) continue
-      const x = head[k * 3], y = head[k * 3 + 1], z = head[k * 3 + 2]
-      const t = project(x, y, z, P)
-      if (!(t > PICK_NEAR)) continue
-      lit++; mx += P[0]; my += P[1]; mz += P[2]
-      let px = Math.hypot(P[0], P[1], P[2])
-      if (project(tail[k * 4], tail[k * 4 + 1], tail[k * 4 + 2], A) > PICK_NEAR) px = Math.min(px, offSegment(P, A))
-      if (l.velocityOf) {
-        l.velocityOf(k, velocity)
-        const back = project(x - velocity[0] * PICK_BACK_S, y - velocity[1] * PICK_BACK_S, z - velocity[2] * PICK_BACK_S, A)
-        const ahead = project(x + velocity[0] * PICK_AHEAD_S, y + velocity[1] * PICK_AHEAD_S, z + velocity[2] * PICK_AHEAD_S, B)
-        if (back > PICK_NEAR) px = Math.min(px, offSegment(P, A))
-        if (ahead > PICK_NEAR) px = Math.min(px, offSegment(P, B))
-      }
-      if (px <= PICK_PAD_MOUSE + Math.min(PICK_HALO_MAX, look[k * 4 + 3] * scale * (pxPerUnit / t) * PICK_HALO_SHARE)) on = true
-      if (px < bestPx) { best = k; bestPx = px; bestT = t }
+  for (let k = 0; k < l.n; k++) {
+    if (!(tail[k * 4 + 3] >= PICK_LIGHT_MIN_MOUSE)) continue
+    const x = head[k * 3], y = head[k * 3 + 1], z = head[k * 3 + 2]
+    const t = project(x, y, z, P)
+    if (!(t > PICK_NEAR)) continue
+    let px = Math.hypot(P[0], P[1], P[2])
+    if (project(tail[k * 4], tail[k * 4 + 1], tail[k * 4 + 2], A) > PICK_NEAR) px = Math.min(px, offSegment(P, A))
+    if (l.velocityOf) {
+      l.velocityOf(k, velocity)
+      const back = project(x - velocity[0] * PICK_BACK_S, y - velocity[1] * PICK_BACK_S, z - velocity[2] * PICK_BACK_S, A)
+      const ahead = project(x + velocity[0] * PICK_AHEAD_S, y + velocity[1] * PICK_AHEAD_S, z + velocity[2] * PICK_AHEAD_S, B)
+      if (back > PICK_NEAR) px = Math.min(px, offSegment(P, A))
+      if (ahead > PICK_NEAR) px = Math.min(px, offSegment(P, B))
     }
-    if (best < 0 || bestPx > out.px || (bestPx === out.px && bestT >= out.distance)) continue
-    if (!on) {
-      // Between its lights: nearer their middle than the farthest of them.
-      const off = Math.hypot(mx / lit, my / lit, mz / lit)
-      if (off > PICK_BODY_MAX) continue
-      let wide = 0
-      for (let j = from; j < k; j++) {
-        if (!(tail[j * 4 + 3] >= PICK_LIGHT_MIN_MOUSE) || !(project(head[j * 3], head[j * 3 + 1], head[j * 3 + 2], P) > PICK_NEAR)) continue
-        wide = Math.max(wide, Math.hypot(P[0] - mx / lit, P[1] - my / lit, P[2] - mz / lit))
-      }
-      if (off > wide || wide > PICK_BODY_MAX) continue
-    }
-    out.instance = best; out.distance = bestT; out.px = bestPx
+    if (px > PICK_PAD_MOUSE + Math.min(PICK_HALO_MAX, look[k * 4 + 3] * scale * (pxPerUnit / t) * PICK_HALO_SHARE)) continue
+    if (px < out.px || (px === out.px && t < out.distance)) { out.instance = k; out.distance = t; out.px = px }
   }
   return out.instance >= 0
 }

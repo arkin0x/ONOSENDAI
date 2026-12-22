@@ -193,9 +193,10 @@ const pressHits: Intersection[] = []
  * Whether anything under `raycaster`'s ray but a sprite, the blocks and the planet's body would take the tap, asked as
  * R3F asks it: each thing's own raycast, and its judge. Something with a click and no judge (a hyperjump block, a dot)
  * at any depth; a shard, a person or a chest where it claims the tap nearer than `hidden`, how far off the blocks hide
- * what is behind them (render units; Infinity for none). `objects` are R3F's (`internal.interaction`).
+ * what is behind them (render units; Infinity for none). With `front` (a mouse's press, how far off its sprite is),
+ * only what is nearer than that takes it, whatever it is. `objects` are R3F's (`internal.interaction`).
  */
-export function othersTake(raycaster: Raycaster, objects: ReadonlyArray<Object3D>, hidden: number): boolean {
+export function othersTake(raycaster: Raycaster, objects: ReadonlyArray<Object3D>, hidden: number, front = Infinity): boolean {
   for (const o of objects) {
     const data = o.userData
     if (data?.spriteTapAt || data?.[BLOCKS_TAPS] === true || data?.tapPriority === GROUND_TAP) continue
@@ -203,11 +204,11 @@ export function othersTake(raycaster: Raycaster, objects: ReadonlyArray<Object3D
     o.raycast(raycaster, pressHits)
     if (pressHits.length === 0) continue
     const judge = data?.tapJudge as TapJudge | undefined
-    let theirs = !judge
+    let theirs = !judge && pressHits.some((h) => h.distance < front)
     if (judge) for (const h of pressHits) {
       const claim = judge(raycaster.ray, h.distance)
       // In front of the block; behind it the block hides what it draws, to the click as well.
-      if (claim && claim.distance < hidden) { theirs = true; break }
+      if (claim && claim.distance < hidden && claim.distance < front) { theirs = true; break }
     }
     pressHits.length = 0
     if (theirs) return true

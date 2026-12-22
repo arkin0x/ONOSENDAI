@@ -16,11 +16,13 @@
  * - captured, the ray is the middle of the screen's; free, the pointer's;
  * - the sprite there is pickSprite's (sprites/spritePick.ts), unless blocks or
  *   the planet hide it;
- * - a sprite is the last thing a press is for. It takes none that anything
- *   else would: a block the captured mouse can mine, LAUNCH, a prize toy, a
- *   placement's cards (`busy`), or any other target of the scene under the
- *   same ray, at any depth (othersTake: a shard, a person, a chest, a coin, a
- *   hyperjump block, a dot);
+ * - the nearest thing to the eye along the click has it (2026-12-22:
+ *   over a landscape every sprite has a shard behind it). A shard,
+ *   a person, a chest, a coin, a hyperjump block or a dot in front of the
+ *   sprite keeps the press; behind it, the sprite does (othersTake). A
+ *   finger's tap still leaves the sprite last, whatever is behind it;
+ * - it takes no press that is something else's outright: a block the captured
+ *   mouse can mine, LAUNCH, a prize toy, a placement's cards (`busy`);
  * - the release offers its card, wherever the sprite or the look has got to:
  *   not after a drag, and in MAIN or captured not after a press held longer
  *   than a tap. What the press did besides (took the mouse, let it go) stands;
@@ -97,7 +99,7 @@ export function installSpritePress(win: Win, src: SpritePressSource): () => void
     const wall = src.blocks(ray)
     if (wall !== null && wall < pick.distance) return null
     if (src.hidden(ray, pick.distance)) return null
-    if (othersTake(v.raycaster, v.internal.interaction, wall ?? Infinity)) return null
+    if (othersTake(v.raycaster, v.internal.interaction, wall ?? Infinity, pick.distance)) return null
     return l.spriteOf(pick.instance) as FieldSprite | null
   }
 

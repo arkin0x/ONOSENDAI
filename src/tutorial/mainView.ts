@@ -25,7 +25,8 @@
 
 import { registerTutorialEffect, registerTutorialHome, registerTutorialWatcher, senseTutorialMain, useTutorial } from '../store/useTutorial'
 import { currentPadMode, enterTerrainMode, switchMode } from '../store/padMode'
-import { openViewAt, pressView } from '../store/viewToggle'
+import { openFreeView, openViewAt, pressView } from '../store/viewToggle'
+import { closeFollow } from '../store/followView'
 import { samePosition, useCyberspace, VIEW_FOCUS_LABEL, shownProof } from '../store/useCyberspace'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
@@ -121,6 +122,7 @@ function leaveLooks(): void {
  * player stands in MAIN afterwards.
  */
 export function standInMain(): boolean {
+  closeFollow()
   if (inMain()) return true
   leaveLooks()
   if (inView()) pressView()
@@ -138,7 +140,7 @@ export function standInView(): boolean {
   leaveLooks()
   const cs = useCyberspace.getState()
   const mode = currentPadMode()
-  if (mode === 'terrain') pressView()
+  if (mode === 'terrain') openFreeView()
   else if (mode === 'view' || mode === 'scan') {
     const f = cs.focus
     if (f && (!samePosition(f.position, cs.position) || f.plane !== cs.headPlane)) cs.viewAt({ ...cs.position }, cs.headPlane, VIEW_FOCUS_LABEL)

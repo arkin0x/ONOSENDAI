@@ -25,6 +25,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
+import { toolsRest } from '../../store/followView'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
@@ -56,6 +57,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
+  if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.

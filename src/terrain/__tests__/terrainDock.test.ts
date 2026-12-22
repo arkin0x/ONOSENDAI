@@ -70,7 +70,8 @@ describe('the bottom row and the hotbar share one slot rhythm', () => {
   it('the bag left the hotbar for the row; VIEW replaces the pad\'s mode block in MAIN', () => {
     expect(VIEW).not.toContain('terrain-slot--bag')
     expect(DOCK).toContain('setSheet(true)')
-    expect(DOCK).toContain('pressView()')
+    expect(DOCK).toContain('pressViewInGo()')
+    expect(DOCK).not.toContain('pressView()')
     expect(rule('.app:has(.terrainview) .touchops')).toContain('display: none;')
   })
 })

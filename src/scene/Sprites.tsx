@@ -47,6 +47,7 @@ import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
 import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
+import { toolsRest } from '../store/followView'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
@@ -162,9 +163,12 @@ const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()
  * Whether a mouse's press now is something else's before any sprite's (sprites/spritePress.ts): a card's, worked by the
  * drawn cursor; a placement's, its cards up over MAIN; and with the mouse captured in MAIN, the block at the cross it
  * mines, a prize toy there, or LAUNCH (TerrainView.tsx terrainPointer, which has had the press by now, swallows it).
+ * Behind you in VIEW, and until the camera is back in your eye, a captured mouse has no cross to point with
+ * (store/followView.ts toolsRest): its press is no sprite's.
  */
 export function spritePressBusy(captured: boolean): boolean {
   if (virtualCursorOn() || mainPlacing()) return true
+  if (captured && toolsRest()) return true
   if (!captured || !tapMain()) return false
   const s = terrainSession, hit = terrainCursor.hit
   return terrainInput.swallowTap || (!!s && !!hit && cellInReach(s, hit.cell)) || crossToy() !== null

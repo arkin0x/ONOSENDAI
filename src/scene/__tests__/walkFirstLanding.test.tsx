@@ -94,6 +94,17 @@ describe('the first moves of a new chain landing', () => {
     }
   })
 
+  it('and so does it with the anchor landing right after the chain, no frame drawn between, as in play', async () => {
+    await walked(100)
+    const before = eye()
+    await act(async () => { useCyberspace.setState({ genesisId: 'mine' }) })
+    await act(async () => { useCyberspace.setState({ anchor: at(100), position: at(100) }) })
+    let off = 0
+    for (let i = 0; i < 5; i++) { await root!.frame(); off = Math.max(off, eye().distanceTo(before)) }
+    // Without the carry: the hundred gibsons walked.
+    expect(off).toBeLessThan(3)
+  })
+
   it('and so does it with the anchor landing a frame after the chain', async () => {
     await walked(100)
     const before = eye()

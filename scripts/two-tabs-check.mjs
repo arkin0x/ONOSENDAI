@@ -1,0 +1,453 @@
+/**
+ * two-tabs-check.mjs: one identity in two tabs of one real browser, and what
+ * the relay has afterwards against what both tabs show.
+ *
+ * A throwaway key, one browser profile (the tabs share its storage and its
+ * database), and a relay in this script: every WebSocket is answered here and
+ * every other host is refused, so nothing can reach a real relay.
+ *
+ * | ONLY | What the tabs do |
+ * |---|---|
+ * | turn | hop in turn |
+ * | same | hop at the same moment |
+ * | walk | WALK in turn, then in both at once, then WALK in one and a hop in the other |
+ * | close | one is closed in the middle of a send: the move arrived, then the move was lost |
+ * | reload | one reloads while the other sends |
+ * | off | the relay goes away and comes back, with moves made LOCAL in both meanwhile |
+ * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
+ * | fullsame | storage full, both move at the same moment |
+ * | build | both build on one plot, in turn and at once |
+ * | held | pictures of the CHAIN HELD line, 390x844 and 1440x900 |
+ *
+ * After each: both tabs and a tab opened afresh show the relay's chain; no two
+ * moves from one place are on the relay; every move a tab signed is on the
+ * relay, or kept as set aside; no relay is sent a move again after its OK.
+ *
+ *   node scripts/two-tabs-check.mjs http://localhost:5400/ shots      (ONLY=turn,same ROUNDS=3)
+ */
+import { chromium } from 'playwright'
+import { generateSecretKey, getPublicKey, nip19, matchFilter } from 'nostr-tools'
+import fs from 'node:fs'
+
+const url = process.argv[2] ?? 'http://localhost:5400/'
+const out = process.argv[3] ?? 'shots'
+const ONLY = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null
+const ROUNDS = Number(process.env.ROUNDS ?? 3)
+fs.mkdirSync(out, { recursive: true })
+const LOCAL = /^(https?|wss?):\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const short = (id) => (id ?? 'none').slice(0, 6)
+const prevOf = (e) => e.tags.find((t) => t[0] === 'e' && t[3] === 'previous')?.[1]
+const T0 = Date.now()
+const log = (...x) => console.log(`${((Date.now() - T0) / 1000).toFixed(1)}s`, ...x)
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const results = []
+const ok = (name, pass, detail = '') => { results.push({ name, pass }); log(`${pass ? 'PASS' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`) }
+
+/** A profile with its own key and its own relay. */
+async function world(label, view = { width: 1000, height: 700 }, phone = false) {
+  const sk = generateSecretKey(); const pk = getPublicKey(sk); const nsec = nip19.nsecEncode(sk)
+  const w = { label, pk, sk, store: [], subs: new Set(), sockets: new Set(), sends: [], signed: new Map(), says: [], tabs: [], down: false, onMove: null, errors: [], mute: false }
+  w.ctx = await browser.newContext({ viewport: view, ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}) })
+  w.ctx.setDefaultTimeout(120_000); w.ctx.setDefaultNavigationTimeout(120_000)
+  await w.ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
+  // Every move a tab's chain ever held, and every word it showed.
+  await w.ctx.exposeBinding('__signed', (src, ev) => { if (!w.signed.has(ev.id)) w.signed.set(ev.id, { ...ev, by: w.tabs.find((t) => t.page === src.page)?.name }) })
+  await w.ctx.exposeBinding('__said', (src, text) => { const t = w.tabs.find((x) => x.page === src.page)?.name ?? '?'; w.says.push(`${t}: ${text}`); log(`   ${label} tab ${t} says: ${text}`) })
+  await w.ctx.addInitScript(([pk, ns]) => {
+    try {
+      if (!localStorage.getItem('onosendai:signer')) {
+        localStorage.setItem('onosendai:live', '1'); localStorage.setItem('onosendai:nsec', ns)
+        localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns }))
+      }
+    } catch { /* no storage */ }
+    const t = setInterval(() => {
+      const st = window.__store
+      if (!st) return
+      clearInterval(t)
+      let had = []
+      const note = (s) => {
+        if (s.events === had) return
+        const known = new Set(had.map((e) => e.id)); had = s.events
+        for (const e of had) if (!known.has(e.id)) window.__signed({ id: e.id, prev: e.tags.find((g) => g[3] === 'previous')?.[1] ?? null })
+      }
+      note(st.getState()); st.subscribe(note)
+      import('/src/store/useToast.ts').then(({ useToast }) => { let last = null; useToast.subscribe((s) => { const x = s.toast; const text = x ? `${x.label}. ${x.meta ?? ''}` : null; if (text && text !== last) window.__said(text); last = text }) })
+      import('/src/store/useTutorial.ts').then(({ useTutorial }) => { if (useTutorial.getState().active) useTutorial.getState().end('skipped') }).catch(() => {})
+    }, 20)
+  }, [pk, nsec])
+
+  w.answer = (filters) => {
+    const hit = w.store.filter((e) => filters.some((f) => matchFilter(f, e)))
+    hit.sort((a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : 1))
+    return hit.slice(0, Math.min(500, ...filters.map((f) => f.limit ?? Infinity)))
+  }
+  w.keep = (ev) => {
+    if (w.store.some((e) => e.id === ev.id)) return
+    if (ev.kind >= 30000 && ev.kind < 40000) {
+      const d = (e) => e.tags.find((t) => t[0] === 'd')?.[1] ?? ''
+      const i = w.store.findIndex((e) => e.kind === ev.kind && e.pubkey === ev.pubkey && d(e) === d(ev))
+      if (i >= 0) { if (w.store[i].created_at > ev.created_at) return; w.store.splice(i, 1) }
+    }
+    w.store.push(ev)
+    for (const s of w.subs) if (s.filters.some((f) => matchFilter(f, ev))) { try { s.ws.send(JSON.stringify(['EVENT', s.id, ev])) } catch { /* gone */ } }
+  }
+  w.relayOff = async () => { w.down = true; for (const ws of [...w.sockets]) await ws.close({ code: 1001, reason: 'going away' }).catch(() => {}); w.sockets.clear(); w.subs.clear(); log(`${label} relay off`) }
+  w.relayOn = () => { w.down = false; log(`${label} relay on`) }
+
+  w.open = async (name) => {
+    const tab = { name, page: await w.ctx.newPage(), closed: false }
+    w.tabs = w.tabs.filter((t) => t.name !== name).concat(tab)
+    tab.page.on('pageerror', (e) => w.errors.push(`${name}: ${e.message}`))
+    await tab.page.routeWebSocket(/.*/, (ws) => {
+      if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
+      if (w.down) { ws.close({ code: 1001, reason: 'off' }).catch(() => {}); return }
+      w.sockets.add(ws)
+      const mine = new Map(); const at = ws.url().replace(/\/$/, '')
+      ws.onClose(() => { w.sockets.delete(ws); for (const s of mine.values()) w.subs.delete(s) })
+      ws.onMessage((raw) => {
+        if (w.down) return
+        let m; try { m = JSON.parse(String(raw)) } catch { return }
+        const say = (x) => { try { ws.send(JSON.stringify(x)) } catch { /* closed */ } }
+        if (m[0] === 'REQ') {
+          if (w.mute) return
+          const [, id, ...filters] = m
+          for (const ev of w.answer(filters)) say(['EVENT', id, ev])
+          say(['EOSE', id])
+          const old = mine.get(id); if (old) w.subs.delete(old)
+          const s = { ws, id, filters }; mine.set(id, s); w.subs.add(s)
+        } else if (m[0] === 'CLOSE') { const s = mine.get(m[1]); if (s) { w.subs.delete(s); mine.delete(m[1]) } }
+        else if (m[0] === 'EVENT') {
+          const ev = m[1]
+          const send = { id: ev.id, kind: ev.kind, tab: name, at, t: Date.now(), ok: null }
+          w.sends.push(send)
+          // What a case does with a move on its way: 'lost' (never arrives), 'silent' (arrives, no OK), or the usual.
+          const fate = ev.kind === 3333 && w.onMove ? w.onMove(ev, tab, at) : 'ok'
+          if (ev.kind === 3333) log(`   ${label} ${name} sends ${short(ev.id)} from ${short(prevOf(ev))} to ${at.slice(6, 22)}${fate === 'ok' ? '' : ` (${fate})`}`)
+          if (fate === 'lost') return
+          w.keep(ev)
+          if (fate === 'silent') return
+          send.ok = Date.now(); say(['OK', ev.id, true, ''])
+        } else if (m[0] === 'AUTH') say(['OK', m[1].id, true, ''])
+        else if (m[0] === 'COUNT') say(['COUNT', m[1], { count: w.store.filter((e) => m.slice(2).some((f) => matchFilter(f, e))).length }])
+      })
+    })
+    if (!LOCAL.test(url)) throw new Error('only a server on this machine'); await tab.page.goto(url, { waitUntil: 'domcontentloaded' })
+    await ready(tab)
+    return tab
+  }
+  w.close = async (tab) => { tab.closed = true; await tab.page.close(); w.tabs = w.tabs.filter((t) => t !== tab) }
+  return w
+}
+const ready = (tab) => tab.page.waitForFunction(() => !!window.__store, null, { timeout: 120_000 })
+
+const state = (tab) => tab.page.evaluate(async () => {
+  const s = window.__store.getState()
+  const rows = await import('/src/lib/chainStore.ts')
+  return {
+    head: s.prevEventId, ids: s.events.map((e) => e.id), msg: s.proof.message, status: s.proof.status, conflict: s.chainConflict?.kind ?? null, fork: s.actions()[0]?.fork !== undefined, live: s.live,
+    unsent: s.events.filter((e) => s.published[e.id] !== 'ok').length, asking: rows.askingRelays?.(s.identity.pubkey) ?? false, back: rows.takingBack(s.identity.pubkey), holds: rows.chainHeld(s.identity.pubkey), sync: s.chainSync?.status ?? null, walking: s.walking,
+  }
+})
+const until = async (tab, pred, ms) => { const end = Date.now() + ms; for (;;) { const s = await state(tab); if (pred(s)) return s; if (Date.now() > end) return null; await sleep(200) } }
+/** A hop pressed; the app starts in WALK, which is left first. */
+const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(async ([axis, dir]) => { if (window.__store.getState().walking) (await import('/src/store/useWalk.ts')).useWalk.getState().exit(); const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
+/** A press, and what came of it: a move signed, or the words it was refused with. */
+async function hop(tab, axis = 'x', dir = 1, ms = 60_000) {
+  const had = new Set((await state(tab)).ids)
+  await press(tab, axis, dir)
+  const s = await until(tab, (s) => s.status !== 'computing' && s.status !== 'signing' && (s.ids.some((id) => !had.has(id)) || ['infeasible', 'error', 'failed'].includes(s.status)), ms)
+  if (!s) { log(`   tab ${tab.name}: nothing came of the press in ${ms} ms: ${JSON.stringify({ ...(await state(tab)), ids: undefined })}`); return null }
+  const id = s.ids.find((id) => !had.has(id)) ?? null
+  if (!id) log(`   tab ${tab.name} refused: ${s.msg}`)
+  return id
+}
+const chain = (w) => w.store.filter((e) => e.kind === 3333 && e.pubkey === w.pk)
+const tips = (w) => { const c = chain(w); const named = new Set(c.map(prevOf)); return c.filter((e) => !named.has(e.id)).map((e) => e.id) }
+/** Both tabs on the relay's one head with nothing unsent. */
+const inStep = async (w, ms = 45_000) => {
+  const end = Date.now() + ms
+  for (;;) {
+    const t = tips(w); const ss = await Promise.all(w.tabs.map(state))
+    if (t.length === 1 && ss.every((s) => s.head === t[0] && s.unsent === 0)) return true
+    if (Date.now() > end) return false
+    await sleep(400)
+  }
+}
+
+/** What the relay has against what the tabs show, and a tab opened afresh. */
+async function compare(w, name) {
+  const step = await inStep(w)
+  const c = chain(w)
+  const froms = new Map(); const forks = []
+  for (const e of c) { const p = prevOf(e); if (!p) continue; if (froms.has(p)) forks.push(`from ${short(p)}: ${[froms.get(p), e.id].map((id) => `${short(id)} (${w.sends.filter((x) => x.id === id).slice(0, 3).map((x) => `${x.tab} ${x.t - T0} ms`).join(', ')})`).join(' and ')}`); froms.set(p, e.id) }
+  ok(`${name}: no fork on the relay`, forks.length === 0, forks.join(', ') || `${c.length} moves in one line`)
+  const ss = await Promise.all(w.tabs.map(state))
+  ok(`${name}: both tabs show the relay's chain`, step && ss.every((s) => s.ids.length === c.length && s.ids.every((id) => c.some((e) => e.id === id)) && !s.fork && !s.conflict && !s.asking && !s.back && !s.holds), ss.map((s, i) => `${w.tabs[i].name} ${s.ids.length} moves, head ${short(s.head)}, unsent ${s.unsent}${s.fork ? ', FORK' : ''}${s.conflict ? `, asks ${s.conflict}` : ''}${s.asking ? ', asking' : ''}${s.back ? ', taking back' : ''}${s.holds ? ', held' : ''}`).join('; ') + `; relay ${c.length}, head ${tips(w).map(short)}`)
+  const fresh = await w.open('fresh')
+  const f = await until(fresh, (s) => s.head === tips(w)[0] && s.unsent === 0, 45_000) ?? await state(fresh)
+  ok(`${name}: a tab opened afresh shows it too`, f.ids.length === c.length && f.head === tips(w)[0] && !f.fork, `${f.ids.length} moves, head ${short(f.head)}`)
+  const aside = new Set(await fresh.page.evaluate(async () => (await (await import('/src/lib/chainStore.ts')).rowsSetAside(window.__store.getState().identity.pubkey)).flatMap((b) => b.events.map((e) => e.id))))
+  await w.close(fresh)
+  const gone = [...w.signed.values()].filter((e) => !c.some((x) => x.id === e.id) && !aside.has(e.id))
+  const put = [...w.signed.keys()].filter((id) => !c.some((x) => x.id === id) && aside.has(id))
+  ok(`${name}: no move is lost`, gone.length === 0, gone.length ? gone.map((e) => `${short(e.id)} of tab ${e.by} from ${short(e.prev)}`).join(', ') : `${w.signed.size} signed, ${put.length} set aside`)
+  // The same move to the same relay after that relay had said OK.
+  const okAt = new Map(); const twice = []; let both = 0; const firstTab = new Map()
+  for (const s of w.sends.filter((x) => x.kind === 3333)) {
+    const k = `${s.id} ${s.at}`
+    if (okAt.has(k) && s.t > okAt.get(k).t + 50) twice.push(`${short(s.id)} to ${s.at.replace('wss://', '')} by ${okAt.get(k).tab}, again by ${s.tab} ${s.t - okAt.get(k).t} ms after its OK`)
+    else if (firstTab.has(k) && firstTab.get(k) !== s.tab) both++
+    if (!firstTab.has(k)) firstTab.set(k, s.tab)
+    if (s.ok && !okAt.has(k)) okAt.set(k, { t: s.ok, tab: s.tab })
+  }
+  ok(`${name}: no move is sent again after its OK`, twice.length === 0, `${twice.slice(0, 6).join('; ')}${twice.length ? ` (${twice.length})` : ''}${both ? ` ${both} sent by both tabs before an OK` : ''}`)
+  if (w.errors.length) log(`   page errors: ${w.errors.splice(0).slice(0, 5).join(' | ')}`)
+}
+
+/** Two tabs, a few moves in. */
+async function pair(label) {
+  const w = await world(label)
+  const a = await w.open('A')
+  await sleep(4000)
+  for (let i = 0; i < 2; i++) if (!(await hop(a, 'x', 1, 120_000))) log(`   ${label}: move ${i} did not land`)
+  const b = await w.open('B')
+  log(`${label}: ready ${await inStep(w)}, ${chain(w).length} moves`)
+  return { w, a, b }
+}
+
+const cases = {
+  async turn() {
+    const { w, a, b } = await pair('turn')
+    for (let i = 0; i < ROUNDS; i++) for (const t of [a, b]) { await t.page.bringToFront(); const id = await hop(t, i % 2 ? 'y' : 'x'); log(`   turn ${i} tab ${t.name}: ${short(id)}`) }
+    await compare(w, 'in turn')
+    // Not waiting for the other tab to have heard.
+    for (let i = 0; i < ROUNDS; i++) { const x = await hop(a, 'z'); const y = await hop(b, 'z'); log(`   quick ${i}: A ${short(x)}, B ${short(y)}`) }
+    await compare(w, 'in turn, at once after each other')
+  },
+  async same() {
+    const { w, a, b } = await pair('same')
+    for (let i = 0; i < ROUNDS * 2; i++) {
+      const [x, y] = await Promise.all([hop(a, 'x', i % 2 ? -1 : 1), hop(b, 'y', i % 2 ? -1 : 1)])
+      log(`   round ${i}: A ${short(x)}, B ${short(y)}`)
+      if (i % 2 === 0) await sleep(1500)
+    }
+    await compare(w, 'at the same moment')
+  },
+  async walk() {
+    const { w, a, b } = await pair('walk')
+    const enter = (t) => t.page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter(); return window.__store.getState().walking })
+    const leave = (t) => t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().exit({ land: true }))
+    const steps = async (t, names) => { for (const n of names) { await t.page.evaluate(async (n) => (await import('/src/store/useWalk.ts')).useWalk.getState().press(n), n); await sleep(250) } await t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().settle()) }
+    const n0 = chain(w).length
+    log('   A walks', await enter(a)); await steps(a, ['forward', 'forward', 'left']); await sleep(8000); await leave(a); await inStep(w)
+    log('   B walks', await enter(b)); await steps(b, ['forward', 'right', 'forward']); await sleep(8000); await leave(b)
+    await compare(w, 'WALK in turn')
+    ok('WALK in turn: both walks made moves', chain(w).length >= n0 + 2, `${chain(w).length - n0} moves`)
+    await Promise.all([enter(a), enter(b)])
+    await Promise.all([steps(a, ['forward', 'left', 'forward', 'left']), steps(b, ['back', 'right', 'back', 'right'])])
+    await sleep(12_000); await Promise.all([leave(a), leave(b)])
+    await compare(w, 'WALK in both at once')
+    await enter(a)
+    await Promise.all([steps(a, ['forward', 'forward', 'left', 'left']), hop(b, 'y')])
+    await sleep(8000); await leave(a)
+    await compare(w, 'WALK in one, a hop in the other')
+  },
+  async close() {
+    for (const fate of ['silent', 'lost']) {
+      const { w, a, b } = await pair(`close-${fate}`)
+      let hit = null
+      w.onMove = (ev, tab) => { if (tab !== b) return 'ok'; if (!hit) { hit = ev.id; void w.close(b) } return fate }
+      const from = tips(w)[0]
+      await press(b, 'y')
+      for (let i = 0; i < 300 && !hit; i++) await sleep(100)
+      await sleep(500); w.onMove = null
+      log(`   B closed in the middle of sending ${short(hit)} from ${short(from)}, ${fate === 'lost' ? 'which never arrived' : 'which arrived'}`)
+      ok(`closed mid-send (${fate}): it was`, !!hit && b.closed)
+      const id = await hop(a, 'x'); log(`   A moves: ${short(id)}, ${(await state(a)).msg ?? ''}`)
+      const b2 = await w.open('B'); await sleep(3000)
+      const id2 = await hop(b2, 'x'); log(`   B, opened again, moves: ${short(id2)}`)
+      await compare(w, `closed mid-send, the move ${fate === 'lost' ? 'never arrived' : 'arrived with no answer'}`)
+    }
+  },
+  async reload() {
+    const { w, a, b } = await pair('reload')
+    for (let i = 0; i < ROUNDS; i++) {
+      const [mover, other] = i % 2 ? [b, a] : [a, b]
+      const moving = hop(mover, i % 2 ? 'y' : 'x')
+      await sleep(i * 400)
+      await other.page.reload({ waitUntil: 'domcontentloaded' })
+      const x = await moving
+      // And its own reload with a move just pressed.
+      await ready(other); const y = await hop(other, 'z')
+      log(`   round ${i}: ${mover.name} ${short(x)} while ${other.name} reloads, then ${other.name} ${short(y)}`)
+      await press(mover, 'x'); await sleep(300 + i * 500); await mover.page.reload({ waitUntil: 'domcontentloaded' }); await ready(mover)
+    }
+    await sleep(5000)
+    await compare(w, 'a reload while the other sends')
+  },
+  async off() {
+    const { w, a, b } = await pair('off')
+    await w.relayOff()
+    await sleep(1500)
+    const n = w.signed.size
+    const [x, y] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
+    log(`   LIVE with the relay away: A ${short(x)} (${(await state(a)).msg ?? ''}), B ${short(y)} (${(await state(b)).msg ?? ''}), ${w.signed.size - n} signed`)
+    for (const t of [a, b]) await t.page.evaluate(() => window.__store.getState().setLive(false))
+    for (const t of [a, b, a, b]) { const id = await hop(t, 'z', 1, 40_000); log(`   LOCAL, tab ${t.name}: ${short(id)}, ${(await state(t)).msg ?? ''}`) }
+    const [p, q] = await Promise.all([hop(a, 'x', 1, 40_000), hop(b, 'y', 1, 40_000)])
+    log(`   LOCAL, both at once: A ${short(p)}, B ${short(q)}`)
+    w.relayOn()
+    for (const t of [a, b]) await t.page.evaluate(() => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
+    await sleep(15_000)
+    const [r, s] = [await hop(a, 'x'), await hop(b, 'x')]
+    log(`   back, LIVE: A ${short(r)}, B ${short(s)}`)
+    await compare(w, 'the relay away and back')
+  },
+  async full() {
+    const { w, a, b } = await pair('full')
+    const cdp = await w.ctx.newCDPSession(a.page)
+    const origin = new URL(url).origin
+    const room = async (bytes) => { await cdp.send('Storage.overrideQuotaForOrigin', bytes === null ? { origin } : { origin, quotaSize: bytes }); log(`   quota ${bytes ?? 'as usual'}: ${JSON.stringify(await a.page.evaluate(() => navigator.storage.estimate().then((e) => ({ usage: e.usage, quota: e.quota }))))}`) }
+    const spare = () => a.page.evaluate(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter((k) => k.startsWith('onosendai:chain-unsaved:')).map((k) => k.split(':').slice(3).join(':').slice(0, 14)))
+    await room(1)
+    const x = await hop(a, 'x'); const y = await hop(b, 'x'); log(`   full, in turn: A ${short(x)}, B ${short(y)}, spare key ${JSON.stringify(await spare())}`)
+    const [p, q] = await Promise.all([hop(a, 'y'), hop(b, 'z')]); log(`   full, at once: A ${short(p)}, B ${short(q)}, spare key ${JSON.stringify(await spare())}`)
+    ok('full: the browser really refused the saves', (await spare()).length > 0 || w.says.some((s) => /STORAGE FULL/.test(s)), w.says.filter((s) => /STORAGE|SAVED/.test(s)).slice(0, 2).join(' | '))
+    // LOCAL moves nothing but this device has, then the tab that made them is closed.
+    for (const t of [a, b]) await t.page.evaluate(() => window.__store.getState().setLive(false))
+    const l1 = await hop(b, 'x', 1, 40_000); const l2 = await hop(b, 'x', 1, 40_000); log(`   full, LOCAL in B: ${short(l1)} ${short(l2)}, then B is closed`)
+    await w.close(b)
+    await room(null)
+    const l3 = await hop(a, 'y', 1, 40_000); log(`   room again, A moves: ${short(l3)}, ${(await state(a)).msg ?? ''}`)
+    const b2 = await w.open('B'); await sleep(3000)
+    for (const t of [a, b2]) await t.page.evaluate(() => { const s = window.__store.getState(); s.setLive(true); s.publishNow() })
+    await sleep(8000)
+    log(`   B opened again: ${short(await hop(b2, 'z'))}, then A: ${short(await hop(a, 'z'))}`)
+    await compare(w, 'storage full and room again')
+  },
+  async fullsame() {
+    for (let i = 0; i < ROUNDS; i++) {
+      const { w, a, b } = await pair(`fullsame-${i}`)
+      const cdp = await w.ctx.newCDPSession(a.page)
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin, quotaSize: 1 })
+      for (let k = 0; k < 3; k++) { const [x, y] = await Promise.all([hop(a, 'x'), hop(b, 'y')]); log(`   ${i}.${k}: A ${short(x)}, B ${short(y)}`); await sleep(2000) }
+      await cdp.send('Storage.overrideQuotaForOrigin', { origin: new URL(url).origin })
+      await compare(w, `storage full, at the same moment, ${i}`)
+      await w.ctx.close()
+    }
+  },
+  async build() {
+    const { w, a, b } = await pair('build')
+    const plot = (t) => t.page.evaluate(async () => {
+      await (await import('/src/store/padMode.ts')).enterTerrainMode()
+      const m = await import('/src/store/useTerrain.ts')
+      for (let i = 0; i < 100 && !m.terrainSession; i++) await new Promise((r) => setTimeout(r, 200))
+      const s = m.terrainSession; const at = m.offsetOf(s, m.headNow())
+      const slot = s.world.slotAtCs(at[0], at[1], at[2])
+      return { key: slot?.key ?? null, at }
+    })
+    const pa = await plot(a); const pb = await plot(b)
+    await sleep(8000)
+    log('   the plot', JSON.stringify({ pa, pb }))
+    const claim = await a.page.evaluate(async (key) => { const t = (await import('/src/store/useTerrain.ts')); await t.useTerrain.getState().develop(key); return { msg: t.useTerrain.getState().message, rev: t.terrainSession.revisions.get(key) ?? null } }, pa.key)
+    log('   A develops it', JSON.stringify(claim))
+    await sleep(8000)
+    if (!claim.rev) { const c2 = await a.page.evaluate(async (key) => { const t = (await import('/src/store/useTerrain.ts')); await t.useTerrain.getState().survey(key); return { msg: t.useTerrain.getState().message, rev: t.terrainSession.revisions.get(key) ?? null } }, pa.key); log('   A surveys it instead', JSON.stringify(c2)); await sleep(5000) }
+    const place = (t, cells) => t.page.evaluate(async (cells) => {
+      const m = await import('/src/store/useTerrain.ts'); const st = () => m.useTerrain.getState(); const s = m.terrainSession
+      st().carry(3, cells.length); if (!st().inventory.hotbar.includes(3)) st().assignSlot(3, 8); st().selectSlot(st().inventory.hotbar.indexOf(3))
+      const o = s.world.origin; const h = m.headNow(); const at = m.offsetOf(s, h); const done = []
+      for (const [x, y, z] of cells) if (st().place(null, { cell: [at[0] + x, at[1] + y, at[2] + z], eye: null })) done.push(`${o.x + BigInt(at[0] + x)},${o.y + BigInt(at[1] + y)},${o.z + BigInt(at[2] + z)}`)
+      return { done, msg: st().message }
+    }, cells)
+    const has = (t, cells) => t.page.evaluate(async (cells) => { const m = await import('/src/store/useTerrain.ts'); const s = m.terrainSession; const o = s.world.origin; return cells.filter((c) => { const [x, y, z] = c.split(',').map(BigInt); return s.world.blockCs(Number(x - o.x), Number(y - o.y), Number(z - o.z)) !== 3 }) }, cells)
+    const all = []
+    const put = async (t, cells) => { const r = await place(t, cells); log(`   ${t.name} placed ${r.done.length} of ${cells.length}: ${r.msg ?? ''}`); all.push(...r.done); return r.done.length }
+    // Cells towards the middle of the chunk, off the walker's own.
+    const side = (n, c = 32) => (((n % c) + c) % c < c / 2 ? 1 : -1)
+    const [sx, sy, sz] = pa.at.map((n) => side(n))
+    const row = (y, z, from, n) => Array.from({ length: n }, (_, i) => [sx * (from + i), sy * y, sz * z])
+    let n = await put(a, row(1, 3, 0, 4)); await sleep(6000)
+    n += await put(b, row(2, 3, 0, 4)); await sleep(6000)
+    n += (await Promise.all([put(a, row(3, 4, 0, 4)), put(b, row(4, 4, 0, 4))])).reduce((x, y) => x + y, 0)
+    ok('build: both tabs placed blocks', n >= 12, `${n} placed`)
+    // A move in one while the other builds: the chain and the blocks do not mix.
+    await Promise.all([put(b, row(5, 5, 0, 3)), hop(a, 'x')])
+    // Shared after a pause; then each tab shows the other's.
+    let missA = [], missB = []
+    for (let i = 0; i < 30; i++) { [missA, missB] = await Promise.all([has(a, all), has(b, all)]); if (!missA.length && !missB.length && i > 8) break; await sleep(3000) }
+    ok('build: both tabs show every block of both', missA.length === 0 && missB.length === 0, `${all.length} blocks, A lacks ${missA.length}, B lacks ${missB.length}`)
+    const layers = w.store.filter((e) => e.kind === 33339)
+    ok('build: the relay has the plot', layers.length > 0, `${layers.length} layer events, ${w.sends.filter((s) => s.kind === 33339).length} sends`)
+    // A device with nothing but the relay.
+    const ctx0 = w.ctx
+    const fresh = await w.open('C'); await plot(fresh); await sleep(15_000)
+    const missC = await has(fresh, all); ok('build: a tab opened afresh shows every block', missC.length === 0, `lacks ${missC.length}`)
+    void ctx0
+    await a.page.screenshot({ path: `${out}/build-a.png` }); await b.page.screenshot({ path: `${out}/build-b.png` })
+    await w.close(fresh)
+    await compare(w, 'building in both')
+  },
+  async held() {
+    for (const [size, view, phone] of [['phone', { width: 390, height: 844 }, true], ['desktop', { width: 1440, height: 900 }, false]]) {
+      const w = await world(`held-${size}`, view, phone)
+      const a = await w.open('A'); await sleep(4000)
+      for (let i = 0; i < 2; i++) await hop(a, 'x', 1, 120_000)
+      await inStep(w)
+      // Two tabs that are gone each handed a relay a move from this head and heard nothing: what they leave behind.
+      const two = await a.page.evaluate(async () => {
+        const ev = await import('/src/lib/events.ts'); const ph = await import('/src/store/fixtures/provedHop.ts')
+        const s = window.__store.getState(); const head = s.events[s.events.length - 1]; const at = ev.parseAction(head)
+        const out = []
+        for (const axis of ['x', 'y']) {
+          const to = { ...at.position, [axis]: at.position[axis] % 2n === 0n ? at.position[axis] + 1n : at.position[axis] - 1n }
+          const p = ph.provedHop({ position: at.position, pendingTarget: to, plane: at.plane, prevEventId: head.id })
+          out.push(await s.signEvent(ev.hopTemplate({ createdAt: Math.floor(Date.now() / 1000) + out.length, genesisId: s.events[0].id, previousId: head.id, prevCoordHex: head.tags.find((t) => t[0] === 'C')[1], to, plane: at.plane, proofHash: p.proofHash, mn: p.hop.mnHex, mp: p.hop.mpHex })))
+        }
+        return out
+      })
+      await w.close(a)
+      const helper = await w.ctx.newPage(); await helper.route('**/blank-page', (x) => x.fulfill({ contentType: 'text/html', body: '<p>blank' })); await helper.goto(new URL('/blank-page', url).href)
+      await helper.evaluate(([pk, two]) => { two.forEach((e, i) => localStorage.setItem(`onosendai:chain-unsaved:${pk}:gone${i}.1`, JSON.stringify({ sent: 1, moves: [e] }))) }, [w.pk, two])
+      await helper.close()
+      w.mute = true
+      const b = await w.open('B')
+      const s = await until(b, (s) => s.asking, 30_000)
+      await sleep(5000)
+      const line = await b.page.evaluate(async () => { const t = (await import('/src/store/useToast.ts')).useToast.getState().toast; return t ? `${t.label}. ${t.meta}` : null })
+      ok(`${size}: the CHAIN HELD line shows`, !!s && /^CHAIN HELD/.test(line ?? ''), line ?? 'no line')
+      await b.page.screenshot({ path: `${out}/chain-held-${size}.png` })
+      const before = w.signed.size; const id = await hop(b, 'z', 1, 15_000)
+      ok(`${size}: a move is not signed meanwhile`, id === null && w.signed.size === before && !chain(w).some((e) => two.some((x) => x.id === e.id)), (await state(b)).msg ?? '')
+      await b.page.screenshot({ path: `${out}/chain-held-${size}-after-a-press.png` })
+      // The relay answers: it has the second one only.
+      w.store.push(two[1]); w.mute = false
+      await w.relayOff(); w.relayOn()
+      const done = await until(b, (s) => !s.asking && s.head === two[1].id, 60_000)
+      await sleep(1500)
+      ok(`${size}: once a relay answers, the move it has goes on, and no fork is spoken of`, !!done && !done.fork, JSON.stringify({ ...(done ?? await state(b)), ids: undefined }))
+      await b.page.screenshot({ path: `${out}/chain-held-${size}-answered.png` })
+      await compare(w, `${size}, answered`)
+      await w.ctx.close()
+    }
+  },
+}
+
+// The dev server finds what the app needs on its first load, and reloads the page for it: that is over before a case starts.
+{
+  const w = await world('warm'); const t = await w.open('W'); await sleep(8000); await ready(t)
+  for (const m of ['store/useWalk.ts', 'store/padMode.ts', 'store/useTerrain.ts', 'store/fixtures/provedHop.ts', 'lib/chainStore.ts', 'lib/events.ts']) await t.page.evaluate((m) => import(`/src/${m}`).then(() => {}), m).catch(async () => { await sleep(3000); await ready(t) })
+  await sleep(3000); await w.ctx.close()
+}
+for (const [name, run] of Object.entries(cases)) {
+  if (ONLY && !ONLY.has(name)) continue
+  log(`== ${name}`)
+  try { await run() } catch (e) { ok(`${name}: ran to its end`, false, String(e.stack ?? e).slice(0, 600)) }
+  for (const c of browser.contexts()) await c.close().catch(() => {})
+}
+await browser.close()
+const failed = results.filter((r) => !r.pass)
+console.log(failed.length ? `${failed.length} of ${results.length} FAILED:\n${failed.map((f) => `  ${f.name}`).join('\n')}` : `ALL ${results.length} PASS`)
+process.exit(failed.length ? 1 : 0)

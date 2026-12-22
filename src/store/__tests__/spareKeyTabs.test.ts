@@ -1139,7 +1139,6 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
   }, 30_000)
 
   it('the move that waited is saved first: the one that went out goes on, in its tab and in the rows', async () => {
-    const warned: string[] = []; const cw = console.warn; console.warn = (...m: unknown[]) => { warned.push(String(m[0]).slice(0, 140)); cw(...m) }; putBack.push(() => { console.warn = cw })
     const { a, b, x, y, room } = await oneSent()
     relays.answer = [eventOf(a, x)]
     room()
@@ -1147,11 +1146,10 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     b.store.useCyberspace.setState({ live: false })
     await save(b)
     expect(await rowIds()).toContain(y)
+    // A reads its own notes, whatever B could not.
+    hooks.late = null
     await save(a)
-    await tick(1500)
-    const nm = (i: string): string => i === x ? 'x' : i === y ? 'y' : i.slice(0, 4)
-    const w = a.rows.whatWentOut(me.pk)
-    throw new Error(JSON.stringify({ rows: (await rowIds()).map(nm), hand: a.S().events.map((e) => nm(e.id)), held: a.rows.chainHeld(me.pk), asking: a.rows.askingRelays(me.pk), back: a.rows.takingBack(me.pk), refused: a.rows.saveRefused(me.pk), msg: a.S().proof.message, toast: a.toast(), y: w(y), x: w(x), pub: a.S().published[x], conflict: a.S().chainConflict?.kind, aside: (await asideIds(a)).map(nm), warn: warned }))
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), x]), SOON)
     expect(a.S().prevEventId).toBe(x)
     expect(a.rows.chainHeld(me.pk)).toBe(false)
     expect(a.toast()?.label).not.toBe(FORKED)

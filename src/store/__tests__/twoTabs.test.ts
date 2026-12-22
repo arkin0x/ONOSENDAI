@@ -35,7 +35,7 @@ const h = vi.hoisted(() => {
     && Object.entries(f).every(([k, v]) => !k.startsWith('#') || !v || e.tags.some((t) => t[0] === k.slice(1) && (v as string[]).includes(t[1])))
   return {
     state, events, sent,
-    /** The relay: does not answer a lookup at all, or gives nothing because it is not there. */
+    /** The relay asked for a blueprint: does not answer at all (`waiting` such questions), or is not there. */
     relay: { hangs: false, away: false, waiting: 0 },
     fire: (name: string): void => { for (const fn of heard.get(name) ?? []) fn() },
     ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
@@ -51,13 +51,14 @@ const h = vi.hoisted(() => {
 vi.mock('../../lib/relay', async (orig) => {
   const real = await orig<typeof import('../../lib/relay')>()
   const url = real.CYBERSPACE_RELAY
+  const lookup = (f: { kinds?: number[] }): boolean => f.kinds?.includes(33343) === true
   return {
     ...real, ...(await import('../../test/offlineRelay')).offlineRelay,
     relaySet: () => [url], readRelaySet: () => [url],
     publish: async (e: never) => { h.take(e); return { ok: true } },
     publishMany: async (_: string[], e: never) => { h.take(e); return { ok: true, accepted: [url] } },
-    query: async (f: never) => (h.relay.hangs ? new Promise(() => { h.relay.waiting++ }) : h.relay.away ? [] : h.ask(f)), queryAny: async (_: string[], f: never) => h.ask(f),
-    queryChecked: async (f: never) => (h.relay.hangs ? new Promise(() => { h.relay.waiting++ }) : h.relay.away ? { events: [], trouble: 'unreachable', whole: false } : { events: h.ask(f), trouble: null, whole: true }),
+    query: async (f: never) => (!lookup(f) ? h.ask(f) : h.relay.hangs ? new Promise(() => { h.relay.waiting++ }) : h.relay.away ? [] : h.ask(f)), queryAny: async (_: string[], f: never) => h.ask(f),
+    queryChecked: async (f: never) => (lookup(f) && h.relay.away ? { events: [], trouble: 'unreachable', whole: false } : { events: h.ask(f), trouble: null, whole: true }),
     queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
   }
 })

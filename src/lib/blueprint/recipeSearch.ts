@@ -16,8 +16,8 @@
  * A gap that leaves a build in pieces makes separate builds of a small recipe (coordinator's ruling on #982). From ten
  * blocks up the pieces are still read as the one build, since losing a pod's arm is one block missing.
  *
- * Several of one recipe built touching each other (findCopies) are a mistake of their own: no one of them is a build
- * with a few blocks stuck to it, so the search above has nothing to say of them.
+ * Several recipes built touching each other, the same or different (findSeveral), are a mistake of their own: no one of
+ * them is a build with a few blocks stuck to it, so the search above has nothing to say of them.
  *
  * What it costs: the placed blocks round the hit are walked once (never the natural ground, and never past the most a
  * recipe could hold), and their kinds counted. A recipe whose kinds are not nearly all there, or that leaves too many
@@ -166,8 +166,8 @@ function layersOf(at: Int32Array): Laid['layers'] {
   return out
 }
 
-/** The most builds of one recipe counted in one piece; more is a player's own wall. */
-export const COPIES_MAX = 8
+/** The most recipes counted in one piece; more is a player's own wall. */
+export const SEVERAL_MAX = 8
 
 /** Recipes ready to search for: made once for a list. */
 export interface RecipeSet {
@@ -199,69 +199,92 @@ function countKinds(placed: ReadonlyArray<number>): { total: number; kinds: Map<
 /** A cell as one number, for sets: offsets from the hit, far inside its span. */
 const pack = (dx: number, dy: number, dz: number): number => ((dx + 512) * 1024 + (dy + 512)) * 1024 + (dz + 512)
 
-/** Several of one recipe, each whole and the right way round, touching each other, and nothing else in the piece. */
-export interface Copies {
-  recipe: number
-  copies: number
+/** Several recipes, or several of one, each whole and the right way round, touching each other, and nothing else in the piece. */
+export interface Several {
+  /** Which recipes, by their place in the list searched, and how many of each. */
+  parts: Array<{ recipe: number; copies: number }>
   ground: boolean
   build: Fit['build']
 }
 
 /**
- * Whether the placed blocks in one piece with `hit` are exactly two or more of one recipe; null when they are anything
- * else, one whole recipe included (four missiles in a square are the Missile Battery). The fewest that make up the piece
- * win: two batteries, not eight missiles. The same answer from every block of the piece.
+ * Whether the placed blocks in one piece with `hit` are exactly two or more whole recipes, the same or different; null
+ * when they are anything else, one whole recipe included (four missiles in a square are the Missile Battery). The fewest
+ * that make up the piece win: two batteries, not eight missiles. The same answer from every block of the piece.
  *
- * Every block is in just one copy, so the lowest one left (by x, then y, then z) is always the lowest of its copy, and
- * there is only one way to try.
+ * Every block is in just one of them, so the lowest one left (by x, then y, then z) is always the lowest of its build:
+ * each recipe has one place to be tried there, and only one that fits whole is gone on with.
  */
-export function findCopies(read: Read, hit: Cell, natural: Natural | undefined, set: RecipeSet): Copies | null {
+export function findSeveral(read: Read, hit: Cell, natural: Natural | undefined, set: RecipeSet): Several | null {
   const nat: Natural = (x, y, z) => !!natural?.(x, y, z)
   if (!read(hit[0], hit[1], hit[2]) || nat(hit[0], hit[1], hit[2])) return null
-  const biggest = Math.max(0, ...set.plans.map((p) => p.n)) * COPIES_MAX
-  const at = new Map<number, number>()
+  const largest = Math.max(0, ...set.plans.map((p) => p.n))
   const key = (x: number, y: number, z: number): number => pack(x - hit[0], y - hit[1], z - hit[2])
   const build: Fit['build'] = [{ at: [hit[0], hit[1], hit[2]], id: read(hit[0], hit[1], hit[2]), natural: false }]
-  at.set(key(hit[0], hit[1], hit[2]), build[0].id)
+  const seen = new Set([key(hit[0], hit[1], hit[2])])
   let ground = false
   for (let i = 0; i < build.length; i++) {
     const [x, y, z] = build[i].at
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       const k = key(x + dx, y + dy, z + dz)
-      if (at.has(k)) continue
+      if (seen.has(k)) continue
       const id = read(x + dx, y + dy, z + dz)
       if (!id) continue
       if (nat(x + dx, y + dy, z + dz)) { ground = true; continue }
-      at.set(k, id)
+      seen.add(k)
       build.push({ at: [x + dx, y + dy, z + dz], id, natural: false })
-      if (build.length > biggest) return null
+      if (build.length > largest * SEVERAL_MAX) return null
     }
   }
-  const kinds = new Map<number, number>()
-  for (const b of build) kinds.set(b.id, (kinds.get(b.id) ?? 0) + 1)
+  // A block no recipe has a place for: a player's own build, told without trying a single one.
+  if (!set.plans.some((p) => p.any)) {
+    const used = new Set(set.plans.flatMap((p) => p.kinds.map((k) => k.id)))
+    if (build.some((b) => !used.has(b.id))) return null
+  }
   const lowFirst = [...build].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1] || a.at[2] - b.at[2])
-  let best: Copies | null = null
-  set.plans.forEach((plan, recipe) => {
-    const copies = build.length / plan.n
-    if (!Number.isInteger(copies) || copies > COPIES_MAX || (best && copies >= best.copies)) return
-    if (plan.kinds.some((k) => (kinds.get(k.id) ?? 0) < k.count * copies)) return
-    const own = plan.laid(0)!.at
+  const place = new Map(lowFirst.map((b, i) => [key(b.at[0], b.at[1], b.at[2]), i]))
+  const taken = new Uint8Array(lowFirst.length)
+  // The biggest first, so the fewest are found early and little else is tried after.
+  const tries = set.plans.map((p, recipe) => ({ recipe, n: p.n, at: p.laid(0)!.at })).sort((a, b) => b.n - a.n)
+  const lows = tries.map(({ at }) => {
     let low = 0
-    for (let j = 4; j < own.length; j += 4) if ((own[j] - own[low] || own[j + 1] - own[low + 1] || own[j + 2] - own[low + 2]) < 0) low = j
-    const used = new Set<number>()
-    for (const { at: [x, y, z] } of lowFirst) {
-      if (used.has(key(x, y, z))) continue
-      for (let j = 0; j < own.length; j += 4) {
-        const k = key(x + own[j] - own[low], y + own[j + 1] - own[low + 1], z + own[j + 2] - own[low + 2])
-        const id = at.get(k)
-        if (id === undefined || used.has(k) || !fitsGuide(own[j + 3], id)) return
-        used.add(k)
-      }
-    }
-    best = { recipe, copies, ground, build }
+    for (let j = 4; j < at.length; j += 4) if ((at[j] - at[low] || at[j + 1] - at[low + 1] || at[j + 2] - at[low + 2]) < 0) low = j
+    return low
   })
-  const found = best as Copies | null
-  return found && found.copies > 1 ? found : null
+  /** The blocks recipe `t` takes with its lowest at `first`, or null when one is not there, not its kind or taken. */
+  const fits = (t: number, first: number): number[] | null => {
+    const { at } = tries[t], low = lows[t], [x, y, z] = lowFirst[first].at
+    const out: number[] = []
+    for (let j = 0; j < at.length; j += 4) {
+      const i = place.get(key(x + at[j] - at[low], y + at[j + 1] - at[low + 1], z + at[j + 2] - at[low + 2]))
+      if (i === undefined || taken[i] || !fitsGuide(at[j + 3], lowFirst[i].id)) return null
+      out.push(i)
+    }
+    return out
+  }
+  let best: number[] | null = null
+  const chosen: number[] = []
+  const go = (from: number, left: number): void => {
+    if (!left) { best = [...chosen]; return }
+    // Only fewer than the best so far is worth going on for.
+    if (chosen.length + Math.ceil(left / largest) > (best ? best.length - 1 : SEVERAL_MAX)) return
+    while (taken[from]) from++
+    for (let t = 0; t < tries.length; t++) {
+      if (tries[t].n > left) continue
+      const own = fits(t, from)
+      if (!own) continue
+      for (const i of own) taken[i] = 1
+      chosen.push(tries[t].recipe)
+      go(from, left - own.length)
+      chosen.pop()
+      for (const i of own) taken[i] = 0
+    }
+  }
+  go(0, lowFirst.length)
+  const found = best as number[] | null
+  if (!found || found.length < 2) return null
+  const parts = [...new Set(found)].sort((a, b) => a - b).map((recipe) => ({ recipe, copies: found.filter((r) => r === recipe).length }))
+  return { parts, ground, build }
 }
 
 /**

@@ -264,8 +264,8 @@ describe('several of one recipe built touching each other', () => {
     const both = [...charge, ...beside(-1)]
     const s = said(world(both), both[0])
     expect(s.label).toBe('NOT AIR GAPPED')
-    expect(s.asks).toMatch(/^Won't make (Missiles or Quarry Charges|Quarry Charges or Missiles)\. Not air gapped: a (Missile build and a Quarry Charge|Quarry Charge build and a Missile) build touching each other\. Breaks \d+ blocks, including placed /)
-    expect(s.line).toMatch(/^No (Missiles or Quarry Charges|Quarry Charges or Missiles)\. Not air gapped: /)
+    expect(s.asks).toMatch(/^Won't make Quarry Charges or Missiles\. Not air gapped: a Quarry Charge build and a Missile build touching each other\. Breaks \d+ blocks, including placed /)
+    expect(s.line).toMatch(/^No Quarry Charges or Missiles\. Not air gapped: /)
     const three = [...both, ...beside(-2)]
     for (const h of three) expect(said(world(three), h).line).toMatch(/two Missile builds/)
     for (const h of three) expect(said(world(three), h).line).toMatch(/a Quarry Charge build/)

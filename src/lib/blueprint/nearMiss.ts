@@ -41,8 +41,9 @@
  *   A gap that splits a small build leaves separate builds, each judged on its
  *   own, so every piece is judged as its own build (coordinator's ruling on #982).
  *
- * - copies: exactly several of one recipe, each built right, touching each other
- *   (two missile columns side by side), so the smash takes them all as one build
+ * - several: exactly several recipes, each built right, touching each other, the
+ *   same one (two missile columns side by side) or different ones (a missile
+ *   column against a Quarry Charge), so the smash takes them all as one build
  *   that makes nothing.
  *
  * A build the player made a blueprint of, or holds one of, is never a near
@@ -65,7 +66,7 @@ import { fitsIsolated, type Cell, type Gathered } from './arrangement'
 import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
 import { gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
-import { findCopies, findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
+import { findRecipe, findSeveral, recipeSet, type RecipeSet } from './recipeSearch'
 import { blockName } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
 
@@ -89,8 +90,8 @@ export interface NearMiss {
   wrong: Array<{ is: number; should: number }>
   /** Cells of the recipe's shape left empty. */
   missing: number
-  /** Several of the recipe, each whole, touching each other: how many. */
-  copies?: number
+  /** Several recipes, each whole, touching each other: which, and how many of each. `recipe` and `name` are the first's. */
+  several?: Array<{ recipe: RecipeId; name: string; copies: number }>
 }
 
 /** "The Aurora" as it reads inside a sentence, "the Aurora"; "Missile Battery", "a Missile Battery". */
@@ -114,8 +115,10 @@ function makes(id: RecipeId): string {
   const b = [...gameBuilds(), FLARE].find((r) => (r.id ?? r.name) === id)
   return b?.makes ?? inSentence(b?.name ?? id)
 }
+/** What a near miss would have made: "Missiles", or for several different recipes "Missiles or Quarry Charges". */
+const wouldMake = (m: NearMiss, one: (id: RecipeId) => string = makes): string => list((m.several ?? [m]).map((p) => one(p.recipe)), 'or')
 /** The label a near miss's line starts with after the smash: "No Compiler: touching the ground." */
-const noPrize = (id: RecipeId): string => `No ${makes(id).replace(/^(the|an?) /, '')}`
+const noPrize = (m: NearMiss): string => `No ${wouldMake(m, (id) => makes(id).replace(/^(the|an?) /, ''))}`
 
 /** The game recipe an arrangement is, exactly (its own blocks, the right way round), or null. */
 export function recipeOf(a: Arrangement | null): RecipeId | null {
@@ -138,15 +141,16 @@ export function recipeOf(a: Arrangement | null): RecipeId | null {
  */
 export function nearMiss(read: Read, hit: Cell, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = []): NearMiss | null {
   const { builds, set } = searchFor(known)
-  // Exactly several of one come first: nothing in them is wrong but the touch.
-  const several = findCopies(read, hit, natural, set)
-  const fit = several ? { ...several, turned: false, touching: 'block' as const, wrong: [], missing: 0 } : findRecipe(read, hit, natural, set)
+  // Exactly several come first: nothing in them is wrong but the touch.
+  const several = findSeveral(read, hit, natural, set)
+  const fit = several ? { recipe: several.parts[0].recipe, build: several.build, turned: false, touching: several.ground ? 'ground' as const : 'block' as const, wrong: [], missing: 0 } : findRecipe(read, hit, natural, set)
   if (!fit || fit === 'right') return null
   const b = builds[fit.recipe]
   // Theirs, whole, or the placed blocks alone when some of it is natural ground. A card of the recipe itself is no other build.
   const theirs = known.filter((k) => !sameArrangement(k.arrangement, b.arrangement))
   if (theirs.length && (isKnownBuild(fit.build, theirs) || (fit.build.some((c) => c.natural) && isKnownBuild(fit.build.filter((c) => !c.natural), theirs)))) return null
-  return { recipe: b.id ?? b.name, name: inSentence(b.name), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing, ...(several ? { copies: several.copies, touching: several.ground ? 'ground' as const : 'block' as const } : {}) }
+  const named = (g: GameBuild): { recipe: RecipeId; name: string } => ({ recipe: g.id ?? g.name, name: inSentence(g.name) })
+  return { ...named(b), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing, ...(several ? { several: several.parts.map((p) => ({ ...named(builds[p.recipe]), copies: p.copies })) } : {}) }
 }
 
 /** An arrangement alone in the open against every game recipe: null when it is one exactly, or near none. */
@@ -228,7 +232,10 @@ function reasons(m: NearMiss): string {
 
 /** What it touches, in the owner's words: " Not air gapped: touching the ground."; empty when it is air gapped. */
 function touchOfMiss(m: NearMiss): string {
-  if (m.copies) return ` Not air gapped: ${countWord(m.copies)} ${oneOf(m.name)} builds touching each other${m.touching === 'ground' ? ' and the ground' : ''}.`
+  if (m.several) {
+    const builds = m.several.map((p) => (p.copies === 1 ? `${article(oneOf(p.name))} build` : `${countWord(p.copies)} ${oneOf(p.name)} builds`))
+    return ` Not air gapped: ${list(builds)} touching each other${m.touching === 'ground' ? ' and the ground' : ''}.`
+  }
   return m.touching ? ` Not air gapped: touching ${m.touching === 'ground' ? 'the ground' : 'another block'}.` : ''
 }
 
@@ -240,7 +247,7 @@ function missWords(label: string, m: NearMiss): string {
 
 /** The line after the smash: "No Compiler. Not air gapped: touching the ground." */
 export function nearMissLine(m: NearMiss): string {
-  return missWords(noPrize(m.recipe), m)
+  return missWords(noPrize(m), m)
 }
 
 /** "two", "three", or the number. */
@@ -279,9 +286,9 @@ export function rareLost(blocks: Iterable<{ at: readonly [number, number, number
   return out
 }
 
-/** "A", "A and B", "A, B and C". */
-function list(words: readonly string[]): string {
-  return words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`
+/** "A", "A and B", "A, B and C"; with another `last` word, "A, B or C". */
+function list(words: readonly string[], last = 'and'): string {
+  return words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words[words.length - 1]}`
 }
 
 /**
@@ -295,6 +302,6 @@ export function confirmWords(count: number, rare: readonly string[], miss: NearM
   const blocks = `${count} block${count === 1 ? '' : 's'}`
   const incl = rare.length ? `, including placed ${list(rare)}` : ''
   if (!miss) return `Won't compile${tooBig ? ': too big for bare hands, 3x3x3 at most' : ''}. Breaks ${blocks}${incl}.`
-  const outcome = compiled ? `Won't make ${makes(miss.recipe)}` : "Won't compile"
+  const outcome = compiled ? `Won't make ${wouldMake(miss)}` : "Won't compile"
   return `${missWords(outcome, miss)} Breaks ${blocks}${incl}.`
 }

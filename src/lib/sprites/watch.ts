@@ -19,13 +19,29 @@
  *
  *   where it was at the mark, each turn it has passed since, where it is now.
  *
+ * A traveller's path is the same line, its turns the blocks that end a run of
+ * equal beats (the steady clock, §5.8) and its targets its home point plus its
+ * current's offset (motion.ts targetAt).
+ *
+ * GONE. The rules changed on 2026-12-21 (DECK-0011 §4.3) and nearly every
+ * sprite watched or seen before then names nobody now. Its entry stays, with
+ * the distance it had reached, until the player takes it off, and never
+ * counts toward MAX_WATCHED.
+ *
+ * NOTHING FOUND IS EVER DROPPED (owner, 2026-12-22). MAX_WATCHED only says
+ * when one more may be watched: a record read or merged with more keeps them
+ * all. The seen have no limit: one is about 85 characters (sizes in the
+ * test, "a hundred hours").
+ *
  * The distance travelled is the length of that line, summed once: a mark
  * keeps the last turn it was summed to (`upTo`) and the length to there
  * (`sum`), so a reader who comes back after a week adds only the new blocks.
  */
 
 import { kAt } from '../terrain/generate'
-import { findGlide, MtpBook, positionAt, spriteTimeMs, targetAt, type BlockHash, type HeaderTime, type Units } from './motion'
+import { isSpriteIdEver } from './gone'
+import { knownSprite } from './id'
+import { clockOf, findGlide, MtpBook, positionAt, spriteTimeMs, targetAt, type BlockHash, type HeaderTime, type Units } from './motion'
 import type { KReader, Sprite } from './resident'
 
 /** One watched sprite's mark. */
@@ -34,7 +50,7 @@ export interface WatchMark {
   at: number
   /** The block it was following then (§5.4's k), or -1 while the headers that say so are not here. */
   block: number
-  /** Its centre then, sprite units from its region's base, or null while not known. */
+  /** Its centre then, sprite units from its home's base, or null while not known. */
   from: Units | null
   /** The last turn its path is summed to, or -1 for none yet. */
   upTo: number
@@ -46,15 +62,17 @@ export interface WatchMark {
 export interface SpriteRecord {
   watched: Readonly<Record<string, WatchMark>>
   seen: Readonly<Record<string, number>>
+  /** Which text of the record from before travellers is merged in (its fingerprint); absent: none yet (store/spriteWatch.ts). */
+  old?: string
+  /** The watches the player took off, each with its mark's time, so that no other copy of the record brings one back. */
+  off?: Readonly<Record<string, number>>
 }
 
 export const NO_SPRITES: SpriteRecord = { watched: {}, seen: {} }
 
-/** The most sprites watched at once, and the most kept as seen (the oldest go first). */
+/** The most sprites that can be watched at once. Those that are gone are over and above it. */
 export const MAX_WATCHED = 24
-export const MAX_SEEN = 400
 
-const ID = /^[0-9a-f]{64}:(?:[3-9]|1[0-5])$/
 const whole = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 function readMark(v: unknown): WatchMark | null {
@@ -79,36 +97,38 @@ export function readSprites(raw: string | null): SpriteRecord {
   const watched: Record<string, WatchMark> = {}
   if (o.watched && typeof o.watched === 'object') {
     for (const [id, m] of Object.entries(o.watched as Record<string, unknown>)) {
-      const mark = ID.test(id) ? readMark(m) : null
+      const mark = isSpriteIdEver(id) ? readMark(m) : null
       if (mark) watched[id] = mark
     }
   }
-  const seen: Record<string, number> = {}
-  if (o.seen && typeof o.seen === 'object') {
-    for (const [id, t] of Object.entries(o.seen as Record<string, unknown>)) if (ID.test(id) && whole(t) && t > 0) seen[id] = Math.floor(t)
-  }
-  return capped({ watched, seen })
+  const seen = readTimes(o.seen)
+  const off = readTimes(o.off)
+  return { watched, seen, ...(typeof o.old === 'string' ? { old: o.old } : {}), ...(Object.keys(off).length > 0 ? { off } : {}) }
 }
 
-/**
- * A record within its limits, however it was stored (an older build, a hand, two tabs at once): the newest MAX_WATCHED
- * watches, and of the seen the watched ones and then the newest, MAX_SEEN in all. The same object when it is within them.
- */
-function capped(r: SpriteRecord): SpriteRecord {
-  let { watched, seen } = r
-  if (Object.keys(watched).length > MAX_WATCHED) {
-    watched = Object.fromEntries(Object.entries(watched).sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_WATCHED))
-  }
-  if (Object.keys(seen).length > MAX_SEEN) {
-    const order = Object.entries(seen).sort((a, b) => Number(!!watched[b[0]]) - Number(!!watched[a[0]]) || b[1] - a[1] || (a[0] < b[0] ? -1 : 1))
-    seen = Object.fromEntries(order.slice(0, MAX_SEEN))
-  }
-  return watched === r.watched && seen === r.seen ? r : { watched, seen }
+/** Sprite ids, each with a time. */
+function readTimes(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (v && typeof v === 'object') for (const [id, t] of Object.entries(v as Record<string, unknown>)) if (isSpriteIdEver(id) && whole(t) && t > 0) out[id] = Math.floor(t)
+  return out
 }
+
+/** Whether an id still names a sprite. */
+const living = (id: string): boolean => knownSprite(id) !== null
+
+/** How many of the watched are still there: what MAX_WATCHED counts. */
+export function watchedLiving(watched: SpriteRecord['watched']): number {
+  let n = 0
+  for (const id of Object.keys(watched)) if (living(id)) n++
+  return n
+}
+
+/** Whether one more sprite can be watched. */
+export const roomToWatch = (r: SpriteRecord): boolean => Object.keys(r.watched).length < MAX_WATCHED || watchedLiving(r.watched) < MAX_WATCHED
 
 /** A record as it is stored. */
 export function writeSprites(r: SpriteRecord): string {
-  return JSON.stringify({ v: 1, watched: r.watched, seen: r.seen })
+  return JSON.stringify({ v: 1, watched: r.watched, seen: r.seen, old: r.old, off: r.off })
 }
 
 /** A new mark, made at wall time `at`: where the sprite was and the block it followed, when the reader knows. */
@@ -116,18 +136,20 @@ export function newMark(at: number, now: { block: number; units: Units } | null)
   return now ? { at, block: now.block, from: [now.units[0], now.units[1], now.units[2]], upTo: -1, sum: 0 } : { at, block: -1, from: null, upTo: -1, sum: 0 }
 }
 
-/** `r` with `id` watched from `mark` (a sprite already watched keeps its mark; past MAX_WATCHED nothing is added), and seen. */
+/** `r` with `id` watched from `mark` (a sprite already watched keeps its mark; past MAX_WATCHED living ones nothing is added), and seen. */
 export function withWatch(r: SpriteRecord, id: string, mark: WatchMark): SpriteRecord {
-  if (r.watched[id] || Object.keys(r.watched).length >= MAX_WATCHED) return r
+  if (r.watched[id] || !roomToWatch(r)) return r
+  // Always later than the mark it was last taken off with, though the clock was set back since: else that would take this one off too.
+  if ((r.off?.[id] ?? 0) >= mark.at) mark = { ...mark, at: r.off![id] + 1 }
   return withSeen({ ...r, watched: { ...r.watched, [id]: mark } }, [id], Math.floor(mark.at / 1000))
 }
 
-/** `r` with `id` no longer watched. It stays seen. */
+/** `r` with `id` no longer watched, and that kept (`off`). It stays seen. */
 export function withoutWatch(r: SpriteRecord, id: string): SpriteRecord {
   if (!r.watched[id]) return r
   const watched = { ...r.watched }
   delete watched[id]
-  return { ...r, watched }
+  return { ...r, watched, off: { ...r.off, [id]: r.watched[id].at } }
 }
 
 /** `r` with a watched sprite's mark replaced (its path summed further). Not watched: `r` as it was. */
@@ -135,25 +157,23 @@ export function withMark(r: SpriteRecord, id: string, mark: WatchMark): SpriteRe
   return r.watched[id] ? { ...r, watched: { ...r.watched, [id]: mark } } : r
 }
 
-/**
- * `r` with `ids` seen at `now` (Unix seconds): one seen before keeps its first time. Past MAX_SEEN the oldest go,
- * never a watched one. The same object back when nothing is new.
- */
+/** `r` with `ids` seen at `now` (Unix seconds): one seen before keeps its first time. The same object back when nothing is new. */
 export function withSeen(r: SpriteRecord, ids: readonly string[], now: number): SpriteRecord {
-  const fresh = ids.filter((id) => r.seen[id] === undefined && ID.test(id))
+  const fresh = ids.filter((id) => r.seen[id] === undefined && isSpriteIdEver(id))
   if (fresh.length === 0) return r
   const seen: Record<string, number> = { ...r.seen }
   for (const id of fresh) seen[id] = now
-  const over = Object.keys(seen).length - MAX_SEEN
-  if (over > 0) {
-    const oldest = Object.entries(seen).filter(([id]) => !r.watched[id] && !fresh.includes(id)).sort((a, b) => a[1] - b[1]).slice(0, over)
-    for (const [id] of oldest) delete seen[id]
-  }
   return { ...r, seen }
 }
 
-/** Two records of one identity as one (another tab's): each sprite seen in either, at the earlier time. `a`'s watched list stands. */
-export function mergeSeen(a: SpriteRecord, b: SpriteRecord): SpriteRecord {
+/**
+ * `a` with everything of `b`, another copy of the same identity's record (the one from before travellers, another
+ * tab's, one made while the database was out of reach): each sprite seen in either, at the earlier time, and each
+ * watched in either, by the earlier mark and of one mark the reading further along. A watch taken off in either is not
+ * brought back by the mark it was taken off with. `old` marks which text of the old record is in it. The same object
+ * back when nothing changes. Which of the two comes first makes no difference to what is in it.
+ */
+export function mergeRecords(a: SpriteRecord, b: SpriteRecord, old: string | undefined = a.old): SpriteRecord {
   let seen: Record<string, number> | null = null
   for (const [id, t] of Object.entries(b.seen)) {
     const had = a.seen[id]
@@ -161,7 +181,26 @@ export function mergeSeen(a: SpriteRecord, b: SpriteRecord): SpriteRecord {
     seen ??= { ...a.seen }
     seen[id] = t
   }
-  return seen ? { ...a, seen } : a
+  let watched: Record<string, WatchMark> | null = null
+  let off: Record<string, number> | null = null
+  for (const [id, t] of Object.entries(b.off ?? {})) {
+    if ((a.off?.[id] ?? 0) >= t) continue
+    off ??= { ...a.off }
+    off[id] = t
+    if (a.watched[id] && a.watched[id].at <= t) {
+      watched ??= { ...a.watched }
+      delete watched[id]
+    }
+  }
+  for (const [id, m] of Object.entries(b.watched)) {
+    if (((off ?? a.off)?.[id] ?? 0) >= m.at) continue
+    const had = (watched ?? a.watched)[id]
+    if (had && (had.at < m.at || (had.at === m.at && had.upTo >= m.upTo && (had.from !== null || m.from === null)))) continue
+    watched ??= { ...a.watched }
+    watched[id] = m
+  }
+  if (!seen && !watched && !off && old === a.old) return a
+  return { ...a, watched: watched ?? a.watched, seen: seen ?? a.seen, ...(off ? { off } : {}), ...(old !== undefined ? { old } : {}) }
 }
 
 // ---- the path ----------------------------------------------------------------------------
@@ -191,33 +230,36 @@ function targetOf(s: Sprite, h: number, ctx: PathCtx): Units | Missing {
   return ctx.target ? ctx.target(s, h, x) : targetAt(s, h, x, ctx.k ?? kAt)
 }
 
-function mtpAt(h: number, ctx: PathCtx): number | Missing {
-  const m = ctx.mtp.get(h)
-  return m === undefined ? { missing: ctx.mtp.missing >= 0 ? ctx.mtp.missing : h } : m
+/** The time of a height on the sprite's own clock (motion.ts clockOf). */
+function timeAt(s: Pick<Sprite, 'kind'>, h: number, ctx: PathCtx): number | Missing {
+  const c = clockOf(s, ctx.mtp)
+  const m = c.ms(h)
+  return m === undefined ? { missing: c.missing >= 0 ? c.missing : h } : m
 }
 
 /**
- * The first turn at or above `h`: the lowest block v >= h whose median time past is below the next block's, so a
+ * The first turn of `s` at or above `h`: the lowest block v >= h whose time on its clock is below the next block's, so a
  * glide ends at T(v). Null when the run `h` is in reaches the clock: no turn there yet.
  */
-export function turnFrom(h: number, ctx: PathCtx): number | null | Missing {
+export function turnFrom(s: Pick<Sprite, 'kind'>, h: number, ctx: PathCtx): number | null | Missing {
   for (let v = h; ; v++) {
     if (v + 1 > ctx.clock) return null
-    const m = mtpAt(v, ctx)
+    const m = timeAt(s, v, ctx)
     if (isMissing(m)) return m
-    const next = mtpAt(v + 1, ctx)
+    const next = timeAt(s, v + 1, ctx)
     if (isMissing(next)) return next
     if (next !== m) return v
   }
 }
 
-/** The turn before the turn `v`: the block under the run of equal median times that ends at `v`. Null below the reader's first window. */
-function turnBefore(v: number, ctx: PathCtx): number | null | Missing {
-  const m = mtpAt(v, ctx)
+/** The turn before the turn `v`: the block under the run of equal times that ends at `v`. Null below the reader's first window. */
+function turnBefore(s: Pick<Sprite, 'kind'>, v: number, ctx: PathCtx): number | null | Missing {
+  const m = timeAt(s, v, ctx)
+  const lowest = clockOf(s, ctx.mtp).lowest
   if (isMissing(m)) return m
   for (let h = v - 1; ; h--) {
-    if (h < 10) return null
-    const below = mtpAt(h, ctx)
+    if (h < lowest) return null
+    const below = timeAt(s, h, ctx)
     if (isMissing(below)) return below
     if (below !== m) return h
   }
@@ -225,7 +267,7 @@ function turnBefore(v: number, ctx: PathCtx): number | null | Missing {
 
 /** Where a sprite is at a wall time, as the path reads it: the glide's blocks, its two ends and its centre. */
 export interface PathNow {
-  /** The block it is heading to, and the lowest with the same median time past. */
+  /** The block it is heading to, and the lowest with the same time on its clock. */
   k: number
   kLo: number
   /** Resting where its last glide ended (the glide's end is above the clock). */
@@ -242,7 +284,7 @@ export interface PathNow {
 
 /** Where `s` is at wall time `wallMs`, or the header it needs, or null when the time is before every block held. */
 export function pathNow(s: Sprite, wallMs: number, ctx: PathCtx): PathNow | Missing | null {
-  const g = findGlide(spriteTimeMs(wallMs), ctx.clock, ctx.mtp)
+  const g = findGlide(spriteTimeMs(wallMs), ctx.clock, clockOf(s, ctx.mtp))
   if (g.state === 'missing') return { missing: g.height }
   if (g.state === 'before') return null
   if (ctx.hash(g.kLo - 1) === undefined) return { missing: g.kLo - 1 }
@@ -288,7 +330,7 @@ export function measure(s: Sprite, mark: WatchMark, now: PathNow, ctx: PathCtx, 
   let cur = m.upTo
   let sum = m.sum
   if (cur < 0) {
-    const first = turnFrom(m.block, ctx)
+    const first = turnFrom(s, m.block, ctx)
     if (isMissing(first)) return { mark: m, units: null, missing: first.missing }
     // Still in the glide it was marked in (or resting since): a straight line from the mark.
     if (first === null || first > last) return { mark: m, units: dist(from, now.P), missing: -1 }
@@ -302,7 +344,7 @@ export function measure(s: Sprite, mark: WatchMark, now: PathNow, ctx: PathCtx, 
   if (isMissing(here)) return done(here.missing)
   for (let left = turns; cur < last; left--) {
     if (left <= 0) return done(-1)
-    const next = turnFrom(cur + 1, ctx)
+    const next = turnFrom(s, cur + 1, ctx)
     if (isMissing(next)) return done(next.missing)
     if (next === null || next > last) break
     const t = targetOf(s, next, ctx)
@@ -321,7 +363,7 @@ export const TRAIL_TURNS = 48
 export interface Trail {
   /** The last turn in it: T(last) is its newest point. The glide in progress goes on from there. */
   last: number
-  /** x y z per point, sprite units from the sprite's region's base, oldest first. */
+  /** x y z per point, sprite units from the sprite's home's base, oldest first. */
   points: Float64Array
   /** Whether it reaches back to the mark (its first point is where the sprite was at WATCH), or only the last `cap` turns. */
   whole: boolean
@@ -335,7 +377,7 @@ export interface Trail {
 export function trailOf(s: Sprite, mark: WatchMark, now: PathNow, ctx: PathCtx, cap = TRAIL_TURNS): Trail | Missing | null {
   if (mark.from === null) return null
   const last = now.kLo - 1
-  const first = turnFrom(mark.block, ctx)
+  const first = turnFrom(s, mark.block, ctx)
   if (isMissing(first)) return first
   if (first === null || first > last) return null
   const turns: number[] = []
@@ -344,7 +386,7 @@ export function trailOf(s: Sprite, mark: WatchMark, now: PathNow, ctx: PathCtx, 
     turns.push(v)
     if (v <= first) { whole = true; break }
     if (turns.length >= cap) break
-    const before = turnBefore(v, ctx)
+    const before = turnBefore(s, v, ctx)
     if (isMissing(before)) return before
     if (before === null || before < first) { whole = true; break }
     v = before

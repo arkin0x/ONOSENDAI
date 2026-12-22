@@ -77,9 +77,14 @@ export function blockName(id: number): string {
   return blockKind(id)?.name ?? 'Open space'
 }
 
-/** The id a block of this id is carried and placed as: its own for a known kind, 255 (never placed) for an unknown one. */
+/**
+ * The id a block of this id is carried and placed as: its own, whether or not this client has a kind for it, so a
+ * later revision's block mined here is kept (shown as an unknown block) and a newer client still reads it. 255, the
+ * extension marker, and anything that is not a block id are 255: never carried, never placed.
+ */
 export function kindId(id: number): number {
-  return blockKind(id)?.id ?? EMPTY
+  if (id === EMPTY) return EMPTY
+  return Number.isInteger(id) && id > EMPTY && id < UNKNOWN_KIND.id ? id : UNKNOWN_KIND.id
 }
 
 /** Whether a cell with this id stops a walker and holds its faces (a liquid does neither). */

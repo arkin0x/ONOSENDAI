@@ -8,8 +8,8 @@
  *
  * `at` is the gibson at the view's centre, `width` the view's width in
  * gibsons (viewWidth(e) for ONOSENDAI's zoom 2^e). The frame lists the
- * sprites of the classes §10 draws at that width, each with its exact centre
- * (sprite units from its region's base), its centre in gibsons from `at`,
+ * residents of the classes §10 draws at that width and the travellers passing,
+ * each with its exact centre (sprite units from its home's base), its centre in gibsons from `at`,
  * body radius, lights, class, family, side, hue, size and the Sprite itself
  * (id and genome). The arrays are reused: read them in the frame.
  */
@@ -21,17 +21,18 @@ import { spriteDetail, type SpriteDetail, type SpriteFrom } from './detail'
 
 export * from './constants'
 export { fdiv, fineSin, ease } from './fixed'
-export { residentOf, residentDigest, rollOf, thresholdOf, rhoOf, sideOf, familyOf, type Sprite, type KReader } from './resident'
-export { parseSpriteId, spriteOfId, spriteBookmarkUrl, type SpriteRef } from './id'
+export { residentOf, residentDigest, rollOf, thresholdOf, rhoOf, sideOf, familyOf, type Resident, type Sprite, type KReader } from './resident'
+export { travellerOf, travellerThreshold, type Traveller } from './traveller'
+export { parseSpriteId, spriteOfId, knownSprite, spriteBookmarkUrl, type SpriteRef } from './id'
 export { homeAt, stepDigest, targetAt, targetWork, findGlide, positionAt, spriteTimeMs, MtpBook, type Units, type Glide, type Position as SpritePosition } from './motion'
-export { classesForWidth, classReach, REACH_RANGES, REACH_MIN_CELLS, viewWidth, viewBoxes, sightBoxes, regionBox, residentsIn, type RegionBox } from './near'
-export { sightCheck, withinSight, spritesInSight, type SightedSprite } from './sight'
+export { classesForWidth, classReach, REACH_RANGES, REACH_MIN_CELLS, viewWidth, viewBoxes, sightBoxes, regionBox, residentsIn, travellerReach, travellersNear, homeCells, type RegionBox } from './near'
+export { sightCheck, sightRange, withinSight, spritesInSight, offsetsAt, type SightedSprite } from './sight'
 export { SpriteEngine, type SpriteBlocks, type SpriteFrame, type SpriteView } from './engine'
 export { spriteDetail, spriteFamilyName, spriteClassName, spriteRangeWords, spriteGroundName, type SpriteDetail, type SpriteDetailCtx, type SpriteFrom, type SpriteNow, type SpriteHome, type SpriteAway, type SpriteStep } from './detail'
 
 /** The page's own block data (blocks.ts), one for the engine and for a sprite's card. */
 let blocks: SpriteBlocks | null = null
-const pageBlocks = (): SpriteBlocks => (blocks ??= seedBlocks())
+export const pageBlocks = (): SpriteBlocks => (blocks ??= seedBlocks())
 
 let engine: SpriteEngine | null = null
 
@@ -39,7 +40,7 @@ let engine: SpriteEngine | null = null
 export function spritesNear(view: SpriteView, wallMs?: number): SpriteFrame {
   engine ??= new SpriteEngine(pageBlocks())
   engine.setView(view)
-  return engine.frame(wallMs ?? Math.floor(worldNow() * 1000))
+  return engine.frame(wallMs ?? worldNow() * 1000)
 }
 
 /**

@@ -38,7 +38,8 @@ jobs:
     steps:
       # Run again: what the last attempt said no longer counts, whatever becomes of this one.
       - if: ${{ github.run_attempt != 1 }}
-        run: printf '# Suite NOT KNOWN\n\nNo summary: attempt ${{ github.run_attempt }} of this run has not finished, so nothing says the tests passed.\n' > summary.md
+        run: |
+          printf '# Suite NOT KNOWN\n\nNo summary: attempt ${{ github.run_attempt }} of this run has not finished, so nothing says the tests passed.\n' > summary.md
       - if: ${{ github.run_attempt != 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true
@@ -105,7 +106,8 @@ jobs:
     steps:
       # Run again: what the last attempt said no longer counts, whatever becomes of this one.
       - if: ${{ github.run_attempt != 1 }}
-        run: printf '# Suite NOT KNOWN\n\nNo summary: attempt ${{ github.run_attempt }} of this run has not finished, so nothing says the tests passed.\n' > summary.md
+        run: |
+          printf '# Suite NOT KNOWN\n\nNo summary: attempt ${{ github.run_attempt }} of this run has not finished, so nothing says the tests passed.\n' > summary.md
       - if: ${{ github.run_attempt != 1 }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         continue-on-error: true

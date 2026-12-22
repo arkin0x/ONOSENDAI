@@ -242,7 +242,9 @@ function make(opts: MetalOptions, fragmentShader: string, glass: boolean): Metal
     uniforms.uSky0 = { value: sky[0] }; uniforms.uSky1 = { value: sky[1] }; uniforms.uSky2 = { value: sky[2] }
   }
   const material = new ShaderMaterial({
-    vertexShader: VERT, fragmentShader, uniforms, defines, side: DoubleSide,
+    // Both faces in one pass: seen through (the glass, the cockpit, a ship fading in), three would else draw the mesh
+    // twice a frame and look its shader up again each time (scene/__tests__/singlePass.test.ts has the story).
+    vertexShader: VERT, fragmentShader, uniforms, defines, side: DoubleSide, forceSinglePass: true,
     ...(glass
       // Blended over what is behind; the bloom's tag (alpha) is left as it was, as the terrain's see-through pass does.
       ? { transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: opts.direct ? OneFactor : ZeroFactor, blendDstAlpha: opts.direct ? OneMinusSrcAlphaFactor : OneFactor }

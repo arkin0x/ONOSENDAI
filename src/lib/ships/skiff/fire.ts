@@ -122,7 +122,7 @@ export function buildFire(lite = false, probe?: SoundProbe): SkiffFire {
   k.add(sweep([[SLOT_A[0] + 0.03, 0.02, SLOT_A[2] + 0.042], [SLOT_B[0] - 0.03, 0.02, SLOT_B[2] + 0.042]], 0.012, 0.1, 4, 2, 4), { c: FIRE, rough: 1, seed: 3 }, { mirror: true })
   const uniforms: Record<string, IUniform> = { uLen: { value: 0 }, uPower: { value: 0 }, uBurn: { value: 0 }, uTime: { value: 0 }, uFlash: { value: 0 }, uOn: { value: 0 } }
   const material = new ShaderMaterial({
-    vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: probeDefines(probe, {}), side: DoubleSide, transparent: true, depthWrite: false,
+    vertexShader: VERT, fragmentShader: FRAG, uniforms, defines: probeDefines(probe, {}), side: DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false,
     blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor,
   })
   const shape = lite && liteShape ? liteShape : { geometry: k.geometry(), triangles: k.triangles }

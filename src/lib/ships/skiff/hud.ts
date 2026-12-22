@@ -247,7 +247,7 @@ export function buildHud(): SkiffHud | null {
   if (!made) return null
   const { c2, face, tape } = made
   const move = new Matrix4()
-  const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
+  const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uGain = { value: 1 }
   const faceUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain }
   const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: tape }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 } }

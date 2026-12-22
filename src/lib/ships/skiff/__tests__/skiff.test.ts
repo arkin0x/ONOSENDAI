@@ -280,3 +280,17 @@ describe('what the shaders leave with (the black squares on a phone)', () => {
     expect(checkAsked('', 'preview', true)).toBe(false)
   })
 })
+
+describe('the ship\'s see-through materials draw in one pass', () => {
+  // scene/__tests__/singlePass.test.ts reads src/scene only; these are the ship's own.
+  const files = import.meta.glob('../*.ts', { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+  it('every DoubleSide material of the ship sets forceSinglePass', () => {
+    let seen = 0
+    for (const [name, text] of Object.entries(files)) for (const line of text.split('\n')) {
+      if (!/side: DoubleSide/.test(line)) continue
+      seen++
+      expect(line, name).toMatch(/forceSinglePass: true/)
+    }
+    expect(seen).toBeGreaterThanOrEqual(3)
+  })
+})

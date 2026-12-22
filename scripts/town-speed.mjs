@@ -6,7 +6,7 @@
  * by then. Everything is made here with throwaway keys and answered by an in-memory relay: nothing reaches a relay.
  */
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { cpus, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -33,6 +33,9 @@ const counter = () => ({
   },
 })
 async function serve(dir, port) {
+  // The app names files of this package by their path from its own folder.
+  mkdirSync(resolve(dir, 'node_modules'), { recursive: true })
+  try { symlinkSync(resolve('node_modules/cyberspace-core'), resolve(dir, 'node_modules/cyberspace-core')) } catch { /* there */ }
   const server = await createServer({ configFile: resolve(dir, 'vite.config.ts'), root: resolve(dir), logLevel: 'error', plugins: [counter()], server: { port, strictPort: true, hmr: false, fs: { strict: false } } })
   await server.listen()
   return server
@@ -40,7 +43,18 @@ async function serve(dir, port) {
 const versions = [{ name: process.env.ONE ?? 'one', dir: 'one', port: 5191 }, { name: process.env.TWO ?? 'two', dir: 'two', port: 5192 }]
 for (const v of versions) { v.server = await serve(v.dir, v.port); v.url = `http://localhost:${v.port}/`; v.runs = [] }
 for (const v of versions) for (const f of ['src/lib/hidden.ts', 'src/lib/shardCrypto.ts']) { const t = await (await fetch(v.url + f)).text(); if (!t.includes('__calls')) throw new Error(`${v.name}: ${f} is not counted`) }
-if (process.env.SERVE_ONLY) { console.log('both served and counted'); process.exit(0) }
+if (process.env.SERVE_ONLY) {
+  for (const v of versions) {
+    let bad = 0, n = 0
+    for (const f of readdirSync(join(v.dir, 'src'), { recursive: true }).map(String)) {
+      if (!/\.tsx?$/.test(f) || /__tests__|(^|\/)test\/|\.d\.ts$/.test(f)) continue
+      n++
+      try { await v.server.transformRequest(`/src/${f}`) } catch (e) { bad++; console.log(v.name, f, String(e.message).slice(0, 160)) }
+    }
+    console.log(`${v.name}: ${n} files served, ${bad} not`)
+  }
+  process.exit(0)
+}
 
 // The app's own code for writing bags, bundled for node.
 const lib = join(mkdtempSync(join(tmpdir(), 'town-bags-')), 'lib.mjs')
@@ -220,11 +234,12 @@ console.log(`${cpus().length} cores, ${cpus()[0].model}`)
 let bad = 0
 for (const v of versions) {
   // Not counted: the dev server meets every module, so no page is loaded twice in a walk.
-  const { browser, page } = await open(v, `C/${positionHex(centre, plane)}?mode=view`)
+  const { browser, page, errors } = await open(v, `C/${positionHex(centre, plane)}?mode=view`)
   let n = 0
   for (let i = 0; i < 60 && n < 895; i++) { await sleep(2000); n = (await list(page))?.found.length ?? 0 }
   console.log(`${v.name}: standing in it, ${n} found`)
   await browser.close()
+  if (n < 895) { console.log(errors.slice(0, 8).join('\n')); process.exit(1) }
 }
 for (let n = 0; n < WALKS; n++) for (const v of n % 2 ? [...versions].reverse() : versions) {
   try { const r = await walk(v); v.runs.push(r); console.log(`${v.name} walk ${n + 1}: ${JSON.stringify(r, (k, x) => (typeof x === 'number' && !Number.isInteger(x) ? Number(x.toFixed(2)) : x))}`) } catch (e) { bad++; console.log(`${v.name} walk ${n + 1} stopped: ${String(e.message).split('\n')[0]}`) }

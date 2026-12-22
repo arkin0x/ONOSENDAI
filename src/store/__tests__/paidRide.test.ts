@@ -2,7 +2,7 @@
  * paidRide.test.ts - the app asks before a step gives up a ride you paid for (store/paidRide.ts).
  *
  * Everything here is counted in money: a stand-in HOSAKA keeps its own books (`hosaka`), and every ride charged must end
- * ridden, refunded, still kept for where you stand, or given up by a LEAVE pressed by the player (`lost()` is what is
+ * ridden, refunded, still kept for where you stand, or given up by a FORFEIT pressed by the player (`lost()` is what is
  * left over).
  */
 
@@ -60,7 +60,7 @@ import { placeSpawn } from '../fixtures/placeSpawn'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
 import { useWalk } from '../useWalk'
-import { LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
+import { askPaidRide, LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
 import { nip19 } from 'nostr-tools'
@@ -266,7 +266,7 @@ describe('a paid ride is asked about before a move wastes it', () => {
   for (const from of ['chained from a stop', 'boarded, then EXIT'] as const) {
     for (const [how, halt] of Object.entries(STOPS)) {
       for (const [what, move] of Object.entries(MOVES)) {
-        it(`${from}; ${how}; ${what}: asked once, nothing signed; LEAVE gives it up and the move goes on`, async () => {
+        it(`${from}; ${how}; ${what}: asked once, nothing signed; FORFEIT gives it up and the move goes on`, async () => {
           if (from === 'chained from a stop') await chained()
           else { await board(); await ride(100, 105) }
           const paid = hosaka.charged
@@ -330,7 +330,7 @@ describe('a paid ride is asked about before a move wastes it', () => {
     expect(lost()).toBe(0)
   })
 
-  it('several steps at once are one question, and LEAVE lets them all go', async () => {
+  it('several steps at once are one question, and FORFEIT lets them all go', async () => {
     await chained()
     S().cancelCloud()
     useWalk.getState().enter()
@@ -420,7 +420,7 @@ describe('the question never traps anyone', () => {
     expect(asking()).toBeNull()
   })
 
-  it('HOSAKA does not answer, or is down: the question comes up all the same, and LEAVE works', async () => {
+  it('HOSAKA does not answer, or is down: the question comes up all the same, and FORFEIT works', async () => {
     for (const how of ['silent', 'down'] as const) {
       await chained()
       const before = moves()
@@ -542,7 +542,7 @@ describe('around it', () => {
     expect({ asking: asking(), lost: lost() }).toEqual({ asking: null, lost: 0 })
   })
 
-  it('LEAVE while the signer still thinks, then it says yes: you are not moved by a ride you gave up', async () => {
+  it('FORFEIT while the signer still thinks, then it says yes: you are not moved by a ride you gave up', async () => {
     await chained()
     const signer = slowSigner()
     finish(job())
@@ -599,7 +599,7 @@ describe('around it', () => {
     expect({ lost: lost(), charged: hosaka.charged }).toEqual({ lost: 0, charged: 1 })
   })
 
-  it('CANCEL with the order out, a step before the answer: asked, and LEAVE forgets the late answer', async () => {
+  it('CANCEL with the order out, a step before the answer: asked, and FORFEIT forgets the late answer', async () => {
     const say = await orderOut()
     S().cancelCloud()
     S().cancelTransit()
@@ -613,6 +613,18 @@ describe('around it', () => {
     await quiet()
     expect({ record: loadCloudJob(S().identity.pubkey), lost: lost() }).toEqual({ record: null, lost: 0 })
   }, 10_000)
+
+  it('the answer comes while you look at another player: the ride is kept, nothing asked, and the step let go', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    S().cancelTransit()
+    const said = askPaidRide()
+    useCyberspace.setState({ spectate: {} as never })
+    say()
+    expect(await said).toBe('stay')
+    useCyberspace.setState({ spectate: null })
+    expect({ asking: asking(), kept: kept(), lost: lost() }).toEqual({ asking: null, kept: 1, lost: 0 })
+  })
 
   it('CANCEL before the order left (the signer had not signed it) buys nothing and asks nothing', async () => {
     await board()
@@ -689,8 +701,8 @@ describe('around it', () => {
 
   // The question up in two tabs. `said`: what the other tab's answer leaves for this one to hear.
   const TOLD: Record<string, () => void> = {
-    'LEAVE in the other tab': () => { clearCloudJob(S().identity.pubkey, job().id); left++; hear('onosendai:cloudJob') },
-    'LEAVE in the other tab, heard only as you answer': () => { clearCloudJob(S().identity.pubkey, job().id); left++; asking()!.answer('leave') },
+    'FORFEIT in the other tab': () => { clearCloudJob(S().identity.pubkey, job().id); left++; hear('onosendai:cloudJob') },
+    'FORFEIT in the other tab, heard only as you answer': () => { clearCloudJob(S().identity.pubkey, job().id); left++; asking()!.answer('leave') },
     'RESUME in the other tab': () => { hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: S().identity.pubkey, head: S().prevEventId, at: 1 })) },
   }
   for (const [how, told] of Object.entries(TOLD)) {
@@ -754,7 +766,7 @@ describe('around it', () => {
     await vi.waitFor(() => expect(moves()).toBe(1))
   })
 
-  it('RESUME and LEAVE are told to the other tabs, the ✕ is not', async () => {
+  it('RESUME and FORFEIT are told to the other tabs, the ✕ is not', async () => {
     const set = vi.spyOn(localStorage, 'setItem')
     const told = (): number => set.mock.calls.filter(([k]) => k === 'onosendai:paidRideAnswer').length
     try {

@@ -1378,8 +1378,8 @@ function melodyLeftBehind(d: MyDeployment, at: Position, height: number): boolea
 
 /**
  * Whether a chest or door of yours opens to a melody no relay has been told
- * of: it stays on this device until melody locks may go out (melodyGoesOut),
- * and keeps the bag it is in here with it.
+ * of, while those are off (melodyGoesOut): then it stays on this device, and
+ * keeps the bag it is in here with it.
  */
 export function melodyHeld(d: Pick<MyDeployment, 'type' | 'inner' | 'published'>): boolean {
   return !melodyGoesOut() && d.type === 'chest' && !d.published && hasMelodyTag(d.inner)

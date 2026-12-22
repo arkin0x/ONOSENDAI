@@ -4,17 +4,14 @@
  * melody is kept on this device before the lock is handed back
  * (store/melodyKept.ts), so nothing sealed to it can go out first.
  *
- * PREVIEW ONLY, for now. The `melody` tag is not in the spec until the owner
- * has tried it and merged its text, so no production page writes one: this is
- * the one place a melody lock is made, and it refuses off a preview. Reading
- * one, keeping its tag and playing it open work everywhere.
+ * LIVE since the owner tried it (2026-12-22): MELODY_RELAY_READY is the one
+ * switch. This is the one place a melody lock is made.
  *
- * AND IT STAYS ON THE DEVICE. A preview talks to the real relays, and an app
- * from before melody locks would drop the tag the next time it signed such a
- * chest again, which shuts it for good. So until MELODY_RELAY_READY no bag
+ * SWITCHED OFF, one is made on a preview alone and stays on its device: no bag
  * holding a melody lock of yours goes to a relay, LIVE or not
  * (store/useShards.ts melodyBags), nor the record of your melodies
- * (store/melodySync.ts).
+ * (store/melodySync.ts). Reading one, keeping its tag and playing it open work
+ * everywhere, on or off.
  */
 
 import { previewHost } from '../lib/blueprint/devGrant'
@@ -25,14 +22,15 @@ import { commitMelodies } from './melodyKept'
 /** The notes of a melody and the time between them, as the maker played it. */
 export interface Tune { notes: number[]; gaps: number[] }
 
-/** Whether a melody lock may go to the relays: not until the app that keeps its tag has been live for a while, and the owner says so. */
-export const MELODY_RELAY_READY: boolean = false
+/** Whether melody locks are on: made on every page, and sent to the relays as any chest is. */
+export const MELODY_RELAY_READY: boolean = true
 
 let relayForced: boolean | null = null
-/** For tests: whether a melody lock may go to the relays; null is as shipped. */
+/** For tests: whether melody locks are on; null is as shipped. */
 export function forceMelodyRelay(on: boolean | null): void { relayForced = on }
 export function melodyGoesOut(): boolean { return relayForced ?? MELODY_RELAY_READY }
 
+// Said only while they are off.
 /** What the composer and the bars say of a melody lock that stays on this device. */
 export const MELODY_LOCAL_NOTE = 'Kept on this device until melody locks go live.'
 /** Why a melody lock cannot join things that are on the relays. */
@@ -48,7 +46,7 @@ export function forceMelodySealing(on: boolean | null): void { forced = on }
 
 /** Whether this page may make a melody lock. */
 export function melodySealing(): boolean {
-  return forced ?? previewHost()
+  return forced ?? (melodyGoesOut() || previewHost())
 }
 
 export const MELODY_NOT_YET = 'Melody locks are not open yet.'

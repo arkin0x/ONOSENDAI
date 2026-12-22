@@ -44,7 +44,6 @@ import { useInventory } from '../useInventory'
 import { useWorkshop } from '../useWorkshop'
 import { resetOpenedChests } from '../useOpenedChests'
 import { useStash } from '../../hud/stash'
-import { forceMelodyRelay } from '../melodySeal'
 import { MELODY_STAYS, melodyStaysNamed, storedMine, useShards, type LookChoice, type MyDeployment } from '../useShards'
 
 const S = () => useShards.getState()
@@ -98,8 +97,6 @@ const lockTo = (k: KeyItem) => ({ pubkey: k.itemPubkey, label: k.name })
 const sealedContents = async (id: string) => ((await S().chestEntries(id)) as never[]).map((entry) => ({ kind: 'sealed' as const, entry, label: 'x', type: 'message' as const }))
 
 beforeEach(() => {
-  // What is kept once melody locks may go out; until then such a chest stays here (melodyLocks.test.ts).
-  forceMelodyRelay(true)
   lock = forgeKey('Silver Key')
   localStorage.clear()
   resetDoorSecrets()

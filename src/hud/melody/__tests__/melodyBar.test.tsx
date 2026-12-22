@@ -109,7 +109,32 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here */ })
 })
 
+/** The tune in any form it is ever written in: a list, the bytes the key is made from, or a song's tags. */
+const says = (text: string): boolean => [TUNE.join(','), TUNE.join(' '), TUNE.map((n) => n.toString(16)).join(''), btoa(String.fromCharCode(...TUNE)).replace(/=+$/, ''), TUNE.map((n) => `["note","${n}"`).join()].some((form) => text.includes(form))
+
 describe('OPEN on somebody’s melody chest', () => {
+  it('a visitor’s page never holds its notes: not in the chest, on the bar, or in storage, before or after it opens', async () => {
+    expect(says(JSON.stringify({ notes: TUNE }))).toBe(true)
+    const c = await theirs()
+    expect(says(JSON.stringify(useShards.getState().discovered))).toBe(false)
+    const at = await card(c)
+    ;(button(at, 'OPEN')!.props.onClick as () => void)()
+    await settled()
+    const bar = await mount(<MelodyBar />)
+    // Nothing to hear, and nothing lit: only how many.
+    expect(button(bar, 'HEAR IT')).toBeUndefined()
+    expect(marks(bar)).toBe('0 of 4 notes')
+    expect(says(JSON.stringify(useMelody.getState().at))).toBe(false)
+    await press(bar, TUNE)
+    await until(() => openedByHand(me(), c.id, c.lock))
+    await until(() => !!keptMelody(me(), c.lock))
+    const stored = Array.from({ length: localStorage.length }, (_, i) => localStorage.getItem(localStorage.key(i)!)!).join('\n')
+    expect(stored).toContain(c.lock)
+    expect(says(stored)).toBe(false)
+    expect(says(JSON.stringify(useShards.getState().discovered))).toBe(false)
+    sentNothing()
+  }, 20_000)
+
   it('brings the bar up, and the melody opens it; no note leaves the device', async () => {
     const c = await theirs()
     const at = await card(c)
@@ -180,7 +205,7 @@ describe('MELODY in the LOCK block', () => {
   const all = (m: Mounted): string => m.all().map((h) => textOf(h)).join(' ')
   const go = (m: Mounted) => m.all().find((h) => h.type === 'button' && /^SEAL/.test(textOf(h)))!
 
-  it('is offered on a preview only', async () => {
+  it('is not offered while melody locks are off', async () => {
     forceMelodySealing(false)
     useShards.getState().startPlaceChest({ name: 'Grate', lock: null, requires: '', contents: [] })
     useShards.getState().placeChest()

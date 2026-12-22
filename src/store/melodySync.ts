@@ -17,8 +17,8 @@
  * own melody chests or doors is looked at here and its notes are not kept
  * (recoverMelodies), and read then written after you make one (saveMelodies).
  * Never in LOCAL. Never written over a record that did not open, or when the
- * relays could not say whether there is one. Not written at all until melody
- * locks may go to the relays (store/melodySeal.ts melodyGoesOut).
+ * relays could not say whether there is one. Not written at all while melody
+ * locks are off (store/melodySeal.ts melodyGoesOut).
  */
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'

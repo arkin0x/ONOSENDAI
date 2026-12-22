@@ -4,9 +4,10 @@
  * the grants are (lib/blueprint/devGrant.ts previewHost): `?melody=1`, and on
  * production the address does nothing.
  *
- * It is an ordinary chest of yours, sealed as SEAL A CHEST does, so it stays
- * on this device as every melody lock does for now (store/melodySeal.ts
- * MELODY_RELAY_READY), LIVE or not. Asked again where one stands already, its
+ * It is an ordinary chest of yours, sealed as SEAL A CHEST does, but a preview
+ * talks to the real relays and nobody asked for this one to be out there: LIVE
+ * is turned off first, as the swarm's grant does (store/useTerrain.ts), so it
+ * stays on this device. Asked again where one stands already, its
  * card comes up and nothing new is made. Whoever signs in later in the visit
  * gets one too, once it is known where they stand.
  */
@@ -31,9 +32,11 @@ const TOUR_WAIT_MS = 4_000
 /** Whether an address asks for it. */
 export const melodyStartIn = (search: string): boolean => new URLSearchParams(search).get('melody') === '1'
 
-const asked = ((): boolean => {
+/** Whether this page was opened with it, on a page that listens: never production. */
+export function melodyStartAsked(): boolean {
   try { return previewHost() && melodyStartIn(location.search) } catch { return false }
-})()
+}
+const asked = melodyStartAsked()
 
 const until = (yes: () => boolean, ms: number, listen: (heard: () => void) => () => void): Promise<void> => new Promise((done) => {
   if (yes()) { done(); return }
@@ -61,6 +64,12 @@ export async function startAtMelodyChest(pubkey: string): Promise<string | null>
   const here = (at: Position): string => regionOf(at, 0, HEIGHT)
   const standing = (): string | null => S().mine.find((d) => d.chest?.melody && d.chest.name === START_NAME && here(positionOf(d)) === here(useCyberspace.getState().cursor))?.eventId ?? null
   if (!standing()) {
+    // LOCAL or not, a bag that is out there already goes out again with whatever joins it.
+    if (S().mine.some((d) => d.published && d.height === HEIGHT && here(positionOf(d)) === here(useCyberspace.getState().cursor))) {
+      useToast.getState().show({ label: 'NO MELODY CHEST', meta: 'You have things here on the relays. Stand somewhere else.', mark: 'build' })
+      return null
+    }
+    if (useCyberspace.getState().live) useCyberspace.getState().setLive(false)
     S().startPlaceChest()
     S().setDeployHeight(HEIGHT)
     S().placeChest()

@@ -1,7 +1,7 @@
 /**
  * melodyLocks.test.ts: a chest or a door sealed to a melody: made at its
  * place, kept on this device before anything goes out, edited and moved with
- * no playing, and never made off a preview. The tunes are made up for these
+ * no playing, and never made where they are off. The tunes are made up for these
  * tests. Relays are mocked; no network.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -41,8 +41,8 @@ import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
-import { forceMelodyRelay, forceMelodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY } from '../melodySeal'
-import { melodyStartIn, START_TUNE, startAtMelodyChest } from '../melodyStart'
+import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY } from '../melodySeal'
+import { melodyStartAsked, melodyStartIn, START_TUNE, startAtMelodyChest } from '../melodyStart'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
 import { MELODIES_PREFIX, NOT_KEPT, keptMelody } from '../melodyKept'
@@ -92,8 +92,9 @@ async function played(d: MyDeployment, notes: number[]): Promise<string[] | null
 beforeEach(() => {
   localStorage.clear()
   relay.events = []
-  forceMelodySealing(true)
-  forceMelodyRelay(true)
+  // As it ships.
+  forceMelodySealing(null)
+  forceMelodyRelay(null)
   resetMelodySync()
   resetDoorSecrets()
   resetOpenedChests()
@@ -106,6 +107,38 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => { /* IndexedDB is absent here */ })
 })
 
+describe('melody locks are on', () => {
+  it('on every page: production, a preview, and anywhere else it is served', () => {
+    expect(MELODY_RELAY_READY).toBe(true)
+    for (const [hostname, vercel] of [['www.onosendai.tech', 'production'], ['onosendai-abc.vercel.app', 'preview'], ['elsewhere.example', '']]) {
+      vi.stubGlobal('location', { hostname, search: '' })
+      vi.stubEnv('DEV', false)
+      vi.stubEnv('VITE_VERCEL_ENV', vercel)
+      try { expect([melodySealing(), melodyGoesOut()]).toEqual([true, true]) } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+    }
+  })
+
+  it('?melody=1 on a preview puts its chest down LOCAL: nothing of it goes to a relay', async () => {
+    useCyberspace.setState({ live: true })
+    const id = await startAtMelodyChest(me())
+    expect(id).not.toBeNull()
+    await new Promise((r) => setTimeout(r, 200))
+    expect(C().live).toBe(false)
+    expect(chests().map((d) => d.published)).toEqual([false])
+    expect(relay.events.filter((e) => e.kind === HIDDEN_KIND || e.tags.some((t) => t[1] === MELODIES_D))).toEqual([])
+  })
+
+  it('?melody=1 makes none where you have things on the relays: it would go out with them', async () => {
+    useCyberspace.setState({ live: true })
+    expect((await seal('Plain', { pubkey: forgeKey('Key').itemPubkey, label: 'Key' }))!.published).toBe(true)
+    S().cancelDeploy()
+    const before = [...relay.events]
+    expect(await startAtMelodyChest(me())).toBeNull()
+    expect(chests()).toHaveLength(1)
+    expect(relay.events).toEqual(before)
+  })
+})
+
 describe('sealing to a melody', () => {
   it('opens to those notes there, and to no others; the chest says how many and never which', async () => {
     const d = (await seal('Tune', melody()))!
@@ -115,6 +148,19 @@ describe('sealing to a melody', () => {
     expect(await played(d, TUNE)).toEqual(['inside'])
     expect(await played(d, [...TUNE.slice(0, 3), 89])).toBeNull()
     expect(d.inner.tags.flat().join(' ')).not.toContain(TUNE.join(' '))
+  })
+
+  it('no note and no rhythm goes out in the open, nor inside the bag to those who stand there', async () => {
+    useCyberspace.setState({ live: true })
+    const d = (await seal('Tune', melody()))!
+    expect(d.published).toBe(true)
+    expect(await saveMelodies(me())).toBe(true)
+    const bag = relay.events.find((e) => e.kind === HIDDEN_KIND) as NostrEvent
+    const inside = await bagEntries(bag, hexToBytes(d.keyHex))
+    expect(JSON.stringify(inside)).toContain(d.chest!.lockPubkey)
+    for (const text of [JSON.stringify(relay.events), JSON.stringify(inside)]) {
+      for (const form of [TUNE.join(','), TUNE.join(' '), TUNE.map((n) => n.toString(16)).join(''), GAPS.join(','), GAPS.join(' ')]) expect(text).not.toContain(form)
+    }
   })
 
   it('two chests with one tune at one spot have two locks', async () => {
@@ -135,7 +181,7 @@ describe('sealing to a melody', () => {
     expect(relay.events).toEqual([])
   })
 
-  it('is never made off a preview: a chest, a door, a new lock', async () => {
+  it('is never made where they are off: a chest, a door, a new lock', async () => {
     const plain = forgeKey('Key')
     const d = (await seal('Plain', { pubkey: plain.itemPubkey, label: 'Key' }))!
     forceMelodySealing(false)
@@ -308,15 +354,14 @@ describe('your melodies on your other devices', () => {
   })
 })
 
-describe('until melody locks go live, one stays on this device, LIVE or not', () => {
+describe('switched off, a melody lock stays on this device, LIVE or not', () => {
   const key = (name = 'Key'): ChestLock => ({ pubkey: forgeKey(name).itemPubkey, label: name })
   const melodyOut = (): boolean => relay.events.length > 0
   beforeEach(() => {
-    forceMelodyRelay(null)
+    forceMelodySealing(true)
+    forceMelodyRelay(false)
     useCyberspace.setState({ live: true })
   })
-
-  it('is how it ships', () => expect(MELODY_RELAY_READY).toBe(false))
 
   it('SEAL a chest or a door, MOVE it, EDIT it: nothing at all goes to a relay, the record of its notes included', async () => {
     const d = (await seal('Tune', melody()))!
@@ -380,6 +425,17 @@ describe('until melody locks go live, one stays on this device, LIVE or not', ()
     expect(melodyOut()).toBe(false)
   })
 
+  it('?melody=1 is heard on a preview, and never on production, whatever address it is served from', () => {
+    const page = (hostname: string, vercel: string): boolean => {
+      vi.stubGlobal('location', { hostname, search: '?melody=1' })
+      vi.stubEnv('DEV', false)
+      vi.stubEnv('VITE_VERCEL_ENV', vercel)
+      try { return melodyStartAsked() } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs() }
+    }
+    expect(page('onosendai-git-melody-locks.vercel.app', 'preview')).toBe(true)
+    expect([page('www.onosendai.tech', 'production'), page('onosendai.tech', 'production'), page('www.onosendai.tech', 'preview'), page('onosendai-abc.vercel.app', 'production')]).toEqual([false, false, false, false])
+  })
+
   it('?melody=1 stands you by one, its card up, and never makes a second', async () => {
     expect([melodyStartIn('?melody=1'), melodyStartIn('?melody=0'), melodyStartIn('')]).toEqual([true, false, false])
     const id = await startAtMelodyChest(me())
@@ -426,7 +482,7 @@ async function onRelay(d: MyDeployment): Promise<{ id: string; tags: string[][] 
 
 // The hold is on what no relay has. One that is out there already is signed and published again in both states, and must
 // go out with every tag, or nobody opens it again.
-describe.each([['held, as this ships', null], ['the hold lifted', true]] as const)('a melody chest on the relays already, published again: %s', (_state, out) => {
+describe.each([['on, as this ships', null], ['switched off', false]] as const)('a melody chest on the relays already, published again: %s', (_state, out) => {
   const LATER = ['x-later', 'one', 'two']
   /** Sealed LOCAL, given a tag of a newer client's, and put LIVE: then the hold is as the state says. */
   const there = async (): Promise<MyDeployment> => {

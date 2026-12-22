@@ -8,13 +8,13 @@
  * when a well starts or stops pulling, so a frame that changes nothing costs a few comparisons and draws no HUD.
  *
  * On a core you have arrived, and nothing is warned of. A jump from it is no fall toward it, so the warning waits for
- * longer than a jump lasts there, unless another well pulls you harder than the one you left. Ordinary ground is no
- * arrival: the warning stays on it.
+ * longer than a double jump lasts there, unless another well pulls you harder than the one you left. Ordinary ground is
+ * no arrival: the warning stays on it. Never a blink: once lit it stays for LEAST_S.
  */
 
 import { create } from 'zustand'
 import { wellField, wellWalker } from './wellHold'
-import { JUMP_HANG_S } from './walkGravity'
+import { DOUBLE_JUMP_SPEED, JUMP_HANG_S, WALK_GRAVITY } from './walkGravity'
 
 interface WellPull {
   /** The wells pulling you now, each by its key in the field (its placement and strength: wellRules.ts wellKey). */
@@ -27,14 +27,20 @@ const NONE: ReadonlySet<string> = new Set()
 
 export const useWellPull = create<WellPull>(() => ({ wells: NONE, warned: NONE }))
 
-/** How long after leaving a core that pulls 1 g the warning waits, seconds: a jump, and longer, for a well pulls less the higher you are. */
-const JUMP_S = JUMP_HANG_S * 1.5
+/** How long after leaving a core that pulls 1 g the warning waits, seconds: a jump and a double jump at its very end, and longer, for a well pulls less the higher you are. */
+const JUMP_S = (JUMP_HANG_S + (2 * DOUBLE_JUMP_SPEED) / WALK_GRAVITY) * 1.5
+/** Once lit, the warning stays this long at least, seconds. */
+const LEAST_S = 0.6
 /** The core you stood on last: its placement (the key without the strength). */
 let left = ''
 /** Its pull there, and for how long you have been off it, seconds (-1: long enough). In an array, so a frame boxes no number. */
 const LEFT_G = 0
 const LEFT_S = 1
-const off = new Float64Array([1, -1])
+/** For how long the warning has been lit, seconds (-1: it is not). */
+const LIT_S = 2
+const off = new Float64Array([1, -1, -1])
+/** No well holds you and the warning has been lit for less than LEAST_S: it goes out when this ends. */
+let lingers: ReturnType<typeof setTimeout> | null = null
 
 /** A well's key without its strength: the same well, whatever it is set to. */
 const placementOf = (key: string): string => { const i = key.lastIndexOf('|'); return i < 0 ? key : key.slice(0, i + 1) }
@@ -70,7 +76,7 @@ function warnNow(dt: number): boolean {
 
 /** The wells hold you and have just moved you, for `dt` seconds: tell the HUD, when it is not the same as last told. */
 export function tellPull(dt: number): void {
-  const warn = warnNow(dt)
+  if (lingers !== null) { clearTimeout(lingers); lingers = null }
   const was = useWellPull.getState()
   let n = 0
   let same = true
@@ -80,19 +86,29 @@ export function tellPull(dt: number): void {
     if (!was.wells.has(wellField.keyOf(i))) same = false
   }
   same = same && n === was.wells.size
-  if (same && was.warned === (warn ? was.wells : NONE)) return
   let wells = was.wells
   if (!same) {
     const now = new Set<string>()
     for (let i = 0; i < wellField.n; i++) if (wellField.pulls[i] > 0) now.add(wellField.keyOf(i))
     wells = now
   }
-  useWellPull.setState({ wells, warned: warn ? wells : NONE })
+  if (off[LIT_S] >= 0) off[LIT_S] += dt
+  let warned = NONE
+  if (warnNow(dt) && n > 0) { warned = wells; if (off[LIT_S] < 0) off[LIT_S] = 0 }
+  else if (off[LIT_S] >= 0 && off[LIT_S] < LEAST_S) warned = was.warned
+  else off[LIT_S] = -1
+  if (!same || was.warned !== warned) useWellPull.setState({ wells, warned })
 }
 
 /** No well holds you. */
 export function noPull(): void {
   off[LEFT_S] = -1
   const was = useWellPull.getState()
-  if (was.wells !== NONE || was.warned !== NONE) useWellPull.setState({ wells: NONE, warned: NONE })
+  if (off[LIT_S] >= 0 && off[LIT_S] < LEAST_S) {
+    if (lingers === null) lingers = setTimeout(() => { lingers = null; off[LIT_S] = -1; useWellPull.setState({ warned: NONE }) }, (LEAST_S - off[LIT_S]) * 1000)
+  } else if (lingers === null) {
+    off[LIT_S] = -1
+    if (was.warned !== NONE) useWellPull.setState({ warned: NONE })
+  }
+  if (was.wells !== NONE) useWellPull.setState({ wells: NONE })
 }

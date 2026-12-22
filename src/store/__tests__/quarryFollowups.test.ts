@@ -5,7 +5,7 @@
  * way while one was collected never brings it back; a prize goes only to
  * the identity that struck, on screen and with its own blocks loaded (the
  * Compiler too); and a smash that switched identity while it compiled gives
- * no prize to anyone.
+ * the other identity nothing, the striker's prize waiting for them.
  */
 
 import 'fake-indexeddb/auto'
@@ -249,7 +249,10 @@ describe('a prize goes to the identity that struck', () => {
     expect(T().inventory.charges ?? 0).toBe(0)
   })
 
-  it('a smash whose identity changed while it compiled gives no prize to anyone', async () => {
+  // Until 2026-12-22 this read "gives no prize to anyone": the striker's blocks were gone and nothing was kept for them.
+  // A prize is stored the moment it is won, so it is the striker's on the device; the identity switched to still gets
+  // none and sees none (the point of #952), and the striker finds it waiting when they are back.
+  it('a smash whose identity changed while it compiled gives the other identity nothing; the striker\'s prize waits for them', async () => {
     await openSurveyed()
     const s = terrainSession!
     useBlueprints.setState({ owner: A, loadedFor: A, cards: [], toys: [] })
@@ -269,6 +272,16 @@ describe('a prize goes to the identity that struck', () => {
     await done
     expect(useBlueprints.getState().toys).toEqual([])
     expect(T().message).toBe(SWITCHED_LINE)
+    const { openBlueprintDb, readToys } = await import('../../lib/blueprint/blueprintDb')
+    const onDevice = async (who: string) => { const d = await openBlueprintDb(); try { return await readToys(d, who) } finally { d.close() } }
+    await vi.waitFor(async () => expect((await onDevice(A)).map((t) => [t.owner, t.prize])).toEqual([[A, { type: 'tool', tool: 'compiler' }]]), { timeout: 5_000 })
+    expect(await onDevice(B)).toEqual([])
+    // The other identity's list, read from the device: nothing. Back as the striker: it is there, once.
+    await useBlueprints.getState().load(B)
+    expect(useBlueprints.getState().toys).toEqual([])
+    useCyberspace.setState({ identity: { pubkey: A, npub: '' } })
+    await useBlueprints.getState().load(A)
+    expect(useBlueprints.getState().toys.map((t) => t.owner)).toEqual([A])
   }, 15_000)
 })
 

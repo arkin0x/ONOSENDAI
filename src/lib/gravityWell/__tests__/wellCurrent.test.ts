@@ -116,6 +116,19 @@ describe('the streaks', () => {
     for (let i = 0; i < 150; i++) expect(c.step(f, 0, eye, 0.8, 5, DT)).toBe(false)
   })
 
+  it('flow evenly: once they are there, their strength together does not swell and fade', () => {
+    for (const [away, speed] of [[20, 9.5], [28, 9.5], [20, 30]] as const) {
+      const f = well(away)
+      const c = new WellCurrent(120, rand(13))
+      c.rebase(AT)
+      const sums: number[] = []
+      for (let i = 0; i < 900; i++) { c.step(f, 0, eye, 0.8, speed, DT); if (i >= 240) sums.push(c.alpha.subarray(0, c.live).reduce((s, a) => s + a, 0)) }
+      expect(Math.max(...sums) / Math.min(...sums)).toBeLessThan(1.35)
+      // And most of them are at work.
+      expect(sums.reduce((s, a) => s + a, 0) / sums.length).toBeGreaterThan(0.25 * c.cap * c.show)
+    }
+  })
+
   it('stay where they are when you cross into the next gibson, and are let go when you are somewhere else', () => {
     const f = well(20)
     const c = new WellCurrent(64, rand(9))

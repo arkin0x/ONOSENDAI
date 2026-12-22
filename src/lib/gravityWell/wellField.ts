@@ -187,9 +187,30 @@ export class WellField {
     return this.n > 0
   }
 
+  /** Whether a well of this room is still easing in at `now` (ms): not yet as strong as it will be. */
+  easing(now: number): boolean {
+    for (let i = 0; i < this.n; i++) if (this.near[i] === 1 && this.to[i] === 1 && this.factor(i, now) < 1) return true
+    return false
+  }
+
   /** Whether slot `i` stands (is not ramping out): its core is solid and drawn. */
   standing(i: number): boolean {
     return this.to[i] === 1
+  }
+
+  /**
+   * Slot `i`'s centre less the cell `p`, in gibsons, into `out`, and in out[3] its core's radius: false, and nothing
+   * written, when it is ramping out, or in another plane or room. For the compass (scene/compassGravity.ts wellChunk):
+   * it leaves the walker's anchor alone, and is asked only when the walker's cell changes.
+   */
+  coreFrom(i: number, p: Position, plane: number, out: Float64Array): boolean {
+    if (i < 0 || i >= this.n || this.to[i] !== 1 || this.plane[i] !== plane) return false
+    if ((this.gx[i] >> 12n) !== (p.x >> 12n) || (this.gy[i] >> 12n) !== (p.y >> 12n) || (this.gz[i] >> 12n) !== (p.z >> 12n)) return false
+    out[0] = Number(this.gx[i] - p.x)
+    out[1] = Number(this.gy[i] - p.y)
+    out[2] = Number(this.gz[i] - p.z)
+    out[3] = this.rc[i]
+    return true
   }
 
   private copy(from: number, to: number): void {

@@ -73,7 +73,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
 import { compassDpr } from './renderBudget'
-import { BALLS_MAX, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
+import { BALLS_MAX, wellChunk, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
 
 export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
@@ -204,14 +204,18 @@ type Dirs = Record<'x' | 'y' | 'z', Vector3>
 
 /** Your cell in the chunk you are in, kept between store changes (seeHere). */
 export interface Here {
-  /** 0 to 31 on x, y and z: the offset of your cell from the chunk's low corner. NaN before the first look. */
+  /** 0 to 31 on x, y and z: the offset of your cell from the chunk's low corner (a little past either end at a well whose chunk is shown and is not yours, compassGravity.ts wellChunk). NaN before the first look. */
   cell: [number, number, number]
+  /** Where you are in that cell while a well holds you, gibsons from its middle (scene/compassGravity.ts point). */
+  off: [number, number, number]
+  /** The low corner of the chunk shown. */
+  low: Position | null
   /** The position last looked at: the same one again is no change, read with no work at all. */
   seen: Position | null
 }
 
 export function nowhere(): Here {
-  return { cell: [NaN, NaN, NaN], seen: null }
+  return { cell: [NaN, NaN, NaN], off: [0, 0, 0], low: null, seen: null }
 }
 
 /**
@@ -219,12 +223,26 @@ export function nowhere(): Here {
  * so the low five bits of each axis), and says whether that cell changed.
  * The store hands out a new position only when you move, so the same one
  * again returns at once, allocating nothing; a move works out the three
- * offsets once.
+ * offsets once. `chunkAt`: the low corner of the chunk to show for `p`,
+ * given the one shown now, or null for the one you are in
+ * (compassGravity.ts wellChunk: at a well, that well's).
  */
-export function seeHere(here: Here, p: Position): boolean {
+export function seeHere(here: Here, p: Position, chunkAt: ((p: Position, was: Position | null) => Position | null) | null = null): boolean {
   if (p === here.seen) return false
   here.seen = p
-  const x = Number(p.x & 31n), y = Number(p.y & 31n), z = Number(p.z & 31n)
+  return lookAgain(here, p, chunkAt === null ? null : chunkAt(p, here.low))
+}
+
+/** seeHere for a position not seen before: the work a move does. */
+function lookAgain(here: Here, p: Position, low: Position | null): boolean {
+  let x = Number(p.x & 31n), y = Number(p.y & 31n), z = Number(p.z & 31n)
+  if (low) {
+    x = Number(p.x - low.x); y = Number(p.y - low.y); z = Number(p.z - low.z)
+    here.low = low
+  } else {
+    const was = here.low
+    if (!was || was.x !== p.x - BigInt(x) || was.y !== p.y - BigInt(y) || was.z !== p.z - BigInt(z)) here.low = { x: p.x - BigInt(x), y: p.y - BigInt(y), z: p.z - BigInt(z) }
+  }
   const c = here.cell
   if (c[0] === x && c[1] === y && c[2] === z) return false
   c[0] = x; c[1] = y; c[2] = z
@@ -628,26 +646,36 @@ const FLOW_DIR = new Vector3()
 const FLOW_P = new Vector3()
 const FLOW_Q = new Vector3()
 const FLOW_TURN = new Quaternion()
+const BALL_CLEAR = 3
 const BALL_CELL = [0, 0, 0]
+const DOT_CELL = [0, 0, 0]
 
 /**
  * Where ball `k` goes in the compass's frame, written to `out`: on the plain compass, out from the centre (you) toward
  * its well (compassLocal, as the arrows turn); in TERRAIN's chunk cube, at the well's own place in your chunk, as the
- * red dot is at yours (dotAt: `here` your cell, the well's centre `ballAt` gibsons from it), pulled in along the line
- * from you to the cube's faces when the well is outside the chunk. Nothing allocated.
+ * red dot is at yours (dotAt: `here` your cell, you `point` from its middle, the well's centre `ballAt`), pulled in along
+ * the line from you to the cube's faces when the well is outside the chunk, but never nearer you than BALL_CLEAR cells
+ * (or the well itself): at a face you stand at, it would lie on your dot. Nothing allocated.
  */
 export function ballPlace(g: CompassGravity, k: number, dirs: Dirs, chunk: boolean, here: readonly number[], out: Vector3): Vector3 {
   if (!chunk || Number.isNaN(here[0])) {
     return compassLocal(dirs, g.ballDir, out, 3 * k).multiplyScalar(BALL_AT)
   }
   let t = 1
+  let far = 0
   for (let c = 0; c < 3; c++) {
-    const r = g.ballAt[3 * k + c]
-    const to = here[c] + r
-    if (to > N - 1 && r > 0) t = Math.min(t, (N - 1 - here[c]) / r)
-    else if (to < 0 && r < 0) t = Math.min(t, -here[c] / r)
+    const from = here[c] + g.point[c]
+    const r = g.ballAt[3 * k + c] - g.point[c]
+    far += r * r
+    const to = from + r
+    if (to > N - 1 && r > 0) t = Math.min(t, Math.max(0, N - 1 - from) / r)
+    else if (to < 0 && r < 0) t = Math.min(t, Math.max(0, from) / -r)
   }
-  for (let c = 0; c < 3; c++) BALL_CELL[c] = here[c] + g.ballAt[3 * k + c] * t
+  if (t < 1) t = Math.max(t, Math.min(1, BALL_CLEAR / Math.sqrt(far)))
+  for (let c = 0; c < 3; c++) {
+    const from = here[c] + g.point[c]
+    BALL_CELL[c] = from + (g.ballAt[3 * k + c] - g.point[c]) * t
+  }
   return dotAt(BALL_CELL, dirs, out)
 }
 /**
@@ -682,6 +710,21 @@ function GravityFlow({ dirs, chunk, drawn, here }: { dirs: Dirs; chunk: boolean;
     // Shown or hidden: one frame more, at once.
     if (g.flow !== was.flow || g.balls !== was.balls) { was.flow = g.flow; was.balls = g.balls; drawn.current.again = true }
     if (group.current && group.current.visible !== g.flow) group.current.visible = g.flow
+    // You and the wells, on every frame the compass may draw (a turn draws it between the flow's own frames), so a new cell
+    // is never drawn with the place in the old one.
+    const off = here.current.off
+    for (let c = 0; c < 3; c++) off[c] = g.point[c]
+    for (let k = 0; k < BALLS_MAX; k++) {
+      const b = balls.current[k]
+      if (!b) continue
+      const on = k < g.balls
+      if (b.visible !== on) b.visible = on
+      if (!on) continue
+      ballPlace(g, k, dirs, chunk, here.current.cell, b.position)
+      const w = g.ballWeight[k]
+      b.scale.setScalar(BALL_SIZE_RANGE[0] + (BALL_SIZE_RANGE[1] - BALL_SIZE_RANGE[0]) * w)
+      ;(b.material as MeshPhongMaterial).emissiveIntensity = BALL_GLOW_RANGE[0] + (BALL_GLOW_RANGE[1] - BALL_GLOW_RANGE[0]) * w
+    }
     if (!g.flow) return
     if (!flowFrameDue(now, was.at, typeof document !== 'undefined' && document.hidden, seen.current)) return
     was.at = now
@@ -703,17 +746,6 @@ function GravityFlow({ dirs, chunk, drawn, here }: { dirs: Dirs; chunk: boolean;
         .addScaledVector(FLOW_P, Math.cos(angle) * r).addScaledVector(FLOW_Q, Math.sin(angle) * r)
       m.quaternion.copy(FLOW_TURN)
       ;(m.material as MeshBasicMaterial).opacity = FLOW_ALPHA * Math.sin(Math.PI * t)
-    }
-    for (let k = 0; k < BALLS_MAX; k++) {
-      const b = balls.current[k]
-      if (!b) continue
-      const on = k < g.balls
-      if (b.visible !== on) b.visible = on
-      if (!on) continue
-      ballPlace(g, k, dirs, chunk, here.current.cell, b.position)
-      const w = g.ballWeight[k]
-      b.scale.setScalar(BALL_SIZE_RANGE[0] + (BALL_SIZE_RANGE[1] - BALL_SIZE_RANGE[0]) * w)
-      ;(b.material as MeshPhongMaterial).emissiveIntensity = BALL_GLOW_RANGE[0] + (BALL_GLOW_RANGE[1] - BALL_GLOW_RANGE[0]) * w
     }
   })
   return (
@@ -769,7 +801,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
     if (!chunk) return
     here.current = nowhere()
     const look = (s: Parameters<typeof headOf>[0]): void => {
-      if (seeHere(here.current, headOf(s))) drawn.current.again = true
+      if (seeHere(here.current, headOf(s), wellChunk)) drawn.current.again = true
     }
     look(useCyberspace.getState())
     return useCyberspace.subscribe(look)
@@ -797,7 +829,9 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
       const d = dot.current
       if (d) {
         d.visible = !Number.isNaN(here.current.cell[0])
-        dotAt(here.current.cell, dirs, d.position)
+        const { cell, off } = here.current
+        for (let c = 0; c < 3; c++) DOT_CELL[c] = cell[c] + off[c]
+        dotAt(DOT_CELL, dirs, d.position)
       }
     }
 

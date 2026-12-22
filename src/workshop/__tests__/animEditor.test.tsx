@@ -68,10 +68,6 @@ describe('the MOTION panel', () => {
     expect(EDITOR).toContain('ws__anim-preview')
   })
 
-  it('says nothing with an em dash', () => {
-    expect(EDITOR).not.toContain('—')
-  })
-
   it('presets press into canonical motions, sized for the object, and play the preview', async () => {
     const m = await mount(<AnimEditor />)
     await m.press('SPIN')

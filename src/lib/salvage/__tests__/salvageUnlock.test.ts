@@ -21,7 +21,7 @@ import { inventoryRecordFor, noteInventory, resetInventorySync, setInventoryDeps
 import { knownNow } from '../../../store/knownBuildsNow'
 import { carriedInto, emptyInventory, withCompiler, type Inventory } from '../../terrain/terrainDb'
 import { useTerrain } from '../../../store/useTerrain'
-import { ALL_GIFTS, GAME_GIFTS, SALVAGE_GIFTS, grantGiftIfDue } from '../../blueprint/gameBlueprint'
+import { gameGifts, GAME_GIFTS, SALVAGE_GIFTS, grantGiftIfDue } from '../../blueprint/gameBlueprint'
 import { SALVAGE_CARD_IDS } from '../../blueprint/gameCard'
 import { CARD_BUILDS, gameBuilds } from '../../blueprint/knownBuilds'
 import { smashPreview } from '../../blueprint/smashPreview'
@@ -34,7 +34,7 @@ let me = ''
 const draw = async () => ({})
 const m = new Map<string, string>()
 const cards = (): string[] => useBlueprints.getState().cards.map((c) => c.record.id).filter((id) => id.startsWith('game:salvage')).sort()
-const check = async (counts: Record<number, number> = {}): Promise<string[]> => { for (const g of ALL_GIFTS) await grantGiftIfDue(g, me, counts, draw); return cards() }
+const check = async (counts: Record<number, number> = {}): Promise<string[]> => { for (const g of gameGifts()) await grantGiftIfDue(g, me, counts, draw); return cards() }
 let inv: Inventory = emptyInventory()
 const salvaged = (from: number, count: number, room: (i: number) => number): void => {
   const at = Array.from({ length: count }, (_, i): SalvagedAt => ({ x: String(BigInt(room(from + i)) * 4096n + 9n), y: String(from + i), z: '77', plane: 0 }))

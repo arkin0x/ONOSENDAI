@@ -41,6 +41,10 @@
  *   A gap that splits a small build leaves separate builds, each judged on its
  *   own, so every piece is judged as its own build (coordinator's ruling on #982).
  *
+ * - copies: exactly several of one recipe, each built right, touching each other
+ *   (two missile columns side by side), so the smash takes them all as one build
+ *   that makes nothing.
+ *
  * A build the player made a blueprint of, or holds one of, is never a near
  * miss, however close to a recipe it is.
  *
@@ -61,8 +65,8 @@ import { fitsIsolated, type Cell, type Gathered } from './arrangement'
 import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
 import { CARD_BUILDS, gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
-import { findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
-import { blockName } from '../terrain/blocks'
+import { findCopies, findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
+import { KINDS, blockName, isMade } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
 
 export { posesOf } from './recipeSearch'
@@ -85,6 +89,8 @@ export interface NearMiss {
   wrong: Array<{ is: number; should: number }>
   /** Cells of the recipe's shape left empty. */
   missing: number
+  /** Several of the recipe, each whole, touching each other: how many. */
+  copies?: number
 }
 
 /** "The Aurora" as it reads inside a sentence, "the Aurora"; "Missile Battery", "a Missile Battery". */
@@ -132,13 +138,15 @@ export function recipeOf(a: Arrangement | null): RecipeId | null {
  */
 export function nearMiss(read: Read, hit: Cell, natural?: (x: number, y: number, z: number) => boolean, known: ReadonlyArray<KnownBuild> = []): NearMiss | null {
   const { builds, set } = searchFor(known)
-  const fit = findRecipe(read, hit, natural, set)
+  // Exactly several of one come first: nothing in them is wrong but the touch.
+  const several = findCopies(read, hit, natural, set)
+  const fit = several ? { ...several, turned: false, touching: 'block' as const, wrong: [], missing: 0 } : findRecipe(read, hit, natural, set)
   if (!fit || fit === 'right') return null
   const b = builds[fit.recipe]
   // Theirs, whole, or the placed blocks alone when some of it is natural ground. A card of the recipe itself is no other build.
   const theirs = known.filter((k) => !sameArrangement(k.arrangement, b.arrangement))
   if (theirs.length && (isKnownBuild(fit.build, theirs) || (fit.build.some((c) => c.natural) && isKnownBuild(fit.build.filter((c) => !c.natural), theirs)))) return null
-  return { recipe: b.id ?? b.name, name: inSentence(b.name), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing }
+  return { recipe: b.id ?? b.name, name: inSentence(b.name), turned: fit.turned, touching: fit.touching, wrong: fit.wrong, missing: fit.missing, ...(several ? { copies: several.copies, touching: several.ground ? 'ground' as const : 'block' as const } : {}) }
 }
 
 /** An arrangement alone in the open against every game recipe: null when it is one exactly, or near none. */
@@ -220,6 +228,7 @@ function reasons(m: NearMiss): string {
 
 /** What it touches, in the owner's words: " Not air gapped: touching the ground."; empty when it is air gapped. */
 function touchOfMiss(m: NearMiss): string {
+  if (m.copies) return ` Not air gapped: ${countWord(m.copies)} ${oneOf(m.name)} builds touching each other${m.touching === 'ground' ? ' and the ground' : ''}.`
   return m.touching ? ` Not air gapped: touching ${m.touching === 'ground' ? 'the ground' : 'another block'}.` : ''
 }
 
@@ -239,6 +248,9 @@ function countWord(n: number): string {
   return ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'][n] ?? String(n)
 }
 
+/** A recipe's name before "builds": "the Swarm Pod", "a Missiles" (fifty to a build) give "Swarm Pod", "Missile". */
+const oneOf = (name: string): string => name.replace(/^(the|an?) /, '').replace(/([^s])s$/, '$1')
+
 /** "Rustbands", "Canopy glasses". */
 function plural(name: string): string {
   return /(s|x|ch|sh)$/i.test(name) ? `${name}es` : `${name}s`
@@ -249,8 +261,8 @@ function article(name: string): string {
   return `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`
 }
 
-/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock. */
-export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK])
+/** Recipe materials too rare to lose without asking: the rare band, Glowcore and Cinderrock, and anything crafted. */
+export const RARE_MATERIALS: ReadonlySet<number> = new Set([...PRIZED, GLOWCORE, CINDERROCK, ...KINDS.map((k) => k.id).filter(isMade)])
 
 /**
  * The rare recipe materials among the blocks a smash would delete, by name, once each: only blocks someone placed

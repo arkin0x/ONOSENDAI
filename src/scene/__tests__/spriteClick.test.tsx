@@ -23,6 +23,8 @@ vi.hoisted(() => {
 })
 vi.mock('../../lib/terrain/blocksClient', () => ({ meshChunkAsync: () => new Promise(() => {}) }))
 vi.mock('../../store/terrainShare', async (real) => ({ ...(await real<object>()), sceneDraws: () => {}, aimAt: () => 'ground' }))
+// Sprites ask the relay for the time while they are mounted (lib/worldClock.ts): nothing leaves a test.
+vi.mock('../../lib/worldClock', async (real) => ({ ...(await real<object>()), noteMoving: () => {} }))
 // The lights straight into the frame: no buffer to draw into here.
 vi.mock('../composerBudget', async (real) => ({ ...(await real<object>()), useComposerBufferType: () => 1009 }))
 
@@ -32,7 +34,7 @@ import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { Sprites } from '../Sprites'
 import { TapTarget } from '../TapTarget'
 import { TerrainLayer } from '../TerrainLayer'
-import { sceneEvents } from '../sceneEvents'
+import { guardClick, sceneEvents } from '../sceneEvents'
 import { installCanvasTap } from '../../hooks/useCanvasTap'
 import { claimMouseLock, mouseLocked, recaptureOnTap, resetMouseLockForTests } from '../../hooks/useMouseLock'
 import { installSpriteOfferTaps, useSpriteOffer } from '../../hud/spriteOffer'
@@ -43,6 +45,7 @@ import { TerrainWorld } from '../../lib/terrain/world'
 import { useCyberspace } from '../../store/useCyberspace'
 import { setTerrainSession, useTerrain, type TerrainSession } from '../../store/useTerrain'
 import { terrainInput } from '../../terrain/terrainInput'
+import { useFollowView } from '../../store/followView'
 import { terrainMouseLock, terrainPointer } from '../../terrain/TerrainView'
 
 const AXES = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } } as ViewAxes
@@ -391,6 +394,34 @@ describe('MAIN, the mouse captured: what the press is for keeps it', () => {
     useCyberspace.setState({ placeAim: { x: 1n, y: 2n, z: 3n } } as never)
     await click(640, 200)
     expect(offered()).toBeNull()
+  })
+
+  it("on the camera's way back into your eye from VIEW the hidden cross opens nothing; home, it does", async () => {
+    await enter('MAIN', true)
+    await frames(2)
+    look(lights()[0].at)
+    useFollowView.setState({ away: true })
+    try { await click(MID, MID); expect(offered()).toBeNull() } finally { useFollowView.setState({ away: false }) }
+    look(lights()[0].at)
+    await click(MID, MID)
+    expect(offered()).not.toBeNull()
+  })
+
+  it('from behind you a captured click reaches nothing in the scene, a shard, a stop or somebody else; home, or with a finger, it does', async () => {
+    await enter('MAIN', true)
+    const heard = vi.fn()
+    const click = guardClick(heard)
+    try {
+      for (const s of [{ on: true, away: true }, { on: true, away: false }, { on: false, away: true }]) { useFollowView.setState(s); click({} as Event) }
+      expect(heard).not.toHaveBeenCalled()
+      useFollowView.setState({ on: false, away: false })
+      click({} as Event)
+      expect(heard).toHaveBeenCalledTimes(1)
+      doc.exitPointerLock(); settle()
+      useFollowView.setState({ on: true, away: true })
+      click({} as Event)
+      expect(heard).toHaveBeenCalledTimes(2)
+    } finally { useFollowView.setState({ on: false, away: false }) }
   })
 
   it('the click keeps the mouse captured, and free it still takes the mouse back', async () => {

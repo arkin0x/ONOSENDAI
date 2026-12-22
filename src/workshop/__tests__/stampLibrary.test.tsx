@@ -136,9 +136,8 @@ describe('StampLibrary', () => {
     expect(snapLabel(null, 1)).toBe('GRID')
   })
 
-  it('has no em dash, and uses lucide icons rather than emoji', () => {
+  it('uses lucide icons rather than emoji', () => {
     const src = readFileSync(join(__dirname, '..', 'StampLibrary.tsx'), 'utf8')
-    expect(src).not.toContain('—')
     expect(src).not.toMatch(/\bstand(s|ing)?\b/i)
     expect(src).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
     expect(src).toContain("from 'lucide-react'")

@@ -28,8 +28,10 @@ import { useSmashFx } from '../../store/useSmashFx'
 import { setVerifyBusy, useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useInventory } from '../../store/useInventory'
+import { givingPrize, prizeKept } from '../../store/inventorySync'
 import { useMutes } from '../../store/useMutes'
 import { followsKnown } from '../../store/terrainShare'
+import { toolsRest } from '../../store/followView'
 import { cancelSmashHold as cancelHold, startSmashHold, startSwing, useSmashHold } from '../../terrain/smashHold'
 import { humStart, humStop, impact, whoosh } from './smashSound'
 import { terrainCursor } from '../../scene/TerrainLayer'
@@ -61,6 +63,8 @@ const slotWord = (at: number): string => (at >= 0 ? `: slot ${at + 1}` : '')
 
 /** Start the smash hold at the block under the cross: COMPILER_HOLD_MS with the Compiler, BARE_HOLD_MS bare (lib/blueprint/smash.ts). */
 export function holdSmash(): void {
+  // The camera is not at your eye (VIEW behind you, or on its way back): what the cross would hit is not what you see.
+  if (toolsRest()) return
   // The swarm pod in hand: SMASH is LAUNCH (store/useSwarm.ts). In a tour its missiles fly and burst, writing nothing.
   if (podInHand()) { holdLaunch(); return }
   // The tour builds nothing (store/tourBuilds.ts): R starts no hold and no swing.
@@ -270,8 +274,15 @@ function prizeEvent(prize: Extract<Prize, { type: 'sno' }>, record: RecordEvent 
   return { id, pubkey: record?.pubkey ?? maker, created_at: record?.created_at ?? Math.floor(Date.now() / 1000), kind: SHARD_KIND, tags: [], content, sig: '' }
 }
 
-/** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken. */
-export function takeToy(rowKey: string): boolean {
+/** Take a waiting prize: the Compiler joins the bar, Quarry Charges are added to theirs, a shard joins ITEMS › OTHER LOOT. True when taken; a second tap while it is being taken gets the same answer. */
+export function takeToy(rowKey: string): Promise<boolean> {
+  let p = taking.get(rowKey)
+  if (!p) { p = takeNow(rowKey).finally(() => { taking.delete(rowKey) }); taking.set(rowKey, p) }
+  return p
+}
+const taking = new Map<string, Promise<boolean>>()
+
+async function takeNow(rowKey: string): Promise<boolean> {
   const bp = useBlueprints.getState()
   const toy = bp.toys.find((t) => t.rowKey === rowKey)
   if (!toy) return false
@@ -279,59 +290,79 @@ export function takeToy(rowKey: string): boolean {
   // (review of #952): a tool goes into that inventory, a shard into that identity's ITEMS.
   const me = useCyberspace.getState().identity.pubkey
   if (toy.owner !== me) { useTerrain.getState().say(NOT_YOURS_LINE); return false }
-  // A tool goes into TERRAIN's inventory: only once it is this identity's, read from the device (fieldLoaded), or the read
+  // A tool, or a material's blocks, goes into TERRAIN's inventory: only once it is this identity's, read from the device (fieldLoaded), or the read
   // landing after would overwrite it (review of #960).
   const field = terrainSession
-  if (toy.prize.type === 'tool' && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
+  const forBag = toy.prize.type !== 'sno'
+  if (forBag && (!field || field.owner !== (me || 'local') || !fieldLoaded(field))) { useTerrain.getState().say(NOT_LOADED_LINE); return false }
+  // Read before it is claimed: one that cannot be stays where it is.
+  const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
+  const body = event && readItem(event, event.pubkey)
+  if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  // Its row is this tab's before anything is given: another tab may show it too.
+  if (!await bp.claimToy(rowKey)) return false
+  // The identity or its field changed while the claim was made: it waits for its owner again.
+  if (useCyberspace.getState().identity.pubkey !== me || (forBag && terrainSession !== field)) { bp.returnToy(toy); return false }
   // With no storage here the inventory is this visit's alone: said once the tool is in it.
-  const memoryOnly = toy.prize.type === 'tool' && field?.kept === 'memory'
-  if (toy.prize.type === 'tool' && toy.prize.tool === 'beacon-flare') {
-    // One flare in the colour it was built with, kept for good (lib/flare/flareItem.ts).
-    useTerrain.getState().gainFlare(toy.prize.block)
-    useTerrain.getState().say(`${blockName(toy.prize.block)} Beacon Flare${slotWord(useTerrain.getState().inventory.hotbar.indexOf(flareSlotOf(toy.prize.block)))}.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'swarm-pod') {
-    // Built once, like the Compiler (DESIGN §1.1): made again while off the bar, it comes back to the bar.
-    const had = useTerrain.getState().inventory.pod === 'made'
-    useTerrain.getState().gainPod()
-    const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
-    useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
-    // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
-    useTerrain.getState().gainAurora()
-    useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'salvage') {
-    // Into the bag, on no tool until you fit it there (terrain/SalvageCard.tsx); one prize makes one, however often it is taken.
-    useTerrain.getState().gainSalvage(toy.prize.tier, toy.rowKey)
-    useTerrain.getState().say(`${salvageName(toy.prize.tier)}: in your bag.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
-    // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
-    const n = toolCount(toy.prize)
-    useTerrain.getState().gainMissiles(n)
-    // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
-    if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
-    useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
-    // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
-    // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
-    const n = toolCount(toy.prize)
-    useTerrain.getState().gainCharges(n)
-    useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
-  } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
-    const had = useTerrain.getState().inventory.compiler === 'made'
-    useTerrain.getState().gainCompiler()
-    const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)
-    useTerrain.getState().say(had ? `You already have the Compiler${slotWord(at)}.` : `The Compiler${slotWord(at)}.`)
-    if (!had) noteMining({ type: 'compiler' })
-  } else {
-    const event = prizeEvent(toy.prize, toy.record, toy.maker)
-    const body = readItem(event, event.pubkey)
-    if (!body) { useTerrain.getState().say('This prize could not be read.'); return false }
-    // The identity checked above: ITEMS follows the identity on screen (useInventory ownerNow).
-    const owner = me
-    // The record's signature covers the sealed prize, so who made it is a fact once the record was checked.
-    useInventory.getState().add([heldFromEntry(owner, { id: event.id, event, verified: true, body }, { chestId: `blueprint:${toy.lookup}`, chestName: toy.name }, null, Math.floor(Date.now() / 1000))])
+  const memoryOnly = forBag && field?.kept === 'memory'
+  let item = ''
+  const give = (): void => {
+    if (toy.prize.type === 'block') {
+      const { block } = toy.prize
+      const n = toolCount(toy.prize)
+      useTerrain.getState().carry(block, n)
+      noteMining({ type: 'craft', kind: block }, me)
+      useTerrain.getState().say(`+${n} ${blockName(block)}${slotWord(useTerrain.getState().inventory.hotbar.indexOf(block))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'beacon-flare') {
+      // One flare in the colour it was built with, kept for good (lib/flare/flareItem.ts).
+      useTerrain.getState().gainFlare(toy.prize.block)
+      useTerrain.getState().say(`${blockName(toy.prize.block)} Beacon Flare${slotWord(useTerrain.getState().inventory.hotbar.indexOf(flareSlotOf(toy.prize.block)))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'swarm-pod') {
+      // Built once, like the Compiler (DESIGN §1.1): made again while off the bar, it comes back to the bar.
+      const had = useTerrain.getState().inventory.pod === 'made'
+      useTerrain.getState().gainPod()
+      const at = useTerrain.getState().inventory.hotbar.findIndex(isPod)
+      useTerrain.getState().say(had ? `You already have the Swarm Pod${slotWord(at)}.` : `The Swarm Pod${slotWord(at)}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'aurora') {
+      // One more each compile (DECK-0010 §8.8): never spent by placing, so the slot shows those not standing in a room.
+      useTerrain.getState().gainAurora()
+      useTerrain.getState().say(`The Aurora${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isAurora))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'salvage') {
+      // Into the bag, on no tool until you fit it there (terrain/SalvageCard.tsx); one prize makes one, however often it is taken.
+      useTerrain.getState().gainSalvage(toy.prize.tier, toy.rowKey)
+      useTerrain.getState().say(`${salvageName(toy.prize.tier)}: in your bag.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'missile') {
+      // A count like the charges, shown on the pod's slot (DESIGN §1.1): no slot of its own.
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainMissiles(n)
+      // The Missile Battery's 400 are missiles like any others: the battery itself is marked for the milestone ladder.
+      if (isBatteryPrize(toy.prize)) noteCraft(me, MISSILE_BATTERY_MARK)
+      useTerrain.getState().say(`+${n} missiles${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isPod))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'quarry-charge') {
+      // No cap: each compile adds its count (DECK-0010 §8.6). The line names the slot they are in, wherever it is (any
+      // slot takes anything: owner, 2026-12-05), or none when every slot is full and they are off the bar.
+      const n = toolCount(toy.prize)
+      useTerrain.getState().gainCharges(n)
+      useTerrain.getState().say(`+${n} Quarry Charges${slotWord(useTerrain.getState().inventory.hotbar.findIndex(isQuarry))}.`)
+    } else if (toy.prize.type === 'tool' && toy.prize.tool === 'compiler') {
+      const had = useTerrain.getState().inventory.compiler === 'made'
+      useTerrain.getState().gainCompiler()
+      const at = useTerrain.getState().inventory.hotbar.findIndex(isCompiler)
+      useTerrain.getState().say(had ? `You already have the Compiler${slotWord(at)}.` : `The Compiler${slotWord(at)}.`)
+      if (!had) noteMining({ type: 'compiler' })
+    } else if (event && body) {
+      // The identity checked above: ITEMS follows the identity on screen (useInventory ownerNow).
+      const owner = me
+      // The record's signature covers the sealed prize, so who made it is a fact once the record was checked.
+      const row = heldFromEntry(owner, { id: event.id, event, verified: true, body }, { chestId: `blueprint:${toy.lookup}`, chestName: toy.name }, null, Math.floor(Date.now() / 1000))
+      item = row.rowKey
+      useInventory.getState().add([row])
+    }
   }
-  bp.dropToy(rowKey)
+  // Its row goes once what it gave is stored, so a page that dies between the two neither loses it nor gives it twice.
+  // Not stored, the row stays: a reload brings back neither what it gave nor any word of it, and the prize is offered again.
+  if (forBag) givingPrize(rowKey, give); else give()
+  void (forBag ? prizeKept(me, rowKey) : useInventory.getState().onDisk(item)).then((kept) => { if (kept) bp.toyGiven(rowKey) })
   if (memoryOnly) useTerrain.getState().say(MEMORY_ONLY_LINE)
   noteMining({ type: 'prize' })
   return true

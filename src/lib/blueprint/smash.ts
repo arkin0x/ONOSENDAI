@@ -40,7 +40,7 @@
  */
 
 import { gather, smashCells, type Cell } from './arrangement'
-import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
+import { BLUEPRINT_RECORD_KIND, BLUEPRINT_RELAY_READY, WINDOW_ABOVE, WINDOW_BELOW, gameOnlyPrize, isPrize, openPrize, readRecord, type Arrangement, type Prize, type RecordEvent } from './format'
 import { keyOf } from './keyClient'
 import { COMPILER_RECIPE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, SWARM_POD_RECIPE, sameArrangement } from './recipes'
 import { AURORA_NAME, BATTERY_LOOKUP, BATTERY_NAME, MISSILE_LOOKUP, MISSILE_NAME, POD_LOOKUP, POD_NAME, QUARRY_LOOKUP, QUARRY_NAME, SALVAGE_KEYS } from './gameCard'
@@ -49,6 +49,10 @@ import { salvagePick } from '../salvage/salvage'
 import { AURORA_LOOKUP, AURORA_RECIPE } from '../aurora/auroraRecipe'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { FLARE_NAME, flareOf } from '../flare/flareRecipe'
+import { materialRecipeOf } from '../materials/materialRecipes'
+import { materialsOn } from '../materials/released'
+import { isMade } from '../terrain/blocks'
+import { hiddenRecipeOf } from './hiddenRecipes'
 import type { NostrEvent } from '../events'
 
 /*
@@ -166,9 +170,9 @@ export async function prizesOf(records: readonly RecordEvent[], lookup: string, 
     if (out.length >= max) { more.left = true; break }
     const v = readRecord(r)!
     const prize = await openPrize(key, v.sealed)
-    // A tool comes only from a game recipe (§5.5, §8.4): a record's tool prize is one this client cannot show, counted
+    // Tools and blocks come only from a game recipe (§5.5, §8.4): a record's is one this client cannot show, counted
     // and said in plain words with any other it cannot open; its record stays on the device (§5.5).
-    if (!isPrize(prize) || prize.type === 'tool') {
+    if (!isPrize(prize) || gameOnlyPrize(prize)) {
       if (prize && typeof prize === 'object') unknown.count++
       continue
     }
@@ -201,12 +205,18 @@ export async function compile(a: Arrangement, deps: SmashDeps): Promise<{ lookup
     const { lookup } = SALVAGE_KEYS[b.tier]
     return { lookup, found: [{ prize: { type: 'tool', tool: 'salvage', tier: b.tier }, name: b.name, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   }
+  // A material's recipe yields its blocks, from the client's own copy as the others do.
+  const material = materialsOn() ? materialRecipeOf(a) : null
+  if (material) return { lookup: material.lookup, found: [{ prize: { type: 'block', block: material.id, count: material.count }, name: material.title, maker: 'game', lookup: material.lookup, record: null }], offline: false, unknown: 0, more: false }
   const { key, lookup } = await keyOf(a)
+  // A recipe this app holds only the lookup of (hiddenRecipes.ts): a game recipe like any other from here on.
+  const hidden = hiddenRecipeOf(lookup)
+  if (hidden) return { lookup, found: [{ prize: hidden.prize, name: hidden.title, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts; owner, 2026-12-11), yields that block's flare from
   // the client's own copy, as the Quarry Charge's does: an exact recipe found by its blocks, under its own lookup, and
   // records under that lookup are never read.
   const flare = flareOf(a)
-  if (flare !== null) return { lookup, found: [{ prize: { type: 'tool', tool: 'beacon-flare', block: flare }, name: FLARE_NAME, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
+  if (flare !== null && (!isMade(flare) || materialsOn())) return { lookup, found: [{ prize: { type: 'tool', tool: 'beacon-flare', block: flare }, name: FLARE_NAME, maker: 'game', lookup, record: null }], offline: false, unknown: 0, more: false }
   const unknown = { count: 0 }
   const more = { left: false }
   const keys: Array<{ key: Uint8Array; lookup: string }> = [{ key, lookup }]

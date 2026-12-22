@@ -13,8 +13,9 @@ import type { ShardModel } from 'sno-core/shards'
 import { compilerModel } from './compilerModel'
 import { quarryModel } from './quarryModel'
 import { podModel } from './podModel'
-import { isBatteryPrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
+import { isBatteryPrize, isBlockPrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize } from './gameCard'
 import { salvageGeometry } from '../salvage/salvageModel'
+import { materialShape } from '../materials/materialShape'
 import { batteryGeometry, missileGeometry } from '../swarm/missileModel'
 import { isAuroraPrize } from './gameCard'
 import { auroraModel } from '../aurora/auroraModel'
@@ -28,7 +29,7 @@ export interface ToyGeometry {
 
 /** The reader of a tool prize's toy model, or null where it has none (the missiles, whose toy is a geometry: toyGeometryFor). */
 export function toyModelFor(prize: { type: string; tool?: string }): (() => Promise<ShardModel | null>) | null {
-  if (isMissilePrize(prize) || isSalvagePrize(prize)) return null
+  if (isMissilePrize(prize) || isBlockPrize(prize) || isSalvagePrize(prize)) return null
   // The Aurora's Sky Projector, the machine that stands in the room (lib/aurora/auroraModel.ts).
   if (isAuroraPrize(prize)) return auroraModel
   if (isPodPrize(prize)) return podModel
@@ -43,6 +44,7 @@ export function toyModelFor(prize: { type: string; tool?: string }): (() => Prom
 export function toyGeometryFor(prize: { type: string; tool?: string; count?: number; tier?: number }): (() => ToyGeometry) | null {
   if (isSalvagePrize(prize)) { const { tier } = prize; return () => salvageGeometry(tier) }
   if (isBatteryPrize(prize)) return batteryGeometry
+  if (isBlockPrize(prize)) { const shape = materialShape(prize.block); return shape && (() => shape) }
   return isMissilePrize(prize) ? missileGeometry : null
 }
 

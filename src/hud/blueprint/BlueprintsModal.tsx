@@ -58,7 +58,7 @@ import {
   type FinderView, type RecordView,
 } from '../../lib/blueprint/format'
 import { takeToy } from '../../lib/blueprint/smashRun'
-import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAuroraPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
+import { GAME_MAKER, gameNoDeploy, gamePrizeName, gameRequires, isGameCard, isAuroraPrize, isBlockPrize, isFlarePrize, isMissilePrize, isPodPrize, isQuarryPrize, isSalvagePrize, toolWhat, toolsFirst } from '../../lib/blueprint/gameCard'
 import { flareModel } from '../../lib/flare/flareModel'
 import { quarryModelNow, useQuarryModel } from '../../lib/blueprint/quarryModel'
 import { podModelNow, usePodModel } from '../../lib/blueprint/podModel'
@@ -76,6 +76,7 @@ import { ConfirmModal } from '../ConfirmModal'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useItemsSeen } from '../../store/useItemsSeen'
 import { ItemThumb } from '../ItemThumb'
+import { Swatch } from '../../terrain/Swatch'
 import { NewChip, useOpenActions, useRowActions } from '../InventoryPanel'
 import { Chamfer, THUMB_PX } from '../ui/Chamfer'
 import { BlueprintModel } from './BlueprintModel'
@@ -427,12 +428,12 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
   const aurora = useAuroraModel(isAuroraPrize(toy.prize))
   const shard = useMemo(() => prizeModel(toy), [toy, quarry, pod, aurora])
   const [refusal, setRefusal] = useState<string | null>(null)
-  const tool = toy.prize.type === 'tool'
+  const tool = toy.prize.type !== 'sno'
   return (
     <li className="secrets__row held__row held__row--loot bp-items__row bp-items__row--prize" data-prize={toy.rowKey}>
       {shard
         ? <ItemThumb type="shard" shard={shard} />
-        : <Chamfer className="bp-items__thumb">{isSalvagePrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
+        : <Chamfer className="bp-items__thumb">{isBlockPrize(toy.prize) ? <Swatch id={toy.prize.block} size={44} /> : isSalvagePrize(toy.prize) ? <img className="terrain-kind__salvage-art" src={salvageArt(toy.prize.tier)} alt="" aria-hidden draggable={false} /> : isAuroraPrize(toy.prize) ? <Sparkles className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : isPodPrize(toy.prize) || isMissilePrize(toy.prize) ? <Rocket className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden /> : <Hammer className="bp-items__tool" size={34} strokeWidth={1.5} aria-hidden />}</Chamfer>}
       <span className="item__line held__line">
         <span className="item__name" title={toy.name}>{toy.name}</span>
         <span className="item__meta held__meta">
@@ -442,7 +443,7 @@ export function PrizeRow({ toy }: { toy: ToyRow }): JSX.Element {
         <span className="bp-items__settings">{tool ? toolWhat(toy.prize) : 'A shard. TAKE puts it in OTHER LOOT.'}</span>
       </span>
       <span className="held__acts">
-        <button className="chest__act bp-items__take" onClick={() => { if (!takeToy(toy.rowKey)) setRefusal('This prize could not be taken.') }} title="Take it into your ITEMS">
+        <button className="chest__act bp-items__take" onClick={() => { void takeToy(toy.rowKey).then((ok) => { if (!ok) setRefusal('This prize could not be taken.') }) }} title="Take it into your ITEMS">
           <PackageCheck size={12} strokeWidth={2.25} aria-hidden />TAKE
         </button>
       </span>

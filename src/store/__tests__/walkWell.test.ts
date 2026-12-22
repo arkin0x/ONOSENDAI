@@ -40,8 +40,9 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { fallState, tickFall, useWalk } from '../useWalk'
+import { GRAVITY_OFF_VOID, WELLS_WAIT_MS, fallState, flushOnHide, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
+import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
 import { fluidState, groundFluid, resetFluid, tickFluid, wellSubstepsForTest } from '../walkFluid'
@@ -188,6 +189,7 @@ function walk(gravity = false): void {
 
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
+import { NOW } from '../../lib/gravityWell/wellField'
 import inspector from 'node:inspector'
 
 /** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
@@ -261,6 +263,46 @@ describe('gravity off escapes (§8.12.7)', () => {
     expect(wellWalker.grounded).toBe(true)
   })
 
+  it('the first WALK of a page load, over the void: the well takes the walker and gravity stays on', () => {
+    world(start)
+    wellAbove(6)
+    // As a page loads it: no frame under a well yet, so the field's clock has never run.
+    wellField.io[NOW] = 0
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
+
+  it('a well placed while out of WALK, over the void: WALK again and it takes the walker', () => {
+    world(start)
+    wellAbove(6)
+    walk(true)
+    frames(200)
+    useWalk.getState().exit()
+    wellField.clear()
+    useCyberspace.setState({ position: { ...start }, cursor: { ...start } })
+    clock += 60_000
+    wellAbove(6)
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('the first WALK of a page load with no well in reach: gravity goes off as it always has', () => {
+    world(start)
+    wellAbove(40)
+    wellField.io[NOW] = 0
+    walk(true)
+    frames(600)
+    expect(useWalk.getState().gravity).toBe(false)
+  })
+
   it('over the void with no well in reach, gravity goes off as it always has', () => {
     world(start)
     wellAbove(40)
@@ -281,6 +323,251 @@ describe('gravity off escapes (§8.12.7)', () => {
     expect(wellHold.active).toBe(false)
     expect(rel(start)[1]).toBe(0)
     expect(rel(start)[2]).toBeLessThan(-2)
+  })
+})
+
+describe('WALK begun without a press (a page load, or put back into MAIN)', () => {
+  let read = false
+  const saved = (): string | null => localStorage.getItem(GRAVITY_KEY)
+  const known = wellHold.known
+  /** The page as it opens MAIN: gravity as the player left it, on; the wells here not read yet. */
+  function opened(): void {
+    read = false
+    useToast.setState({ toast: null })
+    wellHold.known = () => read
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ noFall: true })
+    useCyberspace.setState({ screenAxes: AXES })
+  }
+  /** A well as a page reads one: easing in over 2 s, to one side, so the world's gravity could throw you past it. */
+  function wellHere(dx: number, dy: number, from: Position = start): void {
+    wellField.set([{ key: 'w', at: { ...from, x: from.x + BigInt(dx), y: from.y + BigInt(dy) }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock)
+  }
+  /** Nothing moved from `at`, nothing fell, nothing was asked to be proved, and gravity is as you left it, with nothing said. */
+  function still(at: Position = start): void {
+    expect(useWalk.getState().falling).toBe(false)
+    expect(rel(at)).toEqual([0, 0, 0])
+    expect(posted).toHaveLength(0)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(saved()).toBe('on')
+    expect(useToast.getState().toast?.label).not.toBe(GRAVITY_OFF_VOID.label)
+  }
+  /** The page in a hidden tab: time passes, timers run, no frame is drawn. */
+  function hidden(ms: number): void { clock += ms; vi.advanceTimersByTime(ms) }
+  function tap(code: string): void { down(code); frames(50); up(code) }
+  const lower: [ShardModel, V3] = [boxes('Floor', 'all', [FLOOR]), [0, -9, 0]]
+  const aside: [ShardModel, V3] = [boxes('Floor', 'all', [[[3, -1, -4], [12, 0, 4]]]), [0, -6, 0]]
+  const feet: [ShardModel, V3] = [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]]
+  afterEach(() => { wellHold.known = known; useWalk.getState().setHardGravity(false) })
+
+  describe('THE RULE: nobody is moved before their first press; the one exception is a well at its full strength', () => {
+    const under: Array<[string, Array<[ShardModel, V3]>, Array<[ShardModel, V3]>]> = [
+      ['nothing', [], []],
+      ['a floor under the feet that loads later', [], [feet]],
+      ['a floor lower down', [lower], [lower]],
+      ['a floor lower down that loads later', [], [lower]],
+      ['a shard to the side', [aside], [aside]],
+      ['a shard to the side that loads later', [], [aside]],
+    ]
+    const wells: Array<[string, number | null]> = [['read at once', 0], ['read late', 1500], ['read after the wait', 6000], ['never read', null]]
+    for (const [what, first, later] of under) for (const [when, at] of wells) for (const tab of ['seen', 'hidden first'] as const) {
+      it(`${what}; the wells ${when}; the tab ${tab}; then your head moves from another device; then a well is placed`, () => {
+        world(start, ...first)
+        opened()
+        if (at === 0) read = true
+        if (tab === 'hidden first') hidden(20_000)
+        const run = (ms: number, from: Position): void => { for (let t = 0; t < ms; t += 100) { if (at !== null && clock - began >= at) read = true; frames(100); still(from) } }
+        const began = clock
+        run(700, start)
+        world(start, ...later)
+        run(6500, start)
+        // Another device's move, folded in: the eye goes there, and that is all.
+        const there: Position = { ...start, x: start.x + 200n, y: start.y + 5n }
+        useCyberspace.setState({ position: { ...there } })
+        run(1500, there)
+        // A well placed long after any wait, or read by a slow relay: nothing while it eases in, then it takes you.
+        wellHere(6, 3, there)
+        run(1700, there)
+        frames(5000)
+        expect(wellHold.active).toBe(true)
+        expect(wellWalker.onCore).toBe(true)
+        expect(useWalk.getState().gravity).toBe(true)
+      })
+    }
+
+    it('Hard Mode Gravity: the same, and the first press falls', () => {
+      useWalk.getState().setHardGravity(true)
+      world(start)
+      opened(); read = true
+      frames(6000)
+      still()
+      tap('KeyW')
+      frames(600)
+      expect(useWalk.getState().falling).toBe(true)
+      expect(useWalk.getState().gravity).toBe(true)
+    })
+
+    // Under half its pull at 20 from a 32 reach, the world's own gravity is the stronger there.
+    for (const [side, dx, dy] of [['beside you', 20, 0], ['under you', 0, -20], ['over you', 0, 20]] as const) it(`the outer edge of a well at its full strength, ${side}: you stay, whatever loads; your first press gives you to it`, () => {
+      world(start)
+      opened(); read = true
+      wellHere(dx, dy)
+      frames(5000)
+      still()
+      expect(wellHold.active).toBe(false)
+      world(start, feet)
+      frames(1000)
+      still()
+      tap('KeyD')
+      frames(200)
+      expect(wellHold.active).toBe(true)
+    })
+
+    it('nearer in, where its pull is the stronger, it takes you', () => {
+      world(start)
+      opened(); read = true
+      wellHere(13, 0)
+      frames(1900)
+      still()
+      frames(400)
+      expect(wellHold.active).toBe(true)
+    })
+
+    it('a page closed in the middle of a fall: opened again you are where your last step landed, and stay there', () => {
+      world(start, lower)
+      walk(true)
+      frames(400)
+      expect(useWalk.getState().falling).toBe(true)
+      flushOnHide()
+      useWalk.getState().exit()
+      resetFluid()
+      posted.length = 0
+      useCyberspace.setState({ cursor: { ...useCyberspace.getState().position } })
+      const at = { ...useCyberspace.getState().position }
+      opened(); read = true
+      frames(6000)
+      still(at)
+    })
+  })
+
+  it('a page loaded in a hidden tab beside a well: nothing falls, and it takes you once the page is seen', () => {
+    world(start)
+    opened()
+    hidden(900)
+    wellHere(6, 3); read = true
+    hidden(60_000)
+    still()
+    frames(5000)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
+
+  it('its wells arrive late: you stay put with gravity on, then the well takes you', () => {
+    world(start)
+    opened()
+    frames(1500)
+    still()
+    wellHere(6, 3); read = true
+    frames(1500)
+    // Still easing in: it has not let the world's gravity have you.
+    still()
+    frames(4000)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
+
+  for (const code of ['KeyW', 'Space']) it(`the first press (${code}) starts the fall to a floor lower down`, () => {
+    world(start, lower)
+    opened(); read = true
+    frames(3000)
+    still()
+    tap(code)
+    frames(200)
+    expect(useWalk.getState().falling).toBe(true)
+    frames(2500)
+    expect(rel(start)[1]).toBe(-8)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('the first press over nothing, the wells read: gravity goes off, is kept off and is said, as ever', () => {
+    world(start)
+    opened(); read = true
+    frames(3000)
+    still()
+    tap('KeyW')
+    frames(200)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+    expect(useToast.getState().toast?.label).toBe(GRAVITY_OFF_VOID.label)
+  })
+
+  it('the first press over nothing before the wells are read: held a moment, then the well takes you', () => {
+    world(start)
+    opened()
+    frames(300)
+    tap('KeyW')
+    frames(1000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(useWalk.getState().falling).toBe(false)
+    wellHere(6, 3); read = true
+    frames(5000)
+    expect(wellHold.active).toBe(true)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('the first press over nothing, and the wells never read: gravity goes off once the wait is up', () => {
+    world(start)
+    opened()
+    frames(300)
+    tap('KeyW')
+    frames(WELLS_WAIT_MS - 600)
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(800)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+  })
+
+  it('a press beside a shard, no floor below: the wells are asked before gravity goes off in the air too', () => {
+    world(start, aside)
+    opened()
+    frames(300)
+    tap('Space')
+    frames(1500)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('switched off by you before anything else: off, and kept', () => {
+    world(start)
+    opened()
+    frames(300)
+    useWalk.getState().setGravity(false)
+    expect(saved()).toBe('off')
+    wellHere(6, 3); read = true
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(wellHold.active).toBe(false)
+  })
+
+  it('once you have pressed, a well easing in takes hold as it always has', () => {
+    world(start, feet)
+    opened(); read = true
+    frames(300)
+    tap('KeyW')
+    frames(6000)
+    expect(wellHold.opening).toBeNull()
+    wellHere(0, 6)
+    frames(300)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('WALK begun by your own press waits for nothing, and gravity going off there is kept', () => {
+    world(start)
+    wellHold.known = () => false
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+    expect(useToast.getState().toast?.label).toBe(GRAVITY_OFF_VOID.label)
   })
 })
 
@@ -335,7 +622,7 @@ describe('static grip on blocks (owner, 2026-12-19: "under a certain threshold I
 
 import { footstepDue, readFootstepFrame, resetFootsteps } from '../footsteps'
 import { fluidFeetFalling } from '../walkFluid'
-import { DOUBLE_JUMP_SPEED } from '../walkGravity'
+import { DOUBLE_JUMP_SPEED, GRAVITY_KEY } from '../walkGravity'
 
 /** The walker's speed along its own up (away from the pull), gibsons a second at zoom 0. */
 function upSpeed(): number {

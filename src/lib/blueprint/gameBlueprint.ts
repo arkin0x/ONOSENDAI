@@ -37,7 +37,7 @@ import type { NostrEvent } from '../events'
 import { useBlueprints } from '../../store/useBlueprints'
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
-import { holdBlueprintUnlocks, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
+import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
 import { collectedFor, inventoryRecordFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
@@ -48,6 +48,9 @@ import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLO
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, salvageWhat } from './gameCard'
 import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
+import { unlocked, type UnlockRule } from './unlockRules'
+import { MATERIAL_GIFTS } from '../materials/materialGifts'
+import { materialsOn } from '../materials/released'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -81,6 +84,8 @@ export interface GameGift {
    * holds the Missile's blueprint. Asked only before it is granted.
    */
   due?: (owner: string, counts: Readonly<Record<number, number>>) => boolean
+  /** What earns it, as a rule (unlockRules.ts), in place of `types` and `due`: how a new recipe states its own condition. */
+  unlock?: UnlockRule
   /** What a screen reader hears when it arrives. */
   found: string
   draw: () => Promise<Pictures>
@@ -197,7 +202,7 @@ export const MISSILE_GIFT: GameGift = {
 export const BATTERY_FOUND = 'You found the Missile Battery blueprint'
 
 /** Whether `owner` holds the Missile's blueprint, archived or not: what makes the Missile Battery's due. */
-export const holdsMissileCard = (owner: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${MISSILE_CARD_ID}`)
+export const holdsMissileCard = (owner: string): boolean => holdsGameCard(owner, MISSILE_CARD_ID)
 
 /**
  * The Missile Battery's (DECK-0010 §8.13; owner, 2026-12-18: "4 missile blueprint builds adjacent in a bundle of four
@@ -236,9 +241,6 @@ export const AURORA_GIFT: GameGift = {
 /** The game's gifts, in the order they are checked. */
 export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLARE_GIFT, POD_GIFT, MISSILE_GIFT, BATTERY_GIFT, AURORA_GIFT]
 
-/** Whether `owner` holds the game's card `cardId`, archived or not. */
-const holdsCard = (owner: string, cardId: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${cardId}`)
-
 /**
  * When each Salvage's blueprint is due (owner, 2026-12-21), one at a time, whatever blocks are held: I once you made the
  * Compiler (a preview's grant is not one made), II once CELLS_NEEDED salvaged blocks were picked up, III once that
@@ -246,8 +248,8 @@ const holdsCard = (owner: string, cardId: string): boolean => useBlueprints.getS
  */
 const SALVAGE_DUE: Readonly<Record<SalvageTier, (owner: string) => boolean>> = {
   1: (owner) => inventoryRecordFor(owner).tools.compiler !== undefined || ((!terrainSession || terrainSession.owner === owner) && useTerrain.getState().inventory.compiler === 'made'),
-  2: (owner) => holdsCard(owner, SALVAGE_CARD_IDS[1]) && salvageProgress(inventoryRecordFor(owner)).cells >= CELLS_NEEDED,
-  3: (owner) => holdsCard(owner, SALVAGE_CARD_IDS[2]) && salvageProgress(inventoryRecordFor(owner)).rooms >= ROOMS_NEEDED,
+  2: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[1]) && salvageProgress(inventoryRecordFor(owner)).cells >= CELLS_NEEDED,
+  3: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[2]) && salvageProgress(inventoryRecordFor(owner)).rooms >= ROOMS_NEEDED,
 }
 
 const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
@@ -265,8 +267,8 @@ const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
 
 /** Salvage's three, in order. Not among GAME_GIFTS, whose recipes are everyone's: these come later (knownBuilds.ts CARD_BUILDS). */
 export const SALVAGE_GIFTS: readonly GameGift[] = [salvageGift(1, SALVAGE_1_RECIPE), salvageGift(2, SALVAGE_2_RECIPE), salvageGift(3, SALVAGE_3_RECIPE)]
-/** Every gift, in the order they are checked. */
-export const ALL_GIFTS: readonly GameGift[] = [...GAME_GIFTS, ...SALVAGE_GIFTS]
+/** Every gift given on this page, in the order they are checked: the game's, the materials' where they can be made, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...(materialsOn() ? MATERIAL_GIFTS : []), ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record
@@ -300,8 +302,10 @@ export const compilerRecord = (views: Pictures): Promise<RecordEvent> => giftRec
 
 /** Whether `counts` holds at least one block of a type in the gift's recipe. */
 export const holdsTypeOf = (gift: GameGift, counts: Readonly<Record<number, number>>): boolean => gift.types.some((id) => (counts[id] ?? 0) > 0)
-/** Whether a gift is due for `owner` holding `counts`: its own rule (due), or else a block of its recipe held. */
-export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
+/** Whether `owner` holds the game's blueprint `cardId`, archived or not. */
+const holdsGameCard = (owner: string, cardId: string): boolean => useBlueprints.getState().cards.some((c) => c.rowKey === `${owner}/${cardId}`)
+/** Whether a gift is due for `owner` holding `counts`: its own rule (unlock, or due), or else a block of its recipe held. */
+export const giftDue = (gift: GameGift, owner: string, counts: Readonly<Record<number, number>>): boolean => (gift.unlock ? unlocked(gift.unlock, { collected: counts, holdsCard: (c) => holdsGameCard(owner, c) }) : gift.due ? gift.due(owner, counts) : holdsTypeOf(gift, counts))
 /** Whether `counts` holds at least one block of a type in the Compiler's recipe. */
 export const holdsRecipeType = (counts: Readonly<Record<number, number>>): boolean => holdsTypeOf(COMPILER_GIFT, counts)
 
@@ -310,9 +314,10 @@ const granting = new Set<string>()
 /**
  * Grant a game blueprint to `owner` now if it is due: BLUEPRINTS loaded for
  * that owner, a block of its recipe held, and no such card yet. Returns
- * whether it granted. `draw` makes the pictures (tests pass their own).
+ * whether it granted. `draw` makes the pictures (tests pass their own);
+ * `batch` is the notice it shares with the others due at the same moment.
  */
-export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw): Promise<boolean> {
+export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Readonly<Record<number, number>>, draw: () => Promise<Pictures> = gift.draw, batch?: number): Promise<boolean> {
   const bp = useBlueprints.getState()
   const busy = `${gift.cardId}|${owner}`
   if (!owner || bp.owner !== owner || bp.loadedFor !== owner || granting.has(busy)) return false
@@ -321,11 +326,11 @@ export async function grantGiftIfDue(gift: GameGift, owner: string, counts: Read
   // Already granted: drawn again if its pictures show an older look, and never granted twice.
   if (had) { if (staleLook(gift, had.record)) void redrawIfStale(gift, owner, draw); return false }
   if (!giftDue(gift, owner, counts)) return false
-  return grantNow(gift, owner, draw)
+  return grantNow(gift, owner, draw, batch)
 }
 
 /** Grant `gift` to `owner` now, its pictures drawn first: the card into BLUEPRINTS and its NEW BLUEPRINT chip. */
-async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>): Promise<boolean> {
+async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictures>, batch?: number): Promise<boolean> {
   const busy = `${gift.cardId}|${owner}`
   const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
@@ -334,9 +339,9 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
     // Still the same identity, and still not granted, after the pictures were drawn.
     const now = useBlueprints.getState()
     if (now.owner !== owner || now.cards.some((c) => c.rowKey === rowKey)) return false
-    now.addGame({ lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
+    now.addGame({ prizeKind: gift.prize.type, lookup: gift.lookup, record: record as NostrEvent, secret: { cells: toBase64(bytesFromCells(gift.recipe.cells)), key: gift.keyHex, size: [...gift.recipe.size] as [number, number, number] } })
     // Its moment: the NEW BLUEPRINT chip, which stays until it is opened or put away (store/blueprintUnlock.ts; owner, 2026-12-16).
-    try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found }) } catch { /* no chip here */ }
+    try { raiseBlueprintUnlock({ rowKey, owner, found: gift.found, ...(batch === undefined ? {} : { batch }) }) } catch { /* no chip here */ }
     return true
   } finally {
     granting.delete(busy)
@@ -359,7 +364,7 @@ export async function grantGiftReward(gift: GameGift, owner: string, draw: () =>
 }
 
 /** The game's gift whose card id is `cardId`, or null. */
-export const giftByCard = (cardId: string): GameGift | null => ALL_GIFTS.find((g) => g.cardId === cardId) ?? null
+export const giftByCard = (cardId: string): GameGift | null => gameGifts().find((g) => g.cardId === cardId) ?? null
 
 /**
  * A game card already granted, drawn with an older look of its prize (the
@@ -403,6 +408,10 @@ let started = false
 export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
   if (started) return
   started = true
+  // Checks that overlap (blocks still coming in while pictures are drawn) are one moment, so one notice: even what is
+  // granted after the chip was let up joins it.
+  let running = 0
+  let batch = 0
   const check = (): void => {
     const me = useCyberspace.getState().identity.pubkey
     // The TERRAIN inventory is the identity's whose session it is.
@@ -413,9 +422,11 @@ export function startCompilerGrant(draw?: () => Promise<Pictures>): void {
     // One after the other, so they wait in the order they are checked (store/blueprintUnlock.ts).
     // The chip waits for the last of them: no moment plays while the next one's pictures are still being drawn.
     // Never for long: pictures that do not come (a model's code not fetched) let the chip up all the same.
+    if (running++ === 0) batch = newUnlockBatch()
+    const mine = batch
     const release = holdBlueprintUnlocks()
     const giveUp = setTimeout(release, UNLOCK_HOLD_MS)
-    void (async () => { try { for (const g of ALL_GIFTS) await grantGiftIfDue(g, me, counts, draw) } finally { clearTimeout(giveUp); release() } })()
+    void (async () => { try { for (const g of gameGifts()) await grantGiftIfDue(g, me, counts, draw, mine) } finally { running--; clearTimeout(giveUp); release() } })()
   }
   useTerrain.subscribe((t, prev) => { if (t.inventory.counts !== prev.inventory.counts) check() })
   useBlueprints.subscribe((b, prev) => { if (b.loadedFor !== prev.loadedFor) check() })

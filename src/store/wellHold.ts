@@ -8,6 +8,7 @@
  * goes in whole-gibson steps, as every walk is recorded.
  */
 
+import type { AxisDirection, Position } from '../lib/space'
 import { WellField, vec3 } from '../lib/gravityWell/wellField'
 import { wellBody } from '../lib/gravityWell/wellWalk'
 
@@ -16,10 +17,17 @@ export const wellField = new WellField()
 
 /**
  * Whether the wells hold the walker now (fluid WALK, gravity on, the field reaching its point): the walk then does
- * what it does with gravity off (walls alone, no stairs, no falls), and the wells' own step moves it.
+ * what it does with gravity off (walls alone, no falls), and the wells' own step moves it; while it stands on a face
+ * (`stand`), its steps climb and settle as they do under the walk's own gravity.
  */
 export const wellHold = {
   active: false,
+  /**
+   * The way the pull presses the walker into the face it stands on, the ground's own down (walkFluid.ts standOn), or
+   * null in the air and on a core. A step across that ground goes up a riser and down one as an ordinary step does
+   * (store/walkStep.ts), whichever way the walker's up leans.
+   */
+  stand: null as Readonly<AxisDirection> | null,
   /** A jump pressed while the wells hold the walker: fluid WALK's (walkFluid.ts wellJumpNow). Null until it is set. */
   jump: null as (() => void) | null,
   /**
@@ -33,6 +41,21 @@ export const wellHold = {
    * onto. Null until it is set.
    */
   reaches: null as (() => boolean) | null,
+  /**
+   * Whether the wells of the room the point is in have been read, from the relays as from this device
+   * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
+   */
+  known: null as ((at: Position) => boolean) | null,
+  /**
+   * WALK the app opened by itself, and the walker held where it is (store/useWalk.ts Opening):
+   *
+   * | | A well takes it |
+   * |---|---|
+   * | 'still': nothing pressed yet | at its full strength, where its own pull is stronger than what is left of the world's: further out the world's would have the walker, down through a floor still loading |
+   * | 'waiting': pressed, over nothing, for the wells there | at its full strength: easing in over 2 s it would only fade the world's gravity, which threw the walker down past it and out of its reach |
+   * | null | as ever |
+   */
+  opening: null as 'still' | 'waiting' | null,
 }
 
 /**
@@ -48,6 +71,7 @@ export const wellView = { turned: false, up: vec3(0, 1, 0) }
 /** Forget the walker's state: out of WALK, or a test's start. The field is the wells' store's. */
 export function resetWellHold(): void {
   wellHold.active = false
+  wellHold.stand = null
   const b = wellWalker
   b.p.fill(0)
   b.v.fill(0)

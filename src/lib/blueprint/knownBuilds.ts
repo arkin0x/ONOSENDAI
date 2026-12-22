@@ -29,6 +29,10 @@ import { AURORA_NAME, BATTERY_NAME, MISSILE_NAME, POD_NAME, QUARRY_NAME, SALVAGE
 import { SALVAGE_TIERS, salvageName, type SalvageTier } from '../salvage/salvage'
 import { flareOf } from '../flare/flareRecipe'
 import { AURORA_RECIPE } from '../aurora/auroraRecipe'
+import { MATERIAL_RECIPES } from '../materials/materialRecipes'
+import { materialsOn } from '../materials/released'
+import { isMade } from '../terrain/blocks'
+import { hiddenRecipeOf } from './hiddenRecipes'
 
 /** One known build: its arrangement and the name the preview gives it. */
 export interface KnownBuild {
@@ -75,8 +79,10 @@ export const GAME_BUILDS: ReadonlyArray<GameBuild> = [
   { name: BATTERY_NAME, arrangement: MISSILE_BATTERY_RECIPE },
 ]
 
-/** Every build the game knows on this page, all of them public. */
-export const gameBuilds = (): ReadonlyArray<GameBuild> => GAME_BUILDS
+const MATERIAL_BUILDS: ReadonlyArray<GameBuild> = MATERIAL_RECIPES.map((m) => ({ name: m.title, makes: m.title, arrangement: m.recipe }))
+
+/** Every build the game knows on this page, all of them public: its recipes, and the materials' where they can be made. */
+export const gameBuilds = (): ReadonlyArray<GameBuild> => (materialsOn() ? [...GAME_BUILDS, ...MATERIAL_BUILDS] : GAME_BUILDS)
 
 /**
  * The game's recipes that come later, one at a time, each on its own card (gameBlueprint.ts SALVAGE_GIFTS). The smash
@@ -146,16 +152,19 @@ export function knownBuildsOf(cards: ReadonlyArray<BlueprintCard>, muted: Readon
     const was = newest.get(k)
     if (!was || card.record.created_at > was.record.created_at || (card.record.created_at === was.record.created_at && card.record.id < was.record.id)) newest.set(k, card)
   }
-  const out: Array<{ name: string; arrangement: Arrangement; maker: string; at: number }> = []
+  const out: Array<KnownBuild & { maker: string; at: number }> = []
   for (const card of newest.values()) {
     if (card.source === 'found' && card.verified !== true) continue
     const rec = readRecord(card.record)
-    if (!rec || rec.sheet.lock === 'location' || muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind)) continue
+    if (!rec || rec.sheet.lock === 'location') continue
+    // A hidden game recipe gives the game's own prize, whoever's card it is: its name is the game's, and a mute changes nothing.
+    const hidden = hiddenRecipeOf(card.lookup)
+    if (!hidden && (muted.has(card.record.pubkey) || !OPENABLE.has(card.prizeKind))) continue
     const arrangement = cardArrangement(card)
-    if (arrangement) out.push({ name: rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at })
+    if (arrangement) out.push({ name: hidden?.title ?? rec.title, arrangement, maker: card.record.pubkey, at: card.record.created_at, ...(hidden ? { hidden: true as const } : {}) })
   }
   const rank = (maker: string): number => (maker === me ? 1 : follows.has(maker) ? 2 : 3)
-  return out.sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ name, arrangement }) => ({ name, arrangement }))
+  return out.sort((a, b) => rank(a.maker) - rank(b.maker) || b.at - a.at).map(({ maker: _maker, at: _at, ...build }) => build)
 }
 
 /**
@@ -190,7 +199,8 @@ export function isKnownBuild(blocks: ReadonlyArray<{ at: readonly [number, numbe
 export function knownName(a: Arrangement | null, known: ReadonlyArray<KnownBuild> = []): string | null {
   if (!a) return null
   // A beacon flare's recipe, one per block (lib/flare/flareRecipe.ts).
-  if (flareOf(a) !== null) return 'The Beacon Flare'
+  const flare = flareOf(a)
+  if (flare !== null && (!isMade(flare) || materialsOn())) return 'The Beacon Flare'
   for (const k of gameBuilds()) if (sameArrangement(a, k.arrangement)) return k.name
   for (const k of known) if (!k.unsure && sameArrangement(a, k.arrangement)) return k.name
   return null

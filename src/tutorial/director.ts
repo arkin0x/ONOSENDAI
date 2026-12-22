@@ -46,7 +46,7 @@ import { exitHyperspaceView, useHyperspace, viewHyperspace } from '../store/useH
 import { EARTH_SCALE_EXP, earthFrameDistance } from '../lib/hyperspace/interest'
 import { sceneFov, useSceneSize } from '../store/portraitFov'
 import { currentPadMode } from '../store/padMode'
-import { pressView } from '../store/viewToggle'
+import { openFreeView } from '../store/viewToggle'
 import { FINISH_CHEST, PLOT_STAND, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
@@ -855,7 +855,7 @@ registerTutorialEffect('workshop-step', () => {
  * core, the planet out of sight (owner item #53, 2026-12-10).
  */
 function outOfMain(): void {
-  if (currentPadMode() === 'terrain') pressView()
+  if (currentPadMode() === 'terrain') openFreeView()
 }
 
 /**

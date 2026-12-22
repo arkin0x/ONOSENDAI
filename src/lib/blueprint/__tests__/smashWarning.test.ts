@@ -167,6 +167,73 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
   })
 })
 
+/** `n` of a recipe side by side along `axis`, each one's box against the next. */
+const inARow = (a: Arrangement, n: number, axis = 0): B[] => Array.from({ length: n }, (_, k) => blocksOf(a).map(([x, y, z, id]) => {
+  const c = [x, y, z]
+  c[axis] += k * a.size[axis]
+  return [c[0], c[1], c[2], id] as const
+})).flat()
+
+describe('several of one recipe built touching each other', () => {
+  it.each(RECIPES)('$name: two against each other, any way they touch, are said to be two, from every block', ({ name, recipe }) => {
+    const short = name.replace(/^The /, '').replace(/s$/, '')
+    let seen = 0
+    for (const axis of [0, 1, 2]) {
+      const two = inARow(recipe, 2, axis)
+      // Only where the two do touch: some recipes leave a gap at a side of their box.
+      const n = two.length / 2
+      if (!two.slice(0, n).some((p) => two.slice(n).some((q) => [0, 1, 2].every((a) => Math.abs(p[a] - q[a]) <= 1)))) continue
+      seen++
+      const w = world(two)
+      for (const b of two) {
+        const s = said(w, b)
+        expect(s.label).toBe('NOT AIR GAPPED')
+        expect(s.asks).toMatch(new RegExp(`^Won't (make .*|compile)\\. Not air gapped: two ${short} builds touching each other\\. Breaks \\d+ blocks`))
+        expect(s.line).toMatch(new RegExp(`^No .*\\. Not air gapped: two ${short} builds touching each other\\.$`))
+      }
+    }
+    expect(seen).toBeGreaterThan(0)
+  })
+
+  it('the two missile columns: the whole question and the line after, in the air and on the ground', () => {
+    const two = inARow(MISSILE_RECIPE, 2)
+    expect(said(world(two), two[0])).toEqual({
+      label: 'NOT AIR GAPPED',
+      asks: "Won't make Missiles. Not air gapped: two Missile builds touching each other. Breaks 8 blocks, including placed Cinderrock.",
+      line: 'No Missiles. Not air gapped: two Missile builds touching each other.',
+    })
+    for (const b of two) expect(said(world(two, floor), b).line).toBe('No Missiles. Not air gapped: two Missile builds touching each other and the ground.')
+  })
+
+  it('at a corner, a cell higher, and more than two', () => {
+    const column = blocksOf(MISSILE_RECIPE)
+    const at = (dx: number, dy: number, dz: number): B[] => column.map(([x, y, z, id]) => [x + dx, y + dy, z + dz, id] as const)
+    for (const [b, n] of [[[...at(0, 0, 0), ...at(1, 0, 1)], 'two'], [[...at(0, 0, 0), ...at(1, 1, 0)], 'two'], [[...at(0, 0, 0), ...at(1, 0, 0), ...at(2, 0, 0)], 'three'], [inARow(MISSILE_RECIPE, 8), '8']] as const) {
+      expect(said(world(b), b[0]).line).toBe(`No Missiles. Not air gapped: ${n} Missile builds touching each other.`)
+    }
+  })
+
+  it('four in a square are the Missile Battery, and two of those are two batteries, not eight missiles', () => {
+    const battery = GAME_BUILDS.find((b) => b.name === 'Missile Battery')!.arrangement
+    expect(said(world(blocksOf(battery)), [0, 0, 0, 0])).toEqual({ label: 'COMPILES: Missile Battery', asks: null, line: null })
+    expect(said(world(blocksOf(battery), floor), [0, 0, 0, 0]).line).toBe('No Missile Battery. Not air gapped: touching the ground.')
+    expect(said(world(inARow(battery, 2)), [0, 0, 0, 0]).line).toBe('No Missile Battery. Not air gapped: two Missile Battery builds touching each other.')
+  })
+
+  it('with a gap between them each is its own build; a block more, or one wrong, is not exactly several', () => {
+    const two = [...blocksOf(MISSILE_RECIPE), ...blocksOf(MISSILE_RECIPE).map(([x, y, z, id]) => [x + 2, y, z, id] as const)]
+    expect(said(world(two), two[0])).toEqual({ label: 'COMPILES: Missiles', asks: null, line: null })
+    const touching = inARow(MISSILE_RECIPE, 2)
+    for (const b of [[...touching, [2, 0, 0, ODD] as const], touching.map((c, i) => (i === 5 ? [c[0], c[1], c[2], ODD] as const : c))]) expect(said(world(b), b[0]).line ?? '').not.toMatch(/builds touching/)
+  })
+
+  it("a player's own or held blueprint of the two together is theirs: no question", () => {
+    const two = inARow(MISSILE_RECIPE, 2)
+    expect(said(world(two), two[0], [{ name: 'Twin', arrangement: arr(two) }])).toEqual({ label: 'COMPILES: Twin', asks: null, line: null })
+    expect(nearMiss(world(two).read, [0, 0, 0], undefined, [{ name: '', arrangement: arr(two), unsure: true }])).toBeNull()
+  })
+})
+
 describe('the words are the ones already used', () => {
   const line = (b: ReadonlyArray<B>, ground?: Read): string | null => said(world(b, ground), b[0]).line
   const flipped = (a: Arrangement): B[] => blocksOf(a).map(([x, y, z, id]) => [x, a.size[1] - 1 - y, z, id] as const)
@@ -269,6 +336,18 @@ describe('a secret recipe, hidden in the world on a card', () => {
         expect(ask?.miss ?? null, what).toBeNull()
         if (ask) expect(ask.words).toMatch(/^Won't compile\. Breaks \d+ blocks, including placed /)
       }
+    }
+  })
+
+  it('two of it touching: said to a player who holds it, and any build at all to one who does not', () => {
+    const two = inARow(card.arrangement, 2)
+    expect(said(world(two), two[0], [card]).line).toBe('No Relic. Not air gapped: two Relic builds touching each other.')
+    // The same words and colour as a build of the same size that is near nothing.
+    const plain = two.map(([x, y, z, id]) => [x, y, z, id === 3 ? ODD : id] as const)
+    for (const known of [[], [{ name: '', arrangement: card.arrangement, unsure: true as const }], [{ ...card, unsure: true as const }]]) {
+      for (const b of two) expect(nearMiss(world(two).read, [b[0], b[1], b[2]], undefined, known)).toBeNull()
+      expect(said(world(two), two[0], known)).toEqual(said(world(plain), plain[0], known))
+      expect(said(world(two), two[0], known).asks ?? '').not.toMatch(/Relic|touching|builds/)
     }
   })
 

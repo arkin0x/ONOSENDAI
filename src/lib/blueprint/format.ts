@@ -22,6 +22,7 @@
  */
 
 import { bytesToHex } from '../events'
+import { isMade } from '../terrain/blocks'
 
 /** The domain label and version (§3.3): also the PBKDF2 salt. */
 export const DOMAIN = 'CYBERSPACE_BLUEPRINT_V1'
@@ -119,8 +120,13 @@ export type Prize = { type: 'sno'; payload: Record<string, unknown> } | { type: 
   | { type: 'tool'; tool: 'aurora'; count?: number }
   /** A Salvage of `tier` 1, 2 or 3 (lib/salvage/salvage.ts): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'salvage'; tier: 1 | 2 | 3; count?: number }
+  /** Blocks of one made kind (DECK-0009 ids 64 to 191): a game recipe's prize only, never sealed in a record (lib/materials/materialRecipes.ts). */
+  | { type: 'block'; block: number; count?: number }
 
-/** How many of a tool a prize gives: its count, 1 when absent (§5.5). */
+/** Whether a prize is honoured only from a game recipe: a record that offers one is offering what it cannot give (§5.5). */
+export const gameOnlyPrize = (p: Prize): boolean => p.type !== 'sno'
+
+/** How many of a tool or a block a prize gives: its count, 1 when absent (§5.5). */
 export const toolCount = (p: { count?: number }): number => p.count ?? 1
 
 /** Whether an opened prize is one this client can show. A reader still keeps one it cannot (§5.5). */
@@ -130,6 +136,7 @@ export function isPrize(v: unknown): v is Prize {
   if (p.type === 'tool' && p.tool === 'beacon-flare') return Number.isInteger(p.block) && p.block >= 1 && p.block <= 254 && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   if (p.type === 'tool' && p.tool === 'salvage') return p.tier === 1 || p.tier === 2 || p.tier === 3
   if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'block') return Number.isInteger(p.block) && isMade(p.block) && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   return p.type === 'sno' && !!p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload)
 }
 

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { BoxGeometry, DoubleSide, Mesh, ShaderMaterial, type WebGLRenderer } from 'three'
 import { hullOnce } from '../hullOnce'
 import { COCKPIT_ORDER } from '../cockpit'
+import { buildSailfinCockpit } from '../../sailfin/sailfinCockpit'
 import { buildSkiffCockpit } from '../../skiff/skiffCockpit'
 
 const metal = (name = 'a'): ShaderMaterial => new ShaderMaterial({ vertexShader: `// ${name}\nvoid main() { gl_Position = vec4(position, 1.0); }`, fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }', uniforms: { uLit: { value: 1 } }, defines: { RIG: '' }, side: DoubleSide, transparent: true })
@@ -37,8 +38,8 @@ describe('hullOnce', () => {
     once.show(false)
     expect([hull.visible, once.depth.visible]).toEqual([false, false])
   })
-  it('the Skiff flies with it: under everything else of the cockpit, over all of the world', () => {
-    const c = buildSkiffCockpit({ quality: 'simple' })
+  for (const [ship, build] of [['Skiff', buildSkiffCockpit], ['Sailfin', buildSailfinCockpit]] as const) it(`the ${ship} flies with it: under everything else of the cockpit, over all of the world`, () => {
+    const c = build({ quality: 'simple' })
     const orders = c.group.children.map((o) => [o.name, o.renderOrder] as const).sort((a, b) => a[1] - b[1])
     expect(orders[0][0]).toBe('hull-depth')
     expect(orders[0][1]).toBeGreaterThan(COCKPIT_ORDER - 1)

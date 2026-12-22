@@ -5,12 +5,14 @@
  *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
  *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
  *        &hudw=200|300|400 &glass=0..1 &pip=ring|bracket &glow=0 : the display's look (src/lib/ships/skiff/hud.ts HudLook)
+ *   &ship=sailfin : the Sailfin's cockpit in place of the Skiff's (pit only)
  *   &sky=dark|red|bright : the sky behind, the plain dark one, a red nebula, or a bright one
  */
 import { BackSide, BoxGeometry, type BufferGeometry, Color, Group, MeshBasicMaterial, TorusGeometry, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
 import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
 import { LUMINANCE_READ, LUMINANCE_READ_SOUND } from '../src/scene/bloomSound'
+import { buildSailfinCockpit } from '../src/lib/ships/sailfin/sailfinCockpit'
 import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
 import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
 import { targetScreens } from '../src/lib/targets'
@@ -72,15 +74,16 @@ function main(): void {
     camera.position.copy(origin)
     camera.rotation.set(num('look', 0), num('head', 0), 0, 'YXZ')
     const hud = q.has('hudw') || q.has('glass') || q.has('pip') || q.has('glow') ? { weight: num('hudw', 300), glass: num('glass', 0.8), pip: q.get('pip') === 'bracket' ? 'bracket' as const : 'ring' as const, glow: q.get('glow') !== '0' } : undefined
-    const cockpit = buildSkiffCockpit({ quality, ...(hud ? { hud } : {}) } as Parameters<typeof buildSkiffCockpit>[0])
+    const sailfin = q.get('ship') === 'sailfin'
+    const cockpit = sailfin ? buildSailfinCockpit({ quality }) : buildSkiffCockpit({ quality, ...(hud ? { hud } : {}) } as Parameters<typeof buildSkiffCockpit>[0])
     scene.add(cockpit.group)
-    const state = makeShipFlightState(64)
-    state.seated = !q.has('empty'); state.steps = [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', 24); state.speedAsked = state.speed
+    const state = makeShipFlightState(sailfin ? 36 : 64)
+    state.seated = !q.has('empty'); state.steps = sailfin ? [0, 14, 18, 22] : [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', 24); state.speedAsked = state.speed
     state.burn = num('burn', 0); state.yawRate = num('turn', 0)
     if (q.has('target')) targetScreens.t = { x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((num('target', 0) * Math.PI) / 180), vy: 0, vz: -Math.cos((num('target', 0) * Math.PI) / 180), distance: 100n, px: 0 }
     update = (dt) => {
       if (q.has('target')) targetScreens.t = { ...targetScreens.t }
-      cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14 }); cockpit.update(state, dt, q.has('still'))
+      cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14, width: w }); cockpit.update(state, dt, q.has('still'))
     }
     stats = cockpit.stats()
   } else {

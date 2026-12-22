@@ -26,7 +26,10 @@ const JOBS = [
   ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'], ['pit-burn-same', P, 'view=pit&burn=1&speed=64&head=0.8&target=-12'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
   // The hull drawn depth first, against the hull drawn as it was: the very same picture (src/lib/ships/look/hullOnce.ts).
-  ...[['phone', P], ['desktop', W], ['side', '844x390']].flatMap(([on, size]) => [['cruise', 'speed=24&step=2&target=-12'], ['burn', 'speed=64&step=3&burn=1&turn=1.4&sky=red'], ['bright', 'speed=24&step=2&sky=bright&look=-0.3']].map(([how, state]) => [`once-${on}-${how}`, size, `view=pit&head=0.8&once=1&${state}`])), ['once-phone-simple', P, 'view=pit&head=0.8&once=1&simple=1'],
+  ...[['', '', 64, 24], ['sailfin-', '&ship=sailfin', 36, 18]].flatMap(([ship, ask, top, mid]) => [
+    ...[['phone', P], ['desktop', W], ['side', '844x390']].flatMap(([on, size]) => [['rest', 'speed=0&step=0'], ['cruise', `speed=${mid}&step=2&target=-12`], ['burn', `speed=${top}&step=3&burn=1&turn=1.4&sky=red`], ['bright', `speed=${mid}&step=2&sky=bright&look=-0.3`]].map(([how, state]) => [`once-${ship}${on}-${how}`, size, `view=pit&head=0.8&once=1${ask}&${state}`])),
+    [`once-${ship}phone-simple`, P, `view=pit&head=0.8&once=1&simple=1${ask}`],
+  ]),
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
   // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the

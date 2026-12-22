@@ -123,18 +123,12 @@ for (const size of SIZES) {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(500)
 
-  // 2. MINING's SAVED CHUNKS button, then the list.
-  await page.evaluate(() => document.querySelector('.hamburger-menu')?.click())
-  await page.waitForTimeout(1500)
-  const btn = await page.evaluate(() => { const b = document.querySelector('.mining__saved'); b?.scrollIntoView({ block: 'center' }); return b?.textContent ?? null })
-  if (!btn || !/SAVED CHUNKS \(4\)/.test(btn)) fail(size, `MINING button: ${btn}`)
-  await page.waitForTimeout(500)
-  await page.screenshot({ path: `${OUT}/mining-button-${size.w}x${size.h}.png` })
-  await page.click('.mining__saved')
+  // 2. The star on the bottom row, then the list.
+  await page.click('.terraindock__btn--star')
   await page.waitForTimeout(1000)
   const rows = await page.evaluate(() => [...document.querySelectorAll('.saved-row')].map((r) => r.textContent))
   if (rows.length !== 4) fail(size, `list rows: ${rows.length}`)
-  const clipped = await page.evaluate(() => [...document.querySelectorAll('.saved-row, .saved-act, .mining__saved')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className))
+  const clipped = await page.evaluate(() => [...document.querySelectorAll('.saved-row, .saved-act')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className))
   if (clipped.length) fail(size, `clipped: ${clipped.join(', ')}`)
   await page.screenshot({ path: `${OUT}/saved-list-${size.w}x${size.h}.png` })
 

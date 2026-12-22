@@ -354,7 +354,7 @@ export function SurveyCard(): JSX.Element | null {
     if (starred) unstarChunk(key)
     else {
       const why = starChunkWhy(key, snapshotOf(card, at))
-      if (why === 'full') useToast.getState().show({ label: 'No room left in your saved chunks', meta: 'They fill one private record. Remove one in MINING, SAVED CHUNKS, to star this one.', mark: 'star', ms: BRIEF_TOAST_MS })
+      if (why === 'full') useToast.getState().show({ label: 'No room left in your saved chunks', meta: 'They fill one private record. Remove one in SAVED CHUNKS to star this one.', mark: 'star', ms: BRIEF_TOAST_MS })
       else if (why === 'no-identity') useToast.getState().show({ label: 'Sign in to save chunks', meta: 'A saved chunk is kept for the identity you are signed in as.', mark: 'star', ms: BRIEF_TOAST_MS })
     }
   }

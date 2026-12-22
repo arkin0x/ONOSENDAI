@@ -31,6 +31,7 @@ import { chestLoot } from '../../lib/lootObjects'
 import { useCeremony } from '../useCeremony'
 import { clearNearbyNew } from '../nearbyNew'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useShards } from '../useShards'
 import { openedByHand, resetOpenedChests } from '../useOpenedChests'
 import { celebrateOpen, setDrawnLooks, useOpenCeremony } from '../useOpenCeremony'
@@ -57,6 +58,7 @@ function found(ev: NostrEvent) {
 }
 
 beforeEach(() => {
+  standAt(at, 1)
   vi.useFakeTimers()
   // The finds below are said in plane 1; the store's own planes come from a random identity's spawn. Pinned, so the plane filters (spec §7.6 Planes) do not make this test a coin flip.
   useCyberspace.setState({ anchorPlane: 1, headPlane: 1, plane: 1 })

@@ -152,6 +152,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:sprites:',
   // The same record since travellers (DECK-0011, 2026-12-21): the one above is merged in and left as it is.
   'onosendai:sprites2:',
+  // The BAG's SHARDS tab as each player left it (terrain/shardsKept.ts): MINE or FEED, the search, the folder.
+  'onosendai:bag-shards:',
   // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
   'onosendai:codex-past:',
 ]

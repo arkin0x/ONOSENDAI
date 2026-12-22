@@ -1069,15 +1069,16 @@ export function Rig(): JSX.Element {
       const c = carried.current
       if (c && c.id === e.pointerId) {
         // The drag that let go of you goes on as the free camera's orbit, with no second press.
-        if (e.pointerType === 'mouse' && e.buttons === 0) { carried.current = null; return }
+        // A bare move that goes nowhere is the browser's own (lib/followDrag.ts bare).
+        if (e.pointerType === 'mouse' && e.buttons === 0) { if (e.clientX !== c.x || e.clientY !== c.y) carried.current = null; return }
         c.dx += e.clientX - c.x; c.dy += e.clientY - c.y
         c.x = e.clientX; c.y = e.clientY
         return
       }
       if (following()) {
         const locked = e.pointerType === 'mouse' && mouseLocked()
-        if (e.pointerType === 'mouse' && e.buttons === 0) { leaveDrag.clear(); return }
         const dx = locked ? e.movementX ?? 0 : e.clientX - at.x, dy = locked ? e.movementY ?? 0 : e.clientY - at.y
+        if (e.pointerType === 'mouse' && e.buttons === 0) { leaveDrag.bare(dx, dy, locked); return }
         if (!locked) at = { x: e.clientX, y: e.clientY }
         if (!leaveDrag.move(e.pointerId, dx, dy, holding() || steerNow() !== 0 || shipThumb.on)) return
         // The right button's drag is the free camera's pan, which hears it for itself (ViewFly.ts).

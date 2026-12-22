@@ -17,6 +17,7 @@ export default class SuiteReporter {
         state: m.state(),
         browser: /from ['"]playwright['"]/.test(readFileSync(m.moduleId, 'utf8')),
         ms: Math.round(m.diagnostic().duration),
+        importMs: Math.round(m.diagnostic().collectDuration + m.diagnostic().setupDuration),
         passed: 0, failed: 0, skipped: [],
         failures: m.errors().map((e) => ({ test: '(the file itself)', message: first(e) })),
       }

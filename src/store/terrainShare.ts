@@ -74,7 +74,7 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, renameOwed, retireStored, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, rereadBuilder, renameOwed, retireStored, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
@@ -337,6 +337,8 @@ interface Session {
   views: Map<string, ChunkView>
   /** The newest layer event per chunk lookup id and builder key. */
   seen: Map<string, Map<string, NostrEvent>>
+  /** The key held at this identity's last change of keys; null before one is. */
+  key: string | null
   crew: string[]
   /** A read of the Crew as kept, under way. */
   crewRead: Promise<void> | null
@@ -461,7 +463,7 @@ function sessionFor(): Session | null {
     if (session) closeSession(session)
     session = {
       owner: f.owner, plane: f.plane, rows: new Map(), loading: new Map(), waiting: new Map(), others: new Map(), views: new Map(), seen: new Map(),
-      crew: [], crewRead: null, crewKept: false, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
+      key: builderRecord(f.owner)?.current ?? null, crew: [], crewRead: null, crewKept: false, gen: 0, republish: false, idle: null, retry: null, flushing: null, again: false, failed: null, readKey: '', closed: false, leaving: false,
       held: new Map(), heldBack: new Set(), read: new Set(), mineClaims: new Map(),
       cacheLoads: new Map(), readAt: new Map(), fullAt: new Map(), visited: new Map(), cached: new Map(), verdicts: new Map(), stacked: new Set(), arrived: new Map(),
     }
@@ -1245,13 +1247,15 @@ export const KEY_AGAIN_MAX_MS = 30_000
 let keyAgain: ReturnType<typeof setTimeout> | null = null
 
 /**
- * This device's builder key: the one kept, or a new one once what is kept has been read and holds none. A read that
- * fails makes none; it is tried again, sooner first, while TERRAIN is open.
+ * This device's builder key: the one kept, or a new one once what is kept has been read and holds none. A read or a
+ * write that fails makes none; it is tried again, sooner first, while TERRAIN is open.
  */
 async function ownKey(s: Session, wait = KEY_AGAIN_MS): Promise<void> {
   if (keyAgain) { clearTimeout(keyAgain); keyAgain = null }
-  if (builderKnown(s.owner)) { if (db()) ensureBuilderKey(s.owner); return }
-  const got = await readBuilder(s.owner)
+  const known = builderKnown(s.owner)
+  const made = known || await readBuilder(s.owner) ? ensureBuilderKey(s.owner) : null
+  const had = builderRecord(s.owner)?.current
+  const got = await made
   const now = sessionFor()
   // Another identity since: its own TERRAIN reads its own.
   if (!now || now.owner !== s.owner || !host?.active()) return
@@ -1264,7 +1268,7 @@ async function ownKey(s: Session, wait = KEY_AGAIN_MS): Promise<void> {
     }, wait)
     return
   }
-  ensureBuilderKey(now.owner)
+  if (known && got.current === had) return
   // What TERRAIN's opening asks with the key in hand, now that it is.
   void Promise.all([confirmTags(), readNear(true)]).then(() => checkRename(now.owner))
   if (waitingTotal(now) > 0 || now.republish) arm(now)
@@ -1275,7 +1279,8 @@ async function ownKey(s: Session, wait = KEY_AGAIN_MS): Promise<void> {
 export async function terrainOpened(): Promise<void> {
   const s = sessionFor()
   if (!s) return
-  // What this identity kept is read before TERRAIN opens (store/useTerrain.ts makeField), so a key is made only when there is none.
+  // What this identity kept is read before TERRAIN opens (store/useTerrain.ts makeField), so a key is made only when there is none,
+  // and is there for the first move made.
   // Never without the database: a key that cannot be kept would be named again on every visit, and its layers never updated.
   if (db()) void ownKey(s)
   await loadCrew(s)
@@ -1483,7 +1488,23 @@ onActionSigned((ev) => {
   // A move goes out a moment after it is signed: ask after it has had time to land.
   for (const ms of [1_500, 4_000, 15_000, 45_000]) setTimeout(() => { void confirmTags() }, ms)
 })
-onBuilderChange((owner) => { if (session?.owner === owner) say(session) })
+onBuilderChange((owner) => {
+  const s = session
+  if (s?.owner !== owner) return
+  const key = builderRecord(owner)?.current ?? null
+  // Retired in another tab of this device: what the old key signed stops counting, so this one sees to it too.
+  if (s.key && key && key !== s.key) oweResend(s)
+  s.key = key
+  say(s)
+})
+
+/** Every layer this device published goes out again, under its key as it is now. */
+function oweResend(s: Session): void {
+  s.republish = true
+  s.gen++
+  // The Crew as kept is read first, so the republish flag is saved beside the list, never over it.
+  void loadCrew(s).then(() => { if (!s.closed) saveCrew(s) })
+}
 
 /** How long RETIRE goes on reading a key that could not be read before it says so: the wait before each further try (ms). */
 export const RETIRE_TRIES_MS = [250, 500, 1000, 2000]
@@ -1515,10 +1536,8 @@ async function retireOwn(owner: string): Promise<boolean> {
   if (!(await retireStored(owner))) return false
   const s = sessionFor()
   if (!s || s.owner !== owner) return true
-  s.republish = true
-  s.gen++
-  // The Crew as kept is read first, so the republish flag is saved beside the list, never over it.
-  void loadCrew(s).then(() => { if (!s.closed) saveCrew(s) })
+  // Told of it as it was stored (onBuilderChange), unless its field opened meanwhile.
+  if (!s.republish) oweResend(s)
   say(s)
   return true
 }
@@ -1570,6 +1589,8 @@ function flushSession(s: Session, why: string, only?: string[]): Promise<void> {
       if (!mayPublish(s) || s.closed) break
       // Every layer carries the Crew as kept: read before anything goes out.
       await loadCrew(s)
+      // And under the key as kept now: another tab of this device may have retired the one held here.
+      await rereadBuilder(s.owner)
       await confirmTags()
       // Before anything goes out: a naming again owed holds the layers until a move carries it (checkRename), so none is
       // published long before it. Waited for RENAME_WAIT_MS at most (a check a minute; most answer at once).

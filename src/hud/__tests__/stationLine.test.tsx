@@ -142,22 +142,43 @@ describe('the line', () => {
     await m.unmount()
   })
 
-  it('HOSAKA\'s reach not known: asked once, and this device\'s own answer when it does not say', async () => {
+  it('HOSAKA does not say how far it reaches: NO ANSWER, never TOO FAR, and it is asked again when the view next settles', async () => {
     setLimits(null)
     let answer: () => void = () => {}
     const asked = vi.fn(() => new Promise<void>((r) => { answer = r }))
     useCyberspace.setState({ fetchCloudLimits: asked })
-    const m = await mount(createElement(StationLine, { position: at(A.x + (1n << 27n), A.y, A.z), plane: 0 }))
+    const m = await mount(createElement(Moving, { start: at(A.x + (1n << 27n), A.y, A.z) }))
     try {
       expect(textOf(button(m))).toContain('CHECKING')
       answer()
       await wait(10)
-      expect(textOf(button(m))).toContain('TOO FAR')
+      expect(textOf(button(m))).toContain('NO ANSWER')
+      expect(asked).toHaveBeenCalledTimes(1)
+      // Still, it does not ask over and over.
+      await wait(VIEW_SETTLE_MS + 60)
+      expect(asked).toHaveBeenCalledTimes(1)
+      move(at(A.x + (1n << 27n) + 1n, A.y, A.z))
+      await wait(VIEW_SETTLE_MS + 60)
+      expect(asked).toHaveBeenCalledTimes(2)
+      expect(textOf(button(m))).toContain('CHECKING')
       setLimits(LIMITS)
+      answer()
       await wait(10)
       expect(textOf(button(m))).toContain('IN REACH')
-      expect(asked).toHaveBeenCalledTimes(1)
+      expect(asked).toHaveBeenCalledTimes(2)
     } finally { await m.unmount() }
+  })
+
+  it('HOSAKA off: this device alone answers, and nobody is asked', async () => {
+    setLimits(null)
+    const asked = vi.fn(async () => {})
+    const prefs = useCyberspace.getState().cloudPrefs
+    useCyberspace.setState({ fetchCloudLimits: asked, cloudPrefs: { ...prefs, mode: 'off' } })
+    const m = await mount(createElement(StationLine, { position: at(A.x + (1n << 27n), A.y, A.z), plane: 0 }))
+    try {
+      expect(textOf(button(m))).toContain('TOO FAR')
+      expect(asked).not.toHaveBeenCalled()
+    } finally { await m.unmount(); useCyberspace.setState({ cloudPrefs: prefs }) }
   })
 
   it('while the view moves it looks nothing up and keeps its words, dim and not to be tapped; still, it answers once', async () => {

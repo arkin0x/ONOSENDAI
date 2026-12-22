@@ -1688,6 +1688,8 @@ body {
 }
 /* The menu stacked in one column (a phone) is wider: room for a larger size. */
 @media (max-width: 1100px) { .stationline { font-size: 10px; } }
+/* The narrowest phones have no room for the whole line at the panel's own text size: it ends at "away". */
+@media (max-width: 374px) { .stationline__here { display: none; } }
 .stationline:disabled { cursor: default; }
 .stationline.is-moving { opacity: 0.5; }
 .stationline:not(:disabled):hover .stationline__words, .stationline:focus-visible .stationline__words { color: var(--accent); }

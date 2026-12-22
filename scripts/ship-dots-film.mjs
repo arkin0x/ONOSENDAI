@@ -86,7 +86,7 @@ if (!DIM) await page.evaluate(() => { const go = () => window.__scene.traverse((
 const setSpeed = async (v) => {
   const k = await page.evaluate(async (id) => { const k = (await import('/src/lib/ships/shipDef.ts')).shipKind(id); return { steps: [...k.steps], burn: k.burn } }, SHIP)
   const i = k.steps.findIndex((s) => s >= v), burn = i < 0
-  await ship('holdBurn', burn); await ship('setThrottle', burn ? k.steps.length - 1 : i); await cap(v === 0 || k.steps[i] === v || (burn && k.burn === v) ? null : v)
+  await ship('holdBurn', false); await ship('setThrottle', burn ? k.steps.length - 1 : i); if (burn) await ship('holdBurn', true); await cap(v === 0 || k.steps[i] === v || (burn && k.burn === v) ? null : v)
   await run(2600)
 }
 /** One frame drawn of each thing by itself: the brightest in a band above the middle and one below, a line of the scan. */

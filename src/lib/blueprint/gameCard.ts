@@ -115,7 +115,7 @@ export const blocksName = (p: { type: 'block'; block: number; count?: number }):
 export const toolName = (p: { type: string; tool?: string }): string => (isQuarryPrize(p) ? QUARRY_NAME : isFlarePrize(p) ? 'Beacon Flare' : isPodPrize(p) ? POD_NAME : isMissilePrize(p) ? MISSILE_NAME : isAuroraPrize(p) ? AURORA_NAME : 'The Compiler')
 /** What a tool or a block prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; count?: number }): string {
-  if (isBlockPrize(p)) return 'A material: blocks to build with. They join your bag.'
+  if (isBlockPrize(p)) return 'A material: blocks to build with.'
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
   if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'

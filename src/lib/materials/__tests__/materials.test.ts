@@ -125,7 +125,7 @@ describe('the prize', () => {
   it('is said as a count of the block', () => {
     const toy = { prize: { type: 'block', block: HULLPLATE, count: 8 } as const, name: 'Hullplate' }
     expect(prizeName(toy)).toBe('8 Hullplate')
-    expect(toolWhat(toy.prize)).toBe('A material: blocks to build with. They join your bag.')
+    expect(toolWhat(toy.prize)).toBe('A material: blocks to build with.')
     expect(gamePrizeName('game:hullplate-bulk')).toBe('40 Hullplate')
     expect(gamePrizeName('game:thruster')).toBe('Thruster')
     expect(gameNoDeploy({ record: { id: 'game:lens' } })).toMatch(/^Everyone gets this one\. A material/)

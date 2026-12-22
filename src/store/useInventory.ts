@@ -34,6 +34,7 @@ import { KEY_TEXT_PREFIX, addHeld, heldFromEntry, heldFromFind, heldFromForged, 
 import { describeError } from '../lib/secrets/db'
 import { deleteHeld, openInventoryDb, readHeld, writeHeld } from '../lib/inventoryDb'
 import { useCyberspace } from './useCyberspace'
+import { onSite } from './onSite'
 
 export type InventoryStorage = 'loading' | 'indexeddb' | 'memory'
 
@@ -88,7 +89,7 @@ interface InventoryState {
    * rows are changed where they are kept, not skipped (review of #599).
    */
   holdAgain: (event: NostrEvent, key: KeyItem, place: HeldPlace, owner?: string) => Promise<void>
-  /** TAKE: hold contents out of an opened chest. */
+  /** TAKE: hold contents out of an opened chest; nothing when you are not where it is (store/onSite.ts). */
   take: (entries: ChestEntry[], from: HeldFrom, place: HeldPlace | null) => HeldItem[]
   /** Take these rows off the TAKEN list, keeping them held (moved into the workshop, or cleared). */
   clearTaken: (ids: string[]) => void
@@ -309,6 +310,7 @@ export const useInventory = create<InventoryState>((set, get) => {
   },
 
   take: (entries, from, place) => {
+    if (!onSite(from.chestId, place)) return []
     const owner = ownerNow()
     const at = now()
     // One shard per model (arkinox, 2026-10-11): a content whose geometry is

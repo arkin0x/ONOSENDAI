@@ -56,11 +56,11 @@ import { useWalk } from '../useWalk'
 import { NO_BROADCAST, holdBroadcastWhile } from '../../lib/noBroadcast'
 import { setTerrainSession, surveyTarget, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import {
-  AIM_COLORS, BATCH_NEAR, LAYER_CONTENT, NAMING_INDEX_LIMIT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
+  AIM_COLORS, BATCH_NEAR, IDLE_NEAR_MS, LAYER_CONTENT, LAYER_GAP_MS, NAMING_INDEX_LIMIT, RENAME_CHECK_MS, RENAME_RECLEAR_MS, checkRename, recheckRename, RATE_BACKOFF_MS, READ_EVERY_MS, addCrew, aimAt, chunkRegionKey, confirmTags, flush, liveChanged, readChunks,
   removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, shownRevision, useShare,
 } from '../terrainShare'
 import { groundFor, groundRevisionFor } from '../useTerrain'
-import { chunksAround, drawLook, explicitCells, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
+import { chunksAround, drawLook, explicitCells, othersSurveys, sharedKeys, lookBases, readNear, READ_GAP_MS } from '../terrainShare'
 import { LOOK_REST_MS, noteLook, resetLook } from '../../terrain/lookCentre'
 import { GROUND_WRITE_REVISION, groundWriteRevision, setGroundWriteRevisionForTests } from '../../lib/terrain/groundRevision'
 import { SURVEYED, foldChunk, openTerrainDb, readOwner } from '../../lib/terrain/terrainDb'
@@ -689,9 +689,10 @@ describe('the cadence (DECK-0009 §5.7)', () => {
     await named()
     await surveyHere()
     mineSome(1)
-    await settle(1000)
+    // Not a moment before either: each layer is a send, and a pause of a second is most of building.
+    await settle(IDLE_NEAR_MS - 200)
     expect(published).toHaveLength(0)
-    await settle(2600)
+    await settle(800)
     expect(published).toHaveLength(1)
   }, 10_000)
 
@@ -744,6 +745,28 @@ describe('the cadence (DECK-0009 §5.7)', () => {
 })
 
 describe('pacing for the relay\'s rate limit', () => {
+  it('layers waiting in several chunks go out one at a time, LAYER_GAP_MS apart, with no refusal to slow them', async () => {
+    let isLive = false
+    setShareDeps({ live: () => isLive })
+    await named()
+    const s = terrainSession!
+    for (const dx of [0, 32, -32]) {
+      await T().survey(s.world.slotAtCs(dx, 0, 0)!.key)
+      let hit: RayHit | null = null
+      for (let i = 0; i < 32768 && !hit; i++) {
+        const cell: [number, number, number] = [dx + (i & 31), i >> 10, (i >> 5) & 31]
+        if (s.world.blockCs(...cell) !== EMPTY) hit = { cell, normal: [0, 1, 0], distance: 1 }
+      }
+      expect(T().mine(hit!)).toBe(true)
+    }
+    isLive = true
+    liveChanged(true)
+    await vi.waitFor(() => expect(published).toHaveLength(3), { timeout: 5_000 })
+    const at = published.map((e) => sentAt.get(e.id)!)
+    expect(at[1] - at[0]).toBeGreaterThanOrEqual(LAYER_GAP_MS - 5)
+    expect(at[2] - at[1]).toBeGreaterThanOrEqual(LAYER_GAP_MS - 5)
+  }, 10_000)
+
   it('a rate-limit refusal waits and tries again, longer each time, until the layer goes', async () => {
     const tries: number[] = []
     let refusals = 2
@@ -902,6 +925,22 @@ describe('reading by the Stack', () => {
     await readChunks([base])
     await settle(200)
     expect(s.world.blockCs(...at(air))).toBe(EMPTY)
+  })
+
+  it('a muted builder\'s survey counts for nothing: your first survey names the ground of today, not the one they chose', async () => {
+    const { base, s } = await atHead()
+    const who = stranger()
+    expect(groundWriteRevision()).not.toBe(2)
+    await layerBy(who, base, {}, 1_790_000_100, [], 2)
+    await readChunks([base])
+    await settle(200)
+    expect(othersSurveys(chunkKey(base)).map((x) => x.revision)).toEqual([2])
+    muted = new Set([who.pubkey])
+    await readChunks([base])
+    await settle(200)
+    expect(othersSurveys(chunkKey(base))).toEqual([])
+    await T().survey(chunkKey(base))
+    expect(s.revisions.get(chunkKey(base))?.revision).toBe(groundWriteRevision())
   })
 
   it('whom you follow outranks a newer stranger', async () => {
@@ -2075,6 +2114,31 @@ describe('the ground\'s revision (DECK-0009 revision 3: a chunk keeps the revisi
       expect((await groundFor(nKey)).facts!.folded).toBeDefined()
     })
   })
+})
+
+describe('reads while you travel (READ_GAP_MS)', () => {
+  it('crossing a chunk every 100 ms asks the relay once, then once more READ_GAP_MS later, for where you are then', async () => {
+    const p = spawnPlace()
+    standAt(p)
+    await syncTerrain()
+    await settle(300)
+    const asks: Array<{ at: number; ids: string[] }> = []
+    setShareDeps({ query: async (f) => { if (f.kinds?.includes(LAYER_KIND)) asks.push({ at: Date.now(), ids: (f as Record<string, string[]>)['#d'] ?? [] }); return [] } })
+    await settle(READ_GAP_MS)
+    /** When each read began: one read is several asks, all within the same moment. */
+    const reads = (): number[] => asks.map((a) => a.at).filter((t, i, all) => i === 0 || t - all[i - 1] > 300)
+    for (let i = 1; i <= 8; i++) {
+      standAt({ ...p, x: p.x + 32n * BigInt(i) })
+      void readNear()
+      await settle(100)
+    }
+    expect(reads()).toHaveLength(1)
+    await settle(READ_GAP_MS + 500)
+    expect(reads()).toHaveLength(2)
+    expect(reads()[1] - reads()[0]).toBeGreaterThanOrEqual(READ_GAP_MS)
+    const here = chunkRegionKey(chunkOf(p.x + 256n, p.y, p.z, p.plane)).lookupId
+    expect(asks.filter((a) => a.at >= reads()[1]).flatMap((a) => a.ids)).toContain(here)
+  }, 15_000)
 })
 
 describe('the chunks round where a third-person camera looks (owner, 2026-12-03)', () => {

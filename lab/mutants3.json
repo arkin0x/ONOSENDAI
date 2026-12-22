@@ -1,0 +1,56 @@
+[
+ {
+  "name": "someone near: shares after 1 s, not 3",
+  "file": "src/store/terrainShare.ts",
+  "from": "near() ? IDLE_NEAR_MS :",
+  "to": "near() ? 1_000 :",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "mutes are ignored",
+  "file": "src/store/terrainShare.ts",
+  "from": "countedLayers(others, view, d.muted(),",
+  "to": "countedLayers(others, view, new Set(),",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "reads are not held 2 s apart",
+  "file": "src/store/terrainShare.ts",
+  "from": "if (!force && now - lastRead < READ_GAP_MS) {",
+  "to": "if (!force && now < 0) {",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "layers go out with no gap",
+  "file": "src/store/terrainShare.ts",
+  "from": "LAYER_GAP_MS = 500",
+  "to": "LAYER_GAP_MS = 0",
+  "tests": [
+   "src/store/__tests__/terrainShare.test.ts"
+  ]
+ },
+ {
+  "name": "sends 50 ms apart, not 150",
+  "file": "src/lib/relay.ts",
+  "from": "SEND_GAP_MS = 150",
+  "to": "SEND_GAP_MS = 50",
+  "tests": [
+   "src/lib/__tests__/relayRateLimit.test.ts"
+  ]
+ },
+ {
+  "name": "shards 150 ms apart, not 350",
+  "file": "src/lib/relay.ts",
+  "from": "ADDRESSABLE_GAP_MS = 350",
+  "to": "ADDRESSABLE_GAP_MS = 150",
+  "tests": [
+   "src/lib/__tests__/relayRateLimit.test.ts"
+  ]
+ }
+]

@@ -64,6 +64,7 @@ import { mount, settled } from '../../test/elementRoot'
 import { doorSecret, resetDoorSecrets } from '../../store/doorSecrets'
 import { useBuilder } from '../../store/useBuilder'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { resetOpenedChests } from '../../store/useOpenedChests'
 import { positionOf, useShards, type MyDeployment } from '../../store/useShards'
@@ -148,8 +149,8 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     expect(S().deployHeight).toBe(HEIGHT)
     expect(bar.says('North Door')).toBe(true)
     expect(choice(bar, 'SEALED IN ROOM')).toBeTruthy()
-    // E printed on it in VIEW's one placing layout, as from the hotbar (hud/DeployBar.tsx viewPlaceKey).
-    await bar.press(/^HIDE(E)?$/)
+    // SPACE printed on it in VIEW (hud/DeployBar.tsx placeKey).
+    await bar.press(/^HIDESPACE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'behind it')).toBe(true))
     expect(S().mine.find((d) => d.text === 'behind it')?.room).toEqual({ doorId: door.eventId })
     await bar.unmount()
@@ -179,7 +180,7 @@ describe('ADD on a door, by its buttons (4.8)', () => {
     ;(higher.props.onPointerDown as (e: unknown) => void)({ clientX: 0, clientY: 0, stopPropagation: () => undefined, preventDefault: () => undefined })
     ;(higher.props.onPointerUp as () => void)()
     expect(S().deployHeight).toBe(HEIGHT + 1)
-    await bar.press(/^HIDE(E)?$/)
+    await bar.press(/^HIDESPACE$/)
     await vi.waitFor(() => expect(S().mine.some((d) => d.text === 'left out')).toBe(true))
     expect(S().mine.find((d) => d.text === 'left out')?.room).toBeUndefined()
     expect(S().mine.find((d) => d.text === 'left out')?.lookupId).not.toBe(door.lookupId)
@@ -464,6 +465,7 @@ describe('a door inside a chest never opens its room (§3.7.1)', () => {
 
   /** A door sealed in a chest, both to a key you hold, its room bag on the relay all the same. */
   async function doorInChest(): Promise<{ door: NostrEvent; chest: NostrEvent; lookupId: string; secret: string; entries: ReturnType<typeof readContents> }> {
+    standAt(at, 1)
     const lock = forgeKey('Silver Key')
     const held = await C().signEvent({ kind: 3340, created_at: T, content: '', tags: [['C', '0'.repeat(64)]] })
     useInventory.getState().holdForged(held, lock, { lookupId: 'e'.repeat(64), bagId: 'f'.repeat(64), at: { x: String(at.x), y: String(at.y), z: String(at.z) }, plane: 1, height: HEIGHT })

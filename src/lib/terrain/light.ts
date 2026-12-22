@@ -68,7 +68,7 @@ export const EMIT: Readonly<Record<string, { level: number; color: string }>> = 
   Gibsonite: { level: 14, color: '#ff00ff' },
   Prismite: { level: 10, color: '#c58bff' },
   'Relic shard': { level: 14, color: '#ff3b6b' },
-  Voidpearl: { level: 14, color: '#b48cff' },
+  Voidpearl: { level: 14, color: '#e4f4ef' },
   Auroric: { level: 14, color: '#6dffd8' },
   Chronite: { level: 14, color: '#ffe08a' },
   'Singularity core': { level: 14, color: '#ffffff' },

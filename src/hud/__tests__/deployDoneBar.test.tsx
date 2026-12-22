@@ -79,7 +79,7 @@ describe('the second button\'s word', () => {
   })
 
   it('DONE says where it goes', () => {
-    const view = { tab: 'shards' as const, query: '', folder: null, itemsChip: 'loot' as const, blueprintsList: null }
+    const view = { tab: 'shards' as const, itemsChip: 'loot' as const, blueprintsList: null }
     expect(doneTitle({ to: 'bag', view })).toContain('your bag')
     expect(doneTitle({ to: 'bag', view: { ...view, tab: 'make' } })).toContain('MAKE')
     expect(doneTitle({ to: 'workshop', shardId: 'x' })).toContain('workshop')

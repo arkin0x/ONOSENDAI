@@ -7,7 +7,7 @@
  *
  * | Part | Look |
  * |---|---|
- * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
+ * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, with small marks set in the metal that pass underfoot as fast as you walk (scene/wellSurface.ts; none on the ghost), the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
  * | inside the core | you inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl over the whole picture, darkest at the screen's edges and thin at its centre, so you still see yourself. It goes by where you are in every view, never by VIEW's camera, which may be under the surface while you stand on it (wellDepth); faded in and out over the first hundredths of the radius under the surface. One draw, under the HUD (a page layer over the scene) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
  *
@@ -19,7 +19,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, ShaderMaterial, SphereGeometry, Vector3 } from 'three'
+import { BackSide, Group, Matrix4, Mesh, PlaneGeometry, type PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from 'three'
 import { useThree } from '@react-three/fiber'
 import type { Position, ViewAxes } from '../lib/space'
 import { eyePoint } from './followCam'
@@ -32,9 +32,11 @@ import { wellField } from '../store/wellHold'
 import { coreRadiusOf, placementKey, radiusOf, type Well } from '../lib/gravityWell/wellRules'
 import { CRISP_LINE_BLEND } from './shardFaces'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
-import { SILVER_FUNCTIONS, silverUniforms } from './silverEnv'
+import { silverUniforms } from './silverEnv'
+import { CORE_VERTEX, coreFragment, coreGeometry, coreMesh, coreQuads, coreQuadsSeen, surfaceAmount } from './wellCore'
+import { WELL_SURFACE, latticeOf } from './wellSurface'
 import { setGoldSkyAxes } from './goldEnv'
-import { makeMirrorKit, mirrorFrame, registerMirrorWell, type MirrorWell } from './wellMirror'
+import { makeMirrorKit, mirrorFrame, radiusPx, registerMirrorWell, type MirrorWell } from './wellMirror'
 
 /** How far a well is seen from, in its radii: about twice its range (decision 5 A). */
 export const SEEN_FROM_R = 2
@@ -51,51 +53,10 @@ const RING_ALPHA = 0.07
 /** The ghost's share of a well's look while the card is open. */
 const GHOST = 0.45
 
-const CORE_GEOMETRY = new SphereGeometry(1, 40, 20)
 const RING_GEOMETRY = new PlaneGeometry(2, 2)
 
-const CORE_VERTEX = `
-varying vec3 vWorld;
-varying vec3 vN;
-void main() {
-  vec4 w = modelMatrix * vec4(position, 1.0);
-  vWorld = w.xyz;
-  vN = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * w;
-}`
-/**
- * The silver (silverAt), and for the well the mirror picked (uReflOn above 0) its live view, all the way round
- * (scene/wellMirror.ts): the reflected ray, from the point of the ball it leaves, out to a sphere as far off as you are
- * (uReflD), and what stands that way from the well's centre, so you show at your true size and place and the ground
- * meets the ball where it does. A thin sheen of the silver stays over it: dark space in it is grey metal, never a hole.
- * The view is sampled on every pixel and weighed by uReflOn (no branch round a texture read).
- */
-const CORE_FRAGMENT = `
-uniform float uFade;
-uniform float uReflOn;
-uniform samplerCube uRefl;
-uniform float uReflD;
-uniform vec3 uCentre;
-varying vec3 vWorld;
-varying vec3 vN;
-${SILVER_FUNCTIONS}
-void main() {
-  vec3 N = normalize(vN);
-  vec3 I = normalize(vWorld - cameraPosition);
-  vec3 R = reflect(I, N);
-  float w = max(length(fwidth(normalize(goldSkyFrame * R))), 1e-5);
-  vec3 c = silverAt(I, N, w);
-  vec3 P = vWorld - uCentre;
-  float along = dot(P, R);
-  float out2 = max(uReflD * uReflD - dot(P, P), 0.0);
-  vec3 way = P + R * (sqrt(along * along + out2) - along);
-  vec3 view = textureLod(uRefl, way, 0.0).rgb;
-  float lum = dot(view, vec3(0.299, 0.587, 0.114));
-  vec3 mirror = mix(vec3(lum), view, 0.8) * vec3(0.93, 0.95, 0.99);
-  c = mix(c, min(c * 0.3 + mirror, vec3(0.95)), uReflOn);
-  gl_FragColor = vec4(c, uFade);
-  #include <colorspace_fragment>
-}`
+/** The core's shader: the silver, the live reflection, and over both the marks set in the metal (scene/wellCore.ts, scene/wellSurface.ts). */
+const CORE_FRAGMENT = coreFragment(WELL_SURFACE)
 /**
  * The inside: drawn round the camera wherever it is, over the whole picture: a dark swirl in screen space round the
  * view's centre (two sets of spiral arms turning slowly against each other), darkest at the edges, thin over the middle
@@ -176,7 +137,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const ring = useRef<Mesh>(null)
   const coreMat = useMemo(() => new ShaderMaterial({
     vertexShader: CORE_VERTEX, fragmentShader: CORE_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, ...silverUniforms() },
+    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, uGib: { value: 1 }, uDetail: { value: 0 }, uLattice: { value: new Vector4(1, 1, 1, 0) }, ...silverUniforms() },
     transparent: ghost, depthWrite: !ghost, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [ghost])
   const insideMat = useMemo(() => new ShaderMaterial({
@@ -206,6 +167,12 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   useEffect(() => () => { coreMat.dispose(); ringMat.dispose(); insideMat.dispose() }, [coreMat, ringMat, insideMat])
   const m = useMemo(() => new Matrix4(), [])
   const centre = useMemo(() => new Vector3(), [])
+  // The mesh it mounts with; each frame sets the one its size asks for (the ghost's size changes on the card).
+  const first = useMemo(() => coreGeometry(coreRadiusOf(cores)), [cores])
+  /** The quads a side it is drawn with now (scene/wellCore.ts coreQuadsSeen). */
+  const quads = useRef(coreQuads(coreRadiusOf(cores)))
+  /** The cores the shader's lattice numbers were last worked out for (scene/wellSurface.ts latticeOf). */
+  const latticeFor = useRef(NaN)
   // Where the centre is drawn, worked out again only when the drawing's anchor or zoom changes: none in a frame.
   const placedFor = useRef<{ anchor: Position | null; zoom: number; at: Position | null; axes: ViewAxes | null }>({ anchor: null, zoom: NaN, at: null, axes: null })
   useFrame((state) => {
@@ -248,6 +215,17 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
     mirror.centre.copy(centre)
     mirror.rc = rc
     ;(coreMat.uniforms.uCentre.value as Vector3).copy(centre)
+    // The marks in the metal are measured in gibsons: how many to a drawing unit at this zoom. None on the ghost, and
+    // fewer on a core too small to carry them.
+    coreMat.uniforms.uGib.value = 1 / k
+    coreMat.uniforms.uDetail.value = ghost ? 0 : surfaceAmount(coreRadiusOf(n))
+    if (latticeFor.current !== n) { (coreMat.uniforms.uLattice.value as Vector4).fromArray(latticeOf(coreRadiusOf(n))); latticeFor.current = n }
+    // The ball's mesh, finer for a larger core, so what is drawn is what you stand on, and coarser far off, where nothing
+    // shows it (scene/wellCore.ts coreQuadsSeen).
+    const px = radiusPx(rc, d, (state.camera as PerspectiveCamera).fov ?? 60, state.gl.domElement.height)
+    quads.current = coreQuadsSeen(coreRadiusOf(n), (d - rc) / k, px, quads.current)
+    const ball = coreMesh(quads.current)
+    if (c.geometry !== ball) c.geometry = ball
     // Inside the core: the swirl, faded as you go under the surface, and with the well as the camera goes far from it.
     const ins = inside.current
     if (ins) {
@@ -276,8 +254,8 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   })
   return (
     <group ref={group} visible={false}>
-      <mesh ref={core} geometry={CORE_GEOMETRY} material={coreMat} raycast={() => {}} />
-      <mesh ref={inside} geometry={CORE_GEOMETRY} material={insideMat} raycast={() => {}} renderOrder={9} visible={false} frustumCulled={false} />
+      <mesh ref={core} geometry={first} material={coreMat} raycast={() => {}} />
+      <mesh ref={inside} geometry={first} material={insideMat} raycast={() => {}} renderOrder={9} visible={false} frustumCulled={false} />
       <mesh ref={ring} geometry={RING_GEOMETRY} material={ringMat} raycast={() => {}} renderOrder={2} />
     </group>
   )

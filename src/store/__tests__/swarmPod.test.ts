@@ -50,7 +50,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain } from '../useTerrain'
+import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, setTerrainSession, strikeResists, terrainSession, useTerrain, salvageTierNow } from '../useTerrain'
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
@@ -67,7 +67,8 @@ import { EMPTY } from '../../lib/terrain/blocks'
 import { terrainCursor } from '../../lib/terrain/terrainCursor'
 import { BLAST_SHAPE, LAUNCH_EVERY_MS, LAUNCH_SPINUP_MS, STRIKE_COALESCE_MS, planStrike, seeded } from '../../lib/swarm/swarmRules'
 import { DASH_MAX_S, PATH_FLOATS } from '../../lib/swarm/swarmFlight'
-import { useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { salvageNow, useSwarmTuning } from '../../lib/swarm/swarmTuning'
+import { SALVAGE_SHARES } from '../../lib/salvage/salvage'
 import { PROFILE_KEY, SWARM_PROFILES, useSwarmProfile } from '../../lib/swarm/swarmProfiles'
 import { flightTime } from '../../lib/swarm/swarmFlight'
 import { perMissile, resetSwarmStats, useSwarmStats } from '../../lib/swarm/swarmStats'
@@ -399,6 +400,29 @@ describe('the strike (DESIGN §1.3 to §1.5)', () => {
     expect(adds).toBeLessThanOrEqual(batches)
     await settle(50)
     expect(relay.published).toHaveLength(0)
+  })
+
+  it('the Salvage fitted to the pod sets the chance: 25% as it is made, 50 with II, 75 with III; what it brings back of natural ground is marked to count', async () => {
+    await openWithPod(400)
+    flatGround(12)
+    aimDownAt(12, 12)
+    const share = (): number => salvageNow(SALVAGE_SHARES[salvageTierNow('pod')])
+    expect(share()).toBe(0.25)
+    T().gainSalvage(2, 'b'); T().gainSalvage(3, 'c')
+    expect(T().fitSalvage('compiler')).toBeNull()
+    expect(T().fitSalvage('pod')).toBe(2)
+    expect(share()).toBe(0.5)
+    expect(T().fitSalvage('pod')).toBe(3)
+    expect(share()).toBe(0.75)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    for (let i = 0; i < 12; i++) { expect(launchOne()).toBe(true); vi.advanceTimersByTime(LAUNCH_EVERY_MS) }
+    vi.advanceTimersByTime(3000)
+    flushStrikes()
+    vi.useRealTimers()
+    const drops = useQuarry.getState().drops
+    expect(drops.length).toBeGreaterThan(0)
+    expect(drops.length).toBeLessThanOrEqual(12)
+    expect(drops.every((d) => d.salvaged)).toBe(true)
   })
 
   it('each strike\'s flash is sized for the blocks it cleared, set as it lands; a burst in the air is the smallest', async () => {

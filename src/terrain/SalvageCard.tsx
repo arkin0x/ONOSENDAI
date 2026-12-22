@@ -51,7 +51,7 @@ function ToolRow({ tool }: { tool: SalvageTool }): JSX.Element {
       <Chamfer size={72}><img className={tool === 'compiler' ? 'compiler-art' : 'terrain-kind__pod-art'} src={tool === 'compiler' ? compilerArt(inv) : podArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
       <span className="salvage-row__text">
         <span className="salvage-row__name">{TOOL_NAMES[tool]}</span>
-        <span className="salvage-row__tier">{!owned ? 'Not made yet' : tier ? `${salvageName(tier)}: ${SALVAGE_SHARES[tier] * 100}% back` : 'No Salvage'}</span>
+        <span className="salvage-row__tier">{!owned ? 'Not made yet' : tier ? `${salvageName(tier)}: ${SALVAGE_SHARES[tier] * 100}% of ${tool === 'pod' ? 'missiles' : 'a smash'}` : 'No Salvage'}</span>
       </span>
       {next && <button type="button" className="salvage-row__fit cham-btn" onClick={() => {
         const on = useTerrain.getState().fitSalvage(tool)

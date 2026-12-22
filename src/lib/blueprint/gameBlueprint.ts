@@ -46,8 +46,8 @@ import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILE
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
-import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS } from './gameCard'
-import { CELLS_NEEDED, ROOMS_NEEDED, SALVAGE_SHARES, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
+import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, salvageWhat } from './gameCard'
+import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -252,7 +252,7 @@ const SALVAGE_DUE: Readonly<Record<SalvageTier, (owner: string) => boolean>> = {
 
 const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
   cardId: SALVAGE_CARD_IDS[tier], title: salvageName(tier),
-  text: `${salvageName(tier)}: fitted to the Compiler or the Swarm Pod, it brings back ${SALVAGE_SHARES[tier] * 100}% of what a blast takes.`,
+  text: `${salvageName(tier)}: ${salvageWhat(tier)}`,
   recipe, keyHex: SALVAGE_KEYS[tier].key, lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool', tool: 'salvage', tier },
   types: [], due: SALVAGE_DUE[tier], found: `You found the ${salvageName(tier)} blueprint`, lookAt: 1_795_000_009 + tier,
   draw: async () => {

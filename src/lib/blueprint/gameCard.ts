@@ -70,10 +70,9 @@ export const SALVAGE_KEYS: Readonly<Record<SalvageTier, { key: string; lookup: s
 }
 /** The tier a Salvage's card is, or 0 for every other card. */
 export const salvageOfCard = (cardId?: string): 0 | SalvageTier => SALVAGE_TIERS.find((t) => SALVAGE_CARD_IDS[t] === cardId) ?? 0
-/** "25%", what a tier brings back. */
-const salvageShare = (tier: SalvageTier): string => `${SALVAGE_SHARES[tier] * 100}%`
-/** What a Salvage's blueprint says where DEPLOY would be. */
-const salvageNoDeploy = (tier: SalvageTier): string => `Fits the Compiler or the Swarm Pod. ${salvageShare(tier)} of what it blasts comes back to pick up.`
+/** What a tier does on each tool, in plain words: the pod's is its chance for each missile (DECK-0010 §8.11), so the two are said apart. */
+export const salvageWhat = (tier: SalvageTier): string =>
+  `On the Compiler, ${SALVAGE_SHARES[tier] * 100}% of a smash comes back. On the Swarm Pod, ${SALVAGE_SHARES[tier] * 100}% of missiles bring back a block.`
 /** What a game blueprint says where DEPLOY would be. */
 export const GAME_NO_DEPLOY = 'Everyone gets this one. The Compiler can smash a 16x16x16 blueprint build with speed and style.'
 /** What the Quarry Charge's blueprint says there. */
@@ -97,7 +96,7 @@ export const isGameCard = (card: { source?: string }): boolean => card.source ==
 export const gameNoDeploy = (card: { record?: { id?: string } }): string => {
   const id = card.record?.id
   const salvage = salvageOfCard(id)
-  if (salvage) return salvageNoDeploy(salvage)
+  if (salvage) return salvageWhat(salvage)
   return id === QUARRY_CARD_ID ? QUARRY_NO_DEPLOY : id === FLARE_CARD_ID ? FLARE_NO_DEPLOY : id === POD_CARD_ID ? POD_NO_DEPLOY : id === MISSILE_CARD_ID ? MISSILE_NO_DEPLOY : id === BATTERY_CARD_ID ? BATTERY_NO_DEPLOY : id === AURORA_CARD_ID ? AURORA_NO_DEPLOY : GAME_NO_DEPLOY
 }
 /** What the beacon flare's blueprint says there. */
@@ -122,7 +121,7 @@ export const toolName = (p: { type: string; tool?: string; tier?: number }): str
 /** What a tool prize is, in one line where it waits to be taken. */
 export function toolWhat(p: { type: string; tool?: string; tier?: number; count?: number }): string {
   if (isFlarePrize(p)) return 'A beacon flare. It joins your hotbar: PLACE it to light it.'
-  if (isSalvagePrize(p)) return `It goes in your bag. Fit it to the Compiler or the Swarm Pod and ${salvageShare(p.tier)} of what it blasts comes back.`
+  if (isSalvagePrize(p)) return `It goes in your bag. ${salvageWhat(p.tier)}`
   if (isPodPrize(p)) return 'The Swarm Pod. It joins your hotbar: hold LAUNCH with it.'
   if (isAuroraPrize(p)) return 'The Aurora. It joins your hotbar: PLACE it to colour the sky of the room you are in.'
   if (isBatteryPrize(p)) return 'Four hundred missiles. They show on the Swarm Pod\'s slot.'

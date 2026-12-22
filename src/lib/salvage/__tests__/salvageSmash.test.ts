@@ -1,0 +1,213 @@
+/**
+ * salvageSmash.test.ts: Salvage on the Compiler through TERRAIN's real smash (lib/blueprint/smashRun.ts strike): what
+ * floats back, when nothing does, what is kept through a reload, what counts once it is picked up, and the prize to
+ * the bag to the tool. IndexedDB is fake-indexeddb; the relay is mocked.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+const host = vi.hoisted(() => ({ preview: false }))
+vi.mock('../../blueprint/devGrant', async (orig) => ({ ...(await orig<typeof import('../../blueprint/devGrant')>()), previewHost: () => host.preview }))
+vi.mock('../../relay', () => ({
+  publishMany: vi.fn(async () => ({ ok: true })),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+import { useCyberspace } from '../../../store/useCyberspace'
+import { useWalk } from '../../../store/useWalk'
+import { salvageTierNow, setTerrainSession, terrainSession, useTerrain } from '../../../store/useTerrain'
+import { useQuarry } from '../../../store/useQuarry'
+import { useBlueprints } from '../../../store/useBlueprints'
+import { inventoryRecordFor } from '../../../store/inventorySync'
+import { strike, takeToy } from '../../blueprint/smashRun'
+import { arrangementFrom } from '../../blueprint/arrangement'
+import { cellIndex, type Arrangement } from '../../blueprint/format'
+import { COMPILER_RECIPE, GRIDSTONE, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE } from '../../blueprint/recipes'
+import { chunkKey, chunkOf } from '../../terrain/coords'
+import { EMPTY } from '../../terrain/blocks'
+import { fitName, madeName, salvageProgress, salvageState } from '../salvage'
+
+let run = 0
+let A = ''
+const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const T = () => useTerrain.getState()
+const drops = () => useQuarry.getState().drops
+const O = [18, 14, 18] as const
+
+async function open(): Promise<void> {
+  await T().enter()
+  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
+}
+
+/** Put `tier` on the Compiler, as making and fitting each did. */
+function fitted(tier: 0 | 1 | 2 | 3): void {
+  T().gainCompiler()
+  for (let t = 1; t <= tier; t++) { T().gainSalvage(t as 1 | 2 | 3, `prize-${t}`); expect(T().fitSalvage('compiler')).toBe(t) }
+  expect(salvageTierNow('compiler')).toBe(tier)
+}
+
+/** `a` built in open air with a gap all round; its cells. */
+function build(a: Arrangement): Array<[number, number, number]> {
+  const s = terrainSession!
+  const room: Array<[number, number, number]> = []
+  for (let x = -2; x <= a.size[0] + 1; x++) for (let y = -2; y <= a.size[1] + 1; y++) for (let z = -2; z <= a.size[2] + 1; z++) room.push([O[0] + x, O[1] + y, O[2] + z])
+  expect(T().clear(room)).toBeNull()
+  const out: Array<[number, number, number]> = []
+  for (let x = 0; x < a.size[0]; x++) for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) {
+    const id = a.cells[cellIndex(a.size, x, y, z)]
+    if (!id) continue
+    s.world.setCs(O[0] + x, O[1] + y, O[2] + z, id)
+    out.push([O[0] + x, O[1] + y, O[2] + z])
+  }
+  return out
+}
+
+/** A natural block well inside the ground. */
+function ground(): [number, number, number] {
+  const s = terrainSession!
+  for (let y = 2; y < 24; y++) for (let z = 6; z < 26; z++) for (let x = 6; x < 26; x++) {
+    let all = true
+    for (let d = -1; d <= 1 && all; d++) all = s.world.naturalCs(x + d, y, z) && s.world.naturalCs(x, y + d, z) && s.world.naturalCs(x, y, z + d)
+    if (all) return [x, y, z]
+  }
+  throw new Error('no ground')
+}
+
+beforeEach(async () => {
+  host.preview = false
+  if (T().active) await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  useQuarry.setState({ charges: [], drops: [], owner: '', version: 0, tally: { placed: 0, quarried: 0 } })
+  A = (++run).toString(16).padStart(64, 'e')
+  useWalk.setState({ gravity: false })
+  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null, live: false } as never)
+  useBlueprints.setState({ owner: A, loadedFor: A, cards: [], toys: [] })
+  await open()
+})
+afterEach(() => { vi.unstubAllGlobals() })
+
+describe('a smash of the ground', () => {
+  it.each([[1, 0.25], [2, 0.5], [3, 0.75]] as const)('with Salvage %i, its share floats back at once: blocks that were there, none twice', async (tier, share) => {
+    fitted(tier)
+    const at = ground()
+    const s = terrainSession!
+    const before = new Map<string, number>()
+    for (let x = 0; x < 32; x++) for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) { const id = s.world.blockCs(x, y, z); if (id !== EMPTY) before.set(`${x},${y},${z}`, id) }
+    const done = strike(at, false)
+    const back = drops()
+    const gone = [...before.keys()].filter((k) => { const [x, y, z] = k.split(',').map(Number); return s.world.blockCs(x, y, z) === EMPTY })
+    expect(gone.length).toBeGreaterThan(0)
+    expect(Math.abs(back.length - gone.length * share)).toBeLessThanOrEqual(1)
+    expect(new Set(back.map((d) => d.key)).size).toBe(back.length)
+    const o = s.world.origin
+    for (const d of back) expect(gone).toContain(`${BigInt(d.x) - o.x},${BigInt(d.y) - o.y},${BigInt(d.z) - o.z}`)
+    // In the bag only once picked up, and each of them counts.
+    const held = (): number => Object.values(T().inventory.counts).reduce((n, c) => n + c, 0)
+    const n = held()
+    expect(useQuarry.getState().collectDrops(back)).toBe(back.length)
+    expect(held() - n).toBe(back.length)
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: back.length, rooms: 1 })
+    await done
+    expect(drops()).toEqual([])
+  })
+
+  it('a bare hand, and a Compiler with no Salvage, bring back nothing', async () => {
+    fitted(0)
+    await strike(ground(), false)
+    expect(drops()).toEqual([])
+    T().gainSalvage(1, 'p'); T().fitSalvage('compiler')
+    await strike(ground(), true)
+    expect(drops()).toEqual([])
+  })
+
+  it('what floats is kept through a closed page, its mark and its time with it', async () => {
+    fitted(3)
+    await strike(ground(), false)
+    const kept = drops().map((d) => ({ ...d }))
+    expect(kept.length).toBeGreaterThan(0)
+    expect(kept.some((d) => d.salvaged)).toBe(true)
+    await T().exit()
+    setTerrainSession(null)
+    useTerrain.setState({ active: false, loading: false })
+    useQuarry.setState({ drops: [], owner: '', version: 0 })
+    await T().enter()
+    await vi.waitFor(() => expect(drops()).toHaveLength(kept.length), { timeout: 3000 })
+    const by = (a: { key: string }, b: { key: string }): number => (a.key < b.key ? -1 : 1)
+    expect([...drops()].sort(by)).toEqual(kept.sort(by))
+  })
+})
+
+describe('a smash of a construction', () => {
+  it('that compiles returns nothing, whatever Salvage is on', async () => {
+    fitted(3)
+    const cells = build(COMPILER_RECIPE)
+    await strike(cells[0], false)
+    expect(useBlueprints.getState().toys).toHaveLength(1)
+    expect(drops()).toEqual([])
+  }, 15_000)
+
+  it('that compiles nothing returns its share, after the answer, and placed blocks count toward nothing', async () => {
+    fitted(3)
+    const cells = build(arrangementFrom([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]].map((at) => ({ at: at as [number, number, number], id: GRIDSTONE })))!)
+    const done = strike(cells[0], false)
+    expect(drops()).toEqual([])
+    await done
+    expect(useBlueprints.getState().toys).toEqual([])
+    expect(drops()).toHaveLength(3)
+    expect(drops().every((d) => d.salvaged === undefined)).toBe(true)
+    useQuarry.getState().collectDrops(drops())
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
+  }, 15_000)
+})
+
+describe('making one and putting it on', () => {
+  it('any smash of the right build makes it, its prize taken once is one in the bag, and it fits the Compiler', async () => {
+    T().gainCompiler()
+    await strike(build(SALVAGE_1_RECIPE)[0], false)
+    const toy = useBlueprints.getState().toys[0]
+    expect(toy?.prize).toEqual({ type: 'tool', tool: 'salvage', tier: 1 })
+    expect(takeToy(toy.rowKey)).toBe(true)
+    expect(salvageState(T().inventory.salvage).unused[1]).toBe(1)
+    // The same prize again (another tab's copy of it): still one.
+    T().gainSalvage(1, toy.rowKey)
+    expect(salvageState(T().inventory.salvage).unused[1]).toBe(1)
+    expect(T().fitSalvage('pod')).toBeNull()
+    expect(T().fitSalvage('compiler')).toBe(1)
+    expect(T().fitSalvage('compiler')).toBeNull()
+    expect(Object.keys(inventoryRecordFor(A).tools).sort()).toEqual(['compiler', madeName(1, toy.rowKey), fitName(1, 'compiler')].sort())
+  }, 15_000)
+
+  it('Salvage II compiles into II, not I: each tier is a whole build', async () => {
+    T().gainCompiler()
+    await strike(build(SALVAGE_2_RECIPE)[0], false)
+    expect(useBlueprints.getState().toys.map((t) => t.prize)).toEqual([{ type: 'tool', tool: 'salvage', tier: 2 }])
+  }, 15_000)
+})
+
+describe('the preview\'s ?salvage=', () => {
+  it('puts the tier on for the visit, makes nothing, and what it brings back counts toward nothing; production ignores it', async () => {
+    vi.stubGlobal('location', { search: '?salvage=2', hostname: 'x' })
+    T().gainCompiler()
+    expect(salvageTierNow('compiler')).toBe(0)
+    host.preview = true
+    expect(salvageTierNow('compiler')).toBe(2)
+    await strike(ground(), false)
+    expect(drops().length).toBeGreaterThan(0)
+    useQuarry.getState().collectDrops(drops())
+    expect(T().inventory.salvage).toBeUndefined()
+    expect(salvageProgress(inventoryRecordFor(A))).toEqual({ cells: 0, rooms: 0 })
+  })
+})

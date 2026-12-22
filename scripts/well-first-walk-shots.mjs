@@ -73,6 +73,13 @@ try {
     const { wellField } = await import('/src/store/wellHold.ts'); window.__said = []
     const say = (what) => window.__said.push(`${Math.round(performance.now())} ${what} walking ${cs.getState().walking} gravity ${w.getState().gravity} wells ${wellField.n} clock ${Math.round(wellField.io[0])} ${(new Error().stack ?? '').split('\n').slice(3, 9).map((l) => l.trim().replace(/^at /, '').replace(/\(.*\/src\//, '(').replace(/\?[^:]*/, '')).join(' < ')}`)
     say('start'); cs.subscribe((s, p) => { if (s.walking !== p.walking) say('walk') }); w.subscribe((s, p) => { if (s.gravity !== p.gravity) say('gravity') })
+    const { wellHold, wellWalker } = await import('/src/store/wellHold.ts'); let was = ''
+    // Each change of the hold, and where the walker, the well and its strength stand then.
+    setInterval(() => {
+      const c = cs.getState(); const f = wellField; const from = (window.__from ??= { ...c.cursor })
+      const line = `held ${wellHold.active} core ${wellWalker.onCore} known ${wellHold.known?.(c.cursor)} head ${c.atHead()} zoom ${c.scaleExp} at ${c.cursor.x - from.x},${c.cursor.y - from.y},${c.cursor.z - from.z} ramp ${f.n ? `${f.from[0].toFixed(2)}>${f.to[0]}` : '-'}`
+      if (line !== was) { was = line; window.__said.push(`${Math.round(performance.now())} ${line} p ${[...wellWalker.p].map((v) => v.toFixed(2))} well ${f.n ? [f.cx[0], f.cy[0], f.cz[0], f.R[0], f.near[0], f.plane[0], c.plane, f.factor(0, performance.now()).toFixed(2)] : ''}`) }
+    }, 30)
     let n = wellField.n; setInterval(() => { if (wellField.n !== n) { n = wellField.n; say('wells') } }, 20)
   })
   await page.waitForTimeout(14000)

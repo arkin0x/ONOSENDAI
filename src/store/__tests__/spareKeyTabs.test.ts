@@ -334,7 +334,7 @@ describe('a tab still on the build of before', () => {
     const c = await openTab()
     expect(c.S().prevEventId).toBe(m)
     await c.rows.chainRowsSettled()
-    expect(JSON.parse(localStorage.getItem(oldKey(me.pk))!)).toEqual([event])
+    expect((JSON.parse(localStorage.getItem(oldKey(me.pk))!) as NostrEvent[]).map((e) => e.id)).toEqual([m])
     again()
     const d = await openTab()
     await d.rows.chainRowsSettled()

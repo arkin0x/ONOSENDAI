@@ -70,12 +70,21 @@ describe('the records', () => {
     expect(names(a.readSpare(pk)).sort()).toEqual(['a2', 'b1'])
   })
 
-  it('a record of several goes when all of them are safe, not before', async () => {
+  it('each move goes by itself, whichever were written together', async () => {
     const a = await tab()
     a.keepSpare(pk, [move('a1', '5'), move('a2', 'a1')], every)
-    a.clearWritten(pk, only('a2'))
-    expect(names(a.readSpare(pk))).toEqual(['a1', 'a2'])
-    a.clearWritten(pk, only('a1', 'a2'))
+    a.clearWritten(pk, only('a1'))
+    expect(names(a.readSpare(pk))).toEqual(['a2'])
+  })
+
+  it('a whole chain is one record, and goes when all of it is safe, not before', async () => {
+    const a = await tab()
+    const chain = Array.from({ length: a.ONE_EACH + 1 }, (_, i) => move(`e${i.toString(16)}f`, i ? `e${(i - 1).toString(16)}f` : '5', i))
+    a.keepSpare(pk, chain, every)
+    expect(m.size).toBe(1)
+    a.clearWritten(pk, (x) => x !== chain[3].id)
+    expect(a.readSpare(pk)).toEqual(chain)
+    a.clearWritten(pk, every)
     expect(m.size).toBe(0)
   })
 
@@ -136,6 +145,26 @@ describe('no room in localStorage', () => {
     room.left = 0
     expect(a.keepSpare(pk, [move('a9', '5')], only('a9'))).toBe(true)
     expect(names(a.readSpare(pk)).sort()).toEqual(['a9', 'b1'])
+  })
+})
+
+describe('room that is not enough', () => {
+  it('leaves everything as it was', async () => {
+    const a = await tab()
+    a.keepSpare(pk, [move('a1', '5')], every)
+    room.left = 0
+    expect(a.keepSpare(pk, [move('a8', '5'), move('a9', 'a8')], only('a8', 'a9'))).toBe(false)
+    expect(names(a.readSpare(pk))).toEqual(['a1'])
+  })
+})
+
+describe('room for some of a write', () => {
+  it('keeps none of it, so what matters more can have the room', async () => {
+    const a = await tab()
+    room.left = 1
+    expect(a.keepSpare(pk, [move('a1', '5'), move('a2', 'a1')], every)).toBe(false)
+    expect(m.size).toBe(0)
+    expect(a.keepSpare(pk, [move('a2', 'a1')], every)).toBe(true)
   })
 })
 

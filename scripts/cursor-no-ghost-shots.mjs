@@ -40,8 +40,7 @@ try {
       window.__store.setState({ signEvent: () => new Promise(() => {}) })
       const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
       nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
-      ;(await import('/src/lib/calibration.ts')).useCalibration.setState({ hopHeight: 6, sidestepHeight: 4 })
-      const big = 1n << 80n, p = { x: big + (1n << 40n) + 10n, y: big + (1n << 41n) + 10n, z: big + (1n << 42n) + 10n }
+      const low = (n) => ((n >> 6n) << 6n) + 10n, p = { x: low(10436878108191043394657328n), y: low(6482171450978586118748672n), z: low(26980298092821694634498936n) }
       window.__store.setState({ position: { ...p }, cursor: { ...p }, anchor: { ...p }, plane: 1, headPlane: 1, anchorPlane: 1, exploreIndex: null, focus: null, spectate: null, scaleExp: 0 })
       ;(await import('/src/store/padMode.ts')).enterTerrainMode()
     })
@@ -52,7 +51,7 @@ try {
     await S(async () => {
       await import('/src/scene/Sprites.tsx')
       const sprite = { id: 'made-up', idBytes: Uint8Array.from({ length: 33 }, (_, i) => (i * 37 + 55) & 255), lights: 5, reachQ: 200, boidSeed: Uint8Array.from([1, 2, 3, 5]), side: 'blue', hardness: 7, hue: 128 }
-      const frame = { state: 'glide', block: 1, count: 0, sprites: [sprite], centre: new Float64Array(3), units: new Float64Array(3), rho: new Float32Array([0.35]), cls: new Uint8Array([4]) }
+      const frame = { state: 'glide', block: 1, count: 0, sprites: [sprite], centre: new Float64Array(3), units: new Float64Array(3), rho: new Float32Array([0.42]), cls: new Uint8Array([4]) }
       const A = ['x', 'y', 'z']
       window.__sprites.source = () => {
         const mesh = window.__scene.getObjectByName('sprite-lights'), cube = window.__scene.getObjectByName('cursor-cell')
@@ -66,7 +65,19 @@ try {
         return frame
       }
     })
-    const aim = (dx) => S((dx) => { const { position: p } = window.__store.getState(); window.__store.setState({ cursor: { ...p, x: p.x + BigInt(dx), y: p.y - 4n } }) }, dx)
+    // The app's own calibration may have run since: the low hop limit is set each time.
+    const aim = (dx) => S((dx) => { window.__calibration.setState({ hopHeight: 6, sidestepHeight: 4 }); const { position: p } = window.__store.getState(); window.__store.setState({ cursor: { ...p, x: p.x + BigInt(dx), y: p.y - 4n } }) }, dx)
+    // Close up and from an angle, as the owner's picture is; from further off where the ball is short of the cursor.
+    const look = (far) => S((far) => {
+      const st = window.__scene.__r3f.root.getState(), c = st.controls, cube = window.__scene.getObjectByName('cursor-cell')
+      if (!c) return 'no controls'
+      cube.updateWorldMatrix(true, false)
+      const n = Math.hypot(0.55, 0.5, 1)
+      c.target.setFromMatrixPosition(cube.matrixWorld)
+      st.camera.position.set(c.target.x + 0.55 / n * far, c.target.y + 0.5 / n * far, c.target.z + far / n)
+      c.update()
+      return 'ok'
+    }, far)
     const read = () => S(() => {
       const of = (n) => { const o = window.__scene.getObjectByName(n); if (!o) return null; o.updateWorldMatrix(true, false); return o.matrixWorld.elements.slice(12, 15).map((v) => Math.round(v * 100) / 100) }
       const s = window.__store.getState()
@@ -75,7 +86,10 @@ try {
     const dots = (on) => S(async (on) => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: on }) }, on)
     for (const [state, dx, dotsOn] of [['on-cursor', 7, true], ['on-cursor-dots-off', 7, false], ['lands-short', 58, true]]) {
       await dots(dotsOn); await aim(dx)
-      await page.waitForTimeout(4000)
+      await page.waitForTimeout(2500)
+      const looked = await look(state === 'lands-short' ? 14 : 5)
+      if (looked !== 'ok') console.log(looked)
+      await page.waitForTimeout(3000)
       const r = await read(), inside = !!r.ball && !!r.cube && r.ball.every((v, i) => Math.abs(v - r.cube[i]) < 0.92)
       const right = state === 'lands-short' ? !!r.ball && !inside : after ? !r.ball : inside
       say(r.view && !!r.cube && r.sprite > 0 && right, `${name} ${state}: ${JSON.stringify(r)}`)

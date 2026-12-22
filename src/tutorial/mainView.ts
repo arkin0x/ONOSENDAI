@@ -245,9 +245,10 @@ export function watchShortHolds(tell: (short: boolean) => void): () => void {
   return useHopHold.subscribe((s, prev) => {
     if (s.phase === prev.phase) return
     if (s.phase === 'holding' || s.phase === 'done') { tell(false); return }
-    // Let go: from the bar filling straight to nothing, in less time than it takes (a full bar goes on to 'done', a
-    // paid route to HOSAKA's card, both after it).
-    if (prev.phase === 'holding' && s.phase === null && Date.now() - prev.startedAt < HOP_HOLD_MS - 20) tell(true)
+    // Let go: from the bar filling straight to nothing. A free route's full bar goes on to 'done', so however long it was
+    // held (a slow page fills the bar late) no hop went. A paid route's full bar goes to HOSAKA's card the same way, so
+    // there it is the time that tells.
+    if (prev.phase === 'holding' && s.phase === null && (prev.route === 'free' || Date.now() - prev.startedAt < HOP_HOLD_MS - 20)) tell(true)
   })
 }
 

@@ -772,6 +772,10 @@ describe('HOP HERE kept ready on a hop step', () => {
       expect(tut().stepNote, via).toBe(null)
       liftHopHold(via)
     }
+    // A page too slow to fill the bar on time: held long enough by the clock, let go before it filled, and no hop went.
+    pressHopHold(Date.now() - 2500, 'pointer')
+    liftHopHold('pointer')
+    expect(tut().stepNote).toBe(KEEP_HOLDING)
     pressHopHold(Date.now(), 'key')
     useHopHold.setState({ phase: 'done' })
     expect(tut().stepNote).toBe(null)

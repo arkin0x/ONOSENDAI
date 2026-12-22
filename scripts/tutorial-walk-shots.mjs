@@ -178,6 +178,8 @@ async function walk(name) {
     await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
   }
   /** HOP HERE held until its bar is full: a finger on it, or Space. */
+  /** Held until the bar is full by the page's own clock, which runs late here. */
+  const full = () => until(() => run(page, `return (await m('/src/store/hopHold.ts')).useHopHold.getState().phase !== 'holding'`), 20_000)
   const hop = async (id, tapFirst = false) => {
     if (tapFirst) {
       if (finger) await tap('.viewhop', 350); else { await page.keyboard.down('Space'); await sleep(350); await page.keyboard.up('Space') }
@@ -186,8 +188,8 @@ async function walk(name) {
       check(t.step === id && /Keep holding/.test(t.note ?? ''), `${id}: a tap on HOP HERE is answered kindly ("${t.note}")`)
       await shot(`02-${id}-tapped`)
     }
-    if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await sleep(1400); await up() } }
-    else { await page.keyboard.down('Space'); await sleep(2600); await page.keyboard.up('Space') }
+    if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await full(); await up() } }
+    else { await page.keyboard.down('Space'); await sleep(600); await full(); await page.keyboard.up('Space') }
     return onward(id, 60_000)
   }
   /** Tap the chest until its card says `words`, then press that. */
@@ -293,7 +295,7 @@ async function walk(name) {
         await pace('facing the chest, no card')
         for (let i = 0; i < 6 && !(await button(/^TAKE ALL$/).isVisible().catch(() => false)); i++) {
           const at = { x: size.viewport.width / 2, y: size.viewport.height / 2 }
-          if (finger) await tapAt({ x: at.x, y: at.y - 12 * (i % 3) }); else { await page.mouse.down(); await sleep(60); await page.mouse.up() }
+          if (finger) await tapAt({ x: at.x, y: at.y - 12 * (i % 3) }); else { if (!await page.evaluate(() => !!document.pointerLockElement)) await page.mouse.move(at.x, at.y); await page.mouse.down(); await sleep(60); await page.mouse.up() }
           await sleep(1500)
         }
         await pace('the open chest from your own eyes')

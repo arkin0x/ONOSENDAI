@@ -1186,6 +1186,32 @@ describe('a real strike is kept (owner, 2026-12-17: "refreshing returns it to it
     expect(row.cells).toContain(r.world.locate(...h).cell)
     expect(row.cells).toContain(r.world.locate(...g).cell)
   })
+
+  it('what was struck before stays counted, though it could not be read when more is struck', async () => {
+    await openWithPod(10)
+    const s = terrainSession!
+    const g = groundAt(16, 16), h = groundAt(18, 18)
+    const key = s.world.slotAtCs(...g)!.key, first = s.world.locate(...g).cell, second = s.world.locate(...h).cell
+    T().strike([{ at: g, loose: false }])
+    await settle(100)
+    await reload()
+    let fails = true
+    const get = IDBObjectStore.prototype.get
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, k: IDBValidKey) {
+      if (fails && this.transaction.mode === 'readonly' && String(k).includes('|destroyed|')) throw new Error('a read that fails')
+      return get.call(this, k as never)
+    } as never)
+    try {
+      expect((await destroyedIn(key)).has(first)).toBe(false)
+      T().strike([{ at: h, loose: false }])
+      await settle(100)
+      fails = false
+      const r = terrainSession!
+      expect((await readDestroyedRow(r.db!, r.owner, key)).cells.sort((x, y) => x - y)).toEqual([first, second].sort((x, y) => x - y))
+      const now = await destroyedIn(key)
+      expect(now.has(first) && now.has(second)).toBe(true)
+    } finally { spy.mockRestore() }
+  })
 })
 
 

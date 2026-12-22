@@ -3,7 +3,7 @@
  *
  * The app's font is the device's own monospace (styles.css --mono): 0.6 em a letter on Android, iPhone and Mac, 0.55 on
  * Windows. For months the layout tests ran on a Linux font of 0.5 em, and passed over text that was cut on every real
- * phone (2026-12-21). vite.config.ts now gives them .github/suite/fonts.conf; this fails where that did not take, for
+ * phone (2026-12-21). src/test/realFonts.ts now gives them .github/suite/fonts.conf; this fails where that did not take, for
  * example on a machine without Liberation Mono.
  */
 

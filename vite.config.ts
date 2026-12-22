@@ -207,13 +207,10 @@ export default defineConfig(async () => ({
   },
   test: {
     // Tests never touch a live relay: a WebSocket opened in one fails it (src/test/noNetwork.ts).
-    setupFiles: ['src/test/noNetwork.ts', 'src/test/fluidWalkOff.ts'],
+    setupFiles: ['src/test/noNetwork.ts', 'src/test/fluidWalkOff.ts', 'src/test/realFonts.ts'],
     // HOSAKA, in tests, is one that cannot be reached (src/test/noNetwork.ts
     // answers it so, without a connection): every move is routed locally, as
     // the app does when HOSAKA is down, and nothing asks the real one.
-    //
-    // The browsers the layout tests start measure text as wide as a real phone does (.github/suite/fonts.conf); a bare Linux
-    // server's own monospace is a sixth narrower, and hid cut text. Only Linux reads FONTCONFIG_FILE.
-    env: { VITE_HOSAKA_URL: 'http://127.0.0.1:9', FONTCONFIG_FILE: fileURLToPath(new URL('./.github/suite/fonts.conf', import.meta.url)) },
+    env: { VITE_HOSAKA_URL: 'http://127.0.0.1:9' },
   },
 }))

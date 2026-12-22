@@ -32,7 +32,7 @@ import { useMemo } from 'react'
 import { Box3, Vector3, type Camera, type Object3D } from 'three'
 
 import { placeCentre, pointCentre, stepFor, type Position, type ViewAxes } from '../lib/space'
-import { drawnAvatars, targetScreens, viewAxis, viewLens, type CyberTarget } from '../lib/targets'
+import { chosenKind, drawnAvatars, targetScreens, viewAxis, viewLens, type CyberTarget } from '../lib/targets'
 import { viewAxisNdc } from '../lib/coverBand'
 import { labelAnchor, type LabelAnchor } from '../lib/avatarLabel'
 import { committedAnchor } from '../lib/renderFrame'
@@ -173,8 +173,10 @@ export function TargetProjector({ axes, targets }: Props): null {
       const drawn = drawnAvatars[t.id]
       const avatar: LabelAnchor | undefined = drawn ? drawnLabelAnchor(drawn, state.camera, box, corner) : undefined
 
+      const chosen = chosenKind(t)
       targetScreens[t.id] = {
         ...(avatar ? { avatar } : {}),
+        ...(chosen ? { chosen } : {}),
         x: sx,
         y: sy,
         onScreen: !behind && Math.abs(sx) <= 1 && Math.abs(sy) <= 1,

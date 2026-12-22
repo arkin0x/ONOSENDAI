@@ -1,0 +1,113 @@
+/**
+ * looks.ts - where each ship kind's LOOK is wired to its flight
+ * (lib/ships/flight.ts registerShipLook): its voice, its model, and whether
+ * it has a cockpit of its own (drawn in the scene: scene/ShipCockpitLayer.tsx).
+ *
+ * The look side reads the flight in its own shape
+ * (look/shipFlightState.ts); `lookState` is that shape, filled from
+ * shipFlight every frame while seated, by the voice's update, which the
+ * flight side calls first each frame (store/useShip.ts tickShip). The one
+ * difference in meaning: the flight's yawRate is positive to the right, the
+ * look's to the left.
+ *
+ * EVERY SHIP IS ITS OWN (owner, 2026-12-22: "unique engine noise ... unique
+ * hud/layout ... unique accents and interactive lights", for every ship).
+ * A kind brings, in SHIP_PARTS below: its voice (a definition on the one
+ * voice graph, sound/shipVoice.ts), its cockpit with its own display and
+ * lights, its hotbar picture and its toy. What they share is only what goes
+ * in: the flight, in look/shipFlightState.ts. Its look from outside is its
+ * entry in outside.ts, its speeds and what it runs on its entry in
+ * shipDef.ts. A new ship is one entry in each and a folder of its own.
+ */
+
+import { registerShipLook, shipFlight, type ShipFlight } from './flight'
+import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from './shipDef'
+import { buildSailfinCockpit } from './sailfin/sailfinCockpit'
+import { sailfinToyGeometry } from './sailfin/sailfinItem'
+import sailfinIcon from './sailfin/sailfin.png'
+import { SAILFIN_VOICE } from './sound/sailfinVoice'
+import type { Cockpit } from './look/cockpit'
+import { makeShipFlightState, type ShipFlightState } from './look/shipFlightState'
+import { buildSkiffCockpit } from './skiff/skiffCockpit'
+import { skiffToyGeometry } from './skiff/skiffItem'
+import skiffIcon from './skiff/skiff.png'
+import { FIRST_SHIP_VOICE } from './sound/firstShipVoice'
+import { makeShipSound, shipSound, type ShipSound as Voice } from './sound/shipSound'
+import type { ShipVoiceDef } from './sound/shipVoice'
+
+/** What a kind of ship brings of its own. */
+export interface ShipParts {
+  /** Its voice. */
+  voice: ShipVoiceDef
+  /** Its cockpit, with its display and its lights. */
+  cockpit: () => Cockpit
+  /** The hotbar's picture, and its toy as a model made in code. */
+  icon: string
+  geometry: () => { positions: Float32Array; colors: Float32Array; index: number[] }
+}
+
+/** Each kind's own parts, by its id (lib/ships/shipDef.ts). */
+export const SHIP_PARTS: Record<string, ShipParts> = {
+  [SKIFF.id]: { voice: FIRST_SHIP_VOICE, cockpit: buildSkiffCockpit, icon: skiffIcon, geometry: skiffToyGeometry },
+  [SAILFIN.id]: { voice: SAILFIN_VOICE, cockpit: buildSailfinCockpit, icon: sailfinIcon, geometry: sailfinToyGeometry },
+}
+
+const clamp01 = (n: number): number => (Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0)
+
+/** Fill a look's state from the flight. */
+export function toLookState(out: ShipFlightState, f: ShipFlight, steps: readonly number[]): ShipFlightState {
+  out.seated = f.seated
+  out.step = f.step
+  out.speed = f.speed
+  out.speedAsked = f.asked
+  out.topSpeed = f.top > 0 ? f.top : out.topSpeed
+  out.burn = f.burn
+  out.yawRate = -f.yawRate
+  out.pitchRate = f.pitchRate
+  out.strafe = f.strafe
+  out.lift = f.lift
+  out.steps = steps
+  // Braking: the speed is over what is asked, as a share of the top speed, full at a quarter of it over.
+  out.brake = out.topSpeed > 0 ? clamp01(((Math.abs(f.speed) - Math.abs(f.asked)) / out.topSpeed) * 4) : 0
+  // The lean from outside: into a slide, and into a turn to that side.
+  out.lean = Math.min(1, Math.max(-1, (Number.isFinite(f.strafe) ? f.strafe : 0) * 0.6 + (Number.isFinite(f.yawRate) ? f.yawRate : 0) * 0.35))
+  // What it runs on (store/shipFuel.ts writes these on the flight for a ship that can run out; a ship that never does has none).
+  out.fuel = clamp01(f.fuel)
+  out.fuelLow = f.fuelLow === true
+  out.fuelEmpty = f.fuelEmpty === true
+  out.parked = f.parked === true
+  return out
+}
+
+const states = new Map<string, ShipFlightState>()
+/** The flight as the ship kind `id`'s cockpit and voice read it: one object a kind, filled every frame while seated. */
+export function shipLookState(id: string): ShipFlightState | null {
+  return states.get(id) ?? null
+}
+
+function wire(kind: ShipKind, parts: ShipParts, sound: Voice): void {
+  const state = makeShipFlightState(kind.burn)
+  states.set(kind.id, state)
+  registerShipLook(kind.id, {
+    cockpit: true,
+    buildCockpit: parts.cockpit,
+    state,
+    icon: parts.icon,
+    geometry: parts.geometry,
+    sound: {
+      enter: () => sound.enter(toLookState(state, shipFlight, kind.steps)),
+      update: (f) => sound.update(toLookState(state, f, kind.steps)),
+      exit: () => { state.seated = false; state.speed = 0; state.burn = 0; sound.exit() },
+      dispose: () => sound.dispose(),
+    },
+  })
+}
+
+// The Skiff's sound is the one the first ship always had (sound/shipSound.ts shipSound); every other kind's is its own.
+for (const kind of SHIP_KINDS) {
+  const parts = SHIP_PARTS[kind.id]
+  if (parts) wire(kind, parts, kind.id === SKIFF.id ? shipSound : makeShipSound(parts.voice))
+}
+
+/** The Skiff's flight as its cockpit and its voice read it. */
+export const skiffLookState: ShipFlightState = shipLookState(SKIFF.id)!

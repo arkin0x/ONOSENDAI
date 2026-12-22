@@ -21,7 +21,6 @@ const ALLOWED: ReadonlyArray<{ file: string; text: string; times: number; why: s
   { file: 'src/hud/CloudPanel.tsx', text: DASH, times: 2, why: 'stands for no value: the cloud caps and the balance' },
   { file: 'src/hud/ProofPanel.tsx', text: DASH, times: 3, why: 'stands for no value: the mode, the work and the region' },
   { file: 'src/lib/nftLink.ts', text: '(^|[\\s\\u200b(\\[{<"\'\\u201c\\u2018*>|,;:\\u0060\\u2013\\u2014])', times: 1, why: 'a pattern that reads what a player wrote; never shown' },
-  { file: 'index.html', text: `ONOSENDAI V2 ${DASH} Cyberspace Explorer`, times: 1, why: 'the browser tab, as it stood when this check was written' },
 ]
 
 /** The texts with an em dash in a source file: its strings, templates and JSX text, as they come out, never its comments. */

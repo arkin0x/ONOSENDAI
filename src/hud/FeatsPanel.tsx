@@ -1,7 +1,7 @@
 /**
- * FeatsPanel.tsx - FEATS, under the ladder's rows in the Bag's BADGES (hud/BadgesPanel.tsx): the badges outside the
- * milestone ladder (lib/feats/feats.ts), in their own group with a violet frame where the ladder's have gold (owner,
- * 2026-12-21).
+ * FeatsPanel.tsx - FEATS, the other list in the Bag's BADGES (hud/BadgesPanel.tsx, whose two headings are the switch):
+ * the badges outside the milestone ladder (lib/feats/feats.ts), with a violet frame where the ladder's have gold
+ * (owner, 2026-12-21).
  *
  * | Row | It shows |
  * |---|---|
@@ -9,12 +9,13 @@
  * | none yet | the badge at half light in greyscale, as the ladder dims a later rung, its name and what counts dimmed, the number now and the first tier's |
  *
  * A feat with tiers shows them as points along the badge's foot, lit as they are earned. The list is whole, as the
- * ladder's is: BADGES scrolls. Device-local: nothing here is published, and there is no CLAIM (store/useFeats.ts).
+ * ladder's is, and scrolls. Device-local: nothing here is published, and there is no CLAIM (store/useFeats.ts).
  */
 
-import { NO_FEATS, earnedAt, earnedTier, featsEarned, tierOf, type Feat, type FeatFacts, type FeatProgress } from '../lib/feats/feats'
+import { useEffect, useRef } from 'react'
+import { NO_FEATS, earnedAt, earnedTier, featsUnseen, tierOf, type Feat, type FeatFacts, type FeatProgress } from '../lib/feats/feats'
 import { FEAT_LIT, FEAT_UNLIT, featArtUrl, tierPoint } from '../lib/feats/featArt'
-import { featTable, useFeats } from '../store/useFeats'
+import { featTable, markFeatsSeen, useFeats } from '../store/useFeats'
 import { useCyberspace } from '../store/useCyberspace'
 
 /** A day, short ("Dec 19, 2026"), as the ladder's rows write it. */
@@ -66,7 +67,10 @@ function Row({ feat, progress, facts }: { feat: Feat; progress: FeatProgress; fa
   )
 }
 
-/** FEATS: its heading and count, and the rows. */
+/** How long FEATS is on screen before what was new is no longer new, ms (as BADGES: hud/BadgesPanel.tsx SEEN_AFTER_MS). */
+const SEEN_AFTER_MS = 2000
+
+/** FEATS' rows, and the moment on screen that makes what was new seen. */
 export function FeatsList(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useFeats((s) => s.owner)
@@ -76,17 +80,26 @@ export function FeatsList(): JSX.Element {
   const feats = featTable()
   const p = mine ? progress : NO_FEATS
   const f = mine ? facts : { n: NO_FEATS.n, begun: false, stats: {}, streak: 0, rareKinds: 0 }
-  const count = featsEarned(feats, p)
+  const unseen = mine && featsUnseen(progress)
+
+  // On screen for a moment: what was earned is no longer new (the dot on the FEATS heading and the Award button goes).
+  const body = useRef<HTMLOListElement>(null)
+  useEffect(() => {
+    const el = body.current
+    if (!unseen || !el || typeof IntersectionObserver === 'undefined') return
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const seen = new IntersectionObserver((entries) => {
+      const visible = entries.some((e) => e.isIntersecting)
+      if (visible && !timer) timer = setTimeout(() => markFeatsSeen(), SEEN_AFTER_MS)
+      if (!visible && timer) { clearTimeout(timer); timer = null }
+    })
+    seen.observe(el)
+    return () => { seen.disconnect(); if (timer) clearTimeout(timer) }
+  }, [unseen])
+
   return (
-    <>
-      <h3 className="bagsection feats__head">
-        <span className="bagsection__word">FEATS</span>
-        <span className="bagsection__rule" aria-hidden="true" />
-        <span className="codex__count" aria-label={`${count} of ${feats.length} earned`}>{count} / {feats.length}</span>
-      </h3>
-      <ol className="badges feats">
-        {feats.map((x) => <Row key={x.id} feat={x} progress={p} facts={f} />)}
-      </ol>
-    </>
+    <ol className="badges feats" ref={body}>
+      {feats.map((x) => <Row key={x.id} feat={x} progress={p} facts={f} />)}
+    </ol>
   )
 }

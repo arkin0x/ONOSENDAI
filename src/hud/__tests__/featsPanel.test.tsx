@@ -1,12 +1,13 @@
 /**
- * featsPanel.test.tsx - FEATS in the Bag's BADGES (hud/FeatsPanel.tsx): its own heading and count under the ladder's
- * rows, a row a feat with its tier points, what counts and the number now; nothing earned shown dimmed; no CLAIM.
+ * featsPanel.test.tsx - FEATS in the Bag's BADGES (hud/FeatsPanel.tsx): the other list behind the two headings'
+ * switch, a row a feat with its tier points, what counts and the number now; nothing earned shown dimmed; no CLAIM.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { mount, textOf, type Host, type Mounted } from '../../test/elementRoot'
+import { mount, settled, textOf, type Host, type Mounted } from '../../test/elementRoot'
 import { BagBadges, useBadgesUnseen } from '../BadgesPanel'
 import { FeatsList, featCount } from '../FeatsPanel'
+import { keepBadgesScroll, showBadgesView, useBadgesView } from '../badgesView'
 import { FEATS, NO_FEATS, NO_NUMBERS, type FeatFacts, type FeatProgress } from '../../lib/feats/feats'
 import { FEAT_LIT, featArtUrl } from '../../lib/feats/featArt'
 import { useFeats } from '../../store/useFeats'
@@ -37,6 +38,7 @@ afterEach(async () => {
   open = null
   useFeats.setState({ owner: '', progress: NO_FEATS, facts: NO_FACTS })
   useLadder.setState({ owner: '', progress: NO_PROGRESS, decode: null })
+  useBadgesView.setState({ view: 'badges', scroll: { badges: 0, feats: 0 } })
 })
 
 describe('FEATS in the Bag', () => {
@@ -50,8 +52,6 @@ describe('FEATS in the Bag', () => {
     expect(withClass(m, 'feats__row--none')).toHaveLength(12)
     expect(withClass(m, 'feats__row--earned')).toHaveLength(0)
     for (const f of FEATS) { expect(m.says(f.title)).toBe(true); expect(m.says(f.goal)).toBe(true) }
-    expect(m.says('FEATS')).toBe(true)
-    expect(m.says('0 / 12')).toBe(true)
     expect(textOf(row(m, 'salvo'))).toContain('0 / 100')
     expect(withClass(m, 'badges__date')).toHaveLength(0)
   })
@@ -59,7 +59,6 @@ describe('FEATS in the Bag', () => {
     const p: FeatProgress = { ...NO_FEATS, earned: { 'salvo:1': 1_797_000_000, 'salvo:2': 1_797_090_000, 'full-band:1': 1_797_000_000 } }
     at(p, { stats: { missiles: 1240 }, rareKinds: 7 })
     const m = await show(<FeatsList />)
-    expect(m.says('2 / 12')).toBe(true)
     const salvo = row(m, 'salvo')
     expect(salvo.props['data-tier']).toBe(2)
     expect(String(salvo.props.className)).toContain('feats__row--earned')
@@ -85,18 +84,49 @@ describe('FEATS in the Bag', () => {
     expect(withClass(m, 'feats__row--earned')).toHaveLength(0)
     expect(textOf(row(m, 'salvo'))).toContain('0 / 100')
   })
-  it('in BADGES under the ladder\'s rows, with no CLAIM anywhere and each count its own', async () => {
+  it('the two headings are the switch: both counts on one line, one list at a time, and no CLAIM anywhere', async () => {
     useLadder.setState({ owner: PK, progress: { ...NO_PROGRESS, earned: { 'first-survey': 10 }, seen: 10 }, decode: null })
     at({ ...NO_FEATS, earned: { 'salvo:1': 5 }, seen: 10 }, { stats: { missiles: 100 } })
     const m = await show(<BagBadges />)
-    expect(m.says(`1 / ${LADDER_RUNGS.length}`)).toBe(true)
-    expect(m.says('1 / 12')).toBe(true)
+    const tabs = (): Host[] => withClass(m, 'bagbadges__tab')
+    expect(tabs().map((t) => textOf(t).replace(/\s+/g, ''))).toEqual([`BADGES1/${LADDER_RUNGS.length}`, 'FEATS1/12'])
+    expect(tabs().map((t) => t.props['aria-selected'])).toEqual([true, false])
+    // BADGES first: the ladder's rows, no feat.
+    expect(withClass(m, 'feats__row')).toHaveLength(0)
+    expect(withClass(m, 'badges__goal')).toHaveLength(LADDER_RUNGS.length)
+    ;(tabs()[1].props.onClick as () => void)()
+    await settled()
+    expect(tabs().map((t) => t.props['aria-selected'])).toEqual([false, true])
+    expect(withClass(m, 'feats__row')).toHaveLength(12)
+    expect(withClass(m, 'badges__goal')).toHaveLength(0)
+    // Both counts stay where they were.
+    expect(tabs().map((t) => textOf(t).replace(/\s+/g, ''))).toEqual([`BADGES1/${LADDER_RUNGS.length}`, 'FEATS1/12'])
     const all = m.all()
-    const lastRung = Math.max(...all.map((h, i) => (String(h.props.className ?? '').includes('badges__row--') ? i : -1)))
-    const head = all.findIndex((h) => String(h.props.className ?? '').includes('feats__head'))
-    expect(head).toBeGreaterThan(lastRung)
     expect(all.map(textOf).join(' ')).not.toMatch(/claim/i)
     expect(all.filter((h) => h.type === 'button').map(textOf).join(' ')).not.toMatch(/claim|award|send|publish/i)
+    ;(tabs()[0].props.onClick as () => void)()
+    await settled()
+    expect(withClass(m, 'feats__row')).toHaveLength(0)
+  })
+  it('each list keeps where it was scrolled to', () => {
+    useBadgesView.setState({ view: 'badges', scroll: { badges: 0, feats: 0 } })
+    showBadgesView('feats', 310)
+    expect(useBadgesView.getState()).toEqual({ view: 'feats', scroll: { badges: 310, feats: 0 } })
+    showBadgesView('badges', 120)
+    expect(useBadgesView.getState()).toEqual({ view: 'badges', scroll: { badges: 310, feats: 120 } })
+    keepBadgesScroll(40)
+    expect(useBadgesView.getState().scroll).toEqual({ badges: 40, feats: 120 })
+  })
+  it('a feat not yet seen puts the dot on the FEATS heading, and only there', async () => {
+    at({ ...NO_FEATS, earned: { 'salvo:1': 30 }, seen: 20 }, { stats: { missiles: 100 } })
+    const m = await show(<BagBadges />)
+    const tabs = withClass(m, 'bagbadges__tab')
+    expect(inside(tabs[0], 'bagbadges__dot')).toHaveLength(0)
+    expect(inside(tabs[1], 'bagbadges__dot')).toHaveLength(1)
+    await open?.unmount()
+    at({ ...NO_FEATS, earned: { 'salvo:1': 30 }, seen: 30 }, { stats: { missiles: 100 } })
+    const seen = await show(<BagBadges />)
+    expect(withClass(seen, 'bagbadges__dot')).toHaveLength(0)
   })
   it('the dot: a feat\'s tier earned since BADGES was last seen', async () => {
     let seen: boolean | null = null

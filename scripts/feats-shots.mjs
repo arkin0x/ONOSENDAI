@@ -1,6 +1,6 @@
 /**
  * feats-shots.mjs: FEATS, the badges outside the ladder, in the Bag's BADGES (hud/FeatsPanel.tsx), at a phone
- * (390x844) and a desktop (1440x900), in three states: nothing earned, a few, and all. Each state is a new identity
+ * narrow phone (320x568), a phone (390x844) and a desktop (1440x900), in three states: nothing earned, a few, and all. Each state is a new identity
  * whose own records are written on the device before BADGES is opened (MINING's totals and FEATS' record), so the
  * rows, the tier points, the numbers and the count are the app's own. Also checks what the rows say: no CLAIM, the
  * count in the heading, the tiers lit, and that not one event was sent.
@@ -19,6 +19,7 @@ const URL = process.argv[2] ?? 'http://localhost:5391/'
 const OUT = process.argv[3] ?? '/tmp/feats-shots'
 mkdirSync(OUT, { recursive: true })
 const SIZES = [
+  { name: '320x568', w: 320, h: 568, touch: true },
   { name: '390x844', w: 390, h: 844, touch: true },
   { name: '1440x900', w: 1440, h: 900, touch: false },
 ]
@@ -89,27 +90,60 @@ for (const size of SIZES) {
     const dot = await page.evaluate(() => !!document.querySelector('.terrain-sheet [data-tab="badges"] .terrain-sheet__icondot'))
     if (!(await page.$('.bagbadges'))) { await page.click('.terrain-sheet [data-tab="badges"]'); await page.waitForTimeout(1200) }
     console.log(`${tag}: the Award button's dot before BADGES was seen: ${dot}`)
-    await shot('1-badges-top')
-    // FEATS' heading at the top of the list, then the list's end.
-    const head = await page.evaluate(() => {
-      const h = document.querySelector('.feats__head'); const sc = document.querySelector('.bagbadges__scroll')
-      if (!h || !sc) return null
-      sc.scrollTop += h.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4
-      return true
+    // The switch: both headings on one line, in the heading's height, BADGES shown first.
+    const sw = await page.evaluate(() => {
+      const head = document.querySelector('.bagbadges__switch'); const tabs = [...document.querySelectorAll('.bagbadges__tab')]
+      if (!head || tabs.length !== 2) return null
+      const r = tabs.map((t) => t.getBoundingClientRect()); const h = head.getBoundingClientRect()
+      return {
+        height: Math.round(h.height), top: Math.round(h.top), sameLine: Math.abs(r[0].top - r[1].top) < 1, inside: r[0].left >= h.left - 1 && r[1].right <= h.right + 1 && r[0].right <= r[1].left,
+        cut: tabs.some((t) => t.scrollWidth > t.clientWidth + 1), words: tabs.map((t) => t.textContent), on: tabs.map((t) => t.getAttribute('aria-selected')),
+        dot: tabs.map((t) => !!t.querySelector('.bagbadges__dot')), listTop: Math.round(document.querySelector('.bagbadges__scroll').getBoundingClientRect().top),
+      }
     })
-    if (!head) { problems.push(`${tag}: no FEATS heading`); await ctx.close(); continue }
+    console.log(`${tag}: switch ${JSON.stringify(sw)}`)
+    if (!sw) { problems.push(`${tag}: no switch`); await ctx.close(); continue }
+    if (sw.height !== 22 || !sw.sameLine || !sw.inside || sw.cut) problems.push(`${tag}: the switch does not sit on one line of 22 px: ${JSON.stringify(sw)}`)
+    if (sw.on.join() !== 'true,false') problems.push(`${tag}: BADGES is not the list shown first`)
+    if (sw.dot[0] || sw.dot[1] !== (state.earned > 0)) problems.push(`${tag}: the FEATS heading's dot is ${sw.dot[1]} with ${state.earned} earned`)
+    if (sw.dot[1] !== dot && state.earned > 0) problems.push(`${tag}: the Award button's dot and the FEATS heading's differ`)
+    await shot('1-badges')
+    // Each list keeps its place: the ladder scrolled, FEATS shown, scrolled, and back.
+    await page.evaluate(() => { document.querySelector('.bagbadges__scroll').scrollTop = 140 })
+    await page.click('.bagbadges__tab--feats')
     await page.waitForTimeout(700)
+    const after = await page.evaluate(() => {
+      const head = document.querySelector('.bagbadges__switch').getBoundingClientRect(); const sc = document.querySelector('.bagbadges__scroll')
+      return { top: Math.round(head.top), height: Math.round(head.height), listTop: Math.round(sc.getBoundingClientRect().top), at: sc.scrollTop, feats: document.querySelectorAll('li.feats__row').length, rungs: document.querySelectorAll('.badges__goal').length }
+    })
+    if (after.top !== sw.top || after.height !== sw.height || after.listTop !== sw.listTop) problems.push(`${tag}: the heading or the list moved with the switch: ${JSON.stringify({ sw, after })}`)
+    if (after.at !== 0 || after.feats !== 12 || after.rungs !== 0) problems.push(`${tag}: FEATS did not open at its own top, alone: ${JSON.stringify(after)}`)
     await shot('2-feats')
     await page.evaluate(() => { const sc = document.querySelector('.bagbadges__scroll'); sc.scrollTop = sc.scrollHeight })
-    await page.waitForTimeout(700)
+    await page.waitForTimeout(500)
     await shot('3-feats-end')
+    const featsAt = await page.evaluate(() => document.querySelector('.bagbadges__scroll').scrollTop)
+    await page.click('.bagbadges__tab--badges')
+    await page.waitForTimeout(500)
+    const backAt = await page.evaluate(() => document.querySelector('.bagbadges__scroll').scrollTop)
+    await page.click('.bagbadges__tab--feats')
+    await page.waitForTimeout(500)
+    const againAt = await page.evaluate(() => document.querySelector('.bagbadges__scroll').scrollTop)
+    console.log(`${tag}: scroll kept: ladder ${backAt} (left at 140), feats ${againAt} (left at ${featsAt})`)
+    if (Math.abs(backAt - 140) > 1 || Math.abs(againAt - featsAt) > 1) problems.push(`${tag}: a list lost its place: ladder ${backAt}, feats ${againAt} of ${featsAt}`)
+    // Seen for a moment: the dot goes from the heading and from the Award button.
+    await page.waitForTimeout(2600)
+    const dotsAfter = await page.evaluate(() => ({ head: !!document.querySelector('.bagbadges__dot'), award: !!document.querySelector('.terrain-sheet [data-tab="badges"] .terrain-sheet__icondot') }))
+    console.log(`${tag}: dots after FEATS was seen ${JSON.stringify(dotsAfter)}`)
+    // The Award button's may stay for a ladder rung not yet seen; the heading's is FEATS' alone.
+    if (dotsAfter.head) problems.push(`${tag}: the FEATS heading's dot stayed after FEATS was seen`)
 
     const said = await page.evaluate(() => {
       const rows = [...document.querySelectorAll('li.feats__row')]
       const heights = [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))]
       const sc = document.querySelector('.bagbadges__scroll')
       return {
-        count: document.querySelector('.feats__head .codex__count')?.textContent,
+        count: document.querySelector('.bagbadges__tab--feats .codex__count')?.textContent,
         tiers: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), Number(r.getAttribute('data-tier'))])),
         lit: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), [...r.querySelectorAll('.feats__points polygon')].filter((p) => p.getAttribute('fill') === '#ead9ff').length])),
         counts: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__count')?.textContent])),

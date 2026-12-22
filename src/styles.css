@@ -23543,8 +23543,38 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 /* FEATS (hud/FeatsPanel.tsx): the badges outside the ladder, in their own group under its rows: the app's violet
    (--sidestep) where the ladder has gold. A feat with no tier yet is dimmed as a later rung is. The tier points are
    drawn over the picture, on its own 64-unit grid. The number is one mono line, so a row never changes height. */
-.feats__head { margin-top: 16px; }
-.feats__head .bagsection__rule { background: linear-gradient(90deg, rgba(192, 125, 255, 0.6), rgba(192, 125, 255, 0.08)); }
+/* The switch (hud/BadgesPanel.tsx BagBadges): BADGES and FEATS side by side on the heading's one line, in its height,
+   each a word and its count over a line: gold or violet and bright for the list shown, quiet for the other. The tap
+   reaches past the line's 22 px above and below it, without moving anything. */
+.bagbadges__switch { gap: 12px; color: #fff; }
+.bagbadges__tab {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  padding: 0 1px;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid rgba(200, 245, 255, 0.16);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.bagbadges__tab::after { content: ''; position: absolute; inset: -9px -4px; }
+.bagbadges__tab .bagbadges__word, .bagbadges__tab .codex__count { color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.bagbadges__tab.is-on .bagbadges__word, .bagbadges__tab.is-on .codex__count { color: #fff; }
+.bagbadges__tab--badges.is-on { border-bottom-color: #ffd84d; }
+.bagbadges__tab--feats.is-on { border-bottom-color: #c07dff; }
+.bagbadges__tab:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.bagbadges__word { position: relative; }
+.notif__dot.bagbadges__dot { top: -3px; right: -9px; width: 6px; height: 6px; }
 .feats__row { --border-c: rgba(192, 125, 255, 0.18); }
 .feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
 .feats__medal { position: relative; }

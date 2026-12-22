@@ -140,6 +140,8 @@ interface PendingChange {
   change: Change
   state?: 'flight' | 'lost'
   edit?: CellEdit
+  /** It paid a block owed (putBagRight), and is not placed. */
+  paid?: boolean
   /** What the change did to the bag, `[block, n]`: undone when it is refused. */
   bag?: readonly [number, number] | null
 }
@@ -155,6 +157,8 @@ export interface TerrainSession {
   stamps?: Map<string, string>
   /** Blocks a refused change still owes, when they were gone from the bag already: the next one placed pays (putBagRight). */
   debt?: Map<number, number>
+  /** When storage is asked again after a write failed (performance.now()). */
+  storeAgainAt?: number
   /** Layers folded so far, by chunk. */
   layers: Map<string, Layer>
   /** Every chunk this identity has surveyed, by key (the coordinate): the lookup that finds them wherever you are. */
@@ -1392,7 +1396,9 @@ async function foldKey(s: TerrainSession, key: string, always = false): Promise<
     return undefined
   }
   const lost = (s.pending.get(key) ?? []).filter((p) => p.state === 'lost')
-  if (lost.length) await store(s, new Map([[key, lost]]))
+  if (lost.length) await store(s, new Map([[key, lost]]), always)
+  // Storage still takes nothing: they wait in memory.
+  if (s.pending.get(key)?.some((p) => p.state === 'lost')) return undefined
   return foldWith(s, slot, {})
 }
 
@@ -1463,30 +1469,52 @@ export function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>):
   else noteInventory(s.owner, from, inv)
 }
 
-/** Changes into storage, checked there against what other tabs of this device wrote meanwhile. Resolves to those refused, already drawn back and the bag put right. */
-async function store(s: TerrainSession, by: ReadonlyMap<string, PendingChange[]>, whole = false): Promise<ReadonlySet<PendingChange>> {
+/** After a write failed, how long until the next change tries again (ms): meanwhile changes are kept in memory at once. */
+const STORE_AGAIN_MS = 3000
+
+/**
+ * Changes into storage, checked there against what other tabs of this device wrote meanwhile. Resolves to those
+ * refused, already drawn back and the bag put right. What an earlier write failed to store goes in with them, first:
+ * the check is only against what other tabs did, never against what is missing of this one's.
+ */
+async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange[]>, force = false): Promise<ReadonlySet<PendingChange>> {
   const refused = new Set<PendingChange>()
+  const by = new Map([...fresh].map(([chunk, l]) => {
+    const now = new Set(l)
+    return [chunk, [...(s.pending.get(chunk) ?? []).filter((p) => p.state === 'lost' && !now.has(p)), ...l]]
+  }))
+  const lost = (): ReadonlySet<PendingChange> => { for (const l of by.values()) for (const p of l) p.state = 'lost'; return refused }
+  if (!force && performance.now() < (s.storeAgainAt ?? 0)) return lost()
   const list: ChunkEdits[] = [...by].map(([chunk, l]) => {
     const slot = s.world.slotByKey(chunk)
     return { chunk, ground: slot?.own ? slot.generated ?? null : null, revision: slot?.revision ?? 2, edits: l.map((p) => p.edit!) }
   })
   for (const l of by.values()) for (const p of l) p.state = 'flight'
   let got: EditsKept
-  try { got = await writeEdits(s.db!, s.owner, list, Date.now(), whole) } catch {
-    // Kept in memory for this session, and tried again with the fold.
-    for (const l of by.values()) for (const p of l) p.state = 'lost'
-    return refused
+  try { got = await writeEdits(s.db!, s.owner, list, Date.now()) } catch {
+    // Kept in memory for this session, and tried again with a later change or the fold.
+    s.storeAgainAt = performance.now() + STORE_AGAIN_MS
+    return lost()
+  }
+  s.storeAgainAt = 0
+  // Refused while an earlier change of this tab's, on its way then, failed: that one is what was missing. Both again.
+  const retry = new Map<string, PendingChange[]>()
+  const missing = [...by.keys()].filter((chunk) => got.refused.get(chunk)!.size && s.pending.get(chunk)?.some((p) => p.state === 'lost'))
+  if (missing.length) for (const [chunk, l] of by) {
+    const no = l.filter((p, i) => got.refused.get(chunk)!.has(i) && (p.edit!.group || missing.includes(chunk)))
+    if (no.length) retry.set(chunk, no)
   }
   const bag = new Map<number, number>()
   const again: string[] = []
   for (const [chunk, l] of by) {
     const no = got.refused.get(chunk)!, kept = got.chunks.get(chunk)!
-    const gone = new Set(l.filter((_, i) => no.has(i)))
+    const later = new Set(retry.get(chunk))
+    const all = l.filter((_, i) => no.has(i)), gone = new Set(all.filter((p) => !later.has(p)))
     for (const p of gone) { refused.add(p); if (p.bag) bag.set(p.bag[0], (bag.get(p.bag[0]) ?? 0) + p.bag[1]) }
     // The changes stored are this batch's last ones in the log, in order.
-    const rows = kept.ops.slice(kept.ops.length - (l.length - gone.size))
+    const rows = kept.ops.slice(kept.ops.length - (l.length - all.length))
     let i = 0
-    for (const p of l) if (!gone.has(p)) { p.seq = rows[i++].seq; delete p.state; delete p.edit }
+    for (const p of l) if (!gone.has(p) && !later.has(p)) { p.seq = rows[i++].seq; delete p.state; delete p.edit }
     const have = (s.pending.get(chunk) ?? []).filter((p) => !gone.has(p))
     s.pending.set(chunk, have)
     if (kept.ops.length) s.nextSeq = Math.max(s.nextSeq, kept.ops[kept.ops.length - 1].seq + 1)
@@ -1495,6 +1523,7 @@ async function store(s: TerrainSession, by: ReadonlyMap<string, PendingChange[]>
   }
   putBagRight(s, bag)
   useTerrain.setState({ waiting: countWaiting(s) })
+  if (retry.size) for (const p of await store(s, retry, true)) refused.add(p)
   for (const chunk of again) await reread(s, chunk).catch(() => undefined)
   return refused
 }
@@ -1537,12 +1566,14 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
         cell: change.cell, id, before: ownBefore, explicit: explicit?.has(change.cell),
         ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
+        ...(whole ? { group: true } : {}),
         allowed: () => {
+          if (p.paid) return false
           const owed = p.bag && p.bag[1] < 0 ? s.debt?.get(id) ?? 0 : 0
           if (owed <= 0) return true
           s.debt!.set(id, owed - 1)
           p.bag = null
-          return false
+          return !(p.paid = true)
         },
       },
     }
@@ -1558,7 +1589,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
     // What the next change in this batch finds in the same cell.
     if (note && explicit) { if (explicitAfter(explicit.has(change.cell), note)) explicit.add(change.cell); else explicit.delete(change.cell) }
   })
-  const stored = s.db ? store(s, made, whole) : null
+  const stored = s.db ? store(s, made) : null
   for (const [chunk, notes] of noted) noteChanges(chunk, notes, !!stored)
   useTerrain.setState({ waiting: countWaiting(s) })
   for (const chunk of full) void foldKey(s, chunk)

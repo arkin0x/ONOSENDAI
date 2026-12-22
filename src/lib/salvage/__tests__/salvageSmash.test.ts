@@ -188,6 +188,46 @@ describe('a smash of a construction', () => {
   }, 15_000)
 })
 
+describe('a build smashed as soon as it is placed', () => {
+  /** Placed by hand, block by block. */
+  function byHand(a: Arrangement): [number, number, number] {
+    const at: Array<[number, number, number, number]> = []
+    for (let x = 0; x < a.size[0]; x++) for (let y = 0; y < a.size[1]; y++) for (let z = 0; z < a.size[2]; z++) { const id = a.cells[cellIndex(a.size, x, y, z)]; if (id) at.push([O[0] + x, O[1] + y, O[2] + z, id]) }
+    for (const [x, y, z, id] of at) {
+      T().carry(id, 1)
+      if (!T().inventory.hotbar.includes(id)) T().assignSlot(id, 8)
+      T().selectSlot(T().inventory.hotbar.indexOf(id))
+      expect(T().place(null, { cell: [x, y, z], eye: null }), `${T().message}`).toBe(true)
+    }
+    return [at[0][0], at[0][1], at[0][2]]
+  }
+  const room = (): void => {
+    const cells: Array<[number, number, number]> = []
+    for (let x = -2; x <= 4; x++) for (let y = -2; y <= 4; y++) for (let z = -2; z <= 4; z++) cells.push([O[0] + x, O[1] + y, O[2] + z])
+    expect(T().clear(cells)).toBeNull()
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('and storage takes nothing', async () => {
+    room()
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    await strike(byHand(COMPILER_RECIPE), false)
+    expect(useBlueprints.getState().toys).toHaveLength(1)
+  }, 15_000)
+
+  it('and storage is slow', async () => {
+    room()
+    const tx = terrainSession!.db!.transaction(['ops', 'layers', 'meta'], 'readwrite')
+    let held = true
+    const spin = (): void => { const q = tx.objectStore('meta').get('none'); q.onsuccess = () => { if (held) spin() } }
+    spin()
+    const done = strike(byHand(COMPILER_RECIPE), false)
+    setTimeout(() => { held = false }, 2500)
+    await done
+    expect(useBlueprints.getState().toys).toHaveLength(1)
+  }, 15_000)
+})
+
 describe('making one and putting it on', () => {
   it('any smash of the right build makes it, its prize taken once is one in the bag, and it fits the Compiler', async () => {
     T().gainCompiler()

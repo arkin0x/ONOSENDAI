@@ -5,7 +5,7 @@
  */
 
 import 'fake-indexeddb/auto'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBFactory, IDBObjectStore as Store } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, nip19 } from 'nostr-tools'
 
@@ -64,11 +64,12 @@ const Channel = globalThis.BroadcastChannel
 type Cell = [number, number, number]
 const open: Array<() => Promise<void>> = []
 
-/** One more tab on this disk, standing in TERRAIN, the ones before it still open. */
-async function tab(disk: Disk) {
+/** One more tab on this disk, standing in TERRAIN, the ones before it still open. `stored` false: the browser gives it no storage for blocks. */
+async function tab(disk: Disk, stored = true) {
   vi.resetModules()
   h.state.ls = disk.ls
-  ;(globalThis as { indexedDB: unknown }).indexedDB = disk.idb
+  const none = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => { if (/terrain/i.test(name)) throw new DOMException('no', 'SecurityError'); return t.open(name, v) } : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
+  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: none })
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
@@ -90,7 +91,7 @@ async function tab(disk: Disk) {
   const me = useCyberspace.getState().identity.pubkey
   h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
   await share.confirmTags()
-  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 20_000 })
+  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe(stored ? 'ready' : 'memory'), { timeout: 20_000 })
   const key = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0)), s = terrain.terrainSession!
   if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
   await sync.syncInventory()
@@ -311,3 +312,90 @@ it('more changes than one log holds, from both tabs in turn', async () => {
   expect(t.at(A)).toBe(197)
   expect(t.held(197)).toBe(0)
 }, 180_000)
+
+describe('one tab, whatever its storage does', () => {
+  /** Writes that fail as on a full disk: the next `n` of these stores. Returns what ends it. */
+  function full(stores: readonly string[], n = Infinity): () => void {
+    let left = n
+    const put = Store.prototype.put
+    const spy = vi.spyOn(Store.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (stores.includes(this.name) && left-- > 0) throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this as never, a as never)
+    } as never)
+    return () => spy.mockRestore()
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+  /** Placed, mined back, placed again, mined by a charge and smashed: all of it on what is on screen. */
+  function plays(t: Tab): Array<readonly number[]> {
+    const cells: Cell[] = [A, B]
+    expect(t.place(A, 64)).toBe(true)
+    expect([t.at(A), t.held(64)]).toEqual([64, 2])
+    expect(t.mine(A)).toBe(true)
+    expect([t.at(A), t.held(64)]).toEqual([0, 3])
+    expect([t.place(A, 64), t.place(B, 64), t.place(C, 64)]).toEqual([true, true, true])
+    expect(t.T().blast([C]).map((x) => x.carry)).toEqual([64])
+    expect(t.T().clear(cells)).toBe(null)
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    return cells
+  }
+
+  it('it takes nothing', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops', 'layers', 'meta', 'surveyed'])
+    const cells = plays(t)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    t.T().carry(64, 2)
+    expect(t.place(D, 64)).toBe(true)
+    end()
+    // Working again: the next change takes with it what waited.
+    await new Promise((r) => setTimeout(r, 3100))
+    expect(t.place(A, 64)).toBe(true)
+    await t.settle()
+    const again = await reload(disk)
+    expect([[A, B, C, D].map((c) => again.at(c)), again.held(64)]).toEqual([[64, 0, 0, 64], 0])
+  }, 120_000)
+
+  it.each([1, 2, 3, 4, 5])('write %i of them fails, the others do not', async (n) => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    let i = 0
+    const put = Store.prototype.put
+    vi.spyOn(Store.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...a: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'ops' && ++i === n) throw new DOMException('full', 'QuotaExceededError')
+      return put.apply(this as never, a as never)
+    } as never)
+    const cells = plays(t)
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    await t.settle()
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    const again = await reload(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[0, 0, 0], 0])
+  }, 120_000)
+
+  it('it is slow', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const go = await slowStorage(disk)
+    const cells = plays(t)
+    await new Promise((r) => setTimeout(r, 300))
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+    await go()
+    expect((await t.terrain.alreadyTaken(cells))!.size).toBe(0)
+    await t.settle()
+    const again = await reload(disk)
+    expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[0, 0, 0], 0])
+  }, 120_000)
+
+  it('there is none', async () => {
+    const t = await tab(newDisk(), false)
+    for (const c of [A, B, C, D]) if (t.at(c)) t.mine(c)
+    t.T().carry(64, 3 - t.held(64))
+    expect(t.terrain.alreadyTaken(plays(t))).toBeNull()
+    expect([t.at(A), t.at(B), t.at(C), t.held(64)]).toEqual([0, 0, 0, 0])
+  }, 120_000)
+})

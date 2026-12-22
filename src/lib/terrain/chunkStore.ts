@@ -53,6 +53,8 @@ export interface CellEdit {
   explicitAfter?: (was: boolean) => boolean
   /** Asked as it is written: false refuses it, whatever is stored. */
   allowed?: () => boolean
+  /** One of a group: one refused refuses all of the group, in every chunk. */
+  group?: boolean
 }
 export interface ChunkEdits {
   chunk: string
@@ -92,10 +94,10 @@ function layerCells(layer: Layer | undefined, over: BaseGround): ((cell: number)
 }
 
 /**
- * Changes into the log, in one transaction with the check that each cell is still what the tab took it for. `whole`:
- * one refused refuses all of them. The transaction is asked for before this returns, so a page going away has it queued.
+ * Changes into the log, in one transaction with the check that each cell is still what the tab took it for. The
+ * transaction is asked for before this returns, so a page going away has it queued.
  */
-export function writeEdits(db: IDBDatabase, owner: string, list: readonly ChunkEdits[], t: number, whole = false): Promise<EditsKept> {
+export function writeEdits(db: IDBDatabase, owner: string, list: readonly ChunkEdits[], t: number): Promise<EditsKept> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction([OPS, LAYERS, META], 'readwrite')
     const ops = tx.objectStore(OPS), layers = tx.objectStore(LAYERS), meta = tx.objectStore(META)
@@ -105,7 +107,7 @@ export function writeEdits(db: IDBDatabase, owner: string, list: readonly ChunkE
     const decide = (): void => {
       const top = last.result?.value as OpRow | undefined
       let seq = Number.isInteger(top?.seq) ? (top as OpRow).seq : 0
-      const plans = list.map(({ chunk, ground, revision, edits }, i) => {
+      const plan = ({ chunk, ground, revision, edits }: ChunkEdits, i: number, group: boolean) => {
         const log = (asked[i].log.result as OpRow[]).sort((a, b) => a.seq - b.seq)
         const row = asked[i].layer.result as StampedLayer | undefined
         const share = keptShare((asked[i].share.result as { value?: unknown } | undefined)?.value)
@@ -115,6 +117,7 @@ export function writeEdits(db: IDBDatabase, owner: string, list: readonly ChunkE
         const no = new Set<number>(), rows: OpRow[] = []
         let shared = false
         edits.forEach((e, k) => {
+          if (e.group && !group) { no.add(k); return }
           const said = now.has(e.cell) ? now.get(e.cell) : under?.(e.cell)
           const stored = said === undefined ? e.before : said ?? ground?.[e.cell]
           // A cell carried in from another key's layer (terrainShare.ts applyCarried) is yours without being in the layer.
@@ -130,16 +133,15 @@ export function writeEdits(db: IDBDatabase, owner: string, list: readonly ChunkE
           rows.push({ rowKey: '', owner, chunk, seq: 0, cell: e.cell, id: e.id, t })
         })
         return { chunk, log, row, share, no, rows, next: shared ? { dirty: true, explicit: [...explicit], carried: [...carried], n: share.n + 1 } : { ...share, n: share.n + 1 } }
-      })
-      const none = whole && plans.some((p) => p.no.size > 0)
-      plans.forEach((p, i) => {
-        if (none) list[i].edits.forEach((_, k) => p.no.add(k))
-        const rows = none ? [] : p.rows
-        for (const r of rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
-        if (rows.length) meta.put({ key: shareRowKey(owner, p.chunk), value: p.next })
+      }
+      let plans = list.map((l, i) => plan(l, i, true))
+      if (plans.some((p, i) => [...p.no].some((k) => list[i].edits[k].group))) plans = list.map((l, i) => plan(l, i, false))
+      for (const p of plans) {
+        for (const r of p.rows) { r.seq = ++seq; r.rowKey = opKey(owner, seq); ops.put(r) }
+        if (p.rows.length) meta.put({ key: shareRowKey(owner, p.chunk), value: p.next })
         out.refused.set(p.chunk, p.no)
-        out.chunks.set(p.chunk, { ops: [...p.log, ...rows], stamp: stampOf(p.row), share: rows.length ? p.next : p.share })
-      })
+        out.chunks.set(p.chunk, { ops: [...p.log, ...p.rows], stamp: stampOf(p.row), share: p.rows.length ? p.next : p.share })
+      }
     }
     // Requests answer in the order they were made: at the last one, all are read.
     const end = asked.length ? asked[asked.length - 1].share : last

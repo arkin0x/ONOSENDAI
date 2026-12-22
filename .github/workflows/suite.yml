@@ -6,6 +6,8 @@
 # so four runs fit at a time.
 # It deploys nothing (Vercel does that by itself) and uses no secrets: the logs are public.
 name: suite
+# Said in the list of runs too, where a run by hand is green whatever its tests did (see continue-on-error below).
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('By hand on {0}. Green is not a pass, read the summary', github.ref_name) || github.event.pull_request.title }}
 
 on:
   pull_request:
@@ -27,6 +29,9 @@ env:
 jobs:
   typecheck:
     if: ${{ !github.event.pull_request.draft }}
+    # GitHub mails the owner about every red run, whoever started it. So a run by hand ends green even when a job in it
+    # is red, and the summary and /data/bin/onosendai-ci give the result. A pull request's run is red when it fails.
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -74,6 +79,7 @@ jobs:
   tests:
     name: tests (${{ matrix.shard }})
     if: ${{ !github.event.pull_request.draft }}
+    continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:

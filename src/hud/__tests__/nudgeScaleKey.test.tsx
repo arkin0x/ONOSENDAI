@@ -30,6 +30,7 @@ vi.hoisted(() => {
 vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 vi.mock('../../lib/relay', async (orig) => ({
   ...(await orig() as object),
+  ...(await import('../../test/offlineRelay')).offlineRelay,
   publishMany: vi.fn(async () => ({ ok: true })),
   query: vi.fn(async () => []),
   relaySet: () => ['wss://relay.test'],
@@ -53,6 +54,8 @@ import { useShards } from '../../store/useShards'
 import { useScan } from '../../store/useScan'
 import { useRegion } from '../../store/useRegion'
 import { useNudge } from '../../store/nudge'
+import { following } from '../../store/followView'
+import { useTerrain } from '../../store/useTerrain'
 import { useNewcomer } from '../../newcomer/useNewcomer'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 
@@ -64,6 +67,7 @@ let on: Mounted | null = null
 function Keys(): null { useKeyboard(); return null }
 
 beforeEach(async () => {
+  if (useTerrain.getState().active) await useTerrain.getState().exit()
   w = keyWindow()
   vi.stubGlobal('window', w.window)
   vi.stubGlobal('document', w.document)
@@ -120,13 +124,14 @@ describe('X in VIEW with NUDGE open', () => {
     expect(away()).toBe(true)
   })
 
-  it('NUDGE shut, X is RECALL again: the cursor home, the scale kept', async () => {
+  it('NUDGE shut, X is RECALL again: the cursor home, and you behind yourself at the controls, at their 2^0 (owner, 2026-12-21)', async () => {
     useNudge.setState({ open: false })
     await settled()
     expect(xOn()).toEqual({ scale: false, recall: true })
     w.key('KeyX')
     expect(away()).toBe(false)
-    expect(S().scaleExp).toBe(3)
+    expect(following()).toBe(true)
+    expect(S().scaleExp).toBe(0)
   })
 
   it('a proof under way: X is STOP\'s, NUDGE open or not', async () => {

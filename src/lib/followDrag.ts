@@ -39,5 +39,12 @@ export class FollowDrag {
     return true
   }
 
-  clear(): void { this.at = null }
+  /**
+   * A mouse's move that says no button is down. The browser makes such moves of its own while one is held (Chrome, when
+   * what is under the pointer changes), and those go nowhere: only a free mouse that really moved was let go off the page.
+   * A captured one is always heard letting go.
+   */
+  bare(dx: number, dy: number, captured: boolean): void {
+    if (!captured && (dx !== 0 || dy !== 0)) this.at = null
+  }
 }

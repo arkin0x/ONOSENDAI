@@ -16,10 +16,10 @@ import { NO_PROGRESS } from '../../lib/ladder/ladder'
 import { LADDER_RUNGS } from '../../lib/ladder/rungs'
 
 const PK = 'cd'.repeat(32)
-const NO_FACTS: FeatFacts = { n: NO_NUMBERS, stats: {}, streak: 0, rareKinds: 0 }
+const NO_FACTS: FeatFacts = { n: NO_NUMBERS, begun: false, stats: {}, streak: 0, rareKinds: 0 }
 const at = (progress: FeatProgress, facts: Partial<FeatFacts> = {}, owner = PK): void => {
   useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: PK } })
-  useFeats.setState({ owner, progress, facts: { ...NO_FACTS, n: progress.n, ...facts } })
+  useFeats.setState({ owner, progress, facts: { ...NO_FACTS, n: progress.n, begun: progress.begun, ...facts } })
 }
 const withClass = (m: Mounted, name: string): Host[] => m.all().filter((h) => String(h.props.className ?? '').split(/\s+/).includes(name))
 const row = (m: Mounted, id: string): Host => withClass(m, 'feats__row').find((h) => h.props['data-feat'] === id)!

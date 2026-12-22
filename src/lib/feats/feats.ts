@@ -11,7 +11,7 @@
  * | SALVO | missiles launched | MINING: `missiles` |
  * | COMPILED | blueprints compiled | MINING: `compiles` |
  * | HOT STREAK | new chunks surveyed one after another, each holding a rare block: the longest run | this record: `bestRun` |
- * | DEMOLITION | Quarry Charges that went off | this record: `blast0` + `blasts` |
+ * | DEMOLITION | Quarry Charges that went off | this record: `blast0` + `blasts`; MINING's `charges` (placed) until one has gone off here |
  * | HOARD | blocks carried at one time: the most ever | this record: `hoard` |
  * | SURVEYOR | different chunks surveyed | MINING: `chunks` |
  * | DEEP DIG | blocks mined, by hand, smash and blast | MINING: `mined` + `smashed` + `quarried` |
@@ -40,7 +40,7 @@ export interface FeatNumbers {
   run: number
   /** The longest such run. */
   bestRun: number
-  /** Quarry Charges placed before this device began counting the ones that go off: where DEMOLITION starts. */
+  /** Where DEMOLITION starts: the Quarry Charges placed before the first one counted going off here. Set once, then. */
   blast0: number
   /** Quarry Charges that went off since. */
   blasts: number
@@ -55,6 +55,8 @@ export const NO_NUMBERS: FeatNumbers = { sweeps: 0, double: 0, run: 0, bestRun: 
 /** What a feat's number is read from: this record's numbers, and what the client holds of the player's (store/useFeats.ts gatherFeatFacts). */
 export interface FeatFacts {
   n: FeatNumbers
+  /** Whether a Quarry Charge has been counted going off here (FeatProgress `begun`): until then DEMOLITION reads the charges placed. */
+  begun: boolean
   /** MINING's totals over every device (lib/miningRecord.ts totalsOf `c`). */
   stats: Readonly<Record<string, number>>
   /** MINING's longest run of days. */
@@ -84,7 +86,7 @@ export const FEATS: readonly Feat[] = [
   { id: 'salvo', title: 'SALVO', goal: 'Launch missiles.', tiers: [100, 1000, 10000, 100000], value: (f) => stat(f, 'missiles') },
   { id: 'compiled', title: 'COMPILED', goal: 'Compile blueprints.', tiers: [10, 100, 1000], value: (f) => stat(f, 'compiles') },
   { id: 'hot-streak', title: 'HOT STREAK', goal: 'Find a rare block in new chunks, one survey after another.', tiers: [2, 3], value: (f) => f.n.bestRun },
-  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => f.n.blast0 + f.n.blasts },
+  { id: 'demolition', title: 'DEMOLITION', goal: 'Set off Quarry Charges.', tiers: [10, 100, 1000], value: (f) => (f.begun ? f.n.blast0 + f.n.blasts : stat(f, 'charges')) },
   { id: 'hoard', title: 'HOARD', goal: 'Carry blocks, all at one time.', tiers: [10000, 100000, 1000000], value: (f) => f.n.hoard },
   { id: 'surveyor', title: 'SURVEYOR', goal: 'Survey new chunks.', tiers: [100, 1000, 10000], value: (f) => stat(f, 'chunks') },
   { id: 'deep-dig', title: 'DEEP DIG', goal: 'Mine blocks.', tiers: [10000, 100000, 1000000], value: (f) => stat(f, 'mined') + stat(f, 'smashed') + stat(f, 'quarried') },
@@ -108,7 +110,7 @@ export interface FeatProgress {
   n: FeatNumbers
   /** When `run` last changed, ms: of two copies, the later one's run stands. */
   runAt: number
-  /** Whether DEMOLITION's start is fixed: once a charge has gone off here, `blast0` no longer follows the charges placed. */
+  /** Whether a charge has been counted going off here: DEMOLITION's start (`blast0`) is fixed, and it no longer reads the charges placed. */
   begun: boolean
   /** Chunks already counted as swept, by a short hash of their key: each counts once. */
   swept: readonly string[]
@@ -186,13 +188,12 @@ export function afterSweep(p: FeatProgress, hash: string): FeatProgress {
   return { ...p, swept: [...p.swept, hash].slice(-MAX_SWEPT), n: { ...p.n, sweeps: p.n.sweeps + 1 } }
 }
 
-/** What is held now, read into the high marks: blocks carried, gibsons along the chain, and (until a charge has gone off here) the charges placed. */
-export function withMarks(p: FeatProgress, now: { carried: number; chain: number; placed: number }): FeatProgress {
+/** What is held now, read into the high marks: blocks carried and gibsons along the chain. */
+export function withMarks(p: FeatProgress, now: { carried: number; chain: number }): FeatProgress {
   const hoard = Math.max(p.n.hoard, Math.floor(now.carried) || 0)
   const chain = Math.max(p.n.chain, now.chain || 0)
-  const blast0 = p.begun ? p.n.blast0 : Math.max(p.n.blast0, now.placed || 0)
-  if (hoard === p.n.hoard && chain === p.n.chain && blast0 === p.n.blast0) return p
-  return { ...p, n: { ...p.n, hoard, chain, blast0 } }
+  if (hoard === p.n.hoard && chain === p.n.chain) return p
+  return { ...p, n: { ...p.n, hoard, chain } }
 }
 
 // -- kept, read back, merged -----------------------------------------------------

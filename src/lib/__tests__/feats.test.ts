@@ -10,7 +10,7 @@ import {
 import { RARE_BAND, rareKindsIn, sweptBy } from '../feats/ground'
 
 const feat = (id: string) => FEATS.find((f) => f.id === id)!
-const facts = (p: FeatProgress, stats: Record<string, number> = {}, streak = 0, rareKinds = 0): FeatFacts => ({ n: p.n, stats, streak, rareKinds })
+const facts = (p: FeatProgress, stats: Record<string, number> = {}, streak = 0, rareKinds = 0): FeatFacts => ({ n: p.n, begun: p.begun, stats, streak, rareKinds })
 const withN = (n: Partial<typeof NO_NUMBERS>): FeatProgress => ({ ...NO_FEATS, n: { ...NO_NUMBERS, ...n } })
 
 describe('the table', () => {
@@ -24,7 +24,7 @@ describe('the table', () => {
     for (const f of FEATS) expect(`${f.title} ${f.goal}`).not.toMatch(/\b(ships?|cores?|secrets?|skiff|sailfin|tap|press|hold|click|swipe)\b/i)
   })
   it('reads each number where it lives', () => {
-    const p = withN({ sweeps: 4, double: 3, bestRun: 2, blast0: 30, blasts: 12, hoard: 5000, chain: 199.9 })
+    const p = { ...withN({ sweeps: 4, double: 3, bestRun: 2, blast0: 30, blasts: 12, hoard: 5000, chain: 199.9 }), begun: true }
     const f = facts(p, { missiles: 150, compiles: 11, chunks: 99, mined: 5, smashed: 6, quarried: 7, charges: 999 }, 8, 6)
     const v = Object.fromEntries(FEATS.map((x) => [x.id, x.value(f)]))
     expect(v).toEqual({ 'clean-sweep': 4, 'double-find': 3, salvo: 150, compiled: 11, 'hot-streak': 2, demolition: 42, hoard: 5000, surveyor: 99, 'deep-dig': 18, daily: 8, 'full-band': 6, chain: 199 })
@@ -99,20 +99,24 @@ describe('DEMOLITION', () => {
   })
   it('charges still burning when the first goes off are counted as they go off, never twice', () => {
     // Five placed, all burning: the first goes off with four still to go.
-    let p = withMarks(NO_FEATS, { carried: 0, chain: 0, placed: 5 })
-    p = afterBlast(p, 5, 4)
+    let p = afterBlast(NO_FEATS, 5, 4)
     expect(p.n).toMatchObject({ blast0: 0, blasts: 1 })
     for (let left = 3; left >= 0; left--) p = afterBlast(p, 5, left)
-    expect(feat('demolition').value(facts(p))).toBe(5)
+    expect(feat('demolition').value(facts(p, { charges: 5 }))).toBe(5)
   })
-  it('until one goes off here the start follows the charges placed, and never after', () => {
-    let p = withMarks(NO_FEATS, { carried: 0, chain: 0, placed: 12 })
-    expect(feat('demolition').value(facts(p))).toBe(12)
-    p = withMarks(p, { carried: 0, chain: 0, placed: 15 })
-    expect(p.n.blast0).toBe(15)
-    p = afterBlast(p, 16)
-    expect(feat('demolition').value(facts(p))).toBe(16)
-    expect(withMarks(p, { carried: 0, chain: 0, placed: 90 })).toBe(p)
+  it('until one goes off here it reads the charges placed, and never after', () => {
+    expect(feat('demolition').value(facts(NO_FEATS, { charges: 12 }))).toBe(12)
+    const p = afterBlast(NO_FEATS, 13)
+    expect(p).toMatchObject({ begun: true, n: { blast0: 12, blasts: 1 } })
+    expect(feat('demolition').value(facts(p, { charges: 13 }))).toBe(13)
+    // Placed and not gone off: no longer counted.
+    expect(feat('demolition').value(facts(p, { charges: 90 }))).toBe(13)
+  })
+  it('the start, once fixed, is never moved by an older copy of the record', () => {
+    const begun = afterBlast(NO_FEATS, 1)
+    expect(begun.n.blast0).toBe(0)
+    const m = mergeFeats(begun, NO_FEATS)
+    expect(m).toMatchObject({ begun: true, n: { blast0: 0, blasts: 1 } })
   })
 })
 
@@ -124,10 +128,10 @@ describe('CLEAN SWEEP, HOARD and CHAIN', () => {
     expect(p.n.sweeps).toBe(2)
   })
   it('the high marks only rise', () => {
-    let p = withMarks(NO_FEATS, { carried: 300, chain: 12.5, placed: 0 })
+    let p = withMarks(NO_FEATS, { carried: 300, chain: 12.5 })
     expect(p.n).toMatchObject({ hoard: 300, chain: 12.5 })
-    expect(withMarks(p, { carried: 10, chain: 1, placed: 0 })).toBe(p)
-    p = withMarks(p, { carried: 301, chain: 1, placed: 0 })
+    expect(withMarks(p, { carried: 10, chain: 1 })).toBe(p)
+    p = withMarks(p, { carried: 301, chain: 1 })
     expect(p.n).toMatchObject({ hoard: 301, chain: 12.5 })
   })
 })

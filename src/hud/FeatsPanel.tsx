@@ -75,7 +75,7 @@ export function FeatsList(): JSX.Element {
   const facts = useFeats((s) => s.facts)
   const feats = featTable()
   const p = mine ? progress : NO_FEATS
-  const f = mine ? facts : { n: NO_FEATS.n, stats: {}, streak: 0, rareKinds: 0 }
+  const f = mine ? facts : { n: NO_FEATS.n, begun: false, stats: {}, streak: 0, rareKinds: 0 }
   const count = featsEarned(feats, p)
   return (
     <>

@@ -14,12 +14,12 @@
  *
  * ONCE PER EVENT, NEVER PER FRAME. This record's counters move only when MINING counts the thing itself
  * (store/miningStats.ts onMining: a survey, a charge gone off, a chunk mined out), so never during a tutorial run. The
- * high marks (blocks carried, the chain's length, and DEMOLITION's start) are read when what they read changes.
+ * high marks (blocks carried and the chain's length) are read when what they read changes.
  *
  * WHERE DEMOLITION STARTS. Charges that went off were never counted before, only charges placed (MINING's `charges`).
- * Until the first one goes off on this device the count follows the charges placed, so nobody starts at zero. When
- * the first goes off the start is fixed at the charges placed before it, less any still burning (each is counted as
- * it goes off), and from then on the count is that start plus each charge that goes off here.
+ * Until the first one goes off on this device DEMOLITION reads the charges placed, so nobody starts at zero. When
+ * the first goes off the start is fixed, once, at the charges placed before it, less any still burning (each is
+ * counted as it goes off), and from then on the count is that start plus each charge that goes off here.
  *
  * WHERE HOARD STARTS. At what is carried at the first check; from then on the most ever carried at one time.
  *
@@ -57,7 +57,7 @@ interface FeatsState {
   facts: FeatFacts
 }
 
-const factsOf = (p: FeatProgress, stats: Readonly<Record<string, number>> = {}, streak = 0, rareKinds = 0): FeatFacts => ({ n: p.n, stats, streak, rareKinds })
+const factsOf = (p: FeatProgress, stats: Readonly<Record<string, number>> = {}, streak = 0, rareKinds = 0): FeatFacts => ({ n: p.n, begun: p.begun, stats, streak, rareKinds })
 
 export const useFeats = create<FeatsState>(() => ({ owner: '', progress: NO_FEATS, facts: factsOf(NO_FEATS) }))
 
@@ -99,7 +99,7 @@ function save(pubkey: string, p: FeatProgress): FeatProgress {
  */
 function worthSaving(p: FeatProgress, was: FeatProgress): boolean {
   const far = (a: number, b: number): boolean => a - b >= Math.max(16, b / 100)
-  return far(p.n.hoard, was.n.hoard) || far(p.n.chain, was.n.chain) || (p.n.blast0 !== was.n.blast0)
+  return far(p.n.hoard, was.n.hoard) || far(p.n.chain, was.n.chain)
 }
 
 /** Store what this tab holds and has not stored yet. */
@@ -157,7 +157,7 @@ export function checkFeats(): void {
   const me = useCyberspace.getState().identity.pubkey
   if (!me) { if (useFeats.getState().owner) useFeats.setState({ owner: '', progress: NO_FEATS, facts: factsOf(NO_FEATS) }); return }
   const before = featsFor(me)
-  const marked = withMarks(before, { carried: carriedNow(me), chain: chainNow(me), placed: miningTotals(miningRecordFor(me)).c.charges ?? 0 })
+  const marked = withMarks(before, { carried: carriedNow(me), chain: chainNow(me) })
   const { progress, fresh } = evaluateFeats(feats, marked, gatherFeatFacts(me, marked), nowS())
   let kept = progress
   if (fresh.length > 0 || (progress !== before && worthSaving(progress, stored.get(me) ?? NO_FEATS))) kept = save(me, progress)
@@ -172,7 +172,7 @@ export function checkFeats(): void {
 }
 
 function sameFacts(a: FeatFacts, b: FeatFacts): boolean {
-  if (a.n !== b.n || a.streak !== b.streak || a.rareKinds !== b.rareKinds) return false
+  if (a.n !== b.n || a.begun !== b.begun || a.streak !== b.streak || a.rareKinds !== b.rareKinds) return false
   for (const f of feats) if (f.value(a) !== f.value(b)) return false
   return true
 }

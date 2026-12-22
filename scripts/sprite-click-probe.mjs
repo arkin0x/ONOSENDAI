@@ -125,6 +125,10 @@ try {
     return locked()
   }
   await page.mouse.move(700, 320)
+  // Pressed and let go on the hand's own time: the release is sent without waiting for a slow page to answer the press.
+  const clickNow = async (ms) => { const down = page.mouse.down(); await sleep(ms); await Promise.all([down, page.mouse.up()]) }
+  // A sprite just put somewhere, drawn there and at rest: by frames, since a slow page may draw two in a second.
+  const rest = async () => { await sleep(1200); await page.evaluate(() => new Promise((r) => { let n = 0; const f = () => { if (++n > 8) r(); else requestAnimationFrame(f) }; f() })) }
   const cases = [
     { what: 'still, on a light', speed: 0, off: 0 },
     { what: 'still, 12 px off a light', speed: 0, off: 12 },
@@ -145,7 +149,7 @@ try {
         const aim = want ? [720, 450] : phone ? [230, 250] : [900, 330]
         // Alone it stands where it is aimed; captured, the cross is what aims.
         await page.evaluate(([a, c]) => window.__probe.put(c.speed ? 16 : 14, a[0] - innerWidth / 2, a[1] - innerHeight / 2, 0, c.middle ? 13 : 1, c.rho ?? 1), [aim, c])
-        await sleep(1600)
+        await rest()
         let at = aim
         const L = await page.evaluate(() => window.__probe.lights())
         if (!L.length) { log(m, 'no light drawn'); continue }
@@ -158,15 +162,15 @@ try {
         } else if (want) {
           // The one light under the cross, `off` pixels to its right.
           const x0 = c.middle ? 0 : 720 - L[0][0], y0 = c.middle ? 0 : 450 - L[0][1]
-          await page.evaluate(([x, y, n, rho]) => window.__probe.put(14, x, y, 0, n, rho), [x0 + c.off, y0, c.middle ? 13 : 1, c.rho ?? 1]); await sleep(1600)
+          await page.evaluate(([x, y, n, rho]) => window.__probe.put(14, x, y, 0, n, rho), [x0 + c.off, y0, c.middle ? 13 : 1, c.rho ?? 1]); await rest()
         } else { at = c.middle ? aim : [L[0][0] + c.off, L[0][1]]; await page.mouse.move(at[0], at[1]) }
-        if (phone) { await page.touchscreen.tap(at[0], at[1]); await sleep(400) } else { await page.mouse.down(); await sleep(30); await page.mouse.up(); await sleep(400) }
+        if (phone) { await page.touchscreen.tap(at[0], at[1]); await sleep(400) } else { await clickNow(40); await sleep(400) }
         if (c.speed) await page.evaluate(() => window.__slow.off())
         const r = await offer()
         const why = await page.evaluate(() => window.__probe.why)
         const near = await page.evaluate(() => window.__probe.near)
         results.push({ mode: now, mouse: want ? 'captured' : 'free', what: c.what, card: !!r.offer, nearestPx: near, stillCaptured: await locked(), why })
-        const right = !!r.offer !== !!c.none
+        const right = !!r.offer !== !!c.none && (phone || why.took !== !!c.none)
         if (!right) bad++
         log(right ? 'ok   ' : 'WRONG', JSON.stringify(results.at(-1)))
         if (process.env.SHOTS && !c.speed && !c.off && !c.middle && (now === 'terrain' || phone)) await page.screenshot({ timeout: 120000, path: `${OUT}/${now}-${want ? 'captured' : 'free'}-${phone ? '390x844' : '1440x900'}.png` })
@@ -186,7 +190,7 @@ try {
     for (const [what, ms, down] of [['a block at the cross behind the sprite', 60, true], ['a press held over open sky', 900, false]]) {
       await capture(true); await clear()
       await page.evaluate((d) => { window.__probe.on = false; window.__wl.walkLookBy(0, d ? 900 : -900) }, down); await sleep(2500)
-      await page.evaluate(() => window.__probe.put(1.2, 0, 0, 0, 1, 0.2)); await sleep(1500)
+      await page.evaluate(() => window.__probe.put(1.2, 0, 0, 0, 1, 0.2)); await rest()
       // A block of the probe's own where the cross's reach ends, on this page only.
       if (down) await page.evaluate(async () => {
         const c = (await import('/src/lib/terrain/terrainCursor.ts')).terrainCursor, { idx } = await import('/src/lib/terrain/coords.ts'), w = window.__tt.terrainSession.world
@@ -197,11 +201,11 @@ try {
       await sleep(1000)
       const aimed = await page.evaluate(async () => { const c = (await import('/src/lib/terrain/terrainCursor.ts')).terrainCursor; const s = window.__tt; return !!c.hit && s.cellInReach(s.terrainSession, c.hit.cell) })
       await page.evaluate(() => { window.__mines = 0 })
-      await page.mouse.down(); await sleep(ms); await page.mouse.up(); await sleep(900)
+      await clickNow(ms); await sleep(900)
       const o = (await offer()).offer !== null, mines = await page.evaluate(() => window.__mines)
       const right = !o && aimed === down && (down ? mines === 1 : mines === 0)
       if (!right) bad++
-      log(right ? 'ok   ' : 'WRONG', JSON.stringify({ mode: 'terrain', mouse: 'captured', what, blockInReach: aimed, mines, card: o }))
+      log(right ? 'ok   ' : 'WRONG', JSON.stringify({ mode: 'terrain', mouse: 'captured', what, blockInReach: aimed, mines, card: o, why: await page.evaluate(() => window.__probe.why) }))
     }
   }
   log('fps', await page.evaluate(() => new Promise((r) => { let n = 0; const t = performance.now(); const f = () => { n++; if (performance.now() - t > 3000) r((n / 3).toFixed(1)); else requestAnimationFrame(f) }; f() })))

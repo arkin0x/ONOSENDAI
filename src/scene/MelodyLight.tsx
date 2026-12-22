@@ -3,12 +3,15 @@
  * rising at once and dying away with the glass. Drawn inside the look's frame
  * (scene/LookMark), so it is the chest's size at any zoom. One sprite, written
  * each frame from store/melodyLight.ts: a note never re-renders the scene.
+ *
+ * It writes no alpha, the tag that keeps a thing out of the bloom
+ * (scene/worldBloom.tsx). The bloom starts at a hard line of brightness, so a
+ * wide light that fades slowly showed a disc's edge where it crossed the line.
  */
 
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AdditiveBlending, Color, type Sprite, type SpriteMaterial } from 'three'
-import { glowTexture } from '../lib/glow'
+import { AddEquation, CanvasTexture, Color, CustomBlending, OneFactor, SRGBColorSpace, SrcAlphaFactor, ZeroFactor, type Sprite, type SpriteMaterial, type Texture } from 'three'
 import { noteHue } from '../lib/melody/keys'
 import { useMelody } from '../store/useMelody'
 import { noteLight } from '../store/melodyLight'
@@ -23,6 +26,31 @@ export function lightLevel(elapsed: number): number {
   return left * left
 }
 
+/** How much light at `r`, 0 at the middle to 1 at the rim: flat at both ends, so neither shows. */
+export function falloff(r: number): number {
+  const left = 1 - Math.min(1, Math.max(0, r)) ** 2
+  return left * left * left
+}
+
+let soft: Texture | null | undefined
+
+/** The light's own round picture. lib/glow.ts is for small points: at this size its bends show as rings. */
+function softTexture(): Texture | null {
+  if (soft !== undefined) return soft
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return (soft = null)
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2)
+  for (let i = 0; i <= 24; i++) g.addColorStop(i / 24, `rgba(255,255,255,${falloff(i / 24).toFixed(4)})`)
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, size, size)
+  soft = new CanvasTexture(canvas)
+  soft.colorSpace = SRGBColorSpace
+  return soft
+}
+
 export function MelodyLight({ id }: { id: string }): JSX.Element | null {
   const on = useMelody((s) => s.at?.id === id)
   return on ? <Light id={id} /> : null
@@ -30,7 +58,7 @@ export function MelodyLight({ id }: { id: string }): JSX.Element | null {
 
 function Light({ id }: { id: string }): JSX.Element {
   const sprite = useRef<Sprite>(null)
-  const map = useMemo(() => glowTexture() ?? undefined, [])
+  const map = useMemo(() => softTexture() ?? undefined, [])
   const colour = useMemo(() => new Color(), [])
   useFrame(() => {
     const s = sprite.current
@@ -41,13 +69,17 @@ function Light({ id }: { id: string }): JSX.Element {
     if (!l || level <= 0) return
     const m = s.material as SpriteMaterial
     m.color.copy(colour.setHSL(noteHue(l.midi) / 360, 0.95, 0.62))
-    m.opacity = 0.34 * level
+    m.opacity = 0.6 * level
     const size = 2.1 + 0.5 * (1 - level)
     s.scale.set(size, size, 1)
   })
   return (
     <sprite ref={sprite} position={[0, 0.5, 0]} visible={false} raycast={() => null}>
-      <spriteMaterial map={map} transparent depthWrite={false} blending={AdditiveBlending} toneMapped={false} />
+      <spriteMaterial
+        map={map} transparent depthWrite={false} toneMapped={false}
+        blending={CustomBlending} blendEquation={AddEquation} blendSrc={SrcAlphaFactor} blendDst={OneFactor}
+        blendSrcAlpha={ZeroFactor} blendDstAlpha={OneFactor}
+      />
     </sprite>
   )
 }

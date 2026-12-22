@@ -1,0 +1,136 @@
+/**
+ * feats-shots.mjs: FEATS, the badges outside the ladder, in the Bag's BADGES (hud/FeatsPanel.tsx), at a phone
+ * (390x844) and a desktop (1440x900), in three states: nothing earned, a few, and all. Each state is a new identity
+ * whose own records are written on the device before BADGES is opened (MINING's totals and FEATS' record), so the
+ * rows, the tier points, the numbers and the count are the app's own. Also checks what the rows say: no CLAIM, the
+ * count in the heading, the tiers lit, and that not one event was sent.
+ *
+ * Nothing reaches a relay: every non-localhost request is refused and every socket is answered here; LOCAL is set
+ * before load. An EVENT any socket is handed fails the run.
+ *
+ * Usage: start the dev server (npx vite --port 5391), then
+ *   node scripts/feats-shots.mjs [http://localhost:5391/] [out dir]
+ */
+import { chromium } from 'playwright'
+import { mkdirSync } from 'node:fs'
+import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
+
+const URL = process.argv[2] ?? 'http://localhost:5391/'
+const OUT = process.argv[3] ?? '/tmp/feats-shots'
+mkdirSync(OUT, { recursive: true })
+const SIZES = [
+  { name: '390x844', w: 390, h: 844, touch: true },
+  { name: '1440x900', w: 1440, h: 900, touch: false },
+]
+/** Each state: MINING's totals (c), blocks mined by kind (k), days in a row, and FEATS' own numbers (n). */
+const STATES = [
+  { name: 'none', c: {}, k: {}, days: 0, n: {}, earned: 0, tiers: {} },
+  {
+    name: 'few', c: { missiles: 1240, compiles: 37, chunks: 212, mined: 8100, smashed: 2600, quarried: 950, charges: 58 }, k: { 193: 3, 194: 1 }, days: 9,
+    n: { sweeps: 1, double: 0, run: 1, bestRun: 2, blast0: 40, blasts: 14, hoard: 6200, chain: 431.5 }, begun: true,
+    earned: 9, tiers: { 'clean-sweep': 1, 'double-find': 0, salvo: 2, compiled: 1, 'hot-streak': 1, demolition: 1, hoard: 0, surveyor: 1, 'deep-dig': 1, daily: 1, 'full-band': 0, chain: 2 },
+  },
+  {
+    name: 'all', c: { missiles: 104300, compiles: 1512, chunks: 11840, mined: 921000, smashed: 310000, quarried: 88000, charges: 1400 }, k: { 43: 2, 192: 1, 193: 40, 194: 22, 195: 9, 196: 5, 197: 1 }, days: 131,
+    n: { sweeps: 27, double: 3, run: 0, bestRun: 3, blast0: 900, blasts: 312, hoard: 1204000, chain: 5120 }, begun: true,
+    earned: 12, tiers: { 'clean-sweep': 3, 'double-find': 2, salvo: 4, compiled: 3, 'hot-streak': 2, demolition: 3, hoard: 3, surveyor: 3, 'deep-dig': 3, daily: 3, 'full-band': 1, chain: 3 },
+  },
+]
+const problems = []
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+
+for (const size of SIZES) {
+  for (const state of STATES) {
+    const tag = `${size.name} ${state.name}`
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, isMobile: size.touch, hasTouch: size.touch })
+    await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+    let sent = 0
+    await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, true, ''])) } }) })
+    const page = await ctx.newPage()
+    page.on('pageerror', (e) => { console.log(`${tag} page error: ${e.message}`); problems.push(`${tag}: page error ${e.message}`) })
+    const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+    await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
+    const shot = (name) => page.screenshot({ path: `${OUT}/${size.w}-${state.name}-${name}.png` })
+    await page.goto(URL)
+    await page.waitForTimeout(9000)
+    await page.keyboard.press('Escape')
+    await page.evaluate(async () => {
+      const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+      if (tu.getState().active) tu.getState().end('skipped')
+      const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+      nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+    })
+    await page.waitForTimeout(800)
+
+    // This identity's records, as the device keeps them: MINING's totals (already "synced", so nothing waits to be
+    // signed) and FEATS' own numbers, told to the page as another tab's write is.
+    await page.evaluate(async ([pk, state]) => {
+      const ms = await import('/src/store/miningStats.ts')
+      const { kvStorage, kvSet } = await import('/src/lib/kvStore.ts')
+      const { dayNumber } = await import('/src/lib/miningRecord.ts')
+      const { FEATS_PREFIX } = await import('/src/store/useFeats.ts')
+      const { NO_FEATS, writeFeats } = await import('/src/lib/feats/feats.ts')
+      const local = ms.localFor(pk)
+      const today = dayNumber()
+      const days = state.days > 0 ? [[today - state.days + 1, today]] : []
+      const rec = { ...local.rec, devices: { [local.device]: { c: state.c, k: state.k, u: Math.floor(Date.now() / 1000) } }, days, best: state.days > 0 ? { streak: state.days } : {} }
+      kvStorage.setItem(ms.MINING_PREFIX + pk, JSON.stringify({ ...local, rec }))
+      ms.useMiningStats.setState((s) => ({ flips: s.flips + 1 }))
+      if (Object.keys(state.n).length) {
+        kvSet(FEATS_PREFIX + pk, writeFeats({ ...NO_FEATS, n: { ...NO_FEATS.n, ...state.n }, begun: !!state.begun, runAt: Date.now() }))
+        window.dispatchEvent(new StorageEvent('storage', { key: FEATS_PREFIX + pk }))
+      }
+    }, [pk, state])
+    await page.waitForTimeout(600)
+
+    await page.evaluate(async () => { (await import('/src/terrain/openBag.ts')).openBagOn('badges') })
+    await page.waitForTimeout(1500)
+    await shot('1-badges-top')
+    // FEATS' heading at the top of the list, then the list's end.
+    const head = await page.evaluate(() => {
+      const h = document.querySelector('.feats__head'); const sc = document.querySelector('.bagbadges__scroll')
+      if (!h || !sc) return null
+      sc.scrollTop += h.getBoundingClientRect().top - sc.getBoundingClientRect().top - 4
+      return true
+    })
+    if (!head) { problems.push(`${tag}: no FEATS heading`); await ctx.close(); continue }
+    await page.waitForTimeout(700)
+    await shot('2-feats')
+    await page.evaluate(() => { const sc = document.querySelector('.bagbadges__scroll'); sc.scrollTop = sc.scrollHeight })
+    await page.waitForTimeout(700)
+    await shot('3-feats-end')
+
+    const said = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('li.feats__row')]
+      const heights = [...new Set(rows.map((r) => Math.round(r.getBoundingClientRect().height)))]
+      const sc = document.querySelector('.bagbadges__scroll')
+      return {
+        count: document.querySelector('.feats__head .codex__count')?.textContent,
+        tiers: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), Number(r.getAttribute('data-tier'))])),
+        lit: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), [...r.querySelectorAll('.feats__points polygon')].filter((p) => p.getAttribute('fill') === '#ead9ff').length])),
+        counts: Object.fromEntries(rows.map((r) => [r.getAttribute('data-feat'), r.querySelector('.feats__count')?.textContent])),
+        pictures: rows.filter((r) => { const i = r.querySelector('img.badges__art'); return i && i.complete && i.naturalWidth > 0 }).length,
+        medal: rows.map((r) => Math.round(r.querySelector('.feats__medal').getBoundingClientRect().width))[0],
+        heights,
+        wide: rows.some((r) => r.scrollWidth > r.clientWidth + 1) || sc.scrollWidth > sc.clientWidth + 1,
+        claim: [...document.querySelectorAll('.bagbadges button, .bagbadges [role=button]')].some((b) => /claim/i.test(b.textContent ?? '')),
+        text: document.querySelector('.bagbadges')?.textContent ?? '',
+      }
+    })
+    console.log(`${tag}: ${JSON.stringify({ ...said, text: undefined })} sent ${sent}`)
+    if (said.count !== `${state.earned} / 12`) problems.push(`${tag}: heading says ${said.count}`)
+    for (const [id, t] of Object.entries(state.tiers)) if (said.tiers[id] !== t) problems.push(`${tag}: ${id} at tier ${said.tiers[id]}, expected ${t}`)
+    if (state.name === 'none' && Object.values(said.tiers).some((t) => t !== 0)) problems.push(`${tag}: a tier earned with nothing done`)
+    for (const [id, t] of Object.entries(said.tiers)) if (id !== 'full-band' && said.lit[id] !== t) problems.push(`${tag}: ${id} shows ${said.lit[id]} points lit at tier ${t}`)
+    if (said.pictures !== 12) problems.push(`${tag}: ${said.pictures} of 12 pictures drawn`)
+    if (said.medal !== 36) problems.push(`${tag}: the medal is ${said.medal} px`)
+    if (said.wide) problems.push(`${tag}: a row is wider than its place`)
+    if (said.claim || /claim/i.test(said.text)) problems.push(`${tag}: CLAIM is on screen`)
+    if (sent > 0) problems.push(`${tag}: ${sent} events were sent`)
+    await page.keyboard.press('Escape')
+    await ctx.close()
+  }
+}
+await browser.close()
+if (problems.length) { console.log(problems.join('\n')); process.exit(1) }
+console.log('feats shots: all as expected')

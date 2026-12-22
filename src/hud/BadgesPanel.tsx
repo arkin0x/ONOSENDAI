@@ -17,6 +17,9 @@
  *
  * Device-local: nothing here is published, and there is no CLAIM yet (decisions 2 to 4 are open).
  *
+ * FEATS, the badges outside the ladder, follow the rungs under their own heading (hud/FeatsPanel.tsx); a tier earned
+ * there puts the same dot on the Award button, and is seen with the rest.
+ *
  * The look: the house chamfer on every badge, white text, lucide icons, the bag's own section heading (drawn from the
  * FUI achievement lists and augmented-ui's cut corners the owner likes; no dependency).
  */
@@ -27,6 +30,9 @@ import { currentRung, earnedCount, hasUnseen } from '../lib/ladder/ladder'
 import type { LadderRung } from '../lib/ladder/rungs'
 import { giftByCard } from '../lib/blueprint/gameBlueprint'
 import { ladderRungs, markBadgesSeen, useLadder } from '../store/useLadder'
+import { featsUnseen } from '../lib/feats/feats'
+import { markFeatsSeen, useFeats } from '../store/useFeats'
+import { FeatsList } from './FeatsPanel'
 import { useCyberspace } from '../store/useCyberspace'
 import { Explanation } from './Explanation'
 import { BadgeMedal } from './BadgeMedal'
@@ -50,7 +56,9 @@ export function useBadgesUnseen(): boolean {
   const me = useCyberspace((s) => s.identity.pubkey)
   const owner = useLadder((s) => s.owner)
   const progress = useLadder((s) => s.progress)
-  return !!owner && owner === me && hasUnseen(progress)
+  const featsOwner = useFeats((s) => s.owner)
+  const feats = useFeats((s) => s.progress)
+  return (!!owner && owner === me && hasUnseen(progress)) || (!!featsOwner && featsOwner === me && featsUnseen(feats))
 }
 
 function Row({ rung, at, isGoal }: { rung: LadderRung; at: number | undefined; isGoal: boolean }): JSX.Element {
@@ -85,7 +93,10 @@ export function BadgesList(): JSX.Element {
   const rungs = ladderRungs()
   const mine = owner === me
   const goal = mine ? currentRung(rungs, progress) : rungs[0]
-  const unseen = mine && hasUnseen(progress)
+  // A feat's tier earned since (hud/FeatsPanel.tsx, the group under these rows) is new too, and seen with them.
+  const featsOwner = useFeats((s) => s.owner)
+  const feats = useFeats((s) => s.progress)
+  const unseen = (mine && hasUnseen(progress)) || (featsOwner === me && featsUnseen(feats))
 
   // On screen for a moment: what was earned is no longer new.
   const body = useRef<HTMLOListElement>(null)
@@ -95,7 +106,7 @@ export function BadgesList(): JSX.Element {
     let timer: ReturnType<typeof setTimeout> | null = null
     const seen = new IntersectionObserver((entries) => {
       const visible = entries.some((e) => e.isIntersecting)
-      if (visible && !timer) timer = setTimeout(() => markBadgesSeen(), SEEN_AFTER_MS)
+      if (visible && !timer) timer = setTimeout(() => { markBadgesSeen(); markFeatsSeen() }, SEEN_AFTER_MS)
       if (!visible && timer) { clearTimeout(timer); timer = null }
     })
     seen.observe(el)
@@ -125,6 +136,7 @@ export function BagBadges(): JSX.Element {
       </h3>
       <div className="bagbadges__scroll">
         <BadgesList />
+        <FeatsList />
         <Explanation pillClassName="chamfered">Kept on this device. Each badge counts once and stays.</Explanation>
       </div>
     </div>

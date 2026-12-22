@@ -221,7 +221,8 @@ export function miningRecordFor(me: string): MiningRecord {
 
 /** One thing done, as the code paths report it. */
 export type MiningEvent =
-  | { type: 'survey'; chunk: string }
+  /** `rare`: how many different rare blocks the chunk's ground holds (lib/feats/ground.ts), when the caller knows. */
+  | { type: 'survey'; chunk: string; rare?: number }
   | { type: 'develop'; chunk: string }
   | { type: 'mine'; kind: number }
   | { type: 'place'; air: boolean }
@@ -237,6 +238,31 @@ export type MiningEvent =
   /** A swarm pod missile launched, and the cells a strike emptied: their own stats, never mining (DESIGN-2026-12-16 §1.5). */
   | { type: 'missile' }
   | { type: 'strike'; cells: number }
+  /**
+   * Heard by onMining's listeners only (FEATS, store/useFeats.ts): never counted here, so the record is not written
+   * and nothing is signed for them. A Quarry Charge that went off, whatever it took; and a chunk whose surveyed ground
+   * was mined out to the last block.
+   */
+  | { type: 'detonate' }
+  | { type: 'sweep'; chunk: string }
+
+/** What a listener is told beside the event: for a survey, whether the chunk was new to this device. */
+export interface MiningHeard { fresh?: boolean }
+type MiningListener = (ev: MiningEvent, me: string, heard: MiningHeard) => void
+const listeners = new Set<MiningListener>()
+
+/**
+ * Hear everything counted, once per event, after it is counted and for the identity it was counted for; never during
+ * a tutorial run, as nothing is counted then. Returns the way to stop.
+ */
+export function onMining(f: MiningListener): () => void {
+  listeners.add(f)
+  return () => { listeners.delete(f) }
+}
+
+function tell(ev: MiningEvent, me: string, heard: MiningHeard): void {
+  for (const f of [...listeners]) { try { f(ev, me, heard) } catch { /* a listener's trouble is its own */ } }
+}
 
 /** Whether a chunk is new to this device's dedupe set (and adds it): one small record per chunk, salted, never published. */
 function newChunk(me: string, salt: string, chunk: string, D: MiningDeps): boolean {
@@ -251,7 +277,9 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   const D = deps
   const me = who ?? D.self()
   if (!me || D.tutorial(me)) return
+  if (ev.type === 'detonate' || ev.type === 'sweep') { tell(ev, me, {}); return }
   const local = localFor(me, D)
+  const heard: MiningHeard = {}
   const dev = { ...(local.rec.devices[local.device] ?? emptyDevice()) }
   const c = { ...dev.c }
   const k = { ...dev.k }
@@ -261,7 +289,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   switch (ev.type) {
     case 'survey':
       add('surveys')
-      if (newChunk(me, local.salt, ev.chunk, D)) add('chunks')
+      heard.fresh = newChunk(me, local.salt, ev.chunk, D)
+      if (heard.fresh) add('chunks')
       first.survey = Math.min(first.survey ?? nowS, nowS)
       break
     // A develop is its own count (DECK-0009 §3.10a): never a survey, never a chunk surveyed.
@@ -293,6 +322,7 @@ export function noteMining(ev: MiningEvent, who?: string): void {
   rec.best = { ...rec.best, streak: Math.max(rec.best.streak ?? 0, longestStreak(rec)) || undefined }
   if (!rec.best.streak) delete rec.best.streak
   changed(me, { ...local, rec, rev: local.rev + 1, real: local.real + 1 }, D, true)
+  tell(ev, me, heard)
 }
 
 /** Time in TERRAIN on screen, for `who`. Whole seconds are counted; the rest waits for the next call. */

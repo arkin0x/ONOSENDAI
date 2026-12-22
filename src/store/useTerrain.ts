@@ -101,6 +101,7 @@ import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
+import { rareKindsIn, sweptBy } from '../lib/feats/ground'
 import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onInventoryMerged, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
@@ -692,7 +693,7 @@ async function claimChunk(key: string, choice: 'survey' | 'develop', taken?: () 
     clearWalker(s, key)
     // A develop is its own count: never a survey in the MINING numbers, nor the tour's "surveyed".
     if (at.revision === OPEN_GROUND) noteMining({ type: 'develop', chunk: key }, s.owner)
-    else { count('surveyed'); noteMining({ type: 'survey', chunk: key }, s.owner) }
+    else { count('surveyed'); noteMining({ type: 'survey', chunk: key, rare: rareKindsIn(slot.generated) }, s.owner) }
     useTerrain.getState().say(at.revision === OPEN_GROUND ? DEVELOPED_WORDS : 'Terrain revealed from cyberspace\'s structure.')
   } catch {
     s.surveyedKeys.delete(key)
@@ -801,6 +802,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
     if (!change) return false
     record(s, change)
     noteDug(s.owner, change.chunk)
+    noteSweeps(s, [change])
     count('mined')
     noteMining({ type: 'mine', kind: kindId(id) }, s.owner)
     // What it carries as: its own id, a later revision's too (blocks.ts kindId). Only the extension marker is carried as nothing.
@@ -1191,6 +1193,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       out.push({ at: [c[0], c[1], c[2]], id, carry: carry === 255 ? 0 : carry })
     }
     recordMany(s, changes)
+    noteSweeps(s, changes)
     return out
   },
 
@@ -1211,6 +1214,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       if (change) { changes.push(change); noteDug(s.owner, change.chunk) }
     }
     recordMany(s, changes)
+    noteSweeps(s, changes)
     return null
   },
 
@@ -1321,6 +1325,22 @@ async function foldKey(s: TerrainSession, key: string): Promise<void> {
   s.pending.delete(key)
   useTerrain.setState({ waiting: countWaiting(s) })
   if (s.db) await foldChunk(s.db, s.owner, key, layer, seqs, Date.now()).catch(() => { /* the ops stay in the log */ })
+}
+
+/**
+ * CLEAN SWEEP (lib/feats/ground.ts sweptBy): after your own digging is recorded (a mine, a blast, a smash), each chunk
+ * it left mined out is told once to MINING's listeners (store/useFeats.ts counts a chunk once). One scan a chunk at
+ * most, and only when a block of the ground itself was dug.
+ */
+function noteSweeps(s: TerrainSession, changes: readonly Change[]): void {
+  const done = new Set<string>()
+  for (const change of changes) {
+    if (change.id !== EMPTY || done.has(change.chunk)) continue
+    const slot = s.world.slotByKey(change.chunk)
+    if (!slot?.generated || slot.generated[change.cell] !== change.was) continue
+    done.add(change.chunk)
+    if (sweptBy(slot, change.cell, change.was)) noteMining({ type: 'sweep', chunk: change.chunk }, s.owner)
+  }
 }
 
 /** Record a change: the log in memory and on the device, the layer folded when the log is long. */

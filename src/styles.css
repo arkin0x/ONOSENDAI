@@ -23540,6 +23540,20 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .badges__prize svg { flex: none; color: var(--bp-item-orange, #f47000); }
 .badges__row--later .badges__prize { color: rgba(255, 255, 255, 0.55); }
 .badges__date { flex: none; font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+/* FEATS (hud/FeatsPanel.tsx): the badges outside the ladder, in their own group under its rows: the app's violet
+   (--sidestep) where the ladder has gold. A feat with no tier yet is dimmed as a later rung is. The tier points are
+   drawn over the picture, on its own 64-unit grid. The number is one mono line, so a row never changes height. */
+.feats__head { margin-top: 16px; }
+.feats__head .bagsection__rule { background: linear-gradient(90deg, rgba(192, 125, 255, 0.6), rgba(192, 125, 255, 0.08)); }
+.feats__row { --border-c: rgba(192, 125, 255, 0.18); }
+.feats__row--earned { --border-c: rgba(192, 125, 255, 0.4); }
+.feats__medal { position: relative; }
+.feats__points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
+.feats__medal--none { filter: grayscale(1) brightness(0.5); }
+.feats__row--none .badges__name, .feats__row--none .badges__goal { color: rgba(255, 255, 255, 0.6); }
+.feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
+.feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }
 /* BADGES' button on the bag's title line: the dot while a badge is new, on its corner as the notices' bell has it. */
 .notif__dot.terrain-sheet__icondot { top: -4px; right: -4px; width: 8px; height: 8px; }

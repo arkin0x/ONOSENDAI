@@ -1,5 +1,5 @@
 /**
- * paidRide.ts - the app asks before a move gives up a ride you paid for (owner's side, 2026-12-22).
+ * paidRide.ts - the app asks before a move gives up a ride you paid for (2026-12-22).
  *
  * A ride's proof is bound to the chain head it was bought from (DECK-0001 §5.3), so once HOSAKA is paid, the first move
  * signed from there makes it worthless. That used to happen without a word: CANCEL, a declined signature or a proof that

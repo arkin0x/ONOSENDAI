@@ -168,6 +168,7 @@ import {
 import { cloudVerifyIssue } from '../lib/cloudVerify'
 import { localSidestepFailures } from '../lib/sidestepCheck'
 import {
+  CloudFlowError,
   clearCloudJob,
   clearKeysTicket,
   loadKeysTicket,

@@ -604,6 +604,46 @@ describe('around it', () => {
     expect({ asking: asking(), charged: hosaka.charged }).toEqual({ asking: null, charged: 0 })
   })
 
+  it('an invoice that settles after another tab moved you: the job is not started, so nothing is spent on it', async () => {
+    await board()
+    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
+    let settle: (d: unknown) => void = () => {}
+    api.waitForDeposit.mockReturnValue(new Promise((r) => { settle = r }))
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+    await vi.waitFor(() => expect(S().cloud.status).toBe('awaiting_payment'))
+    const was = S().prevEventId
+    useCyberspace.setState({ prevEventId: 'ee'.repeat(32) })
+    settle({ deposit_id: 'd', status: 'settled', amount_msats: COST })
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'))
+    expect(api.startJob).not.toHaveBeenCalled()
+    expect(S().cloud.rideError).toMatch(/not started.*on your HOSAKA balance/)
+    useCyberspace.setState({ prevEventId: was })
+  })
+
+  it('the real HOSAKA client says an order left only once it is signed, as it goes', async () => {
+    const { createHosaka } = await vi.importActual<typeof import('../../lib/hosaka')>('../../lib/hosaka')
+    const log: string[] = []
+    let signed: () => void = () => {}
+    const sign = async (t: Parameters<typeof realSign>[0]): Promise<NostrEvent> => { log.push('asked'); await new Promise<void>((r) => { signed = r }); return realSign(t) as Promise<NostrEvent> }
+    const answer = { id: 'j', status: 'computing', cost_msats: COST, poll_token: 'tok', result: null, error: null }
+    const client = createHosaka({ apiUrl: 'http://127.0.0.1:9', sign, fetch: (async () => { log.push('fetch'); return new Response(JSON.stringify(answer), { status: 200 }) }) } as never)
+    const order = client.submitRide('ab'.repeat(32), 100, 105, undefined, () => log.push('sent'))
+    await vi.waitFor(() => expect(log).toEqual(['asked']))
+    signed()
+    await order
+    expect(log).toEqual(['asked', 'sent', 'fetch'])
+    // Let go while the signer thinks: HOSAKA never hears of it.
+    log.length = 0
+    const stopIt = new AbortController()
+    const dropped = client.submitRide('cd'.repeat(32), 100, 105, stopIt.signal, () => log.push('sent')).catch((e: Error) => e.name)
+    await vi.waitFor(() => expect(log).toEqual(['asked']))
+    stopIt.abort()
+    signed()
+    await dropped
+    expect(log).toEqual(['asked'])
+  })
+
   it('given up in another tab: this one lets go of it, and asks nothing', async () => {
     await chained()
     S().cancelCloud()

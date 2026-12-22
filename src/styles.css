@@ -13956,6 +13956,8 @@ a.feed__act { text-decoration: none; }
 .demo__btn--next { color: var(--bg); background: var(--accent); }
 /* What the step asks for (OPEN STRAYLIGHT CAFE) says the most: more of the row, and two lines inside its height. */
 .demo__btn.tutorial__action { flex-grow: 1.6; line-height: 1.15; }
+/* On the narrowest phones its words took a third line, out of the button. */
+@media (max-width: 340px) { .demo__btn.tutorial__action { padding: 0 4px; letter-spacing: 0.07em; } }
 .demo__btn--next.is-skip { color: var(--accent); background: rgba(0, 229, 255, 0.06); }
 .demo__btn--live { flex: 0 0 auto; color: var(--bg); background: var(--ok); border-color: var(--ok); padding: 0 14px; }
 .demo__btn--read { color: var(--accent); background: rgba(0, 229, 255, 0.06); border-color: rgba(0, 229, 255, 0.5); }
@@ -14658,11 +14660,12 @@ html.tv-broadcast body { overflow: hidden; }
    stand closer, and the words have what that frees: the title and two lines on a screen 310px tall. Never on the cross:
    the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
    Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
-   and from 740px wide it leaves MOVE's ring clear as well. */
+   and from 740px wide it leaves MOVE's ring clear as well. It starts right of the LIVE chip (44px, the stack's one chip
+   in the tutorial): under it, the stack is pushed down (hud/DemoCoach.tsx useCoachOffsets), and the chip lay on MOVE. */
 @media (orientation: landscape) and (max-height: 520px) {
   .demo.tutorial {
     --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
-    --coach-w: min(460px, calc(100vw - var(--coach-r) - 8px), max(400px, calc(100vw - var(--coach-r) - 124px)));
+    --coach-w: min(460px, calc(100vw - var(--coach-r) - var(--instruments-x) - 48px), max(400px, calc(100vw - var(--coach-r) - 124px)));
     left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
     transform: none;
     width: var(--coach-w);
@@ -14682,6 +14685,11 @@ html.tv-broadcast body { overflow: hidden; }
   .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
   .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
   .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+}
+/* The narrowest of them: a sentence takes three lines there, and the rows close up for the third. */
+@media (orientation: landscape) and (max-height: 520px) and (max-width: 600px) {
+  .demo.tutorial:not(.demo--min) { padding: 5px 12px; gap: 3px; }
+  .demo.tutorial > .demo__body { gap: 2px; }
 }
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 

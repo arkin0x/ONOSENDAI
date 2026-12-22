@@ -32,6 +32,10 @@ export interface MetalOptions {
   direct?: boolean
   /** For the checks only (skiff/sound.ts). */
   probe?: SoundProbe
+  /** The colour of the core's light on the metal, linear red, green, blue. Left out, the Skiff's violet. */
+  core?: readonly [number, number, number]
+  /** Whether the two rail lights shine on the metal. Left out, they do (the Skiff's). */
+  rails?: boolean
 }
 
 export interface Metal {
@@ -87,7 +91,7 @@ vec3 env(vec3 d, float r) {
 #endif`
 
 const FRAG = /* glsl */ `
-uniform float uInside; uniform float uLit; uniform float uBurn; uniform vec3 uCoreAt;
+uniform float uInside; uniform float uLit; uniform float uBurn; uniform vec3 uCoreAt; uniform vec3 uCore; uniform float uRails;
 varying vec3 vN; varying vec3 vNo; varying vec3 vP; varying vec3 vO; varying vec3 vC; varying vec4 vF; varying vec3 vU; varying vec3 vLc;
 ${SOUND}
 ${ENV}
@@ -176,10 +180,10 @@ void main() {
   // The core's violet on what faces it, and the rail lights' amber along the rails.
   vec3 toCore = uCoreAt - vO; float cd = dot(toCore, toCore); vec3 lc = unit(vLc);
   float cs = pw(clamp(dot(r, lc), 0.0, 1.0), mix(60.0, 6.0, rough));
-  col += vec3(0.62, 0.3, 1.0) * (cs * 1.6 + max(dot(n, lc), 0.0) * 0.06) * tint / (1.0 + cd * 3.0) * uLit;
+  col += uCore * (cs * 1.6 + max(dot(n, lc), 0.0) * 0.06) * tint / (1.0 + cd * 3.0) * uLit;
   vec3 railP = vec3(sign(vO.x) * 1.12, 0.13, clamp(vO.z, -4.6, -1.2));
   vec3 toRail = railP - vO; float rd = dot(toRail, toRail);
-  col += vec3(1.0, 0.5, 0.06) * tint * max(dot(unit(vNo), unit(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
+  col += vec3(1.0, 0.5, 0.06) * tint * max(dot(unit(vNo), unit(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit * uRails;
   // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
   // washed in it read as mustard).
   float back = smoothstep(0.55, 1.0, vNo.z);
@@ -226,6 +230,7 @@ function make(opts: MetalOptions, fragmentShader: string, glass: boolean): Metal
   const uniforms: Record<string, IUniform> = {
     uCoreAt: { value: new Vector3(...SKIFF_CORE) },
     uInside: { value: opts.inside ? 1 : 0 },
+    uCore: { value: new Vector3(...(opts.core ?? [0.62, 0.3, 1.0])) }, uRails: { value: opts.rails === false ? 0 : 1 },
     uLit: { value: 1 },
     uBurn: { value: 0 },
     uRig: { value: new Matrix4() },

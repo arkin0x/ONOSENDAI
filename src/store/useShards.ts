@@ -150,6 +150,7 @@ import { BAG_SAFE_BYTES, bagSizeRefusal, signedBytes } from '../lib/bagSize'
 import { addsEntries, bagBytes, heldBy, planUnderCap, referenceFor, sealFor, withReferences, type FitCandidate } from '../lib/bagFit'
 import { ROOM_BAG_SETTINGS, inRoom, innermostRoomAt, newDoorSecret, roomDoorAt, roomEntries, roomKey, roomKeyOf, roomLookupId, roomOf, type OwnDoor } from '../lib/doors'
 import { commitDoorSecret, doorSecret, keepDoorSecret } from './doorSecrets'
+import { onSite } from './onSite'
 import { entriesIn, isListed, noteStored, onHiddenChange, reloadLocalView, saveRows, saveRowsResult, UNCLAIMED, type SaveResult, type SaveTrouble } from './hiddenStorage'
 import { builtInLook, builtInLookTags, doorHeightOf, isDoor, keptInChest, lookOf, lookTags, lookTagsOf, posedLook, posedWrapper, setSealedLookFetch, wireLook, wireOpenLook, type LookName, type LookPose } from '../lib/looks'
 import { CHEST_LOOK_NOT_SENT_MOVE, inlineKeyLook, keyLookTag, KEY_LOOK_NOT_BROADCAST, KEY_LOOK_NOT_FETCHED, KEY_LOOK_NOT_SENT, KEY_LOOK_NOT_SENT_MOVE, openSealedLookPayload, sealKeyLook, sealLookTags, sealedLookAddresses, sealedLookLimit } from '../lib/sealedLooks'
@@ -2245,7 +2246,8 @@ interface ShardsState {
    * TAKE on found items, by event id (arkinox, 2026-10-26: "i want to TAKE
    * them"): every keypair item among them that is still found here goes into
    * ITEMS, once. One only Cyberspace TV showed is held as watched, so it
-   * opens nothing by itself, as before. Returns what was new.
+   * opens nothing by itself, as before. Only what is where you are (store/onSite.ts).
+   * Returns what was new.
    */
   takeFound: (eventIds: string[]) => HeldItem[]
   /**
@@ -6989,8 +6991,9 @@ export const useShards = create<ShardsState>((set, get) => {
       // What a reload opened again was found before: no second ceremony.
     },
 
-    takeFound: (eventIds) => {
+    takeFound: (asked) => {
       const { discovered } = get()
+      const eventIds = asked.filter((id) => onSite(id, null))
       const me = cyber().identity.pubkey
       const muted = useMutes.getState().muted
       // What the mute list hides is neither listed nor taken (review of #464, S5).
@@ -7002,7 +7005,7 @@ export const useShards = create<ShardsState>((set, get) => {
       try {
         for (const id of eventIds) {
           const h = discovered[id]
-          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author)
+          if (h?.type === 'blueprint' && h.blueprint && !findHidden(h, muted, me)) useBlueprints.getState().addFound(h.blueprint.record, h.author, { id, place: h })
         }
       } finally { endBatch() }
       const playedIds = playedFinds(me)

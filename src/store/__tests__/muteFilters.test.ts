@@ -19,6 +19,7 @@ import type { LootItem } from '../../lib/loot'
 import { spectate } from '../../lib/spectator'
 import { findHidden, useShards, worldItemHidden } from '../useShards'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useMutes } from '../useMutes'
 import { presenceDrawn, usePresence } from '../usePresence'
 import { useChat } from '../useChat'
@@ -50,6 +51,7 @@ const inner = (pubkey: string, id: string, tags: string[][] = []): NonNullable<H
 let identityBefore: ReturnType<typeof useCyberspace.getState>['identity']
 
 beforeEach(() => {
+  standAt({ x: 0n, y: 0n, z: 0n })
   identityBefore = useCyberspace.getState().identity
   // The finds below are said in plane 0; the store's own planes come from a random identity's spawn. Pinned, so the plane filters (spec §7.6 Planes) do not make this test a coin flip.
   useCyberspace.setState({ anchorPlane: 0, headPlane: 0, plane: 0 })

@@ -23,6 +23,7 @@ import { padMode, type PadMode } from '../store/padMode'
 import { useFollowView } from '../store/followView'
 import { useTerrain } from '../store/useTerrain'
 import { useScan } from '../store/useScan'
+import { useShards } from '../store/useShards'
 import { shortHex } from '../lib/time'
 import { ProfilePic, ProfileTap } from './ProfileBadge'
 import { AskBubble } from './AskBubble'
@@ -596,17 +597,18 @@ const MODE_ROWS: Record<PadMode, { title: string; rows: Array<[string, string]>;
     rows: [
       ['W A S D', 'fly the view forward, left, back, right (hold)'],
       ['R / F or C', 'fly the view up / down (hold)'],
-      ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
+      ['NUDGE open', 'the same keys step the cursor one cell instead: W up, A left, S or C down, D right, R into the screen, F out of it'],
       ['Arrow keys', 'move the cursor one cell on screen'],
       ['Space', 'hold: HOP HERE, a full bar hops to the cursor'],
       ['Shift + Space', 'HOP HERE at once'],
       ['X', 'recall: the camera back behind you (region mode: reset the cursor, collapse the region)'],
+      ['X (NUDGE open)', 'scale back to 2^0'],
       ['Q / E', 'scale step out / in (zoom)'],
       ['N', 'SCAN on / off'],
       ['T', 'SAVED: your saved chunks and places'],
       [SHARD_OFFER_KEY, 'open the shard or sprite you clicked or a new blueprint (OPEN on its chip), or go through the portal you stand in (USE)'],
     ],
-    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, R flies it up and F or C down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S FAR and NEAR; the arrow keys always do. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Space hops at once. Enter opens the CHAT. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
+    hint: 'VIEW is a free look from your head. W A S D fly the view level, the way the camera faces, R flies it up and F or C down; the cursor waits, and comes to the middle of the view once you stop. Open NUDGE and the same keys step the cursor a cell at a time, W and S up and down, R and F into the screen and out of it; the arrow keys always do. Hold Space (or HOP HERE) to hop to the cursor: let go before the bar is full and nothing happens, and Shift+Space hops at once. Enter opens the CHAT. X, or RECALL on the pad, brings the cursor home and VIEW stays; Esc, V or Tab go back to MAIN. The Region button picks a region for a private speakeasy.',
   },
   walk: {
     title: 'Controls · WALK',
@@ -661,15 +663,35 @@ const SCAN_PAST_ROWS: { title: string; rows: Array<[string, string]>; hint: stri
   rows: [
     ['W A S D', 'fly the view forward, left, back, right (hold)'],
     ['R / F or C', 'fly the view up / down (hold)'],
-    ['NUDGE open', 'the same keys step the cursor one cell instead: W FAR, A left, S NEAR, D right, R up, F or C down'],
+    ['NUDGE open', 'the same keys step the cursor one cell instead: W up, A left, S or C down, D right, R into the screen, F out of it'],
     ['Arrow keys', 'move the cursor one cell on screen'],
     [', / .', 'scan height down / up'],
     ['Space', 'scan the purple cube'],
     ['X', 'cancel the scan, or recall the cursor'],
+    ['X (NUDGE open)', 'cancel the scan, or the scale back to 2^0'],
     ['Q / E', 'scale step out / in (zoom)'],
     ['N', 'SCAN off, back to VIEW'],
   ],
   hint: 'SCAN looks for things hidden at the scan height in the purple cube at the cursor, with VIEW\'s keys to move about. Up to your device limit it is free; above it HOSAKA computes it for the price shown, and only the SCAN button pays.',
+}
+
+/** The keys while something is being placed in VIEW past the tour: they step it, and the zoom and X keep their own (hooks/useKeyboard.ts placingInView). */
+const PLACE_ROWS: { title: string; rows: Array<[string, string]>; hint: string } = {
+  title: 'Controls · PLACE',
+  rows: [
+    ['W A S D', 'move it one step: into the screen, left, out of it, right, NUDGE open or shut'],
+    ['R / F or C', 'move it one step up / down'],
+    ['Arrow keys', 'move it one step on screen'],
+    ['Q / E', 'scale step out / in (zoom)'],
+    [', / .', 'step finer / coarser'],
+    ['Space', 'place it, or press the option in the focus ring'],
+    ['Ctrl + Enter', 'place it (the main button)'],
+    ['Z', 'turn it a quarter about Y'],
+    ['PageUp / PageDown', 'placing cards: card before / after'],
+    ['- / =', 'placing cards: focus ring to the option before / after'],
+    ['X', 'bring it back to your avatar, still placing'],
+  ],
+  hint: 'Placing in VIEW, the movement keys move what you are placing, never the camera, and Q and E zoom. Space places it. X, or RECALL on the pad, brings it back to your avatar; Esc is CANCEL.',
 }
 
 /** VIEW's keys in the tour and /demo, which keep the cursor keys and the Space and Shift flies they taught. */
@@ -711,7 +733,7 @@ const BEHIND_ROWS: { title: string; rows: Array<[string, string]>; hint: string 
   hint: 'VIEW from behind you: the same walk as GO, every step on your chain. Mining, placing, SMASH and SURVEY work in GO. V goes back.',
 }
 
-function Controls(): JSX.Element {
+export function Controls(): JSX.Element {
   const walking = useCyberspace((s) => s.walking)
   const viewing = useCyberspace((s) => s.viewing())
   // A placing session past the tour shows VIEW's keys (store/placeSession.ts).
@@ -722,11 +744,13 @@ function Controls(): JSX.Element {
   // VIEW's keys past the tour and in /demo (owner, 2026-12-04); a tour run and the newcomer view keep the ones they teach.
   const pastTour = useEffectiveModes() === MAIN_VIEW_MODES
   const behind = useFollowView((s) => s.on)
-  const { title, rows: modeRows, hint } = behind && terrain ? BEHIND_ROWS : mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
+  // Something lined up in VIEW has its own keys, and SCAN's N does nothing there (review of #1379).
+  const placing = useShards((s) => s.pending !== null) && pastTour && mode === 'view'
+  const { title, rows: modeRows, hint } = behind && terrain ? BEHIND_ROWS : placing ? PLACE_ROWS : mode === 'view' && !pastTour ? VIEW_TOUR_ROWS : mode === 'scan' && pastTour ? SCAN_PAST_ROWS : MODE_ROWS[mode]
   // Past the tour Enter opens the CHAT in MAIN and VIEW alike and Space held is HOP HERE (owner, 2026-12-15: "Enter should
   // be Chat"; the VIEW rows say Space); C is down there (each mode's rows), so the canonical view is C's on the tour only.
   const shared = pastTour
-    ? SHARED_ROWS.filter((r) => r[0] !== 'C').map((r): [string, string] => (r[0] === 'Enter (VIEW)' ? ['Enter', 'open the CHAT'] : r))
+    ? SHARED_ROWS.filter((r) => r[0] !== 'C' && !(placing && r[0] === 'N')).map((r): [string, string] => (r[0] === 'Enter (VIEW)' ? ['Enter', 'open the CHAT'] : r))
     : SHARED_ROWS
   // MODES can put WALK in the mode button's ring (store/modeOrder.ts): X then only stops the walk.
   const walkInRing = useModeRoles().ring.includes('walk')
@@ -741,8 +765,10 @@ function Controls(): JSX.Element {
         <h2>{title}</h2>
       </header>
       <dl className="keys">
-        {[...rows, ...shared].map(([key, description]) => (
-          <div key={key}>
+        {/* Keyed by place: a mode's own row and the shared one may name the same key (N in VIEW), and a list keyed by it
+            left the old N behind as the rows changed. */}
+        {[...rows, ...shared].map(([key, description], i) => (
+          <div key={i}>
             <dt>
               <kbd>{key}</kbd>
             </dt>

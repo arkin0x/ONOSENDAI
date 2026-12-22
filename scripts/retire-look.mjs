@@ -57,9 +57,19 @@ for (const [name, size] of Object.entries(SIZES)) {
   let page = await open('first'); await page.waitForTimeout(3000)
   await page.evaluate(() => localStorage.setItem('probe:fail', '|builder')); await page.close()
   page = await open('failing'); await page.setViewportSize(size)
-  await page.evaluate(async () => { (await import('/src/terrain/openBag.ts')).openBagOn('advanced'); (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) })
-  await page.waitForTimeout(2500)
   const button = page.locator('.terrain-adv__retire'), box = async () => JSON.stringify(await button.boundingBox())
+  for (let i = 0; i < 12 && !(await button.count()); i++) {
+    const was = await page.evaluate(async () => {
+      const t = (await import('/src/store/useTerrain.ts')).useTerrain, b = (await import('/src/terrain/bagOpen.ts')).useBagOpen
+      const now = { sheet: t.getState().sheet, active: t.getState().active, tab: b.getState().tab, seen: [...document.querySelectorAll('[role=dialog], .terrain-sheet')].map((e) => e.className) }
+      ;(await import('/src/terrain/openBag.ts')).openBagOn('advanced')
+      return now
+    })
+    console.log(name, 'opening', JSON.stringify(was))
+    await page.waitForTimeout(5000)
+    await page.screenshot({ path: `${OUT}/${name}-0-opening.png` })
+  }
+  if (!(await button.count())) { await ctx.close(); continue }
   await button.scrollIntoViewIfNeeded()
   const shot = async (what) => { console.log(name, what, '|', await button.textContent(), '|', await page.locator('.terrain-adv__said').textContent(), '|', await box()); await page.screenshot({ path: `${OUT}/${name}-${what}.png` }) }
   await shot('1-before')

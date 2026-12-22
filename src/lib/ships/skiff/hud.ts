@@ -9,10 +9,10 @@
  * The look (owner, 2026-12-22): Krypton in a truly light cut (a few characters of it, public/fonts/SkiffHud-*.woff2,
  * loaded here and drawn again once it is in: the app ships Regular only, and asking that for 600 made the phone fake a
  * bold), amber numbers that let the view through like light on glass (HudLook.glass), mint marks, and a glow through
- * the app's own bloom. No words that instruct. The dark edge under each mark is thin and fades with it.
+ * the app's own bloom. No words that instruct. Under each mark there is only smoke, soft and fading with it, for a bright sky.
  *
- * Cost: one canvas (drawn only when a number changes, at most twelve times a second) and a small strip for the tape,
- * which the shader slides, so turning costs no drawing. Four draws, thirty-two triangles: each of the two is drawn
+ * Cost: one canvas (drawn only when a number changes, at most twelve times a second) and the tape, which the shader
+ * draws and slides, so turning costs no drawing. Four draws, thirty-two triangles: each of the two is drawn
  * once for its light and once more, colour untouched, to tag that light for the bloom (scene/worldBloom.tsx: a texel
  * with alpha above nothing blooms). The dark edges are never tagged, so nothing of the view behind them glows.
  *
@@ -23,7 +23,7 @@
 
 import {
   AddEquation, BufferGeometry, CanvasTexture, CustomBlending, DoubleSide, Float32BufferAttribute, LinearFilter, Matrix4, Mesh, OneFactor, OneMinusSrcAlphaFactor,
-  RepeatWrapping, ShaderMaterial, Vector3, ZeroFactor, type IUniform,
+  ShaderMaterial, Vector3, ZeroFactor, type IUniform,
 } from 'three'
 import { SOUND } from './sound'
 
@@ -93,7 +93,7 @@ export const HUD_W = 512, HUD_H = 640
 /** The canvas's parts, in its own pixels: [x, y, w, h]. */
 export const HUD_PARTS = { ladder: [0, 0, 256, 512], speed: [256, 0, 256, 512], number: [128, 512, 256, 128] } as const
 /** Mint for the marks; amber for what you read (speed, heading, pointer, tall ticks, your rung); a hotter orange for the afterburner, so it still says burning beside the amber; white for the target's mark alone. */
-const MINT = '#7cffc4', AMBER = '#ffc259', BURN = '#ff5a1c'
+const MINT = '#7cffc4', AMBER = '#ffb02e', BURN = '#ff641a'
 type Ctx = CanvasRenderingContext2D
 
 /** What can be chosen of the look; HUD_LOOK is what ships. */
@@ -136,20 +136,31 @@ const FONT = `'${FAMILY}', 'Monaspace Krypton', ui-monospace, 'SF Mono', Menlo, 
 /** Never above 400: the app has no bold of this face, and a browser asked for one smears the Regular. */
 const font = (px: number, weight: number): string => `${Math.min(400, Math.max(100, Math.round(weight)))} ${Math.round(px)}px ${FONT}`
 
-/** A line with a thin dark edge under it that fades with it; `glow` adds a soft halo round a bright one. */
+/**
+ * Smoke under a mark: a soft dark breath round it, nothing with an edge, so over a dark sky it is not there at all and
+ * over a bright one the light still has something to stand on. It fades with the mark.
+ */
+function smoke(c: Ctx, alpha: number, blur: number, draw: () => void): void {
+  c.save()
+  c.shadowColor = `rgba(0,0,0,${(0.7 * alpha).toFixed(3)})`; c.shadowBlur = blur; c.shadowOffsetX = 0; c.shadowOffsetY = 0
+  c.globalAlpha = 0.22 * alpha; c.fillStyle = '#000000'; c.strokeStyle = '#000000'
+  draw(); draw()
+  c.restore()
+}
+/** A line over its smoke; `glow` adds a soft halo round a bright one. */
 function line(c: Ctx, pts: readonly (readonly [number, number])[], color: string, width: number, alpha = 1, glow = true): void {
   const path = (): void => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))) }
   c.lineCap = 'butt'; c.lineJoin = 'miter'
-  c.globalAlpha = 0.32 * alpha; c.strokeStyle = '#000000'; c.lineWidth = width + 2.5; path(); c.stroke()
+  smoke(c, alpha, 7, () => { c.lineWidth = width + 1; path(); c.stroke() })
   if (glow) { c.globalAlpha = 0.16 * alpha; c.strokeStyle = color; c.lineWidth = width * 2.6; path(); c.stroke() }
   c.globalAlpha = alpha; c.strokeStyle = color; c.lineWidth = width; path(); c.stroke()
   c.globalAlpha = 1
 }
-/** Words in the light cut, `alpha` solid, the dark edge thin and fading with them. */
+/** Words in the light cut, `alpha` solid, over their smoke. */
 function text(c: Ctx, s: string, x: number, y: number, color: string, px: number, align: CanvasTextAlign, look: HudLook, alpha = 1): void {
   const a = clamp01(alpha)
   c.font = font(px, look.weight); c.textAlign = align; c.textBaseline = 'middle'; c.lineJoin = 'round'
-  c.globalAlpha = 0.3 * a * a; c.strokeStyle = '#000000'; c.lineWidth = Math.max(2, px * 0.045); c.strokeText(s, x, y)
+  smoke(c, a, Math.max(6, px * 0.16), () => { c.fillText(s, x, y) })
   c.globalAlpha = a; c.fillStyle = color; c.fillText(s, x, y)
   c.globalAlpha = 1
 }
@@ -210,7 +221,8 @@ function drawNumber(c: Ctx, v: HudValues, look: HudLook): void {
     const deg = ((Math.round(v.heading) % 360) + 360) % 360
     text(c, String(deg).padStart(3, '0'), w / 2, h * 0.42, AMBER, h * 0.74, 'center', look, glass)
     // The mark the tape runs under.
-    c.globalAlpha = 0.3; c.fillStyle = '#000000'; c.beginPath(); c.moveTo(w / 2, h * 1.0); c.lineTo(w / 2 - h * 0.13, h * 0.82); c.lineTo(w / 2 + h * 0.13, h * 0.82); c.closePath(); c.fill()
+    const tip = (): void => { c.beginPath(); c.moveTo(w / 2, h * 0.98); c.lineTo(w / 2 - h * 0.085, h * 0.85); c.lineTo(w / 2 + h * 0.085, h * 0.85); c.closePath(); c.fill() }
+    smoke(c, 1, 6, tip)
     c.globalAlpha = 1; c.fillStyle = AMBER; c.beginPath(); c.moveTo(w / 2, h * 0.98); c.lineTo(w / 2 - h * 0.085, h * 0.85); c.lineTo(w / 2 + h * 0.085, h * 0.85); c.closePath(); c.fill()
   })
 }
@@ -224,18 +236,8 @@ export function hudKey(v: HudValues): string {
 /** Draw the whole display. */
 export function drawHud(c: Ctx, v: HudValues, look: HudLook = HUD_LOOK): void { drawLadder(c, v, look); drawSpeed(c, v, look); drawNumber(c, v, look) }
 
-/** How many degrees the tape shows across its width, and how many its strip repeats over. */
+/** How many degrees the tape shows across its width, and how far apart its tall ticks stand (a short one every third of that). */
 export const TAPE_SPAN = 70, TAPE_PERIOD = 15
-function drawTape(c: Ctx, w: number, h: number): void {
-  c.clearRect(0, 0, w, h)
-  // A tall tick every fifteen degrees, a short one every five; the strip repeats, so the tall one is drawn at both ends.
-  for (const [deg, tall] of [[0, 1], [5, 0], [10, 0], [15, 1]] as const) {
-    const x = (deg / TAPE_PERIOD) * w
-    c.globalAlpha = 0.3; c.fillStyle = '#000000'; c.fillRect(x - 2.75, h * (tall ? 0.02 : 0.42), 5.5, h)
-    c.globalAlpha = tall ? 1 : 0.85; c.fillStyle = tall ? AMBER : MINT; c.fillRect(x - 1.5, h * (tall ? 0.08 : 0.48), 3, h)
-  }
-  c.globalAlpha = 1
-}
 
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 // The canvas holds its own dark edges: laid over the scene, the light on top. Colour is written linear. With TAG the
@@ -255,16 +257,25 @@ void main() {
   gl_FragColor = vec4(sound(light), sound(c.a * 0.85 * uGain));
 #endif
 }`
+const lin = (hex: string): string => `vec3(${[1, 3, 5].map((i) => Math.pow(parseInt(hex.slice(i, i + 2), 16) / 255, 2.2).toFixed(4)).join(', ')})`
 const TAPE_FRAG = /* glsl */ `
-uniform sampler2D face; uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; uniform float uPip; varying vec2 vUv;
+uniform float uGain; uniform float uHeading; uniform float uTarget; uniform float uShow; uniform float uRatio; uniform float uPip; varying vec2 vUv;
 ${SOUND}${TAG_OUT}
 float band(float d, float w) { return 1.0 - smoothstep(w, w + 0.07, d); }
 void main() {
-  float deg = (vUv.x - 0.5) * ${TAPE_SPAN.toFixed(1)};
-  vec4 c = texture2D(face, vec2((uHeading + deg) / ${TAPE_PERIOD.toFixed(1)}, vUv.y));
+  // The ticks are drawn here, a pixel and a quarter wide at any size of screen (a strip of them, shrunk onto a phone,
+  // came out as a third of a pixel and all but vanished): a tall amber one every ${TAPE_PERIOD} degrees, a short mint one every ${TAPE_PERIOD / 3}.
+  float at = uHeading + (vUv.x - 0.5) * ${TAPE_SPAN.toFixed(1)};
+  float step5 = ${(TAPE_PERIOD / 3).toFixed(1)};
+  float near = abs(fract(at / step5 + 0.5) - 0.5) * step5;
+  float px = near / max(fwidth(at), 1e-5);
+  float tall = 1.0 - step(0.5, abs(fract(floor(at / step5 + 0.5) / 3.0 + 0.5) - 0.5) * 3.0);
+  float reach = step(vUv.y, mix(0.52, 0.94, tall));
+  float tick = (1.0 - smoothstep(0.55, 1.25, px)) * reach;
+  float shade = (1.0 - smoothstep(1.0, 3.5, px)) * reach * 0.3;
   float edge = smoothstep(0.0, 0.45, 1.0 - abs(vUv.x - 0.5) * 2.0);
-  vec4 o = vec4(pow(max(c.rgb, vec3(1e-5)), vec3(2.2)) * c.a * 1.3, c.a * 0.85) * edge;
-  // The way to the target, in white, the one white thing here: the app's own target ring riding the tape (or a pair of
+  vec4 o = mix(vec4(0.0, 0.0, 0.0, shade), vec4(mix(${lin(MINT)} * 0.85, ${lin(AMBER)}, tall) * 1.3, 0.9), tick) * edge;
+    // The way to the target, in white, the one white thing here: the app's own target ring riding the tape (or a pair of
   // brackets), and an arrowhead pointing off the tape's end when the target is further round than the tape shows.
   float lim = ${(TAPE_SPAN / 2 - 4).toFixed(1)};
   float tx = clamp(uTarget, -lim, lim);
@@ -307,26 +318,23 @@ export interface SkiffHud {
 /** The display, or null where there is no canvas to draw on. */
 export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
   if (typeof document === 'undefined') return null
-  const made = ((): { c2: Ctx; face: CanvasTexture; tape: CanvasTexture } | null => {
+  const made = ((): { c2: Ctx; face: CanvasTexture } | null => {
     try {
       const cv = document.createElement('canvas'); cv.width = HUD_W; cv.height = HUD_H
-      const tv = document.createElement('canvas'); tv.width = 256; tv.height = 32
-      const ctx = cv.getContext('2d'), tctx = tv.getContext('2d')
-      if (!ctx || !tctx) return null
-      drawTape(tctx, 256, 32)
+      const ctx = cv.getContext('2d')
+      if (!ctx) return null
       const f = new CanvasTexture(cv); f.minFilter = LinearFilter; f.magFilter = LinearFilter; f.generateMipmaps = false
-      const t = new CanvasTexture(tv); t.minFilter = LinearFilter; t.magFilter = LinearFilter; t.generateMipmaps = false; t.wrapS = RepeatWrapping
-      return { c2: ctx, face: f, tape: t }
+      return { c2: ctx, face: f }
     } catch { return null }
   })()
   if (!made) return null
-  const { c2, face, tape } = made
+  const { c2, face } = made
   void hudFont(look.weight)
   const move = new Matrix4()
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uGain = { value: 1 }
   const faceUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: face }, uGain }
-  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, face: { value: tape }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 }, uPip: { value: look.pip === 'bracket' ? 1 : 0 } }
+  const tapeUniforms: Record<string, IUniform> = { uMove: { value: move }, uGain, uHeading: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uRatio: { value: 9 }, uPip: { value: look.pip === 'bracket' ? 1 : 0 } }
   const faceGeo = new BufferGeometry(), tapeGeo = new BufferGeometry()
   const uvOf = (p: readonly [number, number, number, number]): number[] => { const u0 = p[0] / HUD_W, u1 = (p[0] + p[2]) / HUD_W, v0 = 1 - (p[1] + p[3]) / HUD_H, v1 = 1 - p[1] / HUD_H; return [u0, v0, u1, v0, u1, v1, u0, v1] }
   faceGeo.setAttribute('position', new Float32BufferAttribute(new Float32Array(36), 3))
@@ -358,7 +366,7 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
   }
   let laid = '', key = '', wait = 0, shownHeading = 0, first = true, tick = -1
   return {
-    meshes, move, bytes: HUD_W * HUD_H * 4 + 256 * 32 * 4,
+    meshes, move, bytes: HUD_W * HUD_H * 4,
     layout(aspect, tanHalfFov) {
       const tan = tanHalfFov > 0 ? tanHalfFov : Math.tan(((aspect < 1 ? 120 : 55) * Math.PI) / 360)
       const now = `${aspect.toFixed(3)}|${tan.toFixed(4)}`
@@ -386,6 +394,6 @@ export function buildHud(look: HudLook = HUD_LOOK): SkiffHud | null {
         face.needsUpdate = true
       }
     },
-    dispose() { faceGeo.dispose(); tapeGeo.dispose(); for (const m of meshes) (m.material as ShaderMaterial).dispose(); face.dispose(); tape.dispose() },
+    dispose() { faceGeo.dispose(); tapeGeo.dispose(); for (const m of meshes) (m.material as ShaderMaterial).dispose(); face.dispose() },
   }
 }

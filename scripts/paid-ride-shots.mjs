@@ -4,7 +4,9 @@
  * page's own throwaway chain and the record RIDE VIA HOSAKA leaves, never a job.
  *
  * Checked as well: a real step in GO brings the question up and signs nothing; the ✕ gives nothing up; LEAVE does, and
- * the step then lands.
+ * the step then lands. At 1440 GO holds the mouse, and the yellow triangle is the pointer over the question
+ * (hooks/virtualCursor.ts): it is moved to each button as a hand moves it, and the ✕, RESUME, LEAVE, a press outside,
+ * Escape and Enter are each pressed. No press reaches the scene behind.
  *
  * Nothing reaches a relay or HOSAKA: every non-localhost request is refused, every socket is answered here and an EVENT
  * counts as a failure, LOCAL is set before load. Usage: start the dev server, then
@@ -44,7 +46,30 @@ try {
     page.on('pageerror', (e) => say(false, `[${name}] page error: ${e.message}`))
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
-    const press = (at) => opts.hasTouch ? at.tap() : at.click()
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded`) })
+    // Captured, the mouse is the triangle's. Headless Chromium reports a captured mouse's movement wrongly, so the movement
+    // is handed to the capturing canvas as a desktop browser reports it. Pressed, by the browser's own button, only once
+    // the triangle stands on the spot.
+    const at = () => page.evaluate(async () => { const v = await import('/src/hooks/virtualCursor.ts'); return v.virtualCursorOn() ? v.virtualCursorAt() : null })
+    const pressAt = async (to, what) => {
+      const t = await at()
+      if (t) {
+        await page.evaluate(([dx, dy]) => { document.pointerLockElement.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, movementX: dx, movementY: dy })) }, [to[0] - t.x, to[1] - t.y])
+        const n = await at()
+        if (!n || n.x !== to[0] || n.y !== to[1]) throw new Error(`${what}: the triangle is at ${JSON.stringify(n)}, not at ${to}: not pressed`)
+      } else await page.mouse.move(...to)
+      const under = await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return `${e?.tagName} ${e?.className} ${e?.textContent?.slice(0, 20)}` }, to)
+      console.log(`     [${name}] ${what}: the ${t ? 'triangle' : 'free mouse'} at ${JSON.stringify(t ? await at() : to)}, on "${under}"`)
+      await page.mouse.down()
+      await page.mouse.up()
+    }
+    // Its own moves of a captured mouse are kept out (backwards, and a jump of minus the mouse's place within a press), first of all.
+    await page.addInitScript(() => { window.addEventListener('pointermove', (e) => { if (e.isTrusted && document.pointerLockElement) e.stopImmediatePropagation() }, true) })
+    const press = async (loc) => {
+      if (opts.hasTouch) return loc.tap()
+      const b = await loc.boundingBox()
+      return pressAt([Math.round(b.x + b.width / 2), Math.round(b.y + b.height / 2)], (await loc.innerText()) || 'button')
+    }
     await page.goto(URL)
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
@@ -104,10 +129,23 @@ try {
       const { loadCloudJob } = await import('/src/lib/cloud.ts')
       return { signed: s.events.length, kept: loadCloudJob(s.identity.pubkey) !== null, mode: (await import('/src/store/padMode.ts')).currentPadMode() }
     })
+    const state = async (when) => console.log(`     [${name}] ${when} ${JSON.stringify(await page.evaluate(async () => {
+      const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+      const w = (await import('/src/store/useWalk.ts')).useWalk.getState()
+      const a = (await import('/src/store/paidRide.ts')).usePaidRideAsk.getState().ask
+      return { t: Math.round(performance.now()), ask: a?.id ?? null, dialogs: document.querySelectorAll('.modal').length, walking: s.walking, queue: w.queue.length, running: w.running !== null, signed: s.events.length, job: s.cloud.job?.jobId ?? null, cloud: s.cloud.status, proof: s.proof.status, said: s.proof.message, plan: s.plan?.status ?? null, atHead: s.atHead(), locked: document.pointerLockElement !== null }
+    }))}`)
     const before = await now()
     say(before.mode === 'terrain', `[${name}] GO opens with a paid ride kept`)
     await shot('2-go')
     const step = () => page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().press('right'); w.getState().settle() })
+    // What the scene behind hears: every press on its canvas from here on.
+    await page.evaluate(() => {
+      window.heard = []
+      const c = document.querySelector('canvas[data-scene="main"]')
+      for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) c.addEventListener(t, () => window.heard.push(t))
+    })
+    const heard = () => page.evaluate(() => window.heard.splice(0))
     const dialog = page.locator('.modal[aria-label="You have a paid ride from here."]')
     await step()
     await dialog.waitFor({ timeout: 15000 })
@@ -116,23 +154,93 @@ try {
     const up = await now()
     say(up.signed === before.signed && up.kept, `[${name}] the question is up, nothing signed, nothing given up`)
     const box = await dialog.locator('.modal__card').boundingBox()
+    const [no, yes] = await dialog.locator('.modal__cancel, .modal__confirm').evaluateAll((bs) => bs.map((b) => { const r = document.createRange(); r.selectNodeContents(b); const o = b.getBoundingClientRect(); return { word: b.textContent, w: Math.round(o.width * 10) / 10, h: o.height, y: o.y, lines: new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size, over: b.scrollWidth > b.clientWidth } }))
+    console.log(`     [${name}] the buttons ${JSON.stringify([no, yes])}`)
+    say(no.word === 'FORFEIT' && no.w === yes.w && no.h === yes.h && no.y === yes.y && no.lines === 1 && yes.lines === 1 && !no.over && !yes.over, `[${name}] both buttons on one line, equally wide`)
     say(box.x >= 0 && box.y >= 0 && box.x + box.width <= opts.viewport.width && box.y + box.height <= opts.viewport.height, `[${name}] the question fits the screen`)
+    const closed = async () => { for (let i = 0; i < 20 && await dialog.count() > 0; i++) await page.waitForTimeout(300); await page.waitForTimeout(600) }
+    const again = async () => {
+      if ((await now()).mode !== 'terrain') { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(3000) }
+      await step()
+      await dialog.waitFor({ timeout: 15000 })
+      await page.waitForTimeout(700)
+    }
+    // Nothing answered: the ride kept, nothing signed, no step left waiting, and the scene behind heard no press.
+    const aside = async (what) => {
+      await closed()
+      await state(what)
+      const a = await now()
+      const walk = await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().queue.length)
+      const through = await heard()
+      say(await dialog.count() === 0 && a.kept && a.signed === before.signed && walk === 0, `[${name}] ${what} gives nothing up and signs nothing`)
+      console.log(`     [${name}] ${what}: the scene heard ${JSON.stringify(through)}`)
+      say(!through.includes('pointerdown') && !through.includes('mousedown') && !through.includes('click'), `[${name}] ${what}: no press reaches the scene`)
+    }
+    await state('question')
     await press(dialog.locator('.modal-close').first())
-    await page.waitForTimeout(800)
-    const aside = await now()
-    say(await dialog.count() === 0 && aside.kept && aside.signed === before.signed, `[${name}] the X gives nothing up`)
+    await aside('the X')
+    if (!opts.hasTouch) {
+      await again()
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(500)
+      const still = await now()
+      say(await dialog.count() === 1 && still.kept && still.signed === before.signed, `[${name}] Enter answers nothing`)
+      await pressAt([200, 450], 'outside')
+      await aside('a press outside')
+      // RESUME: the ride is taken up again (HOSAKA is out of reach here, so it can only look), and the step is let go.
+      await again()
+      await page.evaluate(async () => {
+        const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+        window.took = 0
+        const real = cs.getState().resumeCloudJob
+        cs.setState({ resumeCloudJob: async () => { window.took++; cs.setState({ resumeCloudJob: real }) } })
+      })
+      await press(dialog.getByRole('button', { name: 'RESUME' }))
+      await aside('RESUME')
+      say(await page.evaluate(() => window.took) === 1, `[${name}] RESUME takes the ride up, once`)
+      // Escape, on this question and on the smash question, the same way: with the mouse captured the browser takes the first
+      // Escape to free it (headless leaves that to us), and the second one is the question's.
+      const smash = page.locator('.modal', { hasText: 'Smash anyway?' })
+      const escape = async (which, box) => {
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(500)
+        const first = await box.count()
+        await page.evaluate(() => document.exitPointerLock())
+        await page.waitForTimeout(1500)
+        const freed = await box.count()
+        await page.keyboard.press('Escape')
+        await page.waitForTimeout(1500)
+        const seen = { afterFirst: first, mouseFreed: freed, afterSecond: await box.count() }
+        console.log(`     [${name}] Escape on ${which}: ${JSON.stringify(seen)}`)
+        return JSON.stringify(seen)
+      }
+      const relock = async () => { await page.mouse.move(700, 300); await page.mouse.down(); await page.mouse.up(); await page.waitForTimeout(1500); console.log(`     [${name}] captured again: ${await page.evaluate(() => document.pointerLockElement !== null)}`) }
+      await page.evaluate(async () => { (await import('/src/lib/blueprint/smashConfirm.ts')).askBeforeSmash({ words: "This won't compile. It breaks 5 blocks. Smash anyway?", count: 5, rare: [], miss: null }, () => { window.smashed = true }) })
+      await smash.waitFor({ timeout: 15000 })
+      await page.waitForTimeout(1000)
+      const theirs = await escape('the smash question', smash)
+      await relock()
+      await again()
+      const ours = await escape('the paid ride question', dialog)
+      say(ours === theirs, `[${name}] Escape does the same on both questions`)
+      const e = await now()
+      say(e.kept && e.signed === before.signed, `[${name}] Escape gives nothing up and signs nothing`)
+      await relock()
+      await heard()
+    }
     await page.waitForTimeout(4000)
-    if ((await now()).mode !== 'terrain') { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(3000) }
-    await step()
-    await dialog.waitFor({ timeout: 15000 })
-    await page.waitForTimeout(700)
+    await again()
+    await state('question again')
     await press(dialog.getByRole('button', { name: 'FORFEIT' }))
+    await state('LEAVE pressed')
     let gone = await now()
     for (let i = 0; i < 40 && gone.signed === before.signed; i++) { await page.waitForTimeout(500); gone = await now() }
-    say(!gone.kept && gone.signed > before.signed, `[${name}] LEAVE gives the ride up and the step lands`)
+    await state('LEAVE after')
+    say(!gone.kept && gone.signed === before.signed + 1, `[${name}] LEAVE gives the ride up and the one step lands`)
+    say(!(await heard()).includes('pointerdown'), `[${name}] LEAVE: no press reaches the scene`)
     await shot('4-left')
+    if (process.env.TOUR !== '1') { await ctx.close(); continue }
     // On the tour taken again: the same question, over its card, both buttons in reach.
-    page.on('framenavigated', (f) => { if (f === page.mainFrame()) console.log(`     [${name}] the page loaded again`) })
     await page.evaluate(async () => {
       const w = (await import('/src/store/useWalk.ts')).useWalk
       w.getState().exit()

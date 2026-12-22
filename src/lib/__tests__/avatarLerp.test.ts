@@ -3,6 +3,8 @@
  * over one duration, and is never drawn at its destination before it gets
  * there (arkinox, 2026-10-12).
  */
+import { SHIP_CRUISE_MAX, SKIFF } from '../ships/shipDef'
+import { FLUID_RUN_SPEED } from '../fluidWalk'
 import { describe, expect, it } from 'vitest'
 import { AVATAR_GLIDE_MAX_MS, AVATAR_LERP_MS, AVATAR_SNAP_CELLS, AvatarLerp, MAX_GLIDE_STEP_MS, WALK_GLIDE_MAX_SPEED, glideMsFor, lerpRemaining, stepOf, walkStepsBetween, type Vec3 } from '../avatarLerp'
 
@@ -225,7 +227,12 @@ describe('a walk seen from outside (movement anchoring, 2026-12-18)', () => {
     // Two quick long HOPs (2000 gibsons, 3 s apart): placed as always, not crawled across the screen.
     expect(glideMsFor(3_000, 2_000, 'hop')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(4_000, 4 * WALK_GLIDE_MAX_SPEED + 1, 'hop')).toBe(AVATAR_LERP_MS)
-    // No walk publishes a hyperjump or a spawn.
+    // A ship at its fastest throttle step (lib/ships/shipDef.ts), 10 s of it published as one hop: seen as a flight.
+    expect(glideMsFor(10_000, 10 * SHIP_CRUISE_MAX, 'hop')).toBe(10_000)
+    expect(10 * SHIP_CRUISE_MAX).toBeLessThanOrEqual(AVATAR_SNAP_CELLS)
+    expect(WALK_GLIDE_MAX_SPEED).toBeGreaterThanOrEqual(2 * FLUID_RUN_SPEED)
+    // Its afterburner is a HOP from outside.
+    expect(glideMsFor(10_000, 10 * SKIFF.burn, 'hop')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(5_000, 10, 'hyperjump')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(5_000, 10, 'spawn')).toBe(AVATAR_LERP_MS)
     expect(glideMsFor(5_000, Number.POSITIVE_INFINITY, 'hop')).toBe(AVATAR_LERP_MS)

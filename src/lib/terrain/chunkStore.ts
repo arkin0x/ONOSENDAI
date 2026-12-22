@@ -64,7 +64,7 @@ export interface CellEdit {
   /** Owed for what it took, once your other devices were heard (terrainShare.ts settleOwed): written with it. */
   owe?: Owed
   /** What is remembered of the cell once it is stored, and never without it: what your other devices said of it (null: nothing), and what was taken out of it. */
-  noted?: { theirs: number | null; taken: Taken | null }
+  noted?: { theirs: number | null; taken: Taken | null; /** When they last said so (Unix seconds). */ at?: number }
   /** Asked as it is written: false refuses it, whatever is stored. */
   allowed?: () => boolean
   /** The group it is one of: one refused refuses all of it, in every chunk. */
@@ -153,7 +153,10 @@ export function writeEdits(db: IDBDatabase, owner: string, chunks: readonly stri
           const stored = said === undefined ? e.before : said ?? ground?.[e.cell]
           // A cell carried in from another key's layer (terrainShare.ts applyCarried) is yours without being in the layer.
           const same = !ground || !under || carried.has(e.cell) || (stored === e.before && (e.explicit === undefined || e.explicit === explicit.has(e.cell)))
-          if (!same || e.allowed?.() === false) { no.add(k); return }
+          // A block of another device of yours this one had taken already, their word of it no newer than that: only drawn there still.
+          const got = e.noted?.taken, had = got && got[1] === e.noted!.theirs && e.before !== got[1] ? taken.get(e.cell) : undefined
+          const again = !!had && had[1] === got![1] && e.noted!.at !== undefined && had[2] >= e.noted!.at
+          if (!same || again || e.allowed?.() === false) { no.add(k); return }
           now.set(e.cell, e.id)
           if (e.owe) owe.push(e.owe)
           if (e.explicitAfter) {

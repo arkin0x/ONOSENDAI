@@ -179,7 +179,7 @@ type Start = 'air' | 'theirs' | 'mine' | 'ground'
 type Theirs = 'none' | 'builds' | 'takes' | 'swaps'
 type When = 'before' | 'during' | 'unstored' | 'stored' | 'shared'
 type TabB = 'none' | 'before' | 'same' | 'after'
-interface Order { n: number; start: Start; theirs: Theirs; when: When; full: Full; tab: TabB; been: boolean; newer: boolean; owed?: boolean; closed?: boolean }
+interface Order { n: number; start: Start; theirs: Theirs; when: When; full: Full; tab: TabB; been: boolean; newer: boolean; owed?: boolean; closed?: boolean; group?: 'smash' | 'charge' | 'strike' }
 const ORDERS: Order[] = []
 for (const start of ['air', 'theirs', 'mine', 'ground'] as const) for (const theirs of (start === 'air' ? ['none', 'builds'] : ['none', 'takes', 'swaps']) as Theirs[])
   for (const when of (theirs === 'none' ? ['before'] : ['before', 'during', 'unstored', 'stored', 'shared']) as When[]) for (const full of [false, 'changes', 'all'] as const)
@@ -195,8 +195,16 @@ for (const start of ['theirs', 'mine'] as const) for (const theirs of ['none', '
 for (const start of ['air', 'theirs', 'mine', 'ground'] as const) for (const theirs of (start === 'air' ? ['none', 'builds'] : ['none', 'takes', 'swaps']) as Theirs[])
   for (const when of (theirs === 'none' ? ['before'] : ['before', 'unstored', 'stored']) as When[]) for (const full of ['changes', 'all'] as const) for (const tab of ['none', 'same'] as const)
     ORDERS.push({ n: ORDERS.length, start, theirs, when, full, tab, been: true, newer: false, closed: true })
+// Several blocks at once, the cell and one of this device's own beside it.
+const GROUPS = ORDERS.length
+for (const group of ['smash', 'charge', 'strike'] as const) for (const start of ['theirs', 'mine'] as const) for (const theirs of ['none', 'takes', 'swaps'] as const)
+  for (const when of (theirs === 'none' ? ['before'] : ['before', 'during', 'unstored', 'stored', 'shared']) as When[]) for (const full of [false, 'changes', 'all'] as const)
+    for (const tab of (start === 'mine' ? ['none'] : ['none', 'before', 'same', 'after']) as TabB[]) ORDERS.push({ n: ORDERS.length, start, theirs, when, full, tab, been: true, newer: false, group })
+for (const group of ['smash', 'charge', 'strike'] as const) for (const theirs of ['none', 'takes', 'swaps'] as const) for (const when of ['during', 'unstored', 'stored'] as const)
+  for (const full of [false, 'changes', 'all'] as const) for (const tab of ['none', 'same'] as const) ORDERS.push({ n: ORDERS.length, start: 'theirs', theirs, when, full, tab, been: true, newer: false, owed: true, group })
+const SIDE = 65
 const [PART, PARTS] = (process.env.PART ?? '0/1').split('/').map(Number)
-const MINE = ORDERS.filter((o) => o.n % PARTS === PART && Math.floor(o.n / PARTS) % 8 === LANE && (!process.env.ONLY || process.env.ONLY.split('.').includes(String(o.n))))
+const MINE = ORDERS.filter((o) => (process.env.SET === 'groups' ? o.n >= GROUPS : process.env.SET === 'single' ? o.n < GROUPS : true) && o.n % PARTS === PART && Math.floor(o.n / PARTS) % 8 === LANE && (!process.env.ONLY || process.env.ONLY.split('.').includes(String(o.n))))
 const KINDS = { gen: GENESIS, glow: GLOWCORE, hull: HULLPLATE } as const
 
 it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
@@ -217,6 +225,8 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
     app = await boot(two, 10); await app.hear()
     if (o.been) mine(app, cells(app).ground)
     if (o.start === 'mine') { place(app, cell, GLOWCORE) }
+    let side: Cell | null = null
+    if (o.group) { side = cells(app).air; used.add(`${side}`); app.T().carry(SIDE, 1); place(app, side, SIDE) }
     app = await boot(one, 20); await app.hear()
     app = await boot(two, 30); await app.hear()
     await shut!(); shut = null
@@ -233,9 +243,21 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
     if (o.tab !== 'none') { b = await boot(two, 119, only, o.owed); if (!o.owed) await b.hear(); closeB = shut!; shut = null }
     const a = await boot(two, 120, only, o.owed); if (!o.owed) await a.hear()
     if (o.when === 'stored') { h.state.silent = true; await new Promise((r) => setTimeout(r, 2200)) }
+    const quarry = await import('../useQuarry'), terrain = await import('../useTerrain'), { makeDrop } = await import('../../lib/terrain/quarry')
     const see = (): string => `${a.w.blockCs(...cell)}${b ? `/${b.w.blockCs(...cell)}` : ''} bag ${a.held(GENESIS)},${a.held(GLOWCORE)},${a.held(HULLPLATE)}`
+    let smashed = false
     const act = (x: App): string => {
       const at = x.w.blockCs(...cell)
+      if (o.group && side && x === a) {
+        const both: Cell[] = [cell, side]
+        if (o.group === 'smash') { const no = x.T().clear(both); return `smash ${at} ${no ?? 'done'}` }
+        const taken = o.group === 'charge' ? x.T().blast(both) : x.T().strike(both.map((c, i) => ({ at: c, loose: i === 0 })))
+        const got = taken.filter((d) => d.carry > 0 && !('loose' in d && d.loose === false)), org = x.w.origin
+        const made = got.map((d) => makeDrop(org.x + BigInt(d.at[0]), org.y + BigInt(d.at[1]), org.z + BigInt(d.at[2]), 0, d.carry, Date.now()))
+        for (const d of got) x.T().carry(d.carry)
+        quarry.takeBackTaken(terrain.terrainSession!, taken, made, got.map((d) => (taken as unknown[]).indexOf(d)))
+        return `${o.group} ${at} drops ${got.map((d) => d.carry)}`
+      }
       if (at > 0) return `mine ${at} ${mine(x, cell)}`
       if (!x.held(GENESIS)) return 'nothing to place'
       place(x, cell, GENESIS)
@@ -255,7 +277,7 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
     await a.settle()
     log.push(`acted ${see()}`)
     const word = async (): Promise<void> => { h.state.only = null; h.state.silent = false; for (let i = 0; i < 2; i++) { await a.hear(); await a.send(); if (b) { await b.hear(); await b.send() } } }
-    const { terrainSession } = await import('../useTerrain'), unstored = (): number => [...(terrainSession?.pending.values() ?? [])].flat().filter((p) => p.state).length
+    const unstored = (): number => [...(terrain.terrainSession?.pending.values() ?? [])].flat().filter((p) => p.state).length
     if (o.closed) {
       if (o.when === 'unstored') await word()
       log.push(`closing ${see()}`)
@@ -271,28 +293,37 @@ it.each(MINE.length ? MINE : [null])('order %j', async (o) => {
     await shut!(); shut = null
     if (closeB) await closeB()
     const ends: string[] = []
-    let total = { gen: 0, glow: 0, hull: 0 }
+    let total = { gen: 0, glow: 0, hull: 0 }, sides = 0
     for (const [disk, t] of [[one, 300], [two, 400], [one, 500], [two, 600]] as const) {
       app = await boot(disk, t)
       await app.hear(); await app.send(); await app.hear()
       const at = app.w.blockCs(...cell)
       total = { gen: app.held(GENESIS) + +(at === GENESIS), glow: app.held(GLOWCORE) + +(at === GLOWCORE), hull: app.held(HULLPLATE) + +(at === HULLPLATE) }
+      if (side) sides = app.held(SIDE) + +(app.w.blockCs(...side) === SIDE)
       const spot = app.w.locate(...cell)
       ends.push(`${at}${spot.slot?.own ? `(own ${spot.slot.own[spot.cell]}, ground ${spot.slot.generated?.[spot.cell]})` : ''}:${app.held(GENESIS)},${app.held(GLOWCORE)},${app.held(HULLPLATE)}`)
     }
     log.push(`ends ${ends.join(' ')}`)
     const bad: string[] = []
+    if (o.group) {
+      log.push(`side ${sides}`)
+      smashed = o.group === 'smash' && sides === 0
+      if (sides !== (o.group === 'charge' ? 1 : o.group === 'strike' ? 0 : sides)) bad.push(`SIDE ${sides}`)
+      // What a smash took is used up: of the kind that stood in the cell.
+      const took = /^a smash (\d+)/.exec(log.find((l) => l.startsWith('a smash')) ?? '')?.[1]
+      if (smashed) { if (took === '42') init.glow--; else if (took === '64') init.hull-- }
+    }
     for (const k of Object.keys(KINDS) as (keyof typeof KINDS)[]) {
       const off = total[k] - init[k]
       // Accepted: both devices mined one block before either had heard. And both shared a block in one cell before either had heard: the later stands.
-      const late = o.when !== 'before', bothMined = k === 'glow' && off === 1 && late && (o.theirs === 'takes' || o.theirs === 'swaps') && log.some((l) => /^[ab] mine 42 true/.test(l))
+      const late = o.when !== 'before', bothMined = k === 'glow' && off === 1 && late && (o.theirs === 'takes' || o.theirs === 'swaps') && log.some((l) => /^[ab] (mine 42 true|smash 42|charge 42|strike 42)/.test(l))
       const bothShared = off === -1 && o.when === 'shared' && k !== 'glow' && o.theirs !== 'none'
       if (off) bad.push(bothMined ? 'accepted double' : bothShared ? 'both shared, one gone' : o.closed && o.full === 'all' && Math.abs(off) === 1 ? `closed unstored ${k} ${off}` : off < 0 ? `LOST ${k} ${-off}` : `DOUBLE ${k} ${off}`)
     }
     if (ends[2].split('(')[0] !== ends[3].split('(')[0]) bad.push('APART')
     result = bad.length ? bad.join(', ') : 'ok'
   } catch (e) { result = `ERROR ${String((e as Error)?.message ?? e).split('\n')[0]} ${String((e as Error)?.stack).split('\n').find((l) => /orders\d/.test(l)) ?? ''}` }
-  appendFileSync(`shots/orders${LANE}.txt`, `${o.n} ${o.start} other:${o.theirs} word:${o.when}${o.newer ? '(newer)' : ''} storage:${o.full || 'works'} tab:${o.tab} been:${o.been}${o.owed ? ' owed' : ''}${o.closed ? ' closed' : ''} => ${result} | ${log.join(' | ')}\n`)
+  appendFileSync(`shots/orders${LANE}.txt`, `${o.n} ${o.start} other:${o.theirs} word:${o.when}${o.newer ? '(newer)' : ''} storage:${o.full || 'works'} tab:${o.tab} been:${o.been}${o.owed ? ' owed' : ''}${o.closed ? ' closed' : ''}${o.group ? ` ${o.group}` : ''} => ${result} | ${log.join(' | ')}\n`)
 }, 300_000)
-if (LANE === 0) console.log('OUT closed', ORDERS.filter((o) => o.closed || (o.when === 'shared' && (o.start === 'air' || o.start === 'ground') && o.tab === 'none')).map((o) => o.n).join('.'))
+if (Number(LANE) === 0) console.log('OUT closed', ORDERS.filter((o) => o.closed || (o.when === 'shared' && (o.start === 'air' || o.start === 'ground') && o.tab === 'none')).map((o) => o.n).join('.'))
 console.log('OUT orders', ORDERS.length)

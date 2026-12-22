@@ -634,6 +634,28 @@ describe('mined before the relay has answered', () => {
     }
   }, 180_000)
 
+  it('mined in one tab, then in another: gone in both at once, and given once', async () => {
+    const { air } = await seenOnTwo()
+    // Something this device shared there earlier.
+    let app = await boot(two, 80)
+    await app.hear()
+    mine(app, cells(app).ground)
+    const a = await boot(two, 120, null, true), closeA = shut!
+    shut = null
+    const b = await boot(two, 121, null, true)
+    await shows(a, air, GLOWCORE); await shows(b, air, GLOWCORE)
+    const had = a.held(GLOWCORE)
+    expect(mine(a, air)).toBe(true)
+    for (const x of [b, a]) { await vi.waitFor(() => expect(x.w.blockCs(...air)).toBe(0), { timeout: 5_000 }); await x.settle(); expect(mine(x, air)).toBe(false) }
+    for (let i = 0; i < 2; i++) { await a.hear(); await a.send(); await b.hear(); await b.send() }
+    await closeA()
+    for (const [disk, t] of [[one, 180], [two, 240]] as const) {
+      app = await boot(disk, t)
+      await app.hear()
+      expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([0, had + 1])
+    }
+  }, 180_000)
+
   it('it is still owed after a reload, whatever the other device did meanwhile', async () => {
     let { app, air } = await early()
     app = await boot(one, 180)

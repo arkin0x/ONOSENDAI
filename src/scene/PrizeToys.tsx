@@ -42,6 +42,7 @@ import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
 import { takeWithFlight } from '../terrain/PrizePanel'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
+import '../lib/ships/looks'
 import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
 import { isBlockPrize, isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
@@ -273,7 +274,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
           </group>
         )}
       </group>
-      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker === 'game' ? 'a starter recipe' : undefined} />}
+      {name && <WorldLabel text={name} color="#ffffff" at={[0, TOY_SIDE * 0.9, 0]} px={13} align="center" sub={toy.maker !== 'game' ? undefined : toy.prize.type === 'tool' && toy.prize.tool === 'ship' ? 'a ship' : 'a starter recipe'} />}
     </group>
   )
 }

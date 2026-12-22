@@ -19,6 +19,7 @@
  * should be down."), and the double press went with it.
  */
 
+import { shipDrive } from '../lib/ships/drive'
 import { useWalk } from './useWalk'
 
 /** How quick the second press of a double press is, from the first press. */
@@ -39,6 +40,8 @@ export function downFace(gravity: boolean): 'gravity' | 'down' {
  * 'step' otherwise: the caller steps down as before.
  */
 export function pressDown(now: number = performance.now()): 'gravity' | 'step' {
+  // In a ship DOWN is the down thruster, tapped as fast as you like: never gravity's switch (lib/ships/drive.ts).
+  if (shipDrive.seated) return 'step'
   const quick = now - lastDown <= DOUBLE_PRESS_MS
   if (quick) {
     lastDown = -Infinity

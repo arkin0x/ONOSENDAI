@@ -112,3 +112,15 @@ export function noPull(): void {
   }
   if (was.wells !== NONE) useWellPull.setState({ wells: NONE })
 }
+
+/**
+ * You sat down in a ship: wells do not pull ships yet (store/walkFluid.ts, at the wells' frame), so nothing says one
+ * does, from this very frame. The warning goes out with no linger. When wells pull ships (#1430), this goes with it.
+ */
+export function pullOut(): void {
+  if (lingers !== null) { clearTimeout(lingers); lingers = null }
+  off[LEFT_S] = -1
+  off[LIT_S] = -1
+  const was = useWellPull.getState()
+  if (was.wells !== NONE || was.warned !== NONE) useWellPull.setState({ wells: NONE, warned: NONE })
+}

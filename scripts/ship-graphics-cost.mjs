@@ -284,22 +284,15 @@ async function settle(page) {
   for (let i = 0; i < 100; i++) { await page.waitForTimeout(2000); s = await stats(page); if (i > 3 && s.building === 0 && (s.reach === 0 || (s.waiting === 0 && s.missing === 0))) return s }
   console.log(`NOT settled ${JSON.stringify(s)}`); return s
 }
-/** Back to where the scene is measured from: the ship flies off between two pictures, and a walk this page cannot prove
- * puts you back at the spawn. The ground marked again if GO began anew there. */
-const keep = (page) => page.evaluate(async () => { const s = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); window.__home = { p: { ...s.position }, plane: s.plane } })
-async function home(page, laid) {
-  await page.evaluate(async () => {
-    (await import('/src/store/useShip.ts')).allStop()
-    const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace, { p, plane } = window.__home
-    cs.setState({ position: { ...p }, cursor: { ...p }, anchor: { ...p }, scaleExp: 0, plane, anchorPlane: plane, headPlane: plane })
-  })
-  await page.waitForTimeout(4000)
-  if (await page.evaluate(async () => !((await import('/src/store/useTerrain.ts')).terrainSession?.surveyedKeys.size > 9))) await laid()
-  await settle(page)
-}
-const awayBy = (page) => page.evaluate(async () => { const { cursor: a } = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), b = window.__home.p; return Number([a.x - b.x, a.y - b.y, a.z - b.z].reduce((m, d) => { const v = d < 0n ? -d : d; return v > m ? v : m }, 0n)) })
+/** Where the camera, your eye and the ship seen from outside are, render space: a count of an empty picture says nothing. */
+const poses = (page) => page.evaluate(async () => {
+  const c = window.__camera, { followCam: f } = await import('/src/scene/followCam.ts'), r = (v) => [v.x, v.y, v.z].map((n) => Math.round(n * 10) / 10)
+  let ship = null
+  window.__scene.traverse((o) => { if (o.name === 'ship-outside') { o.updateWorldMatrix(true, false); const e = o.matrixWorld.elements; ship = { at: r({ x: e[12], y: e[13], z: e[14] }), children: o.children.map((k) => k.visible) } } })
+  const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), l = (await import('/src/lib/ships/flight.ts')).shipFlight
+  return { camera: r(c.position), faces: r({ x: -c.matrixWorld.elements[8], y: -c.matrixWorld.elements[9], z: -c.matrixWorld.elements[10] }), applied: f.applied, eye: r(f.eye), distance: f.distance, ship, speed: l.speed, atHead: cs.atHead(), walking: cs.walking }
+})
 const setPos = (page, dy) => page.evaluate(async (dy) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; const p = { ...cs.getState().position }; p.y += BigInt(dy); cs.setState({ position: p, cursor: { ...p }, anchor: { ...p } }) }, dy)
-const look = (page, pitch, yaw) => page.evaluate(async ([pitch, yaw]) => { const ti = (await import('/src/terrain/terrainInput.ts')).terrainInput; ti.pitch = pitch; ti.yaw = yaw }, [pitch, yaw])
 const ship = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
 const far = (page, n) => page.evaluate(async (n) => (await import('/src/terrain/farTerrain.ts')).setFarReach(n), n)
 const view = async (page) => { await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000) }
@@ -330,17 +323,17 @@ async function scene(page, name) {
   const draws = r.draws.filter((d) => d.clear === undefined)
   const [W, H] = r.canvas, screen = W * H
   const sum = (a, k) => a.reduce((x, d) => x + (d[k] ?? 0), 0)
-  const inScene = draws.filter((d) => d.w === W && d.h === H && d.target !== 'canvas' && /x\d+ x\d/.test(d.target))
+  const inScene = draws.filter((d) => d.target !== 'canvas' && d.w > 450 && /x\d+ x\d/.test(d.target))
   const rest = draws.filter((d) => !inScene.includes(d))
   const group = (list, key) => { const m = new Map(); for (const d of list) { const k = key(d); const g = m.get(k) ?? { draws: 0, tris: 0, px: 0, ms: 0, most: 0 }; g.draws++; g.tris += d.tris; g.px += d.px ?? 0; g.ms += d.ms ?? 0; g.most = Math.max(g.most, d.most ?? 0); g.cover = (g.cover ?? 0) + (d.cover ?? 0); g.under = (g.under ?? 0) + (d.under ?? 0); m.set(k, g) } return [...m].sort((a, b) => b[1].px - a[1].px) }
   const tidy = (d) => `${(d.path || '(unnamed)').replace(/terrain-chunk-[^ ]*?(-clear)?(?= |$)/g, 'terrain-chunk$1')} | ${d.type} ${d.material} order ${d.order ?? '-'}${d.blend ? ' blended' : ''}`
   console.log(`\n=== ${name} (${SKIFF}) canvas ${W}x${H} ratio ${r.ratio} ${JSON.stringify(st)} ${JSON.stringify(s)}`)
-  const off = await awayBy(page)
-  console.log(`  ${off} blocks from where it began`)
-  if (off > 80) { bad++; console.log('PROBLEM it is somewhere else') }
+  console.log(`  ${JSON.stringify(await poses(page))}`)
+  if (/behind/.test(name) && !inScene.some((d) => /ship-outside/.test(d.path) && d.cover > 500)) { bad++; console.log('PROBLEM the ship is not in the picture') }
   if (r.errors.length) { bad++; console.log(`PROBLEM ${r.errors.join(' / ')}`) }
   if (r.frames !== 1) { bad++; console.log(`PROBLEM ${r.frames} frames counted`) }
-  if (r.ratio !== 1.5) { bad++; console.log('PROBLEM the ratio moved') }
+  // 1.25 where many chunks are up is the app's own (scene/renderBudget.ts SOFT_DPR).
+  if (r.ratio !== 1.5 && r.ratio !== 1.25) { bad++; console.log('PROBLEM the ratio moved') }
   if (!inScene.length) { bad++; console.log('PROBLEM no scene draws seen') }
   console.log(`TOTAL ${draws.length} draws, ${Math.round(sum(draws, 'tris'))} triangles, ${(sum(draws, 'px') / screen).toFixed(2)} screens shaded | scene ${inScene.length} draws, ${Math.round(sum(inScene, 'tris'))} tris, ${(sum(inScene, 'px') / screen).toFixed(2)} screens | other passes ${rest.length} draws, ${(sum(rest, 'px') / screen).toFixed(2)} screens | software ${sum(draws, 'ms').toFixed(0)} ms`)
   for (const [k, g] of group(inScene, tidy).slice(0, 24)) console.log(`  ${(g.px / screen).toFixed(3).padStart(7)} screens ${String(g.draws).padStart(4)} draws ${String(Math.round(g.tris)).padStart(8)} tris ${g.ms.toFixed(1).padStart(7)} ms  deepest ${g.most} covers ${(g.cover / screen).toFixed(3)} over ${(g.under / screen).toFixed(3)} already shaded  ${k}`)
@@ -389,10 +382,9 @@ try {
     const laid = () => lay(page, where === 'over', where === 'over' ? 2 : 1)
     console.log(`laid ${await laid()} chunks`)
     const facing = async () => {
-      if (where === 'nebula') await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0.02, z: 1 }))
-      else await look(page, where === 'over' ? -0.25 : -0.12, 0.6)
+      await page.evaluate(async ([x, y, z]) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x, y, z }), where === 'nebula' ? [0, 0.02, 1] : [0.56, where === 'over' ? -0.25 : -0.12, 0.83])
     }
-    await facing(); await page.waitForTimeout(2000); await keep(page)
+    await facing(); await page.waitForTimeout(2000)
     if (where === 'ground') { await far(page, 0); await settle(page); await scene(page, `${where}-walk-far0`); await far(page, 8) }
     await settle(page)
     await scene(page, `${where}-walk`)
@@ -401,13 +393,14 @@ try {
     if (!/skiff/i.test(s.seated)) { bad++; console.log('PROBLEM not in the Skiff') }
     if (where === 'ground') console.log(`BAKE ${JSON.stringify(await page.evaluate(async () => { const m = await import('/src/lib/ships/skiff/sky.ts'); const out = []; for (let k = 0; k < 2; k++) for (const [size, blur] of m.SKY_LEVELS) { const t = performance.now(); m.bakeSkyFaces(size, blur); out.push([size, Math.round(performance.now() - t)]) } return out }))} ms by side of a face, twice`)
     const fly = async (name, burn) => {
-      await home(page, laid); await facing()
+      // Never put back by hand: the ship stops where it is, and the ground is marked there.
+      await ship(page, 'allStop'); await page.waitForTimeout(2500); await laid(); await settle(page); await facing(); await page.waitForTimeout(1500)
       await ship(page, 'setThrottle', 2); if (burn) await ship(page, 'holdBurn', true)
       await scene(page, `${where}-${name}`)
       if (burn) await ship(page, 'holdBurn', false)
     }
     await fly('seat-cruise', false)
-    await home(page, laid); await view(page)
+    await ship(page, 'allStop'); await page.waitForTimeout(1500); await view(page)
     await fly('behind-cruise', false)
     if (where === 'ground') await fly('behind-burn', true)
     await ctx.close()

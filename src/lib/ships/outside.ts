@@ -17,7 +17,7 @@ import { buildSkiffOutside } from './skiff/skiffOutside'
 import './looks'
 
 export interface ShipOutsideLook {
-  /** `lite`: the light ship, as other people's are drawn: made in a few milliseconds, for a gravity well's reflection, where it is some ten pixels. */
+  /** `lite`: the light ship, as other people's are drawn, for a gravity well's reflection, where it is some ten pixels: made in tens of milliseconds, not hundreds. */
   build: (lite?: boolean) => { object: Object3D; dispose: () => void }
   /** How big it is drawn: 1 is a block a gibson. You are one gibson wide to the walls, whatever it is drawn at. */
   scale: number

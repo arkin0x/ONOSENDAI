@@ -4,20 +4,25 @@
  * (scene/LookMark), so it is the chest's size at any zoom. One sprite, written
  * each frame from store/melodyLight.ts: a note never re-renders the scene.
  *
- * It writes no alpha, the tag that keeps a thing out of the bloom
- * (scene/worldBloom.tsx). The bloom starts at a hard line of brightness, so a
- * wide light that fades slowly showed a disc's edge where it crossed the line.
+ * It stays out of the bloom (scene/worldBloom.tsx), which starts at a hard line
+ * of brightness: a wide light that fades slowly showed a disc's edge where it
+ * crossed the line. So it writes an alpha too faint for the bloom to look at,
+ * yet not none: none means a shard's face, made solid at the end, and that put
+ * a black ring round the light.
  */
 
 import { useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AddEquation, CanvasTexture, Color, CustomBlending, OneFactor, SRGBColorSpace, SrcAlphaFactor, ZeroFactor, type Sprite, type SpriteMaterial, type Texture } from 'three'
+import { AddEquation, CanvasTexture, Color, ConstantAlphaFactor, CustomBlending, OneFactor, SRGBColorSpace, SrcAlphaFactor, type Sprite, type SpriteMaterial, type Texture } from 'three'
 import { noteHue } from '../lib/melody/keys'
 import { useMelody } from '../store/useMelody'
 import { noteLight } from '../store/melodyLight'
 
 /** How long a note's light lasts, ms: about the glass tone's own length. */
 export const LIGHT_MS = 900
+
+/** Times the light's own opacity, always under the 0.0005 of alpha where the bloom begins to look. */
+const FAINT = 0.0005
 
 /** How bright, 0 to 1, this long after a note. */
 export function lightLevel(elapsed: number): number {
@@ -78,7 +83,7 @@ function Light({ id }: { id: string }): JSX.Element {
       <spriteMaterial
         map={map} transparent depthWrite={false} toneMapped={false}
         blending={CustomBlending} blendEquation={AddEquation} blendSrc={SrcAlphaFactor} blendDst={OneFactor}
-        blendSrcAlpha={ZeroFactor} blendDstAlpha={OneFactor}
+        blendSrcAlpha={ConstantAlphaFactor} blendDstAlpha={OneFactor} blendAlpha={FAINT}
       />
     </sprite>
   )

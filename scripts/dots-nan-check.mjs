@@ -83,7 +83,8 @@ function run(c: Case, pass: boolean) {
   const end = fly[fly.length - 1]
   // Five seconds on, the field long up: whatever is wrong is there to be seen.
   feedDots(m.uniforms, dots, c.now ?? end[3] + 5000, c.elapsed ?? end[3] / 1000 + 5)
-  if (c.now !== undefined) m.uniforms.uAppear.value = 1
+  // Up already, for a clock of its own; but a broken value that came through stays.
+  if (c.now !== undefined && Number.isFinite(m.uniforms.uAppear.value)) m.uniforms.uAppear.value = 1
   m.uniforms.uFocus.value.copy(m.uniforms.uCentre.value)
   m.uniforms.uDpr.value = 3
   const points = new Points(g, m)
@@ -134,6 +135,7 @@ cases.push(
 )
 for (const t of [0, 1e-9, 1e-3, 1e5, 1e7, 1e9, 1e20, 2e38, 1e60]) cases.push({ name: 'the clock at ' + t + ' s', now: t * 1000, elapsed: t }, { name: 'the clock at ' + t + ' s, all of it turning', now: t * 1000, elapsed: t, set: all(16, t) })
 cases.push(
+  { name: 'a clock that is not a number', now: NaN, elapsed: NaN }, { name: 'an endless clock', now: Infinity, elapsed: Infinity },
   { name: 'reduced motion', set: ({ m }) => { m.uniforms.uEase.value = 0.25; m.uniforms.uSpread.value = 0 } },
   { name: 'no ease at all', set: ({ m }) => { m.uniforms.uEase.value = 0; m.uniforms.uSpread.value = 0 } },
   { name: 'the first frame after a zoom', dark: true, set: ({ m }) => { m.uniforms.uAppear.value = 0 } },

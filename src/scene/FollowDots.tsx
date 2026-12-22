@@ -339,7 +339,9 @@ export function feedDots(u: ShaderMaterial['uniforms'], dots: DotFollower, now: 
   // together every 4 pi seconds, so the wrap is never seen, and on a page left open for days they stay smooth.
   u.uNow.value = now > 0 ? Math.min(now / 1000, 1e9) : 0
   u.uTime.value = Number.isFinite(elapsed) ? elapsed % PULSE_S : 0
-  const up = Math.min(1, Math.max(0, (now / 1000 - dots.since) / APPEAR_S))
+  // Compared first: Math.min and Math.max hand a not-a-number on.
+  const age = now / 1000 - dots.since
+  const up = age > 0 ? Math.min(1, age / APPEAR_S) : 0
   u.uAppear.value = up * up * (3 - 2 * up)
 }
 

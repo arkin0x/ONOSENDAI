@@ -149,6 +149,9 @@ it('scratch: a key already replaced, a block it placed taken away again', async 
   out('placed under the old key', { bag: have(), sent: published.length })
   await reload(1); await settle(500)
   const fresh = builderRecord(me())!.current!
+  // The next visit, every read answered: how a player who had it before opens it today.
+  await reload(0); await settle(1500)
+  out('next visit', { same: builderRecord(me())!.current === fresh })
   out('replaced', { changed: fresh !== old, shows: terrainSession!.world.blockCs(...cell) })
   out('mined', { ok: T().mine({ cell, normal: [0, 1, 0], distance: 1 }), bag: have(), shows: terrainSession!.world.blockCs(...cell) })
   held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000) + 1)))

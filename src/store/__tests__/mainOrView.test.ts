@@ -43,7 +43,7 @@ vi.mock('../../lib/contacts', async (importOriginal) => ({
   fetchContacts: async () => [],
 }))
 
-const field = vi.hoisted(() => ({ ready: true, opened: 0 }))
+const field = vi.hoisted(() => ({ ready: true, opened: 0, byApp: undefined as boolean | undefined }))
 vi.mock('../padMode', async (importOriginal) => {
   const real = await importOriginal<typeof import('../padMode')>()
   const { useTerrain } = await import('../useTerrain')
@@ -51,13 +51,14 @@ vi.mock('../padMode', async (importOriginal) => {
   return {
     ...real,
     // MAIN as padMode opens it: out of any view, TERRAIN on and walking under it; refused while the field is not in.
-    enterTerrainMode: () => {
+    enterTerrainMode: (opts?: { byApp?: boolean }) => {
       if (real.currentPadMode() === 'terrain') return true
       if (!field.ready) return false
       if (useCyberspace.getState().focus !== null) useCyberspace.getState().clearFocus()
       useCyberspace.setState({ walking: true })
       useTerrain.setState({ active: true })
       field.opened++
+      field.byApp = opts?.byApp
       return true
     },
   }
@@ -126,6 +127,8 @@ describe('start-up', () => {
     release()
     await flush()
     expect(currentPadMode()).toBe('terrain')
+    // Nobody pressed anything: the walk is told so, and waits for the wells here (useWalk enter).
+    expect(field.byApp).toBe(true)
   })
 
   it('a touch before the chain loaded (the cursor moved in HOP) opens VIEW there instead, HOP HERE ready', async () => {

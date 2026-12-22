@@ -14,7 +14,7 @@ import { auroraTemplate, roomBaseOf } from '../../lib/aurora/auroraEntry'
 import { auroraMuteKey } from '../../lib/muteList'
 import { resetOwnAurorasForTest } from '../auroraOwn'
 import {
-  NONE_LEFT, TOO_FAR, aurorasFree, enterRoom, evaluateNowForTest, ownAuroraStandingAt, pickUpAurora, placeAurora, recolourAurora,
+  NONE_LEFT, TOO_FAR, aurorasFree, enterRoom, evaluateNowForTest, onRoomBags, ownAuroraStandingAt, pickUpAurora, placeAurora, recolourAurora,
   resetAurorasForTest, setAuroraDeps, takeBag, tickGateForTest, toggleAurora, useAuroras,
 } from '../useAuroras'
 
@@ -70,6 +70,27 @@ beforeEach(() => {
 })
 
 afterEach(() => { resetAurorasForTest(); setAuroraDeps(null) })
+
+describe('the room handed on to the gravity wells', () => {
+  it('says when the relays have answered: not before, with nothing there too, and never when none did', async () => {
+    const heard: boolean[] = []
+    const off = onRoomBags((r) => { if (r) heard.push(r.answered) })
+    let answer: (e: NostrEvent[]) => void = () => {}
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: () => new Promise((r) => { answer = r }), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    await flush()
+    expect(heard).toEqual([false])
+    answer([])
+    await flush()
+    expect(heard).toEqual([false, true])
+    heard.length = 0
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: async () => { throw new Error('no relay answered') }, subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId: '8'.repeat(64), key: KEY, base: BASE })
+    await flush()
+    expect(heard).toEqual([false])
+    off()
+  })
+})
 
 describe('placing yours (§8.8.3, §8.8.6)', () => {
   it('only near where you stand: 16 gibsons on each axis', async () => {

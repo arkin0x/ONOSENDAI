@@ -386,8 +386,11 @@ export interface WalkState {
    * so WALK started by the app itself (MODES' default mode at load,
    * store/startMode.ts) never falls, makes a hop or turns gravity off
    * before the player does anything.
+   * `byApp`: WALK started by the app itself, on a page load or put back into MAIN (store/mainOrView.ts): a floor below
+   * is fallen to at once as ever, but with nothing below, gravity waits to switch itself off until the gravity wells
+   * here are read (waitsForWells).
    */
-  enter: (opts?: { noFall?: boolean }) => void
+  enter: (opts?: { noFall?: boolean; byApp?: boolean }) => void
   /**
    * Stop the walk and go back to HOP. The pad's way out, back to the mode WALK came from, is padMode `leaveWalk`.
    * `land`: a mode switch (padMode, TERRAIN): what the walk owes lands behind it (THE DRAIN). Without it, what has not
@@ -494,6 +497,7 @@ export const useWalk = create<WalkState>((set, get) => ({
       resumeTail()
     } finally { tailHeld = false }
     refreshDown()
+    openedByApp = opts?.byApp ? { at: { ...position }, until: nowMs() + WELLS_WAIT_MS } : null
     if (get().gravity && !opts?.noFall) fallIfAirborne()
   },
 
@@ -990,16 +994,37 @@ export const GRAVITY_OFF_VOID = { label: 'GRAVITY OFF', meta: 'nothing below to 
  * Hard Mode Gravity is on, gravity goes off, kept on this device as Z would
  * keep it, and the GRAVITY OFF chip says why. It never comes back on by
  * itself. The caller ends a fall in the air where it is, as (D). True when
- * gravity went off.
+ * gravity went off. Where the app itself opened WALK and you have not moved
+ * since, it is not kept: only your own choice is.
  */
 function gravityOffOverVoid(): boolean {
   const walk = useWalk.getState()
   if (walk.hardGravity || !walk.gravity) return false
   // A gravity well reaching the walker: its core is ground to fall onto, so gravity stays on (store/wellHold.ts).
   if (wellHold.active || wellHold.reaches?.()) return false
-  saveGravity(false)
+  if (!openedByApp || !samePosition(openedByApp.at, useCyberspace.getState().cursor)) saveGravity(false)
   useWalk.setState({ gravity: false })
   useToast.getState().show({ ...GRAVITY_OFF_VOID, mark: 'walk', ms: BRIEF_TOAST_MS * 2 })
+  return true
+}
+
+/** The longest, in ms, the wells of the place the app opened WALK at are waited for. */
+export const WELLS_WAIT_MS = 4000
+/** How often, in ms, that wait looks again. */
+const WELLS_LOOK_MS = 100
+/** WALK as the app opened it (enter `byApp`): where, and until when its wells are waited for. */
+let openedByApp: { at: Position; until: number } | null = null
+let wellsLook: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * Whether the decision "nothing below, gravity goes off" is held: the app opened this WALK, and the gravity wells here
+ * are not read yet (one of them may reach you: a page opened beside a well turned gravity off a second before the well
+ * was there). You stay where you are; it is asked again until they are read or WELLS_WAIT_MS is up.
+ */
+function waitsForWells(): boolean {
+  if (!openedByApp || nowMs() >= openedByApp.until) return false
+  if (!wellHold.known || wellHold.known(useCyberspace.getState().cursor)) return false
+  if (wellsLook === null) wellsLook = setTimeout(() => { wellsLook = null; fallIfAirborne() }, WELLS_LOOK_MS)
   return true
 }
 
@@ -1124,7 +1149,7 @@ function fallIfAirborne(v0 = 0): void {
   if (limit.drop === 0n) return
   // Nothing below to catch you, and nothing a double jump or steering could
   // reach either: gravity off, and you stay where the step put you.
-  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && gravityOffOverVoid()) return
+  if (nothingCatches(limit) && !walk.hardGravity && !rescuable(from, items, g, 0, 0, true, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) return
   beginFall(from, Math.min(0, v0), 0n, -limit.drop, limit.lands, items, cs.plane, g)
 }
 
@@ -3183,7 +3208,7 @@ function turnGravity(): void {
   downInAirAt = null
   if (waits) { endFall(at); return }
   // Nothing along the new down to catch you: gravity off, and the fall ends at the bend, as (D).
-  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && gravityOffOverVoid()) { endFall(at); return }
+  if (limit.drop > 0n && nothingCatches(limit) && !useWalk.getState().hardGravity && !rescuable(at, f.items, g, 0, 0, !f.doubled, -limit.drop) && (waitsForWells() || gravityOffOverVoid())) { endFall(at); return }
   if (limit.drop === 0n) { endFall(at, !limit.lands); return }
   f.h0 = heightOf(at, g)
   f.t0 = now

@@ -8,6 +8,7 @@
  * goes in whole-gibson steps, as every walk is recorded.
  */
 
+import type { Position } from '../lib/space'
 import { WellField, vec3 } from '../lib/gravityWell/wellField'
 import { wellBody } from '../lib/gravityWell/wellWalk'
 
@@ -33,6 +34,11 @@ export const wellHold = {
    * onto. Null until it is set.
    */
   reaches: null as (() => boolean) | null,
+  /**
+   * Whether the wells of the room the point is in have been read, from the relays as from this device
+   * (store/useGravityWells.ts). Null until it is set: nothing reads wells, so there is nothing to wait for.
+   */
+  known: null as ((at: Position) => boolean) | null,
 }
 
 /**

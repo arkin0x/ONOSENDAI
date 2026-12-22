@@ -161,6 +161,8 @@ interface Current {
   stop: (() => void) | null
   /** A read under way or due. */
   evalSeq: number
+  /** The relays have answered for this room. */
+  answered: boolean
 }
 
 let current: Current | null = null
@@ -188,6 +190,8 @@ export interface RoomBags {
   open: (bag: NostrEvent) => Promise<readonly unknown[]>
   /** Whether you still stand in this room. */
   alive: () => boolean
+  /** Whether the relays have answered for this room, `bags` holding what they had. */
+  answered: boolean
 }
 const roomListeners = new Set<(r: RoomBags | null) => void>()
 /** Hear every read of the room you stand in (null: it was left). Returns how to stop. */
@@ -218,6 +222,7 @@ function tellRoom(c: Current | null): void {
       return entries
     },
     alive: () => current === c,
+    answered: c.answered,
   } : null
   for (const fn of [...roomListeners]) { try { fn(r) } catch { /* a listener's own trouble */ } }
 }
@@ -244,7 +249,7 @@ export function checkRoom(): void {
 /** Enter a room whose key is known: everything of the last one let go, this one's bags read and listened for. */
 export function enterRoom(r: { lookupId: string; key: Uint8Array; base: Position }): void {
   leaveRoom()
-  const c: Current = { lookupId: r.lookupId, key: r.key, keyHex: bytesToHex(r.key), base: r.base, bags: new Map(), opened: new Map(), stop: null, evalSeq: 0 }
+  const c: Current = { lookupId: r.lookupId, key: r.key, keyHex: bytesToHex(r.key), base: r.base, bags: new Map(), opened: new Map(), stop: null, evalSeq: 0, answered: false }
   current = c
   gate.clear()
   bump({ room: { lookupId: r.lookupId, base: r.base }, standing: [], sky: null, seen: null, entered: useAuroras.getState().entered + 1 })
@@ -257,7 +262,10 @@ export function enterRoom(r: { lookupId: string; key: Uint8Array; base: Position
     if (current !== c) return
     let any = false
     for (const ev of events) if (takeBag(c, ev)) any = true
+    c.answered = true
+    // Nothing new: the wells are told all the same that this is all of it.
     if (any) void evaluate(c)
+    else tellRoom(c)
   }).catch(() => { /* no relay answered: yours from this device stands */ })
 }
 

@@ -204,7 +204,8 @@ export interface TerrainState {
   tally: { surveyed: number; mined: number; placed: number; picked: number }
 
   /** TERRAIN on: WALK with the block tools (store/padMode.ts enterTerrainMode is the pad's way in). */
-  enter: () => Promise<void>
+  /** `byApp`: opened by the app itself, not a press (useWalk enter). */
+  enter: (opts?: { byApp?: boolean }) => Promise<void>
   /**
    * TERRAIN off, everything waiting folded. WALK ends with it unless `keepWalking` (TERRAIN entered from WALK goes back
    * to WALK). The zoom from before TERRAIN comes back unless `keepZoom`: a view that took the scene at a zoom of its own
@@ -707,14 +708,14 @@ export const useTerrain = create<TerrainState>((set, get) => ({
   waiting: 0,
   tally: { surveyed: 0, mined: 0, placed: 0, picked: 0 },
 
-  enter: async () => {
+  enter: async (opts) => {
     if (get().active) return
     const cs = useCyberspace.getState()
     if (cs.spectate !== null || cs.exploreIndex !== null || cs.transit !== null) return
     // Blocks are gibsons: TERRAIN walks at a gibson's zoom, given back when it closes.
     zoomBefore = cs.scaleExp
     if (cs.scaleExp !== 0) useCyberspace.setState({ scaleExp: 0 })
-    if (!cs.walking) useWalk.getState().enter()
+    if (!cs.walking) useWalk.getState().enter(opts)
     if (!useCyberspace.getState().walking) { restoreZoom(); return }
     set({ active: true, loading: true, sheet: false, message: null, surveying: [] })
     // The mine and place sounds and the rare tiers' (lib/sfxFiles.ts), fetched now, so the first block mined is heard;

@@ -1,7 +1,8 @@
 /**
  * well-first-walk-shots.mjs - the first WALK after a page load, over nothing, with gravity on and a gravity well in reach:
- * the well takes you and gravity stays on. A well is placed, the page is loaded again, and GO's own key starts WALK. As it
- * was (store/walkFluid.ts wellsReachNow without its clock) and as it is. LOCAL: a fresh key, every socket answered here,
+ * the well takes you and gravity stays on. A well is placed and the page is loaded again; the app opens MAIN, walking, by
+ * itself. As it was (store/walkFluid.ts wellsReachNow without its clock, store/mainOrView.ts not saying the app opened it, so nothing waits for the wells)
+ * and as it is. LOCAL: a fresh key, every socket answered here,
  * every other host blocked; nothing is signed for a relay or published.
  *
  * Usage: start the dev server, then
@@ -25,6 +26,11 @@ try {
     const r = await route.fetch(); const was = await r.text()
     const old = was.replace(/wellField\.io\[NOW\] = performance\.now\(\);?/, '')
     console.log('as it was', old !== was)
+    await route.fulfill({ response: r, body: old })
+  })
+  if (when === 'before') await page.route(/store\/mainOrView\.ts/, async (route) => {
+    const r = await route.fetch(); const was = await r.text(); const old = was.replace(/viewOrMain\(\{\s*byApp: true\s*\}\)/, 'viewOrMain()')
+    console.log('as it was, the start', old !== was)
     await route.fulfill({ response: r, body: old })
   })
   page.on('pageerror', (e) => console.log('page error', e.message))
@@ -78,16 +84,8 @@ try {
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   console.log(W, when, 'placed', JSON.stringify(placed), 'loaded', JSON.stringify(await now()))
   await said()
-  // As the first WALK of a page: back to HOP if the page came up walking, the field's clock as a load leaves it, then
-  // WALK as its button starts it.
-  await page.evaluate(async () => {
-    const { switchMode } = await import('/src/store/padMode.ts'); const { useWalk } = await import('/src/store/useWalk.ts'); const { wellField } = await import('/src/store/wellHold.ts')
-    switchMode('hop'); await new Promise((r) => setTimeout(r, 2500))
-    wellField.io[0] = 0; useWalk.getState().setGravity(true); switchMode('walk'); return true
-  })
-  await page.waitForTimeout(1500)
-  console.log(W, when, 'just in', JSON.stringify(await now()))
-  await page.waitForTimeout(9000)
+  // The app opens MAIN, walking, by itself: nothing is pressed.
+  await page.waitForTimeout(6000)
   console.log(W, when, 'after', JSON.stringify(await now()))
   await said()
   await page.screenshot({ timeout: 120000, path: `${OUT}/${W}-${when}.png` })

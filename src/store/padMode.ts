@@ -588,9 +588,9 @@ export function recall(): void {
  * the lit second button go back to (leaveTerrain), and what the dim mode
  * button names meanwhile, as WALK keeps its own `from`.
  */
-function openTerrain(from: PadMode): void {
+function openTerrain(from: PadMode, opts?: { byApp?: boolean }): void {
   useTerrain.setState({ from })
-  void useTerrain.getState().enter()
+  void useTerrain.getState().enter(opts)
 }
 
 /**
@@ -601,7 +601,7 @@ function openTerrain(from: PadMode): void {
  * to walk from (spectating, in history, in transit) or while something is
  * lined up to place.
  */
-export function enterTerrainMode(): boolean {
+export function enterTerrainMode(opts?: { byApp?: boolean }): boolean {
   const from = currentPadMode()
   if (from === 'terrain') return true
   // The newcomer view and a tour run keep to the teaching list, which has TERRAIN off: not by its key or button either,
@@ -615,7 +615,7 @@ export function enterTerrainMode(): boolean {
   try {
     // From WALK the walk goes on (TERRAIN is WALK with tools): its steps waiting on proofs are kept, not dropped.
     if (from !== 'walk' && !toHop(from)) return false
-    openTerrain(from)
+    openTerrain(from, opts)
     return true
   } finally {
     enteringTerrain = false

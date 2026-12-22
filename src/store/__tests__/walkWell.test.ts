@@ -40,7 +40,7 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { fallState, tickFall, useWalk } from '../useWalk'
+import { WELLS_WAIT_MS, fallState, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useWorkshop } from '../useWorkshop'
 import { clearWalls } from '../walkWalls'
@@ -325,6 +325,102 @@ describe('gravity off escapes (§8.12.7)', () => {
   })
 })
 
+describe('WALK opened by the app itself, over the void (a page load, or put back into MAIN)', () => {
+  let read = false
+  const saved = (): string | null => localStorage.getItem(GRAVITY_KEY)
+  const known = wellHold.known
+  /** The page as it opens MAIN: gravity as the player left it, on; the wells here not read yet. */
+  function opened(): void {
+    read = false
+    wellHold.known = () => read
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter({ byApp: true })
+    useCyberspace.setState({ screenAxes: AXES })
+  }
+  afterEach(() => { wellHold.known = known })
+
+  it('its wells arrive late: you stay put with gravity on, then the well takes you', () => {
+    world(start)
+    opened()
+    frames(1500)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(useWalk.getState().falling).toBe(false)
+    expect(rel(start)).toEqual([0, 0, 0])
+    wellAbove(6); read = true
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
+
+  it('a well of yours, from this device, takes you before the relays have answered', () => {
+    world(start)
+    opened()
+    frames(300)
+    wellAbove(6)
+    frames(3000)
+    expect(wellHold.active).toBe(true)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('read, and none reaches you: gravity goes off then, and your choice is kept', () => {
+    world(start)
+    opened()
+    frames(800)
+    expect(useWalk.getState().gravity).toBe(true)
+    wellAbove(40); read = true
+    frames(200)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(rel(start)).toEqual([0, 0, 0])
+    expect(saved()).toBe('on')
+  })
+
+  it('no answer ever: gravity goes off after the wait, and a well read later moves nothing', () => {
+    world(start)
+    opened()
+    frames(WELLS_WAIT_MS - 200)
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(500)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('on')
+    wellAbove(6); read = true
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(wellHold.active).toBe(false)
+    expect(rel(start)).toEqual([0, 0, 0])
+  })
+
+  it('ground below: you fall to it at once, wells read or not', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -9, 0]])
+    opened()
+    expect(useWalk.getState().falling).toBe(true)
+    frames(2500)
+    expect(rel(start)[1]).toBe(-8)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('your own press waits for nothing, and there gravity going off is kept, as it always was', () => {
+    world(start)
+    wellHold.known = () => false
+    useWalk.getState().setGravity(true)
+    useWalk.getState().enter()
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+  })
+
+  it('switched off by you while it waits: off, and kept', () => {
+    world(start)
+    opened()
+    frames(300)
+    useWalk.getState().setGravity(false)
+    expect(saved()).toBe('off')
+    wellAbove(6); read = true
+    frames(1000)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(wellHold.active).toBe(false)
+  })
+})
+
 describe('static grip on blocks (owner, 2026-12-19: "under a certain threshold I shouldn\'t be moving because I\'m standing solid on ground")', () => {
   /** One 1-core well (radius 32) `dx` gibsons along +X from the start, level with the walker, applied at once. */
   function wellBeside(dx: number, strength = 1): Position {
@@ -376,7 +472,7 @@ describe('static grip on blocks (owner, 2026-12-19: "under a certain threshold I
 
 import { footstepDue, readFootstepFrame, resetFootsteps } from '../footsteps'
 import { fluidFeetFalling } from '../walkFluid'
-import { DOUBLE_JUMP_SPEED } from '../walkGravity'
+import { DOUBLE_JUMP_SPEED, GRAVITY_KEY } from '../walkGravity'
 
 /** The walker's speed along its own up (away from the pull), gibsons a second at zoom 0. */
 function upSpeed(): number {

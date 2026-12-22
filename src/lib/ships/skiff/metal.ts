@@ -30,6 +30,8 @@ export interface MetalOptions {
   inside?: boolean
   /** Straight to the screen with no pass after it (the hotbar picture's render): encoded and lifted here. */
   direct?: boolean
+  /** No light of the Skiff's own falls on it (its core's violet, its rails' amber): another hull in the same metal. */
+  bare?: boolean
   /** For the checks only (skiff/sound.ts). */
   probe?: SoundProbe
 }
@@ -174,12 +176,14 @@ void main() {
   mir /= 1.0 + 0.3 * max(ml - 1.0, 0.0);
   vec3 col = mir * fres + amb * tint * 0.07;
   // The core's violet on what faces it, and the rail lights' amber along the rails.
+#ifndef BARE
   vec3 toCore = uCoreAt - vO; float cd = dot(toCore, toCore); vec3 lc = unit(vLc);
   float cs = pw(clamp(dot(r, lc), 0.0, 1.0), mix(60.0, 6.0, rough));
   col += vec3(0.62, 0.3, 1.0) * (cs * 1.6 + max(dot(n, lc), 0.0) * 0.06) * tint / (1.0 + cd * 3.0) * uLit;
   vec3 railP = vec3(sign(vO.x) * 1.12, 0.13, clamp(vO.z, -4.6, -1.2));
   vec3 toRail = railP - vO; float rd = dot(toRail, toRail);
   col += vec3(1.0, 0.5, 0.06) * tint * max(dot(unit(vNo), unit(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
+#endif
   // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
   // washed in it read as mustard).
   float back = smoothstep(0.55, 1.0, vNo.z);
@@ -222,6 +226,7 @@ function make(opts: MetalOptions, fragmentShader: string, glass: boolean): Metal
   if (opts.rig) defines.RIG = ''
   if (opts.simple) defines.SIMPLE = ''
   if (opts.direct) defines.DIRECT = ''
+  if (opts.bare) defines.BARE = ''
   probeDefines(opts.probe, defines)
   const uniforms: Record<string, IUniform> = {
     uCoreAt: { value: new Vector3(...SKIFF_CORE) },

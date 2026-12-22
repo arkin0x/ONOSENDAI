@@ -7,6 +7,7 @@
 import type { Object3D } from 'three'
 import { SKIFF } from '../../lib/ships/shipDef'
 import { buildSkiffOutside } from '../../lib/ships/skiff/skiffOutside'
+import { buildPlainHull } from '../../lib/ships/skiff/plainHull'
 
 /** What a ship built with its own materials is told each frame, and hands back. */
 export interface ShipFlightNow { on: boolean; power: number; burn: number }
@@ -34,34 +35,14 @@ export interface ShipBodyLook {
   steps?: readonly number[]
 }
 
+/** Nothing to draw with the plain material: every body here brings its own. */
+const none = (): { positions: Float32Array; colors: Float32Array; index: number[] } => ({ positions: new Float32Array(0), colors: new Float32Array(0), index: [] })
+
 /**
- * A hull for a ship kind this version does not know: plain, neutral, crafted. A long pointed dart with swept wings and a
- * low fin, in dark metal with a pale edge. Never nothing, and never somebody else's ship.
+ * A ship kind this version does not know: "a ship I don't know yet" (lib/ships/skiff/plainHull.ts). A dark, slim dart of
+ * the Skiff's family, and plainly not a Skiff: no rails, no ring, no fire. One draw. A little narrower than a Skiff.
  */
-export function plainHullGeometry(): { positions: Float32Array; colors: Float32Array; index: number[] } {
-  // Corners: the nose, the tail's four, the wing tips, the wing roots, the fin's tip.
-  const P: Array<[number, number, number]> = [
-    [0, 0, -1.6],                                             // 0 nose
-    [0, 0.16, 0.2], [0, -0.1, 0.3], [-0.22, 0.02, 0.5], [0.22, 0.02, 0.5], // 1 spine, 2 keel, 3 and 4 the tail's corners
-    [-1.0, -0.02, 0.62], [1.0, -0.02, 0.62],                  // 5, 6 wing tips
-    [0, 0.05, 0.72],                                          // 7 tail point
-    [0, 0.42, 0.66],                                          // 8 fin tip
-  ]
-  const F: Array<[number, number, number, number]> = [
-    // (three corners and a shade)
-    [0, 3, 1, 0.3], [0, 1, 4, 0.36], [0, 2, 3, 0.16], [0, 4, 2, 0.2],
-    [1, 3, 7, 0.24], [1, 7, 4, 0.28], [2, 7, 3, 0.12], [2, 4, 7, 0.14],
-    [0, 5, 3, 0.22], [3, 5, 7, 0.17], [0, 4, 6, 0.26], [4, 7, 6, 0.19],
-    [1, 8, 7, 0.4], [1, 7, 8, 0.32],
-  ]
-  const positions: number[] = [], colors: number[] = [], index: number[] = []
-  F.forEach(([a, b, c, shade], i) => {
-    for (const v of [a, b, c]) { positions.push(...P[v]); colors.push(shade * 0.92, shade * 0.96, shade * 1.08) }
-    index.push(i * 3, i * 3 + 1, i * 3 + 2)
-  })
-  return { positions: new Float32Array(positions), colors: new Float32Array(colors), index }
-}
-const PLAIN_BODY: ShipBodyLook = { geometry: plainHullGeometry, width: 3, engine: { at: [0, 0.01, 0.25], radius: 0.05 } }
+const PLAIN_BODY: ShipBodyLook = { geometry: none, width: 2.4, engine: { at: [0, 0, 0.4], radius: 0.05 }, build: () => buildPlainHull() }
 
 /**
  * The Skiff: the light build of the ship you fly (lib/ships/skiff/skiffOutside.ts `lite`), in the metal without textures,
@@ -69,7 +50,7 @@ const PLAIN_BODY: ShipBodyLook = { geometry: plainHullGeometry, width: 3, engine
  * 1,850 triangles each with the fire.
  */
 const SKIFF_BODY: ShipBodyLook = {
-  geometry: plainHullGeometry, width: 3, engine: { at: [0, 0, 0.45], radius: 0.055 },
+  geometry: none, width: 3, engine: { at: [0, 0, 0.45], radius: 0.055 },
   build: (flight) => buildSkiffOutside({ lite: true, flight }),
   steps: SKIFF.steps,
 }

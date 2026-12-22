@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SKIFF } from '../../../lib/ships/shipDef'
-import { plainHullGeometry, shareOf, shipBodyKey, shipBodyOf } from '../shipBodies'
+import { shareOf, shipBodyKey, shipBodyOf } from '../shipBodies'
+import { plainHullParts, skiffParts } from '../../../lib/ships/skiff/model'
 
 describe("other people's ships, by kind", () => {
   it('the Skiff is the light ship in black metal, built with its own fire', () => {
@@ -9,34 +10,41 @@ describe("other people's ships, by kind", () => {
     expect(look.width).toBe(3)
     expect(look.steps).toBe(SKIFF.steps)
   })
-  it('a kind this version does not know is a plain hull, not the Skiff and not nothing', () => {
+  it('a kind this version does not know is the plain hull, with its own build: not the Skiff and not nothing', () => {
+    const skiff = shipBodyOf(SKIFF.id)
     for (const kind of [undefined, '', 'frigate-from-next-year']) {
       const look = shipBodyOf(kind)
-      expect(look.build).toBeUndefined()
-      expect(look.geometry).toBe(plainHullGeometry)
+      expect(typeof look.build).toBe('function')
+      expect(look).not.toBe(skiff)
+      expect(look.steps).toBeUndefined()
+      expect(look.width).toBeLessThan(skiff.width)
     }
   })
-  it('the plain hull is pointed, wider than tall, and dark', () => {
-    const g = plainHullGeometry()
-    expect(g.index.length % 3).toBe(0)
-    expect(g.positions.length).toBe(g.index.length * 3)
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, atNose = 0
-    for (let i = 0; i < g.positions.length; i += 3) {
-      minX = Math.min(minX, g.positions[i]); maxX = Math.max(maxX, g.positions[i])
-      minY = Math.min(minY, g.positions[i + 1]); maxY = Math.max(maxY, g.positions[i + 1])
-      minZ = Math.min(minZ, g.positions[i + 2])
+  it('the plain hull is a slim dark dart: pointed, far wider than tall, cheaper than the light Skiff, with lights but no fire', () => {
+    const k = plainHullParts(), light = skiffParts('lite').solid
+    expect(k.triangles).toBeGreaterThan(40)
+    expect(k.triangles).toBeLessThan(light.triangles)
+    const g = k.geometry(); g.computeBoundingBox()
+    const b = g.boundingBox!
+    expect(b.max.x - b.min.x).toBeGreaterThan((b.max.y - b.min.y) * 4)
+    expect(b.max.z - b.min.z).toBeGreaterThan(b.max.x - b.min.x)
+    expect(-b.min.x).toBeCloseTo(b.max.x, 5)
+    // The nose: at the front the hull is a point on the middle line.
+    const pos = g.getAttribute('position'), fx = g.getAttribute('aFx'), col = g.getAttribute('aCol')
+    let lit = 0
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getZ(i) < b.min.z + 0.05) expect(Math.abs(pos.getX(i))).toBeLessThan(0.05)
+      if (fx.getX(i) >= 1) lit++
+      // Dark metal everywhere but its lights.
+      else expect(Math.max(col.getX(i), col.getY(i), col.getZ(i))).toBeLessThan(0.5)
     }
-    // The nose is one point, toward -Z, on the middle line.
-    for (let i = 0; i < g.positions.length; i += 3) if (g.positions[i + 2] === minZ) { atNose++; expect(g.positions[i]).toBe(0) }
-    expect(atNose).toBeGreaterThan(0)
-    expect(maxX - minX).toBeGreaterThan((maxY - minY) * 2)
-    expect(-minX).toBeCloseTo(maxX, 6)
-    for (const c of g.colors) { expect(c).toBeGreaterThan(0.05); expect(c).toBeLessThan(0.5) }
+    expect(lit).toBeGreaterThan(0)
+    expect(lit).toBeLessThan(pos.count / 2)
   })
   it("a name that is something on every object is a kind not known, and is kept under one name", () => {
     for (const kind of ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', 42, null, {}, ['skiff']]) {
       const look = shipBodyOf(kind)
-      expect(look.geometry).toBe(plainHullGeometry)
+      expect(look).toBe(shipBodyOf(undefined))
       expect(typeof look.width).toBe('number')
       expect(shipBodyKey(kind)).toBe('')
     }

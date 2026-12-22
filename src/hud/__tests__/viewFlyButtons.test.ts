@@ -40,7 +40,6 @@ import { ForwardArrow3D, ReverseArrow3D } from '../ui/FlyArrows'
 import { useViewFly } from '../../lib/viewFly'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
-import { useTutorial } from '../../store/useTutorial'
 import { useTeachingList } from '../../store/modeOrder'
 import { useNudge } from '../../store/nudge'
 

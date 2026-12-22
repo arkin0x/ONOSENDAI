@@ -65,11 +65,26 @@ export function passesTaps(itemId: string): boolean {
   return passTaps.size > 0 && passTaps.has(itemId)
 }
 
-/** The guide's bags under any of these lookup ids. */
+/** Which region's bag is kept from discovery for now, by lookup id, or null for none. */
+let heldBack: ((lookupId: string) => boolean) | null = null
+
+/**
+ * Keep a region's bag from discovery until told otherwise (null lets every one through, and scans again where the view
+ * is). VIEW looking into a region finds what is hidden there, so with the first hop lined up in VIEW the welcome chest
+ * was found before the player had moved; the box step's lesson is that being there is what finds it.
+ */
+export function holdGuideBags(hold: ((lookupId: string) => boolean) | null): void {
+  if (heldBack === hold) return
+  heldBack = hold
+  if (hold === null) for (const l of listeners) l()
+}
+
+/** The guide's bags under any of these lookup ids, but one kept back (holdGuideBags). */
 export function guideBagsFor(lookupIds: Iterable<string>): NostrEvent[] {
   if (byLookup.size === 0) return []
   const out: NostrEvent[] = []
   for (const id of lookupIds) {
+    if (heldBack?.(id)) continue
     const b = byLookup.get(id)
     if (b) out.push(b)
   }

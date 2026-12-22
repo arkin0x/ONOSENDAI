@@ -52,13 +52,13 @@ import { useTerrain } from '../store/useTerrain'
 import { FINISH_CHEST, atStart, courseToFrame, onDeck, onPlot, onTarget, targetAt } from './course'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import type { Position } from '../lib/space'
-import { setGuideBags } from './guideBags'
+import { holdGuideBags, setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
 import { CONTROLS, FINER_KEY, HOP_FROM_MAIN, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
 import { inMain, lineUpInView, watchShortHolds } from './mainView'
-import { arrivalCell, chestCell, digChunk, inDigChunk, inRegion, toWorld, type TutorialLayout } from './layout'
+import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
 import type { Stage } from './stage'
 import { HOP_FRAME_MS, setTutorialFrame, setTutorialRestore, setTutorialShot, setTutorialSpin, setTutorialZoom, useTutorialCam, type HopFrame, type TutorialShot } from '../store/useTutorialCam'
 import { afterHop, holdGlide } from '../lib/hopStage'
@@ -248,6 +248,28 @@ onTutorialLifecycle({
   restore: (player) => { void restoreKept(player) },
 })
 
+/** Whether the player stands in the green box: the welcome chest's own region. */
+function inBox(): boolean {
+  const layout = useTutorialStage.getState().layout
+  const cs = useCyberspace.getState()
+  if (!layout || cs.headPlane !== layout.plane) return false
+  const c = chestCell(layout)
+  return inRegion(cs.position, regionBase(toWorld(layout.frame, c.f, c.r, c.u), BOX_HEIGHT), BOX_HEIGHT)
+}
+
+/** The chest is found by being in the box, not by VIEW looking into it: its bag is kept back until the player is there. */
+function findByBeingThere(): () => void {
+  if (inBox()) return () => {}
+  let off = (): void => {}
+  const release = (): void => { off(); off = () => {}; holdGuideBags(null) }
+  holdGuideBags((lookupId) => lookupId === useTutorialStage.getState().stage?.ids.boxLookup)
+  const look = (): void => { if (inBox()) release() }
+  // The stage coming in counts too: a reload after the hop comes back with the player already there.
+  const offs = [useTutorialStage.subscribe(look), useCyberspace.subscribe((s, prev) => { if (s.position !== prev.position || s.headPlane !== prev.headPlane) look() })]
+  off = () => { for (const o of offs) o() }
+  return release
+}
+
 /**
  * The box step lines the cursor up level with the chest, two gibsons in front
  * of it with one empty gibson between (tutorial feedback 2026-11-12, item 1):
@@ -260,6 +282,7 @@ onTutorialLifecycle({
  * stops when the step moves on.
  */
 registerTutorialEffect('aim-box', () => {
+  const found = findByBeingThere()
   setTutorialSpin(true)
   const arrival = (layout: TutorialLayout): Position => { const a = arrivalCell(layout, useCyberspace.getState().position); return toWorld(layout.frame, a.f, a.r, a.u) }
   const off = lineUpInView(arrival)()
@@ -313,6 +336,7 @@ registerTutorialEffect('aim-box', () => {
     queueMicrotask(() => { boxRestore = null })
     off()
     offHop()
+    found()
   }
 })
 

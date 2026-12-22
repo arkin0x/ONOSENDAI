@@ -119,6 +119,7 @@ beforeEach(async () => {
   useScan.getState().exit()
   S().clearFocus()
   useTutorial.setState({ active: false })
+  useTeachingList.setState({ on: false })
   useTv.setState({ on: false })
   useWorkshop.setState({ open: false })
   useNewcomer.setState({ record: { seen: [] } })

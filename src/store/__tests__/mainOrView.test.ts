@@ -80,7 +80,6 @@ import { mountHook, settle } from '../../test/hookRoot'
 import { useWalk } from '../useWalk'
 import { useTryEye } from '../tryEye'
 import { useBuilder } from '../useBuilder'
-import { useTutorial } from '../useTutorial'
 import { applyArrivalMode, takeArrivalMode } from '../arrivalMode'
 
 const S = () => useCyberspace.getState()
@@ -330,43 +329,43 @@ describe('a portal\'s landing, entered from MAIN', () => {
 
 // Review of #1105: the watcher heard only the pad's own stores, so moving past the tour (SKIP on a HOP step, the tour's
 // end, Settings' "Show everything") left the pad in HOP, a teaching BUILD or WALK until something else changed.
-describe('moving past the tour', () => {
+describe('moving off the teaching list', () => {
   afterEach(() => {
-    useTutorial.setState({ active: false })
+    useTeachingList.setState({ on: false })
     useShards.setState({ pending: null })
     useBuilder.getState().exit()
   })
 
-  it('SKIP on a HOP step: the tour ends with the pad in HOP, and MAIN follows at once', async () => {
-    useTutorial.setState({ active: true })
+  it('the list goes with the pad in HOP, and MAIN follows at once', async () => {
+    useTeachingList.setState({ on: true })
     arm()
     await flush()
     expect(currentPadMode()).toBe('hop')
-    useTutorial.setState({ active: false })
+    useTeachingList.setState({ on: false })
     await flush()
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('the tour finished in BUILD with nothing lined up: BUILD ends, MAIN or VIEW on its cursor', async () => {
-    useTutorial.setState({ active: true })
+  it('left in BUILD with nothing lined up: BUILD ends, MAIN or VIEW on its cursor', async () => {
+    useTeachingList.setState({ on: true })
     useBuilder.getState().enter('build')
     expect(currentPadMode()).toBe('build')
     arm()
     await flush()
     expect(currentPadMode()).toBe('build')
-    useTutorial.setState({ active: false })
+    useTeachingList.setState({ on: false })
     await flush()
     expect(useBuilder.getState().active).toBe(false)
     expect(['terrain', 'view']).toContain(currentPadMode())
   })
 
-  it('the tour finished in BUILD with a deploy lined up: kept, as a placing session in VIEW', async () => {
-    useTutorial.setState({ active: true })
+  it('left in BUILD with a deploy lined up: kept, as a placing session in VIEW', async () => {
+    useTeachingList.setState({ on: true })
     useBuilder.getState().enter('build')
     useShards.setState({ pending: { type: 'message', text: 'hi' } as never })
     arm()
     await flush()
-    useTutorial.setState({ active: false })
+    useTeachingList.setState({ on: false })
     await flush()
     expect(useBuilder.getState().active).toBe(true)
     expect(useBuilder.getState().quiet).toBe(true)

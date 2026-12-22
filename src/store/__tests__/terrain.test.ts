@@ -29,7 +29,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { useTutorial } from '../useTutorial'
+import { useTeachingList } from '../modeOrder'
 import { OUT_OF_REACH, airRefusal, setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
 import { switchMode, currentPadMode, enterTerrainMode, leaveTerrain} from '../padMode'
 import { chunkKey, chunkOf, CELLS } from '../../lib/terrain/coords'
@@ -122,15 +122,15 @@ describe('TERRAIN is WALK with block tools', () => {
     expect(currentPadMode()).toBe('hop')
   })
 
-  it('stays shut in the teaching list (the tour here): not by its key or the build bar either', async () => {
-    useTutorial.setState({ active: true })
+  it('stays shut in the teaching list: not by its key or the build bar either', async () => {
+    useTeachingList.setState({ on: true })
     try {
       expect(enterTerrainMode()).toBe(false)
       await settle(20)
       expect(T().active).toBe(false)
       expect(currentPadMode()).toBe('hop')
     } finally {
-      useTutorial.setState({ active: false })
+      useTeachingList.setState({ on: false })
     }
   })
 

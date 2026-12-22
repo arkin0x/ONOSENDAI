@@ -82,14 +82,16 @@ describe('the Create panel', () => {
     expect(html).toMatch(/title="Build: what you have and what you can make \(B\)"/)
   })
 
-  it('on the teaching list, while BUILD is open, its button says EXIT BUILD, as the tour\'s does', () => {
+  it('on the teaching list, while BUILD is open, its button says EXIT BUILD', () => {
     useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }); useTeachingList.setState({ on: true })
+    // The static renderer reads a store as it was made, not as it is.
+    useTeachingList.getInitialState().on = true
     useBuilder.setState({ active: true })
     try {
       const html = render(<ShardsPanel />)
       expect(html).toMatch(/shards__build[^"]*"[^>]*>(?:<svg.*?<\/svg>)? ?EXIT BUILD<\/button>/)
       expect(html).not.toContain('DONE PLACING')
-    } finally { useBuilder.setState({ active: false }); useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false }) }
+    } finally { useBuilder.setState({ active: false }); useNewcomer.setState({ record: { seen: [] } }); useTeachingList.setState({ on: false }); useTeachingList.getInitialState().on = false }
   })
 })
 

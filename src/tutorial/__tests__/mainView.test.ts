@@ -55,6 +55,8 @@ import { holdsGravity } from '../terrainRoute'
 import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
 import { PLOT_STAND } from '../course'
+import { guideBagsFor, onGuideBags } from '../guideBags'
+import type { Stage } from '../stage'
 import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
@@ -86,6 +88,13 @@ function runOf(steps: TutorialStep[], at?: string, staged: TutorialLayout | null
   tut().start(at ? { at } : undefined)
   // The director's start clears the stage while it stages anew: the test's layout stands in for it.
   useTutorialStage.setState({ layout: staged })
+}
+
+/** The same, laid out where the player stands, so what the director stages in its own time is this layout too. */
+function runHere(steps: TutorialStep[]): void {
+  useTutorial.setState({ script: { steps } })
+  tut().start({ restart: true })
+  useTutorialStage.setState({ layout })
 }
 
 beforeEach(async () => {
@@ -609,6 +618,45 @@ describe('the VIEW aim', () => {
   })
 })
 
+describe('the chest is found by being in the green box, not by VIEW looking into it', () => {
+  const box = (): Position => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) }
+  const BOX_STEP: TutorialStep[] = [{ id: 'box', title: 'B', caption: 'b', home: 'view', effect: 'aim-box', wait: 'see-chest' }, { id: 'after', title: 'A', caption: 'a' }]
+  const staged = async (): Promise<Stage> => {
+    for (let i = 0; i < 300 && !useTutorialStage.getState().stage; i++) await settle(10)
+    return useTutorialStage.getState().stage!
+  }
+
+  it('kept from discovery with the hop lined up, handed over as the player gets there, and looked for again then', async () => {
+    runHere(BOX_STEP)
+    const { ids: { boxLookup }, bags } = await staged()
+    await settle(0)
+    expect(bags.some((b) => b.tags.some((t) => t[1] === boxLookup))).toBe(true)
+    expect(inView()).toBe(true)
+    expect(guideBagsFor([boxLookup])).toHaveLength(0)
+    let scans = 0
+    const off = onGuideBags(() => { scans++ })
+    useCyberspace.setState({ position: box() })
+    off()
+    expect(guideBagsFor([boxLookup])).toHaveLength(1)
+    expect(scans).toBe(1)
+  })
+
+  it('there before the stage is in (a reload after the hop): handed over at once; leaving the card always lets it go', async () => {
+    runHere(BOX_STEP)
+    useTutorialStage.setState({ layout: null })
+    useCyberspace.setState({ position: box() })
+    const first = await staged()
+    expect(guideBagsFor([first.ids.boxLookup])).toHaveLength(1)
+    tut().pause()
+    as(A)
+    runHere(BOX_STEP)
+    const { ids: { boxLookup } } = await staged()
+    expect(guideBagsFor([boxLookup])).toHaveLength(0)
+    tut().goTo('after')
+    expect(guideBagsFor([boxLookup])).toHaveLength(1)
+  })
+})
+
 describe('HOP HERE kept ready on a hop step', () => {
   // Waiting for good: a step already done is not lined up again.
   registerTutorialWatcher('test-never' as never, () => () => {})
@@ -616,7 +664,7 @@ describe('HOP HERE kept ready on a hop step', () => {
   const cursor = (): Position => useCyberspace.getState().cursor
 
   it('RECALL, or a hop that landed somewhere else, lines it up again; a cursor the player moved is theirs', async () => {
-    runOf(HOP)
+    runHere(HOP)
     await settle(0)
     const stand = digChunk(layout)!.stand
     expect(cursor()).toEqual(stand)
@@ -637,7 +685,7 @@ describe('HOP HERE kept ready on a hop step', () => {
   })
 
   it('gone to MAIN on the step, the player is left there, and the card says how to get to HOP HERE', async () => {
-    runOf(HOP)
+    runHere(HOP)
     await settle(0)
     enterTerrainMode()
     if (!inMain()) { useCyberspace.setState({ cursor: { ...HEAD } }); standInMain() }
@@ -652,7 +700,7 @@ describe('HOP HERE kept ready on a hop step', () => {
   })
 
   it('a tap, by finger or by Space, is answered; holding again clears it; a full bar never says it', async () => {
-    runOf(HOP)
+    runHere(HOP)
     await settle(0)
     for (const via of ['pointer', 'key'] as const) {
       pressHopHold(Date.now(), via)
@@ -672,7 +720,7 @@ describe('HOP HERE kept ready on a hop step', () => {
   })
 
   it('nothing is touched under a placement, and the step gone, nothing listens', async () => {
-    runOf(HOP)
+    runHere(HOP)
     await settle(0)
     useShards.setState({ pending: { type: 'message', text: 'hold' } as never })
     await settle(0)

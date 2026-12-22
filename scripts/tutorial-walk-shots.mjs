@@ -37,6 +37,18 @@ let failed = 0
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 
+/** The dev server's first page finds its packages and loads again; done here once, so no walk is cut short by it. */
+async function warmUp() {
+  const ctx = await browser.newContext({ serviceWorkers: 'block' })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) ws.connectToServer() })
+  const page = await ctx.newPage()
+  await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForSelector('.tutorial-modal', { timeout: 120_000 }).catch(() => {})
+  await sleep(15_000)
+  await ctx.close()
+}
+
 async function open(name) {
   const size = SIZES[name]
   const ctx = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, deviceScaleFactor: size.touch ? 2 : 1, serviceWorkers: 'block' })
@@ -56,6 +68,11 @@ async function open(name) {
   page.setDefaultTimeout(60_000)
   page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`))
   await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  // What a newcomer sees before the first card is up.
+  for (let i = 1, t0 = Date.now(); Date.now() - t0 < 120_000 && !(await page.locator('.tutorial-modal').isVisible().catch(() => false)); i++) {
+    if (!JUMP && i <= 12) await page.screenshot({ path: `${OUT}/${PREFIX}-${name}-00-arriving-${String(i).padStart(2, '0')}.png` }).catch(() => {})
+    await sleep(300)
+  }
   await page.waitForSelector('.tutorial-modal', { timeout: 120_000 })
   await sleep(4000)
   const cdp = size.touch ? await ctx.newCDPSession(page) : null
@@ -182,6 +199,8 @@ async function walk(name) {
     await shot(`chest-${which}-${String(words).replace(/\W/g, '')}`)
     await want.click()
   }
+  /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
+  const closeChest = async () => { await sleep(1200); if (await page.locator('.modal-close').first().isVisible().catch(() => false)) await tap('.modal-close') }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
   /** Turn the head: a drag over the open scene (with the mouse free or caught, its movement). */
   const look = async (dx, dy) => {
@@ -203,6 +222,7 @@ async function walk(name) {
     await arrive('take')
     if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
     else await button(/^TAKE ALL$/).click()
+    await closeChest()
     await onward('take')
 
     await arrive('inventory')
@@ -301,6 +321,7 @@ async function walk(name) {
     await chest('finish', /^OPEN$/)
     await sleep(1500)
     if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await button(/^TAKE ALL$/).click(); else await chest('finish', /^TAKE ALL$/)
+    await closeChest()
     await onward('finish')
 
     await arrive('workshop')
@@ -373,6 +394,7 @@ async function runCourse(h, attempt) {
 }
 
 try {
+  await warmUp()
   for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : walk)(name)
 } finally {
   await browser.close()

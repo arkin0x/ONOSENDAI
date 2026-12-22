@@ -39,6 +39,7 @@ import { useCyberspace } from '../../store/useCyberspace'
 import { useTutorial } from '../../store/useTutorial'
 import { useShards } from '../../store/useShards'
 import { useWalk } from '../../store/useWalk'
+import { useTerrain } from '../../store/useTerrain'
 import { useTutorialStage } from '../director'
 import { courseToWorld } from '../course'
 
@@ -58,6 +59,8 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     useTutorial.getState().start({ restart: true })
     await staged()
     const { stage, layout } = useTutorialStage.getState()
+    // RUN is MAIN's (its block tools on, walking).
+    useTerrain.setState({ active: true })
     useCyberspace.setState({ walking: true })
     useWalk.setState({ gravity: true })
     useTutorial.getState().start({ at: 'run' })
@@ -102,6 +105,8 @@ describe('the finish step waits for the walker to come down on the deck', () => 
     useTutorial.getState().start({ restart: true })
     await staged()
     const { stage, layout } = useTutorialStage.getState()
+    // RUN is MAIN's (its block tools on, walking).
+    useTerrain.setState({ active: true })
     useCyberspace.setState({ walking: true })
     useWalk.setState({ gravity: true })
     useTutorial.getState().start({ at: 'run' })

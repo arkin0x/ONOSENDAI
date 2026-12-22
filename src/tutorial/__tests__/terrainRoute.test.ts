@@ -340,7 +340,7 @@ describe('skip, back, resume', () => {
       // Still off for the hops back and the walk, on MAIN's floorless space, until the step that teaches it.
       tut().goTo('back-to-course')
       expect(useWalk.getState().gravity).toBe(false)
-      tut().goTo('choice')
+      tut().goTo('finish')
       expect(useWalk.getState().gravity).toBe(true)
       // Ended on a card: back too.
       atTools()

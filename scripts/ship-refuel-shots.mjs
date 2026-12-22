@@ -83,7 +83,11 @@ for (const screen of SCREENS) {
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
   await page.waitForTimeout(2500)
   const behind = await shot('f3-behind')
-  check(name, 'from behind, what is left on its foot', behind.over && await page.evaluate(() => document.querySelector('.ship-refuel__left') !== null))
+  check(name, 'from behind, what is left on its foot', behind.over && await page.evaluate(() => {
+    // The line lies inside the plate, and its lit part is as long as what is left.
+    const p = document.querySelector('.ship-refuel')?.getBoundingClientRect(), l = document.querySelector('.ship-refuel__left')?.getBoundingClientRect(), i = document.querySelector('.ship-refuel__left i')?.getBoundingClientRect()
+    return !!p && !!l && !!i && l.left >= p.left && l.right <= p.right && l.top >= p.top && l.bottom <= p.bottom && Math.abs(i.width / l.width - 0.14) < 0.02
+  }))
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
   await page.waitForTimeout(2500)
   await tank(0.99, 3)

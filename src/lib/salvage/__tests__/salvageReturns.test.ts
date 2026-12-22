@@ -498,6 +498,14 @@ describe('storage that comes late, or goes', () => {
     t.Q().collectDrops([...t.drops()])
     expect(blocksOf(t.drops())).toBe(48)
     await settle(5_100)
+    // Refused again: twice as long.
+    t.Q().collectDrops([...t.drops()])
+    expect(t.drops()).toEqual([])
+    await vi.waitFor(() => expect(blocksOf(t.drops())).toBe(48), { timeout: 3000 })
+    await settle(5_100)
+    tickHoming(Date.now(), false, near)
+    expect(flights.size).toBe(0)
+    await settle(5_000)
     tickHoming(Date.now(), false, near)
     expect(flights.size).toBeGreaterThan(0)
     host.open = null

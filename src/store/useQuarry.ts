@@ -244,11 +244,16 @@ function keepDrops(owner: string, made: readonly Drop[]): void {
   void addDrops(db, owner, made).then(() => noteStored(made), () => { /* kept in memory */ })
 }
 
-/** How long a drop storage would not let go of floats before it can be picked up again, ms. */
+/** How long a drop storage would not let go of floats before it can be picked up again, ms: twice as long each time, a minute at most. */
 export const REST_MS = 5000
-const resting = new WeakMap<Drop, number>()
+const REST_MOST_MS = 60_000
+const resting = new WeakMap<Drop, { until: number; ms: number }>()
+const rest = (d: Drop): void => {
+  const ms = Math.min((resting.get(d)?.ms ?? REST_MS / 2) * 2, REST_MOST_MS)
+  resting.set(d, { until: Date.now() + ms, ms })
+}
 /** Whether a drop floats on for now after a pickup that storage refused: it neither flies to you nor is picked up. */
-export const dropRests = (d: Drop, now: number): boolean => now < (resting.get(d) ?? 0)
+export const dropRests = (d: Drop, now: number): boolean => now < (resting.get(d)?.until ?? 0)
 
 /** What waits for a database of its own (withDb), and how many do. */
 let turn: Promise<unknown> = Promise.resolve()
@@ -513,9 +518,9 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
       if (there || terrainSession !== s) return
       // Storage gone again. One with a row floats on, to be picked up with it; the rest never had one.
       const rowed = s.db ? [] : kept.filter((d) => stored.has(d))
-      const rest = kept.filter((d) => !rowed.includes(d))
-      if (rest.length) { there = rest; give(rest) }
-      for (const d of rowed) resting.set(d, Date.now() + REST_MS)
+      const none = kept.filter((d) => !rowed.includes(d))
+      if (none.length) { there = none; give(none) }
+      for (const d of rowed) rest(d)
       if (rowed.length) useQuarry.setState((q) => ({ drops: [...q.drops, ...rowed], version: q.version + 1 }))
     }).then(() => {
       clearTimeout(late)

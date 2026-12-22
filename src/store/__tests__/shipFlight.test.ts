@@ -696,17 +696,26 @@ describe('VIEW (owner, 2026-12-21)', () => {
     expect(useShip.getState().seated).toBeNull()
   })
 
-  it('the throttle pushed sideways turns the ship from behind you, and slides it from the seat', async () => {
+  it('the throttle pushed sideways always fires the side thrusters, from the seat and from behind, and never turns the ship', async () => {
     await seated()
     pushSide(0.5)
     expect(shipDrive.side).toBeCloseTo(0.5)
     expect(steerNow()).toBe(0)
+    // VIEW pressed with the thumb held: it goes on sliding, with no jump.
     openFollow()
-    expect(shipDrive.side).toBe(0)
-    expect(steerNow()).toBeCloseTo(0.5)
-    closeFollow()
     expect(shipDrive.side).toBeCloseTo(0.5)
+    expect(steerNow()).toBe(0)
+    pushSide(-1)
+    expect(shipDrive.side).toBe(-1)
+    expect(steerNow()).toBe(0)
+    closeFollow()
+    expect(shipDrive.side).toBe(-1)
+    // Stopped, at throttle zero, it still slides.
+    setThrottle(0)
+    pushSide(0.25)
+    expect(shipDrive.side).toBeCloseTo(0.25)
     pushSide(0)
+    expect(shipDrive.side).toBe(0)
   })
 })
 

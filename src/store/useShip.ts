@@ -47,8 +47,8 @@ import { useCyberspace } from './useCyberspace'
 import { shipGravityHold, useWalk } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
-import { heldLevel, heldNow, holdReleaseAll, sideSteers, steerShip } from './walkHold'
-import { crossingNow, onCrossed, useFollowView } from './followView'
+import { heldLevel, heldNow, holdReleaseAll } from './walkHold'
+import { crossingNow, onCrossed } from './followView'
 import { walkInputOpen } from './walkInput'
 import { BRIEF_TOAST_MS, useToast } from './useToast'
 
@@ -178,17 +178,14 @@ let push = 0
 export const shipThumb = { on: false }
 
 /**
- * The throttle's side push, -1 (left) to 1 (right): a phone's thumb. In first person the side thrusters; from behind you
- * in VIEW it turns the ship, as the stick turns a walker there, since a drag on the scene is the way out of it.
+ * The throttle's side push, -1 (left) to 1 (right): a phone's thumb. Always the side thrusters, from the seat and from
+ * behind the ship in VIEW alike (owner, 2026-12-22: "pulling the throttle left and right only turns, it doesnt
+ * strafe"). LOOK, or the mouse, turns the ship. So a thumb held through a press of VIEW goes on sliding, unchanged.
  */
 export function pushSide(x: number): void {
   push = useShip.getState().seated ? Math.max(-1, Math.min(1, x)) : 0
-  const turns = sideSteers()
-  steerShip(turns ? push : 0)
-  shipDrive.side = turns ? 0 : push
+  shipDrive.side = push
 }
-// A thumb held through a press of the mode button goes on as what sideways now is.
-useFollowView.subscribe((s, was) => { if (s.on !== was.on && push !== 0) pushSide(push) })
 
 /** All stop: the throttle to zero, everything held let go. Still seated. */
 export function allStop(): void {

@@ -9,7 +9,7 @@
  *   views    as its blueprint shows its prize (src/lib/blueprint/prizeViews.ts projectPrizePoint): facing the sun, from
  *            above and from +X, each fitted to its square. The isometric one is the iso picture, cut to the piece.
  *
- * Every picture has the same second light, behind the piece and a little under it (so a top face seen aslant stays dark): the mirror shows it only where a
+ * Every picture has the same second light, straight behind the piece, a touch under it (so a top face seen aslant stays dark): the mirror shows it only where a
  * face turns away from the eye, so a dark piece has a thin bright rim against a dark slot.
  *
  * Nothing here names a material or knows a shape: the list is every block id the craft code calls crafted, and the
@@ -53,10 +53,12 @@ const THIN = Number(q.get('thin') ?? 0.25), CLOSE = Number(q.get('close') ?? 1.1
 const TURN = (q.get('turn') ?? '65').split(',').filter(Boolean).map(Number), TURNS = 24
 const FORMAT = q.get('format') ?? 'image/webp', QUALITY = Number(q.get('quality') ?? 0.8)
 /** The light behind: how bright, and where it stands from the piece as the picture is seen (right, up, toward the eye). */
-const RIM = Number(q.get('rim') ?? 4), BEHIND = (q.get('behind') ?? '0,-0.6,-1').split(',').map(Number) as [number, number, number]
+const RIM = Number(q.get('rim') ?? 8), BEHIND = (q.get('behind') ?? '0,-0.1,-1').split(',').map(Number) as [number, number, number]
 /** Where the material's own key light stands in its sky (craftMaterial.ts env). */
 const KEY_AT = new Vector3(-0.5016, 0.622, 0.6019)
 /** The side of a prize view's picture, and how finely it is kept. */
+/** How much of its picture a hair fills, from the end of one arm to the end of the one across. */
+const HAIR_FILL = Number(q.get('hairfill') ?? 0.92)
 const VIEW = Number(q.get('view') ?? 96), VIEW_QUALITY = Number(q.get('viewquality') ?? 0.62)
 
 const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
@@ -78,6 +80,7 @@ async function main(): Promise<void> {
   const camera = new OrthographicCamera(0, 1, 1, 0, -8000, 8000)
   const out: Out[] = []
   const turned: Record<number, number> = {}
+  let hairSpan: number[] = []
   /** Light to a screen's value: the screen's own curve, with a soft shoulder so a highlight keeps its colour. */
   const curve = (v: number): number => { const e = v * EXPOSE, t = e < 0.6 ? e : 0.6 + 0.4 * (1 - Math.exp(-(e - 0.6) / 0.4)); return 255 * (t <= 0.0031308 ? 12.92 * t : 1.055 * Math.pow(t, 1 / 2.4) - 0.055) }
   let tones: [number, number] = [0, 0]
@@ -185,20 +188,39 @@ async function main(): Promise<void> {
       }
     }
     let look = lookAt(yaw), pic = fitted(piece, look, SIDE), shown = meshes
+    let hairPic: Mesh[] | null = null
     const sp0 = span(piece, look)
     if (Math.min(sp0.w, sp0.h) < THIN * Math.max(sp0.w, sp0.h)) {
-      // A hair: the crossing it makes with one of its own on each of its six sides, as players meet it, seen from close:
-      // the joint in the middle and the bars running off the tile's edges, so a small tile holds a few thick bars.
+      // A hair: the crossing it makes with one of its own on each of its six sides, as players meet it.
       const cross = buildCraft(fieldOf(3, [0, 0, 0], (cx, cy, cz) => (Math.abs(cx - 1) + Math.abs(cy - 1) + Math.abs(cz - 1) <= 1 ? kind.id : 0)), clearTable())
       if (cross && cross !== 'blocks') {
         for (const m of meshes) scene.remove(m)
         shown = craftMeshes(cross, wear); for (const m of shown) scene.add(m)
         look = new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
-        const mid = new Vector3(1.5, 1.5, 1.5).applyMatrix4(look), k = SIDE / CLOSE
-        pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-mid.x, -mid.y, 0)).multiply(look)
+        // Its picture is the middle one alone, as it stands among the others: the joint and every arm to its own end at
+        // the cell's face, all inside the picture. (The prize's views keep the whole crossing, seen from close.)
+        const middle = craftMeshes(cross, wear)
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
+        const v = new Vector3(), e = 0.02, inCell = (n: number): boolean => n >= 1 - e && n <= 2 + e
+        for (const m of middle) {
+          const at = m.geometry.getAttribute('position'), index = m.geometry.index!, keep: number[] = []
+          for (let t = 0; t < index.count; t += 3) {
+            const tri = [index.getX(t), index.getX(t + 1), index.getX(t + 2)]
+            if (!tri.every((c) => inCell(at.getX(c)) && inCell(at.getY(c)) && inCell(at.getZ(c)))) continue
+            keep.push(...tri)
+            for (const c of tri) { v.fromBufferAttribute(at, c).applyMatrix4(look); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y) }
+          }
+          hairSpan.push(index.count / 3, keep.length / 3)
+          m.geometry.setIndex(keep)
+        }
+        const k = (SIDE * HAIR_FILL) / Math.max(x1 - x0, y1 - y0)
+        hairPic = middle
+        pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-(x0 + x1) / 2, -(y0 + y1) / 2, 0)).multiply(look)
       }
     }
-    const picUrl = await shot(SIDE, SIDE, pic, shown, 3)
+    if (hairPic) { for (const m of shown) scene.remove(m); for (const m of hairPic) scene.add(m) }
+    const picUrl = await shot(SIDE, SIDE, pic, hairPic ?? shown, 3)
+    if (hairPic) { for (const m of hairPic) { scene.remove(m); m.geometry.dispose() } for (const m of shown) scene.add(m) }
     turned[kind.id] = Math.round((yaw * 180) / Math.PI)
 
     // views: the prize as its blueprint's sheet looks at it, the rows of each the picture's right, up and nearness in the piece's axes.
@@ -216,7 +238,7 @@ async function main(): Promise<void> {
     out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, views, triangles })
     for (const m of meshes) { scene.remove(m); m.geometry.dispose() }
   }
-  W.__meta = { turned, look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
+  W.__meta = { hairSpan, turned, look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
   W.__pictures = out
 }
 main().catch((e: unknown) => { W.__err = String((e as Error)?.stack ?? e) })

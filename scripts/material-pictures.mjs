@@ -1,7 +1,7 @@
 /**
  * material-pictures.mjs - draws every crafted material's pictures from the piece itself (src/lib/materials/craft/):
  *
- *   node scripts/material-pictures.mjs [--out <folder>] [--write] [--unit 96] [--side 128] [--eye x,y,z] [--fill 0.85] [--look sky,key,ground] [--thin 0.25] [--dist 2.2] [--expose 1] [--ground r,g,b] [--turn 65] [--close 1.15] [--rim 4] [--behind x,y,z] [--view 96] [--viewquality 0.62] [--quality 0.8]
+ *   node scripts/material-pictures.mjs [--out <folder>] [--write] [--unit 96] [--side 128] [--eye x,y,z] [--fill 0.85] [--look sky,key,ground] [--thin 0.25] [--dist 2.2] [--expose 1] [--ground r,g,b] [--turn 65] [--close 1.15] [--rim 8] [--hairfill 0.92] [--behind x,y,z] [--view 96] [--viewquality 0.62] [--quality 0.8]
  *
  * It needs no dev server: it bundles scripts/material-pictures.entry.ts with esbuild and opens it in headless Chromium.
  *   --out <folder>  also saves each picture there as a PNG (<id>-<name>-iso.png, <id>-<name>-picture.png) to look at.
@@ -23,7 +23,7 @@ const arg = (name) => { const i = process.argv.indexOf(`--${name}`); return i < 
 const OUT = arg('out'), WRITE = process.argv.includes('--write')
 // skiff=full: a headless browser may otherwise be given the simple look, with no sky in the metal (lib/ships/skiff/quality.ts).
 const query = new URLSearchParams({ skiff: 'full' })
-for (const k of ['unit', 'side', 'eye', 'fill', 'quality', 'look', 'thin', 'dist', 'expose', 'ground', 'turn', 'close', 'rim', 'behind', 'view', 'viewquality']) if (arg(k)) query.set(k, arg(k))
+for (const k of ['unit', 'side', 'eye', 'fill', 'quality', 'look', 'thin', 'dist', 'expose', 'ground', 'turn', 'close', 'hairfill', 'rim', 'behind', 'view', 'viewquality']) if (arg(k)) query.set(k, arg(k))
 
 const dir = mkdtempSync(join(tmpdir(), 'material-pictures-'))
 await build({

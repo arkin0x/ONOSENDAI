@@ -37,7 +37,7 @@ import {
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
 import { holdName, letGoOf } from '../lib/claimRow'
-import { inventoryReread, prizeNoted } from './inventorySync'
+import { inventoryReread, prizeNoted, prizeRowKept } from './inventorySync'
 import { needsVerify, verifyCard } from '../lib/blueprint/knownBuilds'
 import type { NostrEvent } from '../lib/events'
 import { noteMining } from './miningStats'
@@ -335,7 +335,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
 
   addToys: (toys) => {
     set({ toys: [...get().toys, ...toys] })
-    void persist(async (d) => { await writeToys(d, toys); for (const t of toys) stored.add(t.rowKey) })
+    void persist(async (d) => { await writeToys(d, toys); for (const t of toys) { stored.add(t.rowKey); if (giving.has(t.rowKey)) prizeRowKept(t.rowKey) } })
   },
 
   claimToy: async (rowKey) => {
@@ -345,13 +345,14 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     try {
       // Storage that refuses even on a fresh connection never keeps a prize from its owner: given, as one that was never stored.
       const [claim] = !await holdName(toyLock(rowKey)) ? ['taken' as const] : await Promise.all([
-        inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'mine' as const),
+        inTime(onDb((d) => claimToyRow(d, rowKey, toy.taken, Date.now()))).catch(() => 'refused' as const),
         toy.prize.type === 'sno' ? undefined : inTime(inventoryReread(toy.owner)).catch(() => { /* as last read */ }),
       ])
       // Another tab may have given it without being able to mark it.
       const noted = notedOf(toy)
       if (noted === 'stored') void persist((d) => deleteToy(d, rowKey))
-      const mine = (claim === 'mine' || (claim === 'gone' && !stored.has(rowKey))) && noted !== 'stored' && noted !== 'here'
+      const mine = (claim === 'mine' || claim === 'refused' || (claim === 'gone' && !stored.has(rowKey))) && noted !== 'stored' && noted !== 'here'
+      if (mine && (claim === 'mine' || stored.has(rowKey))) prizeRowKept(rowKey)
       if (mine) giving.add(rowKey)
       else letGoOf(toyLock(rowKey))
       stored.delete(rowKey)

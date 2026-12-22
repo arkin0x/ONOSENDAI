@@ -17,8 +17,8 @@
  * own melody chests or doors is looked at here and its notes are not kept
  * (recoverMelodies), and read then written after you make one (saveMelodies).
  * Never in LOCAL. Never written over a record that did not open, or when the
- * relays could not say whether there is one. Written on previews only, as the
- * lock itself is (store/melodySeal.ts).
+ * relays could not say whether there is one. Not written at all until melody
+ * locks may go to the relays (store/melodySeal.ts melodyGoesOut).
  */
 
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
@@ -27,7 +27,7 @@ import { fromBase64, MAX_SHARD_CHARS, newRecordKey, openShard, sealShard, shardC
 import { publishMany, queryChecked, relaySet } from '../lib/relay'
 import { commitMelodies, melodiesOf, mergeMelodies, parseMelodies, type Melodies } from './melodyKept'
 import { useCyberspace } from './useCyberspace'
-import { melodySealing } from './melodySeal'
+import { melodyGoesOut, melodySealing } from './melodySeal'
 import { tutorialRunFor } from './useTutorial'
 
 export const MELODIES_KIND = 30078
@@ -86,7 +86,7 @@ export function recoverMelodies(me: string): Promise<void> {
 export function saveMelodies(me: string): Promise<boolean> {
   let saved = false
   return inTurn(async () => {
-    if (!still(me) || !melodySealing() || tutorialRunFor(me)) return
+    if (!still(me) || !melodySealing() || !melodyGoesOut() || tutorialRunFor(me)) return
     const got = await readRecord(me)
     if (got === 'unread') return
     if (got) await commitMelodies(me, got.melodies)

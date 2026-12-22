@@ -90,8 +90,9 @@ import { doorAsFound } from '../store/rooms'
 import { REGION_REQUIRES, RegionLockPicker } from './RegionLockPicker'
 import { RoomLockSelect } from './RoomLockSelect'
 import { needWorkshop } from '../store/workshopStorage'
-import { MELODY_REQUIRES, MelodyLockPicker } from './melody/MelodyLockPicker'
-import { melodySealing } from '../store/melodySeal'
+import { MelodyLockPicker } from './melody/MelodyLockPicker'
+import { MELODY_REQUIRES } from '../lib/melody/format'
+import { melodyGoesOut, melodySealing, MELODY_LOCAL_NOTE } from '../store/melodySeal'
 import { keptMelody } from '../store/melodyKept'
 import { resumeAudio } from '../lib/audioContext'
 
@@ -487,6 +488,9 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
   const fields = !editing || editing.fields
   // A card inside keeps the chest on this device until blueprints go live (useShards cardsStayLocal).
   const holdsCard = cardsStayLocal({ type: 'chest', name, lock, requires, contents })
+  // So does a melody lock, until those go live (useShards melodyStaysLocal).
+  // From the moment MELODY is picked, so nothing moves while its notes are played.
+  const localNote = holdsCard ? CARDS_LOCAL_NOTE : live && mode === 'melody' && !melodyGoesOut() ? MELODY_LOCAL_NOTE : null
 
   return (
     <div className="shards__compose">
@@ -658,7 +662,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
       </div>
       </>}
 
-      {holdsCard && <span className="chest__status bp-place__local" role="status">{CARDS_LOCAL_NOTE}</span>}
+      {localNote && <span className="chest__status bp-place__local" role="status">{localNote}</span>}
       {(status ?? (editing ? null : deployError)) && <span className="chest__status notice" role="status">{status ?? deployError}</span>}
       {/* EDIT or ADD refused for dropping the last copy of a key (useShards keysLost): ARCHIVE keeps it, then SEAL again. */}
       {editing && status && lostKeys && <button className="chest__act" onClick={() => { useShards.getState().archiveLost(); setStatus('ARCHIVED') }} title="File the key away in ITEMS under ARCHIVED, then seal again">ARCHIVE</button>}
@@ -673,7 +677,7 @@ export function ChestCompose({ onDone, target = { mode: 'place' } }: { onDone: (
           <button className="avatars__go" onClick={cancel} disabled={working}>CANCEL</button>
           {!editing && <button className="avatars__go" onClick={move} disabled={working || midAdd} title={midAdd ? MID_ADD : 'Back to the hide bar, to place it somewhere else'}>MOVE</button>}
           <button className="avatars__go" disabled={!ready || working} onClick={seal} title={midAdd ? MID_ADD : refusal ?? (!lock ? (mode === 'melody' ? 'Play at least three notes' : 'Pick what opens it') : !isDoor && contents.length === 0 ? 'Put something in it first' : editing ? 'Seal it again where it stands' : undefined)}>
-            {working ? (deployNote && !editing ? `${deployNote.toUpperCase()}…` : 'SEALING…') : editing ? 'SAVE' : live && !holdsCard ? 'SEAL & PUBLISH' : 'SEAL (LOCAL)'}
+            {working ? (deployNote && !editing ? `${deployNote.toUpperCase()}…` : 'SEALING…') : editing ? 'SAVE' : live && !localNote ? 'SEAL & PUBLISH' : 'SEAL (LOCAL)'}
           </button>
         </div>
       )}

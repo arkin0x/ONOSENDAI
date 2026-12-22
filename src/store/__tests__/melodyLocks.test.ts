@@ -41,7 +41,10 @@ import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
-import { forceMelodySealing, MELODY_NOT_YET } from '../melodySeal'
+import { forceMelodyRelay, forceMelodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY } from '../melodySeal'
+import { melodyStartIn, START_TUNE, startAtMelodyChest } from '../melodyStart'
+import { hexToBytes } from '../../lib/events'
+import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
 import { MELODIES_PREFIX, NOT_KEPT, keptMelody } from '../melodyKept'
 import { MELODIES_D, recoverMelodies, resetMelodySync, saveMelodies } from '../melodySync'
 import { useBuilder } from '../useBuilder'
@@ -90,6 +93,7 @@ beforeEach(() => {
   localStorage.clear()
   relay.events = []
   forceMelodySealing(true)
+  forceMelodyRelay(true)
   resetMelodySync()
   resetDoorSecrets()
   resetOpenedChests()
@@ -259,5 +263,90 @@ describe('your melodies on your other devices', () => {
     await seal('Tune', melody())
     expect(await saveMelodies(me())).toBe(false)
     expect(relay.events.filter((e) => e.tags.some((t) => t[1] === MELODIES_D))).toEqual([ev])
+  })
+})
+
+describe('until melody locks go live, one stays on this device, LIVE or not', () => {
+  const key = (name = 'Key'): ChestLock => ({ pubkey: forgeKey(name).itemPubkey, label: name })
+  const melodyOut = (): boolean => relay.events.length > 0
+  beforeEach(() => {
+    forceMelodyRelay(null)
+    useCyberspace.setState({ live: true })
+  })
+
+  it('is how it ships', () => expect(MELODY_RELAY_READY).toBe(false))
+
+  it('SEAL a chest or a door, MOVE it, EDIT it: nothing at all goes to a relay, the record of its notes included', async () => {
+    const d = (await seal('Tune', melody()))!
+    expect(S().deployError).toBeNull()
+    expect(d.published).toBe(false)
+    expect(await seal('Door', melody(OTHER, []), true, HEIGHT + 1)).toMatchObject({ published: false })
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    S().startMoveChest(d.eventId)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    const now = named('Tune')
+    expect(now).toMatchObject({ published: false })
+    expect(await played(now, TUNE)).toEqual(['inside'])
+    expect(await S().resealChest(now.eventId, { name: 'Tune', requires: '', lock: melody(OTHER, []), contents: [{ kind: 'message', text: 'new' }] })).toBeNull()
+    expect(await saveMelodies(me())).toBe(false)
+    expect(melodyOut()).toBe(false)
+  })
+
+  it('LIVE on its card says why, and sends nothing', async () => {
+    const d = (await seal('Tune', melody()))!
+    expect(await S().broadcast(d.lookupId)).toBe(false)
+    expect(S()).toMatchObject({ broadcastError: MELODY_LOCAL_NOTE, broadcastFailed: d.lookupId })
+    expect(melodyOut()).toBe(false)
+  })
+
+  it('never joins things on the relays, and nothing bound for them joins it', async () => {
+    await seal('Plain', key())
+    expect(named('Plain').published).toBe(true)
+    const before = [...relay.events]
+    await seal('Tune', melody())
+    expect(S().deployError).toBe(MELODY_LIVE_BAG)
+    expect(named('Tune')).toBeUndefined()
+    expect(relay.events).toEqual(before)
+    S().cancelDeploy()
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    expect(await seal('Tune', melody())).toMatchObject({ published: false })
+    await seal('Beside', key('Other'))
+    expect(S().deployError).toBe(MELODY_KEEPS_BAG)
+    expect(relay.events).toEqual(before)
+    S().cancelDeploy()
+    // LOCAL, they stand together.
+    useCyberspace.setState({ live: false })
+    expect(await seal('Beside', key('Other'))).toMatchObject({ published: false })
+  })
+
+  it('a chest or door already on the relays takes no melody, and no room there takes one', async () => {
+    const d = (await seal('Plain', key()))!
+    const door = (await seal('Door', key('Gold'), true, HEIGHT + 1))!
+    expect([d.published, door.published]).toEqual([true, true])
+    const before = [...relay.events]
+    expect(await S().resealChest(d.eventId, { name: 'Plain', requires: '', lock: melody(), contents: [{ kind: 'message', text: 'x' }] })).toBe(MELODY_NOT_ON_RELAYS)
+    expect(await S().resealDoor(door.eventId, { name: 'Door', requires: '', lock: melody() })).toBe(MELODY_NOT_ON_RELAYS)
+    expect(relay.events).toEqual(before)
+  })
+
+  it('a write that never asked, an Aurora in the same bag, is stopped at the bag', async () => {
+    const d = (await seal('Tune', melody()))!
+    const entry = await C().signEvent({ kind: AURORA_KIND, created_at: 1, content: '', tags: [] })
+    const key = hexToBytes(d.keyHex)
+    expect(await S().writeAurora(entry, key, d.lookupId, { at: positionOf(d), plane: d.plane })).toEqual({ published: false, reason: MELODY_LOCAL_NOTE })
+    expect(melodyOut()).toBe(false)
+  })
+
+  it('?melody=1 stands you by one, its card up, and never makes a second', async () => {
+    expect([melodyStartIn('?melody=1'), melodyStartIn('?melody=0'), melodyStartIn('')]).toEqual([true, false, false])
+    const id = await startAtMelodyChest(me())
+    expect(S().selectedSecret).toBe(id)
+    expect(await played(chests()[0], START_TUNE.notes)).toEqual(['Well played.'])
+    S().selectSecret(null)
+    expect(await startAtMelodyChest(me())).toBe(id)
+    expect(chests()).toHaveLength(1)
+    expect(S().selectedSecret).toBe(id)
+    expect(melodyOut()).toBe(false)
   })
 })

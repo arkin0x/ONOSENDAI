@@ -28,6 +28,8 @@ import { lockOf, type Lock } from '../locks'
 
 /** The tag of a lock that opens to a melody. It holds the salt the lock was made with, so without it nobody can open that lock again. */
 export const MELODY_TAG = 'melody'
+/** The label a melody lock carries in a draft, and the `requires` line it suggests. */
+export const MELODY_REQUIRES = 'a melody'
 export const MIN_NOTES = 3
 export const MAX_NOTES = 16
 /** B4 and F6. */

@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Delete, Eraser, Volume2 } from 'lucide-react'
 import { resumeAudio } from '../../lib/audioContext'
-import { MAX_NOTES, MIN_NOTES, melodyText } from '../../lib/melody/format'
+import { MAX_NOTES, MELODY_REQUIRES, MIN_NOTES, melodyText } from '../../lib/melody/format'
 import { publicMelodies } from '../../lib/melody/songs'
 import { playNote } from '../../lib/melody/voice'
 import { melodySealing } from '../../store/melodySeal'
@@ -26,8 +26,6 @@ import { MelodyMarks, MelodyPads } from './MelodyPads'
 import { playbackTimes, usePlayback } from './usePlayback'
 import { tuneLine } from './tuneLine'
 
-/** The label a melody lock carries in the draft, and the `requires` line it suggests. */
-export const MELODY_REQUIRES = 'a melody'
 /** How many marks wait before a note is played: nobody is told a tune is short, but the empty ones show. */
 const WAITING = 8
 /** How long after the last note it is played back. */

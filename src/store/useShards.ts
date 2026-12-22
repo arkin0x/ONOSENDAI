@@ -144,7 +144,7 @@ import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature,
 import { hiderKeys, madeKeys, openingKeys, placeOf, type HeldItem, type HeldPlace, type InChest } from '../lib/inventory'
 import { lookupLock, startKeyring } from './useKeyring'
 import { keptMelody, melodyKeys } from './melodyKept'
-import { makeMelodyLock, melodySealing, type Tune } from './melodySeal'
+import { makeMelodyLock, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, type Tune } from './melodySeal'
 import type { MelodyAsk } from '../lib/melody/format'
 import { useInventory } from './useInventory'
 import { useShardFolders } from './useShardFolders'
@@ -1367,6 +1367,38 @@ function melodyLeftBehind(d: MyDeployment, at: Position, height: number): boolea
   return regionOf(positionOf(d), 0, d.height) !== regionOf(at, 0, height)
 }
 
+/**
+ * Whether a chest or door of yours opens to a melody no relay has been told
+ * of: it stays on this device until melody locks may go out (melodyGoesOut),
+ * and keeps the bag it is in here with it.
+ */
+export function melodyHeld(d: Pick<MyDeployment, 'type' | 'inner' | 'published'>): boolean {
+  return !melodyGoesOut() && d.type === 'chest' && !d.published && hasMelodyTag(d.inner)
+}
+
+/** Whether a bag of yours stays on this device for a melody lock in it (melodyHeld). */
+export function melodyKeepsLocal(rows: readonly MyDeployment[], lookupId: string): boolean {
+  return rows.some((d) => d.lookupId === lookupId && inItsBag(d) && melodyHeld(d))
+}
+
+/** Whether what is lined up stays on this device, LIVE or not, for its melody: a new lock, or a chest moved with one (melodyHeld). */
+export function melodyStaysLocal(pending: DeployPending | null, mine: readonly MyDeployment[]): boolean {
+  if (melodyGoesOut() || pending?.type !== 'chest') return false
+  const moved = pending.move ? mine.find((d) => d.eventId === pending.move!.eventId) : undefined
+  return moved ? melodyHeld(moved) : !!pending.lock?.melody
+}
+
+/**
+ * Why `coming` cannot join a bag of yours, or null: one bag is wholly on the
+ * relays or wholly here, so a melody lock that stays here never joins one that
+ * is out there, and nothing bound for the relays joins a melody lock.
+ */
+function melodyApart(rows: readonly MyDeployment[], lookupId: string, coming: { held: boolean; out: boolean }, leaving: ReadonlySet<string> = new Set()): string | null {
+  const there = rows.filter((d) => d.lookupId === lookupId && !leaving.has(d.eventId) && inItsBag(d))
+  if (coming.held) return coming.out || there.some((d) => d.published) ? MELODY_LIVE_BAG : null
+  return coming.out && there.some(melodyHeld) ? MELODY_KEEPS_BAG : null
+}
+
 /** Whether it can be given a new lock for the same melody: yours, its notes kept here, where one can be made. */
 function relockable(d: MyDeployment): boolean {
   return melodySealing() && !!d.chest && !!keptMelody(d.inner.pubkey, d.chest.lockPubkey)?.notes
@@ -2454,6 +2486,10 @@ export function forgetCardMemory(): void {
 }
 /** Bags signed here that carry a blueprint card while cards stay on this device: never sent to a relay (signBag, publishBag, sendBag). */
 const cardBags = new WeakSet<NostrEvent>()
+/** Bags signed here that hold a melody lock of yours while those stay on this device (melodyHeld): never sent to a relay either, whatever wrote them. */
+const melodyBags = new WeakSet<NostrEvent>()
+/** Why a signed bag is never sent, or null. */
+const keptHere = (bag: NostrEvent): string | null => (cardBags.has(bag) ? CARDS_LOCAL_NOTE : melodyBags.has(bag) ? MELODY_LOCAL_NOTE : null)
 
 /** How many blueprint cards a list of entries carries inline. */
 function cardsAmong(entries: readonly BagEntry[] | undefined): number {
@@ -3159,11 +3195,12 @@ export const useShards = create<ShardsState>((set, get) => {
       // Anything that must go out only once the bag is signed (an EDIT's
       // resealed object): a signer that refuses the bag stops it here.
       if (beforeSend) await beforeSend()
-      // A bag that carries a blueprint card stays on this device until blueprints go live (cardsInBag).
-      if (!live || cardBags.has(event)) {
+      // A bag that carries a blueprint card stays on this device until blueprints go live (cardsInBag), and one with a melody lock until those do.
+      if (!live || keptHere(event)) {
         // LOCAL: the signed bag is the record, so what it sealed is the rows' now.
         settleSealed(event, true)
-        return { event, published: false }
+        const why = live ? keptHere(event) : null
+        return { event, published: false, ...(why ? { reason: why } : {}) }
       }
       const result = await sendBag(event)
       return { event, published: result.ok, ...(result.reason ? { reason: result.reason } : {}) }
@@ -3229,7 +3266,8 @@ export const useShards = create<ShardsState>((set, get) => {
 
   async function sendBag(event: NostrEvent, relays: string[] = relaySet()): Promise<{ ok: boolean; reason?: string }> {
     // Never a bag that carries a blueprint card, until blueprints go live (cardsInBag): it stays as the LOCAL record.
-    if (cardBags.has(event)) { settleSealed(event, false); return { ok: false, reason: CARDS_LOCAL_NOTE } }
+    const kept = keptHere(event)
+    if (kept) { settleSealed(event, false); return { ok: false, reason: kept } }
     // The bag marks every row it holds published: the sealed looks its LOCAL rows carry go out first, as BROADCAST
     // sends them, or a row would stand published naming what no relay has (review of #1325).
     if (!(await sendLocalLooks(event))) { settleSealed(event, false); return { ok: false, reason: LOCAL_LOOK_NOT_SENT } }
@@ -3412,6 +3450,13 @@ export const useShards = create<ShardsState>((set, get) => {
     if (cyber().identity.pubkey !== owner) throw new Error(SWITCHED)
     const bag = await cyber().signEvent(template)
     if (cards.held && !BLUEPRINT_RELAY_READY) cardBags.add(bag)
+    // The last word on a melody lock, whatever path signed this: one no relay row of yours has keeps the bag here.
+    if (!melodyGoesOut()) {
+      const rows = rowsOf(owner)
+      const out = new Set(rows.flatMap((d) => (d.published && d.chest ? [d.chest.lockPubkey] : [])))
+      const held = (e: BagEntry): boolean => (isReference(e) ? rows.some((d) => melodyHeld(d) && standsFor(e, d)) : e.kind === CHEST_KIND && e.pubkey === owner && hasMelodyTag(e) && !out.has(chestItemOf(e as NostrEvent)?.lockPubkey ?? ''))
+      if (written.some(held)) melodyBags.add(bag)
+    }
     // What goes out first is what the bag names and no relay may have: the
     // entries just sealed, and any the relays' newest version of this bag did
     // not name (one sealed while LOCAL). Compared with what the relays hold
@@ -4261,6 +4306,8 @@ export const useShards = create<ShardsState>((set, get) => {
     const sourceLive = get().mine.some((d) => d.lookupId === src.lookupId && d.published)
     // A LIVE door's bag stays LIVE when a LOCAL room's entries come into it.
     const targetLive = sourceLive || get().mine.some((d) => d.lookupId === to.lookupId && d.published)
+    const apart = melodyApart(get().mine, to.lookupId, { held: rows.some(melodyHeld), out: targetLive }, new Set(rows.map((r) => r.eventId)))
+    if (apart) throw new Error(apart)
     const now = Math.floor(Date.now() / 1000)
     // The target as it stands, and whether what comes into it fits: an inline
     // shard of yours goes by reference when the target would not hold it
@@ -4565,6 +4612,8 @@ export const useShards = create<ShardsState>((set, get) => {
       const room = await roomBagOf(door, secret)
       // Asked of every bag they come from at once, before the first of them moves.
       if (rows.some((r) => melodyLeftBehind(r, positionOf(r), room.height) && !relockable(r))) return MELODY_STAYS
+      const apart = melodyApart(get().mine, room.lookupId, { held: rows.some(melodyHeld), out: rows.some((r) => r.published) }, new Set(rows.map((r) => r.eventId)))
+      if (apart) return apart
       const to: MoveTarget = { key: room.key, lookupId: room.lookupId, height: room.height, room: { doorId: door.eventId } }
       const live = rows.some((r) => r.published) || get().mine.some((m) => m.lookupId === room.lookupId && m.published)
       const target = await gatherInners(room.lookupId, room.key, live, room.height, me)
@@ -4685,7 +4734,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const { event, published } = sent
       if (!published) {
         if (ref) await retractObject(inner).catch(() => undefined)
-        return cardBags.has(event) ? CARDS_LOCAL_NOTE : sent.reason === LOCAL_LOOK_NOT_SENT ? LOCAL_LOOK_NOT_SENT : 'No relay took the bag. Try again when one is reachable.'
+        return keptHere(event) ? keptHere(event) : sent.reason === LOCAL_LOOK_NOT_SENT ? LOCAL_LOOK_NOT_SENT : 'No relay took the bag. Try again when one is reachable.'
       }
       const { goneFrom: _was, ...rest } = d
       void _was
@@ -4720,6 +4769,9 @@ export const useShards = create<ShardsState>((set, get) => {
     // A bag holding a blueprint card (or a chest with one) sends nothing at all until blueprints go live: not its
     // sealed entries, looks or objects either, which would carry the card or name what stays here.
     if (!BLUEPRINT_RELAY_READY && cardsKeepLocal(rowsOf(owner), lookupId)) { set({ broadcastError: CARDS_LOCAL_NOTE, broadcastFailed: lookupId }); return false }
+    // Nor one with a melody lock, or a door whose room holds one, until those do.
+    const doors = new Set(rowsOf(owner).filter((d) => d.lookupId === lookupId && d.chest?.door !== undefined).map((d) => d.eventId))
+    if ([lookupId, ...rowsOf(owner).flatMap((d) => (d.room && doors.has(d.room.doorId) ? [d.lookupId] : []))].some((id) => melodyKeepsLocal(rowsOf(owner), id))) { set({ broadcastError: MELODY_LOCAL_NOTE, broadcastFailed: lookupId }); return false }
     for (const d of rowsOf(owner).filter((m) => m.lookupId === lookupId && m.putBack)) {
       if (!(await putBackNow(d.eventId, owner))) { set({ broadcastError: PUT_BACK_PENDING, broadcastFailed: lookupId }); return false }
     }
@@ -4824,7 +4876,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const settings = existing.settings ?? DEFAULT_BAG_SETTINGS
       const { event, published } = await publishBag(allInners, key, lookupId, items[0].height, true, settings, { at: positionOf(items[0]), plane: items[0].plane }, undefined, existing.entries, owner)
       if (!published) {
-        set({ broadcasting: null, broadcastError: cardBags.has(event) ? CARDS_LOCAL_NOTE : 'No relay took the bag. Try again when one is reachable.', broadcastFailed: lookupId })
+        set({ broadcasting: null, broadcastError: keptHere(event) ?? 'No relay took the bag. Try again when one is reachable.', broadcastFailed: lookupId })
         return false
       }
       const relays = relaySet()
@@ -5035,7 +5087,7 @@ export const useShards = create<ShardsState>((set, get) => {
         if (rows.some((m) => m.lookupId === lookupId && inItsBag(m))) await commitRows(owner, rows.map((m) => (m.lookupId === lookupId && inItsBag(m) ? { ...m, bagId: event.id, bagAt: event.created_at, published: true, bag: settings } : m)))
       }
       if (!live) return { published: false }
-      return published ? { published: true } : { published: false, reason: cardBags.has(event) ? CARDS_LOCAL_NOTE : 'No relay took the bag. Try again when one is reachable.' }
+      return published ? { published: true } : { published: false, reason: keptHere(event) ?? 'No relay took the bag. Try again when one is reachable.' }
     },
     writeWells: async (key, lookupId, place) => {
       const cs = cyber()
@@ -5064,7 +5116,7 @@ export const useShards = create<ShardsState>((set, get) => {
         if (rows.some((m) => m.lookupId === lookupId && inItsBag(m))) await commitRows(owner, rows.map((m) => (m.lookupId === lookupId && inItsBag(m) ? { ...m, bagId: event.id, bagAt: event.created_at, published: true, bag: settings } : m)))
       }
       if (!live) return { published: false, at: event.created_at }
-      return published ? { published: true, at: event.created_at } : { published: false, reason: cardBags.has(event) ? CARDS_LOCAL_NOTE : 'No relay took the bag. Try again when one is reachable.' }
+      return published ? { published: true, at: event.created_at } : { published: false, reason: keptHere(event) ?? 'No relay took the bag. Try again when one is reachable.' }
     },
     startPlaceChest: (draft) => {
       if (get().deployStatus === 'working') return
@@ -5228,6 +5280,7 @@ export const useShards = create<ShardsState>((set, get) => {
         set({ lostKeys: loss?.keys ?? null })
         if (loss) return loss.why
       }
+      if (draft.lock.melody && d.published && !melodyGoesOut()) return MELODY_NOT_ON_RELAYS
       try {
         const createdAt = Math.floor(Date.now() / 1000)
         const ready = await readyLock(draft.lock, () => locationKeyOf(d), d.inner.pubkey)
@@ -5288,6 +5341,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const secret = doorSecret(me, eventId)
         if (!secret) return 'Changing the lock needs the door secret. Open the door first.'
         const doorRows = doorRowsOfRoom(d)
+        if (draft.lock.melody && !melodyGoesOut() && doorRows.some((x) => x.published)) return MELODY_NOT_ON_RELAYS
         // A rotation that did not finish is finished by this one: its rooms go too.
         const owed = doorRows.flatMap((door) => door.rotating ?? [])
         const live = owed.length > 0 || doorRows.some((door) => get().mine.some((m) => m.lookupId === door.lookupId && m.published))
@@ -6167,18 +6221,26 @@ export const useShards = create<ShardsState>((set, get) => {
           set({ deployNote: `Computing the 2^${deployHeight} key on this machine` })
           rk = await regionKeyOffThread(at, deployHeight, MAX_COMPUTE_HEIGHT)
         }
-        if (byMelody) {
-          const region = rk.key
-          // A room's key held here already is not its region's.
-          await sealTheChest(async () => (heldRoom ? (await regionKeyOffThread(at, deployHeight, MAX_COMPUTE_HEIGHT)).key : region))
-          still()
-        }
+        const placeKey = rk.key
         // Into a door's room: the room key and lookup id in place of the
         // region's (DECK-0004 §3.7.2), everything else as for any bag, large
         // shards by reference sealed with the room key included.
         if (into?.secret && !heldRoom) {
           const key = roomKey(rk.key, hexToBytes(into.secret))
           rk = { key, lookupId: roomLookupIn(key, plane) }
+        }
+        // A melody lock stays on this device until those go live, so it is never put among things on the relays, nor
+        // they beside it: said before anything is signed.
+        const melodyStays = melodyStaysLocal(pending, rowsOf(owner))
+        const apart = melodyApart(rowsOf(owner), rk.lookupId, { held: melodyStays, out: !melodyStays && (cs.live || !!(was?.published || movedChest?.published || movedItem?.published)) }, new Set([was, movedChest, movedItem].flatMap((d) => (d ? [d.eventId] : []))))
+        if (apart) {
+          set({ deployStatus: 'error', deployNote: null, deployError: apart })
+          return
+        }
+        if (byMelody) {
+          // A room's key held here already is not its region's.
+          await sealTheChest(async () => (heldRoom ? (await regionKeyOffThread(at, deployHeight, MAX_COMPUTE_HEIGHT)).key : placeKey))
+          still()
         }
         // A seed: its DNA on the relays first when it is not there yet (free;
         // LOCAL keeps it here), then the seed at the clock block, its work
@@ -6206,7 +6268,7 @@ export const useShards = create<ShardsState>((set, get) => {
         // blueprints go live (BLUEPRINT_RELAY_READY), LIVE or not (cardsStayLocal).
         // A chest moved with a card inside counts too: its sealed contents travel with it to the new place.
         const movingCards = !!movedChest && (cardsAmong(movedChest.sealed) > 0 || (!!movedChest.chest && cardPayloads.has(movedChest.chest.payload)))
-        const live = !cardsStayLocal(pending) && !(movingCards && !BLUEPRINT_RELAY_READY) && !cardsKeepLocal(rowsOf(owner), rk.lookupId) && (cs.live || (was?.published ?? false) || (movedChest?.published ?? false) || (movedItem?.published ?? false))
+        const live = !melodyStays && !cardsStayLocal(pending) && !(movingCards && !BLUEPRINT_RELAY_READY) && !cardsKeepLocal(rowsOf(owner), rk.lookupId) && (cs.live || (was?.published ?? false) || (movedChest?.published ?? false) || (movedItem?.published ?? false))
         // A card, or a chest holding one, written into a bag of yours that is already on the relays without going to
         // the relays itself (LOCAL, or before blueprints went live) would leave that bag's relay copy behind for good:
         // every row in it would read as never sent, and a later DELETE would send nothing (review of #943,

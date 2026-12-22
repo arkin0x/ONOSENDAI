@@ -18,7 +18,7 @@
 
 import { useState } from 'react'
 import { ConfirmModal } from './ConfirmModal'
-import { useShards, type MyDeployment } from '../store/useShards'
+import { melodyKeepsLocal, useShards, type MyDeployment } from '../store/useShards'
 import { SHALLOW_WARN, shallowBag } from '../lib/shallowBag'
 
 /**
@@ -57,7 +57,12 @@ export function PublishSwitch({ lookupId, published }: { lookupId: string; publi
         title={published
           ? 'Already on the relays. A relay cannot unsee it, so this cannot go back to LOCAL.'
           : 'Send this one bag to the relays now, and leave everything else where it is. It cannot be taken back.'}
-        onClick={() => { if (!published) setAsking(true) }}
+        onClick={() => {
+          if (published) return
+          // A melody lock stays here for now: said at once, not after a question whose yes would be refused.
+          if (melodyKeepsLocal(useShards.getState().mine, lookupId)) void useShards.getState().broadcast(lookupId)
+          else setAsking(true)
+        }}
       >{busy ? 'SENDING' : 'LIVE'}</button>
       {asking && (
         <ConfirmModal

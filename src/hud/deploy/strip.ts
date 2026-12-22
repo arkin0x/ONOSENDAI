@@ -52,7 +52,7 @@ export interface StripInput {
   /** Aimed into a chest: its name. */
   chestName: string | null
   /** A blueprint card, or a chest with one, kept on this device. */
-  cardsLocal: { note: string } | null
+  cardsLocal: { note: string; until?: string } | null
   /** An EDIT or MOVE leaving its old region. */
   leftRegion: boolean
   /** The model does not fit the region at this height: the fit note's own sentence. */
@@ -78,7 +78,7 @@ export function stripFor(o: StripInput): Strip {
   if (o.roomName) return { tone: 'room', icon: 'door', label: 'FOUND BY', text: `whoever opens ${o.roomName}`, title: 'Sealed to this door: only whoever opens it finds this', go: 'room' }
   if (o.placedHere) return { tone: 'dim', icon: 'pin', label: 'PLACED HERE', text: 'move to place another', title: 'The last one is here. Move, or change how it goes out, to place another' }
   if (o.chestName !== null) return { tone: 'cyan', icon: 'chest', label: 'FOR CHEST', text: o.chestName, title: `Signs it here, at this size and pose, for the chest "${o.chestName}". Nothing is published until the chest is hidden.` }
-  if (o.cardsLocal) return { tone: 'cyan', icon: 'device', label: 'STAYS ON THIS DEVICE', text: 'until blueprints go live', title: o.cardsLocal.note }
+  if (o.cardsLocal) return { tone: 'cyan', icon: 'device', label: 'STAYS ON THIS DEVICE', text: o.cardsLocal.until ?? 'until blueprints go live', title: o.cardsLocal.note }
   if (o.leftRegion) return { tone: 'amber', icon: 'comments', label: 'COMMENTS', text: 'stay at the old place', title: 'Outside its old region: its comments stay at the old place. Reactions come with it.' }
   if (o.cut) return { tone: 'amber', icon: 'cut', label: 'CUT OFF', text: 'part of it, at this height', title: o.cut, go: 'height' }
   if (o.outside) return { tone: 'amber', icon: 'chest', label: 'OUTSIDE', text: 'some of it, at this height', title: o.outside, go: 'height' }

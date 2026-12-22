@@ -53,6 +53,7 @@ import { watchArrivalMode } from './store/arrivalMode'
 import { startModes } from './store/modeOrder'
 import { watchLastRing } from './store/padMode'
 import { watchStartMode } from './store/startMode'
+import { watchMelodyStart } from './store/melodyStart'
 import { useOldPadHeld, watchMainOrView } from './store/mainOrView'
 // The tutorial's staged things and the waits on them (registered on load; stages only while it runs).
 import './tutorial/director'
@@ -250,6 +251,8 @@ export default function App(): JSX.Element {
   useEffect(() => { startModes() }, [])
   useEffect(() => watchLastRing(), [])
   useEffect(() => watchStartMode(), [])
+  // ?melody=1, on previews only: a melody chest where you stand, its card up (store/melodyStart.ts).
+  useEffect(() => watchMelodyStart(), [])
   // Past the tour the old HOP is never left standing empty: MAIN, or VIEW where a flow set the cursor (store/mainOrView.ts).
   useEffect(() => watchMainOrView(), [])
   // The tutorial toast for a returning player who has not finished it (tutorial/toast.ts).

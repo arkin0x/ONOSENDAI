@@ -160,6 +160,11 @@ async function walk(name) {
   const h = harness(await open(name))
   const { page, size, check, shot, step, seen, waitSeen, down, move, up, tapAt, tap, button, until, onward, onScreen, place } = h
   const finger = size.touch
+  /** Where the player and the cursor stand from the plot by the course, in gibsons, and the planes. */
+  const stands = async (when) => console.log(`${name}: ${when}: ${await run(page, `
+    const lay = (await m('/src/tutorial/director.ts')).useTutorialStage.getState().layout, l = await m('/src/tutorial/layout.ts'), P = (await m('/src/tutorial/course.ts')).PLOT_STAND
+    const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState(), from = (p) => { const f = l.toFrame(lay.frame, p); return [f.f - P.f, f.r - P.r, f.u - P.u].map(Number).join(',') }
+    return lay ? 'player ' + from(cs.position) + ' cursor ' + from(cs.cursor) + ' planes head ' + cs.headPlane + ' view ' + cs.plane + ' tutorial ' + lay.plane + ' cover 2^' + lay.cover.height + ' inside ' + l.inRegion(cs.position, lay.cover.base, lay.cover.height) + ' proof ' + cs.proof.status : 'no layout'`).catch((e) => String(e.message).split('\n')[0])}`)
   const arrive = async (id, label = '') => {
     await until(async () => await step() === id, 15_000)
     const t = await tut(page)
@@ -176,6 +181,7 @@ async function walk(name) {
     // With a mouse MAIN has no SURVEY button, and its cross shows once the mouse is caught.
     if (now.glow && !now.done && (size.touch || !/terrain-/.test(now.glow))) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
     await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
+    await stands(id)
   }
   /** HOP HERE held until its bar is full: a finger on it, or Space. */
   /** Held until the bar is full by the page's own clock, which runs late here. */
@@ -188,7 +194,7 @@ async function walk(name) {
       check(t.step === id && /Keep holding/.test(t.note ?? ''), `${id}: a tap on HOP HERE is answered kindly ("${t.note}")`)
       await shot(`02-${id}-tapped`)
     }
-    if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await full(); await up() } }
+    if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await full(); await up(); await stands(`${id} hop held`) } }
     else { await page.keyboard.down('Space'); await sleep(600); await full(); await page.keyboard.up('Space') }
     return onward(id, 60_000)
   }

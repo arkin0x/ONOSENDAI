@@ -80,6 +80,7 @@ import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
 import { isRateLimited } from '../lib/rateLimit'
 import { META } from '../lib/terrain/terrainDb'
+import { keptShare, mergeRow, shareRowKey, type KeptShare } from '../lib/terrain/chunkStore'
 import type { CachedVerdict, ChunkWrite, LayerCacheLike, Verdict } from '../lib/terrain/layerCache'
 import { chunkCacheRecord } from '../lib/terrain/chunkCacheStats'
 import type { NostrEvent } from '../lib/events'
@@ -224,8 +225,8 @@ export interface ShareHost {
   look?: () => Position | null
   /** TERRAIN is open. */
   active: () => boolean
-  /** Fold a chunk's log into its layer on the device (before it is published). */
-  fold: (key: string) => Promise<void>
+  /** Fold a chunk's log into its layer on the device (before it is published), other tabs' changes with it. Resolves to its count of changes as folded (chunkStore.ts KeptShare `n`), where it is stored. */
+  fold: (key: string) => Promise<number | undefined | void>
   /** A chunk's drawn blocks changed: draw it again (and load it, when it is not). */
   redisplay: (key: string) => void
   /** Take these cells (cell to value) as your own in a chunk, kept on the device: another key's blocks a new key started from (§5.6). */
@@ -299,7 +300,7 @@ export interface ShareRow extends PublishedRow {
 
 /** A chunk key without its plane: the address its layer and its twin's share. */
 const addressOf = (key: string): string => key.slice(key.indexOf(':') + 1)
-const rowKey = (owner: string, key: string): string => `${owner}|share|${key}`
+const rowKey = shareRowKey
 const pubPrefix = (owner: string): string => `${owner}|layer|`
 const pubKey = (owner: string, key: string): string => `${pubPrefix(owner)}${addressOf(key)}`
 const crewKey = (owner: string): string => `${owner}|crew`
@@ -554,6 +555,16 @@ function db(): IDBDatabase | null {
 }
 
 /** A chunk's row, read from the device once. `wait` false: changes kept in it do not wait to be published (prepareChunk). */
+/** The two rows kept for a chunk: what waits (this plane's), and what was published at its address. */
+async function readRow(d: IDBDatabase, owner: string, key: string): Promise<[KeptShare, PublishedRow]> {
+  const store = d.transaction([META], 'readonly').objectStore(META)
+  const [mine, pub] = await Promise.all([
+    request(store.get(rowKey(owner, key))) as Promise<{ value?: unknown } | undefined>,
+    request(store.get(pubKey(owner, key))) as Promise<{ value?: Partial<PublishedRow> } | undefined>,
+  ])
+  return [keptShare(mine?.value), pickPublished(pub?.value)]
+}
+
 async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
   const have = s.rows.get(key)
   if (have) return have
@@ -591,28 +602,31 @@ async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
  */
 async function freshRow(s: Session, key: string): Promise<ShareRow> {
   const row = await rowOf(s, key)
-  const d = db()
-  if (!d) return row
-  try {
-    const got = await request(d.transaction([META], 'readonly').objectStore(META).get(pubKey(s.owner, key))) as { value?: Partial<PublishedRow> } | undefined
-    const pub = pickPublished(got?.value)
-    if (pub.plaintext === null || pub.createdAt <= row.createdAt) return row
-    const next: ShareRow = { ...(s.rows.get(key) ?? row), ...pub }
-    s.rows.set(key, next)
-    return next
-  } catch { return row }
+  await rereadRow(key)
+  return s.rows.get(key) ?? row
 }
 
 function pickPublished(v: Partial<PublishedRow> | undefined): PublishedRow {
   return { plaintext: v?.plaintext ?? null, eventId: v?.eventId ?? null, builder: v?.builder ?? null, createdAt: typeof v?.createdAt === 'number' ? v.createdAt : 0 }
 }
 
-function saveRow(s: Session, key: string, row: ShareRow): void {
+/**
+ * A chunk's row in this tab, and what this tab changed in it into the stored one: other tabs of this device write there
+ * too (chunkStore.ts mergeRow). `published`: the chunk's count of changes a version that just went out was made from.
+ */
+function saveRow(s: Session, key: string, row: ShareRow, published?: number): void {
+  const was = s.rows.get(key) ?? emptyRow()
   s.rows.set(key, row)
   const d = db()
   if (!d || s.closed) return
-  const pub: PublishedRow = pickPublished(row)
-  void putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: row.dirty, explicit: row.explicit, carried: row.carried } }, { key: pubKey(s.owner, key), value: pub }]).catch(() => { /* kept in memory */ })
+  void mergeRow(d, s.owner, key, was, row, { key: pubKey(s.owner, key), row: pickPublished(row) }, published).then((now) => {
+    // Another tab of this device changed the chunk since this version took it, or sent a version beside this one: it goes out again.
+    if (published === undefined || !now.share.dirty || s.closed) return
+    const have = s.rows.get(key)
+    if (have) s.rows.set(key, { ...have, ...(now.pub ?? {}), dirty: true })
+    if (!s.waiting.has(key)) s.waiting.set(key, 1)
+    arm(s)
+  }).catch(() => { /* kept in memory */ })
 }
 
 /**
@@ -1143,14 +1157,14 @@ export function noteChange(key: string, change?: CellChange): void {
 /**
  * Several changes in one chunk at once (a smash clears thousands): counted
  * one by one as noteChange counts them, but kept with one row write and one
- * update.
+ * update. `stored`: the row is stored with the changes themselves (chunkStore.ts writeEdits).
  */
-export function noteChanges(key: string, changes: ReadonlyArray<CellChange | undefined>): void {
+export function noteChanges(key: string, changes: ReadonlyArray<CellChange | undefined>, stored = false): void {
   const s = sessionFor()
   if (!s || !changes.length) return
   // Made while the tutorial holds this identity's events: the layer that carries it is held too, whenever it goes out.
   if (holdingBroadcast(s.owner)) s.heldBack.add(key)
-  void rowOf(s, key).then(() => {
+  const note = (): void => {
     if (s.closed) return
     s.waiting.set(key, (s.waiting.get(key) ?? 0) + changes.length)
     const row = s.rows.get(key) ?? emptyRow()
@@ -1166,11 +1180,21 @@ export function noteChanges(key: string, changes: ReadonlyArray<CellChange | und
     }
     const explicit = touched ? [...set] : row.explicit
     const carried = touched ? row.carried.filter((c) => !uncarried.has(c)) : row.carried
-    saveRow(s, key, { ...row, dirty: true, explicit, carried })
+    if (stored) s.rows.set(key, { ...row, dirty: true, explicit, carried })
+    else saveRow(s, key, { ...row, dirty: true, explicit, carried })
     if ((s.waiting.get(key) ?? 0) >= (near() ? BATCH_NEAR : BATCH_ALONE)) void flush('batch', [key])
     else arm(s)
     say(s)
-  })
+  }
+  // At once where the row is read, so the next change finds this one's.
+  if (s.rows.has(key)) note()
+  else void rowOf(s, key).then(note)
+}
+
+/** The cells kept as explicit changes in a chunk (§5.4), or null while its row is not read (or nothing is shared here). */
+export function explicitKnown(key: string): Set<number> | null {
+  const row = sessionFor()?.rows.get(key)
+  return row ? new Set(row.explicit) : null
 }
 
 /** You moved: a chunk left by more than LEAVE_BLOCKS publishes what waits, and the layers round you are read (any mode). */
@@ -1528,6 +1552,22 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   return ev
 }
 
+/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. */
+export async function rereadRow(key: string, after?: (explicit: Set<number>) => void): Promise<void> {
+  const s = sessionFor()
+  const d = db()
+  if (!s || !d || !s.rows.has(key)) return
+  try {
+    const [mine, pub] = await readRow(d, s.owner, key)
+    const have = s.rows.get(key)
+    if (!have || s.closed) return
+    const explicit = new Set(mine.explicit)
+    after?.(explicit)
+    // Whether it waits stays this tab's own: the tab that changed it shares it.
+    s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...explicit], carried: mine.carried })
+  } catch { /* as this tab has it */ }
+}
+
 async function publishChunk(s: Session, key: string): Promise<void> {
   const d = current()
   const f = host?.field()
@@ -1538,7 +1578,7 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!k || !k.named) throw new Held('Shared after your next move.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
-  await host!.fold(key)
+  const folded = (await host!.fold(key)) ?? undefined
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)
   const waitingAtStart = s.waiting.get(key) ?? 0
@@ -1621,14 +1661,14 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')
     // A restored develop's explicit cells are kept, so the next version says them too.
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) })
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), plaintext: plaintextJson(plain), eventId: ev.id, builder: k.pub, createdAt, dirty: false, ...(restore ? { explicit: [...explicit] } : {}) }, folded)
     // The new layer named the base revision among your keys' layers (§5.6): your blocks here move to it, then take what the other keys held.
     if (newKey) await rebaseTo(s, key, plain, newKey.mine)
     // What the other keys held here is yours on this device now, in both planes, so the next version keeps it.
     if (newKey) await carryIn(s, slot.base, plain, newKey.mine, newKey.groundAt, createdAt)
     await emptyOlds(s, olds, slot.base, createdAt)
   } else {
-    saveRow(s, key, { ...(s.rows.get(key) ?? row), dirty: false })
+    saveRow(s, key, { ...(s.rows.get(key) ?? row), dirty: false }, folded)
   }
   // Changes made while it went out still wait.
   const left = (s.waiting.get(key) ?? 0) - waitingAtStart
@@ -1707,7 +1747,7 @@ async function carryIn(s: Session, base: ChunkBase, plain: LayerPlaintext, mine:
       await host?.adopt(s.owner, key, cells)
     } else {
       const d = db()
-      if (d) await putMany(d, META, [{ key: rowKey(s.owner, key), value: { dirty: next.dirty, explicit: next.explicit, carried: next.carried } }]).catch(() => undefined)
+      if (d) await mergeRow(d, s.owner, key, row, next, null).catch(() => undefined)
     }
   }
 }

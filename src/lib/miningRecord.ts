@@ -135,16 +135,36 @@ const MAX_UNKNOWN = 64
 const RECORD_FIELDS = new Set(['v', 'devices', 'first', 'best', 'days'])
 const DEVICE_FIELDS = new Set(['c', 'k', 'u'])
 
-/** The fields of `o` outside `known`, or undefined when there are none (lib/inventoryRecord.ts carries them the same way). */
+/** How deep a carrier inside a carrier is followed (CARRIED FIELDS, below): far more than any record was ever wrapped. */
+const MAX_CARRIERS = 32
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * The fields of `o` outside `known`, or undefined when there are none (lib/inventoryRecord.ts carries them the same way).
+ *
+ * CARRIED FIELDS. Fields from newer versions are passed on unchanged. In memory they sit apart, under `x`; on the
+ * relay they sit beside the record's own fields (encodeRecord). The device keeps the record as it is in memory, so
+ * what is read back from the device has them under `x`: an object under `x` is therefore never a field of its own
+ * but the carrier, and its fields are read as this object's. Read any other way they sank one level deeper at every
+ * reload ({ x: { x: { ... } } }), and that is undone here too: a carrier inside a carrier is followed to the end, so
+ * a record wrapped any number of times reads back as it was first written, nothing lost. Where the same name is at
+ * two depths, the outer one stands: it is the one read last. No version may name a field `x` for this reason.
+ */
 export function extrasOf(o: Record<string, unknown>, known: ReadonlySet<string>): Extra | undefined {
   const out: Extra = {}
-  let n = 0
-  for (const [key, value] of Object.entries(o)) {
-    if (known.has(key) || !FIELD_NAME.test(key) || value === undefined) continue
-    if (++n > MAX_UNKNOWN) break
-    out[key] = value
+  // Innermost first, so the outer fields stand over them.
+  const layers: Array<Record<string, unknown>> = [o]
+  for (let inner = o.x; isObject(inner) && layers.length <= MAX_CARRIERS; inner = inner.x) layers.push(inner)
+  for (let i = layers.length - 1; i >= 0; i--) {
+    for (const [key, value] of Object.entries(layers[i])) {
+      if (known.has(key) || !FIELD_NAME.test(key) || value === undefined) continue
+      if (key === 'x' && isObject(value)) continue
+      out[key] = value
+    }
   }
-  return n ? out : undefined
+  const names = Object.keys(out)
+  if (names.length > MAX_UNKNOWN) for (const name of names.slice(MAX_UNKNOWN)) delete out[name]
+  return names.length ? out : undefined
 }
 
 /** The numbers of `o` that pass `ok`, by name, at most MAX_UNKNOWN of them beyond `known`. */

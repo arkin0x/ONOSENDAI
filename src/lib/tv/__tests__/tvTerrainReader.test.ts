@@ -571,6 +571,16 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     reader.relayBack()
     expect(await many(10)).toBe(1)
     expect(await many()).toBe(6)
+    // Six tries last, however often there is news next door or the connection comes and goes.
+    await reader.readAgain([BASE])
+    const next = neighbourhood(BASE)[0]
+    reader.pin([BASE, next])
+    const was = asks()
+    for (let i = 0; i < 12; i++) { await reader.readAgain([next]); await tick() }
+    // News twelve times, and of the six tries one that it brought forward.
+    expect(asks() - was).toBe(13)
+    for (let i = 0; i < 2_400; i++) { if (i % 20 === 10) reader.relayBack(); await tick(); if (asks() - was === 18) break }
+    expect(asks() - was).toBe(18)
     // Known at last, and then never asked for again.
     events.push(moveOf(c, 1050))
     await reader.readAgain([BASE])

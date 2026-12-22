@@ -32,6 +32,7 @@ vi.mock('../../lib/relay', () => ({
   relaySet: () => ['wss://relay.test'],
   subscribe: vi.fn(() => () => {}),
   subscribeOne: vi.fn(() => ({ close: () => {} })),
+  relayConnected: () => true,
 }))
 
 import { finalizeEvent, generateSecretKey, getPublicKey, verifyEvent } from 'nostr-tools/pure'

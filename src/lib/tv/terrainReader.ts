@@ -254,12 +254,14 @@ export interface ChunkAsOf {
  * decided, and from when it may be asked for (ms). `news`: a layer landed in
  * it just now, so it waits for nothing. Past UNDECIDED_TRIES it is not asked
  * for until there is news of it, it is drawn anew (pin) or the relay is back.
+ * `hurried`: its pause was cut short by news of another chunk, once a pause.
  */
 interface Due {
   base: ChunkBase
   undecided: number
   from: number
   news: boolean
+  hurried: boolean
 }
 
 interface ChunkRead {
@@ -533,7 +535,7 @@ export class TvTerrainReader {
     for (const d of this.due.values()) {
       const givenUp = d.undecided > UNDECIDED_TRIES
       if (!givenUp && !(this.before(d.from, now) && at < d.from)) continue
-      d.undecided = 0
+      if (givenUp) d.undecided = 0
       d.from = at
       used = true
     }
@@ -569,13 +571,13 @@ export class TvTerrainReader {
         if (got || this.pinned.has(k)) this.due.set(k, { ...was.due, from: 0, news: false })
       } else if (got.undecided) {
         const undecided = was.due.undecided + 1
-        this.due.set(k, { base: b, undecided, from: now + rereadPause(undecided, () => luck), news: false })
+        this.due.set(k, { base: b, undecided, from: now + rereadPause(undecided, () => luck), news: false, hurried: was.due.hurried && was.due.from === 0 })
       }
     }
     // Two batches that failed together are one failure.
     if (failed && unread && !this.before(this.rereads.from, now)) this.rereads = { failed: this.rereads.failed + 1, from: now + rereadPause(this.rereads.failed + 1, () => luck) }
-    // News read whole: no chunk waits on (each still has its tries).
-    if (news) for (const d of this.due.values()) d.from = 0
+    // News read whole: no chunk waits on (each still has its tries, and the pause after one asked early is its own).
+    if (news) for (const d of this.due.values()) if (!d.hurried) { d.from = 0; d.hurried = true }
     // Asked before the relay came back, and lost after: that says nothing of the relay now.
     if ((failed && unread || open) && asked < this.backAt) this.endPauses(now)
   }
@@ -612,7 +614,7 @@ export class TvTerrainReader {
    */
   async readAgain(bases: readonly ChunkBase[]): Promise<void> {
     if (this.ended) return
-    for (const b of bases) this.due.set(xyzKey(b), { base: b, undecided: 0, from: 0, news: true })
+    for (const b of bases) this.due.set(xyzKey(b), { base: b, undecided: 0, from: 0, news: true, hurried: false })
     const busy = bases.map((b) => this.inFlight.get(xyzKey(b))).filter((p): p is Promise<void> => p !== undefined)
     if (busy.length) await Promise.all(busy)
     await this.prepare(bases)

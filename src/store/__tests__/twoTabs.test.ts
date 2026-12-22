@@ -36,7 +36,7 @@ const h = vi.hoisted(() => {
   return {
     state, events, sent,
     /** The relay: does not answer a lookup at all, or gives nothing because it is not there. */
-    relay: { hangs: false, away: false },
+    relay: { hangs: false, away: false, waiting: 0 },
     fire: (name: string): void => { for (const fn of heard.get(name) ?? []) fn() },
     ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
     take: (e: Ev): void => {
@@ -56,8 +56,8 @@ vi.mock('../../lib/relay', async (orig) => {
     relaySet: () => [url], readRelaySet: () => [url],
     publish: async (e: never) => { h.take(e); return { ok: true } },
     publishMany: async (_: string[], e: never) => { h.take(e); return { ok: true, accepted: [url] } },
-    query: async (f: never) => (h.relay.hangs ? new Promise(() => {}) : h.relay.away ? [] : h.ask(f)), queryAny: async (_: string[], f: never) => h.ask(f),
-    queryChecked: async (f: never) => (h.relay.away ? { events: [], trouble: 'unreachable', whole: false } : { events: h.ask(f), trouble: null, whole: true }),
+    query: async (f: never) => (h.relay.hangs ? new Promise(() => { h.relay.waiting++ }) : h.relay.away ? [] : h.ask(f)), queryAny: async (_: string[], f: never) => h.ask(f),
+    queryChecked: async (f: never) => (h.relay.hangs ? new Promise(() => { h.relay.waiting++ }) : h.relay.away ? { events: [], trouble: 'unreachable', whole: false } : { events: h.ask(f), trouble: null, whole: true }),
     queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
   }
 })
@@ -438,7 +438,10 @@ describe('a page gone in the middle of a smash that wins a prize', () => {
     const cells = shape.map(([c, id]): Cell => { const at: Cell = [O2[0] + c[0], O2[1] + c[1], O2[2] + c[2]]; t.T().carry(id, 1); expect(t.place(at, id), `${t.T().message}`).toBe(true); return at })
     await t.settle()
     h.relay.hangs = true
+    h.relay.waiting = 0
     void t.smash.strike(cells[0], false)
+    // Its question is out, and never answered.
+    await vi.waitFor(() => expect(h.relay.waiting).toBeGreaterThan(0), { timeout: 20_000 })
     await vi.waitFor(async () => expect(await notes(t.session.owner)).toBe(1), { timeout: 10_000 })
     open.splice(0)
     ;(t.session as { db: unknown }).db = null
@@ -476,10 +479,10 @@ describe('a page gone in the middle of a smash that wins a prize', () => {
     const { disk, owner } = await relayOnly()
     const t = await tab(disk), { useBlueprints } = await import('../useBlueprints')
     await useBlueprints.getState().load(owner)
-    h.relay.hangs = true
+    h.relay.away = true
     t.smash.startSmashes()
     useBlueprints.setState({ loadedFor: 'cd'.repeat(32) })
-    h.relay.hangs = false
+    h.relay.away = false
     await new Promise((r) => setTimeout(r, 4000))
     expect(await notes(owner)).toBe(1)
     expect(await opened(disk)).toEqual([0, 1])

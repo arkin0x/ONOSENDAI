@@ -8,9 +8,11 @@
  * So the prize comes from this list as any game recipe's does (DECK-0010 §6.1): from the app's own copy, never from a
  * record, and whether or not the builder holds the card.
  *
- * ADDING ONE. Seal the blueprint in the BLUEPRINT tool while LOCAL: LIVE, its record goes to the relays with every
- * block shown. The record's `d` tag is the lookup to write here. Hide the card. Never write the recipe, or a test that
- * builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a light's
+ * ADDING ONE. The lookup comes from the blocks alone, so it is made and released here before the blueprint is sealed.
+ * Then seal it in the BLUEPRINT tool, lock STANDARD (a place's lock makes another lookup, which no smash asks this list
+ * for), and hide the card. A listed recipe's record is never sent by itself, even LIVE, by anything
+ * (lib/relay.ts); one sealed LIVE before it is listed has already gone, and nothing takes it back. Never write the recipe, or a test
+ * that builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a light's
  * colour) each choice is a lookup of its own, so `prizes` holds one line for each.
  *
  * WHAT IT DOES NOT HIDE. The name and the prize are here to read, and guesses can be tested offline against the lookup.
@@ -36,6 +38,9 @@ export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } 
   for (const r of recipes) if (Object.hasOwn(r.prizes, lookup)) return { title: r.title, prize: r.prizes[lookup] }
   return null
 }
+
+/** Whether a lookup is listed at all, the materials on or off: a listed recipe's record is never sent (lib/relay.ts, where every send passes). */
+export const isHiddenLookup = (lookup: string): boolean => recipes.some((r) => Object.hasOwn(r.prizes, lookup))
 
 /** For tests: other recipes in the list's place. */
 export function setHiddenRecipesForTest(list: readonly HiddenRecipe[]): void { recipes = list }

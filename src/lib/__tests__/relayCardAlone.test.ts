@@ -31,6 +31,14 @@ describe('a record on the never-sent list', () => {
     expect((await publishOnceTo('wss://relay.test', listed)).ok).toBe(false)
     expect(await publishLight(listed)).toBe(false)
   })
+  it('so is a hidden recipe\'s, one signed long before it was listed too', async () => {
+    const { setHiddenRecipesForTest } = await import('../blueprint/hiddenRecipes')
+    setHiddenRecipesForTest([{ title: 'A stand-in', prizes: { ['e'.repeat(64)]: { type: 'tool', tool: 'compiler' } } }])
+    try {
+      expect(await publishMany(['wss://relay.test'], record('e'.repeat(64)))).toEqual({ ok: false, reason: RECORD_KEPT_REASON })
+      expect(await publishLight(record('e'.repeat(64)))).toBe(false)
+    } finally { setHiddenRecipesForTest([]) }
+  })
   it('any other blueprint\'s goes on to the relay', async () => {
     // It gets as far as a socket, which is this one and opens nothing.
     const asked: string[] = []

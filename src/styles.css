@@ -18863,7 +18863,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-land__pic .bp-model { width: 100% !important; height: 100% !important; }
 .bp-land__pic:hover > .chamfer, .bp-land__pic:focus-visible > .chamfer { --chamfer-line: var(--accent, #00e5ff); }
 .bp-land__new { position: absolute; top: -6px; right: -10px; padding: 0 5px; height: 16px; line-height: 16px; font-family: var(--mono); font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: var(--game, #f7c66b); border-radius: 2px; text-shadow: none; }
-.bp-land__name { max-width: 100%; margin-top: 4px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name takes a second line before it is cut. */
+.bp-land__name { max-width: 100%; margin-top: 4px; font-size: 12px; font-weight: 700; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
 .bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
@@ -18927,6 +18928,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 .bpt-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 10px 0 4px; padding: 0; list-style: none; flex: none; }
 .bpt-step { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; color: rgba(255, 255, 255, 0.75); font-size: 9px; letter-spacing: 0.1em; cursor: pointer; }
+@media (max-width: 400px) { .bpt-step { letter-spacing: 0.04em; } }
 .bpt-step.is-on { color: #fff; }
 .bpt-step__n { font-size: 12px; color: var(--bp-ink); }
 .bpt-choice { --c-cut: 10px; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; cursor: pointer; }
@@ -18957,7 +18959,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-tile { --c-cut: 8px; display: flex; flex-direction: column; align-items: stretch; padding: 8px 6px 6px; min-width: 0; }
 .bpt-tile.is-on { --c-line: #7cffc4; --c-fill: #082a24; }
 .bpt-tile__hit { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.bpt-tile__name { max-width: 100%; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpt-tile__name { max-width: 100%; font-size: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* A fixed height, never a minimum: choosing a tile (Prize, and the two lines of an unpublished one's note) never grows it. */
 .bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
 .bpt-tile.is-on .bpt-tile__status { color: #7cffc4; letter-spacing: 0.1em; }
@@ -22474,6 +22476,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
    with a dark shadow over the grid. */
 .bp-row { position: relative; isolation: isolate; }
+/* Who made it goes whole onto the line before the age does: on a narrow phone it was "by ...". */
+.bp-row .held__meta { flex-wrap: wrap; }
 .bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
 /* A refusal under the row reads on a dark backing, never red straight on the grid. */
 .bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }

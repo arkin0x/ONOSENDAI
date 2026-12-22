@@ -28,6 +28,9 @@
  * itself. It is judged on screen against the lights the last frame drew
  * (sprites/spritePick.ts), only when a pointer event casts a ray, never per
  * frame. The tap puts the sprite on the OPEN line (hud/spriteOffer.ts).
+ * A mouse's click does the same by its own road (sprites/spritePress.ts,
+ * owner, 2026-12-21), captured or free: a captured one is the middle of the
+ * screen's, and in MAIN it is a sprite's only where it would mine nothing.
  *
  * Not here yet: its codex card, bookmarks, sightings and firsts.
  */
@@ -51,8 +54,16 @@ import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
 import { SpriteNotice } from './sprites/spriteNotice'
 import { noteDrawn } from './spriteNotices'
 import { behindEarth } from './StopField'
-import { mouseLocked } from '../hooks/useMouseLock'
-import { useTerrain } from '../store/useTerrain'
+import { installSpritePress } from './sprites/spritePress'
+import { PICK_SPEED_MAX, type SpriteLights } from './sprites/spritePick'
+import { blockOcclusion } from './TerrainLayer'
+import { crossToy } from './toySpots'
+import { lockSwallowedPress, lockWanted, mouseLocked } from '../hooks/useMouseLock'
+import { virtualCursorOn } from '../hooks/virtualCursor'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { mainPlacing } from '../store/mainPlace'
+import { cellInReach, terrainSession, useTerrain } from '../store/useTerrain'
+import { terrainInput } from '../terrain/terrainInput'
 import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_ORDER, SPRITE_PRIORITY, spriteGeometry, spritesDirect, type SpriteRig } from './sprites/spriteLights'
 
 /** The furthest zoom out at which any sprite is drawn: a traveller's 192 gibsons are three cells of 2^6 (lib/sprites travellerReach). Residents stop at 2^5. */
@@ -142,6 +153,30 @@ const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
+const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue })
+
+/** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
+const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()
+
+/**
+ * Whether a mouse's press now is something else's before any sprite's (sprites/spritePress.ts): a card's, worked by the
+ * drawn cursor; a placement's, its cards up over MAIN; and with the mouse captured in MAIN, the block at the cross it
+ * mines, a prize toy there, or LAUNCH (TerrainView.tsx terrainPointer, which has had the press by now, swallows it).
+ */
+export function spritePressBusy(captured: boolean): boolean {
+  if (virtualCursorOn() || mainPlacing()) return true
+  if (!captured || !tapMain()) return false
+  const s = terrainSession, hit = terrainCursor.hit
+  return terrainInput.swallowTap || (!!s && !!hit && cellInReach(s, hit.cell)) || crossToy() !== null
+}
+
+/** Whether a mouse's free press now mines when it is let go: MAIN, where no mode's claim takes the mouse back at the press instead. */
+const pressMines = (captured: boolean): boolean => !captured && tapMain() && !lockWanted()
+
+/** A sprite has the captured press in MAIN: it has nothing to mine, so TERRAIN does not say the block behind is out of reach. */
+function spritePressed(captured: boolean): void {
+  if (captured && tapMain() && terrainInput.action?.kind === 'mine' && terrainInput.action.at === null) terrainInput.action = null
+}
 
 export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const win = useViewWindow(NEBULA_FOLLOW_MS)
@@ -200,11 +235,44 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     spriteOf: (k) => field.spriteOf(k),
     view: get,
     main: tapMain,
-    locked: mouseLocked,
     hidden: behindEarth,
   }), [get, geometry, field, buffers])
+  // A mouse's click (sprites/spritePress.ts).
+  const axesNow = useRef(axes)
+  axesNow.current = axes
+  useEffect(() => {
+    const lights: SpriteLights = {
+      head: buffers.head, look: buffers.look, tail: buffers.tail, n: 0, m: [],
+      spriteOf: (k) => field.spriteOf(k),
+      // From the world's axes, in gibsons, to the field's own cells.
+      velocityOf: (k, out) => {
+        field.velocityOf(k, out)
+        const x = out[0], y = out[1], z = out[2]
+        const share = Math.min(1, PICK_SPEED_MAX / Math.max(Math.hypot(x, y, z), 1e-6)) / fv.cell
+        for (let i = 0; i < 3; i++) out[i] = (fv.axis[i] === 0 ? x : fv.axis[i] === 1 ? y : z) * fv.dir[i] * share
+      },
+    }
+    return installSpritePress(window, {
+      view: get,
+      lights: () => {
+        const mesh = lightsRef.current
+        if (!mesh) return null
+        lights.n = geometry.instanceCount
+        lights.m = mesh.matrixWorld.elements
+        return lights
+      },
+      captured: pressCaptured,
+      busy: spritePressBusy,
+      mines: pressMines,
+      brief: tapMain,
+      blocks: (ray) => blockOcclusion(terrainSession, axesNow.current, ray),
+      hidden: behindEarth,
+      pressed: spritePressed,
+      taken: (s) => { offerTapped(s); markSceneTapHandled() },
+    })
+  }, [get, geometry, field, buffers, fv])
   const tap = useMemo(() => {
-    const click = target.click((s: FieldSprite) => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue }), markSceneTapHandled)
+    const click = target.click(offerTapped, markSceneTapHandled)
     return (e: ThreeEvent<MouseEvent>): void => click(e as unknown as SpriteTapEvent)
   }, [target])
 

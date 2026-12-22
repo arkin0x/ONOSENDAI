@@ -18,6 +18,7 @@
  * replaced the paid one (review of #598; the reviewer's probe made a test).
  * Nothing reaches the network (HOSAKA faked, relays mocked).
  */
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

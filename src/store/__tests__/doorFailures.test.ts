@@ -6,6 +6,7 @@
  * device does not write back a door the first has replaced. The relay is a mock
  * that keeps what is published, can refuse, and can stay silent. No network.
  */
+import '../../test/quietClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()

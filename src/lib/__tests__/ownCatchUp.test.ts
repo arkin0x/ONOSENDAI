@@ -19,6 +19,7 @@
  * first, at most 500 events per REQ.
  */
 
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Filter } from 'nostr-tools/filter'

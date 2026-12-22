@@ -218,15 +218,11 @@ try {
     await shot('go-6-ride-here', { bar: true })
     await end('stop'); await wait(6500)
     await is('terrain', 'a ride here ended, from GO')
-    // No share known, then CANCEL on a paid ride: still boarded, so nothing paid for is walked away from.
+    // No share known. What CANCEL leaves of a paid ride is ride-paid-shots.mjs's.
     await ride('hosaka')
     await page.evaluate(async () => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; cs.setState({ cloud: { ...cs.getState().cloud, progress: null } }) })
     await wait(3000)
     await shot('go-7-unknown', { bar: true })
-    await cancel('go-8-paid')
-    await wait(3000)
-    say((await page.locator('.hyperbar--ride .hyperbar__label').innerText()) === 'BOARDED', `[${name}] a paid ride cancelled: still boarded`)
-    await shot('go-8-boarded', { bar: true })
     await end('stop'); await wait(6500)
 
     await into('view')

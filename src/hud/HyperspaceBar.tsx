@@ -19,7 +19,9 @@ import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
 import { useCustomModesApply } from '../store/modeOrder'
 import { endRide, rideLineOf } from './rideLine'
-import { paidRideKept } from '../store/paidRide'
+import { paidRideKept, resumePaidRide } from '../store/paidRide'
+import { useRideKept } from '../store/rideScreen'
+import { rideCapabilityIssue } from '../lib/proofCapability'
 import { useTwoPress } from './twoPress'
 
 /**
@@ -75,7 +77,8 @@ export function HyperspaceViewBar(): JSX.Element | null {
 
 /**
  * A ride of yours past the tour: its name, how far it is, and its way out in two presses. One line and a slim bar, as
- * tall as the chips above it (owner's round, 2026-12-22); a screen reader hears the whole sentence. The one sign of the
+ * tall as the chips above it (owner's round, 2026-12-22); a screen reader hears the whole sentence. A paid ride that
+ * stopped short of landing is RIDE PAID, with RESUME and a quiet FORFEIT in two presses, whatever the mode. The one sign of the
  * ride on the HUD, which is otherwise the mode's you rode from (hud/RideDock.tsx, store/rideScreen.ts).
  */
 function RideBar(): JSX.Element | null {
@@ -87,11 +90,13 @@ function RideBar(): JSX.Element | null {
   const hosaka = useRideRun((s) => s.hosaka)
   // A ride that failed leaves you boarded: its reason, in the words the panel uses.
   const runError = useRideRun((s) => s.error)
-  const line = rideLineOf({ transit, cloud }, { progress, path, hosaka })
+  const kept = useRideKept()
+  const line = rideLineOf({ transit, cloud }, { progress, path, hosaka }, kept)
+  const paid = line.end === 'FORFEIT'
   // One button, EXIT then CANCEL as a ride starts: an EXIT? armed before is forgotten, never a one-press CANCEL.
   const { armed, press } = useTwoPress(endRide, undefined, line.end)
-  if (!line.moving && transit === null) return null
-  const why = line.moving ? null : runError ?? cloud.rideError
+  if (!line.moving && transit === null && !paid) return null
+  const why = line.moving ? null : (paid ? rideCapabilityIssue() : null) ?? runError ?? cloud.rideError
   const pct = line.share === null ? null : Math.round(line.share * 100)
   return (
     <div className="hyperbar hyperbar--ride">
@@ -106,7 +111,8 @@ function RideBar(): JSX.Element | null {
         )}
         {why && <span className="hyperbar__meta is-why">{why}</span>}
       </span>
-      <button className={`hyperbar__end${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
+      {paid && <button className="hyperbar__end" onClick={resumePaidRide}>RESUME</button>}
+      <button className={`hyperbar__end${paid ? ' is-quiet' : ''}${armed ? ' is-armed' : ''}`} title={line.moving && cloud.job?.action === 'ride' ? 'Unpaid, nothing is charged; paid, the job is kept for RESUME' : undefined} onClick={press}>{line.end}{armed ? '?' : ''}</button>
     </div>
   )
 }

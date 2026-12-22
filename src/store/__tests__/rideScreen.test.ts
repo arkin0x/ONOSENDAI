@@ -29,6 +29,7 @@ vi.hoisted(() => {
   }
 })
 
+vi.mock('../../lib/hyperspace/ride', async (o) => ({ ...(await o<typeof import('../../lib/hyperspace/ride')>()) }))
 const workers = vi.hoisted(() => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
 vi.mock('../../lib/workers', () => workers)
 vi.mock('../../lib/relay', () => ({
@@ -70,13 +71,14 @@ import { useTutorial } from '../useTutorial'
 import { currentPadMode } from '../padMode'
 import { oldPadHeld, RETRY_MS, watchMainOrView } from '../mainOrView'
 import { pressView, useViewToggle } from '../viewToggle'
-import { rideScreenNow, rideScreenOn } from '../rideScreen'
+import { rideKept, rideScreenNow, rideScreenOn } from '../rideScreen'
 import { rideUnderWay, useRideRun } from '../rideRun'
 import { endRide, rideLineOf } from '../../hud/rideLine'
 import { useTwoPress, TwoPressButton } from '../../hud/twoPress'
 import { hopRefusal, startHopHold, useHopHold } from '../hopHold'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useBuilder } from '../useBuilder'
+import * as rideLines from '../../lib/hyperspace/ride'
 import '../placeSession'
 import '../hotbarPlace'
 
@@ -86,7 +88,14 @@ const off = (n: bigint) => ({ ...S().position, x: S().position.x + n })
 const TRANSIT = { previousId: 'e'.repeat(64), fromHeight: 3, plane: 0 } as never
 const IDLE_RUN = { progress: null, hosaka: false, path: null, error: null, boarding: false }
 const PROGRESS = { done: 2, total: 9, price: null, etaMs: 60_000 } as never
-function rideJob(stage: string) { return { action: 'ride', stage, jobId: 'j1', pubkey: 'a'.repeat(64) } as never }
+const HEAD = 'd'.repeat(64)
+const ownHead = useCyberspace.getState().prevEventId
+function rideJob(stage: string) { return { action: 'ride', stage, jobId: 'j1', pubkey: 'a'.repeat(64), prevEventId: HEAD } as never }
+/** Your chain's head is the boarding the ride was bought from. */
+function onTheLine(): void {
+  vi.spyOn(rideLines, 'lineStateOf').mockReturnValue({ previousId: HEAD } as never)
+  useCyberspace.setState({ prevEventId: HEAD })
+}
 
 function hopAtHead(): void {
   useTerrain.setState({ active: false })
@@ -128,6 +137,8 @@ afterEach(() => {
   stop?.()
   stop = null
   vi.useRealTimers()
+  vi.restoreAllMocks()
+  useCyberspace.setState({ prevEventId: ownHead })
   useRideRun.setState(IDLE_RUN)
   cloudIdle()
   hopAtHead()
@@ -253,7 +264,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('CANCEL on a paid HOSAKA ride: the job kept for RESUME, and still boarded, so no step throws away what was paid; EXIT leaves', async () => {
+  it('CANCEL on a paid HOSAKA ride: off the line and in MAIN, the ride kept: RIDE PAID until FORFEIT', async () => {
     vi.useFakeTimers()
     await inMain()
     board()
@@ -261,17 +272,29 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     await vi.advanceTimersByTimeAsync(RETRY_MS)
     expect(currentPadMode()).toBe('hop')
     expect(rideLineOf(S(), useRideRun.getState())).toMatchObject({ name: 'HOSAKA', moving: true, end: 'CANCEL' })
+    onTheLine()
     endRide()
-    expect(S().cloud.status).toBe('idle')
+    expect({ status: S().cloud.status, transit: S().transit, kept: rideKept() }).toEqual({ status: 'idle', transit: null, kept: true })
     expect(S().cloud.job).toMatchObject({ jobId: 'j1' })
-    await vi.advanceTimersByTimeAsync(RETRY_MS * 2)
-    expect(S().transit).not.toBe(null)
-    expect(currentPadMode()).toBe('hop')
-    expect(rideScreenNow()).toBe('home')
-    expect(rideLineOf(S(), useRideRun.getState())).toMatchObject({ name: 'BOARDED', end: 'EXIT' })
-    endRide()
+    expect(rideLineOf(S(), useRideRun.getState(), rideKept())).toMatchObject({ name: 'RIDE PAID', moving: false, end: 'FORFEIT' })
     await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
-    expect(S().transit).toBe(null)
+    expect(currentPadMode()).toBe('terrain')
+    endRide()
+    expect({ kept: rideKept(), job: S().cloud.job }).toEqual({ kept: false, job: null })
+    expect(currentPadMode()).toBe('terrain')
+  })
+
+  it('a paid ride whose signature was declined: off the line, MAIN, and RIDE PAID with the reason', async () => {
+    vi.useFakeTimers()
+    await inMain()
+    board()
+    onTheLine()
+    useCyberspace.setState({ cloud: { ...S().cloud, status: 'verifying', job: rideJob('computing') } })
+    await vi.advanceTimersByTimeAsync(RETRY_MS)
+    expect({ kept: rideKept(), boarded: S().transit !== null }).toEqual({ kept: false, boarded: true })
+    useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', rideError: 'Signature declined' } })
+    expect({ kept: rideKept(), transit: S().transit }).toEqual({ kept: true, transit: null })
+    await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
     expect(currentPadMode()).toBe('terrain')
   })
 
@@ -289,7 +312,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     expect(currentPadMode()).toBe('terrain')
   })
 
-  it('CANCEL while the ride is being sent to HOSAKA: let go, and still boarded (the balance may have paid it: the same ride again is the same job)', async () => {
+  it('CANCEL while the ride is being sent to HOSAKA: let go, off the line, and another RIDE is a new one', async () => {
     await inMain()
     board()
     useRideRun.setState({ hosaka: true })
@@ -297,7 +320,7 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     expect(rideLineOf(S(), useRideRun.getState())).toMatchObject({ name: 'HOSAKA', share: null, moving: true, end: 'CANCEL' })
     endRide()
     expect(S().cloud.status).toBe('idle')
-    expect(S().transit).not.toBe(null)
+    expect({ transit: S().transit, hosaka: useRideRun.getState().hosaka }).toEqual({ transit: null, hosaka: false })
     useRideRun.setState(IDLE_RUN)
   })
 

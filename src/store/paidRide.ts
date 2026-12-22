@@ -82,6 +82,17 @@ function resume(): void {
   if (!cloudBusy(useCyberspace.getState())) void useCyberspace.getState().resumeCloudJob()
 }
 
+/** RESUME on the ride's bar (hud/HyperspaceBar.tsx): the kept ride goes on. */
+export const resumePaidRide = (): void => { if (paidRideKept()) resume() }
+
+/** FORFEIT on the ride's bar, its second press: the kept ride is given up, here and in the other tabs. */
+export function forfeitPaidRide(): void {
+  if (!paidRideKept()) return
+  const { identity, prevEventId } = useCyberspace.getState()
+  if (prevEventId) tellTabs(identity.pubkey, prevEventId)
+  giveUp(paidRideHere())
+}
+
 /** What HOSAKA says of the job: gone (failed and refunded, or no such job), or still worth something. An answer that never comes is no reason to drop it. */
 async function gone(job: PendingCloudJob, signal: AbortSignal): Promise<boolean> {
   try {

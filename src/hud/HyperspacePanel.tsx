@@ -50,7 +50,7 @@ function formatDuration(ms: number): string {
   if (h < 48) return `${h.toFixed(1)} h`
   return `${(h / 24).toFixed(1)} d`
 }
-import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, mayLeaveRide } from '../store/useCyberspace'
+import { GAME_HOLDS_MESSAGE, IN_GAME_HERE_MESSAGE, RELAY_STOPPED_MESSAGE, STALE_CONFIRMATION, useCyberspace, whyNoMove, type CompletedRide, afterDrainStep, cloudBusy, mayLeaveRide } from '../store/useCyberspace'
 import { useV1HopList } from '../hooks/useChainStop'
 import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, getStopByHeight, getStopIndex, stopCount, stopScale, useHyperspace, viewHyperspace } from '../store/useHyperspace'
 import { Explanation } from './Explanation'
@@ -108,11 +108,20 @@ let keptRide: CompletedRide | null = null
 /** Counts every stop pressed: a ride still being planned as it was pressed never begins (startRide, startHosakaRide). */
 let stops = 0
 
-/** Stop the pool. The boarded state survives; EXIT clears that separately. */
+/** Stop the pool. The boarded state survives; EXIT clears that separately. A RIDE pressed next is a new one, never lost behind a plan let go. */
 export function abortRide(): void {
   stops++
   rideAbort?.abort()
+  if (useRideRun.getState().hosaka) useRideRun.setState({ hosaka: false })
 }
+// A ride was the last identity's: it ends as another signs in.
+useCyberspace.subscribe((s, prev) => { if (s.identity.pubkey !== prev.identity.pubkey) abortRide() })
+// Whichever way HOSAKA's ride ended (the CANCEL here, the Cloud panel's, a failure), it is over at once: its order may
+// stay unanswered a while, and nothing waits behind it.
+useCyberspace.subscribe((s, prev) => {
+  if (s.cloud === prev.cloud || !useRideRun.getState().hosaka) return
+  if (cloudBusy(prev) && !cloudBusy(s) && (prev.cloud.job === null || prev.cloud.job.action === 'ride')) useRideRun.setState({ hosaka: false })
+})
 
 /** A ride planned and ready to prove: everything but the proof. */
 interface PlannedRide {
@@ -358,7 +367,9 @@ export async function startRide(): Promise<void> {
           ),
         }
     keptRide = ride
-    await useCyberspace.getState().completeRide(ride)
+    // CANCEL while the signer was asked: a signature that comes after it moves nobody, and RIDE again asks for it anew.
+    await useCyberspace.getState().completeRide(ride, () => !controller.signal.aborted)
+    if (controller.signal.aborted) return
     keptRide = null
     useHyperspace.getState().setDestination(null)
   } catch (err) {
@@ -410,7 +421,8 @@ export async function startHosakaRide(offer: RideOffer): Promise<void> {
     })
     if (signed) useHyperspace.getState().setDestination(null)
   } finally {
-    useRideRun.setState({ hosaka: false })
+    // Stopped meanwhile: the flag is a later ride's, if anyone's.
+    if (stops === asked) useRideRun.setState({ hosaka: false })
   }
 }
 

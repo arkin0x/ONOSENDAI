@@ -61,6 +61,8 @@ import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
 import { useWalk } from '../useWalk'
 import { LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
+import { rideUnderWay } from '../rideRun'
+import '../rideScreen'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
 import { nip19 } from 'nostr-tools'
@@ -217,6 +219,24 @@ const slowSigner = (): { yes: () => Promise<void>; no: () => void; asked: () => 
   return { yes: async () => { go!(); await quiet() }, no: () => stopIt!(), asked: () => go !== null }
 }
 
+/** An order that left and is not answered: HOSAKA has charged for it, and says so only on `say`. */
+async function orderOut(): Promise<() => void> {
+  await board()
+  let say: () => void = () => {}
+  const real = api.submitRide.getMockImplementation()!
+  api.submitRide.mockImplementationOnce(async (...a: unknown[]) => {
+    const answered = await real(...a)
+    ;(a[4] as () => void)()
+    await new Promise<void>((r) => { say = r })
+    return answered
+  })
+  useHyperspace.setState({ destination: 105, tipHeight: 110 })
+  void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+  await vi.waitFor(() => expect(hosaka.charged).toBe(1))
+  await quiet(20)
+  return () => say()
+}
+
 /** Every way a ride already paid for stops short of landing. Each leaves it kept, for where you stand. */
 const STOPS: Record<string, () => Promise<void>> = {
   'CANCEL while HOSAKA computes': async () => { S().cancelCloud() },
@@ -290,13 +310,17 @@ describe('a paid ride is asked about before a move wastes it', () => {
   }
 
   for (const [how, halt] of Object.entries(STOPS)) {
-    it(`still boarded; ${how}: no move is taken from the line, as ever, so nothing is asked and nothing lost`, async () => {
+    it(`still boarded; ${how}: you come off the line with the ride kept, and the first move asks`, async () => {
       await board()
       await ride(100, 105)
       await halt()
+      expect({ boarded: S().transit !== null, kept: kept(), lost: lost() }).toEqual({ boarded: false, kept: 1, lost: 0 })
       const before = S().events.length
-      for (const move of Object.values(MOVES)) await move()
-      expect({ signed: S().events.length - before, asking: asking(), kept: kept(), lost: lost() }).toEqual({ signed: 0, asking: null, kept: 1, lost: 0 })
+      for (const move of Object.values(MOVES)) {
+        await move()
+        await answer('aside')
+        expect({ signed: S().events.length - before, asking: asking(), kept: kept(), lost: lost() }).toEqual({ signed: 0, asking: null, kept: 1, lost: 0 })
+      }
     })
   }
 
@@ -567,24 +591,6 @@ describe('around it', () => {
     expect({ ridden: ridden(), moves: moves(), lost: lost() }).toEqual({ ridden: 2, moves: 0, lost: 0 })
   })
 
-  /** An order that left and is not answered: HOSAKA has charged for it, and says so only on `say`. */
-  async function orderOut(): Promise<() => void> {
-    await board()
-    let say: () => void = () => {}
-    const real = api.submitRide.getMockImplementation()!
-    api.submitRide.mockImplementationOnce(async (...a: unknown[]) => {
-      const answered = await real(...a)
-      ;(a[4] as () => void)()
-      await new Promise<void>((r) => { say = r })
-      return answered
-    })
-    useHyperspace.setState({ destination: 105, tipHeight: 110 })
-    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
-    await vi.waitFor(() => expect(hosaka.charged).toBe(1))
-    await quiet(20)
-    return () => say()
-  }
-
   it('CANCEL with the order out: the answer is waited for, and the ride kept', async () => {
     const say = await orderOut()
     S().cancelCloud()
@@ -782,25 +788,97 @@ describe('around it', () => {
     expect({ theirs: loadCloudJob(now), shown: S().cloud.job, asking: asking() }).toEqual({ theirs: null, shown: null, asking: null })
   })
 
-  it('the bar: CANCEL tapped twice never leaves the line; EXIT asks again while a paid ride is kept', async () => {
-    await board()
-    await ride(100, 105)
-    const m = await mount(createElement(HyperspaceBar))
-    await m.press('CANCEL')
-    await m.press('EXIT')
-    expect({ boarded: S().transit !== null, kept: kept() }).toEqual({ boarded: true, kept: 1 })
-    expect(m.buttons('EXIT?')).toHaveLength(1)
-    await quiet(450)
-    await m.press('EXIT?')
-    expect({ boarded: S().transit !== null, kept: kept(), lost: lost() }).toEqual({ boarded: false, kept: 1, lost: 0 })
-    await m.unmount()
+  it('the tour\'s bar: CANCEL tapped twice never leaves the line; EXIT asks again while a paid ride is kept', async () => {
+    const was = useNewcomer.getState().record
+    useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never })
+    try {
+      await board()
+      await ride(100, 105)
+      const m = await mount(createElement(HyperspaceBar))
+      await m.press('CANCEL')
+      await m.press('EXIT')
+      expect({ boarded: S().transit !== null, kept: kept() }).toEqual({ boarded: true, kept: 1 })
+      expect(m.buttons('EXIT?')).toHaveLength(1)
+      await quiet(450)
+      await m.press('EXIT?')
+      expect({ boarded: S().transit !== null, kept: kept(), lost: lost() }).toEqual({ boarded: false, kept: 1, lost: 0 })
+      await m.unmount()
+    } finally { useNewcomer.setState({ record: was }) }
   })
 
-  it('the bar: with nothing paid, EXIT is one press', async () => {
+  it('the bar: with nothing paid, EXIT takes its two presses and leaves the line', async () => {
     await board()
     const m = await mount(createElement(HyperspaceBar))
     await m.press('EXIT')
+    await quiet(450)
+    await m.press('EXIT?')
     expect(S().transit).toBeNull()
     await m.unmount()
+  })
+})
+
+describe('RIDE PAID, the bar of a ride kept', () => {
+  for (const from of ['chained from a stop', 'from a boarding'] as const) {
+    for (const [how, halt] of Object.entries(STOPS)) {
+      const stopped = async () => {
+        if (from === 'chained from a stop') await chained()
+        else { await board(); await ride(100, 105) }
+        const m = await mount(createElement(HyperspaceBar))
+        await halt()
+        ;(globalThis as unknown as { heard: Array<(e: { key: string | null }) => void> }).heard.forEach((h) => h({ key: 'onosendai:cloudJob' }))
+        await quiet()
+        expect({ paid: m.says('RIDE PAID'), resume: m.buttons('RESUME').length, forfeit: m.buttons('FORFEIT').length, cancel: m.buttons('CANCEL').length + m.buttons('EXIT').length }).toEqual({ paid: true, resume: 1, forfeit: 1, cancel: 0 })
+        expect(rideUnderWay(S())).toBe(false)
+        return m
+      }
+
+      it(`${from}; ${how}: RESUME, and it is ridden, paid for once`, async () => {
+        const m = await stopped()
+        const n = hosaka.charged
+        await m.press('RESUME')
+        finish(job())
+        await landed(n)
+        await quiet()
+        expect({ charged: hosaka.charged, lost: lost(), kept: kept(), paid: m.says('RIDE PAID') }).toEqual({ charged: n, lost: 0, kept: 0, paid: false })
+        await m.unmount()
+      })
+
+      it(`${from}; ${how}: FORFEIT gives it up on its second press only, and the next step is signed unasked`, async () => {
+        const m = await stopped()
+        await m.press('FORFEIT')
+        expect(kept()).toBe(1)
+        // A double tap is one press.
+        await m.press('FORFEIT?')
+        expect(kept()).toBe(1)
+        await quiet(450)
+        await m.press('FORFEIT?')
+        left++
+        expect({ kept: kept(), lost: lost(), record: loadCloudJob(S().identity.pubkey), paid: m.says('RIDE PAID') }).toEqual({ kept: 0, lost: 0, record: null, paid: false })
+        await step()
+        await vi.waitFor(() => expect(moves()).toBe(1))
+        expect(asking()).toBeNull()
+        await m.unmount()
+      })
+    }
+  }
+
+  it('CANCEL with the order out, from the panel: GO goes on at once, a step asks, and the ride HOSAKA answers with is kept', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    expect({ under: rideUnderWay(S()), boarded: S().transit !== null }).toEqual({ under: false, boarded: false })
+    say()
+    await vi.waitFor(() => expect(kept()).toBe(1))
+    const m = await mount(createElement(HyperspaceBar))
+    expect(m.says('RIDE PAID')).toBe(true)
+    await m.unmount()
+    expect(lost()).toBe(0)
+  })
+
+  it('another identity signs in while a ride is proved here: that ride ends with the one it was for', async () => {
+    await chained()
+    S().cancelCloud()
+    useRideRun.setState({ hosaka: true })
+    useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: '' } as never })
+    expect(useRideRun.getState().hosaka).toBe(false)
   })
 })

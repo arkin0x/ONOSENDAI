@@ -300,7 +300,7 @@ describe('RIDE VIA HOSAKA', () => {
     expect(useCyberspace.getState().transit).toBeNull()
   })
 
-  it('CANCEL on a paid ride keeps the job and the boarding, and RESUME lands it without paying again', async () => {
+  it('CANCEL on a paid ride keeps the job, off the line, and RESUME lands it without paying again', async () => {
     const prev = await boarded()
     const before = useCyberspace.getState().events.length
     fake.submitRide.mockResolvedValue({ id: 'job-ride', status: 'computing', cost_msats: 6_000, poll_token: 'tok', result: null, error: null, balance_debited: true })
@@ -310,7 +310,7 @@ describe('RIDE VIA HOSAKA', () => {
     endRide()
     expect(useCyberspace.getState().cloud).toMatchObject({ status: 'idle', job: { jobId: 'job-ride' } })
     expect(loadCloudJob(useCyberspace.getState().identity.pubkey)?.jobId).toBe('job-ride')
-    expect(useCyberspace.getState().transit).not.toBeNull()
+    expect(useCyberspace.getState().transit).toBeNull()
     fake.waitForJob.mockResolvedValue(completed(prev))
     fake.limits.mockResolvedValue({ max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600 })
     fake.provider.mockResolvedValue({ version: 1, name: 'HOSAKA' })

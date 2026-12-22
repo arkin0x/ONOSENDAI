@@ -8,10 +8,12 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { useCyberspace } from '../store/useCyberspace'
 import { hosakaRideUnderWay, useRideRun, type RideRun } from '../store/rideRun'
 import { abortRide } from './HyperspacePanel'
+import { forfeitPaidRide } from '../store/paidRide'
+import { rideKept } from '../store/rideScreen'
 
 /** What the ride's bar shows, what is said of it, and its way out. */
 export interface RideLine {
-  /** One short name: HOSAKA, the block ridden to, or BOARDED. */
+  /** One short name: HOSAKA, the block ridden to, RIDE PAID, or BOARDED. */
   name: string
   /** How far it is, 0 to 1; null when that is not known. */
   share: number | null
@@ -19,13 +21,14 @@ export interface RideLine {
   moving: boolean
   /** The whole sentence, for a screen reader. */
   said: string
-  end: 'CANCEL' | 'EXIT'
+  end: 'CANCEL' | 'EXIT' | 'FORFEIT'
 }
 
 /** What the bar says, from the identity's cloud state and the ride this device runs. Pure. */
 export function rideLineOf(
   cs: { transit: unknown | null; cloud: { status: string; progress: number | null; job: { action: string } | null } },
   run: Pick<RideRun, 'progress' | 'path' | 'hosaka'>,
+  kept = false,
 ): RideLine {
   if (hosakaRideUnderWay(cs) || run.hosaka) {
     const { status, progress } = cs.cloud
@@ -51,6 +54,7 @@ export function rideLineOf(
     const meta = progress.price === null ? `block ${progress.done} of ${progress.total}${eta}` : `price ${progress.price.attempts} of about ${progress.price.expected}${eta}`
     return { name: path ? `#${path.toHeight}` : 'RIDE', share, moving: true, said: `Riding${path ? ` to block ${path.toHeight}` : ''} ${Math.round(share * 100)}%: ${meta}`, end: 'CANCEL' }
   }
+  if (kept) return { name: 'RIDE PAID', share: null, moving: false, said: 'Your ride is paid for and waits here', end: 'FORFEIT' }
   return { name: 'BOARDED', share: null, moving: false, said: 'Boarded on the hyperspace line', end: 'EXIT' }
 }
 
@@ -59,16 +63,14 @@ export function rideLineOf(
  * boarding forgotten, so the mode you rode from goes on where you stand (store/rideScreen.ts). The wire needs nothing:
  * the next ordinary hop cancels a boarding there (§3.3).
  *
- * A HOSAKA ride that is paid for, or was sent and may be (the balance pays on arrival), keeps you boarded: its proof is
- * bound to where you stand, so the first step after leaving the line would throw away what was paid. RESUME finishes it
- * from there (or, let go before HOSAKA answered, the same ride again: it is the same job); EXIT is a press of its own.
+ * A HOSAKA ride that is paid for, or was sent and may be (the balance pays on arrival), is kept: the bar says RIDE PAID,
+ * RESUME finishes it from where you stand, FORFEIT (a second way out, of its own two presses) gives it up, and the first
+ * step asks before it would waste it (store/paidRide.ts).
  */
 export function endRide(): void {
   const cs = useCyberspace.getState()
-  const { hosaka } = useRideRun.getState()
-  const underWay = hosakaRideUnderWay(cs)
-  const mayBePaid = underWay ? cs.cloud.job?.stage !== 'awaiting_payment' : hosaka && cs.cloud.status === 'quoting'
-  if (underWay || hosaka) cs.cancelCloud()
+  if (rideKept()) forfeitPaidRide()
+  else if (hosakaRideUnderWay(cs) || useRideRun.getState().hosaka) cs.cancelCloud()
   abortRide()
-  if (!mayBePaid) useCyberspace.getState().cancelTransit()
+  useCyberspace.getState().cancelTransit()
 }

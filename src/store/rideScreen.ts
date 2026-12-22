@@ -19,6 +19,11 @@
  * Whichever way the ride ends (it lands, CANCEL, EXIT, a failure) the mode on screen goes on: GO, VIEW behind you, or
  * the free VIEW (`useRideFrom`; store/viewToggle.ts viewOrMain).
  *
+ * A paid ride that stops short of landing (CANCEL, a declined signature, HOSAKA out of reach) is over for the screen and
+ * kept for RESUME: you come off the line, the mode you rode from goes on, and the bar says RIDE PAID with RESUME and
+ * FORFEIT (`useRideKept`). Its proof stays good for as long as you sign nothing else, and the first step asks
+ * (store/paidRide.ts).
+ *
  * Nothing moves the avatar until the ride lands: HOP HERE, ROUTE, GOAL, a portal's USE and BOARD or RIDE again are
  * hidden, and the store refuses a hop or a step as a backstop (useCyberspace commitToward). The tour keeps its own
  * ride layout: its RIDE step points at the menu's HYPERSPACE panel and waits on the old screen (tutorial/script.ts
@@ -31,7 +36,8 @@ import { ownStand, samePosition, useCyberspace } from './useCyberspace'
 import type { Position } from '../lib/space'
 import { currentPadMode, viewHome } from './padMode'
 import { exitHyperspaceView, useHyperspace, markViewedStop } from './useHyperspace'
-import { rideUnderWay, useRideRun } from './rideRun'
+import { hosakaRideUnderWay, rideUnderWay, useRideRun } from './rideRun'
+import { paidRideHere, paidRideKept } from './paidRide'
 import { customModesApply } from './modeOrder'
 import { useBuilder } from './useBuilder'
 import { useTerrain } from './useTerrain'
@@ -185,3 +191,30 @@ function watchLanding(): void {
 useCyberspace.subscribe(watchLanding)
 useRideRun.subscribe(watchLanding)
 for (const s of [useCyberspace, useRideRun, useTerrain, useFollowView, useHyperspace, useScan, useBuilder] as const) (s as { subscribe: (l: () => void) => () => void }).subscribe(watchFrom)
+
+/** Whether a paid ride is kept for where you stand, with nothing of it under way: past the tour, on your own chain. */
+export function rideKept(): boolean {
+  const run = useRideRun.getState()
+  return !run.hosaka && run.progress === null && !hosakaRideUnderWay(useCyberspace.getState()) && customModesApply() && paidRideHere() !== null
+}
+
+/** rideKept, for React. Another tab buys, lands or gives up rides too, so its records count. */
+export function useRideKept(): boolean {
+  return useSyncExternalStore(subscribeKept, rideKept, rideKept)
+}
+function subscribeKept(onChange: () => void): () => void {
+  const off = subscribe(onChange)
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return off
+  window.addEventListener('storage', onChange)
+  return () => { off(); window.removeEventListener('storage', onChange) }
+}
+
+/** Kept, or its order not answered yet: off the line, so GO goes on. The next step on the chain ends a boarding anyway (§3.3). */
+function watchKept(): void {
+  const cs = useCyberspace.getState()
+  const run = useRideRun.getState()
+  if (cs.transit === null || cs.spectate !== null || run.hosaka || run.progress !== null || run.boarding || hosakaRideUnderWay(cs) || !customModesApply()) return
+  if (paidRideKept()) cs.cancelTransit()
+}
+useCyberspace.subscribe(watchKept)
+useRideRun.subscribe(watchKept)

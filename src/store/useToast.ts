@@ -6,7 +6,7 @@
  * /C/ link named (store/useCoordRoute.ts), or that the signer is on another
  * account than the identity on screen (store/useCyberspace.ts), or how a
  * hide is going (store/deployToast.ts). One at a time; a new one replaces
- * the last.
+ * the last, but for one that must be read (keep), which waits its turn.
  */
 
 import { create } from 'zustand'
@@ -29,6 +29,11 @@ export interface Toast {
    * it stays while the work goes on, the next word replaces it, and a tap still puts it away.
    */
   held?: boolean
+  /**
+   * Must be read: said nowhere else and never again. It waits its turn while another toast is up, and one that comes
+   * over it puts it back in line. The others are replaced, as ever.
+   */
+  keep?: boolean
   /** A RELOAD button: for a state only a fresh load gets out of (a chain held, a saved chain cleared). */
   reload?: boolean
   at: number
@@ -36,6 +41,8 @@ export interface Toast {
 
 interface ToastState {
   toast: Toast | null
+  /** Toasts to keep that wait for the one that is up (Toast.keep). */
+  waiting: Toast[]
   show: (toast: Omit<Toast, 'id' | 'at'>) => void
   dismiss: () => void
 }
@@ -56,9 +63,14 @@ let shown = 0
 
 export const useToast = create<ToastState>((set) => ({
   toast: null,
+  waiting: [],
   show: (toast) => {
     const now = Date.now()
-    set({ toast: { ...toast, id: `${now}-${++shown}`, at: now } })
+    const next = { ...toast, id: `${now}-${++shown}`, at: now }
+    set((s) => {
+      if (s.toast && next.keep) return { waiting: [...s.waiting, next] }
+      return s.toast?.keep ? { toast: next, waiting: [s.toast, ...s.waiting] } : { toast: next }
+    })
   },
-  dismiss: () => set({ toast: null }),
+  dismiss: () => set((s) => ({ toast: s.waiting[0] ?? null, waiting: s.waiting.slice(1) })),
 }))

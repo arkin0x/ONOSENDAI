@@ -8,7 +8,7 @@
  * | every SAVE_EVERY_S of flight (a walk's own time between landings) | kept on this device, with no relay write owed yet |
  * | stopped, getting out, the page hidden, the tank dry | kept, and owed to the relay with the inventory's next write |
  * | the page closing | a database write may not finish, so what is not kept yet is noted in localStorage at once, and the next time you sit in the ship it comes off the tank, once |
- * | a refuel | one Glowcore for a full tank, one change, both or neither (inventorySync.ts decideInventory) |
+ * | a refuel | one Glowcore for one tank more, one change, both or neither (inventorySync.ts decideInventory) |
  *
  * TWO TABS. Each tab adds only what it flew itself, and every change is made
  * to the record as stored, so nothing is burned or filled twice.
@@ -20,7 +20,7 @@
  */
 
 import { create } from 'zustand'
-import { FUEL_LOW, GLOWCORE, TANK, burnDelta, burned, fuelLeft, refuelDelta, tankDelta } from '../lib/ships/fuel'
+import { FUEL_LOW, GLOWCORE, TANK, TANK_MAX, burnDelta, burned, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne, tankDelta } from '../lib/ships/fuel'
 import { shipDrive } from '../lib/ships/drive'
 import type { ShipKind } from '../lib/ships/shipDef'
 import { previewHost } from '../lib/blueprint/devGrant'
@@ -39,7 +39,7 @@ export const REFUEL_REST_MS = 1000
 /** The Glowcores a granted ship comes with. */
 export const TEST_CORES = 3
 
-/** The fuel as the cockpit, the sound and the drive read it (useShip.ts writes it into shipFlight). A full tank in a ship that never runs out. */
+/** The fuel as the cockpit, the sound and the drive read it (useShip.ts writes it into shipFlight): `gauge` is all anything shows, full from one tank up. A full tank in a ship that never runs out. */
 export const shipFuel = { gauge: 1, low: false, empty: false }
 /** The tank ran dry, or has fuel again: told to useShip.ts, which this file never imports. */
 export const fuelNews = { onEmpty: null as ((empty: boolean) => void) | null }
@@ -112,7 +112,7 @@ const testKey = (me: string, kind: string): string => `onosendai:ship-fuel-test:
 function readTest(raw: string | null): TestTank {
   try {
     const v = JSON.parse(raw ?? '') as Partial<TestTank>
-    if (Number.isSafeInteger(v.left) && Number.isSafeInteger(v.cores)) return { left: Math.max(0, v.left!), cores: Math.max(0, v.cores!) }
+    if (Number.isSafeInteger(v.left) && Number.isSafeInteger(v.cores)) return { left: inTank(v.left!), cores: Math.max(0, v.cores!) }
   } catch { /* none yet */ }
   return { left: TANK, cores: TEST_CORES }
 }
@@ -126,7 +126,7 @@ function askedOfTest(): { gone: boolean; level: number | null } {
     const q = new URLSearchParams(location.search)
     const v = q.get('fuel')
     const n = v === null || v === '' ? NaN : Number(v)
-    if (previewHost()) asked = { gone: q.get('ship') === '0', level: n >= 0 && n <= 1 ? n : null }
+    if (previewHost()) asked = { gone: q.get('ship') === '0', level: n >= 0 ? Math.min(n, TANK_MAX / TANK) : null }
   } catch { /* no address: nothing asked */ }
   return asked
 }
@@ -154,7 +154,7 @@ function testTank(me: string, kind: string): Tank {
     },
     refuel: async () => {
       let did = false
-      try { await change((t) => { did = t.cores > 0 && t.left < TANK; return did ? { left: TANK, cores: t.cores - 1 } : t }) } catch { return false }
+      try { await change((t) => { did = t.cores > 0 && roomForOne(t.left); return did ? { left: t.left + TANK, cores: t.cores - 1 } : t }) } catch { return false }
       return did
     },
     claim: () => { const n = takeNotes(notes); if (n > 0) void change((t) => ({ ...t, left: Math.max(0, t.left - n) })).catch(() => leaveNote(notes, n)) },
@@ -195,19 +195,19 @@ function save(soft: boolean): void {
   quiet = soft
 }
 
-/** What is left now, everything counted, in units. */
+/** What is left now, everything counted, in units: none below 0, and past two tanks what waits for room too. */
 const leftNow = (): number => (seat ? Math.max(0, seat.tank.left() - unsaved) : TANK)
 
 function show(sure = true): void {
   const left = leftNow()
   const cores = seat ? seat.tank.cores() : 0
-  shipFuel.gauge = Math.min(1, left / TANK)
+  shipFuel.gauge = gaugeOf(left)
   shipFuel.low = shipFuel.gauge <= FUEL_LOW
   dry = left < 1 ? dry + 1 : 0
   // In flight, two frames in a row: a save just landing is in the record and still among this tab's changes for a moment
   // (inventorySync.ts change), and near the end that would put the afterburner out early.
   const empty = left < 1 && (sure || shipFuel.empty || dry > 1)
-  const p: FuelPlate = seat ? { on: true, cores, ready: cores > 0 && left < TANK, low: shipFuel.low } : NO_PLATE
+  const p: FuelPlate = seat ? { on: true, cores, ready: cores > 0 && roomForOne(left), low: shipFuel.low } : NO_PLATE
   const q = useFuelPlate.getState()
   if (p.on !== q.on || p.cores !== q.cores || p.ready !== q.ready || p.low !== q.low) useFuelPlate.setState(p)
   if (empty !== shipFuel.empty) { shipFuel.empty = empty; fuelNews.onEmpty?.(empty) }
@@ -256,7 +256,7 @@ export function fuelFrame(dt: number): void {
 /** The flight is over for now (the page hidden, the focus gone): kept. */
 export function fuelStop(): void { save(false) }
 
-/** One Glowcore for a full tank: the player's own press, and nothing else, calls this. True when it was filled. */
+/** One Glowcore for one tank more, never past two: the player's own press, and nothing else, calls this. True when it went in. */
 export async function refuel(now: number = performance.now()): Promise<boolean> {
   if (!seat || refuelling || now - refuelledAt < REFUEL_REST_MS || !useFuelPlate.getState().ready) return false
   const s = seat

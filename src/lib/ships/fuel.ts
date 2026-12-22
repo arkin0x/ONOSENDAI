@@ -6,8 +6,15 @@
  * lower speeds, and should cost a glowcore to produce").
  *
  * A kind of ship says what it runs on (shipDef.ts ShipKind `power`). A
- * singularity ship never burns anything. A glowcore ship has a tank: one
- * Glowcore fills it.
+ * singularity ship never burns anything. A glowcore ship has a tank, and a
+ * Glowcore is one whole tank more, always.
+ *
+ * ROOM FOR TWO, A GAUGE FOR ONE (owner, RULED 2026-12-22: "the tank actually
+ * holds 2x glowcore but the bar only shows 1x. if you get to 99% and you tap a
+ * glowcore, you actually have 1.99 tanks; the fuel bar only shows 0 to 1, and
+ * over 1 is clamped to 1. if tapping a glowcore would exceed 2 tanks, it mutes
+ * the glowcore button ... until the tank is below 1 again"). So nothing is
+ * ever wasted by topping up, and nothing on screen tells of the second tank.
  *
  * WHERE IT IS KEPT. In the synced inventory record (lib/inventoryRecord.ts),
  * beside the ship itself, so it goes wherever the ship does:
@@ -17,9 +24,11 @@
  *     least;
  *   - `fuel_<kind>`, a count like the blocks': what refuels added, less what
  *     flight burned, each device only ever raising its own two numbers.
- * What is left is all the tanks, plus the added, less the burned. More than a
- * tank (a second ship built, two devices that each refuelled offline) waits
- * under a full gauge. An older version of the app carries all of it along.
+ * What is left is all the tanks, plus the added, less the burned. A press never
+ * takes it past two tanks (refuelDelta), but what already cost a Glowcore can:
+ * a second ship built, or two devices that each refuelled offline. The ship
+ * then has two, and the rest waits in the record until there is room, so none
+ * of it is lost. An older version of the app carries all of it along.
  *
  * NOT IN THE SPEC. Fuel is this app's own rule. Nobody else can check it: a
  * ship's moves are WALK's movement actions, and nothing in them says a ship
@@ -38,8 +47,10 @@ export type ShipPower = 'singularity' | 'glowcore'
 /** The Glowcore (lib/terrain/blocks.ts id 42). */
 export const GLOWCORE = 42
 
-/** A full tank, in the units the record counts. */
+/** One tank, a Glowcore's worth and a full gauge, in the units the record counts. */
 export const TANK = 1_000_000
+/** The most the ship holds. */
+export const TANK_MAX = 2 * TANK
 
 /**
  * THE TABLE: how long a full tank lasts, minutes, at each speed, gibsons a
@@ -131,7 +142,10 @@ export function tankName(kind: string, build: string): string {
   return `${tankPrefix(kind)}${hash(0x811c9dc5)}${hash(0x9747b28c).slice(0, 4)}`
 }
 
-/** What is left for the kind, in units: past TANK with a reserve, below 0 when two devices burned the same fuel. */
+/**
+ * What the record says is left for the kind, in units, as it stands: past TANK_MAX with some still waiting for room,
+ * below 0 when two devices burned the same fuel. The ship has inTank of it.
+ */
 export function fuelLeft(r: InventoryRecord, kind: string): number {
   const prefix = tankPrefix(kind)
   let tanks = 0
@@ -139,17 +153,27 @@ export function fuelLeft(r: InventoryRecord, kind: string): number {
   return Math.max(1, tanks) * TANK + (totalsOf(r)[fuelItem(kind)] ?? 0)
 }
 
+/** What the ship holds of `left`: 0 to two tanks. */
+export const inTank = (left: number): number => (left > 0 ? Math.min(TANK_MAX, left) : 0)
+/** What the gauge shows of `left`, 0 to 1: one tank and anything past it are both full. */
+export const gaugeOf = (left: number): number => Math.min(1, inTank(left) / TANK)
+/** Whether a whole tank more fits. */
+export const roomForOne = (left: number): boolean => inTank(left) + TANK <= TANK_MAX
+
 /** Flight's burn, never past what is left: null when there is nothing to take. */
 export function burnDelta(r: InventoryRecord, kind: string, units: number): InventoryDelta | null {
   const n = Math.min(Math.floor(units), Math.max(0, fuelLeft(r, kind)))
   return n > 0 ? { add: {}, spend: { [fuelItem(kind)]: n }, compiler: false } : null
 }
 
-/** One Glowcore for a full tank, as one change: null with none held, or with the tank already full, and then nothing is spent. */
+/**
+ * One Glowcore for one tank more, as one change: null with none held, or with no room for a whole one, and then nothing
+ * is spent. Fuel two devices both burned is forgiven here (`left` below 0): a Glowcore never goes to pay it.
+ */
 export function refuelDelta(r: InventoryRecord, kind: string): InventoryDelta | null {
   if (heldOf(totalsOf(r), String(GLOWCORE)) < 1) return null
-  const room = TANK - fuelLeft(r, kind)
-  return room > 0 ? { add: { [fuelItem(kind)]: room }, spend: { [GLOWCORE]: 1 }, compiler: false } : null
+  const left = fuelLeft(r, kind)
+  return roomForOne(left) ? { add: { [fuelItem(kind)]: TANK + Math.max(0, -left) }, spend: { [GLOWCORE]: 1 }, compiler: false } : null
 }
 
 /** A build's own tank, once: null when it is counted already. */

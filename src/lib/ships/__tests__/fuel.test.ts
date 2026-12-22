@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { emptyRecord, mergeRecords, validRecord, withDelta, type InventoryDelta, type InventoryRecord } from '../../inventoryRecord'
-import { GLOWCORE, TANK, TANK_MINUTES, burnDelta, burnRate, burned, fuelItem, fuelLeft, refuelDelta, tankDelta, tankName } from '../fuel'
+import { GLOWCORE, TANK, TANK_MAX, TANK_MINUTES, burnDelta, burnRate, burned, fuelItem, fuelLeft, gaugeOf, inTank, refuelDelta, roomForOne, tankDelta, tankName } from '../fuel'
 import { SHIP_KINDS, SKIFF } from '../shipDef'
 
 const A = 'a'.repeat(16), B = 'b'.repeat(16)
@@ -117,16 +117,42 @@ describe('the tank in the record', () => {
     expect(back.devices[A].a[fuelItem('sailfin')]).toBe(5)
   })
 
-  it('a refuel is one Glowcore for exactly a full tank, and nothing with none held or no room', () => {
-    let r = on(emptyRecord(), A, cores(2))
-    expect(refuelDelta(r, 'ember')).toBeNull()
-    r = on(r, A, burnDelta(r, 'ember', 700_000))
-    expect(fuelLeft(r, 'ember')).toBe(300_000)
+  it('a Glowcore is always one whole tank more: 0.99 goes to 1.99, and none goes in again until it is back at 1', () => {
+    let r = on(emptyRecord(), A, cores(3))
+    r = on(r, A, burnDelta(r, 'ember', 10_000))
     r = on(r, A, refuelDelta(r, 'ember'))
-    expect([fuelLeft(r, 'ember'), held(r)]).toEqual([TANK, 1])
+    expect([fuelLeft(r, 'ember'), held(r)]).toEqual([1_990_000, 2])
+    // The gauge says full all the way down to one, and nothing more goes in.
+    for (const step of [0, 500_000, 489_999]) {
+      r = on(r, A, burnDelta(r, 'ember', step))
+      expect(gaugeOf(fuelLeft(r, 'ember'))).toBe(1)
+      expect(refuelDelta(r, 'ember')).toBeNull()
+    }
+    expect(fuelLeft(r, 'ember')).toBe(TANK + 1)
+    r = on(r, A, burnDelta(r, 'ember', 1))
+    expect(roomForOne(fuelLeft(r, 'ember'))).toBe(true)
+    r = on(r, A, burnDelta(r, 'ember', 250_000))
+    expect(gaugeOf(fuelLeft(r, 'ember'))).toBe(0.75)
+    r = on(r, A, refuelDelta(r, 'ember'))
+    expect([fuelLeft(r, 'ember'), held(r)]).toEqual([1_750_000, 1])
+  })
+
+  it('at exactly one tank a Glowcore makes exactly two, and with none held nothing goes in', () => {
+    let r = on(emptyRecord(), A, cores(1))
+    r = on(r, A, refuelDelta(r, 'ember'))
+    expect([fuelLeft(r, 'ember'), held(r)]).toEqual([TANK_MAX, 0])
+    r = on(r, A, burnDelta(r, 'ember', TANK_MAX))
     expect(refuelDelta(r, 'ember')).toBeNull()
-    r = on(on(r, A, burnDelta(r, 'ember', TANK)), A, { add: {}, spend: { [GLOWCORE]: 1 }, compiler: false })
-    expect(refuelDelta(r, 'ember')).toBeNull()
+  })
+
+  it('1.6 tanks is kept and read back as 1.6; past two the ship has two, and what is broken is dropped', () => {
+    const r = on(emptyRecord(), A, { add: { [fuelItem('ember')]: 600_000 }, spend: {}, compiler: false })
+    expect(fuelLeft(validRecord(JSON.parse(JSON.stringify({ v: 1, ...r }))), 'ember')).toBe(1_600_000)
+    expect([inTank(5 * TANK), inTank(-3), inTank(NaN), gaugeOf(NaN), gaugeOf(1.6 * TANK)]).toEqual([TANK_MAX, 0, 0, 0, 1])
+    for (const bad of [-5, 1.5, 'x', null, 1e300]) {
+      const read = validRecord({ v: 1, tools: {}, devices: { [A]: { a: { [fuelItem('ember')]: bad }, s: {}, u: 1000 } } })
+      expect(fuelLeft(read, 'ember')).toBe(TANK)
+    }
   })
 
   it('burning stops at the bottom', () => {
@@ -143,10 +169,19 @@ describe('the tank in the record', () => {
     const a = on(base, A, refuelDelta(base, 'ember')), b = on(base, B, refuelDelta(base, 'ember'))
     const both = mergeRecords(a, b)
     expect([fuelLeft(both, 'ember'), held(both)]).toEqual([2 * TANK, 0])
+    // Half a tank left when they did: two and a half in all. The ship has two, the half waits, and none of it is lost.
+    let half = on(emptyRecord(), A, cores(3))
+    half = on(half, A, burnDelta(half, 'ember', TANK / 2))
+    let r = mergeRecords(on(half, A, refuelDelta(half, 'ember')), on(half, B, refuelDelta(half, 'ember')))
+    expect([inTank(fuelLeft(r, 'ember')), held(r)]).toEqual([TANK_MAX, 1])
+    expect(refuelDelta(r, 'ember')).toBeNull()
+    let flown = 0
+    while (fuelLeft(r, 'ember') > 0) { r = on(r, A, burnDelta(r, 'ember', 100_000)); flown += 100_000 }
+    expect(flown).toBe(2.5 * TANK)
     expect(fuelLeft(mergeRecords(both, a), 'ember')).toBe(2 * TANK)
   })
 
-  it('two devices that burned the same fuel owe it, and one Glowcore still fills the tank', () => {
+  it('two devices that burned the same fuel owe it, and one Glowcore is still a whole tank', () => {
     const base = on(emptyRecord(), A, cores(1))
     const both = mergeRecords(on(base, A, burnDelta(base, 'ember', TANK)), on(base, B, burnDelta(base, 'ember', TANK / 2)))
     expect(fuelLeft(both, 'ember')).toBe(-TANK / 2)

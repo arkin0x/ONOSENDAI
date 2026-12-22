@@ -1,11 +1,10 @@
 /**
  * ship-refuel-shots.mjs: the refuel plate (hud/ShipRefuel.tsx, store/shipFuel.ts), on a phone held upright with a finger
- * (390 by 844) and a desktop with a mouse (1440 by 900). The preview's own granted Skiff stands in for a ship that runs
- * on a Glowcore: only this page says it does.
+ * (390 by 844) and a desktop with a mouse (1440 by 900), in the granted Sailfin.
  *   f1-half     in the seat with the tank half full, three Glowcores
  *   f2-low      the tank low
  *   f3-behind   low, seen from behind the ship: what is left runs along the plate's foot
- *   f4-filled   the plate pressed: full, one Glowcore fewer
+ *   f4-topped   pressed at 0.99: 1.99 in the tank, the gauge full, one Glowcore fewer, and the plate dim until it is back at 1
  *   f5-none     half full and none left: dim, no button
  *   f6-empty    empty, the throttle up: crawling
  *
@@ -57,21 +56,14 @@ for (const screen of SCREENS) {
   })
   if (!entered) { check(name, 'GO opened', false); await ctx.close(); continue }
   await page.waitForTimeout(3000)
-  await page.evaluate(async () => {
-    const t = await import('/src/store/useTerrain.ts')
-    for (let i = 0; i < 4; i++) { const key = t.surveyTarget(); if (!key) break; await t.useTerrain.getState().survey(key) }
-    const c = await import('/src/terrain/surveyCard.ts')
-    setTimeout(() => c.closeSurveyCard(), 1500)
-  })
   await page.waitForTimeout(4000)
   await page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK)\s*$/.test(b.textContent ?? '')) b.click() })
 
-  const tank = (left, cores) => page.evaluate(([k, v]) => { localStorage.setItem(k, v) }, [`onosendai:ship-fuel-test:${pk}:skiff`, JSON.stringify({ left: Math.round(left * 1e6), cores })])
+  const tank = (left, cores) => page.evaluate(([k, v]) => { localStorage.setItem(k, v) }, [`onosendai:ship-fuel-test:${pk}:sailfin`, JSON.stringify({ left: Math.round(left * 1e6), cores })])
   await tank(0.55, 3)
   const seated = await page.evaluate(async () => {
-    (await import('/src/lib/ships/shipDef.ts')).SKIFF.power = 'glowcore'
     const t = (await import('/src/store/useTerrain.ts')).useTerrain
-    const i = t.getState().inventory.hotbar.indexOf(1100)
+    const i = t.getState().inventory.hotbar.indexOf(1101)
     if (i < 0) return 'no ship on the bar'
     ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i)
     return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id ?? 'not seated'
@@ -94,9 +86,16 @@ for (const screen of SCREENS) {
   check(name, 'from behind, what is left on its foot', behind.over && await page.evaluate(() => document.querySelector('.ship-refuel__left') !== null))
   await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView())
   await page.waitForTimeout(2500)
-  if (opts.hasTouch) await page.tap('.ship-refuel'); else await page.keyboard.press('r')
-  const filled = await shot('f4-filled')
-  check(name, 'one press: full, one fewer', filled.gauge === 1 && filled.plate?.startsWith('2') && filled.dead === true)
+  await tank(0.99, 3)
+  await page.waitForTimeout(600)
+  const press = () => opts.hasTouch ? page.tap('.ship-refuel', { force: true }) : page.keyboard.press('r')
+  await press()
+  const topped = await shot('f4-topped')
+  const inIt = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k)), `onosendai:ship-fuel-test:${pk}:sailfin`)
+  check(name, 'one press at 0.99: 1.99, the gauge full, one fewer, the plate dead in its place', topped.gauge === 1 && topped.plate?.startsWith('2') && topped.dead === true && String(topped.box) === String(half.box), JSON.stringify(await inIt()))
+  await press(); await page.waitForTimeout(1500)
+  const still = await inIt()
+  check(name, 'pressed again, nothing', still.left === 1990000 && still.cores === 2, JSON.stringify(still))
   await tank(0.5, 0)
   const none = await shot('f5-none')
   check(name, 'none left: dead', none.dead === true && none.plate?.startsWith('0'))

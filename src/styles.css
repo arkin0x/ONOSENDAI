@@ -23612,8 +23612,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .ship-speed.is-burn { --border-c: #ffb03c; }
 .ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
 
-/* A Glowcore for a full tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
- * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore. */
+/* A Glowcore into the tank (hud/ShipRefuel.tsx): over the throttle's lever on a phone (its --lever tall), at the end of
+ * the throttle's chip with a mouse. The tank's own green, red when it is low; dim and dead with no Glowcore, or no room. */
 .ship-refuel {
   --chamfer: 6px;
   --fuel: 88, 240, 138;

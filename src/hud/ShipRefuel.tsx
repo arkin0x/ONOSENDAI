@@ -1,11 +1,13 @@
 /**
- * ShipRefuel.tsx - a Glowcore for a full tank, in a ship that has a tank
+ * ShipRefuel.tsx - a Glowcore into the tank, in a ship that has a tank
  * (store/shipFuel.ts; owner, 2026-12-22: "should cost a glowcore to
- * produce"). A Glowcore and how many you carry: one press fills the tank.
+ * produce"). A Glowcore and how many you carry: one press puts one in.
  *
  * - over the throttle's lever on a phone, in the throttle's chip with a mouse
  *   (`chip`), its key printed;
- * - dim, and no button, with none to use or the tank full;
+ * - dim, and no button, with none to use, or with more than a tank in it
+ *   already (lib/ships/fuel.ts ROOM FOR TWO): the same place and size, and its
+ *   key does nothing either;
  * - in the tank's green, red when it is low, as the cockpit's gauge is. From
  *   behind the ship that gauge is out of sight, so what is left runs along
  *   its foot there.

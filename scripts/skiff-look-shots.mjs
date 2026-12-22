@@ -23,7 +23,7 @@ const JOBS = [
   ['chase-phone', P, 'view=chase&power=0.75'],
   ['front-simple', W, 'view=front&simple=1'], ['rear-simple', W, 'view=rear&simple=1'],
   ['front-lite', W, 'view=front&lite=1'], ['rear-lite', W, 'view=rear&lite=1'],
-  ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'],
+  ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'], ['pit-burn-same', P, 'view=pit&burn=1&speed=64&head=0.8&target=-12'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
 ].filter(([name]) => !process.env.ONLY || process.env.ONLY.split(',').includes(name))

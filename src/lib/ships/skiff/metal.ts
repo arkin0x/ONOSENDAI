@@ -177,7 +177,7 @@ void main() {
   col += vec3(1.0, 0.5, 0.06) * tint * max(dot(normalize(vNo), normalize(toRail)), 0.0) * 0.018 / (0.02 + rd) * (1.0 - uInside * 0.5) * uLit;
   // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
   // washed in it read as mustard).
-  float back = max(vNo.z, 0.0);
+  float back = smoothstep(0.55, 1.0, vNo.z);
   col += vec3(1.0, 0.55, 0.16) * tint * uBurn * back * back * 0.3;
   // Inside the cockpit the metal is kept quiet.
   col *= mix(1.0, 0.75, uInside);
@@ -189,7 +189,7 @@ void main() {
 #ifdef DIRECT
   // A small picture on a dark plate, with no bloom to help: the hull is lifted to steel blue, its edges rimmed with
   // light, and its own lights made strong, so the shape reads at a hotbar slot's size.
-  col = col * 3.6 + vec3(0.05, 0.06, 0.085) * (0.6 + tint.r) + vec3(0.3, 0.36, 0.48) * pow(1.0 - ndv, 2.5) + vC * glow * 1.2;
+  col = col * 2.5 + vec3(0.04, 0.048, 0.07) * (0.6 + tint.r) + vec3(0.26, 0.32, 0.46) * pow(1.0 - ndv, 2.5) + vC * glow * 1.2;
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2)); alpha = 1.0;
 #endif
   gl_FragColor = vec4(col, alpha);

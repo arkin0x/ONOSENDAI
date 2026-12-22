@@ -404,23 +404,24 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   expect(ahead.on).toBe(false)
   /** The least of each chunk seen in any frame: its real blocks, and its copy where they are not. */
   const least = new Map<string, number>()
-  let gone = 0, came = 0
+  const shown = new Map<string, number>()
+  let gone = 0, came = 0, dipped = 0
   const watched = (): Array<[string, Mesh]> => terrainSession!.world.slots.flatMap((sl): Array<[string, Mesh]> => { const m = r!.state().scene.getObjectByName(`terrain-chunk-${sl.key}`) as Mesh | undefined; return sl.blocks && m ? [[sl.key, m]] : [] })
   const real = (m: Mesh): number => (m.visible ? (m.material as ShaderMaterial[])[0].uniforms.appear.value as number : 0)
   const turn = async (walking: boolean): Promise<void> => {
-    least.clear(); const trail = new Map<string, string[]>()
+    least.clear(); shown.clear(); gone = came = dipped = 0
     // Those drawn, in real blocks, and with a copy to stand in for them.
     const on = watched().filter(([, m]) => real(m) === 1)
     expect(on.length).toBeGreaterThan(8)
     useCyberspace.setState({ walking })
     for (const t = Date.now(); Date.now() - t < 1800;) {
       await r!.frame()
-      for (const [key, m] of on) { const l = trail.get(key) ?? []; trail.set(key, l); l.push(`${Date.now() - t}:${m.parent ? '' : 'x'}${real(m).toFixed(2)}/${copyThere(m).toFixed(2)}`) }
+      for (const [key, m] of on) shown.set(key, Math.min(shown.get(key) ?? 1, real(m)))
       for (const [key, m] of on) if (m.parent && farLods.get(key)?.lod) least.set(key, Math.min(least.get(key) ?? 1, real(m) < 1 ? real(m) + (1 - real(m)) * copyThere(m) : 1))
       await settle(20)
     }
-    for (const [, m] of on) if (!m.visible) gone++; else came++
-    { const bad = [...least].filter(([, v]) => v < 0.6).map(([k]) => k).slice(0, 4); for (const k of bad) console.log('HOLE', walking, k, terrainSession!.world.slotByKey(k)?.off.join(','), JSON.stringify(farLods.get(k)?.lod ? 'lod' : 'none'), (trail.get(k) ?? []).slice(0, 60).join(' ')) ; console.log('HOLE all', walking, on.length, [...least].map(([k, v]) => terrainSession!.world.slotByKey(k)?.off.join(',') + ':' + v.toFixed(2)).join(' ')) }
+    // One that ends in real blocks was in them all the while.
+    for (const [key, m] of on) if (!m.visible) gone++; else { came++; if (shown.get(key)! < 1) dipped++ }
     await rest(300)
   }
   await turn(true)
@@ -428,12 +429,11 @@ it('beginning to walk, and ending, leaves no hole where land stood', { timeout: 
   expect(least.size).toBeGreaterThan(8)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)
   // Some of them left for their copies, and some stayed.
-  expect([gone > 0, came > 0]).toEqual([true, true])
-  gone = came = 0
+  expect([dipped, gone > 0, came > 0]).toEqual([0, true, true])
   await turn(false)
   expect(ahead.on).toBe(false)
   expect(Math.min(...least.values())).toBeGreaterThan(0.4)
-  expect([gone > 0, came > 0]).toEqual([true, true])
+  expect([dipped, gone > 0, came > 0]).toEqual([0, true, true])
 })
 
 it('the extra workers go when the land is no longer drawn, though the ship flies on', { timeout: 90_000 }, async () => {

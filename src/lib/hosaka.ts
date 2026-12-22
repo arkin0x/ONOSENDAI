@@ -718,7 +718,7 @@ export interface HosakaClient {
    * and a second tap on the same ride name the job the first one made.
    * `onSent`: the signed order is on its way, so from here on it may be charged.
    */
-  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void) => Promise<HosakaJob>
+  submitRide: (previousEventId: string, fromHeight: number, toHeight: number, signal?: AbortSignal, onSent?: () => void, mayAsk?: () => boolean) => Promise<HosakaJob>
   /** Reads with the poll token; no signature, so a bunker is never prompted per poll. */
   getJob: (jobId: string, pollToken: string, signal?: AbortSignal) => Promise<HosakaJob>
   /**
@@ -746,6 +746,8 @@ interface RequestInit {
   signal?: AbortSignal
   /** Called as the request leaves, once signed: an abort before it means HOSAKA never heard of it. */
   onSent?: () => void
+  /** Asked before and after signing: false ends it as an abort does, so another identity never signs for this request. */
+  mayAsk?: () => boolean
 }
 
 export function createHosaka(opts: HosakaClientOptions): HosakaClient {
@@ -804,10 +806,11 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     // first: the identity signed in now was asked to sign for the old one's
     // request (identity-switch audit, 2026-11-19). Looked at again after the
     // signature, which can take a remote signer a while.
-    if (init.signal?.aborted) throw abortError()
+    const ended = (): boolean => init.signal?.aborted === true || init.mayAsk?.() === false
+    if (ended()) throw abortError()
     if (init.auth) headers.authorization = await authorization(url, init.method)
 
-    if (init.signal?.aborted) throw abortError()
+    if (ended()) throw abortError()
     const timeout = new AbortController()
     const onOuterAbort = (): void => timeout.abort()
     init.signal?.addEventListener('abort', onOuterAbort, { once: true })
@@ -886,7 +889,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
    * included. `identity` names the job for its key when that is not the body
    * itself (a region key is its cube, whichever point inside was asked about).
    */
-  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void): Promise<HosakaJob> => {
+  const submitPriced = async (action: HosakaAction, body: Record<string, unknown>, signal?: AbortSignal, identity?: Record<string, unknown>, onSent?: () => void, mayAsk?: () => boolean): Promise<HosakaJob> => {
     const key = idempotencyKeyFor(action, identity ?? body)
     /**
      * The job a 409 names: its key already holds a job made from a different
@@ -901,12 +904,12 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
       const id = typeof d?.existing_job_id === 'string' ? d.existing_job_id : null
       const token = typeof d?.existing_poll_token === 'string' ? d.existing_poll_token : null
       if (!id || !token) return null
-      const job = await request<HosakaJob>(`/api/v1/jobs/${id}/start`, { method: 'POST', auth: true, signal })
+      const job = await request<HosakaJob>(`/api/v1/jobs/${id}/start`, { method: 'POST', auth: true, signal, mayAsk })
       return { ...job, id, poll_token: token, idempotent_replay: true, followed_existing: true }
     }
     const once = async (): Promise<HosakaJob> => {
       try {
-        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal, onSent })
+        const job = await request<HosakaJob>(`/api/v1/${action}`, { method: 'POST', auth: true, body: { ...body, idempotency_key: key }, signal, onSent, mayAsk })
         lastAnswerEchoed = job !== null && typeof job === 'object' && job.idempotency_key === key
         return job
       } catch (err) {
@@ -963,7 +966,7 @@ export function createHosaka(opts: HosakaClientOptions): HosakaClient {
     submitRegionKey: (at, height, signal) => submitPriced('region_key', regionKeyBody(at, height), signal, regionKeyIdentity(at, height)),
     rideQuote: (fromHeight, toHeight, signal) =>
       request<HosakaRideQuote>('/api/v1/ride/quote', { method: 'POST', body: { from_height: fromHeight, to_height: toHeight }, signal }),
-    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent),
+    submitRide: (previousEventId, fromHeight, toHeight, signal, onSent, mayAsk) => submitPriced('ride', rideBody(previousEventId, fromHeight, toHeight), signal, undefined, onSent, mayAsk),
     getJob,
     startJob: (jobId, signal) => request<HosakaJob>(`/api/v1/jobs/${jobId}/start`, { method: 'POST', auth: true, signal }),
     claimDeposit,

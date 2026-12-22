@@ -4941,23 +4941,43 @@ function planeSwitchHold(s: CyberspaceState): string | null {
 
 /**
  * The question before a move that would waste a paid HOSAKA ride (store/paidRide.ts registers it). `here`: such a ride
- * is kept for where you stand. `ask`: put the question, true when the move may go on. Asked by everything that signs a
- * move from your head: a step, a hop, a portal, BOARD, a ride proved here, a game, a respawn.
+ * is kept for where you stand. `ask`: put the question. Asked by everything that signs a move from your head: a step, a
+ * hop, a portal, BOARD, a ride proved here, a game, a respawn.
  */
-export interface RideGate { here: () => boolean; ask: () => Promise<boolean> }
+export interface RideGate { here: () => boolean; ask: () => Promise<RideAnswer> }
+/** What the question came to for the move that asked: it goes on, it is let go for now, or it is let go for good (answered in another tab). */
+export type RideAnswer = 'go' | 'stay' | 'drop'
 let rideGate: RideGate | null = null
 export function setRideGate(gate: RideGate | null): void {
   rideGate = gate
 }
 
 /** Whether a move may go on with a paid ride kept for where you stand: true at once when there is none (no wait), else the answer. */
-export function mayLeaveRide(): true | Promise<boolean> {
+export function mayLeaveRide(): true | Promise<RideAnswer> {
   return rideGate?.here() ? rideGate.ask() : true
 }
 
 /** Whether something of HOSAKA's is under way. A failure ('error') is over: its words stay in the panel, and moves go on. */
 export function cloudBusy(s: Pick<CyberspaceState, 'cloud'>): boolean {
   return s.cloud.status !== 'idle' && s.cloud.status !== 'error'
+}
+
+/** Whether a paid HOSAKA hop or sidestep is kept for where you stand: SIGN AND CONTINUE or RESUME still finishes it. */
+export function paidMoveKept(): boolean {
+  const { identity, cloud, prevEventId } = useCyberspace.getState()
+  const job = loadCloudJob(identity.pubkey) ?? cloud.job
+  return job !== null && job.action !== 'ride' && job.pubkey === identity.pubkey && job.stage !== 'awaiting_payment' && job.prevEventId === prevEventId
+}
+
+/** Whether a walk's steps wait for HOSAKA: something of its is under way, or it stopped with a paid move kept for where you stand. */
+export function cloudHoldsSteps(s: Pick<CyberspaceState, 'cloud'>): boolean {
+  return cloudBusy(s) || (s.cloud.status === 'error' && paidMoveKept())
+}
+
+/** Why a respawn or a game's action was not signed after the question (mayLeaveRide). */
+function rideAskedWords(events: NostrEvent[], headBefore: string | null, headNow: string | null): string {
+  if (headBefore !== headNow) return headMovedWords(events, 'Try again from where you are now.')
+  return rideGate?.here() ? RIDE_FIRST_MESSAGE : 'Try again from where you are now.'
 }
 
 export function setWalkLaneHooks(hooks: WalkLaneHooks | null): void {
@@ -5030,12 +5050,14 @@ function foldDeferred(): void {
 let cloudAbort: AbortController | null = null
 /**
  * A ride's order that left for HOSAKA and is not answered yet: it may already be charged, so CANCEL lets the answer come
- * and keeps the ride if it was. `settled` once it is answered or given up; `abort` gives it up (LEAVE, another identity).
+ * and keeps the ride if it was, for the identity that ordered it, whoever is signed in by then. `settled` once it is
+ * answered or given up; `abort` gives it up (LEAVE). By identity: one order each.
  */
-let rideOrder: { pubkey: string; previousId: string; abort: AbortController; settled: Promise<void> } | null = null
+const rideOrders = new Map<string, { previousId: string; abort: AbortController; settled: Promise<void> }>()
 /** The order out for the ride from `previousId` by `pubkey`, or null. */
 export function rideOrderOut(pubkey: string, previousId: string): { abort: AbortController; settled: Promise<void> } | null {
-  return rideOrder && !rideOrder.abort.signal.aborted && rideOrder.pubkey === pubkey && rideOrder.previousId === previousId ? rideOrder : null
+  const order = rideOrders.get(pubkey)
+  return order && !order.abort.signal.aborted && order.previousId === previousId ? order : null
 }
 // One collector at a time: the startup call and a just-landed hop can both ask.
 /** The identities whose cubes ticket is being collected now: one wait per identity. */
@@ -5138,7 +5160,7 @@ async function signGameEvent(
   const early = check(parsedChain(before.events))
   if (early) return { refused: early }
   const may = mayLeaveRide()
-  if (may !== true && !(await may)) return { refused: RIDE_FIRST_MESSAGE }
+  if (may !== true && (await may) !== 'go') return { refused: rideAskedWords(get().events, before.prevEventId, get().prevEventId) }
   const refusal = await confirmHead(() => set({ proof: { ...IDLE_PROOF, message: HEAD_RETRYING_MESSAGE } }))
   if (get().proof.message === HEAD_RETRYING_MESSAGE) set({ proof: IDLE_PROOF })
   if (refusal === STALE_CONFIRMATION) return { refused: GAME_STALE_MESSAGE }
@@ -6285,7 +6307,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     chainEpoch++
     // A cloud flow in progress was signing as the old identity; it ends here.
     stopCloud()
-    rideOrder?.abort.abort()
     requestId++
     const outgoing = currentSigner
     currentSigner = signer
@@ -6516,7 +6537,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // A paid ride is kept for where you stand, and this move would waste it: asked once, before anything is proved.
     const may = mayLeaveRide()
     if (may !== true) {
-      if (!(await may)) return
+      if ((await may) !== 'go') return
       if (get().proof.status === 'computing' || lostAim()) return
     }
 
@@ -7097,7 +7118,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const s = get()
     const empty = lanes.list.length === 0
     // The old way has a step in hand: it finishes first.
-    if (empty && (s.proof.status === 'computing' || s.plan !== null || cloudBusy(s))) return 'full'
+    if (empty && (s.proof.status === 'computing' || s.plan !== null || cloudHoldsSteps(s))) return 'full'
     // A paid ride is kept for where you stand: the old way, whose commit asks first (rideGate).
     if (rideGate?.here()) return 'serial'
     if (lanes.list.length >= WALK_LANES_MAX) return 'full'
@@ -7820,8 +7841,9 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       set({ proof: { ...IDLE_PROOF, status: 'infeasible', message: VERSION_BLOCKED_MESSAGE } })
       throw new Error(VERSION_BLOCKED_MESSAGE)
     }
+    const headAsked = get().prevEventId
     const may = mayLeaveRide()
-    if (may !== true && !(await may)) throw new Error(RIDE_FIRST_MESSAGE)
+    if (may !== true && (await may) !== 'go') throw new Error(rideAskedWords(get().events, headAsked, get().prevEventId))
     stillFor()
     // A proof in flight was for a chain that is about to stop existing.
     if (get().proof.status === 'computing') {
@@ -8269,7 +8291,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const blocked = whyNoMove(get().actions())
     if (blocked) return blocked
     const may = mayLeaveRide()
-    if (may !== true && !(await may)) return null
+    if (may !== true && (await may) !== 'go') return null
     // An identity never placed (a new key in a private tab, or one logged in
     // and never moved) has no chain to board from. It used to end here without
     // a word, and BOARD looked dead (2026-11-16, the owner in a private tab).
@@ -9358,28 +9380,29 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // ride from the same head, so HOSAKA hands back the job it already
       // made instead of charging twice.
       job = await client.submitRide(ask.previousId, ask.fromHeight, ask.toHeight, abort.signal, () => {
-        // On its way: from here on it may be charged, so CANCEL no longer cuts it off (rideOrder).
-        if (rideOrder?.abort === abort) return
+        // On its way: from here on it may be charged, so CANCEL no longer cuts it off (rideOrders).
+        if (rideOrders.get(identity.pubkey)?.abort === abort) return
         if (cloudAbort === abort) cloudAbort = null
-        rideOrder = { pubkey: identity.pubkey, previousId: ask.previousId, abort, settled }
-      })
+        rideOrders.set(identity.pubkey, { previousId: ask.previousId, abort, settled })
+      }, () => get().identity.pubkey === identity.pubkey)
     } catch (err) {
       if (id !== requestId || abort.signal.aborted) return false
       rideFail(describeCloudError(err), false)
       return false
     } finally {
       if (cloudAbort === abort) cloudAbort = null
-      if (rideOrder?.abort === abort) rideOrder = null
+      if (rideOrders.get(identity.pubkey)?.abort === abort) rideOrders.delete(identity.pubkey)
       // After what follows here has run: whoever waits on the answer finds the ride kept.
       queueMicrotask(answered)
     }
     if (abort.signal.aborted) return false
     if (id !== requestId) {
-      // Cancelled with the order already out. Charged, it is a paid ride like any other, kept for RESUME.
-      if (job.poll_token && job.payment_required !== true && get().identity.pubkey === identity.pubkey && !loadCloudJob(identity.pubkey)) {
+      // Cancelled, or another identity signed in, with the order already out. Charged, it is a paid ride like any other,
+      // kept for RESUME by the one who paid; the screen hears of it only while that is who is signed in.
+      if (job.poll_token && job.payment_required !== true && !loadCloudJob(identity.pubkey)) {
         const record = recordOf(job, job.poll_token)
         saveCloudJob(record)
-        if (!cloudBusy(get()) && get().cloud.job === null) set({ cloud: { ...get().cloud, job: record } })
+        if (get().identity.pubkey === identity.pubkey && !cloudBusy(get()) && get().cloud.job === null) set({ cloud: { ...get().cloud, job: record } })
       }
       return false
     }

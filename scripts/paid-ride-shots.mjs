@@ -80,14 +80,19 @@ try {
     await shot('1-exit')
     // Drawing the picture can outlast the three seconds EXIT? waits: from the start, both presses in one go.
     await page.waitForTimeout(3500)
-    await page.evaluate(async () => {
+    // Not waited for here: a slow frame outlives the call that waits on the page's own promise.
+    await page.evaluate(() => {
       const b = () => document.querySelector('.hyperbar__end')
       b().click()
-      for (let i = 0; i < 20 && !/EXIT\?/.test(b()?.textContent ?? ''); i++) await new Promise((r) => setTimeout(r, 50))
-      await new Promise((r) => setTimeout(r, 450))
-      b().click()
+      let asks = 0
+      const look = setInterval(() => {
+        if (++asks > 100) { clearInterval(look); return }
+        if (!/EXIT\?/.test(b()?.textContent ?? '')) return
+        clearInterval(look)
+        setTimeout(() => b()?.click(), 450)
+      }, 50)
     })
-    await page.waitForTimeout(800)
+    for (let i = 0; i < 20 && await exit.count() > 0; i++) await page.waitForTimeout(300)
     say(await exit.count() === 0, `[${name}] the second EXIT leaves the line`)
 
     // One real step in GO.
@@ -115,6 +120,27 @@ try {
     await page.waitForTimeout(800)
     const aside = await now()
     say(await dialog.count() === 0 && aside.kept && aside.signed === before.signed, `[${name}] the X gives nothing up`)
+    // On the tour taken again: the same question, over its card, both buttons in reach.
+    await page.evaluate(async () => {
+      const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+      ;(await import('/src/store/useTutorial.ts')).useTutorial.getState().start({ restart: true })
+      await new Promise((r) => setTimeout(r, 0))
+      window.shotsStep = () => { const { position: p } = cs.getState(); cs.setState({ cursor: { ...p, x: p.x + 1n } }); void cs.getState().commit() }
+    })
+    await page.waitForTimeout(5000)
+    await page.evaluate(() => window.shotsStep())
+    await dialog.waitFor({ timeout: 15000 })
+    await page.waitForTimeout(700)
+    await shot('5-tour')
+    for (const word of ['RESUME', 'LEAVE']) {
+      const at = await dialog.getByRole('button', { name: word }).boundingBox()
+      const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent ?? '', [at.x + at.width / 2, at.y + at.height / 2])
+      say(hit === word, `[${name}] on the tour, ${word} is in reach`)
+    }
+    const toured = await now()
+    say(toured.kept && toured.signed === before.signed, `[${name}] on the tour, nothing signed before the answer`)
+    await press(dialog.locator('.modal-close').first())
+    await page.evaluate(async () => { (await import('/src/store/useTutorial.ts')).useTutorial.getState().end('skipped') })
     await page.waitForTimeout(4000)
     if ((await now()).mode !== 'terrain') { await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode() }); await page.waitForTimeout(3000) }
     await step()

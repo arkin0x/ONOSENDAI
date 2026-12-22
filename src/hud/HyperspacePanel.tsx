@@ -307,9 +307,6 @@ export async function startRide(): Promise<void> {
     useRideRun.setState({ error: rideIssue })
     return
   }
-  // A paid ride kept for where you stand would be wasted by this one: asked first (store/paidRide.ts).
-  const may = useCyberspace.getState().proof.status === 'computing' ? true : mayLeaveRide()
-  if (may !== true && !(await may)) return
   // After THE DRAIN's step under way, if any, never racing its next (afterDrainStep).
   const planned = await afterDrainStep(planRide)
   // Another RIDE may have started while this one waited on THE DRAIN.
@@ -325,6 +322,13 @@ export async function startRide(): Promise<void> {
       useRideRun.setState({ error: err instanceof Error ? err.message : String(err) })
       return
     }
+  }
+  // A paid ride is kept for where you stand: asked before this one (store/paidRide.ts), once nothing else refuses it.
+  const may = mayLeaveRide()
+  if (may !== true) {
+    if ((await may) !== 'go' || riding || useRideRun.getState().hosaka) return
+    const now = useCyberspace.getState()
+    if (now.proof.status === 'computing' || now.prevEventId !== previousId) return
   }
   const { plane } = useCyberspace.getState()
   riding = true

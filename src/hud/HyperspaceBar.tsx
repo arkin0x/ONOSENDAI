@@ -17,7 +17,7 @@ import { rideFraction } from '../lib/hyperspace/ridePool'
 import { abortRide, useRideRun } from './HyperspacePanel'
 import { useEscape } from '../hooks/useEscape'
 import { returnToAvatar } from '../store/viewToggle'
-import { paidRideHere } from '../store/paidRide'
+import { paidRideKept } from '../store/paidRide'
 import { useTwoPress } from './twoPress'
 
 /**
@@ -89,7 +89,7 @@ export function HyperspaceBar(): JSX.Element | null {
   }
   // With a paid ride kept, EXIT stands where its CANCEL was: a double tap on CANCEL must not leave the line as well, so
   // it asks a second time. Any other EXIT and CANCEL is one press, as ever.
-  const paid = transit !== null && progress === null && !riding && paidRideHere() !== null
+  const paid = transit !== null && progress === null && !riding && paidRideKept()
   const twice = useTwoPress(exit, undefined, paid)
   if (riding) {
     const meta = cloudStatus === 'awaiting_payment' ? 'AWAITING PAYMENT'

@@ -1,10 +1,9 @@
 /**
- * paidRide.test.ts - a paid HOSAKA ride is never thrown away without a word (store/paidRide.ts).
+ * paidRide.test.ts - the app asks before a step gives up a ride you paid for (store/paidRide.ts).
  *
- * A ride's proof is bound to the chain head it was bought from, so the first move signed after CANCEL, a declined
- * signature or a proof that could not be checked makes what was paid worthless. Everything here is counted in money: a
- * stand-in HOSAKA keeps its own books (`hosaka`), and every ride charged must end ridden, refunded, still kept for
- * where you stand, or given up by a LEAVE pressed by the player (`lost()` is what is left over).
+ * Everything here is counted in money: a stand-in HOSAKA keeps its own books (`hosaka`), and every ride charged must end
+ * ridden, refunded, still kept for where you stand, or given up by a LEAVE pressed by the player (`lost()` is what is
+ * left over).
  */
 
 import '../../test/steadySpawn'
@@ -18,7 +17,7 @@ vi.hoisted(() => {
     removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() },
   }
   // What another tab's save sounds like here (paidRide.ts listens for it).
-  const g = globalThis as unknown as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown; heard: Array<(e: { key: string | null }) => void> }
+  const g = globalThis as unknown as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown; heard: Array<(e: { key: string | null; newValue?: string | null }) => void> }
   g.heard = []
   g.addEventListener = (type: string, f: (e: { key: string | null }) => void) => { if (type === 'storage') g.heard.push(f) }
   g.removeEventListener ??= () => {}
@@ -64,6 +63,9 @@ import { useWalk } from '../useWalk'
 import { LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
+import { nip19 } from 'nostr-tools'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { customModesApply } from '../modeOrder'
 import { boardFromAnywhere, startHosakaRide, startRide, useRideRun } from '../../hud/HyperspacePanel'
 import { createElement } from 'react'
 import { mount } from '../../test/elementRoot'
@@ -474,18 +476,39 @@ describe('the question never traps anyone', () => {
     expect(asking()).toBeNull()
   })
 
-  it('never on the tour or in /demo', async () => {
+  it('never in /demo', async () => {
     await chained()
     S().cancelCloud()
     expect(paidRideHere()).not.toBeNull()
-    useTutorial.setState({ active: true })
-    expect(paidRideHere()).toBeNull()
-    useTutorial.setState({ active: false })
     useDemo.setState({ active: true })
     expect(paidRideHere()).toBeNull()
     useDemo.setState({ active: false })
     expect(paidRideHere()).not.toBeNull()
   })
+
+  for (const [where, on, off] of [
+    ['the newcomer view', () => useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }), () => {}],
+    ['the tour, taken again', () => useTutorial.setState({ active: true }), () => useTutorial.setState({ active: false })],
+  ] as const) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      it(`in ${where}: ${what} asks the same question, and RESUME rides`, async () => {
+        await chained()
+        S().cancelCloud()
+        const was = useNewcomer.getState().record
+        on()
+        try {
+          expect(customModesApply()).toBe(false)
+          await move()
+          await vi.waitFor(() => expect(asking()).not.toBeNull())
+          expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })
+          await answer('resume')
+          finish(job())
+          await landed(2)
+          expect({ moves: moves(), lost: lost() }).toEqual({ moves: 0, lost: 0 })
+        } finally { off(); useNewcomer.setState({ record: was }) }
+      })
+    }
+  }
 
   it('another identity signed in while it is up: it goes, and signs nothing', async () => {
     await chained()
@@ -642,19 +665,93 @@ describe('around it', () => {
     signed()
     await dropped
     expect(log).toEqual(['asked'])
+    // Another identity signed in meanwhile: it is never asked to sign for this order.
+    log.length = 0
+    expect(await client.submitRide('ef'.repeat(32), 100, 105, undefined, () => log.push('sent'), () => false).catch((e: { code?: string }) => e.code)).toBe('aborted')
+    expect(log).toEqual([])
   })
+
+  /** What another tab's save sounds like here. */
+  const hear = (key: string, newValue: string | null = null): void => { for (const f of (globalThis as unknown as { heard: Array<(e: { key: string | null; newValue?: string | null }) => void> }).heard) f({ key, newValue }) }
 
   it('given up in another tab: this one lets go of it, and asks nothing', async () => {
     await chained()
     S().cancelCloud()
     clearCloudJob(S().identity.pubkey, job().id)
     left++
-    for (const f of (globalThis as unknown as { heard: Array<(e: { key: string | null }) => void> }).heard) f({ key: 'onosendai:cloudJob' })
+    hear('onosendai:cloudJob')
     expect(S().cloud).toMatchObject({ status: 'idle', job: null })
     expect({ ridden: ridden(), lost: lost() }).toEqual({ ridden: 1, lost: 0 })
     await hop()
     await vi.waitFor(() => expect(moves()).toBe(1))
     expect(asking()).toBeNull()
+  })
+
+  // The question up in two tabs. `said`: what the other tab's answer leaves for this one to hear.
+  const TOLD: Record<string, () => void> = {
+    'LEAVE in the other tab': () => { clearCloudJob(S().identity.pubkey, job().id); left++; hear('onosendai:cloudJob') },
+    'LEAVE in the other tab, heard only as you answer': () => { clearCloudJob(S().identity.pubkey, job().id); left++; asking()!.answer('leave') },
+    'RESUME in the other tab': () => { hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: S().identity.pubkey, head: S().prevEventId, at: 1 })) },
+  }
+  for (const [how, told] of Object.entries(TOLD)) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      for (const holds of ['holds the ride too', 'only read it from the device'] as const) {
+        it(`two tabs, ${what}, this tab ${holds}; ${how}: the question closes here and the move is never signed`, async () => {
+          await chained()
+          S().cancelCloud()
+          if (holds !== 'holds the ride too') useCyberspace.setState({ cloud: { ...S().cloud, job: null, message: null } })
+          const before = S().events.length
+          await move()
+          await vi.waitFor(() => expect(asking()).not.toBeNull())
+          told()
+          expect(asking()).toBeNull()
+          await quiet(400)
+          expect({ signed: S().events.length - before, lost: lost(), queue: useWalk.getState().queue }).toEqual({ signed: 0, lost: 0, queue: [] })
+        })
+      }
+    }
+  }
+
+  it('an answer about another ride, or for another player, closes nothing here', async () => {
+    await chained()
+    S().cancelCloud()
+    await hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: S().identity.pubkey, head: 'ab'.repeat(32) }))
+    hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: 'cd'.repeat(32), head: S().prevEventId }))
+    hear('onosendai:paidRideAnswer', 'not json')
+    hear('onosendai:cloudJob')
+    expect(asking()).not.toBeNull()
+    await answer('leave')
+    await vi.waitFor(() => expect(moves()).toBe(1))
+  })
+
+  it('RESUME and LEAVE are told to the other tabs, the ✕ is not', async () => {
+    const set = vi.spyOn(localStorage, 'setItem')
+    const told = (): number => set.mock.calls.filter(([k]) => k === 'onosendai:paidRideAnswer').length
+    try {
+      await chained()
+      S().cancelCloud()
+      await hop()
+      await answer('aside')
+      expect(told()).toBe(0)
+      await hop()
+      await answer('leave')
+      expect(told()).toBe(1)
+      expect(localStorage.getItem('onosendai:paidRideAnswer')).toBeNull()
+    } finally { set.mockRestore() }
+  })
+
+  it('another identity signed in with the order out: the ride is kept for the one who paid', async () => {
+    const say = await orderOut()
+    const payer = S().identity
+    const paidFrom = S().prevEventId
+    await S().useNsec(nip19.nsecEncode(new Uint8Array(32).fill(7)))
+    await vi.waitFor(() => expect(S().identity.pubkey).not.toBe(payer.pubkey))
+    const now = S().identity.pubkey
+    say()
+    await vi.waitFor(() => expect(loadCloudJob(payer.pubkey)).toMatchObject({ jobId: job().id, prevEventId: paidFrom, pubkey: payer.pubkey }))
+    expect({ theirs: loadCloudJob(now), shown: S().cloud.job, asking: asking() }).toEqual({ theirs: null, shown: null, asking: null })
   })
 
   it('the bar: CANCEL tapped twice never leaves the line; EXIT asks again while a paid ride is kept', async () => {

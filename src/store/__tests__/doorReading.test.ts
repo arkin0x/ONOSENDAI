@@ -42,6 +42,7 @@ import { ROOM_BAG_SETTINGS, doorSecretWithKey, newDoorSecret, roomEntries, roomK
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
 import { useCyberspace } from '../useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../useInventory'
 import { openedByHand, resetOpenedChests } from '../useOpenedChests'
 import { useShards } from '../useShards'
@@ -80,6 +81,7 @@ async function build(doorHeight: number, bagHeight: number, at: Position = AT, s
 const me = (): string => useCyberspace.getState().identity.pubkey
 
 beforeEach(() => {
+  standAt(AT, 1)
   relay.bags = []
   localStorage.removeItem('onosendai:chests-opened')
   localStorage.removeItem('onosendai:door-secrets')

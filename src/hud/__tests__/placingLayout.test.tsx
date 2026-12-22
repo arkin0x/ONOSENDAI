@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -113,7 +114,7 @@ beforeAll(async () => {
   useHotbarReturn.setState({ on: false })
   useShards.getState().cancelDeploy()
   useBuilder.getState().exit()
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 90_000)
 afterAll(async () => { await browser?.close() })
 
@@ -150,8 +151,8 @@ async function measure(scene: keyof typeof scenes, w: number, h: number, touch =
       track: box(bar.querySelector('.dcards__track')!, 'track'),
       tiles: [...pager.querySelectorAll('.dcards__tile')].map((e) => box(e, e.getAttribute('aria-label') ?? '')),
       names: [...pager.querySelectorAll('.dcards__tile-name')].filter((e) => getComputedStyle(e).display !== 'none').length,
-      // PLACE's E on HIDE, a desktop's key (styles.css .deploybar__deploy .terrain-key), and how far its words run past HIDE.
-      key: (() => { const k = bar.querySelector('.deploybar__deploy .terrain-key--desktop'); return k ? box(k, 'E') : null })(),
+      // PLACE's key on HIDE (E in GO, SPACE in VIEW), a desktop's (styles.css .deploybar__deploy .terrain-key), and how far its words run past HIDE.
+      key: (() => { const k = bar.querySelector('.deploybar__deploy .terrain-key--desktop'); return k ? box(k, k.textContent ?? '') : null })(),
       // The hotbar under the cards (MAIN's or VIEW's, whichever is shown), its slots' tops with it.
       hotbar: (() => {
         const shown = [...document.querySelectorAll('.terrain-hotbar')].map((e) => box(e, 'hotbar')).filter((b) => b.shown)
@@ -234,11 +235,12 @@ describe.skipIf(!HAVE_CHROMIUM)('the one placing layout on a touch screen, GO an
         expect(m.cancel.r - m.cancel.l, 'a finger wide').toBeGreaterThanOrEqual(44)
         for (const by of m.sideSpill) expect(by, 'HIDE and CANCEL say all their words').toBeLessThanOrEqual(0)
         expect(m.hide.l - m.track.r, 'the cards up to the column').toBeLessThanOrEqual(8.5)
-        // A desktop's E on HIDE, whole inside it in the 66px column; a finger's screen prints none.
+        // A desktop's key on HIDE, whole inside it in the 66px column; a finger's screen prints none.
+        if (!touch) expect(m.key?.shown && m.key.name).toBe(scene === 'main' ? 'E' : 'SPACE')
         if (!touch && m.key?.shown) {
-          expect(m.key.l >= m.hide.l - 0.5 && m.key.r <= m.hide.r + 0.5 && m.key.t >= m.hide.t - 0.5 && m.key.b <= m.hide.b + 0.5, 'E inside HIDE').toBe(true)
+          expect(m.key.l >= m.hide.l - 0.5 && m.key.r <= m.hide.r + 0.5 && m.key.t >= m.hide.t - 0.5 && m.key.b <= m.hide.b + 0.5, 'the key inside HIDE').toBe(true)
         }
-        if (touch) expect(m.key?.shown ?? false, 'no E on a finger\'s screen').toBe(false)
+        if (touch) expect(m.key?.shown ?? false, 'no key on a finger\'s screen').toBe(false)
         // 6. The categories: one row of small icons along the top of the cards, no names, never the two-column list.
         expect(m.pager.shown).toBe(true)
         expect(m.pager.b, 'over the cards').toBeLessThanOrEqual(m.track.t + 0.5)
@@ -359,19 +361,19 @@ describe.skipIf(!HAVE_CHROMIUM)('the approved placing layout on every screen, GO
 })
 
 describe('no key printed twice over the cards (review of #1348)', () => {
-  // The keys printed on the cards and the row over them: the MOVE card's, the NUDGE pad's, and HIDE's E.
-  const keys = (html: string): { all: string[]; hide: boolean } => {
+  // The keys printed on the cards and the row over them: the MOVE card's, the NUDGE pad's, and HIDE's.
+  const keys = (html: string): { all: string[]; hide: string | null } => {
     const all = [...html.matchAll(/class="(?:dmove__keyhint|touchpad__keyhint|terrain-key[^"]*)"[^>]*>([^<]+)</g)].map((m) => m[1].trim()).filter(Boolean)
-    const hide = /class="deploybar__deploy[^"]*"[\s\S]*?terrain-key[^>]*>E</.test(html.slice(0, html.indexOf('deploybar__cancel')))
+    const hide = /class="deploybar__deploy[^"]*"[\s\S]*?terrain-key[^>]*>([^<]+)</.exec(html.slice(0, html.indexOf('deploybar__cancel')))?.[1] ?? null
     return { all, hide }
   }
   for (const where of ['GO, NUDGE shut', 'GO, NUDGE open', 'VIEW, NUDGE shut', 'VIEW, NUDGE open']) {
-    it(`${where}: every printed key once, and E on HIDE only while NUDGE is shut`, () => {
+    it(`${where}: every printed key once, HIDE's E in GO with NUDGE shut and SPACE in VIEW, where E is a zoom −`, () => {
       const k = keys(cardsOnly[where])
       expect(k.all.length - new Set(k.all).size, `printed twice: ${k.all.join(' ')}`).toBe(0)
-      expect(k.hide, 'E on HIDE').toBe(where.endsWith('shut'))
-      // With NUDGE open in VIEW, E zooms: the pad's − prints it.
-      if (where === 'VIEW, NUDGE open') expect(k.all).toContain('E')
+      expect(k.hide, 'on HIDE').toBe(where.startsWith('VIEW') ? 'SPACE' : where === 'GO, NUDGE shut' ? 'E' : null)
+      // In VIEW E zooms: the MOVE card's − prints it, or the pad's while NUDGE is open.
+      if (where.startsWith('VIEW')) expect(k.all).toEqual(expect.arrayContaining(['Q', 'E']))
     })
   }
 })

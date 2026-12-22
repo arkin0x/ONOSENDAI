@@ -11,7 +11,6 @@
  */
 
 import 'fake-indexeddb/auto'
-import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -178,12 +177,6 @@ describe('the return button wears an undo arrow (owner, 2026-12-05: "the return 
       expect(kinds).not.toContain(UserRound)
     }
   })
-
-  it('no control in the touch controls draws the person any more', () => {
-    const src = readFileSync(new URL('../TouchControls.tsx', import.meta.url), 'utf8')
-    expect(src).not.toMatch(/\bUserRound\b/)
-    expect(src).toMatch(/import \{[^}]*\bUndo2\b[^}]*\} from 'lucide-react'/)
-  })
 })
 
 describe('the cards up in VIEW: SCAN and NUDGE stand down (owner, 2026-12-05)', () => {
@@ -241,8 +234,9 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     const keys = all(cardEls, 'dmove__key').filter((k) => k.props['data-cell'])
     // In NUDGE's places (owner, 2026-12-19, #1263's swap undone): FAR, up, NEAR over left, down, right.
     expect(keys.map((k) => k.props['data-cell'])).toEqual(['away', 'up', 'toward', 'left', 'down', 'right'])
-    // NUDGE's pad prints the keys that step each with it open: R and F up and down (as Space and C), W and S FAR and NEAR.
-    expect(padHints).toEqual({ up: 'R', away: 'W', down: 'F', left: '←', toward: 'S', right: '→' })
+    // NUDGE's pad prints the keys that step each with it open: W and S up and down, R and F into the screen
+    // and out of it (owner, 2026-12-20).
+    expect(padHints).toEqual({ up: 'W', away: 'R', down: 'S', left: '←', toward: 'F', right: '→' })
     // The cards shut NUDGE, so there R and F fly and W and S fly: up and down print the arrow keys, FAR and NEAR nothing.
     const cardHints: Record<string, unknown> = { up: '↑', away: undefined, down: '↓', left: '←', toward: undefined, right: '→' }
     for (const key of keys) {
@@ -279,18 +273,17 @@ describe('the MOVE card has NUDGE\'s six arrows', () => {
     expect(zoom().map((k) => !!k.props.disabled)).toEqual([false, true, true])
   })
 
-  it('the − key prints E only where E zooms: on the old dock, never in the one placing layout, where E is HIDE (review of #1348)', () => {
+  it('the + prints Q and the − prints E wherever the cards are up in VIEW, whatever lined it up (owner, 2026-12-20)', () => {
     setFingerInput(false)
     lineUp()
-    const hint = (): unknown => under(all(tree(() => DeployBar({ pad: true })), 'dmove__zoom')[2]).find((c) => has(c, 'dmove__keyhint'))?.props.children
-    // The one placing layout, whatever lined it up: E presses HIDE, so the − prints none.
-    expect(hint()).toBeUndefined()
-    dock.old = true
+    const hints = (): unknown[] => all(tree(() => DeployBar({ pad: true })), 'dmove__zoom').map((k) => under(k).find((c) => has(c, 'dmove__keyhint'))?.props.children)
+    expect(hints()).toEqual(['Q', undefined, 'E'])
     try {
-      // The old dock (a short screen on its side): E zooms, and says so; from the hotbar, E is HIDE again.
-      expect(hint()).toBe('E')
+      // From the hotbar (PLACE HERE), and on the old dock (a short screen on its side) too.
       useHotbarReturn.setState({ on: true })
-      expect(hint()).toBeUndefined()
+      expect(hints()).toEqual(['Q', undefined, 'E'])
+      dock.old = true
+      expect(hints()).toEqual(['Q', undefined, 'E'])
     } finally {
       dock.old = false
       useHotbarReturn.setState({ on: false, terrainFrom: null })

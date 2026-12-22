@@ -30,7 +30,7 @@ import { getEventHash } from 'nostr-tools/pure'
 import { normalizeURL } from 'nostr-tools/utils'
 import { actionLink, type NostrEvent } from './events'
 import type { RelayAnswer } from './relayOutcome'
-import { TAB_ID, callEventDb } from './eventDb/client'
+import { TAB_ID, WORKER_PATIENCE_MS, callEventDb } from './eventDb/client'
 import type { IngestItem } from './eventDb/store'
 import { rowsWanted } from './chainStore'
 import { checkedElsewhere } from './verifiedSigs'
@@ -51,7 +51,9 @@ export const COUNT_WAIT_MS = 10_000
 /** Injected for tests: whether rows are kept, and how the database and the canonical relay are reached. */
 export const backlogDeps = {
   rows: (): boolean => rowsWanted(),
-  ingest: (items: IngestItem[]): Promise<unknown> => callEventDb('ingest', [TAB_ID, items]),
+  // Patience by size, as a commit's (chainStore.ts commitPatienceMs): a slow phone writing a whole page of a long
+  // chain is busy, not stuck, in the worker and on the main thread alike (client.ts runHere).
+  ingest: (items: IngestItem[]): Promise<unknown> => callEventDb('ingest', [TAB_ID, items], WORKER_PATIENCE_MS + items.length * 6),
   seenSince: (pubkey: string, since: number, limit: number): Promise<NostrEvent[]> => callEventDb('seenSince', [pubkey, KIND, since, limit]),
   count: (pubkey: string, genesisId: string, since: number, onSent?: () => void): Promise<number | null> =>
     countRelay(CYBERSPACE_RELAY, { kinds: [KIND], authors: [pubkey], '#e': [genesisId], since }, COUNT_WAIT_MS, onSent),

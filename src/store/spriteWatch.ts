@@ -7,13 +7,36 @@
  * for ever, DECK-0011 §4), when WATCH was pressed, the block it was following then and where it was.
  *
  * KEPT PER IDENTITY IN INDEXEDDB, as the other per-npub records (store/useLadder.ts, store/craftMarks.ts): one record
- * per pubkey, `onosendai:sprites:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). Every change
- * starts from the record as stored, so another tab's WATCH is never written over; nothing is ever deleted but a watch
- * the player takes off themselves.
+ * per pubkey, `onosendai:sprites2:<pubkey>`, through lib/kvStore.ts (the prefix is in its MOVED_PREFIXES). Nothing is
+ * ever deleted but a watch the player takes off themselves.
  *
- * SEEN. A sprite is seen when the scene drew it within its own sight of the middle of your view (DECK-0011 §8.1's
- * distance, 2^n gibsons, from where you are looking), or you tapped it or opened its card. Its first time is kept.
- * A codex record, never a game verdict: the chain's own sightings (§8.2) are not read here.
+ * ONE STEP TO SAVE. The page holds the record parsed, and a change is made to that, at once. What is saved is the two
+ * merged (lib/sprites/watch.ts mergeRecords): the record as the database has it at that moment and the page's, read
+ * and written in one step no other tab can come between (kvStore kvUpdate). Never the page's own copy alone: a hidden
+ * tab reads what the others changed only when it is shown, and would write their finds away. What the player asked for
+ * is saved at once, what they did not (a find, a distance) a moment later in idle time, and the rest as the page hides.
+ * Without the database it is localStorage, read and written on the spot.
+ *
+ * THE RECORD BEFORE. Until 2026-12-21 it was `onosendai:sprites:<pubkey>`. A build from then, still open in another tab,
+ * keeps only the ids it knows, so it would drop every traveller the next time it saved. So the record moved to a name of
+ * its own, and the old one is left as it is: never written, never removed. What it holds is merged in on every read
+ * whose record does not carry the mark of its very text (SpriteRecord `old`): the first time, the first time it can be
+ * read after a load whose database was slow or failed (which starts a record without it), and again when a tab of the
+ * old build adds to it.
+ *
+ * OUT OF REACH. A page that cannot open the database starts from nothing and writes to localStorage, whether kvStore
+ * knows of records there (`blind`) or not (`local`: a player whose records were never anywhere else); the next load
+ * sets that text aside when the database has a record of its own. So every such page leaves a word in localStorage
+ * (ASIDE_PREFIX), and a later one that has the database merges what was set aside.
+ *
+ * GONE (lib/sprites/watch.ts, DECK-0011 §4.3). Most sprites watched or seen before that day are no longer there. Their
+ * entries stay as they were, with the distance they had reached: they are not measured, draw no trail, and do not count
+ * toward MAX_WATCHED.
+ *
+ * SEEN. A sprite is seen when it was drawn on your screen, bright enough to notice and with nothing in front of it, for
+ * a moment (scene/sprites/spriteNotice.ts), or you clicked or tapped a light of it, or you WATCH it. Its first time is
+ * kept, for good.
+ * A codex record, never a game verdict: the chain's own sightings (DECK-0011 §8.2) are not read here.
  *
  * TRAVEL. How far each watched sprite has gone since its mark, and its trail, are worked out here in idle time, once a
  * second while something shows them (the card, the CODEX, the scene's trails) and never per frame: a few hashes per
@@ -29,24 +52,27 @@
  */
 
 import { create } from 'zustand'
-import { kvGet, kvSet } from '../lib/kvStore'
+import { fingerprint, kvCopiesOf, kvGet, kvMode, kvSet, kvUpdate } from '../lib/kvStore'
 import { worldNow } from '../lib/worldClock'
 import { seedBlocks } from '../lib/sprites/blocks'
 import type { SpriteBlocks } from '../lib/sprites/engine'
-import { spriteOfId } from '../lib/sprites/id'
+import { knownSprite } from '../lib/sprites/id'
 import { MtpBook, targetAt, type Units } from '../lib/sprites/motion'
 import type { Sprite } from '../lib/sprites/resident'
-import { sightCheck } from '../lib/sprites/sight'
 import {
-  NO_SPRITES, gibsonsOf, isMissing, measure, mergeSeen, newMark, pathNow, readSprites, trailOf, withMark, withSeen, withWatch, withoutWatch, writeSprites,
+  NO_SPRITES, gibsonsOf, isMissing, measure, mergeRecords, newMark, pathNow, readSprites, trailOf, withMark, withSeen, withWatch, withoutWatch, writeSprites,
   type PathCtx, type PathNow, type SpriteRecord, type Trail,
 } from '../lib/sprites/watch'
-import { onSpritesListed } from '../hud/spriteOffer'
+import { useSpriteOffer } from '../hud/spriteOffer'
 import { useCyberspace } from './useCyberspace'
 import { useTerrain } from './useTerrain'
 
 /** The record's prefix; the pubkey follows. */
-export const SPRITES_PREFIX = 'onosendai:sprites:'
+export const SPRITES_PREFIX = 'onosendai:sprites2:'
+/** Where the record was before travellers: merged in, and never written. */
+export const OLD_SPRITES_PREFIX = 'onosendai:sprites:'
+/** In localStorage, per pubkey: a page without the database kept sprites there (OUT OF REACH). */
+export const ASIDE_PREFIX = 'onosendai:sprites-aside:'
 
 interface SpriteWatchState {
   /** Whose record this is: the identity on screen. */
@@ -56,9 +82,16 @@ interface SpriteWatchState {
 
 export const useSpriteWatch = create<SpriteWatchState>(() => ({ owner: '', record: NO_SPRITES }))
 
-/** `pubkey`'s record as stored. */
+/** `pubkey`'s record as stored, with the old one merged in when its text is not the one it was last merged from. */
 export function spritesFor(pubkey: string): SpriteRecord {
-  return pubkey ? readSprites(kvGet(SPRITES_PREFIX + pubkey)) : NO_SPRITES
+  return pubkey ? withOld(pubkey, readSprites(kvGet(SPRITES_PREFIX + pubkey))) : NO_SPRITES
+}
+
+function withOld(pubkey: string, r: SpriteRecord): SpriteRecord {
+  const text = kvGet(OLD_SPRITES_PREFIX + pubkey)
+  if (text === null) return r
+  const print = fingerprint(text)
+  return r.old === print ? r : mergeRecords(r, readSprites(text), print)
 }
 
 const me = (): string => useCyberspace.getState().identity.pubkey
@@ -67,23 +100,118 @@ const me = (): string => useCyberspace.getState().identity.pubkey
 export const NOT_KEPT = 'Could not save on this device.'
 
 /**
- * Change the record of the identity on screen, from what is stored now. False when the device refused the write
- * (storage full): then nothing changes, here or on screen (what the page holds stays as it was), so the page never
- * shows a watch that a reload would lose.
+ * What this page last read of `owner`'s record, so that neither is parsed or merged again until its text is another:
+ * the text and the record it says, and the text of the record before.
  */
-function change(fn: (r: SpriteRecord) => SpriteRecord): boolean {
+let held: { owner: string; text: string | null | undefined; stored: SpriteRecord; oldText: string | null } = { owner: '', text: undefined, stored: NO_SPRITES, oldText: null }
+
+/** `owner`'s record as this page has it: what it holds, with whatever is new in the store. */
+function current(owner: string): SpriteRecord {
+  const was = useSpriteWatch.getState()
+  if (held.owner !== owner) held = { owner, text: undefined, stored: NO_SPRITES, oldText: null }
+  let r = was.owner === owner ? was.record : unsaved.get(owner) ?? NO_SPRITES
+  const text = kvGet(SPRITES_PREFIX + owner)
+  if (text !== held.text) {
+    held.text = text
+    held.stored = readSprites(text)
+    r = mergeRecords(held.stored, r, held.stored.old ?? r.old)
+  }
+  const oldText = kvGet(OLD_SPRITES_PREFIX + owner)
+  if (oldText !== held.oldText) {
+    held.oldText = oldText
+    r = withOld(owner, r)
+  }
+  return r
+}
+
+/**
+ * Change the record of the identity on screen, from what this page holds and what is stored now, and save it: at once,
+ * or `soon` (ONE STEP TO SAVE). False when localStorage, where there is no database, refused the write (storage full):
+ * then the change is not made on screen either, so the page never shows a watch that a reload would lose. The database
+ * is tried again until it takes it.
+ */
+function change(fn: (r: SpriteRecord) => SpriteRecord, soon = false): boolean {
   const owner = me()
   if (!owner) return false
-  const stored = spritesFor(owner)
-  const next = fn(stored)
+  const base = current(owner)
+  const next = fn(base)
   let kept = true
-  if (next !== stored) {
-    try { kvSet(SPRITES_PREFIX + owner, writeSprites(next)) } catch { kept = false }
+  if (next !== held.stored) {
+    if (kvMode() === 'idb') {
+      unsaved.set(owner, next)
+      if (soon) saveSoon()
+      else void saveSprites()
+    } else {
+      try {
+        localStorage.setItem(ASIDE_PREFIX + owner, '1')
+        const text = writeSprites(next)
+        kvSet(SPRITES_PREFIX + owner, text)
+        held.text = text
+        held.stored = next
+      } catch { kept = false }
+    }
   }
-  const was = useSpriteWatch.getState()
-  const shown = kept ? next : was.owner === owner ? was.record : stored
-  if (was.owner !== owner || shown !== was.record) useSpriteWatch.setState({ owner, record: shown })
+  show(owner, kept ? next : base)
   return kept
+}
+
+function show(owner: string, record: SpriteRecord): void {
+  const was = useSpriteWatch.getState()
+  if (was.owner !== owner || was.record !== record) useSpriteWatch.setState({ owner, record })
+}
+
+/** Records changed here and not yet in the database, by pubkey. */
+const unsaved = new Map<string, SpriteRecord>()
+/** How long finds and distances gather before they are saved together, in idle time. */
+export const SAVE_SOON_MS = 250
+/** The longest a refused save waits before it is tried again. */
+const SAVE_RETRY_MAX_MS = 30_000
+let saveTimer: ReturnType<typeof setTimeout> | null = null
+let saveRetryMs = 0
+let saving: Promise<boolean> | null = null
+
+function saveSoon(waitMs = SAVE_SOON_MS): void {
+  if (saveTimer !== null) return
+  saveTimer = setTimeout(() => { saveTimer = null; later(() => void saveSprites()) }, waitMs)
+}
+
+/** Save what changed here now. True once the database has all of it; what it refused is kept in this page and tried again. */
+export function saveSprites(): Promise<boolean> {
+  if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null }
+  if (saving === null && unsaved.size === 0) return Promise.resolve(true)
+  saving ??= (async () => {
+    try {
+      // What changes while this saves is saved by it too.
+      for (let owner = nextUnsaved(); owner !== undefined; owner = nextUnsaved()) await saveOne(owner)
+      saveRetryMs = 0
+      return true
+    } catch {
+      saveRetryMs = Math.min(SAVE_RETRY_MAX_MS, saveRetryMs ? saveRetryMs * 2 : 1000)
+      saveSoon(saveRetryMs)
+      return false
+    } finally { saving = null }
+  })()
+  return saving
+}
+
+const nextUnsaved = (): string | undefined => unsaved.keys().next().value
+
+async function saveOne(owner: string): Promise<void> {
+  let mine = NO_SPRITES
+  let all = NO_SPRITES
+  const text = await kvUpdate(SPRITES_PREFIX + owner, (raw) => {
+    mine = unsaved.get(owner) ?? NO_SPRITES
+    const stored = held.owner === owner && held.text === raw ? held.stored : readSprites(raw)
+    all = mergeRecords(stored, mine, mine.old ?? stored.old)
+    return all === stored ? raw : writeSprites(all)
+  })
+  if (unsaved.get(owner) === mine) unsaved.delete(owner)
+  if (held.owner !== owner) return
+  held.text = text
+  held.stored = all
+  // What other tabs had put there is this page's too, and what changed here meanwhile stays.
+  const was = useSpriteWatch.getState()
+  if (was.owner === owner) show(owner, mergeRecords(all, was.record, was.record.old ?? all.old))
 }
 
 /** A change the player asked for that was not kept: said once, quietly. */
@@ -91,12 +219,37 @@ function notKept(): void {
   try { useTerrain.getState().say(NOT_KEPT) } catch { /* nothing to say it with */ }
 }
 
-/** Read the identity on screen's record again (the app's start, another identity, another tab's change). */
+/**
+ * Read the identity on screen's record again (the app's start, another identity, another tab's change), and keep what
+ * the read merged. Nothing is written when there was nothing to merge.
+ */
 export function loadSprites(): void {
   const owner = me()
-  const was = useSpriteWatch.getState()
-  const stored = owner ? mergeSeen(spritesFor(owner), was.owner === owner ? was.record : NO_SPRITES) : NO_SPRITES
-  useSpriteWatch.setState({ owner, record: stored })
+  if (!owner) { useSpriteWatch.setState({ owner, record: NO_SPRITES }); return }
+  change((r) => r)
+  void takeAside(owner)
+}
+
+let taking = false
+
+/** Merge what pages without the database had kept (OUT OF REACH), once this one has it. The word stays until that is saved. */
+async function takeAside(owner: string): Promise<void> {
+  if (taking || kvMode() !== 'idb') return
+  const key = SPRITES_PREFIX + owner
+  let left: string | null
+  try {
+    if (localStorage.getItem(ASIDE_PREFIX + owner) === null) return
+    // Not set aside yet (the database refused it this load): merged now, and looked for again.
+    left = localStorage.getItem(key)
+  } catch { return }
+  taking = true
+  try {
+    const copies = await kvCopiesOf(key)
+    if (left !== null) copies.push(left)
+    if (me() !== owner) return
+    const kept = change((r) => copies.reduce((all, text) => mergeRecords(all, readSprites(text)), r))
+    if (kept && left === null && await saveSprites()) localStorage.removeItem(ASIDE_PREFIX + owner)
+  } catch { /* the next load tries again */ } finally { taking = false }
 }
 
 /** WATCH a sprite, from now: `now` is where it is and the block it follows, when its card knows. */
@@ -115,21 +268,19 @@ export function unwatchSprite(id: string): void {
   publish()
 }
 
-/** These sprites were seen now (a tap, a card opened, the scene's own). */
+/** These sprites were seen now (a click or a tap on one, the scene's own). */
 export function noteSpritesSeen(ids: readonly string[], at: number = Math.floor(Date.now() / 1000)): void {
   if (ids.length === 0) return
   const have = useSpriteWatch.getState()
   if (have.owner === me() && ids.every((id) => have.record.seen[id] !== undefined)) return
-  change((r) => withSeen(r, ids, at))
+  change((r) => withSeen(r, ids, at), true)
 }
 
-// ---- seen, from the scene -----------------------------------------------------------------
-
-/** How often the sprites the scene draws are checked against your view, while any of them is not yet seen. */
-export const SEEN_CHECK_MS = 3000
-
-let listed: readonly Sprite[] = []
-let seenTimer: ReturnType<typeof setTimeout> | null = null
+/** Whether a sprite is still to be seen by the identity on screen (scene/spriteNotices.ts): false when there is none to keep it for. */
+export function unseenSprite(id: string): boolean {
+  const { owner, record } = useSpriteWatch.getState()
+  return owner !== '' && owner === me() && record.seen[id] === undefined
+}
 
 /** What an idle callback is told: how long the browser has to give. */
 interface Idle { timeRemaining(): number; didTimeout?: boolean }
@@ -139,39 +290,6 @@ function later(fn: (idle?: Idle) => void): void {
   const idle = (globalThis as { requestIdleCallback?: (cb: (d: Idle) => void, opts?: { timeout: number }) => number }).requestIdleCallback
   if (idle) idle(fn, { timeout: 1000 })
   else setTimeout(() => fn(), 0)
-}
-
-/**
- * The sprites the scene draws from now (hud/spriteOffer.ts spritesListed hands them on, whenever the engine has a new
- * list and never per frame; null when it draws none). Those not yet seen are checked in idle time, now and every
- * SEEN_CHECK_MS while there are any: one within its own sight of the middle of the view is seen.
- */
-export function spritesDrawn(sprites: readonly Sprite[] | null): void {
-  listed = sprites ?? []
-  if (seenTimer !== null || listed.length === 0) return
-  seenTimer = setTimeout(() => { seenTimer = null; later(() => checkSeen()) }, 0)
-}
-
-function checkSeen(): void {
-  const owner = me()
-  if (!owner || listed.length === 0) return
-  const have = useSpriteWatch.getState()
-  const seen = have.owner === owner ? have.record.seen : spritesFor(owner).seen
-  const fresh = listed.filter((s) => seen[s.id] === undefined)
-  if (fresh.length === 0) return
-  const st = useCyberspace.getState()
-  const c = ctx()
-  const found: string[] = []
-  if (c) {
-    const wall = Math.floor(worldNow() * 1000)
-    for (const s of fresh.slice(0, 24)) {
-      if (s.plane !== st.anchorPlane) continue
-      const p = pathNow(s, wall, c)
-      if (p && !isMissing(p) && sightCheck(s, p.P, st.anchor, st.anchorPlane).inSight) found.push(s.id)
-    }
-  }
-  if (found.length > 0) noteSpritesSeen(found)
-  if (found.length < fresh.length && seenTimer === null) seenTimer = setTimeout(() => { seenTimer = null; later(() => checkSeen()) }, SEEN_CHECK_MS)
 }
 
 // ---- travel and trails ---------------------------------------------------------------------
@@ -206,19 +324,14 @@ export const useSpriteTravel = create<TravelState>(() => ({ byId: {}, trails: 0 
 
 const travel = new Map<string, SpriteTravel>()
 const trails = new Map<string, SpriteTrail>()
-const sprites = new Map<string, Sprite | null>()
 const targets = new Map<string, Units>()
 let trailsDirty = false
 
 /** The trails worked out, by sprite id (read by scene/SpriteTrails.tsx when `useSpriteTravel`'s `trails` moves). */
 export const spriteTrails = (): ReadonlyMap<string, SpriteTrail> => trails
 
-/** The sprite an id names, kept. */
-export function watchedSprite(id: string): Sprite | null {
-  let s = sprites.get(id)
-  if (s === undefined) { s = spriteOfId(id); sprites.set(id, s) }
-  return s
-}
+/** The sprite an id names, kept: null for one that is gone. */
+export const watchedSprite = (id: string): Sprite | null => knownSprite(id)
 
 let blocks: SpriteBlocks | null = null
 let mtp: MtpBook | null = null
@@ -255,6 +368,8 @@ function ctx(): PathCtx | null {
 /** How often headers are asked for again, and how many heights at a time from the first one missing. */
 const WANT_GAP_MS = 15_000
 const WANT_SPAN = 96
+/** ... and how far below it: a traveller's clock reads the 23 headers under a height (DECK-0011 §5.8). */
+const WANT_BELOW = 23
 let wantedAt = -Infinity
 
 function want(height: number, clock: number): void {
@@ -264,7 +379,7 @@ function want(height: number, clock: number): void {
   const b = blocks
   if (!b) return
   const heights: number[] = []
-  for (let h = Math.max(0, height - 12); h <= Math.min(clock, height + WANT_SPAN); h++) if (b.time(h) === undefined || b.hash(h) === undefined) heights.push(h)
+  for (let h = Math.max(0, height - WANT_BELOW); h <= Math.min(clock, height + WANT_SPAN); h++) if (b.time(h) === undefined || b.hash(h) === undefined) heights.push(h)
   if (heights.length > 0) b.want(heights)
 }
 
@@ -318,7 +433,8 @@ const settledIds = new Set<string>()
 function passOrder(watched: Readonly<Record<string, unknown>>): string[] {
   const out: string[] = []
   const had = new Set<string>()
-  const add = (id: string): void => { if (watched[id] && !had.has(id)) { had.add(id); out.push(id) } }
+  // One that is gone has no path to work out: what it had travelled stands in its mark.
+  const add = (id: string): void => { if (watched[id] && !had.has(id) && watchedSprite(id)) { had.add(id); out.push(id) } }
   for (const id of first.card) add(id)
   for (const id of first.codex) add(id)
   for (const id of trailIds) add(id)
@@ -399,7 +515,7 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
   lastPass.sprites = done
   lastPass.behind = behind
   if (record !== have.record) {
-    // Only the marks summed further are written, over the record as stored now (another tab's WATCH stays).
+    // Only the marks summed further are changed, in the record as it is now.
     const marks = record.watched
     const kept = change((r) => {
       let next = r
@@ -408,7 +524,7 @@ export function stepSpriteTravel(wallMs: number = Math.floor(worldNow() * 1000),
         if (was && was.at === mark.at && (was.upTo !== mark.upTo || was.from === null) && mark.upTo >= was.upTo) next = withMark(next, id, mark)
       }
       return next
-    })
+    }, true)
     // The device would not keep it (storage full): what was summed is held for this page, or the same turns would be
     // summed again every pass and a long path never end. Only what the player asks for is ever rolled back.
     if (!kept && me() === owner) useSpriteWatch.setState({ owner, record })
@@ -425,6 +541,15 @@ let timer: ReturnType<typeof setTimeout> | null = null
 let queued = false
 
 function wanted(): boolean { return showing > 0 || trailIds.size > 0 }
+
+/** Where a watched sprite's centre is now, sprite units from its home's base, or null while that is not known (scene/SpriteTrails.tsx, of a traveller). */
+export function watchedCentre(id: string): Units | null {
+  const s = watchedSprite(id)
+  const c = s && ctx()
+  const p = s && c ? pathNow(s, Math.floor(worldNow() * 1000), c) : null
+  if (p && isMissing(p)) { want(p.missing, (c as PathCtx).clock); return null }
+  return p ? p.P : null
+}
 
 /** What a pass may spend of an idle callback: what the browser has left, never more than PASS_MS, and little when it only ran because it waited too long. */
 export function idleBudget(idle?: Idle): PassBudget {
@@ -489,10 +614,15 @@ export function startSpriteWatch(): void {
     publish()
   })
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('storage', (e: StorageEvent) => { if (e.key === SPRITES_PREFIX + me()) loadSprites() })
+    window.addEventListener('storage', (e: StorageEvent) => { if (e.key === SPRITES_PREFIX + me() || e.key === OLD_SPRITES_PREFIX + me()) loadSprites() })
+    // The page goes, or may: nothing found waits for idle time.
+    window.addEventListener('pagehide', () => { void saveSprites() })
   }
-  // The scene's own list of the sprites it draws, whenever it changes (scene/Sprites.tsx, through hud/spriteOffer.ts).
-  onSpritesListed((list) => spritesDrawn(list as readonly Sprite[] | null))
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') void saveSprites() })
+  }
+  // A sprite is only ever offered by a click or a tap on a light of it the last frame drew (scene/Sprites.tsx).
+  useSpriteOffer.subscribe((s, p) => { if (s.offer && s.offer.id !== p.offer?.id) noteSpritesSeen([s.offer.id]) })
   loadSprites()
 }
 
@@ -500,17 +630,20 @@ export function startSpriteWatch(): void {
 export function resetSpriteWatchForTest(): void {
   travel.clear()
   trails.clear()
-  sprites.clear()
   targets.clear()
   trailsDirty = false
   showing = 0
   trailIds = new Set()
   if (timer !== null) clearTimeout(timer)
-  if (seenTimer !== null) clearTimeout(seenTimer)
   timer = null
-  seenTimer = null
+  taking = false
+  if (saveTimer !== null) clearTimeout(saveTimer)
+  saveTimer = null
+  saveRetryMs = 0
+  saving = null
+  unsaved.clear()
+  held = { owner: '', text: undefined, stored: NO_SPRITES, oldText: null }
   queued = false
-  listed = []
   first.card = []
   first.codex = []
   turnAt = 0

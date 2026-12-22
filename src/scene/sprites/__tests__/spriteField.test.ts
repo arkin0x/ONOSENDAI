@@ -5,8 +5,8 @@ import {
   drawSpriteBuffer, GLOW_LIGHT, glowRadius, haloRadius, haloShare, KIND_GLOW, KIND_LIGHT, MAX_INSTANCES, MAX_LIGHTS, MAX_SPRITES, newSpriteRig, SPRITE_LAYER, spriteColour, spriteGeometry,
   MAX_TAILS, TAIL_FROM, TAIL_MAX,
 } from '../spriteLights'
-import { spriteView, SPRITES_MAX_SCALE, SPRITES_NEAR_GIBSONS, SPRITES_RANGE_CELLS } from '../../Sprites'
-import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, regionCount, viewBoxes } from '../../../lib/sprites/near'
+import { reachOf, spriteView, SPRITES_MAX_SCALE, SPRITES_NEAR_GIBSONS, SPRITES_RANGE_CELLS } from '../../Sprites'
+import { classesForWidth, classReach, REACH_MIN_CELLS, REACH_RANGES, regionCount, travellerReach, viewBoxes } from '../../../lib/sprites/near'
 import type { ViewAxes } from '../../../lib/space'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -412,14 +412,14 @@ describe('what the engine is asked', () => {
       expect(2 ** 3 * 4).toBeLessThan(v.width)
       expect(classReach(3, v.width, v.range, v.near)).toBe(96)
       expect(classReach(4, v.width, v.range, v.near)).toBe(96)
-      expect(viewBoxes(v.at, v.width, v.range, v.near).map((b) => b.n)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+      expect(viewBoxes(v.at, v.width, v.range, v.near).map((b) => b.n)).toEqual([3, 4])
     }
-    // At zoom 2^6 three chunks are a cell and a half: under three cells, not drawn; class 6 (4 x 64 gibsons, four cells) is.
+    // At zoom 2^6 three chunks are a cell and a half: under three cells, not drawn.
     const v6 = spriteView({ x: 0n, y: 0n, z: 0n }, 6, axes, 0, 0, 0, 0)!
-    expect([3, 4, 5].map((n) => classReach(n, v6.width, v6.range, v6.near))).toEqual([0, 0, 0])
-    expect(classReach(6, v6.width, v6.range, v6.near)).toBe(256)
+    expect([3, 4].map((n) => reachOf(n, v6))).toEqual([0, 0])
+    expect(viewBoxes(v6.at, v6.width, v6.range, v6.near)).toEqual([])
     // Every class §10 draws is still drawn, at least half the view off, at every zoom.
-    for (let e = 0; e <= 12; e++) {
+    for (let e = 0; e <= SPRITES_MAX_SCALE; e++) {
       const v = spriteView({ x: 0n, y: 0n, z: 0n }, e, axes, 0, 0, 0, 0)!
       for (const n of classesForWidth(v.width)) expect(classReach(n, v.width, v.range, v.near)).toBeGreaterThanOrEqual(v.width / 2)
     }
@@ -445,7 +445,7 @@ describe('what the engine is asked', () => {
       }
     }
     // The cost, in regions: bounded at every zoom.
-    for (let e = 0; e <= 12; e++) {
+    for (let e = 0; e <= SPRITES_MAX_SCALE; e++) {
       const v = spriteView(at, e, axes, 0, 0, 0, 0)!
       expect(viewBoxes(v.at, v.width, v.range, v.near).reduce((a, b) => a + regionCount(b), 0)).toBeLessThan(34_000)
     }
@@ -473,10 +473,53 @@ describe('what the engine is asked', () => {
     expect(o.tail[3]).toBe(1)
   })
 
-  it('nothing past the zoom where even a legend is under a quarter of the view', () => {
-    expect(SPRITES_MAX_SCALE).toBe(12)
-    expect(spriteView({ x: 0n, y: 0n, z: 0n }, 12, axes, 0, 0, 0, 0)).not.toBeNull()
-    expect(spriteView({ x: 0n, y: 0n, z: 0n }, 13, axes, 0, 0, 0, 0)).toBeNull()
+  it('travellers are looked for 192 gibsons off at every zoom, whatever their class, until that is under three cells', () => {
+    for (let e = 0; e <= 6; e++) {
+      const v = spriteView({ x: 0n, y: 0n, z: 0n }, e, axes, 0, 0, 0, 0)!
+      expect([10, 11, 12, 13, 14, 15].map((n) => reachOf(n, v))).toEqual([192, 192, 192, 192, 192, 192])
+      // Asked for from the corner of the middle cell, so the cell is added.
+      expect(v.travellers).toBe(192 + 2 ** e)
+    }
+    expect(travellerReach(19 * 2 ** 7)).toBe(0)
+  })
+
+  it('one the engine says is not to be seen goes out over FADE_S, and comes back in the same way', () => {
+    const f = Object.assign(frameOf([{ s: sprite(80, 1, 'pale'), at: [0.5, 0.5, 0.5], rho: 1 }]), { show: Uint8Array.of(1) })
+    const field = new SpriteField()
+    const o = out()
+    const still = { reduced: true, tails: true }
+    const run = (n: number): number => { for (let i = 0; i < n; i++) field.fill(f, view(), 0, 1 / 60, still, o); return field.levelOf('s80') }
+    expect(run(60)).toBe(1)
+    f.show[0] = 0
+    expect(run(24)).toBeCloseTo(0.5, 5)
+    expect(run(30)).toBe(0)
+    expect(field.instances).toBe(0)
+    f.show[0] = 1
+    expect(run(1)).toBeLessThan(0.05)
+    expect(run(60)).toBe(1)
+  })
+
+  it('a centre\'s own movement is read from where it is drawn, not from the exact steps', () => {
+    // A class 15 at its fastest: a quarter of a gibson a step, so the exact centre stands still for some frames and jumps in others.
+    const f = Object.assign(frameOf([{ s: sprite(81, 1), at: [0.5, 0.5, -3000], rho: 0.4 }]), { drawn: new Float64Array(3) })
+    const field = new SpriteField()
+    const o = out()
+    const lengths: number[] = []
+    for (let i = 0; i < 180; i++) {
+      const x = i * 0.4
+      f.drawn[0] = x * 65536
+      f.units[0] = Math.floor(x * 4) / 4 * 65536
+      f.centre[0] = x
+      field.fill(f, view(), i / 60, 1 / 60, MOVING, o)
+      if (i > 120) lengths.push(o.head[0] - o.tail[0])
+    }
+    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(1e-3)
+  })
+
+  it('nothing past the zoom where a traveller\'s 192 gibsons are three cells', () => {
+    expect(SPRITES_MAX_SCALE).toBe(6)
+    expect(spriteView({ x: 0n, y: 0n, z: 0n }, 6, axes, 0, 0, 0, 0)).not.toBeNull()
+    expect(spriteView({ x: 0n, y: 0n, z: 0n }, 7, axes, 0, 0, 0, 0)).toBeNull()
     expect(spriteView({ x: 0n, y: 0n, z: 0n }, 60, axes, 0, 0, 0, 0)).toBeNull()
     // Never a negative gibson.
     expect(spriteView({ x: 0n, y: 0n, z: 0n }, 0, axes, -5, 0, 5, 0)!.at).toEqual({ x: 0n, y: 0n, z: 0n })

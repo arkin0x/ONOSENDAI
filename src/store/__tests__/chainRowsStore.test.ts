@@ -820,6 +820,54 @@ describe('the first draw', () => {
     expect(second.useCyberspace.getState().events).toHaveLength(6)
   })
 
+  it('where you stand is not told until the read has landed, whatever the relays say; then it is the head, who asked hears, and a recheck never takes it back (store/onSite.ts)', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    vi.resetModules()
+    const store = await import('../useCyberspace')
+    const S = store.useCyberspace.getState
+    S().applySelfCheck(pk, { status: 'none' })
+    const heard: unknown[] = []
+    store.onChainRead(() => { heard.push(store.chainStand()) })
+    expect(store.chainStand()).toBe('reading')
+    await store.savedChainLoaded()
+    const head = { at: at(5), plane: home.plane }
+    expect(store.chainStand()).toEqual(head)
+    expect(heard).toContainEqual(head)
+    S().applySelfCheck(pk, { status: 'checking' })
+    expect(store.chainStand()).toEqual(head)
+  })
+
+  it('with no saved chain you stand at your spawn once the read has said so, through every recheck', async () => {
+    const a = await openTab()
+    const spawn = { at: a.S().position, plane: a.S().headPlane }
+    expect(a.S().events).toHaveLength(0)
+    for (const v of [{ status: 'checking' }, { status: 'unknown', cause: { kind: 'offline' } }, { status: 'checking' }] as const) {
+      a.S().applySelfCheck(pk, v)
+      expect(a.store.chainStand()).toEqual(spawn)
+    }
+  })
+
+  it('a read that failed leaves it unknown until the relays answer, and what they told holds through a recheck', async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain)
+    await openTab()
+    // The rows gone under their marker: nothing left here says where the chain is.
+    ;(await import('../../lib/eventDb/connection')).closeEventDb()
+    ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+    const b = await openTab()
+    expect(b.store.chainStand()).toBe('unknown')
+    const { reach } = await import('../onSite')
+    const far = { at: { ...at(5), y: at(5).y + 8192n }, plane: home.plane }
+    expect(reach('x', far)).toBe('here')
+    b.S().applySelfCheck(pk, { status: 'found', events: chain })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+    expect(reach('x', far)).toBe('away')
+    b.S().applySelfCheck(pk, { status: 'checking' })
+    expect(b.store.chainStand()).toEqual({ at: at(5), plane: home.plane })
+  })
+
   it('a move pressed before the read lands waits for it, and signs from the real head', async () => {
     const chain = chainOf(6)
     await seedOldStores(chain)
@@ -1934,7 +1982,7 @@ describe('follow-ups of #574', () => {
     await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 10_000, interval: 20 })
   })
 
-  it('a move held for a store that stopped answering is said, with RELOAD, and the word goes when the commit answers', { timeout: 30_000 }, async () => {
+  it('a move whose commit stops answering goes to the relays after stuckMs, once, said quietly, and the word goes when the commit answers', { timeout: 30_000 }, async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { published: chain.map((e) => e.id) })
     const a = await openTab()
@@ -1946,11 +1994,105 @@ describe('follow-ups of #574', () => {
     const held = await holdStore('onosendai:events', 'chains')
     putBack.push(() => { void held.letGo() })
     const m = await signMove(a)
-    await vi.waitFor(() => expect(toast.getState().toast).toMatchObject({ label: 'CHAIN HELD', meta: 'This device\'s store stopped answering. Moves wait here, unsent.', sticky: true, reload: true }), { timeout: 5_000, interval: 20 })
-    expect(sent.map((x) => x.id)).not.toContain(m)
+    // 2026-12-19: a store that hung held every move, unsent, behind a sticky CHAIN HELD until a reload. Now the move
+    // goes out once the store has had stuckMs, and the chip passes, with no RELOAD.
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 5_000, interval: 20 })
+    expect(toast.getState().toast).toMatchObject({ label: 'SAVING LOCALLY PAUSED', meta: 'Moves still go to the relays.', mark: 'device' })
+    expect(toast.getState().toast?.sticky).toBeFalsy()
+    expect(toast.getState().toast?.reload).toBeFalsy()
+    expect(a.rows.chainStuck(pk)).toBe(true)
     await held.letGo()
-    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 10_000, interval: 20 })
+    await vi.waitFor(() => expect(a.rows.chainStuck(pk)).toBe(false), { timeout: 10_000, interval: 20 })
     expect(toast.getState().toast).toBeNull()
+    await a.rows.chainRowsSettled()
+    await tick(300)
+    // Sent once: neither the commit answering nor the publisher's later passes send it again.
+    expect(sent.filter((x) => x.id === m)).toHaveLength(1)
+  })
+
+  it('while the store is stuck, the next move does not wait on it: no look, no commit', { timeout: 30_000 }, async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain, { published: chain.map((e) => e.id) })
+    const a = await openTab()
+    ;(await import('../../lib/publisher')).startPublisher()
+    a.store.useCyberspace.setState({ live: true })
+    // A look's patience far longer than the time allowed below: only skipping the look gets the next move out in time.
+    a.rows.setRowsPatience({ read: 2_500, land: 20, stuck: 300 })
+    const held = await holdStore('onosendai:events', 'chains')
+    putBack.push(() => { void held.letGo() })
+    const m = await signMove(a)
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 8_000, interval: 20 })
+    expect(a.rows.chainStuck(pk)).toBe(true)
+    const from = Date.now()
+    const n = await signMove(a)
+    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(n), { timeout: 5_000, interval: 10 })
+    expect(Date.now() - from).toBeLessThan(1_500)
+    await held.letGo()
+    await vi.waitFor(() => expect(a.rows.chainStuck(pk)).toBe(false), { timeout: 10_000, interval: 20 })
+    await a.rows.chainRowsSettled()
+    await tick(300)
+    expect(sent.filter((x) => x.id === m)).toHaveLength(1)
+    expect(sent.filter((x) => x.id === n)).toHaveLength(1)
+  })
+
+  it('a save that answers, then the next one hanging: the move held for it still goes out, and is said (gate review of #1369, B1)', { timeout: 30_000 }, async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain, { published: chain.map((e) => e.id) })
+    const a = await openTab()
+    ;(await import('../../lib/publisher')).startPublisher()
+    a.rows.setRowsPatience({ read: 100, land: 20, stuck: 1_500 })
+    const toast = (await import('../useToast')).useToast
+    // W lands in the rows while nothing is sent.
+    const w = await signMove(a)
+    await a.rows.chainRowsSettled()
+    const first = await holdStore('onosendai:events', 'chains')
+    putBack.push(() => { void first.letGo() })
+    // W goes out; the save that marks it sent is in flight, held.
+    a.store.useCyberspace.setState({ live: true })
+    a.S().publishNow()
+    await vi.waitFor(() => expect(sent.map((e) => e.id)).toContain(w), { timeout: 5_000, interval: 20 })
+    await tick(400)
+    // X is signed after a blind look: it waits on its save, behind the one in flight, and its stuckMs starts.
+    toast.getState().dismiss()
+    const x = await signMove(a, 'y')
+    await tick(100)
+    // A second hold queued behind the save in flight and ahead of X's: that save answers, X's hangs.
+    const second = holdStore('onosendai:events', 'chains')
+    await tick(50)
+    void first.letGo()
+    const hold2 = await second
+    putBack.push(() => { void hold2.letGo() })
+    // X's own save had its own stuckMs: X goes out, and the chip says why.
+    await vi.waitFor(() => expect(sent.map((e) => e.id)).toContain(x), { timeout: 8_000, interval: 20 })
+    expect(a.rows.chainStuck(pk)).toBe(true)
+    expect(toast.getState().toast).toMatchObject({ label: 'SAVING LOCALLY PAUSED' })
+    await hold2.letGo()
+    await vi.waitFor(() => expect(a.rows.chainStuck(pk)).toBe(false), { timeout: 10_000, interval: 20 })
+    expect(sent.filter((e) => e.id === x)).toHaveLength(1)
+  })
+
+  it('a move let go by a stuck store whose save then loses to another tab: the chain is held, and the person told it may have forked', { timeout: 30_000 }, async () => {
+    const chain = chainOf(6)
+    await seedOldStores(chain, { published: chain.map((e) => e.id) })
+    await openTab()
+    const a = await openTab()
+    const b = await openTab()
+    const moveA = await signMove(a)
+    await a.rows.chainRowsSettled()
+    ;(await import('../../lib/publisher')).startPublisher()
+    b.store.useCyberspace.setState({ live: true })
+    b.rows.setRowsPatience({ read: 100, land: 20, stuck: 300 })
+    const held = await holdStore('onosendai:events', 'chains')
+    putBack.push(() => { void held.letGo() })
+    const moveB = await signMove(b, 'y')
+    await vi.waitFor(() => expect(sent.map((e) => e.id)).toContain(moveB), { timeout: 5_000, interval: 20 })
+    expect(b.rows.chainStuck(pk)).toBe(true)
+    await held.letGo()
+    await b.rows.chainRowsSettled()
+    await vi.waitFor(() => expect(b.rows.chainHeld(pk)).toBe(true), { timeout: 10_000, interval: 20 })
+    expect((await import('../useToast')).useToast.getState().toast).toMatchObject({ label: 'CHAIN MAY HAVE FORKED', reload: true })
+    expect((await rowsNow())!.events.map((e) => e.id)).toContain(moveA)
+    expect(sent.filter((e) => e.id === moveB)).toHaveLength(1)
   })
 
   it('a move the spare key brings back while the rows cannot be read waits for the relays before it goes out', { timeout: 30_000 }, async () => {
@@ -2139,7 +2281,7 @@ describe('follow-ups of #576', () => {
     expect(sent.map((x) => x.id)).not.toContain(m)
   })
 
-  it('CHAIN HELD for a store that stopped answering goes with its identity, and comes back with it', { timeout: 30_000 }, async () => {
+  it('the word for a store that stopped answering goes with its identity, and comes back with it', { timeout: 30_000 }, async () => {
     const chain = chainOf(6)
     await seedOldStores(chain, { published: chain.map((e) => e.id) })
     const a = await openTab()
@@ -2151,7 +2293,7 @@ describe('follow-ups of #576', () => {
     const held = await holdStore('onosendai:events', 'chains')
     putBack.push(() => { void held.letGo() })
     await signMove(a)
-    const said = { label: 'CHAIN HELD', meta: 'This device\'s store stopped answering. Moves wait here, unsent.' }
+    const said = { label: 'SAVING LOCALLY PAUSED', meta: 'Moves still go to the relays.' }
     await vi.waitFor(() => expect(toast.getState().toast).toMatchObject(said), { timeout: 5_000, interval: 20 })
     await a.S().useNsec(nip19.nsecEncode(generateSecretKey()))
     expect(toast.getState().toast?.meta).not.toBe(said.meta)

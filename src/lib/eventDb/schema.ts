@@ -38,6 +38,11 @@ export const OPENED = 'opened'
 export const FOUND = 'found'
 export const META = 'meta'
 
+/**
+ * A row's place in its identity's chain. EVERY READER MUST BE BOUNDED BY THE CHAIN RECORD'S LENGTH (chainRows.ts
+ * placesBelow): places past it can still hold rows of a longer chain a respawn replaced, or of a batched commit not
+ * yet switched, and a commit does not take them all out (chainRows.ts placesCleared).
+ */
 const BY_CHAIN: IndexSpec = { name: 'byChain', keyPath: ['chainOf', 'chainN'] }
 
 /** Every store of version 1, as lib/idb.ts openDatabase takes them. */

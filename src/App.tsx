@@ -3,7 +3,9 @@ import { BlueprintTool } from './hud/blueprint/BlueprintTool'
 import { useBlueprints } from './store/useBlueprints'
 import { startCompilerGrant } from './lib/blueprint/gameBlueprint'
 import { startLadder } from './store/useLadder'
+import { startCodexFinds } from './store/codexFinds'
 import { startSpriteWatch } from './store/spriteWatch'
+import { startSeekTraveller } from './scene/sprites/seekTraveller'
 import { NextChip } from './hud/NextChip'
 import { useRevealClass, watchNewcomer } from './newcomer/useNewcomer'
 import { BitReadout } from './hud/BitReadout'
@@ -38,7 +40,7 @@ import { useShardOffer } from './hud/shardOffer'
 import { useSpriteOfferWatch } from './hud/SpriteOfferChip'
 import { useSpriteOffer } from './hud/spriteOffer'
 import { SpriteModal } from './hud/SpriteModal'
-import { NowPlayingChip, SoundChip } from './hud/NowPlaying'
+import { MutedChip, NowPlayingChip, SoundChip } from './hud/NowPlaying'
 import { watchNearbyReturn } from './lib/nearbyReturn'
 import { watchDoorReturn } from './lib/doorReturn'
 import { startCoordRoute, watchCoordRouteHistory } from './store/useCoordRoute'
@@ -204,7 +206,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); startLadder(); startSpriteWatch(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -212,6 +214,8 @@ export default function App(): JSX.Element {
     const unwatch = watchCoordRouteHistory()
     return () => { stop(); unwatch() }
   }, [])
+  // ?traveller on a preview build: the view is taken to one passing (scene/sprites/seekTraveller.ts).
+  useEffect(() => { startSeekTraveller() }, [])
   // onosendai.tech/G/<hex>: a cairn's glyphs, looked up in the View panel's
   // GLYPHS (store/useCairns.ts); the address goes back to the root.
   useEffect(() => { startGlyphRoute() }, [])
@@ -636,9 +640,9 @@ export default function App(): JSX.Element {
           <InstrumentStack folded={chipPhase === 'hidden'} groups={{
             // The status row, one line at the top (owner, 2026-12-03: the decluttered phone): the chain chip, which
             // carries LOCAL / LIVE as a dot and opens the explorer under the row, then NEARBY and who is here, each a
-            // small count chip. During the tutorial only the chips a step names (feedback item 3).
+            // small count chip. During the tutorial only the chips a step names (feedback item 3), and MUTE ALL's way back while it is on.
             row: tutorialActive
-              ? (keepsChip('chain') ? <ChainExplorer quiet beside={keepsChip('nearby') ? <NearbyChip /> : null} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}</div>)
+              ? (keepsChip('chain') ? <ChainExplorer quiet beside={<>{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></>} /> : <div className="statusrow"><LiveChip />{keepsChip('nearby') ? <NearbyChip /> : null}<MutedChip /></div>)
               : <>
                 {/* NOW PLAYING after the counts, so its coming and going moves no chip before it (owner, 2026-12-06: one row,
                     one size); a flare's chip after it, so a flare coming and going never moves NOW PLAYING (review of #1250). */}
@@ -836,7 +840,7 @@ export default function App(): JSX.Element {
         <StarredPlaceCard />
         {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
         <SpriteModal />
-        {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
+        {/* SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />
         {/* Last, so a profile opened from any card above sits over it. */}

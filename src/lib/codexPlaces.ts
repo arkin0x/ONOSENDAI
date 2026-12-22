@@ -2,8 +2,9 @@
  * codexPlaces.ts - where a player's pinned landfalls are, for their profile's CODEX strip (hud/ProfileCodex.tsx). A
  * pin carries the height alone (lib/codex.ts PIN_FIELD), so the place is read back from the player's own public
  * chain: their hyperjumps to those heights, found by the ride's destination tag (`B`, one indexed tag), on the main
- * relay. Only rides on the player's CURRENT chain count, as in their own CODEX (lib/codex.ts readFinds): the chain
- * their newest action belongs to (its genesis, or the newest action itself when it is a spawn). Of those, the
+ * relay. Only rides on the player's CURRENT chain count: the chain their newest action belongs to (its genesis, or the
+ * newest action itself when it is a spawn). Their own CODEX counts every chain of theirs since 2026-12-21
+ * (store/codexPast.ts), so a pinned landfall found on an earlier one has no point here. Of those rides, the
  * earliest ride to each height that came down in dataspace (plane 0) gives its place; a height with none has no
  * place, and its tile shows no point.
  *

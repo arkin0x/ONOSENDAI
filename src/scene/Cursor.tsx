@@ -10,6 +10,9 @@
  * that leaves it one gibson past, however far the cursor has gone on. Amber
  * dashed is a hop, purple solid a sidestep, gold dashed HOSAKA's step; a red
  * dashed leg to the cursor, and no ghost, means nobody computes the way.
+ * In VIEW no ghost stands in the cursor's cube (owner, 2026-12-22: "it hinders
+ * looking at things like sprites"): only one that lands short of it is drawn,
+ * and the line to the cursor ends at the cube's edge.
  * While a proof is computing the display locks to the committed target.
  */
 
@@ -56,11 +59,21 @@ import { useDrawReach } from './buildZoom'
 
 /** Steps drawn in full; past this the tether ends in one red leg. */
 
+/** The ghost's radius, in cells. */
+const GHOST_R = 0.42
+
 interface Props {
   axes: ViewAxes
 }
 
 type Pt = readonly [number, number, number]
+
+/** Where the leg from `a` to `b` comes into the cube round `cell`; `b` itself when `a` is in it already or `b` is not. */
+export function legToCube(a: Pt, b: Pt, cell: Pt): Pt {
+  if (b.some((v, i) => Math.abs(v - cell[i]) > 0.5)) return b
+  const t = Math.max(...a.map((v, i) => { const off = v - cell[i]; return Math.abs(off) <= 0.5 ? 0 : (cell[i] + Math.sign(off) * 0.5 - v) / (b[i] - v) }))
+  return t === 0 ? b : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
 
 function makeDashedSegments(geometry: BufferGeometry, color: number | string): LineSegments {
   const legs = new LineSegments(
@@ -138,7 +151,7 @@ function makeDashedLine(geometry: BufferGeometry): Line {
   return line
 }
 
-function setSegment(line: Line, geometry: BufferGeometry, a: number[], b: number[], color: string): void {
+function setSegment(line: Line, geometry: BufferGeometry, a: Pt, b: Pt, color: string): void {
   geometry.dispose()
   geometry.setAttribute('position', new Float32BufferAttribute([...a, ...b], 3))
   geometry.attributes.position.needsUpdate = true
@@ -148,7 +161,7 @@ function setSegment(line: Line, geometry: BufferGeometry, a: number[], b: number
 }
 
 /** Move just the far end of a segment, in place, without reallocating. */
-function setSegmentEnd(line: Line, geometry: BufferGeometry, b: [number, number, number]): void {
+function setSegmentEnd(line: Line, geometry: BufferGeometry, b: Pt): void {
   const attr = geometry.attributes.position as Float32BufferAttribute | undefined
   if (!attr || attr.count < 2) return
   const arr = attr.array as Float32Array
@@ -245,8 +258,10 @@ export function Cursor({ axes }: Props): JSX.Element | null {
     // step is not known (HOSAKA's caps not answered yet) or the move is too
     // far, in which case the leg is red and there is no ghost.
     const landing = next?.step ? centre(next.step.to) : b
-    const leg = [a, landing] as const
+    const leg = [a, viewHome ? legToCube(a, landing, aim.cell) : landing] as const
     const onCursor = next?.step ? samePosition(next.step.to, target) : true
+    // VIEW looks into the cursor's cube: no ghost with any of it in there.
+    const hidden = viewHome && landing.every((v, i) => Math.abs(v - aim.cell[i]) < 0.5 + GHOST_R)
     // The leg is coloured by the step it draws, not by the button's word:
     // OFFLOAD can name a route whose first step is still this machine's hop.
     const src = next?.step?.source ?? null
@@ -263,11 +278,11 @@ export function Cursor({ axes }: Props): JSX.Element | null {
       // A leg that ends on the cursor follows it within the frame.
       lastIsHop: localHop && onCursor,
       lastIsCloud: cloud && onCursor,
-      ghost: action !== null && action !== 'too-far' && next?.step ? landing : null,
+      ghost: action !== null && action !== 'too-far' && next?.step && !hidden ? landing : null,
       ghostOnCursor: onCursor,
       targetCell: aim.cell,
     }
-  }, [position, target, next, scaleExp, axes, anchor])
+  }, [position, target, next, scaleExp, axes, anchor, viewHome])
 
   const hopGeometry = useMemo(() => new BufferGeometry(), [])
   const sideGeometry = useMemo(() => new BufferGeometry(), [])
@@ -284,7 +299,7 @@ export function Cursor({ axes }: Props): JSX.Element | null {
   // The ghost: the avatar's own shape, faint, in the cursor's colour, standing
   // where this commit lands. Inside the cursor's cell when the commit goes all
   // the way; short of it at a boundary, or one gibson past one.
-  const ghostShape = useMemo(() => new EdgesGeometry(new IcosahedronGeometry(0.42, 1)), [])
+  const ghostShape = useMemo(() => new EdgesGeometry(new IcosahedronGeometry(GHOST_R, 1)), [])
 
   const targetColor = next?.action === 'too-far' ? DANGER : WARN
 
@@ -329,9 +344,10 @@ export function Cursor({ axes }: Props): JSX.Element | null {
     }
     if (ghost.current && points.ghostOnCursor) ghost.current.position.set(b[0], b[1], b[2])
     // The leg that ends on the cursor follows it within the frame.
-    if (restLeg.visible) setSegmentEnd(restLeg, restGeometry, b)
-    else if (points.lastIsHop) setLastVertex(hopLegs, hopGeometry, b)
-    else if (points.lastIsCloud) setLastVertex(cloudLegs, cloudGeometry, b)
+    const end = viewHome ? legToCube(points.a, b, cell) : b
+    if (restLeg.visible) setSegmentEnd(restLeg, restGeometry, end)
+    else if (points.lastIsHop) setLastVertex(hopLegs, hopGeometry, end)
+    else if (points.lastIsCloud) setLastVertex(cloudLegs, cloudGeometry, end)
   })
 
   // No lift. The group used to sit 0.04 of a cell out of the screen, a relic

@@ -519,3 +519,33 @@ describe('a fresh device catches up, compact, then reloads (review of #1033, N1)
     await vi.waitFor(async () => expect(isSlim((await rowsOf()).find((r) => r.id === chain[5].id) as unknown as NostrEvent)).toBe(false), { timeout: 10_000 })
   })
 })
+
+describe('a respawn from another device over a compact chain in rows (2026-12-19)', () => {
+  function chainFrom(n: number, base: number): NostrEvent[] {
+    const out: NostrEvent[] = [finalizeEvent(spawnTemplate(pk, base), sk) as NostrEvent]
+    for (let k = 1; k < n; k++) {
+      out.push(finalizeEvent(hopTemplate({
+        createdAt: base + k, genesisId: out[0].id, previousId: out[k - 1].id,
+        prevCoordHex: k === 1 ? pk : positionHex(at(k - 1), home.plane), to: at(k), plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: hex(64, k),
+      }), sk) as NostrEvent)
+    }
+    return out
+  }
+  it('is adopted into the rows once, and the next load starts on it, not on the old chain', { timeout: 60_000 }, async () => {
+    const old = await dieted(200)
+    const third = await load()
+    const S = third.useCyberspace.getState
+    expect(S().genesisId).toBe(old[0].id)
+    const fresh = chainFrom(30, 90_000)
+    S().applySelfCheck(pk, { status: 'found', events: fresh } as never)
+    const rows = await import('../../lib/chainStore')
+    await rows.chainRowsSettled()
+    expect(S().genesisId).toBe(fresh[0].id)
+    expect(S().forkNotice).toMatchObject({ replaced: true })
+    expect(rows.chainStuck(pk)).toBe(false)
+    expect(rows.takingBack(pk)).toBe(false)
+    const fourth = await load()
+    expect(fourth.useCyberspace.getState().genesisId).toBe(fresh[0].id)
+    expect(fourth.useCyberspace.getState().events.map((e) => e.id)).toEqual(fresh.map((e) => e.id))
+  })
+})

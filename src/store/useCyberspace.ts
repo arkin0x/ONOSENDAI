@@ -255,6 +255,11 @@ function parsedChain(events: NostrEvent[]): ActionEvent[] {
  */
 const builtAlready = new WeakMap<NostrEvent[], ActionEvent[]>()
 
+/** A chain the store has held, parsed: as it parsed it when it did (a chain just retired, store/codexFinds.ts), else built. Leaves the current chain's memo as it is. */
+export function parsedActions(events: NostrEvent[]): ActionEvent[] {
+  return builtAlready.get(events) ?? buildChain(events)
+}
+
 /**
  * The parse of `from`, when the store holds one (parsedChain, builtAlready),
  * noted for `to`: the same chain with the actions `ids` slimmed (lib/slimEvent.ts
@@ -578,6 +583,13 @@ export interface SpectateState {
    * event in the chain").
    */
   known?: KnownStand | null
+  /**
+   * `actions` is not the whole chain yet: its newest stretch, growing back from their head as it is read (events.ts
+   * newestStretch, lib/spectator.ts), or all of it before the last look at the relays is done. To show, never to rely
+   * on: its first row is not their spawn, its length is not their chain's, and a break or a fork further back is not
+   * known yet. Unset once the chain is read.
+   */
+  stretch?: boolean
 }
 
 /** Where someone was last seen standing, before their chain is in hand. */
@@ -1314,6 +1326,8 @@ export interface CyberspaceState {
    * still being asked (lib/spectator.ts), so FETCHING CHAIN stays up.
    */
   setSpectateChain: (pubkey: string, events: NostrEvent[], status?: 'loading' | 'live' | 'empty' | 'error' | 'partial') => void
+  /** The newest stretch of their chain, `actions`, while the rest is read (SpectateState `stretch`); none takes away what is on show. */
+  setSpectateStretch: (pubkey: string, events: NostrEvent[], actions: ActionEvent[]) => void
   /**
    * Where the spectated avatar stands by their newest action, heard before
    * their chain (lib/spectator.ts): the scene goes there at once, unless
@@ -2284,6 +2298,30 @@ let hydration: { pubkey: string; done: Promise<void>; dirty: boolean } | null = 
 let awaitingHydration: NostrEvent[] = []
 /** Bumped by every hydrateChain: a late answer to an older read is not taken. */
 let hydrateTicket = 0
+
+/** Identities whose saved chain's read has ended on this page, taken in or not; the read starting over takes one off. */
+const readEnded = new Set<string>()
+/** Identities the relays have answered for since that read began, a chain or none: kept through every recheck (applySelfCheck). */
+const relaysTold = new Set<string>()
+
+/** This identity's saved chain was read and taken in: said to whoever asks where you stand (chainStand). */
+function noteRead(pubkey: string): void {
+  dbRead.add(pubkey)
+  noteChainRead()
+}
+
+/** Moves as what chainStand answers may have changed with no change in the store. */
+let chainReads = 0
+const chainReadWatchers = new Set<() => void>()
+function noteChainRead(): void {
+  chainReads++
+  for (const w of [...chainReadWatchers]) w()
+}
+export const chainRead = (): number => chainReads
+export function onChainRead(listener: () => void): () => void {
+  chainReadWatchers.add(listener)
+  return () => { chainReadWatchers.delete(listener) }
+}
 
 /** The small key every save of a chain writes beside it: what foldOtherTabs compares before reading the chain. */
 function chainMarkKeyFor(pubkey: string): string {
@@ -3341,10 +3379,16 @@ function takeBackLost(pubkey: string, attempt: number): void {
   })
 }
 
-/** Said while actions that must land wait on a store that stopped answering (lib/chainStore.ts onChainStuck). */
-const STORE_STUCK_META = 'This device\'s store stopped answering. Moves wait here, unsent.'
+/**
+ * Said, quietly, when this device's store stopped answering a commit (lib/chainStore.ts onChainStuck): moves go to
+ * the relays without it until it answers again, and the chip goes then. Until 2026-12-20 it held every move, unsent,
+ * behind a sticky CHAIN HELD with RELOAD (a player's report: "randomly stops publishing moves"). Nothing waits on it
+ * now, so it is a passing chip: no RELOAD, no instruction.
+ */
+const STORE_STUCK_LABEL = 'SAVING LOCALLY PAUSED'
+const STORE_STUCK_META = 'Moves still go to the relays.'
 function sayStoreStuck(): void {
-  useToast.getState().show({ label: 'CHAIN HELD', meta: STORE_STUCK_META, mark: 'block', sticky: true, reload: true })
+  useToast.getState().show({ label: STORE_STUCK_LABEL, meta: STORE_STUCK_META, mark: 'device' })
 }
 onChainStuck((pubkey, stuck) => {
   if (useCyberspace.getState().identity.pubkey !== pubkey) return
@@ -3843,6 +3887,8 @@ function endLoad(pubkey: string): void {
 function hydrateChain(pubkey: string): void {
   awaitingHydration = []
   dbRead.delete(pubkey)
+  readEnded.delete(pubkey)
+  relaysTold.delete(pubkey)
   const ticket = ++hydrateTicket
   if (!chainDbAvailable()) { hydration = null; return }
   const epoch = chainEpoch
@@ -3854,6 +3900,7 @@ function hydrateChain(pubkey: string): void {
   entry.done = read.catch(() => { /* the chain in hand stands */ }).finally(() => {
     if (hydration !== entry) return
     hydration = null
+    readEnded.add(pubkey)
     mark('onosendai:chain-read')
     const s = useCyberspace.getState()
     if (s.identity.pubkey !== pubkey) { awaitingHydration = []; return }
@@ -3863,11 +3910,13 @@ function hydrateChain(pubkey: string): void {
     const waiting = awaitingHydration
     awaitingHydration = []
     if (waiting.length > 0) s.adoptChain(waiting)
+    noteChainRead()
     if (rowsWanted() && inRows(pubkey)) void foldStaleBuild(pubkey)
     if (storeTrial()) sayTrial(pubkey)
     confirmHeldOnLoad(pubkey)
   })
   hydration = entry
+  noteChainRead()
 }
 
 /** Identities whose held moves were confirmed with the relays on this page (confirmHeldOnLoad). */
@@ -3915,7 +3964,7 @@ async function hydrateFromOldStores(pubkey: string, entry: { pubkey: string }, t
   }
   if (useCyberspace.getState().identity.pubkey !== pubkey) return false
   // A respawn while the read was out is a new chain, never one to replace.
-  if (chainEpoch !== epoch) { dbRead.add(pubkey); return true }
+  if (chainEpoch !== epoch) { noteRead(pubkey); return true }
   return takeStoredChain(pubkey, kept, null)
 }
 
@@ -4002,7 +4051,7 @@ async function hydrateFromRows(pubkey: string, entry: { pubkey: string; dirty: b
     return
   }
   if (read !== null) {
-    if (chainEpoch !== epoch) { noteCommitted(pubkey, read.events.map((e) => e.id), read.published); dbRead.add(pubkey); return }
+    if (chainEpoch !== epoch) { noteCommitted(pubkey, read.events.map((e) => e.id), read.published); noteRead(pubkey); return }
     if (takeRows(pubkey, read, null)) entry.dirty = true
     return
   }
@@ -4196,19 +4245,19 @@ async function takeRowsBack(pubkey: string, entry: { dirty: boolean }, ticket: n
  */
 function takeStoredChain(pubkey: string, kept: StoredChain | null, blindSince: number | null): boolean {
   const s = useCyberspace.getState()
-  if (kept === null) { dbRead.add(pubkey); return true }
+  if (kept === null) { noteRead(pubkey); return true }
   // The usual case, a chain that fits localStorage: nothing kept that is
   // not in hand, and the chain is not rebuilt a second time.
   const have = new Set(s.events.map((e) => e.id))
-  if (kept.events.every((e) => have.has(e?.id))) { dbRead.add(pubkey); return true }
+  if (kept.events.every((e) => have.has(e?.id))) { noteRead(pubkey); return true }
   const fromDb = chainFrom(pubkey, kept, true)
-  if (!fromDb) { dbRead.add(pubkey); return true }
+  if (!fromDb) { noteRead(pubkey); return true }
   const inHand: LoadedChain | null = s.events.length === 0
     ? null
     : { version: 2, events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: s.chain, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0, unchecked: [] }
   const movedSince = blindSince !== null && (chainAt.get(pubkey)?.at ?? 0) > blindSince
   if (inHand && movedSince && !holdsAll(inHand, fromDb) && !holdsAll(fromDb, inHand)) return takeParted(pubkey, kept, fromDb, have)
-  if (furtherCopy(inHand, fromDb) !== fromDb) { dbRead.add(pubkey); return true }
+  if (furtherCopy(inHand, fromDb) !== fromDb) { noteRead(pubkey); return true }
   putInHand(pubkey, fromDb, have)
   return true
 }
@@ -4242,7 +4291,7 @@ function takeParted(pubkey: string, kept: StoredChain, fromDb: LoadedChain, have
   if (rowsWanted() && inRows(pubkey)) void setAsideRows(pubkey, { events: kept.events, published: kept.published, stats: kept.stats, held: kept.held, savedAt: kept.savedAt ?? 0 })
   else setAsideStoredChain(pubkey, kept)
   console.warn('[chain] IndexedDB answered late with a branch that parted ways with unpublished moves made meanwhile; the chain in hand stays, and that branch is kept aside in IndexedDB')
-  dbRead.add(pubkey)
+  noteRead(pubkey)
   return true
 }
 
@@ -4278,7 +4327,7 @@ function putInHand(pubkey: string, fromDb: LoadedChain, have: Set<string>): void
     ...(following ? { anchor: d.position, anchorPlane: d.headPlane, ...(s.walking ? {} : { cursor: d.position }), exploreIndex: null } : {}),
   })
   noteInHand(pubkey, fromDb)
-  dbRead.add(pubkey)
+  noteRead(pubkey)
   // What localStorage did not have is checked like the rest, off the main thread.
   startSignatureCheck(pubkey, fromDb.unchecked.filter((e) => !(have.has(e.id) && sameBytes(inHand.get(e.id), e)) && !coveredAsIs(e)))
 }
@@ -6263,8 +6312,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // because the last one was (loadLive).
       live: loadLive(signer.pubkey),
     })
-    // CHAIN HELD for a store that stopped answering is about the identity it was
-    // said for: it goes with it, and comes back with it while still so.
+    // The word for a store that stopped answering (sayStoreStuck) is about the
+    // identity it was said for: it goes with it, and comes back with it while still so.
     if (useToast.getState().toast?.meta === STORE_STUCK_META) useToast.getState().dismiss()
     if (chainStuck(signer.pubkey)) sayStoreStuck()
     // Before the save below: until IndexedDB has been read, that save must not
@@ -6278,6 +6327,75 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // and so do the cubes of its last paid hop.
     void get().resumeCloudJob()
     void get().collectCloudKeys()
+  }
+
+  /**
+   * The spectated chain shown: whole (setSpectateChain), or its newest stretch while the rest is read (`stretch`,
+   * setSpectateStretch).
+   */
+  const showSpectated = (pubkey: string, events: NostrEvent[], actions: ActionEvent[], status: SpectateState['status'] | undefined, stretch: boolean): void => {
+    const prev = get().spectate
+    if (!prev || prev.pubkey !== pubkey) return
+    const head = actions[actions.length - 1]
+    // A chain that grew under an explorer parked in its history leaves the
+    // explorer where it was; one that was replaced (a respawn) snaps to head.
+    // A stretch grows at its old end, so there the same action is found by
+    // its id, at whatever index it has now.
+    const was = get().exploreIndex
+    const parked = was === null ? undefined : prev.actions[was]?.id
+    const index = was === null ? -1 : prev.stretch ? (parked === undefined ? -1 : actions.findIndex((a) => a.id === parked)) : was
+    const keep = index >= 0 && index < actions.length && actions[index]?.id === parked
+    // Where they stand: a chain a rejected proof stops stands at the last
+    // action that counts, from the stop on, where their avatar is drawn
+    // among the others (spectateFreeze; owner, 2026-11-13), not at an empty
+    // newest move.
+    const freeze = spectateFreeze(actions)
+    const placeOf = (i: number): ActionEvent => (freeze && i >= freeze.index ? freeze.at : actions[i])
+    const at = keep ? placeOf(index) : head && placeOf(actions.length - 1)
+    // Where the spectation began: where they were last seen, else their
+    // spawn. With no chain (none on the relay, or the relay unreachable) the
+    // scene stays there rather than going back to the spawn (owner, 2026-11-14).
+    const start = prev.known ?? spawnOf(pubkey)
+    const lastActive = head?.createdAt ?? prev.lastActive
+    // Under a driven view (BUILD mode) the scene stays on the build cursor,
+    // which the chain does not move, with one exception: while the chain is
+    // still being fetched, each chain that arrives takes the cursor from
+    // where it was last aimed (where they were seen, or the chain already in
+    // hand) to their head, unless you already moved it. After that their new
+    // actions move their avatar, not your cursor.
+    if (get().focus?.drive) {
+      const aimed = prev.actions.length === 0 ? start : (spectateFreeze(prev.actions)?.at ?? prev.actions[prev.actions.length - 1])
+      set({
+        spectate: { ...prev, events, actions, lastActive, status: status ?? (head ? 'live' : 'empty'), stretch: stretch || undefined },
+        exploreIndex: null,
+      })
+      const s = get()
+      // Where they stand, as their avatar is drawn (lib/buildCursor.ts avatarInBuild, focusStand).
+      const stand = head && placeOf(actions.length - 1)
+      if (prev.status === 'loading' && stand && samePosition(s.cursor, aimed.position) && s.anchorPlane === aimed.plane) s.aimView(stand.position, stand.plane)
+      return
+    }
+    const to = at ?? start
+    // The same place kept as the same object, so a chain that agrees with
+    // where they were seen changes nothing on screen.
+    const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
+    // A plane switched while watching (togglePlane) holds until they move: a
+    // new head shows their plane; a fetch that only brings older events, or
+    // the same ones again, keeps it (counts said a refetch was a move).
+    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
+    set({
+      spectate: {
+        ...prev,
+        events,
+        actions,
+        lastActive,
+        status: status ?? (head ? 'live' : 'empty'),
+        stretch: stretch || undefined,
+      },
+      exploreIndex: keep ? index : null,
+      anchor,
+      anchorPlane: moved ? to.plane : get().anchorPlane,
+    })
   }
 
   /**
@@ -7760,7 +7878,13 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       // A verified or provisional chain adopts it (§3.2, your other device);
       // a held one raises the prompt instead. adoptChain makes that call.
       get().adoptChain(verdict.events)
+      relaysTold.add(pubkey)
+      noteChainRead()
       return
+    }
+    if (verdict.status === 'none') {
+      relaysTold.add(pubkey)
+      noteChainRead()
     }
     if (verdict.status === 'none' && get().held && !get().chainConflict) {
       // The relays answered and there is no other chain: this one is the
@@ -7927,66 +8051,10 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
   },
 
   setSpectateChain: (pubkey, events, status) => {
-    const prev = get().spectate
-    if (!prev || prev.pubkey !== pubkey) return
-    const actions = buildChain(events, pubkey)
-    const head = actions[actions.length - 1]
-    // A chain that grew under an explorer parked in its history leaves the
-    // explorer where it was; one that was replaced (a respawn) snaps to head.
-    const keep = get().exploreIndex !== null
-      && get().exploreIndex! < actions.length
-      && actions[get().exploreIndex!]?.id === prev.actions[get().exploreIndex!]?.id
-    // Where they stand: a chain a rejected proof stops stands at the last
-    // action that counts, from the stop on, where their avatar is drawn
-    // among the others (spectateFreeze; owner, 2026-11-13), not at an empty
-    // newest move.
-    const freeze = spectateFreeze(actions)
-    const placeOf = (i: number): ActionEvent => (freeze && i >= freeze.index ? freeze.at : actions[i])
-    const at = keep ? placeOf(get().exploreIndex!) : head && placeOf(actions.length - 1)
-    // Where the spectation began: where they were last seen, else their
-    // spawn. With no chain (none on the relay, or the relay unreachable) the
-    // scene stays there rather than going back to the spawn (owner, 2026-11-14).
-    const start = prev.known ?? spawnOf(pubkey)
-    const lastActive = head?.createdAt ?? prev.lastActive
-    // Under a driven view (BUILD mode) the scene stays on the build cursor,
-    // which the chain does not move, with one exception: while the chain is
-    // still being fetched, each chain that arrives takes the cursor from
-    // where it was last aimed (where they were seen, or the chain already in
-    // hand) to their head, unless you already moved it. After that their new
-    // actions move their avatar, not your cursor.
-    if (get().focus?.drive) {
-      const aimed = prev.actions.length === 0 ? start : (spectateFreeze(prev.actions)?.at ?? prev.actions[prev.actions.length - 1])
-      set({
-        spectate: { ...prev, events, actions, lastActive, status: status ?? (head ? 'live' : 'empty') },
-        exploreIndex: null,
-      })
-      const s = get()
-      // Where they stand, as their avatar is drawn (lib/buildCursor.ts avatarInBuild, focusStand).
-      const stand = head && placeOf(actions.length - 1)
-      if (prev.status === 'loading' && stand && samePosition(s.cursor, aimed.position) && s.anchorPlane === aimed.plane) s.aimView(stand.position, stand.plane)
-      return
-    }
-    const to = at ?? start
-    // The same place kept as the same object, so a chain that agrees with
-    // where they were seen changes nothing on screen.
-    const anchor = samePosition(get().anchor, to.position) ? get().anchor : { ...to.position }
-    // A plane switched while watching (togglePlane) holds until they move: a
-    // new head shows their plane; a fetch that only brings older events, or
-    // the same ones again, keeps it (counts said a refetch was a move).
-    const moved = (head?.id ?? null) !== (prev.actions[prev.actions.length - 1]?.id ?? null)
-    set({
-      spectate: {
-        ...prev,
-        events,
-        actions,
-        lastActive,
-        status: status ?? (head ? 'live' : 'empty'),
-      },
-      exploreIndex: keep ? get().exploreIndex : null,
-      anchor,
-      anchorPlane: moved ? to.plane : get().anchorPlane,
-    })
+    if (get().spectate?.pubkey === pubkey) showSpectated(pubkey, events, buildChain(events, pubkey), status, false)
   },
+
+  setSpectateStretch: (pubkey, events, actions) => showSpectated(pubkey, events, actions, 'loading', actions.length > 0),
 
   setSpectateKnown: (pubkey, known) => {
     const prev = get().spectate
@@ -9967,6 +10035,28 @@ export function shownPlan(s: Pick<CyberspaceState, 'plan'> & { quietProof?: Proo
 
 export function ownStand(s: Pick<CyberspaceState, 'walking' | 'cursor' | 'position'> & { standing?: Position | null }): Position {
   return s.walking ? s.cursor : s.standing ?? s.position
+}
+
+/**
+ * Where your chain stands (its head, or where a rejected proof stops it), whatever the screen shows: a WALK counts as
+ * its moves land, and with no chain you stand at your spawn. `reading` until this device's saved chain has been read,
+ * and with none saved while this page first asks the relays for one (selfSync.ts check). `unknown` only when either
+ * failed or ran out of time, until the relays answer: what they said once holds through every recheck.
+ */
+export function chainStand(): { at: Position; plane: Plane } | 'reading' | 'unknown' {
+  const s = useCyberspace.getState()
+  const me = s.identity.pubkey
+  const told = relaysTold.has(me) || relaysConfirmed.has(me)
+  if (chainDbAvailable() && !(dbRead.has(me) && !rowsDown.has(me))) {
+    if (!readEnded.has(me)) return 'reading'
+    if (!told) return 'unknown'
+  }
+  if (s.events.length === 0 && !told && s.chainSync?.pubkey === me) {
+    // Only this page's first look is `checking`: a recheck leaves `unreachable` up until one answers.
+    if (s.chainSync.status === 'checking') return 'reading'
+    if (s.chainSync.status === 'unreachable') return 'unknown'
+  }
+  return { at: s.position, plane: s.headPlane }
 }
 
 /**

@@ -776,6 +776,90 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
   return cardTemplate(record, positionHex(at, plane), createdAt)
 }
 
+/** The tag of a lock that opens to a melody. It holds the salt the lock was made with, so without it nobody can open that lock again. */
+export const MELODY_TAG = 'melody'
+
+/** Whether a chest or door carries a melody tag, of any version. */
+export function hasMelodyTag(ev: Pick<NostrEvent, 'tags'>): boolean {
+  return ev.tags.some((t) => Array.isArray(t) && t[0] === MELODY_TAG)
+}
+
+/** What a chest or door with more than one lock says to a change that would seal it again: this client seals to one, so the others would be lost. */
+export const TWO_LOCKS = 'It has more than one lock, and this app can only seal it to one. Nothing was changed.'
+
+/** Whether a chest or door carries more than one lock, as a newer client may write. The first is the one read here (chestItemOf). */
+export function hasMoreLocks(ev: Pick<NostrEvent, 'tags'>): boolean {
+  return ev.tags.filter((t) => Array.isArray(t) && t[0] === 'lock').length > 1
+}
+
+/**
+ * The tags of a chest or door signed again: the old ones as they stand, in
+ * their order, a second tag of a known kind and one never heard of among
+ * them, with only what changed replaced where it stood (as movedTemplate does
+ * for a key). What a newer client wrote is so never dropped, except where it
+ * spoke of what changed:
+ *
+ * - a new place takes the old `C` with it, values after the place included;
+ * - a new title takes the old title, its old spelling `name` and their values;
+ * - a new lock takes the old one's values, its label's and its melody. Beside
+ *   another lock a melody would ask for a tune that opens nothing, and a label
+ *   longer than is read here would go out with text its hider never saw.
+ *
+ * Text nobody changed goes out as it was written: what is read here is
+ * trimmed and capped, and a newer client's may be longer. Throws TWO_LOCKS
+ * when it would seal again what carries more than one lock.
+ */
+function chestTagsAgain(before: readonly string[][], own: { place: string; title: string; chest: ChestItem }): string[][] {
+  const { place, title, chest } = own
+  const old = before.filter((t) => Array.isArray(t) && typeof t[0] === 'string')
+  const lock = old.find((t) => t[0] === 'lock') ?? []
+  const sameLock = lock[1] === chest.lockPubkey
+  // The sender is a one-time key, so the same one is the same seal.
+  const sameSeal = sameLock && lock[2] === chest.senderPubkey
+  if (!sameSeal && hasMoreLocks({ tags: old })) throw new Error(TWO_LOCKS)
+  const samePlace = tagValue(old, 'C') === place
+  // Trimmed on both sides: the cap can leave a space at the end of what is read, which a form then trims.
+  const sameTitle = nameOf(old, 'chest').trim() === title.trim()
+  const sameLabel = sameLock && capped(old, 'requires', MAX_ITEM_NAME).trim() === chest.requires.trim()
+  const sameDoor = tagValue(old, 'door') === String(chest.door)
+  const looks = (chest.look ?? []).map((t) => [...t])
+  const kindOf = (t: readonly string[]): string => `${t.length} ${t[2] ?? ''}`
+  /** The look that stands where `t` did: itself, when it is still worn, else the one of its kind. */
+  const lookFor = (t: string[]): string[][] => {
+    const same = looks.findIndex((l) => l.length === t.length && l.every((v, i) => v === t[i]))
+    const at = same >= 0 ? same : looks.findIndex((l) => kindOf(l) === kindOf(t))
+    return at < 0 ? [] : looks.splice(at, 1)
+  }
+  const seen = new Set<string>()
+  const tags = old.flatMap((t): string[][] => {
+    const name = t[0] === 'name' ? 'title' : t[0]
+    const first = !seen.has(name)
+    seen.add(name)
+    switch (name) {
+      case 'C': return samePlace ? [[...t]] : first ? [['C', place]] : []
+      case 'title': return sameTitle ? [[...t]] : first ? [['title', title]] : []
+      case 'lock': return sameSeal ? [[...t]] : [['lock', chest.lockPubkey, chest.senderPubkey, ...(sameLock ? t.slice(3) : [])]]
+      case 'requires':
+        if (sameLabel) return [[...t]]
+        if (!sameLock) return first ? [['requires', chest.requires]] : []
+        return first ? [['requires', chest.requires, ...t.slice(2)]] : [[...t]]
+      case 'door': return chest.door === undefined ? [] : sameDoor || !first ? [[...t]] : [['door', String(chest.door), ...t.slice(2)]]
+      case 'look': return lookFor(t)
+      case MELODY_TAG: return sameLock ? [[...t]] : []
+      default: return [[...t]]
+    }
+  })
+  // What it had no tag for: a chest that becomes a door, a first look, a first label.
+  const added = [
+    ...(!seen.has('title') && !sameTitle ? [['title', title]] : []),
+    ...(!seen.has('requires') && chest.requires ? [['requires', chest.requires]] : []),
+    ...looks,
+    ...(!seen.has('door') && chest.door !== undefined ? [['door', String(chest.door)]] : []),
+  ]
+  const end = tags.findIndex((t) => t[0] === PROTECTED_TAG[0])
+  return end < 0 ? [...tags, ...added, [...PROTECTED_TAG]] : [...tags.slice(0, end), ...added, ...tags.slice(end)]
+}
+
 /**
  * The inner chest event template (kind 3341), signed by the hider (B1 §2.2).
  * The content is the sealed payload (lib/chests.ts sealEntries); `lock` names
@@ -784,13 +868,22 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
  * drawn as, closed and open (DECK-0004 §3.6), carried as read. On a door,
  * `door` gives its height (§3.7.1). `-` is NIP-70, as on every item. A chest stays signed: its signature is what vouches for the
  * messages sealed inside it, which are rumors (lib/chests.ts readContents).
+ *
+ * `previous` is the version this one replaces (an edit, a move, a reseal, a
+ * conversion): its tags stay as they stand but for what changed
+ * (chestTagsAgain). Every caller that signs a standing chest or door again
+ * MUST pass it; without it, a tag a newer client wrote is lost for good.
  */
-export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number): EventTemplate {
+export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number, previous?: Pick<NostrEvent, 'tags'>): EventTemplate {
+  const place = positionHex(at, plane)
+  const title = chest.name.slice(0, MAX_ITEM_NAME)
   return {
     kind: CHEST_KIND,
     created_at: createdAt,
     content: chest.payload,
-    tags: [['C', positionHex(at, plane)], ['title', chest.name.slice(0, MAX_ITEM_NAME)], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), [...PROTECTED_TAG]],
+    tags: previous
+      ? chestTagsAgain(previous.tags, { place, title, chest })
+      : [['C', place], ['title', title], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), [...PROTECTED_TAG]],
   }
 }
 

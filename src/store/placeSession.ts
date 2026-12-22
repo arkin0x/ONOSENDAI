@@ -26,8 +26,9 @@ import { useCyberspace, VIEW_FOCUS_LABEL } from './useCyberspace'
 import { headNow, terrainSession, useTerrain } from './useTerrain'
 import { currentPadMode } from './padMode'
 import { customModesApply } from './modeOrder'
-import { openRideView, openViewAt, pressView } from './viewToggle'
+import { openFreeView, openRideView, openViewAt, pressView } from './viewToggle'
 import { rideScreenOn } from './rideScreen'
+import { following } from './followView'
 import { crosshairSpot } from '../lib/terrain/terrainCursor'
 import { onTourStandDown } from './tourBuilds'
 import { beginMainPlacing, endMainPlacing } from './mainPlace'
@@ -88,6 +89,8 @@ export function openPlacingView(at?: Position, plane?: Plane, label: string = VI
 // aside for this (buildRetired there).
 useShards.subscribe((s, prev) => {
   if (s.pending === null || s.pending === prev.pending || useBuilder.getState().active || !buildRetired()) return
+  // VIEW behind you is VIEW: what is lined up from it goes to VIEW's cursor, at your avatar, free of you.
+  if (following()) openFreeView()
   if (currentPadMode() === 'terrain') { beginOrRefuse(); return }
   openPlacingView()
   useBuilder.getState().enter('deploy')

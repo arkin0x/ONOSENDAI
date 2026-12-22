@@ -52,6 +52,7 @@ import { publish, publishLight, publishMany } from '../../lib/relay'
 import { mount, settled } from '../../test/elementRoot'
 import { doorSecret, reopenRoom, resetDoorSecrets, resetReopens } from '../../store/rooms'
 import { useCyberspace } from '../../store/useCyberspace'
+import { standAt } from '../../test/standAt'
 import { useInventory } from '../../store/useInventory'
 import { openedByHand, resetOpenedChests } from '../../store/useOpenedChests'
 import { closedByMe, resetClosedDoors } from '../../store/closedDoors'
@@ -163,6 +164,7 @@ async function openBoth(): Promise<{ lock: ReturnType<typeof forgeKey>; outer: H
 }
 
 beforeEach(() => {
+  standAt(AT, 1)
   relay.asked = 0
   relay.events = []
   for (const k of ['onosendai:door-secrets', 'onosendai:door-secrets-only-said', 'onosendai:chests-opened', 'onosendai:doors-closed']) localStorage.removeItem(k)

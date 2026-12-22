@@ -30,14 +30,17 @@ import { prefersReducedMotion } from '../hooks/useReducedMotion'
 import { useProfile } from '../hooks/useProfile'
 import { sealBroken, useMessagesRead } from '../store/useMessagesRead'
 import { MessageText } from './CashuCard'
+import type { TakenFrom } from '../store/onSite'
 import { Seal } from './LetterSeal'
 import { useDecodeReveal } from './useDecodeReveal'
 import { CyberspaceLinkText } from './CyberspaceLinkText'
 
-export function LetterCard({ item, author, mine }: {
+export function LetterCard({ item, author, mine, from }: {
   item: { key: string; lineage?: string; text?: string; event?: { tags?: string[][] } }
   author: string
   mine: boolean
+  /** The letter where it stands: a Cashu token in it is had only there (CashuCard). */
+  from: TakenFrom | null
 }): JSX.Element {
   const id = readId(item)
   // Fixed as the card opens: read before or not, and whether motion is wanted.
@@ -69,7 +72,7 @@ export function LetterCard({ item, author, mine }: {
         <Seal colour={authorColour(author)} initial={sealInitial(profile?.name, safeNpub(author))} broken cracking={opening} size={44} />
       </div>
       <div className="letter__page" onPointerDown={skip} onKeyDown={onKey}>
-        <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <LetterWords text={t} seedKey={item.key} plan={plan} skipped={skipped} />} />
+        <MessageText text={item.text ?? ''} tags={item.event?.tags} from={from} words={(t) => <LetterWords text={t} seedKey={item.key} plan={plan} skipped={skipped} />} />
       </div>
     </div>
   )

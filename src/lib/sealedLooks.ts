@@ -26,7 +26,7 @@
 import { toPayload, fromPayload, type ShardModel } from 'sno-core/shards'
 import { BAG_SAFE_BYTES, signedBytes } from './bagSize'
 import { OBJECT_KIND, OBJECT_PREVIEW, REGION_KEY_DERIVATION, objectTemplateOf } from './hidden'
-import { LOOK_TAG, MAX_LOOK_BYTES, lookRefusal, sealedLookAddress } from './looks'
+import { LOOK_TAG, MAX_LOOK_BYTES, isUnreadLook, lookRefusal, sealedLookAddress } from './looks'
 import { ALGO, decryptForRegion } from './shardCrypto'
 import { resolveReference } from './references'
 import { verifyOnce } from './verifiedSigs'
@@ -210,6 +210,8 @@ export async function sealLookTags(tags: readonly string[][], io: SealLooksIo): 
       payload = opened.payload
       dropped.push(moved)
     }
+    // A kind this client does not read is passed on as it is: what it holds may be no model at all, so it is never sealed as one.
+    if (!moved && isUnreadLook(t)) { out.push([...t]); continue }
     const bytes = bytesOf(payload)
     if (!(sealsLook(bytes) || (io.sealAll && ownGeometry(payload))) || (io.sealLarge === false && !moved)) { out.push([LOOK_TAG, payload, ...t.slice(2)]); continue }
     const refusal = lookRefusal(bytes, limit)

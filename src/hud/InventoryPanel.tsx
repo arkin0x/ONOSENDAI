@@ -618,7 +618,7 @@ export function TakenRow({ item, fresh = false, focused = false }: { item: HeldI
       )}
       {open && item.type === 'message' && (
         <div className="held__details">
-          <MessageText text={item.text ?? ''} tags={item.event?.tags} words={(t) => <blockquote className="secret__message"><CyberspaceLinkText text={t} /></blockquote>} />
+          <MessageText text={item.text ?? ''} tags={item.event?.tags} from={null} words={(t) => <blockquote className="secret__message"><CyberspaceLinkText text={t} /></blockquote>} />
         </div>
       )}
       {item.type === 'chest' && item.chest && <div className="held__contents" ref={setContents} />}

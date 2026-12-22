@@ -30,6 +30,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser, type Page } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -107,13 +108,17 @@ beforeAll(async () => {
   markup.two = renderToString(createElement(NowPlayingChip))
   useSoundMutes.setState({ master: true })
   markup.muted = renderToString(createElement(NowPlayingChip))
+  // MUTE ALL still on, and nothing plays any more: the speaker alone.
+  useHiddenAudio.setState({ entries: {} })
+  markup.mutedNone = renderToString(createElement(NowPlayingChip))
+  useHiddenAudio.setState({ entries: two })
   useSoundMutes.setState({ master: false })
   useStatusPanel.setState({ open: 'audio' })
   markup.open = renderToString(createElement(NowPlayingChip))
   useHiddenAudio.setState({ entries: one })
   markup.openOne = renderToString(createElement(NowPlayingChip))
   useStatusPanel.setState({ open: null })
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 90_000)
 let browser: Browser | null = null
 afterAll(async () => { await browser?.close() })
@@ -134,14 +139,14 @@ type Measured = {
   looks: Record<'nearby' | 'people' | 'audio', Look>; icon: number; drop: Box | null; ellipsis: boolean
 }
 
-async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Record<'one' | 'two' | 'muted' | 'open' | 'openOne', Measured>> {
+async function measure(w: number, h: number, mode: 'MAIN' | 'VIEW'): Promise<Record<'one' | 'two' | 'muted' | 'mutedNone' | 'open' | 'openOne', Measured>> {
   const ctx = await browser!.newContext({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => (r.request().url().startsWith('data:') ? r.continue() : r.abort()))
   await tab.setContent('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
     + `<style>${CHAMFER}\n${CSS}\nbody{background:linear-gradient(160deg,#0a2a3a,#03070c)} *{transition:none !important; animation:none !important}</style></head><body><div class="app"></div></body></html>`)
-  const out = {} as Record<'one' | 'two' | 'muted' | 'open' | 'openOne', Measured>
-  for (const k of ['one', 'two', 'muted', 'open', 'openOne'] as const) {
+  const out = {} as Record<'one' | 'two' | 'muted' | 'mutedNone' | 'open' | 'openOne', Measured>
+  for (const k of ['one', 'two', 'muted', 'mutedNone', 'open', 'openOne'] as const) {
     await setStack(tab, stack(markup[k]!, mode === 'VIEW'))
     out[k] = await tab.evaluate(() => {
       const box = (e: Element | null): { l: number; t: number; r: number; b: number } => {
@@ -207,8 +212,8 @@ describe.skipIf(!HAVE_CHROMIUM)('NOW PLAYING in the status row, in a real browse
         }
         // VIEW's small compass leaves room for CHAIN and all three count chips on one line, tight where it must be.
         if (mode === 'VIEW') expect(c.audio.t, `${name}: VIEW's small compass leaves room for the whole row`).toBeCloseTo(c.chain.t, 1)
-        // Steady: two playing, MUTE ALL on, or open, the chip keeps its box and nothing in the row moves.
-        for (const k of ['two', 'muted', 'open', 'openOne'] as const) {
+        // Steady: two playing, MUTE ALL on (with audio, or once it has stopped), or open, the chip keeps its box and nothing in the row moves.
+        for (const k of ['two', 'muted', 'mutedNone', 'open', 'openOne'] as const) {
           expect(m[k].audio, `${k}: the audio chip's box`).toEqual(c.audio)
           expect(m[k].row, `${k}: the row's box`).toEqual(c.row)
         }

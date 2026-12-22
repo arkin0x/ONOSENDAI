@@ -57,6 +57,8 @@ import { useCyberspace, ownStand } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
 import { aimTest, raycast, type RayHit } from '../lib/terrain/raycast'
 import { mainCell, terrainCursor } from '../lib/terrain/terrainCursor'
+import { toolsRest } from '../store/followView'
+import { eyePoint } from './followCam'
 import { CURSOR_REACH, TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import { borderSlab, FLOATS_PER_VERTEX, type Borders } from '../lib/terrain/mesh'
 import { lightChunkAsync, meshChunkAsync } from '../lib/terrain/blocksClient'
@@ -73,6 +75,7 @@ import { committedAnchor, committedScale } from '../lib/renderFrame'
 import { TapOccluder } from './TapOccluder'
 import { tapClaimNearer } from './TapTarget'
 import { spriteTakesPress } from './sprites/spriteTap'
+import { spritePressTook } from './sprites/spritePress'
 import { SmashFx } from './SmashFx'
 import { QuarryFx } from './QuarryFx'
 import { SwarmFx } from './SwarmFx'
@@ -482,7 +485,8 @@ function Chunks({ axes }: { axes: ViewAxes }): JSX.Element {
     ask.version = s.version
     ask.glow = st.active ? heldLightSource(st.inventory) : null
     ask.shading = shading
-    ask.eye = eyeCell(state.camera.position, heldField.current, heldEye.current)
+    // Round your eye, not round the camera behind you (scene/followCam.ts).
+    ask.eye = eyeCell(eyePoint(state.camera), heldField.current, heldEye.current)
     held.frame(ask)
     const holdOver = holdUntil.current !== null && performance.now() >= holdUntil.current
     if (s.version === seen.current && inFlight.current.size === 0 && lightFlight.current.size === 0 && !holdOver) return
@@ -862,7 +866,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const cs = useCyberspace.getState()
     // Looking back along your chain from MAIN (store/mainHistory.ts), the eye is out of your head: no outline, no ghost,
     // and a press that reached here is dropped, never made from the past position or later at your head.
-    const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
+    // VIEW behind you (store/followView.ts) the same: the tools are first person's, so nothing is outlined or aimed at, until the camera is back in your eye.
+    const lookingBackNow = (st.active && !cs.walking && lookingBack(cs)) || toolsRest()
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
     if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
@@ -909,6 +914,8 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
       // A sprite's light in front of the block has a real tap on it, and the block stays (sprites/spriteTap.ts). Only a
       // tap made at a place on the screen: Q, E, the captured mouse's press and the outline above never ask the sprites.
       if (hit && act.kind === 'mine' && spriteTakesPress(act.at, ray, state.internal.interaction as Object3D[], renderDistance(hit.distance))) hit = null
+      // A free mouse's click that mines as it is let go was judged as it landed (sprites/spritePress.ts).
+      if (act.at !== null && act.kind === 'mine' && spritePressTook()) hit = null
       // A prize toy in front takes the tap: its card opens (scene/PrizeToys.tsx), and the block behind stays.
       if (act.at === null) aim(null)
       // As far as the block hit, or the ghost: the nearest thing takes the press.
@@ -1018,9 +1025,9 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
   )
 }
 
-/** A tap on the blocks means something while TERRAIN is on (it mines), or while a press is TERRAIN's alone. */
+/** A tap on the blocks means something while TERRAIN is on (it mines; not from behind you in VIEW, where a tap on you is yours), or while a press is TERRAIN's alone. */
 function terrainClaims(): boolean {
-  return swallowed() || useTerrain.getState().active
+  return swallowed() || (useTerrain.getState().active && !toolsRest())
 }
 
 /** A press TERRAIN took for its own, or one that freed or took the captured mouse in WALK (hooks/useMouseLock.ts): nothing in the scene hears it. */

@@ -8,7 +8,7 @@
  *   have mined, Glowcore to Genesis shard.
  * - SPRITES: the sprites you WATCH and those you have seen (terrain/BagCodexSprites.tsx; owner, 2026-12-19).
  * - STATS: the menu's MINING stats, moved here whole (hud/MiningPanel.tsx MiningStats): the same numbers, the same
- *   store and sync (store/miningStats.ts), SAVED CHUNKS over them. Named STATS so it is not a second MINING beside
+ *   store and sync (store/miningStats.ts). Named STATS so it is not a second MINING beside
  *   the bag's MINING tab (owner, 2026-12-16). The section shown is kept in memory only, so no saved state names it.
  * - LANDMARKS: the famous blocks (genesis, the halvings, the Cyber City) and every Bitcoin landfall you arrived at.
  *
@@ -34,7 +34,8 @@ import {
 } from '../lib/codex'
 import { totalsOf } from '../lib/miningRecord'
 import { useCyberspace } from '../store/useCyberspace'
-import { useCodexFinds, readCodexFinds, stopCodexFinds } from '../store/codexFinds'
+import { useCodexFinds, readCodexFinds, showPastFinds, stopCodexFinds } from '../store/codexFinds'
+import { readPastRides, stopPastRides } from '../store/codexPast'
 import { loadPins, togglePin, useCodexPins } from '../store/codexPins'
 import { startCodexPins } from '../store/codexPinsLive'
 import { miningRecordFor, nudgeMining, useMiningStats } from '../store/miningStats'
@@ -74,6 +75,13 @@ export function BagCodex(): JSX.Element {
     if (me) void readCodexFinds(me, useCyberspace.getState().actions())
     return () => stopCodexFinds()
   }, [me, events])
+  // The blocks your earlier chains arrived at, before this one's spawn: from the relay, once (store/codexPast.ts).
+  const spawnId = events[0]?.id
+  const spawnAt = events[0]?.created_at
+  useEffect(() => {
+    if (me && spawnId && spawnAt !== undefined) void readPastRides(me, { id: spawnId, createdAt: spawnAt }, () => showPastFinds(me))
+    return () => stopPastRides()
+  }, [me, spawnId, spawnAt])
   // Your pins, as your profile says (a read, never a signature): again on going LIVE, so PIN comes on there.
   useEffect(() => { startCodexPins(); void loadPins() }, [me, live])
   // The rare blocks' dates are the MINING record's: the other devices' read in (never a write), as STATS does. Only

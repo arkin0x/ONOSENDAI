@@ -132,7 +132,11 @@ describe('a commit', () => {
     expect(ids((await read())!.events)).toEqual(ids(kept))
     const dropped = await withEventDb((db) => getRows(db, [chain[3].id]))
     expect(dropped).toHaveLength(1)
-    expect(dropped[0].chainOf).toBeUndefined()
+    // Past the record's length it is never read (placesBelow); the commit that grows into its place takes it.
+    const grown = [...kept, action(6, 'other way')]
+    expect(await commitIt(commit({ events: grown, keep: 3, expectHead: kept[2].id }))).toMatchObject({ status: 'ok', changed: true })
+    expect(ids((await read())!.events)).toEqual(ids(grown))
+    expect((await withEventDb((db) => getRows(db, [chain[3].id])))[0].chainOf).toBeUndefined()
   })
 
   it('a fold that only shortens the chain is a change too', async () => {
@@ -408,5 +412,78 @@ describe('a branch set aside', () => {
     const parted = await withEventDb((db) => partedBranches(db, pk))
     expect(parted).toHaveLength(2)
     expect(ids(parted[0].events)).toEqual(ids(branch))
+  })
+})
+
+describe('a respawn from another device over a long chain in rows (2026-12-19)', () => {
+  /** A long chain in rows, committed as a long chain arrives: in parts. */
+  async function longChain(n: number, tag: string): Promise<NostrEvent[]> {
+    const chain = Array.from({ length: n }, (_, i) => action(i, tag))
+    let keep = 0
+    for (let i = 0; i < n; i += 200) {
+      const part = chain.slice(0, Math.min(n, i + 200))
+      expect((await commitIt(commit({ events: part, keep, expectHead: keep ? chain[keep - 1].id : null }))).status).toBe('ok')
+      keep = part.length
+    }
+    return chain
+  }
+  /** How many rows a commit writes. */
+  async function writesOf(run: () => Promise<unknown>): Promise<number> {
+    const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
+    const real = proto.put
+    let n = 0
+    proto.put = function (this: IDBObjectStore, ...x: unknown[]) { if (this.name === 'events') n++; return real.apply(this, x) }
+    try { await run() } finally { proto.put = real }
+    return n
+  }
+
+  it('writes the new chain\'s rows and the places it covers, never every row of the old chain', { timeout: 120_000 }, async () => {
+    const old = await longChain(1_200, 'old')
+    const fresh = Array.from({ length: 30 }, (_, i) => action(50_000 + i, 'new'))
+    const writes = await writesOf(async () => expect((await commitIt(commit({ events: fresh, keep: 0, expectHead: old[old.length - 1].id }))).status).toBe('ok'))
+    // 30 new rows, the 30 old rows whose places they take, and the first place dropped (placesCleared): not 1,200
+    // rewritten in one strict transaction.
+    expect(writes).toBeLessThanOrEqual(61)
+    expect(ids((await read())!.events)).toEqual(ids(fresh))
+    expect(await withEventDb((db) => chainHead(db, pk))).toMatchObject({ headId: fresh[29].id, length: 30 })
+  })
+
+  it('the new chain grows over the old one\'s places, and reads back as itself at every length', { timeout: 120_000 }, async () => {
+    const old = await longChain(400, 'old')
+    let chain = Array.from({ length: 30 }, (_, i) => action(50_000 + i, 'new'))
+    expect((await commitIt(commit({ events: chain, keep: 0, expectHead: old[old.length - 1].id }))).status).toBe('ok')
+    for (const more of [1, 9, 200, 300]) {
+      const next = [...chain, ...Array.from({ length: more }, (_, i) => action(60_000 + chain.length + i, 'new'))]
+      expect((await commitIt(commit({ events: next, keep: chain.length, expectHead: chain[chain.length - 1].id }))).status).toBe('ok')
+      chain = next
+      expect(ids((await read())!.events)).toEqual(ids(chain))
+    }
+    // Past the old chain's length now: its rows are all out of their places, and still kept.
+    expect(chain.length).toBeGreaterThan(old.length)
+    const rows = await withEventDb((db) => getRows(db, ids(old)))
+    expect(rows).toHaveLength(old.length)
+    expect(rows.every((r) => r.chainOf === undefined)).toBe(true)
+  })
+
+  it('a cut takes the place of the action it is cut at, always, and of all it drops when they are few', { timeout: 120_000 }, async () => {
+    const chain = await longChain(1_200, 'old')
+    // Cut at 1,100: a hundred places dropped, all taken out.
+    expect((await commitIt(commit({ events: chain.slice(0, 1_100), keep: 1_100, expectHead: chain[1_199].id }))).status).toBe('ok')
+    let rows = await withEventDb((db) => getRows(db, ids(chain.slice(1_100))))
+    expect(rows.every((r) => r.chainOf === undefined)).toBe(true)
+    // Cut at 50: over a thousand dropped. The action it is cut at loses its place; the rest stay behind the length.
+    const writes = await writesOf(async () => expect((await commitIt(commit({ events: chain.slice(0, 50), keep: 50, expectHead: chain[1_099].id }))).status).toBe('ok'))
+    expect(writes).toBeLessThanOrEqual(1)
+    rows = await withEventDb((db) => getRows(db, [chain[50].id]))
+    expect(rows[0].chainOf).toBeUndefined()
+    expect(ids((await read())!.events)).toEqual(ids(chain.slice(0, 50)))
+  })
+
+  it('the old chain taken back after a respawn (the other device\'s respawn lost) reads back whole', { timeout: 120_000 }, async () => {
+    const old = await longChain(300, 'old')
+    const fresh = Array.from({ length: 20 }, (_, i) => action(50_000 + i, 'new'))
+    expect((await commitIt(commit({ events: fresh, keep: 0, expectHead: old[old.length - 1].id }))).status).toBe('ok')
+    expect((await commitIt(commit({ events: old, keep: 0, expectHead: fresh[fresh.length - 1].id }))).status).toBe('ok')
+    expect(ids((await read())!.events)).toEqual(ids(old))
   })
 })

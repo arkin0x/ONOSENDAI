@@ -11,10 +11,10 @@
  *
  * The view is the window the nebula follows (useViewWindow NEBULA_FOLLOW_MS):
  * the cell at its middle is the engine's `at`, and 19 cells its width; sprites
- * are looked for up to SPRITES_RANGE_CELLS from it, and fade in and out, by
- * distance and by time, never at once. Past the zoom where even a legend is
- * under a quarter of the view (2^13) there is nothing to draw and nothing is
- * asked.
+ * are looked for round it, residents to 3 chunks and travellers to 6, and fade
+ * in and out, by distance and by time, never at once. A sprite is met, not
+ * mapped: those distances are the same at every zoom, and once they are under
+ * three of the view's cells there is nothing to draw and nothing is asked.
  *
  * Off (the switch, an Earth or hyperspace view, Cyberspace TV) this is not
  * mounted: no frame callback, no buffer, nothing asked of the engine.
@@ -28,6 +28,9 @@
  * itself. It is judged on screen against the lights the last frame drew
  * (sprites/spritePick.ts), only when a pointer event casts a ray, never per
  * frame. The tap puts the sprite on the OPEN line (hud/spriteOffer.ts).
+ * A mouse's click does the same by its own road (sprites/spritePress.ts,
+ * owner, 2026-12-21), captured or free: a captured one is the middle of the
+ * screen's, and in MAIN it is a sprite's only where it would mine nothing.
  *
  * Not here yet: its codex card, bookmarks, sightings and firsts.
  */
@@ -38,22 +41,34 @@ import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, Sh
 import type { Plane } from 'cyberspace-core'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { reducedMotionNow } from '../lib/reducedMotion'
+import { noteMoving } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
-import { CLASS_MAX, classReach, familyOf, spritesNear, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
+import { CLASS_MAX, classReach, familyOf, spritesNear, T_CLASS_MAX, T_CLASS_MIN, travellerReach, viewWidth, type SpriteFrame, type SpriteView } from '../lib/sprites'
 import { useCyberspace } from '../store/useCyberspace'
+import { toolsRest } from '../store/followView'
 import { useComposerBufferType } from './composerBudget'
 import { QUAD } from './nebulaDraw'
 import { SpriteField, type FieldOut, type FieldSprite, type FieldView } from './sprites/spriteField'
 import { spriteTapTarget, type SpriteTapEvent } from './sprites/spriteTap'
+import { SpriteNotice } from './sprites/spriteNotice'
+import { noteDrawn } from './spriteNotices'
 import { behindEarth } from './StopField'
-import { mouseLocked } from '../hooks/useMouseLock'
-import { useTerrain } from '../store/useTerrain'
+import { installSpritePress } from './sprites/spritePress'
+import { PICK_SPEED_MAX, type SpriteLights } from './sprites/spritePick'
+import { blockOcclusion } from './TerrainLayer'
+import { crossToy } from './toySpots'
+import { lockSwallowedPress, lockWanted, mouseLocked } from '../hooks/useMouseLock'
+import { virtualCursorOn } from '../hooks/virtualCursor'
+import { terrainCursor } from '../lib/terrain/terrainCursor'
+import { mainPlacing } from '../store/mainPlace'
+import { cellInReach, terrainSession, useTerrain } from '../store/useTerrain'
+import { terrainInput } from '../terrain/terrainInput'
 import { disposeSpriteRig, drawSpriteBuffer, newSpriteRig, SPRITE_LAYER, SPRITE_ORDER, SPRITE_PRIORITY, spriteGeometry, spritesDirect, type SpriteRig } from './sprites/spriteLights'
 
-/** The closest zoom at which nothing is drawn: a view of 19 cells of 2^13 is wider than four times a legend's range (§10). */
-export const SPRITES_MAX_SCALE = CLASS_MAX - 3
+/** The furthest zoom out at which any sprite is drawn: a traveller's 192 gibsons are three cells of 2^6 (lib/sprites travellerReach). Residents stop at 2^5. */
+export const SPRITES_MAX_SCALE = 6
 
 /**
  * How far off sprites are seen, in render cells from the middle of the view: three chunks at the closest zoom
@@ -64,10 +79,9 @@ export const SPRITES_MAX_SCALE = CLASS_MAX - 3
  */
 export const SPRITES_RANGE_CELLS = 96
 /**
- * Every sprite within this many gibsons of the middle of the view is looked for, whatever its class and whatever the
+ * Every resident within this many gibsons of the middle of the view is looked for, whatever its class and whatever the
  * zoom, while that is at least three of the view's cells (zooms 2^0 to 2^5): three chunks. With sprites as rare as
- * they are (arkinox, 2026-12-19: about one to 7.5 chunks of ordinary ground), the one a few chunks off is the one
- * there is to see, and §10's rule alone (a class under a quarter of the view is not drawn) hid every homebody from
+ * they are, the one a few chunks off is the one there is to see, and §10's rule alone (a class under a quarter of the view is not drawn) hid every homebody from
  * zoom 2^1 out. Far and small it is one faint glow (spriteField SMALL_BODY).
  */
 export const SPRITES_NEAR_GIBSONS = 96
@@ -92,7 +106,19 @@ export function spriteView(anchor: Position, scaleExp: number, axes: ViewAxes, r
   if (at.x < 0n) at.x = 0n
   if (at.y < 0n) at.y = 0n
   if (at.z < 0n) at.z = 0n
-  return { at, plane, width: viewWidth(scaleExp), range: SPRITES_RANGE_CELLS * 2 ** scaleExp, near: SPRITES_NEAR_GIBSONS }
+  return { at, plane, width: viewWidth(scaleExp), range: SPRITES_RANGE_CELLS * 2 ** scaleExp, near: SPRITES_NEAR_GIBSONS, travellers: travellersFrom(scaleExp) }
+}
+
+/** How far travellers are looked for from the low corner of the view's middle cell: their reach from its middle, and the cell. 0 past the zoom that draws them. */
+function travellersFrom(scaleExp: number): number {
+  const reach = travellerReach(viewWidth(scaleExp))
+  return reach > 0 ? reach + 2 ** scaleExp : 0
+}
+
+/** How far class n is looked for in a view, gibsons from the middle of its middle cell, and so what it fades out toward: a resident's classReach, a traveller's one distance. */
+export function reachOf(n: number, view: SpriteView): number {
+  if (n >= T_CLASS_MIN) return travellerReach(view.width)
+  return n <= CLASS_MAX ? classReach(n, view.width, view.range, view.near) : 0
 }
 
 /** What the browser checks read and set, in development only. */
@@ -128,6 +154,33 @@ const noRaycast = (): void => {}
 /** The engine's list the offer was last checked against, when it drew none. */
 const NONE: unknown = []
 const tapMain = (): boolean => useTerrain.getState().active
+const offerTapped = (s: FieldSprite): void => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue })
+
+/** Whether the mouse was captured as the press now on the scene landed: GO lets it go at the press (hooks/useMouseLock.ts). */
+const pressCaptured = (): boolean => mouseLocked() || lockSwallowedPress()
+
+/**
+ * Whether a mouse's press now is something else's before any sprite's (sprites/spritePress.ts): a card's, worked by the
+ * drawn cursor; a placement's, its cards up over MAIN; and with the mouse captured in MAIN, the block at the cross it
+ * mines, a prize toy there, or LAUNCH (TerrainView.tsx terrainPointer, which has had the press by now, swallows it).
+ * Behind you in VIEW, and until the camera is back in your eye, a captured mouse has no cross to point with
+ * (store/followView.ts toolsRest): its press is no sprite's.
+ */
+export function spritePressBusy(captured: boolean): boolean {
+  if (virtualCursorOn() || mainPlacing()) return true
+  if (captured && toolsRest()) return true
+  if (!captured || !tapMain()) return false
+  const s = terrainSession, hit = terrainCursor.hit
+  return terrainInput.swallowTap || (!!s && !!hit && cellInReach(s, hit.cell)) || crossToy() !== null
+}
+
+/** Whether a mouse's free press now mines when it is let go: MAIN, where no mode's claim takes the mouse back at the press instead. */
+const pressMines = (captured: boolean): boolean => !captured && tapMain() && !lockWanted()
+
+/** A sprite has the captured press in MAIN: it has nothing to mine, so TERRAIN does not say the block behind is out of reach. */
+function spritePressed(captured: boolean): void {
+  if (captured && tapMain() && terrainInput.action?.kind === 'mine' && terrainInput.action.at === null) terrainInput.action = null
+}
 
 export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const win = useViewWindow(NEBULA_FOLLOW_MS)
@@ -138,6 +191,10 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const lightsRef = useRef<Mesh>(null)
   const compositeRef = useRef<Mesh>(null)
   const floorRef = useRef<Mesh>(null)
+
+  // Where a sprite is comes from the world clock, so the device's is measured against it while any may be drawn, as for
+  // an animated shard (animMotion.ts): 30 seconds out is hundreds of gibsons on a fast one.
+  useEffect(() => { noteMoving(1); return () => noteMoving(-1) }, [])
 
   const right = Number.isFinite(win.right) ? Math.round(win.right) : 0
   const up = Number.isFinite(win.up) ? Math.round(win.up) : 0
@@ -151,6 +208,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   useEffect(() => () => disposeSpriteRig(rig), [rig])
   useEffect(() => () => geometry.dispose(), [geometry])
   const field = useMemo(() => new SpriteField(), [])
+  const notice = useMemo(() => new SpriteNotice(), [])
   const buffers = useMemo<FieldOut>(() => ({
     head: (geometry.getAttribute('aHead') as InstancedBufferAttribute).array as Float32Array,
     tail: (geometry.getAttribute('aTail') as InstancedBufferAttribute).array as Float32Array,
@@ -159,10 +217,10 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   }), [geometry])
   // The frame's view, rewritten in place.
   const fv = useMemo<{ cell: number; axis: [number, number, number]; dir: [number, number, number]; matrix: ArrayLike<number>; eye: [number, number, number]; pxPerUnit: number; reach: Float64Array }>(
-    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(CLASS_MAX + 1) }), [])
+    () => ({ cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], matrix: [], eye: [0, 0, 0], pxPerUnit: 1, reach: new Float64Array(T_CLASS_MAX + 1) }), [])
   // How far each class is looked for at this zoom: what its sprites fade out toward.
   useLayoutEffect(() => {
-    for (let n = 0; n <= CLASS_MAX; n++) fv.reach[n] = view ? classReach(n, view.width, view.range, view.near) : 0
+    for (let n = 0; n <= T_CLASS_MAX; n++) fv.reach[n] = view ? reachOf(n, view) : 0
   }, [fv, view])
   const last = useRef<number | null>(null)
   // The engine's list the offer was last checked against (hud/spriteOffer.ts spritesListed).
@@ -181,11 +239,44 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
     spriteOf: (k) => field.spriteOf(k),
     view: get,
     main: tapMain,
-    locked: mouseLocked,
     hidden: behindEarth,
   }), [get, geometry, field, buffers])
+  // A mouse's click (sprites/spritePress.ts).
+  const axesNow = useRef(axes)
+  axesNow.current = axes
+  useEffect(() => {
+    const lights: SpriteLights = {
+      head: buffers.head, look: buffers.look, tail: buffers.tail, n: 0, m: [],
+      spriteOf: (k) => field.spriteOf(k),
+      // From the world's axes, in gibsons, to the field's own cells.
+      velocityOf: (k, out) => {
+        field.velocityOf(k, out)
+        const x = out[0], y = out[1], z = out[2]
+        const share = Math.min(1, PICK_SPEED_MAX / Math.max(Math.hypot(x, y, z), 1e-6)) / fv.cell
+        for (let i = 0; i < 3; i++) out[i] = (fv.axis[i] === 0 ? x : fv.axis[i] === 1 ? y : z) * fv.dir[i] * share
+      },
+    }
+    return installSpritePress(window, {
+      view: get,
+      lights: () => {
+        const mesh = lightsRef.current
+        if (!mesh) return null
+        lights.n = geometry.instanceCount
+        lights.m = mesh.matrixWorld.elements
+        return lights
+      },
+      captured: pressCaptured,
+      busy: spritePressBusy,
+      mines: pressMines,
+      brief: tapMain,
+      blocks: (ray) => blockOcclusion(terrainSession, axesNow.current, ray),
+      hidden: behindEarth,
+      pressed: spritePressed,
+      taken: (s) => { offerTapped(s); markSceneTapHandled() },
+    })
+  }, [get, geometry, field, buffers, fv])
   const tap = useMemo(() => {
-    const click = target.click((s: FieldSprite) => offerSprite({ id: s.id, family: familyOf(s.hardness), side: s.side, hardness: s.hardness, hue: s.hue }), markSceneTapHandled)
+    const click = target.click(offerTapped, markSceneTapHandled)
     return (e: ThreeEvent<MouseEvent>): void => click(e as unknown as SpriteTapEvent)
   }, [target])
 
@@ -225,6 +316,7 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
       OPTIONS.reduced = reducedMotionNow()
       OPTIONS.tails = dev ? dev.tails : true
       n = field.fill(frame, fv as FieldView, t, dt, OPTIONS, buffers)
+      noteDrawn(notice, t, n, field, buffers, mesh, axes, state)
     }
     if (n > 0 || geometry.instanceCount > 0) {
       const g = geometry.attributes as Record<string, InstancedBufferAttribute>

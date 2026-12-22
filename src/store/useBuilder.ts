@@ -532,7 +532,10 @@ useCyberspace.subscribe((s, prev) => {
     const same = s.spectate?.pubkey === prev.spectate?.pubkey
       && (s.spectate === null || s.spectate.actions === prev.spectate?.actions
         || s.spectate.actions[b.scrub]?.id === prev.spectate?.actions[b.scrub]?.id)
-    if (!same) useBuilder.setState({ scrub: null })
+    // A chain still being read grows at its old end (SpectateState `stretch`): the same action, at the index it has now.
+    const mark = !same && s.spectate && s.spectate.pubkey === prev.spectate?.pubkey && prev.spectate.stretch ? prev.spectate.actions[b.scrub]?.id : undefined
+    const at = mark === undefined ? -1 : s.spectate!.actions.findIndex((a) => a.id === mark)
+    if (!same) useBuilder.setState({ scrub: at >= 0 ? at : null })
   }
   if (!b.leftAvatar && !onAvatar(s)) useBuilder.setState({ leftAvatar: true })
 })

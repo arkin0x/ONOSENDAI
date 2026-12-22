@@ -150,6 +150,12 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:craft-marks:',
   // The sprites you WATCH and those you have seen, per player (store/spriteWatch.ts): each mark's time, block and place, each first sighting's time.
   'onosendai:sprites:',
+  // The same record since travellers (DECK-0011, 2026-12-21): the one above is merged in and left as it is.
+  'onosendai:sprites2:',
+  // The BAG's SHARDS tab as each player left it (terrain/shardsKept.ts): MINE or FEED, the search, the folder.
+  'onosendai:bag-shards:',
+  // What your earlier chains proved for the CODEX, per player (store/codexPast.ts): each find's first time, each block arrived at.
+  'onosendai:codex-past:',
 ]
 
 /**
@@ -280,6 +286,11 @@ export function kvUpdate(key: string, fn: (stored: string | null) => string | nu
       tx.oncomplete = () => resolve(out)
       tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+    }).catch((err: unknown) => {
+      // Maybe a connection closed under it (as kvFlush): the next try opens a fresh one.
+      try { d.close() } catch { /* already closed */ }
+      if (db === d) db = null
+      throw err
     })
     if (next === null) mirror.delete(key)
     else mirror.set(key, next)

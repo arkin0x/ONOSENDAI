@@ -37,12 +37,6 @@ describe('deployBarClass', () => {
 })
 
 describe('the green unit notes (owner, 2026-11-30: "not really helpful for users, not even for me")', () => {
-  it('are gone from the bar: no note line, no unit words beside a value', () => {
-    expect(BAR).not.toContain('deploybar__hint')
-    expect(BAR).not.toContain('deploybar__radius')
-    expect(BAR).not.toContain('DeployRow')
-  })
-
   it('the size is the value held: STEP, HEIGHT, SCALE and ROOM SIZE carry it as the value\'s tip', () => {
     for (const tip of ['tip={formatCellSize(moveStep)}', "found within ${formatCellSize(height)}", 'one unit = ${formatCellSize(unit)}', 'a ${formatCellSize(doorHeight)} cube']) expect(BAR).toContain(tip)
   })

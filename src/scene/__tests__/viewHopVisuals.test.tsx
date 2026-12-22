@@ -33,7 +33,7 @@ import { createElement } from 'react'
 import { Line } from 'three'
 import { r3fRoot, type R3fRoot } from '../../test/r3fRoot'
 import { Avatar } from '../Avatar'
-import { Cursor } from '../Cursor'
+import { Cursor, legToCube } from '../Cursor'
 import { Travel } from '../Travel'
 import { avatarDrawnInView } from '../avatarInView'
 import { useTargets } from '../../hooks/useTargets'
@@ -148,6 +148,57 @@ describe('the hop legs in VIEW', () => {
     useHopHold.setState({ phase: 'holding' })
     await rerender()
     expect(legs().length).toBeGreaterThan(0)
+  })
+})
+
+describe('the landing ghost (owner, 2026-12-22, of the ball in the cursor: "just bin it altogether in the cursor in View mode")', () => {
+  const ghost = () => r.state().scene.getObjectByName('landing-ghost')
+  const at = (dx: bigint): Position => ({ ...HEAD, x: HEAD.x + dx })
+
+  /** The x the leg on show ends at. */
+  const legEnd = () => { const p = legs().find((l) => l.visible)!.geometry.getAttribute('position'); return p.getX(p.count - 1) }
+
+  it('is not in VIEW\'s cursor, and the line ends at its cube\'s edge', async () => {
+    ownView(AIM)
+    await rerender()
+    expect(ghost()).toBeUndefined()
+    expect(r.state().scene.getObjectByName('cursor-cell')).toBeDefined()
+    expect(legEnd()).toBeCloseTo(2.5, 5)
+  })
+
+  it('the line comes into the cube through the face it meets first, from any side', () => {
+    expect(legToCube([0, 0, 0], [4, 2, 0], [4, 2, 0])).toEqual([3.5, 1.75, 0])
+    expect(legToCube([0, 0, 0], [0, -4, 0], [0, -4, 0])).toEqual([0, -3.5, 0])
+    // From inside the cube, or ending short of it: as it is.
+    expect(legToCube([0.2, 0, 0], [0, 0.3, 0], [0, 0, 0])).toEqual([0, 0.3, 0])
+    expect(legToCube([0, 0, 0], [7, 0, 0], [12, 0, 0])).toEqual([7, 0, 0])
+  })
+
+  it('stands where the hop lands when that is short of the cursor', async () => {
+    // HEAD is 8 into its 16: the wall is between +7 and +8, and a hop of height 4 lands at +7.
+    useCalibration.setState({ hopHeight: 4 })
+    ownView(at(13n))
+    await rerender()
+    expect(ghost()!.position.x).toBeCloseTo(7, 5)
+    expect(legEnd()).toBeCloseTo(7, 5)
+  })
+
+  it('is gone when the hop lands elsewhere inside the cursor\'s cube', async () => {
+    // Over the wall from +7 the sidestep lands at +8, the cursor at +12: one cell at this zoom.
+    useCalibration.setState({ hopHeight: 4 })
+    useCyberspace.setState({ position: at(7n), scaleExp: 3 })
+    commitScale(3)
+    ownView(at(12n))
+    await rerender()
+    expect(legs().some((l) => l.visible)).toBe(true)
+    expect(ghost()).toBeUndefined()
+  })
+
+  it('at your head, outside VIEW, stands in the cursor as before', async () => {
+    useCyberspace.setState({ cursor: AIM })
+    await rerender()
+    expect(ghost()!.position.x).toBeCloseTo(3, 5)
+    expect(legEnd()).toBeCloseTo(3, 5)
   })
 })
 

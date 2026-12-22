@@ -339,10 +339,26 @@ it('both tabs strike one build', async () => {
   await new Promise((r) => setTimeout(r, 400))
   expect(await kept()).toBe(1)
   await Promise.all(struck)
+  // One is told.
+  expect([one, other].filter((t) => t.T().message === t.smash.OTHER_TAB_LINE)).toHaveLength(1)
   await new Promise((r) => setTimeout(r, 200))
   expect(await kept()).toBe(1)
   const t = await reload(disk)
   expect(cells.map((c) => t.at(c))).toEqual(cells.map(() => 0))
+}, 120_000)
+
+it('both tabs strike one build that makes nothing', async () => {
+  const disk = newDisk(), one = await tab(disk)
+  await emptied(one)
+  one.T().carry(64, 2)
+  for (const c of [A, B]) expect(one.place(c, 64)).toBe(true)
+  await one.settle()
+  const other = await tab(disk)
+  const go = await slowStorage(disk)
+  const struck = [one.smash.strike(A, false), other.smash.strike(A, false)]
+  await go()
+  await Promise.all(struck)
+  expect([one, other].filter((t) => t.T().message === t.smash.OTHER_TAB_LINE)).toHaveLength(1)
 }, 120_000)
 
 describe('one tab, whatever its storage does', () => {

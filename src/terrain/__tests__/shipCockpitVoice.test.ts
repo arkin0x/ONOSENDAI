@@ -33,3 +33,14 @@ describe('the plain cockpit going away', () => {
     expect(src.match(/\.dispose\(\)/g)?.length).toBe(1)
   })
 })
+
+describe('the aiming mark in a ship', () => {
+  it('is hidden while seated, as it is in VIEW: nothing to aim, and the middle of the view stays clear (owner, 2026-12-22)', () => {
+    const view = fs.readFileSync(path.resolve(__dirname, '../TerrainView.tsx'), 'utf8')
+    expect(view).toContain("const flying = useShip((s) => s.seated !== null)")
+    expect(view).toContain("<span className={`terrain-crosshair${covered || resting || flying ? ' is-covered' : ''}`} aria-hidden />")
+    // One rule hides it, on every size of screen and whatever the mouse is doing.
+    const css = fs.readFileSync(path.resolve(__dirname, '../../styles.css'), 'utf8')
+    expect(css).toContain('.terrain-crosshair.is-covered,\n.terrain-crosshair.is-covered + .terrain-crosshair-ring { visibility: hidden; }')
+  })
+})

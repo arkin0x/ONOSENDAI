@@ -76,7 +76,7 @@ async function open(browser, old = process.env.CHUNKS === 'old') {
       if (typeof d.value !== 'function') continue
       const was = d.value, size = { bufferData: 1, bufferSubData: 2, texImage3D: 9, texSubImage3D: 10 }[name]
       P[name] = function (...a) {
-        if (size !== undefined) { const v = a[size]; n.sent += typeof v === 'number' ? 0 : ((name === 'bufferSubData' && a[4]) ? a[4] * v.BYTES_PER_ELEMENT : (v?.byteLength ?? 0)) }
+        if (size !== undefined) { const v = a[size]; n.sent += typeof v === 'number' ? 0 : ((name === 'bufferSubData' && a[4]) ? a[4] * v.BYTES_PER_ELEMENT : (v?.byteLength ?? 0)); const big = typeof v === 'number' ? 0 : (v?.byteLength ?? 0); if (big > 1.5e6 && !(name === 'bufferSubData' && a[4] * v.BYTES_PER_ELEMENT < 1.5e6)) (n.big ??= []).push(`${name} ${(big / 1e6).toFixed(1)} MB of ${v.constructor.name} in frame ${n.frameMs.length}`) }
         if (this.canvas?.dataset?.scene !== undefined || this.canvas?.closest?.('[data-scene]')) n.gl = this
         if (inside) return was.apply(this, a)
         inside = 1; const t = real()
@@ -160,8 +160,11 @@ function longest(profile, most = 8) {
     const self = `self:${name(node.get(id))}`; cur.by.set(self, (cur.by.get(self) ?? 0) + d)
   })
   if (cur) runs.push(cur)
+  const all = new Map()
+  for (const r of runs) for (const [k, v] of r.by) all.set(k, (all.get(k) ?? 0) + v)
+  const total = `   over the flight, ms: ${[...all].sort((x, y) => y[1] - x[1]).slice(0, 60).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)}`).join(', ')}`
   runs.sort((a, b) => b.us - a.us)
-  return `${runs.length} stretches, ${spread(runs.map((r) => r.us / 1000))}\n${runs.slice(0, most).map((r) => `   ${(r.us / 1000).toFixed(0)} ms: ${[...r.by].sort((x, y) => y[1] - x[1]).slice(0, 14).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)}`).join(', ')}`).join('\n')}`
+  return `${runs.length} stretches, ${spread(runs.map((r) => r.us / 1000))}\n${runs.slice(0, most).map((r) => `   ${(r.us / 1000).toFixed(0)} ms: ${[...r.by].sort((x, y) => y[1] - x[1]).slice(0, 14).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)}`).join(', ')}`).join('\n')}\n${total}`
 }
 const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, three longest ${q.slice(-3).reverse().map((v) => v.toFixed(1)).join(' ')} ms of ${q.length}` }
 
@@ -274,6 +277,8 @@ try {
           if (cdp) console.log(`${item}: work with no rest: ${longest((await cdp.send('Profiler.stop')).profile)}`)
           console.log(`${item}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
           console.log(`${item}: ${frames2(a, b)}`)
+          if (process.env.SENT) console.log(`${item}: sent whole, over 1.5 MB, frames ${a.frameMs.length} to ${b.frameMs.length}:\n   ${(await page.evaluate(() => window.__n.big ?? [])).join('\n   ')}`)
+          if (process.env.CRAFT) console.log(`${item}: ${JSON.stringify(await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).terrainSession, f = await import('/src/lib/materials/craft/field.ts'), names = []; window.__scene?.traverse((o) => { if (/craft/.test(o.name)) names.push([o.name, o.visible]) }); return { names, slots: t.world.slots.filter((x) => f.slotHasCraft(x)).map((x) => [x.key, !!x.crafted, x.dirty]), on: (await import('/src/lib/materials/released.ts')).materialsOn() } }))}`)
           if (cells) console.log(`${item}: ${cells} crafted blocks ahead, ${await page.evaluate(() => { let n = 0; window.__scene?.traverse((o) => { if (/^terrain-craft-/.test(o.name) && o.visible) n++ }); return n })} meshes of them drawn`)
           if (cpu) console.log(`${item}: the page's processor time a frame (its own thread, waits left out): ${spread(spent)}`)
           break

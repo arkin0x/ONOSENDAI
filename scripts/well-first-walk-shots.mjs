@@ -29,7 +29,7 @@ try {
     await route.fulfill({ response: r, body: old })
   })
   if (when === 'before') await page.route(/store\/mainOrView\.ts/, async (route) => {
-    const r = await route.fetch(); const was = await r.text(); const old = was.replace(/viewOrMain\(\{\s*byApp: true\s*\}\)/, 'viewOrMain()')
+    const r = await route.fetch(); const was = await r.text(); const old = was.replace(/viewOrMain\(\{\s*noFall: true\s*\}\)/, 'viewOrMain()')
     console.log('as it was, the start', old !== was)
     await route.fulfill({ response: r, body: old })
   })

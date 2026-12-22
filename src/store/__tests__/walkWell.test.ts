@@ -40,7 +40,7 @@ vi.mock('../../lib/relay', async (orig) => {
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
-import { GRAVITY_OFF_VOID, WELLS_WAIT_MS, fallState, tickFall, useWalk } from '../useWalk'
+import { GRAVITY_OFF_VOID, WELLS_WAIT_MS, fallState, flushOnHide, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
@@ -326,7 +326,7 @@ describe('gravity off escapes (§8.12.7)', () => {
   })
 })
 
-describe('WALK opened by the app itself, over the void (a page load, or put back into MAIN)', () => {
+describe('WALK begun without a press (a page load, or put back into MAIN)', () => {
   let read = false
   const saved = (): string | null => localStorage.getItem(GRAVITY_KEY)
   const known = wellHold.known
@@ -336,82 +336,206 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     useToast.setState({ toast: null })
     wellHold.known = () => read
     useWalk.getState().setGravity(true)
-    useWalk.getState().enter({ byApp: true })
+    useWalk.getState().enter({ noFall: true })
     useCyberspace.setState({ screenAxes: AXES })
   }
   /** A well as a page reads one: easing in over 2 s, to one side, so the world's gravity could throw you past it. */
-  function wellHere(dx: number, dy: number): void {
-    wellField.set([{ key: 'w', at: { ...start, x: start.x + BigInt(dx), y: start.y + BigInt(dy) }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock)
+  function wellHere(dx: number, dy: number, from: Position = start): void {
+    wellField.set([{ key: 'w', at: { ...from, x: from.x + BigInt(dx), y: from.y + BigInt(dy) }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 }], clock)
   }
-  afterEach(() => { wellHold.known = known })
+  /** Nothing moved from `at`, nothing fell, nothing was asked to be proved, and gravity is as you left it, with nothing said. */
+  function still(at: Position = start): void {
+    expect(useWalk.getState().falling).toBe(false)
+    expect(rel(at)).toEqual([0, 0, 0])
+    expect(posted).toHaveLength(0)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(saved()).toBe('on')
+    expect(useToast.getState().toast?.label).not.toBe(GRAVITY_OFF_VOID.label)
+  }
+  /** The page in a hidden tab: time passes, timers run, no frame is drawn. */
+  function hidden(ms: number): void { clock += ms; vi.advanceTimersByTime(ms) }
+  function tap(code: string): void { down(code); frames(50); up(code) }
+  const lower: [ShardModel, V3] = [boxes('Floor', 'all', [FLOOR]), [0, -9, 0]]
+  const aside: [ShardModel, V3] = [boxes('Floor', 'all', [[[3, -1, -4], [12, 0, 4]]]), [0, -6, 0]]
+  const feet: [ShardModel, V3] = [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]]
+  afterEach(() => { wellHold.known = known; useWalk.getState().setHardGravity(false) })
+
+  describe('THE RULE: nobody is moved before their first press; the one exception is a well at its full strength', () => {
+    const under: Array<[string, Array<[ShardModel, V3]>, Array<[ShardModel, V3]>]> = [
+      ['nothing', [], []],
+      ['a floor under the feet that loads later', [], [feet]],
+      ['a floor lower down', [lower], [lower]],
+      ['a floor lower down that loads later', [], [lower]],
+      ['a shard to the side', [aside], [aside]],
+      ['a shard to the side that loads later', [], [aside]],
+    ]
+    const wells: Array<[string, number | null]> = [['read at once', 0], ['read late', 1500], ['read after the wait', 6000], ['never read', null]]
+    for (const [what, first, later] of under) for (const [when, at] of wells) for (const tab of ['seen', 'hidden first'] as const) {
+      it(`${what}; the wells ${when}; the tab ${tab}; then your head moves from another device; then a well is placed`, () => {
+        world(start, ...first)
+        opened()
+        if (at === 0) read = true
+        if (tab === 'hidden first') hidden(20_000)
+        const run = (ms: number, from: Position): void => { for (let t = 0; t < ms; t += 100) { if (at !== null && clock - began >= at) read = true; frames(100); still(from) } }
+        const began = clock
+        run(700, start)
+        world(start, ...later)
+        run(6500, start)
+        // Another device's move, folded in: the eye goes there, and that is all.
+        const there: Position = { ...start, x: start.x + 200n, y: start.y + 5n }
+        useCyberspace.setState({ position: { ...there } })
+        run(1500, there)
+        // A well placed long after any wait, or read by a slow relay: nothing while it eases in, then it takes you.
+        wellHere(6, 3, there)
+        run(1700, there)
+        frames(5000)
+        expect(wellHold.active).toBe(true)
+        expect(wellWalker.onCore).toBe(true)
+        expect(useWalk.getState().gravity).toBe(true)
+      })
+    }
+
+    it('Hard Mode Gravity: the same, and the first press falls', () => {
+      useWalk.getState().setHardGravity(true)
+      world(start)
+      opened(); read = true
+      frames(6000)
+      still()
+      tap('KeyW')
+      frames(600)
+      expect(useWalk.getState().falling).toBe(true)
+      expect(useWalk.getState().gravity).toBe(true)
+    })
+
+    it('a page closed in the middle of a fall: opened again you are where your last step landed, and stay there', () => {
+      world(start, lower)
+      walk(true)
+      frames(400)
+      expect(useWalk.getState().falling).toBe(true)
+      expect(rel(start)[1]).toBeLessThan(0)
+      flushOnHide()
+      useWalk.getState().exit()
+      resetFluid()
+      posted.length = 0
+      useCyberspace.setState({ cursor: { ...useCyberspace.getState().position } })
+      const at = { ...useCyberspace.getState().position }
+      opened(); read = true
+      frames(6000)
+      still(at)
+    })
+  })
+
+  it('a page loaded in a hidden tab beside a well: nothing falls, and it takes you once the page is seen', () => {
+    world(start)
+    opened()
+    hidden(900)
+    wellHere(6, 3); read = true
+    hidden(60_000)
+    still()
+    frames(5000)
+    expect(wellHold.active).toBe(true)
+    expect(wellWalker.onCore).toBe(true)
+  })
 
   it('its wells arrive late: you stay put with gravity on, then the well takes you', () => {
     world(start)
     opened()
     frames(1500)
-    expect(useWalk.getState().gravity).toBe(true)
-    expect(useWalk.getState().falling).toBe(false)
-    expect(rel(start)).toEqual([0, 0, 0])
+    still()
     wellHere(6, 3); read = true
     frames(1500)
     // Still easing in: it has not let the world's gravity have you.
-    expect(rel(start)).toEqual([0, 0, 0])
+    still()
     frames(4000)
-    expect(useWalk.getState().gravity).toBe(true)
     expect(wellHold.active).toBe(true)
     expect(wellWalker.onCore).toBe(true)
   })
 
-  it('a well of yours, from this device, takes you before the relays have answered', () => {
-    world(start)
-    opened()
-    frames(300)
-    wellHere(6, 3)
-    frames(5000)
-    expect(wellHold.active).toBe(true)
-    expect(useWalk.getState().gravity).toBe(true)
-  })
-
-  it('read, and none reaches you: gravity goes off then, and your choice is kept', () => {
-    world(start)
-    opened()
-    frames(800)
-    expect(useWalk.getState().gravity).toBe(true)
-    wellHere(0, 40); read = true
-    frames(200)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(rel(start)).toEqual([0, 0, 0])
-    expect(saved()).toBe('on')
-    // And nothing is said: the button shows it.
-    expect(useToast.getState().toast?.label).not.toBe(GRAVITY_OFF_VOID.label)
-  })
-
-  it('no answer ever: gravity goes off after the wait, and a well read later moves nothing', () => {
-    world(start)
-    opened()
-    frames(WELLS_WAIT_MS - 200)
-    expect(useWalk.getState().gravity).toBe(true)
-    frames(500)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(saved()).toBe('on')
-    wellHere(6, 3); read = true
+  for (const code of ['KeyW', 'Space']) it(`the first press (${code}) starts the fall to a floor lower down`, () => {
+    world(start, lower)
+    opened(); read = true
     frames(3000)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(wellHold.active).toBe(false)
-    expect(rel(start)).toEqual([0, 0, 0])
-  })
-
-  it('ground below: you fall to it at once, wells read or not', () => {
-    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -9, 0]])
-    opened()
-    frame(16)
+    still()
+    tap(code)
+    frames(200)
     expect(useWalk.getState().falling).toBe(true)
     frames(2500)
     expect(rel(start)[1]).toBe(-8)
     expect(useWalk.getState().gravity).toBe(true)
   })
 
-  it('your own press waits for nothing, and there gravity going off is kept, as it always was', () => {
+  it('the first press over nothing, the wells read: gravity goes off, is kept off and is said, as ever', () => {
+    world(start)
+    opened(); read = true
+    frames(3000)
+    still()
+    tap('KeyW')
+    frames(200)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+    expect(useToast.getState().toast?.label).toBe(GRAVITY_OFF_VOID.label)
+  })
+
+  it('the first press over nothing before the wells are read: held a moment, then the well takes you', () => {
+    world(start)
+    opened()
+    frames(300)
+    tap('KeyW')
+    frames(1000)
+    expect(useWalk.getState().gravity).toBe(true)
+    expect(useWalk.getState().falling).toBe(false)
+    wellHere(6, 3); read = true
+    frames(5000)
+    expect(wellHold.active).toBe(true)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('the first press over nothing, and the wells never read: gravity goes off once the wait is up', () => {
+    world(start)
+    opened()
+    frames(300)
+    tap('KeyW')
+    frames(WELLS_WAIT_MS - 600)
+    expect(useWalk.getState().gravity).toBe(true)
+    frames(800)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(saved()).toBe('off')
+  })
+
+  it('a press beside a shard, no floor below: the wells are asked before gravity goes off in the air too', () => {
+    world(start, aside)
+    opened()
+    frames(300)
+    tap('Space')
+    frames(1500)
+    expect(useWalk.getState().gravity).toBe(true)
+  })
+
+  it('switched off by you before anything else: off, and kept', () => {
+    world(start)
+    opened()
+    frames(300)
+    useWalk.getState().setGravity(false)
+    expect(saved()).toBe('off')
+    wellHere(6, 3); read = true
+    frames(3000)
+    expect(useWalk.getState().gravity).toBe(false)
+    expect(wellHold.active).toBe(false)
+  })
+
+  it('once you have pressed, a well easing in takes hold as it always has', () => {
+    world(start, feet)
+    opened(); read = true
+    frames(300)
+    tap('KeyW')
+    frames(6000)
+    expect(wellHold.opening).toBe(false)
+    wellHere(0, 6)
+    frames(300)
+    expect(wellHold.active).toBe(true)
+  })
+
+  it('WALK begun by your own press waits for nothing, and gravity going off there is kept', () => {
     world(start)
     wellHold.known = () => false
     useWalk.getState().setGravity(true)
@@ -419,122 +543,6 @@ describe('WALK opened by the app itself, over the void (a page load, or put back
     expect(useWalk.getState().gravity).toBe(false)
     expect(saved()).toBe('off')
     expect(useToast.getState().toast?.label).toBe(GRAVITY_OFF_VOID.label)
-  })
-
-  /** Nothing moved, nothing fell, nothing was asked to be proved. */
-  function still(): void {
-    expect(useWalk.getState().falling).toBe(false)
-    expect(rel(start)).toEqual([0, 0, 0])
-    expect(posted).toHaveLength(0)
-  }
-  /** The page in a hidden tab: time passes, timers run, no frame is drawn. */
-  function hidden(ms: number): void { clock += ms; vi.advanceTimersByTime(ms) }
-  const lower: [ShardModel, V3] = [boxes('Floor', 'all', [FLOOR]), [0, -9, 0]]
-  const aside: [ShardModel, V3] = [boxes('Floor', 'all', [[[3, -1, -4], [12, 0, 4]]]), [0, -6, 0]]
-
-  it('loaded in a hidden tab beside a well: nothing falls, and it takes you once the page is seen', () => {
-    world(start)
-    opened()
-    hidden(900)
-    wellHere(6, 3); read = true
-    hidden(60_000)
-    still()
-    frame(16)
-    still()
-    frames(5000)
-    expect(wellHold.active).toBe(true)
-    expect(wellWalker.onCore).toBe(true)
-    expect(useWalk.getState().gravity).toBe(true)
-  })
-
-  it('a floor that comes under your feet while it waits holds you, gravity on', () => {
-    world(start)
-    opened()
-    frames(500)
-    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
-    frames(200)
-    read = true
-    frames(6000)
-    still()
-    expect(useWalk.getState().gravity).toBe(true)
-  })
-
-  describe('THE RULE: opening the app never moves anyone who has not pressed anything', () => {
-    const under: Array<[string, Array<[ShardModel, V3]>, Array<[ShardModel, V3]>]> = [
-      ['nothing', [], []],
-      ['a floor lower down that loads later', [], [lower]],
-      ['a shard to the side', [aside], [aside]],
-      ['a shard to the side that loads later', [], [aside]],
-    ]
-    const wells: Array<[string, number | null]> = [['read at once', 0], ['read late', 1500], ['read after the wait', 9000], ['never read', null]]
-    for (const [what, first, later] of under) for (const [when, at] of wells) for (const tab of ['seen', 'hidden first'] as const) {
-      it(`${what}; the wells ${when}; the tab ${tab}`, () => {
-        world(start, ...first)
-        opened()
-        if (at === 0) read = true
-        if (tab === 'hidden first') hidden(20_000)
-        for (let t = 0; t < 12_000; t += 100) {
-          if (t === 700) world(start, ...later)
-          if (at !== null && t >= at) read = true
-          frames(100)
-          still()
-        }
-        expect(wellHold.opening).toBe(false)
-        expect(saved()).toBe('on')
-        expect(useToast.getState().toast?.label).not.toBe(GRAVITY_OFF_VOID.label)
-      })
-    }
-  })
-
-  it('a shard to the side and a well not read yet: the well still takes you when it is', () => {
-    world(start, aside)
-    opened()
-    frames(1500)
-    wellHere(-6, 3); read = true
-    frames(6000)
-    expect(wellHold.active).toBe(true)
-    expect(useWalk.getState().gravity).toBe(true)
-  })
-
-  it('you press while it waits, and nothing could land you: held, not gravity off, until the wells are read', () => {
-    world(start)
-    opened()
-    frames(300)
-    down('KeyW'); frames(700); up('KeyW')
-    expect(rel(start)[2]).toBeLessThan(-1)
-    expect(useWalk.getState().gravity).toBe(true)
-    frames(WELLS_WAIT_MS)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(saved()).toBe('off')
-  })
-
-  it('off by the app, then you move with it, or tap it off: that is your choice, kept', () => {
-    world(start)
-    opened(); read = true
-    frames(300)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(saved()).toBe('on')
-    down('KeyW'); frames(500); up('KeyW')
-    expect(saved()).toBe('off')
-    useWalk.getState().exit()
-    useCyberspace.setState({ position: { ...start }, cursor: { ...start } })
-    opened(); read = true
-    frames(300)
-    expect(saved()).toBe('on')
-    useWalk.getState().setGravity(false)
-    expect(saved()).toBe('off')
-  })
-
-  it('switched off by you while it waits: off, and kept', () => {
-    world(start)
-    opened()
-    frames(300)
-    useWalk.getState().setGravity(false)
-    expect(saved()).toBe('off')
-    wellHere(6, 3); read = true
-    frames(1000)
-    expect(useWalk.getState().gravity).toBe(false)
-    expect(wellHold.active).toBe(false)
   })
 })
 

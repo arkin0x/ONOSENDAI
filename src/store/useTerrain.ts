@@ -204,8 +204,8 @@ export interface TerrainState {
   tally: { surveyed: number; mined: number; placed: number; picked: number }
 
   /** TERRAIN on: WALK with the block tools (store/padMode.ts enterTerrainMode is the pad's way in). */
-  /** `byApp`: opened by the app itself, not a press (useWalk enter). */
-  enter: (opts?: { byApp?: boolean }) => Promise<void>
+  /** `noFall`: opened by the app itself, not a press (useWalk enter). */
+  enter: (opts?: { noFall?: boolean }) => Promise<void>
   /**
    * TERRAIN off, everything waiting folded. WALK ends with it unless `keepWalking` (TERRAIN entered from WALK goes back
    * to WALK). The zoom from before TERRAIN comes back unless `keepZoom`: a view that took the scene at a zoom of its own

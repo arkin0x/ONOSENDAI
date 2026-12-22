@@ -117,6 +117,15 @@ describe('the silver balls, one for each well that reaches you (owner, 2026-12-1
     }
   })
 
+  it('a well outside the chunk shown, you at the face toward it: its ball is still clear of your dot', () => {
+    const g = ballsFor(fieldOf([['x', 9, 0, 0]]), [0, 0, 0])
+    for (const x of [28, 30, 31, 33]) {
+      const here = [x, 16, 16]
+      const off = ballPlace(g, 0, DIRS, true, here, new Vector3()).distanceTo(dotAt(here, DIRS, new Vector3()))
+      expect(off).toBeGreaterThanOrEqual(dotAt([3, 0, 0], DIRS, new Vector3()).distanceTo(dotAt([0, 0, 0], DIRS, new Vector3())) - 1e-9)
+    }
+  })
+
   it('the strongest pull brightest; standing on a core, that well\'s ball the brightest of all, the others dimmer but shown', () => {
     const f = fieldOf([['a', 6, 0, 0], ['b', -14, 0, 0], ['c', 0, 18, 0]])
     const free = ballsFor(f, [0, 0, 0])

@@ -31,13 +31,14 @@
 import type { Filter } from 'nostr-tools/filter'
 import { ChainGapIndex, RECOGNIZED_ACTIONS, actionLink, buildChain, chainGap, newestSpawn, parseAction, type ActionEvent, type NostrEvent } from './events'
 import { nip19 } from 'nostr-tools'
-import { CYBERSPACE_RELAY, signInOwed, authPending, dropRelays, query, queryEach, queryEachSettled, readRelaySet, subscribe, type ReadOptions, type UntilSilent } from './relay'
+import { CYBERSPACE_RELAY, SIDE_LANES, signInOwed, authPending, dropRelays, query, queryEach, queryEachSettled, readRelaySet, subscribe, type ReadOptions, type UntilSilent } from './relay'
 import { normalizeURL } from 'nostr-tools/utils'
 import { PARTIAL_CHAIN_REASON, mergeAnswers, type RelayAnswer, AUTH_STALLED } from './relayOutcome'
 import { chainHolders, noteHoldersFrom } from './chainHolders'
 import { noteCanonicalAnswers } from './canonicalHeld'
 import { isReadFallbackRelay } from '../store/useRelays'
 import { frameBudget, yieldTask } from './hopStage'
+import { stretchReader } from './chainStretches'
 
 export { PARTIAL_CHAIN_REASON }
 
@@ -173,6 +174,19 @@ export interface ChainPageOptions {
    * that fed the loop above.
    */
   headOnly?: boolean
+  /** Read newest first, several pages at once, and say what is in hand as it lands (fetchNewestFirst): SPECTATE. */
+  newestFirst?: NewestFirst
+}
+
+/** A chain read newest first (fetchNewestFirst). */
+export interface NewestFirst {
+  /**
+   * Called each time more of the chain has landed. `read()` is every event so far, each one's id and signature checked;
+   * whether they link up, fork or stop is for the whole chain to say, once the fetch resolves.
+   */
+  onRead: (read: () => NostrEvent[]) => void
+  /** Nobody wants the rest: the questions out are ended, none is asked after, and the fetch rejects. */
+  stop?: AbortSignal
 }
 
 /** How long a catch-up page has to connect (relay.ts maxWait); once asked, only silence ends it (CHAIN_SILENT). */
@@ -423,6 +437,7 @@ const CHAIN_READ = { evenHung: true, perRelay: true }
  * Rejects with ChainGapError when a hole could not be filled.
  */
 export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, have: NostrEvent[] = [], since?: number, opts: ChainPageOptions = {}): Promise<NostrEvent[]> {
+  if (opts.newestFirst) return fetchNewestFirst(pubkey, opts.newestFirst)
   // Only your own catch-up (it gives a deadline) asks as a catch-up
   // (catchUpAsker); every other read of a chain (a neighbor's, a spectated
   // one, a tracked one, compareUnpublished) asks plain pages, link-sized
@@ -448,6 +463,130 @@ export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, ha
     undefined, { ask: pageAsk, maxPages: PLAIN_MAX_PAGES })
   if (!whole) throw new ChainGapError(got)
   return got
+}
+
+/** The canonical relay's first page in within this: the link carries SIDE_LANES at once. */
+const FAST_FIRST_MS = 2_000
+/** A page still sending is not cut off (relay.ts `stream`): several share the link. */
+const STRETCH_STREAM = { quietMs: 8_000, capMs: 60_000 }
+/** How far before the newest move in hand the last look starts (neighborChains.ts SINCE_MARGIN_S, for the same reason). */
+const LAST_LOOK_MARGIN_S = 10 * 60
+
+/**
+ * A whole chain nobody here holds yet, newest first (SPECTATE; owner, 2026-12-19: a chain of 8,347 actions took about
+ * 45 s before any of its history showed). Two steps:
+ *
+ * 1. Every read relay is asked on its own, at once: its spawns, then its copy of the newest spawn's chain, all of it
+ *    (chainStretches.ts). No relay waits for another, so the canonical one's newest moves are in hand in about a
+ *    second, whatever a dead relay does. It is asked on up to SIDE_LANES sockets of their own, fewer on a slow link;
+ *    any other relay a page at a time, as before. A newer spawn heard from any of them starts them all on its chain.
+ * 2. The read every other chain gets (gatherChain), with all of that as what is already in hand: the relays that
+ *    answered are asked for their spawns and newest moves once more, and every hole the links show is asked for.
+ *
+ * So what it resolves to is held to the same rules as before, by the same code: a hole nobody could fill rejects with
+ * ChainGapError. A fork shows no hole, so one that a single relay holds is only found by reading that relay's copy to its
+ * start: a relay that sent some of this chain and then stopped answering is asked again for what it left, and if it
+ * still does not answer the chain is not known whole, which rejects the same way (PARTIAL_CHAIN_REASON).
+ */
+async function fetchNewestFirst(pubkey: string, { onRead, stop }: NewestFirst): Promise<NostrEvent[]> {
+  const canonical = normalizeURL(CYBERSPACE_RELAY)
+  const relays = [...new Set(readRelaySet().map((u) => normalizeURL(u)))]
+  const got = new Map<string, NostrEvent>()
+  const answered = new Set<string>()
+  const holders = new Set<string>()
+  let genesis: NostrEvent | null = null
+  /** The spawn each relay's chain was read for last. */
+  const readFor = new Map<string, string>()
+  /** The relays holding some of the chain of the spawn they were last read for that did not send all of it. */
+  const cutShort = new Set<string>()
+  /** The newest spawn each relay named. */
+  const holdsSpawn = new Map<string, string>()
+  const stopped = (): boolean => stop?.aborted === true
+  const say = (): void => onRead(() => [...got.values()])
+  const read = { ...CHAIN_READ, offThread: true, stream: STRETCH_STREAM, ...(stop ? { stop } : {}) }
+
+  const ask = async (url: string, f: Filter, lane?: number): Promise<RelayAnswer> => {
+    const [a] = await queryEach(f, undefined, { ...read, only: [url], ...(lane !== undefined ? { lane } : {}) })
+    const own: RelayAnswer = a ? { ...a, events: ownEvents(a.events, pubkey) } : { url, outcome: 'unreachable', reason: 'not asked', events: [] }
+    if (own.outcome === 'answered') answered.add(url)
+    if (own.events.length > 0) holders.add(url)
+    return own
+  }
+  const take = (events: NostrEvent[]): void => {
+    for (const e of events) if (!got.has(e.id)) got.set(e.id, e)
+  }
+  const copyOf = async (url: string): Promise<void> => {
+    const spawn = genesis
+    if (!spawn) return
+    readFor.set(url, spawn.id)
+    cutShort.delete(url)
+    // On side sockets where the relay's reads are open to anyone: the first page on the app's own, which is open already,
+    // and everything on it once a side socket failed, so one read never opens more than SIDE_LANES connections.
+    let wide = url === canonical
+    let first = true
+    let sent = holdsSpawn.get(url) === spawn.id
+    const reader = stretchReader({
+      ask: async (f, lane) => {
+        const side = wide && !first ? lane : undefined
+        first = false
+        const a = await ask(url, f, side)
+        if (side !== undefined && a.outcome !== 'answered') wide = false
+        if (a.events.length > 0) sent = true
+        return a
+      },
+      base: chainFilter(pubkey, spawn.id),
+      spawnAt: spawn.created_at,
+      isFirst: (e) => actionLink(e)?.previousId === spawn.id,
+      page: Math.min(catchUpPageSize(), CATCH_UP_PAGE),
+      lanes: (ms) => (wide && ms !== null && ms <= FAST_FIRST_MS ? SIDE_LANES : 1),
+      maxPages: PLAIN_MAX_PAGES,
+      stopped: () => stopped() || genesis?.id !== spawn.id,
+      onEvents: (events) => { take(events); if (!stopped() && genesis?.id === spawn.id) say() },
+    })
+    const wanted = (): boolean => !stopped() && genesis?.id === spawn.id
+    let whole = await reader.read()
+    // It has some of this chain: on from where it stopped, once more.
+    if (!whole && sent && wanted()) whole = await reader.read()
+    if (!whole && sent && wanted()) cutShort.add(url)
+  }
+
+  await Promise.all(relays.map(async (url) => {
+    const spawns = await ask(url, spawnsFilter(pubkey))
+    take(spawns.events)
+    const named = newestSpawn(spawns.events, pubkey)
+    if (named) holdsSpawn.set(url, named.id)
+    const before = genesis
+    genesis = newestSpawn([...(genesis ? [genesis] : []), ...spawns.events], pubkey)
+    // Another chain than the one being shown: said now, for it may have no move to say it with.
+    if (before && genesis && genesis.id !== before.id && !stopped()) say()
+    do await copyOf(url)
+    while (genesis && readFor.get(url) !== genesis.id && !stopped())
+  }))
+  // Read in full for a spawn that turned out not to be the newest, or not at all, since no relay had named one yet.
+  for (;;) {
+    const now = genesis as NostrEvent | null
+    const stale = now && !stopped() ? relays.filter((u) => readFor.get(u) !== now.id) : []
+    if (stale.length === 0) break
+    await Promise.all(stale.map((u) => copyOf(u)))
+  }
+  if (stopped()) throw new Error('no longer wanted')
+  const spawn = genesis as NostrEvent | null
+  if (!spawn) return [...got.values()]
+
+  // The last look, with everything read as what is in hand: as strict as any other chain read, being the same one.
+  const have = [...got.values()]
+  const latest = Math.floor(Date.now() / 1000) + LAST_LOOK_MARGIN_S
+  let newest = spawn.created_at
+  for (const e of have) if (e.created_at > newest && e.created_at <= latest) newest = e.created_at
+  const only = (urls: Set<string>): { only?: string[] } => (urls.size > 0 ? { only: [...urls] } : {})
+  const plain = (of: Set<string>) => plainPageAsk((f) => query(f, { ...CHAIN_READ, offThread: true, ...(stop ? { stop } : {}), ...only(of) }))
+  const { got: rest } = await gatherChain(plain(answered), (e) => e, mergeEvents, pubkey, spawn.id, have, ownEvents, newest - LAST_LOOK_MARGIN_S,
+    undefined, { ask: plain(holders), maxPages: PLAIN_MAX_PAGES })
+  if (stopped()) throw new Error('no longer wanted')
+  const all = mergeEvents(have, rest)
+  const chainSpawn = newestSpawnId(all, pubkey)
+  if (chainSpawn && (cutShort.size > 0 || chainGap(all, chainSpawn))) throw new ChainGapError(all)
+  return all
 }
 
 /**

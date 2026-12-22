@@ -1,5 +1,6 @@
 /**
- * paidHop.test.ts - steps still on their way from a walk wait for a hop you paid for (useWalk.ts THE DRAIN).
+ * paidHop.test.ts - a hop you paid for is asked about before anything else is signed from where you stand (store/paidRide.ts),
+ * steps still on their way from a walk included (useWalk.ts THE DRAIN).
  *
  * Counted in money: a hop HOSAKA charged for ends signed, or still kept for where you stand, or discarded by you.
  */
@@ -38,6 +39,7 @@ import { HosakaError } from '../../lib/hosaka'
 import type { Position } from '../../lib/space'
 import { placeSpawn } from '../fixtures/placeSpawn'
 import { provedFor } from '../fixtures/provedHop'
+import { usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk, walkDraining } from '../useWalk'
 
@@ -112,7 +114,95 @@ const STOPS: Record<string, () => Promise<void>> = {
   },
 }
 
-describe('steps on their way wait for a hop you paid for', () => {
+const asking = () => usePaidRideAsk.getState().ask
+const answer = async (a: PaidRideAnswer): Promise<void> => {
+  await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: 10_000 })
+  expect(asking()!.what).toBe('hop')
+  asking()!.answer(a)
+  await quiet()
+}
+const step = async (): Promise<void> => {
+  if (!S().walking) useWalk.getState().enter()
+  useWalk.getState().press('up'); useWalk.getState().settle()
+  await quiet()
+}
+/** Every way to sign something else from where you stand. */
+const MOVES: Record<string, () => Promise<void>> = {
+  'a step in GO': step,
+  'COMMIT': async () => { useCyberspace.setState({ cursor: { ...from, y: from.y + 1n } }); void S().commit(); await quiet() },
+  'a portal': async () => { void S().hopTo({ ...from, y: from.y + 1n }, S().plane); await quiet() },
+}
+const landedOneUp = () => vi.waitFor(() => expect(S().position).toEqual({ ...from, y: from.y + 1n }), { timeout: 10_000 })
+
+describe('a paid hop is asked about before a move wastes it', () => {
+  for (const [how, halt] of Object.entries(STOPS)) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      it(`${how}; ${what}: nothing signed while asked; the X keeps the hop; FORFEIT gives it up and the move goes on`, async () => {
+        worker.hold = false
+        const head = S().prevEventId
+        useCyberspace.setState({ cursor: { ...to } })
+        await halt()
+        expect(kept()).toBe(1)
+        await move()
+        await answer('aside')
+        expect({ moved: S().prevEventId !== head, kept: kept(), asking: asking(), queue: useWalk.getState().queue }).toEqual({ moved: false, kept: 1, asking: null, queue: [] })
+        await move()
+        await answer('leave')
+        await landedOneUp()
+        await quiet()
+        expect({ record: loadCloudJob(S().identity.pubkey), plan: S().plan, asking: asking(), charged: api.submitHop.mock.calls.length }).toEqual({ record: null, plan: null, asking: null, charged: 1 })
+      })
+
+      it(`${how}; ${what}; RESUME: the hop lands, paid once, and the move is let go`, async () => {
+        worker.hold = false
+        const head = S().prevEventId
+        useCyberspace.setState({ cursor: { ...to } })
+        await halt()
+        await move()
+        api.waitForJob.mockReset()
+        api.waitForJob.mockResolvedValue(hopJob(from, to, head))
+        await answer('resume')
+        await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+        await quiet()
+        expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey), asking: asking() }).toEqual({ at: to, charged: 1, record: null, asking: null })
+      })
+    }
+  }
+
+  it('a respawn asks too', async () => {
+    useCyberspace.setState({ cursor: { ...to } })
+    await STOPS.cancelled()
+    const { genesisId } = S()
+    const refused = S().respawn().then(() => null, (e: Error) => e.message)
+    await answer('aside')
+    expect(await refused).toMatch(/paid hop/)
+    expect({ genesis: S().genesisId, kept: kept() }).toEqual({ genesis: genesisId, kept: 1 })
+  })
+
+  it('HOSAKA failed the job and refunded it: nothing is asked, and the step goes on', async () => {
+    worker.hold = false
+    useCyberspace.setState({ cursor: { ...to } })
+    await STOPS.cancelled()
+    api.getJob.mockResolvedValue({ id: 'hop-1', status: 'failed', cost_msats: 1000, result: null, error: 'timed out' })
+    await step()
+    await landedOneUp()
+    expect({ asking: asking(), record: loadCloudJob(S().identity.pubkey) }).toEqual({ asking: null, record: null })
+  })
+
+  it('your head moves while it is up: the question goes, and signs nothing', async () => {
+    worker.hold = false
+    useCyberspace.setState({ cursor: { ...to } })
+    await STOPS.cancelled()
+    await step()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    const n = S().events.length
+    useCyberspace.setState({ prevEventId: 'f'.repeat(64) })
+    await quiet()
+    expect({ asking: asking(), signed: S().events.length - n }).toEqual({ asking: null, signed: 0 })
+  })
+})
+
+describe('steps on their way ask about a hop you paid for', () => {
   for (const [how, halt] of Object.entries(STOPS)) {
     /** A step owed from a walk, its proof still computing, and the hop pressed before it lands. */
     const owedAndHalted = async (): Promise<string> => {
@@ -131,37 +221,46 @@ describe('steps on their way wait for a hop you paid for', () => {
     it(`${how}: nothing is signed by itself, and RESUME signs the hop`, async () => {
       const head = await owedAndHalted()
       expect(kept()).toBe(1)
+      await vi.waitFor(() => expect(asking()).not.toBeNull())
       await quiet()
       expect({ moved: S().prevEventId !== head, kept: kept() }).toEqual({ moved: false, kept: 1 })
+      api.waitForJob.mockReset()
       api.waitForJob.mockResolvedValue(hopJob(from, to, head))
-      if (S().plan?.awaiting) S().resumePlan(); else await S().resumeCloudJob()
+      await answer('resume')
       await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
       await quiet()
       expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey) }).toEqual({ at: to, charged: 1, record: null })
     })
 
-    it(`${how}: GO opened again signs nothing by itself, and RESUME signs the hop`, async () => {
+    it(`${how}: put aside, they wait; the hop discarded, they go on`, async () => {
       const head = await owedAndHalted()
-      useWalk.getState().enter()
-      expect(S().walking).toBe(true)
-      await quiet()
-      expect({ moved: S().prevEventId !== head, kept: kept(), queue: useWalk.getState().queue }).toEqual({ moved: false, kept: 1, queue: [] })
-      useWalk.getState().exit({ land: true })
-      await quiet()
-      expect({ moved: S().prevEventId !== head, kept: kept() }).toEqual({ moved: false, kept: 1 })
-      api.waitForJob.mockResolvedValue(hopJob(from, to, head))
-      await S().resumeCloudJob()
-      await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
-      expect(api.submitHop).toHaveBeenCalledTimes(1)
+      await answer('aside')
+      expect({ moved: S().prevEventId !== head, kept: kept(), asking: asking() }).toEqual({ moved: false, kept: 1, asking: null })
+      S().cancelPlan()
+      S().discardCloudJob()
+      await landedOneUp()
+      expect(loadCloudJob(S().identity.pubkey)).toBeNull()
     })
 
-    it(`${how}: discarded, the steps go on`, async () => {
+    it(`${how}: FORFEIT, and they go on`, async () => {
+      await owedAndHalted()
+      await answer('leave')
+      await landedOneUp()
+      expect(loadCloudJob(S().identity.pubkey)).toBeNull()
+    })
+
+    it(`${how}: GO opened again signs nothing before the answer; put aside there, they are let go for good`, async () => {
       const head = await owedAndHalted()
+      await answer('aside')
+      useWalk.getState().enter()
+      expect(S().walking).toBe(true)
+      await answer('aside')
+      expect({ moved: S().prevEventId !== head, kept: kept(), queue: useWalk.getState().queue }).toEqual({ moved: false, kept: 1, queue: [] })
+      S().cancelPlan()
+      S().discardCloudJob()
+      useWalk.getState().exit({ land: true })
       await quiet()
       expect(S().prevEventId).toBe(head)
-      S().discardCloudJob()
-      await vi.waitFor(() => expect(S().prevEventId).not.toBe(head), { timeout: 10_000 })
-      expect({ y: S().position.y, record: loadCloudJob(S().identity.pubkey) }).toEqual({ y: from.y + 1n, record: null })
     })
   }
 })

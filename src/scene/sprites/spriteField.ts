@@ -172,6 +172,12 @@ export class SpriteField {
     return k >= 0 && k < this.instances && this.source ? this.source[this.owner[k]] ?? null : null
   }
 
+  /** How instance `k`'s sprite is moving, gibsons a second along the world's axes, into `out`: what a click leads and follows it by (spritePick.ts pickSprite). */
+  velocityOf(k: number, out: Float64Array): void {
+    const live = k >= 0 && k < this.instances ? this.list[this.owner[k]] : undefined
+    out[0] = live?.vx ?? 0; out[1] = live?.vy ?? 0; out[2] = live?.vz ?? 0
+  }
+
   /** The flock kept for a sprite id, if any (for tests). */
   flockOf(id: string): Flock | undefined { return this.lives.get(id)?.flock }
 

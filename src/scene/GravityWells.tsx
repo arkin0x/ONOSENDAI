@@ -7,7 +7,7 @@
  *
  * | Part | Look |
  * |---|---|
- * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of what is in front of it, your avatar included (scene/wellMirror.ts) |
+ * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of all that is round it, as a mirror ball does, your avatar included (scene/wellMirror.ts) |
  * | inside the core | the camera inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl drawn on the core's inside, darkest at the screen's edges and thin at its centre, so you still see yourself; faded in and out over the last few hundredths of the radius either side of the surface. One draw, under the HUD (a page layer over the scene) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
  *
@@ -61,16 +61,17 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * w;
 }`
 /**
- * The silver (silverAt), and for the well the mirror picked (uReflOn above 0) its live view: the reflected ray from the
- * well's centre, projected by the view's camera (uReflVP), sampled where it lands inside the view, faded out toward the
- * view's edge, laid over the silver as a mirror lays a room over its metal. The view is sampled on every pixel and
- * weighed by uReflOn (no branch round a texture read).
+ * The silver (silverAt), and for the well the mirror picked (uReflOn above 0) its live view, all the way round
+ * (scene/wellMirror.ts): the reflected ray, from the point of the ball it leaves, out to a sphere as far off as you are
+ * (uReflD), and what stands that way from the well's centre, so you show at your true size and place and the ground
+ * meets the ball where it does. A thin sheen of the silver stays over it: dark space in it is grey metal, never a hole.
+ * The view is sampled on every pixel and weighed by uReflOn (no branch round a texture read).
  */
 const CORE_FRAGMENT = `
 uniform float uFade;
 uniform float uReflOn;
-uniform sampler2D uRefl;
-uniform mat4 uReflVP;
+uniform samplerCube uRefl;
+uniform float uReflD;
 uniform vec3 uCentre;
 varying vec3 vWorld;
 varying vec3 vN;
@@ -81,16 +82,14 @@ void main() {
   vec3 R = reflect(I, N);
   float w = max(length(fwidth(normalize(goldSkyFrame * R))), 1e-5);
   vec3 c = silverAt(I, N, w);
-  vec4 clip = uReflVP * vec4(uCentre + R, 1.0);
-  vec2 uv = clip.xy / max(clip.w, 1e-4) * 0.5 + 0.5;
-  vec2 off = abs(uv - 0.5);
-  // Faded out round the view's centre, a circle not its square, so the room melts into the silver with no frame.
-  float inView = step(1e-4, clip.w) * (1.0 - smoothstep(0.2, 0.5, length(off)));
-  vec3 view = textureLod(uRefl, clamp(uv, 0.0, 1.0), 0.0).rgb;
+  vec3 P = vWorld - uCentre;
+  float along = dot(P, R);
+  float out2 = max(uReflD * uReflD - dot(P, P), 0.0);
+  vec3 way = P + R * (sqrt(along * along + out2) - along);
+  vec3 view = textureLod(uRefl, way, 0.0).rgb;
   float lum = dot(view, vec3(0.299, 0.587, 0.114));
   vec3 mirror = mix(vec3(lum), view, 0.8) * vec3(0.93, 0.95, 0.99);
-  // The silver a little dimmed under the room (dark space in it keeps the metal grey, never a hole), never past pale.
-  c = mix(c, min(c * 0.62 + mirror, vec3(0.95)), uReflOn * inView);
+  c = mix(c, min(c * 0.3 + mirror, vec3(0.95)), uReflOn);
   gl_FragColor = vec4(c, uFade);
   #include <colorspace_fragment>
 }`
@@ -153,7 +152,7 @@ function WellLook({ at, cores, axes, rampKey, ghost = false }: { at: Position; c
   const ring = useRef<Mesh>(null)
   const coreMat = useMemo(() => new ShaderMaterial({
     vertexShader: CORE_VERTEX, fragmentShader: CORE_FRAGMENT,
-    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflVP: { value: new Matrix4() }, uCentre: { value: new Vector3() }, ...silverUniforms() },
+    uniforms: { uFade: { value: 0 }, uReflOn: { value: 0 }, uRefl: { value: null }, uReflD: { value: 1 }, uCentre: { value: new Vector3() }, ...silverUniforms() },
     transparent: ghost, depthWrite: !ghost, toneMapped: false, fog: false, ...CRISP_LINE_BLEND,
   }), [ghost])
   const insideMat = useMemo(() => new ShaderMaterial({

@@ -750,14 +750,20 @@ describe('pacing for the relay\'s rate limit', () => {
     setShareDeps({ live: () => isLive })
     await named()
     const s = terrainSession!
-    for (const dx of [0, 32, -32]) {
-      await T().survey(s.world.slotAtCs(dx, 0, 0)!.key)
-      let hit: RayHit | null = null
-      for (let i = 0; i < 32768 && !hit; i++) {
-        const cell: [number, number, number] = [dx + (i & 31), i >> 10, (i >> 5) & 31]
-        if (s.world.blockCs(...cell) !== EMPTY) hit = { cell, normal: [0, 1, 0], distance: 1 }
-      }
-      expect(T().mine(hit!)).toBe(true)
+    const from = useCyberspace.getState().cursor
+    for (const dx of [0n, 32n, -32n]) {
+      // Stand in each chunk in turn: you survey and mine only within reach.
+      useCyberspace.setState({ cursor: { ...from, x: from.x + dx } })
+      await settle(100)
+      const base = chunkOf(from.x + dx, from.y, from.z, useCyberspace.getState().plane)
+      await T().survey(chunkKey(base))
+      const g = s.world.slotByKey(chunkKey(base))!.blocks!
+      const c = g.findIndex((v) => v !== EMPTY)
+      const cell = { x: base.x + BigInt(c & 31), y: base.y + BigInt(c >> 10), z: base.z + BigInt((c >> 5) & 31) }
+      useCyberspace.setState({ cursor: { ...cell } })
+      await settle(100)
+      const o = s.world.origin
+      expect(T().mine({ cell: [Number(cell.x - o.x), Number(cell.y - o.y), Number(cell.z - o.z)], normal: [0, 1, 0], distance: 1 })).toBe(true)
     }
     isLive = true
     liveChanged(true)

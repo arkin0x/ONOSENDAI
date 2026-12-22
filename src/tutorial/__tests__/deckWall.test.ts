@@ -150,7 +150,12 @@ beforeEach(async () => {
   await useCyberspace.getState().respawn()
   useCyberspace.getState().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
-  start = { ...useCyberspace.getState().position }
+  // The middle of the spawn's cover on each axis. The spawn comes from a new key each run, and for about 1 key in 60
+  // it stood so near the cover's edge that the fixed layouts below crossed it. The app picks another layout there
+  // (tutorialLayout), so the course never does: that failed here now and then, on no fault of the wall's.
+  const middle = (v: bigint): bigint => (v & ~4095n) + 2048n
+  const at = useCyberspace.getState().position
+  start = { x: middle(at.x), y: middle(at.y), z: middle(at.z) }
 })
 
 afterEach(() => {

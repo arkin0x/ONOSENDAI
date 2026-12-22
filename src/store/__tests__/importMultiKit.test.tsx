@@ -16,7 +16,6 @@
  * again sends the rest, each to its own address once; a zip past
  * ZIP_MAX_SHARDS is refused whole with a short line.
  */
-import '../../test/quietClock'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {

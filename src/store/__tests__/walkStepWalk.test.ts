@@ -8,7 +8,6 @@
  * riser of 3 is a WALL; a stair without collision is walked through at the
  * same height; and a press up or down no longer closes the segment.
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

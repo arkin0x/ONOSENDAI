@@ -5,7 +5,6 @@
  * proves the segments in order, each from where the last one landed, and
  * stops the whole walk, back at the real head, the moment one does not land.
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -84,7 +85,7 @@ describe('MINING renders the numbers', () => {
 
 describe.skipIf(!HAVE_CHROMIUM)('MINING in a real browser', () => {
   let browser: Browser
-  beforeAll(async () => { browser = await chromium.launch(); seed() }, 30_000)
+  beforeAll(async () => { browser = await layoutBrowser(); seed() }, 30_000)
   afterAll(async () => { await browser?.close() })
 
   for (const [name, viewport] of [['a 375 px phone', { width: 375, height: 812 }], ['a desktop window', { width: 1440, height: 900 }]] as const) {

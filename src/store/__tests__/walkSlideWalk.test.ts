@@ -26,7 +26,6 @@
  * round one wall at its side and over a gap at its side, never through a
  * crack, and under GRAVITY a slide never walks off a ledge.
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 

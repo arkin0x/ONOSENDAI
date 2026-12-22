@@ -11,7 +11,6 @@
  * The walk here uses only what WALK had before anchoring too, so the same file
  * measures either (the PR's before and after).
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

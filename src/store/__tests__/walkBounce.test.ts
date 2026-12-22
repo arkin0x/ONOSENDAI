@@ -12,7 +12,6 @@
  * hop a landing, straight from the landing before; Down absorbs a bounce;
  * the walls are fetched fresh at every landing.
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

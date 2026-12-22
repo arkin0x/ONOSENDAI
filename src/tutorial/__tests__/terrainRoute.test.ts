@@ -16,7 +16,6 @@
  * - a newcomer mid-tour can open TERRAIN on these cards, and nowhere else.
  */
 
-import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 

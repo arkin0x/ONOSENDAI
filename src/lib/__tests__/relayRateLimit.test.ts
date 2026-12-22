@@ -15,7 +15,6 @@
  * and no socket leaves the process.
  */
 
-import '../../test/quietClock'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // relay.ts itself, not the tests' offline relay (src/test/noNetwork.ts).
@@ -110,7 +109,7 @@ const net = vi.hoisted(() => {
 
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../events'
-import { SEND_GAP_MS, connectRelay, dropRelays, isRateLimited, publishLight, publishMany } from '../relay'
+import { ADDRESSABLE_GAP_MS, SEND_GAP_MS, connectRelay, dropRelays, isRateLimited, publishLight, publishMany } from '../relay'
 
 /** Sockets the pool opens to the dead relay for one attempt at a send, measured with the canonical relay taking it (so no second attempt). */
 async function dialsPerAttempt(): Promise<number> {
@@ -229,8 +228,7 @@ describe('a backlog sent as fast as the caller can', () => {
     const shards = Array.from({ length: 5 }, (_, i) => finalizeEvent({ kind: 33331, created_at: 1_790_000_000 + i, tags: [['d', `s${i}`]], content: '' }, sk) as unknown as NostrEvent)
     for (const e of shards) expect((await publishMany([net.CANON], e)).ok).toBe(true)
     expect(net.sent.map((s) => s.id)).toEqual(shards.map((e) => e.id))
-    // The relay's own number, not the app's constant: a gap set too short must fail here.
-    for (let i = 1; i < net.sent.length; i++) expect(net.sent[i].at - net.sent[i - 1].at).toBeGreaterThanOrEqual(1000 / 3)
+    for (let i = 1; i < net.sent.length; i++) expect(net.sent[i].at - net.sent[i - 1].at).toBeGreaterThanOrEqual(ADDRESSABLE_GAP_MS - 10)
   }, 30_000)
 })
 

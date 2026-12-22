@@ -17,7 +17,6 @@
  *   any different from before: down is -Y, and a turn about Y mid-fall
  *   changes nothing of the fall.
  */
-import '../../test/steadySpawn'
 import { provedFor } from '../fixtures/provedHop'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 

@@ -187,6 +187,8 @@ function startDistance(hasSphere: boolean, fov: number = FOV): number {
 const GLIDE_TAU = 0.45
 const GLIDE_SECONDS = 1.6
 const GLIDE_MAX_CELLS = 300
+/** In WALK, how far off on each axis your gibson may be and still be where the last frame drew it. Small: a respawn a few steps away is a cut, not a glide. */
+const SAME_PLACE_CELLS = 3
 
 /**
  * Seconds of the stretched follow (GLIDE_TAU) the view's centre takes back
@@ -845,6 +847,8 @@ export function Rig(): JSX.Element {
   // view half a turn (arkinox, 2026-12-03).
   const smooth = useRef(new Vector3())
   const prevOrigin = useRef<Position | null>(null)
+  /** Where your gibson was drawn last frame, from prevOrigin: without the height of a jump or a fall, or what carries you. */
+  const stood = useRef(new Vector3())
   const prevScale = useRef(-1)
   // Seconds of stretched follow left in a hyperspace fly-to, and the frame
   // the previous focus effect saw, so the next one can tell a move within
@@ -1020,6 +1024,15 @@ export function Rig(): JSX.Element {
       c.update()
       reposeTour(arrived)
       return
+    }
+    // In WALK, and your gibson is where the last frame drew it, on the ground or in the air: a chain of its own has begun under you (its first moves landing,
+    // which move the anchor as well), and there is nothing to frame. The per-frame origin shift below carries the camera; a
+    // cut here lost it the frame it carries from, and the eye stood as far off as the walk had come (a ship ten seconds
+    // out: 200 gibsons) and eased back for over a second.
+    if (s.walking && before !== null && before.view === view && before.focusPubkey === focusPubkey && prevOrigin.current && prevScale.current === s.scaleExp) {
+      const by = originShift(prevOrigin.current, alignedOrigin(s.anchor, s.scaleExp), s.scaleExp, s.axes())
+      const to = s.cursorOffset()
+      if (stood.current.toArray().every((v, i) => Math.abs(v + by[i] - to[i]) < SAME_PLACE_CELLS)) { trace('walk-in-place'); return }
     }
     trace('reframe')
     glideLeft.current = 0
@@ -1290,6 +1303,7 @@ export function Rig(): JSX.Element {
     let tx = live[0] + (lag ? lag[0] : 0)
     let ty = live[1] + (lag ? lag[1] : 0)
     let tz = live[2] + (lag ? lag[2] : 0)
+    stood.current.set(tx, ty, tz)
     // The centre of the cursor's own gibson as drawn: the walls behind the
     // avatar's eye are asked from the eased walker point's distance from it
     // (walkEyeRig.ts), and they stand on gibsons, not on the zoom's cells.

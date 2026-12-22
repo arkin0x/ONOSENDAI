@@ -13,10 +13,10 @@
  * time LIVE is turned on and each time the setting is (`moment`), and never
  * because somebody walked up to you. It is owed until the relay is known to
  * take live state and you may be told of. Within ASK_WITHIN_MS of the moment
- * that is at once; later it waits for a pause in the play (`pause`). Without
- * a voucher nothing is shared and everything is still heard. A key that signs
- * without asking anybody (`silent`) vouches whenever somebody is there to be
- * told.
+ * that is at once; later it waits for a pause in the play (`pause`). When the
+ * day of a voucher ends, one more is owed, at a pause. Without a voucher
+ * nothing is shared and everything is still heard. A key that signs without
+ * asking anybody (`silent`) vouches whenever somebody is there to be told.
  *
  * WHETHER ANYTHING MAY LEAVE is asked last thing before it does (`may`), after
  * the message is sealed: LOCAL, the switch and the account are as they are
@@ -90,6 +90,8 @@ export class LiveLink {
   /** A signer that has to be asked is owed a question since then, and has not been asked it. */
   private owed = false
   private owedAt = -Infinity
+  /** There was a voucher: when it is there no more, its day ended. */
+  private had = false
   private clock = Number.NaN
   /** The rooms wanted, and those subscribed to. */
   private wanted = new Set<string>()
@@ -166,6 +168,7 @@ export class LiveLink {
   leave(now: number): void {
     this.session?.end()
     this.session = null
+    this.had = false
     this.identity = ''
     this.sleep(now)
   }
@@ -201,7 +204,9 @@ export class LiveLink {
 
   /** Whether anything may leave: there is a voucher, or there may be one in a moment, or it is still to be learnt whether the relay takes live state at all. Else you only listen. */
   private canTell(s: LiveSession): boolean {
-    if (s.vouched()) { this.owed = false; return true }
+    if (s.vouched()) { this.owed = false; this.had = true; return true }
+    // Its day ended: one more request, at a pause and not in the middle of play.
+    if (this.had) { this.had = false; if (!this.owed) { this.owed = true; this.owedAt = -Infinity } }
     return !s.off && (this.deps.silent() || s.pending || (this.owed && (!this.supported || this.mayAsk())))
   }
 

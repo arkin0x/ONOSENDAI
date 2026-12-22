@@ -131,6 +131,20 @@ describe('when you are told of', () => {
     expect(net.sent[0].kind).toBe(23335)
     expect(net.sent[0].tags).toEqual([['d', room.lookupId], ['client', 'ONOSENDAI']])
   })
+  it('sends nothing once another window has saved LOCAL, though this one has not heard of it', async () => {
+    const key = `onosendai:live:${me()}`, was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const mem = new Map<string, string>([[key, '0']])
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { length: 0, key: () => null, getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v) }, removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() } } })
+    try {
+      await frames(20)
+      expect(useCyberspace.getState().live).toBe(true)
+      expect(net.sent).toEqual([])
+      mem.set(key, '1')
+      resetLiveState(); net.subs = []
+      await frames(20)
+      expect(net.sent).toHaveLength(1)
+    } finally { if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete (globalThis as { localStorage?: unknown }).localStorage }
+  })
   it('neither sends nor listens on Cyberspace TV', async () => {
     useTv.setState({ on: true })
     expect(mayHear()).toBe(false)

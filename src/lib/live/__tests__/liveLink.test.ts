@@ -177,20 +177,32 @@ describe('a signer that has to be asked', () => {
     expect(a.asked).toBe(2)
     expect(b.heard.some((h) => h.identity === a.id)).toBe(true)
   })
-  it('is not asked when the day of its voucher ends in the middle of play, where a key on the device renews by itself', async () => {
+  it('is asked once more when the day of its voucher ends, at the next pause; a key on the device renews by itself', async () => {
     for (const silent of [false, true]) {
       const t = new Town(), a = t.add(walk(), { silent }), b = t.add(stand(5))
       await t.run(10_000)
       expect(a.asked).toBe(1)
-      const s = (a.link as unknown as { session: { until: number } }).session
-      // At a pause too: nothing is owed.
-      a.pause = true
-      s.until = 0
-      const from = t.ms
+      const day = (): void => { (a.link as unknown as { session: { until: number } }).session.until = 0 }
+      day()
+      let from = t.ms
       await t.run(30_000)
+      // In the middle of play nobody is asked, and until then nothing is shared.
       expect(a.asked).toBe(silent ? 2 : 1)
       expect(b.heard.some((h) => h.ms > from + 5_000)).toBe(silent)
       expect(a.heard.some((h) => h.ms > from)).toBe(true)
+      if (silent) continue
+      a.pause = true
+      from = t.ms
+      await t.run(10_000)
+      expect(a.asked).toBe(2)
+      expect(b.heard.some((h) => h.identity === a.id && h.ms > from)).toBe(true)
+      await t.run(60_000)
+      expect(a.asked).toBe(2)
+      // And no answer to it is the end of it, at every pause after.
+      a.sign = async () => { a.asked++; throw new Error('the signer did not answer in time') }
+      day()
+      await t.run(120_000)
+      expect(a.asked).toBe(3)
     }
   })
 })

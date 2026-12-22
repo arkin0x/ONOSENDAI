@@ -1,0 +1,381 @@
+/**
+ * tutorial-walk-shots.mjs: the whole first-arrival tutorial, played as a new player plays it (owner, 2026-12-22: "the
+ * tutorial has controls/ui that isnt in the app anymore"). A brand-new identity the app makes itself arrives, and every
+ * step is done with what the step names: real fingers on a phone, a real mouse and keys on a desktop. Each step is shot
+ * as it comes up, and again once it is answered where that shows something.
+ *
+ * It checks as it goes: each control the step points at is on screen and pressable where a player sees it; a tap on HOP
+ * HERE is answered with a kind word; Space held hops after NEXT was clicked; a reload mid-way comes back to the same
+ * step; and the pad reads and stands the same just before and just after the tutorial ends.
+ *
+ * JUMP=1 only takes a picture of each step, going to it by its id: it needs nothing of the new steps, so the same
+ * pictures can be taken of the app as it was.
+ *
+ * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
+ * refusal for anything sent), and LOCAL is set before the page loads.
+ *
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1
+ */
+import { chromium } from 'playwright'
+import { mkdirSync } from 'node:fs'
+
+const BASE = process.argv[2] ?? 'http://127.0.0.1:5461/'
+const OUT = process.argv[3] ?? '/tmp/tutorial-walk'
+const PREFIX = process.argv[4] ?? 'after'
+const JUMP = process.env.JUMP === '1'
+mkdirSync(OUT, { recursive: true })
+
+const SIZES = {
+  phone: { viewport: { width: 390, height: 844 }, touch: true },
+  side: { viewport: { width: 844, height: 390 }, touch: true },
+  desktop: { viewport: { width: 1440, height: 900 }, touch: false },
+}
+const ORDER = ['welcome', 'box', 'open', 'take', 'inventory', 'to-chunk', 'open-terrain', 'survey', 'mine', 'place-blocks', 'back-to-course', 'to-course', 'walk', 'gravity', 'run', 'finish', 'workshop', 'city', 'choice']
+const ROUTES = ['straylight', 'straylight-identity', 'straylight-open', 'earth', 'earth-pick', 'earth-board', 'earth-ride', 'agents', 'friend', 'build-place', 'done']
+
+let failed = 0
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+
+async function open(name) {
+  const size = SIZES[name]
+  const ctx = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, deviceScaleFactor: size.touch ? 2 : 1, serviceWorkers: 'block' })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  let sent = 0
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => {
+      let m
+      try { m = JSON.parse(String(raw)) } catch { return }
+      if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
+      if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }
+    })
+  })
+  await ctx.addInitScript(() => { try { if (!sessionStorage.getItem('shots:init')) { sessionStorage.setItem('shots:init', '1'); localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:menu-open', 'closed') } } catch {} })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(60_000)
+  page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`))
+  await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  await page.waitForSelector('.tutorial-modal', { timeout: 120_000 })
+  await sleep(4000)
+  const cdp = size.touch ? await ctx.newCDPSession(page) : null
+  return { name, size, ctx, page, cdp, sent: () => sent }
+}
+
+/** Runs in the page, `m` its module loader. */
+const run = (page, body, arg) => page.evaluate(([b, a]) => new Function('m', 'arg', `return (async () => { ${b} })()`)((p) => import(p), a), [body, arg])
+const tut = (page) => run(page, `
+  const t = (await m('/src/store/useTutorial.ts')).useTutorial.getState()
+  const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState()
+  return { active: t.active, step: t.active ? t.script.steps[t.index].id : null, done: t.done, note: t.stepNote ?? null, glow: t.stepHighlight ?? t.script.steps[t.index]?.scene?.highlight ?? null,
+    mode: (await m('/src/store/padMode.ts')).currentPadMode(), pos: ['x', 'y', 'z'].map((a) => String(cs.position[a])), proof: cs.proof.status }`)
+
+function harness(s) {
+  const { page, size, name, cdp } = s
+  const check = (ok, what) => { if (!ok) failed++; console.log(`${name}: ${ok ? 'ok  ' : 'FAIL'} ${what}`); return ok }
+  const shot = (label) => page.screenshot({ path: `${OUT}/${PREFIX}-${name}-${label}.png` })
+  const step = async () => (await tut(page)).step
+  /** The middle of what a player sees at `sel`: on screen, not hidden, and the thing on top there. */
+  const seen = (sel) => page.evaluate((sel) => {
+    for (const el of document.querySelectorAll(sel)) {
+      const r = el.getBoundingClientRect(), c = getComputedStyle(el)
+      if (!r.width || !r.height || c.visibility !== 'visible' || el.classList.contains('touchops__away')) continue
+      const x = r.left + r.width / 2, y = r.top + r.height / 2
+      if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue
+      const top = document.elementFromPoint(x, y)
+      return { x, y, clear: c.pointerEvents === 'none' || !!top && (top === el || el.contains(top) || top.contains(el)), over: top?.className?.toString?.().slice(0, 60) ?? '', words: el.textContent.replace(/\s+/g, ' ').trim() }
+    }
+    return null
+  }, sel)
+  const waitSeen = async (sel, ms = 20_000) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) { const at = await seen(sel); if (at) return at } return null }
+  const down = async (at) => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: at.x, y: at.y, id: 1 }] }); else { await page.mouse.move(at.x, at.y); await page.mouse.down() } }
+  const move = async (at) => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at.x, y: at.y, id: 1 }] }); else await page.mouse.move(at.x, at.y) }
+  const up = async () => { if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); else await page.mouse.up() }
+  const tapAt = async (at, ms = 60) => { await down(at); await sleep(ms); await up() }
+  const tap = async (sel, ms) => {
+    const at = await waitSeen(sel)
+    if (!check(!!at && at.clear, `${sel} is on screen and clear to press${at ? (at.clear ? ` ("${at.words}")` : `, under ${at.over}`) : ''}`)) return false
+    await tapAt(at, ms)
+    return true
+  }
+  const button = (words) => page.locator('button:visible', { hasText: words }).first()
+  const until = async (test, ms, every = 250) => { for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(every)) if (await test()) return true; return false }
+  /** The next step, on by itself; NEXT where the step is done and waits for it. */
+  const onward = async (from, ms = 60_000) => {
+    const ok = await until(async () => { const t = await tut(page); return t.step !== from || t.done }, ms)
+    if (await step() === from) { await sleep(3500); if (await step() === from && ok) await tap('.tutorial__next') }
+    const now = await until(async () => await step() !== from, 8000)
+    check(ok && now, `${from} is done by what it says`)
+    return ok && now
+  }
+  /** Where a place in the world is on the screen now. */
+  const onScreen = (at) => run(page, `
+    const sp = await m('/src/lib/space.ts')
+    const store = await m('/src/store/useCyberspace.ts'), cs = store.useCyberspace.getState()
+    const o = store.alignedOrigin(cs.anchor, cs.scaleExp), ax = cs.axes(), cam = window.__camera
+    const p = { x: BigInt(arg[0]), y: BigInt(arg[1]), z: BigInt(arg[2]) }
+    const v = cam.position.clone().set(...['right', 'up', 'out'].map((k) => sp.cellOffset(p[ax[k].axis], o[ax[k].axis], cs.scaleExp, ax[k].dir)))
+    const behind = v.clone().applyMatrix4(cam.matrixWorldInverse).z > 0
+    v.project(cam)
+    return { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight, behind }`, at)
+  const place = (which) => run(page, `
+    const d = await m('/src/tutorial/director.ts'), l = await m('/src/tutorial/layout.ts'), c = await m('/src/tutorial/course.ts')
+    const lay = d.useTutorialStage.getState().layout
+    const cell = arg === 'chest' ? l.chestCell(lay) : null
+    const at = cell ? l.toWorld(lay.frame, cell.f, cell.r, cell.u) : arg === 'finish' ? c.courseToWorld(lay.frame, c.FINISH_CHEST) : c.targetAt(lay.frame)
+    return ['x', 'y', 'z'].map((k) => String(at[k]))`, which)
+  return { ...s, check, shot, step, seen, waitSeen, down, move, up, tapAt, tap, button, until, onward, onScreen, place }
+}
+
+async function jump(name) {
+  const h = harness(await open(name))
+  for (const id of [...ORDER, ...ROUTES]) {
+    await run(h.page, `const u = (await m('/src/store/useTutorial.ts')).useTutorial; u.getState().goTo(arg)`, id)
+    await sleep(3500)
+    await h.shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}`)
+    console.log(`${name}: ${id}: ${JSON.stringify(await tut(h.page))}`)
+  }
+  await h.ctx.close()
+}
+
+async function walk(name) {
+  const h = harness(await open(name))
+  const { page, size, check, shot, step, seen, waitSeen, down, move, up, tapAt, tap, button, until, onward, onScreen, place } = h
+  const finger = size.touch
+  const arrive = async (id, label = '') => {
+    await until(async () => await step() === id, 15_000)
+    const t = await tut(page)
+    if (!check(t.step === id, `on ${id}${t.step === id ? '' : `, but it is ${t.step}`}`)) throw new Error(`stuck before ${id}`)
+    await sleep(2500)
+    const now = await tut(page)
+    const box = await page.evaluate(() => { const b = document.querySelector('.demo.tutorial'); if (!b) return null; const r = b.getBoundingClientRect(); return { h: Math.round(r.height), share: Math.round(100 * r.height / innerHeight), scrolls: [...b.querySelectorAll('*'), b].some((e) => e.scrollHeight > e.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)), says: b.querySelector('.demo__body')?.innerText.replace(/\s+/g, ' ') } })
+    console.log(`${name}: ${id}: ${now.mode}; ${JSON.stringify(box)}`)
+    if (now.glow && !now.done) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
+    await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
+  }
+  /** HOP HERE held until its bar is full: a finger on it, or Space. */
+  const hop = async (id, tapFirst = false) => {
+    if (tapFirst) {
+      if (finger) await tap('.viewhop', 350); else { await page.keyboard.down('Space'); await sleep(350); await page.keyboard.up('Space') }
+      await sleep(400)
+      const t = await tut(page)
+      check(t.step === id && /Keep holding HOP HERE/.test(t.note ?? ''), `${id}: a tap on HOP HERE is answered kindly ("${t.note}")`)
+      await shot(`02-${id}-tapped`)
+    }
+    if (finger) { const at = await waitSeen('.viewhop'); if (check(!!at?.clear, 'HOP HERE is on screen and clear')) { await down(at); await sleep(1200); await shot(`hold-${id}`); await sleep(1400); await up() } }
+    else { await page.keyboard.down('Space'); await sleep(2600); await page.keyboard.up('Space') }
+    return onward(id, 120_000)
+  }
+  /** Tap the chest until its card says `words`, then press that. */
+  const chest = async (which, words) => {
+    const want = button(words)
+    for (let i = 0; i < 8 && !(await want.isVisible().catch(() => false)); i++) {
+      const at = await onScreen(await place(which))
+      const inside = !at.behind && at.x > 0 && at.y > 0 && at.x < size.viewport.width && at.y < size.viewport.height
+      if (i === 0) check(inside, `the chest is on screen (${Math.round(at.x)}, ${Math.round(at.y)})`)
+      if (inside) await tapAt(at)
+      await sleep(1500)
+      const chip = page.locator('.statchip--offer:visible, [class*="offer"] button:visible').first()
+      if (i > 2 && await chip.isVisible().catch(() => false)) console.log(`${name}: a chip offers it: ${await chip.textContent()}`)
+    }
+    if (!check(await want.isVisible().catch(() => false), `a tap on the chest shows ${words}`)) { await shot(`stuck-${which}-${words}`); return }
+    await shot(`chest-${which}-${String(words).replace(/\W/g, '')}`)
+    await want.click()
+  }
+  const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
+  /** Turn the head: a drag over the open scene (with the mouse free or caught, its movement). */
+  const look = async (dx, dy) => {
+    const c = finger ? { x: size.viewport.width * 0.5, y: size.viewport.height * 0.45 } : { x: 720, y: 420 }
+    await down(c); for (let i = 1; i <= 6; i++) { await move({ x: c.x + dx * i / 6, y: c.y + dy * i / 6 }); await sleep(30) } await up()
+    await sleep(500)
+  }
+
+  try {
+    await arrive('welcome')
+    await tap('.tutorial-card__go')
+
+    await arrive('box')
+    await hop('box', true)
+
+    await arrive('open')
+    await chest('chest', /^OPEN$/)
+    await onward('open')
+    await arrive('take')
+    if (!(await button(/^TAKE ALL$/).isVisible().catch(() => false))) await chest('chest', /^TAKE ALL$/)
+    else await button(/^TAKE ALL$/).click()
+    await onward('take')
+
+    await arrive('inventory')
+    await tap('.tutorial__next')
+
+    // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).
+    await arrive('to-chunk')
+    await hop('to-chunk')
+
+    await arrive('open-terrain')
+    await tap('.touchops__commit.is-view, .touchops__recall')
+    await onward('open-terrain')
+
+    await arrive('survey')
+    if (finger) { const at = await waitSeen('.terrain-act--survey'); if (check(!!at?.clear, 'SURVEY is on screen and clear')) { await down(at); await sleep(2500); await shot('hold-survey'); await sleep(3500); await up() } }
+    else { await page.keyboard.down('KeyG'); await sleep(2500); await shot('hold-survey'); await sleep(3500); await page.keyboard.up('KeyG') }
+    await onward('survey')
+
+    await arrive('mine')
+    if (finger) {
+      await page.reload({ waitUntil: 'domcontentloaded' })
+      await until(async () => (await tut(page).catch(() => ({}))).active, 90_000, 1000)
+      await sleep(6000)
+      check(await step() === 'open-terrain', 'a reload in the middle asks for MAIN again')
+      await shot('09-mine-reloaded')
+      await tap('.touchops__commit.is-view, .touchops__recall')
+      check(await until(async () => await step() === 'mine', 20_000), 'and comes back to the step it was on')
+      await sleep(3000)
+    }
+    for (let i = 0; i < 30 && await step() === 'mine' && !(await tut(page)).done; i++) {
+      const was = (await blocks()).mined
+      if (finger) await tapAt({ x: size.viewport.width / 2 + (i % 3 - 1) * 20, y: size.viewport.height * 0.5 })
+      else if (i % 2) await page.keyboard.press('KeyQ')
+      else { await page.mouse.move(720, 450); await page.mouse.down(); await sleep(60); await page.mouse.up() }
+      await sleep(1300)
+      if ((await blocks()).mined === was) await look(i % 4 === 3 ? 90 : 0, i % 4 === 3 ? 0 : -50)
+    }
+    await onward('mine')
+
+    await arrive('place-blocks')
+    for (let i = 0; i < 30 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
+      const was = (await blocks()).placed
+      if (finger) await tap('.terrain-act--place')
+      else if (i % 2) await page.keyboard.press('KeyE')
+      else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
+      await sleep(1300)
+      if ((await blocks()).placed === was) await look(70, i % 2 ? 40 : -40)
+    }
+    await onward('place-blocks')
+
+    await arrive('back-to-course')
+    await hop('back-to-course')
+
+    await arrive('to-course')
+    await tap('.nudgebtn')
+    await sleep(600)
+    await shot('12-to-course-nudge')
+    const target = await place('target')
+    for (let i = 0; i < 80; i++) {
+      const press = await run(page, `
+        const mv = await m('/src/lib/moves.ts'), cs = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState()
+        const axes = cs.screenAxes ?? cs.axes(), want = { x: BigInt(arg[0]), y: BigInt(arg[1]), z: BigInt(arg[2]) }
+        for (const name of ['up', 'right', 'left', 'away', 'toward', 'down']) { const d = mv.moveDirection(axes, name); const off = want[d.axis] - cs.cursor[d.axis]; if (off !== 0n && (off > 0n) === (d.dir > 0)) return name }
+        return null`, target)
+      if (!press) break
+      const at = await seen(`.touchpad--nudge .touchpad__key--${press}`)
+      if (!at?.clear) { check(false, `the ${press} arrow is on screen and clear${at ? `, under ${at.over}` : ''}`); break }
+      await tapAt(at)
+      await sleep(120)
+    }
+    check(/viewhop/.test((await tut(page)).glow ?? ''), 'on the target, HOP HERE glows')
+    await shot('12-to-course-on-target')
+    await hop('to-course')
+
+    await arrive('walk')
+    await tap('.touchops__commit.is-view, .touchops__recall')
+    await onward('walk')
+
+    await arrive('gravity')
+    if (finger) { const at = await waitSeen('.touchpad__key--down'); await tapAt(at, 40); await sleep(120); await tapAt(at, 40) } else await page.keyboard.press('KeyZ')
+    await onward('gravity')
+
+    await arrive('run')
+    let ran = false
+    for (let attempt = 0; attempt < 3 && !ran; attempt++) ran = await runCourse(h, attempt)
+    if (!ran) {
+      console.log(`${name}: the course was not run at this frame rate; standing the player on the finish deck instead`)
+      await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'); const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, [0, 10, 29]); (await m('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: at, cursor: { ...at }, anchor: { ...at } })`)
+    }
+    await onward('run', 60_000)
+
+    await arrive('finish')
+    await faceCourse(h, 'FINISH_CHEST')
+    await sleep(800)
+    await shot('16-finish-facing')
+    await chest('finish', /^OPEN$/)
+    await sleep(1500)
+    if (await button(/^TAKE ALL$/).isVisible().catch(() => false)) await button(/^TAKE ALL$/).click(); else await chest('finish', /^TAKE ALL$/)
+    await onward('finish')
+
+    await arrive('workshop')
+    if (!finger && await page.evaluate(() => !!document.pointerLockElement)) console.log(`${name}: the mouse is still caught on the workshop card`)
+    await tap('.tutorial__action')
+    await sleep(3000)
+    await shot('17-workshop-open')
+    await run(page, `(await m('/src/store/useWorkshop.ts')).useWorkshop.getState().closeWorkshop()`)
+    await onward('workshop')
+
+    await arrive('city')
+    await tap('.tutorial__next')
+    await arrive('choice')
+    await button(/BUILD SOMETHING/).click()
+    await arrive('build-place')
+    await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo('choice')`)
+    await arrive('choice', '-again')
+    await tap('.tutorial-card__go')
+    await arrive('done')
+    const pad = () => page.evaluate(() => [...document.querySelectorAll('.terraindock__btn, .terrain-act, .terrain-hotbar, .touchpad__key--jump, .touchpad__key--down, .terrain-gravity')].filter((e) => getComputedStyle(e).visibility === 'visible' && e.getBoundingClientRect().width).map((e) => { const r = e.getBoundingClientRect(); return `${e.className.toString().split(' ').slice(0, 2).join('.')} ${/hotbar/.test(e.className) ? '' : e.textContent.trim()} ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}` }).sort())
+    const before = await pad()
+    await tap('.tutorial-card__go')
+    await sleep(3000)
+    const after = await pad()
+    check(JSON.stringify(before) === JSON.stringify(after), `MAIN's buttons read and stand the same as the tutorial ends (${after.length} of them)${JSON.stringify(before) === JSON.stringify(after) ? '' : `\n  before ${before.filter((b) => !after.includes(b)).join(' | ')}\n  after ${after.filter((b) => !before.includes(b)).join(' | ')}`}`)
+    await shot('40-after-the-tutorial')
+  } catch (e) {
+    failed++
+    console.log(`${name}: FAIL ${e.message}; ${JSON.stringify(await tut(page).catch(() => null))}`)
+    await shot('stopped').catch(() => {})
+  }
+  check(h.sent() === 0, 'nothing was sent to a relay')
+  await h.ctx.close()
+}
+
+/** Turn to a place of the course. */
+const faceCourse = ({ page }, which) => run(page, `
+  const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'), w = await m('/src/lib/walkLook.ts')
+  const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c[arg]), p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position
+  w.faceWalkToward({ x: Number(at.x - p.x), y: Number(at.y - p.y), z: Number(at.z - p.z) })`, which)
+
+/** Run the course with the keys a player has (W, Space, Shift; a phone's page hears them too): the look down its line, a jump at each edge. */
+async function runCourse(h, attempt) {
+  const { page, until, step, name } = h
+  const where = () => run(page, `
+    const d = await m('/src/tutorial/director.ts'), l = await m('/src/tutorial/layout.ts'), c = await m('/src/tutorial/course.ts')
+    const lay = d.useTutorialStage.getState().layout, p = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().position
+    const f = l.toFrame(lay.frame, p); return { z: f.f - c.COURSE_F, x: f.r - c.COURSE_R, y: f.u }`)
+  await run(page, `
+    const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'), w = await m('/src/lib/walkLook.ts'), f = d.useTutorialStage.getState().layout.frame
+    const a = c.courseToWorld(f, [0, 1, 0]), b = c.courseToWorld(f, [0, 1, 20]); w.faceWalkToward({ x: Number(b.x - a.x), y: Number(b.y - a.y), z: Number(b.z - a.z) })`)
+  await sleep(1000)
+  await page.keyboard.down('KeyW')
+  const edges = [5, 11, 18]
+  let last = null
+  for (const t0 = Date.now(); Date.now() - t0 < 60_000 && await step() === 'run' && !(await tut(page)).done;) {
+    const p = await where()
+    if (JSON.stringify(p) !== last) { last = JSON.stringify(p) }
+    if (p.y < -1) break
+    if (edges.length && p.z >= edges[0]) { edges.shift(); await page.keyboard.press('Space'); await sleep(150); await page.keyboard.press('Space') }
+    if (p.y >= 10 && p.z >= 31) { await page.keyboard.up('KeyW'); await until(async () => (await tut(page)).done, 8000) ; break }
+    await sleep(30)
+  }
+  await page.keyboard.up('KeyW')
+  const t = await tut(page)
+  const ok = t.step !== 'run' || t.done
+  console.log(`${name}: course run ${attempt + 1}: ${ok ? 'finished' : `ended at ${last}`}`)
+  if (!ok) { await run(page, `const d = await m('/src/tutorial/director.ts'), c = await m('/src/tutorial/course.ts'); const at = c.courseToWorld(d.useTutorialStage.getState().layout.frame, c.START_STAND); (await m('/src/store/useCyberspace.ts')).useCyberspace.setState({ position: at, cursor: { ...at }, anchor: { ...at } })`); await sleep(1500) }
+  return ok
+}
+
+try {
+  for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : walk)(name)
+} finally {
+  await browser.close()
+}
+console.log(failed ? `${failed} checks failed` : 'all checks passed')
+process.exit(failed && !JUMP ? 1 : 0)

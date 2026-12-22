@@ -18,11 +18,13 @@
  */
 
 import { CELLS, parseChunkKey } from '../lib/terrain/coords'
-import { generateChunkLoose } from '../lib/terrain/blocksClient'
+import { workersNow } from '../lib/terrain/fieldWorkers'
+import { fineAsync, generateChunk, generateChunkLoose, lodAsync } from '../lib/terrain/blocksClient'
 import { OPEN_GROUND, type BaseGround } from '../lib/terrain/groundRevision'
 import { applyLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import { readChunkKept } from '../lib/terrain/terrainDb'
-import { lodEmpty, lodOf } from '../lib/terrain/farLod'
+import { blocksSum, lodEmpty, lodOf } from '../lib/terrain/farLod'
+import { chunkMode } from '../terrain/ahead'
 import { farLods } from '../terrain/farTerrain'
 import type { TerrainSession } from './useTerrain'
 
@@ -31,14 +33,24 @@ export const farBuildStats = { made: 0, failed: 0, ms: 0, lastMs: 0, waiting: 0 
 
 type Field = Pick<TerrainSession, 'owner' | 'plane' | 'db' | 'layers' | 'pending' | 'revisions' | 'surveyedKeys' | 'unknown'>
 
-let queue: string[] = []
-let field: Field | null = null
-let running = false
+/** A chunk whose copy is wanted: its rank (terrain/ahead.ts), and whether its finer copy is what is missing. */
+export interface FarWant { key: string; rank?: number; fine?: boolean }
 
-const groundAt = async (key: string, r: BaseGround): Promise<Uint8Array | null> => {
+/** Chunks ranked nearer than this keep the ground made for their copy (lib/terrain/blocksClient.ts GROUNDS_KEPT): the field will ask for it within seconds, and it is the dearest thing to make. */
+export const KEEP_GROUND_RANK = 10
+
+let queue: FarWant[] = []
+let field: Field | null = null
+let running = 0
+/** Those being made now: a new list naming one never makes it twice. */
+const making = new Set<string>()
+/** How many are made at once: one, or two while the field has three workers, so one is always left for what is near. */
+const atOnce = (): number => Math.max(1, workersNow() - 1)
+
+const groundAt = async (key: string, r: BaseGround, keep = false): Promise<Uint8Array | null> => {
   if (r === OPEN_GROUND) return new Uint8Array(CELLS)
   const base = parseChunkKey(key)
-  return base ? (await generateChunkLoose(base, r)).blocks : null
+  return base ? (await (keep ? generateChunk : generateChunkLoose)(base, r)).blocks : null
 }
 
 /**
@@ -46,7 +58,7 @@ const groundAt = async (key: string, r: BaseGround): Promise<Uint8Array | null> 
  * over it (read over its own revision's ground where that differs, as the field does), then your log. Null when it is
  * not yours to draw or cannot be made.
  */
-export async function farBlocks(s: Field, key: string): Promise<Uint8Array | null> {
+export async function farBlocks(s: Field, key: string, keep = false): Promise<Uint8Array | null> {
   if (!s.surveyedKeys.has(key) || s.unknown.has(key)) return null
   let layer: Layer | null = s.layers.get(key) ?? null
   let ops: ReadonlyArray<{ cell: number; id: number }> = (s.pending.get(key) ?? []).map((p) => p.change)
@@ -56,7 +68,7 @@ export async function farBlocks(s: Field, key: string): Promise<Uint8Array | nul
   }
   const lr = layer ? layerRevision(layer) : null
   const revision: BaseGround = s.revisions.get(key)?.revision ?? lr ?? 2
-  const ground = await groundAt(key, revision)
+  const ground = await groundAt(key, revision, keep)
   if (!ground) return null
   let blocks: Uint8Array | null = null
   if (layer && (lr === revision || (lr === null && layer.form === 'whole'))) blocks = applyLayer(ground, layer, revision)
@@ -73,29 +85,45 @@ export async function farBlocks(s: Field, key: string): Promise<Uint8Array | nul
 const hidden = (): boolean => typeof document !== 'undefined' && document.hidden
 
 async function pump(): Promise<void> {
-  if (running) return
-  running = true
+  if (running >= atOnce()) return
+  running++
   try {
-    while (queue.length && field) {
+    while (queue.length && field && running <= atOnce()) {
       if (hidden()) break
       const s = field
-      const key = queue.shift() as string
+      const { key, rank, fine } = queue.shift() as FarWant
       farBuildStats.waiting = queue.length
-      if (farLods.get(key)) continue
-      const t0 = performance.now()
-      const blocks = await farBlocks(s, key).catch(() => null)
-      if (field !== s) continue
-      if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
-      const lod = lodOf(blocks)
-      // A copy the field made meanwhile is the exact one: kept.
-      if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1)
-      const ms = performance.now() - t0
-      farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms
-      // The page breathes between chunks: a frame, a tap, the field's own work.
-      await new Promise((r) => setTimeout(r, 0))
+      const had = farLods.get(key)
+      if (making.has(key) || (had && !(fine && !had.fine))) continue
+      making.add(key)
+      try {
+        const t0 = performance.now()
+        const blocks = await farBlocks(s, key, rank !== undefined && rank <= KEEP_GROUND_RANK).catch(() => null)
+        if (field !== s) continue
+        if (!blocks) { farBuildStats.failed++; farLods.note(key, null, -2); continue }
+        // In the worker, where the page has frames to keep.
+        const { lod, sum } = (chunkMode.old ? null : await lodAsync(blocks).catch(() => null)) ?? { lod: lodOf(blocks), sum: blocksSum(blocks) }
+        if (field !== s) continue
+        // A copy the field made meanwhile is the exact one: kept.
+        if (!farLods.get(key)) farLods.note(key, lodEmpty(lod) ? null : lod, -1, sum)
+        const at = farLods.get(key)
+        if (fine && at && !at.fine) {
+          // Only of the very blocks the copy is of. Not those: asked no more, until the chunk has another copy.
+          if (at.sum !== sum) { if (at === had) at.noFine = true }
+          else {
+            const q = await fineAsync(blocks).catch(() => null)
+            if (q && field === s) farLods.noteFine(key, at, q)
+          }
+        }
+        if (field !== s) continue
+        const ms = performance.now() - t0
+        farBuildStats.made++; farBuildStats.ms += ms; farBuildStats.lastMs = ms
+        // The page breathes between chunks: a frame, a tap, the field's own work.
+        await new Promise((r) => setTimeout(r, 0))
+      } finally { making.delete(key) }
     }
   } finally {
-    running = false
+    running--
   }
 }
 
@@ -103,11 +131,11 @@ async function pump(): Promise<void> {
  * The chunks whose copies are wanted and not kept, the first wanted most (scene/FarCopies.tsx picks them, nearest
  * and ahead first), for the field `s`. Each call replaces the list: what is no longer wanted is never made.
  */
-export function wantFar(s: Field | null, keys: readonly string[]): void {
+export function wantFar(s: Field | null, keys: ReadonlyArray<string | FarWant>): void {
   if (field !== s) { field = s; queue = [] }
-  queue = keys.slice()
+  queue = keys.map((k) => (typeof k === 'string' ? { key: k } : k))
   farBuildStats.waiting = queue.length
-  if (queue.length && field) void pump()
+  if (queue.length && field) for (let i = running; i < atOnce(); i++) void pump()
 }
 
 /** For tests: everything asked for so far is made. */

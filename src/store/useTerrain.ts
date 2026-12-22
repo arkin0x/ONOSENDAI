@@ -65,6 +65,7 @@ import { RING, TerrainWorld, REACH, type Change, type ChunkSlot } from '../lib/t
 import { applyLayer, encodeLayer, isLayer, layerRevision, rebaseBlocks, type Layer } from '../lib/terrain/layer'
 import type { GroundFacts } from '../lib/terrain/assay'
 import { generateChunk } from '../lib/terrain/blocksClient'
+import { workersNow } from '../lib/terrain/fieldWorkers'
 import type { GroundAnswer } from '../lib/terrain/makeBlocksClient'
 import { hardnessFolded } from '../lib/terrain/generate'
 import { OPEN_GROUND, groundWriteRevision, isGroundRevision, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
@@ -95,7 +96,7 @@ import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
   addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
-  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -110,6 +111,8 @@ import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onI
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
+import { ahead, beside, chunkRank, FOOT_LEAN, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
+import { wallsNear, wallsStillHold, type WallsGiven } from '../terrain/wallsHold'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
@@ -1952,6 +1955,16 @@ export function lookMoved(): void {
   }, LOOK_FOLLOW_MS)
 }
 
+/**
+ * The way ahead turned, started or ended, or you went on some way (scene/TerrainLayer.tsx, terrain/ahead.ts): the field
+ * holds what is wanted now, the first wanted first; what others built there and this device kept is drawn, the relay
+ * never asked for it.
+ */
+export function aheadTurned(turned: boolean): void {
+  if (turned && ahead.on) void drawAhead()
+  if (terrainSession) void syncTerrain()
+}
+
 /** For tests: the chunks held for the look centre. */
 export function lookHeldKeys(): string[] {
   return [...lookHeld.keys()]
@@ -2005,7 +2018,14 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
   const drawRing = fieldRing()
-  for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
+  // While you walk or fly in first person: as many, leaning the way you go (terrain/ahead.ts).
+  const leaning = ahead.on && useCyberspace.getState().walking
+  if (leaning) for (const off of fullOffsets()) {
+    const o = world.origin
+    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+  }
+  else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }
     const k = chunkKey(base)
@@ -2040,9 +2060,16 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
+  // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
+  const kept = new Set<ChunkSlot>()
+  if (leaning) {
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off, FOOT_LEAN) - chunkRank(b.off, FOOT_LEAN))
+    // Kept by a rounder measure than they are drawn by: a look aside or back finds them.
+    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off, FOOT_LEAN) <= KEPT_RANK * fullRank()) kept.add(sl)
+  }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
-    if (want.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
+    if (want.has(slot) || kept.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
     lookHeld.delete(slot.key)
     await foldKey(s, slot.key)
     world.drop(slot)
@@ -2057,10 +2084,24 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Not built yet; or built for the look centre and round you now (its kept changes wait to be published, as on any arrival).
   const order = [...want].filter((sl) => (!sl.blocks || (lookBuilt.has(sl.key) && near(sl))) && (s!.surveyedKeys.has(sl.key) || shared.has(sl.key)))
   const rank = (sl: ChunkSlot): number => (round(sl) ? dist(sl.off, centre) : drawRing + 1 + (lc ? dist(sl.off, lc) : 0))
-  order.sort((a, b) => rank(a) - rank(b))
+  if (leaning) {
+    const by = new Map(order.map((sl) => [sl, chunkRank(sl.off) - (beside(sl.off) ? 100 : 0)] as const))
+    order.sort((a, b) => by.get(a)! - by.get(b)!)
+  } else order.sort((a, b) => rank(a) - rank(b))
+  // Leaning ahead: as many at once as there are workers.
+  if (leaning && workersNow() > 1) {
+    let i = 0
+    const one = async (): Promise<void> => {
+      while (i < order.length && !again && terrainSession === s) { const slot = order[i++]; await build(s!, slot, !near(slot)).catch(() => { /* the next sync tries again */ }) }
+    }
+    await Promise.all(Array.from({ length: workersNow() }, one))
+    return terrainSession === s ? s : null
+  }
   for (const slot of order) {
     await build(s, slot, !near(slot)).catch(() => { /* drawn empty; the next sync tries again */ })
     if (terrainSession !== s) return null
+    // Leaning ahead: the order is of now, never of when these were asked for.
+    if (again && ahead.on) break
     // You, or the look centre, moved to another chunk meanwhile and a sync waits: it goes now, so the chunks round
     // where you are now (or look now) are not held behind the rest of these.
     if (again && (TerrainWorld.chunkOf(...offsetOf(s, headNow())).some((v, i) => v !== centre[i]) || lookChunkMoved(s, plane, lc))) break
@@ -2077,10 +2118,43 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   return now.some((v, i) => v !== lc[i])
 }
 
+/** Chunks made and no longer drawn are kept out to this many times the rank drawn in full. */
+const KEPT_RANK = 2.5
+
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 
 /** The walls last published, and what they were made from: the field, and each generated chunk's key and version, in the chunks map's order. */
 let wallMemo: { world: TerrainWorld | null; keys: string[]; versions: number[]; items: ReturnType<typeof terrainWallItems> } = { world: null, keys: [], versions: [], items: [] }
+/** Chunks far ahead whose walls are not made (wallsCanWait): the chunk you were in, and when the last was made (Infinity: none has a turn from there); null when every one is. */
+let wallsOwed: { at: string; when: number } | null = null
+/** One chunk's walls at most this often, ms: every other frame, as each list that comes is sorted into WALK's index again. */
+const WALLS_EVERY_MS = 33
+
+/** The walls given to WALK last (terrain/wallsHold.ts). */
+let wallsGiven: WallsGiven | null = null
+/** How fast you travel, blocks a second. */
+const travelSpeed = (): number => 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2])
+
+/**
+ * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one you
+ * could not be at within WALLS_NEAR_S (terrain/wallsHold.ts), so what you may touch holds you from the moment it is there, as ever. Its rank
+ * then, the nearest first, or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
+ * Infinity: none yet, as none were held there before, and each neighbour that came would have them made again. Once it
+ * leans no more, every one still owed has its turn. `cell` is where you are, in blocks from the field's origin.
+ */
+function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
+  const ring = fieldRing(), at = cell.map((v) => Math.floor(v / 32))
+  const near = wallsNear(travelSpeed())
+  return (slot) => {
+    let chunks = 0, blocks = 0
+    for (let i = 0; i < 3; i++) {
+      const low = 32 * slot.off[i]
+      chunks = Math.max(chunks, Math.abs(slot.off[i] - at[i]))
+      blocks = Math.max(blocks, low - cell[i] - 1, cell[i] - low - 32)
+    }
+    return blocks <= near ? null : leaning && chunks > ring ? Infinity : blocks
+  }
+}
 
 /** Whether the field or any generated chunk's key or version changed since the walls were made: compared in place, so a frame makes no garbage. */
 function wallsStale(world: TerrainWorld): boolean {
@@ -2107,10 +2181,24 @@ function publishWalls(): void {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    if (wallsStale(s.world)) {
+    const cell = ahead.on || wallsOwed ? offsetOf(s, headNow()) : null, here = cell ? TerrainWorld.chunkOf(...cell).join(',') : ''
+    if (wallsStale(s.world) || (wallsOwed && (here !== wallsOwed.at || (!ahead.on && wallsOwed.when === Infinity) || performance.now() - wallsOwed.when >= WALLS_EVERY_MS))) {
       const keys: string[] = [], versions: number[] = []
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
-      wallMemo = { world: s.world, keys, versions, items: terrainWallItems(s.world) }
+      const had = wallMemo.world === s.world ? wallMemo.items : null
+      wallMemo = { world: s.world, keys, versions, items: [] }
+      let must = !cell
+      const can = cell ? wallsCanWait(cell, ahead.on) : undefined
+      const wait = can && ((slot: ChunkSlot): number | null => { const r = can(slot); if (r === null) must = true; return r })
+      wallsOwed = null
+      wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
+      // The same walls, the same list: WALK sorts a new one into its index again.
+      const made = wallMemo.items
+      if (had && had.length === made.length && had.every((w, i) => w === made[i])) wallMemo.items = had
+      else if (had && cell && ahead.on && !must && wallsStillHold(wallsGiven, cell, travelSpeed(), performance.now())) {
+        wallMemo.items = had
+        wallsOwed = { at: here, when: performance.now() }
+      } else wallsGiven = cell && ahead.on ? { at: performance.now(), cell, near: wallsNear(travelSpeed()) } : null
     }
     const stay = useTerrain.getState().active ? stayWallFor(s.owner, plane) : null
     if (!stay) return wallMemo.items

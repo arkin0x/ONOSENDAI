@@ -1,7 +1,8 @@
 /**
  * no-ship-check.mjs: with no ship granted, nothing of the ships can be seen or reached in the app. A new device with
  * no `?ship=1`, at 390x844 with a finger and 1440x900 with a mouse:
- *   - no ship in the inventory, none on the hotbar, none in the bag, no ship's blueprint among the game's gifts;
+ *   - no ship in the inventory, none on the hotbar, none in any list of the bag (RESOURCES, ITEMS, BLUEPRINTS, CODEX,
+ *     MAKE), no ship's blueprint among the game's gifts, with the materials on;
  *   - nothing of a ship on the page (no throttle, cockpit, speed, refuel chip, ship keys), in GO and in VIEW behind you;
  *   - every slot tapped and every number key pressed: nobody is seated.
  * Then the same page with `?ship=1`, to show the check can tell: both ships are on the bar; and `?ship=0` takes them
@@ -109,6 +110,19 @@ for (const screen of SCREENS) {
   s = await seen(page)
   check(name, 'no grant: the bag open, nothing of the ships', none(s), JSON.stringify(s))
   await page.screenshot({ path: `${OUT}/${name}-2-no-grant-bag.png` })
+  // Every list in the bag, with the materials on: no ship named, pictured or counted. The numbers each list shows are
+  // kept, to be the same once a ship is granted: a count must not say there is one more to find.
+  const counts = {}
+  for (const tab of ['resources', 'items', 'blueprints', 'codex', 'make']) {
+    await page.evaluate(async (tab) => (await import('/src/terrain/bagOpen.ts')).showTab(tab), tab)
+    await page.waitForTimeout(1200)
+    s = await seen(page)
+    counts[tab] = await page.evaluate(() => (document.querySelector('.terrain-sheet, .bag, [class*="sheet"]')?.innerText ?? document.body.innerText).match(/\d+\s*(?:\/|OF)\s*\d+/gi) ?? [])
+    check(name, `no grant: the bag's ${tab.toUpperCase()}, nothing of the ships`, none(s), `${JSON.stringify(s)} counts ${JSON.stringify(counts[tab])}`)
+    await page.screenshot({ path: `${OUT}/${name}-2-no-grant-${tab}.png` })
+  }
+  const gifts = await page.evaluate(async () => { const g = await import('/src/lib/blueprint/gameBlueprint.ts'), m = await import('/src/lib/materials/released.ts'); return { on: m.materialsOn(), n: g.gameGifts().length } })
+  check(name, 'the materials are on', gifts.on, `${gifts.n} blueprints the game gives`)
   await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false))
   await page.waitForTimeout(500)
 
@@ -124,6 +138,8 @@ for (const screen of SCREENS) {
   s = await seen(page)
   check(name, 'with ?ship=1 both ships are held and on the bar', s.granted && s.owned.length === 2 && s.onBar === 2 && s.classes.length > 0, JSON.stringify(s))
   await page.screenshot({ path: `${OUT}/${name}-4-granted.png` })
+  const with1 = await page.evaluate(async () => (await import('/src/lib/blueprint/gameBlueprint.ts')).gameGifts().length)
+  check(name, 'a ship granted adds no blueprint to the game\'s list', with1 === gifts.n, `${with1} and ${gifts.n}`)
 
   // 3. And ?ship=0 takes them away again.
   await open(page, '?ship=0')

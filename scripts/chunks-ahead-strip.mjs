@@ -237,7 +237,9 @@ try {
       const key = foot ? await land(page, [-4, 4], [4, 14], [0, 0, 7]) : await land(page, [-4, 4], [9, 24], [0, 0, 14])
       const frames = [], marks = foot ? [150, 120, 90, 60] : [200, 150, 100, 60], rows = []
       let real = null, from = null, last = null, peak = 0
-      const ds = []
+      const ds = [], cpu = process.env.CPU ? await ctx.newCDPSession(page) : null, spent = []
+      await cpu?.send('Performance.enable', { timeDomain: 'threadTicks' })
+      const task = async () => (await cpu.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration').value * 1000
       for (let i = 0; i < 2000; i++) {
         const s = await say(page, key)
         ds.push(s.d)
@@ -254,9 +256,12 @@ try {
           if (cdp) console.log(`${what}: work with no rest: ${longest((await cdp.send('Profiler.stop')).profile)}`)
           console.log(`${what}: the most triangles in a frame ${Math.round(peak)} | memory: ${await workerHeaps(ctx, page)}`)
           console.log(`${what}: ${frames2(a, b)}`)
+          if (cpu) console.log(`${what}: the page's processor time a frame (its own thread, waits left out): ${spread(spent)}`)
           break
         }
+        const t0 = cpu && from ? await task() : 0
         await run(page, STEP)
+        if (cpu && from) spent.push(await task() - t0)
       }
       if (!real) { bad++; console.log('PROBLEM never in real blocks') }
       if (frames.length < 4) { bad++; console.log(`PROBLEM ${frames.length} pictures of 4`) }

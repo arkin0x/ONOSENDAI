@@ -43,7 +43,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, Mesh, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector2, Vector3, ZeroFactor } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, Mesh, OneMinusSrcAlphaFactor, ShaderMaterial, Sphere, SrcAlphaFactor, Vector2, Vector3, ZeroFactor } from 'three'
 import { headNow, offsetOf, terrainSession, type TerrainSession } from '../store/useTerrain'
 import { othersVersion, sharedKeys } from '../store/terrainShare'
 import { wantFar } from '../store/farBuild'
@@ -79,7 +79,7 @@ export const FAR_PACK_MIN = 2048
 /** Room taken when they grow: this much more than is needed, in steps of so many rectangles. */
 const GROW_SPARE = 1.25
 const GROW_STEP = 4096
-/** A touch screen takes the room of a full load at once, as the first come (12 MB): growing in flight would be a frame lost. */
+/** A touch screen takes the room of a full load at the start (12 MB): growing in flight would be a frame lost. */
 const TOUCH_ROOM = 14 * GROW_STEP
 /** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
 const FLOATS = 11
@@ -222,6 +222,8 @@ function buffers(capacity: number, m: FarMaterials): Buffers {
   }
   for (const g of [geometry, faded]) { g.setIndex(new BufferAttribute(new Uint32Array(capacity * 6), 1).setUsage(DynamicDrawUsage)); g.setDrawRange(0, 0) }
   deep.setIndex(faded.index); deep.setDrawRange(0, 0)
+  // They are never culled, but three asks every mesh it sorts for its ball, and would make it from every corner there is room for.
+  for (const g of [geometry, faded, deep]) g.boundingSphere = new Sphere(new Vector3(), 1e6)
   const mesh = (g: BufferGeometry, material: ShaderMaterial, order: number): Mesh => {
     const o = new Mesh(g, material)
     o.frustumCulled = false
@@ -263,7 +265,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   const fineMax = useMemo(() => (touchScreen() ? FINE_MAX_TOUCH : FINE_MAX_MOUSE), [])
   /** The held chunks whose finer copy is being made. */
   const fining = useRef(new Set<string>())
-  buf.current ??= buffers(1024, material)
+  buf.current ??= buffers(touchScreen() && !chunkMode.old ? TOUCH_ROOM : 1024, material)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
   const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, lods: -1, full: -1, reach: -1, near: -1, max: -1, at: 0, shared: -1 })
   /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
@@ -453,7 +455,7 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       const need = whole ? total + stay : then.used
       if (need > b.capacity) {
         // With room to spare: growing is all of them written again, and all of the room sent in one frame.
-        const capacity = Math.max(touchScreen() && !chunkMode.old ? TOUCH_ROOM : 0, Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP)
+        const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
         dropBuffers(b)
         b = buf.current = buffers(capacity, material)
         h.add(b.group)

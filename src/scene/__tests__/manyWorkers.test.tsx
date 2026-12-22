@@ -73,6 +73,8 @@ import { farLods, startFarTerrain } from '../../terrain/farTerrain'
 import { fineQuads } from '../../lib/terrain/fineLod'
 import { seeThroughTable } from '../../lib/terrain/blocks'
 import { lodEmpty, lodOf } from '../../lib/terrain/farLod'
+import { chunkWallItems } from '../../lib/terrain/walls'
+import { wallItems } from '../../store/walkWalls'
 import { bordersOf, TerrainLayer } from '../TerrainLayer'
 import type { ViewAxes } from '../../lib/space'
 
@@ -133,15 +135,28 @@ for (const old of [false, true]) it(`ends with every chunk as its blocks are${ol
 
   // Two chunks' flight, mining all the way.
   const mined: Array<{ key: string; cell: number }> = []
+  let touched = 0, bare = 0
   for (let i = 0; i < 130; i++) {
     if (i % 2 === 0) at(HEAD.x + BigInt(i >> 1))
     await r.frame()
     await settle(8)
+    if (terrainSession) {
+      const solid = new Set(wallItems(0).map((it) => it.key)), o = terrainSession.world.origin, p = useCyberspace.getState().position
+      const c = [Number(p.x - o.x), Number(p.y - o.y), Number(p.z - o.z)]
+      for (const sl of terrainSession.world.slots) {
+        if (!sl.blocks || sl.off.some((v, k) => c[k] < 32 * v - 5 || c[k] > 32 * v + 36)) continue
+        touched++
+        if (chunkWallItems(terrainSession.world, sl).some((it) => !solid.has(it.key))) bare++
+      }
+    }
     if (i > 10 && i % 5 === 0 && terrainSession) for (const cell of someInReach(3)) {
       const where = terrainSession.world.locate(...cell)
       if (useTerrain.getState().mine({ cell } as never)) mined.push({ key: where.slot!.key, cell: where.cell })
     }
   }
+  // What you could touch held you all the way, while others waited their turn.
+  expect(touched).toBeGreaterThan(100)
+  expect(bare).toBe(0)
   if (!old) {
     expect(ahead.on).toBe(true)
     expect(workersNow()).toBe(3)

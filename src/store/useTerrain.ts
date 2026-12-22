@@ -2045,18 +2045,28 @@ let wallsOwed: { at: string; when: number } | null = null
 /** One chunk's walls at most this often, ms: a frame. */
 const WALLS_EVERY_MS = 16
 
+/** Blocks this near you, and as far as you go in this many seconds, have their walls as soon as they are there. */
+const WALLS_NEAR = 4
+const WALLS_NEAR_S = 0.1
+
 /**
- * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one
- * that does not touch yours, so the blocks round you hold you from the moment they are there, as ever. Its rank then,
- * those nearest and ahead first (chunkRank), or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
+ * Whether a chunk's walls can wait their turn: only while the field leans ahead (terrain/ahead.ts), and only for one you
+ * could not be at within WALLS_NEAR_S, so what you may touch holds you from the moment it is there, as ever. Its rank
+ * then, the nearest first, or null for one that cannot wait. Past the ring the field had before (terrain/fieldRing.ts)
  * Infinity: none yet, as none were held there before, and each neighbour that came would have them made again. Once it
- * leans no more, every one still owed has its turn.
+ * leans no more, every one still owed has its turn. `cell` is where you are, in blocks from the field's origin.
  */
-function wallsCanWait(at: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
-  const ring = fieldRing()
+function wallsCanWait(cell: readonly number[], leaning: boolean): (slot: ChunkSlot) => number | null {
+  const ring = fieldRing(), at = cell.map((v) => Math.floor(v / 32))
+  const near = WALLS_NEAR + 32 * Math.hypot(ahead.vel[0], ahead.vel[1], ahead.vel[2]) * WALLS_NEAR_S
   return (slot) => {
-    const d = Math.max(Math.abs(slot.off[0] - at[0]), Math.abs(slot.off[1] - at[1]), Math.abs(slot.off[2] - at[2]))
-    return d <= 1 ? null : !leaning ? d : d > ring ? Infinity : chunkRank(slot.off)
+    let chunks = 0, blocks = 0
+    for (let i = 0; i < 3; i++) {
+      const low = 32 * slot.off[i]
+      chunks = Math.max(chunks, Math.abs(slot.off[i] - at[i]))
+      blocks = Math.max(blocks, low - cell[i] - 1, cell[i] - low - 32)
+    }
+    return blocks <= near ? null : leaning && chunks > ring ? Infinity : blocks
   }
 }
 
@@ -2085,12 +2095,12 @@ function publishWalls(): void {
     const s = terrainSession
     if (!s || s.plane !== plane) return []
     // Keyed by the field too: another identity's field has its own blocks under the same keys and versions (review of #916).
-    const at = ahead.on || wallsOwed ? TerrainWorld.chunkOf(...offsetOf(s, headNow())) : null, here = at?.join(',') ?? ''
+    const cell = ahead.on || wallsOwed ? offsetOf(s, headNow()) : null, here = cell ? TerrainWorld.chunkOf(...cell).join(',') : ''
     if (wallsStale(s.world) || (wallsOwed && (here !== wallsOwed.at || (!ahead.on && wallsOwed.when === Infinity) || performance.now() - wallsOwed.when >= WALLS_EVERY_MS))) {
       const keys: string[] = [], versions: number[] = []
       for (const sl of s.world.chunks.values()) if (sl.blocks) { keys.push(sl.key); versions.push(sl.version) }
       wallMemo = { world: s.world, keys, versions, items: [] }
-      const wait = at ? wallsCanWait(at, ahead.on) : undefined
+      const wait = cell ? wallsCanWait(cell, ahead.on) : undefined
       wallsOwed = null
       wallMemo.items = terrainWallItems(s.world, wait, (more) => { wallsOwed = { at: here, when: more ? performance.now() : Infinity } })
     }

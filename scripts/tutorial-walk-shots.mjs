@@ -162,7 +162,12 @@ async function walk(name) {
   const arrive = async (id, label = '') => {
     await until(async () => await step() === id, 15_000)
     const t = await tut(page)
-    if (!check(t.step === id, `on ${id}${t.step === id ? '' : `, but it is ${t.step}`}`)) throw new Error(`stuck before ${id}`)
+    // Stuck is a failure; the steps after it are still walked.
+    if (!check(t.step === id, `on ${id} (${Math.round(performance.now() / 1000)} s)${t.step === id ? '' : `, but it is ${t.step}`}`)) {
+      await shot(`stuck-before-${id}`)
+      await run(page, `(await m('/src/store/useTutorial.ts')).useTutorial.getState().goTo(arg)`, id)
+      await sleep(3000)
+    }
     await sleep(2500)
     const now = await tut(page)
     const box = await page.evaluate(() => { const b = document.querySelector('.demo.tutorial'); if (!b) return null; const r = b.getBoundingClientRect(); return { h: Math.round(r.height), share: Math.round(100 * r.height / innerHeight), scrolls: [...b.querySelectorAll('*'), b].some((e) => e.scrollHeight > e.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(e).overflowY)), says: b.querySelector('.demo__body')?.innerText.replace(/\s+/g, ' ') } })
@@ -361,7 +366,7 @@ async function walk(name) {
 
 /** Turn to the nearest block with nothing before it (or the `nth` nearest), as a player looks round for one. */
 const faceBlock = ({ page }, nth = 0) => run(page, `
-  const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), s = t.terrainSession()
+  const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), s = t.terrainSession
   if (!s) return null
   const [x, y, z] = t.offsetOf(s, t.headNow()), found = []
   const solid = (a, b, c) => s.world.blockCs(x + a, y + b, z + c) !== 0

@@ -35,7 +35,11 @@ export const WAKE_LAYOUT: WakeLayout = 'low'
 export const clearWindow = (aspect: number): number => (aspect < 1 ? 0.34 * aspect : 0.18)
 
 /** Where the display hangs, for a screen `aspect` wide for one tall (skiff/hud.ts panelBox gives its box on the screen). */
-export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT): { wake: HudPanel; half: number } {
+/** The app's own controls on a phone, CSS pixels, the same on every phone: the throttle's right edge from the left; JUMP's left edge and its top, from the right and the bottom. */
+export const PHONE_CONTROLS = { throttleRight: 122, jumpLeft: 136, jumpTop: 261, margin: 10 } as const
+
+/** `width`: the screen's width in CSS pixels, when known: upright, the arc's tips are then held between the throttle and JUMP. */
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT, width?: number): { wake: HudPanel; half: number } {
   if (layout === 'open') {
     // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
     const h = 2 * clearWindow(aspect) * 1.8 * 2
@@ -44,7 +48,21 @@ export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOU
   // Under the window, over the nose. Upright, the arc is short: it stands between the throttle and the buttons.
   // Its tips stop about 58 px from the middle at 390 wide: the throttle's right edge is 75 px from the middle there, and
   // JUMP's circle starts lower. It keeps that share of the width on a narrower or taller phone.
-  if (aspect < 1) return { wake: { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }, half: 0.128 * Math.min(1, aspect / 0.462) }
+  if (aspect < 1) {
+    const wake: HudPanel = { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }
+    let half = 0.128 * Math.min(1, aspect / 0.462)
+    if (width !== undefined && Number.isFinite(width) && width > 0) {
+      // In pixels: the panel's height, where the arc stands, and how far its tips may reach from the middle. The
+      // throttle always bounds them; JUMP only where the screen is short enough that it stands beside the arc. Never
+      // under 28 px a side (the number is 20), which a 320 px phone needs: there the tip meets JUMP's rim.
+      const high = width / aspect, panel = wake.h * high / 2, arcY = (high / 2) * (1 - wake.y) - 0.2 * panel
+      let reach = width / 2 - PHONE_CONTROLS.throttleRight - PHONE_CONTROLS.margin
+      if (arcY + 4 >= high - PHONE_CONTROLS.jumpTop) reach = Math.min(reach, width / 2 - PHONE_CONTROLS.jumpLeft - PHONE_CONTROLS.margin + 2)
+      reach = Math.min(58, Math.max(28, reach))
+      half = Math.asin(Math.min(0.9, reach / (4 * panel)))
+    }
+    return { wake, half }
+  }
   return { wake: { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }, half: 0.384 }
 }
 
@@ -270,7 +288,8 @@ export interface SailfinHud {
   meshes: Mesh[]
   /** The cockpit's motion, which the display rides. */
   move: Matrix4
-  layout(aspect: number, tanHalfFov: number): void
+  /** `width`: the screen's width in CSS pixels, when the scene gives it. */
+  layout(aspect: number, tanHalfFov: number, width?: number): void
   /** A frame; `still` for less motion: the compass steps with its number and nothing glides. */
   /** `fuel`: 0 to 1, what is left in the core; full when left out. */
   update(v: HudValues, dt: number, still?: boolean, fuel?: number): void
@@ -313,12 +332,12 @@ export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | 
   let heading = 0, share = 0, burn = 0, target = 0, show = 0, gain = 0, left = 1, low = 0, swell = 0, wasLow = false
   return {
     meshes, move, bytes: NUM_W * NUM_H * 4,
-    layout(aspect, tanHalfFov) {
+    layout(aspect, tanHalfFov, width) {
       const tan = tanHalfFov > 0 ? tanHalfFov : Math.tan(((aspect < 1 ? 120 : 55) * Math.PI) / 360)
-      const now = `${aspect.toFixed(3)}|${tan.toFixed(4)}`
+      const now = `${aspect.toFixed(3)}|${tan.toFixed(4)}|${width ?? 0}`
       if (now === laid) return
       laid = now
-      const lay = sailfinHudLayout(aspect, layout), p = lay.wake
+      const lay = sailfinHudLayout(aspect, layout, width), p = lay.wake
       uniforms.uHalf.value = lay.half
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))

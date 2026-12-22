@@ -85,7 +85,7 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
     group,
     layout(aspect, view) {
       laid = true
-      hud?.layout(aspect, view && view.tanHalfFov > 0 ? view.tanHalfFov : 0)
+      hud?.layout(aspect, view && view.tanHalfFov > 0 ? view.tanHalfFov : 0, (view as { width?: number } | undefined)?.width)
     },
     update(state: ShipFlightState, dt, still) {
       if (!laid) this.layout(2)

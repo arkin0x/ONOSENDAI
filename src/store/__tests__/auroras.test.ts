@@ -7,6 +7,10 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const relay = vi.hoisted(() => ({ queryChecked: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig<typeof import('../../lib/relay')>()), queryChecked: relay.queryChecked }))
+
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import type { NostrEvent } from '../../lib/events'
 import type { Position } from '../../lib/space'
@@ -15,7 +19,7 @@ import { auroraMuteKey } from '../../lib/muteList'
 import { resetOwnAurorasForTest } from '../auroraOwn'
 import {
   NONE_LEFT, TOO_FAR, aurorasFree, enterRoom, evaluateNowForTest, onRoomBags, ownAuroraStandingAt, pickUpAurora, placeAurora, recolourAurora,
-  resetAurorasForTest, setAuroraDeps, takeBag, tickGateForTest, toggleAurora, useAuroras, type BagsRead,
+  resetAurorasForTest, setAuroraDeps, takeBag, tickGateForTest, toggleAurora, useAuroras, type AuroraDeps,
 } from '../useAuroras'
 
 const MY_SK = generateSecretKey()
@@ -72,23 +76,29 @@ beforeEach(() => {
 afterEach(() => { resetAurorasForTest(); setAuroraDeps(null) })
 
 describe('the room handed on to the gravity wells', () => {
-  it('says when the relays have answered: not before, with nothing there too, and never when the main one was silent or wanted signing in to', async () => {
+  /** Entering a room: what the wells hear about the relays having answered. */
+  async function heardIn(lookupId: string, read: AuroraDeps['readBags'] | undefined): Promise<boolean[]> {
     const heard: boolean[] = []
     const off = onRoomBags((r) => { if (r) heard.push(r.answered) })
-    let answer: (e: BagsRead) => void = () => {}
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: () => new Promise((r) => { answer = r }), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
-    enterRoom({ lookupId: LOOKUP, key: KEY, base: BASE })
+    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, ...(read ? { readBags: read } : {}), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
+    enterRoom({ lookupId, key: KEY, base: BASE })
     await flush()
-    expect(heard).toEqual([false])
-    answer({ events: [], answered: true })
-    await flush()
-    expect(heard).toEqual([false, true])
-    heard.length = 0
-    setAuroraDeps({ now: () => now, me: () => ME, head: () => HEAD, readBags: async () => ({ events: [], answered: false }), subscribeBags: () => () => {}, openBag: async () => [], verify: () => true, mutes: () => mutes, storage: null })
-    enterRoom({ lookupId: '8'.repeat(64), key: KEY, base: BASE })
-    await flush()
-    expect(heard).toEqual([false])
     off()
+    return heard
+  }
+
+  it('says the relays have answered only once they have, with nothing there too', async () => {
+    expect(await heardIn('8'.repeat(64), () => new Promise(() => {}))).toEqual([false])
+    expect((await heardIn('9'.repeat(64), async () => ({ events: [], answered: true }))).at(-1)).toBe(true)
+  })
+
+  it('through the app\'s own read: the main relay silent, or asking to be signed in to, has not answered', async () => {
+    for (const [n, trouble] of (['auth', 'unreachable', null] as const).entries()) {
+      relay.queryChecked.mockResolvedValueOnce({ events: [], trouble })
+      const heard = await heardIn(String(n + 1).repeat(64), undefined)
+      expect(relay.queryChecked).toHaveBeenCalledTimes(n + 1)
+      expect(heard.includes(true)).toBe(trouble === null)
+    }
   })
 })
 

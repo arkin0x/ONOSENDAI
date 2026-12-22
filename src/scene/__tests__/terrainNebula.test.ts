@@ -773,8 +773,8 @@ describe('a frame of the nebula', () => {
       expect(f).toContain('float along = (c.r + c.g + c.b) / c.a * length(vec3(ndc / vRay, 1.0));')
       expect(f).toContain('fogged = 1.0 - smoothstep(uFog.x, uFog.y, along);')
     }
-    expect(COMPOSITE_FRAGMENT).toContain('shown *= fogged * kept * uOn * uKeep;')
-    expect(COMPOSITE_FRONT_FRAGMENT).toContain('* fogged * kept * uFront;')
+    expect(COMPOSITE_FRAGMENT).toContain('shown *= fogged * kept * uOn * mix(uKeep, 1.0, behind);')
+    expect(COMPOSITE_FRONT_FRAGMENT).toContain('* fogged * kept * uFront * (1.0 - smoothstep(uBehind.x, uBehind.y, depth));')
     expect(COMPOSITE_VERTEX).toContain('vRay = vec2(projectionMatrix[0][0], projectionMatrix[1][1]);')
     // Why: through the shoulder, a dense core the fog leaves half its light would show barely dimmer.
     const core = nebulaColour(4, -1)

@@ -60,6 +60,50 @@ export const LODS_KEPT = 4096
 export const FAR_DARK_END = 0.12
 /** How much the real blocks dim across their band while copies stand past it: less than without (terrain/terrainMaterial.ts EDGE_DIM), since no black box waits there. */
 export const FAR_EDGE_DIM = 0.2
+/**
+ * HOW A COPY COMES AND GOES (owner, 2026-12-22: "chunks dont fade in while in a ship, they kinda come in as thru a
+ * sphere"). Over the last FAR_FADE_SHARE of the reach a copy goes from solid to clear, blended over whatever is behind it,
+ * and is exactly nothing at the reach, so no edge is ever cut. A copy new inside the reach (its chunk built late) comes in
+ * over FAR_COME_MS, and one let go leaves over it. At 64 blocks a second (the Skiff's afterburner) the share is 1.3 s
+ * on a phone (8 chunks: 85 blocks) and 2.7 s with a mouse (16: 171).
+ */
+export const FAR_FADE_SHARE = 1 / 3
+export const FAR_COME_MS = 1000
+
+/** Where the fade starts, in blocks from you, for a reach: never nearer than where the real blocks end (`edge`). */
+export function farFadeStart(reachBlocks: number, edge: number): number {
+  return Math.min(reachBlocks, Math.max(edge, reachBlocks * (1 - FAR_FADE_SHARE)))
+}
+
+const ease = (x: number): number => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t) }
+
+/** How solid a copy `d` blocks from you is by its distance alone, 1 to 0: what the shader works out for each pixel (scene/FarCopies.tsx). */
+export function farSolid(d: number, start: number, reachBlocks: number): number {
+  return 1 - ease((d - start) / Math.max(1e-3, reachBlocks - start))
+}
+
+/**
+ * A copy's own time, one number (seconds): t when it came at t, -t when it was let go at t, 0 when it has always been
+ * there. `farCome` reads how solid that makes it now, 0 to 1; the shader does the same.
+ */
+export function farCome(time: number, now: number): number {
+  const s = FAR_COME_MS / 1000
+  return time === 0 ? 1 : time > 0 ? ease((now - time) / s) : 1 - ease((now + time) / s)
+}
+
+/** The time that turns a copy round where it stands: coming, it leaves from as solid as it is, and the other way. */
+export function farTurn(time: number, now: number, leaving: boolean): number {
+  const s = FAR_COME_MS / 1000
+  const along = time === 0 ? 1 : time > 0 ? Math.min(1, (now - time) / s) : 1 - Math.min(1, (now + time) / s)
+  return leaving ? -(now - (1 - along) * s) : now - along * s
+}
+
+/**
+ * The band the copies fade over now, in render units, and where nothing is drawn beyond: the nebulas lay the clouds past
+ * its start all behind the copies, so a copy coming in fades over the whole cloud (scene/nebulaDraw.ts).
+ */
+export const farBand: { start: number; end: number } = { start: Infinity, end: Infinity }
+
 /** How many chunks nearer a chunk straight ahead counts than one straight behind, when picking what to make and draw first. */
 export const AHEAD_BIAS = 3
 
@@ -253,7 +297,7 @@ export function fullShownChanges(): number {
 export const farDrawn: { keys: ReadonlySet<string>; version: number } = { keys: new Set(), version: 0 }
 
 /** What is drawn of the far terrain now, for the diagnostics and the probes. */
-export const farStats = { chunks: 0, quads: 0, triangles: 0, missing: 0, kept: 0, buildMs: 0, bytes: 0, /** Rectangles written by the last pick, picks so far, and how many of them wrote everything afresh. */ written: 0, picks: 0, whole: 0 }
+export const farStats = { chunks: 0, quads: 0, triangles: 0, missing: 0, kept: 0, buildMs: 0, bytes: 0, /** Rectangles written by the last pick, picks so far, and how many of them wrote everything afresh. */ written: 0, picks: 0, whole: 0, /** Rectangles drawn solid and drawn fading, and how many times the chunks were told apart anew. */ solid: 0, fading: 0, splits: 0 }
 
 /** How far the nebulas reach with their usual four far levels, in render cells (hooks/useNebulaFar.ts: 9 times 2^4). */
 export const NEBULA_USUAL_REACH = 144

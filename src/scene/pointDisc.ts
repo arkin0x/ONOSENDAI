@@ -71,8 +71,10 @@ const vertexShader = /* glsl */ `
     // over the distance. Clamped at both ends, in CSS pixels times the device
     // ratio, since gl_PointSize is in drawing-buffer pixels.
     float attenuation = uBufferHeight * projectionMatrix[1][1] * 0.5 / max(-mv.z, 0.0001);
-    // In a picture smaller than the screen (discView), smaller by as much.
-    vPx = clamp(uSize * attenuation, uMinPx * uDpr, uMaxPx * uDpr) * uViewShare;
+    vPx = clamp(uSize * attenuation, uMinPx * uDpr, uMaxPx * uDpr);
+    // In a picture smaller than the screen (discView), smaller by as much, but never too small to show. (On a line of its
+    // own: FarShardDots.tsx puts its own size in place of the line above.)
+    vPx = max(vPx * uViewShare, min(vPx, 1.5));
 
     gl_PointSize = vPx;
     gl_Position = projectionMatrix * mv;

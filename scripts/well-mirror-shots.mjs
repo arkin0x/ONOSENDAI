@@ -103,7 +103,7 @@ try {
     const at = (side) => ({ x: h.x + BigInt(lx * 4 - lz * side), y: h.y + 2n, z: h.z + BigInt(lz * 4 + lx * side) })
     const mine = [
       { key: 'glow', type: 'shard', plane: cs.plane, height: 84, mine: true, shard: make('glow', [1, 0.6, 0.1], { pointsize: 24, glow: ['light', 90, 80] }), at: at(5) },
-      { key: 'dots', type: 'shard', plane: cs.plane, height: 84, mine: true, shard: make('dots', [0.3, 1, 0.5], {}), at: at(-5) },
+      { key: 'dots', type: 'shard', plane: cs.plane, height: 84, mine: true, shard: make('dots', [0.3, 1, 0.5], {}), at: at(-3) },
     ]
     S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
   })

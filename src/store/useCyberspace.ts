@@ -121,7 +121,7 @@ import {
   type HeldConflict,
   type SelfCheck,
 } from '../lib/chainHold'
-import { asideOf, asideWaiting } from '../lib/spareKey'
+import { handedHere, asideOf, asideWaiting } from '../lib/spareKey'
 import { chooseLine, type LineChoice, type MoveState } from '../lib/spareLines'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
 import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
@@ -3338,7 +3338,7 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   const mayBeOut = ours.filter((e) => s.published[e.id] === 'ok' || s.published[e.id] === 'sending' || wentOut(pubkey, e.id))
   // With no room for this tab's move, another tab's from the same place was saved first. Not known to be out too, it is no
   // fork: which line goes on is chosen as at a load, and the relays are asked when this device cannot tell.
-  if (mayBeOut.length > 0 && saveRefused(pubkey) && s.events[0].id === read.events[0].id && !oneLine(pubkey, read.events.concat(ours))) {
+  if (mayBeOut.some((e) => s.published[e.id] === 'ok' || handedHere(e.id)) && saveRefused(pubkey) && s.events[0].id === read.events[0].id && !oneLine(pubkey, read.events.concat(ours))) {
     const mine = new Set(s.events.map((e) => e.id))
     const state = whatWentOut(pubkey)
     if (!read.events.some((e) => !mine.has(e.id) && state(e.id) === 'confirmed')) return chooseHere(pubkey, read)

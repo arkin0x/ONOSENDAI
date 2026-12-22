@@ -462,8 +462,12 @@ describe('changed in another tab of this device', () => {
   it('a change stored while the way to the other plane is under way is not done a second time', async () => {
     const a = someone(), c = someone()
     await addCrew(a); await addCrew(c); await settle(100)
-    void removeCrew(c); await awayAndBack('plane')
-    expect(await kept()).toEqual([a])
+    const { plane } = useCyberspace.getState(), was = (await row())!.v!
+    expect(await removeCrew(c)).toBe(true)
+    // Its save is still under way.
+    useCyberspace.setState({ plane: plane === 0 ? 1 : 0 }); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    useCyberspace.setState({ plane }); await syncTerrain(); await settle(150); void readNear(true); await settle(150)
+    expect(await row()).toMatchObject({ list: [a], v: was + 1 })
     await there((list) => [...list, c], false)
     await flush('test'); await settle(100)
     expect(shown()).toEqual([a, c])

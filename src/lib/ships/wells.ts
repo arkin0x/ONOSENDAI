@@ -9,11 +9,13 @@
  * | turn (swing) | the pull across the nose swings the nose, the view and the way the ship goes, together, toward the well | more than TURN_MAX; a nose pointed straight away is not turned, so steering out always works |
  * | lend (lend) | the pull along the nose adds speed on top of the throttle's while falling in; it fades by itself (LENT_FADE_S) | below what the throttle asks: climbing out takes nothing back; more than LENT_SHARE of the afterburner's speed |
  * | skim (swing) | a course that would meet a core is bent round it, begun early enough to be one smooth curve | a stop: the ship keeps its speed |
+ * | come round (swing) | past the core, the swerve is paid back and more: the closer the pass, the more it bends round the core and comes out turned toward the well (`ride.round`) | sharper than the circle it is on, so never back into the core; against your hands (`steered`) |
  * | land (land) | whatever still comes at a core (thrusters, a nose held into it) is slowed as it nears and held at HULL above it | through the surface |
  *
  * With the throttle at zero, edging on the side thrusters, or backing up, a well does nothing: a parked ship never
- * drifts. An empty tank (lib/ships/fuel.ts) has the same rule: it crawls, a fall lends it speed for nothing, and so a
- * well carries it round and out, where a pull on top of the crawl would have kept it for minutes.
+ * drifts. An empty tank (lib/ships/fuel.ts) has the same rule, gentler: it crawls, a fall lends it speed for nothing,
+ * and so a small well carries it round and out. A large one may keep it circling with hands off, as it may any slow
+ * ship; the turn is so weak at a crawl that even a slow hand always steers it out.
  *
  * Lent speed is the well's, never thrust's: `lent` is no part of what the ship ASKS for, and asking is all fuel is
  * charged for (lib/ships/fuel.ts burned).
@@ -51,10 +53,29 @@ export const LENT_SHARE = 0.5
 /** How far above a core's surface a ship is held, gibsons. */
 export const HULL = 2
 /** Rounding a core: the bend begins to come in when missing it would take a turn this fast, and has wholly taken over at SKIM_FULL, radians a second. */
-export const SKIM_FROM = Math.PI / 6
-export const SKIM_FULL = Math.PI / 3
+export const SKIM_FROM = Math.PI / 18
+export const SKIM_FULL = Math.PI / 6
 /** The fastest a core turns a ship held at it: past that, `land` holds it. */
 export const SKIM_MAX = (2 * Math.PI) / 3
+
+/** How fast the side a bend goes round by may change, radians a second: steered across the middle, it sweeps over the top and never flips. */
+export const SKIM_SIDE = 2 * Math.PI
+
+/** Every turn comes in and goes out over about this long, seconds, so the view is never jerked. */
+export const TURN_EASE_S = 0.14
+
+/** Coming round after a close pass: how near, as a share of the well's reach past its core, a pass begins to be close. */
+export const ROUND_SPAN = 0.36
+/** How much a pass right over the core bends besides, radians: this over the speed squared, times the strength, the same in every size of well, and the most. */
+export const ROUND_FEED = 1700
+export const ROUND_MOST = Math.PI / 3
+/** The most it ever still has to come, what it swerved included. */
+export const ROUND_OWED = (2 * Math.PI) / 3
+/** How quickly it comes round, seconds, and how much of the circle it is on it may use of it. */
+export const ROUND_EASE_S = 0.25
+export const ROUND_HOLD = 0.8
+/** Steering this far, radians, lets go of two thirds of what is left of it. */
+export const ROUND_YIELD = 0.15
 
 /** A well as a ship feels it: its centre in the ship's frame, how far it reaches, its solid core's radius, and its strength (its ramp counted in). */
 export interface ShipWell { x: number; y: number; z: number; reach: number; core: number; strength: number }
@@ -63,7 +84,16 @@ export interface ShipWell { x: number; y: number; z: number; reach: number; core
 export interface WellRide {
   /** The speed the wells have lent, gibsons a second. */
   lent: number
+  /** The turn still to come from a close pass: about this, by its length in radians. */
+  round: V3
+  /** What the bend round a core turns about now, a unit vector: zero with none. */
+  bend: V3
+  /** How fast it is being turned now, radians a second about each axis. */
+  rate: V3
 }
+export const newRide = (): WellRide => ({ lent: 0, round: new Float64Array(3), bend: new Float64Array(3), rate: new Float64Array(3) })
+/** Nothing lent and nothing to come: on sitting down, and wherever a flight is cut off. */
+export function endRide(r: WellRide): void { r.lent = 0; r.round.fill(0); r.bend.fill(0); r.rate.fill(0) }
 
 /** What the ship is and asks for. */
 export interface WellAsk {
@@ -76,6 +106,8 @@ export interface WellAsk {
   low: number
   burn: number
   decel: number
+  /** How far the pilot turned the nose since the last step, radians. */
+  steered?: number
 }
 
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -116,31 +148,115 @@ const way = new Float64Array(3)
 const off = new Float64Array(3)
 /** The second core in the way, from the ship. */
 const also = new Float64Array(3)
+const skim = new Float64Array(3)
+const toward = new Float64Array(3)
+const turned = new Float64Array(3)
+/** How close a pass is: 1 at the core, 0 from the span out. */
+const close = (t: number): number => (t <= 0 ? 1 : t >= 1 ? 0 : (1 - t) * (1 - t))
+const smooth = (t: number): number => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
+
+/** The turn from `way` to straight away from `off`'s foot, as a unit axis into `axis`; dead straight at it any way is as short, and the nose goes up. */
+function awayFrom(up: V3): void {
+  cross(way, off, axis)
+  let n = len(axis)
+  if (n < 1e-6 * (len(off) + 1)) { cross(way, up, axis); n = len(axis) }
+  const k = n > 1e-9 ? 1 / n : 0
+  for (let c = 0; c < 3; c++) axis[c] *= k
+}
+
+/** `turn`, what the step asks, taken up over TURN_EASE_S: the exact share of a steady turn in `dt`, whatever the frames. */
+function ease(rate: V3, turn: V3, dt: number): void {
+  if (!(dt > 0)) return
+  if (!Number.isFinite(rate[0] + rate[1] + rate[2])) rate.fill(0)
+  const k = Math.exp(-dt / TURN_EASE_S), run = TURN_EASE_S * (1 - k)
+  for (let c = 0; c < 3; c++) {
+    const want = turn[c] / dt
+    turn[c] = want * dt + (rate[c] - want) * run
+    rate[c] = want + (rate[c] - want) * k
+  }
+}
+
+/** `axis` from the bend's last one, `was`, by SKIM_SIDE at most, round the way the ship goes; kept in `was`. */
+function sideways(was: V3, up: V3, dt: number): void {
+  // As it was, square to the way now.
+  const along = dot(was, way)
+  for (let c = 0; c < 3; c++) was[c] -= way[c] * along
+  const n = len(was)
+  if (n > 1e-3 && len(axis) > 0.5) {
+    for (let c = 0; c < 3; c++) was[c] /= n
+    cross(was, axis, turned)
+    const by = Math.atan2(dot(turned, way), dot(was, axis))
+    const most = SKIM_SIDE * dt
+    if (Math.abs(by) > most) {
+      // From one side right to the other: over the top.
+      cross(way, up, turned)
+      const over = Math.abs(by) > 2.6 && len(turned) > 1e-3
+      cross(was, turned, axis)
+      const s = over ? Math.sign(dot(axis, way)) || 1 : Math.sign(by)
+      for (let c = 0; c < 3; c++) turned[c] = way[c] * most * s
+      axis.set(was)
+      turnBy(turned, axis)
+    }
+  }
+  was.set(axis)
+}
 
 /**
  * How the wells turn the ship in `dt` seconds, at `p` and going `v`: a turn about `turn`, by its length in radians
- * (turnBy), for the nose, the up and `v` alike. Zero when nothing turns it.
+ * (turnBy), for the nose, the up and `v` alike. Zero when nothing turns it. What is still to come is kept in `ride`.
  */
-export function swing(p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt: number, turn: V3): void {
+export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt: number, turn: V3): void {
   turn[0] = turn[1] = turn[2] = 0
   const fwd = dot(v, ask.nose)
-  if (!(ask.asked > 0) || !(fwd > 0) || !(dt > 0)) return
+  if (!(ask.asked > 0) || !(fwd > 0)) { ride.round.fill(0); ride.bend.fill(0); ease(ride.rate, turn, dt); return }
+  if (!(dt > 0)) return
+  if (ask.steered) { const k = Math.exp(-Math.abs(ask.steered) / ROUND_YIELD); for (let c = 0; c < 3; c++) ride.round[c] *= k }
   // The pull across the nose, as a free fall at this speed would bend. Under the slowest throttle step, less and less.
   pullAt(p, wells, g)
-  cross(ask.nose, g, axis)
-  const across = len(axis)
+  cross(ask.nose, g, toward)
+  const across = len(toward)
   const slow = Math.max(fwd, ask.low)
-  let k = across > 1e-9 ? Math.min(TURN_MAX, (across * fwd) / (slow * slow)) / across : 0
+  // An empty tank's crawl, under the slowest step, is turned and comes round less: a slow hand always wins, so there is
+  // always a way out.
+  const full = Math.min(1, ask.asked / ask.low) ** 2
+  const fall = across > 1e-9 ? (full * Math.min(TURN_MAX, (across * fwd) / (slow * slow))) / across : 0
   // Rounding a core: the one that needs the sharpest turn.
   const speed = len(v)
   let need = 0
   let next = 0
+  // Past every core near it, and how sharply it may come round.
+  let past = 1
+  let hold = TURN_MAX
   for (let c = 0; c < 3; c++) way[c] = v[c] / speed
   for (let i = 0; i < wells.length; i++) {
     const w = wells[i]
     const rx = p[0] - w.x, ry = p[1] - w.y, rz = p[2] - w.z
     const d = Math.sqrt(rx * rx + ry * ry + rz * rz)
-    if (d >= w.reach || !(w.strength > 0)) continue
+    if (!(d < w.reach) || !(w.strength > 0)) continue
+    const out = d > 1e-9 ? (way[0] * rx + way[1] * ry + way[2] * rz) / d : 0
+    const min = w.core + HULL
+    const span = ROUND_SPAN * (w.reach - w.core)
+    if (d < min + span) {
+      past = Math.min(past, smooth(out / 0.3))
+      hold = Math.min(hold, (ROUND_HOLD * speed) / Math.max(d, min))
+    }
+    if (out >= 0) continue
+    // Falling closer: the nearer, the more it will come round. Only ever by how much nearer, so a circle gathers none.
+    const closer = -out * speed * dt
+    const was = close((d - min) / span), now = close((d - closer - min) / span)
+    if (now > was) {
+      const most = full * Math.min(ROUND_MOST, (ROUND_FEED * w.strength) / (Math.max(speed, ask.low) ** 2))
+      off[0] = rx; off[1] = ry; off[2] = rz
+      awayFrom(ask.up)
+      for (let c = 0; c < 3; c++) ride.round[c] -= axis[c] * most * (now - was)
+    }
+  }
+  off[0] = off[1] = off[2] = 0
+  for (let i = 0; i < wells.length; i++) {
+    const w = wells[i]
+    const rx = p[0] - w.x, ry = p[1] - w.y, rz = p[2] - w.z
+    const d = Math.sqrt(rx * rx + ry * ry + rz * rz)
+    if (!(d < w.reach) || !(w.strength > 0)) continue
     const out = d > 1e-9 ? (way[0] * rx + way[1] * ry + way[2] * rz) / d : 0
     if (out >= 0) continue
     const min = w.core + HULL
@@ -158,12 +274,8 @@ export function swing(p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt
       also[0] = rx; also[1] = ry; also[2] = rz
     }
   }
-  let share = 0
-  if (need > SKIM_FROM) {
-    const t = Math.min(1, (need - SKIM_FROM) / (SKIM_FULL - SKIM_FROM))
-    share = t * t * (3 - 2 * t)
-  }
-  for (let c = 0; c < 3; c++) turn[c] = axis[c] * k * (1 - share)
+  const share = smooth((need - SKIM_FROM) / (SKIM_FULL - SKIM_FROM))
+  skim[0] = skim[1] = skim[2] = 0
   if (share > 0) {
     // Two cores in the way at once (they overlap, or nearly): each would turn it into the other, so it goes over the
     // crease between them, square to the line from one to the other, on the side it is on already.
@@ -177,14 +289,24 @@ export function swing(p: V3, v: V3, wells: readonly ShipWell[], ask: WellAsk, dt
         for (let c = 0; c < 3; c++) off[c] = (axis[c] / m) * s
       }
     }
-    // Away from the centre; dead straight at it, any way is as short, and the nose goes up.
-    cross(way, off, axis)
-    let n = len(axis)
-    if (n < 1e-6 * (len(off) + 1)) { cross(way, ask.up, axis); n = len(axis) }
-    k = n > 1e-9 ? (share * Math.min(SKIM_MAX, need)) / n : 0
-    for (let c = 0; c < 3; c++) turn[c] += axis[c] * k
+    awayFrom(ask.up)
+    sideways(ride.bend, ask.up, dt)
+    const k = share * Math.min(SKIM_MAX, need) * dt
+    for (let c = 0; c < 3; c++) skim[c] = axis[c] * k
   }
-  for (let c = 0; c < 3; c++) turn[c] = Number.isFinite(turn[c]) ? turn[c] * dt : 0
+  else ride.bend.fill(0)
+  // What it swerved is turned back too, once past.
+  const left0 = ride.round
+  for (let c = 0; c < 3; c++) left0[c] -= skim[c] * full
+  const left = len(left0)
+  if (left > ROUND_OWED) for (let c = 0; c < 3; c++) left0[c] *= (ROUND_OWED) / left
+  const come = left > 1e-9 && past > 0 ? (past * Math.min(hold * dt, left * (1 - Math.exp(-dt / ROUND_EASE_S)))) / left : 0
+  for (let c = 0; c < 3; c++) {
+    turn[c] = toward[c] * fall * (1 - share) * dt + skim[c] + left0[c] * come
+    left0[c] -= left0[c] * come
+  }
+  if (!Number.isFinite(turn[0] + turn[1] + turn[2])) { turn[0] = turn[1] = turn[2] = 0; left0.fill(0) }
+  ease(ride.rate, turn, dt)
 }
 
 /** Turn `a` about `turn` by its length, in place. */

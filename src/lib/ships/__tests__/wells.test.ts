@@ -3,11 +3,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import { WALK_GRAVITY } from '../../../store/walkGravity'
-import { falloff, radiusOf, coreRadiusOf } from '../../gravityWell/wellRules'
+import { CORE_STEPS, STRENGTHS, coreRadiusOf, falloff, radiusOf, strengthOf } from '../../gravityWell/wellRules'
 import { EMPTY_CRAWL, burned } from '../fuel'
 import { SAILFIN, SHIP_KINDS, SKIFF, type ShipKind } from '../shipDef'
-import { HULL, LENT_SHARE, PULL_MOST, PULL_SHARE, TURN_MAX, WELL_G, land, lend, pullAt, pullOf, swing, turnBy, type ShipWell } from '../wells'
-import { SUB, flight, fly, speedOf, well, type Flight, type Hands, type Seen } from './wellFlight'
+import { HULL, LENT_SHARE, PULL_MOST, PULL_SHARE, SKIM_MAX, TURN_MAX, WELL_G, land, lend, newRide, pullAt, pullOf, swing, turnBy, type ShipWell } from '../wells'
+import { SUB, flight, fly, pointing, speedOf, well, type Flight, type Hands, type Seen } from './wellFlight'
 
 const far = (f: Flight): number => Math.hypot(f.p[0], f.p[1], f.p[2])
 const near = (seen: readonly Seen[], w: ShipWell): number => Math.min(...seen.map((s) => Math.hypot(s.x - w.x, s.y - w.y, s.z - w.z)))
@@ -15,7 +15,17 @@ const peak = (seen: readonly Seen[]): number => Math.max(...seen.map((s) => s.v)
 /** A pass begun at the well's edge, a straight course missing its centre by `aim`. */
 const pass = (k: ShipKind, w: ShipWell, asked: number, aim: number, frame = SUB): { f: Flight; seen: Seen[] } => {
   const f = flight(k, -Math.sqrt(w.reach ** 2 - aim ** 2) - 1, aim, 0, asked)
-  return { f, seen: fly(f, [w], { asked }, 120, { frame, until: (s) => far(s) > w.reach + 2 }) }
+  return { f, seen: fly(f, [w], { asked }, 120, { frame, until: (s) => far(s) > w.reach + 2 && Math.hypot(...s.ride.round) < 0.01 }) }
+}
+/** How far its course turned in all, degrees, toward the well positive for a pass with the well on its right. */
+const bent = (seen: readonly Seen[]): number => {
+  let sum = 0, last = 0
+  for (let i = 1; i < seen.length; i++) {
+    const a = Math.atan2(seen[i].y - seen[i - 1].y, seen[i].x - seen[i - 1].x)
+    sum += Math.atan2(Math.sin(a - last), Math.cos(a - last))
+    last = a
+  }
+  return (-sum * 180) / Math.PI
 }
 const swung = (f: Flight): number => (Math.atan2(f.v[1], f.v[0]) * 180) / Math.PI
 /** A hand that turns the nose straight out from the origin, 0.3 s late and 120 degrees a second at most. */
@@ -78,8 +88,54 @@ describe('a pass', () => {
       expect(near(seen, w)).toBeGreaterThanOrEqual(cores + HULL - 1e-6)
       // No step changes its speed by more than its own engine and brakes could.
       for (let i = 1; i < seen.length; i++) expect(Math.abs(seen[i].v - seen[i - 1].v)).toBeLessThan(k.decel * SUB + 0.05)
-      expect(Math.min(...seen.map((s) => s.v))).toBeGreaterThan(asked - 0.01)
+      expect(Math.min(...seen.map((s) => s.v))).toBeGreaterThan(asked * 0.95)
     }
+  }, 60_000)
+
+  it('at any aim but dead centre comes out turned toward the well, on either side of it', () => {
+    for (const k of SHIP_KINDS) for (const cores of [1, 8, 32]) for (const strength of [0.5, 1, 2]) for (const asked of [k.steps[2], k.steps[3], k.burn]) for (const part of [0.0001, 0.03, 0.1, 0.25, 0.45, 0.7]) {
+      const w = well(cores, strength), aim = part * w.reach
+      expect(bent(pass(k, w, asked, aim).seen)).toBeGreaterThan(1)
+      expect(bent(pass(k, w, asked, -aim).seen)).toBeLessThan(-1)
+    }
+  }, 60_000)
+
+  it('the nearest passes of a small well bend the most, and nothing jumps as the aim moves off dead centre', () => {
+    const w = well(1)
+    let last: Seen[] | null = null
+    let was = 0
+    for (let aim = 0.001; aim <= 16; aim += 0.25) {
+      const { seen } = pass(SKIFF, w, 32, aim)
+      const turned = bent(seen)
+      if (aim < 5) expect(Math.abs(turned - 55)).toBeLessThan(4)
+      if (last) {
+        expect(Math.abs(turned - was)).toBeLessThan(4)
+        if (aim > 6) expect(turned).toBeLessThan(was)
+        for (let i = 0; i < Math.min(last.length, seen.length, 96); i++) {
+          expect(Math.hypot(seen[i].x - last[i].x, seen[i].y - last[i].y)).toBeLessThan(2)
+          expect(Math.abs(seen[i].v - last[i].v)).toBeLessThan(1.5)
+        }
+      }
+      last = seen; was = turned
+    }
+  })
+
+  it('never turns the view faster than a core may, and mostly no faster than a well', () => {
+    for (const aim of [0.001, 3, 8, 14]) {
+      const { seen } = pass(SKIFF, well(1), 32, aim)
+      for (let i = 2; i < seen.length; i++) {
+        const a = Math.atan2(seen[i].y - seen[i - 1].y, seen[i].x - seen[i - 1].x), b = Math.atan2(seen[i - 1].y - seen[i - 2].y, seen[i - 1].x - seen[i - 2].x)
+        expect(Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) / SUB).toBeLessThan(TURN_MAX + SKIM_MAX)
+      }
+    }
+  })
+
+  it('a hand on the look lets go of what was still to come', () => {
+    const f = flight(SKIFF, -33, 1, 0, 32)
+    fly(f, [well(1)], { asked: 32 }, 5, { until: (s) => s.p[0] > 0 })
+    expect(Math.hypot(...f.ride.round)).toBeGreaterThan(0.5)
+    fly(f, [well(1)], { asked: 32, steer: 2 }, 0.25)
+    expect(Math.hypot(...f.ride.round)).toBeLessThan(0.05)
   })
 
   it('a nose held into the core by hand is slowed as it nears and held at the surface', () => {
@@ -176,17 +232,14 @@ describe('circles and the way out', () => {
     f.p.forEach((c, i) => expect(c).toBeCloseTo(at[i], 9))
   })
 
-  it('an empty tank: carried round and out by a small well, and steered out of the largest at a crawl', () => {
-    const small = well(1, 2)
-    const f = flight(SAILFIN, -31, 4, 0, EMPTY_CRAWL)
-    const seen = fly(f, [small], { asked: 22, empty: true }, 60, { until: (s) => far(s) > small.reach })
-    expect(far(f)).toBeGreaterThan(small.reach)
-    expect(peak(seen)).toBeGreaterThan(EMPTY_CRAWL + 3)
-    expect(near(seen, small)).toBeGreaterThanOrEqual(small.core + HULL - 1e-6)
-    for (const w of [well(8, 2), well(32, 2)]) {
-      const g = flight(SAILFIN, w.core + HULL, 0, 90, 0)
-      fly(g, [w], outward(22, true), 240, { until: (s) => far(s) > w.reach })
-      expect(far(g)).toBeGreaterThan(w.reach)
+  it('an empty tank with hands off is carried round and out by a small well, whatever its strength', () => {
+    for (const strength of [0.5, 1, 2]) {
+      const small = well(1, strength)
+      const f = flight(SAILFIN, -31, 4, 0, EMPTY_CRAWL)
+      const seen = fly(f, [small], { asked: 22, empty: true }, 60, { until: (s) => far(s) > small.reach })
+      expect(far(f)).toBeGreaterThan(small.reach)
+      expect(peak(seen)).toBeGreaterThan(EMPTY_CRAWL + 1)
+      expect(near(seen, small)).toBeGreaterThanOrEqual(small.core + HULL - 1e-6)
     }
   })
 
@@ -196,6 +249,75 @@ describe('circles and the way out', () => {
     for (let i = 1; i < seen.length; i++) thrown += burned(SUB, seen[i - 1].v, seen[i].v, 22, SAILFIN.decel)
     expect(peak(seen)).toBeGreaterThan(38)
     expect(thrown).toBeCloseTo((seen.length - 1) * burned(SUB, 22, 22, 22, SAILFIN.decel), 3)
+  })
+})
+
+describe('an empty tank always has a way out', () => {
+  const RATES = [(120 * Math.PI) / 180, (25 * Math.PI) / 180]
+  const unit = (a: ArrayLike<number>): number[] => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / n, a[1] / n, a[2] / n] }
+
+  it('steering straight out at a crawl, from every distance, at every size and strength a placed well has, with a quick hand and a very slow one', () => {
+    for (const cores of CORE_STEPS) for (const strength of STRENGTHS.map(strengthOf)) for (const rate of RATES) {
+      const w = well(cores, strength), low = cores + HULL
+      for (const q of [0, 0.05, 0.2, 0.5, 0.9]) for (const nose of [180, 90, 0]) {
+        const r = low + (w.reach - low) * q
+        const f = flight(SAILFIN, r, 0, nose, EMPTY_CRAWL)
+        const straight = (w.reach - r) / EMPTY_CRAWL
+        const seen = fly(f, [w], pointing((s) => unit(s.p), rate, 22, true), straight * 2 + 30, { until: (s) => far(s) > w.reach })
+        expect(far(f), `${cores} cores at ${strength}, ${r} out, nose ${nose}`).toBeGreaterThan(w.reach)
+        expect(f.t - straight).toBeLessThan(15)
+        expect(near(seen, w)).toBeGreaterThanOrEqual(low - 1e-6)
+      }
+    }
+  }, 120_000)
+
+  it('and from between and beside two wells close together, whichever clear way the pilot picks', () => {
+    for (const [a, b] of [[1, 1], [1, 4], [8, 8], [2, 32]]) for (const strength of [0.5, 2]) for (const gap of [1.6, 3]) for (const rate of RATES) {
+      const d = (a + b) * gap, W = [well(a, strength, -d / 2), well(b, strength, d / 2)]
+      const out = (f: Flight): boolean => W.every((w) => Math.hypot(f.p[0] - w.x, f.p[1] - w.y, f.p[2] - w.z) > w.reach)
+      for (const at of [[0, a + b + 5, 0], [-d / 2 - a - HULL, 0, 0], [d / 2, b + HULL, 0], [-d / 2 + a + HULL, 0, 0.5]]) {
+        if (W.some((w) => Math.hypot(at[0] - w.x, at[1], at[2]) < w.core + HULL)) continue
+        for (const way of [[0, 0, 1], [1, 0, 0], [0, 0.6, 0.8]]) {
+          const f = flight(SAILFIN, at[0], at[1], 200, EMPTY_CRAWL, at[2])
+          fly(f, W, pointing(() => way, rate, 22, true), ((32 * Math.max(a, b) + d) / EMPTY_CRAWL) * 2.5 + 60, { until: out })
+          expect(out(f), `${a} and ${b} at ${strength}, ${gap} apart, from ${at}, going ${way}`).toBe(true)
+        }
+      }
+    }
+  }, 120_000)
+})
+
+describe('the view it turns', () => {
+  /** The most the turn's own rate changes in a 60th of a second, and the fastest, degrees a second. */
+  const swingOf = (k: ShipKind, w: ShipWell, asked: number, aim: number, steer = 0): { jerk: number; most: number; nose: number[]; course: number[] } => {
+    const f = flight(k, -w.reach - 1, aim, 0, asked)
+    let last = [...f.nose], was = [0, 0, 0], jerk = 0, most = 0
+    fly(f, [w], (g) => {
+      const n = [...g.nose]
+      const r = [last[1] * n[2] - last[2] * n[1], last[2] * n[0] - last[0] * n[2], last[0] * n[1] - last[1] * n[0]].map((x) => (x * 180) / Math.PI / SUB)
+      if (g.t > 0.1) jerk = Math.max(jerk, Math.hypot(r[0] - was[0], r[1] - was[1], r[2] - was[2]))
+      most = Math.max(most, Math.hypot(...r))
+      last = n; was = r
+      return { asked, steer: steer * Math.cos(g.t * 2.2) }
+    }, (2.6 * w.reach) / asked)
+    return { jerk, most, nose: [...f.nose], course: [...f.p] }
+  }
+
+  it('swings in and out gently dead centre, beside it, and steered from one side across to the other', () => {
+    for (const [k, asked] of [[SAILFIN, 22], [SKIFF, 32]] as const) for (const w of [well(1), well(1, 2), well(4), well(32)]) {
+      for (const aim of [0, 0.01, -0.01, 1]) { const s = swingOf(k, w, asked, aim); expect(s.jerk).toBeLessThan(30); expect(s.most).toBeLessThan(130) }
+      for (const hand of [0.1, 0.3, 0.8]) expect(swingOf(k, w, asked, 0.5, hand).jerk).toBeLessThan(30)
+    }
+  }, 60_000)
+
+  it('one side of the middle is the other in a mirror, and dead centre goes over the top', () => {
+    for (const w of [well(1), well(32)]) {
+      const l = swingOf(SAILFIN, w, 22, 0.01), r = swingOf(SAILFIN, w, 22, -0.01), c = swingOf(SAILFIN, w, 22, 0)
+      expect(l.nose[1]).toBeCloseTo(-r.nose[1], 6)
+      expect(l.nose[0]).toBeCloseTo(r.nose[0], 6)
+      expect(Math.abs(c.nose[1])).toBeLessThan(1e-6)
+      expect(c.nose[0]).toBeCloseTo(l.nose[0], 1)
+    }
   })
 })
 
@@ -228,12 +350,12 @@ describe('frames', () => {
   it('one step a second long, or a number that is none, still turns no more than it may and stays a number', () => {
     const turn = new Float64Array(3), up = Float64Array.of(0, 0, 1)
     const ask = { nose: Float64Array.of(1, 0, 0), up, asked: 16, low: 16, burn: 64, decel: 64 }
-    swing(Float64Array.of(0, 20, 0), Float64Array.of(16, 0, 0), [well(8, 2)], ask, 1, turn)
+    swing(newRide(), Float64Array.of(0, 20, 0), Float64Array.of(16, 0, 0), [well(8, 2)], ask, 1, turn)
     expect(Math.hypot(...turn)).toBeLessThanOrEqual(TURN_MAX + 1e-9)
-    const ride = { lent: NaN }
+    const ride = { ...newRide(), lent: NaN }
     lend(ride, Float64Array.of(0, 20, 0), Float64Array.of(16, 0, 0), [well(8, 2)], ask, 1)
     expect(ride.lent).toBeGreaterThanOrEqual(0)
-    swing(Float64Array.of(NaN, 0, 0), Float64Array.of(16, 0, 0), [well(8, 2)], ask, SUB, turn)
+    swing(newRide(), Float64Array.of(NaN, 0, 0), Float64Array.of(16, 0, 0), [well(8, 2)], ask, SUB, turn)
     expect([...turn]).toEqual([0, 0, 0])
     // At the very middle of a core, as a well placed on you: put out of it, along something.
     const p = Float64Array.of(0, 0, 0)

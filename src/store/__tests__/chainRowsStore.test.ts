@@ -55,11 +55,26 @@ import { nip19 } from 'nostr-tools'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 
-const sk = generateSecretKey()
-const pk = getPublicKey(sk)
-const home = coordToXyz(hexToCoord(pk))
+/**
+ * The identity, a new one for every test (freshIdentity, in beforeEach). A tab
+ * cannot be closed here, and one a test left behind goes on working: a save a
+ * full disk refused is tried again 30 s later, in whatever test is running by
+ * then. It clears the spare key of its identity when it lands, so with one
+ * identity for the whole file it took the move a later test had only there,
+ * and that test failed when the machine's pace brought the two together
+ * (2026-12-22).
+ */
+let sk: Uint8Array
+let pk: string
+let home: ReturnType<typeof coordToXyz>
+let LOCAL_KEY: string
+function freshIdentity(): void {
+  sk = generateSecretKey()
+  pk = getPublicKey(sk)
+  home = coordToXyz(hexToCoord(pk))
+  LOCAL_KEY = `onosendai:chain:${pk}`
+}
 const at = (k: number): { x: bigint; y: bigint; z: bigint } => ({ x: home.x + BigInt(k), y: home.y, z: home.z })
-const LOCAL_KEY = `onosendai:chain:${pk}`
 
 function chainOf(n: number): NostrEvent[] {
   const out: NostrEvent[] = [finalizeEvent(spawnTemplate(pk, 1_000), sk) as NostrEvent]
@@ -173,7 +188,11 @@ afterAll(async () => { vi.resetConfig(); (await import('node:fs')).writeFileSync
 const SOON = { timeout: 3_000, interval: 20 }
 
 beforeEach(() => {
+<<<<<<< ours
   ;(globalThis as unknown as { __test?: string }).__test = expect.getState().currentTestName
+=======
+  freshIdentity()
+>>>>>>> theirs
   posted.length = 0
   sent.length = 0
   relays.confirm = []

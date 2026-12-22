@@ -576,6 +576,27 @@ describe('mined before the relay has answered', () => {
     expect(app.held(GLOWCORE)).toBe(4)
   }, 120_000)
 
+  it('a missile strike: the one that comes loose is given when the answer is in, once, the destroyed one never', async () => {
+    const { air, ground } = await seenOnTwo()
+    let app = await boot(two, 120, null, true)
+    await shows(app, air, GLOWCORE); await shows(app, ground, GLOWCORE)
+    const had = app.held(GLOWCORE)
+    const hit = app.T().strike([{ at: air, loose: true }, { at: ground, loose: false }])
+    expect(hit.map((d) => [d.id, d.carry])).toEqual([[GLOWCORE, 0], [GLOWCORE, 0]])
+    await app.settle()
+    expect(app.held(GLOWCORE)).toBe(had)
+    await app.hear()
+    await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(had + 1), { timeout: 20_000 })
+    await app.send(); await app.hear()
+    expect([app.w.blockCs(...air), app.w.blockCs(...ground), app.held(GLOWCORE)]).toEqual([0, 0, had + 1])
+    for (const [disk, t] of [[one, 180], [two, 240]] as const) {
+      app = await boot(disk, t)
+      await shows(app, air, 0); await shows(app, ground, 0)
+      await app.hear()
+      expect([app.held(GLOWCORE), mine(app, air), mine(app, ground)]).toEqual([had + 1, false, false])
+    }
+  }, 180_000)
+
   it('it is still owed after a reload, whatever the other device did meanwhile', async () => {
     let { app, air } = await early()
     app = await boot(one, 180)
@@ -714,7 +735,8 @@ it('a charge and missiles over a border between chunks, blocks of both devices: 
   await shows(app, at[0], 0); await shows(app, at[1], 0)
   await shows(app, at[2], GLOWCORE); await shows(app, at[3], GLOWCORE)
   expect(app.T().blast([at[0], at[1]])).toEqual([])
-  // A missile: one comes loose, one is destroyed.
+  // A missile: one comes loose, one is destroyed. Heard in both chunks first (before that: 'a missile strike' above).
+  await app.hear()
   const hit = app.T().strike([{ at: at[2], loose: true }, { at: at[3], loose: false }])
   expect(hit.map((d) => d.carry)).toEqual([GLOWCORE, GLOWCORE])
   app.T().carry(GLOWCORE)

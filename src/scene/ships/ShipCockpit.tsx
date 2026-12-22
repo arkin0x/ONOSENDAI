@@ -13,7 +13,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import type { PerspectiveCamera } from 'three'
 import { useReducedMotion } from '../../hooks/useReducedMotion'
-import { buildCockpit } from '../../lib/ships/look/cockpit'
+import { buildCockpit, type Cockpit } from '../../lib/ships/look/cockpit'
 import { FIRST_SHIP_LOOK, type ShipLook } from '../../lib/ships/look/firstShip'
 import type { ShipFlightState } from '../../lib/ships/look/shipFlightState'
 
@@ -22,6 +22,8 @@ interface Props {
   state: ShipFlightState
   /** Which ship's cockpit: the first ship's when left out. */
   look?: ShipLook
+  /** A cockpit with a builder of its own (the Skiff's, lib/ships/skiff/skiffCockpit.ts), in place of the block one. */
+  build?: () => Cockpit
 }
 
 /**
@@ -38,8 +40,8 @@ function bottomControlsShare(): number {
   return top > 0 && top < h ? (h - top) / h : 0
 }
 
-export function ShipCockpit({ state, look = FIRST_SHIP_LOOK }: Props): JSX.Element {
-  const cockpit = useMemo(() => buildCockpit(look), [look])
+export function ShipCockpit({ state, look = FIRST_SHIP_LOOK, build }: Props): JSX.Element {
+  const cockpit = useMemo(() => (build ? build() : buildCockpit(look)), [build, look])
   useEffect(() => () => cockpit.dispose(), [cockpit])
   const still = useReducedMotion()
   // Asked every frame, since the camera's angle and the controls along the bottom can change with no resize; it costs

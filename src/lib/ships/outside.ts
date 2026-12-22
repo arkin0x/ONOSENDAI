@@ -3,13 +3,12 @@
  * kind. To change how a ship looks from outside, change its entry here and nothing else: `build` makes any three.js
  * object in the ship's own axes (the nose toward -Z, up +Y, a unit a cell), about the pilot's eye.
  *
- * The Skiff's is its item model (looks.ts), whose new hull is being designed (ships/shots/skiff-metal).
+ * The Skiff's is its own model in black metal (skiff/skiffOutside.ts).
  */
 
-import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, MeshLambertMaterial, type Object3D } from 'three'
-import { FIRST_SHIP_BLOCKS, FIRST_SHIP_SEAT } from './look/firstShip'
-import { shipLook } from './flight'
 import { SKIFF } from './shipDef'
+import { SKIFF_REACH } from './skiff/model'
+import { buildSkiffOutside } from './skiff/skiffOutside'
 import './looks'
 
 export interface ShipOutsideLook {
@@ -22,35 +21,14 @@ export interface ShipOutsideLook {
   engine: { at: readonly [number, number, number]; size: number }
 }
 
-/** The middle of the Skiff's blocks, which its item model is centred on, and the seat, in its own cells. */
-function skiffSeat(): [number, number, number] {
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
-  for (const b of FIRST_SHIP_BLOCKS) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], b[k]); hi[k] = Math.max(hi[k], b[k] + 1) }
-  const mid = (k: number): number => (lo[k] + hi[k]) / 2
-  // From the middle to the eye, in render axes (Z turned round, as the model's is).
-  return [FIRST_SHIP_SEAT[0] + 0.5 - mid(0), FIRST_SHIP_SEAT[1] + 0.5 - mid(1), -(FIRST_SHIP_SEAT[2] + 0.5 - mid(2))]
-}
-
 const LOOKS: Record<string, ShipOutsideLook> = {
+  // The black-metal Skiff (skiff/skiffOutside.ts). It carries its own fire, which answers the throttle, so the plain
+  // glow is given no size. Drawn about as big as the block ship was: its rails reach two cells ahead of the eye.
   [SKIFF.id]: {
-    scale: 0.4,
-    reach: 5,
-    engine: { at: [0, -0.1, 3.4], size: 1.5 },
-    build: () => {
-      const made = shipLook(SKIFF.id).geometry!()
-      const g = new BufferGeometry()
-      g.setAttribute('position', new BufferAttribute(made.positions, 3))
-      g.setAttribute('color', new BufferAttribute(made.colors, 3))
-      g.setIndex(made.index)
-      g.computeVertexNormals()
-      const m = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
-      const mesh = new Mesh(g, m)
-      const [x, y, z] = skiffSeat()
-      mesh.position.set(-x, -y, -z)
-      const object = new Group()
-      object.add(mesh)
-      return { object, dispose: () => { g.dispose(); m.dispose() } }
-    },
+    scale: 0.34,
+    reach: SKIFF_REACH,
+    engine: { at: [0, 0, 3.5], size: 0 },
+    build: () => buildSkiffOutside(),
   },
 }
 

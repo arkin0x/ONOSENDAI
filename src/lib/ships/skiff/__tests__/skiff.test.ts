@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest'
+import { skiffParts, SKIFF_EYE, SKIFF_REACH } from '../model'
+import { bakeSkyFaces, cubeDirection, skyAt, SKY_BYTES, SKY_LEVELS } from '../sky'
+import { fireLength, FIRE_LENGTH } from '../fire'
+import { headingOf, hudKey, hudLayout, panelBox, speedText, type HudValues } from '../hud'
+import { qualityFor } from '../quality'
+import { nearestTarget } from '../skiffCockpit'
+import { skiffToyGeometry } from '../skiffItem'
+import type { TargetScreen } from '../../../targets'
+
+describe('the Skiff model', () => {
+  const outside = skiffParts('outside'), seat = skiffParts('seat'), lite = skiffParts('lite')
+  it('stays inside its triangle budgets: outside, from the seat, and light', () => {
+    expect(outside.solid.triangles + outside.glass.triangles).toBeLessThan(27000)
+    expect(seat.solid.triangles).toBeLessThan(16000)
+    expect(lite.solid.triangles).toBeLessThan(3600)
+    expect(lite.solid.triangles).toBeGreaterThan(800)
+  })
+  it('gives every corner a position, a normal, a colour, its surface and its wrap, all real numbers', () => {
+    for (const k of [outside.solid, outside.glass, seat.solid, lite.solid]) {
+      const n = k.pos.length / 3
+      expect(Number.isInteger(n / 3)).toBe(true)
+      expect(k.nor.length).toBe(n * 3); expect(k.col.length).toBe(n * 3); expect(k.fx.length).toBe(n * 4); expect(k.uv.length).toBe(n * 3)
+      for (const list of [k.pos, k.nor, k.col, k.fx, k.uv]) expect(list.every(Number.isFinite)).toBe(true)
+    }
+  })
+  it('from the seat draws nothing behind the shoulders and no canopy glass', () => {
+    expect(seat.glass.triangles).toBe(0)
+    let back = -Infinity
+    for (let i = 2; i < seat.solid.pos.length; i += 3) back = Math.max(back, seat.solid.pos[i])
+    expect(back).toBeLessThan(3.1)
+    // The ring, the core and the thrusters are behind the seat: only the outside has them.
+    let outBack = -Infinity
+    for (let i = 2; i < outside.solid.pos.length; i += 3) outBack = Math.max(outBack, outside.solid.pos[i])
+    expect(outBack).toBeGreaterThan(3.5)
+  })
+  it('is the same ship light: the same span, nose to tail and tip to tip, within a little', () => {
+    const span = (pos: number[], a: number): [number, number] => { let lo = Infinity, hi = -Infinity; for (let i = a; i < pos.length; i += 3) { lo = Math.min(lo, pos[i]); hi = Math.max(hi, pos[i]) } return [lo, hi] }
+    for (const a of [0, 2]) {
+      const full = span(outside.solid.pos, a), small = span(lite.solid.pos, a)
+      expect(Math.abs(full[0] - small[0])).toBeLessThan(0.6)
+      expect(Math.abs(full[1] - small[1])).toBeLessThan(0.6)
+    }
+    const z = span(outside.solid.pos, 2)
+    expect(Math.abs(z[0] - SKIFF_EYE[2])).toBeLessThanOrEqual(SKIFF_REACH + 0.3)
+  })
+  it('is mirrored left to right', () => {
+    let sum = 0
+    for (let i = 0; i < lite.solid.pos.length; i += 3) sum += lite.solid.pos[i]
+    expect(Math.abs(sum / (lite.solid.pos.length / 3))).toBeLessThan(0.02)
+  })
+  it('hands the toy and the cards a geometry with a colour a corner, none of them black', () => {
+    const g = skiffToyGeometry()
+    expect(g.positions.length).toBe(g.colors.length)
+    expect(g.index.length).toBe(g.positions.length / 3)
+    for (let v = 0; v < g.colors.length; v += 3) expect(Math.max(g.colors[v], g.colors[v + 1], g.colors[v + 2])).toBeGreaterThan(0.07)
+    expect(skiffToyGeometry()).toBe(g)
+  })
+})
+
+describe('the sky the metal mirrors', () => {
+  it('is dark with bright things in it, and never negative or not a number', () => {
+    const c = [0, 0, 0]
+    let brightest = 0, sum = 0, n = 0
+    for (let f = 0; f < 6; f++) for (let j = 0; j < 16; j++) for (let i = 0; i < 16; i++) {
+      const d = cubeDirection(f, ((i + 0.5) / 16) * 2 - 1, ((j + 0.5) / 16) * 2 - 1)
+      expect(Math.hypot(...d)).toBeCloseTo(1, 6)
+      skyAt(d[0], d[1], d[2], 0.05, c)
+      for (const v of c) { expect(Number.isFinite(v)).toBe(true); expect(v).toBeGreaterThanOrEqual(0) }
+      const l = (c[0] + c[1] + c[2]) / 3
+      brightest = Math.max(brightest, l); sum += l; n++
+    }
+    expect(brightest).toBeGreaterThan(1)
+    expect(sum / n).toBeLessThan(0.35)
+  })
+  it('points each face of the cube the way WebGL does', () => {
+    expect(cubeDirection(0, 0, 0)).toEqual([1, 0, 0]); expect(cubeDirection(1, 0, 0)).toEqual([-1, 0, 0])
+    expect(cubeDirection(2, 0, 0)).toEqual([0, 1, 0]); expect(cubeDirection(3, 0, 0)).toEqual([0, -1, 0])
+    expect(cubeDirection(4, 0, 0)).toEqual([0, 0, 1]); expect(cubeDirection(5, 0, 0)).toEqual([0, 0, -1])
+    // Neighbouring faces meet: +X's edge toward +Z is +Z's edge toward +X.
+    const a = cubeDirection(0, -1, 0), b = cubeDirection(4, 1, 0)
+    for (let k = 0; k < 3; k++) expect(a[k]).toBeCloseTo(b[k], 6)
+  })
+  it('bakes six faces a level and holds under a megabyte in all', () => {
+    const faces = bakeSkyFaces(8, 1)
+    expect(faces).toHaveLength(6)
+    expect(faces[0]).toHaveLength(8 * 8 * 4)
+    expect(SKY_LEVELS).toHaveLength(3)
+    expect(SKY_BYTES).toBeLessThan(1024 * 1024)
+  })
+})
+
+describe('the fire', () => {
+  it('is out with nobody aboard, a pilot flame at rest, longer with the throttle, longest on the afterburner', () => {
+    expect(fireLength({ on: false, power: 1, burn: 1 })).toBe(0)
+    const rest = fireLength({ on: true, power: 0, burn: 0 }), half = fireLength({ on: true, power: 0.5, burn: 0 }), full = fireLength({ on: true, power: 1, burn: 0 }), burn = fireLength({ on: true, power: 1, burn: 1 })
+    expect(rest).toBeGreaterThan(0)
+    expect(half).toBeGreaterThan(rest); expect(full).toBeGreaterThan(half); expect(burn).toBeGreaterThan(full * 2)
+    expect(burn).toBe(1)
+    expect(fireLength({ on: true, power: 9, burn: 9 })).toBe(1)
+    expect(FIRE_LENGTH).toBeGreaterThan(2)
+  })
+})
+
+describe('the head-up display', () => {
+  it('reads the heading from the nose: 0 toward the Black Sun, growing to the right', () => {
+    expect(headingOf(0, -1)).toBeCloseTo(0, 6)
+    expect(headingOf(1, 0)).toBeCloseTo(90, 6)
+    expect(headingOf(0, 1)).toBeCloseTo(180, 6)
+    expect(headingOf(-1, 0)).toBeCloseTo(270, 6)
+    expect(headingOf(0, 0)).toBe(0)
+    expect(headingOf(NaN, 1)).toBe(0)
+  })
+  it('writes the speed in tenths below ten and whole above', () => {
+    expect(speedText(0)).toBe('0'); expect(speedText(4.26)).toBe('4.3'); expect(speedText(9.96)).toBe('10'); expect(speedText(23.6)).toBe('24'); expect(speedText(-32)).toBe('32'); expect(speedText(NaN)).toBe('0')
+  })
+  it('on a phone held upright stays clear of the app\'s own controls', () => {
+    // The owner's screenshot (ships/owner-feedback-2026-12-21): the chips and the map end 19.5% down; the throttle lever
+    // is at the left from 55.6% down; JUMP and DOWN at the right from 64%; the hotbar from 86%.
+    for (const aspect of [390 / 844, 968 / 1883, 360 / 800]) {
+      const l = hudLayout(aspect)
+      for (const p of [l.ladder, l.speed, l.number, l.tape]) {
+        const b = panelBox(p, aspect)
+        expect(b.top).toBeGreaterThan(0.2)
+        expect(b.bottom).toBeLessThan(0.55)
+        expect(b.left).toBeGreaterThan(0); expect(b.right).toBeLessThan(1)
+      }
+      // The middle of the view, where you aim, is left open.
+      expect(panelBox(l.ladder, aspect).right).toBeLessThan(0.4)
+      expect(panelBox(l.speed, aspect).left).toBeGreaterThan(0.6)
+    }
+  })
+  it('on a wide screen stays above the hotbar and beside the middle of the view', () => {
+    for (const aspect of [1440 / 900, 844 / 390, 1280 / 620]) {
+      const l = hudLayout(aspect)
+      for (const p of [l.ladder, l.speed, l.number, l.tape]) { const b = panelBox(p, aspect); expect(b.top).toBeGreaterThan(0.1); expect(b.bottom).toBeLessThan(0.84) }
+      expect(panelBox(l.ladder, aspect).right).toBeLessThan(0.42)
+      expect(panelBox(l.speed, aspect).left).toBeGreaterThan(0.58)
+    }
+  })
+  it('draws again only when something it shows has changed', () => {
+    const v: HudValues = { seated: true, speed: 24, top: 64, steps: [16, 24, 32], step: 2, burn: 0, heading: 47.2, target: null }
+    const k = hudKey(v)
+    expect(hudKey({ ...v, heading: 47.4, target: 12 })).toBe(k)
+    expect(hudKey({ ...v, speed: 24.2 })).toBe(k)
+    expect(hudKey({ ...v, speed: 26 })).not.toBe(k)
+    expect(hudKey({ ...v, step: 3 })).not.toBe(k)
+    expect(hudKey({ ...v, burn: 0.5 })).not.toBe(k)
+    expect(hudKey({ ...v, heading: 48.6 })).not.toBe(k)
+  })
+  it('marks the nearest thing you have marked, and forgets one the scene stopped writing', () => {
+    const at = (deg: number, distance: bigint): TargetScreen => ({ x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((deg * Math.PI) / 180), vy: 0, vz: -Math.cos((deg * Math.PI) / 180), distance, px: 0 })
+    const last = new Map<string, TargetScreen>()
+    const screens: Record<string, TargetScreen> = { far: at(-40, 9000n), near: at(25, 300n), you: at(0, 0n) }
+    expect(nearestTarget(screens, last)).toBeCloseTo(25, 4)
+    // The same records again: nothing wrote them this frame.
+    expect(nearestTarget(screens, last)).toBeNull()
+    screens.far = at(-40, 9000n)
+    expect(nearestTarget(screens, last)).toBeCloseTo(-40, 4)
+    expect(nearestTarget({}, last)).toBeNull()
+  })
+})
+
+describe('which look a device gets', () => {
+  it('gives a weak phone the simple look and lets either be asked for', () => {
+    expect(qualityFor(8, 8)).toBe('full')
+    expect(qualityFor(undefined, undefined)).toBe('full')
+    expect(qualityFor(4, 8)).toBe('full')
+    expect(qualityFor(2, 8)).toBe('simple')
+    expect(qualityFor(4, 4)).toBe('simple')
+    expect(qualityFor(2, 4, 'full')).toBe('full')
+    expect(qualityFor(8, 8, 'simple')).toBe('simple')
+    expect(qualityFor(8, 8, 'nonsense')).toBe('full')
+  })
+})

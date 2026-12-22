@@ -14,8 +14,8 @@
 import { registerShipLook, shipFlight, type ShipFlight } from './flight'
 import { SKIFF } from './shipDef'
 import { makeShipFlightState, type ShipFlightState } from './look/shipFlightState'
-import { firstShipGeometry } from './look/shipItem'
-import firstShipIcon from './look/firstShip.png'
+import { skiffToyGeometry } from './skiff/skiffItem'
+import skiffIcon from './skiff/skiff.png'
 import { shipSound } from './sound/shipSound'
 
 /** The Skiff's flight as its cockpit and its voice read it. */
@@ -39,8 +39,8 @@ export function toLookState(out: ShipFlightState, f: ShipFlight, steps: readonly
 
 registerShipLook(SKIFF.id, {
   cockpit: true,
-  icon: firstShipIcon,
-  geometry: firstShipGeometry,
+  icon: skiffIcon,
+  geometry: skiffToyGeometry,
   sound: {
     enter: () => shipSound.enter(toLookState(skiffLookState, shipFlight, SKIFF.steps)),
     update: (f) => shipSound.update(toLookState(skiffLookState, f, SKIFF.steps)),

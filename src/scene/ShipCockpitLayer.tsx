@@ -9,7 +9,7 @@
 import { useShip } from '../store/useShip'
 import { SKIFF } from '../lib/ships/shipDef'
 import { skiffLookState } from '../lib/ships/looks'
-import { FIRST_SHIP_LOOK } from '../lib/ships/look/firstShip'
+import { buildSkiffCockpit } from '../lib/ships/skiff/skiffCockpit'
 import { ShipCockpit } from './ships/ShipCockpit'
 import { useCyberspace } from '../store/useCyberspace'
 import { useFollowView } from '../store/followView'
@@ -21,6 +21,6 @@ export function ShipCockpitLayer(): JSX.Element | null {
   const inside = useCyberspace((s) => s.walking && s.atHead())
   const outside = useFollowView((s) => s.outside)
   if (!kind || !inside || outside) return null
-  if (kind.id === SKIFF.id) return <ShipCockpit state={skiffLookState} look={FIRST_SHIP_LOOK} />
+  if (kind.id === SKIFF.id) return <ShipCockpit state={skiffLookState} build={buildSkiffCockpit} />
   return null
 }

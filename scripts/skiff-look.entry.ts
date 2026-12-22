@@ -1,0 +1,107 @@
+/**
+ * skiff-look.entry.ts: the Skiff alone, for pictures (scripts/skiff-look-shots.mjs): the ship from outside on a plain
+ * dark sky with the world's bloom, the cockpit with its display, and the hotbar picture. Served by the dev server and
+ * never part of the app.
+ *   ?view=front|rear|side|close|icon|back|backlow|chase|pit  &yaw=  &simple=1  &lite=1  &off=1 &power=0..1 &burn=0..1 &flash=1
+ *   pit: &speed= &step= &burn= &head=<camera yaw> &look=<camera pitch> &turn=<yaw rate> &target=<degrees> &frames=<n before ready>
+ */
+import { BackSide, Color, Group, HalfFloatType, Mesh, NoBlending, PerspectiveCamera, Scene, ShaderMaterial, SphereGeometry, UnsignedByteType, Vector3, WebGLRenderer } from 'three'
+import { BloomEffect, EffectComposer, EffectPass, RenderPass } from 'postprocessing'
+import { buildSkiffOutside } from '../src/lib/ships/skiff/skiffOutside'
+import { buildSkiffCockpit } from '../src/lib/ships/skiff/skiffCockpit'
+import { makeShipFlightState } from '../src/lib/ships/look/shipFlightState'
+import { targetScreens } from '../src/lib/targets'
+
+type V3 = [number, number, number]
+const q = new URLSearchParams(location.search)
+const W = window as unknown as Record<string, unknown>
+const num = (k: string, d: number): number => (q.has(k) ? Number(q.get(k)) : d)
+const VIEWS: Record<string, { from: V3; to: V3; fov: number }> = {
+  front: { from: [-7.3, 3.5, -8.5], to: [0.75, -0.25, -0.9], fov: 36 },
+  rear: { from: [8.2, 4.6, 11.0], to: [-0.6, -0.2, -0.6], fov: 36 },
+  side: { from: [-13.5, 0.9, -1.2], to: [0, 0.1, -1.2], fov: 32 },
+  close: { from: [-3.1, 1.9, -0.9], to: [0.5, 0.25, 1.5], fov: 36 },
+  icon: { from: [-7.4, 5.4, -8.6], to: [0.15, -0.05, -1.0], fov: 38 },
+  back: { from: [0, 0.9, 13.5], to: [0, 0.3, 0], fov: 32 },
+  backlow: { from: [3.4, 1.2, 10.5], to: [0, 0.25, 1.0], fov: 32 },
+  chase: { from: [0, 2.6, 12.5], to: [0, 0.2, -2], fov: 55 },
+}
+const SKY_F = `varying vec3 vD; float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+void main() { vec3 d = normalize(vD); vec3 c = mix(vec3(0.003, 0.004, 0.009), vec3(0.008, 0.013, 0.028), d.y * 0.5 + 0.5);
+  c += vec3(0.5, 0.13, 0.78) * 0.25 * pow(max(dot(d, normalize(vec3(-0.62, 0.3, -0.72))) * 0.5 + 0.5, 0.0), 22.0);
+  c += vec3(0.05, 0.42, 0.5) * 0.2 * pow(max(dot(d, normalize(vec3(0.82, 0.12, -0.4))) * 0.5 + 0.5, 0.0), 30.0);
+  vec3 sc = floor(d * 260.0); float st = step(0.9982, hash3(sc)); c += vec3(0.8, 0.85, 1.0) * st * (0.3 + 0.7 * hash3(sc + 3.0)) * smoothstep(0.45, 0.0, length(fract(d * 260.0) - 0.5));
+  gl_FragColor = vec4(c, 0.0); }`
+const SKY_V = `varying vec3 vD; void main() { vD = normalize(position); gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); }`
+
+function main(): void {
+  const view = q.get('view') ?? 'front'
+  const icon = view === 'icon', pit = view === 'pit'
+  const canvas = document.getElementById('view') as HTMLCanvasElement
+  const gl = new WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: icon })
+  const w = window.innerWidth, h = window.innerHeight, aspect = w / h
+  if (icon) { document.documentElement.style.background = 'transparent'; document.body.style.background = 'transparent' }
+  gl.setPixelRatio(icon ? 4 : 1); gl.setClearColor(new Color('#000000'), 0); gl.setSize(w, h, false)
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(pit ? (aspect < 1 ? 120 : 55) : VIEWS[view].fov, aspect, 0.03, 3000)
+  scene.add(camera)
+  const origin = new Vector3(36.5, pit ? 0 : 34, -10)
+  const quality = q.has('simple') ? 'simple' : 'full'
+  let frame = 0
+  const frames = num('frames', 24)
+  const flash = q.has('flash')
+  let update: (dt: number) => void = () => {}
+  let stats: unknown = {}
+  if (!icon) {
+    const dome = new Mesh(new SphereGeometry(1500, 48, 32), new ShaderMaterial({ vertexShader: SKY_V, fragmentShader: SKY_F, side: BackSide, depthWrite: false, depthTest: false, blending: NoBlending }))
+    dome.renderOrder = -10; dome.frustumCulled = false; scene.add(dome)
+  }
+  if (pit) {
+    camera.position.copy(origin)
+    camera.rotation.set(num('look', 0), num('head', 0), 0, 'YXZ')
+    const cockpit = buildSkiffCockpit({ quality })
+    scene.add(cockpit.group)
+    const state = makeShipFlightState(64)
+    state.seated = !q.has('empty'); state.steps = [0, 16, 24, 32]; state.step = num('step', 2); state.speed = num('speed', 24); state.speedAsked = state.speed
+    state.burn = num('burn', 0); state.yawRate = num('turn', 0)
+    if (q.has('target')) targetScreens.t = { x: 0, y: 0, onScreen: true, behind: false, vx: Math.sin((num('target', 0) * Math.PI) / 180), vy: 0, vz: -Math.cos((num('target', 0) * Math.PI) / 180), distance: 100n, px: 0 }
+    update = (dt) => {
+      if (q.has('target')) targetScreens.t = { ...targetScreens.t }
+      cockpit.layout(aspect, { tanHalfFov: Math.tan((camera.fov * Math.PI) / 360), clearBottom: 0.14 }); cockpit.update(state, dt, q.has('still'))
+    }
+    stats = cockpit.stats()
+  } else {
+    const holder = new Group(); holder.position.copy(origin).add(new Vector3(0, 0.56, 0.02)); holder.rotation.y = num('yaw', 0); scene.add(holder)
+    const on = !q.has('off')
+    const ship = buildSkiffOutside({ quality, lite: q.has('lite'), direct: icon, flight: () => ({ on, power: num('power', 0.75), burn: flash ? (frame > frames - 4 ? 1 : 0) : num('burn', 0) }) })
+    holder.add(ship.object)
+    stats = ship.stats
+    const v = VIEWS[view]
+    camera.position.copy(origin).add(new Vector3(...v.from)); camera.lookAt(new Vector3(...v.to).add(origin))
+  }
+  let render: () => void
+  if (icon) render = () => gl.render(scene, camera)
+  else {
+    const ctx = gl.getContext()
+    const composer = new EffectComposer(gl, { frameBufferType: ctx.getExtension('EXT_color_buffer_half_float') || ctx.getExtension('EXT_color_buffer_float') ? HalfFloatType : UnsignedByteType, multisampling: 4 })
+    composer.setSize(w, h, false)
+    composer.addPass(new RenderPass(scene, camera))
+    const bloom = new BloomEffect({ mipmapBlur: true, levels: 3, intensity: 2.6, luminanceThreshold: 0.001, luminanceSmoothing: 0 })
+    const lum = bloom.luminanceMaterial
+    lum.fragmentShader = lum.fragmentShader.replace('float l=luminance(texel.rgb);', 'float l=luminance(texel.rgb)*step(0.0005,texel.a);'); lum.needsUpdate = true
+    composer.addPass(new EffectPass(camera, bloom))
+    render = () => composer.render()
+  }
+  const t0 = performance.now()
+  const tick = (): void => {
+    update(1 / 30)
+    render()
+    frame++
+    if (frame >= frames) { W.__stats = { ...(stats as object), ms: Math.round(performance.now() - t0), calls: gl.info.render.calls }; W.__ready = true; if (!q.has('live')) return }
+    setTimeout(tick, 33)
+  }
+  W.__bake = Math.round(performance.now() - (W.__t0 as number))
+  tick()
+}
+W.__t0 = performance.now()
+main()

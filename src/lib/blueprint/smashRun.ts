@@ -43,7 +43,7 @@ import { bytesToHex, type NostrEvent } from '../events'
 import { readItem, SHARD_KIND } from '../hidden'
 import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
-import { readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
+import { isPrize, readRecord, toolCount, type Arrangement, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
 import { blockName } from '../terrain/blocks'
 import { flareRecipeOf } from '../flare/flareRecipe'
@@ -279,6 +279,9 @@ export const NOT_YOURS_LINE = 'Found by another of your identities. Switch back 
 /** When a waiting prize is the identity's on screen but TERRAIN still holds another's blocks. */
 export const NOT_LOADED_LINE = 'Your blocks are still loading.'
 
+/** A waiting prize this version cannot give: it is not taken. */
+export const PRIZE_LATER_LINE = 'This version cannot open it yet. It waits here.'
+
 /** When a tool was taken with no storage on this device: it lasts this visit only. */
 export const MEMORY_ONLY_LINE = 'Taken. No storage in this browser: gone when you close the page.'
 
@@ -317,6 +320,9 @@ async function takeNow(rowKey: string): Promise<boolean> {
   const event = toy.prize.type === 'sno' ? prizeEvent(toy.prize, toy.record, toy.maker) : null
   const body = event && readItem(event, event.pubkey)
   if (event && !body) { useTerrain.getState().say('This prize could not be read.'); return false }
+  // One this version cannot give (a newer version made it; this is an older tab, or a deploy rolled back) waits where it
+  // is and is never spent: claimed, it would give nothing and its row would be gone.
+  if (!isPrize(toy.prize)) { useTerrain.getState().say(PRIZE_LATER_LINE); return false }
   // Its row is this tab's before anything is given: another tab may show it too.
   if (!await bp.claimToy(rowKey)) return false
   // The identity or its field changed while the claim was made: it waits for its owner again.

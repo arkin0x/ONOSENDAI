@@ -765,7 +765,8 @@ async function rereadCrew(s: Session): Promise<void> {
     if (s.gen !== gen || s.closed) return
     if (!crewNewer(at, { v: s.crewV })) { if (!sameCrew(s.crew, at.list ?? [])) void saveCrew(s); return }
     s.crewV = at.v
-    if (takeCrew(s, crewAfter(at.list, s.crewChanges))) void saveCrew(s)
+    // And what was changed here and could not be stored is tried again.
+    if (takeCrew(s, crewAfter(at.list, s.crewChanges)) || s.crewChanges.length) void saveCrew(s)
   } catch { /* as held */ }
 }
 
@@ -783,17 +784,22 @@ function saveCrew(s: Session, sent = false): Promise<void> {
       const tx = d.transaction([META], 'readwrite')
       const store = tx.objectStore(META)
       const got = store.get(crewKey(s.owner))
-      let done: readonly CrewChange[] = []
+      let done: readonly CrewChange[] = [], v = 0
       got.onsuccess = () => {
         const at = crewRow(got.result)
         done = [...s.crewChanges]
         const list = crewAfter(crewNewer(at, { v: s.crewV }) ? at.list : s.crew, done)
         takeCrew(s, list)
-        s.crewV = Math.max(at.v, s.crewV) + 1
-        store.put({ key: crewKey(s.owner), value: { list, republish: s.republish || (at.republish && !sent), v: s.crewV } })
+        v = Math.max(at.v, s.crewV) + 1
+        store.put({ key: crewKey(s.owner), value: { list, republish: s.republish || (at.republish && !sent), v } })
       }
-      tx.oncomplete = () => { s.crewChanges = s.crewChanges.filter((c) => !done.includes(c)); resolve() }
-      // Kept in memory, and stored with the next change.
+      // Counted only once stored: one that failed must not make this tab's list pass for newer than another's.
+      tx.oncomplete = () => {
+        s.crewV = Math.max(s.crewV, v)
+        s.crewChanges = s.crewChanges.filter((c) => !done.includes(c))
+        resolve()
+      }
+      // Kept in memory, and tried again with the next change or before the next sharing (rereadCrew).
       tx.onerror = () => resolve()
       tx.onabort = () => resolve()
     } catch { resolve() }

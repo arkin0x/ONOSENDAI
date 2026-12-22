@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { bytesToHex, hexToBytes } from '../../events'
 import { HIGHEST, LOWEST, deriveMelodyKey, isMelody, melodyAskOf, melodyInputs, melodyLockOf, melodyTag, songMelody } from '../format'
 import { melodyLock, newMelodyLock } from '../keyClient'
-import { NO_SHARP, PADS, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp } from '../keys'
+import { NO_SHARP, PADS, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp, shiftUp } from '../keys'
 
 const LOCK = 'a'.repeat(64)
 const SALT = '22'.repeat(16)
@@ -89,5 +89,7 @@ describe('the notes under a hand', () => {
     const held = sharpPlayed(sharpPlayed(sharpDown(NO_SHARP)))
     expect(sharpOn(held)).toBe(true)
     expect(sharpOn(sharpUp(held))).toBe(false)
+    // Shift, held and let go with nothing played, leaves nothing on.
+    expect(sharpOn(shiftUp(sharpDown(NO_SHARP)))).toBe(false)
   })
 })

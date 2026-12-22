@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { playNote } from '../../lib/melody/voice'
-import { NO_SHARP, PADS, noteColour, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp, type Sharp } from '../../lib/melody/keys'
+import { NO_SHARP, PADS, noteColour, noteName, padNote, padOf, sharpDown, sharpOn, sharpPlayed, sharpUp, shiftUp, type Sharp } from '../../lib/melody/keys'
 import { holdNoteKeys } from './keyboard'
 
 /** A note lit from outside, as a melody is played back; `n` moves with each one, so the same note twice lights twice. */
@@ -35,7 +35,7 @@ export function MelodyPads({ onNote, lit, disabled = false, bar = false }: { onN
   }, [setNow, strike])
   const press = useCallback((down: boolean): void => setNow(down ? sharpDown(now.current) : sharpUp(now.current)), [setNow])
 
-  useEffect(() => holdNoteKeys({ pad: play, sharp: press }), [play, press])
+  useEffect(() => holdNoteKeys({ pad: play, sharp: (down) => setNow(down ? sharpDown(now.current) : shiftUp(now.current)) }), [play, setNow])
   useEffect(() => { if (lit) strike(padOf(lit.midi).pad, lit.midi) }, [lit, strike])
 
   const on = sharpOn(sharp)

@@ -11,7 +11,8 @@
  * | sharp | a pad under the other thumb | Shift |
  *
  * The sharp works like a phone's shift key: tapped, it raises one note; held,
- * every note until it is let go. The highest F has none: F sharp 6 is past the
+ * every note until it is let go. On a keyboard Shift is only ever held: a
+ * press that plays nothing leaves nothing on. The highest F has none: F sharp 6 is past the
  * range.
  */
 
@@ -61,4 +62,6 @@ export const sharpOn = (s: Sharp): boolean => s.armed || s.held
 export const sharpDown = (s: Sharp): Sharp => ({ ...s, held: true, used: false })
 /** Let go: a tap turns it on for one note, or off again; a hold that raised a note leaves nothing behind. */
 export const sharpUp = (s: Sharp): Sharp => (s.held ? { armed: s.used ? false : !s.armed, held: false, used: false } : s)
+/** Shift let go. */
+export const shiftUp = (s: Sharp): Sharp => ({ armed: s.armed, held: false, used: false })
 export const sharpPlayed = (s: Sharp): Sharp => (s.held ? { ...s, used: true } : NO_SHARP)

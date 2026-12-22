@@ -1,8 +1,7 @@
 /**
  * melody-shots.mjs: a melody lock end to end, at 390x844 with a finger and 1440x900 with a mouse and keys: MELODY in the
  * LOCK block empty, with a tune, with sats inside; the hider's card with HEAR IT; then the music bar, a miss, and the
- * melody played right until the chest opens. The same card and composer on the build before (`BEFORE=1` skips what it has
- * not got). Says how long one try takes in the page's own worker, and that nothing was sent while playing.
+ * melody played right until the chest opens. The composer as production has it is shot too (no MELODY offered). Says how long one try takes in the page's own worker, and that nothing was sent while playing.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
  * load. Usage: start the dev server, then node scripts/melody-shots.mjs [http://localhost:5317/] [out dir]
@@ -13,7 +12,6 @@ import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
 const URL = process.argv[2] ?? 'http://localhost:5317/'
 const OUT = process.argv[3] ?? '/tmp/melody-shots'
-const BEFORE = process.env.BEFORE === '1'
 mkdirSync(OUT, { recursive: true })
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] })
 const SCREENS = [
@@ -60,16 +58,19 @@ try {
       }
     }
 
-    // The composer, a chest placed where you stand.
-    await page.evaluate(async () => {
+    // The composer, a chest placed where you stand: first as production has it.
+    const place = () => page.evaluate(async () => {
       const sh = (await import('/src/store/useShards.ts')).useShards
       sh.getState().startPlaceChest({ name: 'Humming Box', lock: null, requires: '', contents: [{ kind: 'message', text: 'Well played.' }] })
       sh.getState().setDeployHeight(4)
       sh.getState().placeChest()
     })
-    await page.waitForTimeout(900)
+    const offer = (on) => page.evaluate(async (on) => { (await import('/src/store/melodySeal.ts')).forceMelodySealing(on) }, on)
+    await offer(false); await place(); await page.waitForTimeout(900); await shot('composer-production')
+    await page.evaluate(() => window.__shards.getState().cancelDeploy()); await offer(null); await page.waitForTimeout(300)
+    await place(); await page.waitForTimeout(900)
     await shot('composer')
-    if (!BEFORE) {
+    {
       await press(page.locator('.lock button', { hasText: /^MELODY$/ }))
       await page.waitForTimeout(300)
       await shot('composer-melody-empty')

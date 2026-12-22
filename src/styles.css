@@ -23455,7 +23455,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 .mmarks { display: flex; align-items: center; gap: 5px; height: 30px; min-width: 0; }
 .mmark {
-  flex: 0 1 12px;
+  flex: 0 1 auto;
+  width: 12px;
   min-width: 5px;
   height: 12px;
   position: relative;
@@ -23467,7 +23468,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   margin: auto;
   width: 8px;
   height: 8px;
-  max-width: 100%;
+  left: calc(50% - 4px);
+  right: auto;
   transform: translateY(var(--rise, 0px)) rotate(45deg);
   background: rgba(200, 245, 255, 0.2);
 }
@@ -23480,9 +23482,9 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .mbar {
   position: fixed;
   left: 50%;
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: max(4px, env(safe-area-inset-bottom, 0px));
   z-index: 280;
-  width: min(440px, calc(100vw - 16px));
+  width: min(440px, calc(100vw - 8px));
   transform: translateX(-50%);
   display: flex;
   flex-direction: column;
@@ -23490,9 +23492,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   padding: 8px 10px 12px;
   --chamfer: 14px;
   --border-c: rgba(200, 245, 255, 0.35);
-  --fill: rgba(5, 11, 19, 0.93);
+  --fill: rgba(5, 11, 19, 0.97);
   color: #fff;
 }
+/* What it lies over steps aside in its place, as MAIN's controls do for the placing cards, so nothing shows through or takes a touch. */
+.app:has(.mbar) :is(.terrain-tools, .terrain-hotbar, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk) { visibility: hidden; pointer-events: none; }
 .mbar .mpads { grid-template-rows: repeat(6, 29px); }
 .mbar__head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 10px; }
 .mbar__name { font-size: 11px; letter-spacing: 0.06em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -23505,6 +23509,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .lock__melody-head .mmarks { flex: 1 1 auto; }
 .lock__melody-acts { display: flex; align-items: center; gap: 2px; flex: none; }
 .lock__melody-line { font-size: 10px; line-height: 1.4; color: #fff; }
+@media (max-width: 480px) { .lock__melody-line { min-height: 28px; } }
 .mtool { display: grid; place-items: center; width: 40px; height: 36px; padding: 0; border: 0; background: none; color: #fff; cursor: pointer; }
 .mtool:disabled { opacity: 0.35; cursor: default; }
 
@@ -23512,7 +23517,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 @media (hover: hover) and (pointer: fine) {
   .mpad:hover:not(:disabled) { --border-c: rgba(200, 245, 255, 0.6); }
   .mpad__key { display: block; position: absolute; right: 5px; top: 4px; font-family: inherit; font-size: 9px; line-height: 1; color: rgba(255, 255, 255, 0.72); pointer-events: none; }
-  .mpad--sharp .mpad__key { right: 0; left: 0; top: auto; bottom: 8px; text-align: center; font-size: 8px; letter-spacing: 0.06em; }
+  .mpad--sharp .mpad__key { right: auto; left: 50%; top: auto; bottom: 8px; transform: translateX(-50%); text-align: center; font-size: 8px; letter-spacing: 0.06em; }
 }
 @media (hover: hover) and (pointer: fine) and (min-width: 860px) {
   .mbar { width: 800px; }

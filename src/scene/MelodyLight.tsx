@@ -41,8 +41,8 @@ function Light({ id }: { id: string }): JSX.Element {
     if (!l || level <= 0) return
     const m = s.material as SpriteMaterial
     m.color.copy(colour.setHSL(noteHue(l.midi) / 360, 0.95, 0.62))
-    m.opacity = 0.85 * level
-    const size = 1.5 + 0.9 * (1 - level)
+    m.opacity = 0.34 * level
+    const size = 2.1 + 0.5 * (1 - level)
     s.scale.set(size, size, 1)
   })
   return (

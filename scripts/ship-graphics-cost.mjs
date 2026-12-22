@@ -217,7 +217,7 @@ function hooks() {
   }
 }
 
-async function open(browser) {
+async function open(browser, given = null) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => {
@@ -234,7 +234,7 @@ async function open(browser) {
   page.setDefaultTimeout(180_000)
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.addInitScript(hooks)
-  const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
+  const sk = given ?? generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {} }, [pk, ns])
   // The resolution stays where a phone starts: the governor hears nothing, from its first frame.
   await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
@@ -292,7 +292,6 @@ const poses = (page) => page.evaluate(async () => {
   const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), l = (await import('/src/lib/ships/flight.ts')).shipFlight
   return { camera: r(c.position), faces: r({ x: -c.matrixWorld.elements[8], y: -c.matrixWorld.elements[9], z: -c.matrixWorld.elements[10] }), applied: f.applied, eye: r(f.eye), distance: f.distance, ship, speed: l.speed, atHead: cs.atHead(), walking: cs.walking }
 })
-const setPos = (page, dy) => page.evaluate(async (dy) => { const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace; const p = { ...cs.getState().position }; p.y += BigInt(dy); cs.setState({ position: p, cursor: { ...p }, anchor: { ...p } }) }, dy)
 const ship = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
 const far = (page, n) => page.evaluate(async (n) => (await import('/src/terrain/farTerrain.ts')).setFarReach(n), n)
 const view = async (page) => { await page.evaluate(async () => (await import('/src/store/viewToggle.ts')).pressView()); await page.waitForTimeout(4000) }
@@ -329,6 +328,7 @@ async function scene(page, name) {
   const tidy = (d) => `${(d.path || '(unnamed)').replace(/terrain-chunk-[^ ]*?(-clear)?(?= |$)/g, 'terrain-chunk$1')} | ${d.type} ${d.material} order ${d.order ?? '-'}${d.blend ? ' blended' : ''}`
   console.log(`\n=== ${name} (${SKIFF}) canvas ${W}x${H} ratio ${r.ratio} ${JSON.stringify(st)} ${JSON.stringify(s)}`)
   console.log(`  ${JSON.stringify(await poses(page))}`)
+  if (await page.evaluate(() => window.__camera.position.length() > 1e5)) { bad++; console.log('PROBLEM the camera is far from you') }
   if (/behind/.test(name) && !inScene.some((d) => /ship-outside/.test(d.path) && d.cover > 500)) { bad++; console.log('PROBLEM the ship is not in the picture') }
   if (r.errors.length) { bad++; console.log(`PROBLEM ${r.errors.join(' / ')}`) }
   if (r.frames !== 1) { bad++; console.log(`PROBLEM ${r.frames} frames counted`) }
@@ -346,45 +346,45 @@ async function scene(page, name) {
   writeFileSync(`${OUT}/cost-${SKIFF}-${ONLY.join('-')}.json`, JSON.stringify(all))
 }
 
-const place = (page, where) => page.evaluate(async (where) => {
-  const { coordPlace } = await import('/src/lib/coordRoute.ts')
-  const { BLOCK_101_ROOT } = await import('/src/demo/script.ts')
-  const { terrainNibble } = await import('/src/lib/nebulaField.ts')
-  const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
-  const { position, plane } = coordPlace(BLOCK_101_ROOT)
-  let p = { x: position.x, y: (position.y & ~31n) + 6n, z: position.z }
-  if (where === 'nebula') {
-    // As ship-nebula-flight.mjs finds it: the strongest cloud near block 101, from 250 blocks short of its middle.
-    const b0 = [position.x >> 9n, position.y >> 9n, position.z >> 9n], nib = (x, y, z, b) => terrainNibble(x, y, z, plane, b), D = 250n
-    let best = null
-    for (let r = 0; r <= 60 && !best; r++) for (let dy = -2; dy <= 2 && !best; dy++) for (let dz = -r; dz <= r && !best; dz++) for (let dx = -r; dx <= r; dx++) {
-      if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue
-      const x = (b0[0] + BigInt(dx)) << 9n, y = (b0[1] + BigInt(dy)) << 9n, z = (b0[2] + BigInt(dz)) << 9n
-      if (x < 0n || y < 0n || z < 1024n) continue
-      const a = nib(x, y, z, 11)
-      if ((a !== 4 && a !== 0) || nib(x, y, z, 9) !== a) continue
-      best = { x: x + 256n, y: y + 256n, z: z + 256n - D }; break
-    }
-    if (!best) return 'no cloud found'
-    p = best
+/**
+ * Nobody is moved by hand: where a page's chain does not say it stands, the first step it proves takes it back, and the
+ * camera with it. So each place is measured where a throwaway key spawns, and for the nebula a key is looked for whose
+ * spawn has a strong cloud ahead (+Z), as ship-nebula-flight.mjs tells one: both of its coarse nibbles at one end.
+ */
+async function nebulaKey(page) {
+  for (let batch = 0; batch < 400; batch++) {
+    const keys = Array.from({ length: 200 }, () => generateSecretKey())
+    const at = await page.evaluate(async (pks) => {
+      const [{ terrainNibble: nib }, core] = await Promise.all([import('/src/lib/nebulaField.ts'), import('/src/lib/coordFast.ts')])
+      return pks.findIndex((pk) => {
+        const p = core.xyzOfHex(pk), { plane } = p, z = p.z + 200n, a = nib(p.x, p.y, z, plane, 11)
+        return (a === 4 || a === 0) && nib(p.x, p.y, z, plane, 9) === a && nib(p.x, p.y, p.z, plane, 11) === 2
+      })
+    }, keys.map((k) => getPublicKey(k)))
+    if (at >= 0) return keys[at]
   }
-  cs.setState({ position: p, cursor: { ...p }, anchor: { ...p }, scaleExp: 0, plane, anchorPlane: plane, headPlane: plane })
-  return 'placed'
-}, where)
+  return null
+}
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {
   for (const where of ONLY) {
-    const { ctx, page } = await open(browser)
-    console.log(`\n##### ${where}: ${await place(page, where)}`)
+    let { ctx, page } = await open(browser)
+    console.log(`\n##### ${where}`)
+    if (where === 'nebula') {
+      const key = await nebulaKey(page)
+      await ctx.close()
+      if (!key) { bad++; console.log('PROBLEM no key spawns facing a cloud'); continue }
+      ;({ ctx, page } = await open(browser, key))
+    }
     await go(page, where !== 'ground')
-    if (where === 'over') { await setPos(page, 40); await page.waitForTimeout(3000) }
     const laid = () => lay(page, where === 'over', where === 'over' ? 2 : 1)
     console.log(`laid ${await laid()} chunks`)
     const facing = async () => {
       await page.evaluate(async ([x, y, z]) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x, y, z }), where === 'nebula' ? [0, 0.02, 1] : [0.56, where === 'over' ? -0.25 : -0.12, 0.83])
     }
-    await facing(); await page.waitForTimeout(2000)
+    // On foot, the fall to the ground just marked.
+    await facing(); await page.waitForTimeout(where === 'ground' ? 20000 : 2000)
     if (where === 'ground') { await far(page, 0); await settle(page); await scene(page, `${where}-walk-far0`); await far(page, 8) }
     await settle(page)
     await scene(page, `${where}-walk`)

@@ -45,16 +45,17 @@ try {
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false }) })
-  // A 1-core well in the middle of the border between two chunks, the nearest one on x, kept in the field whatever the
+  // A 1-core well in the middle of the border between two chunks, the nearest one on z (the way you walk), kept in the field whatever the
   // room holds; you over it, falling onto it.
   await page.evaluate(async () => {
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const c = C.getState().cursor
-    const at = window.__at = { x: c.x & ~31n, y: (c.y & ~31n) + 16n, z: (c.z & ~31n) + 16n }
+    const at = window.__at = { x: (c.x & ~31n) + 16n, y: (c.y & ~31n) + 16n, z: c.z & ~31n }
     const { wellField } = await import('/src/store/wellHold.ts')
     const keep = () => wellField.set([{ key: 'shot', at, plane: C.getState().plane, cores: 1, strength: 1 }], performance.now(), true)
     keep(); setInterval(keep, 20)
+    // WALK begins where you are: over the core.
+    C.setState({ position: { ...at, y: at.y + 2n }, cursor: { ...at, y: at.y + 2n } })
     const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter()
-    C.setState({ cursor: { ...at, y: at.y + 2n } })
   })
   await page.waitForTimeout(8000)
   const where = () => page.evaluate(async () => { const { wellHold, wellWalker } = await import('/src/store/wellHold.ts'); const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; const a = window.__at; return { held: wellHold.active, core: wellWalker.onCore, off: [c.x - a.x, c.y - a.y, c.z - a.z].map((v, i) => +(Number(v) + wellWalker.p[i]).toFixed(1)) } })

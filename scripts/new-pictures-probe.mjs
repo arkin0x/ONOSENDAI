@@ -8,6 +8,7 @@
  *
  * Usage: start the dev server (npx vite --port 5462), then
  *   node scripts/new-pictures-probe.mjs [http://localhost:5462/] [out dir]     (SCENE=eight, W=1440, SLOW=1)
+ * SHOT=1 also takes a picture 700 ms in, which holds the page itself: not for the numbers.
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -66,6 +67,9 @@ const clock = () => page.evaluate(() => performance.now())
 const quiet = await clock()
 await page.waitForTimeout(6000)
 
+const traced = []
+cdp.on('Tracing.dataCollected', ({ value }) => { for (const e of value) if (e.ph === 'X' && e.dur > 20_000) traced.push(e) })
+await cdp.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['devtools.timeline', 'blink', 'cc', 'gpu', 'toplevel', 'v8', 'viz'] } })
 await cdp.send('Profiler.start')
 const start = await page.evaluate(async (eight) => {
   const { useTerrain } = await import('/src/store/useTerrain.ts')
@@ -78,7 +82,7 @@ const start = await page.evaluate(async (eight) => {
   return { t0, kinds: ids.length }
 }, EIGHT)
 await page.waitForTimeout(700)
-await page.screenshot({ path: `${OUT}/picked-up.png`, timeout: 180_000 })
+if (process.env.SHOT) await page.screenshot({ path: `${OUT}/picked-up.png`, timeout: 180_000 })
 let got = await cards(), last = await clock()
 for (let i = 0, same = 0; i < 80 && same < 8; i++) {
   await page.waitForTimeout(500)
@@ -87,15 +91,16 @@ for (let i = 0, same = 0; i < 80 && same < 8; i++) {
   got = now
 }
 const { profile } = await cdp.send('Profiler.stop')
+await new Promise((done) => { cdp.once('Tracing.tracingComplete', done); void cdp.send('Tracing.end') })
 await page.screenshot({ path: `${OUT}/blueprints-in.png`, timeout: 180_000 })
 const nav = (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'NavigationStart').value * 1e6
 const { long, reads } = await page.evaluate(() => ({ long: window.__long, reads: window.__reads }))
 const r = (n) => Math.round(n), most = (a) => r(Math.max(0, ...a))
 
-// What ran in a task: down the profile's tree while one branch holds most of it.
+// What ran in a task: the app's own functions with the most time in them, or, where no script ran, the browser's work.
 const by = new Map(profile.nodes.map((n) => [n.id, n])), up = new Map()
 for (const n of profile.nodes) for (const c of n.children ?? []) up.set(c, n.id)
-const name = (n) => `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').slice(-1)[0].split('?')[0]}`
+const name = (n) => `${n.callFrame.functionName || '(anon)'} ${n.callFrame.url.split('/').slice(-1)[0].split('?')[0]}`.trim()
 const within = (from, to) => {
   const total = new Map()
   let t = profile.startTime
@@ -103,24 +108,20 @@ const within = (from, to) => {
     t += profile.timeDeltas[i]
     const ms = (t - nav) / 1000
     if (ms < from || ms > to) return
-    const d = (profile.timeDeltas[i + 1] ?? 0) / 1000
-    for (let n = id; n !== undefined; n = up.get(n)) total.set(n, (total.get(n) ?? 0) + d)
+    const d = (profile.timeDeltas[i + 1] ?? 0) / 1000, seen = new Set()
+    for (let n = id; n !== undefined; n = up.get(n)) { const w = name(by.get(n)); if (!/chunk-|react|^\(root\)/.test(w)) seen.add(w) }
+    for (const w of seen) total.set(w, (total.get(w) ?? 0) + d)
   })
-  const path = []
-  let n = profile.nodes[0]
-  for (;;) {
-    const next = (n.children ?? []).map((c) => by.get(c)).filter((c) => total.has(c.id)).sort((a, b) => total.get(b.id) - total.get(a.id))[0]
-    if (!next || total.get(next.id) < (to - from) * 0.4) break
-    path.push(name(next)); n = next
-  }
-  const own = path.filter((p) => !/chunk-|react|deps/.test(p))
-  return (own.length ? own : path).slice(-4).join(' > ') || '(many small things)'
+  const browserWork = new Map()
+  for (const e of traced) { const at = (e.ts - nav) / 1000, ms = e.dur / 1000; if (at < to && at + ms > from && ms <= to - from + 5) browserWork.set(e.name, Math.max(browserWork.get(e.name) ?? 0, ms)) }
+  const top = (m, n) => [...m].filter(([, ms]) => ms > 20).sort((x, y) => y[1] - x[1]).slice(0, n).map(([w, ms]) => `${w} ${Math.round(ms)}`).join(', ')
+  return `script: ${top(total, 7) || 'none'}\n      browser: ${top(browserWork, 8) || 'none'}`
 }
 const before = long.filter((e) => e.at >= quiet && e.at < start.t0 - 5), after = long.filter((e) => e.at >= start.t0 - 5)
 console.log(`standing still, 6 s before: longest task ${most(before.map((e) => e.ms))} ms`)
 console.log(`${start.kinds} kinds picked up at once; ${got.length - had} blueprints earned, the last ${((last - start.t0) / 1000).toFixed(1)} s after`)
 console.log(`longest task from then on: ${most(after.map((e) => e.ms))} ms; ${after.filter((e) => e.ms > 100).length} over 100 ms, ${r(after.reduce((a, e) => a + e.ms, 0))} ms in tasks over 50 ms`)
-for (const e of after.filter((e) => e.ms > 100)) console.log(`  ${r(e.at - start.t0)} ms: held ${r(e.ms)} ms, ${within(e.at, e.at + e.ms)}`)
+for (const e of after.filter((e) => e.ms > 100)) console.log(`  ${r(e.at - start.t0)} ms: held ${r(e.ms)} ms\n      ${within(e.at, e.at + e.ms)}`)
 const drawn = reads.filter((x) => x.at >= start.t0 - 5), groups = new Map()
 for (const x of drawn) { const k = `${x.how} ${x.px} px`; groups.set(k, [...(groups.get(k) ?? []), x]) }
 for (const [k, xs] of groups) console.log(`${k}: ${xs.length} pictures, ${r(xs.reduce((a, x) => a + x.held, 0) / xs.length)} ms each, longest ${most(xs.map((x) => x.held))} ms${xs[0].came ? `, came after ${r(xs.reduce((a, x) => a + (x.came ?? 0), 0) / xs.length)} ms` : ''}`)

@@ -50,11 +50,11 @@ try {
     const { constrain, ...plain } = swellGround()
     const colors = [[1, 0.35, 0.3], [0.35, 1, 0.5], [0.45, 0.6, 1], [1, 0.9, 0.4]]
     const mine = []
-    // Eight sizes, 1 to 12 gibsons, in a sheet round the cursor: a dot's width follows its shard's.
+    // Eight sizes, a third of a gibson to one, in a sheet round the cursor: a dot's width follows its shard's.
     for (let i = -12; i <= 12; i++) for (let k = -8; k <= 8; k++) {
-      const n = Math.abs(i * 17 + k); const r = 1 + (n % 8) * 1.5; const t = Math.round(r * 120)
+      const n = Math.abs(i * 17 + k); const r = 0.3 + (n % 8) * 0.09; const t = Math.round(r * 120)
       const v = [[t, 0, 0], [-t, 0, 0], [0, t, 0], [0, -t, 0], [0, 0, t], [0, 0, -t]].map((p) => { const w = p.map((x) => Math.floor(x / 120)); return { p: w, t: p.map((x, a) => x - w[a] * 120), c: colors[n % 4] } })
-      mine.push({ key: `far${i}:${k}`, type: 'shard', plane: cs.plane, height: 84, mine: true, shard: { ...plain, id: `far${n % 8}:${n % 4}`, extent: 16, vertices: v, faces: [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]] }, at: { x: c.x + BigInt(i * 40), y: c.y + BigInt(k * 40), z: c.z - 200n } })
+      mine.push({ key: `far${i}:${k}`, type: 'shard', plane: cs.plane, height: 84, mine: true, shard: { ...plain, id: `far${n % 8}:${n % 4}`, extent: 16, vertices: v, faces: [[0, 2, 4], [2, 1, 4], [1, 3, 4], [3, 0, 4], [2, 0, 5], [1, 2, 5], [3, 1, 5], [0, 3, 5]] }, at: { x: c.x + BigInt(i * 30), y: c.y + BigInt(k * 30), z: c.z - 200n } })
     }
     S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
   })

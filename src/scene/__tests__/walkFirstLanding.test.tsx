@@ -134,6 +134,31 @@ describe('the first moves of a new chain landing', () => {
   })
 })
 
+describe('later moves landing', () => {
+  /** Walks `far` at a gibson a frame and lands there, still walking: how far the view goes in the frame of the landing. */
+  async function landing(far: number, to = far): Promise<number> {
+    await walked(1)
+    await act(async () => { useCyberspace.setState({ genesisId: 'mine' }) })
+    for (let z = 2; z <= far; z++) {
+      await act(async () => { useCyberspace.setState({ cursor: at(z) }) })
+      await root!.frame()
+    }
+    const before = eye()
+    await act(async () => { useCyberspace.setState({ anchor: at(to), position: at(to), cursor: at(to) }) })
+    await root!.frame()
+    return eye().distanceTo(before)
+  }
+
+  it.each([200, 400])('%i gibsons after the last one: the view goes on, trailing as far behind as it did', async (far) => {
+    expect(await landing(far)).toBeLessThan(1.5)
+  })
+
+  it('put 5,000 away by them: a cut, there at once', async () => {
+    await landing(200, 5200)
+    expect(Math.abs(eye().z - 5200)).toBeLessThan(3)
+  })
+})
+
 describe('what is framed as before', () => {
   it('a chain that begins far from where you were drawn', async () => {
     await walked(20)

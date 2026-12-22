@@ -72,15 +72,17 @@ const bagOf = async (entries, h, by) => { const k = regionKeyAt(centre, h, 20); 
 
 const seed = []
 if (MODE === 'town') {
+  // Ahead of where the picture is taken from, which looks along +Z.
+  const ahead = (dx, dy, dz) => near(dx, dy - 25, dz + 520)
   const pieces = Array.from({ length: 40 }, (_, i) => publicObject(`tower-${i}`, tower(`tower ${i}`, 1200, i), i % 3 ? builder : neighbour))
   const key = regionKeyAt(centre, 11, 20).key
-  const placed = Array.from({ length: 850 }, (_, i) => referenceTo(pieces[i % 40], near(((i % 34) - 17) * 24, 0, (Math.floor(i / 34) - 12) * 24), plane, ''))
-  const lanterns = await Promise.all(Array.from({ length: 24 }, async (_, i) => sealedEntry(`lantern-${i}`, finalizeEvent(shardInnerTemplate(tower(`lantern ${i}`, 80, i), near(i * 12 - 144, 30, 12), plane, NOW), builder), key, builder)))
-  const signs = Array.from({ length: 12 }, (_, i) => finalizeEvent(messageInnerTemplate(`Street ${i}`, near(i * 20 - 120, 2, -6), plane, NOW), builder))
+  const placed = Array.from({ length: 850 }, (_, i) => referenceTo(pieces[i % 40], ahead(((i % 34) - 17) * 24, 0, (Math.floor(i / 34) - 12) * 24), plane, ''))
+  const lanterns = await Promise.all(Array.from({ length: 24 }, async (_, i) => sealedEntry(`lantern-${i}`, finalizeEvent(shardInnerTemplate(tower(`lantern ${i}`, 80, i), ahead(i * 12 - 144, 30, 12), plane, NOW), builder), key, builder)))
+  const signs = Array.from({ length: 12 }, (_, i) => finalizeEvent(messageInnerTemplate(`Street ${i}`, ahead(i * 20 - 120, 2, -6), plane, NOW), builder))
   seed.push(...pieces, ...lanterns,
-    await bagOf([...signs, ...placed.slice(0, 600), ...lanterns.map((e, i) => ['a', `33335:${e.pubkey}:lantern-${i}`, '', positionHex(near(i * 12 - 144, 30, 12), plane)])], 11, builder),
+    await bagOf([...signs, ...placed.slice(0, 600), ...lanterns.map((e, i) => ['a', `33335:${e.pubkey}:lantern-${i}`, '', positionHex(ahead(i * 12 - 144, 30, 12), plane)])], 11, builder),
     await bagOf(placed.slice(600), 12, builder),
-    await bagOf(pieces.slice(0, 5).map((p, i) => referenceTo(p, near(i * 8 - 16, 0, 8), plane, '')), 7, neighbour))
+    await bagOf(pieces.slice(0, 5).map((p, i) => referenceTo(p, ahead(i * 8 - 16, 0, 8), plane, '')), 7, neighbour))
 } else {
   const key = regionKeyAt(centre, 11, 20).key
   const made = await Promise.all(Array.from({ length: PIECES }, async (_, i) => (SEALED
@@ -121,7 +123,8 @@ try {
   console.log(`[${LABEL}] heap after a collection ${mb(usedSize)}, peak ${mb(peak)}`)
 } catch (e) { console.log(`[${LABEL}] the page stopped: ${String(e.message).split('\n')[0]}; heap peak ${mb(peak)}`) }
 clearInterval(watch)
-const digest = (x) => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 16)
+// Without the ids: what is sealed is sealed anew in every run, so they never match between two.
+const digest = (x) => createHash('sha256').update(JSON.stringify(x.map((r) => r.filter((v) => !/^[0-9a-f]{64}/.test(String(v)) || v === r[7])).map((r) => JSON.stringify(r)).sort())).digest('hex').slice(0, 16)
 console.log(`[${LABEL}] ${crashed ? 'the page crashed; ' : ''}found ${last.found.length} (${digest(last.found)}), drawn ${last.drawn.length} (${digest(last.drawn)})`)
 writeFileSync(`${OUT}/${LABEL}-${MODE}.json`, JSON.stringify({ found: last.found, drawn: last.drawn }))
 for (const e of errors.slice(0, 5)) console.log(`[${LABEL}] ${e}`)

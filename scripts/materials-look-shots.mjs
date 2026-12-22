@@ -72,7 +72,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await page.waitForTimeout(300)
     await page.screenshot({ path: `${OUT}/${TAG}-${name}-${s}.png` }); console.log(`${s} ${name}`)
   }
-  await page.goto(`${BASE}/?materials=1`)
+  await page.goto(BASE)
   await page.waitForFunction(() => !!window.__scene, null, { timeout: 120000 }).catch(() => console.log(s, 'no scene handle'))
   await page.waitForTimeout(6000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped'); (await import('/src/store/useWalk.ts')).useWalk.setState({ gravity: false }) })

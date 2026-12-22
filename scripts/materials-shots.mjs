@@ -1,5 +1,5 @@
 /**
- * materials-shots.mjs: the seven materials, end to end in a page: the preview's ingredients (?materials=1), a Hullplate
+ * materials-shots.mjs: the seven materials, end to end in a page as anyone opens it: the ingredients (given here), a Hullplate
  * sandwich placed in the air with PLACE itself, the words at the cross, a real SMASH, the prize taken, the seven stood
  * in a row, then the bag, the CODEX, the BLUEPRINT tool's blocks and a material's card. At 390x844 and 1440x900, in
  * LOCAL with a throwaway key; every socket is answered here and every other host blocked, so nothing reaches a relay.
@@ -33,7 +33,7 @@ for (const size of SIZES) {
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   const shot = async (name) => { await page.screenshot({ path: `${OUT}/${TAG}-${name}-${s}.png` }); console.log(`${s} ${name}`) }
-  await page.goto(`${BASE}/?materials=1`)
+  await page.goto(BASE)
   await page.waitForTimeout(12000)
   await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
   await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
@@ -45,6 +45,8 @@ for (const size of SIZES) {
     for (const slot of w.slots) { const b = new Uint8Array(32768); w.setBlocks(slot.key, b.slice(), b); slot.surveyed = true; slot.generated = b.slice(); slot.own = b.slice(); t.terrainSession.surveyedKeys.add(slot.key) }
     t.terrainSession.version++
   })
+  await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; for (const [id, n] of (await import('/src/lib/materials/materialGrant.ts')).KIT) t.getState().carry(id, n) })
+  await page.waitForTimeout(6000)
   console.log(s, 'bag', JSON.stringify(await page.evaluate(async () => { const i = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory; return [i.counts, i.hotbar] })))
   await shot('start')
   if (TAG !== 'before') {

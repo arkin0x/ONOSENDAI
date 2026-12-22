@@ -723,8 +723,8 @@ async function syncOnce(D: InventoryDeps, write: boolean, throttled: boolean): P
   if (!sameRecord(local.rec, before.rec) || before.restored) tellMerged(me)
   if (sameRecord(local.rec, remote.rec)) return done('synced')
   if (local.real <= local.syncedReal) return done('synced')
-  if (!write || !mayWrite(D, me)) return done('idle')
   if (prizeUnstored(me, local, D)) return done('error', PRIZE_UNSTORED)
+  if (!write || !mayWrite(D, me)) return done('idle')
   const nowS = Math.floor(D.now() / 1000)
   const ahead = remote.createdAt + 1 > nowS + MAX_AHEAD_S
   if (ahead && remote.id && aheadOf.has(remote.id)) return done('error', AHEAD)

@@ -10,7 +10,7 @@
  *
  * ADDING ONE. Seal the blueprint in the BLUEPRINT tool while LOCAL: LIVE, its record goes to the relays with every
  * block shown. The record's `d` tag is the lookup to write here. Hide the card. Never write the recipe, or a test that
- * builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a ship's light
+ * builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a light's
  * colour) each choice is a lookup of its own, so `prizes` holds one line for each.
  *
  * WHAT IT DOES NOT HIDE. The name and the prize are here to read, and guesses can be tested offline against the lookup.
@@ -27,7 +27,7 @@ export interface HiddenRecipe {
   prizes: Readonly<Record<string, Prize>>
 }
 
-/** None yet: the Skiff will be the first. */
+/** None yet. */
 let recipes: readonly HiddenRecipe[] = []
 
 /** The hidden recipe a lookup is, and its prize; null for every other build, and for all of them until the materials they are built of are on. */

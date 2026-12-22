@@ -1,10 +1,10 @@
 /**
- * materialsOff.test.ts - with materials not released, as on the live site, their seven ids are blocks this client has no
+ * materialsOff.test.ts - with materials switched off again (released.ts), their seven ids are blocks this client has no
  * kind for: whatever is asked of one is answered as for any other id it does not know.
  */
 
 import 'fake-indexeddb/auto'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { MATERIALS_RELEASED, materialsOn } from '../released'
 import { MATERIAL_RECIPES, HULLPLATE } from '../materialRecipes'
 import { crafted, STRUT } from '../craft/cells'
@@ -23,6 +23,8 @@ import { isPrize } from '../../blueprint/format'
 import { flareRecipeOf } from '../../flare/flareRecipe'
 import { nearMiss, posesOf } from '../../blueprint/nearMiss'
 import { MADE_ENTRIES } from '../../codex'
+
+vi.mock('../released', async (real) => ({ ...(await real<typeof import('../released')>()), MATERIALS_RELEASED: false, materialsOn: () => false, materialsSwitched: () => false }))
 
 const SEVEN = [64, 65, 66, 67, 68, 69, 70]
 /** An id nobody has given a meaning, in the same range. */

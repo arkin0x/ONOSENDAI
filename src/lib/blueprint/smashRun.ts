@@ -40,7 +40,10 @@ import { heldFromEntry } from '../inventory'
 import { BARE_HOLD_MS, COMPILER_HOLD_MS, RESOLVE_AFTER_MS, SWING_MS, compile, compiles, dropStep, missLine, relayAsker, smashGroup, type Found, type SmashDeps } from './smash'
 import { readRecord, toolCount, type Prize, type RecordEvent } from './format'
 import { isAurora, isCompiler, isPod, isQuarry } from '../terrain/terrainDb'
-import { blockName } from '../terrain/blocks'
+import { blockName, inMadeRange } from '../terrain/blocks'
+import { flareOf } from '../flare/flareRecipe'
+import { materialRecipeOf } from '../materials/materialRecipes'
+import { materialsOn } from '../materials/released'
 import { flareSlotOf } from '../flare/flareItem'
 import type { ToyRow } from './blueprintDb'
 import { noteMining } from '../../store/miningStats'
@@ -156,6 +159,9 @@ export const LOCK_HEIGHT_MAX = 12
 
 let toyCount = 0
 
+/** A material's recipe struck while materials are off: it stays standing. */
+export const MATERIALS_CLOSED_LINE = 'Materials are closed for now. Nothing was spent.'
+
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, Math.max(0, ms)))
 
 /** The impact: clear the group, start the shatter, compile, then show what it made. */
@@ -170,6 +176,8 @@ export async function strike(target: readonly [number, number, number], bare: bo
   const natural = naturalOf(s.world)
   const g = smashGroup(read, target, bare, natural)
   if (!g.smash.length) { useTerrain.getState().say('Nothing to smash.'); return }
+  // Materials switched off again (lib/materials/released.ts): their recipes make nothing then, so nothing is spent on one.
+  if (!materialsOn() && g.arrangement && (materialRecipeOf(g.arrangement) || inMadeRange(flareOf(g.arrangement) ?? 0))) { useTerrain.getState().say(MATERIALS_CLOSED_LINE); return }
   // A game recipe built wrong, read before its blocks go, so the line after says why when nothing came of it (nearMiss.ts).
   // A known build is never also a game recipe built wrong (smashPreview.ts).
   const miss = knownName(g.arrangement, knownNow()) ? null : nearMiss(read, target, natural, knownNow())

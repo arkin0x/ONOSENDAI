@@ -104,12 +104,13 @@ describe('the ship sound', () => {
 })
 
 describe("a seated ship always has its voice (owner's bug, 2026-12-22: silent after a free VIEW until a reload)", () => {
-  /** Voices alive on a context: each has one compressor, disconnected when it is let go. */
-  const voices = (c: FakeContext = ac): number => c.made.filter((n) => n.kind === 'comp' && !n.disconnected).length
-  const gateNow = (c: FakeContext = ac): { target: number } => {
-    const comp = c.made.filter((n) => n.kind === 'comp' && !n.disconnected)[0]
-    return (c.made[c.made.indexOf(comp) - 3] as unknown as { gain: { target: number } }).gain
-  }
+  /** The oscillators running on a context: one voice's worth after one enter, none when nothing is left. */
+  const running = (c: FakeContext = ac): number => c.made.filter((n) => n.kind === 'osc' && n.started && !n.stoppedAt).length
+  let one = 0
+  /** Voices alive on a context, in voices. */
+  const voices = (c: FakeContext = ac): number => { if (!one) one = running(c); return one ? running(c) / one : 0 }
+  beforeEach(() => { one = 0 })
+  const gateNow = gateOf
   it('let go by something else while seated, it comes up again by itself: one voice, round after round', () => {
     const s = makeShipSound()
     s.enter(flying())

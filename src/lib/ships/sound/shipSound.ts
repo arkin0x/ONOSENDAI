@@ -135,11 +135,11 @@ export function makeShipSound(def: ShipVoiceDef = FIRST_SHIP_VOICE): ShipSound {
     },
     update(state) {
       // THE SAFETY NET (owner's bug, 2026-12-22: back from a free VIEW the ship was silent until a reload). Whoever is
-      // seated has a voice: with none (let go by something else, a first enter that failed, one stopped by an error),
+      // seated has a voice: with none (let go by something else, or a first enter that failed),
       // or one on a context that is closed or no longer the app's, it comes up again. Asked at most once a second.
       hushed = state.parked === true
       const ac = live ? audioContext() : null
-      if (state.seated && (!live || (!live.timer && (live.voice.stopped || live.ac.state === 'closed' || (ac !== null && ac !== live.ac))))) {
+      if (state.seated && (!live || (!live.timer && (live.ac.state === 'closed' || (ac !== null && ac !== live.ac))))) {
         const t = now()
         if (t - triedAt < RETRY_MS) return
         triedAt = t

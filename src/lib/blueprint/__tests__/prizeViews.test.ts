@@ -5,12 +5,12 @@
  * iso from the +X, +Y, +Z corner. The shard's render positions have Z negated
  * (sno-core toRender), and come back to world axes before projecting.
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 // The scene module pulls in all of three.js; the math under test does not need it.
 vi.mock('../../../scene/ShardMesh', () => ({ shardGeometry: () => ({ positions: new Float32Array(0), colors: new Float32Array(0), index: [] }) }))
 
-import { faceLight, fitView, prizeImages, projectGeometry, projectPrizePoint, renderToWorld } from '../prizeViews'
+import { faceLight, fitView, geometryImages, prizeImages, projectGeometry, projectPrizePoint, renderToWorld } from '../prizeViews'
 
 describe('projectPrizePoint', () => {
   it('along X: +Z on the right, +Y up, +X nearest', () => {
@@ -96,7 +96,66 @@ describe('faceLight', () => {
 })
 
 describe('prizeImages', () => {
-  it('makes nothing where there is no canvas', () => {
-    expect(prizeImages({} as never, 'render', ['x', 'iso'])).toEqual({})
+  it('makes nothing where there is no canvas', async () => {
+    expect(await prizeImages({} as never, 'render', ['x', 'iso'])).toEqual({})
+  })
+  describe('drawn while the player walks', () => {
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+    /** A canvas on which every face takes a tenth of a millisecond, and what it was asked for. */
+    function slowCanvas(type = 'image/webp', bytes = 30) {
+      let clock = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => clock)
+      const asked = { faces: 0, encoded: [] as string[], context: undefined as unknown }
+      const quiet = (): void => undefined
+      const ctx = { clearRect: quiet, beginPath: quiet, moveTo: quiet, lineTo: quiet, closePath: quiet, stroke: quiet, fill: () => { asked.faces++; clock += 0.1 } }
+      const canvas = {
+        width: 0, height: 0,
+        getContext: (_: string, how: unknown) => { asked.context = how; return ctx },
+        toDataURL: () => { throw new Error('the page waits for toDataURL') },
+        toBlob: (done: (b: Blob) => void, want: string) => { asked.encoded.push(want); const t = want === type ? type : 'image/png'; setTimeout(() => done(new Blob([new Uint8Array(bytes)], { type: t })), 0) },
+      }
+      vi.stubGlobal('document', { createElement: () => canvas })
+      vi.stubGlobal('FileReader', class {
+        result = ''; onload = quiet; onerror = quiet
+        readAsDataURL(b: Blob): void { void b.arrayBuffer().then((a) => { this.result = `data:${b.type};base64,${Buffer.from(a).toString('base64')}`; this.onload() }) }
+      })
+      return asked
+    }
+    /** A model of `n` faces, one behind the other. */
+    const model = (n: number) => ({ positions: Array.from({ length: n }, (_, i) => [0, 0, i, 1, 0, i, 0, 1, i]).flat(), colors: new Array(n * 9).fill(0.5), index: Array.from({ length: n * 3 }, (_, i) => i) })
+
+    it('gives the page a turn every few milliseconds, however many faces the model has', async () => {
+      const asked = slowCanvas()
+      let seen = 0, most = 0, turns = 0, going = true
+      const turn = (): void => { most = Math.max(most, asked.faces - seen); seen = asked.faces; turns++; if (going) setImmediate(turn) }
+      setImmediate(turn)
+      const views = await geometryImages(model(2000), 'render', ['iso', 'z', 'y', 'x'])
+      going = false
+      expect(Object.keys(views).sort()).toEqual(['iso', 'x', 'y', 'z'])
+      expect(asked.faces).toBe(8000)
+      expect(turns).toBeGreaterThan(20)
+      // Eight milliseconds' worth at the most, and what is drawn between two looks at the clock.
+      expect(most).toBeLessThanOrEqual(120)
+    })
+
+    it('reads each picture back away from the page, from a canvas the graphics card has no part in', async () => {
+      const asked = slowCanvas()
+      expect((await geometryImages(model(3), 'render', ['iso'])).iso).toMatch(/^data:image\/webp;base64,/)
+      expect(asked.encoded).toEqual(['image/webp'])
+      expect(asked.context).toEqual({ willReadFrequently: true })
+    })
+
+    it('takes a PNG where the browser makes no WebP', async () => {
+      const asked = slowCanvas('image/png')
+      expect((await geometryImages(model(3), 'render', ['iso'])).iso).toMatch(/^data:image\/png;base64,/)
+      expect(asked.encoded).toEqual(['image/webp', 'image/png'])
+    })
+
+    it('lowers the quality, then the size, for a picture too large for a record', async () => {
+      const asked = slowCanvas('image/webp', 1_000_000)
+      expect(await geometryImages(model(3), 'render', ['iso'])).toEqual({})
+      expect(asked.encoded).toHaveLength(4 * 4)
+    })
   })
 })

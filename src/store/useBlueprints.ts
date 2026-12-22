@@ -388,14 +388,16 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     // One shown already is not shown twice.
     const shown = new Set(get().toys.map((t) => t.rowKey))
     if (show) set({ toys: [...get().toys, ...toys.filter((t) => !shown.has(t.rowKey))] })
-    // One kept already is written once: again only if that write did not land.
+    // One kept already is written once: again only if that write did not land and it still waits.
     const fresh = toys.filter((t) => !keeping.has(t.rowKey))
     if (fresh.length) void storeToys(fresh)
     for (const t of toys) {
       const kept = keeping.get(t.rowKey)
       if (!kept) continue
       keeping.delete(t.rowKey)
-      void kept.then((ok) => { if (!ok) void storeToys([t]) })
+      // Not one taken meanwhile: a write that failed late would put back a prize already given, to be offered again
+      // after a reload. One still waiting (shown here, or kept unshown for another identity) is stored again.
+      void kept.then((ok) => { if (!ok && (!show || get().toys.some((x) => x.rowKey === t.rowKey))) void storeToys([t]) })
     }
   },
 

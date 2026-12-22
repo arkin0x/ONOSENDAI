@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Vector3 } from 'three'
-import { CORE_MESH_STEPS, CORE_VERTEX, coreFragment, coreGeometry, coreMeshInset, coreQuads, latticeAt, surfaceAmount } from '../wellCore'
+import { CORE_FAR, CORE_MESH_STEPS, CORE_VERTEX, coreFragment, coreGeometry, coreMesh, coreMeshInset, coreQuads, coreQuadsSeen, latticeAt, surfaceAmount } from '../wellCore'
 import {
   GRAIN_JITTER, GRAIN_REACH, MARK_CELL, MARK_FADE, MARK_KEEP, ROSE_CELL, ROSE_FADE, ROSE_JITTER, ROSE_REACH, ROSE_SMALL, STAR_JITTER, STAR_REACH, STAR_SHARE, WELL_SURFACE, latticeOf,
 } from '../wellSurface'
@@ -60,6 +60,44 @@ describe('the mesh', () => {
     // The 40 by 20 ball it replaces was a fifth of a gibson inside a core of 32.
     expect((1 - Math.cos(Math.PI / 40) * Math.cos(Math.PI / 40)) * 32).toBeGreaterThan(0.19)
     expect(CORE_MESH_STEPS[CORE_MESH_STEPS.length - 1].upTo).toBe(Infinity)
+  })
+})
+
+describe('the mesh far off', () => {
+  /** A core's radius in drawn pixels from `off` gibsons over it, on a screen `focal` pixels deep. */
+  const px = (rc: number, off: number, focal = 1100): number => (rc / Math.sqrt((rc + off) ** 2 - rc * rc)) * focal
+  it('is the core\'s own while any mark may show, however small it is on screen', () => {
+    for (const rc of SIZES) for (const off of [0, 0.875, 10, 41.9]) expect(coreQuadsSeen(rc, off, 1, 12)).toBe(coreQuads(rc))
+    // Not known how large it is: its own.
+    expect(coreQuadsSeen(32, 100, NaN, 48)).toBe(48)
+  })
+  it('further out it is coarser step by step, never more than the allowed part of a pixel inside the ball, and a small dot is the least', () => {
+    for (const rc of SIZES) {
+      let had = coreQuads(rc)
+      for (let off = 42; off < 20000; off *= 1.05) {
+        const n = coreQuadsSeen(rc, off, px(rc, off), had)
+        expect(n).toBeLessThanOrEqual(had)
+        if (n < coreQuads(rc)) expect(coreMeshInset(n) * px(rc, off)).toBeLessThanOrEqual(CORE_FAR.deepPx * CORE_FAR.keep)
+        had = n
+      }
+      expect(had).toBe(CORE_FAR.least)
+    }
+  })
+  it('does not go to and fro on the spot: back to the finer mesh only a little nearer in', () => {
+    let off = 42
+    while (off < 5000 && coreQuadsSeen(32, off, px(32, off), 48) === 48) off += 0.5
+    expect(coreQuadsSeen(32, off, px(32, off), 48)).toBe(24)
+    expect(coreQuadsSeen(32, off - 1, px(32, off - 1), 48)).toBe(48)
+    expect(coreQuadsSeen(32, off - 1, px(32, off - 1), 24)).toBe(24)
+    expect(coreQuadsSeen(32, off * 0.7, px(32, off * 0.7), 24)).toBe(48)
+  })
+  it('its corners are corners of the finer one, so nothing slides', () => {
+    const corners = (n: number): string[] => {
+      const a = coreMesh(n).getAttribute('position').array
+      return Array.from({ length: a.length / 3 }, (_, i) => [0, 1, 2].map((k) => Math.round(a[i * 3 + k] * 1e5) + 0).join())
+    }
+    const fine = new Set(corners(48))
+    expect(corners(24).filter((c) => !fine.has(c))).toEqual([])
   })
 })
 

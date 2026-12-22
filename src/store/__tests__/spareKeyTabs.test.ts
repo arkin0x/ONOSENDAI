@@ -1,0 +1,373 @@
+/**
+ * spareKeyTabs.test.ts - the spare key (lib/spareKey.ts) with more than one tab on one device: a move the database
+ * refused is kept there and nowhere else until it lands, so nothing another tab does may take it out.
+ *
+ * Found on 2026-12-22: any save that landed in one tab emptied the key all tabs of the identity shared. A tab killed
+ * before its next try, or switched to another identity and back, had then lost its move without a word.
+ *
+ * Two tabs are two imports of the store over one localStorage and one IndexedDB, as in chainRowsStore.test.ts. A tab
+ * is killed by never asking it for anything again: nothing runs its pagehide. No network anywhere.
+ */
+
+import { provedHop } from '../fixtures/provedHop'
+import { spareMoves } from '../fixtures/spareMoves'
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const sent = vi.hoisted(() => [] as string[])
+/** A test's hands on localStorage: `beforeSet` runs as a write of the spare key begins, and may refuse it. */
+const hooks = vi.hoisted(() => ({ beforeSet: null as ((key: string) => void) | null }))
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: Storage }).localStorage = {
+    get length() { return m.size },
+    clear: () => m.clear(),
+    getItem: (k: string) => m.get(k) ?? null,
+    key: (i: number) => [...m.keys()][i] ?? null,
+    removeItem: (k: string) => { m.delete(k) },
+    setItem: (k: string, v: string) => { if (k.startsWith('onosendai:chain-unsaved:')) hooks.beforeSet?.(k); m.set(k, String(v)) },
+  }
+})
+vi.mock('../../lib/workers', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/workers')>()), postProof: vi.fn(), cancelProof: vi.fn() }))
+vi.mock('../../lib/chains', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/chains')>()), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
+vi.mock('../../lib/relay', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/relay')>()),
+  publish: (e: { id: string }) => { sent.push(e.id); return Promise.resolve({ ok: true as const }) },
+  publishMany: (urls: string[]) => Promise.resolve({ ok: true as const, accepted: urls }),
+}))
+
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { nip19 } from 'nostr-tools'
+import { coordToXyz, hexToCoord } from 'cyberspace-core'
+import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
+
+/** What a build of before 2026-12-22 keeps, and empties whenever one of its own saves lands. */
+const oldKey = (pubkey: string): string => `onosendai:chain-unsaved:${pubkey}`
+
+interface Who { sk: Uint8Array; pk: string; chain: NostrEvent[] }
+let me: Who
+
+/** An identity standing away from the lines of the 2^12 grid (a hop over one can take seconds to prove), with a chain of six. */
+function identity(): Who {
+  for (;;) {
+    const sk = generateSecretKey()
+    const pk = getPublicKey(sk)
+    const home = coordToXyz(hexToCoord(pk))
+    if ([home.x, home.y, home.z].some((v) => (v & 4095n) < 50n || (v & 4095n) > 4045n)) continue
+    const at = (k: number): { x: bigint; y: bigint; z: bigint } => ({ x: home.x + BigInt(k), y: home.y, z: home.z })
+    const chain: NostrEvent[] = [finalizeEvent(spawnTemplate(pk, 1_000), sk) as NostrEvent]
+    for (let k = 1; k < 6; k++) {
+      chain.push(finalizeEvent(hopTemplate({
+        createdAt: 1_000 + k, genesisId: chain[0].id, previousId: chain[k - 1].id, prevCoordHex: k === 1 ? pk : positionHex(at(k - 1), home.plane),
+        to: at(k), plane: home.plane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00',
+      }), sk) as NostrEvent)
+    }
+    return { sk, pk, chain }
+  }
+}
+
+interface Tab {
+  store: typeof import('../useCyberspace')
+  rows: typeof import('../../lib/chainStore')
+  S: () => ReturnType<typeof import('../useCyberspace')['useCyberspace']['getState']>
+}
+
+const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const opened: Tab[] = []
+
+async function openTab(who: Who = me): Promise<Tab> {
+  localStorage.setItem('onosendai:nsec', nip19.nsecEncode(who.sk))
+  vi.resetModules()
+  const store = await import('../useCyberspace')
+  const rows = await import('../../lib/chainStore')
+  // A tab cannot be closed here: one killed must not come back half a minute later and save after all.
+  rows.setRowsPatience({ retry: 3_600_000 })
+  await store.savedChainLoaded()
+  store.useCyberspace.setState({ selfCheck: { pubkey: who.pk, status: 'none' } })
+  const tab = { store, rows, S: store.useCyberspace.getState }
+  opened.push(tab)
+  return tab
+}
+
+/** The identity's chain in the database: the relays have all of it but its last move, so there is an answer left to save. */
+async function seed(who: Who): Promise<void> {
+  vi.resetModules()
+  const db = await import('../../lib/chainDb')
+  db.writeStoredChain(who.pk, { events: who.chain, published: who.chain.slice(0, 5).map((e) => e.id), stats: { hops: 3 }, held: false, savedAt: 1 }, false)
+  await db.chainWritesSettled()
+  db.closeChainDb()
+  await openTab(who)
+}
+
+async function signMove(tab: Tab, axis: 'x' | 'y' = 'x'): Promise<string> {
+  const S = tab.S
+  tab.store.useCyberspace.setState({ pendingTarget: { ...S().position, [axis]: S().position[axis] + 1n } })
+  await S().applyProofMessage({ type: 'done', id: 0, mode: 'hop', elapsedMs: 1, ...provedHop(S()), terrainK: 8, lca: { x: 1, y: 0, z: 0 }, totalOps: 1, prevEventId: S().prevEventId })
+  return S().prevEventId
+}
+
+/** A disk with no room for another move, though an answer about one it has still fits. Returns what makes room again. */
+function noRoomForMoves(...whose: Who[]): () => void {
+  const heads = new Set(whose.map((w) => w.chain[5].id))
+  const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
+  const real = proto.put
+  proto.put = function (this: IDBObjectStore, ...x: unknown[]) {
+    if (this.name === 'chains' && !heads.has((x[0] as { headId: string }).headId)) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    return real.apply(this, x)
+  }
+  const back = (): void => { proto.put = real }
+  putBack.push(back)
+  return back
+}
+
+/** A save of `tab` that is not a move: a relay has the chain's last action. */
+const saveAnAnswer = (tab: Tab, who: Who = me): void => { tab.S().setPublishStatuses([[who.chain[5].id, 'ok']]) }
+
+async function rowIds(who: Who = me): Promise<string[]> {
+  const { withEventDb, closeEventDb } = await import('../../lib/eventDb/connection')
+  const { readChain } = await import('../../lib/eventDb/chainRows')
+  const r = await withEventDb((db) => readChain(db, who.pk))
+  closeEventDb()
+  return r!.events.map((e) => e.id)
+}
+const spareIds = (who: Who = me): string[] => spareMoves(who.pk).map((e) => e.id)
+const asideIds = async (tab: Tab, who: Who = me): Promise<string[]> => (await tab.rows.rowsSetAside(who.pk)).flatMap((b) => b.events.map((e) => e.id))
+const SOON = { timeout: 3_000, interval: 20 }
+
+const putBack: Array<() => void> = []
+beforeEach(async () => {
+  sent.length = 0
+  hooks.beforeSet = null
+  localStorage.clear()
+  localStorage.setItem('onosendai:live', '0')
+  vi.stubGlobal('fetch', async (url: unknown) => {
+    if (!String(url).includes('version.json')) throw new Error('no network')
+    return { ok: true, json: async () => ({ build: 'deployed', minChainEpoch: 2, chainStore: 2 }) }
+  })
+  ;(globalThis as { indexedDB?: IDBFactory }).indexedDB = new IDBFactory()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  me = identity()
+  await seed(me)
+}, 20_000)
+afterEach(async () => {
+  hooks.beforeSet = null
+  while (putBack.length > 0) putBack.pop()!()
+  for (const t of opened.splice(0)) {
+    await Promise.race([t.rows.chainRowsSettled(), tick(3_000)])
+    t.store.useCyberspace.setState({ live: false })
+  }
+  await tick(30)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+vi.setConfig({ testTimeout: 20_000 })
+
+describe('a move only the spare key holds, and another tab', () => {
+  it('another tab\'s save leaves it there; the tab killed, the next load finds it and saves it once', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const m = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect(spareIds()).toContain(m)
+    saveAnAnswer(a)
+    await a.rows.chainRowsSettled()
+    expect(spareIds()).toContain(m)
+    room()
+    // B is gone without a word. The next load has the move, and puts it where it belongs.
+    const c = await openTab()
+    expect(c.S().prevEventId).toBe(m)
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m])
+    expect(spareIds()).toEqual([])
+    // Once: the load after that finds it in the rows and nowhere else.
+    const d = await openTab()
+    await d.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m])
+    expect(await asideIds(d)).toEqual([])
+  })
+
+  it('the same with the tab switched to another identity and back', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const m = await signMove(b)
+    await b.rows.chainRowsSettled()
+    saveAnAnswer(a)
+    await a.rows.chainRowsSettled()
+    room()
+    await b.S().useNsec(nip19.nsecEncode(generateSecretKey()))
+    await b.S().useNsec(nip19.nsecEncode(me.sk))
+    await b.store.savedChainLoaded()
+    expect(b.S().prevEventId).toBe(m)
+    await b.rows.chainRowsSettled()
+    expect((await rowIds()).filter((id) => id === m)).toHaveLength(1)
+  })
+
+  it('a save landing at the very moment the refused move is written does not take it', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    noRoomForMoves(me)
+    // Both at once, and A's saves landing before, within and after B's write.
+    const landed: string[] = []
+    hooks.beforeSet = () => { a.rows.clearTail(me.pk); landed.push('within') }
+    saveAnAnswer(a)
+    const m = await signMove(b)
+    await Promise.all([a.rows.chainRowsSettled(), b.rows.chainRowsSettled()])
+    a.rows.clearTail(me.pk)
+    expect(landed).not.toHaveLength(0)
+    expect((await rowIds())).not.toContain(m)
+    expect(spareIds()).toContain(m)
+  })
+
+  it('a second refused move joins the first, whatever another tab saved in between', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const m1 = await signMove(b)
+    await b.rows.chainRowsSettled()
+    saveAnAnswer(a)
+    await a.rows.chainRowsSettled()
+    const m2 = await signMove(b)
+    await b.rows.chainRowsSettled()
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m1, m2])
+    expect(spareIds()).toEqual([])
+  })
+})
+
+describe('refused moves of two tabs', () => {
+  it('one identity, both signed from the same head: the next load goes on with one and sets the other aside, and neither is lost', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const x = await signMove(a, 'x')
+    const y = await signMove(b, 'y')
+    await a.rows.chainRowsSettled()
+    await b.rows.chainRowsSettled()
+    expect(spareIds()).toEqual(expect.arrayContaining([x, y]))
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    const kept = c.S().prevEventId
+    expect([x, y]).toContain(kept)
+    const other = kept === x ? y : x
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), kept])
+    await vi.waitFor(async () => expect(await asideIds(c)).toContain(other), SOON)
+    await vi.waitFor(() => expect(spareIds()).toEqual([]), SOON)
+    expect(c.S().forkNotice).toBeNull()
+  })
+
+  it('one that cannot be set aside yet stays in the spare key for a load that can', async () => {
+    const a = await openTab()
+    const b = await openTab()
+    noRoomForMoves(me)
+    const x = await signMove(a, 'x')
+    const y = await signMove(b, 'y')
+    await a.rows.chainRowsSettled()
+    await b.rows.chainRowsSettled()
+    // Still no room, for a branch either.
+    const proto = IDBObjectStore.prototype as unknown as { put: (...x: unknown[]) => unknown }
+    const real = proto.put
+    proto.put = function (this: IDBObjectStore, ...args: unknown[]) {
+      if (this.name === 'parted') throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+      return real.apply(this, args)
+    }
+    putBack.push(() => { proto.put = real })
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    await tick(100)
+    expect(spareIds()).toEqual(expect.arrayContaining([x, y]))
+  })
+
+  it('two identities: each load finds its own, and a save of one leaves the other\'s', async () => {
+    const you = identity()
+    await seed(you)
+    const a = await openTab(me)
+    const b = await openTab(you)
+    const room = noRoomForMoves(me, you)
+    const mine = await signMove(a)
+    const yours = await signMove(b)
+    await a.rows.chainRowsSettled()
+    await b.rows.chainRowsSettled()
+    room()
+    const c = await openTab(me)
+    await c.rows.chainRowsSettled()
+    expect(await rowIds(me)).toEqual([...me.chain.map((e) => e.id), mine])
+    expect(spareIds(me)).toEqual([])
+    expect(spareIds(you)).toContain(yours)
+    const d = await openTab(you)
+    await d.rows.chainRowsSettled()
+    expect(await rowIds(you)).toEqual([...you.chain.map((e) => e.id), yours])
+    expect(spareIds(you)).toEqual([])
+  })
+})
+
+describe('a tab still on the build of before', () => {
+  it('its saves empty the key it knows, and this build\'s moves are not in it', async () => {
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    const m = await signMove(b)
+    await b.rows.chainRowsSettled()
+    // What the old build does whenever one of its saves lands.
+    localStorage.removeItem(oldKey(me.pk))
+    room()
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m])
+  })
+
+  it('a move it kept is found by the next load, stays until it has landed, and goes then', async () => {
+    // Signed here for its shape alone: kept as the old build keeps it, by a tab that then went away.
+    const b = await openTab()
+    const refuse = noRoomForMoves(me)
+    const m = await signMove(b)
+    await b.rows.chainRowsSettled()
+    const event = b.S().events.find((e) => e.id === m)!
+    refuse()
+    localStorage.clear()
+    localStorage.setItem('onosendai:live', '0')
+    localStorage.setItem(oldKey(me.pk), JSON.stringify([event]))
+    const again = noRoomForMoves(me)
+    const c = await openTab()
+    expect(c.S().prevEventId).toBe(m)
+    await c.rows.chainRowsSettled()
+    saveAnAnswer(await openTab())
+    expect(spareIds()).toContain(m)
+    again()
+    const d = await openTab()
+    await d.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m])
+    expect(spareIds()).toEqual([])
+  })
+})
+
+describe('localStorage full too', () => {
+  it('the move stays in the tab, the person is told, and it lands when there is room', async () => {
+    const b = await openTab()
+    const room = noRoomForMoves(me)
+    hooks.beforeSet = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    const m = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect(b.S().prevEventId).toBe(m)
+    expect((await import('../useToast')).useToast.getState().toast?.label).toBe('STORAGE FULL')
+    room()
+    const n = await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), m, n])
+  })
+
+  it('what was already kept is still kept when the next one does not fit', async () => {
+    const b = await openTab()
+    noRoomForMoves(me)
+    const m1 = await signMove(b)
+    await b.rows.chainRowsSettled()
+    hooks.beforeSet = () => { throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') }
+    await signMove(b)
+    await b.rows.chainRowsSettled()
+    expect(spareIds()).toContain(m1)
+  })
+})

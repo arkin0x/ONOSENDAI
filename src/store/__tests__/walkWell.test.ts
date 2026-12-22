@@ -356,6 +356,54 @@ describe('walking away from a wall a well leans you on', () => {
     expect(rel(start)[2]).toBeLessThan(from - 5)
   })
 
+  // Every well of three hundred that holds a walker who walks straight off its wall (2026-12-22). Some, at strength 2, hold
+  // you whatever you press: gravity off is the way out of any of them, and from outside its reach the well is done with you.
+  const holds: Record<'in a corner' | 'at a wall', Array<[V3, number, 1 | 2]>> = {
+    'in a corner': [
+      [[3, 1, 4], 2, 2], [[2, 2, 3], 1, 2], [[16, 6, 24], 2, 2], [[4, -1, 6], 1, 2],
+    ],
+    'at a wall': [
+      [[3, 1, 4], 2, 2], [[15, 3, 8], 3, 2], [[2, 2, 3], 1, 2], [[16, 6, 24], 2, 2], [[15, -1, 8], 2, 2], [[25, 8, 12], 2, 2],
+      [[27, 6, 3], 2, 2], [[5, 1, 2], 2, 1], [[19, -2, 8], 3, 1], [[14, 2, 10], 3, 2], [[17, 1, 11], 3, 1], [[12, -1, 2], 2, 2],
+      [[6, 3, 3], 2, 1], [[4, -1, 6], 1, 2], [[9, 3, 3], 2, 2], [[4, 0, 2], 1, 2], [[22, 1, 14], 2, 2], [[9, -2, 6], 2, 2],
+      [[8, -1, 5], 3, 2], [[26, 4, 7], 3, 2], [[7, 2, 3], 1, 2], [[7, -1, 4], 2, 2], [[7, 2, 4], 1, 1], [[9, 1, 1], 1, 1],
+      [[17, 7, 9], 2, 1], [[18, 6, 10], 2, 2], [[26, 10, 8], 3, 2], [[14, 5, 3], 2, 1], [[16, 1, 5], 2, 1], [[24, 3, 6], 3, 2],
+      [[11, -1, 5], 2, 2],
+    ],
+  }
+  for (const where of ['in a corner', 'at a wall'] as const) it(`${where}, held by a well: gravity off frees you, and on again outside its reach it leaves you be`, async () => {
+    // The same walls, on a floor that goes on past any of these wells' reach.
+    const long: [V3, V3] = [[-120, -2, -140], [120, -1, 40]]
+    const walls = where === 'in a corner' ? [long, beside, behind] : [long, behind]
+    for (const [w, cores, strength] of holds[where]) {
+      const well = `the well at ${w.join(', ')}`
+      walkKeysReleased(); useWalk.getState().exit(); resetFluid(); wellField.clear(); resetWellHold()
+      useCyberspace.setState({ position: { ...start }, cursor: { ...start } })
+      world(start, [boxes('Walls', 'all', walls), [0, 0, 0]])
+      wellField.set([{ key: 'w', at: { x: start.x + BigInt(w[0]), y: start.y + BigInt(w[1]), z: start.z + BigInt(w[2]) }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength }], clock, true)
+      walk(true)
+      await wallsBuilt()
+      face(where === 'in a corner' ? 135 : 180)
+      down('KeyW'); frames(1200); up('KeyW'); frames(600)
+      expect(wellHold.active, well).toBe(true)
+      useWalk.getState().setGravity(false)
+      face(0)
+      const off = rel(start)[2]
+      down('KeyW'); frames(1000)
+      expect(rel(start)[2], `${well} lets go`).toBeLessThan(off - 5)
+      const away = (): number => Math.hypot(...rel(start).map((x, i) => x - w[i]))
+      for (let t = 0; t < 20_000 && away() < 32 * cores + 2; t += 160) frames(160)
+      up('KeyW'); frames(600)
+      expect(away(), `clear of ${well}`).toBeGreaterThan(32 * cores + 1)
+      const at = rel(start)
+      useWalk.getState().setGravity(true)
+      frames(4000)
+      expect(wellHold.active, well).toBe(false)
+      // Down onto the floor and nowhere else.
+      expect(rel(start), well).toEqual([at[0], 0, at[2]])
+    }
+  }, 60_000)
+
   // The same from forty wells anywhere round you: who is still held after three seconds is held by a pull whose down is
   // the wall itself, walks along it or jumps off it, and nobody is ever inside a block.
   for (const [where, most] of [['in a corner', 3], ['at a wall', 5]] as const) it(`twenty wells, ${where}: at most ${most} hold you, and none is a trap`, async () => {

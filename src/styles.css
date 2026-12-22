@@ -2369,7 +2369,7 @@ select.avatars__input option:checked {
 /* HERE: every thing of yours in the room, never cut short; a long list scrolls inside the card. */
 .doorowner__here { max-height: 40vh; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
 .doorowner__view { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; }
+.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .doorowner__view:hover .item__name, .doorowner__view:focus-visible .item__name { color: var(--accent); }
 .doorowner__height { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--dim); }
 .doorowner__cut { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--warn); }

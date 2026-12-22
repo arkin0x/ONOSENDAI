@@ -72,9 +72,10 @@ try {
     await page.addInitScript(() => { window.addEventListener('pointermove', (e) => { if (e.isTrusted && document.pointerLockElement) e.stopImmediatePropagation() }, true) })
     const press = async (loc) => {
       if (opts.hasTouch) return loc.tap()
-      // GO's mouse looks around until Esc frees it, as for every button of the HUD.
+      // GO's mouse looks around until Esc frees it, as for every button of the HUD. A browser does that itself and tells
+      // the page nothing of the key; headless Chromium does not, so it is let go here the same way.
       if (await page.evaluate(() => document.pointerLockElement !== null) && !await at()) {
-        await page.keyboard.press('Escape')
+        await page.evaluate(() => document.exitPointerLock())
         await page.waitForTimeout(400)
         const held = await page.evaluate(() => document.pointerLockElement !== null)
         console.log(`     [${name}] Esc: the mouse is ${held ? 'still captured' : 'free'}`)

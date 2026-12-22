@@ -93,10 +93,13 @@ ${TERRAIN_COLOR_GLSL}
     float rim = distance(cell, uCentre);
     float fade = (1.0 - smoothstep(uFadeStart, uFadeRadius, rim)) * uAppear;
 
-    float waiting = step(254.5, aCell.x);
-    float k = clamp(aCell.x, 0.0, 16.0) * (1.0 - waiting);
+    // Compared, not clamped: what clamp makes of a not-a-number is up to the chip, but no comparison with one is true. So a
+    // broken K or time only waits (scripts/dots-nan-check.mjs).
+    float waiting = (aCell.x >= 0.0 && aCell.x <= 16.0) ? 0.0 : 1.0;
+    float k = waiting > 0.5 ? 0.0 : aCell.x;
     float has = step(0.5, k);
-    float t = clamp((uNow - aCell.y - aDelay * uSpread) / max(uEase, 0.01), 0.0, 1.0) * (1.0 - waiting);
+    float t = (uNow - aCell.y - aDelay * uSpread) / max(uEase, 0.01);
+    t = (t > 0.0 && waiting < 0.5) ? min(t, 1.0) : 0.0;
     float own = t * t * (3.0 - 2.0 * t);
 
     float prox = clamp(1.0 - distance(cell, uFocus) / max(uNearRadius, 0.001), 0.0, 1.0);
@@ -113,10 +116,10 @@ ${TERRAIN_COLOR_GLSL}
     vColour = mix(uWaitColour, terrainColor(k), own * has);
     vPulse = own * strong;
     vAlpha = clamp(mix(uWaitAlpha, has, own) * fade, 0.0, 1.0);
-    vPx = max(px * uDpr, 0.0);
+    vPx = px > 0.0 ? px * uDpr : 0.0;
 
     // Nothing to see: off the screen, so it is never rasterised.
-    if (vAlpha < 0.02) {
+    if (!(vAlpha >= 0.02)) {
       gl_PointSize = 1.0;
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
       return;
@@ -139,7 +142,7 @@ const fragmentShader = /* glsl */ `
     float dist = length(gl_PointCoord - vec2(0.5));
     float edge = clamp(2.0 / max(vPx, 1.0), 0.04, 0.5);
     float alpha = (1.0 - smoothstep(1.0 - edge, 1.0, dist * 2.0)) * clamp(vAlpha, 0.0, 1.0);
-    if (alpha < 0.02) discard;
+    if (!(alpha >= 0.02)) discard;
     vec3 colour = vColour + vPulse * 0.15 * (1.0 - dist * 2.0) * (0.5 + 0.5 * sin(uTime * 3.0));
     gl_FragColor = vec4(clamp(colour, 0.0, 64.0), alpha);
   }
@@ -290,36 +293,8 @@ export class DotFollower {
   }
 }
 
-interface Props { axes: ViewAxes; look: DotLook }
-
-export function FollowDots({ axes, look }: Props): JSX.Element {
-  const ref = useRef<Points>(null)
-  const reduced = useReducedMotion()
-  const plane = useCyberspace((s) => s.anchorPlane)
-  const controls = useThree((s) => s.controls) as unknown as { target?: Vector3 } | null
-
-  // Who asks, so a new place can drop the last one's asks.
-  const owner = useRef({}).current
-  const dots = useMemo(() => new DotFollower(readKey, (run, keys) => requestRun(run, keys, owner), isKeyPending, () => dropRunsOf(owner)), [owner])
-  useEffect(() => {
-    const off = onTerrainData(() => dots.arrived())
-    return () => { off(); dropRunsOf(owner) }
-  }, [dots, owner])
-
-  const geometry = useMemo(() => ringGeometry(dots.drawn.cells!), [dots])
-  useEffect(() => () => geometry.dispose(), [geometry])
-
-  const places = useMemo(() => axisPlaces(axes), [axes])
-  // Cyberspace's axes put on the screen's, so a turn of the view moves this and no dot changes its slot.
-  const turn = useMemo(() => {
-    const m = new Matrix4()
-    m.elements.fill(0)
-    m.elements[15] = 1
-    places.forEach((p, a) => { m.elements[a * 4 + p.at] = p.dir })
-    return m
-  }, [places])
-
-  const material = useMemo(() => new ShaderMaterial({
+export function dotMaterial(look: DotLook): ShaderMaterial {
+  return new ShaderMaterial({
     vertexShader,
     fragmentShader,
     defines: { RING: RING_SIZE.toFixed(1), HALF: RING_RADIUS.toFixed(1) },
@@ -349,7 +324,57 @@ export function FollowDots({ axes, look }: Props): JSX.Element {
     depthWrite: false,
     // Its slow pulse never stops, so its uniforms do not count as the view moving (lib/frameGate.ts).
     userData: { ambient: true },
-  }), [look])
+  })
+}
+
+/** Seconds after which both of the shader's pulses stand where they began. */
+const PULSE_S = 4 * Math.PI
+
+/** What the shader reads of the cube and the clocks: `now` in ms, `elapsed` in seconds. */
+export function feedDots(u: ShaderMaterial['uniforms'], dots: DotFollower, now: number, elapsed: number): void {
+  const { base, n, half } = dots.drawn
+  ;(u.uPhase.value as Vector3).set((base[0] - half + n) % n, (base[1] - half + n) % n, (base[2] - half + n) % n)
+  ;(u.uCentre.value as Vector3).set(dots.frac[0], dots.frac[1], dots.frac[2])
+  // Both within what a float holds: a sine of an endless number is not a number. The pulses (2.5 and 3 a second) come round
+  // together every 4 pi seconds, so the wrap is never seen, and on a page left open for days they stay smooth.
+  u.uNow.value = now > 0 ? Math.min(now / 1000, 1e9) : 0
+  u.uTime.value = Number.isFinite(elapsed) ? elapsed % PULSE_S : 0
+  // Compared first: Math.min and Math.max hand a not-a-number on.
+  const age = now / 1000 - dots.since
+  const up = age > 0 ? Math.min(1, age / APPEAR_S) : 0
+  u.uAppear.value = up * up * (3 - 2 * up)
+}
+
+interface Props { axes: ViewAxes; look: DotLook }
+
+export function FollowDots({ axes, look }: Props): JSX.Element {
+  const ref = useRef<Points>(null)
+  const reduced = useReducedMotion()
+  const plane = useCyberspace((s) => s.anchorPlane)
+  const controls = useThree((s) => s.controls) as unknown as { target?: Vector3 } | null
+
+  // Who asks, so a new place can drop the last one's asks.
+  const owner = useRef({}).current
+  const dots = useMemo(() => new DotFollower(readKey, (run, keys) => requestRun(run, keys, owner), isKeyPending, () => dropRunsOf(owner)), [owner])
+  useEffect(() => {
+    const off = onTerrainData(() => dots.arrived())
+    return () => { off(); dropRunsOf(owner) }
+  }, [dots, owner])
+
+  const geometry = useMemo(() => ringGeometry(dots.drawn.cells!), [dots])
+  useEffect(() => () => geometry.dispose(), [geometry])
+
+  const places = useMemo(() => axisPlaces(axes), [axes])
+  // Cyberspace's axes put on the screen's, so a turn of the view moves this and no dot changes its slot.
+  const turn = useMemo(() => {
+    const m = new Matrix4()
+    m.elements.fill(0)
+    m.elements[15] = 1
+    places.forEach((p, a) => { m.elements[a * 4 + p.at] = p.dir })
+    return m
+  }, [places])
+
+  const material = useMemo(() => dotMaterial(look), [look])
   useEffect(() => () => material.dispose(), [material])
   useEffect(() => {
     material.uniforms.uEase.value = reduced ? EASE_REDUCED_S : EASE_S
@@ -371,20 +396,17 @@ export function FollowDots({ axes, look }: Props): JSX.Element {
 
     const ring = dots.drawn
     const u = material.uniforms
-    const n = ring.n, half = ring.half
-    ;(u.uPhase.value as Vector3).set((ring.base[0] - half + n) % n, (ring.base[1] - half + n) % n, (ring.base[2] - half + n) % n)
-    const centre = (u.uCentre.value as Vector3).set(dots.frac[0], dots.frac[1], dots.frac[2])
+    feedDots(u, dots, now, state.clock.elapsedTime)
     // The dots swell round the cursor. In WALK that is you, taken where you are rather than cell by cell.
-    if (s.walking) (u.uFocus.value as Vector3).copy(centre)
+    if (s.walking) (u.uFocus.value as Vector3).copy(u.uCentre.value as Vector3)
     else {
       const f = u.uFocus.value as Vector3
-      for (let a = 0; a < 3; a++) f.setComponent(a, (cursor[places[a].at] - dots.middle[places[a].at]) * places[a].dir)
+      for (let a = 0; a < 3; a++) {
+        const off = (cursor[places[a].at] - dots.middle[places[a].at]) * places[a].dir
+        f.setComponent(a, Number.isFinite(off) ? off : 0)
+      }
     }
-    u.uNow.value = now / 1000
-    u.uTime.value = state.clock.elapsedTime
     u.uDpr.value = state.gl.getPixelRatio()
-    const up = Math.min(1, Math.max(0, (now / 1000 - dots.since) / APPEAR_S))
-    u.uAppear.value = up * up * (3 - 2 * up)
 
     pts.matrix.copy(turn).setPosition(dots.middle[0], dots.middle[1], dots.middle[2])
     pts.matrixWorldNeedsUpdate = true

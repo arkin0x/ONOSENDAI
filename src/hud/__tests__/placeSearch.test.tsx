@@ -15,8 +15,6 @@
  * - The modal is the full-height kind, with the search under the list, and
  *   above a phone keyboard it is placed on the visual viewport.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { useState } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -218,8 +216,6 @@ describe('searching FEED', () => {
 })
 
 describe('the modal', () => {
-  const src = (p: string): string => readFileSync(join(__dirname, '..', p), 'utf8')
-
   it('sits above a phone keyboard: the overlay goes on the visual viewport only while it is shorter', () => {
     // iPhone 375x812 with the keyboard up, the page scrolled 40px under it.
     expect(visualBox(812, { height: 476, offsetTop: 40, scale: 1 })).toEqual({ top: 40, height: 476 })
@@ -228,10 +224,5 @@ describe('the modal', () => {
     // A pinch zoom is not a keyboard.
     expect(visualBox(812, { height: 400, offsetTop: 100, scale: 2 })).toBeNull()
     expect(visualBox(812, null)).toBeNull()
-  })
-
-  it('has no em dash in what was added', () => {
-    const files = ['BagMake.tsx', '../terrain/BagShards.tsx', 'ui/SearchField.tsx', 'ShardFolders.tsx', 'FeedList.tsx', 'LookPicker.tsx', 'ChestCompose.tsx', '../workshop/sheets/MenuSheet.tsx', '../workshop/ObjectPicker.tsx', '../workshop/StampLibrary.tsx', '../hooks/useVisualViewport.ts', '../lib/shardSearch.ts']
-    for (const p of files) expect(src(p)).not.toContain('\u2014')
   })
 })

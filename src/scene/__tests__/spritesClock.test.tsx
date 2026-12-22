@@ -6,6 +6,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 ;(globalThis as { window?: unknown }).window ??= globalThis
+;(globalThis as { addEventListener?: unknown }).addEventListener ??= () => {}
+;(globalThis as { removeEventListener?: unknown }).removeEventListener ??= () => {}
 vi.mock('../../lib/relay', () => ({ publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
 vi.mock('@react-three/fiber', async (real) => ({ ...(await real<object>()), useFrame: () => {}, useThree: (pick: (s: object) => unknown) => pick({ get: () => ({}) }) }))
 vi.mock('../composerBudget', async (real) => ({ ...(await real<object>()), useComposerBufferType: () => 1016 }))

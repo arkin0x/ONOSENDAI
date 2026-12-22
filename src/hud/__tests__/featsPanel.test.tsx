@@ -90,13 +90,13 @@ describe('FEATS in the Bag', () => {
     const m = await show(<BagBadges />)
     const tabs = (): Host[] => withClass(m, 'bagbadges__tab')
     expect(tabs().map((t) => textOf(t).replace(/\s+/g, ''))).toEqual([`BADGES1/${LADDER_RUNGS.length}`, 'FEATS1/12'])
-    expect(tabs().map((t) => t.props['aria-selected'])).toEqual([true, false])
+    expect(tabs().map((t) => t.props['aria-pressed'])).toEqual([true, false])
     // BADGES first: the ladder's rows, no feat.
     expect(withClass(m, 'feats__row')).toHaveLength(0)
     expect(withClass(m, 'badges__goal')).toHaveLength(LADDER_RUNGS.length)
     ;(tabs()[1].props.onClick as () => void)()
     await settled()
-    expect(tabs().map((t) => t.props['aria-selected'])).toEqual([false, true])
+    expect(tabs().map((t) => t.props['aria-pressed'])).toEqual([false, true])
     expect(withClass(m, 'feats__row')).toHaveLength(12)
     expect(withClass(m, 'badges__goal')).toHaveLength(0)
     // Both counts stay where they were.

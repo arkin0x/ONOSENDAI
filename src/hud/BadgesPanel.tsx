@@ -156,7 +156,7 @@ export function BagBadges(): JSX.Element {
   const show = (next: BadgesView): void => { if (next !== view) showBadgesView(next, Number(scroller.current?.scrollTop) || 0) }
 
   const tab = (id: BadgesView, word: string, n: number, of: number, dot: boolean): JSX.Element => (
-    <button type="button" role="tab" aria-selected={view === id} data-view={id} className={`bagbadges__tab bagbadges__tab--${id}${view === id ? ' is-on' : ''}`} onClick={() => show(id)}>
+    <button type="button" aria-pressed={view === id} data-view={id} className={`bagbadges__tab bagbadges__tab--${id}${view === id ? ' is-on' : ''}`} onClick={() => show(id)}>
       <span className="bagsection__word bagbadges__word">
         {word}
         {dot && <span className="notif__dot bagbadges__dot" role="img" aria-label="New" />}
@@ -166,11 +166,11 @@ export function BagBadges(): JSX.Element {
   )
   return (
     <div className="bagbadges">
-      <div className="bagsection bagbadges__head bagbadges__switch" role="tablist" aria-label="Badges and feats">
+      <div className="bagsection bagbadges__head bagbadges__switch" role="group" aria-label="Badges and feats">
         {tab('badges', 'BADGES', count, rungs.length, false)}
         {tab('feats', 'FEATS', featCount, feats.length, featsNew)}
       </div>
-      <div className="bagbadges__scroll" ref={scroller} role="tabpanel" onScroll={(e) => keepBadgesScroll(Number(e.currentTarget.scrollTop) || 0)}>
+      <div className="bagbadges__scroll" ref={scroller} onScroll={(e) => keepBadgesScroll(Number(e.currentTarget.scrollTop) || 0)}>
         {view === 'feats' ? <FeatsList /> : <BadgesList />}
         <Explanation pillClassName="chamfered">Kept on this device. Each badge counts once and stays.</Explanation>
       </div>

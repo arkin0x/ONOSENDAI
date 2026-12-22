@@ -573,6 +573,18 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
   return mayDevelop({ view: othersSurveys(key), authorClaims: authorClaims(key), inOwnHome: inOwnHome(s, key) })
 }
 
+/** Whether a chunk is yours already. */
+const isYours = (slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } => !!slot?.own
+
+/** Whether you can build in a chunk: yours already, or shown to you as surveyed, so the first change makes it yours (surveyShown). Changes nothing. */
+function mayBuild(s: TerrainSession, slot: ChunkSlot | null): boolean {
+  if (!slot) return false
+  if (slot.own) return true
+  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
+  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
+  return !homeWaiting(s, slot)
+}
+
 /**
  * A chunk someone else surveyed (drawn for you, DECK-0009 §7.5) becomes
  * yours to build in at once, with no SURVEY: your blocks start from the
@@ -583,11 +595,8 @@ export function developOffered(key: string | null, s: TerrainSession | null = te
  * ground the owner revealed. True when the chunk is (now) yours to build in.
  */
 function surveyShown(s: TerrainSession, slot: ChunkSlot | null): slot is ChunkSlot & { own: Uint8Array } {
-  if (!slot) return false
-  if (slot.own) return true
-  if (!slot.generated || !slot.inSpace || s.building.has(slot.key) || !surveyedForYou(slot.key)) return false
-  // In your own home, a chunk only others claimed waits for your own SURVEY or DEVELOP (homeWaiting).
-  if (homeWaiting(s, slot)) return false
+  if (isYours(slot)) return true
+  if (!slot?.generated || !mayBuild(s, slot)) return false
   // Your first claim takes the base you are shown (§3.10, §3.10a rule 2): a plot someone developed is developed in your layer too,
   // over open ground; ground someone surveyed is surveyed at its revision. Kept from now on.
   const open = othersRevision(slot.key) === OPEN_GROUND
@@ -1120,7 +1129,7 @@ export const useTerrain = create<TerrainState>((set, get) => ({
       // Only the ring you publish from (DESIGN §1.4: the real range of a missile), in a chunk you can build in.
       if (gate(c)) continue
       const at = s.world.locate(c[0], c[1], c[2])
-      // The gate asked this already; asked again here for its slot's type.
+      // Written now: a chunk shown to you becomes yours with it.
       if (!surveyShown(s, at.slot)) continue
       const left = sandboxed(s, c)
       const yours = yieldOf(at.slot, at.cell, id)
@@ -1511,7 +1520,8 @@ function homeHereCached(key: string, me: string, owner: string): boolean {
  * Why a missile may not write a cell holding a block (store/useSwarm.ts plans with it, and strike above skips by it),
  * or null when it may: `range`, its chunk past the ring you publish from (DRAW_RING round you, DESIGN §1.4); `locked`,
  * a chunk this release cannot write or one not surveyed; `other`, no field, or the tour (which writes nothing). Where
- * you stand is read once, when the gate is made.
+ * you stand is read once, when the gate is made. Only asks: a chunk shown to you becomes yours when a strike is written
+ * in it (surveyShown), never while one is planned.
  */
 export function strikeGate(s: TerrainSession | null = terrainSession): (c: readonly [number, number, number]) => 'range' | 'locked' | 'other' | null {
   if (!s || tourBuildsNothing()) return () => 'other'
@@ -1521,7 +1531,7 @@ export function strikeGate(s: TerrainSession | null = terrainSession): (c: reado
     const [cx, cy, cz] = TerrainWorld.chunkOf(c[0], c[1], c[2])
     if (Math.max(Math.abs(cx - hx), Math.abs(cy - hy), Math.abs(cz - hz)) > DRAW_RING) return 'range'
     const at = s.world.locate(c[0], c[1], c[2])
-    if (lockedHere(s, at.slot) || !surveyShown(s, at.slot)) return 'locked'
+    if (lockedHere(s, at.slot) || !mayBuild(s, at.slot)) return 'locked'
     return null
   }
 }

@@ -320,6 +320,44 @@ describe('the wider ring round you (terrain/fieldRing.ts, owner 2026-12-09: "id 
   })
 })
 
+describe('while the field leans ahead (terrain/ahead.ts)', () => {
+  afterEach(() => { resetAhead(); useCyberspace.setState({ walking: false }) })
+
+  it('what the device kept ahead is drawn on arriving, its key worked out in turn, once a chunk however often you step', async () => {
+    const { base, airs, s } = await atHead()
+    const who = stranger()
+    const lean = (): void => {
+      const at = [HEAD.x - s.world.origin.x, HEAD.y - s.world.origin.y, HEAD.z - s.world.origin.z].map((v) => Number(v) / 32) as [number, number, number]
+      noteAhead(true, [1, 0, 0], at, true, BASE_RING, performance.now())
+    }
+    lean()
+    expect(chunkMode.old).toBe(false)
+    const here = [0, 1, 2].map((i) => Math.floor([HEAD.x - s.world.origin.x, HEAD.y - s.world.origin.y, HEAD.z - s.world.origin.z].map(Number)[i] / 32))
+    const dx = Math.max(...fullOffsets().filter((o) => o[1] === here[1] && o[2] === here[2]).map((o) => o[0] - here[0]))
+    expect(dx).toBeGreaterThan(READ_RING)
+    const kept: ChunkBase = { ...base, x: base.x + 32n * BigInt(dx) }
+    await layerBy(who, kept, { [airs[0]]: 8 }, nowS() - 60)
+    await readChunks([kept])
+    await cacheSettled()
+    let loads = 0
+    const cache = reload(), load = cache.load.bind(cache)
+    cache.load = (...a) => { loads++; return load(...a) }
+    lean()
+    // It leans only while you walk or fly.
+    useCyberspace.setState({ walking: true })
+    void readNear(true)
+    for (let i = 0; i < 20; i++) { void readNear(); await settle(15) }
+    await syncTerrain()
+    await settle(300)
+    const S = terrainSession!
+    expect(S.world.blockCs(Number(kept.x - S.world.origin.x) + (airs[0] & 31), Number(kept.y - S.world.origin.y) + (airs[0] >> 10), Number(kept.z - S.world.origin.z) + ((airs[0] >> 5) & 31))).toBe(8)
+    expect(loads).toBeGreaterThan(0)
+    expect(loads).toBeLessThanOrEqual(3)
+    const id = chunkRegionKey(kept).lookupId
+    expect(asked.filter((f) => f.kinds?.includes(LAYER_KIND)).flatMap((f) => (f as Record<string, string[]>)['#d'] ?? [])).not.toContain(id)
+  })
+})
+
 describe('what changed since the last read', () => {
   it('new and replaced layers are drawn and kept; an hour on, a full read lets go of a layer the relay no longer holds', async () => {
     const { base, at, airs } = await atHead()
@@ -674,43 +712,5 @@ describe('review of #1086: what is written', () => {
     // Past 4, down to 90% of it (3), the oldest first: at the 5th, 1 and 2 go; at the 7th, 3 and 4. B's untouched.
     expect(rows.filter((r) => r.owner === A).map((r) => r.at).sort()).toEqual([5, 6, 7])
     expect(rows.filter((r) => r.owner === B)).toHaveLength(1)
-  })
-})
-
-describe('while the field leans ahead (terrain/ahead.ts)', () => {
-  afterEach(() => { resetAhead(); useCyberspace.setState({ walking: false }) })
-
-  it('what the device kept ahead is drawn on arriving, its key worked out in turn, once a chunk however often you step', async () => {
-    const { base, airs, s } = await atHead()
-    const who = stranger()
-    const lean = (): void => {
-      const at = [HEAD.x - s.world.origin.x, HEAD.y - s.world.origin.y, HEAD.z - s.world.origin.z].map((v) => Number(v) / 32) as [number, number, number]
-      noteAhead(true, [1, 0, 0], at, true, BASE_RING, performance.now())
-    }
-    lean()
-    expect(chunkMode.old).toBe(false)
-    const here = [0, 1, 2].map((i) => Math.floor([HEAD.x - s.world.origin.x, HEAD.y - s.world.origin.y, HEAD.z - s.world.origin.z].map(Number)[i] / 32))
-    const dx = Math.max(...fullOffsets().filter((o) => o[1] === here[1] && o[2] === here[2]).map((o) => o[0] - here[0]))
-    expect(dx).toBeGreaterThan(READ_RING)
-    const kept: ChunkBase = { ...base, x: base.x + 32n * BigInt(dx) }
-    await layerBy(who, kept, { [airs[0]]: 8 }, nowS() - 60)
-    await readChunks([kept])
-    await cacheSettled()
-    let loads = 0
-    const cache = reload(), load = cache.load.bind(cache)
-    cache.load = (...a) => { loads++; return load(...a) }
-    lean()
-    // It leans only while you walk or fly.
-    useCyberspace.setState({ walking: true })
-    void readNear(true)
-    for (let i = 0; i < 20; i++) { void readNear(); await settle(15) }
-    await syncTerrain()
-    await settle(300)
-    const S = terrainSession!
-    expect(S.world.blockCs(Number(kept.x - S.world.origin.x) + (airs[0] & 31), Number(kept.y - S.world.origin.y) + (airs[0] >> 10), Number(kept.z - S.world.origin.z) + ((airs[0] >> 5) & 31))).toBe(8)
-    expect(loads).toBeGreaterThan(0)
-    expect(loads).toBeLessThanOrEqual(3)
-    const id = chunkRegionKey(kept).lookupId
-    expect(asked.filter((f) => f.kinds?.includes(LAYER_KIND)).flatMap((f) => (f as Record<string, string[]>)['#d'] ?? [])).not.toContain(id)
   })
 })

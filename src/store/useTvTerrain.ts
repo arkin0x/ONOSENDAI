@@ -984,13 +984,13 @@ let farMissed = new Map<string, ChunkBase>()
  * `onClose`: the relay closed it. `onOpen`: the relay answered it. `connected`:
  * whether that relay is connected now.
  */
-type FarSubscribe = (filter: Filter, onEvent: (ev: NostrEvent) => void, onClose: () => void, onOpen: () => void) => () => void
+type FarSubscribe = (filters: Filter[], onEvent: (ev: NostrEvent) => void, onClose: () => void, onOpen: () => void) => () => void
 let farSubscribe: FarSubscribe | null = null
 const canonicalConnected = (): boolean => relayConnected(CYBERSPACE_RELAY)
 let farConnected = canonicalConnected
 export function setFarSubscribeForTest(sub: FarSubscribe | null, connected?: () => boolean): void { farSubscribe = sub; farConnected = connected ?? canonicalConnected }
-const canonicalSubscribe: FarSubscribe = (filter, onEvent, onClose, onOpen) => {
-  const sub = subscribeOne(CYBERSPACE_RELAY, filter, { onevent: onEvent, oneose: onOpen, onclose: () => onClose() })
+const canonicalSubscribe: FarSubscribe = (filters, onEvent, onClose, onOpen) => {
+  const sub = subscribeOne(CYBERSPACE_RELAY, filters, { onevent: onEvent, oneose: onOpen, onclose: () => onClose() })
   return () => sub.close()
 }
 
@@ -1120,12 +1120,20 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
   let mine: { close: () => void; want: string } | null = null
   farMissed = new Map()
   // From when what landed in every chunk here that was read before is known, and no further: one come back to, or a loss.
-  let from = f.now
-  for (const b of ring) { const k = r.knownTo(b); if (k !== null) from = Math.min(from, Math.floor(k / 1000)) }
+  // Those known until lately, or not read yet, are asked for apart, so that an old one does not take the others back as far.
+  const recent = { ids: [] as string[], from: f.now }
+  const old = { ids: [] as string[], from: f.now }
+  for (const [lookupId, b] of byLookup) {
+    const known = Math.min(f.now, Math.floor((r.knownTo(b) ?? Infinity) / 1000))
+    const g = known < f.now - FAR_LIVE_SINCE_S ? old : recent
+    g.ids.push(lookupId)
+    g.from = Math.min(g.from, known)
+  }
   /** Whether it has brought all the relay kept since then, and how many that was. */
   let told = false
   let seen = 0
-  const close = sub({ kinds: [LAYER_KIND], '#d': [...byLookup.keys()], since: from - FAR_LIVE_SINCE_S }, (ev) => {
+  const filters = [recent, old].filter((g) => g.ids.length > 0).map((g) => ({ kinds: [LAYER_KIND], '#d': g.ids, since: g.from - FAR_LIVE_SINCE_S }))
+  const close = sub(filters, (ev) => {
     const lookupId = ev.tags.find((t) => t[0] === 'd')?.[1]
     const base = lookupId ? byLookup.get(lookupId) : undefined
     if (farReader !== r || farLive !== mine) return
@@ -1139,7 +1147,10 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     farDue.set(chunkKey(base), base)
     if (farDueTimer === null) farDueTimer = setTimeout(() => {
       farDueTimer = null
-      const due = [...farDue.values()].filter((b) => !farOwnDraws?.(chunkKey(b)))
+      const own = (b: ChunkBase): boolean => farOwnDraws?.(chunkKey(b)) === true
+      const due = [...farDue.values()].filter((b) => !own(b))
+      // Drawn by your own field since: read should it no longer.
+      r.owe([...farDue.values()].filter(own))
       farDue = new Map()
       if (due.length && farReader === r) void r.readAgain(due)
     }, FAR_REREAD_MS)
@@ -1154,7 +1165,8 @@ export function farTerrainTick(f: FarTerrainFrame | null): void {
     told = true
     r.heard(ring, farNow * 1000)
     // As many as one answer holds: there may be more than it told, so all of them.
-    if (seen >= TV_RELAY_CAP) for (const b of ring) if (!farOwnDraws?.(chunkKey(b))) farMissed.set(chunkKey(b), b)
+    // Your own field's too: read should it no longer draw them.
+    if (seen >= TV_RELAY_CAP) for (const b of ring) farMissed.set(chunkKey(b), b)
     if (!farRelayLost) { r.owe([...farMissed.values()]); farMissed = new Map(); return }
     farRelayLost = false
     const missed = [...farMissed.values()]

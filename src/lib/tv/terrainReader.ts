@@ -273,7 +273,7 @@ interface ChunkRead {
   bytes: number
   /** When read (ms), and whether something was left undecided (read again after TV_READ_AGAIN_MS). */
   at: number
-  /** Until when (ms) every layer that landed in it is known: when it was read, or since then as long as it was listened to (heard). */
+  /** Until when (ms) every layer that landed in it is known: when its read was asked, or since then as long as it was listened to (heard). */
   known: number
   partial: boolean
   /** Whether a layer that came could not be decided (partial, but not for a cut-off answer alone). */
@@ -680,6 +680,8 @@ export class TvTerrainReader {
     const byLookup = new Map<string, ChunkBase>()
     for (const b of bases) byLookup.set(this.regionKey(b).lookupId, b)
     const layerAsk = { kinds: [LAYER_KIND], '#d': [...byLookup.keys()], limit: TV_RELAY_CAP }
+    // What lands from here on may not be in the answer, however long the rest of this read takes.
+    const known = this.deps.now()
     const events = await this.ask(layerAsk)
     // Possibly cut off at the limit: asked again in halves, down to one chunk, which is then kept as partial.
     const cut = cutOff(events, layerAsk.limit)
@@ -725,7 +727,7 @@ export class TvTerrainReader {
       const layers = had && (partial || cut) ? keepShown(had.layers, got.layers, got.refused, cut ? null : new Set((cheap.get(lookupId) ?? []).map((ev) => ev.pubkey))) : got.layers
       this.bytesHeld -= had?.bytes ?? 0
       const bytes = layerBytes(layers)
-      touch(this.chunks, k, { layers, bytes, at: d.now(), known: d.now(), partial: partial || cut, undecided: partial })
+      touch(this.chunks, k, { layers, bytes, at: d.now(), known, partial: partial || cut, undecided: partial })
       this.bytesHeld += bytes
       this.failedAt.delete(k)
       this.evictChunks(k)

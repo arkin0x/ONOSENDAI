@@ -22,6 +22,7 @@ import { wellField } from '../../store/wellHold'
 import { walkEyeMix } from '../camera'
 import { followCam } from '../followCam'
 import { GravityWells, wellDepth, type WellDepth } from '../GravityWells'
+import { coreMesh } from '../wellCore'
 import { wellMirrorSwitch } from '../wellMirror'
 
 const at = { x: 1000n, y: 1000n, z: 1000n }
@@ -102,6 +103,21 @@ describe('the picture', () => {
     useCyberspace.setState({ walking: true })
     await r.frame()
     expect(swirl()).toBe(0)
+  })
+  it('the core is drawn with a coarser mesh far off, and its own again near', async () => {
+    const core = (): unknown => { let g: unknown; r.state().scene.traverse((o) => { if (((o as Mesh).material as ShaderMaterial | undefined)?.uniforms?.uReflOn) g = (o as Mesh).geometry }); return g }
+    ;(r.state().gl.domElement as { height: number }).height = 1200
+    stand(4n, 4.875, 8)
+    drag()
+    r.state().camera.position.set(0, 20, 0)
+    await r.frame()
+    expect(core()).toBe(coreMesh(24))
+    r.state().camera.position.set(0, 246, 0)
+    await r.frame()
+    expect(core()).toBe(coreMesh(12))
+    r.state().camera.position.set(0, 20, 0)
+    await r.frame()
+    expect(core()).toBe(coreMesh(24))
   })
   it('in a core: the same swirl behind you and in a free VIEW, wherever the camera is', async () => {
     stand(3n, 3.8, 8)

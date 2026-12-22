@@ -161,9 +161,9 @@ try {
     for (const deep of (process.env.DEEP ?? '').split(',').map((v) => (v ? Number(v) : undefined))) for (const [screen, high, fov] of [['phone', 2532, FOV], ['desk', 900, 55]]) for (const rc of [4, 8, 16, 32]) {
       const focal = high / 2 / Math.tan((fov * Math.PI) / 360)
       const list = await page.evaluate(({ rc, focal, deep }) => window.well.changes(rc, focal, deep), { rc, focal, deep })
-      for (const { off, px, from, to } of list) {
+      for (const { off, px, from, to } of list) for (const over of ['a face', 'a corner']) {
         const side = Math.ceil(px * 1.2) * 2
-        const shot = { look: PICK, rc, eye: off, down: 90, fov: (Math.atan(side / 2 / focal) * 360) / Math.PI, walked: 5 }
+        const shot = { look: PICK, rc, eye: off, down: 90, fov: (Math.atan(side / 2 / focal) * 360) / Math.PI, ...(over === 'a face' ? { walked: 5 } : { from: [1, 1, 1], toward: [1, -1, 0] }) }
         const r = await page.evaluate(({ shot, side, from, to, focal, base }) => {
           window.well.size(side, side, 1)
           const take = (s) => { window.well.draw(s); return window.well.pixels().data.slice() }
@@ -175,14 +175,15 @@ try {
           const a = take({ ...shot, quads: from })
           let marks = 0
           const m = take({ ...shot, look: `${shot.look}:mask`, quads: from })
-          for (let i = 0; i < m.length; i += 4) marks = Math.max(marks, m[i] - base)
+          // On the ball alone: beside it are the page's own stars.
+          for (let i = 0; i < m.length; i += 4) if (Math.hypot((i / 4) % side - side / 2, Math.floor(i / 4 / side) - side / 2) < side / 2.4) marks = Math.max(marks, m[i] - base)
           const moved = (px) => apart(a, take({ ...shot, down: 90 - (Math.atan(px / focal) * 180) / Math.PI, quads: from }))
           return { mesh: apart(a, take({ ...shot, quads: to })), tenth: moved(0.1), half: moved(0.5), marks }
         }, { shot, side, from, to, focal, base })
         const say = (o) => `${o.n} pixels by over a twentieth, ${o.mean.toFixed(2)} of 255 on the ball's average pixel`
-        check(r.mesh.mean < r.half.mean / 2 && r.marks <= 0, `${deep ?? 'as set'}: ${screen}, core ${rc}, ${off.toFixed(0)} gibsons off, ${px.toFixed(0)} pixels from middle to rim: ${from} to ${to} quads a side: ${say(r.mesh)}; moved a tenth of a pixel: ${say(r.tenth)}; half a pixel: ${say(r.half)}; marks ${r.marks}`)
+        check(r.mesh.mean < Math.max(r.tenth.mean, r.half.mean / 4) && r.marks <= 0, `${deep ?? 'as set'}: ${screen}, core ${rc}, ${off.toFixed(0)} gibsons off over ${over}, ${px.toFixed(0)} pixels from middle to rim: ${from} to ${to} quads a side: ${say(r.mesh)}; moved a tenth of a pixel: ${say(r.tenth)}; half a pixel: ${say(r.half)}; marks ${r.marks}`)
         // Before and after, for a core of 32 on a phone as it goes away.
-        if (!deep && screen === 'phone' && rc === 32) await sheet(`far-r32-${from}-to-${to}-quads`, [{ ...shot, quads: from }, { ...shot, quads: to }], { w: side, h: side })
+        if (!deep && screen === 'phone' && rc === 32 && over === 'a face') await sheet(`far-r32-${from}-to-${to}-quads`, [{ ...shot, quads: from }, { ...shot, quads: to }], { w: side, h: side })
       }
     }
   }

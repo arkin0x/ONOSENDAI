@@ -1,7 +1,9 @@
 /**
- * spriteTap.ts - the one tap target of every sprite light (scene/Sprites.tsx
- * mounts it; owner, 2026-12-19: "i want to be able to tap on sprites to see
- * something. probably a chip like shards").
+ * spriteTap.ts - the one tap target of every sprite light, for a finger or a
+ * pen (scene/Sprites.tsx mounts it; owner, 2026-12-19: "i want to be able to
+ * tap on sprites to see something. probably a chip like shards"). A mouse's
+ * click is decided at its press, in sprites/spritePress.ts: this target
+ * answers no ray of a mouse's press or click.
  *
  * A sprite is the last thing a tap is for. Its reach is a fingertip round a
  * light of a few pixels, wider than a shard's box, so a light anywhere along
@@ -23,16 +25,14 @@
  *   of every target (TapTarget tapClaimNearer: the block outline, Q, E, the
  *   captured mouse's press) never hears of it;
  * - the click takes the sprite the press was on: a press on anything else
- *   (a block the captured mouse mined) cannot become a sprite's by the click.
+ *   cannot become a sprite's by the click.
  *   Only R3F's own ray is a press or a click: TERRAIN's rays (the outline's,
  *   a few times a second while a finger is still down) leave that memory be;
- * - in MAIN a tap is mining. The sprite counts only for a real tap (a finger,
- *   an uncaptured click), on the light itself (a tighter reach), and then
- *   TERRAIN mines nothing behind it (`spriteTakesPress`, asked by
- *   TerrainLayer for that press alone, and answering as the click will:
- *   where the click leaves the tap to something else, the press mines as if
- *   no sprite were there). With the mouse captured it takes nothing: that
- *   press mines at the cross.
+ * - in MAIN a tap is mining. The sprite counts only for a tap on the light
+ *   itself (a tighter reach), and then TERRAIN mines nothing behind it
+ *   (`spriteTakesPress`, asked by TerrainLayer for that press alone, and
+ *   answering as the click will: where the click leaves the tap to something
+ *   else, the press mines as if no sprite were there).
  *
  * With no light drawn it returns before reading anything. A hit allocates
  * its one intersection, as every target's does; a miss allocates nothing.
@@ -40,7 +40,7 @@
 
 import { Vector3, type Camera, type Intersection, type Object3D, type Ray, type Raycaster } from 'three'
 import type { FieldSprite } from './spriteField'
-import { newLightPick, pickLight, PICK_HALO_MAX, PICK_HALO_MAX_MAIN, PICK_PAD_MAIN_MOUSE, PICK_PAD_MAIN_TOUCH, PICK_PAD_MOUSE, PICK_PAD_TOUCH } from './spritePick'
+import { newLightPick, pickLight, PICK_HALO_MAX, PICK_HALO_MAX_MAIN, PICK_PAD_MAIN_TOUCH, PICK_PAD_TOUCH } from './spritePick'
 import { BLOCKS_TAPS, blockedNearer } from '../TapOccluder'
 import { TAP_SLOP_PX, type TapClaim, type TapJudge } from '../TapTarget'
 
@@ -71,8 +71,6 @@ export interface SpriteTapSource {
   hidden?: (ray: Ray, distance: number) => boolean
   /** Whether a tap is mining now (MAIN). */
   main?: () => boolean
-  /** Whether the mouse is captured (hooks/useMouseLock.ts). */
-  locked?: () => boolean
 }
 
 /** As much of R3F's click as the target reads. */
@@ -106,25 +104,25 @@ type SpriteTapAt = (raycaster: Raycaster) => number | null
 
 export function spriteTapTarget(src: SpriteTapSource): SpriteTapTarget {
   const pick = newLightPick()
-  // A finger's allowance or a mouse's: as the press said, since a click does not always say.
-  let coarse = false
+  // Whether the last press was a finger's or a pen's: as the press said, since a click does not always say.
+  let finger = true
   let met: FieldSprite | null = null
   // The sprite the press was on: null for a press on none, undefined before any press was seen.
   let pressed: string | null | undefined
 
-  /** The light under the ray, into `pick`; null for none, and in MAIN with the mouse captured. */
+  /** The light under the ray, into `pick`; null for none, and for a mouse's. */
   const under = (raycaster: Raycaster): FieldSprite | null => {
+    if (!finger) return null
     const n = src.count()
     if (!(n > 0)) return null
     const m = src.matrix()
     if (!m) return null
     const main = src.main?.() === true
-    if (main && src.locked?.() === true) return null
     const v = src.view()
     const o = raycaster.ray.origin, d = raycaster.ray.direction
     // CSS pixels a world unit covers at a depth of one: half the view's height over the tangent of half its angle.
     const pxPerUnit = v.size.height * 0.5 * v.camera.projectionMatrix.elements[5]
-    const pad = main ? (coarse ? PICK_PAD_MAIN_TOUCH : PICK_PAD_MAIN_MOUSE) : coarse ? PICK_PAD_TOUCH : PICK_PAD_MOUSE
+    const pad = main ? PICK_PAD_MAIN_TOUCH : PICK_PAD_TOUCH
     if (!pickLight(src.head, src.look, n, m, o.x, o.y, o.z, d.x, d.y, d.z, pxPerUnit, pad, pick, main ? PICK_HALO_MAX_MAIN : PICK_HALO_MAX, src.tail)) return null
     if (!(pick.distance >= raycaster.near && pick.distance <= raycaster.far)) return null
     // Behind the planet, or under its ground: not seen, so not there.
@@ -144,7 +142,7 @@ export function spriteTapTarget(src: SpriteTapSource): SpriteTapTarget {
     const type = ev?.type
     // A wheel turn is a zoom, never a tap (as every target refuses it).
     if (type === 'wheel') return
-    if (own && type === 'pointerdown') coarse = ev!.pointerType === 'touch' || ev!.pointerType === 'pen'
+    if (own && type === 'pointerdown') finger = ev!.pointerType !== 'mouse'
     const s = under(raycaster)
     if (own && type === 'pointerdown') pressed = s ? s.id : null
     if (!s) return
@@ -192,25 +190,12 @@ export function spriteTapTarget(src: SpriteTapSource): SpriteTapTarget {
 const pressHits: Intersection[] = []
 
 /**
- * Whether a press in MAIN is a sprite's, so that it mines nothing (scene/TerrainLayer.tsx): only a real tap, one made
- * at a place on the screen (`at`: a finger, an uncaptured click), with a light on it nearer than the block `distance`
- * along `raycaster`'s ray (render units), and only where the click that follows will take the sprite (the target's
- * `click`, the same rules): with anything else under the tap that the click leaves it to (a hyperjump block or a dot
- * at any depth, a shard, a person or a chest in front of the block), the press is not the sprite's, and it mines as it
- * did before sprites could be tapped. Q, E and the captured mouse's press have no place of their own (`at` null) and
- * mine as if no sprite were there; the block outline never asks. `objects` are R3F's (`internal.interaction`).
+ * Whether anything under `raycaster`'s ray but a sprite, the blocks and the planet's body would take the tap, asked as
+ * R3F asks it: each thing's own raycast, and its judge. Something with a click and no judge (a hyperjump block, a dot)
+ * at any depth; a shard, a person or a chest where it claims the tap nearer than `hidden`, how far off the blocks hide
+ * what is behind them (render units; Infinity for none). `objects` are R3F's (`internal.interaction`).
  */
-export function spriteTakesPress(at: unknown, raycaster: Raycaster, objects: ReadonlyArray<Object3D>, distance: number): boolean {
-  if (at === null || at === undefined) return false
-  let light = false
-  for (const o of objects) {
-    const ask = o.userData?.spriteTapAt as SpriteTapAt | undefined
-    if (!ask) continue
-    const d = ask(raycaster)
-    if (d !== null && d < distance) { light = true; break }
-  }
-  if (!light) return false
-  // What else the click will find under the tap, asked as R3F asks it: each thing's own raycast, and its judge.
+export function othersTake(raycaster: Raycaster, objects: ReadonlyArray<Object3D>, hidden: number): boolean {
   for (const o of objects) {
     const data = o.userData
     if (data?.spriteTapAt || data?.[BLOCKS_TAPS] === true || data?.tapPriority === GROUND_TAP) continue
@@ -222,10 +207,31 @@ export function spriteTakesPress(at: unknown, raycaster: Raycaster, objects: Rea
     if (judge) for (const h of pressHits) {
       const claim = judge(raycaster.ray, h.distance)
       // In front of the block; behind it the block hides what it draws, to the click as well.
-      if (claim && claim.distance < distance) { theirs = true; break }
+      if (claim && claim.distance < hidden) { theirs = true; break }
     }
     pressHits.length = 0
-    if (theirs) return false
+    if (theirs) return true
   }
-  return true
+  return false
+}
+
+/**
+ * Whether a press in MAIN is a sprite's, so that it mines nothing (scene/TerrainLayer.tsx): only a real tap, one made
+ * at a place on the screen (`at`: a finger, an uncaptured click), with a light on it nearer than the block `distance`
+ * along `raycaster`'s ray (render units), and only where the click that follows will take the sprite (the target's
+ * `click`, the same rules): with anything else under the tap that the click leaves it to (othersTake), the press is
+ * not the sprite's, and it mines as it did before sprites could be tapped. Q, E and the captured mouse's press have no
+ * place of their own (`at` null) and mine as if no sprite were there; the block outline never asks. A mouse's click is
+ * never a sprite's here: it was decided as it landed (sprites/spritePress.ts). `objects` are R3F's (`internal.interaction`).
+ */
+export function spriteTakesPress(at: unknown, raycaster: Raycaster, objects: ReadonlyArray<Object3D>, distance: number): boolean {
+  if (at === null || at === undefined) return false
+  let light = false
+  for (const o of objects) {
+    const ask = o.userData?.spriteTapAt as SpriteTapAt | undefined
+    if (!ask) continue
+    const d = ask(raycaster)
+    if (d !== null && d < distance) { light = true; break }
+  }
+  return light && !othersTake(raycaster, objects, distance)
 }

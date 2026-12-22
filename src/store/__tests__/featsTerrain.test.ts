@@ -1,0 +1,172 @@
+/**
+ * featsTerrain.test.ts: FEATS' events at TERRAIN's real code paths (store/useTerrain.ts survey, mine; store/useQuarry.ts
+ * detonate): a survey says how many different rare blocks the chunk's ground holds; a Quarry Charge that goes off is
+ * heard once; a chunk whose ground you mine out to the last block is heard as swept once, never for a block placed and
+ * taken down again, and never during a tutorial run. IndexedDB is fake-indexeddb; the relay is mocked.
+ */
+
+import 'fake-indexeddb/auto'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+if (typeof localStorage === 'undefined') {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) },
+    clear: () => { mem.clear() },
+  }
+}
+
+const publishMany = vi.fn(async () => ({ ok: true }))
+vi.mock('../../lib/relay', () => ({
+  publishMany: (...a: unknown[]) => publishMany(...(a as [])),
+  query: vi.fn(async () => []),
+  relaySet: () => ['wss://relay.test'],
+}))
+
+import { useCyberspace } from '../useCyberspace'
+import { useWalk } from '../useWalk'
+import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
+import { miningRecordFor, onMining, resetMiningStats, setMiningDeps, type MiningEvent } from '../miningStats'
+import { featsFor, resetFeatsForTest, startFeats } from '../useFeats'
+import { chunkKey, chunkOf } from '../../lib/terrain/coords'
+import { EMPTY } from '../../lib/terrain/blocks'
+import { rareKindsIn } from '../../lib/feats/ground'
+import { totalsOf } from '../../lib/miningRecord'
+import { useQuarry } from '../useQuarry'
+import { isQuarry } from '../../lib/terrain/terrainDb'
+import type { RayHit } from '../../lib/terrain/raycast'
+
+let identityNo = 0
+let A = ''
+let tutorial = false
+const HEAD = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
+const T = () => useTerrain.getState()
+const hitAt = (dx: number, dy: number, dz: number): RayHit => ({ cell: [dx, dy, dz], normal: [0, 1, 0], distance: 1 })
+const heard: MiningEvent[] = []
+let stop: (() => void) | null = null
+
+async function openSurveyed(): Promise<string> {
+  await T().enter()
+  const key = chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0))
+  if (!terrainSession!.world.slotByKey(key)?.surveyed) await T().survey(key)
+  return key
+}
+
+/** A block of the ground within reach that mine() takes, as [x, y, z], and its cell in the chunk. */
+function aGroundBlock(key: string): { at: [number, number, number]; cell: number } {
+  const s = terrainSession!
+  const slot = s.world.slotByKey(key)!
+  for (let y = 1; y < 32; y++) for (let z = 8; z < 24; z++) for (let x = 8; x < 24; x++) {
+    const id = s.world.blockCs(x, y, z)
+    if (id === EMPTY) continue
+    const at = s.world.locate(x, y, z)
+    if (at.slot !== slot || slot.generated![at.cell] !== id) continue
+    return { at: [x, y, z], cell: at.cell }
+  }
+  throw new Error('no ground block in reach')
+}
+
+const store = new Map<string, string>()
+beforeAll(() => {
+  setMiningDeps({
+    self: () => useCyberspace.getState().identity.pubkey,
+    tutorial: () => tutorial,
+    live: () => false,
+    storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => { store.set(k, v) }, removeItem: (k) => { store.delete(k) } },
+    prefs: null,
+  })
+})
+afterAll(() => { setMiningDeps(null); resetFeatsForTest(); stop?.() })
+
+beforeEach(async () => {
+  if (T().active) await T().exit()
+  setTerrainSession(null)
+  useTerrain.setState({ active: false, loading: false })
+  useCyberspace.setState({ walking: false })
+  resetMiningStats()
+  resetFeatsForTest()
+  tutorial = false
+  identityNo++
+  A = identityNo.toString(16).padStart(64, 'e')
+  useWalk.setState({ gravity: false })
+  useCyberspace.setState({ identity: { pubkey: A, npub: '' }, position: { ...HEAD }, cursor: { ...HEAD }, anchor: { ...HEAD }, plane: 0, walking: false, spectate: null, exploreIndex: null, transit: null })
+  startFeats()
+  stop?.()
+  heard.length = 0
+  stop = onMining((ev) => { heard.push(ev) })
+  publishMany.mockClear()
+})
+
+describe('FEATS hears TERRAIN', () => {
+  it('a survey says how many different rare blocks the ground holds, and feeds the run once', async () => {
+    const key = await openSurveyed()
+    const surveys = heard.filter((e) => e.type === 'survey')
+    expect(surveys).toHaveLength(1)
+    const rare = rareKindsIn(terrainSession!.world.slotByKey(key)!.generated)
+    expect(surveys[0]).toMatchObject({ type: 'survey', chunk: key, rare })
+    expect(featsFor(A).n.run).toBe(rare > 0 ? 1 : 0)
+    expect(featsFor(A).runAt).toBeGreaterThan(0)
+  })
+
+  it('the last block of the ground mined out is a sweep, counted once; a block placed and taken down again is not another', async () => {
+    const key = await openSurveyed()
+    const s = terrainSession!
+    const slot = s.world.slotByKey(key)!
+    // Mining one block of a full chunk sweeps nothing.
+    const first = aGroundBlock(key)
+    expect(T().mine(hitAt(...first.at))).toBe(true)
+    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
+    // Everything else dug out before (as the player's own layer would hold it), but for one block of the ground.
+    const keep = aGroundBlock(key)
+    const ground = slot.generated![keep.cell]
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
+    // A block of another kind standing there, taken down: the chunk is bare again, and it is no sweep.
+    const other = ground === 1 ? 2 : 1
+    slot.blocks![keep.cell] = other; slot.own![keep.cell] = other
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(heard.filter((e) => e.type === 'sweep')).toHaveLength(1)
+    // The ground's own kind put back and mined again: the same chunk, which counts once.
+    slot.blocks![keep.cell] = ground; slot.own![keep.cell] = ground
+    expect(T().mine(hitAt(...keep.at))).toBe(true)
+    expect(featsFor(A).n.sweeps).toBe(1)
+    // A sweep is never written to MINING's record.
+    expect(Object.keys(totalsOf(miningRecordFor(A)).c)).not.toContain('sweeps')
+  })
+
+  /** A Quarry Charge placed as the game places it, on the ground at (6, y, 6). */
+  function placeCharge(): boolean {
+    const s = terrainSession!
+    let g: [number, number, number] | null = null
+    for (let y = 30; y >= 4 && !g; y--) if (s.world.blockCs(6, y, 6) !== EMPTY && s.world.blockCs(6, y + 1, 6) === EMPTY) g = [6, y, 6]
+    T().selectSlot(T().inventory.hotbar.findIndex(isQuarry))
+    return !!g && T().place({ cell: g, normal: [0, 1, 0], distance: 2 })
+  }
+
+  it('a Quarry Charge that goes off is heard once, and counts after the charges placed before', async () => {
+    await openSurveyed()
+    T().gainCharges(7)
+    expect(placeCharge()).toBe(true)
+    expect(heard.some((e) => e.type === 'detonate')).toBe(false)
+    await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
+    expect(heard.filter((e) => e.type === 'detonate')).toHaveLength(1)
+    expect(featsFor(A).n).toMatchObject({ blast0: 0, blasts: 1 })
+    expect(Object.keys(totalsOf(miningRecordFor(A)).c)).not.toContain('detonate')
+    expect(publishMany).not.toHaveBeenCalled()
+  })
+
+  it('nothing is heard during a tutorial run', async () => {
+    tutorial = true
+    await openSurveyed()
+    T().gainCharges(1)
+    if (useQuarry.getState().arm([6, 10, 6])) await useQuarry.getState().detonate(useQuarry.getState().charges[0].id)
+    const b = aGroundBlock(chunkKey(chunkOf(HEAD.x, HEAD.y, HEAD.z, 0)))
+    T().mine(hitAt(...b.at))
+    expect(heard).toHaveLength(0)
+    expect(featsFor(A).n).toMatchObject({ run: 0, blasts: 0, sweeps: 0 })
+  })
+})

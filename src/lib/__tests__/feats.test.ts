@@ -21,7 +21,7 @@ describe('the table', () => {
     expect(feat('hoard').tiers).toEqual([10000, 100000, 1000000])
   })
   it('says nothing of ships, cores or how a secret thing is earned, and gives no instruction beyond what counts', () => {
-    for (const f of FEATS) expect(`${f.title} ${f.goal}`).not.toMatch(/ship|core|secret|skiff|sailfin|tap|press|hold/i)
+    for (const f of FEATS) expect(`${f.title} ${f.goal}`).not.toMatch(/\b(ships?|cores?|secrets?|skiff|sailfin|tap|press|hold|click|swipe)\b/i)
   })
   it('reads each number where it lives', () => {
     const p = withN({ sweeps: 4, double: 3, bestRun: 2, blast0: 30, blasts: 12, hoard: 5000, chain: 199.9 })

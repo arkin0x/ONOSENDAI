@@ -85,6 +85,10 @@ for (const size of SIZES) {
 
     await page.evaluate(async () => { (await import('/src/terrain/openBag.ts')).openBagOn('badges') })
     await page.waitForTimeout(1500)
+    // The Bag may open on the tab it was left on: the Award button on its title line shows BADGES.
+    const dot = await page.evaluate(() => !!document.querySelector('.terrain-sheet [data-tab="badges"] .terrain-sheet__icondot'))
+    if (!(await page.$('.bagbadges'))) { await page.click('.terrain-sheet [data-tab="badges"]'); await page.waitForTimeout(1200) }
+    console.log(`${tag}: the Award button's dot before BADGES was seen: ${dot}`)
     await shot('1-badges-top')
     // FEATS' heading at the top of the list, then the list's end.
     const head = await page.evaluate(() => {

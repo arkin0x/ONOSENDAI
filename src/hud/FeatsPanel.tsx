@@ -59,7 +59,7 @@ function Row({ feat, progress, facts }: { feat: Feat; progress: FeatProgress; fa
           <span className="badges__name">{feat.title}</span>
           {at !== undefined && <span className="badges__date">{dayWords(at)}</span>}
         </span>
-        <span className="badges__goal">{feat.goal}</span>
+        <span className="feats__goal">{feat.goal}</span>
         <span className="feats__count">{featCount(feat, value, toward)}</span>
       </span>
     </li>

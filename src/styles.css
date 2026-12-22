@@ -23526,7 +23526,7 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
   text-overflow: ellipsis;
 }
 .badges__row--later .badges__name { color: rgba(255, 255, 255, 0.6); }
-.badges__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
+.badges__goal, .feats__goal { font-size: 11px; line-height: 1.4; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .badges__row--earned .badges__goal { color: rgba(255, 255, 255, 0.86); }
 .badges__row--later .badges__goal { color: rgba(255, 255, 255, 0.6); }
 .badges__prize {
@@ -23551,7 +23551,8 @@ body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-
 .feats__points { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .feats__row--earned .feats__medal .badges__art { filter: drop-shadow(0 0 4px rgba(192, 125, 255, 0.5)); }
 .feats__medal--none { filter: grayscale(1) brightness(0.5); }
-.feats__row--none .badges__name, .feats__row--none .badges__goal { color: rgba(255, 255, 255, 0.6); }
+.feats__row--earned .feats__goal { color: rgba(255, 255, 255, 0.86); }
+.feats__row--none .badges__name, .feats__row--none .feats__goal { color: rgba(255, 255, 255, 0.6); }
 .feats__count { font-family: var(--mono); font-size: 10px; letter-spacing: 0.06em; color: rgba(255, 255, 255, 0.82); font-variant-numeric: tabular-nums; }
 .feats__row--none .feats__count { color: rgba(255, 255, 255, 0.55); }
 .badges__next { flex: none; color: var(--accent); border-color: rgba(0, 229, 255, 0.6); }

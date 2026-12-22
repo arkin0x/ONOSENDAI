@@ -265,6 +265,11 @@ const stand = (d, p, dx, dz) => d.page.evaluate(([p, dx, dz]) => {
   const at = { x: BigInt(p.x) + BigInt(dx), y: BigInt(p.y), z: BigInt(p.z) + BigInt(dz) }
   window.__store.setState({ position: at, cursor: at, anchor: at, headPlane: p.plane, plane: p.plane, anchorPlane: p.plane, genesisId: window.__store.getState().genesisId ?? 'f'.repeat(64), scaleExp: 0 })
 }, [p, dx, dz])
+/** Out of WALK, before a page is moved by hand: with a block in hand at its own far spawn it would measure the whole way there. */
+async function inView(d) {
+  await d.page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
+  return until(async () => !(await place(d)).walking && !(await d.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)), 30_000)
+}
 async function startWalk(d, r) {
   await d.page.evaluate(async () => { (await import('/src/store/fluidSwitch.ts')).useFluidWalk.setState({ on: true }); window.__walk.getState().setGravity(false); window.__walk.getState().enter() })
   await until(async () => (await place(d)).walking, 30_000)
@@ -326,6 +331,7 @@ async function ships() {
   const p = await until(async () => { const v = await place(pilot); return v.genesis && r.log.some((e) => e.kind === 3333 && e.pubkey === pilot.pk) ? v : null })
   ok('ships: the pilot is on the chain', !!p)
   if (!p) return
+  await inView(watcher)
   await stand(watcher, p, 4, 6)
   if (!(await until(async () => (await drawn(watcher, pilot.pk)).known, 40_000))) await introduce(watcher, pilot.pk, p)
   const near = async () => { const at = await place(pilot); await introduce(pilot, watcher.pk, { ...at, x: String(BigInt(at.x) + 4n) }) }
@@ -371,7 +377,7 @@ async function ships() {
     }
   }
   const pilotDo = (f, a) => pilot.page.evaluate(f, a)
-  for (const id of ['sailfin', 'skiff']) {
+  for (const id of (process.env.KINDS ?? 'sailfin,skiff').split(',')) {
     await pilotDo(async (id) => {
       const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(), i = t.inventory.hotbar.indexOf((await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId), H = await import('/src/terrain/Hotbar.tsx'), S = (await import('/src/store/useShip.ts')).useShip
       H.pressSlot(i); if (S.getState().seated?.id !== id) H.pressSlot(i)
@@ -421,9 +427,7 @@ async function quiet() {
   const p = await startWalk(one, r)
   ok('quiet: on the chain', !!p)
   if (!p) return
-  // In VIEW: with a block in hand at its own far spawn, a page moved by hand would measure the whole way there.
-  await two.page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).openFreeView() })
-  await until(async () => !(await place(two)).walking && !(await two.page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)), 30_000)
+  await inView(two)
   await stand(two, p, 4, 6)
   // The other is carried a gibson a step, by this script's word: they have no chain here to walk on. A step a frame at most, so they move in every slow frame.
   await two.page.evaluate(() => {

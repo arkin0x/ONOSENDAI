@@ -1260,20 +1260,28 @@ function letGo(s: Session, key: string): Promise<void> {
 }
 /** One at a time in a chunk: the next finds what this one left. */
 const lettingGo = new WeakMap<Session, Map<string, Promise<void>>>()
-async function letGoNow(s: Session, key: string): Promise<void> {
-  // Heard, but whether a layer signed as yours is yours is not known yet: nothing is settled or let go on that.
-  if (s.unsure.has(key) || !builderKnown(s.owner)) return
-  await settleOwed(s, key).catch(() => undefined)
+interface ToSettle {
+  /** Cells to let go of, with their ground, and the note of the blocks among them. */
+  gone: Map<number, number>
+  blocks: LetGo[]
+  /** Cells to say gone. */
+  say0: number[]
+  /** Cells where a block placed here stays, with the other device's, which comes into your bag. */
+  swapped: Map<number, number>
+  /** What was taken here, as it is to be kept. */
+  taken: Taken[]
+  /** Whether a cell another device of yours says something of has a change storage has not taken yet: left alone until it has. */
+  open: boolean
+}
+/** What letGo has to settle in a chunk as it stands at this moment, or null when it cannot be told. Changes nothing. */
+function toSettle(s: Session, key: string): ToSettle | null {
+  const row = s.rows.get(key), slot = host?.field()?.slot(key)
+  if (s.closed || s.unsure.has(key) || !builderKnown(s.owner) || !row || !slot?.own || !slot.generated) return null
   const theirs = (s.others.get(key)?.layers ?? []).filter((l) => l.author === s.owner).sort(withinRank)
-  if (!theirs.length && !s.rows.get(key)?.taken.length) return
-  const row = await rowOf(s, key)
-  const slot = host?.field()?.slot(key)
-  if (s.closed || !slot?.own || !slot.generated) return
   const said = saidElsewhere(s, key), old = Math.floor(current().now() / 1000) - TAKEN_KEPT_S
   const taken = row.taken.filter(([c, v, at]) => said(c) === v || (at > old && said(c) === null))
   const kept = new Map(taken.map(([c, v]) => [c, v]))
   const explicit = new Set(row.explicit)
-  // A change storage has not taken yet is left alone: settled once it has, before the chunk goes out (publishChunk).
   const open = new Set((host?.unstored?.(key) ?? []).map((e) => e.cell))
   const lastSaid = (c: number): number => theirs.find((l) => l.planes.find((p) => p.plane === s.plane)?.changed.includes(c))?.createdAt ?? 0
   const say0 = taken.filter(([c, v, at]) => said(c) === v && slot.own![c] === slot.generated![c] && !explicit.has(c) && !open.has(c) && lastSaid(c) <= at).map(([c]) => c)
@@ -1302,6 +1310,23 @@ async function letGoNow(s: Session, key: string): Promise<void> {
     kept.set(c, v)
     taken.push([c, v, now])
   }
+  return { gone, blocks, say0, swapped, taken, open: [...open].some((c) => said(c) !== null) }
+}
+/** Whether anything is left to settle with your other devices in a chunk: it does not go out before that (publishChunk). */
+function unsettled(s: Session, key: string): boolean {
+  const t = toSettle(s, key)
+  return !!t && (t.open || t.gone.size > 0 || t.say0.length > 0 || t.swapped.size > 0)
+}
+
+async function letGoNow(s: Session, key: string): Promise<void> {
+  // Heard, but whether a layer signed as yours is yours is not known yet: nothing is settled or let go on that.
+  if (s.unsure.has(key) || !builderKnown(s.owner)) return
+  await settleOwed(s, key).catch(() => undefined)
+  if (!s.others.get(key)?.layers.some((l) => l.author === s.owner) && !s.rows.get(key)?.taken.length) return
+  const row = await rowOf(s, key)
+  const what = toSettle(s, key)
+  if (!what) return
+  const { gone, blocks, say0, swapped, taken } = what
   if (!gone.size && !say0.length && !swapped.size) {
     if (taken.length !== row.taken.length) saveRow(s, key, { ...row, taken })
     return
@@ -2122,13 +2147,18 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (s.closed) return
   if (!f.slot(key)?.own) { s.waiting.delete(key); return }
   if (await owesIn(s, key)) throw new Held('Sharing again soon.')
-  const folded = (await host!.fold(key)) ?? undefined
-  // A change not stored yet, in a cell another device of yours says something of, when it was made or now: it may still be
-  // refused, and what they say there is settled only once it is stored (letGo). Never published over before that.
-  const saidNow = saidElsewhere(s, key)
-  if (host?.unstored?.(key).some((e) => typeof e.noted?.theirs === 'number' || saidNow(e.cell) !== null)) throw new Held('Sharing again soon.')
+  let folded = (await host!.fold(key)) ?? undefined
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
-  const row = await freshRow(s, key)
+  let row = await freshRow(s, key)
+  // The fold may just have stored what letGo had to leave alone: settled now, never published over.
+  if (unsettled(s, key)) {
+    await letGo(s, key)
+    folded = (await host!.fold(key)) ?? undefined
+    row = await freshRow(s, key)
+  }
+  // A change over what another device of yours said when it was made, not stored yet, may still be refused.
+  const settled = (): boolean => !unsettled(s, key) && !host?.unstored?.(key).some((e) => typeof e.noted?.theirs === 'number')
+  if (!settled()) throw new Held('Sharing again soon.')
   const waitingAtStart = s.waiting.get(key) ?? 0
   const prev = row.plaintext ? parsePlaintext(row.plaintext) : null
   const explicit = new Set(row.explicit)
@@ -2209,6 +2239,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
     newKey = { mine, groundAt }
   }
   if (plain) {
+    // Your other device may have been heard meanwhile.
+    if (!settled()) throw new Held('Sharing again soon.')
     const ev = await signLayer({ plaintext: plain, author: s.owner, base: slot.base, sec: k.sec, createdAt, from: [prev, ...olds.map((o) => o.plaintext), ...others.map((o) => o.plaintext)], grants, held: s.heldBack.has(key) })
     const res = await pacedPublish(ev, () => mayPublish(s) && !s.closed)
     if (!res.ok) throw new Held('Sharing again soon.')

@@ -12,8 +12,8 @@ import { generateSecretKey, nip19 } from 'nostr-tools'
 interface Disk { ls: Map<string, string>; idb: IDBFactory }
 const h = vi.hoisted(() => {
   type Ev = { id: string; pubkey: string; kind: number; created_at: number; tags: string[][]; content: string; sig: string }
-  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. `full`: this device's storage takes no change of a block, or nothing at all. */
-  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false, full: false as false | 'changes' | 'all', opens: true }
+  /** `only`: the block layers this device hears of, all when null. `ahead`: its clock, seconds. `silent`: the relay does not answer. `unchecked`: it does, but not on whose key signed what. */
+  const state = { ls: new Map<string, string>(), only: null as Ev[] | null, ahead: 0, silent: false, unchecked: false, opens: true }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
   page.addEventListener ??= () => {}
@@ -58,16 +58,6 @@ vi.mock('../../lib/relay', async (orig) => {
 })
 vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object>()), MATERIALS_RELEASED: true, materialsOn: () => true, materialsSwitched: () => false }))
 
-vi.mock('../../lib/terrain/chunkStore', async (orig) => {
-  const real = await orig<typeof import('../../lib/terrain/chunkStore')>()
-  const refuse = (all: boolean): void => { if (h.state.full === 'all' || (h.state.full && !all)) throw new Error('storage is full') }
-  return {
-    ...real,
-    writeEdits: async (...a: Parameters<typeof real.writeEdits>) => { refuse(false); return real.writeEdits(...a) },
-    foldStored: async (...a: Parameters<typeof real.foldStored>) => { refuse(true); return real.foldStored(...a) },
-    mergeRow: async (...a: Parameters<typeof real.mergeRow>) => { refuse(true); return real.mergeRow(...a) },
-  }
-})
 // Storage that opens is waited for however busy this machine is: a slow one has tests of its own.
 vi.mock('../../lib/terrain/terrainDb', async (orig) => {
   const real = await orig<typeof import('../../lib/terrain/terrainDb')>()
@@ -77,6 +67,28 @@ vi.mock('../../lib/terrain/terrainDb', async (orig) => {
 const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0f0f0f0f0f0f0f0f0f0f0n }
 const newDisk = (sk = generateSecretKey()): Disk => ({ ls: new Map([['onosendai:nsec', nip19.nsecEncode(sk)]]), idb: new IDBFactory() })
 let shut: (() => Promise<void>) | null = null
+
+/** What a page's storage refuses: nothing, any change of a block, or every write. */
+type Full = false | 'changes' | 'all'
+/** A disk as one page has it: its database can refuse this page's writes, and no other page's. */
+function pageOf(idb: IDBFactory): { idb: IDBFactory; full: Full } {
+  const page = { idb, full: false as Full }
+  const quota = (): never => { throw new DOMException('storage is full', 'QuotaExceededError') }
+  const opened = (db: IDBDatabase): void => {
+    const real = db.transaction.bind(db)
+    db.transaction = ((names: string[], mode?: IDBTransactionMode) => {
+      if (page.full === 'all' && mode === 'readwrite') quota()
+      const tx = real(names, mode), store = tx.objectStore.bind(tx)
+      tx.objectStore = (name: string) => { const st = store(name); if (name === 'ops' && page.full) st.put = quota; return st }
+      return tx
+    }) as typeof db.transaction
+  }
+  page.idb = new Proxy(idb, { get: (t, k) => {
+    if (k !== 'open') { const v: unknown = Reflect.get(t, k); return typeof v === 'function' ? (v as () => void).bind(t) : v }
+    return (name: string, v?: number) => { const q = t.open(name, v); if (/terrain/i.test(name)) q.addEventListener('success', () => opened(q.result)); return q }
+  } })
+  return page
+}
 
 /** The app loaded on a disk, standing in TERRAIN, its clock `ahead` seconds on; `only`: the block layers it hears of; `silent`: the relay does not answer it; `stored` false: its storage does not open. */
 async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, silent = false, east = 0n, stored = true) {
@@ -90,7 +102,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   h.state.opens = stored
   // Not `stored`: the terrain database never answers when it is opened, so this visit keeps nothing.
   const never = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => (/terrain/i.test(name) ? {} : t.open(name, v)) : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
-  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: never })
+  const page = pageOf(disk.idb)
+  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? page.idb : new Proxy(disk.idb, { get: never })
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
@@ -131,7 +144,7 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
     sync.resetInventorySync()
   }
   const hear = async (): Promise<void> => { h.state.silent = false; for (let i = 0; i < 3; i++) { await share.readNear(true); await settle() } }
-  return { T, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
+  return { T, page, w: s.world, hear, me, send, settle, share, key, held: (id: number): number => T().inventory.counts[id] ?? 0 }
 }
 type App = Awaited<ReturnType<typeof boot>>
 type Cell = [number, number, number]
@@ -158,7 +171,7 @@ function cells(app: App): { air: Cell; ground: Cell } {
 }
 const GRIDSTONE = 1, GLOWCORE = 42, GENESIS = 197, HULLPLATE = 64
 let one: Disk, two: Disk
-beforeEach(() => { h.events.length = 0; h.state.unchecked = false; h.state.full = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
+beforeEach(() => { h.events.length = 0; h.state.unchecked = false; used.clear(); const sk = generateSecretKey(); one = newDisk(sk); two = newDisk(sk) })
 afterEach(async () => { await shut?.(); shut = null })
 
 /** Device one carries 5 of a block and builds with 2: one where air was, one where ground was. */
@@ -759,7 +772,7 @@ describe('storage takes nothing for a while', () => {
   const HOW = [['works', false], ['takes no change of a block', 'changes'], ['takes nothing', 'all']] as const
   /** Storage works again: what waited is stored, settled with the other device and shared. */
   async function back(app: App): Promise<void> {
-    h.state.full = false
+    app.page.full = false
     await vi.waitFor(async () => {
       await app.hear(); await app.send()
       expect(app.T().waiting).toBe(0)
@@ -777,7 +790,7 @@ describe('storage takes nothing for a while', () => {
     place(app, air, GENESIS)
     app = await boot(two, 60, before)
     app.T().carry(GLOWCORE, 1 - app.held(GLOWCORE))
-    h.state.full = full
+    app.page.full = full
     place(app, air, GLOWCORE)
     // Now it hears of the other.
     h.state.only = null
@@ -800,7 +813,7 @@ describe('storage takes nothing for a while', () => {
     app.T().carry(GENESIS, 1)
     place(app, ground, GENESIS)
     app = await boot(two, 60, before)
-    h.state.full = full
+    app.page.full = full
     expect(mine(app, ground)).toBe(true)
     h.state.only = null
     for (let i = 0; i < 3; i++) { await app.hear(); await app.send() }
@@ -820,7 +833,7 @@ describe('storage takes nothing for a while', () => {
     await shows(app, air, GLOWCORE)
     if (!silent) await app.hear()
     const had = app.held(GLOWCORE)
-    h.state.full = full
+    app.page.full = full
     expect(mine(app, air)).toBe(true)
     for (let i = 0; i < 3; i++) {
       await app.hear(); await app.send()
@@ -828,7 +841,7 @@ describe('storage takes nothing for a while', () => {
     }
     // Your other device is told only once it is stored.
     expect(app.T().waiting).toBeGreaterThan(0)
-    h.state.full = false
+    app.page.full = false
     await vi.waitFor(() => expect(app.held(GLOWCORE)).toBe(had + 1), { timeout: 30_000, interval: 200 })
     await vi.waitFor(async () => { await app.hear(); await app.send(); expect(app.share.useShare.getState().words).toBe('Shared with everyone here.') }, { timeout: 30_000, interval: 500 })
     expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([0, had + 1])

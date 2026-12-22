@@ -1515,8 +1515,6 @@ async function openBag(outer: NostrEvent, regionKey: Uint8Array, taken: BagRoom,
 export const ASKED_AT_ONCE = 400
 /** How many must have come before more are asked for, so each question is a full one. */
 const ASKED_TOGETHER = 100
-/** What an object takes, in characters, until the ones that came say otherwise. */
-const USUAL_CHARS = 20_000
 
 /**
  * The events a bag's references name, by refName, each asked for once, what
@@ -1571,8 +1569,9 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
       const under = asked - landed
       const free = ASKED_AT_ONCE - under
       if (full || arrivals?.spent || asked === to || (under > 0 && free < ASKED_TOGETHER)) return
-      // As many as should fit; at least one, since the first may be smaller than most.
-      const fits = arrivals ? Math.ceil(taken.could() / (sized ? chars / sized : USUAL_CHARS)) - under : free
+      // All at once to begin with, for a slow connection: `arrivals` ends it when there is no more room. Then as many as
+      // should fit, going by those that came; at least one, since the next may be smaller than most.
+      const fits = arrivals && sized ? Math.ceil(taken.could() / (chars / sized)) - under : free
       const until = Math.min(to, asked + Math.min(free, Math.max(under === 0 ? 1 : 0, fits)))
       for (; asked < until; asked++) {
         const i = asked

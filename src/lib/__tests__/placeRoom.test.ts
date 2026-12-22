@@ -207,7 +207,8 @@ describe('the limit on the total', () => {
   it('a town that fits is asked for all at once', async () => {
     const pieces = made('piece', 390, stranger, 10_000)
     const from = relay(pieces)
-    expect(await open(await bag(pieces.map((o) => refTo(o)), 12), from, 12)).toHaveLength(390)
+    // Beside another author's bag, as most towns are.
+    expect(await open(await bag(pieces.map((o) => refTo(o)), 12), from, 12, { share: 2 })).toHaveLength(390)
     expect(from.steps[0]).toBe(390)
     expect(somethingLeftOut()).toBe(false)
   }, 60_000)

@@ -372,6 +372,17 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
     mq.addEventListener('change', on)
     return () => mq?.removeEventListener('change', on)
   }, [])
+  // A phone's width, as the sheet's styles have it (styles.css, max-width 520px): there the parts list stands in the first
+  // panel's free space. Without matchMedia (a test, an old browser) the sheet is the wide one.
+  const [phone, setPhone] = useState(() => phoneNow())
+  useEffect(() => {
+    let mq: MediaQueryList | null = null
+    try { mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(PHONE_QUERY) : null } catch { mq = null }
+    if (!mq?.addEventListener) return
+    const on = (): void => setPhone(phoneNow())
+    mq.addEventListener('change', on)
+    return () => mq?.removeEventListener('change', on)
+  }, [])
   const [more, setMore] = useState(true)
   // Once the strip has moved, the › stops nudging: the swipe has been found (the button stays while there is more). It
   // stops where a nudge begins and ends (the keyframes' rest), at the end of the nudge under way, so it never snaps.
@@ -490,6 +501,43 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
     </>
   )
 
+  // The parts list: the blocks shown, with the smoke for those not. One box, in the fifth panel, or on a phone in the first.
+  // In the first panel under the counter of known materials (there while something is unknown to a finder) it goes without
+  // its own heading line: the counter over it says the same, and twice under each other read as a mistake.
+  const partsBox = (
+    <div className="bp-ex__box">
+      {!(phone && finderHidden > 0) && <div className="bp-ex__bh"><span>{asMaker ? 'EVERY BLOCK' : 'KNOWN MATERIALS'}</span><b>{shown} OF {total}</b></div>}
+      <div className="bp-ex__parts">
+        {parts.map(([id, n]) => {
+          const kind = blockKind(id)
+          if (!kind) return null
+          return (
+            <div className="bp-ex__part" key={id}>
+              <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
+              {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
+              <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
+              <span className="bp-ex__pcount">× {n}</span>
+            </div>
+          )
+        })}
+        {hidden > 0 && (
+          <div className="bp-ex__part">
+            <Chamfer><span className="bp-ex__smoke" /></Chamfer>
+            <span className="bp-ex__pname">Still hidden</span>
+            <span className="bp-ex__pcount">× {hidden}</span>
+          </div>
+        )}
+        {Array.from({ length: pad }, (_, i) => (
+          <div className="bp-ex__part bp-ex__part--pad" key={`pad-${i}`} aria-hidden>
+            <Chamfer><span className="bp-ex__smoke" /></Chamfer>
+            <span className="bp-ex__pname">&nbsp;</span>
+            <span className="bp-ex__pcount">&nbsp;</span>
+          </div>
+        ))}
+      </div>
+      <div className="bp-ex__btot">{total} BLOCKS IN ALL · VOLUME {sx} × {sy} × {sz}</div>
+    </div>
+  )
   return (
     <Stacked>
       <div className="modal modal--top bp-ex" role="dialog" aria-modal="true" aria-label={`Examine blueprint ${bp.name}`} data-as={asMaker ? 'maker' : 'finder'} data-shown={shown} onPointerDown={(e) => { e.stopPropagation(); onClose() }} onClick={(e) => e.stopPropagation()}>
@@ -539,6 +587,8 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
                     <div className="bp-ex__cost"><span>UNKNOWN <b>{finderHidden}</b></span><span>ANY INCORRECT BLOCK BURNS ALL <b>{total}</b> ON COMPILE</span></div>
                   </div>
                 )}
+                {/* On a phone the parts list stands here, under PRIZE and over the stamp, where the panel was empty. */}
+                {phone && partsBox}
                 {note && <p className="bp-ex__note">{note}<span>~ {bp.maker}</span></p>}
                 <div className="bp-ex__stamps"><div className="bp-ex__stamp"><b>REV {rev}</b><span>{bp.drawnAt ? `DRAWN ${date}` : 'DRAFT'}</span></div></div>
               </section>
@@ -596,38 +646,7 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
 
               {/* 5. The blocks shown, and the prize */}
               <section className="bp-ex__panel bp-ex__panel--bom">
-                <div className="bp-ex__box">
-                  <div className="bp-ex__bh"><span>{asMaker ? 'EVERY BLOCK' : 'KNOWN MATERIALS'}</span><b>{shown} OF {total}</b></div>
-                  <div className="bp-ex__parts">
-                    {parts.map(([id, n]) => {
-                      const kind = blockKind(id)
-                      if (!kind) return null
-                      return (
-                        <div className="bp-ex__part" key={id}>
-                          <Chamfer><img className="bp-ex__tile" src={tileUrl(kind, 1)} alt="" /></Chamfer>
-                          {/* On the beacon flare's guide the unknown block is the cell that takes any block (lib/flare/flareRecipe.ts). */}
-                          <span className="bp-ex__pname">{kind.id === 255 && guide ? 'Any block' : kind.name}</span>
-                          <span className="bp-ex__pcount">× {n}</span>
-                        </div>
-                      )
-                    })}
-                    {hidden > 0 && (
-                      <div className="bp-ex__part">
-                        <Chamfer><span className="bp-ex__smoke" /></Chamfer>
-                        <span className="bp-ex__pname">Still hidden</span>
-                        <span className="bp-ex__pcount">× {hidden}</span>
-                      </div>
-                    )}
-                    {Array.from({ length: pad }, (_, i) => (
-                      <div className="bp-ex__part bp-ex__part--pad" key={`pad-${i}`} aria-hidden>
-                        <Chamfer><span className="bp-ex__smoke" /></Chamfer>
-                        <span className="bp-ex__pname">&nbsp;</span>
-                        <span className="bp-ex__pcount">&nbsp;</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="bp-ex__btot">{total} BLOCKS IN ALL · VOLUME {sx} × {sy} × {sz}</div>
-                </div>
+                {!phone && partsBox}
                 <div className="bp-ex__box">
                   <div className="bp-ex__bh"><span>PRIZE</span><b>{prizeShort(bp.prize.reveal, !!prizeName, bp.gamePrize)}</b></div>
                   {makerPrize ? (
@@ -672,6 +691,10 @@ export function ExamineSheet({ bp, maker, onClose, keep }: { bp: ExamineBlueprin
 }
 
 const COARSE_QUERY = '(pointer: coarse)'
+const PHONE_QUERY = '(max-width: 520px)'
+function phoneNow(): boolean {
+  try { return typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia(PHONE_QUERY).matches } catch { return false }
+}
 /** Whether the screen's main pointer is a finger now. */
 function coarseNow(): boolean {
   try { return typeof window !== 'undefined' && window.matchMedia(COARSE_QUERY).matches } catch { return false }

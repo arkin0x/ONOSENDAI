@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
 import {
   RENAME_CLEAR_MS, RENAME_OWED_MS, RENAME_RETRY_MS, builderRecord, ensureBuilderKey, forgetBuilderRecords, loadBuilder, namedKey, noteFound, noteRenameClear, noteSigned, noteVoidOnRelay,
-  oweRename, owedTags, renameCandidate, renameOwed, retireCurrent, waitingIds,
+  oweRename, owedTags, releaseBuilderDb, renameCandidate, renameOwed, retireCurrent, waitingIds,
 } from '../terrain/builderKey'
 import { openTerrainDb } from '../terrain/terrainDb'
 import { finalizeEvent } from 'nostr-tools/pure'
@@ -210,6 +210,27 @@ describe('named again when its naming falls behind (bug #67)', () => {
     expect(namedKey(me)?.namedAt).toBe(1_790_000_000)
     expect(owedTags(rec)).toEqual([])
     expect(renameOwed(me, clock)).toBeNull()
+    db.close()
+  })
+
+  it('read again while in memory: a retirement stands, whichever copy has it', async () => {
+    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+    const db = await openTerrainDb()
+    const me = getPublicKey(generateSecretKey())
+    await loadBuilder(db, me)
+    const old = namedAt(me)
+    await new Promise((r) => setTimeout(r, 30))
+    releaseBuilderDb(me, db)
+    // With no database at hand nothing is stored.
+    const fresh = retireCurrent(me)!.current!
+    const rec = (await loadBuilder(db, me))!
+    expect(rec.current).toBe(fresh)
+    expect(rec.keys.find((k) => k.pub === old)).toMatchObject({ named: expect.any(String), retire: { signed: [], confirmed: null } })
+    const owed = [['builder', fresh], ['b', fresh], ['builder-retire', old], ['R', old]]
+    expect(owedTags(rec)).toEqual(owed)
+    await new Promise((r) => setTimeout(r, 30))
+    forgetBuilderRecords()
+    expect(owedTags(await loadBuilder(db, me))).toEqual(owed)
     db.close()
   })
 

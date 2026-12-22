@@ -74,7 +74,7 @@ import {
 import { OPEN_GROUND, isBaseGround, isGroundRevision, readSurveyed, type BaseGround, type GroundRevision } from '../lib/terrain/groundRevision'
 import { readLayer, type KeyStatus } from '../lib/terrain/layerReader'
 import { layerFirstUse, type KeyHints } from '../lib/terrain/builderStatus'
-import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, renameOwed, retireCurrent, waitingIds, builderRecord } from '../lib/terrain/builderKey'
+import { builderKnown, deviceKeys, ensureBuilderKey, namedKey, noteFound, noteNamedAt, noteRenameClear, noteVoidOnRelay, onBuilderChange, oweRename, readBuilder, renameCandidate, renameOwed, retireStored, waitingIds, builderRecord } from '../lib/terrain/builderKey'
 import { NAMING_INDEX_TAG, onActionSigned } from '../lib/terrain/builderTags'
 import { putMany, request } from '../lib/idb'
 import { localSigner } from '../lib/signers'
@@ -493,6 +493,7 @@ export function resetShare(): void {
   reclearing = null
   if (keyAgain) clearTimeout(keyAgain)
   keyAgain = null
+  retiring = null
   foundValid.clear()
   grounds.clear()
   groundsReady.clear()
@@ -1482,17 +1483,42 @@ onActionSigned((ev) => {
 })
 onBuilderChange((owner) => { if (session?.owner === owner) say(session) })
 
-/** The bag's RETIRE: this device's key retired (every layer it signed is void), a new one made; both ride on your next move, and your blocks go out again under the new key. */
-export function retireDeviceKey(): boolean {
+/** How long RETIRE goes on reading a key that could not be read before it says so: the wait before each further try (ms). */
+export const RETIRE_TRIES_MS = [250, 500, 1000, 2000]
+let retiring: { owner: string; done: Promise<boolean> } | null = null
+
+/**
+ * The bag's RETIRE: this device's key retired (every layer it signed is void), a new one made; both ride on your next
+ * move, and your blocks go out again under the new key. Waits until the key is read; one asked for while it waits is
+ * the same one. False, with nothing changed, when it could not be read or stored.
+ */
+export function retireDeviceKey(): Promise<boolean> {
   const s = sessionFor()
-  if (!s) return false
-  const rec = retireCurrent(s.owner)
+  if (!s) return Promise.resolve(false)
+  if (retiring?.owner === s.owner) return retiring.done
+  const done = retireOwn(s.owner).catch(() => false).finally(() => { if (retiring?.done === done) retiring = null })
+  retiring = { owner: s.owner, done }
+  return done
+}
+
+async function retireOwn(owner: string): Promise<boolean> {
+  await storageAnswered()
+  for (const pause of [...RETIRE_TRIES_MS, null]) {
+    if (await readBuilder(owner)) break
+    if (pause === null || !db()) return false
+    await wait(pause)
+  }
+  // Another identity's by now: never retired out of its sight.
+  if (sessionFor()?.owner !== owner) return false
+  if (!(await retireStored(owner))) return false
+  const s = sessionFor()
+  if (!s || s.owner !== owner) return true
   s.republish = true
   s.gen++
   // The Crew as kept is read first, so the republish flag is saved beside the list, never over it.
   void loadCrew(s).then(() => { if (!s.closed) saveCrew(s) })
   say(s)
-  return rec !== null
+  return true
 }
 
 // ---------------------------------------------------------------------------------------------------------------

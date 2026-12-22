@@ -156,6 +156,22 @@ export function builderRecord(owner: string): BuilderRecord | undefined {
   return records.get(owner)
 }
 
+const union = (a: readonly string[] = [], b: readonly string[] = []): string[] => [...new Set([...a, ...b])].slice(-CANDIDATES_KEPT)
+
+/** One key as stored and as held in memory: what either learned of it. A retirement in either stands. */
+function bothOf(kept: BuilderKeyRow, held: BuilderKeyRow): BuilderKeyRow {
+  const out: BuilderKeyRow = {
+    ...kept, ...held, named: held.named ?? kept.named, namedAt: held.namedAt ?? kept.namedAt, naming: held.named ?? kept.named ? [] : union(kept.naming, held.naming),
+  }
+  if (kept.signedAt || held.signedAt) out.signedAt = { ...kept.signedAt, ...held.signedAt }
+  if (kept.retire || held.retire) out.retire = { signed: union(kept.retire?.signed, held.retire?.signed), confirmed: held.retire?.confirmed ?? kept.retire?.confirmed ?? null }
+  const isVoid = held.voidOnRelay ?? kept.voidOnRelay
+  if (isVoid) out.voidOnRelay = isVoid
+  const rename = held.rename ?? kept.rename
+  if (rename) out.rename = rename
+  return out
+}
+
 /** Read an identity's record from the terrain database into memory (once a field opens it). Rejects when it cannot be read: readBuilder tries again. */
 export async function loadBuilder(db: IDBDatabase, owner: string): Promise<BuilderRecord | undefined> {
   dbs.set(owner, db)
@@ -166,9 +182,14 @@ export async function loadBuilder(db: IDBDatabase, owner: string): Promise<Build
     // An owed naming again is never carried over a load: it is decided afresh, with the relay's retirements read again.
     const keys = v.keys.filter(isRow).map((k) => (k.rename?.owed ? { ...k, rename: { ...k.rename, owed: false, clearedAt: undefined } } : k))
     const held = records.get(owner)
-    // A key made in memory before the database answered is kept beside what was stored.
-    for (const k of held?.keys ?? []) if (!keys.some((s) => s.pub === k.pub)) keys.push(k)
-    const rec: BuilderRecord = { owner, current: held?.current ?? (keys.some((k) => k.pub === v.current) ? v.current : null), keys }
+    // A key in memory only is kept beside what was stored; one in both has what either knows of it.
+    for (const k of held?.keys ?? []) {
+      const i = keys.findIndex((s) => s.pub === k.pub)
+      if (i < 0) keys.push(k)
+      else keys[i] = bothOf(keys[i], k)
+    }
+    const usable = (pub: string | null | undefined): string | null => (keys.some((k) => k.pub === pub && !k.retire) ? pub! : null)
+    const rec: BuilderRecord = { owner, current: usable(held?.current) ?? usable(v.current) ?? held?.current ?? (keys.some((k) => k.pub === v.current) ? v.current : null), keys }
     records.set(owner, rec)
     if (held) changed(rec)
   }
@@ -313,17 +334,36 @@ export function noteFound(owner: string, found: ReadonlySet<string>): boolean {
   return touched
 }
 
+/** A record with its current key retired and `row` in its place; null when it has none. */
+function retiredFor(rec: BuilderRecord, row: BuilderKeyRow): BuilderRecord | null {
+  if (!rec.keys.some((k) => k.pub === rec.current)) return null
+  return { ...rec, current: row.pub, keys: [...rec.keys.map((k) => (k.pub === rec.current ? { ...k, retire: { signed: [], confirmed: null } } : k)), row] }
+}
+
 /** Retire this device's current key and make a new one, both carried by the next action. */
 export function retireCurrent(owner: string, now: number = Date.now()): BuilderRecord | null {
   const rec = records.get(owner)
-  const k = rec?.keys.find((r) => r.pub === rec.current)
-  if (!rec || !k) return null
-  k.retire = { signed: [], confirmed: null }
-  const row = newRow(now)
-  rec.keys = [...rec.keys, row]
-  rec.current = row.pub
-  changed(rec)
-  return rec
+  const next = rec && retiredFor(rec, newRow(now))
+  if (!next) return null
+  records.set(owner, next)
+  changed(next)
+  return next
+}
+
+/** retireCurrent, only once it is stored: null, with nothing changed, when the record is not read or cannot be stored. */
+export async function retireStored(owner: string, now: number = Date.now()): Promise<BuilderRecord | null> {
+  const db = dbs.get(owner), was = records.get(owner)
+  if (!db || !was || !read.has(owner)) return null
+  const row = newRow(now), stored = retiredFor(was, row)
+  if (!stored) return null
+  try { await putMany(db, META, [{ key: metaKey(owner), value: stored }]) } catch { return null }
+  // What changed in it meanwhile (a naming found) stays: the same is done to the record as it is now.
+  const at = records.get(owner)
+  const next = at && at.current === was.current ? retiredFor(at, row) : null
+  if (!next) return null
+  records.set(owner, next)
+  changed(next)
+  return next
 }
 
 /**

@@ -31,11 +31,11 @@ import { verifyEvent } from 'nostr-tools/pure'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { useCyberspace } from '../useCyberspace'
 import { useWalk } from '../useWalk'
-import { setTerrainSession, terrainSession, useTerrain } from '../useTerrain'
-import { KEY_AGAIN_MS, confirmTags, flush, resetShare, sceneDraws, setShareDeps } from '../terrainShare'
+import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../useTerrain'
+import { KEY_AGAIN_MS, confirmTags, flush, resetShare, retireDeviceKey, sceneDraws, setShareDeps } from '../terrainShare'
 import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
 import { request } from '../../lib/idb'
-import { builderRecord, forgetBuilderRecords, namedKey, type BuilderRecord } from '../../lib/terrain/builderKey'
+import { builderRecord, forgetBuilderRecords, namedKey, owedTags, type BuilderRecord } from '../../lib/terrain/builderKey'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { LAYER_KIND, builderKeyValid } from '../../lib/terrain/blockLayer'
@@ -181,4 +181,65 @@ describe('this device keeps its builder key', () => {
     await reload()
     expect(builderRecord(me())?.current).toBe(made)
   }, 30_000)
+})
+
+describe('RETIRE', () => {
+  const retired = (): string[] => (builderRecord(me())?.keys ?? []).filter((k) => k.retire).map((k) => k.pub)
+
+  it('while the other plane opens: retired once it has, and still after a reload', async () => {
+    const [mine] = await kept()
+    useCyberspace.setState({ plane: useCyberspace.getState().plane === 0 ? 1 : 0 })
+    const going = syncTerrain()
+    for (let i = 0; i < 1000 && terrainSession!.db; i++) await Promise.resolve()
+    expect(terrainSession!.db).toBeNull()
+    expect(await retireDeviceKey()).toBe(true)
+    await going
+    await settle(100)
+    expect(retired()).toEqual([mine])
+    const [fresh] = await kept()
+    expect(fresh).not.toBe(mine)
+    const owed = [['builder', fresh], ['b', fresh], ['builder-retire', mine], ['R', mine]]
+    expect(owedTags(builderRecord(me()))).toEqual(owed)
+    await reload()
+    expect(owedTags(builderRecord(me()))).toEqual(owed)
+  })
+
+  it('waits for a key that cannot be read yet; tapped again while it waits, one key is retired', async () => {
+    const [mine] = await kept()
+    await reload(Infinity)
+    const first = retireDeviceKey(), second = retireDeviceKey()
+    await settle(100)
+    expect(await kept()).toEqual([mine])
+    fails = 0
+    expect(await Promise.all([first, second])).toEqual([true, true])
+    await settle(100)
+    expect(retired()).toEqual([mine])
+    expect(builderRecord(me())!.keys).toHaveLength(2)
+    expect(await kept()).toHaveLength(2)
+  }, 30_000)
+
+  it('a key that stays unreadable: false, the old key kept as it was; asked again once it can be read, it works', async () => {
+    const [mine] = await kept()
+    await reload(Infinity)
+    expect(await retireDeviceKey()).toBe(false)
+    expect(builderRecord(me())).toBeUndefined()
+    expect(await kept()).toEqual([mine])
+    fails = 0
+    expect(await retireDeviceKey()).toBe(true)
+    expect(retired()).toEqual([mine])
+  }, 30_000)
+
+  it('a change that cannot be stored: false, and nothing is retired', async () => {
+    const [mine] = await kept()
+    const put = IDBObjectStore.prototype.put
+    const no = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, v: { key?: string }, k?: IDBValidKey) {
+      if (String(v?.key).endsWith('|builder')) throw new Error('a write that fails')
+      return put.call(this, v, k as never)
+    } as never)
+    expect(await retireDeviceKey()).toBe(false)
+    no.mockRestore()
+    expect(retired()).toEqual([])
+    expect(namedKey(me())?.pub).toBe(mine)
+    expect(await kept()).toEqual([mine])
+  })
 })

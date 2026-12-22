@@ -237,12 +237,13 @@ describe('before storage has opened', () => {
     await settle()
     void readNear(true)
     expect(terrainSession!.db).toBeNull()
-    expect(retireDeviceKey()).toBe(true)
+    const retiring = retireDeviceKey()
     await settle()
     expect(await kept()).toEqual([a])
     door.wait = null
     open()
     await going
+    expect(await retiring).toBe(true)
     await settle(200)
     expect(deviceKeys(me()).filter((k) => k.retire)).toHaveLength(1)
     expect(shown()).toEqual([a])

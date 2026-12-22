@@ -763,6 +763,8 @@ function watchPeople(): void {
  * (arkinox, 2026-10-21).
  */
 function takeSpectated(sp: SpectateState): void {
+  // Still being read: taking it in here reads their chain a second time beside the first (queueChainCheck).
+  if (sp.stretch) return
   const head = sp.actions[sp.actions.length - 1]
   const ev = head ? sp.events.find((e) => e.id === head.id) : undefined
   if (ev) usePresence.getState().ingest(ev, undefined, { quiet: true })

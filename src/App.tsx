@@ -835,7 +835,7 @@ export default function App(): JSX.Element {
         <StarredPlaceCard />
         {/* A sprite's card, from its chip after a tap on it in the scene (hud/SpriteModal.tsx). */}
         <SpriteModal />
-        {/* MINING's SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
+        {/* SAVED CHUNKS: the chunks you starred, each one's card and where it is (terrain/SavedChunks.tsx). */}
         <SavedChunks />
         <PersonModal />
         {/* Last, so a profile opened from any card above sits over it. */}

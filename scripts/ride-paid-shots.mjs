@@ -195,6 +195,20 @@ try {
         for (let i = 0; i < 20 && await dialog.count() > 0; i++) await page.waitForTimeout(200)
         await page.waitForTimeout(2500)
         await rested('go-6-put-aside', before, riding)
+        // RESUME, in GO: the ride goes on. Nothing answers for HOSAKA here, so it comes back to RIDE PAID by itself, with why.
+        const seen = page.evaluate(async () => {
+          const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace
+          const out = []
+          const off = cs.subscribe((s, was) => { if (s.cloud.status !== was.cloud.status) out.push(s.cloud.status) })
+          await new Promise((r) => setTimeout(r, 12000))
+          off()
+          return out
+        })
+        await press(resume)
+        const went = await seen
+        console.log(`     [${name}] RESUME in GO: ${went.join(' > ')} ${JSON.stringify(await now())}`)
+        say(went.includes('computing') && !went.includes('idle') && (await now()).kept, `[${name}] RESUME in GO sets the ride going, and nothing here lets go of it`)
+        await shot('go-7-no-answer')
       }
       await twice()
       await page.waitForTimeout(3000)

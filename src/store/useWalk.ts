@@ -3442,7 +3442,8 @@ useCyberspace.subscribe((s, prev) => {
     dropRide()
     useWalk.setState({ queue: [], open: null, running: null, handed: 0, behind: 0 })
     dropWalkLanes()
-    if (moveBusy() || useCyberspace.getState().plan) useCyberspace.getState().cancelPlan()
+    // Never a ride's work, as in exit: RESUME in GO sets the ride going with the walk still on.
+    if ((moveBusy() || useCyberspace.getState().plan) && !rideUnderWay(useCyberspace.getState())) useCyberspace.getState().cancelPlan()
     if (owed) drainOwed(owed)
     return
   }

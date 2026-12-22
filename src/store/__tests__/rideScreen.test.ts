@@ -78,6 +78,7 @@ import { useTwoPress, TwoPressButton } from '../../hud/twoPress'
 import { hopRefusal, startHopHold, useHopHold } from '../hopHold'
 import { mountHook, settle } from '../../test/hookRoot'
 import { useBuilder } from '../useBuilder'
+import { useWalk } from '../useWalk'
 import * as rideLines from '../../lib/hyperspace/ride'
 import '../placeSession'
 import '../hotbarPlace'
@@ -283,6 +284,22 @@ describe('the ride screen holds the old HOP, then MAIN opens', () => {
     expect({ kept: rideKept(), job: S().cloud.job }).toEqual({ kept: false, job: null })
     expect(currentPadMode()).toBe('terrain')
   })
+
+  for (const status of ['checking', 'computing'] as const) {
+    it(`a kept ride picked up again (${status}) with GO's walk on: GO makes way for it, and the ride goes on`, async () => {
+      vi.useFakeTimers()
+      await inMain()
+      onTheLine()
+      useWalk.getState().enter()
+      expect(S().walking).toBe(true)
+      useCyberspace.setState({ cloud: { ...S().cloud, status, job: rideJob('computing') } })
+      await vi.advanceTimersByTimeAsync(RETRY_MS + 10)
+      expect({ walking: S().walking, status: S().cloud.status, name: rideLineOf(S(), useRideRun.getState(), rideKept()).name }).toEqual({ walking: false, status, name: 'HOSAKA' })
+      // The view leaving you with the walk still on is the walk's end, not the ride's.
+      useCyberspace.setState({ walking: true, focus: { label: 'X', view: true } as never })
+      expect(S().cloud.status).toBe(status)
+    })
+  }
 
   it('a paid ride whose signature was declined: off the line, MAIN, and RIDE PAID with the reason', async () => {
     vi.useFakeTimers()

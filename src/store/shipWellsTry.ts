@@ -1,6 +1,7 @@
 /**
  * shipWellsTry.ts - sitting down in a ship on a page opened with `?shipwells=1`: a small and a large gravity well stand
- * ahead of it (lib/ships/wellsTry.ts), and GRAVITY is on for getting out, the first time. Anywhere else, nothing.
+ * ahead of it (lib/ships/wellsTry.ts), and GRAVITY is switched on for getting out, once on a device: switched off again,
+ * it stays off. Anywhere else, nothing.
  */
 
 import { chunkKey, chunkOf } from '../lib/terrain/coords'
@@ -12,7 +13,8 @@ import { headNow, terrainSession } from './useTerrain'
 import { useCyberspace } from './useCyberspace'
 import { useWalk, walkDown } from './useWalk'
 
-let sat = false
+/** Kept once GRAVITY was switched on here. */
+const GRAVITY_DONE = 'onosendai:ship-wells-gravity'
 
 export function seatTryWells(): void {
   if (!shipWellsAsked() || !walkFacing.valid) return
@@ -25,6 +27,9 @@ export function seatTryWells(): void {
   // Ground nobody surveyed is open air (store/useTerrain.ts blastReady).
   const own = terrainSession?.surveyedKeys, shared = sharedKeys()
   setTryWells(wellsAhead(head, plane, [f.x, f.y, f.z], up, (p) => { const k = chunkKey(chunkOf(p.x, p.y, p.z, plane)); return !own?.has(k) && !shared.has(k) }))
-  if (!sat) useWalk.getState().setGravity(true)
-  sat = true
+  try {
+    if (localStorage.getItem(GRAVITY_DONE) === '1') return
+    localStorage.setItem(GRAVITY_DONE, '1')
+  } catch { return /* no storage: as you left it */ }
+  useWalk.getState().setGravity(true)
 }

@@ -28,5 +28,5 @@ export const shipWellsOn = (): boolean => on && previewHost()
 /** Whether this page's own address asked for it: two wells to try stand ahead of the ship you sit in (wellsTry.ts). */
 export const shipWellsAsked = (): boolean => here && shipWellsOn()
 
-/** For tests: the switch as given. */
-export function setShipWellsSwitchForTest(v: boolean): void { on = v }
+/** For tests: the switch as given, and whether the page's own address asked. */
+export function setShipWellsSwitchForTest(v: boolean, asked = false): void { on = v; here = asked }

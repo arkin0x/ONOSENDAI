@@ -49,6 +49,7 @@ import {
   muteWells, pickUpWell, setWellStrength, startGravityWells, toggleWells, useGravityWells, wellsActive, wellsMuted, type OwnerWells,
 } from '../store/useGravityWells'
 import { wellKey, type Strength, type Well } from '../lib/gravityWell/wellRules'
+import { TRY_OWNER } from '../lib/ships/wellsTry'
 import { useWellPull } from '../store/wellPull'
 
 /** Keep the room you stand in read while the app is open. */
@@ -243,6 +244,35 @@ function OwnWell({ w, lookupId }: { w: Well; lookupId: string }): JSX.Element {
   )
 }
 
+/** A well that is not yours to change: its cores and strength. */
+function ShownWell({ w }: { w: Well }): JSX.Element {
+  return (
+    <span className="welllist__well">
+      <PullMark w={w} />
+      <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
+      <span className="welllist__strength-shown">{strengthWord(w.strength)}</span>
+    </span>
+  )
+}
+
+/**
+ * The two wells to try (lib/ships/wellsTry.ts), on a page opened with `?shipwells=1` alone. Nobody placed them: no
+ * profile to open or ask for, and no MUTE or BLOCK, which would sign your own mute list. The switch sets them aside.
+ */
+function TryWellRow({ o }: { o: OwnerWells }): JSX.Element {
+  const off = useGravityWells((s) => s.off.has(o.owner))
+  return (
+    <li className={`presence__row auroralist__row welllist__row${off ? ' is-off' : ''}`}>
+      <CircleLetterG size={20} strokeWidth={2} aria-hidden />
+      <span className="presence__name auroralist__name">TEST WELLS</span>
+      <span className="auroralist__acts">
+        <Switch className="auroralist__switch" checked={!off} onCheckedChange={() => toggleWells(o.owner)} aria-label={off ? 'Feel the test wells' : 'Set the test wells aside for now'} />
+      </span>
+      <span className="welllist__wells">{o.wells.map((w) => <ShownWell key={w.id} w={w} />)}</span>
+    </li>
+  )
+}
+
 /** One owner's wells in the open list. */
 function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: string }): JSX.Element {
   const profile = useProfile(o.owner)
@@ -271,13 +301,7 @@ function WellRow({ o, me, lookupId }: { o: OwnerWells; me: string; lookupId: str
         </span>
       )}
       <span className="welllist__wells">
-        {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : (
-          <span key={w.id} className="welllist__well">
-            <PullMark w={w} />
-            <span className="welllist__size">{w.cores === 1 ? '1 CORE' : `${w.cores} CORES`}</span>
-            <span className="welllist__strength-shown">{strengthWord(w.strength)}</span>
-          </span>
-        )))}
+        {o.wells.map((w) => (mine ? <OwnWell key={w.id} w={w} lookupId={lookupId} /> : <ShownWell key={w.id} w={w} />))}
       </span>
       {asking && !mine && (
         <span className="auroralist__ask">
@@ -446,7 +470,7 @@ export function AuroraChip(): JSX.Element | null {
             <ul className="presence__list auroralist__list">
               {listed.map((a) => <AuroraRow key={a.owner} a={a} me={me} lookupId={lookupId} onColor={() => setPicking(true)} />)}
               {mutedHere.filter((o) => !standing.some((a) => a.owner === o)).map((o) => <MutedRow key={o} owner={o} lookupId={lookupId} />)}
-              {wellsListed.map((o) => <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
+              {wellsListed.map((o) => o.owner === TRY_OWNER ? <TryWellRow key="well:try" o={o} /> : <WellRow key={`well:${o.owner}`} o={o} me={me} lookupId={wellRoom} />)}
               {wellsMutedHere.map((o) => <MutedWellRow key={`well-muted:${o}`} owner={o} lookupId={wellRoom} />)}
             </ul>
           )}

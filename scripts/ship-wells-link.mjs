@@ -34,13 +34,15 @@ try {
     const sk = generateSecretKey(), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
     await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:tutorial', 'off'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* no storage */ } }, [pk, ns])
     await page.goto(`${BASE}?ship=1&shipwells=1`)
-    await page.waitForTimeout(15000)
     const shot = (n) => page.screenshot({ path: `${OUT}/${size}-${n}.png`, timeout: 120000 })
     const quiet = () => page.evaluate(() => { for (const b of document.querySelectorAll('button')) if (/^\s*(LATER|GOT IT|OK|SKIP|NOT NOW)\s*$/i.test(b.textContent ?? '')) b.click() })
-    await shot('0-open')
-    await quiet(); await page.keyboard.press('Escape'); await page.waitForTimeout(1000)
     const slot = page.locator('.terrain-slot--ship[aria-label*="Sailfin" i]').first()
-    for (let i = 0; i < 4 && !(await slot.isVisible().catch(() => false)); i++) { await page.keyboard.press('t'); await page.waitForTimeout(5000); await quiet() }
+    // TERRAIN is where the app opens; from anywhere else T goes there (in TERRAIN it opens SAVED, so never twice).
+    await page.waitForFunction(() => document.querySelector('.terrain-hotbar, .buildbar'), null, { timeout: 180_000 })
+    await page.waitForTimeout(8000)
+    await shot('0-open'); await quiet()
+    if (!(await slot.isVisible().catch(() => false))) { await page.keyboard.press('t'); await slot.waitFor({ state: 'visible' }) }
+    if (await page.locator('[aria-modal="true"]').count()) { await page.keyboard.press('Escape'); await page.waitForTimeout(1000) }
     await shot('1-terrain')
     const wells = () => page.evaluate(() => ({ chip: document.querySelector('.statchip--aurora')?.getAttribute('aria-label') ?? '', pulled: document.querySelectorAll('.pullmark').length > 0 }))
     check('no well before you sit down', (await wells()).chip === '', JSON.stringify(await wells()))
@@ -49,6 +51,13 @@ try {
     await shot('2-seated')
     check('two wells once you sit in the Sailfin', /2 gravity wells/.test((await wells()).chip), JSON.stringify(await wells()))
     check('and neither pulls you there', !(await wells()).pulled)
+    // The room chip opened, as anyone does to see what pulls: nothing there that signs or opens a profile.
+    const chip = page.locator('.statchip--aurora')
+    await (phone ? chip.tap() : chip.click()); await page.waitForTimeout(1500)
+    await shot('2b-chip-open')
+    const row = await page.evaluate(() => { const r = [...document.querySelectorAll('.welllist__row')]; return { n: r.length, text: r.map((e) => e.textContent).join(' '), labels: r.flatMap((e) => [...e.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent)) } })
+    check('listed as test wells, with their switch and nothing else to press', row.n === 1 && /TEST WELLS/.test(row.text) && row.labels.length === 1 && /aside/.test(row.labels[0]), JSON.stringify(row))
+    await (phone ? chip.tap() : chip.click()); await page.waitForTimeout(500)
     for (let i = 0; i < 3; i++) { await page.keyboard.press('w'); await page.waitForTimeout(120) }
     let pulls = 0, spells = 0, was = false
     for (let i = 0; i < 120 && !(spells >= 2 && !was); i++) {

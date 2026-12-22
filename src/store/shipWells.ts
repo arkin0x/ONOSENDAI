@@ -33,7 +33,7 @@ import { walkDown } from './useWalk'
 import { wellField, wellHold, wellWalker } from './wellHold'
 import { noPull, tellPull } from './wellPull'
 
-export function setShipWellsForTest(v: boolean): void { setShipWellsSwitchForTest(v); endShipWells() }
+export function setShipWellsForTest(v: boolean, asked = false): void { setShipWellsSwitchForTest(v, asked); endShipWells() }
 
 /** The most wells asked at once: all a room can hold. */
 const seen = new WellsSeen(64)

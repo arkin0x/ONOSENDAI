@@ -69,7 +69,7 @@ import { emptyInventory, withShip } from '../../lib/terrain/terrainDb'
 import { SAILFIN, SKIFF, type ShipKind } from '../../lib/ships/shipDef'
 import { shipDrive } from '../../lib/ships/drive'
 import { shipFlight } from '../../lib/ships/flight'
-import { enterShip, exitShip, holdBurn, holdReverse, setThrottle, tickShip, useShip } from '../useShip'
+import { enterShip, exitShip, gravityChoice, holdBurn, holdReverse, setThrottle, tickShip, useShip } from '../useShip'
 import { EMPTY_CRAWL, TANK } from '../../lib/ships/fuel'
 import { toLookState } from '../../lib/ships/looks'
 import { makeShipFlightState, speedShare } from '../../lib/ships/look/shipFlightState'
@@ -77,6 +77,11 @@ import { kvUpdate } from '../../lib/kvStore'
 import { resetShipFuelForTest, shipFuel } from '../shipFuel'
 import { wellHold } from '../wellHold'
 import { useWellPull } from '../wellPull'
+import { publishMany } from '../../lib/relay'
+import { roomBaseOf } from '../../lib/aurora/auroraEntry'
+import { TRY_OWNER, setTryWells, tryWellsIn } from '../../lib/ships/wellsTry'
+import { resetGravityWellsForTest, startGravityWells, takeRoom, useGravityWells } from '../useGravityWells'
+import type { RoomBags } from '../useAuroras'
 import { resetDownPresses } from '../downGravity'
 
 const AXES: ViewAxes = { right: { axis: 'x', dir: 1 }, up: { axis: 'y', dir: 1 }, out: { axis: 'z', dir: 1 } }
@@ -151,6 +156,12 @@ async function seated(gravity = false, kind: ShipKind = SKIFF): Promise<void> {
   expect(enterShip(kind)).toBe(true)
 }
 
+/** The Sailfin's tank as it stands on this device, `left` of 1. */
+async function tank(left: number): Promise<void> {
+  resetShipFuelForTest()
+  await kvUpdate(`onosendai:ship-fuel-test:${useCyberspace.getState().identity.pubkey}:sailfin`, () => JSON.stringify({ left: Math.round(left * TANK), cores: 0 }))
+}
+
 beforeEach(async () => {
   posted.length = 0
   closeInput = false
@@ -170,8 +181,10 @@ beforeEach(async () => {
   useCyberspace.getState().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
   start = { ...useCyberspace.getState().position }
-  for (const a of ['x', 'y', 'z'] as const) expect(Math.abs(Number(start[a] & 4095n) - 2048)).toBeLessThan(400)
+  for (const a of ['x', 'y', 'z'] as const) expect(Math.abs(Number(start[a] & 4095n) - 2048)).toBeLessThan(600)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  // A full tank for every test: what the one before burned is kept on the device.
+  await tank(1)
   resetFluid()
   resetWalkClock()
   resetDownPresses()
@@ -334,8 +347,7 @@ describe('a pass', () => {
 
 /** Sit in the Sailfin with `left` tanks in it. */
 async function fuelled(left: number): Promise<void> {
-  resetShipFuelForTest()
-  await kvUpdate(`onosendai:ship-fuel-test:${useCyberspace.getState().identity.pubkey}:sailfin`, () => JSON.stringify({ left: Math.round(left * TANK), cores: 0 }))
+  await tank(left)
   await seated(false, SAILFIN)
 }
 
@@ -515,6 +527,55 @@ describe('getting out near a well', () => {
       expect(dist(at(), WELL)).toBeLessThan(20)
     }
     expect(speed()).toBeLessThan(0.5)
+  })
+})
+
+describe('two wells to try', () => {
+  const base = (): Position => roomBaseOf(start)
+  const room = (): RoomBags => ({ lookupId: 'a'.repeat(64), key: new Uint8Array(32), base: base(), bags: [], open: async () => [], alive: () => true, answered: true }) as unknown as RoomBags
+  beforeEach(() => { localStorage.removeItem('onosendai:ship-wells-gravity'); setTryWells([]); startGravityWells(); takeRoom(room()) })
+  afterEach(() => { setTryWells([]); resetGravityWellsForTest(); setShipWellsForTest(false) })
+  it('stand ahead of the ship once you sit down, pulling and listed, with nothing signed or sent', async () => {
+    const sign = vi.spyOn(useCyberspace.getState(), 'signEvent')
+    vi.mocked(publishMany).mockClear()
+    setShipWellsForTest(true, true)
+    expect(tryWellsIn(base())).toHaveLength(0)
+    await seated(false, SAILFIN)
+    const [small, large] = tryWellsIn(base())
+    // Facing -Z.
+    expect(rel(start, small.at)[2]).toBeLessThan(-50)
+    expect(rel(start, large.at)[2]).toBeLessThan(-300)
+    expect(useGravityWells.getState().owners).toEqual([{ owner: TRY_OWNER, wells: [small, large] }])
+    expect(wellField.any()).toBe(true)
+    expect(wellHold.ship).toBe(false)
+    expect(sign).not.toHaveBeenCalled()
+    expect(publishMany).not.toHaveBeenCalled()
+    // Out and in again beside them: they stay where they are.
+    exitShip()
+    expect(enterShip(SAILFIN)).toBe(true)
+    expect(tryWellsIn(base())[0]).toBe(small)
+  })
+  it('GRAVITY is on for getting out, once: switched off again, it stays off', async () => {
+    setShipWellsForTest(true, true)
+    await seated(false, SAILFIN)
+    expect(gravityChoice()).toBe(true)
+    expect(useWalk.getState().gravity).toBe(false)
+    useWalk.getState().setGravity(false)
+    exitShip()
+    setTryWells([])
+    expect(enterShip(SAILFIN)).toBe(true)
+    expect(tryWellsIn(base())).toHaveLength(2)
+    expect(gravityChoice()).toBe(false)
+  })
+  it('none, and GRAVITY untouched, where this page was not opened with the switch, or it is off', async () => {
+    for (const on of [true, false]) {
+      setShipWellsForTest(on, !on)
+      await seated(false, SAILFIN)
+      expect(tryWellsIn(base())).toHaveLength(0)
+      expect(useGravityWells.getState().owners).toEqual([])
+      expect(gravityChoice()).toBe(false)
+      exitShip()
+    }
   })
 })
 

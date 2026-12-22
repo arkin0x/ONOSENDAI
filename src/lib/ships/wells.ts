@@ -16,7 +16,8 @@
  * (BURN_HOLD), so any circle opens into a spiral out. At a throttle step a large well may keep one, until it is steered.
  *
  * With the throttle at zero, edging on the side thrusters, or backing up, a well does nothing: a parked ship never
- * drifts. An empty tank (lib/ships/fuel.ts) has the same rule, gentler: it crawls, a fall lends it speed for nothing,
+ * drifts. (Only `land` still holds: sat down in on a core itself, or with a core placed over it, it is set HULL above
+ * the surface, once.) An empty tank (lib/ships/fuel.ts) has the same rule, gentler: it crawls, a fall lends it speed for nothing,
  * and so a small well carries it round and out. A large one may keep it circling with hands off, as it may any slow
  * ship; the turn is so weak at a crawl that even a slow hand always steers it out.
  *

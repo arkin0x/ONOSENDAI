@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { inRoom, roomBaseOf } from '../../aurora/auroraEntry'
 import { radiusOf } from '../../gravityWell/wellRules'
 import type { Position } from '../../space'
-import { TRY_OWNER, onTryWells, setTryWells, tryWellsIn, tryWellsNear, wellsAhead } from '../wellsTry'
+import { SAILFIN, SKIFF } from '../shipDef'
+import { TRY_OWNER, TRY_WELLS, onTryWells, setTryWells, tryWellsIn, tryWellsNear, wellsAhead } from '../wellsTry'
+import { flight, fly, well } from './wellFlight'
 
 const BASE = 1n << 60n
 const mid: Position = { x: BASE + 2048n, y: BASE + 2048n, z: BASE + 2048n }
@@ -16,30 +18,43 @@ describe('two wells to try', () => {
     const [small, large] = wellsAhead(mid, 0, [0, 0, 1], UP, () => true)
     expect([small.cores, large.cores]).toEqual([1, 8])
     // Right of a nose along +Z with +Y up is -X.
-    expect(off(small)).toEqual([-5, 0, 60])
-    expect(off(large)).toEqual([-16, 0, 350])
+    expect(off(small)).toEqual([-14, 0, 60])
+    expect(off(large)).toEqual([-140, 0, 320])
     for (const w of [small, large]) expect(far(off(w))).toBeGreaterThan(radiusOf(w.cores) + 20)
     expect(TRY_OWNER).toMatch(/^[0-9a-f]{64}$/)
+  })
+  it('straight ahead, hands off, at the top step or the afterburner: thrown by both, out of both, touching neither', () => {
+    // Nose along +X here, right of it -Y.
+    const [small, large] = TRY_WELLS.map((w) => well(w.cores, 1, w.ahead, -w.right))
+    for (const [kind, v] of [[SAILFIN, 22], [SAILFIN, 36], [SKIFF, 24], [SKIFF, 32]] as const) {
+      const path = fly(flight(kind, 0, 0, 0, v), [small, large], { asked: v }, 60)
+      for (const w of [small, large]) {
+        const off = path.map((q) => Math.hypot(q.x - w.x, q.y - w.y, q.z - w.z)), near = Math.min(...off)
+        expect(near).toBeGreaterThan(w.core + 1.9)
+        expect(near).toBeLessThan(w.reach / 2)
+        expect(Math.max(...path.filter((_, i) => off[i] < w.reach / 2).map((q) => q.v))).toBeGreaterThan(v + 5)
+        expect(off.at(-1)).toBeGreaterThan(w.reach)
+      }
+    }
   })
   it('level whatever the nose does, straight up included', () => {
     for (const nose of [[0, 0.8, 0.6], [0, -1, 0], [0, 1, 0]] as const) {
       const w = wellsAhead(mid, 0, nose, UP, () => true)
       expect(off(w[0])[1]).toBe(0)
-      expect(far(off(w[1]))).toBeCloseTo(Math.hypot(350, 16), -1)
+      expect(far(off(w[1]))).toBeCloseTo(Math.hypot(320, 140), -1)
     }
   })
   it('another way when the ground ahead is not open, straight ahead when none is', () => {
     const w = wellsAhead(mid, 0, [0, 0, 1], UP, (p) => p.z - mid.z < 40n)
     expect(off(w[1])[2]).toBeLessThan(40)
-    expect(off(wellsAhead(mid, 0, [0, 0, 1], UP, () => false)[1])).toEqual([-16, 0, 350])
+    expect(off(wellsAhead(mid, 0, [0, 0, 1], UP, () => false)[1])).toEqual([-140, 0, 320])
   })
-  it('always in your room with the large one\'s whole reach, from any place in it', () => {
+  it('two, always in your room, from any place in it, its corners too', () => {
     let n = 7
     const roll = (m: number): number => (n = (n * 1103515245 + 12345) % 2147483648) % m
     for (let i = 0; i < 400; i++) {
-      const at = i < 8 ? { x: BASE + (i & 1 ? 4095n : 0n), y: BASE + (i & 2 ? 4095n : 0n), z: BASE + (i & 4 ? 4095n : 0n) } : { x: BASE + BigInt(roll(4096)), y: BASE + BigInt(256 + roll(3584)), z: BASE + BigInt(roll(4096)) }
+      const at = i < 8 ? { x: BASE + (i & 1 ? 4095n : 0n), y: BASE + (i & 2 ? 4095n : 0n), z: BASE + (i & 4 ? 4095n : 0n) } : { x: BASE + BigInt(roll(4096)), y: BASE + BigInt(roll(4096)), z: BASE + BigInt(roll(4096)) }
       const a = roll(360), w = wellsAhead(at, 1, [Math.cos(a), 0, Math.sin(a)], UP, () => true)
-      if (i < 8) { for (const x of w) expect(inRoom(x.at, roomBaseOf(at))).toBe(true); continue }
       expect(w).toHaveLength(2)
       for (const x of w) expect(inRoom(x.at, roomBaseOf(at)) && x.plane === 1).toBe(true)
     }

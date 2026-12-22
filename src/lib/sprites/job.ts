@@ -11,13 +11,25 @@
  * A target is keyed by the block's hash as well as its height, so a header
  * replaced for a height (a reorganization deeper than the clock, out of
  * scope in §12) never serves a stale one.
+ *
+ * TRAVELLERS are a request of their own (handleTravellers): their cells move
+ * with their currents, so tying them to the regions' request would send that
+ * one again and again. It names a place, a reach and where each current's
+ * offset goes over the next few seconds, and the answer is every traveller
+ * whose home is in the cells that sweep crosses (§7.2). The cells rolled are
+ * kept too: a roll never changes, so a view standing still or walking on pays
+ * only for the cells that come in.
  */
 
 import type { Plane } from 'cyberspace-core'
 import { kAt } from '../terrain/generate'
-import { regionCount, type RegionBox } from './near'
-import { residentOf, type KReader, type Sprite } from './resident'
+import type { Position } from '../space'
+import { CURRENTS, HOME_BITS } from './constants'
+import { classOfCurrent, laneOfCurrent } from './currents'
+import { homeCells, regionCount, type CellBox, type RegionBox } from './near'
+import { residentOf, type KReader, type Resident } from './resident'
 import { targetAt, type Units } from './motion'
+import { travellerOf, type Traveller } from './traveller'
 
 export interface SpritesRequest {
   type: 'sprites'
@@ -32,11 +44,37 @@ export interface SpritesRequest {
 export interface SpritesResponse {
   type: 'sprites'
   id: number
-  residents: Sprite[]
+  residents: Resident[]
   /** T(h) for resident i at heights[j]: axis a at (i * heights.length + j) * 3 + a, sprite units from its base. */
   targets: Float64Array
   heights: number[]
   regions: number
+  elapsedMs: number
+}
+
+export interface TravellersRequest {
+  type: 'travellers'
+  id: number
+  plane: Plane
+  /** Look round this gibson, this many gibsons off on every axis. */
+  at: Position
+  reach: number
+  /**
+   * The way each current goes in the time asked about: `points` offsets a current, in order, three numbers each (sprite
+   * units), current after current in the order of currentIndex. Between two of them it goes in a straight line, since a
+   * glide has one fraction for all three axes (§5.9). One point: a current at rest.
+   */
+  points: number
+  offsets: Float64Array
+}
+
+export interface TravellersResponse {
+  type: 'travellers'
+  id: number
+  travellers: Traveller[]
+  /** Cells looked at, and how many of them were rolled now (the rest were kept). */
+  cells: number
+  rolled: number
   elapsedMs: number
 }
 
@@ -46,6 +84,8 @@ export interface SpritesResponse {
 const MAX_REGIONS = 120_000
 const MAX_TARGETS = 100_000
 const MAX_K = 120_000
+// A look round a place is some 6,000 home cells with its margins, and a ship brings in a few hundred a second.
+const MAX_CELLS = 60_000
 
 /**
  * A bounded map that lets go of the oldest, never of everything at once. Two halves: what was set or read lately,
@@ -79,7 +119,10 @@ export class Aged<V> {
 
 /** What the worker keeps between requests. */
 export class SpritesCache {
-  private regions = new Aged<Sprite | null>(MAX_REGIONS)
+  private regions = new Aged<Resident | null>(MAX_REGIONS)
+  private cells = new Aged<Traveller | null>(MAX_CELLS)
+  /** Home cells rolled since the start: for a request to tell how many it rolled. */
+  rolled = 0
   private targets = new Aged<Units>(MAX_TARGETS)
   private kCache = new Aged<number>(MAX_K)
 
@@ -93,12 +136,12 @@ export class SpritesCache {
     return v
   }
 
-  resident(n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Sprite | null {
+  resident(n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Resident | null {
     return this.residentAt(`${n}:${plane}:${bx.toString(36)},${by.toString(36)},${bz.toString(36)}`, n, bx, by, bz, plane)
   }
 
   /** `resident` with its key made by the caller, who is going through a whole box and can make it from parts (handleSprites). */
-  residentAt(key: string, n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Sprite | null {
+  residentAt(key: string, n: number, bx: bigint, by: bigint, bz: bigint, plane: Plane): Resident | null {
     const hit = this.regions.get(key)
     if (hit !== undefined) return hit
     const s = residentOf(n, bx, by, bz, plane, this.k)
@@ -106,7 +149,18 @@ export class SpritesCache {
     return s
   }
 
-  target(s: Sprite, h: number, hash: string): Units {
+  /** The traveller of current `i` whose home is the cell numbered (x, y, z), its key made by the caller as residentAt's is. */
+  travellerAt(key: string, i: number, x: bigint, y: bigint, z: bigint, plane: Plane): Traveller | null {
+    const hit = this.cells.get(key)
+    if (hit !== undefined) return hit
+    const side = BigInt(HOME_BITS)
+    const t = travellerOf(classOfCurrent(i), laneOfCurrent(i), x << side, y << side, z << side, plane, this.k)
+    this.cells.set(key, t)
+    this.rolled++
+    return t
+  }
+
+  target(s: Resident, h: number, hash: string): Units {
     const key = `${s.id}@${h}:${hash}`
     const hit = this.targets.get(key)
     if (hit !== undefined) return hit
@@ -118,7 +172,7 @@ export class SpritesCache {
 
 export function handleSprites(req: SpritesRequest, cache: SpritesCache): { answer: SpritesResponse; transfer: Transferable[] } {
   const started = performance.now()
-  const residents: Sprite[] = []
+  const residents: Resident[] = []
   let regions = 0
   for (const b of req.boxes) {
     regions += regionCount(b)
@@ -153,4 +207,61 @@ export function handleSprites(req: SpritesRequest, cache: SpritesCache): { answe
     answer: { type: 'sprites', id: req.id, residents, targets, heights: req.heights, regions, elapsedMs: performance.now() - started },
     transfer: [targets.buffer],
   }
+}
+
+/** A current's sweep is looked along in steps of half a home cell at the most, sprite units: a box round a longer one is mostly corners it never crosses. */
+const SWEEP_STEP = 2 ** (HOME_BITS + 16 - 1)
+
+/** Whether a cell of `b` is also in the box `was`, by how far apart their low corners are. */
+const inside = (v: number, n: number): boolean => v >= 0 && v < n
+
+/**
+ * Every traveller whose home is in the cells the 48 currents' ways cross (§7.2): all that come within `reach` gibsons of
+ * `at` at any moment between the points, and a few that only pass near. Each once.
+ */
+export function handleTravellers(req: TravellersRequest, cache: SpritesCache): { answer: TravellersResponse } {
+  const started = performance.now()
+  const rolledBefore = cache.rolled
+  const found = new Map<string, Traveller>()
+  let cells = 0
+  const way = (i: number, p: number, a: number): number => req.offsets[(i * req.points + p) * 3 + a]
+  const from: Units = [0, 0, 0], to: Units = [0, 0, 0]
+  for (let i = 0; i < CURRENTS; i++) {
+    const head = `${i}:${req.plane}:`
+    let was: CellBox | null = null
+    for (let p = 0; p < Math.max(1, req.points - 1); p++) {
+      const q = Math.min(p + 1, req.points - 1)
+      let longest = 0
+      for (let a = 0; a < 3; a++) longest = Math.max(longest, Math.abs(way(i, q, a) - way(i, p, a)))
+      const steps = Math.max(1, Math.ceil(longest / SWEEP_STEP))
+      for (let s = 0; s < steps; s++) {
+        // The step's two ends, rounded outward by a unit: the way is a straight line, and its steps need not be whole.
+        for (let a = 0; a < 3; a++) {
+          const A = way(i, p, a), B = way(i, q, a)
+          const u = A + ((B - A) * s) / steps, v = A + ((B - A) * (s + 1)) / steps
+          from[a] = Math.floor(Math.min(u, v)); to[a] = Math.ceil(Math.max(u, v))
+        }
+        const b = homeCells(req.at, req.reach, from, to)
+        // Cells of the step before are done.
+        const dx = was ? Number(b.x0 - was.x0) : 0, dy = was ? Number(b.y0 - was.y0) : 0, dz = was ? Number(b.z0 - was.z0) : 0
+        for (let x = 0; x < b.nx; x++) {
+          const X = b.x0 + BigInt(x), kx = `${head}${X.toString(36)},`
+          const inX = was !== null && inside(x + dx, was.nx)
+          for (let y = 0; y < b.ny; y++) {
+            const Y = b.y0 + BigInt(y), ky = `${kx}${Y.toString(36)},`
+            const inY = inX && inside(y + dy, was!.ny)
+            for (let z = 0; z < b.nz; z++) {
+              if (inY && inside(z + dz, was!.nz)) continue
+              cells++
+              const Z = b.z0 + BigInt(z)
+              const t = cache.travellerAt(ky + Z.toString(36), i, X, Y, Z, req.plane)
+              if (t) found.set(t.id, t)
+            }
+          }
+        }
+        was = b
+      }
+    }
+  }
+  return { answer: { type: 'travellers', id: req.id, travellers: [...found.values()], cells, rolled: cache.rolled - rolledBefore, elapsedMs: performance.now() - started } }
 }

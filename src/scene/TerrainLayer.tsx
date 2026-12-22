@@ -103,6 +103,7 @@ import { heldLightSource } from '../lib/terrain/heldLight'
 import { tvIsOn } from '../store/tvOn'
 import { lockSwallowedPress } from '../hooks/useMouseLock'
 import { ChunkOutlines } from './ChunkOutlines'
+import { shipDrive } from '../lib/ships/drive'
 
 /** Chunks meshing at once. */
 const MESH_IN_FLIGHT = 2
@@ -871,8 +872,12 @@ export function Marks({ axes }: { axes: ViewAxes }): JSX.Element {
     const lookingBackNow = st.active && !cs.walking && lookingBack(cs)
     // The look-ahead cell a placement from MAIN falls back on goes too (store/mainPlace.ts mainAim): it was cast from
     // your head before you looked back, and nothing may be aimed by it until the eye is home and casts again.
-    if (lookingBackNow) { terrainInput.action = null; terrainCursor.ahead = null }
-    const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow
+    // In a ship (lib/ships/drive.ts; owner, 2026-12-21: SMASH, PLACE and SURVEY "arent useful while flying anyway"): the
+    // same. No block outline, no ghost, no reach marks, and a press that reached here (a tap on the scene, a key) is
+    // dropped, so nothing is mined or placed from the cockpit by accident.
+    const flying = shipDrive.seated
+    if (lookingBackNow || flying) { terrainInput.action = null; terrainCursor.ahead = null }
+    const on = !!s && st.active && s.plane === cs.plane && !lookingBackNow && !flying
     f.visible = on
     // The eye and the look go too: nothing (crossToy, SMASH over a toy) is aimed by the last frame's ray.
     if (!s || !on) { terrainCursor.hit = null; terrainCursor.air = null; terrainCursor.eye = null; terrainCursor.look = null; useAirPlace.getState().setGhost('off'); return }

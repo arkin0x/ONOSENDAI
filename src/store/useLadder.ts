@@ -24,7 +24,8 @@
  *
  * REWARDS. A rung's reward blueprint is granted once the rung is earned and BLUEPRINTS is loaded for the identity
  * (lib/blueprint/gameBlueprint.ts grantGiftReward), and marked so it is never asked again; a card already held (its own
- * rule came first) counts as given.
+ * rule came first) counts as given. The mark is written only once the card is on the device. Marks from before that,
+ * with no card: the card is given back quietly, once (giveBackLost).
  */
 
 import { create } from 'zustand'
@@ -35,7 +36,7 @@ import { totalsOf as miningTotals } from '../lib/miningRecord'
 import { knowsItem, totalsOf as inventoryTotals } from '../lib/inventoryRecord'
 import { realCoresOf } from '../lib/terrain/terrainDb'
 import { isMade } from '../lib/terrain/blocks'
-import { giftByCard, grantGiftReward } from '../lib/blueprint/gameBlueprint'
+import { giftByCard, giveBackGift, grantGiftReward } from '../lib/blueprint/gameBlueprint'
 import type { PrizeView } from '../lib/blueprint/format'
 import { useCyberspace } from './useCyberspace'
 import { miningRecordFor, useMiningStats } from './miningStats'
@@ -150,6 +151,8 @@ export function gatherFacts(me: string): LadderFacts {
 const checkedOnce = new Set<string>()
 /** Rewards being granted now, by `${pubkey}|${rung}`. */
 const rewarding = new Set<string>()
+/** Rewards marked as given whose card was looked for this page, by `${pubkey}|${rung}`. */
+const lookedFor = new Set<string>()
 
 /** The rung table in use (tests hand their own). */
 let rungs: readonly LadderRung[] = LADDER_RUNGS
@@ -193,6 +196,19 @@ async function payRewards(me: string): Promise<void> {
     } catch { /* tried again at the next check */ } finally {
       rewarding.delete(busy)
     }
+  }
+  await giveBackLost(me)
+}
+
+/** A reward marked as given whose card is not here: given back if it never arrived (giveBackGift), looked for once a page. */
+async function giveBackLost(me: string): Promise<void> {
+  if (useBlueprints.getState().loadedFor !== me) return
+  for (const rung of rungs) {
+    const key = `${me}|${rung.id}`
+    const gift = rung.reward ? giftByCard(rung.reward.card) : null
+    if (!gift || ladderFor(me).rewarded[rung.id] === undefined || lookedFor.has(key)) continue
+    lookedFor.add(key)
+    try { await giveBackGift(gift, me, rewardDraw ?? gift.draw) } catch { /* the next page looks again */ }
   }
 }
 
@@ -257,6 +273,7 @@ export function resetLadderForTest(table: readonly LadderRung[] = LADDER_RUNGS, 
   memory.clear()
   checkedOnce.clear()
   rewarding.clear()
+  lookedFor.clear()
   rungs = table
   rewardDraw = draw
   useLadder.setState({ owner: '', progress: NO_PROGRESS, decode: null })

@@ -62,7 +62,7 @@ import type { BlueprintCard } from '../lib/blueprint/blueprintDb'
 import { REVEAL_MS, REVEAL_START_MS, REVEAL_STEPS, REVEAL_STEP_MS, assembledView, firstStep } from '../lib/blueprint/unlockReveal'
 import { isNewBlueprint, type ItemsSeen } from '../lib/itemsSeen'
 import { dismissBlueprintBatch, dismissBlueprintUnlock, dropBlueprintUnlocks, inOneNotice, keepUnlocksOf, markUnlockPlayed, noteExamineFor, noteOpenedFor, noteUnlockOnScreen, runBlueprintCatchUp, useBlueprintUnlock, type BlueprintUnlock } from '../store/blueprintUnlock'
-import { readRecord } from '../lib/blueprint/format'
+import { recordTitle } from '../lib/blueprint/format'
 import { toolRank } from '../lib/blueprint/gameCard'
 import { useDemo } from '../store/useDemo'
 import { customModesApply, useCustomModesApply } from '../store/modeOrder'
@@ -134,7 +134,7 @@ export function unlockOnScreen(queue: readonly BlueprintUnlock[], me: string, ca
     const card = due(unlock)
     const views = card && cardViews(card)
     if (!card || !views) continue
-    const others = queue.filter((u) => u !== unlock && inOneNotice(u, unlock)).map((u) => { const c = due(u); return c && readRecord(c.record)?.title })
+    const others = queue.filter((u) => u !== unlock && inOneNotice(u, unlock)).map((u) => { const c = due(u); return c && recordTitle(c.record) })
     return { unlock, card, views, names: [views.record.title, ...others.filter((t): t is string => typeof t === 'string')] }
   }
   return null
@@ -268,7 +268,7 @@ export function useBlueprintUnlockWatch(): void {
   const loadedFor = useBlueprints((s) => s.loadedFor)
   const demo = useDemo((d) => d.active)
   useEffect(() => {
-    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(readRecord(c.record)?.title))
+    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
   }, [me, loadedFor, keyed, demo])
   const close = useCallback(() => { closeBagOpenedByChip() }, [])
   useCloseByKey(stillThat && keyed, close)

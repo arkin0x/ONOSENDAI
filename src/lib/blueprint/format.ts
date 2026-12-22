@@ -450,11 +450,13 @@ export function readRecord(ev: RecordEvent): RecordView | null {
   const cells = readSheetShape(sheet)!
   const views: Partial<Record<PrizeView, string>> = {}
   for (const [k, uri] of Object.entries(sheet.prize.views ?? {})) if (typeof uri === 'string' && uri.length <= VIEW_MAX_CHARS && DATA_URI.test(uri)) views[k as PrizeView] = uri
-  const title = ev.tags.find((t) => t[0] === 'title')?.[1]?.trim()
   // Shown trimmed, with runs of whitespace as one space (§5.3); a record with an empty one never got this far.
   const prizeName = typeof sheet.prize.name === 'string' ? sheet.prize.name.trim().replace(/\s+/g, ' ') : null
-  return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: title || 'blueprint', sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }
+  return { lookup: ev.tags.find((t) => t[0] === 'd')![1], title: recordTitle(ev), sheet, cells, sealed: ev.tags.find((t) => t[0] === 'encrypted')![2], views, prizeName }
 }
+
+/** A held record's title, as readRecord gives it, without checking the whole record again (its pictures are most of it). */
+export const recordTitle = (ev: Pick<RecordEvent, 'tags'>): string => ev.tags.find((t) => t[0] === 'title')?.[1]?.trim() || 'blueprint'
 
 /** The lookup a record answers to, or null. */
 export function recordLookup(ev: Pick<RecordEvent, 'kind' | 'tags'>): string | null {

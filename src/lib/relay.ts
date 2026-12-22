@@ -2872,6 +2872,11 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
   ;(window as unknown as { __probeLiveness: () => Promise<string> }).__probeLiveness = probeLiveness
 }
 
+/** Whether this relay is connected now, as far as the pool knows. Opens nothing. */
+export function relayConnected(url: string): boolean {
+  return pool?.listConnectionStatus().get(normalizeURL(url)) === true
+}
+
 /**
  * Whether any configured relay is currently connected, as far as the pool
  * knows. The pool files relays under normalized URLs (a trailing slash on a

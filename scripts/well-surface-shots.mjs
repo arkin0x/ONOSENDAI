@@ -175,8 +175,8 @@ try {
           const a = take({ ...shot, quads: from })
           let marks = 0
           const m = take({ ...shot, look: `${shot.look}:mask`, quads: from })
-          // On the ball alone: beside it are the page's own stars.
-          for (let i = 0; i < m.length; i += 4) if (Math.hypot((i / 4) % side - side / 2, Math.floor(i / 4 / side) - side / 2) < side / 2.4) marks = Math.max(marks, m[i] - base)
+          // On the ball alone, short of its rim: beside it are the page's own stars.
+          for (let i = 0; i < m.length; i += 4) if (Math.hypot((i / 4) % side - side / 2, Math.floor(i / 4 / side) - side / 2) < side / 2.4 - 2) marks = Math.max(marks, m[i] - base)
           const moved = (px) => apart(a, take({ ...shot, down: 90 - (Math.atan(px / focal) * 180) / Math.PI, quads: from }))
           return { mesh: apart(a, take({ ...shot, quads: to })), tenth: moved(0.1), half: moved(0.5), marks }
         }, { shot, side, from, to, focal, base })

@@ -37,6 +37,7 @@ import {
   PUFF_FRAGMENT, PUFF_VERTEX, type NebulaImmersion,
 } from './nebulaPuffs'
 import { MARK_ORDER } from './shardFaces'
+import { farBand } from '../terrain/farTerrain'
 
 /**
  * The cloud's place in the frame: before everything else drawn, opaque or
@@ -224,6 +225,9 @@ export const SKY_HUE_S = 0.8
  * composite's fade across, so the cloud over a block never pops.
  */
 export const FRONT_FADE_S = 0.3
+/** No band of fading far terrain: farther than any cloud. And where, as a share of the band's start, the front composite begins to give its cloud up. */
+const NO_BAND = 1e9
+const BEHIND_FROM = 0.7
 
 /**
  * The sky inside a nebula, linear, at the middle of the screen: its side's
@@ -353,6 +357,7 @@ export function compositeMaterial(target: WebGLRenderTarget, scale: number, lowP
       uOn: { value: 0 },
       // The share it lays itself: the rest is the front composite's, which shows in the open too.
       uKeep: { value: 1 },
+      uBehind: { value: new Vector2(NO_BAND, NO_BAND * 2) },
       uResolution: { value: new Vector2(1, 1) },
       // See COMPOSITE_FRAGMENT: the mark in a half-float buffer, the page's colour in an 8-bit one.
       uMark: { value: lowPrecision ? 0 : BLOOM_BLIND_ALPHA },
@@ -394,6 +399,7 @@ export function frontMaterial(target: WebGLRenderTarget, scale: number, radius: 
       uLevel: { value: NEBULA_LEVEL },
       uOn: { value: 0 },
       uFront: { value: NEBULA_FRONT },
+      uBehind: { value: new Vector2(NO_BAND, NO_BAND * 2) },
       uResolution: { value: new Vector2(1, 1) },
       uBallRadius: { value: radius * 1.15 },
       // Half-float buffers only, so always after the shoulder (FOG_GLSL).
@@ -602,6 +608,7 @@ export function drawNebulaBuffer(
     const over = frontMaterial(target, scale, rig.radius)
     // The scene's fog, one uniform for the puffs and both composites, so a frame sets it once.
     laid.uniforms.uFog = over.uniforms.uFog = own.uniforms.uFog
+    laid.uniforms.uBehind = over.uniforms.uBehind
     rig.gpu = { target, puffs: own, levels: [own], composite: laid, front: over, type, low, scale }
     rig.top = -1
     changed = true
@@ -625,6 +632,10 @@ export function drawNebulaBuffer(
   // Each number stored only when it changes: a store of a new fraction boxes it, and this runs every frame.
   const lays = NEBULA_FRONT * rig.front
   if (g.front.uniforms.uFront.value !== lays) g.front.uniforms.uFront.value = lays
+  // Cloud from where the far terrain begins to fade on is all laid by the first composite, so a copy coming in fades over
+  // the whole of it (terrain/farTerrain.ts farBand).
+  const behind = g.front.uniforms.uBehind.value as Vector2, band = farBand.start < NO_BAND ? farBand.start : NO_BAND
+  if (behind.y !== band) { behind.x = band * BEHIND_FROM; behind.y = band }
   const keep = 1 - lays
   if (g.composite.uniforms.uKeep.value !== keep) g.composite.uniforms.uKeep.value = keep
 

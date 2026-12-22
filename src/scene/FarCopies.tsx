@@ -5,23 +5,35 @@
  * chunks and how far are terrain/farTerrain.ts's rules; what a copy is, is
  * lib/terrain/farLod.ts.
  *
- * One mesh, one material, opaque. Its buffers are written only where the set
+ * One set of buffers, written only where the set
  * of chunks changed: a chunk that stays drawn keeps its place in them, one
  * that leaves is flattened where it lies, one that comes is added at the end,
  * and the whole is packed again only when half of it is dead or you have gone
  * FAR_REBASE_CHUNKS from where its numbers are counted from. The set changes when: you cross into another chunk, a copy comes or changes, a chunk's
  * real blocks come onto the screen or leave it, the reach is set. Each
  * rectangle is flat colour, the block's own, shaded by which way it faces.
- * No texture, no light map, no blending.
+ * No texture, no light map.
  *
  * Where the real blocks dissolve (terrain/terrainMaterial.ts groupDropped), a
  * held chunk's copy is drawn cell by cell: each cell is a drop group, and it
  * is drawn exactly when that group of real blocks is dropped, by the same
  * hash and the same distance, so one takes the other's place and nowhere is
- * there neither or both. A chunk past the field is drawn whole. Toward the
- * reach the copies darken, and past it each pixel is cut by its own distance,
- * so nothing arrives or leaves a chunk at a time. The scene's fog is not
- * applied: it is black at 300 blocks, which is where this begins to matter.
+ * there neither or both. A chunk past the field is drawn whole. The scene's
+ * fog is not applied: it is black at 300 blocks, which is where this begins to
+ * matter.
+ *
+ * NOTHING IS EVER CUT, AND NOTHING POPS (owner, 2026-12-22; the numbers are
+ * terrain/farTerrain.ts FAR_FADE_SHARE's). Toward the reach the copies darken
+ * a little and go clear, each pixel by its own distance, over whatever is
+ * behind them. So there are two kinds of chunk, told apart as you go:
+ *   solid   all of it nearer than the fade, and long since come: opaque, drawn
+ *           after the real blocks (FAR_SOLID_ORDER), nearest first, so what the
+ *           blocks hide is not shaded for nothing
+ *   fading  reaching into the fade, or coming, or leaving: blended, after the
+ *           sky (the Black Sun, the nebulas), in two draws. Its depth first,
+ *           then its colour at that depth, so a pixel is blended once and no
+ *           hill shows through the one in front. Past the fade nothing.
+ * What is drawn later (the dots, lines, marks) tests against both as before.
  *
  * The copies are only drawn. They take no tap, cast no wall, and are in no
  * TerrainWorld.
@@ -29,7 +41,7 @@
 
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
-import { BufferAttribute, BufferGeometry, DynamicDrawUsage, FrontSide, Group, Mesh, ShaderMaterial, Vector2, Vector3 } from 'three'
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DynamicDrawUsage, FrontSide, Group, Mesh, OneMinusSrcAlphaFactor, ShaderMaterial, SrcAlphaFactor, Vector2, Vector3, ZeroFactor } from 'three'
 import { headNow, offsetOf, terrainSession, type TerrainSession } from '../store/useTerrain'
 import { othersVersion, sharedKeys } from '../store/terrainShare'
 import { wantFar } from '../store/farBuild'
@@ -42,7 +54,7 @@ import { tvIsOn } from '../store/tvOn'
 import { fieldEdge } from '../terrain/fieldRing'
 import { edgeHash } from '../terrain/terrainMaterial'
 import {
-  FAR_DARK_END, FAR_EDGE_DIM, aheadRank, farDrawn, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, fullShownChanges, inFarReach, isFullShown, type KeptLod,
+  FAR_COME_MS, FAR_DARK_END, FAR_EDGE_DIM, aheadRank, farBand, farCome, farDrawn, farFadeStart, farLods, farOn, farQuadsMax, farReach, farReachBlocks, farStats, farTurn, fullShownChanges, inFarReach, isFullShown, type KeptLod,
 } from '../terrain/farTerrain'
 import { STENCIL_MARK } from './shardFaces'
 import { drawnAnchor, drawnScale, fieldMatrix, fieldVisible, lookCell } from './TerrainLayer'
@@ -57,18 +69,30 @@ export const FAR_HEADING_MIN = 4
 export const FAR_REBASE_CHUNKS = 48
 /** Dead rectangles (left by chunks gone) under which the buffers are never packed again. */
 export const FAR_PACK_MIN = 2048
-/** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1). */
-const FLOATS = 10
+/** Floats a corner: its place (3), its cell's middle (3), its colour (3), its hash or -1 (1), its time (1; farTerrain.ts farCome). */
+const FLOATS = 11
+/** The solid copies' order among the opaque things: after the real blocks (0). */
+export const FAR_SOLID_ORDER = 0.1
+/** The fading ones', their depth then their colour: after the sky and the solid shards (0), before the far boxes (0.5) and all that is drawn over terrain. */
+export const FAR_DEPTH_ORDER = 0.2
+export const FAR_FADING_ORDER = 0.25
+/** How far you go, in blocks, before the chunks are told apart again, solid or fading: the solid ones are that much nearer than the fade. */
+export const FAR_SPLIT_EVERY = 6
 
 const vertex = /* glsl */ `
 attribute vec3 aCentre;
 attribute vec3 aColour;
 attribute float aHash;
+attribute float aTime;
+uniform float uNow;
 uniform vec3 uYou;
 uniform vec3 uLook;
 uniform vec2 uEdge;
 varying vec3 vField;
 varying vec3 vColour;
+varying float vCome;
+// The depth and the colour of a fading copy are two draws of one place: the same to the last bit.
+invariant gl_Position;
 float cheb(vec3 v) { vec3 a = abs(v); return max(a.x, max(a.y, a.z)); }
 void main() {
   // A held chunk's cell: drawn exactly when its group of real blocks is dropped (terrain/terrainMaterial.ts groupDropped).
@@ -78,6 +102,8 @@ void main() {
   }
   vField = position;
   vColour = aColour;
+  // How far it has come, or how much of it has left (terrain/farTerrain.ts farCome).
+  vCome = aTime == 0.0 ? 1.0 : aTime > 0.0 ? smoothstep(0.0, 1.0, (uNow - aTime) * COME) : 1.0 - smoothstep(0.0, 1.0, (uNow + aTime) * COME);
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }
 `
@@ -85,67 +111,121 @@ void main() {
 const fragment = /* glsl */ `
 uniform vec3 uYou;
 uniform vec2 uEdge;
-/** The reach in blocks, how bright a copy is where the real blocks end, and how bright at the reach. */
+/** The reach in blocks, how bright a copy is where the real blocks end, and how bright at the reach; and where it begins to go clear. */
 uniform vec3 uFar;
+uniform float uClear;
 varying vec3 vField;
 varying vec3 vColour;
+varying float vCome;
 void main() {
   float d = length(vField - uYou);
-  if (d > uFar.x) discard;
+#ifdef FADING
+  float solid = (1.0 - smoothstep(uClear, uFar.x, d)) * vCome;
+  if (solid < 0.002) discard;
+#endif
+#ifdef DEPTH_ONLY
+  gl_FragColor = vec4(0.0);
+#else
   float t = smoothstep(uEdge.y, uFar.x, d);
+  vec3 c = vColour * mix(uFar.y, uFar.z, t);
+#ifdef FADING
+  gl_FragColor = vec4(c, solid);
+#else
   // Rock's untagged alpha 0: the world bloom passes it by (terrain/terrainMaterial.ts).
-  gl_FragColor = vec4(vColour * mix(uFar.y, uFar.z, t), 0.0);
+  gl_FragColor = vec4(c, 0.0);
+#endif
+#endif
 }
 `
 
-export function makeFarCopiesMaterial(): ShaderMaterial {
-  const m = new ShaderMaterial({
-    vertexShader: vertex,
-    fragmentShader: fragment,
-    uniforms: {
-      uYou: { value: new Vector3() },
-      uLook: { value: new Vector3() },
-      uEdge: { value: new Vector2(1e9, 2e9) },
-      uFar: { value: new Vector3(0, 1 - FAR_EDGE_DIM, FAR_DARK_END) },
-    },
-    side: FrontSide,
-    // Behind the real blocks wherever the two meet for a moment (a chunk arriving): never a flicker between them.
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 2,
+export interface FarMaterials { solid: ShaderMaterial; depth: ShaderMaterial; fading: ShaderMaterial; uniforms: ShaderMaterial['uniforms']; dispose(): void }
+
+/** The copies' three materials, on one set of uniforms. */
+export function makeFarCopiesMaterials(): FarMaterials {
+  const uniforms: ShaderMaterial['uniforms'] = {
+    uYou: { value: new Vector3() },
+    uLook: { value: new Vector3() },
+    uEdge: { value: new Vector2(1e9, 2e9) },
+    uFar: { value: new Vector3(0, 1 - FAR_EDGE_DIM, FAR_DARK_END) },
+    uClear: { value: 0 },
+    uNow: { value: 0 },
+  }
+  const make = (name: string, defines: Record<string, unknown>, more: ConstructorParameters<typeof ShaderMaterial>[0]): ShaderMaterial => {
+    const m = new ShaderMaterial({
+      vertexShader: vertex,
+      fragmentShader: fragment,
+      defines: { COME: (1000 / FAR_COME_MS).toFixed(4), ...defines },
+      side: FrontSide,
+      // Behind the real blocks wherever the two meet for a moment (a chunk arriving): never a flicker between them.
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 2,
+      ...more,
+    })
+    m.uniforms = uniforms
+    m.name = name
+    return m
+  }
+  const solid = make('terrain-far', {}, {})
+  const depth = make('terrain-far-depth', { FADING: '', DEPTH_ONLY: '' }, { transparent: true, colorWrite: false })
+  const fading = make('terrain-far-fading', { FADING: '' }, {
+    transparent: true,
+    // Its depth is there already.
+    depthWrite: false,
+    // Over what is behind; the alpha there (the bloom's tag) dimmed by as much as the copy hides, as the far boxes do.
+    blending: CustomBlending, blendEquation: AddEquation, blendSrc: SrcAlphaFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneMinusSrcAlphaFactor,
   })
-  // A face to the bloom, as rock is (scene/shardFaces.ts).
-  Object.assign(m, STENCIL_MARK)
-  m.name = 'terrain-far'
-  return m
+  // Faces to the bloom, as rock is (scene/shardFaces.ts).
+  Object.assign(solid, STENCIL_MARK); Object.assign(fading, STENCIL_MARK)
+  return { solid, depth, fading, uniforms, dispose: () => { solid.dispose(); depth.dispose(); fading.dispose() } }
 }
 
-interface Buffers { mesh: Mesh; capacity: number }
+/** The buffers all three draws share; `solid` and `fading` each draw the rectangles their own index names. */
+interface Buffers { group: Group; solid: Mesh; depth: Mesh; fading: Mesh; geometry: BufferGeometry; faded: BufferGeometry; capacity: number }
 
-function buffers(capacity: number, material: ShaderMaterial): Buffers {
+/** The six corners of every rectangle in turn: what an index is copied from. */
+let sixes = new Uint32Array(0)
+function sixesFor(capacity: number): Uint32Array {
+  if (sixes.length >= capacity * 6) return sixes
   const index = new Uint32Array(capacity * 6)
   for (let q = 0; q < capacity; q++) {
     const v = q * 4, i = q * 6
     index[i] = v; index[i + 1] = v + 1; index[i + 2] = v + 2; index[i + 3] = v; index[i + 4] = v + 2; index[i + 5] = v + 3
   }
-  const geo = new BufferGeometry()
-  const pos = new Float32Array(capacity * 4 * 3), centre = new Float32Array(capacity * 4 * 3), colour = new Float32Array(capacity * 4 * 3), hash = new Float32Array(capacity * 4)
-  geo.setAttribute('position', new BufferAttribute(pos, 3).setUsage(DynamicDrawUsage))
-  geo.setAttribute('aCentre', new BufferAttribute(centre, 3).setUsage(DynamicDrawUsage))
-  geo.setAttribute('aColour', new BufferAttribute(colour, 3).setUsage(DynamicDrawUsage))
-  geo.setAttribute('aHash', new BufferAttribute(hash, 1).setUsage(DynamicDrawUsage))
-  geo.setIndex(new BufferAttribute(index, 1))
-  geo.setDrawRange(0, 0)
-  const mesh = new Mesh(geo, material)
-  mesh.frustumCulled = false
-  mesh.matrixAutoUpdate = false
-  mesh.name = 'terrain-far'
-  mesh.raycast = () => {}
-  return { mesh, capacity }
+  return (sixes = index)
+}
+
+const WRITTEN = [['position', 3], ['aCentre', 3], ['aColour', 3], ['aHash', 1], ['aTime', 1]] as const
+
+function buffers(capacity: number, m: FarMaterials): Buffers {
+  const geometry = new BufferGeometry(), faded = new BufferGeometry()
+  for (const [name, size] of WRITTEN) {
+    const a = new BufferAttribute(new Float32Array(capacity * 4 * size), size).setUsage(DynamicDrawUsage)
+    geometry.setAttribute(name, a); faded.setAttribute(name, a)
+  }
+  for (const g of [geometry, faded]) { g.setIndex(new BufferAttribute(new Uint32Array(capacity * 6), 1).setUsage(DynamicDrawUsage)); g.setDrawRange(0, 0) }
+  const mesh = (g: BufferGeometry, material: ShaderMaterial, order: number): Mesh => {
+    const o = new Mesh(g, material)
+    o.frustumCulled = false
+    o.matrixAutoUpdate = false
+    o.name = material.name
+    o.renderOrder = order
+    o.raycast = () => {}
+    return o
+  }
+  const solid = mesh(geometry, m.solid, FAR_SOLID_ORDER), depth = mesh(faded, m.depth, FAR_DEPTH_ORDER), fading = mesh(faded, m.fading, FAR_FADING_ORDER)
+  const group = new Group()
+  group.matrixAutoUpdate = false
+  group.add(solid, depth, fading)
+  return { group, solid, depth, fading, geometry, faded, capacity }
+}
+
+function dropBuffers(b: Buffers): void {
+  b.group.removeFromParent(); b.geometry.dispose(); b.faded.dispose()
 }
 
 /** Where a drawn chunk's rectangles lie in the buffers, and what they were written from. */
-interface Segment { start: number; count: number; quads: Uint8Array; cells: boolean }
+interface Segment { start: number; count: number; quads: Uint8Array; cells: boolean; off: readonly [number, number, number]; time: number; fading: boolean }
 
 interface Candidate { key: string; off: readonly [number, number, number]; kept: KeptLod; cells: boolean; rank: number; quads: Uint8Array }
 
@@ -154,7 +234,7 @@ interface Picked { field: TerrainSession | null; ref: string; look: string; vers
 
 export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   const holder = useRef<Group>(null)
-  const material = useMemo(makeFarCopiesMaterial, [])
+  const material = useMemo(makeFarCopiesMaterials, [])
   const buf = useRef<Buffers | null>(null)
   buf.current ??= buffers(1024, material)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
@@ -162,6 +242,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
   const base = useRef<[number, number, number] | null>(null)
   const segs = useRef(new Map<string, Segment>())
+  /** The chunks let go and not yet all gone, by key: written where they were until they are. */
+  const going = useRef(new Map<string, Segment>())
+  /** Where the chunks were last told apart (solid or fading), and whether they must be again. */
+  const split = useRef<{ at: [number, number, number]; due: boolean; until: number }>({ at: [NaN, 0, 0], due: true, until: 0 })
+  /** The reach drawn now, in blocks: it goes to a new one over FAR_COME_MS. And when the last frame was. */
+  const drawn = useRef({ reach: 0, t: 0 })
   const used = useRef(0)
   const dead = useRef(0)
   const where = useRef<{ head: unknown; field: unknown; you: [number, number, number]; chunk: [number, number, number]; chunkKey: string }>({ head: null, field: null, you: [0, 0, 0], chunk: [NaN, NaN, NaN], chunkKey: '' })
@@ -171,8 +257,9 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
 
   useEffect(() => () => {
     const b = buf.current
-    if (b) { b.mesh.removeFromParent(); b.mesh.geometry.dispose() }
+    if (b) dropBuffers(b)
     material.dispose()
+    farBand.start = farBand.end = Infinity
     wantFar(null, [])
     farDrawn.keys = new Set(); farDrawn.version++
   }, [material])
@@ -181,13 +268,14 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
     const h = holder.current
     let b = buf.current!
     if (!h) return
-    if (b.mesh.parent !== h) h.add(b.mesh)
+    if (b.group.parent !== h) h.add(b.group)
     const s = terrainSession
     const cs = useCyberspace.getState()
     const zoom = drawnScale()
     const p = pickedFor.current
     if (!s || !farOn() || !fieldVisible(s, cs.plane, zoom, tvIsOn())) {
       h.visible = false
+      farBand.start = farBand.end = Infinity
       if (farDrawn.keys.size) { farDrawn.keys = new Set(); farDrawn.version++; p.ref = '' }
       if (!s || !farOn()) wantFar(null, [])
       return
@@ -196,9 +284,9 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       // Another field (identity, plane, far away): none of the old one's copies stand.
       farLods.clear(); offsets.current.clear()
       p.field = s; p.version = -1; p.ref = ''; placed.current.anchor = null
-      base.current = null; segs.current.clear(); used.current = 0; dead.current = 0
+      base.current = null; segs.current.clear(); going.current.clear(); used.current = 0; dead.current = 0; split.current.due = true; drawn.current.reach = 0
     }
-    const now = performance.now()
+    const now = performance.now(), sec = now / 1000
     const head = headNow()
     const w = where.current
     if (head !== w.head || s !== w.field) {
@@ -224,6 +312,26 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
     const [near, far] = fieldEdge()
     const reach = farReach(), max = farQuadsMax()
     const others = othersVersion()
+    // A reach set anew is gone to, never jumped to; the first is simply there.
+    const dr = drawn.current, to = farReachBlocks()
+    if (dr.reach === 0) dr.reach = to
+    else if (dr.reach !== to) {
+      const step = (Math.max(dr.reach, to) / FAR_COME_MS) * Math.min(100, now - dr.t)
+      dr.reach = dr.reach < to ? Math.min(to, dr.reach + step) : Math.max(to, dr.reach - step)
+      split.current.due = true
+    }
+    dr.t = now
+    // Those let go a while ago are gone: flattened where they lie.
+    const gs = going.current
+    let lo = Infinity, hi = 0
+    if (gs.size) for (const [key, seg] of gs) {
+      if (farCome(seg.time, sec) > 0) continue
+      flatten(b, seg.start, seg.count)
+      lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count)
+      dead.current += seg.count
+      gs.delete(key)
+      split.current.due = true
+    }
     const moving = s.version !== p.version || farLods.changes !== p.lods || fullShownChanges() !== p.full || others !== p.shared
     const changed = w.chunkKey !== p.ref || lookKey !== p.look || reach !== p.reach || near !== p.near || max !== p.max || (moving && now - p.at >= FAR_PICK_EVERY_MS)
     if (changed) {
@@ -282,46 +390,66 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       for (const k of list) wanted.set(k.key, k)
       // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
       let leaving = 0, coming = 0
-      for (const [key, seg] of sg) { const k = wanted.get(key); if (!k || k.quads !== seg.quads || k.cells !== seg.cells) leaving += seg.count }
+      for (const [key, seg] of sg) { const k = wanted.get(key); if (k && (k.quads !== seg.quads || k.cells !== seg.cells)) leaving += seg.count }
+      // A chunk back before it had all gone comes back from as solid as it was.
+      const back = new Map<string, number>()
+      for (const [key, seg] of gs) if (wanted.has(key)) { back.set(key, farTurn(seg.time, sec, false)); leaving += seg.count }
+      let stay = 0
+      for (const [key, seg] of gs) if (!back.has(key)) stay += seg.count
+      for (const [key, seg] of sg) if (!wanted.has(key)) stay += seg.count
       for (const k of list) { const seg = sg.get(k.key); if (!seg || seg.quads !== k.quads || seg.cells !== k.cells) coming += quadCount(k.quads) }
       if (!whole && dead.current + leaving > Math.max(FAR_PACK_MIN, used.current / 2)) whole = true
-      const need = whole ? total : used.current + coming
+      const need = whole ? total + stay : used.current + coming
       if (need > b.capacity) {
         let capacity = b.capacity
         while (capacity < need) capacity *= 2
-        b.mesh.removeFromParent(); b.mesh.geometry.dispose()
+        dropBuffers(b)
         b = buf.current = buffers(capacity, material)
-        h.add(b.mesh)
+        h.add(b.group)
         placed.current.anchor = null
         whole = true
       }
-      let lo = Infinity, hi = 0, written = 0
+      let written = 0
+      // One no longer wanted at all leaves over FAR_COME_MS, from as solid as it is.
+      for (const [key, seg] of [...sg]) {
+        if (wanted.has(key)) continue
+        sg.delete(key)
+        seg.time = farTurn(seg.time, sec, true)
+        gs.set(key, seg)
+        if (!whole) { stamp(b, seg); lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count) }
+      }
       if (whole) {
+        const was = new Map([...sg].map(([key, seg]) => [key, seg.time] as const))
         sg.clear()
+        for (const key of back.keys()) gs.delete(key)
         let at = 0
-        for (const k of list) { const n2 = writeChunk(b, k, bs!, at); sg.set(k.key, { start: at, count: n2, quads: k.quads, cells: k.cells }); at += n2 }
+        for (const k of list) { const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec); writeChunk(b, seg, bs!); sg.set(k.key, seg); at += seg.count }
+        for (const seg of gs.values()) { seg.start = at; writeChunk(b, seg, bs!); at += seg.count }
         used.current = at; dead.current = 0
         lo = 0; hi = at; written = at
       } else {
+        const clear = (seg: Segment): void => { flatten(b, seg.start, seg.count); lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count); dead.current += seg.count }
+        // Drawn another way now (mined, or its real blocks all in): in place of what it was, at once.
+        const was = new Map<string, number>()
         for (const [key, seg] of [...sg]) {
-          const k = wanted.get(key)
-          if (k && k.quads === seg.quads && k.cells === seg.cells) continue
-          flatten(b, seg.start, seg.count)
-          lo = Math.min(lo, seg.start); hi = Math.max(hi, seg.start + seg.count)
-          dead.current += seg.count
+          const k = wanted.get(key)!
+          if (k.quads === seg.quads && k.cells === seg.cells) continue
+          was.set(key, seg.time)
+          clear(seg)
           sg.delete(key)
         }
+        for (const key of back.keys()) { clear(gs.get(key)!); gs.delete(key) }
         for (const k of list) {
           if (sg.has(k.key)) continue
           const at = used.current
-          const n2 = writeChunk(b, k, bs!, at)
-          sg.set(k.key, { start: at, count: n2, quads: k.quads, cells: k.cells })
-          used.current = at + n2
-          lo = Math.min(lo, at); hi = Math.max(hi, at + n2); written += n2
+          const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec)
+          writeChunk(b, seg, bs!)
+          sg.set(k.key, seg)
+          used.current = at + seg.count
+          lo = Math.min(lo, at); hi = Math.max(hi, at + seg.count); written += seg.count
         }
       }
-      if (hi > lo) upload(b, lo, hi)
-      b.mesh.geometry.setDrawRange(0, used.current * 6)
+      split.current.due = true
       farStats.written = written; farStats.whole = whole ? farStats.whole + 1 : farStats.whole; farStats.picks++
       const keys = new Set(list.map((k) => k.key))
       farDrawn.keys = keys; farDrawn.version++
@@ -330,23 +458,35 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       farStats.bytes = used.current * (4 * FLOATS * 4 + 6 * 4)
       farStats.buildMs = performance.now() - t0
     }
-    h.visible = b.mesh.geometry.drawRange.count > 0
+    if (hi > lo) upload(b, lo, hi)
+    const start = farFadeStart(dr.reach, far)
+    const sp = split.current
+    const rc = base.current ?? c
+    if (sp.due || now >= sp.until || Number.isNaN(sp.at[0]) || Math.max(Math.abs(you[0] - sp.at[0]), Math.abs(you[1] - sp.at[1]), Math.abs(you[2] - sp.at[2])) >= FAR_SPLIT_EVERY / 2) {
+      sp.at[0] = you[0]; sp.at[1] = you[1]; sp.at[2] = you[2]
+      sp.until = splitChunks(b, segs.current, gs, you, start, dr.reach, now, sp.due)
+      sp.due = false
+    }
+    h.visible = b.geometry.drawRange.count + b.faded.drawRange.count > 0
+    farBand.start = start / 2 ** zoom; farBand.end = dr.reach / 2 ** zoom
     if (!h.visible) return
     // The copies' frame: the field's, from the corner of the chunk their numbers are counted from, placed again when the anchor, zoom, axes or that chunk change.
-    const r = base.current ?? c
+    const r = rc
     const a = drawnAnchor()
     const pl = placed.current
     if (a !== pl.anchor || zoom !== pl.zoom || axes !== pl.axes || r !== pl.chunk || s !== pl.field) {
       pl.anchor = a; pl.zoom = zoom; pl.axes = axes; pl.chunk = r; pl.field = s
-      fieldMatrix(s, axes, zoom, b.mesh.matrix, [32 * r[0], 32 * r[1], 32 * r[2]])
-      b.mesh.matrixWorldNeedsUpdate = true
+      fieldMatrix(s, axes, zoom, b.group.matrix, [32 * r[0], 32 * r[1], 32 * r[2]])
+      b.group.matrixWorldNeedsUpdate = true
     }
     const u = material.uniforms
     ;(u.uYou.value as Vector3).set(you[0] - 32 * r[0], you[1] - 32 * r[1], you[2] - 32 * r[2])
     const l = look ?? you
     ;(u.uLook.value as Vector3).set(l[0] - 32 * r[0], l[1] - 32 * r[1], l[2] - 32 * r[2])
     ;(u.uEdge.value as Vector2).set(near, far)
-    ;(u.uFar.value as Vector3).set(farReachBlocks(), 1 - FAR_EDGE_DIM, FAR_DARK_END)
+    ;(u.uFar.value as Vector3).set(dr.reach, 1 - FAR_EDGE_DIM, FAR_DARK_END)
+    u.uClear.value = start
+    u.uNow.value = sec
   })
 
   /** A chunk key's offset in the field (chunks), kept; null when it is another plane's or too far to hold as numbers. */
@@ -370,9 +510,13 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
 const corner: number[] = new Array<number>(12)
 const rgb: number[] = [0, 0, 0]
 
-/** One chunk's rectangles written into the buffers from rectangle `start` on, in blocks from the corner of chunk `c`; how many. */
-function writeChunk(b: Buffers, k: Candidate, c: readonly number[], start: number): number {
-  const geo = b.mesh.geometry
+function segmentOf(k: Candidate, start: number, time: number): Segment {
+  return { start, count: quadCount(k.quads), quads: k.quads, cells: k.cells, off: k.off, time, fading: true }
+}
+
+/** One chunk's rectangles written into the buffers where its segment says, in blocks from the corner of chunk `c`. */
+function writeChunk(b: Buffers, k: Segment, c: readonly number[]): void {
+  const geo = b.geometry, start = k.start
   const P = geo.getAttribute('position').array as Float32Array, C = geo.getAttribute('aCentre').array as Float32Array, K = geo.getAttribute('aColour').array as Float32Array, H = geo.getAttribute('aHash').array as Float32Array
   const ox = 32 * (k.off[0] - c[0]), oy = 32 * (k.off[1] - c[1]), oz = 32 * (k.off[2] - c[2])
   const gx = k.off[0] * (32 / LOD_CELL), gy = k.off[1] * (32 / LOD_CELL), gz = k.off[2] * (32 / LOD_CELL)
@@ -393,21 +537,72 @@ function writeChunk(b: Buffers, k: Candidate, c: readonly number[], start: numbe
       H[v] = hv
     }
   }
-  return n
+  stamp(b, k)
+}
+
+/** A chunk's time written over its rectangles. */
+function stamp(b: Buffers, k: Segment): void {
+  ;(b.geometry.getAttribute('aTime').array as Float32Array).fill(k.time, k.start * 4, (k.start + k.count) * 4)
+}
+
+/**
+ * Tells the chunks apart, solid or fading, and writes the two indexes, nearest first; those wholly past the reach are in
+ * neither. A solid one is FAR_SPLIT_EVERY blocks clear of the fade, so it holds until you have gone half that. Nothing is
+ * written when nothing changed side and `due` is false. Returns when it must be done again if you stand still (ms): when
+ * the next one coming has come.
+ */
+function splitChunks(b: Buffers, segs: Map<string, Segment>, going: Map<string, Segment>, you: readonly number[], start: number, reach: number, now: number, due: boolean): number {
+  let until = Infinity, changed = due
+  const near: Array<{ seg: Segment; d: number; side: 0 | 1 | 2 }> = []
+  const look = (seg: Segment, leaving: boolean): void => {
+    let lo2 = 0, hi2 = 0
+    for (let i = 0; i < 3; i++) {
+      const a = 32 * seg.off[i] - you[i], z = a + 32
+      const n = a > 0 ? a : z < 0 ? -z : 0, f = Math.max(Math.abs(a), Math.abs(z))
+      lo2 += n * n; hi2 += f * f
+    }
+    const lo = Math.sqrt(lo2), hi = Math.sqrt(hi2)
+    const whole = seg.time * 1000 + FAR_COME_MS
+    const coming = !leaving && now < whole
+    if (coming) until = Math.min(until, whole)
+    const fading = leaving || coming || hi > start - FAR_SPLIT_EVERY
+    if (fading !== seg.fading) { seg.fading = fading; changed = true }
+    near.push({ seg, d: lo, side: !fading ? 0 : lo > reach + FAR_SPLIT_EVERY ? 2 : 1 })
+  }
+  for (const seg of segs.values()) look(seg, false)
+  for (const seg of going.values()) look(seg, true)
+  if (!changed) return until
+  near.sort((x, y) => x.d - y.d)
+  const from = sixesFor(b.capacity)
+  let solid = 0, faded = 0
+  const S = b.geometry.index!.array as Uint32Array, F = b.faded.index!.array as Uint32Array
+  for (const { seg, side } of near) {
+    if (side === 2) continue
+    const six = from.subarray(seg.start * 6, (seg.start + seg.count) * 6)
+    if (side === 0) { S.set(six, solid); solid += six.length } else { F.set(six, faded); faded += six.length }
+  }
+  for (const [g, n] of [[b.geometry, solid], [b.faded, faded]] as const) {
+    const i = g.index!
+    if (n > 0) { i.clearUpdateRanges(); i.addUpdateRange(0, n); i.needsUpdate = true }
+    g.setDrawRange(0, n)
+  }
+  b.solid.visible = solid > 0; b.depth.visible = b.fading.visible = faded > 0
+  farStats.solid = solid / 6; farStats.fading = faded / 6; farStats.splits++
+  return until
 }
 
 /** A chunk gone from the set: its rectangles flattened to nothing where they lie (every corner at one point, always drawn nowhere). */
 function flatten(b: Buffers, start: number, count: number): void {
-  const P = b.mesh.geometry.getAttribute('position').array as Float32Array, H = b.mesh.geometry.getAttribute('aHash').array as Float32Array
+  const P = b.geometry.getAttribute('position').array as Float32Array, H = b.geometry.getAttribute('aHash').array as Float32Array
   P.fill(0, start * 12, (start + count) * 12)
   H.fill(-1, start * 4, (start + count) * 4)
 }
 
 /** The rectangles from `lo` to `hi` sent to the GPU: one range an attribute. */
 function upload(b: Buffers, lo: number, hi: number): void {
-  const geo = b.mesh.geometry
-  for (const name of ['position', 'aCentre', 'aColour', 'aHash']) {
-    const a = geo.getAttribute(name) as BufferAttribute
-    a.clearUpdateRanges(); a.addUpdateRange(lo * 4 * a.itemSize, (hi - lo) * 4 * a.itemSize); a.needsUpdate = true
+  for (const [name] of WRITTEN) {
+    const a = b.geometry.getAttribute(name) as BufferAttribute
+    // Not cleared here: three does once it has sent them, and one asked for while nothing was drawn is still owed.
+    a.addUpdateRange(lo * 4 * a.itemSize, (hi - lo) * 4 * a.itemSize); a.needsUpdate = true
   }
 }

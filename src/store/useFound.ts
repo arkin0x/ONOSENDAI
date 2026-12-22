@@ -23,10 +23,13 @@ import type { NostrEvent } from '../lib/events'
 import type { Hidden, RegionOrigin } from '../lib/hidden'
 import { HIDDEN_KIND } from '../lib/hidden'
 import { frameBudget, yieldTask } from '../lib/hopStage'
-import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, rowKeyOf, setDeletionSink, setFoundSink, toEvict } from '../lib/foundCache'
+import { FOUND_BUDGET_BYTES, deletedRows, forgetOpened, foundRow, keepsOver, lookupOf, openRow, originOf, rowKeyOf, setDeletionSink, setFoundSink, slimRefs, toEvict } from '../lib/foundCache'
 import { deleteFound, openFoundDb, readFound, writeFound, type FoundBag } from '../lib/foundDb'
+import { gaveWay } from '../lib/bagVersions'
+import { giveBack, setRoomHost, turnsFor, type GaveWay } from '../lib/placeRoom'
 import { placePosition } from '../lib/starred'
 import { query } from '../lib/relay'
+import { trustedAuthor } from '../lib/trust'
 import { useCyberspace } from './useCyberspace'
 import { useInventory } from './useInventory'
 import { useShards } from './useShards'
@@ -110,6 +113,24 @@ export function nearFirst(stored: readonly FoundBag[], at: Position | null, plan
 /** The loaded owner's rows and what each opened to, for the budget's questions. */
 const rows = new Map<string, FoundBag>()
 const opened = new Map<string, Hidden[]>()
+/** Those opened in part: something in them was left out for want of room (lib/placeRoom.ts). */
+const partly = new Set<string>()
+/** What a load has opened and not yet handed to the shard store. */
+let onTheWay: { found: Hidden[]; watched: Hidden[] } = { found: [], watched: [] }
+
+/** What gave way to something nearer (lib/placeRoom.ts): off the screen and out of memory. The rows stay. */
+function letGo(gone: readonly GaveWay[]): void {
+  const stays = (h: Hidden): boolean => !gaveWay(h, gone)
+  onTheWay = { found: onTheWay.found.filter(stays), watched: onTheWay.watched.filter(stays) }
+  const owner = useFound.getState().owner
+  for (const g of gone) {
+    const key = `${owner}/${g.author}:${g.lookupId}`
+    const items = opened.get(key)
+    if (!items) continue
+    if (g.names === null) { opened.delete(key); partly.delete(key) } else { opened.set(key, items.filter(stays)); partly.add(key) }
+  }
+  useShards.getState().dropFinds((h) => !stays(h))
+}
 
 let writes: Promise<void> = Promise.resolve()
 function serial(job: (d: IDBDatabase) => Promise<void>): Promise<void> {
@@ -127,9 +148,17 @@ function exempt(row: FoundBag): boolean {
   const heldIds = new Set(Object.values(held).map((h) => h.id))
   if (row.itemIds.some((id) => heldIds.has(id))) return true
   const items = opened.get(row.rowKey) ?? []
+  // Not opened, or not all of it (lib/placeRoom.ts): what is not here is judged by the bag's own region.
+  const region = !opened.has(row.rowKey) || partly.has(row.rowKey) ? { at: originOf(row)?.at, k: row.height } : null
   for (const star of useStarred.getState().places) {
     const p = placePosition(star.input)
     if (!p) continue
+    if (region) {
+      // Where it is not known, kept rather than lost.
+      if (!region.at || region.k === undefined) return true
+      const k = BigInt(region.k)
+      if (p.x >> k === region.at.x >> k && p.y >> k === region.at.y >> k && p.z >> k === region.at.z >> k) return true
+    }
     for (const h of items) {
       if (h.plane !== star.plane) continue
       const k = BigInt(h.height)
@@ -141,7 +170,7 @@ function exempt(row: FoundBag): boolean {
 
 function enforceBudget(d: IDBDatabase, budget = FOUND_BUDGET_BYTES): Promise<void> {
   const evict = toEvict([...rows.values()], budget, exempt)
-  for (const k of evict) { rows.delete(k); opened.delete(k) }
+  for (const k of evict) { rows.delete(k); opened.delete(k); partly.delete(k) }
   return deleteFound(d, evict)
 }
 
@@ -161,11 +190,11 @@ function rememberWaiting(owner: string): void {
 }
 
 /** A bag that opened: kept, unless the row already holds this or a newer version seen recently. */
-function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched: boolean): void {
+function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Record<string, NostrEvent>, height: number | undefined, origin: RegionOrigin | undefined, watched: boolean, part = false): void {
   const owner = useCyberspace.getState().identity.pubkey
   const state = useFound.getState()
   if (watched && (state.owner !== owner || state.storage === 'loading')) {
-    waiting.push({ owner, args: [outer, keyHex, items, refs, height, origin, watched] })
+    waiting.push({ owner, args: [outer, keyHex, items, refs, height, origin, watched, part] })
     return
   }
   const key = rowKeyOf(owner, outer)
@@ -175,13 +204,17 @@ function remember(outer: NostrEvent, keyHex: string, items: Hidden[], refs: Reco
   if (had && had.outer.id !== outer.id && keepsOver(had.outer, outer)) return
   // A bag kept by TV and now found in play is rewritten at once, as played.
   const nowPlayed = had?.watched === true && !watched
-  if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => had.refs[k]?.id === refs[k].id)) return
+  const hadRefs = had && had.outer.id === outer.id ? slimRefs(had.refs) : {}
+  if (!nowPlayed && had && had.outer.id === outer.id && now() - had.seenAt < RESEEN_SECONDS && Object.keys(refs).every((k) => hadRefs[k]?.id === refs[k].id)) return
   // Watched only while nothing found it in play: TV never makes a played row watched.
   const stillWatched = watched && (!had || had.watched === true)
-  const row = foundRow(owner, outer, keyHex, items, had && had.outer.id === outer.id ? { ...had.refs, ...refs } : refs, height ?? had?.height, origin, now(), stillWatched)
+  // Opened in part, only what it was opened from now is kept: with what earlier parts were, it would grow without end.
+  const row = foundRow(owner, outer, keyHex, items, part ? refs : { ...hadRefs, ...refs }, height ?? had?.height, origin, now(), stillWatched)
   if (!row) return
+  // And what is not in this part is still in the bag (exempt).
+  if (part && had && had.outer.id === outer.id) row.itemIds = [...new Set([...row.itemIds, ...had.itemIds])]
   if (!origin && had?.origin) row.origin = had.origin
-  if (loaded) { rows.set(key, row); opened.set(key, items) }
+  if (loaded) { rows.set(key, row); opened.set(key, items); if (part) partly.add(key); else partly.delete(key) }
   void serial(async (d) => {
     await writeFound(d, [row])
     if (loaded && useFound.getState().owner === owner) await enforceBudget(d)
@@ -228,11 +261,15 @@ async function pruneBatch(owner: string, batch: readonly FoundBag[]): Promise<vo
 /** Remove rows and the finds that came only from them. */
 function dropRows(keys: string[]): void {
   const bagIds = new Set<string>()
+  // What they took in their places is free again (lib/placeRoom.ts).
+  const addresses = new Set(keys.map((k) => k.slice(k.indexOf('/') + 1)))
+  giveBack((b) => addresses.has(`${b.pubkey}:${lookupOf(b) ?? ''}`))
   for (const k of keys) {
     const r = rows.get(k)
     if (r) bagIds.add(r.outer.id)
     rows.delete(k)
     opened.delete(k)
+    partly.delete(k)
   }
   void serial((d) => deleteFound(d, keys))
   if (bagIds.size === 0) return
@@ -256,6 +293,13 @@ export const useFound = create<FoundState>((set, get) => ({
     if (!watching) {
       watching = true
       setFoundSink(remember)
+      // Whose bags have room kept for them in a place, and what is nearest you (lib/placeRoom.ts).
+      setRoomHost({
+        me: () => useCyberspace.getState().identity.pubkey || null,
+        trusts: trustedAuthor,
+        at: () => { const c = useCyberspace.getState(); return c.anchor ? { position: c.anchor, plane: c.anchorPlane } : null },
+        letGo,
+      })
       // What a scan was told is deleted leaves storage too, not only the screen.
       setDeletionSink((deletions) => {
         const gone = deletedRows([...rows.values()], [...deletions])
@@ -271,7 +315,7 @@ export const useFound = create<FoundState>((set, get) => ({
       })
     }
     const owner = ownerArg ?? useCyberspace.getState().identity.pubkey
-    if (owner !== get().owner) { rows.clear(); opened.clear(); set({ owner, storage: 'loading' }) }
+    if (owner !== get().owner) { rows.clear(); opened.clear(); partly.clear(); set({ owner, storage: 'loading' }) }
     const d = await database()
     if (get().owner !== owner) return
     if (!d) { set({ storage: 'memory' }); rememberWaiting(owner); return }
@@ -283,8 +327,7 @@ export const useFound = create<FoundState>((set, get) => ({
       return
     }
     if (get().owner !== owner) return
-    let found: Hidden[] = []
-    let watchedFinds: Hidden[] = []
+    onTheWay = { found: [], watched: [] }
     const bad: string[] = []
     // Through the same door as a scan's finds: deletions you made are
     // honored, and nothing opens but a chest this identity opened by hand
@@ -292,10 +335,10 @@ export const useFound = create<FoundState>((set, get) => ({
     // back as TV's finds are, no chest in them opening. The early batches
     // go before rememberWaiting below, which only writes rows TV held back.
     const hand = (): void => {
+      const { found, watched } = onTheWay
+      onTheWay = { found: [], watched: [] }
       if (found.length > 0) useShards.getState().addDiscovered(found)
-      if (watchedFinds.length > 0) useShards.getState().addDiscovered(watchedFinds, { watched: true })
-      found = []
-      watchedFinds = []
+      if (watched.length > 0) useShards.getState().addDiscovered(watched, { watched: true })
     }
     // Nearest first, handed over as they open: what is around you is on
     // screen after a few rows, not after the last of hundreds.
@@ -304,19 +347,36 @@ export const useFound = create<FoundState>((set, get) => ({
     // A frame drawn every 8 ms of this (lib/hopStage.ts): a row that is dropped or kept over goes on at once, with no
     // wait of its own, and a long run of them must not hold the page as the one read of every row did.
     const pause = frameBudget(8, () => yieldTask('found'))
-    for (const row of nearFirst(stored, here.position, here.headPlane)) {
+    // Each author is held to a share of its place, as a scan's bags are (lib/placeRoom.ts), and what nobody used is
+    // given back once every row had its turn.
+    const near = nearFirst(stored, here.position, here.headPlane)
+    const turns = turnsFor(near.map((row) => ({ author: row.outer.pubkey, height: row.height ?? 0, origin: originOf(row) })))
+    const list = near.map((row, i) => ({ row, turn: turns[i].turn }))
+    for (let i = 0; i < list.length; i++) {
+      const { row, turn } = list[i]
       await pause()
       if (get().owner !== owner) return
-      const items = await openRow(row)
+      // Again, and a scan has read it since, or it was deleted: that stands.
+      if (turn.again && rows.get(row.rowKey) !== row) continue
+      let items: Hidden[] | null
+      try { items = await openRow(row, undefined, turn) } catch {
+        // No room for it in its place now (lib/hidden.ts BagLeftOut): kept, and opened another time.
+        if (get().owner !== owner) return
+        if (!rows.has(row.rowKey)) rows.set(row.rowKey, row)
+        if (turn.heldBack && !turn.again) list.push({ row, turn: { share: 1, again: true } })
+        continue
+      }
       if (get().owner !== owner) return
+      if (turn.heldBack && !turn.again) list.push({ row, turn: { share: 1, again: true } })
       if (!items) { bad.push(row.rowKey); continue }
       // A row a scan this session already replaced with a newer version stays replaced.
       const now = rows.get(row.rowKey)
       if (now && keepsOver(now.outer, row.outer)) continue
       rows.set(row.rowKey, row)
       opened.set(row.rowKey, items)
-      if (row.watched) watchedFinds.push(...items)
-      else found.push(...items)
+      if (turn.partly) partly.add(row.rowKey); else partly.delete(row.rowKey)
+      if (row.watched) onTheWay.watched.push(...items)
+      else onTheWay.found.push(...items)
       done++
       if (endsBatch(done)) hand()
     }
@@ -333,6 +393,7 @@ export function resetFoundForTests(): void {
   db = null
   rows.clear()
   opened.clear()
+  partly.clear()
   waiting = []
   writes = Promise.resolve()
   useFound.setState({ owner: '', storage: 'loading' })

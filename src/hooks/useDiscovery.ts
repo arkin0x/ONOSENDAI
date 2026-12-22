@@ -26,6 +26,7 @@ import { ANSWER_FRESH_MS, askShared, forgetRegionAsks, sharedAsksFor } from '../
 import { HIDDEN_KIND, unbag, type Hidden } from '../lib/hidden'
 import type { NostrEvent } from 'nostr-tools'
 import { unbagRemembered } from '../lib/foundCache'
+import { openInTurn, wantsAgain } from '../lib/placeRoom'
 import { bagsToOpen } from '../lib/bagVersions'
 import { hexToBytes } from '../lib/events'
 import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
@@ -45,12 +46,15 @@ function base(v: bigint, h: number): bigint {
 
 export { ANSWER_FRESH_MS, askShared } from '../lib/regionAsks'
 
-/** The regions a scan should ask the relays about: those without an answer newer than ANSWER_FRESH_MS. */
-export function regionsToAsk(lookupIds: Iterable<string>, answered: ReadonlyMap<string, number>, now: number): string[] {
+/**
+ * The regions a scan should ask the relays about: those without an answer newer than ANSWER_FRESH_MS, and those where
+ * something was left out that there may be room for now (lib/placeRoom.ts wantsAgain).
+ */
+export function regionsToAsk(lookupIds: Iterable<string>, answered: ReadonlyMap<string, number>, now: number, again: (lookupId: string) => boolean = wantsAgain): string[] {
   const out: string[] = []
   for (const id of lookupIds) {
     const at = answered.get(id)
-    if (at === undefined || now - at >= ANSWER_FRESH_MS) out.push(id)
+    if (at === undefined || now - at >= ANSWER_FRESH_MS || again(id)) out.push(id)
   }
   return out
 }
@@ -188,7 +192,6 @@ export function useDiscovery(): void {
        * BagUnreadable).
        */
       const openBags = async (events: readonly NostrEvent[], guideIds: ReadonlySet<string> = new Set()): Promise<{ found: Hidden[]; opened: string[]; unread: Set<string>; unsure: Set<string> }> => {
-        const found: Hidden[] = []
         const opened: string[] = []
         const unread = new Set<string>()
         // The regions with a bag missing objects that a relay did not send in time (lib/references.ts tallyingResolver).
@@ -196,15 +199,21 @@ export function useDiscovery(): void {
         // A frame between bags whenever the opening has held the thread for
         // 8 ms, so a full region never stalls the view while it opens.
         const pause = frameBudget()
-        for (const ev of events) {
+        // The bags read, and what was shown of some of them early (Turn inline).
+        const read = new Set<string>()
+        const early = new Set<string>()
+        const shown = new Set(Object.values(useShards.getState().discovered ?? {}).map((h) => `${h.author}:${h.lookupId}`))
+        const regionOf = (ev: NostrEvent): string | undefined => ev.tags.find((t) => t[0] === 'd')?.[1]
+        // Yours first, then those of people you follow, then the smallest cube; what each came to, in the order they came.
+        const found = await openInTurn(events, (ev) => ({ author: ev.pubkey, height: heights.get(regionOf(ev) ?? '') ?? 0, trusted: guideIds.has(ev.id) }), async (ev, turn): Promise<Hidden[] | null> => {
           await pause()
           // A scan superseded while it opens its list stops opening it: the
           // newer one is opening the same bags, and its finds are the ones
           // kept. What already opened still holds its keys, below.
-          if (id !== reqId.current) break
-          const region = ev.tags.find((t) => t[0] === 'd')?.[1]
+          if (id !== reqId.current) return null
+          const region = regionOf(ev)
           const keyHex = region ? keys.get(region) : undefined
-          if (!keyHex || !region) continue
+          if (!keyHex || !region) return null
           // One envelope holds a bag; unbag flattens it to items.
           // A reference without its own point is drawn at the base of this region.
           // The height is the key's own, so a bag whose hider left `h` off
@@ -212,6 +221,16 @@ export function useDiscovery(): void {
           const height = heights.get(region) ?? 0
           const h = BigInt(height)
           const origin = { at: { x: (anchor.x >> h) << h, y: (anchor.y >> h) << h, z: (anchor.z >> h) << h }, plane }
+          // A bag met for the first time shows what stands in it at once, before the objects it refers to are here.
+          if (!shown.has(`${ev.pubkey}:${region}`)) {
+            turn.inline = (items) => {
+              if (id !== reqId.current) return
+              const fresh = useShards.getState().freshOf(items)
+              useShards.getState().addDiscovered(items)
+              useCeremony.getState().mark(fresh)
+              for (const h of items) early.add(h.eventId)
+            }
+          }
           let items: Hidden[]
           const tally = { unsure: 0 }
           const resolve = tallyingResolver(tally)
@@ -219,16 +238,26 @@ export function useDiscovery(): void {
             // A tutorial guide's bag is opened and forgotten: never kept in
             // the found bags, which outlive the tutorial and ask relays about
             // their authors (lib/foundCache.ts).
-            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolve, origin, height) : await unbagRemembered(ev, hexToBytes(keyHex), resolve, origin, height)
+            items = guideIds.has(ev.id) ? await unbag(ev, hexToBytes(keyHex), resolve, origin, height, { references: 0, turn }) : await unbagRemembered(ev, hexToBytes(keyHex), resolve, origin, height, turn)
           } catch {
-            unread.add(ev.id)
-            continue
+            // What its first turn came to stands, if there was one.
+            if (!read.has(ev.id)) unread.add(ev.id)
+            return null
           }
+          // Left out in its first turn, and read in its second (openInTurn): read.
+          unread.delete(ev.id)
+          read.add(ev.id)
           if (tally.unsure > 0) unsure.add(region)
           if (items.length > 0) opened.push(region)
-          found.push(...items)
+          return items
+        })
+        const finds = found.flatMap((items) => items ?? [])
+        // Shown early, and in the end another copy of the same item stands for it (lib/hidden.ts firstOfEach).
+        if (early.size > 0 && id === reqId.current) {
+          for (const h of finds) early.delete(h.eventId)
+          if (early.size > 0) useShards.getState().dropFinds((h) => early.has(h.eventId))
         }
-        return { found, opened, unread, unsure }
+        return { found: finds, opened, unread, unsure }
       }
 
       /*

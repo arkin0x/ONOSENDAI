@@ -88,7 +88,7 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
   const group = useRef<Group>(null)
   const made = useMemo(() => {
     const moving = newMoving(), sky = bakeSky(gl), noise = noiseTexture()
-    const body = voidsirenGeometry(parts.data), glows = glowGeometry(parts), stuff = voidsirenMaterial(moving, sky, noise), shine = glowMaterial(moving)
+    const body = voidsirenGeometry(parts), glows = glowGeometry(parts), stuff = voidsirenMaterial(moving, sky, noise), shine = glowMaterial(moving)
     return { moving, body, glows, stuff, shine, dispose: () => { for (const x of [sky, noise, body, glows, stuff, shine]) x.dispose() } }
   }, [parts, gl])
   useEffect(() => made.dispose, [made])
@@ -98,7 +98,7 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
   useEffect(() => {
     if (!shown) return
     const pose = new Quaternion(0, 0, 0, 0)
-    let raf = 0, last = performance.now(), box: Box | null = null, heard = -1, drawnRinging = false
+    let raf = 0, skipped = 0, last = performance.now(), box: Box | null = null, heard = -1, drawnRinging = false
     const loop = (now: number): void => {
       raf = requestAnimationFrame(loop)
       const dt = now - last
@@ -107,7 +107,10 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
       if (moving) up.current = still ? goal : goal ? Math.min(1, up.current + dt / RAISE_MS) : Math.max(0, up.current - dt / RAISE_MS)
       const ringing = rung.some((r) => now - r.at < 2200)
       if (!moving && !ringing && !drawnRinging && heard === rings && box === frame.box && pose.equals(cameraPose)) return
+      // Only turning: its light runs over it, which half the frames show as well.
+      if (!moving && !ringing && !drawnRinging && heard === rings && box === frame.box && skipped++ < 1) return
       if (!seen(frame.el)) return
+      skipped = 0
       drawnRinging = ringing
       heard = rings
       box = frame.box

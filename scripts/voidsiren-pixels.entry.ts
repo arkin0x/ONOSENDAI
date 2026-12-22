@@ -15,7 +15,7 @@ try {
   const moving = newMoving(), stuff = voidsirenMaterial(moving, bakeSky(gl), noiseTexture())
   // Forced in by hand, to know the count sees one: a hundredth of the pixels made no number just before the last line.
   if (force) stuff.fragmentShader = stuff.fragmentShader.replace('  gl_FragColor = vec4(col, 1.0);', '  if (mod(gl_FragCoord.x, 10.0) < 1.0 && mod(gl_FragCoord.y, 10.0) < 1.0) col = vec3(sqrt(-1.0 - vF.y * vF.y));\n  gl_FragColor = vec4(col, 1.0);')
-  const mesh = new Mesh(voidsirenGeometry(voidsirenParts().data), stuff), g = new Group(), scene = new Scene(), cam = new PerspectiveCamera(50, w / h, 0.05, 40)
+  const mesh = new Mesh(voidsirenGeometry(voidsirenParts()), stuff), g = new Group(), scene = new Scene(), cam = new PerspectiveCamera(50, w / h, 0.05, 40)
   mesh.frustumCulled = false
   g.add(mesh); scene.add(g)
   const px = new Float32Array(w * h * 4)

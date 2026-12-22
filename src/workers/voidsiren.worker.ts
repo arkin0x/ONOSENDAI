@@ -3,5 +3,5 @@ import { voidsirenParts } from '../lib/voidsiren/model'
 
 self.onmessage = () => {
   const parts = voidsirenParts()
-  ;(self as unknown as Worker).postMessage(parts, [parts.data.buffer as ArrayBuffer])
+  ;(self as unknown as Worker).postMessage(parts, [parts.data.buffer as ArrayBuffer, parts.index.buffer as ArrayBuffer])
 }

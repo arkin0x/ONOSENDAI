@@ -13,7 +13,7 @@ try {
     const page = await browser.newPage()
     page.on('console', (m) => { if (m.type() === 'error') console.log(m.text().slice(0, 800)) })
     await page.route(`${BASE}/__voidsiren-pixels?*`, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><html><body><script type="module" src="/scripts/voidsiren-pixels.entry.ts"></script></body></html>' }))
-    await page.goto(`${BASE}/__voidsiren-pixels?force=${force}`)
+    await page.goto(`${BASE}/__voidsiren-pixels?force=${force}`, { timeout: 150000, waitUntil: 'commit' })
     await page.waitForFunction(() => window.__out, null, { timeout: 240_000 })
     const out = await page.evaluate(() => window.__out)
     const good = force ? out.bad > 0 : out.bad === 0 && out.drawn > 0

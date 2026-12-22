@@ -16,17 +16,20 @@
 import { AddEquation, ClampToEdgeWrapping, CustomBlending, DataTexture, DoubleSide, LinearFilter, Matrix3, Mesh, NoBlending, OneFactor, OrthographicCamera, PlaneGeometry, RGBAFormat, RepeatWrapping, Scene, ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderTarget, ZeroFactor, type WebGLRenderer } from 'three'
 import { BRIDGE_SPREAD, PART, TINES, TINE_SPREAD } from './model'
 
-const SKY_W = 512, SKY_H = 256
+const SKY_W = 384, SKY_H = 384
 /** How blurred each row of the sky's picture is. */
 const SKY_ROWS = [0.03, 0.12, 0.24, 0.36, 1]
 /** The brightest the picture holds: kept as a square root, so the darks have their steps. */
 const SKY_MAX = 4
 
+/** How much of its square the unfolded sky fills: the rest is a margin of about a texel. */
+const INSIDE = `const float INSIDE = ${(1 - 3 / SKY_W).toFixed(6)};`
 const FULL = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }'
 const f = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n))
 
 const SKY_FRAGMENT = /* glsl */ `
 precision highp float;
+${INSIDE}
 varying vec2 vUv;
 float sq(float x) { return x * x; }
 float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
@@ -68,14 +71,18 @@ vec3 sky(vec3 d, float r) {
 void main() {
   float rows = ${f(SKY_ROWS.length)}, row = floor(min(vUv.y * rows, rows - 0.5)), v = fract(min(vUv.y * rows, rows - 0.0001));
   float r = ${SKY_ROWS.slice(0, -1).map((r, i) => `row < ${f(i + 0.5)} ? ${f(r)} : `).join('')}${f(SKY_ROWS[SKY_ROWS.length - 1])};
-  float lon = (vUv.x - 0.5) * 6.2831853, lat = v * 3.14159265;
-  vec3 d = vec3(cos(lon) * sin(lat), cos(lat), sin(lon) * sin(lat));
+  // The sphere unfolded to a square, up in its middle and down at its corners; a texel of it folded over each edge, so
+  // a read there never runs into the next row.
+  vec2 p = (vec2(vUv.x, v) - 0.5) * 2.0 / INSIDE;
+  vec3 d = vec3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y);
+  if (d.y < 0.0) d.xz = (1.0 - abs(d.zx)) * vec2(d.x < 0.0 ? -1.0 : 1.0, d.z < 0.0 ? -1.0 : 1.0);
+  d = normalize(d);
   gl_FragColor = vec4(sqrt(clamp(sky(d, r), 0.0, ${f(SKY_MAX)}) / ${f(SKY_MAX)}), 1.0);
 }`
 
 /** The sky drawn once into its picture, with the renderer as it was afterwards. */
 export function bakeSky(gl: WebGLRenderer): WebGLRenderTarget {
-  const rt = new WebGLRenderTarget(SKY_W, SKY_H * SKY_ROWS.length, { type: UnsignedByteType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: RepeatWrapping, wrapT: ClampToEdgeWrapping, depthBuffer: false, generateMipmaps: false })
+  const rt = new WebGLRenderTarget(SKY_W, SKY_H * SKY_ROWS.length, { type: UnsignedByteType, format: RGBAFormat, minFilter: LinearFilter, magFilter: LinearFilter, wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, depthBuffer: false, generateMipmaps: false })
   const mat = new ShaderMaterial({ vertexShader: FULL, fragmentShader: SKY_FRAGMENT, depthTest: false, depthWrite: false, blending: NoBlending })
   const quad = new Mesh(new PlaneGeometry(2, 2), mat), scene = new Scene()
   quad.frustumCulled = false
@@ -174,11 +181,13 @@ float vnoise(vec3 p) {
   return mix(g.x, g.y, f.z);
 }
 float fbm(vec3 p) { return vnoise(p) * 0.55 + vnoise(p * 2.1 + 3.0) * 0.3 + vnoise(p * 4.3 + 7.0) * 0.15; }
+${INSIDE}
 const float ROWS = ${f(SKY_ROWS.length)};
 vec3 skyRow(vec2 uv, float row) { vec3 c = texture2D(uSky, vec2(uv.x, (uv.y + row) / ROWS)).rgb; return c * c * ${f(SKY_MAX)}; }
 vec2 skyAt(vec3 d) {
-  float flat0 = abs(d.x) + abs(d.z) < 1e-4 ? 1e-4 : 0.0;
-  return vec2(atan(d.z, d.x + flat0) / 6.2831853 + 0.5, clamp(acos(clamp(d.y, -1.0, 1.0)) / 3.14159265, ${f(0.6 / SKY_H)}, ${f(1 - 0.6 / SKY_H)}));
+  vec3 u = d / max(abs(d.x) + abs(d.y) + abs(d.z), 1e-5);
+  if (u.y < 0.0) u.xz = (1.0 - abs(u.zx)) * vec2(u.x < 0.0 ? -1.0 : 1.0, u.z < 0.0 ? -1.0 : 1.0);
+  return u.xz * INSIDE * 0.5 + 0.5;
 }
 vec3 skyRough(vec3 d, float r) {
   float at = r < 0.12 ? (r - 0.03) / 0.09 : r < 0.24 ? 1.0 + (r - 0.12) / 0.12 : r < 0.36 ? 2.0 + (r - 0.24) / 0.12 : 3.0 + (r - 0.36) / 0.64;
@@ -200,7 +209,7 @@ vec3 metal(vec3 c, float rough, vec3 n, vec3 v, vec3 amb) {
 vec3 nacre(vec3 base, vec3 n, vec3 v, vec3 vv, float phase, float emit) {
   vec3 p = vO * vec3(2.6, 2.6, 0.9);
   float f1 = fbm(p + phase * 9.0), f2 = fbm(p * 1.7 - vv * 0.45 + 5.0);
-  vec3 np = dir(n + 0.05 * (vec3(f1, fbm(p + 17.0), f2) - 0.5));
+  vec3 np = dir(n + 0.05 * (vec3(f1, vnoise(p + 17.0), f2) - 0.5));
   float ndv = clamp(dot(np, v), 0.0, 1.0), ndv0 = clamp(dot(n, v), 0.0, 1.0);
   vec3 h = dir(L + v);
   vec3 film = 0.5 + 0.5 * cos(6.2832 * (vec3(0.0, 0.33, 0.67) + 0.8 * ndv + 0.75 * f2 + 0.35 * f1 + phase + 0.25 * dot(vv, vec3(0.5, 0.2, 0.8))));

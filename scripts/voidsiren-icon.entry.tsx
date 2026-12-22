@@ -35,7 +35,7 @@ try {
   document.body.appendChild(gl.domElement)
   const moving = newMoving()
   moving.uUp.value = 1
-  const body = voidsirenGeometry(voidsirenParts().data)
+  const body = voidsirenGeometry(voidsirenParts())
   body.computeBoundingBox()
   const middle = body.boundingBox!.getCenter(new Vector3()), mesh = new Mesh(body, voidsirenMaterial(moving, bakeSky(gl), noiseTexture(), true))
   mesh.position.copy(middle).negate()

@@ -16,7 +16,7 @@
  * The tines stand as they are played, a quarter further apart than at rest; material.ts draws them in when it is only held.
  */
 
-import { BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, SphereGeometry, Vector3 } from 'three'
+import { BufferAttribute, BufferGeometry, InterleavedBuffer, InterleavedBufferAttribute, Matrix4, SphereGeometry, Vector3 } from 'three'
 
 type V3 = [number, number, number]
 /** x and z. */
@@ -625,19 +625,55 @@ function tines(k: Kit): void {
 }
 
 /** The whole instrument as numbers: what the worker hands the page (workers/voidsiren.worker.ts). */
-export interface VoidsirenParts { data: Float32Array; glows: { x: number; y: number; z: number; r: number }[] }
+export interface VoidsirenParts { data: Float32Array; index: Uint32Array; glows: { x: number; y: number; z: number; r: number }[] }
 
 export function voidsirenParts(far = false): VoidsirenParts {
   const k = new Kit()
   floral(k, far)
   bridge(k)
   tines(k)
-  return { data: k.data.slice(0, k.corners * STRIDE), glows: k.glows }
+  return { ...drawnOnce(k.data.subarray(0, k.corners * STRIDE)), glows: k.glows }
+}
+
+/** Where the eye is as it is raised (pose.ts), from the instrument: held, it is seen from nearly the same side. */
+const EYE: V3 = [0, 1.15, 2.52]
+
+/**
+ * The same corners, each kept once, and the faces from the nearest to the eye to the furthest. What is in front is
+ * then drawn first, and what it hides is never coloured in: it is only ever seen from about here, so once is enough.
+ */
+function drawnOnce(all: Float32Array): { data: Float32Array; index: Uint32Array } {
+  const corners = all.length / STRIDE, faces = corners / 3, near = new Float32Array(faces)
+  for (let f = 0; f < faces; f++) {
+    let x = 0, y = 0, z = 0
+    for (let i = f * 3 * STRIDE; i < (f + 1) * 3 * STRIDE; i += STRIDE) { x += all[i]; y += all[i + 1]; z += all[i + 2] }
+    near[f] = Math.hypot(x / 3 - EYE[0], y / 3 - EYE[1], z / 3 - EYE[2])
+  }
+  const order = Uint32Array.from({ length: faces }, (_, f) => f).sort((a, b) => near[a] - near[b])
+  const bits = new Uint32Array(all.buffer, all.byteOffset, all.length), size = 1 << 18, seat = new Int32Array(size).fill(-1)
+  const data = new Float32Array(all.length), out = new Uint32Array(data.buffer), index = new Uint32Array(corners)
+  let kept = 0, at = 0
+  for (const f of order) for (let c = f * 3; c < f * 3 + 3; c++) {
+    const from = c * STRIDE
+    let h = 0
+    for (let k = 0; k < STRIDE; k++) h = Math.imul(h ^ bits[from + k], 0x9e3779b1) ^ (h >>> 15)
+    let s = h & (size - 1)
+    for (; seat[s] >= 0; s = (s + 1) & (size - 1)) {
+      const to = seat[s] * STRIDE
+      let k = 0
+      while (k < STRIDE && out[to + k] === bits[from + k]) k++
+      if (k === STRIDE) break
+    }
+    if (seat[s] < 0) { seat[s] = kept; out.set(bits.subarray(from, from + STRIDE), kept * STRIDE); kept++ }
+    index[at++] = seat[s]
+  }
+  return { data: data.slice(0, kept * STRIDE), index }
 }
 
 /** Those numbers as a mesh's shape. */
-export function voidsirenGeometry(data: Float32Array): BufferGeometry {
+export function voidsirenGeometry({ data, index }: Pick<VoidsirenParts, 'data' | 'index'>): BufferGeometry {
   const g = new BufferGeometry(), all = new InterleavedBuffer(data, STRIDE)
+  g.setIndex(new BufferAttribute(index, 1))
   let from = 0
   for (const [name, size] of [['position', 3], ['normal', 3], ['aCol', 3], ['aFx', 4], ['aId', 2], ['aB', 4]] as const) { g.setAttribute(name, new InterleavedBufferAttribute(all, size, from)); from += size }
   return g

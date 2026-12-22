@@ -268,7 +268,7 @@ export function useBlueprintUnlockWatch(): void {
   const loadedFor = useBlueprints((s) => s.loadedFor)
   const demo = useDemo((d) => d.active)
   useEffect(() => {
-    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(readRecord(c.record)?.title))
+    if (me && loadedFor === me && keyed && !demo) runBlueprintCatchUp(me, useBlueprints.getState().cards, (c) => foundWords(recordTitle(c.record)))
   }, [me, loadedFor, keyed, demo])
   const close = useCallback(() => { closeBagOpenedByChip() }, [])
   useCloseByKey(stillThat && keyed, close)

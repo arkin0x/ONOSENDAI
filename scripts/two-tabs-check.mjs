@@ -12,6 +12,7 @@
  * | same | hop at the same moment |
  * | walk | WALK in turn, then in both at once, then WALK in one and a hop in the other |
  * | close | one is closed in the middle of a send: the move arrived, then the move was lost |
+ * | gone | both move at the same moment, and the one that sends first closes while the other waits |
  * | reload | one reloads while the other sends |
  * | off | the relay goes away and comes back; then again in the middle of sending moves made LOCAL in both |
  * | full | the browser's storage for the site is full, both move, one is closed, then there is room |
@@ -108,6 +109,8 @@ async function world(label, view = { width: 1000, height: 700 }, phone = false) 
       if (i >= 0) { if (w.store[i].created_at > ev.created_at) return; w.store.splice(i, 1) }
     }
     w.store.push(ev)
+    // Kept, and told only to who asks: a tab whose live feed is behind.
+    if (w.quiet) return
     for (const s of w.subs) if (s.filters.some((f) => matchFilter(f, ev))) { try { s.ws.send(JSON.stringify(['EVENT', s.id, ev])) } catch { /* gone */ } }
   }
   w.relayOff = async () => { w.down = true; for (const ws of [...w.sockets]) await ws.close({ code: 1001, reason: 'going away' }).catch(() => {}); w.sockets.clear(); w.subs.clear(); log(`${label} relay off`) }
@@ -298,6 +301,29 @@ const cases = {
       const id2 = await hop(b2, 'x'); log(`   B, opened again, moves: ${short(id2)}`)
       await compare(w, `closed mid-send, the move ${fate === 'lost' ? 'never arrived' : 'arrived with no answer'}`)
     }
+  },
+  async gone() {
+    let met = 0, forked = 0
+    for (let i = 0; i < ROUNDS * 2; i++) {
+      const { w, a, b } = await pair(`gone-${i}`)
+      const from = tips(w)[0]
+      let first = null
+      w.onMove = (ev, tab) => { if (!first) { first = { id: ev.id, tab }; w.quiet = true; setTimeout(() => { void w.close(tab) }, 600) } return 'ok' }
+      await Promise.all([press(a, 'x'), press(b, 'y')])
+      for (let k = 0; k < 300 && !first?.tab.closed; k++) await sleep(100)
+      const left = first?.tab === a ? b : a
+      await sleep(12_000)
+      const two = [...w.signed.values()].filter((e) => e.prev === from)
+      const out = chain(w).filter((e) => prevOf(e) === from)
+      if (two.length > 1) met++
+      if (out.length > 1) forked++
+      const s = await state(left)
+      log(`   round ${i}: ${first?.tab.name} sent ${short(first?.id)} and closed; ${two.length} moves signed from ${short(from)}, ${out.length} on the relay; ${left.name}: head ${short(s.head)}, unsent ${s.unsent}${s.conflict ? `, asks ${s.conflict}` : ''}`)
+      w.onMove = null; w.quiet = false
+      await w.ctx.close()
+    }
+    ok('the first closes while the other waits: met', met > 0, `${met} of ${ROUNDS * 2} rounds with a move each`)
+    ok('the first closes while the other waits: no fork on the relay', forked === 0, `${forked} forked`)
   },
   async reload() {
     const { w, a, b } = await pair('reload')

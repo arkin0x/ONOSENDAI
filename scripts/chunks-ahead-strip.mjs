@@ -1,0 +1,190 @@
+/**
+ * chunks-ahead-strip.mjs: how far off the chunk dead ahead shows its real blocks, on one approach over surveyed land in
+ * a ship at 22 and at 64 blocks a second (or on foot), with a strip of it at 200, 150, 100 and 60 blocks; and what it
+ * costs: triangles and draws a frame, the blocks worker's time a second, meshes' memory. And what a look round makes anew.
+ *
+ * The page's clock is this script's (as far-fade-strip.mjs). The blocks worker's answers are held back by that clock as
+ * long as a phone would take: a fixed time a job (this server's own, measured), SLOW times over, one job at a time.
+ * LOCAL only: a throwaway identity, every other host refused, every socket answered here.
+ *
+ *   node scripts/chunks-ahead-strip.mjs http://localhost:5400/ <out dir>     ONLY=22,64,foot,look  SLOW=3
+ */
+import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { chromium } from 'playwright'
+import { getPublicKey, nip19 } from 'nostr-tools'
+
+const URL = process.argv[2] ?? 'http://localhost:5400/'
+const OUT = process.argv[3] ?? 'chunks-ahead-strip'
+const ONLY = (process.env.ONLY ?? '22,64').split(',')
+const SLOW = Number(process.env.SLOW ?? 3)
+const RATIO = Number(process.env.RATIO ?? 1.5)
+/** The size the frames are drawn at between pictures: small, for time. */
+mkdirSync(OUT, { recursive: true })
+let bad = 0
+const STEP = 1000 / 30
+const rest = (ms) => new Promise((r) => setTimeout(r, ms))
+const sk = new Uint8Array(createHash('sha256').update('far-fade-strip sun').digest()), pk = getPublicKey(sk), ns = nip19.nsecEncode(sk)
+
+async function open(browser) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: RATIO, isMobile: true, hasTouch: true })
+  await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
+  await ctx.routeWebSocket(/.*/, (ws) => {
+    if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
+    ws.onMessage((raw) => {
+      let m; try { m = JSON.parse(String(raw)) } catch { return }
+      if (!Array.isArray(m)) return
+      if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
+      else if (m[0] === 'COUNT') ws.send(JSON.stringify(['COUNT', m[1], { count: 0 }]))
+      else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1]?.id, true, '']))
+    })
+  })
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(180_000)
+  page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
+  await page.clock.install({ time: new Date('2026-12-22T00:00:00Z') })
+  await page.addInitScript(([pk, ns]) => {
+    try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
+    const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0 })
+    const P = WebGL2RenderingContext.prototype
+    for (const [name, at] of [['drawElements', 1], ['drawElementsInstanced', 1], ['drawArrays', 2]]) {
+      const was = P[name]
+      P[name] = function (...a) { n.draws++; if (a[0] === 4) n.tris += (a[at] / 3) * (name === 'drawElementsInstanced' ? a[4] : 1); return was.apply(this, a) }
+    }
+  }, [pk, ns])
+  await page.route(/\/src\/scene\/renderBudget\.ts/, async (route) => { const res = await route.fetch(); await route.fulfill({ response: res, body: `${await res.text()}\n;DprGovernor.prototype.frame = () => null;` }) })
+  await page.route(/\/src\/lib\/terrain\/makeBlocksClient\.ts/, async (route) => {
+    const res = await route.fetch(), was = await res.text()
+    const body = was.replace('job.resolve(event.data);', '__hold(event.data.type, () => job.resolve(event.data));').replace(/job\.resolve\(event\.data\)\n/, '__hold(event.data.type, () => job.resolve(event.data))\n')
+    if (body === was) { bad++; console.log('PROBLEM the worker is not held back') }
+    await route.fulfill({ response: res, body: `${body}
+      let __free = 0;
+      function __hold(type, done) {
+        const c = ({ generate: 32, mesh: 23, light: 9.3, fine: 4 })[type] ?? 0, now = performance.now(), ms = c * ${SLOW};
+        if (window.__n) { window.__n.work[type] = (window.__n.work[type] ?? 0) + 1; window.__n.workMs += ms }
+        __free = Math.max(now, __free) + ms; setTimeout(done, __free - now);
+      }` })
+  })
+  await page.goto(`${URL}?ship=1&far=8`)
+  await page.waitForTimeout(12000)
+  await page.keyboard.press('Escape')
+  await page.evaluate(async () => {
+    const tu = (await import('/src/store/useTutorial.ts')).useTutorial
+    if (tu.getState().active) tu.getState().end('skipped')
+    const nc = (await import('/src/newcomer/useNewcomer.ts')).useNewcomer
+    nc.setState({ record: { ...nc.getState().record, stage: 'graduated', choice: undefined } })
+    const f = () => { window.__n.frames++; requestAnimationFrame(f) }; requestAnimationFrame(f)
+  })
+  await page.getByRole('button', { name: 'LATER' }).click({ timeout: 1500 }).catch(() => {})
+  await page.evaluate(async () => { (await import('/src/store/padMode.ts')).enterTerrainMode({ noFall: true }) })
+  for (let i = 0; i < 60 && !(await page.evaluate(async () => !!(await import('/src/store/useTerrain.ts')).terrainSession)); i++) await page.waitForTimeout(1000)
+  await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(false))
+  await page.evaluate(async () => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x: 0, y: 0, z: 1 }))
+  return { ctx, page }
+}
+
+const shipDo = (page, what, ...args) => page.evaluate(async ([what, args]) => { (await import('/src/store/useShip.ts'))[what](...args) }, [what, args])
+
+/** Land: every chunk of these ranges surveyed, by chunk offset from yours now, but `keep`'s; returns the key of `keep`, dead ahead. */
+const land = (page, [x0, x1], [z0, z1], keep) => page.evaluate(async ([x0, x1, z0, z1, keep]) => {
+  const t = await import('/src/store/useTerrain.ts'), { chunkKey, chunkOf } = await import('/src/lib/terrain/coords.ts')
+  const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+  const s = t.terrainSession, at = t.headNow(), c = chunkOf(at.x, at.y, at.z, cs.plane)
+  const put = (dx, dy, dz) => {
+    const key = chunkKey({ x: c.x + 32n * BigInt(dx), y: c.y + 32n * BigInt(dy), z: c.z + 32n * BigInt(dz), plane: cs.plane })
+    s.surveyedKeys.add(key); s.revisions.set(key, { revision: 5, surveyed: 1 }); return key
+  }
+  for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { put(x, -1, z); if (Math.abs(x) >= 2 && (x + z) % 3 === 0) put(x, 0, z) }
+  const key = put(...keep)
+  s.version++
+  void t.syncTerrain()
+  return key
+}, [x0, x1, z0, z1, keep])
+
+/** The chunk dead ahead: how far off its near face is, whether it is drawn in real blocks, and what is held. */
+const say = (page, key) => page.evaluate(async (key) => {
+  const t = await import('/src/store/useTerrain.ts'), { parseChunkKey } = await import('/src/lib/terrain/coords.ts'), f = await import('/src/terrain/farTerrain.ts'), { fieldEdge } = await import('/src/terrain/fieldRing.ts')
+  const at = t.headNow(), b = parseChunkKey(key), l = (await import('/src/lib/ships/flight.ts')).shipFlight
+  const d = Number(b.z - at.z), m = window.__scene?.getObjectByName(`terrain-chunk-${key}`), [near, far] = fieldEdge()
+  const mat = m && (Array.isArray(m.material) ? m.material[0] : m.material)
+  // Real blocks: its mesh drawn, more than half in, and nearer than the middle of the band where blocks drop by distance.
+  const real = !!m && m.visible && (mat.uniforms.appear?.value ?? 1) > 0.5 && d < (near + far) / 2
+  let meshes = 0, bytes = 0, drawn = 0
+  window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-(?!wall|outlines)/.test(o.name)) { meshes++; if (o.visible) drawn++; const g = o.geometry; bytes += (g.index?.array.byteLength ?? 0) + (g.getAttribute('position')?.data?.array.byteLength ?? 0) } })
+  const held = [...t.terrainSession.world.chunks.values()].filter((s) => s.blocks).length
+  return { d, real, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work } } }
+}, key)
+
+async function run(page, ms) { for (let left = ms; left > 0; left -= STEP) { await page.clock.runFor(STEP); await rest(12) } }
+
+async function strip(browser, name, frames) {
+  const w = 390, h = 520
+  const page = await (await browser.newContext({ viewport: { width: Math.min(4, frames.length) * (w + 4), height: Math.ceil(frames.length / 4) * (h + 22) } })).newPage()
+  await page.setContent(`<body style="margin:0;background:#fff;display:grid;grid-template-columns:repeat(4,${w + 4}px);font:14px monospace">${frames.map((f) => `<div style="height:${h + 22}px"><img width="${w}" height="${h}" src="data:image/png;base64,${f.png}"><div>${f.say}</div></div>`).join('')}</body>`)
+  await page.screenshot({ path: `${OUT}/${name}.png` })
+  await page.close()
+}
+const shot = async (page) => (await page.screenshot({ clip: { x: 0, y: 100, width: 390, height: 520 } })).toString('base64')
+
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+try {
+  for (const what of ONLY) {
+    const t00 = Date.now()
+    const { ctx, page } = await open(browser)
+    await page.addStyleTag({ content: 'body * { visibility: hidden !important } canvas[data-scene] { visibility: visible !important }' })
+    const flies = what === '22' || what === '64', speed = Number(what)
+    if (flies) {
+      const got = await page.evaluate(async () => {
+        const i = (await import('/src/store/useTerrain.ts')).useTerrain.getState().inventory.hotbar.indexOf(1100)
+        ;(await import('/src/terrain/Hotbar.tsx')).pressSlot(i); await new Promise((r) => setTimeout(r, 3000)); return (await import('/src/store/useShip.ts')).useShip.getState().seated?.id
+      })
+      if (!got) { bad++; console.log('PROBLEM not seated') }
+    }
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 500))
+    if (flies) { await shipDo(page, 'setThrottle', 2); if (speed === 64) await shipDo(page, 'holdBurn', true) }
+    await run(page, flies ? 3000 : 300)
+    if (flies) {
+      // Land that begins past what is drawn, and the chunk dead ahead a way into it.
+      const key = await land(page, [-4, 4], [9, 24], [0, 0, 14])
+      const frames = [], marks = [200, 150, 100, 60], rows = []
+      let real = null, from = null
+      for (let i = 0; i < 2000; i++) {
+        const s = await say(page, key)
+        if (from === null && s.d <= 260) from = { s, t: 0, i }
+        if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
+        while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
+        if (i % 5 === 0) rows.push({ i, ...s })
+        if (s.d <= 44 || (i > 20 && s.speed < 3)) {
+          const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
+          console.log(`${what}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
+          break
+        }
+        await run(page, STEP)
+      }
+      if (!real) { bad++; console.log('PROBLEM never in real blocks') }
+      if (frames.length < 4) { bad++; console.log(`PROBLEM ${frames.length} pictures of 4`) }
+      await strip(browser, `approach-${what}`, frames)
+      writeFileSync(`${OUT}/approach-${what}.json`, JSON.stringify(rows))
+    } else {
+      // Standing on land all round. A look round, a quarter turn at a time and back: what is made again.
+      const key = await land(page, [-6, 6], [-6, 10], [0, 0, 3])
+      let was = null
+      for (let i = 0; i < 60; i++) { await run(page, 500); const n = (await say(page, key)).n; if (was && JSON.stringify(n.work) === JSON.stringify(was.work)) break; was = n }
+      const turn = async (x, z, name) => {
+        const a = await say(page, key)
+        await page.evaluate(async ([x, z]) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x, y: 0, z }), [x, z])
+        await run(page, 4000)
+        const b = await say(page, key), fr = Math.max(1, b.n.frames - a.n.frames)
+        console.log(`look ${name}: made ${JSON.stringify(Object.fromEntries(Object.entries(b.n.work).map(([k, v]) => [k, v - (a.n.work[k] ?? 0)])))} in 4 s, ${b.meshes} meshes, ${b.drawn} drawn, ${b.held} held, ${b.mb} MB, ${Math.round((b.n.tris - a.n.tris) / fr)} triangles and ${((b.n.draws - a.n.draws) / fr).toFixed(1)} draws a frame`)
+        frames.push({ png: await shot(page), say: name })
+      }
+      const frames = []
+      await turn(0, 1, 'ahead'); await turn(1, 0, 'right'); await turn(0, 1, 'ahead again'); await turn(0, -1, 'behind'); await turn(0, 1, 'ahead again')
+      await strip(browser, 'look', frames)
+    }
+    console.log(`(${Math.round((Date.now() - t00) / 1000)} s of this machine)`)
+    await ctx.close()
+  }
+} finally { await browser.close() }
+console.log(bad ? `PROBLEMS: ${bad}` : 'ALL GOOD')
+process.exit(bad ? 1 : 0)

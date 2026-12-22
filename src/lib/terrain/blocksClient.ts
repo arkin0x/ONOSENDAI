@@ -60,8 +60,13 @@ export function generateChunkLoose(base: ChunkBase, revision: GroundRevision): P
 }
 
 /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-export function meshChunkAsync(blocks: Uint8Array, borders: Borders): Promise<ChunkMesh> {
-  return field.meshChunkAsync(blocks, borders)
+export function meshChunkAsync(blocks: Uint8Array, borders: Borders, edges = false): Promise<ChunkMesh> {
+  return field.meshChunkAsync(blocks, borders, edges)
+}
+
+/** A chunk's fine copy (lib/terrain/fineLod.ts), from a copy of its blocks. */
+export function fineAsync(blocks: Uint8Array): Promise<Uint8Array> {
+  return field.fineAsync(blocks)
 }
 
 /**

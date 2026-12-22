@@ -9,17 +9,20 @@ import { clearTable, seeThroughTable, tileTable } from './blocks'
 import type { ChunkBase } from './coords'
 import { generate, type GroundRevision } from './generate'
 import { meshChunk, type Borders, type ChunkMesh } from './mesh'
+import { fineQuads } from './fineLod'
 import { computeLight, lightTables, type LightTables } from './light'
 
 export type BlocksRequest =
   | { type: 'generate'; id: number; base: ChunkBase; revision: GroundRevision }
-  | { type: 'mesh'; id: number; blocks: Uint8Array; borders: Borders }
+  | { type: 'mesh'; id: number; blocks: Uint8Array; borders: Borders; /** mesh.ts meshChunk `edges`. */ edges?: boolean }
+  | { type: 'fine'; id: number; blocks: Uint8Array }
   | { type: 'light'; id: number; around: Array<Uint8Array | null>; skyTop: Uint8Array | null }
 
 export type BlocksAnswer =
   | { type: 'generate'; id: number; blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number; maxHardness: number; meanHardness: number; ms: number }
   | { type: 'mesh'; id: number; mesh: ChunkMesh; ms: number }
   | { type: 'light'; id: number; light: Uint8Array<ArrayBuffer>; ms: number }
+  | { type: 'fine'; id: number; quads: Uint8Array; ms: number }
   | { type: 'error'; id: number; message: string }
 
 let tiles: Uint8Array | null = null
@@ -40,10 +43,14 @@ export function handleBlocks(req: BlocksRequest): { answer: BlocksAnswer; transf
       const light = computeLight(req.around, req.skyTop, lights)
       return { answer: { type: 'light', id: req.id, light, ms: performance.now() - t0 }, transfer: [light.buffer] }
     }
+    if (req.type === 'fine') {
+      const quads = fineQuads(req.blocks)
+      return { answer: { type: 'fine', id: req.id, quads, ms: performance.now() - t0 }, transfer: [quads.buffer] }
+    }
     tiles ??= tileTable()
     clears ??= clearTable()
     seen ??= seeThroughTable()
-    const mesh = meshChunk(req.blocks, req.borders, tiles, clears, seen)
+    const mesh = meshChunk(req.blocks, req.borders, tiles, clears, seen, undefined, undefined, req.edges)
     return { answer: { type: 'mesh', id: req.id, mesh, ms: performance.now() - t0 }, transfer: [mesh.vertices.buffer, mesh.indices.buffer, mesh.clearVertices.buffer, mesh.clearIndices.buffer] }
   } catch (err) {
     return { answer: { type: 'error', id: req.id, message: err instanceof Error ? err.message : String(err) }, transfer: [] }

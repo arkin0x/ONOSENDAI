@@ -7,7 +7,7 @@
  *
  * Each box fades in where its chunk's blocks drop out: every pixel of it by
  * its own distance from the nearer of you and the look centre, across the band
- * the blocks drop in (terrain/fieldRing.ts fieldEdge), so blocks and box
+ * the blocks drop in (terrain/fieldRing.ts ringEdge), so blocks and box
  * cross over smoothly as you walk away, and a box never shows over blocks
  * still drawn in full. Past the boxes' reach (the fog's end) they are gone in
  * the fog, and fade away before it anyway. Near the camera they all but vanish
@@ -56,7 +56,7 @@ import { SHADE } from '../lib/terrain/mesh'
 import { TerrainWorld, type ChunkSlot } from '../lib/terrain/world'
 import type { ViewAxes } from '../lib/space'
 import { tvIsOn } from '../store/tvOn'
-import { fieldEdge } from '../terrain/fieldRing'
+import { ringEdge } from '../terrain/fieldRing'
 import { FAR_COME_MS, farDrawn } from '../terrain/farTerrain'
 import {
   CUBE_APPEAR_MS, CUBE_CAM_BLEND, CUBE_CAM_CLEAR, CUBE_CAM_LOOK_CLEAR, CUBE_CAM_LOOK_FULL, CUBE_FADE_OUT, CUBE_GREY, CUBE_OPACITY, ExtentMemory, boxFor, contentBox, cubeReach, pickCubes, smooth, type CellBox, type KnownChunk,
@@ -258,7 +258,7 @@ export function ChunkFarCubes({ axes }: { axes: ViewAxes }): JSX.Element {
     const look = lookCell(s)
     if (look !== w.look) { w.look = look; w.lookKey = look ? TerrainWorld.chunkOf(look[0], look[1], look[2]).join(',') : '' }
     const c = w.chunk
-    const [near, far] = fieldEdge()
+    const [near, far] = ringEdge()
     const fog = state.scene.fog as { far?: number } | null
     const reach = cubeReach(fog && typeof fog.far === 'number' ? fog.far * 2 ** zoom : Infinity)
     const others = othersVersion()

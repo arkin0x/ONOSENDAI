@@ -90,7 +90,7 @@ import type { RayHit } from '../lib/terrain/raycast'
 import { airProblem, bodyCells, placeTarget, type Cell } from '../lib/terrain/airPlace'
 import {
   addExplicit, applyCarried, connectShareHost, explicitCells, fieldClosing, liveChanged, noteChange, noteChanges, noteMove, othersRevision, othersSurveys, planeLocked, prepareChunk, publishedPlane, READ_RING, identityLeaving,
-  drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
+  drawAhead, drawLook, readNear, sharedKeys, shownFromBase, shownRevision, surveyedForYou, terrainClosed, terrainOpened, viewOf, NEWER_NEEDED,
   authorClaims, chunkRead, homeOwnerHere, rewrittenDevelop, shownFromCopy, cellAuthor, othersHomeHere,
 } from './terrainShare'
 import { loadBuilder, releaseBuilderDb } from '../lib/terrain/builderKey'
@@ -105,6 +105,7 @@ import { flushInventorySoon, loadedInventory, noteInventory, nudgeInventory, onI
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
+import { ahead, beside, chunkRank, fullOffsets, fullRank, keptMax } from '../terrain/ahead'
 import { fieldRing } from '../terrain/fieldRing'
 import { preloadSfx, sfx } from '../lib/sfx'
 import { rareSoundOf } from '../lib/sfxFiles'
@@ -1868,6 +1869,16 @@ export function lookMoved(): void {
   }, LOOK_FOLLOW_MS)
 }
 
+/**
+ * The way ahead turned, started or ended, or you went on some way (scene/TerrainLayer.tsx, terrain/ahead.ts): the field
+ * holds what is wanted now, the first wanted first; what others built there and this device kept is drawn, the relay
+ * never asked for it.
+ */
+export function aheadTurned(turned: boolean): void {
+  if (turned && ahead.on) void drawAhead()
+  if (terrainSession) void syncTerrain()
+}
+
 /** For tests: the chunks held for the look centre. */
 export function lookHeldKeys(): string[] {
   return [...lookHeld.keys()]
@@ -1921,7 +1932,14 @@ async function syncOnce(): Promise<TerrainSession | null> {
   }
   // The device's ring (terrain/fieldRing.ts): the chunks past DRAW_RING, the relay's, come from the device alone.
   const drawRing = fieldRing()
-  for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
+  // While you walk or fly in first person: as many, leaning the way you go (terrain/ahead.ts).
+  const leaning = ahead.on && useCyberspace.getState().walking
+  if (leaning) for (const off of fullOffsets()) {
+    const o = world.origin
+    const k = chunkKey({ x: o.x + BigInt(32 * off[0]), y: o.y + BigInt(32 * off[1]), z: o.z + BigInt(32 * off[2]), plane })
+    if (s.surveyedKeys.has(k) || shared.has(k)) want.add(world.slotAt(off[0], off[1], off[2], true)!)
+  }
+  else for (let cy = -drawRing; cy <= drawRing; cy++) for (let cz = -drawRing; cz <= drawRing; cz++) for (let cx = -drawRing; cx <= drawRing; cx++) {
     const o = world.origin
     const base: ChunkBase = { x: o.x + BigInt(32 * (centre[0] + cx)), y: o.y + BigInt(32 * (centre[1] + cy)), z: o.z + BigInt(32 * (centre[2] + cz)), plane }
     const k = chunkKey(base)
@@ -1956,9 +1974,15 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Held for the look centre and not wanted now: kept a while (the give on the way out, terrain/lookCentre.ts).
   const keepLook = lookKeeps(lookHeld, wantedLook, lc, now, drawRing)
   if (keepLook.size && !lookLinger) lookLinger = setTimeout(() => { lookLinger = null; void syncTerrain() }, LOOK_LINGER_MS + 100)
+  // Leaning ahead: what is no longer drawn stays made, hidden (scene/TerrainLayer.tsx), the last wanted let go first past keptMax.
+  const kept = new Set<ChunkSlot>()
+  if (leaning) {
+    const spare = world.slots.filter((sl) => sl.blocks && !want.has(sl)).sort((a, b) => chunkRank(a.off) - chunkRank(b.off))
+    for (const sl of spare.slice(0, Math.max(0, keptMax() - want.size))) if (chunkRank(sl.off) <= KEPT_RANK * fullRank()) kept.add(sl)
+  }
   // Far chunks folded and let go; a chunk being built stays until it lands.
   for (const slot of world.slots) {
-    if (want.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
+    if (want.has(slot) || kept.has(slot) || keepLook.has(slot.key) || s.building.has(slot.key)) continue
     lookHeld.delete(slot.key)
     await foldKey(s, slot.key)
     world.drop(slot)
@@ -1973,10 +1997,15 @@ async function syncOnce(): Promise<TerrainSession | null> {
   // Not built yet; or built for the look centre and round you now (its kept changes wait to be published, as on any arrival).
   const order = [...want].filter((sl) => (!sl.blocks || (lookBuilt.has(sl.key) && near(sl))) && (s!.surveyedKeys.has(sl.key) || shared.has(sl.key)))
   const rank = (sl: ChunkSlot): number => (round(sl) ? dist(sl.off, centre) : drawRing + 1 + (lc ? dist(sl.off, lc) : 0))
-  order.sort((a, b) => rank(a) - rank(b))
+  if (leaning) {
+    const by = new Map(order.map((sl) => [sl, chunkRank(sl.off) - (beside(sl.off) ? 100 : 0)] as const))
+    order.sort((a, b) => by.get(a)! - by.get(b)!)
+  } else order.sort((a, b) => rank(a) - rank(b))
   for (const slot of order) {
     await build(s, slot, !near(slot)).catch(() => { /* drawn empty; the next sync tries again */ })
     if (terrainSession !== s) return null
+    // Leaning ahead: the order is of now, never of when these were asked for.
+    if (again && ahead.on) break
     // You, or the look centre, moved to another chunk meanwhile and a sync waits: it goes now, so the chunks round
     // where you are now (or look now) are not held behind the rest of these.
     if (again && (TerrainWorld.chunkOf(...offsetOf(s, headNow())).some((v, i) => v !== centre[i]) || lookChunkMoved(s, plane, lc))) break
@@ -1992,6 +2021,9 @@ function lookChunkMoved(s: TerrainSession, plane: number, lc: readonly number[] 
   if (!now || !lc) return now !== lc
   return now.some((v, i) => v !== lc[i])
 }
+
+/** Chunks made and no longer drawn are kept out to this many times the rank drawn in full. */
+const KEPT_RANK = 2.5
 
 const dist = (a: readonly number[], b: readonly number[]): number => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]))
 

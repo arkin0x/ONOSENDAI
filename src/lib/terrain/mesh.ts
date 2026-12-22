@@ -45,6 +45,8 @@ export interface ChunkMesh {
   /** 5 floats a vertex (see above): the solid blocks. */
   vertices: Float32Array
   indices: Uint32Array
+  /** How many of `indices` belong to each face, in its order (-x, +x, -y, +y, -z, +z): they lie one face after another (scene/chunkFaces.ts). */
+  faces: number[]
   /** Rectangles drawn, both passes: two triangles each. */
   quads: number
   /** The see-through blocks (Rimeglass, Tidewater, Canopy glass), drawn in a pass of their own. */
@@ -93,12 +95,16 @@ export function borderSlab(blocks: Uint8Array, face: number): Uint8Array {
  * solid face shows where its neighbour is open or clear; a see-through face
  * shows where its neighbour is open or another clear kind, and goes to the
  * see-through pass.
+ *
+ * `edges`: the solid blocks' faces on the chunk's border are drawn whatever the neighbour holds, so the mesh stays right
+ * when a neighbour comes, goes or is not drawn, and is never made again for it. About 5% more rectangles on the flat, all
+ * of them inside rock. The see-through pass still asks: a sheet of water between two chunks would show.
  */
-export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up'): ChunkMesh {
-  const solidPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
+export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array = new Uint8Array(256), seeThrough: Uint8Array = clear, group = DROP_GROUP, seams: Seams = 'up', edges = false): ChunkMesh {
+  const solidPass = pass(blocks, edges ? OPEN_ALL_ROUND : borders, tiles, clear, (id) => seeThrough[id] === 0, group, seams)
   // No seams in the see-through pass: a sheet inside water, every DROP_GROUP blocks deep.
   const clearPass = pass(blocks, borders, tiles, clear, (id) => seeThrough[id] === 1, group, 'none')
-  return { vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
+  return { faces: solidPass.faces, vertices: solidPass.vertices, indices: solidPass.indices, quads: solidPass.quads + clearPass.quads, clearVertices: clearPass.vertices, clearIndices: clearPass.indices }
 }
 
 /**
@@ -112,8 +118,11 @@ export function meshChunk(blocks: Uint8Array, borders: Borders, tiles: Uint8Arra
  */
 export type Seams = 'none' | 'all' | 'up'
 
+const OPEN_ALL_ROUND: Borders = [null, null, null, null, null, null]
+
 /** One pass of the greedy mesh, over the cells `include` takes. */
-function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number, seams: Seams = 'none'): { vertices: Float32Array; indices: Uint32Array; quads: number } {
+function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Uint8Array, include: (id: number) => boolean, group: number, seams: Seams = 'none'): { vertices: Float32Array; indices: Uint32Array; quads: number; faces: number[] } {
+  const faces: number[] = []
   let verts = new Float32Array(4096 * FLOATS_PER_VERTEX)
   let inds = new Uint32Array(6144)
   let nv = 0, ni = 0, quads = 0
@@ -201,7 +210,8 @@ function pass(blocks: Uint8Array, borders: Borders, tiles: Uint8Array, clear: Ui
           }
         }
       }
+      faces.push(ni - faces.reduce((s, f) => s + f, 0))
     }
   }
-  return { vertices: verts.slice(0, nv * FLOATS_PER_VERTEX), indices: inds.slice(0, ni), quads }
+  return { vertices: verts.slice(0, nv * FLOATS_PER_VERTEX), indices: inds.slice(0, ni), quads, faces }
 }

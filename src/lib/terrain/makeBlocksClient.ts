@@ -17,11 +17,16 @@ import type { Borders, ChunkMesh } from './mesh'
 
 export interface GroundAnswer { blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number; maxHardness: number; meanHardness: number }
 
+/** What the workers have done this visit, by job: how many and how long, ms. For the diagnostics and the probes. */
+export const blocksWork: Record<string, { jobs: number; ms: number }> = {}
+
 export interface BlocksClient {
   /** A chunk's generated ground at a revision (DECK-0009 §3.10), its family's top and rind ids, and its family, terrain K and hardness |K - 8|. */
   generateChunk: (base: ChunkBase, revision: GroundRevision) => Promise<GroundAnswer>
   /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-  meshChunkAsync: (blocks: Uint8Array, borders: Borders) => Promise<ChunkMesh>
+  meshChunkAsync: (blocks: Uint8Array, borders: Borders, edges?: boolean) => Promise<ChunkMesh>
+  /** A chunk's fine copy (lib/terrain/fineLod.ts), from a copy of its blocks. */
+  fineAsync: (blocks: Uint8Array) => Promise<Uint8Array>
   /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns. */
   lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null) => Promise<Uint8Array<ArrayBuffer>>
   /** Let the worker go. Jobs still out are answered with an error carrying `why`. */
@@ -43,6 +48,7 @@ export function makeBlocksClient(): BlocksClient {
       const w = new Worker(new URL('../../workers/blocks.worker.ts', import.meta.url), { type: 'module' })
       w.onmessage = (event: MessageEvent<BlocksAnswer>) => {
         const job = waiting.get(event.data.id)
+        if (event.data.type !== 'error') { const w2 = (blocksWork[event.data.type] ??= { jobs: 0, ms: 0 }); w2.jobs++; w2.ms += event.data.ms }
         if (!job) return
         waiting.delete(event.data.id)
         job.resolve(event.data)
@@ -85,12 +91,19 @@ export function makeBlocksClient(): BlocksClient {
       if (a.type !== 'generate') throw new Error('unexpected answer')
       return { blocks: a.blocks, top: a.top, rind: a.rind, family: a.family, maxK: a.maxK, meanK: a.meanK, maxHardness: a.maxHardness, meanHardness: a.meanHardness }
     },
-    async meshChunkAsync(blocks, borders) {
+    async meshChunkAsync(blocks, borders, edges) {
       const copy = blocks.slice()
-      const a = await ask({ type: 'mesh', id: nextId++, blocks: copy, borders }, [copy.buffer])
+      const a = await ask({ type: 'mesh', id: nextId++, blocks: copy, borders, edges }, [copy.buffer])
       if (a.type === 'error') throw new Error(a.message)
       if (a.type !== 'mesh') throw new Error('unexpected answer')
       return a.mesh
+    },
+    async fineAsync(blocks) {
+      const copy = blocks.slice()
+      const a = await ask({ type: 'fine', id: nextId++, blocks: copy }, [copy.buffer])
+      if (a.type === 'error') throw new Error(a.message)
+      if (a.type !== 'fine') throw new Error('unexpected answer')
+      return a.quads
     },
     async lightChunkAsync(around, skyTop) {
       const copies = around.map((b) => (b ? b.slice() : null))

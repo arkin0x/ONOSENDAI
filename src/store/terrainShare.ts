@@ -63,6 +63,7 @@ import { NO_BROADCAST, holdingBroadcast, withNoBroadcast } from '../lib/noBroadc
 import { swarmHeld } from '../lib/swarm/swarmGrant'
 import { create } from 'zustand'
 import { CELLS, chunkKey, chunkOf, parseChunkKey, type ChunkBase } from '../lib/terrain/coords'
+import { ahead, fullOffsets } from '../terrain/ahead'
 import { fieldRing } from '../terrain/fieldRing'
 import { regionKeyAt, encryptForRegion } from '../lib/shardCrypto'
 import { reachDistance } from '../lib/terrain/world'
@@ -1999,7 +2000,7 @@ export function readNear(force = false): Promise<void> {
   // drawn from the device alone. Up and down it stays as it was, which keeps the ids worked out on arriving (each a
   // region key) at 245 with a ring of three, not 343.
   const ring = fieldRing()
-  void drawCached(s, ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
+  void drawCached(s, ahead.on ? [...bases, ...aheadBases(at, s.plane)] : ring > READ_RING ? chunksAround(at, s.plane, ring, READ_RING).sort((a, b) => away(a) - away(b)) : bases)
   const now = current().now()
   if (!force && now - lastRead < READ_GAP_MS) {
     trailing ??= setTimeout(() => { trailing = null; void readNear() }, READ_GAP_MS)
@@ -2048,6 +2049,24 @@ export function drawLook(): Promise<void> {
   if (!s || !host || drawing === 0) return Promise.resolve()
   const round = lookBases(host.look?.() ?? null, host.head(), s.plane)
   return round.length ? drawCached(s, round) : Promise.resolve()
+}
+
+/**
+ * Others' layers in the chunks ahead that are drawn in full now (terrain/ahead.ts), past those round you: from this
+ * device alone, as drawLook. Up and down only READ_RING, as round you.
+ */
+export function aheadBases(head: Position, plane: number): ChunkBase[] {
+  if (!ahead.on) return []
+  const c = chunkOf(head.x, head.y, head.z, plane), at = ahead.at.map(Math.floor)
+  return fullOffsets().map((o) => o.map((v, i) => v - at[i]))
+    .filter((d) => Math.abs(d[1]) <= READ_RING && Math.max(Math.abs(d[0]), Math.abs(d[2])) > READ_RING)
+    .map((d) => chunkOf(c.x + BigInt(32 * d[0]), c.y + BigInt(32 * d[1]), c.z + BigInt(32 * d[2]), plane))
+}
+export function drawAhead(): Promise<void> {
+  const s = sessionFor()
+  if (!s || !host || drawing === 0) return Promise.resolve()
+  const bases = aheadBases(host.head(), s.plane)
+  return bases.length ? drawCached(s, bases) : Promise.resolve()
 }
 
 /** One ask of the relay for layers: its lookup ids, and `since` for a read of what changed (none: in full). */

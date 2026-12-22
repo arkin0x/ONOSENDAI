@@ -32,7 +32,7 @@ vi.hoisted(() => {
   }
 })
 const world = vi.hoisted(() => ({ rnd: () => 0, held: new Map<string, unknown>(), handed: new Map<string, unknown>(), up: true, bad: [] as string[], ops: [] as string[], pk: '',
-  take(e: unknown) { const id = (e as { id: string }).id; if (localStorage.getItem(`onosendai:chain-unsaved:${world.pk}:aside.${id}`) !== null) world.bad.push(`SENT ASIDE ${id.slice(0, 6)}: ${world.ops.join(' ')}`); world.handed.set(id, e); const r = world.rnd(); if (world.up || r < 0.4) world.held.set(id, e); return Promise.resolve(world.up ? { ok: true as const } : { ok: false as const, reason: 'no answer' }) },
+  take(e: unknown) { const id = (e as { id: string }).id; if (localStorage.getItem(`onosendai:chain-unsaved:${world.pk}:aside.${id}`) !== null) world.bad.push(`SENT ASIDE ${id.slice(0, 6)}: ${world.ops.join(' ')}`); world.ops.push(`>${id.slice(0, 4)}${world.up ? '' : '?'}`); world.handed.set(id, e); const r = world.rnd(); if (world.up || r < 0.4) world.held.set(id, e); return Promise.resolve(world.up ? { ok: true as const } : { ok: false as const, reason: 'no answer' }) },
   look() { return world.up ? [...world.held.values()] : null },
 }))
 vi.mock('../../lib/workers', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/workers')>()), postProof: vi.fn(), cancelProof: vi.fn() }))
@@ -234,16 +234,16 @@ describe('random runs', () => {
       // Two tabs with a refused move each from one place, unsent: then anything.
       for (let i = 0; i < 2; i++) { const t = await openTab(); t.S().setPublishStatuses([[me.chain[5].id, 'ok']]); await settle(t); t.publisher.startPublisher(); tabs.push(t) }
       room = noRoomForMoves(me)
-      for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { const before = new Set(t.S().events.map((e) => e.id)); await signMove(t, axis).catch(() => null); await settle(t); for (const e of t.S().events) if (!before.has(e.id)) all.set(e.id, e) }
+      for (const [t, axis] of [[tabs[0], 'x'], [tabs[1], 'y']] as Array<[Tab, 'x' | 'y']>) for (let k = 0; k <= Math.floor(rnd() * 3); k++) { const before = new Set(t.S().events.map((e) => e.id)); await signMove(t, axis).catch(() => null); await settle(t); for (const e of t.S().events) if (!before.has(e.id)) { all.set(e.id, e); ops.push(`${tabs.indexOf(t)}+${e.id.slice(0, 4)}`) } }
       for (let n = 0; n < 9; n++) {
         const r = rnd()
         const t = tabs[Math.floor(rnd() * tabs.length)]
         if (!t || (r < 0.2 && tabs.length < 4)) { tabs.push(await open()); ops.push('open') }
         else if (r < 0.5) {
           const axis = rnd() < 0.5 ? 'x' as const : 'y' as const; const before = new Set(t.S().events.map((e) => e.id))
-          await Promise.race([signMove(t, axis).catch(() => null), tick(1_500)]); for (const e of t.S().events) if (!before.has(e.id)) all.set(e.id, e)
+          await Promise.race([signMove(t, axis).catch(() => null), tick(1_500)]); for (const e of t.S().events) if (!before.has(e.id)) { all.set(e.id, e); ops.push(`${tabs.indexOf(t)}+${e.id.slice(0, 4)}`) }
           ops.push(`move${tabs.indexOf(t)}${axis}`); if (rnd() < 0.7) await settle(t)
-        } else if (r < 0.62) { if (room) { room(); room = null; ops.push('room') } else { room = noRoomForMoves(me); ops.push('full') } }
+        } else if (r < 0.62) { if (room) { room(); room = null; ops.push('ROOM') } else { room = noRoomForMoves(me); ops.push('FULL') } }
         else if (r < 0.74) { const i = tabs.indexOf(t); if (rnd() < 0.5) t.rows.flushRowsToTail(); else await settle(t); t.store.useCyberspace.setState({ live: false }); tabs.splice(i, 1); ops.push(`kill${i}`) }
         else if (r < 0.88) { const live = !t.S().live; t.store.useCyberspace.setState({ live }); if (live) t.S().publishNow(); await tick(60); ops.push(`${live ? 'live' : 'local'}${tabs.indexOf(t)}`) }
         else { world.up = !world.up; ops.push(world.up ? 'relays' : 'norelays') }
@@ -253,9 +253,9 @@ describe('random runs', () => {
       if (z.rows.askingRelays(me.pk)) { asked++; await tick(2_500); if (z.rows.askingRelays(me.pk)) world.bad.push(`run ${runs} STILL ASKING: ${ops.join(' ')}`) }
       const y = await open(); await tick(100); await settle(y); await tick(60)
       const rows = await rowIds(), aside = new Set(await asideIds(y)), spare = new Set(spareIds())
-      for (const id of all.keys()) if (!rows.includes(id) && !aside.has(id) && !spare.has(id) && !world.held.has(id)) world.bad.push(`run ${runs} LOST ${id.slice(0, 6)} handed ${world.handed.has(id)}: ${ops.join(' ')}`)
+      for (const id of all.keys()) if (!rows.includes(id) && !aside.has(id) && !spare.has(id) && !world.held.has(id)) world.bad.push(`run ${runs} LOST ${id.slice(0, 6)} aside ${localStorage.getItem(`onosendai:chain-unsaved:${me.pk}:aside.${id}`)?.slice(0, 5)} in tabs ${tabs.map((t, i) => (t.S().events.some((e) => e.id === id) ? `${i}(back ${t.rows.takingBack(me.pk)} held ${t.rows.chainHeld(me.pk)} lost ${t.rows.chainLost(me.pk, id)} conflict ${t.S().chainConflict?.kind})` : '')).join('')}: ${ops.join(' ')}`)
       const kids = new Map<string, string>()
-      for (const e of world.handed.values() as Iterable<NostrEvent>) { const prev = e.tags.find((t) => t[3] === 'previous')?.[1]; if (!prev) continue; const had = kids.get(prev); if (had && had !== e.id) { forks++; world.bad.push(`run ${runs} TWO OUT FROM ONE PLACE held ${world.held.has(had)}/${world.held.has(e.id)} dead ${y.S().actions()[0]?.fork !== undefined}: ${ops.join(' ')}`) } kids.set(prev, e.id) }
+      for (const e of world.handed.values() as Iterable<NostrEvent>) { const prev = e.tags.find((t) => t[3] === 'previous')?.[1]; if (!prev) continue; const had = kids.get(prev); if (had && had !== e.id) { forks++; world.bad.push(`run ${runs} TWO OUT ${had.slice(0, 4)} ${e.id.slice(0, 4)} held ${world.held.has(had)}/${world.held.has(e.id)} dead ${y.S().actions()[0]?.fork !== undefined}: ${ops.join(' ')}`) } kids.set(prev, e.id) }
       if (y.S().actions()[0]?.fork) dead++
       signed += all.size; out += world.handed.size; asides += [...all.keys()].filter((i) => aside.has(i) && !rows.includes(i)).length
       for (const t of opened.splice(0)) t.store.useCyberspace.setState({ live: false })

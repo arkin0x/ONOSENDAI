@@ -3292,7 +3292,13 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   if (gone.length > 0) {
     const mine = new Set(s.events.map((e) => e.id))
     const rows = new Set(read.events.map((e) => e.id))
-    if (s.events.every((e) => rows.has(e.id)) || gone.some((e) => mine.has(e.id)) || asideOf(pubkey, s.events.filter((e) => s.published[e.id] !== 'ok')).length > 0) return { taken: false, message: TAKING_BACK_MESSAGE }
+    const onIt = gone.some((e) => mine.has(e.id)) || asideOf(pubkey, s.events.filter((e) => s.published[e.id] !== 'ok')).length > 0
+    if (onIt || s.events.every((e) => rows.has(e.id))) {
+      // What this tab made on such a line goes aside with it now: it may be gone before the rows are as they will be.
+      const after = s.events.filter((e) => !rows.has(e.id) && s.published[e.id] !== 'ok')
+      if (onIt && asideOf(pubkey, after).length < after.length) void setAsideRows(pubkey, { events: after, published: [], stats: {}, held: false, savedAt: Date.now() })
+      return { taken: false, message: TAKING_BACK_MESSAGE }
+    }
     winsOverRows(pubkey)
     lostOut.delete(pubkey)
     saveChain(s.events, s.published, s.chain, s.held)

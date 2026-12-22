@@ -1,6 +1,10 @@
 /**
- * ShipsAhead.tsx - makes the ships in your hotbar ready while you are doing nothing (lib/ships/look/ahead.ts), so that
- * the first sit-down does not stand still. Draws nothing, and does nothing for a player with no ship.
+ * ShipsAhead.tsx - makes the ships in your hotbar ready while you are truly still (scene/ships/still.ts), so that the
+ * first sit-down does not freeze (lib/ships/look/ahead.ts). Draws nothing, and does nothing for a player with no ship.
+ *
+ * Still is asked again right before each piece, and right before each shader is handed to the browser, so a touch ends
+ * the work at once: at most the one shader already handed over is still being built. Where the browser builds shaders in
+ * the background, no frame waits for that one either; where it does not, that is the longest a frame can wait.
  */
 
 import { useEffect, useMemo } from 'react'
@@ -10,16 +14,14 @@ import { makeAhead } from '../../lib/ships/look/ahead'
 import { shipByItem } from '../../lib/ships/shipDef'
 import { ownsShip } from '../../lib/terrain/terrainDb'
 import { useTerrain } from '../../store/useTerrain'
-import { heldNow } from '../../store/walkHold'
+import { makeStillness } from './still'
 
-/** Nothing touched for this long is a moment of doing nothing, ms. */
-export const IDLE_MS = 1500
-/** And not in the page's first seconds, when the world itself is still coming in, ms. */
+/** Not in the page's first seconds, when the world itself is still coming in, ms. */
 const START_MS = 5000
 /** How often it is looked at, ms: also the least time between two pieces. */
 const LOOK_MS = 200
 
-const HANDS = ['pointerdown', 'pointermove', 'pointerup', 'touchmove', 'keydown', 'keyup', 'wheel'] as const
+const HANDS = ['pointermove', 'touchmove', 'keydown', 'keyup', 'wheel'] as const
 
 /** The kinds of ship in the hotbar that are yours, as one string, so that it changes only when they do. */
 export const shipsInHotbar = (): string => {
@@ -27,17 +29,23 @@ export const shipsInHotbar = (): string => {
   return inv.hotbar.map((id) => shipByItem(id)?.id).filter((id): id is string => !!id && ownsShip(inv, id)).join(' ')
 }
 
-export function ShipsAhead(): null {
-  const gl = useThree((s) => s.gl), scene = useThree((s) => s.scene)
+export function ShipsAhead(): JSX.Element | null {
   const ships = useTerrain(shipsInHotbar)
+  return ships ? <Ahead ships={ships} /> : null
+}
+
+function Ahead({ ships }: { ships: string }): null {
+  const gl = useThree((s) => s.gl), scene = useThree((s) => s.scene)
   const ahead = useMemo(() => makeAhead(), [gl]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!ships) return
     for (const id of ships.split(' ')) ahead.want(id)
     if (!ahead.busy()) return
-    let touched = performance.now() + START_MS - IDLE_MS, idle = 0
-    const hands = (): void => { touched = Math.max(touched, performance.now()) }
-    for (const e of HANDS) window.addEventListener(e, hands, { capture: true, passive: true })
+    const you = makeStillness(), from = performance.now() + START_MS
+    let idle = 0
+    const down = (e: PointerEvent): void => you.down(e.pointerId), up = (e: PointerEvent): void => you.up(e.pointerId)
+    const how = { capture: true, passive: true } as const
+    for (const e of HANDS) window.addEventListener(e, you.touch, how)
+    window.addEventListener('pointerdown', down, how); window.addEventListener('pointerup', up, how); window.addEventListener('pointercancel', up, how)
     const atRenderEnd = (work: (s: Scene, c: Camera) => void): void => {
       const before = scene.onAfterRender
       scene.onAfterRender = function (this: Scene, renderer, s, camera, geometry, material, group) {
@@ -46,17 +54,17 @@ export function ShipsAhead(): null {
         work(scene, camera)
       }
     }
-    const moving = (): boolean => { const h = heldNow(); return h.fwd !== 0 || h.strafe !== 0 || h.vert !== 0 }
-    const step = (): void => { idle = 0; if (!document.hidden && !moving()) ahead.step(gl, atRenderEnd) }
+    const step = (): void => { idle = 0; if (you.still()) ahead.step(gl, atRenderEnd, you.still) }
     const timer = window.setInterval(() => {
       if (!ahead.busy()) { stop(); return }
-      if (idle || document.hidden || performance.now() - touched < IDLE_MS || moving()) return
+      if (!you.still() || idle || performance.now() < from) return
       idle = window.requestIdleCallback ? window.requestIdleCallback(step, { timeout: 1000 }) : window.setTimeout(step, 0)
     }, LOOK_MS)
     const stop = (): void => {
       window.clearInterval(timer)
       if (idle) { if (window.cancelIdleCallback) window.cancelIdleCallback(idle); else window.clearTimeout(idle) }
-      for (const e of HANDS) window.removeEventListener(e, hands, { capture: true })
+      for (const e of HANDS) window.removeEventListener(e, you.touch, how)
+      window.removeEventListener('pointerdown', down, how); window.removeEventListener('pointerup', up, how); window.removeEventListener('pointercancel', up, how)
     }
     return stop
   }, [ships, ahead, gl, scene])

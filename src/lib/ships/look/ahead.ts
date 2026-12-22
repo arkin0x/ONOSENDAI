@@ -4,10 +4,13 @@
  * The first sit-down stood still for 3.8 s on a slow machine: 3.0 s of it the browser building the ship's five shader
  * programs, all at once, in the frame that first needs them, and 0.3 s working out the cockpit's shape and the sky its
  * metal mirrors. Here it is all done earlier, a piece at a time, while nobody is doing anything: a program is asked for,
- * and the next piece waits until the browser says it is finished, so no frame waits for one.
+ * and the next piece waits until the browser says it is finished. With KHR_parallel_shader_compile (Chrome on Android, as
+ * three's compileAsync reads it: `isReady`) the browser builds it in the background and no frame waits. Without it
+ * `isReady` says yes at once and the next look at the program waits until it is built: that frame is held up, one
+ * shader's worth, here and not at the sit-down.
  *
- * WHEN (scene/ships/ShipsAhead.tsx): a ship you own is in the hotbar, the page is on screen, and nothing has been
- * touched for a moment. A player with no ship never gets here.
+ * WHEN (scene/ships/ShipsAhead.tsx): a ship you own is in the hotbar, and you are truly still (scene/ships/still.ts):
+ * nothing touched and nothing moving for two seconds. A player with no ship never gets here.
  *
  * A NEW SHIP adds its line to AHEAD below, and nothing else: the slow pieces its look is made from, then its cockpit and
  * its outside. A builder that makes its pieces once and keeps them costs nothing the second time.
@@ -19,7 +22,7 @@ import { sailfinParts } from '../sailfin/model'
 import { buildSailfinCockpit } from '../sailfin/sailfinCockpit'
 import { buildSailfinOutside } from '../sailfin/sailfinOutside'
 import { skiffParts } from '../skiff/model'
-import { acquireSky } from '../skiff/sky'
+import { acquireSky, SKY_AHEAD } from '../skiff/sky'
 import { buildSkiffCockpit } from '../skiff/skiffCockpit'
 import { buildSkiffOutside } from '../skiff/skiffOutside'
 
@@ -29,6 +32,7 @@ export type AheadPiece = () => Object3D | void
 /** What each kind of ship is made ready from, in order: first what the seat needs, then what is seen from behind. */
 export const AHEAD: Record<string, readonly AheadPiece[]> = {
   [SKIFF.id]: [
+    ...SKY_AHEAD,
     () => { acquireSky() },
     () => { skiffParts('seat') },
     () => buildSkiffCockpit().group,
@@ -36,6 +40,7 @@ export const AHEAD: Record<string, readonly AheadPiece[]> = {
     () => buildSkiffOutside().object,
   ],
   [SAILFIN.id]: [
+    ...SKY_AHEAD,
     () => { acquireSky() },
     () => { sailfinParts('seat') },
     () => buildSailfinCockpit().group,
@@ -73,9 +78,10 @@ export interface Ahead {
   busy(): boolean
   /**
    * One piece of work, between frames. `render` hands work to the end of the scene's next render, where its shaders are
-   * built for the target the scene is truly drawn to. True when a piece was started, false when it is waiting or done.
+   * built for the target the scene is truly drawn to; `still` is asked again there, and a no leaves the shader for later.
+   * True when a piece was started, false when it is waiting or done.
    */
-  step(gl: WebGLRenderer, atRenderEnd: (work: (scene: Scene, camera: Camera) => void) => void): boolean
+  step(gl: WebGLRenderer, atRenderEnd: (work: (scene: Scene, camera: Camera) => void) => void, still?: () => boolean): boolean
 }
 
 export function makeAhead(pieces: Record<string, readonly AheadPiece[]> = AHEAD): Ahead {
@@ -92,7 +98,7 @@ export function makeAhead(pieces: Record<string, readonly AheadPiece[]> = AHEAD)
       todo.push(...(pieces[kind] ?? []))
     },
     busy: () => todo.length > 0 || compile.length > 0 || waiting.length > 0 || queued,
-    step(gl, atRenderEnd) {
+    step(gl, atRenderEnd, still = () => true) {
       if (queued) return false
       waiting = waiting.filter((m) => {
         const p = programOf(gl, m)
@@ -110,6 +116,7 @@ export function makeAhead(pieces: Record<string, readonly AheadPiece[]> = AHEAD)
         queued = true
         atRenderEnd((scene, camera) => {
           queued = false
+          if (!still()) { compile.unshift(next); return }
           try {
             gl.compile(next, camera, scene)
             const m = (next as Mesh).material as Material | Material[]

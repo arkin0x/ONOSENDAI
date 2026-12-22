@@ -83,21 +83,21 @@ export function cubeDirection(face: number, s: number, t: number): [number, numb
   }
 }
 
+/** Face `f` of one blur of the sky: half floats, `size` a side. */
+function bakeSkyFace(size: number, blur: number, f: number): Uint16Array<ArrayBuffer> {
+  const c = [0, 0, 0], one = DataUtils.toHalfFloat(1), data = new Uint16Array(size * size * 4)
+  for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+    const d = cubeDirection(f, ((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
+    skyAt(d[0], d[1], d[2], blur, c)
+    const o = (j * size + i) * 4
+    data[o] = DataUtils.toHalfFloat(c[0]); data[o + 1] = DataUtils.toHalfFloat(c[1]); data[o + 2] = DataUtils.toHalfFloat(c[2]); data[o + 3] = one
+  }
+  return data
+}
+
 /** One blur of the sky as six square faces of half floats, `size` a side. */
 export function bakeSkyFaces(size: number, blur: number): Uint16Array<ArrayBuffer>[] {
-  const faces: Uint16Array<ArrayBuffer>[] = [], c = [0, 0, 0]
-  const one = DataUtils.toHalfFloat(1)
-  for (let f = 0; f < 6; f++) {
-    const data = new Uint16Array(size * size * 4)
-    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
-      const d = cubeDirection(f, ((i + 0.5) / size) * 2 - 1, ((j + 0.5) / size) * 2 - 1)
-      skyAt(d[0], d[1], d[2], blur, c)
-      const o = (j * size + i) * 4
-      data[o] = DataUtils.toHalfFloat(c[0]); data[o + 1] = DataUtils.toHalfFloat(c[1]); data[o + 2] = DataUtils.toHalfFloat(c[2]); data[o + 3] = one
-    }
-    faces.push(data)
-  }
-  return faces
+  return [0, 1, 2, 3, 4, 5].map((f) => bakeSkyFace(size, blur, f))
 }
 
 /** The three blurs: [side of a face, how blurred]. The metal mixes between them by its roughness (skiff/metal.ts). */
@@ -106,8 +106,14 @@ export const SKY_LEVELS: ReadonlyArray<readonly [size: number, blur: number]> = 
 /** What the three maps hold, in bytes: six faces each, eight bytes a texel. */
 export const SKY_BYTES = SKY_LEVELS.reduce((sum, [size]) => sum + size * size * 6 * 8, 0)
 
-function cubeOf(size: number, blur: number): CubeTexture {
-  const faces = bakeSkyFaces(size, blur).map((data) => new DataTexture(data, size, size, RGBAFormat, HalfFloatType))
+/** Faces of the sharpest blur worked out ahead of the maps, until the maps take them. */
+let early: Uint16Array<ArrayBuffer>[] = []
+
+/** The slowest part of the maps, a face at a time, for a moment with nothing to do (look/ahead.ts): acquireSky takes what is there. */
+export const SKY_AHEAD: ReadonlyArray<() => void> = [0, 1, 2, 3, 4, 5].map((f) => () => { if (!held) early[f] ??= bakeSkyFace(SKY_LEVELS[0][0], SKY_LEVELS[0][1], f) })
+
+function cubeOf(size: number, blur: number, has: Uint16Array<ArrayBuffer>[] = []): CubeTexture {
+  const faces = [0, 1, 2, 3, 4, 5].map((f) => has[f] ?? bakeSkyFace(size, blur, f)).map((data) => new DataTexture(data, size, size, RGBAFormat, HalfFloatType))
   const cube = new CubeTexture(faces as unknown as HTMLImageElement[])
   cube.format = RGBAFormat; cube.type = HalfFloatType
   cube.minFilter = LinearFilter; cube.magFilter = LinearFilter; cube.generateMipmaps = false
@@ -119,7 +125,7 @@ let held: { maps: CubeTexture[]; users: number } | null = null
 
 /** The sky's three maps, made on first use and shared by every Skiff drawn; give them back with releaseSky. */
 export function acquireSky(): CubeTexture[] {
-  if (!held) held = { maps: SKY_LEVELS.map(([size, blur]) => cubeOf(size, blur)), users: 0 }
+  if (!held) { held = { maps: SKY_LEVELS.map(([size, blur], i) => cubeOf(size, blur, i === 0 ? early : [])), users: 0 }; early = [] }
   held.users++
   return held.maps
 }

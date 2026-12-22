@@ -68,6 +68,15 @@ describe('a ship made ready ahead', () => {
       expect(made[0].getObjectByProperty('isMesh', true), k.id).toBeTruthy()
     }
   })
+  it('leaves a shader for later when you moved between its turn and the end of the frame', () => {
+    const r = rig(), mesh = new Mesh(new BoxGeometry(), shader('s')), a = makeAhead({ skiff: [() => mesh] })
+    let still = true
+    a.want('skiff'); a.step(r.gl, r.atEnd, () => still)
+    a.step(r.gl, r.atEnd, () => still); still = false; r.renderEnds()
+    expect(r.compiled).toHaveLength(0); expect(a.busy()).toBe(true)
+    still = true; a.step(r.gl, r.atEnd, () => still); r.renderEnds()
+    expect(r.compiled).toHaveLength(1)
+  })
   it('goes on past a piece that cannot be made', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), next = vi.fn(), r = rig()
     const a = makeAhead({ skiff: [() => { throw new Error('no') }, next] })

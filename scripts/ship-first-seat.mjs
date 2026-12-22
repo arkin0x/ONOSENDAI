@@ -12,8 +12,13 @@
  *
  * SHIP=sailfin: into the Sailfin; the Skiff when left out.
  *
+ * GPU=mesa: a full browser window on Mesa's OpenGL (under Xvfb), for KHR_parallel_shader_compile, which the usual
+ * software drawing (SwiftShader) does not have. The run says which it got, and fails when asked for it and it is not there.
+ * TOUCH=1: a finger comes down in the middle of the work ahead and stays: no shader may be handed over after it.
+ *
  *   node scripts/ship-first-seat.mjs http://localhost:5400/ <out dir>
  */
+import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -42,7 +47,7 @@ function timing() {
       const first = isDraw && p && !drawn.has(p); if (first) drawn.add(p)
       if (T.on) {
         const k = T.total[name] ??= { n: 0, ms: 0 }; k.n++; k.ms += ms
-        if (ms > 1 || first || name === 'linkProgram') T.list.push({ at: Math.round(t0 - T.t0), name: first ? `${name} FIRST` : name, ms: Math.round(ms * 10) / 10, of: p ? label(p) : name === 'compileShader' ? `${(/#define SHADER_NAME (\S+)/.exec(src.get(a[0]) ?? '') ?? [])[1] ?? '?'}:${(src.get(a[0]) ?? '').length}` : a.filter((x) => typeof x === 'number').slice(0, 6).join(',') })
+        if (ms > 1 || first || name === 'linkProgram') T.list.push({ at: Math.round(t0 - T.t0), name: first ? `${name} FIRST` : name, ms: Math.round(ms * 10) / 10, arg: name === 'getProgramParameter' ? a[1] : undefined, of: p ? label(p) : name === 'compileShader' ? `${(/#define SHADER_NAME (\S+)/.exec(src.get(a[0]) ?? '') ?? [])[1] ?? '?'}:${(src.get(a[0]) ?? '').length}` : a.filter((x) => typeof x === 'number').slice(0, 6).join(',') })
       }
       return r
     }
@@ -166,9 +171,18 @@ const say = (name, { got, self, incl }) => {
   writeFileSync(`${OUT}/${name}.json`, JSON.stringify(got))
 }
 
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+const MESA = process.env.GPU === 'mesa'
+const xvfb = MESA ? spawn('Xvfb', [':87', '-screen', '0', '1280x1024x24', '-nolisten', 'tcp'], { stdio: 'ignore' }) : null
+xvfb?.on('error', (e) => { bad++; console.log(`PROBLEM no Xvfb: ${e.message}`) })
+if (MESA) await new Promise((r) => setTimeout(r, 3000))
+const browser = await (MESA
+  ? chromium.launch({ headless: false, env: { ...process.env, DISPLAY: ':87', LIBGL_ALWAYS_SOFTWARE: '1' }, args: ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist'] })
+  : chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }))
 try {
   const { page } = await open(browser)
+  const gpu = await page.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2'), d = gl?.getExtension('WEBGL_debug_renderer_info'); return { parallel: !!gl?.getExtension('KHR_parallel_shader_compile'), renderer: gl && d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : null } })
+  console.log(`GPU ${JSON.stringify(gpu)}`)
+  if (MESA && !gpu.parallel) { bad++; console.log('PROBLEM no KHR_parallel_shader_compile here') }
   // The frames while nobody touches anything, from here to the press: what the ship made ready ahead (lib/ships/look/ahead.ts) takes.
   await page.evaluate(() => {
     const T = window.__calls; T.list = []; T.total = {}; T.t0 = performance.now(); T.on = true
@@ -178,15 +192,26 @@ try {
   })
   await go(page, true)
   console.log(`laid ${await lay(page, false)} chunks`); await settle(page)
-  await page.waitForTimeout(Number(process.env.IDLE ?? 25000))
+  if (process.env.TOUCH === '1') {
+    // Once the first of the ship's own shaders is under way.
+    const n0 = await page.evaluate(() => window.__calls.list.filter((c) => c.name === 'linkProgram').length)
+    for (let i = 0; i < 300 && await page.evaluate((n) => window.__calls.list.filter((c) => c.name === 'linkProgram').length <= n, n0); i++) await page.waitForTimeout(100)
+    const at = await page.evaluate(() => { window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 9 })); return Math.round(performance.now() - window.__calls.t0) })
+    await page.waitForTimeout(15000)
+    const after = await page.evaluate((at) => window.__calls.list.filter((c) => c.name === 'linkProgram' && c.at > at).map((c) => c.of), at)
+    console.log(`TOUCHED at ${at} ms; shaders handed over after it: ${JSON.stringify(after)}`)
+    if (after.length) { bad++; console.log('PROBLEM the work went on under a finger') }
+    await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 9 })))
+  }
+  await page.waitForTimeout(Number(process.env.IDLE ?? 40000))
   const wait = await page.evaluate(() => { window.__wait.on = false; const T = window.__calls; T.on = false; return { frames: window.__wait.frames, links: T.list.filter((c) => c.name === 'linkProgram' || c.ms > 20) } })
   console.log(`while waiting: longest frames ${JSON.stringify([...wait.frames].sort((a, b) => b[1] - a[1]).slice(0, 12))} [when, ms]`)
-  for (const c of wait.links.slice(0, 120)) console.log(`  +${String(c.at).padStart(6)} ${String(c.ms).padStart(7)} ms ${c.name}  ${c.of}`)
+  for (const c of wait.links.slice(0, 120)) console.log(`  +${String(c.at).padStart(6)} ${String(c.ms).padStart(7)} ms ${c.name}${c.arg ? ` ${c.arg === 0x91B1 ? 'COMPLETION_STATUS' : c.arg === 0x8B82 ? 'LINK_STATUS' : c.arg}` : ''}  ${c.of}`)
   say('first', await profiled(page, () => press(page, 9000)))
   await page.screenshot({ path: `${OUT}/seated.png` })
   // Out again, and in: what is left is not first-time work.
   await press(page, 6000)
   say('second', await profiled(page, () => press(page, 9000)))
-} finally { await browser.close() }
+} finally { await browser.close(); xvfb?.kill() }
 console.log(bad ? `PROBLEMS: ${bad}` : 'ALL GOOD')
 process.exit(bad ? 1 : 0)

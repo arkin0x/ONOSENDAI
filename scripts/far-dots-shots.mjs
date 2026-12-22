@@ -8,7 +8,7 @@ import { getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-mirror-shots', ...WIDTHS] = process.argv
 mkdirSync(OUT, { recursive: true })
-for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1440, 390]) for (const when of ['v2', 'now', 'now-again', 'line-changed']) {
+for (const W of WIDTHS.length ? WIDTHS.map(Number) : [390, 1440]) for (const when of ['v2', 'now', 'now-again', 'line-changed']) {
 const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
@@ -40,6 +40,7 @@ try {
   await page.waitForTimeout(1000)
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
+  await page.waitForFunction(() => window.__scene && window.__camera && window.__gl, null, { timeout: 120000 })
   // The far dots' own buffers and material (FarShardDots.tsx), sized as it sizes them, a row for each width it draws, held
   // before the eye in the live scene: near, as a far shard's dot is as dim as the headlamp leaves it there.
   console.log(W, when, JSON.stringify(await page.evaluate(async () => {

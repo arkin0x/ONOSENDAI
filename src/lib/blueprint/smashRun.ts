@@ -129,12 +129,12 @@ export function cancelSmashHold(): void {
 }
 
 /** The app's side of a smash (lib/blueprint/smash.ts SmashDeps), for the box at `lo` (cyberspace coordinates) of size `size`. */
-function depsFor(lo: { x: bigint; y: bigint; z: bigint }, size: readonly [number, number, number]): SmashDeps {
+function depsFor(lo: { x: bigint; y: bigint; z: bigint }, size: readonly [number, number, number], relay: SmashDeps['relay'] = relayAsker((f) => query(f), () => useCyberspace.getState().live)): SmashDeps {
   const cs = useCyberspace.getState()
   const me = cs.identity.pubkey
   return {
     known: (lookup) => useBlueprints.getState().recordsFor(lookup),
-    relay: relayAsker((f) => query(f), () => useCyberspace.getState().live),
+    relay,
     remember: (records) => useBlueprints.getState().remember(records as NostrEvent[]),
     me: () => me,
     follows: () => followsKnown(me),
@@ -229,7 +229,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
     note = {
       id: `${Date.now()}-${toyCount++}-${Math.random().toString(36).slice(2, 8)}`, owner: striker, size: [...g.arrangement.size], cells: g.arrangement.cells,
       lo: { x: (o.x + BigInt(g.lo[0])).toString(), y: (o.y + BigInt(g.lo[1])).toString(), z: (o.z + BigInt(g.lo[2])).toString() },
-      at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane }, made: Math.floor(Date.now() / 1000), returns: held?.key,
+      at: { x: at.x.toString(), y: at.y.toString(), z: at.z.toString(), plane: s.plane }, made: Math.floor(Date.now() / 1000), live: useCyberspace.getState().live, returns: held?.key,
     }
     smashBegun(note)
   }

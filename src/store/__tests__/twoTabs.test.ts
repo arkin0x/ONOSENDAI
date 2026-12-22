@@ -35,6 +35,8 @@ const h = vi.hoisted(() => {
     && Object.entries(f).every(([k, v]) => !k.startsWith('#') || !v || e.tags.some((t) => t[0] === k.slice(1) && (v as string[]).includes(t[1])))
   return {
     state, events, sent,
+    /** The relay: does not answer a lookup at all, or gives nothing because it is not there. */
+    relay: { hangs: false, away: false },
     fire: (name: string): void => { for (const fn of heard.get(name) ?? []) fn() },
     ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
     take: (e: Ev): void => {
@@ -54,8 +56,8 @@ vi.mock('../../lib/relay', async (orig) => {
     relaySet: () => [url], readRelaySet: () => [url],
     publish: async (e: never) => { h.take(e); return { ok: true } },
     publishMany: async (_: string[], e: never) => { h.take(e); return { ok: true, accepted: [url] } },
-    query: async (f: never) => h.ask(f), queryAny: async (_: string[], f: never) => h.ask(f),
-    queryChecked: async (f: never) => ({ events: h.ask(f), trouble: null, whole: true }),
+    query: async (f: never) => (h.relay.hangs ? new Promise(() => {}) : h.relay.away ? [] : h.ask(f)), queryAny: async (_: string[], f: never) => h.ask(f),
+    queryChecked: async (f: never) => (h.relay.away ? { events: [], trouble: 'unreachable', whole: false } : { events: h.ask(f), trouble: null, whole: true }),
     queryEach: async (f: never) => [{ url, outcome: 'answered', events: h.ask(f) }],
   }
 })
@@ -421,6 +423,66 @@ describe('a page gone in the middle of a smash that wins a prize', () => {
     expect(await again.smash.takeToy(useBlueprints.getState().toys[0].rowKey)).toBe(true)
     await new Promise((r) => setTimeout(r, 1500))
     expect(await prizes(await reload(disk))).toBe(0)
+  }, 120_000)
+
+  /** A build whose blueprint only the relay has, struck by a page gone before the relay answered. */
+  async function relayOnly(): Promise<{ disk: Disk; owner: string; cells: Cell[] }> {
+    const disk = newDisk(), t = await tab(disk)
+    const { makeBlueprint } = await import('../../lib/blueprint/make'), { cellIndex } = await import('../../lib/blueprint/format'), { finalizeEvent } = await import('nostr-tools')
+    const size: [number, number, number] = [3, 1, 2], ids = new Uint16Array(6), shape: Array<[Cell, number]> = [[[0, 0, 0], 1], [[1, 0, 0], 2], [[2, 0, 0], 1], [[2, 0, 1], 1]]
+    for (const [c, id] of shape) ids[cellIndex(size, ...c)] = id
+    const made = await makeBlueprint({ arrangement: { size, cells: ids }, shown: () => true, title: 'Rail', prize: { type: 'sno', payload: { v: 2, name: 'Rail piece' } }, reveal: 'hidden', lock: 'standard' } as never, async (x) => finalizeEvent(x as never, generateSecretKey()) as never)
+    if ('refused' in made) throw new Error(made.refused)
+    h.take(made.record as never)
+    roomFor(t)
+    const cells = shape.map(([c, id]): Cell => { const at: Cell = [O2[0] + c[0], O2[1] + c[1], O2[2] + c[2]]; t.T().carry(id, 1); expect(t.place(at, id), `${t.T().message}`).toBe(true); return at })
+    await t.settle()
+    h.relay.hangs = true
+    void t.smash.strike(cells[0], false)
+    await vi.waitFor(async () => expect(await notes(t.session.owner)).toBe(1), { timeout: 10_000 })
+    open.splice(0)
+    ;(t.session as { db: unknown }).db = null
+    h.relay.hangs = false
+    return { disk, owner: t.session.owner, cells }
+  }
+  const notes = async (owner: string): Promise<number> => { const { openTerrainDb, readSmashes } = await import('../../lib/terrain/terrainDb'), db = await openTerrainDb(); try { return (await readSmashes(db, owner)).length } finally { db.close() } }
+  async function opened(disk: Disk, live = true): Promise<[number, number]> {
+    const t = await tab(disk), { useBlueprints } = await import('../useBlueprints'), { useCyberspace } = await import('../useCyberspace')
+    useCyberspace.setState({ live })
+    await useBlueprints.getState().load(t.session.owner)
+    t.smash.startSmashes()
+    await new Promise((r) => setTimeout(r, 4000))
+    return [await notes(t.session.owner), useBlueprints.getState().toys.length]
+  }
+  afterEach(() => { h.relay.hangs = h.relay.away = false })
+  it.each(['away', 'not asked'] as const)('its blueprint only on the relay, which is %s when the app opens: the prize waits for it', async (how) => {
+    const { disk } = await relayOnly()
+    h.relay.away = how === 'away'
+    expect(await opened(disk, how !== 'not asked')).toEqual([1, 0])
+    h.relay.away = false
+    expect(await opened(disk)).toEqual([0, 1])
+    expect(await opened(disk)).toEqual([0, 1])
+  }, 120_000)
+  it('its blueprint only on the relay, which never has it: over after a week', async () => {
+    const { disk, owner } = await relayOnly()
+    h.relay.away = true
+    expect(await opened(disk)).toEqual([1, 0])
+    const now = Date.now
+    vi.spyOn(Date, 'now').mockImplementation(() => now() + 8 * 86_400_000)
+    expect(await opened(disk)).toEqual([0, 0])
+    expect(await notes(owner)).toBe(0)
+  }, 120_000)
+  it('another identity on screen while it is worked out: it waits for its own', async () => {
+    const { disk, owner } = await relayOnly()
+    const t = await tab(disk), { useBlueprints } = await import('../useBlueprints')
+    await useBlueprints.getState().load(owner)
+    h.relay.hangs = true
+    t.smash.startSmashes()
+    useBlueprints.setState({ loadedFor: 'cd'.repeat(32) })
+    h.relay.hangs = false
+    await new Promise((r) => setTimeout(r, 4000))
+    expect(await notes(owner)).toBe(1)
+    expect(await opened(disk)).toEqual([0, 1])
   }, 120_000)
 
   it('two tabs open together after it', async () => {

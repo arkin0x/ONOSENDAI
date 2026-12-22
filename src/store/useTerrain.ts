@@ -1557,7 +1557,8 @@ async function store(s: TerrainSession, fresh: ReadonlyMap<string, PendingChange
     if (gone.size || othersIn(s, chunk, kept.ops, kept.stamp)) again.push(chunk)
     if (!have.length) s.pending.delete(chunk)
   }
-  if (s.landing) s.landing = s.landing.filter(([all, done]) => { if (all.some((p) => p.state)) return true; done(); return false })
+  // One refused never lands: nobody waits for it any more.
+  if (s.landing) s.landing = s.landing.filter(([all, done]) => { if (all.some((p) => refused.has(p))) return false; if (all.some((p) => p.state)) return true; done(); return false })
   putBagRight(s, bag)
   useTerrain.setState({ waiting: countWaiting(s) })
   for (const chunk of again) await reread(s, chunk).catch(() => undefined)

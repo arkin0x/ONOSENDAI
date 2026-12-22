@@ -7,7 +7,10 @@
  */
 import { holdName, letGoOf } from '../claimRow'
 import { openTerrainDb, readSmashes, settleSmash, type SmashNote } from '../terrain/terrainDb'
+import { queryChecked, type CheckedRead } from '../relay'
 import { useBlueprints } from '../../store/useBlueprints'
+import { useCyberspace } from '../../store/useCyberspace'
+import { BLUEPRINT_RECORD_KIND } from './format'
 import { withDb } from '../../store/useQuarry'
 import { compile, type Found, type SmashDeps } from './smash'
 import type { ToyRow } from './blueprintDb'
@@ -31,7 +34,24 @@ export const prizesWon = (n: SmashNote, found: readonly Found[]): ToyRow[] => fo
   record: f.record ?? undefined, at: n.at, made: n.made,
 }))
 
-async function answerLeft(owner: string, depsFor: (lo: { x: bigint; y: bigint; z: bigint }, size: readonly [number, number, number]) => SmashDeps): Promise<boolean> {
+/** What a smash asks, as smashRun.ts makes it, with its own way to ask the relay. */
+export type LeftDeps = (lo: { x: bigint; y: bigint; z: bigint }, size: readonly [number, number, number], relay: SmashDeps['relay']) => SmashDeps
+
+/** The relay asked for a smash left behind: no answer is never taken for "no such blueprint". One struck while LOCAL asks the device alone, as it did then. */
+export const leftAsker = (struckLive: boolean, live: () => boolean, ask: (f: { kinds: number[]; '#d': string[]; limit: number }) => Promise<CheckedRead>): SmashDeps['relay'] => async (lookup) => {
+  if (!struckLive) return null
+  if (!live()) throw new Error('not asked while LOCAL')
+  const { events, trouble } = await ask({ kinds: [BLUEPRINT_RECORD_KIND], '#d': [lookup], limit: 50 })
+  if (!events.length && trouble) throw new Error(trouble)
+  return events
+}
+
+/** How long one that cannot be answered waits; then it counts as none, and what Salvage saved comes back. */
+export const LEFT_FOR_S = 7 * 86_400
+
+const shown = (owner: string): boolean => useBlueprints.getState().loadedFor === owner
+
+async function answerLeft(owner: string, depsFor: LeftDeps): Promise<boolean> {
   let all = true
   const db = await openTerrainDb()
   try {
@@ -42,24 +62,28 @@ async function answerLeft(owner: string, depsFor: (lo: { x: bigint; y: bigint; z
         // Another tab may have answered it before this one held it.
         const n = (await readSmashes(db, owner)).find((x) => x.id === id)
         if (!n) continue
-        const got = await compile({ size: n.size, cells: n.cells }, depsFor({ x: BigInt(n.lo.x), y: BigInt(n.lo.y), z: BigInt(n.lo.z) }, n.size))
-        // No answer from the relay: asked again later.
-        if (!got.found.length && got.offline) { all = false; continue }
-        if (got.found.length && !await useBlueprints.getState().addLeft(owner, prizesWon(n, got.found))) { all = false; continue }
-        await settleSmash(db, n, got.found.length > 0 || got.unknown > 0)
+        // What it is asked with (cards, follows) is the identity's on screen: another there now, and it waits for its own.
+        if (!shown(owner)) return true
+        const old = Math.floor(Date.now() / 1000) - n.made > LEFT_FOR_S
+        const relay = leftAsker(n.live, () => useCyberspace.getState().live, (q) => queryChecked(q))
+        const got = await compile({ size: n.size, cells: n.cells }, depsFor({ x: BigInt(n.lo.x), y: BigInt(n.lo.y), z: BigInt(n.lo.z) }, n.size, relay)).catch(() => null)
+        if (!shown(owner)) return true
+        if ((!got || (!got.found.length && got.offline)) && !old) { all = false; continue }
+        if (got?.found.length && !await useBlueprints.getState().addLeft(owner, prizesWon(n, got.found))) { all = false; continue }
+        await settleSmash(db, n, !!got && (got.found.length > 0 || got.unknown > 0))
       } catch { all = false } finally { letGoOf(lockOf(id)) }
     }
   } finally { db.close() }
   return all
 }
-/** How long until one that could not be answered, or is another open tab's, is looked at again. */
-const AGAIN_MS = 30_000
+/** How long until one that could not be answered, or is another open tab's, is looked at again: twice as long each time. */
+const AGAIN_MS = 30_000, AGAIN_MOST_MS = 600_000
 
 /** Answer what was left behind, for each identity once its blueprints are read. */
-export function startSmashesLeft(depsFor: Parameters<typeof answerLeft>[1]): void {
-  const look = (owner: string): void => {
+export function startSmashesLeft(depsFor: LeftDeps): void {
+  const look = (owner: string, wait = AGAIN_MS): void => {
     if (!owner) return
-    void answerLeft(owner, depsFor).then((all) => { if (!all) setTimeout(() => { if (useBlueprints.getState().loadedFor === owner) look(owner) }, AGAIN_MS) }, () => { /* no storage */ })
+    void answerLeft(owner, depsFor).then((all) => { if (!all) setTimeout(() => { if (shown(owner)) look(owner, Math.min(AGAIN_MOST_MS, wait * 2)) }, wait) }, () => { /* no storage */ })
   }
   look(useBlueprints.getState().loadedFor)
   useBlueprints.subscribe((s, was) => { if (s.loadedFor !== was.loadedFor) look(s.loadedFor) })

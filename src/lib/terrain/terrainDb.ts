@@ -904,6 +904,8 @@ export interface SmashNote {
   lo: { x: string; y: string; z: string }
   at: { x: string; y: string; z: string; plane: number }
   made: number
+  /** Whether it was struck while Live, so that the relay has a say in its answer. */
+  live: boolean
   /** The returns kept for it (holdReturns), which a prize replaces. */
   returns?: string
 }

@@ -220,7 +220,8 @@ function drawFace(kit: MirrorKit, gl: WebGLRenderer, scene: Scene, cam: Perspect
   const face = nextFace(kit.drawn, yourFaces(kit.to), kit.turn++)
   const v = kit.cube.children[face] as PerspectiveCamera
   kit.cube.position.copy(well.centre)
-  v.near = Math.max(1e-4, well.rc * 0.5)
+  // From close to the centre: ground the core sinks into is drawn inside it too, or its reflection would have a hole where the two meet.
+  v.near = Math.max(1e-4, well.rc * 0.05)
   v.far = cam.far
   v.updateProjectionMatrix()
   kit.cube.updateMatrixWorld()

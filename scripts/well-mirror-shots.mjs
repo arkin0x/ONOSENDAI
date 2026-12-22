@@ -97,7 +97,7 @@ try {
     const gem = (x, y, z, rx, ry, rz, c) => {
       const n = vertices.length
       for (const d of [[rx, 0, 0], [-rx, 0, 0], [0, 0, rz], [0, 0, -rz], [0, ry, 0], [0, -ry, 0]]) { const t = [x + d[0], y + d[1], z + d[2]].map((v) => Math.round(v * 120)); const p = t.map((v) => Math.floor(v / 120)); vertices.push({ p, t: t.map((v, i) => v - p[i] * 120), c }) }
-      for (const [a, b] of [[0, 2], [2, 1], [1, 3], [3, 0]]) faces.push([n + a, n + 4, n + b], [n + a, n + b, n + 5])
+      for (const [a, b] of [[0, 2], [2, 1], [1, 3], [3, 0]]) faces.push([n + a, n + b, n + 4], [n + a, n + 5, n + b])
     }
     gem(0, 0, 0, 0.45, 0.9, 0.3, [0.9, 0.5, 0.15]); gem(0, 1.25, 0, 0.28, 0.35, 0.28, [1, 0.85, 0.6])
     gem(0.6, 0.85, 0, 0.14, 0.7, 0.14, [0.2, 0.8, 0.9]); gem(-0.55, -0.1, 0, 0.14, 0.6, 0.14, [0.2, 0.8, 0.9])

@@ -179,11 +179,12 @@ describe('the shader', () => {
 })
 
 describe('the looks', () => {
-  it('are asked for by the address, and without it the dots are the ones there always were', () => {
-    expect(DOT_LOOK).toBeNull()
-    expect(dotLookAsked('')).toBeNull()
-    expect(dotLookAsked('?dots=')).toBeNull()
-    expect(dotLookAsked('?dots=constructor')).toBeNull()
+  it('are asked for by the address, and are white without it; old is the dots there were before', () => {
+    expect(DOT_LOOK).toBe(DOT_LOOKS.white)
+    expect(dotLookAsked('')).toBe(DOT_LOOKS.white)
+    expect(dotLookAsked('?dots=')).toBe(DOT_LOOKS.white)
+    expect(dotLookAsked('?dots=constructor')).toBe(DOT_LOOKS.white)
+    expect(dotLookAsked('?dots=old')).toBeNull()
     for (const name of ['white', 'soft', 'purple']) expect(dotLookAsked(`?a=1&dots=${name}`)).toBe(DOT_LOOKS[name])
   })
 })

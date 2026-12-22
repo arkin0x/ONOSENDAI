@@ -55,7 +55,7 @@ for (const size of SIZES) for (const look of LOOKS) {
         }
       }
     }, [pk, ns])
-    await page.goto(URL + (look === 'today' ? '' : `?dots=${look}`), { waitUntil: 'load' })
+    await page.goto(URL + (`?dots=${look === 'today' ? 'old' : look}`), { waitUntil: 'load' })
     await page.waitForTimeout(9000)
     await page.keyboard.press('Escape')
     await page.evaluate(async () => {

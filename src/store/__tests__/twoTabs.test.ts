@@ -14,7 +14,8 @@ const h = vi.hoisted(() => {
   const state = { ls: new Map<string, string>() }
   const page = globalThis as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown }
   page.window ??= globalThis
-  page.addEventListener ??= () => {}
+  const heard = new Map<string, Array<() => void>>()
+  page.addEventListener = (name: string, fn: () => void) => { heard.set(name, [...(heard.get(name) ?? []), fn]) }
   page.removeEventListener ??= () => {}
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     get length() { return state.ls.size },
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => {
     && Object.entries(f).every(([k, v]) => !k.startsWith('#') || !v || e.tags.some((t) => t[0] === k.slice(1) && (v as string[]).includes(t[1])))
   return {
     state, events, sent,
+    fire: (name: string): void => { for (const fn of heard.get(name) ?? []) fn() },
     ask: (f: F): Ev[] => events.filter((e) => fits(f, e)),
     take: (e: Ev): void => {
       sent.push(e)
@@ -419,6 +421,20 @@ describe('one tab, whatever its storage does', () => {
     await new Promise((r) => setTimeout(r, 1500))
     const again = await gone(disk)
     expect([[A, B, C].map((c) => again.at(c)), again.held(64)]).toEqual([[64, more ? 64 : 0, more ? 64 : 0], 2 - more])
+  }, 120_000)
+
+  it('it fails for long, works again, and the page goes', async () => {
+    const disk = newDisk(), t = await tab(disk)
+    await emptied(t)
+    t.T().carry(64, 3); await t.settle()
+    const end = full(['ops'])
+    expect(t.place(A, 64)).toBe(true)
+    await new Promise((r) => setTimeout(r, 4500))
+    end()
+    h.fire('pagehide')
+    await new Promise((r) => setTimeout(r, 200))
+    const again = await gone(disk)
+    expect([again.at(A), again.held(64)]).toEqual([64, 2])
   }, 120_000)
 
   it('it fails once, and a group is struck right after', async () => {

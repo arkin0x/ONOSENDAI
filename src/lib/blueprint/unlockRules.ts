@@ -8,8 +8,7 @@
  * | `card` | the blueprint `card` is held |
  * | `found` | never by itself: its card is hidden in cyberspace (hiddenRecipes.ts) |
  *
- * The owner's rulings of 2026-12-21, in these words: a material's blueprint is `obtainAny(its recipe)`; the starter
- * ship's, `craftAny(its recipe)`; the Ark's, `{ kind: 'obtained', blocks: [Genesis shard] }`; the Skiff's, `found`.
+ * A material's blueprint is `obtainAny(its recipe)` (owner, 2026-12-21).
  */
 
 import type { Arrangement } from './format'

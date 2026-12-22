@@ -80,6 +80,8 @@ import { useMenuIsOpen } from '../../hooks/useMenuOpen'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useBuilder } from '../../store/useBuilder'
 import { useScan } from '../../store/useScan'
+import { following } from '../../store/followView'
+import { useTerrain } from '../../store/useTerrain'
 import { useWalk } from '../../store/useWalk'
 import { useShards } from '../../store/useShards'
 import { walkKeyDown, walkKeysReleased } from '../../hooks/useKeyboard'
@@ -530,9 +532,10 @@ describe('HOP and VIEW keep their pad', () => {
     useBuilder.getState().enter('build')
     expect(cells()).not.toContain('region')
     useBuilder.getState().exit()
-    // Home again, MAIN's VIEW button, lit: the eye, the word and the boxed V (terrain/TerrainDock.tsx DockView).
+    // RECALL: behind you, at the controls (owner, 2026-12-21).
     recall()
-    expect(renderToString(createElement('b', null, find('is-view').props.children))).toMatch(/<svg[^]*>VIEW<\/span><kbd class="terrain-key terrain-key--desktop">V<\/kbd>/)
+    expect(following()).toBe(true)
+    void useTerrain.getState().exit()
     S().clearFocus()
   })
 })

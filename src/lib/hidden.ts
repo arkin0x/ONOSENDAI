@@ -776,6 +776,29 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
   return cardTemplate(record, positionHex(at, plane), createdAt)
 }
 
+/** The tags chestInnerTemplate writes itself, from what it is given. `name` is an old spelling of `title`, read as one (nameOf). */
+const CHEST_OWN_TAGS: ReadonlySet<string> = new Set(['C', 'title', 'name', 'lock', 'requires', 'look', 'door', '-'])
+
+/** The tag of a lock that opens to a melody. It holds the salt the lock was made with, so without it nobody can open that lock again. */
+export const MELODY_TAG = 'melody'
+
+/** Whether a chest or door carries a melody tag, of any version. */
+export function hasMelodyTag(ev: Pick<NostrEvent, 'tags'>): boolean {
+  return ev.tags.some((t) => Array.isArray(t) && t[0] === MELODY_TAG)
+}
+
+/**
+ * What a chest or door signed again keeps of the version before it: every tag
+ * this client does not write itself, as it was, in the order it stood, so a
+ * tag a newer client wrote is never dropped by an older one. A melody tag
+ * belongs to its lock, so it stays only under the same lock: beside another
+ * one it would ask for a tune that opens nothing.
+ */
+export function keptChestTags(previous: Pick<NostrEvent, 'tags'>, lockPubkey: string): string[][] {
+  const sameLock = tagValue(previous.tags, 'lock') === lockPubkey
+  return previous.tags.filter((t) => Array.isArray(t) && typeof t[0] === 'string' && !CHEST_OWN_TAGS.has(t[0]) && (t[0] !== MELODY_TAG || sameLock)).map((t) => [...t])
+}
+
 /**
  * The inner chest event template (kind 3341), signed by the hider (B1 §2.2).
  * The content is the sealed payload (lib/chests.ts sealEntries); `lock` names
@@ -784,13 +807,18 @@ export function blueprintInnerTemplate(record: NostrEvent, at: Position, plane: 
  * drawn as, closed and open (DECK-0004 §3.6), carried as read. On a door,
  * `door` gives its height (§3.7.1). `-` is NIP-70, as on every item. A chest stays signed: its signature is what vouches for the
  * messages sealed inside it, which are rumors (lib/chests.ts readContents).
+ *
+ * `previous` is the version this one replaces (an edit, a move, a reseal, a
+ * conversion): every tag of it this client does not write itself comes along
+ * unchanged (keptChestTags). Every caller that signs a standing chest or door
+ * again MUST pass it; without it, a tag a newer client wrote is lost for good.
  */
-export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number): EventTemplate {
+export function chestInnerTemplate(chest: ChestItem, at: Position, plane: Plane, createdAt: number, previous?: Pick<NostrEvent, 'tags'>): EventTemplate {
   return {
     kind: CHEST_KIND,
     created_at: createdAt,
     content: chest.payload,
-    tags: [['C', positionHex(at, plane)], ['title', chest.name.slice(0, MAX_ITEM_NAME)], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), [...PROTECTED_TAG]],
+    tags: [['C', positionHex(at, plane)], ['title', chest.name.slice(0, MAX_ITEM_NAME)], ['lock', chest.lockPubkey, chest.senderPubkey], ['requires', chest.requires], ...(chest.look ?? []).map((t) => [...t]), ...(chest.door !== undefined ? [['door', String(chest.door)]] : []), ...(previous ? keptChestTags(previous, chest.lockPubkey) : []), [...PROTECTED_TAG]],
   }
 }
 

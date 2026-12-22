@@ -28,6 +28,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 
 vi.hoisted(() => {
   const mem = new Map<string, string>()
@@ -94,6 +95,9 @@ if (!HAVE_CHROMIUM) console.warn('scanHeightLayout: Playwright Chromium is not i
 
 const COVER_L = 336
 const COVER_R = 316
+
+/** The HOSAKA mark at its own shape: with no picture its alt text stood in, and wrapped taller than the mark ever is. */
+const MARK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="308" height="334"/>')}`
 
 function page(markup: string, menu: boolean): string {
   const root = menu ? `--hud-cover-l: ${COVER_L}px; --hud-cover-r: ${COVER_R}px;` : ''
@@ -202,7 +206,7 @@ beforeAll(async () => {
   useTerrain.setState({ message: null })
   if (!foldedLineMarkup.includes('terrain-placehere') || !foldedLineMarkup.includes('flyorb')) throw new Error('no PLACE HERE or fly buttons with the pad folded')
   if (!viewPulseMarkup.includes('hosaka-pulse') || useScan.getState().active) throw new Error('no HOSAKA mark in VIEW')
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)
 afterAll(async () => { await browser?.close() })
 
@@ -233,7 +237,7 @@ async function measure(width: number, height: number, touch: boolean, menu: bool
   const ctx = await browser!.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch })
   const tab = await ctx.newPage()
   await tab.route('**/*', (r) => r.abort())
-  await tab.setContent(page(html, menu))
+  await tab.setContent(page(html.replace(/(class="hosaka-pulse" src=")[^"]*/, `$1${MARK}`), menu))
   // The one line (terrain/HudLine.tsx) picks its own spot with its own code, run as it is in the page, from the app's
   // own layer (where HudLine portals it).
   await tab.addScriptTag({ content: `window.__plan = ${planLine.toString()};\nwindow.__read = ${readLine.toString()};` })

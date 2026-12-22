@@ -1664,6 +1664,40 @@ body {
 .glyph, .glyphrow { display: block; flex: none; overflow: visible; }
 .glyph--blank { color: var(--dim); opacity: 0.6; }
 
+/* The View panel's STATION (hud/StationLine.tsx): one line, one height in every state, so nothing under it moves. */
+.stationline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+}
+/* The menu stacked in one column (a phone) is wider: room for a larger size. */
+@media (max-width: 1100px) { .stationline { font-size: 10px; } }
+/* The narrowest phones have no room for the whole line at the panel's own text size: it ends at "away". */
+@media (max-width: 374px) { .stationline__here { display: none; } }
+.stationline:disabled { cursor: default; }
+.stationline.is-moving { opacity: 0.5; }
+.stationline:not(:disabled):hover .stationline__words, .stationline:focus-visible .stationline__words { color: var(--accent); }
+.stationline:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+.stationline__trip { flex: none; font-weight: 700; color: var(--dim); }
+.stationline__trip--walk, .stationline__trip--ride { color: var(--ok); }
+.stationline__trip--far, .stationline__trip--no-ride { color: #ffb547; }
+
 /* CAIRN under LINK: one height in every state (MAKE CAIRN, its steps, the glyphs), so nothing below moves. */
 .cairnrow__local { margin-left: 6px; padding: 0 4px; font-size: 8px; vertical-align: 1px; }
 .cairnrow__body { display: flex; align-items: center; gap: 8px; height: 30px; min-width: 0; }
@@ -2369,7 +2403,7 @@ select.avatars__input option:checked {
 /* HERE: every thing of yours in the room, never cut short; a long list scrolls inside the card. */
 .doorowner__here { max-height: 40vh; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
 .doorowner__view { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; }
+.doorowner__view .item__name { min-width: 0; flex: 0 1 auto; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .doorowner__view:hover .item__name, .doorowner__view:focus-visible .item__name { color: var(--accent); }
 .doorowner__height { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--dim); }
 .doorowner__cut { flex: none; font-size: 9px; letter-spacing: 0.06em; color: var(--warn); }
@@ -2860,6 +2894,7 @@ select.avatars__input option:checked {
 }
 
 .cashucard__act:hover { background: rgba(247, 147, 26, 0.18); }
+.cashucard__act:disabled { opacity: 0.45; cursor: default; background: rgba(247, 147, 26, 0.08); }
 
 .cashucard__act.is-on {
   color: #05070d;
@@ -2899,7 +2934,7 @@ select.avatars__input option:checked {
 .cashucompose__say { min-height: calc(9px * 1.5); }
 /* White words (the owner's rule); the chip alone carries the state's colour. */
 .cashucompose .cashucard__line, .cashucompose .cashucard__amount, .cashucompose .cashucard__facts dd, .login__note.cashucompose__intro { color: #fff; }
-/* A short screen (a phone on its side): two rows of token, a tighter card, its line two lines, the line about claiming under the boxes. */
+/* A short screen (a phone on its side): two rows of token, a tighter card, the line about claiming under the boxes. */
 @media (max-height: 520px) {
   .cashucompose__token { height: calc(11px * 1.5 * 2 + 18px); }
   .cashucompose .cashucompose__card { gap: 6px; padding: 8px 10px; }
@@ -2907,7 +2942,7 @@ select.avatars__input option:checked {
   .cashucompose .cashucard__amount { font-size: 15px; }
   .cashucompose .cashucard__state { flex-direction: row; align-items: flex-start; gap: 8px; }
   .cashucompose .cashucard__status { flex: none; white-space: nowrap; }
-  .cashucompose .cashucard__line { min-height: calc(11px * 1.5 * 2); }
+  /* Three lines as upright, whatever the mint says (BEING SPENT takes three beside its chip), so PLACE never moves. */
   /* What runs past the bottom fades out above the row rather than being cut through a line; scrolled to the end, the
    * padding lifts the last line clear of the fade. */
   .cashucompose__body {
@@ -3058,6 +3093,7 @@ select.avatars__input option:checked {
 }
 
 .nftcard__act:hover { background: rgba(176, 124, 255, 0.18); }
+.nftcard__act:disabled { opacity: 0.45; cursor: default; background: rgba(176, 124, 255, 0.08); }
 
 .nftcard__act.is-on {
   color: #05070d;
@@ -6013,7 +6049,7 @@ select.avatars__input option:checked {
   cursor: pointer;
   touch-action: none;
 }
-/* PLACE's E on the main button while the cards are up over MAIN (store/mainPlace.ts), as MAIN prints its keys. */
+/* The main button's key: E while the cards are up over MAIN (store/mainPlace.ts), SPACE in VIEW, as MAIN prints its keys. */
 .deploybar__deploy .terrain-key { display: inline-block; padding: 1px 4px; background: rgba(5, 7, 13, 0.2); font: inherit; font-size: 8px; font-weight: 700; letter-spacing: 0.06em; line-height: 1.3; }
 @media (hover: none), (pointer: coarse) {
   .deploybar__deploy .terrain-key--desktop { display: none; }
@@ -6244,8 +6280,10 @@ select.avatars__input option:checked {
   white-space: nowrap;
 }
 .dcard__foot {
-  margin-top: 4px;
-  min-height: 2.6em;
+  /* Its top inside its own box, not over it: SECTOR HINT's raised figures stand there, and were cut through. */
+  margin-top: 1px;
+  padding-top: 3px;
+  min-height: calc(2.6em + 3px);
   font-size: 8.5px;
   line-height: 1.3;
   letter-spacing: 0.08em;
@@ -6437,7 +6475,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .dcard__head { font-size: 9px; }
   .dcard__value { font-size: 20px; margin-top: 1px; }
   .dcard__value--word { font-size: 13px; margin-top: 2px; }
-  .dcard__foot { min-height: 0; margin-top: 1px; -webkit-line-clamp: 1; line-clamp: 1; }
+  .dcard__foot { min-height: 0; margin-top: -2px; -webkit-line-clamp: 1; line-clamp: 1; }
   /* The bytes and the form say it; the meter is the first thing to go. */
   .dcard__meter { display: none; }
 }
@@ -10350,6 +10388,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 }
 .chat__line.is-mine .chat__who { color: var(--accent, #00e5ff); }
 
+.chat__line > :first-child { flex: none; }
 .chat__body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 
 .chat__meta {
@@ -11727,6 +11766,8 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
 .buildbar__row > .buildbar__acts { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 /* Each its own width whatever else is on the row, so BUILD stands still as RETURN TO AVATAR comes and goes. */
 .buildbar__row > .buildbar__acts > .buildbar__act { flex: none; min-width: 96px; }
+/* The narrowest phone: room for RETURN TO AVATAR beside it. */
+@container buildbar (max-width: 240px) { .buildbar__row > .buildbar__acts > .buildbar__act { min-width: 80px; } }
 .buildbar__row > .buildbar__home {
   flex: none;
   margin-left: auto;
@@ -12563,6 +12604,10 @@ a.feed__act { text-decoration: none; }
 /* A found keypair item: its line, then TAKE at the row's end. */
 .keyline { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .chest__status { font-size: 9px; line-height: 1.4; color: var(--warn); }
+/* A line, or "Too far away" in its place (hud/ui/TooFar.tsx): one over the other, the taller keeping the space. */
+.ortoofar { display: grid; }
+.ortoofar > span { grid-area: 1 / 1; min-width: 0; }
+.ortoofar > [data-off] { visibility: hidden; }
 /* Under OPEN: which key you carry fits (DECK-0004 §3.8). */
 .chest__fits { font-size: 9px; line-height: 1.4; color: var(--ok); }
 /* The chest's card: OPEN or CLOSE across the card, under what opens it (tutorial feedback 2026-11-12, item 3). */
@@ -13658,6 +13703,8 @@ a.feed__act { text-decoration: none; }
   }
   .app:not(:has(.terraindock--view)) .scanorbs__step--up { grid-area: 1 / 1; justify-self: center; width: 44px; }
   .app:not(:has(.terraindock--view)) .scanorbs__value { grid-area: 2 / 1; justify-content: flex-start; padding-top: 2px; }
+  /* Closer letters, so SCAN HEIGHT 13 is whole in the column: the number was the part cut off. */
+  .app:not(:has(.terraindock--view)) .scanorbs__value b { letter-spacing: 0.04em; }
   /* The column is too narrow for the tags on one line (review of #1132: UNKNOWN · UNDER 1 SEC cut short): a line each,
      as v2's column had them, SCAN HEIGHT at the top and the MAX line on the plate's foot. */
   .app:not(:has(.terraindock--view)) .scanorbs__tags { display: flex; flex-direction: column; align-items: center; }
@@ -13907,6 +13954,8 @@ a.feed__act { text-decoration: none; }
 .demo__btn:disabled { opacity: 0.35; cursor: default; }
 .demo__btn.is-on { background: rgba(0, 229, 255, 0.2); }
 .demo__btn--next { color: var(--bg); background: var(--accent); }
+/* What the step asks for (OPEN STRAYLIGHT CAFE) says the most: more of the row, and two lines inside its height. */
+.demo__btn.tutorial__action { flex-grow: 1.6; line-height: 1.15; }
 .demo__btn--next.is-skip { color: var(--accent); background: rgba(0, 229, 255, 0.06); }
 .demo__btn--live { flex: 0 0 auto; color: var(--bg); background: var(--ok); border-color: var(--ok); padding: 0 14px; }
 .demo__btn--read { color: var(--accent); background: rgba(0, 229, 255, 0.06); border-color: rgba(0, 229, 255, 0.5); }
@@ -14603,6 +14652,37 @@ html.tv-broadcast body { overflow: hidden; }
 @media (max-width: 600px) { .straylight-id__key { font-size: 16px; } }
 /* The identity step has the key's warning, the key and its buttons, and nothing in the scene to look at:
    its coach may take a little over half the screen, so SHOW MY KEY and COPY KEY are not below the fold on a phone. */
+/* A phone on its side: a third of the screen is 137px (108px with a browser's bars), and the box's own rows left none
+   of it for the step's words (2026-12-22: the title was cut in half and the sentence under it was out of sight on every
+   step). The tag and its two buttons stand beside the words, the progress line lies on the box's top edge, the rows
+   stand closer, and the words have what that frees: the title and two lines on a screen 310px tall. Never on the cross:
+   the box starts 8px down and the cross 8px over the middle, so it ends 6px short of it; more words scroll inside.
+   Never on the tools either: it ends 8px short of the column with SURVEY (.terrain-tools), which a step says to hold,
+   and from 740px wide it leaves MOVE's ring clear as well. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .demo.tutorial {
+    --coach-r: calc(var(--controls-right, 16px) + var(--walkside-width, 122px) + 78px);
+    --coach-w: min(460px, calc(100vw - var(--coach-r) - 8px), max(400px, calc(100vw - var(--coach-r) - 124px)));
+    left: min(calc(50vw - var(--coach-w) / 2), calc(100vw - var(--coach-r) - var(--coach-w)));
+    transform: none;
+    width: var(--coach-w);
+  }
+  /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
+  .app:has(.terraindock--view) .demo.tutorial {
+    --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
+    --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
+    left: var(--coach-l);
+  }
+  .demo.tutorial:not(.demo--min) { max-height: calc(50vh - 22px - env(safe-area-inset-top, 0px)); max-height: calc(50dvh - 22px - env(safe-area-inset-top, 0px)); padding: 7px 12px; gap: 5px; }
+  .demo.tutorial > .demo__head { position: absolute; top: 7px; right: 12px; width: 64px; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+  .demo.tutorial > .demo__head > .demo__chapter { display: none; }
+  .demo.tutorial > .demo__head > .demo__tag { order: 1; padding: 1px 4px; }
+  .demo.tutorial > .demo__bar-track { position: absolute; top: 0; left: 0; right: 0; }
+  .demo.tutorial > .demo__body { min-height: 48px; margin-right: 76px; gap: 4px; }
+  .demo.tutorial > .demo__body .demo__title { line-height: 18px; }
+  .demo.tutorial > .demo__body .demo__caption { line-height: 1.35; }
+}
 .demo.tutorial:has(.straylight-id) { max-height: 56vh; max-height: 56dvh; }
 
 /* ITEMS in the menu: two buttons, KEY ITEMS and OTHER LOOT, each opening its
@@ -15913,7 +15993,7 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
 .hudline__text.hudline__probe { position: absolute; left: 0; top: 0; visibility: hidden; white-space: nowrap; max-width: none; }
 /* A size smaller, where nothing fits at the words' own size. */
 .hudline--small .hudline__text:not(.hudline__probe),
-.hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.3; padding: 3px 10px; }
+.hudline__text.hudline__probe.hudline__text--small { font-size: 10.5px; line-height: 1.2; padding: 2px 10px; }
 .hudline__text {
   --chamfer: var(--hudplate-chamfer);
   --border-c: rgba(242, 247, 255, 0.55);
@@ -15926,6 +16006,25 @@ li.sfold__none { display: block; padding: 10px 4px; font-size: 11px; color: var(
   line-height: 1.35;
   letter-spacing: 0.04em;
   text-align: center;
+}
+/* The name of what is in the hotbar slot just tapped (terrain/SlotName.tsx; owner, 2026-12-21): the one line's plate and
+   words, placed by its reckoning, for a moment; it takes no tap. Over the bag while that is open (250, its hotbar 260). */
+.slotname {
+  position: fixed;
+  z-index: 6;
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  pointer-events: none;
+}
+.app--bag > .slotname { z-index: 261; }
+.slotname .hudline__text { overflow-wrap: anywhere; }
+.slotname__text { opacity: 0; animation: slotname-show 1900ms linear both; }
+@keyframes slotname-show {
+  0% { opacity: 0; }
+  7%, 86% { opacity: 1; }
+  100% { opacity: 0; }
 }
 /* The reticle is the mouse's triangle (owner, 2026-12-10: "replace the + reticle with it"), drawn so it stands out from
    what is behind it, two ways by the browser's engine (lib/reticleEngine.ts sets the root's class at boot):
@@ -16360,27 +16459,37 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   .terrain-sheet__tabkey { display: none; }
 }
 /* CODEX, BADGES, CREW and ADVANCED (BAG_ICON_TABS): icon tabs on the title line, beside the ✕ and as tall, the house chamfer, mint
-   when chosen; a finger's reach round each as the ✕ has. Their words are the tooltip and the accessible name. */
+   when chosen; a finger's reach round each, down to the worded tabs and no farther. Their words are the tooltip and the accessible name. The plate
+   lies under the icon as its own piece (.terrain-sheet__iconplate), so BADGES' dot stands whole on its corner. */
 .terrain-sheet__icontabs { display: flex; gap: 8px; margin-left: auto; }
 .terrain-sheet__icontab {
-  --chamfer: 6px;
-  --border-c: rgba(124, 255, 196, 0.3);
-  --fill: rgba(124, 255, 196, 0.03);
   position: relative;
+  isolation: isolate;
   display: inline-grid;
   place-items: center;
   width: 32px;
   height: 26px;
   padding: 0;
   border: 0;
+  background: none;
   color: #fff;
   cursor: pointer;
 }
-.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px; }
-.terrain-sheet__icontab.is-on { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); color: var(--terrain); }
-.terrain-sheet__icontab:focus-visible { --border-w: 2px; --border-c: #fff; }
+.terrain-sheet__iconplate {
+  --chamfer: 6px;
+  --border-c: rgba(124, 255, 196, 0.3);
+  --fill: rgba(124, 255, 196, 0.03);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.terrain-sheet__icontab::after { content: ''; position: absolute; inset: -9px -4px -4px; }
+.terrain-sheet__icontab.is-on { color: var(--terrain); }
+.terrain-sheet__icontab.is-on .terrain-sheet__iconplate { --border-c: var(--terrain); --fill: rgba(124, 255, 196, 0.12); }
+.terrain-sheet__icontab:focus-visible { outline: none; }
+.terrain-sheet__icontab:focus-visible .terrain-sheet__iconplate { --border-w: 2px; --border-c: #fff; }
 @media (hover: hover) and (pointer: fine) {
-  .terrain-sheet__icontab:not(.is-on):hover { --border-c: rgba(124, 255, 196, 0.6); }
+  .terrain-sheet__icontab:not(.is-on):hover .terrain-sheet__iconplate { --border-c: rgba(124, 255, 196, 0.6); }
 }
 .terrain-sheet__icontabs + .modal-close { margin-left: 4px; }
 /* Words for assistive tech (and a test's press) where a picture says it on screen. */
@@ -17032,7 +17141,8 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   /* A blueprint's buttons stand at the row's right, beside its words rather than under them (the card is wide here),
      so the row is no taller than its picture. */
   .bagitems .bp-row { grid-template-columns: var(--chamfer-size, 80px) minmax(0, 1fr) auto; }
-  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 260px; }
+  /* Two by two: three and one took the same height, and the words the width that keeps the row short. */
+  .bagitems .bp-row > .bp-items__acts { grid-column: 3; grid-row: 1 / span 2; align-self: end; max-width: 180px; }
   /* ITEMS' rows close up to the 80px picture and a pixel of air, so two show under the line at 360 tall. */
   .bagitems .items-modal .held__list > .held__row, .bagitems .held__list > .held__row { padding-top: 1px; padding-bottom: 1px; }
 }
@@ -17265,6 +17375,7 @@ body:has(.terrainview.is-bag) :is(.terrain-crosshair, .terrain-crosshair-ring) {
   width: 2px;
   background: var(--terrain);
 }
+@media (max-width: 380px) { .crew-group__head { gap: 6px; padding-right: 8px; } }
 .crew-group__title { font-size: 10px; font-weight: 700; letter-spacing: 0.16em; color: var(--terrain); white-space: nowrap; }
 .crew-group__sub { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: #fff; opacity: 0.75; }
 .crew-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -18856,8 +18967,11 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bp-land__pic .bp-model { width: 100% !important; height: 100% !important; }
 .bp-land__pic:hover > .chamfer, .bp-land__pic:focus-visible > .chamfer { --chamfer-line: var(--accent, #00e5ff); }
 .bp-land__new { position: absolute; top: -6px; right: -10px; padding: 0 5px; height: 16px; line-height: 16px; font-family: var(--mono); font-size: 8px; font-weight: 700; letter-spacing: 0.12em; color: #05070d; background: var(--game, #f7c66b); border-radius: 2px; text-shadow: none; }
-.bp-land__name { max-width: 100%; margin-top: 4px; font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name takes a second line before it is cut. */
+.bp-land__name { max-width: 100%; text-align: center; margin-top: 4px; font-size: 12px; font-weight: 700; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .bp-land__by { max-width: 100%; font-size: 10px; color: rgba(234, 246, 255, 0.78); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* PLACE and PUT IN A CHEST stand on the tile's foot: beside a name of two lines, a row's buttons keep one height. */
+.bp-land__by:has(+ .bp-land__go) { margin-bottom: auto; }
 .bp-land__go { width: 100%; min-height: 36px; margin-top: 4px; font-size: 11px; }
 .bp-land__go:hover, .bp-land__go:focus-visible { --bl-fill: #0b3a55; }
 .bp-land__chest { display: inline-flex; align-items: center; justify-content: center; gap: 5px; width: 100%; min-height: 30px; padding: 0 6px; font-family: var(--mono); font-size: 9px; letter-spacing: 0.1em; color: rgba(234, 246, 255, 0.86); text-shadow: inherit; background: rgba(2, 10, 24, 0.9); border: 1px solid rgba(120, 200, 255, 0.35); border-radius: 3px; cursor: pointer; touch-action: manipulation; white-space: nowrap; }
@@ -18920,6 +19034,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 
 .bpt-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 10px 0 4px; padding: 0; list-style: none; flex: none; }
 .bpt-step { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; color: rgba(255, 255, 255, 0.75); font-size: 9px; letter-spacing: 0.1em; cursor: pointer; }
+@media (max-width: 400px) { .bpt-step { letter-spacing: 0.04em; } }
 .bpt-step.is-on { color: #fff; }
 .bpt-step__n { font-size: 12px; color: var(--bp-ink); }
 .bpt-choice { --c-cut: 10px; display: flex; align-items: center; gap: 12px; padding: 12px; text-align: left; cursor: pointer; }
@@ -18949,10 +19064,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .bpt-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
 .bpt-tile { --c-cut: 8px; display: flex; flex-direction: column; align-items: stretch; padding: 8px 6px 6px; min-width: 0; }
 .bpt-tile.is-on { --c-line: #7cffc4; --c-fill: #082a24; }
-.bpt-tile__hit { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.bpt-tile__name { max-width: 100%; font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bpt-tile__hit { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.bpt-tile__name { max-width: 100%; text-align: center; font-size: 10px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 /* A fixed height, never a minimum: choosing a tile (Prize, and the two lines of an unpublished one's note) never grows it. */
-.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
+.bpt-tile__status { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; height: 3.9em; margin-top: auto; width: 100%; max-width: 100%; font-size: 9px; line-height: 1.3; color: rgba(255, 255, 255, 0.62); text-align: center; overflow: hidden; }
 .bpt-tile.is-on .bpt-tile__status { color: #7cffc4; letter-spacing: 0.1em; }
 .bpt-tile__line { display: inline-flex; align-items: center; gap: 3px; }
 .bpt-tile__note { display: block; max-width: 100%; font-size: 8px; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.8); }
@@ -19282,8 +19397,10 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   white-space: nowrap;
 }
 .mining__num--icon { display: flex; align-items: center; gap: 7px; font-size: 14px; }
-/* A date, or nothing yet: smaller than a count, so a whole date fits a phone's tile. */
-.mining__tile--text .mining__num { font-size: 12px; font-weight: 500; }
+/* A date, or nothing yet: smaller than a count, so a whole date fits a phone's tile, and onto a second line rather than
+   cut where it still does not. */
+.mining__tile--text .mining__num { font-size: 12px; font-weight: 500; white-space: normal; }
+@media (max-width: 380px) { .mining__tile--text .mining__num { font-size: 11px; } }
 .mining__tile.is-quiet .mining__num { color: rgba(255, 255, 255, 0.72); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); }
 .mining__label {
   min-width: 0;
@@ -19628,10 +19745,13 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .survey-row.is-prized .survey-row__name { color: var(--sv-amber); font-weight: 700; text-shadow: 0 0 8px rgba(255, 181, 71, 0.35); }
 .survey-row.is-prized .chamfer { --chamfer-line: var(--sv-amber); }
 
+/* Its two sentences at the two ends of one line, or, where they do not both fit, one under the other, each whole (owner,
+   2026-12-21: side by side they each broke in two). */
 .survey-card__foot {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 10px;
+  gap: 3px 10px;
   margin: 14px 0 0;
   padding-top: 8px;
   border-top: 1px dashed var(--sv-rule);
@@ -19707,27 +19827,6 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   cursor: pointer;
 }
 .survey-star__undo { margin-left: auto; }
-
-/* MINING's SAVED CHUNKS: one wide chamfered button over the stats. */
-.mining__saved {
-  --cham-line: rgba(255, 207, 74, 0.6);
-  --cham-fill: linear-gradient(90deg, rgba(42, 30, 8, 0.96), rgba(12, 10, 6, 0.96));
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 44px;
-  margin-bottom: 10px;
-  padding: 0 12px;
-  color: #ffe08a;
-  font: inherit;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-align: left;
-  cursor: pointer;
-}
-.mining__saved-label { flex: 1 1 auto; }
 
 /* SAVED CHUNKS (terrain/SavedChunks.tsx): the field card, a list of saved chunks, then one chunk's view. */
 /* 504px: room for GLYPH beside TARGET and VIEW on a chunk's row, its name as wide as it was. */
@@ -19834,6 +19933,28 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border: 1px solid rgba(255, 207, 74, 0.55);
   cursor: pointer;
 }
+/* The block nearest the chunk, under WHERE IT IS: a finger's height, the words where the facts start. */
+.saved-near {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  margin: 0 0 4px;
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.saved-near > svg { flex: none; color: var(--sv-gold); }
+.saved-near__words { text-decoration: underline; text-decoration-color: rgba(255, 207, 74, 0.55); text-underline-offset: 4px; }
+.saved-near:disabled { cursor: default; color: var(--sv-dim); }
+.saved-near:disabled .saved-near__words { text-decoration: none; }
+.saved-near:focus-visible { outline: 1px solid var(--sv-gold); outline-offset: 2px; }
 .saved-where { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 14px; }
 .saved-where__facts { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .saved-where__big { font-size: 20px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
@@ -19917,6 +20038,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   white-space: nowrap;
   cursor: pointer;
 }
+/* A phone: closer letters, so REMOVE THIS CHUNK is whole in its half. */
+@media (max-width: 430px) { .saved-here { gap: 5px; padding: 0 6px; letter-spacing: 0.03em; } }
 .saved-here > svg { flex: none; color: var(--sv-gold); }
 .saved-here__words { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .saved-here.is-saved { --cham-line: rgba(211, 154, 60, 0.55); --cham-fill: #160f08; color: var(--sv-ink); }
@@ -19941,6 +20064,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   border-bottom: 2px solid transparent;
   cursor: pointer;
 }
+@media (max-width: 430px) { .saved-tab { padding: 0 10px; } }
 .saved-tab:hover, .saved-tab:focus-visible { color: var(--sv-ink); outline: none; }
 .saved-tab.is-on { color: var(--sv-gold); background: linear-gradient(180deg, rgba(255, 207, 74, 0), rgba(255, 207, 74, 0.1)); border-bottom-color: var(--sv-gold); }
 /* A row with its actions on the right, each a 44px column of the row's height: TARGET and VIEW for a chunk, VIEW for a
@@ -21264,6 +21388,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 :is(.terraindock__btn--go, .touchops__commit.is-view.is-on) .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
+/* VIEW behind you (store/followView.ts; owner, 2026-12-21): MAIN's row stays, and its mode button is VIEW's, lit in
+   VIEW's yellow as the lit VIEW is (.touchops__commit.is-view.is-on), GO's place and size. */
+.terraindock__btn--viewing { --fill: var(--warn, #ffb020); --border-c: var(--warn, #ffb020); color: #05070d; font-weight: 700; }
+.terraindock__btn--viewing .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* The tools are first person's: they, the hint over them and the thing in hand step aside, their places kept. */
+.terrainview.is-behind :is(.terrain-tools, .terrain-hint, .terrain-smash-preview) { visibility: hidden; pointer-events: none; }
+.terrainview.is-behind .terrain-tools * { visibility: hidden !important; pointer-events: none !important; }
+body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
 .terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }
@@ -21992,7 +22124,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .app .touchpad .touchpad__key--region.chamfered.is-on { --border-c: rgba(255, 225, 77, 0.75); --fill: rgba(255, 225, 77, 0.2); }
 .app .touchpad .touchpad__key.is-zoomhint.chamfered { --border-c: var(--accent, #00e5ff); }
 /* The key's letter, a little larger on the bigger key, clear of the cut corner. */
-.app .touchpad .touchpad__key.chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
+.app .touchpad :is(.touchpad__key, .touchpad__hub).chamfered .touchpad__keyhint { bottom: 3px; font-size: 7px; opacity: 0.6; }
 
 /* VIEW's row and hotbar on MAIN's own measures, so switching moves no slot: a desktop's 48px slots, 4px gaps and
    16px foot (MAIN's, above), and the hotbar on the row's centre, shifted with it while the menu's columns are open (it
@@ -22142,7 +22274,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    terrain/TerrainView.tsx, terrain/Hotbar.tsx). */
 .app:has(section.chatdock) :is(
   .touchpad, .touchops, .walkside, .walkstick, .terraindock, .nudgebtn, .scanvisor, .viewstar, .flyorbs, .scanorbs,
-  .terrain-tools, .terrain-hotbar, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
+  .terrain-tools, .terrain-hotbar, .slotname, .terrain-viewbar, .terrain-hint, .hamburger-menu, .chatdock__chip, .goalgroup,
   .deploybar, .deploybar__over, .routeov, .viewaim
 ) {
   opacity: 0 !important;
@@ -22389,6 +22521,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   color: var(--warn, #ffb020);
 }
 .touchops--viewdock > .touchops__cancel.touchops__recall .terrain-key { position: static; }
+/* X is the 2^x's while NUDGE is open (store/nudgeReset.ts): its box keeps its room. */
+.touchops__cancel.is-keyless .terrain-key { visibility: hidden; }
 /* With SCAN on, ROUTE and HOP HERE stand down: SCAN's status line takes their three columns. */
 .app:has(.terraindock--view) .scanorbs__line { left: calc(6 * (var(--dock-slot) + var(--dock-gap))); right: 0; }
 
@@ -22462,6 +22596,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 /* The row stacks its own grid behind its words and buttons; nothing about its layout changes. Its words are white
    with a dark shadow over the grid. */
 .bp-row { position: relative; isolation: isolate; }
+/* Who made it, and when, run on to a second line where one is too short: on a narrow phone it was "by ...". */
+.bp-row .held__meta { display: block; white-space: normal; overflow-wrap: anywhere; }
 .bp-row .item__name, .bp-row .item__meta { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85); }
 /* A refusal under the row reads on a dark backing, never red straight on the grid. */
 .bp-row > .held__refusal { justify-self: start; padding: 3px 8px 3px 22px; background: rgba(4, 9, 15, 0.88); }
@@ -22591,7 +22727,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .dcards__track > .dcard > .dcard__value { grid-column: 2; grid-row: 1; align-self: center; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
   .dcards__track > .dcard > .dcard__value--word { font-size: 12px; }
   .dcards__track > .dcard > .dcard__controls { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
-  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: -3px 0 0; }
 }
 /* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
    wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it
@@ -22962,6 +23098,8 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
    shorter than it is drawn"), which MAIN only had on a phone on its side. */
 .deploybar.deploybar--placing .dcards__track { container: dtrack / size; }
 .deploybar--placing .deploybar__titleline { grid-column: 1; grid-row: 1; }
+/* The whole line for the name: a short deck's 112px (above) is for the row it shares with the status line, not here. */
+.app .deploybar.deploybar--placing .deploybar__titleline { max-width: none; }
 .deploybar--placing .dstrip__wrap { grid-column: 1; grid-row: 2; }
 .deploybar--placing .dcards { grid-column: 1; grid-row: 3; }
 .deploybar--placing .deploybar__actions { grid-column: 2; grid-row: 1 / -1; height: auto; flex-direction: column; gap: 6px; }
@@ -23448,6 +23586,31 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .ship-cockpit__frame { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ship-cockpit__frame path { fill: rgba(4, 9, 15, 0.62); }
 .ship-cockpit__frame .ship-cockpit__line { fill: none; stroke: rgba(var(--terrain-mode-rgb), 0.55); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* The speed from behind you in VIEW (terrain/ShipSpeed.tsx), centred over the hotbar, where the tools' column stands empty. */
+.ship-speed {
+  --chamfer: 6px;
+  --border-c: rgba(var(--terrain-mode-rgb), 0.5);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tools-bottom, 120px) + 4px);
+  translate: calc(-50% + var(--hud-skew, 0px)) 0;
+  min-width: 92px;
+  height: 34px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 12px 0;
+  box-sizing: border-box;
+  color: #fff;
+  pointer-events: none;
+}
+.ship-speed__n { font-size: 17px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ship-speed__u { font-size: 9px; letter-spacing: 0.14em; opacity: 0.8; }
+.ship-speed.is-burn { --border-c: #ffb03c; }
+.ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
 
 /* In a ship with a mouse: the throttle chip beside the hotbar, in GRAVITY's place and plate (terrain/TerrainView.tsx
  * ShipKeysChip). Never a button: the keys are the control. */

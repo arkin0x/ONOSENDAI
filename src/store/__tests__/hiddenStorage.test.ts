@@ -5,6 +5,7 @@
  * placed, its record and secret at risk on reload.
  */
 
+import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it, vi } from 'vitest'

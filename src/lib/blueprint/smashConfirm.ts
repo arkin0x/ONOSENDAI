@@ -60,7 +60,7 @@ export function smashAsk(read: (x: number, y: number, z: number) => number, targ
   const compiled = compiles(g.arrangement)
   // A known build compiles into what it is: nothing to ask (review of #984).
   if (knownName(g.arrangement, known)) return null
-  const miss = nearMiss(read, target, natural)
+  const miss = nearMiss(read, target, natural, known)
   const rare = rareLost(g.blocks, natural)
   if (!miss && (compiled || !rare.length)) return null
   const tooBig = !compiled && !miss && !g.naturalOnly && tooBigBare(read, target, bare, g)

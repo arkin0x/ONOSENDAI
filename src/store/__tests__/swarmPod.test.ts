@@ -54,6 +54,8 @@ import { destroyedIn, flushSpends, forgetWallsForTest, grantedSwarm, sandboxed, 
 import { SPEND_BATCH_MS, inventoryRecordFor, inventorySettled, setInventoryDeps } from '../inventorySync'
 import { useQuarry } from '../useQuarry'
 import { setTouring } from '../tourBuilds'
+import { holdSmash } from '../../lib/blueprint/smashRun'
+import { useFollowView } from '../followView'
 import { POOL_DESKTOP, POOL_PHONE, SLOT_CLEAR_MS, flushStrikes, flyOn, freeSlot, holdLaunch, launchOne, nextBeat, releaseLaunch, resetSwarmForTest, swarmImpacts, swarmPool, useSwarm } from '../useSwarm'
 import { FLIGHT_MAX_S } from '../../lib/swarm/swarmFlight'
 import { COVER_CLOSE_MS, PANEL_TIMING, PanelMotion } from '../../lib/swarm/panelMotion'
@@ -253,6 +255,21 @@ describe('LAUNCH (DESIGN §1.2)', () => {
     vi.advanceTimersByTime(LAUNCH_SPINUP_MS - 1)
     expect(useSwarm.getState().phase).toBe('spinning')
     releaseLaunch()
+  })
+
+  it('F on the camera\'s way back into your eye from VIEW starts no launch; once it is home it does (review of #1396)', async () => {
+    await openWithPod(10)
+    aimDownAt(16, 16)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    useFollowView.setState({ away: true })
+    try {
+      holdSmash()
+      expect(useSwarm.getState().phase).toBe('idle')
+      useFollowView.setState({ away: false })
+      holdSmash()
+      expect(useSwarm.getState().phase).toBe('spinning')
+      releaseLaunch()
+    } finally { useFollowView.setState({ away: false }) }
   })
 
   it('stops at the last missile; at 0 the pod spins up but nothing leaves', async () => {

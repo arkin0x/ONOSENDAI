@@ -31,6 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
+import { following } from '../store/followView'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -54,6 +55,7 @@ import { HudLine } from './HudLine'
 import { useViewBag, useViewSays } from './TerrainDock'
 import { aimBagAtEmpty, aimOpenBagAtEmpty } from './bagOpen'
 import { closeCrewLayer } from './CrewPanel'
+import { SlotName, hideSlotName, showSlotName } from './SlotName'
 import { bagDropTakes, escapeBagDrag, useBagDrag } from './bagDrag'
 import { useNudge } from '../store/nudge'
 import { useFreshPress } from '../hooks/usePressGuard'
@@ -73,23 +75,27 @@ export function sayInView(words: string): void {
  * A tap on slot `i`: a MOVE waiting goes there; otherwise the slot is chosen, in MAIN and in VIEW alike. Nothing is
  * armed from VIEW: a tool or a block only works once PLACE HERE has taken it back to MAIN. While the placing cards are
  * up, a slot holding anything but a shard does nothing, crossed out in its place (owner, 2026-12-11: "id prefer it
- * ignore or cross out non-shards"). The number keys come here too.
+ * ignore or cross out non-shards"). The number keys come here too. A slot chosen shows its thing's name over the bar for
+ * a moment (terrain/SlotName.tsx).
  */
 export function tapSlot(i: number, view = false, repeat = false): void {
   if (placingOverBar() && slotOffWhilePlacing(useTerrain.getState().inventory, i)) return
   const m = useSlotMenu.getState()
   if (m.moving !== null) {
     useSlotMenu.setState({ open: null, moving: null })
+    hideSlotName()
     if (m.moving !== i) useTerrain.getState().moveSlot(m.moving, i)
     return
   }
   if (m.open !== null) useSlotMenu.setState({ open: null })
   useTerrain.getState().selectSlot(i)
+  showSlotName(i)
   // A ship's slot (store/useShip.ts; owner, 2026-12-21: "getting in and out of a ship will be a simple tapping the hotbar
-  // slot"): the tap that chooses it sits you in it, and a tap on it while you sit gets you out. Never from VIEW or with
+  // slot"): the tap that chooses it sits you in it, and a tap on it while you sit gets you out. From behind you in VIEW too
+  // (store/followView.ts), which is still at the controls, never from a free VIEW or with
   // the bag open (the tap picks a slot there), and never a held key's repeats.
   const t = useTerrain.getState()
-  if (!view && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
+  if ((!view || following()) && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
 }
 
 /**
@@ -147,7 +153,8 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
   // placing cards are up, in GO as in VIEW, anything but a shard is (tapSlot).
   const placing = usePlacingOverBar()
-  const offInView = view && !!id
+  // A ship's slot is worked from behind you in VIEW, where every other tool rests (store/followView.ts).
+  const offInView = view && !!id && !(isShip(id) && following())
   const crossed = placing ? slotOffWhilePlacing(inv, i) : offInView
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e
@@ -236,6 +243,8 @@ function SlotMenu(): JSX.Element | null {
   const moving = useSlotMenu((s) => s.moving)
   const inv = useTerrain((s) => s.inventory)
   const shown = open !== null || moving !== null
+  // The menu stands where a slot's name does.
+  useEffect(() => { if (shown) hideSlotName() }, [shown])
   useEscape('chip', shown, () => useSlotMenu.setState({ open: null, moving: null }))
   // A long press opens it with the finger still down: that finger's lift never empties or moves the slot (hooks/usePressGuard.ts
   // useFreshPress; owner, 2026-12-19).
@@ -277,6 +286,7 @@ export function HotbarSlots({ view = false, after }: { view?: boolean; after?: J
   return (
     <div ref={guardRef} className={`terrain-hotbar${view ? ' terrain-hotbar--view' : ''}`} role="toolbar" aria-label="What you carry" data-chat-avoid>
       <SlotMenu />
+      <SlotName />
       {Array.from({ length: n }, (_, i) => <Slot key={i} i={i} view={view} />)}
       {after}
     </div>
@@ -333,7 +343,7 @@ export function ViewHotbar(): JSX.Element | null {
         return
       }
       // Esc, as in MAIN: a bag tile up is put down first, and only that (terrain/bagDrag.ts); then what is on top (a row's
-      // ACTIONS, the Crew picker, what is picked, a search's text); then the bag.
+      // ACTIONS, the Crew picker, what is picked); then the bag.
       if (ev.code === 'Escape' && escapeBagDrag()) { ev.preventDefault(); ev.stopImmediatePropagation(); return }
       if (ev.code === 'Escape' && sheet) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!closeCrewLayer() && !escapeTop()) closeBag(); return }
       // B with the bag open: MAKE shown, or the bag closed from MAKE, as in MAIN (terrain/openBag.ts buildKey); not
@@ -343,7 +353,7 @@ export function ViewHotbar(): JSX.Element | null {
       const i = slotKey(ev.code)
       if (i !== null) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) tapSlot(i, true); return }
       // E places a typed slot at the cursor; with a block or nothing in hand it is left to VIEW's zoom, as before.
-      // With cards up, E is theirs (hud/DeployBar.tsx usePlaceKey presses HIDE). With NUDGE open E only zooms, never
+      // With cards up, E is VIEW's zoom again (owner, 2026-12-20). With NUDGE open E only zooms, never
       // places (owner, 2026-12-15: "if the nudge panel is open, E should only reduce zoom, not activate PLACE").
       if (ev.code === 'KeyE' && !useNudge.getState().open && !useHotbarReturn.getState().on && useShards.getState().pending === null && heldAt(useTerrain.getState().inventory, useTerrain.getState().inventory.slot)) {
         ev.preventDefault(); ev.stopImmediatePropagation()

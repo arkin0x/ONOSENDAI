@@ -152,6 +152,18 @@ export function toggleScrubber(): void {
   else closeScrubber()
 }
 
+/** The block openScrubberAt opened the chip on: shown there, and not flown to (LineScrubber's fly). */
+let openedOn: number | null = null
+
+/** The chip opened on block `height` with the view left where it is, as opening it always leaves it. False while the line is not ready. */
+export function openScrubberAt(height: number): boolean {
+  const hs = useHyperspace.getState()
+  if (hs.sync.status !== 'ready' || hs.tipHeight === null) return false
+  openedOn = height
+  hs.setScrubHeight(height)
+  return true
+}
+
 /** The coarse step (« and »): a hundred blocks, with # for going anywhere at once (arkinox, 2026-09-28). */
 const JUMP = 100
 
@@ -216,6 +228,8 @@ export function LineScrubber(): JSX.Element {
   useEffect(() => {
     const was = prev.current
     prev.current = scrubHeight
+    const opened = openedOn !== null && openedOn === scrubHeight
+    openedOn = null
     if (scrubHeight === null) {
       // Closing the chip leaves the view alone: a block on screen stays until
       // RETURN on the viewing bar (closeScrubber, arkinox 2026-10-15).
@@ -223,6 +237,8 @@ export function LineScrubber(): JSX.Element {
       return
     }
     if (was === null) return
+    // Open already, on another block: moved to the one asked for, as if it had opened there.
+    if (opened) { armed.current = false; return }
     if (was !== scrubHeight) armed.current = true
     if (!armed.current) return
     // A block a tap in the scene has just put in view (HyperspacePanel selectStopInScene) is not flown to again: the

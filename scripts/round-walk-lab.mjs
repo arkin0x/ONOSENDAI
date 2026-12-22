@@ -6,7 +6,7 @@
  *
  * Usage: start the dev server, then
  *   BALLS=60:4:1,120:8:1 FACES=1280 node scripts/round-walk-lab.mjs [http://127.0.0.1:5173/] [out dir]
- * A ball is <gibsons across>:<cores>:<strength>.
+ * A ball is <gibsons across>:<cores>:<strength>[:<gibsons to the side of its top the walk starts, off its edge lines>].
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
@@ -16,8 +16,8 @@ mkdirSync(OUT, { recursive: true })
 const BALLS = (process.env.BALLS ?? '60:4:1,120:8:1,200:16:1').split(',').map((b) => b.split(':').map(Number))
 const SUB = { 80: 1, 320: 2, 1280: 3, 5120: 4 }[process.env.FACES ?? '1280'] ?? 3
 const size = { w: 390, h: 844 }
-for (const [across, cores, strength] of BALLS) {
-const R = across / 2; const NAME = `${across}-${cores}c-${strength}x`
+for (const [across, cores, strength, side = 0] of BALLS) for (let tries = 0, ok = false; tries < 4 && !ok; tries++) {
+const R = across / 2; const NAME = `${across}-${cores}c-${strength}x${side ? `-off${side}` : ''}`
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 let sent = 0
 try {
@@ -42,13 +42,22 @@ try {
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false }) })
+  const hold = () => page.evaluate(async () => {
+    const [hold, w, f, c, F, T] = await Promise.all([import('/src/store/wellHold.ts'), import('/src/store/useWalk.ts'), import('/src/store/walkFluid.ts'), import('/src/store/useCyberspace.ts'), import('/src/store/fluidSwitch.ts'), import('/src/store/useToast.ts')])
+    window.__m = { ...hold, ...w, fluidState: f.fluidState, C: c.useCyberspace, F: F.useFluidWalk, T: T.useToast }
+  })
+  await hold()
+  /** Where this key begins, and comes back to on every page load: the last phase puts the ball over its head there. */
+  const home = await page.evaluate(() => { const p = window.__m.C.getState().position; return [p.x, p.y, p.z].map(String) })
+  const inRoom = Number(BigInt(home[1]) & 4095n)
+  if (inRoom > 4096 - R - 40 || inRoom < 40) { console.log(NAME, 'home is at the edge of its room: another key'); continue }
   // The ball and its well, in every page: `at` its middle, `late` ms before the well is there.
-  const install = (o) => page.evaluate(async ({ R, SUB, cores, strength, from, late }) => {
+  const install = (o) => page.evaluate(async ({ R, SUB, cores, strength, from, late, home }) => {
     const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const S = (await import('/src/store/useShards.ts')).useShards
     const { wellField } = await import('/src/store/wellHold.ts')
     const h = C.getState().position; const room = (v) => ((v >> 12n) << 12n) + 1000n
-    const mid = from === 'room' ? { x: room(h.x), y: room(h.y), z: room(h.z) } : { x: h.x, y: h.y + BigInt(from), z: h.z }
+    const mid = from === 'room' ? { x: room(h.x), y: room(h.y), z: room(h.z) } : { x: BigInt(home[0]), y: BigInt(home[1]) + BigInt(from), z: BigInt(home[2]) }
     const g = (1 + Math.sqrt(5)) / 2
     let v = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
     let f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
@@ -69,18 +78,20 @@ try {
     const set = wellField.set.bind(wellField); wellField.set = (list, now, instant) => set([...list, lab], now, instant)
     wellField.set([], performance.now(), late === 0)
     return { faces: f.length, wells: wellField.n }
-  }, { R, SUB, cores, strength, ...o })
-  const stand = (d, gravity) => page.evaluate(async ({ d, gravity }) => {
-    const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const W = (await import('/src/store/useWalk.ts')).useWalk; const m = window.__lab.mid
+  }, { R, SUB, cores, strength, home, ...o })
+  const stand = (d, gravity) => page.evaluate(({ d, gravity }) => {
+    const { C, useWalk: W } = window.__m; const m = window.__lab.mid
     W.getState().exit(); const at = { x: m.x + BigInt(d[0]), y: m.y + BigInt(d[1]), z: m.z + BigInt(d[2]) }
     C.setState({ position: { ...at }, cursor: { ...at }, anchor: { ...at }, scaleExp: 0 })
     W.getState().setGravity(false); W.getState().enter(); W.getState().setGravity(gravity); return true
   }, { d, gravity })
-  const now = () => page.evaluate(async () => {
-    const { wellHold, wellWalker, wellView, wellField } = await import('/src/store/wellHold.ts'); const w = await import('/src/store/useWalk.ts'); const s = (await import('/src/store/walkFluid.ts')).fluidState()
-    const c = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const F = (await import('/src/store/fluidSwitch.ts')).useFluidWalk.getState(); const L = window.__lab
-    const P = [Number(c.cursor.x - L.mid.x) + s.frac.x, Number(c.cursor.y - L.mid.y) + s.frac.y, Number(c.cursor.z - L.mid.z) + s.frac.z]; const l = Math.hypot(...P); const u = wellView.turned ? [...wellView.up] : [0, 1, 0]
-    return { P, h: l - L.R, tilt: Math.acos(Math.max(-1, Math.min(1, (P[0] * u[0] + P[1] * u[1] + P[2] * u[2]) / l))) * 180 / Math.PI, speed: Math.hypot(...wellWalker.v), held: wellHold.active, ground: wellWalker.grounded, core: wellWalker.onCore, gravity: w.useWalk.getState().gravity, falling: w.useWalk.getState().falling, paused: F.paused, walking: c.walking, wells: wellField.n }
+  const now = () => page.evaluate(() => {
+    const { wellHold, wellWalker, wellView, wellField, useWalk, C, F, T, fluidState } = window.__m; const s = fluidState(); const c = C.getState(); const L = window.__lab; const w = useWalk.getState()
+    const from = (p) => [Number(p.x - L.mid.x), Number(p.y - L.mid.y), Number(p.z - L.mid.z)]
+    const g = from(c.cursor); const P = [g[0] + s.frac.x, g[1] + s.frac.y, g[2] + s.frac.z]; const l = Math.hypot(...P); const u = wellView.turned ? [...wellView.up] : [0, 1, 0]
+    const st = wellHold.stand
+    return { P, h: l - L.R, tilt: Math.acos(Math.max(-1, Math.min(1, (P[0] * u[0] + P[1] * u[1] + P[2] * u[2]) / l))) * 180 / Math.PI, speed: Math.hypot(...wellWalker.v), held: wellHold.active, ground: wellWalker.grounded, core: wellWalker.onCore, gravity: w.gravity, falling: w.falling, paused: F.getState().paused, walking: c.walking, wells: wellField.n,
+      gib: g, signed: from(c.position), head: c.atHead(), queue: w.queue.length, open: w.open !== null, running: w.running !== null, behind: w.behind, stand: st ? `${st.dir}${st.axis}` : null, wish: [wellWalker.wish?.fwd ?? null, wellWalker.wish?.strafe ?? null], toast: T.getState().toast?.label ?? null }
   })
   const say = (what, o) => console.log(NAME, what, JSON.stringify(o, (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v)))
   const shot = async (name) => { await drawn(true); await page.clock.runFor(50); await page.screenshot({ timeout: 120000, path: `${OUT}/${NAME}-${name}.png` }); await drawn(false) }
@@ -95,9 +106,9 @@ try {
   await stand([0, R + 12, 0], false); await page.waitForTimeout(4000)
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000); await drawn(false)
   // 1. Down onto the top, from 12 over it.
-  await stand([0, R + 12, 0], true); await run(4000); const top = await now(); say('landed on top', top); await shot('1-top')
+  await stand([side, R + 12, 0], true); await run(4000); const top = await now(); say('landed on top', top); await shot('1-top')
   // 2. Round: walking to the far side, a jump every 45 degrees, a stop there, then running back round.
-  let last = top.P, total = 0, still = 0, at = 45, t = 0; const lap = { hMin: 9, hMax: -9, tilt: 0, air: 0, frames: 0, stalls: [], jumps: [], paused: 0, off: 0 }
+  let last = top.P, total = 0, still = 0, at = 45, t = 0; const lap = { hMin: 9, hMax: -9, tilt: 0, air: 0, frames: 0, stalls: [], jumps: [], paused: 0, off: 0, freed: 0 }
   const rest = top.h; const legs = async (until, limit) => {
     const from = t
     await run(limit, async (s) => {
@@ -108,7 +119,17 @@ try {
       lap.hMin = Math.min(lap.hMin, s.h); lap.hMax = Math.max(lap.hMax, s.h); lap.tilt = Math.max(lap.tilt, s.tilt)
       still = step * R * Math.PI / 180 < 0.05 ? still + 1 : 0
       if (still === 20) { lap.stalls.push(Math.round(total)); say('stalled', { total, ...s }) }
-      if (still > 60 || !s.held) { say('stuck or let go', { total, ...s }); return false }
+      if (still > 40 || !s.held) {
+        say('stuck or let go', { total, ...s }); await shot(`stuck-${Math.round(total)}`)
+        if (!s.held || lap.freed >= 6) return false
+        // What frees it: a step to the side, then a jump, each still walking on.
+        for (const [how, k, ms] of [['a step to the side', 'd', 400], ['a jump', ' ', 120]]) {
+          await page.keyboard.down(k); await page.clock.runFor(ms); await page.keyboard.up(k); await page.clock.runFor(1500); const q = await now(); const went = deg(s.P, q.P) * R * Math.PI / 180
+          say('tried', { how, went, P: q.P, stand: q.stand, speed: q.speed }); total += deg(last, q.P); last = q.P
+          if (went > 4) break
+        }
+        lap.freed++; still = 0
+      }
       if (total >= at) { at += 45; await page.keyboard.down(' '); await page.clock.runFor(120); await page.keyboard.up(' '); t += 120; lap.jumps.push(Math.round(total)) }
       if (total >= until) return false
     })
@@ -123,17 +144,17 @@ try {
   const back = await now(); say('ran the rest', { total, seconds: runS, fromStart: deg(top.P, back.P), ...lap }); say('back on top', back); await shot('3-back')
   // 3. Down onto it from the side and from below.
   for (const [name, d] of [['side', [R + 12, 0, 0]], ['below', [0, -R - 12, 0]]]) {
-    await stand(d, true); let landed = null, n = 0
-    await run(8000, async (s) => { n += 100; if (s.ground && landed === null) landed = n / 1000 }); const s = await now()
+    await stand(d, true); let landed = null, n = 0, was = null; const path = []
+    await run(8000, async (s) => { n += 100; if (s.ground && landed === null) landed = n / 1000; if (n % 500 === 0) path.push([+s.h.toFixed(1), s.ground, s.queue, s.behind]); if (was && Math.hypot(...was.P.map((x, i) => x - s.P[i])) > 4 && s.speed < 25) say('thrown', { n, from: was.P, to: s.P, queue: s.queue, signed: s.signed, toast: s.toast }); was = s }); const s = await now(); say('height every half second', { path })
     say(`landed from ${name}`, { landed, moved: deg(d, s.P), ...s }); await shot(`4-from-${name}`)
   }
   // 4. The page loaded again, standing on the underside: the middle is over your head, its well there 0.9 s later.
   await page.evaluate(async () => { (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true) }); await run(500)
   await page.clock.resume(); await page.reload({ waitUntil: 'load' })
   say('loaded again', await install({ from: Math.round(R + Math.max(0, rest)), late: 900 }))
-  const first = await now(); let left = null
+  await hold(); const first = await now(); let left = null
   for (let k = 0; k < 24; k++) { await page.waitForTimeout(500); const s = await now(); if (!s.gravity && left === null) left = k * 0.5 }
   const s = await now(); say('underside after a load', { gravityOffAt: left, moved: Math.hypot(...first.P.map((x, i) => x - s.P[i])), ...s })
-  await page.screenshot({ timeout: 120000, path: `${OUT}/${NAME}-5-loaded.png` })
+  await page.screenshot({ timeout: 120000, path: `${OUT}/${NAME}-5-loaded.png` }); ok = true
 } catch (e) { console.log(NAME, 'FAILED', String(e).slice(0, 600)) } finally { await browser.close() }
 }

@@ -30,6 +30,7 @@
 import { create } from 'zustand'
 import { clearFollowLook } from '../lib/followLook'
 import { FOLLOW_STICK, FOLLOW_ZOOM_MAX, FOLLOW_ZOOM_MIN } from '../lib/followSettings'
+import { shipDrive } from '../lib/ships/drive'
 import { customModesApply } from './modeOrder'
 import { useCyberspace } from './useCyberspace'
 import { useDemo } from './useDemo'
@@ -97,8 +98,10 @@ export function toolsRest(): boolean {
  * Whether you are being carried or are in the air: on a moving object or landing the steps of one, in a jump or a fall,
  * off a gravity well's ground.
  * Letting go of you now would end it (a ride goes back to where it was boarded), so a gesture waits (viewToggle letGo).
+ * Never in a ship: it lands nowhere, and letting go of it parks it where it is (store/useShip.ts).
  */
 export function aloft(): boolean {
+  if (shipDrive.seated) return false
   const w = useWalk.getState()
   return w.riding || w.rideHops !== 0 || w.falling || (wellHold.active && !wellWalker.grounded)
 }

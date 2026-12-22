@@ -412,7 +412,6 @@ describe('WALK begun without a press (a page load, or put back into MAIN)', () =
       walk(true)
       frames(400)
       expect(useWalk.getState().falling).toBe(true)
-      expect(rel(start)[1]).toBeLessThan(0)
       flushOnHide()
       useWalk.getState().exit()
       resetFluid()

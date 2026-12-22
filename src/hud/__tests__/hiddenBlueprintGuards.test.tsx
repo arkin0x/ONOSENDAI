@@ -32,8 +32,8 @@ vi.mock('../blueprint/BlueprintModel', () => ({ BlueprintModel: () => null }))
 
 beforeEach(() => { h.sent.length = 0; h.on = false; localStorage.clear(); (globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory(); vi.resetModules() })
 
-/** A build of plain blocks, sealed LIVE in the tool; `listed` as a hidden recipe or not. */
-async function sealLive(listed: boolean): Promise<void> {
+/** A build of plain blocks, sealed LIVE in the tool; `listed` as a hidden recipe or not, locked to a place or not. */
+async function sealLive(listed: boolean, lock: 'standard' | 'location' = 'standard'): Promise<void> {
   const { arrangementFrom } = await import('../../lib/blueprint/arrangement')
   const { keyOf } = await import('../../lib/blueprint/keyClient')
   const { setHiddenRecipesForTest } = await import('../../lib/blueprint/hiddenRecipes')
@@ -48,7 +48,7 @@ async function sealLive(listed: boolean): Promise<void> {
   useCyberspace.setState({ live: true })
   await useBlueprints.getState().load(useCyberspace.getState().identity.pubkey)
   const shard = fromPayload({ v: 2, name: 'Paperweight', unit: 0, mode: 'solid', vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], colors: [0, 0, 0, 0], faces: [[0, 1, 2], [0, 2, 3], [0, 3, 1], [1, 3, 2]] }, 'paper')!
-  useBlueprintTool.setState({ open: true, view: 'make', step: 3, arrangement: a, prize: { shard, name: 'Paperweight' } as never, reveal: 'hidden', lock: 'standard', title: 'x', sealing: false, error: null })
+  useBlueprintTool.setState({ open: true, view: 'make', step: 3, arrangement: a, prize: { shard, name: 'Paperweight' } as never, reveal: 'hidden', lock, height: 6, place: lock === 'location' ? { lo: { x: 1n << 40n, y: 1n << 41n, z: 1n << 42n }, plane: 0 } as never : null, title: 'x', sealing: false, error: null })
   const m = await mount(createElement(BlueprintTool))
   ;(m.all().find((b) => b.type === 'button' && String(b.props.className).includes('bpt-go--seal'))!.props.onClick as () => void)()
   await vi.waitFor(() => expect([useBlueprintTool.getState().error, useBlueprints.getState().cards.length]).toEqual([null, 1]), { timeout: 20_000 })
@@ -59,10 +59,12 @@ async function sealLive(listed: boolean): Promise<void> {
 }
 
 it('a listed recipe\'s record is never sent, even with the materials off; any other build\'s is, LIVE', async () => {
-  await sealLive(true)
-  expect(h.sent.filter((e) => e.kind === 33343)).toEqual([])
-  vi.resetModules()
-  ;(globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory()
+  for (const lock of ['standard', 'location'] as const) {
+    await sealLive(true, lock)
+    expect(h.sent.filter((e) => e.kind === 33343), lock).toEqual([])
+    vi.resetModules()
+    ;(globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory()
+  }
   await sealLive(false)
   expect(h.sent.filter((e) => e.kind === 33343)).toHaveLength(1)
 }, 60_000)

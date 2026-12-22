@@ -64,8 +64,6 @@ vi.mock('../../lib/materials/released', async (orig) => ({ ...(await orig<object
 vi.mock('../../hooks/useProfile', () => ({ useProfile: () => null }))
 vi.mock('../../scene/CardSpin', () => ({ CardSpin: () => null }))
 vi.mock('../blueprint/BlueprintModel', () => ({ BlueprintModel: () => null }))
-const copied = vi.hoisted(() => [] as string[])
-vi.mock('../../lib/copyText', () => ({ copyText: async (t: string) => { copied.push(t); return true } }))
 
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
@@ -116,9 +114,9 @@ const newDisk = (sk = generateSecretKey()): Disk => ({ ls: new Map([['onosendai:
 const held = (app: App): number => app.useTerrain.getState().inventory.counts[app.recipes.CHROMEBLADE] ?? 0
 const secretOf = async (r: App['recipes']) => (await import('../../lib/blueprint/arrangement')).arrangementFrom([{ at: [0, 0, 0], id: r.COIL }, { at: [0, 1, 0], id: r.STRUT }, { at: [1, 1, 0], id: r.HULLPLATE }])!
 
-/** SEAL in the BLUEPRINT tool, by its own buttons. Returns the lookup copied there and the card kept. */
+/** SEAL in the BLUEPRINT tool, by its own buttons. Returns the card kept. */
 async function sealInTool(app: App) {
-  const { mount, settled } = await import('../../test/elementRoot')
+  const { mount } = await import('../../test/elementRoot')
   const { BlueprintTool } = await import('../blueprint/BlueprintTool')
   const { useBlueprintTool } = await import('../../store/useBlueprintTool')
   const { fromPayload } = await import('sno-core/shards')
@@ -126,16 +124,12 @@ async function sealInTool(app: App) {
   useBlueprintTool.setState({ open: true, view: 'make', step: 3, arrangement: await secretOf(app.recipes), prize: { shard, name: 'Paperweight' } as never, reveal: 'hidden', lock: 'standard', title: CARD_TITLE, sealing: false, error: null })
   const m = await mount(createElement(BlueprintTool))
   const button = (name: string) => m.all().find((b) => b.type === 'button' && (b.props['aria-label'] === name || String(b.props.className).includes(name)))!
-  await vi.waitFor(() => expect(button('Copy lookup').props.disabled).toBe(false), { timeout: 20_000 })
-  copied.length = 0
-  ;(button('Copy lookup').props.onClick as () => void)()
-  await settled()
   ;(button('bpt-go--seal').props.onClick as () => void)()
   await vi.waitFor(() => expect([useBlueprintTool.getState().error, app.useBlueprints.getState().cards.length]).toEqual([null, 1]), { timeout: 20_000 })
   await vi.waitFor(() => expect(useBlueprintTool.getState().view).toBe('list'))
   useBlueprintTool.setState({ open: false })
   await m.unmount?.()
-  return { lookup: copied[0], card: app.useBlueprints.getState().cards[0] }
+  return { card: app.useBlueprints.getState().cards[0] }
 }
 
 /** Left where the author stands, from BLUEPRINTS. */
@@ -147,15 +141,16 @@ async function leaveCard(app: App): Promise<void> {
   expect([app.useShards.getState().deployStatus, app.useShards.getState().deployError]).toEqual(['done', null])
 }
 
-/** What a player standing there finds, with a key made from the place alone. */
-async function findCard(app: App): Promise<string> {
+/** What a player standing there finds, with a key made from the place alone, and takes as TAKE A COPY does (hud/ItemRows.tsx). */
+async function findCard(app: App): Promise<void> {
   const { regionKeyAt } = await import('../../lib/shardCrypto')
   const { bytesToHex } = await import('../../lib/events')
   const region = regionKeyAt(PLACE, 6, 12)
   await app.useShards.getState().rescan(region.lookupId, bytesToHex(region.key))
   const cards = Object.values(app.useShards.getState().discovered).filter((x) => x.type === 'blueprint')
   expect(cards).toHaveLength(1)
-  return cards[0].eventId
+  const [item] = cards
+  expect(app.useBlueprints.getState().addFound(item.blueprint!.record, item.author, { id: item.key, place: item })).not.toBeNull()
 }
 
 /** Built block by block in the open air in TERRAIN and smashed, as a player does. */
@@ -190,10 +185,9 @@ it('one card: sealed, left LIVE, found by someone else, checked, listed, built, 
   // The list ships first: the lookup is made from the blocks, before any card exists.
   const { lookup } = await keyOf(await secretOf(author.recipes))
 
-  // SEALED, LIVE. The lookup the author copies is the listed one, and the record goes nowhere.
+  // SEALED, LIVE. It is the listed one, and its record goes nowhere.
   author = await boot(authorDisk, lookup)
   const sealed = await sealInTool(author)
-  expect(sealed.lookup).toBe(lookup)
   expect(sealed.card.lookup).toBe(lookup)
   expect(sealed.card.published).toBe(false)
   expect(h.sent.filter((e) => e.kind === 33343)).toEqual([])
@@ -213,8 +207,7 @@ it('one card: sealed, left LIVE, found by someone else, checked, listed, built, 
   expect(player.me).toBe(getPublicKey(sk))
   expect(player.me).not.toBe(author.me)
   expect(player.useBlueprints.getState().cards).toEqual([])
-  const id = await findCard(player)
-  player.useShards.getState().takeFound([id])
+  await findCard(player)
   const card = () => player.useBlueprints.getState().cards.find((c) => c.lookup === lookup)!
   expect(card().source).toBe('found')
 

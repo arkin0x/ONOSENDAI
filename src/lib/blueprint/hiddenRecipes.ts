@@ -10,8 +10,8 @@
  *
  * ADDING ONE. The lookup comes from the blocks alone, so it is made and released here before the blueprint is sealed.
  * Then seal it in the BLUEPRINT tool, lock STANDARD (a place's lock makes another lookup, which no smash asks this list
- * for), its lookup there the one written here, and hide the card. A listed recipe's record is never sent by itself
- * (BlueprintTool.tsx), even LIVE; one sealed before it is listed must be sealed LOCAL. Never write the recipe, or a test
+ * for), and hide the card. A listed recipe's record is never sent by itself, even LIVE, by anything
+ * (lib/relay.ts); one sealed LIVE before it is listed has already gone, and nothing takes it back. Never write the recipe, or a test
  * that builds it, in this repo: its history is public too. Where one cell takes any of several blocks (a ship's light
  * colour) each choice is a lookup of its own, so `prizes` holds one line for each.
  *
@@ -39,7 +39,10 @@ export function hiddenRecipeOf(lookup: string): { title: string; prize: Prize } 
   return null
 }
 
-/** Whether a lookup is listed at all, the materials on or off: a listed recipe's record is never sent (BlueprintTool.tsx). */
+/** Whether any recipe is listed. */
+export const hiddenRecipesListed = (): boolean => recipes.length > 0
+
+/** Whether a lookup is listed at all, the materials on or off: a listed recipe's record is never sent (lib/relay.ts, where every send passes). */
 export const isHiddenLookup = (lookup: string): boolean => recipes.some((r) => Object.hasOwn(r.prizes, lookup))
 
 /** For tests: other recipes in the list's place. */

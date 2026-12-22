@@ -18,7 +18,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, Boxes, Check, Copy, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Boxes, Check, DraftingCompass, Eraser, Eye, EyeOff, Lock, MapPin, Minus, Plus, Radar, RotateCcw, ScanSearch, Stamp, Undo2 } from 'lucide-react'
 import { toPayload, type ShardModel } from 'sno-core/shards'
 import { useBlueprintTool, partsList, revealSummary, shownCell, type ToolStep } from '../../store/useBlueprintTool'
 import { useBlueprints } from '../../store/useBlueprints'
@@ -34,8 +34,7 @@ import { MAX_SIDE, PRIZE_VIEWS_SHOWN, fullView, type PrizeReveal, type PrizeView
 import { blockCount } from '../../lib/blueprint/arrangement'
 import { SEALED_WORDS, makeBlueprint, makeRefusal, makerSecret, publishRecord } from '../../lib/blueprint/make'
 import { keyOf } from '../../lib/blueprint/keyClient'
-import { isHiddenLookup } from '../../lib/blueprint/hiddenRecipes'
-import { copyText } from '../../lib/copyText'
+import { hiddenRecipesListed, isHiddenLookup } from '../../lib/blueprint/hiddenRecipes'
 import { prizeImagesWhole } from '../../lib/blueprint/prizeViews'
 import { Switch } from '../ui/Switch'
 import { LOCK_HEIGHT_MAX } from '../../lib/blueprint/smashRun'
@@ -441,41 +440,6 @@ function SettingsStep({ onExamine }: { onExamine: () => void }): JSX.Element {
   )
 }
 
-/**
- * The lookup this blueprint will be sealed under (its record's `d` tag), to copy: made from the blocks and the lock alone,
- * so it is known before SEAL. Its row stands from the start, so nothing moves when it is made (about a second, in the worker).
- */
-function LookupRow(): JSX.Element {
-  const a = useBlueprintTool((s) => s.arrangement)!
-  const lock = useBlueprintTool((s) => s.lock)
-  const height = useBlueprintTool((s) => s.height)
-  const place = useBlueprintTool((s) => s.place)
-  const [lookup, setLookup] = useState<string | null>(null)
-  const [copied, setCopied] = useState(false)
-  useEffect(() => {
-    let live = true
-    setLookup(null)
-    const region = lock === 'location' && place ? lockRegionKey(place.lo, a.size, height) : null
-    // A lock with no region cannot be sealed: it has no lookup.
-    if (lock === 'location' && !region) return
-    keyOf(a, region).then((k) => { if (live) setLookup(k.lookup) }, () => { /* SEAL says what is wrong */ })
-    return () => { live = false }
-  }, [a, lock, height, place])
-  useEffect(() => {
-    if (!copied) return
-    const t = setTimeout(() => setCopied(false), 1200)
-    return () => clearTimeout(t)
-  }, [copied])
-  const copy = (): void => { if (lookup) void copyText(lookup).then((ok) => { if (ok) setCopied(true) }) }
-  return (
-    <div className="bpt-lookup">
-      <span className="bpt-sum__k">LOOKUP</span>
-      <code>{lookup ?? ''}</code>
-      <button className="bpt-mini" disabled={!lookup} onClick={copy} aria-label={copied ? 'Copied' : 'Copy lookup'} title={copied ? 'Copied' : 'Copy lookup'}>{copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}</button>
-    </div>
-  )
-}
-
 function SealStep(): JSX.Element {
   const st = useBlueprintTool()
   const a = st.arrangement!
@@ -512,8 +476,10 @@ function SealStep(): JSX.Element {
       const card = useBlueprints.getState().addMade({ lookup: made.lookup, record: made.record as NostrEvent, secret: makerSecret(a, made.key), prizeKind: 'sno' })
       // LIVE, the record goes to the relays too, so a smash anywhere finds it.
       // One that uses a material stays here until materials are released: a ship designed on a preview is not for the relays.
-      // A hidden game recipe always does: its record shows every block, and its card in the world is how it is found.
-      const withheld = isHiddenLookup(made.lookup) || (!MATERIALS_RELEASED && a.cells.some(isMade))
+      // A hidden game recipe always does: its record shows every block, and its card in the world is how it is found. Locked
+      // to a place it has another lookup, so it is known there by the one its blocks have without the lock.
+      const hidden = isHiddenLookup(made.lookup) || (st.lock === 'location' && hiddenRecipesListed() && isHiddenLookup((await keyOf(a)).lookup))
+      const withheld = hidden || (!MATERIALS_RELEASED && a.cells.some(isMade))
       const went = withheld ? 'withheld' : await publishRecord(made.record, useCyberspace.getState().live)
       // Kept on the card, so its DELETE can say whether this is the only copy (BlueprintsModal blueprintDeleteWarning).
       useBlueprints.getState().markPublished(card.rowKey, went === 'sent')
@@ -543,7 +509,6 @@ function SealStep(): JSX.Element {
           <span className="bpt-sum__k">TV</span> Can show on Cyberspace TV.
         </span>
       </div>
-      <LookupRow />
       {missing > 0 && <p className="bpt-note">{MISSING_NOTE}</p>}
       <button className="bpt-go bpt-go--seal" disabled={st.sealing} onClick={() => { void seal() }}><Stamp size={15} aria-hidden />{st.sealing ? 'SEALING' : 'SEAL'}</button>
     </div>

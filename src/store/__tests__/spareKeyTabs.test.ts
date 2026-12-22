@@ -1151,7 +1151,7 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     await tick(1500)
     const nm = (i: string): string => i === x ? 'x' : i === y ? 'y' : i.slice(0, 4)
     const w = a.rows.whatWentOut(me.pk)
-    expect({ rows: (await rowIds()).map(nm), hand: a.S().events.map((e) => nm(e.id)), held: a.rows.chainHeld(me.pk), asking: a.rows.askingRelays(me.pk), back: a.rows.takingBack(me.pk), refused: a.rows.saveRefused(me.pk), msg: a.S().proof.message, toast: a.toast(), y: w(y), x: w(x), pub: a.S().published[x], conflict: a.S().chainConflict?.kind, aside: (await asideIds(a)).map(nm), warn: warned }).toEqual({})
+    expect(JSON.stringify({ rows: (await rowIds()).map(nm), hand: a.S().events.map((e) => nm(e.id)), held: a.rows.chainHeld(me.pk), asking: a.rows.askingRelays(me.pk), back: a.rows.takingBack(me.pk), refused: a.rows.saveRefused(me.pk), msg: a.S().proof.message, toast: a.toast(), y: w(y), x: w(x), pub: a.S().published[x], conflict: a.S().chainConflict?.kind, aside: (await asideIds(a)).map(nm), warn: warned })).toBe('')
     expect(a.S().prevEventId).toBe(x)
     expect(a.rows.chainHeld(me.pk)).toBe(false)
     expect(a.toast()?.label).not.toBe(FORKED)

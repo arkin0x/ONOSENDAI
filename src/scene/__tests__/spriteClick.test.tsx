@@ -157,11 +157,11 @@ function Shard({ z }: { z: number }): JSX.Element {
     createElement(TapTarget, { measure: drawn as RefObject<Group>, onTap: shardTap }))
 }
 
-/** A made-up landscape: a floor 60 units wide a unit under the middle of the view, the eye over it. */
+/** A made-up landscape: a floor 40 units wide, below and ahead. All of it is before the eye: a shard whose box holds the eye takes no clicks at all. */
 function Floor(): JSX.Element {
   const drawn = useRef<Group>(null)
-  return createElement('group', { position: [0, -3, 30] },
-    createElement('group', { ref: drawn }, createElement('mesh', null, createElement('boxGeometry', { args: [60, 1, 50] }), createElement('meshBasicMaterial'))),
+  return createElement('group', { position: [0, -6, 50] },
+    createElement('group', { ref: drawn }, createElement('mesh', null, createElement('boxGeometry', { args: [40, 1, 30] }), createElement('meshBasicMaterial'))),
     createElement(TapTarget, { measure: drawn as RefObject<Group>, onTap: shardTap, yieldsToStops: true }))
 }
 
@@ -241,6 +241,9 @@ async function clickOff(captured: boolean, px: number, ms = 80): Promise<void> {
 const WAYS: Array<[Mode, boolean]> = [['MAIN', true], ['MAIN', false], ['VIEW', false], ['GO', true], ['GO', false]]
 for (const [mode, captured] of WAYS) {
   describe(`${mode}, the mouse ${captured ? 'captured' : 'free'}`, () => {
+    // A press that takes the free mouse back (MAIN), or lets the captured one go (GO), is never a shard's.
+    const shardHears = mode === 'MAIN' ? captured : !captured
+
     it('a click on a sprite offers its card', async () => {
       await enter(mode, captured)
       await clickOff(captured, 0)
@@ -275,7 +278,7 @@ for (const [mode, captured] of WAYS) {
     })
 
     it("a click near one of a swarm's lights is on it; one in the space between them goes to what is seen through it", async () => {
-      Object.assign(flock, { lights: 13, rho: 5, at: [0, 0, 30] })
+      Object.assign(flock, { lights: 5, rho: 4, at: [0, 0, 30] })
       await enter(mode, captured)
       const at = async (p: { x: number; y: number }): Promise<void> => {
         if (mouseLocked() !== captured) { if (captured) (canvas.requestPointerLock as () => void)(); else doc.exitPointerLock(); settle() }
@@ -291,14 +294,16 @@ for (const [mode, captured] of WAYS) {
         const d = Math.min(...L.map((l) => Math.hypot(l.x - cx - x, l.y - cy - y)))
         if (Math.hypot(x, y) <= wide / 2 && d > best.d) best = { x: cx + x, y: cy + y, d }
       }
-      expect(best.d).toBeGreaterThan(50)
+      // Well past any light's reach, and inside what was once all the swarm's (200 pixels round its middle).
+      expect(best.d).toBeGreaterThan(45)
+      expect(wide).toBeLessThan(200)
       await at(best)
       expect(offered()).toBeNull()
-      // In VIEW and GO's free mouse that click is the page's own, as with no sprite there.
+      // In VIEW that click is the page's own, as with no sprite there.
       if (mode === 'VIEW') expect(pageTap).toHaveBeenCalledTimes(1)
       const one = lights()[0]
       await at({ x: one.x + 12, y: one.y })
-      expect(offered()).toBe('s13')
+      expect(offered()).toBe('s5')
     })
 
     for (const [what, z, takes] of [['behind it leaves it the click', 40, true], ['in front of it keeps the click', 14, false]] as const) it(`the nearest to the eye has it: a shard ${what}`, async () => {
@@ -308,11 +313,10 @@ for (const [mode, captured] of WAYS) {
       flock.at = [flock.at[0] - on.at.x, flock.at[1] - on.at.y, 20]; await frames(12)
       await click(captured ? 640 : MID, captured ? 200 : MID)
       expect(offered()).toBe(takes ? 's1' : null)
-      // The press that takes the free mouse back, or lets the captured one go, is never a shard's either.
-      expect(shardTap).toHaveBeenCalledTimes(!takes && (mode === 'VIEW' || (mode === 'GO' && !captured) || (mode === 'MAIN' && captured)) ? 1 : 0)
+      expect(shardTap).toHaveBeenCalledTimes(!takes && shardHears ? 1 : 0)
     })
 
-    it('over a landscape: a floor wider than the view under the sprite, the click is the sprite\'s; on the floor itself, not', async () => {
+    it('over a landscape: the click on a sprite over a floor is the sprite\'s; beside it, the floor\'s', async () => {
       flock.at = [0, 0, 24]
       await enter(mode, captured, createElement(Floor))
       camera().position.set(0, 4, 10); camera().lookAt(new Vector3(0, 0, 24)); await frames(2)
@@ -323,6 +327,7 @@ for (const [mode, captured] of WAYS) {
       if (mouseLocked() !== captured) { if (captured) (canvas.requestPointerLock as () => void)(); else doc.exitPointerLock(); settle() }
       await clickOff(captured, 90)
       expect(offered()).toBeNull()
+      expect(shardTap).toHaveBeenCalledTimes(shardHears ? 1 : 0)
     })
 
     it('a sprite behind blocks is not there', async () => {
@@ -404,7 +409,7 @@ describe('MAIN, the mouse captured: what the press is for keeps it', () => {
 
 describe('a sprite put somewhere else at once', () => {
   it('is not clickable all the way back to where it was', async () => {
-    flock.at = [-20, 0, -50]
+    flock.at = [-40, 0, -50]
     await enter('VIEW', false)
     camera().position.set(0, 0, 10); camera().lookAt(new Vector3(0, 0, -50))
     useCyberspace.setState({ walking: false } as never); setTerrainSession(null)

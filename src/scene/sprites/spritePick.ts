@@ -61,10 +61,12 @@ export const PICK_LIGHT_MIN_MOUSE = 0.03
 export const PICK_BACK_S = 0.2
 export const PICK_AHEAD_S = 0.1
 /**
- * The fastest a sprite counts as moving for that, in gibsons a second: a little over the fastest traveller. One put
- * somewhere else between two frames reads as far faster for a moment, and must not be clickable all the way back.
+ * The fastest a sprite counts as moving for that, in gibsons a second. A class 15 traveller is at about 27 in the
+ * middle of an ordinary glide, and one glide in ten goes past 48, one in a hundred past 74 (DECK-0011 §5.7: a block
+ * sends it up to 16,384 gibsons on an axis, in about ten minutes): past this it is followed back a little less far.
+ * One put somewhere else between two frames reads as hundreds for a moment, and must not be clickable all the way back.
  */
-export const PICK_SPEED_MAX = 24
+export const PICK_SPEED_MAX = 64
 
 /** The light a tap is on: its instance, how far along the ray it lies (world units), and how many pixels off the tap. */
 export interface LightPick {

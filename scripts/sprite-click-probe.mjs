@@ -101,7 +101,7 @@ try {
       for (let x = -wide / 2; x <= wide / 2; x += 6) for (let y = -wide / 2; y <= wide / 2; y += 6) { const d = P.off(cx + x, cy + y); if (Math.hypot(x, y) <= wide / 2 && d > best[2]) best = [cx + x, cy + y, d] }
       return best
     }
-    window.addEventListener('pointerdown', (e) => { const c = document.pointerLockElement ? [innerWidth / 2, innerHeight / 2] : [e.clientX, e.clientY]; P.near = P.lights().length ? Math.round(P.off(c[0], c[1])) : null }, true)
+    window.addEventListener('pointerdown', (e) => { P.held = !!document.pointerLockElement; const c = P.held ? [innerWidth / 2, innerHeight / 2] : [e.clientX, e.clientY]; P.near = P.lights().length ? Math.round(P.off(c[0], c[1])) : null }, true)
   })
   // A made-up landscape piece where the middle of the view looks, 60 cells off: level under a view that looks down,
   // else square to it. Hills of a cell or two. Its box never holds the eye (such a one takes no clicks at all).
@@ -136,9 +136,10 @@ try {
       const why = P.why = { took: press.spritePressTook(), heldMs: null }
       P.at = e.timeStamp
       try {
-        why.busy = S.spritePressBusy(!!document.pointerLockElement)
+        // As the press began: GO lets the mouse go within it.
+        why.busy = S.spritePressBusy(P.held)
         const st = window.__scene.__r3f.root.getState(), r = st.raycaster
-        const c = document.pointerLockElement ? [0, 0] : [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2]
+        const c = P.held ? [0, 0] : [e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2]
         r.setFromCamera(st.camera.position.clone().set(c[0], c[1], 0), st.camera)
         why.others = st.internal.interaction.filter((o) => tap.othersTake(r, [o], Infinity)).length
         const near = target.nearestTapClaim(r, st.internal.interaction); why.shardAt = near ? Math.round(near.distance * 10) / 10 : null
@@ -191,7 +192,7 @@ try {
       for (const c of phone ? cases.slice(0, 2) : cases) {
         if ((await locked()) !== want) await capture(want)
         await clear()
-        const aim = want ? [720, 450] : phone ? [230, 250] : [900, 330]
+        const aim = want ? [720, 450] : phone ? [230, 250] : process.env.FLOOR === '1' ? [860, 480] : [900, 330]
         // Alone it stands where it is aimed; captured, the cross is what aims.
         if (process.env.FLOOR === '1') { await page.evaluate(() => window.__probe.floor()); await sleep(1500) }
         await page.evaluate(([a, c]) => window.__probe.put(c.ahead ?? (c.speed ? 16 : 14), a[0] - innerWidth / 2, a[1] - innerHeight / 2, 0, c.middle ? 13 : 1, c.rho ?? 1), [aim, c])
@@ -222,7 +223,7 @@ try {
           && (process.env.FLOOR !== '1' || (why.shardAt !== null && !(c.none && r.shard === false && !want && now !== 'terrain')))
         if (!right) bad++
         log(right ? 'ok   ' : 'WRONG', JSON.stringify(results.at(-1)))
-        if (process.env.SHOTS && !c.speed && !c.off && !c.middle && (now === 'terrain' || phone || process.env.FLOOR === '1')) await page.screenshot({ timeout: 120000, path: `${OUT}/${now}-${want ? 'captured' : 'free'}${process.env.FLOOR === '1' ? '-floor' : ''}-${phone ? '390x844' : '1440x900'}.png` })
+        if (process.env.SHOTS && !c.speed && !c.off && !c.middle && (now === 'terrain' || phone || process.env.FLOOR === '1')) await page.screenshot({ timeout: 120000, path: `${OUT}/${now}-${want ? 'captured' : 'free'}${process.env.FLOOR === '1' ? (c.ahead ? '-behind-floor' : '-floor') : ''}-${phone ? '390x844' : '1440x900'}.png` })
         // Y opens the offered sprite's card, the mouse as it is.
         if (r.offer && !c.speed && !c.off && !c.middle && !phone) {
           await page.keyboard.press('y'); await sleep(700)

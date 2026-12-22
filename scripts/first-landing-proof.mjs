@@ -10,4 +10,9 @@ const cut = was.replace("{ trace('walk-in-place'); return }", '{ /* taken out */
 if (cut === was) throw new Error('nothing taken out')
 writeFileSync(F, cut)
 const without = run('without', [T])
-process.exit(fixed.every((c) => c === 0) && without !== 0 ? 0 : 1)
+// As it was before the mid-air repair: the eased view point compared, within three.
+const first = was.replace('stood.current.toArray()', 'smooth.current.toArray()').replace('< SAME_PLACE_CELLS)', '< 3)')
+if (first === was) throw new Error('nothing put back')
+writeFileSync(F, first)
+const ground = run('ground-only', [T])
+process.exit(fixed.every((c) => c === 0) && without !== 0 && ground !== 0 ? 0 : 1)

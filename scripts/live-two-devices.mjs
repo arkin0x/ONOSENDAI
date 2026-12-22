@@ -413,13 +413,28 @@ async function quiet() {
   // A page that stops answering is told of, with what it was doing, in place of a run that only ends.
   const T0 = Date.now(), step = (w) => console.log(`   ${((Date.now() - T0) / 1000).toFixed(0)} s ${w}`)
   let beat = Date.now() + 120_000
+  // Listening from the start: a page already stuck in one long call takes no new debugger.
+  const eyes = []
+  for (const d of ds) {
+    const c = await d.ctx.newCDPSession(d.page), e = { d, c, stack: null }
+    c.on('Debugger.paused', (x) => { e.stack = x.callFrames.slice(0, 30).map((f) => `${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/(src|deps)\//, '').replace(/\?.*/, '')}:${f.location.lineNumber + 1}`).join('\n      '); c.send('Debugger.resume').catch(() => {}) })
+    await c.send('Debugger.enable'); await c.send('Profiler.enable'); await c.send('Profiler.setSamplingInterval', { interval: 2_000 }); await c.send('Profiler.start')
+    eyes.push(e)
+  }
   const watch = setInterval(async () => {
-    if (Date.now() - beat < 45_000) return
-    clearInterval(watch); step('no answer for 45 s')
-    for (const d of ds) {
-      const c = await d.ctx.newCDPSession(d.page), at = new Promise((go) => { c.on('Debugger.paused', (e) => go(e.callFrames.slice(0, 14).map((f) => `${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/src\//, '').replace(/\?.*/, '')}:${f.location.lineNumber + 1}`).join('\n      '))); setTimeout(() => go('did not pause: not in script'), 10_000) })
-      c.send('Debugger.enable').catch(() => {}); c.send('Debugger.pause').catch(() => {})
-      console.log(`   ${d.name}: ${await at}`)
+    if (Date.now() - beat < 30_000) return
+    clearInterval(watch); step('no answer for 30 s')
+    for (let i = 0; i < 4; i++) {
+      for (const e of eyes) { e.stack = null; e.c.send('Debugger.pause').catch(() => {}) }
+      await sleep(8_000)
+      for (const e of eyes) console.log(`   ${e.d.name}: ${e.stack ?? 'does not pause'}`)
+    }
+    for (const e of eyes) {
+      const got = await Promise.race([e.c.send('Profiler.stop'), sleep(60_000)])
+      if (!got) { console.log(`   ${e.d.name}: no profile either`); continue }
+      const by = new Map(got.profile.nodes.map((n) => [n.id, n])), up = new Map(), self = new Map(); for (const n of got.profile.nodes) for (const k of n.children ?? []) up.set(k, n.id)
+      got.profile.samples.forEach((id, i) => self.set(id, (self.get(id) ?? 0) + (got.profile.timeDeltas[i] ?? 0) / 1000))
+      for (const [id, ms] of [...self].sort((x, y) => y[1] - x[1]).slice(0, 4)) { const names = []; for (let n = id; n && names.length < 16; n = up.get(n)) { const f = by.get(n).callFrame; names.push(`${f.functionName || '(anonymous)'} ${f.url.replace(/.*\/(src|deps)\//, '').replace(/\?.*/, '')}:${f.lineNumber + 1}`) } console.log(`   ${e.d.name}: ${ms.toFixed(0)} ms in ${names.join(' < ')}`) }
     }
     process.exit(1)
   }, 5_000)

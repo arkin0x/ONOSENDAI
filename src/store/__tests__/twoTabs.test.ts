@@ -105,9 +105,9 @@ async function tab(disk: Disk) {
     sync.resetInventorySync()
   }
   open.push(close)
-  const w = s.world
+  const w = s.world, quarry = await import('../useQuarry'), { makeDrop } = await import('../../lib/terrain/quarry')
   return {
-    T, w, key, terrain, close,
+    T, w, quarry, makeDrop, session: s, key, terrain, close,
     held: (id: number): number => T().inventory.counts[id] ?? 0,
     at: (c: Cell): number => w.blockCs(...c),
     send: () => share.flush('test'),
@@ -221,6 +221,24 @@ describe.each([['Glowcore', 42], ['a Genesis shard', 197], ['a material', 64]])(
       await go()
       expect([...(await first)!]).toEqual([0])
       expect(await after(disk, [A, B])).toEqual([[0, 0], 1])
+    }, 120_000)
+
+    it.each([['still floating', false], ['picked up already', true]])('its drops, %s: only what the other had not taken', async (_what, picked) => {
+      const { disk, one, two: other } = await two(2, (t) => { t.place(A, id); t.place(B, id) })
+      const go = await slowStorage(disk)
+      expect(one.mine(A)).toBe(true)
+      const taken = other.T().blast([A, B]), o = other.w.origin
+      const drops = taken.map((t) => other.makeDrop(o.x + BigInt(t.at[0]), o.y + BigInt(t.at[1]), o.z + BigInt(t.at[2]), 0, t.carry, Date.now()))
+      const Q = other.quarry.useQuarry
+      if (picked) other.T().carry(id, 2)
+      else Q.setState({ owner: other.session.owner, drops })
+      other.quarry.takeBackTaken(other.session, taken, drops, [0, 1])
+      await go()
+      await other.terrain.alreadyTaken(taken)
+      await one.settle(); await other.settle()
+      if (!picked) expect(Q.getState().drops).toEqual([drops[1]])
+      Q.setState({ drops: [] })
+      expect(await after(disk, [A, B])).toEqual([[0, 0], picked ? 2 : 1])
     }, 120_000)
 
     it('a group struck in both: one of them has it, whole', async () => {

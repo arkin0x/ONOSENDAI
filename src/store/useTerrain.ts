@@ -1444,7 +1444,7 @@ onChunkNote((owner, chunk) => {
  * What refused changes did to the bag, undone: a block mined that another tab had mined first goes out again, one
  * placed where another had placed comes back. One gone already (placed at once) is owed, and the next placed pays.
  */
-function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>): void {
+export function putBagRight(s: TerrainSession, by: ReadonlyMap<number, number>): void {
   const undo = [...by].filter(([, n]) => n !== 0)
   if (!undo.length) return
   const here = terrainSession?.owner === s.owner && fieldLoaded(terrainSession)

@@ -18,7 +18,7 @@ import { knownNow } from '../../store/knownBuildsNow'
 import { knownName } from './knownBuilds'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { useTerrain, terrainSession, alreadyTaken, cellInReach, compilerInHand, fieldLoaded, podInHand, salvageTierNow, yieldsAt } from '../../store/useTerrain'
-import { floatReturns, forgetReturns, holdBack } from '../../store/useQuarry'
+import { floatReturns, forgetReturns, holdBack, takeBack } from '../../store/useQuarry'
 import { inventoryRecordFor } from '../../store/inventorySync'
 import { SALVAGE_SHARES, salvageCounting, salvageName } from '../salvage/salvage'
 import { salvageGranted } from '../salvage/salvageGrant'
@@ -210,10 +210,7 @@ export async function strike(target: readonly [number, number, number], bare: bo
   for (const c of g.smash) for (let a = 0; a < 3; a++) centre[a] += c[a] + 0.5
   for (let a = 0; a < 3; a++) centre[a] /= g.smash.length
   const waits = g.isolated && !!g.arrangement
-  // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
-  // comes of them here, neither a prize nor a return (useTerrain.ts alreadyTaken).
-  const theirs = alreadyTaken(g.smash)
-  const holding = !waits || !back.length ? null : theirs ? theirs.then((no) => (no.size ? null : holdBack(s.owner, back))) : holdBack(s.owner, back)
+  const held = waits && back.length ? holdBack(s.owner, back) : null
   const struck = performance.now()
   const id = useSmashFx.getState().start({ blocks: g.blocks, centre, struck })
   impact(g.blocks.length)
@@ -223,10 +220,12 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // Loose ground, or a build that touches something: it can compile nothing, so what Salvage saves floats at once, as a
   // Quarry Charge's drops do. A construction waits for its answer, since a smash that compiles returns nothing: until
   // then its returns are written down, so a page closed or an identity changed meanwhile loses none.
-  if (!waits) {
-    if (theirs) void theirs.then((no) => { if (!no.size) floatReturns(s.owner, back, { ...at, plane: s.plane }) })
-    else floatReturns(s.owner, back, { ...at, plane: s.plane })
-  }
+  if (!waits) floatReturns(s.owner, back, { ...at, plane: s.plane })
+  // Another tab of this device took a block of it, or struck it, first: its blocks are as that tab left them, and nothing
+  // comes of them here, neither a prize nor a return (useTerrain.ts alreadyTaken).
+  const theirs = alreadyTaken(g.smash)
+  let floats = !waits, lost = false
+  void theirs?.then((no) => { lost = no.size > 0; if (lost && floats) takeBack(s, back) })
   let found: Found[] = []
   let offline = false
   let unknown = 0
@@ -236,12 +235,13 @@ export async function strike(target: readonly [number, number, number], bare: bo
     try { ({ found, offline, unknown, more } = await compile(g.arrangement, depsFor(lo, g.size))) } catch { found = [] }
   }
   await wait(struck + RESOLVE_AFTER_MS - performance.now())
-  const held = await holding
-  if ((await theirs)?.size) { useSmashFx.getState().resolve(id, 'miss'); return }
+  // A prize only once it is known whose its blocks were.
+  if (found.length) await theirs
   // The prizes are the identity's that struck: one switched away from while it compiled gets none, and the new one none
   // of its (review of #952). Prizes are kept per identity, not per field, so a change of place alone keeps them (#960).
   // Compiled into something, one this client cannot open included: nothing comes back.
-  if (held) { if (found.length || unknown) forgetReturns(held); else floatReturns(s.owner, back, { ...at, plane: s.plane }, held) }
+  if (held) { if (found.length || unknown || lost) forgetReturns(held); else { floats = true; floatReturns(s.owner, back, { ...at, plane: s.plane }, held) } }
+  if (lost) { useSmashFx.getState().resolve(id, 'miss'); return }
   if (useCyberspace.getState().identity.pubkey !== striker) {
     useSmashFx.getState().resolve(id, 'miss')
     useTerrain.getState().say(SWITCHED_LINE)

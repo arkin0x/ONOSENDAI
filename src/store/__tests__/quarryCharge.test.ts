@@ -630,6 +630,8 @@ describe('the drops', () => {
     const above = Q().drops.filter((x) => x.key === cellKey(o.x + BigInt(c[0]), o.y + BigInt(c[1] + 1), o.z + BigInt(c[2]), 0)).length
     const had = T().inventory.counts[d.id] ?? 0
     const n = Q().drops.length
+    // The blast is long enough to be folded, once storage has it.
+    await vi.waitFor(() => expect(pendingOps()).toBe(0), 10_000)
     const ops = pendingOps()
     const at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }
     useCyberspace.setState({ position: at, cursor: at })

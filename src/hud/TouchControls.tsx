@@ -132,6 +132,7 @@ import { VIEW_PAD_KEYS, cursorMoveKeys } from './cursorMoves'
 import { stepCursor } from '../store/cursorStep'
 import { WalkStickHome, WalkStickZone } from './WalkStick'
 import { ShipThrottle } from './ShipThrottle'
+import { ShipRefuel } from './ShipRefuel'
 import { useShip } from '../store/useShip'
 import { useFingerInput } from '../hooks/useFingerInput'
 import { regionAtOriginalSize, toggleRegion, useRegion } from '../store/useRegion'
@@ -903,7 +904,7 @@ export function TouchControls(): JSX.Element {
           </>
         )}
         {/* WALK's left: the stick's resting place, or W A S D with a mouse or keys (hud/WalkStick.tsx). */}
-        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? <ShipThrottle finger={finger} terrain={terrainOn} /> : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
+        {walking && atHead && <span className={`walkstick-slot${veil('pad.arrows')}`}>{seated ? <><ShipThrottle finger={finger} terrain={terrainOn} />{finger && <ShipRefuel />}</> : <WalkStickHome finger={finger} held={stickHeld} terrain={terrainOn} />}</span>}
         {!walking && pad.map(padKey)}
         {/* The hub doubles as the scale readout and its reset: a tap returns
             to 2^0, the finest scale. Hiding the pad lives on the canvas tap,

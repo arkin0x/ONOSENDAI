@@ -19,6 +19,7 @@
 
 import { arrangementFrom } from '../blueprint/arrangement'
 import type { Arrangement } from '../blueprint/format'
+import type { ShipPower } from './fuel'
 
 export interface ShipKind {
   /** Its id: in the prize (`{ type: 'tool', tool: 'ship', ship: id }`), the inventory, the synced record (`ship_<id>`), the cockpit. Lowercase letters only. */
@@ -47,6 +48,8 @@ export interface ShipKind {
   thrust: number
   /** How long the afterburner takes to come on and go off, seconds (what the cockpit and the sound follow). */
   burnEase: number
+  /** What it runs on (lib/ships/fuel.ts): a Singularity core never runs out, which is also what saying nothing means; a Glowcore is a tank that does. */
+  power?: ShipPower
 }
 
 const UMBERSLATE = 2

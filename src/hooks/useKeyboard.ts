@@ -68,7 +68,8 @@ import { viewVerticalKey, walkHeldDir, walkMove, type WalkKeyEvent } from '../li
 import { otherPadPress, pressDown, pressDownUnderGravity } from '../store/downGravity'
 import { holdEnd, holdReleaseAll, holdStart, setRunKey } from '../store/walkHold'
 import { addWalkInputCloser, setWalkMenuCovering, walkInputOpen, walkMenuCovering } from '../store/walkInput'
-import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip } from '../store/useShip'
+import { allStop, gravityChoice, holdBurn, holdReverse, stepThrottle, useShip, shipParked } from '../store/useShip'
+import { refuel, useFuelPlate } from '../store/shipFuel'
 import { canFly, stopFlyHere, useViewFly, type FlyDir } from '../lib/viewFly'
 import { useRegion } from '../store/useRegion'
 import { buildToScan, currentPadMode, hotkeyMode, inRing, leaveWalk, MODE_HOTKEYS, viewToAvatar } from '../store/padMode'
@@ -225,6 +226,8 @@ export function walkKeyDown(event: Pick<KeyboardEvent, 'code' | 'ctrlKey' | 'shi
       return true
     }
     if (event.code === 'KeyX') { event.preventDefault(); if (!event.repeat) allStop(); return true }
+    // R, which does nothing else in MAIN: a Glowcore into the tank of a ship that has one (hud/ShipRefuel.tsx). Never a held key's repeats.
+    if (event.code === 'KeyR' && useFuelPlate.getState().on && !shipParked()) { event.preventDefault(); if (!event.repeat && walkInputOpen(true)) void refuel(); return true }
   }
   // Not with Cmd: that lets everything go (walkMetaRelease), the run too. Never in a ship: it has no run.
   if (!event.metaKey && !useShip.getState().seated) setRunKey(event.shiftKey || isShift(event.code))

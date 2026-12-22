@@ -83,7 +83,7 @@ try {
       const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems; const mine = []
       for (let n = 0; n < 6; n++) {
         const a = n * 16 - 8, b = a + 16; const P = (d, side) => [lx * d - lz * side, 0, lz * d + lx * side]
-        const vertices = [P(a, -4), P(b, -4), P(b, 4), P(a, 4)].map((p) => ({ p, c: [0.1, 0.35, 0.32] }))
+        const vertices = [P(a, -4), P(b, -4), P(b, 4), P(a, 4)].map((p) => ({ p, c: [0.05, 0.17, 0.16] }))
         mine.push({ key: `path${n}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...swellGround(), name: 'Path', id: `path${n}`, mode: 'lines', extent: 128, vertices, faces: [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]] }, at: { x: h.x, y: h.y - 1n, z: h.z } })
       }
       S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
@@ -96,6 +96,7 @@ try {
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   // Looking down at it a little, as you would: dragged there, a bit at a time.
   if (SCENE === 'past') {
+    await page.keyboard.press('Digit1')  // the pickaxe in hand: no outline of a piece to place in the way
     const pitch = () => page.evaluate(() => { const V = window.__camera.position.constructor; const e = window.__camera.matrixWorld.elements; return Math.asin(-new V(e[8], e[9], e[10]).normalize().y) * 180 / Math.PI })
     for (let k = 0, way = 1; k < 14 && Math.abs((await pitch()) + 27) > 3; k++) {
       const was = await pitch(); await page.mouse.move(195, 420); await page.mouse.down(); await page.mouse.move(195, 420 + way * 20, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(700)

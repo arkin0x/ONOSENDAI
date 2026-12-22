@@ -91,7 +91,7 @@ for (const screen of SCREENS) {
       cam: r ? [r.position.x, r.position.y, r.position.z].map((v) => Math.round(v * 100) / 100) : null,
     }
   })
-  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${step}-${name}.png`, timeout: 90000 }); const s = await say(); console.log(`[${name}] ${step} ${JSON.stringify(s)}`); return s }
+  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${step}-${name}.png`, timeout: 90000 }).catch(async (e) => { bad++; console.log(`[${name}] ${step}: no picture (${String(e).split('\n')[0]}); frames in 5 s: ${await page.evaluate(() => new Promise((r) => { let n = 0; const go = () => { n++; requestAnimationFrame(go) }; requestAnimationFrame(go); setTimeout(() => r(n), 5000) }))}`) }); const s = await say(); console.log(`[${name}] ${step} ${JSON.stringify(s)}`); return s }
   const cdp = opts.hasTouch ? await ctx.newCDPSession(page) : null
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id = 1]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) })
   const drag = async (x, y, dx, dy, steps = 8) => {
@@ -151,9 +151,11 @@ for (const screen of SCREENS) {
     await page.mouse.move(700, 300)
     const before = await say()
     for (let i = 0; i < 12; i++) { await mouse('pointermove', 0, 20); await page.waitForTimeout(30) }
+    // A slow machine may take a while over its next frame.
+    let moved = await say()
+    for (let i = 0; i < 20 && JSON.stringify(moved.cam) === JSON.stringify(before.cam); i++) { await page.waitForTimeout(400); moved = await say() }
     await page.waitForTimeout(700)
-    const moved = await say()
-    check(name, 'the captured mouse turns you, and never lets go by itself', moved.behind && JSON.stringify(moved.cam) !== JSON.stringify(before.cam))
+    check(name, 'the captured mouse turns you, and never lets go by itself', (await say()).behind && JSON.stringify(moved.cam) !== JSON.stringify(before.cam), JSON.stringify([before.cam, moved.cam]))
     // DRAGS=20 repeats it, saying what the browser's own mouse did meanwhile.
     const drags = Number(process.env.DRAGS ?? 1)
     let freed = 0
@@ -211,6 +213,8 @@ for (const screen of SCREENS) {
     const [f, v, t, sm, su] = await Promise.all(['/src/store/followView.ts', '/src/store/viewToggle.ts', '/src/terrain/terrainInput.ts', '/src/terrain/smashHold.ts', '/src/terrain/surveyHold.ts'].map((p) => import(/* @vite-ignore */ p)))
     const cam = (await import('/src/scene/followCam.ts')).followCam
     const canvas = document.querySelector('canvas[data-scene]')
+    // Made-up pointers cannot be captured or let go of: the browser throws at whoever asks.
+    canvas.setPointerCapture = () => {}; canvas.releasePointerCapture = () => {}
     const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
     const tap = () => { for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, button: 0, clientX: 150, clientY: 300 })) }
     const acts = () => {
@@ -236,6 +240,8 @@ for (const screen of SCREENS) {
       const did = acts(); if (did.length) out.wrong.push(did.join())
       await frame()
     }
+    // G, home again, opened this chunk's card.
+    await frame(); (await import('/src/terrain/surveyCard.ts')).closeSurveyCard()
     return out
   })
   check(name, 'on the way back every tool rests until the camera is home, then Q and a tap mine', way.started && way.off > 0 && way.wrong.length === 0 && way.home?.[0] === false && way.home.includes('Q') && way.home.includes('tap'), JSON.stringify(way))
@@ -250,6 +256,8 @@ for (const screen of SCREENS) {
   const jump = await page.evaluate(async () => {
     const [f, look, w] = await Promise.all(['/src/store/followView.ts', '/src/lib/followLook.ts', '/src/store/useWalk.ts'].map((p) => import(/* @vite-ignore */ p)))
     const canvas = document.querySelector('canvas[data-scene]')
+    // Made-up pointers cannot be captured or let go of: the browser throws at whoever asks.
+    canvas.setPointerCapture = () => {}; canvas.releasePointerCapture = () => {}
     const frame = () => new Promise((r) => requestAnimationFrame(r))
     const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
     const ptr = (type, x) => (type === 'pointermove' ? document : canvas).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 78, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 280 }))

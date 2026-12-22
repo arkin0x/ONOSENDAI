@@ -42,8 +42,10 @@ const GROUND = (q.get('ground') ?? '0.003,0.005,0.008').split(',').map(Number) a
  * from where the eye is: near, a flat face shows a sweep of sky from light to dark, as it does in the world; far, one flat tone.
  */
 const DIST = Number(q.get('dist') ?? 2.2)
-/** A piece narrower than this share of its length is a hair in a small tile: it is shown as the crossing of three it makes with a neighbour on every side. */
-const THIN = Number(q.get('thin') ?? 0.25)
+/** A piece narrower than this share of its length is a hair in a small tile: it is shown as the crossing of three it makes with a neighbour on every side, from so close that the tile is CLOSE blocks across. */
+const THIN = Number(q.get('thin') ?? 0.25), CLOSE = Number(q.get('close') ?? 1.15)
+/** The mirrors: blocks turned about their own upright axis, by the best of TURNS turns, until a bright face and a dark one show (Chromeblade). */
+const TURN = (q.get('turn') ?? '65').split(',').filter(Boolean).map(Number), TURNS = 24
 const FORMAT = q.get('format') ?? 'image/webp', QUALITY = Number(q.get('quality') ?? 0.92)
 
 const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()))
@@ -61,8 +63,10 @@ async function main(): Promise<void> {
   // It looks down -Z at a sheet in X and Y; the piece is turned onto that sheet.
   const camera = new OrthographicCamera(0, 1, 1, 0, -8000, 8000)
   const out: Out[] = []
+  const turned: Record<number, number> = {}
   /** Light to a screen's value: the screen's own curve, with a soft shoulder so a highlight keeps its colour. */
   const curve = (v: number): number => { const e = v * EXPOSE, t = e < 0.6 ? e : 0.6 + 0.4 * (1 - Math.exp(-(e - 0.6) / 0.4)); return 255 * (t <= 0.0031308 ? 12.92 * t : 1.055 * Math.pow(t, 1 / 2.4) - 0.055) }
+  let tones: [number, number] = [0, 0]
   const shot = async (w: number, h: number, place: Matrix4, meshes: Mesh[], scale: number): Promise<string> => {
     const W2 = w * scale, H2 = h * scale
     gl.setSize(W2, H2, false)
@@ -98,6 +102,10 @@ async function main(): Promise<void> {
       if (n) { image.data[o] = curve(r / n); image.data[o + 1] = curve(g / n); image.data[o + 2] = curve(b / n); image.data[o + 3] = Math.round(255 * n / (scale * scale)) }
     }
     c.putImageData(image, 0, 0)
+    // How much of the piece is bright and how much dark, for choosing a turn.
+    let bright = 0, dark = 0, all = 0
+    for (let i = 0; i < image.data.length; i += 4) { if (image.data[i + 3] < 128) continue; all++; const l = (image.data[i] * 0.2126 + image.data[i + 1] * 0.7152 + image.data[i + 2] * 0.0722) / 255; if (l > 0.62) bright++; else if (l < 0.16) dark++ }
+    tones = all ? [bright / all, dark / all] : [0, 0]
     return small.toDataURL(FORMAT, QUALITY)
   }
   for (const kind of KINDS) {
@@ -121,31 +129,52 @@ async function main(): Promise<void> {
 
     // picture: turned to the eye, then fitted by what its own corners cover there, so every piece fills the same share of its tile.
     const eye = new Vector3(...EYE).normalize()
-    const look = new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
-    const span = (pc: CraftPiece): { cx: number; cy: number; w: number; h: number } => {
+    const { centre } = pieceCorners(piece)
+    // The piece turned about its own upright axis by `yaw` first: it lies at any angle in the world.
+    const lookAt = (yaw: number): Matrix4 => new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
+      .multiply(new Matrix4().makeTranslation(centre[0], centre[1], centre[2])).multiply(new Matrix4().makeRotationY(yaw)).multiply(new Matrix4().makeTranslation(-centre[0], -centre[1], -centre[2]))
+    const span = (pc: CraftPiece, look: Matrix4): { cx: number; cy: number; w: number; h: number } => {
       let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity
       for (const cnr of pieceCorners(pc).corners) { const v = new Vector3(cnr[0], cnr[1], cnr[2]).applyMatrix4(look); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y) }
       return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 }
     }
-    let shown = meshes, sp = span(piece)
-    if (Math.min(sp.w, sp.h) < THIN * Math.max(sp.w, sp.h)) {
-      // A hair: the crossing it makes with one of its own on each of its six sides, as players meet it.
+    const fitted = (pc: CraftPiece, look: Matrix4, side: number): Matrix4 => {
+      const sp = span(pc, look), k = (side * FILL) / Math.max(sp.w, sp.h)
+      return new Matrix4().makeTranslation(side / 2, side / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-sp.cx, -sp.cy, 0)).multiply(look)
+    }
+    let yaw = 0
+    if (TURN.includes(kind.id)) {
+      // A mirror shows what it is only when one broad face catches the bright sky and the one beside it stays dark: the turn that shows most of both.
+      let best = -1
+      for (let i = 0; i < TURNS; i++) {
+        const y = (i / TURNS) * Math.PI * 2
+        await shot(48, 48, fitted(piece, lookAt(y), 48), meshes, 2)
+        const score = Math.min(tones[0], tones[1]) + 0.1 * (tones[0] + tones[1])
+        if (score > best) { best = score; yaw = y }
+      }
+    }
+    let look = lookAt(yaw), pic = fitted(piece, look, SIDE), shown = meshes
+    const sp0 = span(piece, look)
+    if (Math.min(sp0.w, sp0.h) < THIN * Math.max(sp0.w, sp0.h)) {
+      // A hair: the crossing it makes with one of its own on each of its six sides, as players meet it, seen from close:
+      // the joint in the middle and the bars running off the tile's edges, so a small tile holds a few thick bars.
       const cross = buildCraft(fieldOf(3, [0, 0, 0], (cx, cy, cz) => (Math.abs(cx - 1) + Math.abs(cy - 1) + Math.abs(cz - 1) <= 1 ? kind.id : 0)), clearTable())
       if (cross && cross !== 'blocks') {
         for (const m of meshes) scene.remove(m)
         shown = craftMeshes(cross, wear); for (const m of shown) scene.add(m)
-        sp = span(cross)
+        look = new Matrix4().lookAt(eye, new Vector3(0, 0, 0), new Vector3(0, 1, 0)).invert()
+        const mid = new Vector3(1.5, 1.5, 1.5).applyMatrix4(look), k = SIDE / CLOSE
+        pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-mid.x, -mid.y, 0)).multiply(look)
       }
     }
-    const k = (SIDE * FILL) / Math.max(sp.w, sp.h)
-    const pic = new Matrix4().makeTranslation(SIDE / 2, SIDE / 2, 0).multiply(new Matrix4().makeScale(k, k, k)).multiply(new Matrix4().makeTranslation(-sp.cx, -sp.cy, 0)).multiply(look)
     const picUrl = await shot(SIDE, SIDE, pic, shown, 3)
     if (shown !== meshes) for (const m of shown) { scene.remove(m); m.geometry.dispose() }
+    turned[kind.id] = Math.round((yaw * 180) / Math.PI)
 
     out.push({ id: kind.id, name: kind.name, iso: isoUrl, picture: picUrl, triangles })
     for (const m of meshes) { scene.remove(m); m.geometry.dispose() }
   }
-  W.__meta = { look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
+  W.__meta = { turned, look: LOOK, expose: EXPOSE, dist: DIST, unit: UNIT, side: SIDE, pad: ISO_PAD, sheet: ISO_SHEET, eye: EYE, fill: FILL, format: FORMAT }
   W.__pictures = out
 }
 main().catch((e: unknown) => { W.__err = String((e as Error)?.stack ?? e) })

@@ -86,7 +86,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   await page.addInitScript(([pk, ns]) => { try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch { /* none */ } }, [pk, ns])
   /** The scene alone, or with the app's own panels and buttons over it (`hud`). */
   const shot = async (name, hud = false) => {
-    await page.evaluate((hud) => { let e = document.getElementById('look-bare'); if (!e) { e = document.createElement('style'); e.id = 'look-bare'; document.head.append(e) } e.textContent = hud ? '' : 'body * { visibility: hidden !important } canvas { visibility: visible !important }' }, hud)
+    await page.evaluate((hud) => { let e = document.getElementById('look-bare'); if (!e) { e = document.createElement('style'); e.id = 'look-bare'; document.head.append(e) } window.__scene.__r3f.root.getState().gl.domElement.setAttribute('data-look-scene', ''); e.textContent = hud ? '' : 'body * { visibility: hidden !important } canvas[data-look-scene] { visibility: visible !important }' }, hud)
     await page.waitForTimeout(300)
     await page.screenshot({ path: `${OUT}/${TAG}-${name}-${s}.png` }); console.log(`${s} ${name}`)
   }
@@ -180,6 +180,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   if (only?.includes('probe')) for (const id of IDS) {
     // What stands at a few places of the wall's picture: the nearest thing a line from the eye meets there, and how far off.
     await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(12000); await shot(`probe-${NAMES[id]}`)
+    console.log(s, 'probe canvases', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('canvas')].map((c) => { const r = c.getBoundingClientRect(), names = []; for (let v = c.parentElement; v && names.length < 4; v = v.parentElement) names.push(`${v.tagName.toLowerCase()}.${String(v.className).slice(0, 40)}`); return { box: [r.x, r.y, r.width, r.height].map(Math.round), scene: c === window.__scene.__r3f.root.getState().gl.domElement, shown: getComputedStyle(c).visibility, in: names.join(' < ') } }))))
     console.log(s, 'probe', NAMES[id], JSON.stringify(await page.evaluate(() => {
       const st = window.__scene.__r3f.root.getState(), out = []
       for (const [x, y] of [[-0.257, -0.656], [-0.2, -0.5], [-0.62, -0.9], [0.3, 0.2], [0, 0]]) {

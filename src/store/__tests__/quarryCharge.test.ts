@@ -630,12 +630,14 @@ describe('the drops', () => {
     const above = Q().drops.filter((x) => x.key === cellKey(o.x + BigInt(c[0]), o.y + BigInt(c[1] + 1), o.z + BigInt(c[2]), 0)).length
     const had = T().inventory.counts[d.id] ?? 0
     const n = Q().drops.length
+    // The blast is long enough to be folded, once storage has it.
+    await vi.waitFor(() => expect(pendingOps()).toBe(0), 10_000)
     const ops = pendingOps()
     const at = { x: o.x + BigInt(c[0]), y: o.y + BigInt(c[1]), z: o.z + BigInt(c[2]) }
     useCyberspace.setState({ position: at, cursor: at })
     expect(Q().drops.find((x) => x === d)).toBeUndefined()
     expect(Q().drops).toHaveLength(n - 1 - above)
-    expect((T().inventory.counts[d.id] ?? 0) - had).toBeGreaterThanOrEqual(1)
+    await vi.waitFor(() => expect((T().inventory.counts[d.id] ?? 0) - had).toBeGreaterThanOrEqual(1), 10_000)
     // Collecting writes nothing to your layer and publishes nothing.
     expect(pendingOps()).toBe(ops)
     expect(relay.published).toEqual([])
@@ -687,7 +689,7 @@ describe('the drops', () => {
     const owner = 'e'.repeat(64)
     const ds = [0, 1, 2, 3].map((i) => makeDrop(10n + BigInt(i), 0n, 0n, 0, 5, now))
     await addDrops(db, owner, ds)
-    await carryDrops(db, owner, emptyInventory(), [ds[1]])
+    await carryDrops(db, owner, [ds[1]], (rows) => (rows[0] ? emptyInventory() : null))
     expect(tidyDrops(await readDrops(db, owner), now).map((d) => d.key).sort()).toEqual([ds[0], ds[2], ds[3]].map((d) => d.key).sort())
     // An earlier build's one row of them all.
     const older = 'f'.repeat(64)

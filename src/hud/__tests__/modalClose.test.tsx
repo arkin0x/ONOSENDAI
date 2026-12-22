@@ -81,6 +81,7 @@ const TOUCHED = [
   'hud/blueprint/BlueprintTool.tsx',
   'hud/blueprint/ExamineSheet.tsx',
   'terrain/PrizePanel.tsx',
+  'terrain/SalvageCard.tsx',
   'terrain/SurveyCard.tsx',
   'terrain/SavedChunks.tsx',
   'terrain/TerrainView.tsx',

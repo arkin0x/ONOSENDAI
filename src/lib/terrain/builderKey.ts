@@ -104,6 +104,10 @@ export interface BuilderRecord {
 
 const records = new Map<string, BuilderRecord>()
 const dbs = new Map<string, IDBDatabase>()
+/** The identities whose record was read from storage. */
+const read = new Set<string>()
+/** Whether it is known which keys are this device's: not before its record is read, nor on a visit storage did not open for. */
+export const builderRead = (owner: string): boolean => read.has(owner)
 const listeners = new Set<(owner: string) => void>()
 
 const metaKey = (owner: string): string => `${owner}|builder`
@@ -157,6 +161,7 @@ export function builderRecord(owner: string): BuilderRecord | undefined {
 export async function loadBuilder(db: IDBDatabase, owner: string): Promise<BuilderRecord | undefined> {
   dbs.set(owner, db)
   const row = await request(db.transaction([META], 'readonly').objectStore(META).get(metaKey(owner))) as { value?: BuilderRecord } | undefined
+  read.add(owner)
   const v = row?.value
   if (v && v.owner === owner && Array.isArray(v.keys)) {
     // An owed naming again is never carried over a load: it is decided afresh, with the relay's retirements read again.
@@ -370,5 +375,6 @@ export function noteVoidOnRelay(owner: string, pub: string, id: string): void {
 /** For tests: forget every record. */
 export function forgetBuilderRecords(): void {
   records.clear()
+  read.clear()
   dbs.clear()
 }

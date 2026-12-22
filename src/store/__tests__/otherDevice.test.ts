@@ -62,8 +62,8 @@ const PLACE = { x: 0x1234567890abcdef12350n, y: 0xfedcba0987654321fed90n, z: 0x0
 const newDisk = (sk = generateSecretKey()): Disk => ({ ls: new Map([['onosendai:nsec', nip19.nsecEncode(sk)]]), idb: new IDBFactory() })
 let shut: (() => Promise<void>) | null = null
 
-/** The app loaded on a disk, standing in TERRAIN, its clock `ahead` seconds on; `only`: the block layers it hears of; `silent`: the relay does not answer it. */
-async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, silent = false, east = 0n) {
+/** The app loaded on a disk, standing in TERRAIN, its clock `ahead` seconds on; `only`: the block layers it hears of; `silent`: the relay does not answer it; `stored` false: its storage does not open. */
+async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, silent = false, east = 0n, stored = true) {
   await shut?.()
   shut = null
   vi.resetModules()
@@ -71,7 +71,9 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   h.state.only = only
   h.state.silent = silent
   h.state.ahead = ahead
-  ;(globalThis as { indexedDB: unknown }).indexedDB = disk.idb
+  // Not `stored`: the terrain database never answers when it is opened, so this visit keeps nothing.
+  const never = (t: IDBFactory, k: string | symbol): unknown => (k === 'open' ? (name: string, v?: number) => (/terrain/i.test(name) ? {} : t.open(name, v)) : typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k))
+  ;(globalThis as { indexedDB: unknown }).indexedDB = stored ? disk.idb : new Proxy(disk.idb, { get: never })
   const { useCyberspace, chainReadyToDraw, chainStand } = await import('../useCyberspace'), terrain = await import('../useTerrain'), sync = await import('../inventorySync')
   const { startInventorySync } = await import('../inventorySyncLive'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords')
   ;(await import('../useWalk')).useWalk.setState({ gravity: false })
@@ -93,9 +95,10 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   const me = useCyberspace.getState().identity.pubkey
   h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
   await share.confirmTags()
-  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 20_000 })
+  await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe(stored ? 'ready' : 'memory'), { timeout: 20_000 })
   const key = chunkKey(chunkOf(here.x, here.y, here.z, 0)), s = terrain.terrainSession!
-  if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
+  if (!stored) for (let i = 0; i < 4; i++) { await share.readNear(true); await new Promise((r) => setTimeout(r, 200)) }
+  else if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
   await sync.syncInventory()
   await sync.inventorySettled()
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 150))
@@ -339,7 +342,8 @@ describe('a block nobody mined stays, though the other device writes there witho
   it('its Crew changed while it was far away', async () => {
     const ground = await inTheHole()
     let app = await boot(two, 200, null, false, 4000n)
-    await app.share.addCrew('ab'.repeat(32)); await app.send(); await app.send()
+    expect(await app.share.addCrew('ab'.repeat(32))).toBe(true)
+    await app.send(); await app.send()
     await stands(ground)
     // The Crew goes out with the chunk the next time it is there.
     app = await boot(two, 1400)
@@ -466,20 +470,21 @@ it('written again and again by a device that has not heard: the block comes back
   expect(held).toEqual([4, 4, 4, 4])
 }, 240_000)
 
+/** Device two had built in the chunk before device one did, then saw what one built, so it keeps a copy of it. */
+async function seenOnTwo() {
+  let app = await boot(two)
+  expect(mine(app, cells(app).ground)).toBe(true)
+  const { air, ground } = await build(GLOWCORE)
+  app = await boot(two, 60)
+  await app.hear()
+  await shows(app, air, GLOWCORE)
+  return { air, ground }
+}
+
 describe('mined before the relay has answered', () => {
-  /** Device two had built in the chunk before device one did, then saw what one built, so it keeps a copy of it. */
-  async function seen() {
-    let app = await boot(two)
-    expect(mine(app, cells(app).ground)).toBe(true)
-    const { air, ground } = await build(GLOWCORE)
-    app = await boot(two, 60)
-    await app.hear()
-    await shows(app, air, GLOWCORE)
-    return { air, ground }
-  }
   /** It opens again with the relay silent, and takes one of them. */
   async function early() {
-    const { air, ground } = await seen()
+    const { air, ground } = await seenOnTwo()
     const app = await boot(two, 120, null, true)
     await shows(app, air, GLOWCORE)
     expect(mine(app, air)).toBe(true)
@@ -536,7 +541,7 @@ describe('mined before the relay has answered', () => {
   }, 120_000)
 
   it('one the other device had mined meanwhile is not', async () => {
-    const { air } = await seen()
+    const { air } = await seenOnTwo()
     let app = await boot(one, 120)
     expect(mine(app, air)).toBe(true)
     expect(app.held(GLOWCORE)).toBe(4)
@@ -551,6 +556,34 @@ describe('mined before the relay has answered', () => {
     expect(app.held(GLOWCORE)).toBe(4)
   }, 120_000)
 })
+
+it.each([['Glowcore', GLOWCORE], ['Hullplate', HULLPLATE]])('a visit whose storage does not open: %s', async (_, id) => {
+  let { app, air } = await build(id)
+  await app.send()
+  app = await boot(one, 60, null, false, 0n, false)
+  mine(app, air)
+  await app.settle()
+  const bag = app.held(id)
+  app = await boot(one, 200)
+  await app.hear(); await app.send(); await app.hear()
+  if (app.w.blockCs(...air) === id) { mine(app, air); await app.settle() }
+  expect([bag, app.held(id)]).toEqual([3, 4])
+}, 170_000)
+
+it.each([['the relay has answered', false], ['before it has', true]])('two tabs of the other device mine one block, %s', async (_, silent) => {
+  const { air } = await seenOnTwo()
+  const a = await boot(two, 120, null, silent), closeA = shut!
+  shut = null
+  const b = await boot(two, 121, null, silent)
+  await shows(a, air, GLOWCORE); await shows(b, air, GLOWCORE)
+  expect([mine(a, air), mine(b, air)]).toEqual([true, true])
+  await a.settle(); await b.settle()
+  await a.hear(); await b.hear(); await a.send(); await b.send()
+  await closeA(); await shut!(); shut = null
+  const app = await boot(two, 300)
+  await app.hear()
+  expect([app.w.blockCs(...air), app.held(GLOWCORE)]).toEqual([0, 4])
+}, 170_000)
 
 it('given on one device, while the other was away and built something else in that cell', async () => {
   const { air } = await build(GLOWCORE)

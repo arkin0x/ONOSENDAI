@@ -53,6 +53,12 @@ export interface ShutLog {
 
 type Fields = Record<string, unknown>
 
+/** In a row's `times`: when the whole of it was put on the list, new or back. */
+export const WHOLE = ''
+
+/** What the app writes by itself when it publishes a bag again: no change of the player's to the row. */
+const BY_ITSELF = ['bagId', 'bagAt', 'bag', 'relays', 'published', 'goneFrom']
+
 /** Where a row stands and what opens it: these go together, or a row would name one bag and hold the key of another. */
 const PLACE = ['at', 'plane', 'height', 'lookupId', 'keyHex', 'room', 'bagId', 'bagAt', 'bag', 'relays', 'published', 'goneFrom', 'rotating']
 
@@ -74,8 +80,10 @@ export function changedFields(prev: object | null | undefined, next: object): st
 /** Note in the log that a row, stored as `before`, is now `after` (both JSON). */
 export function noteEdit(log: ShutLog, id: string, row: { bucket: string; key: string; seq: number }, before: string | null, after: string, at: number, sigOf: (s: string) => string): void {
   const r = (log.rows[id] ??= { ...row })
+  // Older than the removal: a change that could not be written when it was made, after another tab's.
+  if (r.gone && r.gone.at > at) return
   // Put back: only what differs from the row taken off is a change of its own.
-  if (before === null || r.whole) r.whole = { at, json: after }
+  if (before === null || (r.whole && r.whole.at <= at)) r.whole = { at, json: after }
   before ??= r.gone?.json ?? null
   delete r.gone
   if (before === null) return
@@ -86,12 +94,27 @@ export function noteEdit(log: ShutLog, id: string, row: { bucket: string; key: s
   r.lookupId ??= a.lookupId as string | undefined
   // Moved to another bag: all of its place, so none of it is left from the old one.
   if (fields.includes('lookupId')) for (const f of PLACE) if (!fields.includes(f)) fields.push(f)
-  for (const f of fields) (r.set ??= {})[f] = { at, was: r.set?.[f]?.was ?? sigOf(text(a[f])), ...(b[f] === undefined ? {} : { now: text(b[f]) }) }
+  const set = (r.set ??= {})
+  // What stands is newer: this change could not be written when it was made, after another tab's. A bag's fields
+  // go by the bag, not by their own times: a newer one about a bag the row has left says nothing of the new one.
+  const moved = fields.includes('lookupId')
+  const place = set.lookupId
+  const stands = (f: string): boolean => (!PLACE.includes(f) || (!moved && !place) ? (set[f]?.at ?? 0) > at
+    : moved ? (place?.at ?? 0) > at
+      : place!.now !== text(b.lookupId) || (set[f]?.at ?? 0) > at)
+  const goes = fields.filter((f) => !stands(f))
+  for (const f of goes) set[f] = { at, was: set[f]?.was ?? sigOf(text(a[f])), ...(b[f] === undefined ? {} : { now: text(b[f]) }) }
+  if (r.whole && r.whole.at > at) {
+    const row = JSON.parse(r.whole.json) as Fields
+    for (const f of goes) put(row, f, set[f])
+    r.whole.json = JSON.stringify(row)
+  }
 }
 
 export function noteGone(log: ShutLog, id: string, row: { bucket: string; key: string; seq: number }, before: string | null, at: number, sigOf: (s: string) => string): void {
   const r = (log.rows[id] ??= { ...row })
   if (before !== null) r.was ??= rowSig(before, sigOf)
+  if ((r.whole?.at ?? 0) > at || Object.entries(r.set ?? {}).some(([f, e]) => e.at > at && !BY_ITSELF.includes(f))) return
   delete r.whole
   r.gone = { at, ...(before === null ? {} : { json: before }) }
 }
@@ -112,12 +135,12 @@ export function play(rec: RowRecord | undefined, removed: number | undefined, r:
     if (r.gone) return {}
     // Removed there: it stays off, whatever a session that could not see that did to it, unless put back since.
     if (!r.whole || (removed !== undefined && !(r.whole.at <= now && r.whole.at > removed))) return { aside: true }
-    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json } }
+    return { put: { bucket: r.bucket, key: r.key, seq: r.seq, json: r.whole.json, times: { [WHOLE]: r.whole.at } } }
   }
   const times = rec.times ?? {}
   if (r.gone) {
     // Taken off by the player, or a row nothing changed since: anything else may be the app's own tidying of an old copy.
-    const newest = Math.max(0, ...Object.values(times))
+    const newest = Math.max(0, ...Object.entries(times).filter(([f]) => !deletedByPlayer || !BY_ITSELF.includes(f)).map(([, t]) => t))
     let same = deletedByPlayer
     try { same ||= rowSig(rec.json, sigOf) === r.was } catch { /* cannot be read: not the same */ }
     return same && r.gone.at <= now && r.gone.at > newest ? { del: true } : { aside: true }
@@ -126,7 +149,7 @@ export function play(rec: RowRecord | undefined, removed: number | undefined, r:
   let row: Fields
   try { row = JSON.parse(rec.json) as Fields } catch { return r.whole ? { put: { ...rec, json: r.whole.json }, aside: true } : { aside: true } }
   const set = r.set
-  const wins = (f: string): boolean => sigOf(text(row[f])) === set[f].was || (set[f].at <= now && set[f].at > (times[f] ?? 0))
+  const wins = (f: string): boolean => sigOf(text(row[f])) === set[f].was || (set[f].at <= now && set[f].at > Math.max(times[f] ?? 0, times[WHOLE] ?? 0))
   const place = set.lookupId ? wins('lookupId') : row.lookupId === r.lookupId
   const next = { ...row }
   const at = { ...times }

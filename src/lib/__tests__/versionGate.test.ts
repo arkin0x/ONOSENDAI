@@ -81,9 +81,9 @@ describe('the version file', () => {
     expect(parseVersionFile({ build: 'abc', minChainEpoch: 2, minWorkshopSchema: 2.5 })).toEqual({ build: 'abc', minChainEpoch: 2 })
   })
 
-  it('this deploy\'s minimum is the #555 schema (GRID SIZE to 4,096)', () => {
-    expect(WORKSHOP_SCHEMA).toBe(2)
-    expect(versionFileOf('abc').minWorkshopSchema).toBe(2)
+  it('this deploy\'s minimum is the melody lock schema: an older tab signs no chest or door', () => {
+    expect(WORKSHOP_SCHEMA).toBe(3)
+    expect(versionFileOf('abc').minWorkshopSchema).toBe(3)
   })
 })
 

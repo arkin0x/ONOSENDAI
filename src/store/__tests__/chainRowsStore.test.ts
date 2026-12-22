@@ -55,11 +55,33 @@ import { nip19 } from 'nostr-tools'
 import { coordToXyz, hexToCoord } from 'cyberspace-core'
 import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../lib/events'
 
-const sk = generateSecretKey()
-const pk = getPublicKey(sk)
-const home = coordToXyz(hexToCoord(pk))
+/**
+ * The identity, a new one for every test (freshIdentity, in beforeEach). A tab
+ * cannot be closed here, and one a test left behind goes on working: a save a
+ * full disk refused is tried again 30 s later, in whatever test is running by
+ * then. It clears the spare key of its identity when it lands, so with one
+ * identity for the whole file it took the move a later test had only there,
+ * and that test failed when the machine's pace brought the two together
+ * (2026-12-22).
+ *
+ * The key is the spawn, so one near a line of the 2^12 grid is passed over: a
+ * hop over a line is proved for real here (provedHop), which takes seconds
+ * where the line is one of a far larger grid too (4 s at 2^16, alone).
+ */
+let sk: Uint8Array
+let pk: string
+let home: ReturnType<typeof coordToXyz>
+let LOCAL_KEY: string
+function freshIdentity(): void {
+  const clear = (v: bigint): boolean => (v & 4095n) > 200n && (v & 4095n) < 3895n
+  do {
+    sk = generateSecretKey()
+    pk = getPublicKey(sk)
+    home = coordToXyz(hexToCoord(pk))
+  } while (!clear(home.x) || !clear(home.y) || !clear(home.z))
+  LOCAL_KEY = `onosendai:chain:${pk}`
+}
 const at = (k: number): { x: bigint; y: bigint; z: bigint } => ({ x: home.x + BigInt(k), y: home.y, z: home.z })
-const LOCAL_KEY = `onosendai:chain:${pk}`
 
 function chainOf(n: number): NostrEvent[] {
   const out: NostrEvent[] = [finalizeEvent(spawnTemplate(pk, 1_000), sk) as NostrEvent]
@@ -173,6 +195,7 @@ afterAll(() => { vi.resetConfig() })
 const SOON = { timeout: 3_000, interval: 20 }
 
 beforeEach(() => {
+  freshIdentity()
   posted.length = 0
   sent.length = 0
   relays.confirm = []

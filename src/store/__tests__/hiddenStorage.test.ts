@@ -654,6 +654,129 @@ describe('changed in a session where the database did not open', { timeout: 40_0
     expect(h.mem.has(LOG)).toBe(false)
   })
 
+  it('a row taken off there and then put back in a tab with the database stays', async () => {
+    const a = await open()
+    const x1 = find(a, 'x1')!
+    const b = await shut({ keepLast: true })
+    at(1_000_000); await save(b, rows(b).filter((d) => d.eventId !== 'x1'))
+    at(2_000_000); await save(a, rows(a).filter((d) => d.eventId !== 'x1'))
+    at(3_000_000); await save(a, [...rows(a), x1])
+    b.st.resetHiddenForTests()
+    a.st.resetHiddenForTests()
+    at(4_000_000)
+    for (let i = 0; i < 2; i++) expect(rows(await open()).map((d) => d.eventId).sort()).toEqual(['x1', 'x2'])
+  })
+
+  it('a row put back there, played but never compared, and then taken off there stays off', async () => {
+    const p = await shut()
+    const x2 = find(p, 'x2')!
+    await save(p, rows(p).filter((d) => d.eventId !== 'x2'))
+    expect(rows(await open()).map((d) => d.eventId)).toEqual(['x1'])
+    const q = await shut()
+    // x1 too: the damaged row is the first one, and only a changed one is compared.
+    await change(q, 'x1', { text: 'edited' })
+    await save(q, [...rows(q), x2])
+    h.state.badRead = 'rows'
+    const r = await open()
+    h.state.badRead = null
+    expect(r.st.storageMode()).toBe('local')
+    expect((await dbRows()).map((d) => d.key).sort()).toEqual(['x1', 'x2'])
+    await save(r, rows(r).filter((d) => d.eventId !== 'x2'))
+    for (let i = 0; i < 2; i++) expect(rows(await open()).map((d) => `${d.eventId} ${d.text}`)).toEqual(['x1 edited'])
+  })
+
+  it('a row the player took off there stays off, though the app has published its bag again since', async () => {
+    const a = await open()
+    rows(a)
+    const b = await shut({ keepLast: true })
+    at(1_000_000); await save(b, rows(b).filter((d) => d.eventId !== 'x1'))
+    h.mem.set(`${BARE}-deleted`, JSON.stringify(['x1']))
+    at(2_000_000); await change(a, 'x1', { bagId: 'again', bagAt: 9 })
+    b.st.resetHiddenForTests()
+    a.st.resetHiddenForTests()
+    at(3_000_000)
+    expect(rows(await open()).map((d) => d.eventId)).toEqual(['x2'])
+  })
+
+  it('changed after it was put back, before the database first opened well and with no room to start the log: the change is kept', async () => {
+    h.mem.clear()
+    ;(globalThis as { indexedDB: unknown }).indexedDB = new IDBFactory()
+    h.mem.set(BARE, JSON.stringify([row(X, 'x1', BAG), row(X, 'x2')]))
+    const setItem = localStorage.setItem
+    localStorage.setItem = (k: string, v: string) => { if (k === 'onosendai:deployments-moved') throw new Error('full'); setItem(k, v) }
+    try {
+      h.state.badRead = 'rows'
+      const p = await open()
+      expect(p.st.storageMode()).toBe('local')
+      const x1 = find(p, 'x1')!
+      await save(p, rows(p).filter((d) => d.eventId !== 'x1'))
+      const q = await open()
+      expect(q.st.storageMode()).toBe('local')
+      await save(q, [{ ...x1, text: 'edited' }, ...rows(q)])
+      expect(h.mem.has(LOG)).toBe(false)
+      h.state.badRead = null
+      expect(find(await open(), 'x1')?.text).toBe('edited')
+    } finally { localStorage.setItem = setItem }
+  })
+
+  it('moved there, it takes nothing of the place it had in the database', async () => {
+    await change(await open(), 'x1', { lookupId: 'room', keyHex: '11'.repeat(32), room: { doorId: 'd' }, plane: 1 })
+    await change(await shut(), 'x1', { lookupId: 'field', keyHex: '22'.repeat(32) })
+    const x1 = find(await open(), 'x1')!
+    expect(x1).toMatchObject({ lookupId: 'field', keyHex: '22'.repeat(32), plane: 0 })
+    expect(x1.room).toBeUndefined()
+  })
+
+  it('a log that does not fit is a save that failed, and what it held goes in with the next', async () => {
+    const p = await shut()
+    const setItem = localStorage.setItem
+    localStorage.setItem = (k: string, v: string) => { if (k === LOG) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); setItem(k, v) }
+    try { expect(await change(p, 'x1', { text: 'edited' })).toBe(false) } finally { localStorage.setItem = setItem }
+    expect(await change(p, 'x2', { text: 'edited' })).toBe(true)
+    expect(rows(await open()).map((d) => d.text)).toEqual(['edited', 'edited'])
+  })
+
+  it('what another tab adds to the log while it is played is not cleared with it', async () => {
+    const b = await shut()
+    await change(b, 'x1', { text: 'first' })
+    let go = (): void => {}
+    h.state.holdConfirm = new Promise((r) => { go = r })
+    const before = h.state.confirms
+    const loading = open({ keepLast: true })
+    await vi.waitFor(() => expect(h.state.confirms).toBeGreaterThan(before), { timeout: 20_000 })
+    await change(b, 'x1', { text: 'second' })
+    h.state.holdConfirm = null
+    go()
+    await loading
+    b.st.resetHiddenForTests()
+    expect(find(await open(), 'x1')?.text).toBe('second')
+  })
+
+  it.each([['the move', 5, 9], ['the bag', 9, 5]])('a tab moved a row, another published its old bag, and %s is noted late: the new place, whole', async (_what, movedAt, bagAt) => {
+    const { noteEdit, play } = await import('../../lib/shutLog')
+    const { sigOf } = await import('../hiddenStorage')
+    const at = { bucket: X, key: 'x1', seq: 1 }
+    const was = JSON.stringify({ lookupId: 'A', keyHex: 'key of A', bagId: 'A/0' })
+    const next = JSON.stringify({ lookupId: 'B', keyHex: 'key of B', bagId: 'B/0' })
+    const log: Parameters<typeof noteEdit>[0] = { rows: {}, closed: {}, secrets: {} }
+    const notes = [() => noteEdit(log, 'x1', at, was, next, movedAt, sigOf), () => noteEdit(log, 'x1', at, was, was.replace('A/0', 'A/1'), bagAt, sigOf)]
+    for (const f of movedAt < bagAt ? notes.reverse() : notes) f()
+    expect(JSON.parse(play({ ...at, json: was }, undefined, log.rows.x1, 10, sigOf, false).put!.json)).toEqual(JSON.parse(next))
+  })
+
+  it('a door secret kept there does not go over a newer one, and is set aside', async () => {
+    const p = await shut()
+    at(1_000_000); await p.secrets.commitDoorSecret(X, 'd1', 'a'.repeat(64))
+    const LISTS = [LOG, SECRETS].map((k) => [k, h.mem.get(k)!] as const)
+    for (const [k] of LISTS) h.mem.delete(k)
+    const q = await open()
+    at(2_000_000); await q.secrets.commitDoorSecret(X, 'd1', 'b'.repeat(64))
+    for (const [k, v] of LISTS) h.mem.set(k, v)
+    at(3_000_000)
+    expect((await open()).secrets.doorSecret(X, 'd1')).toBe('b'.repeat(64))
+    expect(JSON.stringify(await aside())).toContain('a'.repeat(64))
+  })
+
   it('two tabs, one with the database and one without: both one\'s changes are kept', async () => {
     const a = await open()
     rows(a)

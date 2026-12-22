@@ -116,8 +116,8 @@ describe('K: TAKE ALL from the keyboard', () => {
     const e = key(on, TAKE_ALL_CODE)
     expect(e.defaultPrevented).toBe(true)
     expect(passed).toEqual([])
-    expect(useBlueprints.getState().toys).toHaveLength(0)
-    expect(T().inventory.charges).toBe(charges + 6)
+    await vi.waitFor(() => expect(useBlueprints.getState().toys).toHaveLength(0))
+    await vi.waitFor(() => expect(T().inventory.charges).toBe(charges + 6))
     // Held on, its repeats take nothing more, and pass.
     expect(key(on, TAKE_ALL_CODE, true).defaultPrevented).toBe(false)
     expect(passed).toEqual([TAKE_ALL_CODE])
@@ -129,7 +129,7 @@ describe('K: TAKE ALL from the keyboard', () => {
     useBlueprints.setState({ owner: A, loadedFor: A, toys: [charge(1), charge(2, 200n)] })
     expect(prizesHereNow().map((t) => t.rowKey)).toEqual([`${A}/t/q1`])
     key(on, TAKE_ALL_CODE)
-    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/q2`])
+    await vi.waitFor(() => expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/q2`]))
   })
 
   it('with nothing here, the key is left alone', async () => {
@@ -174,7 +174,7 @@ describe('K: TAKE ALL from the keyboard', () => {
     try { refused() } finally { undo() }
     // All clear: now it takes.
     expect(key(on, TAKE_ALL_CODE).defaultPrevented).toBe(true)
-    expect(useBlueprints.getState().toys).toHaveLength(0)
+    await vi.waitFor(() => expect(useBlueprints.getState().toys).toHaveLength(0))
   })
 })
 

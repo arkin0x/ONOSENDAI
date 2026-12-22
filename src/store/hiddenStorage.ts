@@ -275,7 +275,7 @@ async function playLog(d: IDBDatabase): Promise<ShutLog> {
     const expected = await playShut(d, log, deletedIds(), { closed: closedFromLocalStorage(), secrets: fromLocalStorage().secrets }, sigOf)
     const all = await readEverything(d)
     const held = new Map(all.rows.map((r) => [rowId(r), r.json]))
-    for (const s of expected.secrets) if (!all.secrets.some((x) => x.owner === s.owner && x.doorId === s.doorId && (x.secret === s.secret || !!s.onlySaid))) throw new Error('a door secret did not read back')
+    for (const s of expected.secrets) if (!all.secrets.some((x) => x.owner === s.owner && x.doorId === s.doorId && x.secret === s.secret)) throw new Error('a door secret did not read back')
     for (const [id, json] of expected.rows) if ((held.get(id) ?? null) !== json) throw new Error('a change did not read back')
     await confirm(d, { rows: Object.values(log.rows), secrets: [], closed: [], gone: [] })
     // Another tab open on the database would save its old whole row over what was just played.
@@ -641,6 +641,7 @@ export function putSecret(rec: SecretRecord): Promise<boolean> {
 
 /** putSecret, saying why when it did not reach disk (SaveTrouble). */
 export function putSecretResult(rec: SecretRecord): Promise<SaveResult> {
+  rec = { ...rec, at: Date.now() };
   (secrets[rec.owner] ??= {})[rec.doorId] = rec
   dirty.set(`s\0${rec.owner}\0${rec.doorId}`, { secret: rec })
   return flush()

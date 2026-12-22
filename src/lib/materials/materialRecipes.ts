@@ -1,0 +1,75 @@
+/**
+ * materialRecipes.ts - the seven materials' recipes, and Hullplate's bulk one (ideation/MATERIALS-2026-12-21.md §6).
+ *
+ * A material is a made block (DECK-0009 §2.3, ids 64 to 70), so a compile yields blocks: `count` of `id`. Each recipe is
+ * one arrangement, one way round: a layer or a column reads bottom to top, along cyberspace +Y. All but the bulk
+ * Hullplate fit a bare hand's reach of 3.
+ *
+ * Keys and lookups are the real derivation's (PBKDF2, 500,000 rounds), checked by test.
+ */
+
+import { arrangementFrom } from '../blueprint/arrangement'
+import type { Arrangement } from '../blueprint/format'
+import { CINDERROCK, COBALTINE, FERROVEIN, FROSTSHALE, GLOWCORE, GRIDSTONE, PRISMITE, UMBERSLATE, sameArrangement } from '../blueprint/recipes'
+
+export const HULLPLATE = 64
+export const CHROMEBLADE = 65
+export const DARKGLASS = 66
+export const STRUT = 67
+export const COIL = 68
+export const THRUSTER = 69
+export const LENS = 70
+
+const RIMEGLASS = 10
+const CANOPY_GLASS = 14
+
+/** Layers of one block each, bottom to top, `wide` by `wide`. */
+function sandwich(layers: readonly number[], wide: number): Arrangement {
+  const blocks: Array<{ at: [number, number, number]; id: number }> = []
+  layers.forEach((id, y) => { for (let z = 0; z < wide; z++) for (let x = 0; x < wide; x++) blocks.push({ at: [x, y, z], id }) })
+  return arrangementFrom(blocks)!
+}
+const column = (ids: readonly number[]): Arrangement => sandwich(ids, 1)
+
+/** A Glowcore with a Coil on each of its six faces. */
+const THRUSTER_BUILD = arrangementFrom([
+  { at: [1, 1, 1], id: GLOWCORE },
+  ...([[0, 1, 1], [2, 1, 1], [1, 0, 1], [1, 2, 1], [1, 1, 0], [1, 1, 2]] as const).map((at) => ({ at, id: COIL })),
+])!
+
+export interface MaterialRecipe {
+  /** Its blueprint's card id (lib/blueprint/gameCard.ts). */
+  cardId: string
+  /** Its blueprint's name, and what the smash preview says it compiles. */
+  title: string
+  recipe: Arrangement
+  /** The material it makes, and how many. */
+  id: number
+  count: number
+  keyHex: string
+  lookup: string
+}
+
+export const MATERIAL_RECIPES: readonly MaterialRecipe[] = [
+  { cardId: 'game:hullplate', title: 'Hullplate', id: HULLPLATE, count: 8, recipe: sandwich([GRIDSTONE, FERROVEIN, UMBERSLATE], 3),
+    keyHex: '36077482319a6a4f4e896b680391f68a88ee30071851698cd28af10c2cc9a40a', lookup: '62e92bc0f85f8ff4d9710b910c8ae2ba45a379c5abb5557ecf9e531c056ebc7d' },
+  // Four of the sandwiches side by side: six wide, so it needs the Compiler.
+  { cardId: 'game:hullplate-bulk', title: 'Bulk Hullplate', id: HULLPLATE, count: 40, recipe: sandwich([GRIDSTONE, FERROVEIN, UMBERSLATE], 6),
+    keyHex: 'a639406e8f7ec5ef84ce00f49fe74f2a52fa47a9d0247820fd04b2a8b266163c', lookup: '5040ee33809b337fcd8ee6b83c07105614de1c22bbaaf0611d5e7fcb236dfccb' },
+  { cardId: 'game:chromeblade', title: 'Chromeblade', id: CHROMEBLADE, count: 4, recipe: sandwich([FROSTSHALE, FERROVEIN, RIMEGLASS], 3),
+    keyHex: '04488ecdf93dd04953ff673bfbc5504facc774bca95fb8b3b27c715ead599cde', lookup: '4846e21c091af1f961d7666a195b30393e78477b62084e6d95f81a0e526dbf42' },
+  { cardId: 'game:darkglass', title: 'Darkglass', id: DARKGLASS, count: 3, recipe: column([CANOPY_GLASS, CINDERROCK, CANOPY_GLASS]),
+    keyHex: '5f295c23853a89ef4183437af0e78fc8331c0b53bf1644fb3157ed8abfbdcc49', lookup: '9a28da2793b5ec18e58b30aa15f25cbd8b4f2611c537cd49218f58f1426ff632' },
+  { cardId: 'game:strut', title: 'Strut', id: STRUT, count: 3, recipe: column([FERROVEIN, FERROVEIN, FERROVEIN]),
+    keyHex: '081111b384182fdd59bda85ba47992aae4bbbb8632f524ecc29ca84ec277e9f9', lookup: '56e5af7641d86a5073676f96043566f128b7e59dbed600c5ee2b6cfe310c1cb6' },
+  { cardId: 'game:coil', title: 'Coil', id: COIL, count: 3, recipe: column([COBALTINE, CINDERROCK, COBALTINE]),
+    keyHex: 'f83a0f346ea40fefa483c0186984b6de376fc75128c550896c5925fe6c07b674', lookup: '37c73acf796dd35ff5e6b121bc60d8649690204d98aa1a684d9997e61f1b72a7' },
+  { cardId: 'game:thruster', title: 'Thruster', id: THRUSTER, count: 1, recipe: THRUSTER_BUILD,
+    keyHex: '1ff567acc10d9e215e8b4033610f9761e045013de5cbd8591b91a45c976bf818', lookup: '2cda33308f0cdbea7397586548d9504d4457e8beb48da7cb79471da0f8d461fd' },
+  { cardId: 'game:lens', title: 'Lens', id: LENS, count: 3, recipe: column([CANOPY_GLASS, PRISMITE, CANOPY_GLASS]),
+    keyHex: 'b4afd4c7c0be4989cd17d2f85757d8b1ee245805d822dc2649830abebcfa4776', lookup: '619d55c6b5926abd76fc4366ef0bdaa8d38b6a806c4eeb31bf9f70a179f13fdf' },
+]
+
+/** The recipe an arrangement is, exactly, or null. */
+export const materialRecipeOf = (a: Arrangement): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => sameArrangement(a, r.recipe)) ?? null
+export const materialByCard = (cardId: string | undefined): MaterialRecipe | null => MATERIAL_RECIPES.find((r) => r.cardId === cardId) ?? null

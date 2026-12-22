@@ -187,6 +187,12 @@ export class WellField {
     return this.n > 0
   }
 
+  /** Whether a well of this room is still easing in at `now` (ms): not yet as strong as it will be. */
+  easing(now: number): boolean {
+    for (let i = 0; i < this.n; i++) if (this.near[i] === 1 && this.to[i] === 1 && this.factor(i, now) < 1) return true
+    return false
+  }
+
   /** Whether slot `i` stands (is not ramping out): its core is solid and drawn. */
   standing(i: number): boolean {
     return this.to[i] === 1

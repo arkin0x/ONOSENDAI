@@ -48,7 +48,7 @@ const STRICT = { durability: 'strict' } as IDBTransactionOptions
 /** `times`: when each field was last changed here, and the row put on the list (absent: never, or by a build from before it was kept). */
 export interface RowRecord { bucket: string; key: string; seq: number; json: string; times?: Record<string, number> }
 export const rowId = (r: { bucket: string; key: string }): string => `${r.bucket}\0${r.key}`
-export interface SecretRecord { owner: string; doorId: string; secret: string; onlySaid?: true }
+export interface SecretRecord { owner: string; doorId: string; secret: string; onlySaid?: true; at?: number }
 /**
  * A door this identity closed with CLOSE, by id, under `lock`, standing in `room`
  * (store/rooms roomKeyOf; '' when not known). `shut`: closed now. `below`: the doors
@@ -200,11 +200,16 @@ export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlyS
   const s = tx.objectStore(SECRETS)
   const m = tx.objectStore(META_STORE)
   const secrets = listed.secrets.filter((x) => log.secrets[`${x.owner}\0${x.doorId}`] !== undefined)
+  const put: SecretRecord[] = []
   await Promise.all(secrets.map(async (x) => {
     const here = await request(s.get([x.owner, x.doorId])) as SecretRecord | undefined
     // What another door of its room said never goes over a door's own.
-    if (here && here.secret !== x.secret) m.put({ key: `aside\0${x.owner}\0${x.doorId}\0secret\0${now}`, value: x.onlySaid && !here.onlySaid ? x : here })
-    if (!here || !x.onlySaid || here.onlySaid) s.put(x)
+    const at = log.secrets[`${x.owner}\0${x.doorId}`]
+    const loses = !!here && (!!here.onlySaid !== !!x.onlySaid ? !!x.onlySaid : (here.at ?? 0) > at)
+    if (here && here.secret !== x.secret) m.put({ key: `aside\0${x.owner}\0${x.doorId}\0secret\0${now}`, value: loses ? x : here })
+    if (loses) return
+    s.put({ ...x, at })
+    put.push(x)
   }))
   await Promise.all(Object.values(log.rows).map(async (e) => {
     const key = [e.bucket, e.key]
@@ -212,6 +217,8 @@ export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlyS
     const rec = !here || here.before === null ? undefined : { ...unmarked<RowRecord>(here), ...here.before }
     const out = play(rec, off?.at, e, now, sigOf, deleted.has(e.key))
     if (out.put) { r.put({ ...out.put, before: rec ? { json: rec.json, times: rec.times } : null }); t.delete(key); expected.set(rowId(e), out.put.json) }
+    // Here only from a play that never got to be compared, and not wanted now: off again.
+    if (here && !rec && !out.put) { r.delete(key); if (e.gone) t.put({ bucket: e.bucket, key: e.key, at: e.gone.at }); expected.set(rowId(e), null) }
     if (out.del) { r.delete(key); t.put({ bucket: e.bucket, key: e.key, at: e.gone!.at }); expected.set(rowId(e), null) }
     if (out.aside) m.put({ key: `aside\0${rowId(e)}\0${e.gone?.at ?? Math.max(0, ...Object.values(e.set ?? {}).map((f) => f.at))}`, value: { edits: e, row: rec } })
   }))
@@ -222,7 +229,7 @@ export async function playShut(db: IDBDatabase, log: ShutLog, deleted: ReadonlyS
     else m.delete(closedKey(owner, doorId))
   }
   await finished
-  return { rows: expected, secrets }
+  return { rows: expected, secrets: put }
 }
 
 /** What a move added, and what it took off. */

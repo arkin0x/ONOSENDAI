@@ -6,7 +6,7 @@
  * socket is answered here and every other host is blocked.
  *
  * Usage: start the dev server (npx vite --port 5461), then
- *   node scripts/salvage-shots.mjs [http://localhost:5461/] [out dir]
+ *   SIZE=phone|computer node scripts/salvage-shots.mjs [http://localhost:5461/] [out dir]   (both sizes without SIZE)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -32,7 +32,7 @@ const give = (page, made, fits, hold = 'compiler') => page.evaluate(async ([made
   t.useTerrain.setState({ inventory: { ...inv, slot: inv.hotbar.indexOf(hold === 'pod' ? db.POD_ID : db.COMPILER_ID) } })
 }, [made, fits, hold])
 
-for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { name: 'computer', width: 1440, height: 900, touch: false }]) {
+for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { name: 'computer', width: 1440, height: 900, touch: false }].filter((s) => !process.env.SIZE || s.name === process.env.SIZE)) {
   const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, isMobile: size.touch, hasTouch: size.touch })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) }) })
@@ -50,7 +50,16 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
   })
   await page.waitForTimeout(4000)
   await page.getByRole('button', { name: 'LATER' }).click({ timeout: 3000 }).catch(() => {})
-  const shot = (name) => page.screenshot({ path: `${OUT}/${size.name}-${name}.png` })
+  /** The menu shut, no blueprint chip and no tutorial offer over the scene, then the picture. */
+  const shot = async (name) => {
+    await page.evaluate(async () => {
+      ;(await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] })
+      ;(await import('/src/hooks/useMenuOpen.ts')).setMenuOpen(false)
+    })
+    if (await page.getByRole('button', { name: 'LATER' }).count()) await page.getByRole('button', { name: 'LATER' }).first().click({ timeout: 2000 }).catch(() => {})
+    await page.waitForTimeout(600)
+    await page.screenshot({ path: `${OUT}/${size.name}-${name}.png`, timeout: 180_000 })
+  }
   /** Open rock round your feet, a face of it `ahead` cells off along +z, the way the view looks. */
   const room = (ahead) => page.evaluate(async (ahead) => {
     const t = await import('/src/store/useTerrain.ts')
@@ -69,6 +78,11 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
     s.version++
     return [hx, hy, hz]
   }, ahead)
+  // Once the chunks round you are there to fill.
+  for (let i = 0; i < 60; i++) {
+    if (await page.evaluate(async () => { const s = (await import('/src/store/useTerrain.ts')).terrainSession; return !!s && s.kept !== 'loading' && s.world.slots.length > 0 })) break
+    await page.waitForTimeout(1000)
+  }
   const at = await room(8)
 
   // The Compiler and the pod as they were, then with Salvage III.
@@ -111,7 +125,7 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
     const { useBlueprints } = await import('/src/store/useBlueprints.ts')
     const { useCyberspace } = await import('/src/store/useCyberspace.ts')
     const c = useCyberspace.getState(), t = await import('/src/store/useTerrain.ts'), h = t.headNow()
-    useBlueprints.getState().addToys([{ rowKey: 'shot/salvage', owner: c.identity.pubkey, prize: { type: 'tool', tool: 'salvage', tier: 3 }, name: 'Salvage III', maker: 'game', lookup: '0'.repeat(64), at: { x: String(h.x), y: String(h.y), z: String(h.z + 4n), plane: c.plane }, made: 1 }])
+    useBlueprints.getState().addToys([{ rowKey: 'shot/salvage', owner: c.identity.pubkey, prize: { type: 'tool', tool: 'salvage', tier: 3 }, name: 'Salvage III', maker: 'game', lookup: '0'.repeat(64), at: { x: String(h.x + 1n), y: String(h.y), z: String(h.z + 2n), plane: c.plane }, made: 1 }])
   })
   await page.waitForTimeout(4000)
   await shot('8-prize')
@@ -135,7 +149,7 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
   if (!smash.drops) problems.push(`${size.name}: nothing floated back`)
 
   // The largest: a build of its own 16 by 16 by 16, compiling nothing. Its blocks come back after the answer.
-  const big = await page.evaluate(async ([hx, hy, hz]) => {
+  const largest = () => page.evaluate(async ([hx, hy, hz]) => {
     const t = await import('/src/store/useTerrain.ts')
     const { strike } = await import('/src/lib/blueprint/smashRun.ts')
     const { useQuarry } = await import('/src/store/useQuarry.ts')
@@ -163,7 +177,10 @@ for (const size of [{ name: 'phone', width: 390, height: 844, touch: true }, { n
     const n = useQuarry.getState().collectDrops(all)
     return { first: Math.round(first), left: all.length, carried: n, take: Math.round(performance.now() - add), worst: Math.round(worst), held: Object.values(t.useTerrain.getState().inventory.counts).reduce((a, b) => a + b, 0) }
   }, at)
-  console.log(`${size.name}: largest smash: ${JSON.stringify(big)}`)
+  console.log(`${size.name}: largest smash at 75%: ${JSON.stringify(await largest())}`)
+  await give(page, [], [])
+  await page.waitForTimeout(3000)
+  console.log(`${size.name}: the same with no Salvage: ${JSON.stringify(await largest())}`)
   await ctx.close()
 }
 await browser.close()

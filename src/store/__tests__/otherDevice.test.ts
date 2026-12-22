@@ -582,7 +582,9 @@ describe('mined before the relay has answered', () => {
     await shows(app, air, GLOWCORE); await shows(app, ground, GLOWCORE)
     const had = app.held(GLOWCORE)
     const hit = app.T().strike([{ at: air, loose: true }, { at: ground, loose: false }])
-    expect(hit.map((d) => [d.id, d.carry])).toEqual([[GLOWCORE, 0], [GLOWCORE, 0]])
+    expect(hit.map((d) => d.id)).toEqual([GLOWCORE, GLOWCORE])
+    // No drop yet for the loose one: whether it is yours is not known.
+    expect(hit.filter((d) => d.loose).map((d) => d.carry)).toEqual([0])
     await app.settle()
     expect(app.held(GLOWCORE)).toBe(had)
     await app.hear()
@@ -738,7 +740,8 @@ it('a charge and missiles over a border between chunks, blocks of both devices: 
   // A missile: one comes loose, one is destroyed. Heard in both chunks first (before that: 'a missile strike' above).
   await app.hear()
   const hit = app.T().strike([{ at: at[2], loose: true }, { at: at[3], loose: false }])
-  expect(hit.map((d) => d.carry)).toEqual([GLOWCORE, GLOWCORE])
+  expect(hit).toHaveLength(2)
+  expect(hit.filter((d) => d.loose).map((d) => d.carry)).toEqual([GLOWCORE])
   app.T().carry(GLOWCORE)
   expect(app.held(GLOWCORE)).toBe(7)
   app = await boot(two, 180, null, false, 10n)

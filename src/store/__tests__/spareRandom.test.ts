@@ -152,6 +152,13 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+const prevOf = (e: NostrEvent): string | undefined => e.tags.find((g) => g[3] === 'previous')?.[1]
+/** Whether the relays really have two moves from one place. A chain that is dead of that has no line to choose. */
+function forkedOut(): boolean {
+  const from = ([...world.held.values()] as NostrEvent[]).map(prevOf).filter((p) => p !== undefined)
+  return new Set(from).size < from.length
+}
+
 /** What this device says of a move, read as a page just opened would: `gone` when it is in no rows, record, note or mark. */
 type Seen = 'gone' | 'unsent' | 'unknown' | 'handed' | 'aside' | 'confirmed'
 /** The steps a move may take between two looks. What was set aside, or handed over, or is on a relay, is never forgotten. */
@@ -214,7 +221,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
         // A chain a respawn ended need not be kept here.
         const over = mode === 'respawn' && seen === 'gone'
         if (!STEPS[was.seen].includes(seen) && !over) bad.push(`${name(id)} went from ${step}`)
-        if (step === 'handed to aside' && mode !== 'respawn' && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
+        if (step === 'handed to aside' && mode !== 'respawn' && !forkedOut() && was.looks === world.looks && was.chose === chose) bad.push(`${name(id)} was handed over and set aside with nobody asked`)
         if (seen === 'confirmed' && !world.held.has(id)) bad.push(`${name(id)} is said to be on a relay and is not`)
       }
       return rows
@@ -313,10 +320,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
     const rows = await look()
     const aside = new Set((await end.rows.rowsSetAside(me.pk)).flatMap((b) => b.events.map((e) => e.id)))
     const records = new Set(spareMoves(me.pk).map((e) => e.id))
-    const prevOf = (e: NostrEvent): string | undefined => e.tags.find((g) => g[3] === 'previous')?.[1]
-    const from = new Map<string, string>()
-    let forked = false
-    for (const e of world.held.values() as Iterable<NostrEvent>) { const p = prevOf(e); if (p === undefined) continue; if (from.has(p)) forked = true; from.set(p, e.id) }
+    const forked = forkedOut()
     const dead = end.S().actions()[0]?.fork !== undefined
     if (dead && !forked) bad.push('dead, and the relays have no fork')
     const genesis = end.S().events[0].id

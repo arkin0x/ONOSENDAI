@@ -82,11 +82,15 @@ it('a material crafted now still earns a blueprint added later, with every one o
     return { me, T: terrain.useTerrain.getState, sync, close: async () => { await terrain.useTerrain.getState().exit(); await sync.inventorySettled(); await new Promise((r) => setTimeout(r, 50)); sync.resetInventorySync() } }
   }
   const now = await app(), { me } = now
+  const { terrainSession, offsetOf, headNow } = await import('../../store/useTerrain'), { chunkKey, chunkOf } = await import('../../lib/terrain/coords'), { useCyberspace } = await import('../../store/useCyberspace')
+  const here = useCyberspace.getState().position
+  await now.T().survey(chunkKey(chunkOf(here.x, here.y, here.z, useCyberspace.getState().plane)))
   now.T().carry(67, 3)
-  for (let i = 0; i < 3; i++) {
+  const w = terrainSession!.world, [hx, hy, hz] = offsetOf(terrainSession!, headNow()), open: Array<[number, number, number]> = []
+  for (let y = -3; y <= 3; y++) for (let z = -3; z <= 3; z++) for (let x = -3; x <= 3; x++) if ((x || z) && open.length < 3 && w.blockCs(hx + x, hy + y, hz + z) === 0) open.push([hx + x, hy + y, hz + z])
+  for (const cell of open) {
     now.T().selectSlot(now.T().inventory.hotbar.indexOf(67))
-    const { terrainSession, offsetOf, headNow } = await import('../../store/useTerrain'), [x, y, z] = offsetOf(terrainSession!, headNow())
-    for (let dy = 1; dy < 6; dy++) if (now.T().place(null, { cell: [x + i, y + dy, z + 2], eye: null })) break
+    expect(now.T().place(null, { cell, eye: null }), now.T().message ?? '').toBe(true)
   }
   expect(now.T().inventory.counts[67]).toBeUndefined()
   await now.close()

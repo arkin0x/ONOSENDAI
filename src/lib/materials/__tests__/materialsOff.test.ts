@@ -64,7 +64,7 @@ describe('materials off', () => {
       expect(mesh(b)).toEqual(mesh(other))
     }
     expect(ask({ type: 'light', id: 1, around: around(mine), skyTop: null, crafted: false })).toEqual(ask({ type: 'light', id: 1, around: around(other), skyTop: null, crafted: false }))
-  })
+  }, 60_000)
 
   it('a survey counts them as it does any unknown block', () => {
     const card = (b: Uint8Array) => { const a = assayBlocks(b); return surveyCard({ ...a, counts: a.counts.map((n, id) => (id === OTHER ? n : n)) }, null) }

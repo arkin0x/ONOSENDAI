@@ -32,6 +32,11 @@ describe('a record on the never-sent list', () => {
     expect(await publishLight(listed)).toBe(false)
   })
   it('any other blueprint\'s goes on to the relay', async () => {
+    // It gets as far as a socket, which is this one and opens nothing.
+    const asked: string[] = []
+    vi.stubGlobal('WebSocket', class { constructor(url: string) { asked.push(url); throw new Error('no socket') } })
     for (const other of [record('d'.repeat(64)), { ...record('d'.repeat(64)), tags: [] }]) expect(await publishMany(['wss://relay.test'], other)).not.toMatchObject({ reason: RECORD_KEPT_REASON })
+    expect(asked.length).toBeGreaterThan(0)
+    vi.unstubAllGlobals()
   })
 })

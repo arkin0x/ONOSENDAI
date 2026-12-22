@@ -49,7 +49,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   const ctx = await browser.newContext(size.touch ? { viewport: { width: size.w, height: size.h }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : { viewport: { width: size.w, height: size.h } })
   await ctx.route((u) => !LOCAL.test(u.toString()), (r) => r.abort())
   // FAULT=guarded puts not-a-number into every pixel the materials write, as a phone's chip can; FAULT=open does so with
-  // the guard (ships/skiff/sound.ts) taken away, to show that these pictures would tell.
+  // the guard taken away, to show that these pictures would tell.
   if (process.env.FAULT) await ctx.route(/\/src\/terrain\/craftMaterial\.ts/, async (route) => {
     const res = await route.fetch(), was = await res.text()
     const now = was.replace('const GUARD = ', `const GUARD = "\\n#define BREAK\\n${process.env.FAULT === 'open' ? '#define UNGUARDED\\n' : ''}" + `)

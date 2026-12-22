@@ -44,12 +44,15 @@ async function open(browser) {
   page.on('pageerror', (e) => { bad++; console.log(`page error: ${e.message}`) })
   await page.clock.install({ time: new Date('2026-12-22T00:00:00Z') })
   await page.addInitScript(([pk, ns]) => {
-    window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 50)
+    // The machine's own time, which the clock above does not hold: how long the page's own work in a frame takes.
+    const real = () => new Event('t').timeStamp
+    window.__timed = (list, f) => { const t = real(); try { return f() } finally { list.push(real() - t) } }
+    window.requestAnimationFrame = (f) => setTimeout(() => window.__timed(window.__n.frameMs, () => f(performance.now())), 50)
     window.cancelAnimationFrame = (id) => clearTimeout(id)
     // As a phone of today says.
     Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 8 })
     try { localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:nsec', ns); localStorage.setItem('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: pk, nsec: ns })) } catch {}
-    const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0 })
+    const n = (window.__n = { frames: 0, draws: 0, tris: 0, work: {}, workMs: 0, frameMs: [], landMs: [] })
     const P = WebGL2RenderingContext.prototype
     for (const [name, at] of [['drawElements', 1], ['drawElementsInstanced', 1], ['drawArrays', 2]]) {
       const was = P[name]
@@ -68,7 +71,7 @@ async function open(browser) {
       function __hold(w, type, done) {
         const c = ({ generate: 32, mesh: 23, light: 9.3, fine: 4 })[type] ?? 0, now = performance.now(), ms = c * ${SLOW};
         if (window.__n) { window.__n.work[type] = (window.__n.work[type] ?? 0) + 1; window.__n.workMs += ms }
-        const at = Math.max(now, __at.get(w) ?? 0) + ms; __at.set(w, at); if (window.__n) window.__n.workers = __at.size; setTimeout(done, at - now);
+        const at = Math.max(now, __at.get(w) ?? 0) + ms; __at.set(w, at); if (window.__n) window.__n.workers = __at.size; setTimeout(() => (window.__timed ? window.__timed(window.__n.landMs, done) : done()), at - now);
       }` })
   })
   await page.goto(`${URL}?ship=1&far=8`)
@@ -119,7 +122,7 @@ const say = (page, key) => page.evaluate(async (key) => {
   let meshes = 0, bytes = 0, drawn = 0
   window.__scene?.traverse((o) => { if (o.isMesh && /^terrain-chunk-(?!wall|outlines)/.test(o.name)) { meshes++; if (o.visible) drawn++; const g = o.geometry; bytes += (g.index?.array.byteLength ?? 0) + (g.getAttribute('position')?.data?.array.byteLength ?? 0) } })
   const held = [...t.terrainSession.world.chunks.values()].filter((s) => s.blocks).length
-  return { d, real, state, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work } } }
+  return { d, real, state, speed: Math.round(l.speed), meshes, drawn, mb: Math.round(bytes / 1e5) / 10, held, copies: f.farStats.chunks, fine: f.farStats.fine ?? 0, quads: f.farStats.quads, n: { ...window.__n, work: { ...window.__n.work }, frameMs: window.__n.frameMs.slice(), landMs: window.__n.landMs.slice() } }
 }, key)
 
 async function run(page, ms) { for (let left = ms; left > 0; left -= STEP) { await page.clock.runFor(STEP); await rest(12) } }
@@ -160,10 +163,12 @@ try {
         if (from === null && s.d <= 260) from = { s, t: 0, i }
         if (from && !real && s.real) real = { d: s.d, s: ((s.d / Math.max(1, s.speed))).toFixed(1) }
         while (marks.length && s.d <= marks[0]) { marks.shift(); frames.push({ png: await shot(page), say: `${s.d} blocks${s.real ? ', real blocks' : ''}` }) }
-        if (i % 5 === 0) rows.push({ i, ...s })
+        if (i % 5 === 0) rows.push({ i, ...s, n: { ...s.n, frameMs: s.n.frameMs.length, landMs: s.n.landMs.length } })
         if (s.d <= 44 || (i > 20 && s.speed < 3)) {
           const sec = ((i - from.i) * STEP) / 1000, a = from.s.n, b = s.n, fr = Math.max(1, b.frames - a.frames)
           console.log(`${what}: real blocks at ${real ? `${real.d} blocks, ${real.s} s before reaching it` : 'never'} | speed ${s.speed} | over ${sec.toFixed(1)} s: ${Math.round((b.tris - a.tris) / fr)} triangles and ${((b.draws - a.draws) / fr).toFixed(1)} draws a frame, worker ${Math.round((b.workMs - a.workMs) / sec)} ms a second ${JSON.stringify(Object.fromEntries(Object.entries(b.work).map(([k, v]) => [k, v - (a.work[k] ?? 0)])))} | most ${Math.max(...rows.map((r) => r.meshes))} meshes, ${Math.max(...rows.map((r) => r.drawn))} drawn, ${Math.max(...rows.map((r) => r.mb))} MB, ${Math.max(...rows.map((r) => r.held))} held, ${Math.max(...rows.map((r) => r.fine))} finer, ${Math.max(...rows.map((r) => r.quads))} copy rectangles`)
+          const spread = (l) => { const q = [...l].sort((x, y) => x - y), at = (p) => (q[Math.min(q.length - 1, Math.floor(p * q.length))] ?? 0).toFixed(1); return `middle ${at(0.5)}, 95 of 100 under ${at(0.95)}, longest ${at(1)} ms of ${q.length}` }
+          console.log(`${what}: the page's own work, this machine's ms: a frame ${spread(b.frameMs.slice(a.frameMs.length).filter((v) => v > 2))} | an answer landing ${spread(b.landMs.slice(a.landMs.length))}`)
           break
         }
         await run(page, STEP)
@@ -176,7 +181,7 @@ try {
       // Standing on land all round. A look round, a quarter turn at a time and back: what is made again.
       const key = await land(page, [-6, 6], [-6, 10], [0, 0, 3])
       let was = null
-      for (let i = 0; i < 60; i++) { await run(page, 500); const n = (await say(page, key)).n; if (was && JSON.stringify(n.work) === JSON.stringify(was.work)) break; was = n }
+      for (let i = 0; i < 60; i++) { await run(page, 500); const n = (await say(page, key)).n; if (was && i > 6 && JSON.stringify(n.work) === JSON.stringify(was.work)) break; was = n }
       const turn = async (x, z, name) => {
         const a = await say(page, key)
         await page.evaluate(async ([x, z]) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x, y: 0, z }), [x, z])

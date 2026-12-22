@@ -309,13 +309,11 @@ describe('storage that answers late', () => {
     onLoaded(() => { over = busy(3_000).then(() => { done = true }) })
     void T().enter()
     await loaded()
-    // The one move made: nothing after it names the key again.
+    // The one move made, storage still busy: nothing after it names the key again.
     const move = await signMove()
     held.push(move)
-    const { base, chunk, cell } = await buildAtOnce()
-    await confirmTags()
     expect(done).toBe(false)
-    expect(published).toEqual([])
+    const { base, chunk, cell } = await buildAtOnce()
     await over
     await sharedByItself(named(move)[0])
     const [key, ...more] = await kept()

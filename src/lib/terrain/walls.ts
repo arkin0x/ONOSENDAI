@@ -107,8 +107,37 @@ function vertex(x: number, y: number, z: number): ShardVertex {
   return t.some((v) => v !== 0) ? { p, t, c: WHITE } : { p, c: WHITE }
 }
 
-/** The faces of one 8-cube of a chunk as a shard, from what of it and round it is solid (cubeSolidity): two triangles per open face, unit boxes centred on the cells. */
+/** Whether an 8-cube has any face: a solid cell with an open one beside it. */
+function anyFace(s: Uint8Array): boolean {
+  const E = CUBE - 1
+  for (let y = 0; y < CUBE; y++) for (let z = 0; z < CUBE; z++) for (let x = 0; x < CUBE; x++) {
+    if (!s[cellAt(x, y, z)]) continue
+    if (!s[x > 0 ? cellAt(x - 1, y, z) : sideAt(0, y, z)] || !s[x < E ? cellAt(x + 1, y, z) : sideAt(1, y, z)]
+      || !s[y > 0 ? cellAt(x, y - 1, z) : sideAt(2, x, z)] || !s[y < E ? cellAt(x, y + 1, z) : sideAt(3, x, z)]
+      || !s[z > 0 ? cellAt(x, y, z - 1) : sideAt(4, x, y)] || !s[z < E ? cellAt(x, y, z + 1) : sideAt(5, x, y)]) return true
+  }
+  return false
+}
+
+/**
+ * The faces of one 8-cube of a chunk as a shard, from what of it and round it is solid (cubeSolidity; kept, never
+ * written again). They are laid out when first read: WALK reads those of the cubes a step can reach, of the thousands
+ * round you, and flying by them was most of what a flight made and threw away.
+ */
 function cubeShard(s: Uint8Array): ShardModel | null {
+  if (!anyFace(s)) return null
+  let laid: Pick<ShardModel, 'vertices' | 'faces'> | null = null
+  // A plain solid object at a gibson's unit, blocking walkers: WALK's walls read its faces.
+  return {
+    ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid',
+    get vertices() { return (laid ??= cubeFaces(s)).vertices },
+    get faces() { return (laid ??= cubeFaces(s)).faces },
+    up: false, spin: 0, extra: { constrain: 'all' },
+  }
+}
+
+/** Two triangles per open face, unit boxes centred on the cells. */
+function cubeFaces(s: Uint8Array): Pick<ShardModel, 'vertices' | 'faces'> {
   const vertices: ShardVertex[] = []
   const faces: Array<[number, number, number]> = []
   const quad = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, dx: number, dy: number, dz: number): void => {
@@ -128,9 +157,7 @@ function cubeShard(s: Uint8Array): ShardModel | null {
     if (!s[z > 0 ? cellAt(x, y, z - 1) : sideAt(4, x, y)]) quad(x0, y0, z0, x0, y1, z0, x1, y1, z0, x1, y0, z0)
     if (!s[z < E ? cellAt(x, y, z + 1) : sideAt(5, x, y)]) quad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1)
   }
-  if (faces.length === 0) return null
-  // A plain solid object at a gibson's unit, blocking walkers: WALK's walls read its faces.
-  return { ...newShard('Blocks'), unit: 0, extent: 16, mode: 'solid', vertices, faces, up: false, spin: 0, extra: { constrain: 'all' } }
+  return { vertices, faces }
 }
 
 /**
@@ -203,10 +230,10 @@ function makeWalls(world: TerrainWorld, slot: ChunkSlot, until: number): WallIte
       const solidity = cubeSolidity(world, slot, cx, cy, cz, scratch)
       if (was && same(was.solid, solidity)) cube = was
       else {
-        const shard = cubeShard(solidity)
+        const kept = solidity.slice(), shard = cubeShard(kept)
         const place = { x: slot.base.x + BigInt(CUBE * cx), y: slot.base.y + BigInt(CUBE * cy), z: slot.base.z + BigInt(CUBE * cz) }
         const item: WallItem | null = shard ? { key: `terrain:${slot.key}:${cx}${cy}${cz}`, at: place, height: 3, plane: slot.base.plane as WallItem['plane'], shard, mine: true, terrain: true } : null
-        cube = { solid: solidity.slice(), item }
+        cube = { solid: kept, item }
       }
     }
     cubes.push(cube)

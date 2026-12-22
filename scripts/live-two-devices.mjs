@@ -100,6 +100,12 @@ const drawn = (d, pk) => d.page.evaluate(async (pk) => {
   }
 }, pk)
 
+/** Put somebody in `d`'s presence list, where they stand with no move of their own on the relay: near is only who a chain stands for. */
+const introduce = (d, pk, p) => d.page.evaluate(async ([pk, p]) => {
+  const P = (await import('/src/store/usePresence.ts')).usePresence
+  P.setState((s) => ({ people: { ...s.people, [pk]: { pubkey: pk, position: { x: BigInt(p.x), y: BigInt(p.y), z: BigInt(p.z) }, plane: p.plane, lastActive: Math.floor(Date.now() / 1000), type: 'hop', checkedAt: Date.now(), actionId: 'e'.repeat(64) } } }))
+}, [pk, p])
+
 async function meet(takesIt) {
   const label = takesIt ? 'takes it' : 'refuses it', r = relay(takesIt)
   const walker = await device('walker', r), watcher = await device('watcher', r)
@@ -120,12 +126,15 @@ async function meet(takesIt) {
   const known = await until(async () => (await drawn(watcher, walker.pk)).known, 40_000)
   if (!known) {
     console.log('presence has not found the walker: put in by hand')
-    await watcher.page.evaluate(async ([pk, p]) => { const P = (await import('/src/store/usePresence.ts')).usePresence; P.setState((s) => ({ people: { ...s.people, [pk]: { pubkey: pk, position: { x: BigInt(p.x), y: BigInt(p.y), z: BigInt(p.z) }, plane: p.plane, lastActive: Math.floor(Date.now() / 1000), type: 'hop', checkedAt: Date.now(), actionId: 'e'.repeat(64) } } })) }, [walker.pk, p])
+    await introduce(watcher, walker.pk, p)
   }
+  // The watcher's place is this script's word, so the walker is told of it the same way, again as their own reads go by.
+  const near = () => introduce(walker, watcher.pk, { ...p, x: String(BigInt(p.x) + 4n), z: String(BigInt(p.z) + 6n) })
+  await near()
   await sleep(4_000)
   await walker.page.keyboard.down('KeyW')
   const seen = []
-  for (let i = 0; i < 24; i++) { await sleep(500); seen.push(await drawn(watcher, walker.pk)); if (i === 14) await watcher.page.screenshot({ path: `${out}/${takesIt ? 'takes' : 'refuses'}-watcher.png` }) }
+  for (let i = 0; i < 24; i++) { if (i % 4 === 0) await near(); await sleep(500); seen.push(await drawn(watcher, walker.pk)); if (i === 14) await watcher.page.screenshot({ path: `${out}/${takesIt ? 'takes' : 'refuses'}-watcher.png` }) }
   await walker.page.keyboard.up('KeyW')
   const live = r.log.filter((e) => e.kind === LIVE), moves = r.log.filter((e) => e.kind === 3333)
   console.log(`${label}: live messages ${live.length}, moves ${moves.length}, avg bytes ${live.length ? Math.round(live.reduce((a, e) => a + e.bytes, 0) / live.length) : 0}, relays told ${[...new Set(live.map((e) => e.url))].join(' ')}`)
@@ -177,7 +186,7 @@ async function meet(takesIt) {
     ok('takes it: and they are in the picture', !!seenAt.ndc && Math.abs(seenAt.ndc[0]) < 0.9 && Math.abs(seenAt.ndc[1]) < 0.9 && seenAt.ndc[2] < 1 && seenAt.size[0] > 0.1, seenAt)
     await watcher.page.screenshot({ path: `${out}/takes-walker-near.png` })
     // Walking as LOCAL is chosen, so there is a stretch gathered that must not leave.
-    await walker.page.keyboard.down('KeyW'); await sleep(2_500)
+    await near(); await walker.page.keyboard.down('KeyW'); await sleep(2_500)
     const key = await walker.page.evaluate(async () => { const k = (await import('/src/store/liveState.ts')).liveNow().link.session.pubkey; window.__store.getState().setLive(false); return k })
     const told = () => r.log.filter((e) => e.kind === LIVE && e.pubkey === key).length, n = told()
     ok('takes it: they were telling until then', n > 5, n)

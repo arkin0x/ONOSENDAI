@@ -133,9 +133,13 @@ for (const screen of SCREENS) {
   }
   if (TERRAIN) {
     for (const kind of ['skiff', 'sailfin']) {
-      await lay(page); check(name, `${kind}: the ground is built, near and far`, await settle(page))
-      await face(page, { x: 0.56, y: -0.1, z: 0.83 })
+      // Up into open air first (the ship before may have ended against rock), then ground laid under where that is.
       check(name, `seated in the ${kind}`, (await sit(kind)) === kind)
+      await face(page, { x: 0.1, y: 1, z: 0.1 })
+      await ship('setThrottle', 2); await page.waitForTimeout(4000)
+      await ship('setThrottle', 0); await page.waitForTimeout(2000)
+      await lay(page); check(name, `${kind}: the ground is built, near and far`, await settle(page))
+      await face(page, { x: 0.56, y: -0.06, z: 0.83 })
       await ship('setThrottle', 2); await page.waitForTimeout(3000)
       const a = await shot(`${kind}-t1-cruise`); console.log(`[${name}] far ${JSON.stringify(await farStats(page))}`)
       check(name, `${kind}: cruising over the ground`, a.kind === kind && a.step === 2 && a.speed > 10, JSON.stringify(a))
@@ -151,6 +155,17 @@ for (const screen of SCREENS) {
       console.log(`[${name}] ${kind} from behind: camera outside ${applied}, far ${JSON.stringify(await farStats(page))}`)
       check(name, `${kind}: seen from behind over the ground`, c.kind === kind && c.drawnOutside > 0, JSON.stringify(c))
       await view(false)
+      if (kind === 'sailfin') {
+        // Nose down into the ground and wait there: do the real blocks come while you sit still against rock? (The far
+        // copy stands in for a near chunk until its real blocks are drawn; a first run showed it still standing after ten seconds.)
+        await face(page, { x: 0.4, y: -0.7, z: 0.6 })
+        for (let i = 0; i < 20; i++) { await page.waitForTimeout(1000); if ((await drawn()).speed < 0.5) break }
+        for (const s of [0, 8, 20, 40]) {
+          if (s) await page.waitForTimeout((s - (s === 8 ? 0 : s === 20 ? 8 : 20)) * 1000)
+          const d = await shot(`${kind}-w${String(s).padStart(2, '0')}-at-rock`)
+          console.log(`[${name}] at rock after ${s} s: speed ${d.speed}, far ${JSON.stringify(await farStats(page))}`)
+        }
+      }
       await ship('setThrottle', 0); await page.waitForTimeout(2500)
     }
   } else for (const kind of ['skiff', 'sailfin']) {

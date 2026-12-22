@@ -69,7 +69,7 @@ const CALLS: Record<EventDbOp, Case> = {
   markSeen: { not: 'by id' },
   rehydrateRows: { not: 'by id' },
   retiredRows: { not: 'an author\'s earlier rows by time: rows of other chains are what it is for' },
-  unpinRetired: { not: 'by id' },
+  unpinRetired: { not: 'by id, but for the row at the first place, which every chain has' },
   noteFirstSpawn: { not: 'a note' },
   migrateChain: { not: 'only while there is no chain, to write its places' },
   setAsideBranch: { not: 'by id' },

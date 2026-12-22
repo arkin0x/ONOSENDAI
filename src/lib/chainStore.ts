@@ -535,7 +535,7 @@ export async function slimRows(pubkey: string, ids: string[]): Promise<SlimRun |
 }
 
 /** How many rows one call of unpinOldChains looks at: a small write, so a move's commit waits behind one of them at most. */
-const UNPIN_CALL_ROWS = 500
+const UNPIN_CALL_ROWS = 200
 
 /**
  * Let the rows of `pubkey`'s earlier chains go from what is never evicted (lib/eventDb/chainRows.ts unpinRetired says
@@ -548,9 +548,10 @@ export async function unpinOldChains(pubkey: string): Promise<number> {
     await rowsSettled(pubkey)
     const old = await callEventDb('retiredRows', [pubkey])
     if (!old) return 0
-    for (let i = 0; i === 0 || i < old.ids.length; i += UNPIN_CALL_ROWS) {
+    // None: nothing is written, not even that it was looked at (the look reads keys alone).
+    for (let i = 0; i < old.ids.length; i += UNPIN_CALL_ROWS) {
       await rowsSettled(pubkey)
-      const done = await callEventDb('unpinRetired', [pubkey, old.spawnId, old.ids.slice(i, i + UNPIN_CALL_ROWS), i + UNPIN_CALL_ROWS >= old.ids.length])
+      const done = await callEventDb('unpinRetired', [pubkey, { spawnId: old.spawnId, length: old.length }, old.ids.slice(i, i + UNPIN_CALL_ROWS), i + UNPIN_CALL_ROWS >= old.ids.length])
       // Another chain is current now: the next load looks again, from its spawn.
       if (done === null) break
       n += done

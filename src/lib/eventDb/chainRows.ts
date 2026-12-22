@@ -341,6 +341,8 @@ const retiredKey = (pubkey: string): string => `retired:${pubkey}`
 export interface RetiredRows {
   /** The current chain's spawn, which unpinRetired checks still stands. */
   spawnId: string
+  /** Its length at the look: a row at a place below it stays as it is, whatever its links say. */
+  length: number
   ids: string[]
 }
 
@@ -348,25 +350,30 @@ export interface RetiredRows {
  * `pubkey`'s movement rows from before its current chain began: the ones
  * unpinRetired looks at. Null when there is no chain here, or they were looked
  * at already since it began. Read only, and only keys.
+ *
+ * The record is read on its own, never in one transaction with the rows: that
+ * one waits its turn at the rows with the records in hand, and a move's look
+ * (chainHead) then waits behind whoever writes a record next. A chain that
+ * changes between the two is caught by unpinRetired.
  */
 export async function retiredRows(db: IDBDatabase, pubkey: string): Promise<RetiredRows | null> {
-  const tx = db.transaction([CHAINS, EVENTS, META], 'readonly')
-  const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
+  const record = await chainHead(db, pubkey)
   if (!record) return null
+  const tx = db.transaction([EVENTS, META], 'readonly')
   const done = await request(tx.objectStore(META).get(retiredKey(pubkey))) as { value?: unknown } | undefined
   if (done?.value === record.spawnId) return null
   const spawn = await request(tx.objectStore(EVENTS).get(record.spawnId)) as EventRow | undefined
   if (!spawn) return null
   const before = IDBKeyRange.bound([pubkey, MOVEMENT_KIND, -Infinity], [pubkey, MOVEMENT_KIND, spawn.created_at], false, true)
-  return { spawnId: record.spawnId, ids: await request(tx.objectStore(EVENTS).index('byAuthorKind').getAllKeys(before)) as string[] }
+  return { spawnId: record.spawnId, length: record.length, ids: await request(tx.objectStore(EVENTS).index('byAuthorKind').getAllKeys(before)) as string[] }
 }
 
 /** Whether a row must stay pinned though no chain holds it (unpinRetired). */
-function keepsPin(row: EventRow, pubkey: string, record: ChainRecord, aside: ReadonlySet<string>): boolean {
+function keepsPin(row: EventRow, pubkey: string, now: Pick<RetiredRows, 'spawnId' | 'length'>, aside: ReadonlySet<string>): boolean {
   if (row.pubkey !== pubkey || row.kind !== MOVEMENT_KIND) return true
   // A row of the current chain, or of a stretch of it still being fetched (lib/ownBacklog.ts), whatever its date.
-  if (row.id === record.spawnId || actionLink(row)?.genesisId === record.spawnId) return true
-  if (row.chainOf !== undefined && (row.chainOf !== pubkey || (row.chainN ?? 0) < record.length)) return true
+  if (row.id === now.spawnId || actionLink(row)?.genesisId === now.spawnId) return true
+  if (row.chainOf !== undefined && (row.chainOf !== pubkey || (row.chainN ?? 0) < now.length)) return true
   // On no relay as far as this device knows: the only copy there is.
   if (row.acked !== 1 && row.seen.length === 0) return true
   // A branch set aside is read back by its ids (partedBranches).
@@ -387,15 +394,19 @@ function keepsPin(row: EventRow, pubkey: string, record: ChainRecord, aside: Rea
  * out of its place too, so that commit finds the place empty and is asked again,
  * rather than making a row that may be evicted part of the chain.
  *
- * Null when the chain changed since retiredRows. `last`: these were the rest,
- * and the current chain needs no other look.
+ * Null when the chain changed since retiredRows (`now`). `last`: these were the
+ * rest, and the current chain needs no other look.
+ *
+ * The chain records are not in the transaction, as in no background pass: a
+ * write that waits its turn with them holds up a move's look (chainHead) behind
+ * it. The row at the chain's first place says which chain is on show: a commit
+ * writes the two together.
  */
-export async function unpinRetired(db: IDBDatabase, pubkey: string, spawnId: string, ids: string[], last: boolean): Promise<number | null> {
-  const tx = db.transaction([EVENTS, CHAINS, PARTED, META], 'readwrite')
+export async function unpinRetired(db: IDBDatabase, pubkey: string, now: Pick<RetiredRows, 'spawnId' | 'length'>, ids: string[], last: boolean): Promise<number | null> {
+  const tx = db.transaction([EVENTS, PARTED, META], 'readwrite')
   return inTransaction(tx, async () => {
-    const record = await request(tx.objectStore(CHAINS).get(pubkey)) as ChainRecord | undefined
-    if (!record || record.spawnId !== spawnId) return null
     const events = tx.objectStore(EVENTS)
+    if (await request(events.index('byChain').getKey([pubkey, 0])) !== now.spawnId) return null
     const meta = tx.objectStore(META)
     const branches = await request(tx.objectStore(PARTED).getAll(IDBKeyRange.bound([pubkey, -Infinity, ''], [pubkey, Infinity, '\uffff']))) as PartedBranch[]
     const aside = new Set(branches.flatMap((b) => b.ids))
@@ -403,7 +414,7 @@ export async function unpinRetired(db: IDBDatabase, pubkey: string, spawnId: str
     const rows = await Promise.all(ids.map((id) => request(events.get(id)) as Promise<EventRow | undefined>))
     let n = 0
     for (const row of rows) {
-      if (!row || row.pin !== 1 || keepsPin(row, pubkey, record, aside)) continue
+      if (!row || row.pin !== 1 || keepsPin(row, pubkey, now, aside)) continue
       const { chainOf: _o, chainN: _n, ...rest } = row
       void _o; void _n
       const next: EventRow = { ...rest, pin: 0 }
@@ -412,7 +423,7 @@ export async function unpinRetired(db: IDBDatabase, pubkey: string, spawnId: str
       n++
     }
     if (n > 0) meta.put({ key: BUDGET_KEY, value: totals })
-    if (last) meta.put({ key: retiredKey(pubkey), value: spawnId })
+    if (last) meta.put({ key: retiredKey(pubkey), value: now.spawnId })
     return n
   })
 }

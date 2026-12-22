@@ -64,7 +64,7 @@ async function writesByTx(run: () => Promise<unknown>): Promise<number[]> {
 async function unpinAll(): Promise<number> {
   const old = await withEventDb((db) => retiredRows(db, pk))
   if (!old) return -1
-  return (await withEventDb((db) => unpinRetired(db, pk, old.spawnId, old.ids, true))) ?? -2
+  return (await withEventDb((db) => unpinRetired(db, pk, old, old.ids, true))) ?? -2
 }
 
 beforeEach(() => {
@@ -231,8 +231,38 @@ describe('rows of chains nobody is on any more', () => {
     await commitIt(commit(now, 0, headOf(old)))
     const look = (await withEventDb((db) => retiredRows(db, pk)))!
     await commitIt(commit(old, 0, headOf(now)))
-    expect(await withEventDb((db) => unpinRetired(db, pk, look.spawnId, look.ids, true))).toBeNull()
+    expect(await withEventDb((db) => unpinRetired(db, pk, look, look.ids, true))).toBeNull()
     expect(await pinned(old)).toBe(20)
+  })
+
+  it('waiting behind a busy database, neither the look for them nor the unpinning holds up a move\'s look at the chain', async () => {
+    const old = chainOf(20, 1_000)
+    const now = chainOf(10, 900_000)
+    await commitIt(commit(old, 0, null))
+    await commitIt(commit(now, 0, headOf(old)))
+    const found = (await withEventDb((db) => retiredRows(db, pk)))!
+    for (const pass of [(db: IDBDatabase) => retiredRows(db, pk), (db: IDBDatabase) => unpinRetired(db, pk, found, found.ids, true)]) {
+      const order: string[] = []
+      await withEventDb(async (db) => {
+        // The rows are being written, by a long commit or another tab.
+        const tx = db.transaction(['events'], 'readwrite')
+        let holding = true
+        const spin = (): void => { tx.objectStore('events').get('nobody').onsuccess = () => { if (holding) spin() } }
+        spin()
+        const free = new Promise<void>((done) => { tx.oncomplete = () => { order.push('free'); done() } })
+        const passed = pass(db).then(() => { order.push('passed') })
+        await new Promise((r) => setTimeout(r, 50))
+        // A verdict noted on the record meanwhile (chainVerdicts.ts), then the look before a move.
+        db.transaction(['chains'], 'readwrite').objectStore('chains').get('nobody')
+        const seen = chainHead(db, pk).then((r) => { order.push('look'); return r })
+        await Promise.race([seen, new Promise((r) => setTimeout(r, 1_000))])
+        holding = false
+        expect((await seen)?.headId).toBe(headOf(now))
+        await Promise.all([free, passed])
+      })
+      expect(order).toEqual(['look', 'free', 'passed'])
+    }
+    expect(await pinned(old)).toBe(0)
   })
 
   it('beside another tab\'s take-back, no row of the chain is ever left unpinned', { timeout: 120_000 }, async () => {
@@ -247,7 +277,7 @@ describe('rows of chains nobody is on any more', () => {
     let pass: Promise<unknown> | null = null
     proto.transaction = function (this: IDBDatabase, ...x: unknown[]) {
       const tx = real.apply(this, x)
-      if (x[1] === 'readwrite' && ++writes === 1) pass = Promise.resolve().then(() => unpinRetired(this, pk, look.spawnId, look.ids, true))
+      if (x[1] === 'readwrite' && ++writes === 1) pass = Promise.resolve().then(() => unpinRetired(this, pk, look, look.ids, true))
       return tx
     }
     let shown: string[] | null = null

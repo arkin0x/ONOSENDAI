@@ -38,13 +38,14 @@ vi.mock('../../lib/relay', async (orig) => {
   return { ...mod, ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
 
+import { wellScratch } from '../../lib/gravityWell/wellWalk'
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { useCyberspace } from '../useCyberspace'
 import { GRAVITY_OFF_VOID, WELLS_WAIT_MS, fallState, flushOnHide, tickFall, useWalk } from '../useWalk'
 import { useShards, type WorldItem } from '../useShards'
 import { useToast } from '../useToast'
 import { useWorkshop } from '../useWorkshop'
-import { clearWalls } from '../walkWalls'
+import { clearWalls, wallsBuilt } from '../walkWalls'
 import { fluidState, groundFluid, resetFluid, tickFluid, wellSubstepsForTest } from '../walkFluid'
 import { useFluidWalk } from '../fluidSwitch'
 import { walkFacing } from '../../lib/walkEye'
@@ -324,6 +325,89 @@ describe('gravity off escapes (§8.12.7)', () => {
     expect(rel(start)[1]).toBe(0)
     expect(rel(start)[2]).toBeLessThan(-2)
   })
+})
+
+/** Random numbers from a seed, the same every run (mulberry32). */
+const rng = (seed: number) => (): number => {
+  seed = (seed + 0x6d2b79f5) | 0
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+
+describe('walking away from a wall a well leans you on', () => {
+  const floor: [V3, V3] = [[-40, -2, -40], [40, -1, 40]], beside: [V3, V3] = [[2, -1, -40], [12, 9, 40]], behind: [V3, V3] = [[-40, -1, 2], [40, 9, 12]]
+  /** The well from where you start, its cores and strength: found standing still for good, 2026-12-22. */
+  const wells: Array<['in a corner' | 'at a wall', V3, number, 1 | 2]> = [
+    ['in a corner', [15, -3, 10], 2, 2], ['in a corner', [39, 8, 31], 3, 2], ['in a corner', [8, -2, 5], 2, 1], ['in a corner', [16, 1, 5], 2, 1],
+    ['in a corner', [27, 23, 20], 2, 2], ['in a corner', [52, -15, 6], 3, 1], ['in a corner', [38, -34, 10], 2, 1],
+    ['at a wall', [46, -16, 9], 2, 1], ['at a wall', [23, 4, 3], 1, 1], ['at a wall', [26, -5, 7], 1, 1], ['at a wall', [64, -2, 6], 3, 1],
+  ]
+  for (const [where, w, cores, strength] of wells) it(`${where}, ${cores} cores at ${strength}x at ${w.join(', ')}: you get away`, async () => {
+    world(start, [boxes('Walls', 'all', where === 'in a corner' ? [floor, beside, behind] : [floor, behind]), [0, 0, 0]])
+    wellField.set([{ key: 'w', at: { x: start.x + BigInt(w[0]), y: start.y + BigInt(w[1]), z: start.z + BigInt(w[2]) }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength }], clock, true)
+    walk(true)
+    // Into the corner, or back against the wall, then away from the one behind you.
+    face(where === 'in a corner' ? 135 : 180)
+    down('KeyW'); frames(1200); up('KeyW'); frames(600)
+    const from = rel(start)[2]
+    face(0)
+    down('KeyW'); frames(2500); up('KeyW')
+    expect(rel(start)[2]).toBeLessThan(from - 5)
+  })
+
+  // The same from forty wells anywhere round you: who is still held after three seconds is held by a pull whose down is
+  // the wall itself, walks along it or jumps off it, and nobody is ever inside a block.
+  for (const [where, most] of [['in a corner', 3], ['at a wall', 5]] as const) it(`twenty wells, ${where}: at most ${most} hold you, and none is a trap`, async () => {
+    const walls = where === 'in a corner' ? [floor, beside, behind] : [floor, behind]
+    const inside = (): boolean => {
+      const c = rel(start), f = fluidState().frac, p = [c[0] + f.x, c[1] + f.y, c[2] + f.z]
+      return walls.some(([lo, hi]) => p.every((x, i) => x > lo[i] + 0.01 && x < hi[i] - 0.01))
+    }
+    const go = (ms: number): void => { for (let t = 0; t < ms; t += 16) { frame(16); if (inside()) throw new Error(`inside a block at ${rel(start).join(', ')}`) } }
+    /** Set down afresh, up to the wall, then away from it for three seconds. Whether it held you, and where. */
+    const heldBy = async (w: V3, cores: number, strength: 1 | 2): Promise<V3 | null> => {
+      walkKeysReleased(); useWalk.getState().exit(); resetFluid(); wellField.clear(); resetWellHold()
+      useCyberspace.setState({ position: { ...start }, cursor: { ...start } })
+      world(start, [boxes('Walls', 'all', walls), [0, 0, 0]])
+      wellField.set([{ key: 'w', at: { x: start.x + BigInt(w[0]), y: start.y + BigInt(w[1]), z: start.z + BigInt(w[2]) }, plane: useCyberspace.getState().plane as 0 | 1, cores, strength }], clock, true)
+      walk(true)
+      await wallsBuilt()
+      face(where === 'in a corner' ? 135 : 180)
+      down('KeyW'); go(1200); up('KeyW'); go(600)
+      const from = rel(start)[2]
+      face(0)
+      down('KeyW'); go(3000); up('KeyW')
+      return rel(start)[2] > from - 2 ? rel(start) : null
+    }
+    let held = 0
+    for (let seed = 1; seed <= 20; seed++) {
+      const R = rng(5000 + seed), cores = 1 + Math.floor(R() * 3), strength = (1 + Math.floor(R() * 2)) as 1 | 2
+      const d = 4 + R() * 24 * cores, v = [0.3 + R(), -0.6 + R(), 0.1 + R() * 0.6], m = Math.hypot(...v)
+      const w = v.map((x) => Math.round((x / m) * d)) as V3
+      if (!(await heldBy(w, cores, strength))) continue
+      held++
+      const G = [...wellScratch.G]
+      expect(Math.max(...G.map(Math.abs)), `the wall is the way down, well ${seed}`).toBe(G[2])
+      // Out within four seconds, by walking along the wall or by jumping.
+      let out = false
+      for (const way of [['KeyA'], ['KeyD'], ['KeyW', 'Space']]) {
+        const at = await heldBy(w, cores, strength)
+        if (!at) { out = true; break }
+        for (const k of way) down(k)
+        for (let t = 0; t < 4000 && !out; t += 16) {
+          if (way.length === 2 && t > 0 && t % 800 === 0) { up('Space'); down('Space') }
+          go(16)
+          const p = rel(start)
+          out = Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) >= 3
+        }
+        for (const k of way) up(k)
+        if (out) break
+      }
+      expect(out, `a way out, well ${seed}`).toBe(true)
+    }
+    expect(held).toBeLessThanOrEqual(most)
+  }, 60_000)
 })
 
 describe('WALK begun without a press (a page load, or put back into MAIN)', () => {

@@ -1192,7 +1192,10 @@ export const destroyedKey = (owner: string, chunk: string): string => `${owner}|
 /** The destroyed cells kept for a chunk, or an empty list; and whether a strike under the preview grant made any. */
 export async function readDestroyedRow(db: IDBDatabase, owner: string, chunk: string): Promise<{ cells: number[]; grant: boolean }> {
   const row = await request(db.transaction(META, 'readonly').objectStore(META).get(destroyedKey(owner, chunk))) as { value?: unknown } | undefined
-  const v = row?.value
+  return destroyedRow(row?.value)
+}
+
+function destroyedRow(v: unknown): { cells: number[]; grant: boolean } {
   const list = Array.isArray(v) ? v : v && typeof v === 'object' && Array.isArray((v as { cells?: unknown }).cells) ? (v as { cells: unknown[] }).cells : []
   const grant = !!v && typeof v === 'object' && !Array.isArray(v) && (v as { grant?: unknown }).grant === true
   return { cells: list.filter((c): c is number => Number.isInteger(c) && c >= 0 && c < 32768), grant }
@@ -1256,7 +1259,17 @@ export async function anyDestroyedKept(timeoutMs: number = OPEN_TIMEOUT_MS): Pro
   } finally { db.close() }
 }
 
-/** Keep a chunk's destroyed cells (the whole list, as it now stands); `grant` when a strike under the preview grant made any. */
+/** Keep these destroyed cells of a chunk, with those kept already; `grant` when a strike under the preview grant made any (a row that has it keeps it). */
 export function writeDestroyed(db: IDBDatabase, owner: string, chunk: string, cells: Iterable<number>, grant = false): Promise<void> {
-  return putMany(db, META, [{ key: destroyedKey(owner, chunk), value: grant ? { cells: [...cells], real: true, grant: true } : { cells: [...cells], real: true } }])
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([META], 'readwrite'), meta = tx.objectStore(META), key = destroyedKey(owner, chunk)
+    const got = meta.get(key)
+    got.onsuccess = () => {
+      const kept = destroyedRow((got.result as { value?: unknown } | undefined)?.value)
+      const all = [...new Set([...kept.cells, ...cells])]
+      meta.put({ key, value: grant || kept.grant ? { cells: all, real: true, grant: true } : { cells: all, real: true } })
+    }
+    tx.oncomplete = () => resolve()
+    tx.onerror = tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write failed'))
+  })
 }

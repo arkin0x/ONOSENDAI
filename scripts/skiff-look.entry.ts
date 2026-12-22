@@ -23,7 +23,7 @@ const VIEWS: Record<string, { from: V3; to: V3; fov: number }> = {
   close: { from: [-3.1, 1.9, -0.9], to: [0.5, 0.25, 1.5], fov: 36 },
   // The hotbar's picture: from above and behind one shoulder, so the pointed rails lead up and away and the core's ring
   // faces you.
-  icon: { from: [-9.45, 12.6, 12.2], to: [0, -0.4, -1.2], fov: 34 },
+  icon: { from: [-9.45, 12.6, 12.2], to: [0, -0.4, -1.2], fov: 27 },
   back: { from: [0, 0.9, 13.5], to: [0, 0.3, 0], fov: 32 },
   backlow: { from: [3.4, 1.2, 10.5], to: [0, 0.25, 1.0], fov: 32 },
   chase: { from: [0, 2.6, 12.5], to: [0, 0.2, -2], fov: 55 },

@@ -178,7 +178,7 @@ void main() {
   // The afterburner behind the seat throws its light forward along whatever faces back, and on nothing else (a floor
   // washed in it read as mustard).
   float back = smoothstep(0.55, 1.0, vNo.z);
-  col += vec3(1.0, 0.55, 0.16) * tint * uBurn * back * back * 0.3;
+  col += vec3(1.0, 0.55, 0.16) * tint * uBurn * back * back * 0.3 * (1.0 - 0.88 * uInside);
   // Inside the cockpit the metal is kept quiet.
   col *= mix(1.0, 0.75, uInside);
   col *= 1.0 - 0.93 * seam;

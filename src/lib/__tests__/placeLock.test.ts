@@ -4,7 +4,9 @@ import { webLocks } from '../../store/fixtures/webLocks'
 import type { NostrEvent } from '../events'
 
 const pk = 'a'.repeat(64)
-const move = (id: string, from: string, by = pk): NostrEvent => ({ id, pubkey: by, kind: 3333, created_at: 1, content: '', sig: '', tags: [['A', 'hop'], ['e', 'spawn', '', 'genesis'], ['e', from, '', 'previous']] })
+/** An id with a name, as hex. */
+const idOf = (name: string): string => Buffer.from(name).toString('hex').padEnd(64, '0')
+const move = (name: string, from: string, by = pk): NostrEvent => ({ id: idOf(name), pubkey: by, kind: 3333, created_at: 1, content: '', sig: '', tags: [['A', 'hop'], ['e', idOf('spawn'), '', 'genesis'], ['e', idOf(from), '', 'previous']] })
 const [x, y] = [move('x', 'home'), move('y', 'home')]
 
 let all: ReturnType<typeof webLocks>
@@ -69,7 +71,7 @@ describe('one tab at a time sends from one place', () => {
     const [a, b] = [await open(), await open()]
     await a.claim(x)
     a.sent(x)
-    expect(await b.claim(y, (id) => id === 'x')).toBe('ours')
+    expect(await b.claim(y, (id) => id === x.id)).toBe('ours')
     b.sent(y)
     expect(await a.claim(move('z', 'home'))).toBe('taken')
   })

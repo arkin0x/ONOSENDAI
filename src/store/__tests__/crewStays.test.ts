@@ -60,12 +60,12 @@ let published: NostrEvent[] = []
 let base: ChunkBase
 
 /** What this device keeps of the Crew. */
-async function row(): Promise<{ list: string[]; republish: boolean } | undefined> {
+async function row(): Promise<{ list: string[]; republish: boolean; v?: number } | undefined> {
   const was = { ...door }
   Object.assign(door, { wait: null, refuses: false })
   const d = await openTerrainDb()
   Object.assign(door, was)
-  try { return (await request(d.transaction([META], 'readonly').objectStore(META).get(`${me()}|crew`)) as { value?: { list: string[]; republish: boolean } } | undefined)?.value } finally { d.close() }
+  try { return (await request(d.transaction([META], 'readonly').objectStore(META).get(`${me()}|crew`)) as { value?: { list: string[]; republish: boolean; v?: number } } | undefined)?.value } finally { d.close() }
 }
 const kept = async (): Promise<string[] | undefined> => (await row())?.list
 
@@ -170,8 +170,14 @@ describe('your Crew after a reload', () => {
     await addCrew(a)
     await surveyed(); mineOne(); await flush('test')
     expect(await named()).toEqual([a])
-    // The list empty, a layer that still names someone.
-    await putMany(terrainSession!.db!, META, [{ key: `${me()}|crew`, value: { list: [], republish: false } }])
+    // The list empty, a layer that still names someone, and no page open (one that is would send it again without them).
+    await T().exit()
+    await settle(100)
+    setTerrainSession(null)
+    resetShare()
+    const d = await openTerrainDb()
+    await putMany(d, META, [{ key: `${me()}|crew`, value: { list: [], republish: false } }])
+    d.close()
     const before = published.length
     await reload()
     await flush('test'); await settle(100)
@@ -237,16 +243,17 @@ describe('before storage has opened', () => {
     await settle()
     void readNear(true)
     expect(terrainSession!.db).toBeNull()
-    expect(retireDeviceKey()).toBe(true)
+    const retiring = retireDeviceKey()
     await settle()
     expect(await kept()).toEqual([a])
     door.wait = null
     open()
     await going
+    expect(await retiring).toBe(true)
     await settle(200)
     expect(shown()).toEqual([a])
     // Owed until the new key is named on the relay: kept beside the list.
-    expect(await row()).toEqual({ list: [a], republish: true })
+    expect(await row()).toMatchObject({ list: [a], republish: true })
   })
 })
 
@@ -286,5 +293,162 @@ describe('when it cannot be read', () => {
     expect(shown()).toEqual([a, b])
     expect(await kept()).toEqual([a, b])
     expect(await named()).toEqual([a, b])
+  })
+})
+
+describe('changed in another tab of this device', () => {
+  type Tab = typeof import('../../lib/terrain/builderKey')
+  /** The Crew's row as another tab leaves it, and its RETIRE, on the relay. */
+  async function there(change: (list: string[]) => string[], retires: boolean): Promise<void> {
+    const d = await openTerrainDb()
+    try {
+      const was = (await row())!
+      await putMany(d, META, [{ key: `${me()}|crew`, value: { list: change(was.list), republish: false, v: was.v! + 1 } }])
+      if (!retires) return
+      vi.resetModules()
+      const m: Tab = await import('../../lib/terrain/builderKey')
+      await m.loadBuilder(d, me())
+      await m.retireStored(me())
+      const move = await useCyberspace.getState().signEvent({ ...spawnTemplate(me(), Math.floor(Date.now() / 1000)), tags: [['A', 'spawn'], ...m.owedTags(m.builderRecord(me()))] })
+      held.push(move)
+      m.noteSigned(move); m.noteFound(me(), new Set([move.id]))
+      await settle(100)
+    } finally { d.close() }
+  }
+
+  it('taken off there, then RETIRE there: they stay off, in what is kept and on what goes out again from here', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a); await addCrew(b)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    expect(await named()).toEqual([a, b])
+    const before = published.length
+    await there((list) => list.filter((p) => p !== a), true)
+    await flush('test'); await settle(200)
+    expect(published.length).toBe(before + 1)
+    expect(await named()).toEqual([b])
+    expect(await row()).toMatchObject({ list: [b], republish: false })
+    expect(shown()).toEqual([b])
+  })
+
+  it('added there, then RETIRE there: they are on it here too', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    await there((list) => [...list, b], true)
+    await flush('test'); await settle(200)
+    expect(await named()).toEqual([a, b])
+    expect(await row()).toMatchObject({ list: [a, b], republish: false })
+    expect(shown()).toEqual([a, b])
+  })
+
+  it('without RETIRE: what is built here goes out with the Crew as kept', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    await there(() => [b], false)
+    mineOne(); await flush('test')
+    expect(await named()).toEqual([b])
+    expect(await kept()).toEqual([b])
+  })
+
+  it('taken off there while a block is on its way from here: that chunk goes out again without them', async () => {
+    const a = someone()
+    await addCrew(a)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    let changed = false
+    setShareDeps({ publish: async (ev) => {
+      if (!changed) { changed = true; await there(() => [], false) }
+      published.push(ev); held.push(ev)
+      return { ok: true }
+    } })
+    mineOne(); await flush('test')
+    expect(await named()).toEqual([a])
+    expect(await row()).toMatchObject({ list: [], republish: true })
+    const before = published.length
+    await flush('test'); await settle(100)
+    expect(published.length).toBe(before + 1)
+    expect(await named()).toEqual([])
+    expect(await row()).toMatchObject({ list: [], republish: false })
+    expect(shown()).toEqual([])
+  })
+
+  it('changed in both: each change is kept', async () => {
+    const a = someone(), b = someone(), c = someone()
+    await addCrew(a); await addCrew(b)
+    await settle(100)
+    await there((list) => list.filter((p) => p !== a), false)
+    await addCrew(c)
+    await settle(100)
+    expect(await kept()).toEqual([b, c])
+    expect(shown()).toEqual([b, c])
+  })
+})
+
+describe('no list, or an older build\'s, in the middle of a visit: nobody is taken off by it', () => {
+  /** The Crew's row put as given, or taken away, by something other than this page. */
+  async function put(value: unknown): Promise<void> {
+    const d = await openTerrainDb()
+    try {
+      const store = d.transaction([META], 'readwrite').objectStore(META)
+      if (value === undefined) await request(store.delete(`${me()}|crew`))
+      else await request(store.put({ key: `${me()}|crew`, value }))
+    } finally { d.close() }
+  }
+  /** Two on the Crew, a block out with both, and one more built after `then`: whom it names, and what is kept. */
+  async function after(then: () => Promise<unknown>): Promise<void> {
+    const a = someone(), b = someone()
+    await addCrew(a); await addCrew(b)
+    await surveyed(); mineOne(); await flush('test'); await settle(100)
+    await then()
+    const before = published.length
+    mineOne(); await flush('test'); await settle(100)
+    expect(published.length).toBe(before + 1)
+    expect(await named()).toEqual([a, b])
+    expect(shown()).toEqual([a, b])
+    vi.restoreAllMocks()
+    await flush('test'); await settle(100)
+    expect(await kept()).toEqual([a, b])
+    expect(published.length).toBe(before + 1)
+    await reload()
+    expect(shown()).toEqual([a, b])
+  }
+
+  it('a read that fails', () => after(async () => {
+    const get = IDBObjectStore.prototype.get
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, k: IDBValidKey) {
+      if (String(k).endsWith('|crew')) throw new Error('a read that fails')
+      return get.call(this, k as never)
+    } as never)
+  }), 30_000)
+
+  it('the row is missing', () => after(() => put(undefined)), 30_000)
+
+  it('the row is missing, and the other plane opens', () => after(async () => {
+    const plane = useCyberspace.getState().plane
+    await put(undefined)
+    for (const p of [plane === 0 ? 1 : 0, plane] as const) { useCyberspace.setState({ plane: p }); await syncTerrain(); await settle(100) }
+  }), 30_000)
+
+  it('an older build wrote an empty list', () => after(() => put({ list: [], republish: false })), 30_000)
+
+  it('someone added with the row missing comes beside those held', async () => {
+    const a = someone(), b = someone()
+    await addCrew(a)
+    await settle(100)
+    await put(undefined)
+    await addCrew(b)
+    await settle(100)
+    expect(await kept()).toEqual([a, b])
+    expect(shown()).toEqual([a, b])
+  })
+
+  it('emptied in another tab for real: believed', async () => {
+    const a = someone()
+    await addCrew(a)
+    await settle(100)
+    await put({ list: [], republish: false, v: (await row())!.v! + 1 })
+    await flush('test'); await settle(100)
+    expect(shown()).toEqual([])
+    expect(await kept()).toEqual([])
   })
 })

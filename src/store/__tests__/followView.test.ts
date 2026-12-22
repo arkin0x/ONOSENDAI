@@ -1,0 +1,221 @@
+/**
+ * followView.test.ts - VIEW's two faces (owner, 2026-12-21): behind you, with GO going on underneath, and free. Every way
+ * in and out, that what you were moving has stopped when the camera leaves you, and that none of it moves you or sends
+ * anything.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const m = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, String(v)) },
+    removeItem: (k: string) => { m.delete(k) }, clear: () => m.clear(), key: () => null, length: 0,
+  }
+  ;(globalThis as { WebSocket?: unknown }).WebSocket = class {
+    static OPEN = 1
+    readyState = 0
+    onopen = null; onclose = null; onerror = null; onmessage = null
+    send(): void {}
+    close(): void {}
+    addEventListener(): void {}
+    removeEventListener(): void {}
+  }
+})
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn(), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), relaySet: () => ['wss://relay.test'] }))
+
+import { publishMany } from '../../lib/relay'
+import { postProof } from '../../lib/workers'
+import { placeSpawn } from '../fixtures/placeSpawn'
+import { useCyberspace } from '../useCyberspace'
+import { useTerrain } from '../useTerrain'
+import { useWalk } from '../useWalk'
+import { useScan } from '../useScan'
+import { useBuilder } from '../useBuilder'
+import { useDemo } from '../useDemo'
+import { useRegion } from '../useRegion'
+import { useTutorial } from '../useTutorial'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { currentPadMode, enterTerrainMode, recall } from '../padMode'
+import { resetModes } from '../modeOrder'
+import { lineUpHop, openFreeView, openViewAt, pressView, toggleScanVisor, viewKey, viewSlotRecalls } from '../viewToggle'
+import { followZoom, following, steerNow, useFollowView, zoomFollow } from '../followView'
+import { applyArrivalMode } from '../arrivalMode'
+import { heldLevel, holdReleaseAll, holdStart, holding, stickHold } from '../walkHold'
+import { walkInputOpen } from '../walkInput'
+import { FOLLOW_ZOOM_MAX } from '../../lib/followSettings'
+
+const S = () => useCyberspace.getState()
+const chain = () => ({ events: S().events.length, position: { ...S().position }, cursor: { ...S().cursor } })
+const far = () => ({ ...S().position, x: S().position.x + 5000n })
+
+beforeEach(async () => {
+  useTerrain.setState({ active: false })
+  useBuilder.getState().exit()
+  useScan.getState().exit()
+  useRegion.getState().exit()
+  useWalk.getState().exit()
+  S().clearFocus()
+  useTutorial.setState({ active: false })
+  useDemo.setState({ active: false })
+  useNewcomer.setState({ record: { seen: [] } })
+  await placeSpawn()
+  S().cancel()
+  resetModes()
+  holdReleaseAll()
+  followZoom.value = 1
+  enterTerrainMode({ noFall: true })
+  vi.mocked(postProof).mockClear()
+  vi.mocked(publishMany).mockClear()
+})
+afterEach(() => { holdReleaseAll(); useFollowView.setState({ on: false, outside: false }) })
+
+describe('in', () => {
+  it('VIEW from GO is behind you: GO goes on, at the controls, and nothing is moved or sent', () => {
+    const before = chain()
+    pressView()
+    expect(following()).toBe(true)
+    expect(currentPadMode()).toBe('terrain')
+    expect(S().walking && S().atHead() && walkInputOpen()).toBe(true)
+    expect(S().viewing()).toBe(false)
+    expect(chain()).toEqual(before)
+    expect(postProof).not.toHaveBeenCalled()
+    expect(publishMany).not.toHaveBeenCalled()
+  })
+  it('V does the same, mid-step too, and what is held walks on', () => {
+    holdStart('key:KeyW', { fwd: 1, strafe: 0, vert: 0 })
+    useCyberspace.setState({ proof: { ...S().proof, status: 'computing' } })
+    viewKey(() => { throw new Error('not the old way in') })
+    expect(following()).toBe(true)
+    expect(holding()).toBe(true)
+    viewKey(() => false)
+    expect(following()).toBe(false)
+    expect(currentPadMode()).toBe('terrain')
+    expect(holding()).toBe(true)
+    useCyberspace.setState({ proof: { ...S().proof, status: 'idle' } })
+  })
+  it('?mode=view is behind you; ?mode=region is free, at your avatar', () => {
+    expect(applyArrivalMode('view')).toBe(true)
+    expect(following()).toBe(true)
+    useFollowView.setState({ on: false })
+    expect(applyArrivalMode('region')).toBe(true)
+    expect(S().viewing()).toBe(true)
+  })
+  it('the tour and /demo still open VIEW free', () => {
+    useDemo.setState({ active: true })
+    pressView()
+    expect(following()).toBe(false)
+    expect(currentPadMode()).toBe('view')
+  })
+})
+
+describe('letting go of you', () => {
+  it('a drag: what was held has stopped, the zoom stays, VIEW is the one it always was, at your avatar', () => {
+    pressView()
+    holdStart('key:KeyW', { fwd: 1, strafe: 0, vert: 0 })
+    const at = { ...S().cursor }
+    expect(openFreeView()).toBe('view')
+    expect(following()).toBe(false)
+    expect(useFollowView.getState().on).toBe(false)
+    expect(holding()).toBe(false)
+    expect(S().walking).toBe(false)
+    expect(S().viewing()).toBe(true)
+    expect(S().cursor).toEqual(at)
+    expect(S().scaleExp).toBe(0)
+  })
+  it('SCAN from behind you, and from first person, is SCAN in a free VIEW', () => {
+    pressView()
+    expect(toggleScanVisor()).toBe(true)
+    expect(currentPadMode()).toBe('scan')
+    expect(useFollowView.getState().on).toBe(false)
+  })
+  it('a place opens there, never behind you, with RECALL on the button', () => {
+    for (const behind of [false, true]) {
+      if (currentPadMode() !== 'terrain') enterTerrainMode({ noFall: true })
+      if (behind) pressView()
+      const p = far()
+      openViewAt(p, S().plane, 'THERE')
+      expect(following()).toBe(false)
+      expect(S().focus?.position).toEqual(p)
+      expect(S().cursor).toEqual(p)
+      expect(viewSlotRecalls()).toBe(true)
+    }
+  })
+  it('GOAL lines up its hop in a free VIEW', () => {
+    pressView()
+    expect(lineUpHop(far(), S().plane)).toBe(true)
+    expect(following()).toBe(false)
+  })
+  it('anything that takes your head or GO away ends it', () => {
+    pressView()
+    S().viewAt(far(), S().plane, 'A LINK')
+    expect(following()).toBe(false)
+    expect(useFollowView.getState().on).toBe(false)
+  })
+  it('the wheel stays with you to the farthest, then says no', () => {
+    pressView()
+    let n = 0
+    while (zoomFollow(1.15) && n++ < 100) expect(followZoom.value).toBeLessThanOrEqual(FOLLOW_ZOOM_MAX)
+    expect(n).toBeGreaterThan(2)
+    expect(n).toBeLessThan(20)
+  })
+})
+
+describe('RECALL', () => {
+  it('is the button in any free VIEW and brings the camera back behind you, moving nobody and sending nothing', () => {
+    pressView()
+    openFreeView()
+    expect(viewSlotRecalls()).toBe(true)
+    const before = chain()
+    recall()
+    expect(following()).toBe(true)
+    expect(useWalk.getState().falling).toBe(false)
+    expect(chain()).toEqual(before)
+    expect(postProof).not.toHaveBeenCalled()
+    pressView()
+    expect(following()).toBe(false)
+    expect(currentPadMode()).toBe('terrain')
+  })
+  it('from a far place too, by V, the cursor home; from SCAN with its visor off', () => {
+    openViewAt(far(), S().plane, 'THERE')
+    viewKey(() => false)
+    expect(following()).toBe(true)
+    expect(S().cursor).toEqual(S().position)
+    toggleScanVisor()
+    recall()
+    expect(following()).toBe(true)
+    expect(useScan.getState().active).toBe(false)
+  })
+  it('keeps to its old work while a region is picked', () => {
+    openFreeView()
+    useRegion.getState().enter()
+    const grown = useRegion.getState().active
+    expect(grown).toBe(true)
+    viewSlotRecalls()
+    expect(following()).toBe(false)
+  })
+})
+
+describe('the stick', () => {
+  it('sideways steps you in GO, and turns you from behind, the walk keeping its forward share', () => {
+    stickHold({ fwd: 0.6, strafe: 0.8, mag: 1 }, { fwd: 1, strafe: 1 })
+    expect(heldLevel().strafe).toBeGreaterThan(0)
+    expect(steerNow()).toBe(0)
+    // A still thumb goes on as what sideways now is.
+    pressView()
+    expect(heldLevel().strafe).toBe(0)
+    expect(heldLevel().fwd).toBeGreaterThan(0)
+    expect(steerNow()).toBeCloseTo(0.8)
+    pressView()
+    expect(heldLevel().strafe).toBeGreaterThan(0)
+    expect(steerNow()).toBe(0)
+  })
+  it('straight sideways turns in place', () => {
+    pressView()
+    stickHold({ fwd: 0, strafe: -1, mag: 1 }, { fwd: 0, strafe: -1 })
+    expect(steerNow()).toBe(-1)
+    expect(holding()).toBe(false)
+    stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
+    expect(steerNow()).toBe(0)
+  })
+})

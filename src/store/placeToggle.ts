@@ -31,7 +31,7 @@ import { pendingCorner, useShards } from './useShards'
 import { useTerrain } from './useTerrain'
 import { useBuilder } from './useBuilder'
 import { currentPadMode, switchMode } from './padMode'
-import { pressView, useViewToggle } from './viewToggle'
+import { openFreeView, pressView, useViewToggle } from './viewToggle'
 import { tourBuildsNothing } from './tourBuilds'
 import { mainPlacing, placeMainAt } from './mainPlace'
 import { linedUpHeld, useHotbarReturn } from './hotbarPlace'
@@ -142,7 +142,7 @@ async function toView(): Promise<void> {
   const terrainFrom = useTerrain.getState().from
   const p = useShards.getState().pending
   const held = linedUpHeld()
-  pressView()
+  openFreeView()
   const came = await until(() => useCyberspace.getState().viewing() || !stillLined(p), 1500)
   if (!stillLined(p)) return
   if (!came || !sessionInView(at, plane, terrainFrom, held)) {

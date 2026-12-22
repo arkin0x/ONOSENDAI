@@ -21264,6 +21264,14 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 :is(.terraindock__btn--go, .touchops__commit.is-view.is-on) .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
 .terraindock .terrain-key { position: absolute; top: 2px; right: 3px; margin: 0; padding: 0 3px; font-size: 8px; }
 .terraindock__btn--view .terrain-key { position: static; }
+/* VIEW behind you (store/followView.ts; owner, 2026-12-21): MAIN's row stays, and its mode button is VIEW's, lit in
+   VIEW's yellow as the lit VIEW is (.touchops__commit.is-view.is-on), GO's place and size. */
+.terraindock__btn--viewing { --fill: var(--warn, #ffb020); --border-c: var(--warn, #ffb020); color: #05070d; font-weight: 700; }
+.terraindock__btn--viewing .terrain-key { color: currentColor; border-color: currentColor; opacity: 0.7; }
+/* The tools are first person's: they, the hint over them and the thing in hand step aside, their places kept. */
+.terrainview.is-behind :is(.terrain-tools, .terrain-hint, .terrain-smash-preview) { visibility: hidden; pointer-events: none; }
+.terrainview.is-behind .terrain-tools * { visibility: hidden !important; pointer-events: none !important; }
+body:has(.terrainview.is-behind) :is(.terrain-held, .terrain-compiler, .terrain-held-vignette, .terrain-held-halo) { visibility: hidden !important; }
 /* Two columns between the star and STOP, held empty on MAIN and in VIEW alike for HOP HERE (TerrainDock.tsx DockBack;
    owner, 2026-12-03: "that 2-wide slot is reserved for HOP HERE"). */
 .terraindock__cell--back { grid-column: 4 / span 2; display: block; height: var(--dock-row); }
@@ -23448,6 +23456,31 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
 .ship-cockpit__frame { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ship-cockpit__frame path { fill: rgba(4, 9, 15, 0.62); }
 .ship-cockpit__frame .ship-cockpit__line { fill: none; stroke: rgba(var(--terrain-mode-rgb), 0.55); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* The speed from behind you in VIEW (terrain/ShipSpeed.tsx), centred over the hotbar, where the tools' column stands empty. */
+.ship-speed {
+  --chamfer: 6px;
+  --border-c: rgba(var(--terrain-mode-rgb), 0.5);
+  --fill: rgba(6, 14, 22, 0.72);
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--tools-bottom, 120px) + 4px);
+  translate: calc(-50% + var(--hud-skew, 0px)) 0;
+  min-width: 92px;
+  height: 34px;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 12px 0;
+  box-sizing: border-box;
+  color: #fff;
+  pointer-events: none;
+}
+.ship-speed__n { font-size: 17px; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ship-speed__u { font-size: 9px; letter-spacing: 0.14em; opacity: 0.8; }
+.ship-speed.is-burn { --border-c: #ffb03c; }
+.ship-speed.is-burn .ship-speed__n { color: #ffb03c; }
 
 /* In a ship with a mouse: the throttle chip beside the hotbar, in GRAVITY's place and plate (terrain/TerrainView.tsx
  * ShipKeysChip). Never a button: the keys are the control. */

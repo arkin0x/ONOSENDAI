@@ -71,6 +71,11 @@ export function rollCamera(camera: Camera, pivot: Vector3, axes: ViewAxes, body:
   body.premultiply(turn)
 }
 
+/** Your up as the camera stands now, render space, into `out`: the screen's own, but under gravity wells. */
+export function walkerUp(out: Vector3): Vector3 {
+  return turning ? out.copy(lastUp) : out.set(0, 1, 0)
+}
+
 function axisIndex(a: 'x' | 'y' | 'z'): 0 | 1 | 2 {
   return a === 'x' ? 0 : a === 'y' ? 1 : 2
 }

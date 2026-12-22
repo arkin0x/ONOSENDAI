@@ -31,6 +31,7 @@ import { useTerrain } from '../store/useTerrain'
 import { aurorasHeld, isAurora, isCompiler, isPod, isQuarry, isShip, missilesHeld } from '../lib/terrain/terrainDb'
 import { shipByItem } from '../lib/ships/shipDef'
 import { toggleShip, useShip } from '../store/useShip'
+import { following } from '../store/followView'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareBlockOfSlot, isFlareSlot } from '../lib/flare/flareItem'
 import { flaresHeld } from '../lib/flare/flareGrant'
@@ -86,10 +87,11 @@ export function tapSlot(i: number, view = false, repeat = false): void {
   if (m.open !== null) useSlotMenu.setState({ open: null })
   useTerrain.getState().selectSlot(i)
   // A ship's slot (store/useShip.ts; owner, 2026-12-21: "getting in and out of a ship will be a simple tapping the hotbar
-  // slot"): the tap that chooses it sits you in it, and a tap on it while you sit gets you out. Never from VIEW or with
+  // slot"): the tap that chooses it sits you in it, and a tap on it while you sit gets you out. From behind you in VIEW too
+  // (store/followView.ts), which is still at the controls, never from a free VIEW or with
   // the bag open (the tap picks a slot there), and never a held key's repeats.
   const t = useTerrain.getState()
-  if (!view && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
+  if ((!view || following()) && !repeat && !t.sheet && isShip(t.inventory.hotbar[i]) && t.inventory.slot === i) toggleShip()
 }
 
 /**
@@ -147,7 +149,8 @@ function Slot({ i, view }: { i: number; view: boolean }): JSX.Element {
   // Blocks place and tools work in first person only: in VIEW their slots are greyed with the slash, in place. While the
   // placing cards are up, in GO as in VIEW, anything but a shard is (tapSlot).
   const placing = usePlacingOverBar()
-  const offInView = view && !!id
+  // A ship's slot is worked from behind you in VIEW, where every other tool rests (store/followView.ts).
+  const offInView = view && !!id && !(isShip(id) && following())
   const crossed = placing ? slotOffWhilePlacing(inv, i) : offInView
   // Only a slot holding something has the menu: an empty one has nothing to empty or move. A tool's has it too.
   const menuable = !!id || !!e

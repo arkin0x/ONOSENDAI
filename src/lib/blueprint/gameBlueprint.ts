@@ -46,7 +46,7 @@ import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
 import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
-import { BLUEPRINT_SHIPS, type ShipKind } from '../ships/shipDef'
+import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
 
 export { COMPILER_CARD_ID, GAME_MAKER, GAME_NO_DEPLOY, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP, QUARRY_NO_DEPLOY, gameNoDeploy, isGameCard } from './gameCard'
 
@@ -241,16 +241,16 @@ async function drawShip(kind: ShipKind): Promise<Pictures> {
 }
 
 /**
- * A ship's blueprint (owner, 2026-12-21; lib/ships/shipDef.ts): one per kind, shown once you hold one of the kind's
- * unlock blocks (the Skiff's: a Singularity core, its crown block, as the Swarm Pod's is its Chronite).
+ * A ship's blueprint (owner, 2026-12-21; lib/ships/shipDef.ts): one per kind whose recipe the code holds, shown once
+ * you hold one of the kind's unlock blocks.
  */
-export const shipGift = (kind: ShipKind): GameGift => ({
+export const shipGift = (kind: BlueprintShip): GameGift => ({
   cardId: kind.cardId, title: kind.name, text: `${kind.name}: a ship you fly. Tap its slot to get in, and again to get out.`,
   recipe: kind.recipe, keyHex: kind.keyHex, lookup: kind.lookup, prize: { type: 'tool', tool: 'ship', ship: kind.id },
   types: kind.unlock, found: `You found the ${kind.name.replace(/^The /, '')} blueprint`, lookAt: 1_795_000_007,
   draw: () => drawShip(kind),
 })
-/** None on the live site while ship blueprints are hidden (lib/ships/shipDef.ts SHIP_BLUEPRINTS_LIVE). */
+/** One for each kind whose recipe the code holds (lib/ships/shipDef.ts BLUEPRINT_SHIPS): none today. */
 export const SHIP_GIFTS: readonly GameGift[] = BLUEPRINT_SHIPS.map(shipGift)
 
 /** The game's gifts, in the order they are checked. */

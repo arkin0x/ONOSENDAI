@@ -359,7 +359,12 @@ export interface CockpitOptions {
 }
 
 /** What the plate is kept clear of (Cockpit.layout). */
-export interface CockpitView { tanHalfFov: number; clearBottom: number }
+export interface CockpitView {
+  tanHalfFov: number
+  clearBottom: number
+  /** The screen's width in CSS pixels, for a display that must stand between controls of a fixed size (the throttle is 122 px wide whatever the phone). Left out where nobody knows it. */
+  width?: number
+}
 
 export interface CockpitStats { draws: number; triangles: number }
 

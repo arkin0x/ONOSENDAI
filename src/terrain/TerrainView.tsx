@@ -86,6 +86,7 @@ import { ShipFace } from './ShipFace'
 import { ShipCockpit } from './ShipCockpit'
 import { useShip } from '../store/useShip'
 import { ShipSpeed } from './ShipSpeed'
+import { ShipRefuel } from '../hud/ShipRefuel'
 import { aurorasFree, useAuroras } from '../store/useAuroras'
 import { flareSlotOf } from '../lib/flare/flareItem'
 import { flaresHeld, heldFlareBlocks } from '../lib/flare/flareGrant'
@@ -310,6 +311,7 @@ export function ShipKeysChip(): JSX.Element | null {
       THROTTLE<Key>W</Key><Key>S</Key>
       <span className="terrain-shipkeys__gap" />BURN<Key>SHIFT</Key>
       <span className="terrain-shipkeys__gap" />STOP<Key>X</Key>
+      <ShipRefuel chip />
     </span>
   )
 }

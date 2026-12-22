@@ -98,8 +98,10 @@ describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for eve
   it('the Sailfin is another definition on the same graph, a few nodes more, and not a pitched-up Skiff', async () => {
     const { SAILFIN_VOICE } = await import('../sailfinVoice')
     const skiff = make(FIRST_SHIP_VOICE), sail = make(SAILFIN_VOICE)
-    expect(sail.v.nodeCount()).toBeLessThanOrEqual(skiff.v.nodeCount() + 10)
-    expect(sail.v.nodeCount()).toBeLessThanOrEqual(60)
+    // A few more: its own flavour, and the four of the falter a ship that runs out has (two beats, their mix, their depth).
+    expect(sail.v.nodeCount()).toBeGreaterThan(skiff.v.nodeCount())
+    expect(sail.v.nodeCount()).toBeLessThanOrEqual(skiff.v.nodeCount() + 14)
+    expect(sail.v.nodeCount()).toBeLessThanOrEqual(66)
     // Its notes are not the Skiff's times one number: the core's interval, the ring and the rails all differ in kind.
     expect(SAILFIN_VOICE.coreInterval).not.toBe(FIRST_SHIP_VOICE.coreInterval)
     expect(SAILFIN_VOICE.railHz / SAILFIN_VOICE.coreHz).not.toBeCloseTo(FIRST_SHIP_VOICE.railHz / FIRST_SHIP_VOICE.coreHz, 1)
@@ -120,7 +122,8 @@ describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for eve
     expect(sail.ac.made.length).toBe(lit)
     sail.v.input(rest)
     expect(sail.ac.made.length).toBeGreaterThan(lit)
-    for (const n of sail.ac.made) n.onended?.()
+    // Only what the burn made: the voice's own nodes run on.
+    for (const n of sail.ac.made.slice(before)) n.onended?.()
     expect(sail.v.nodeCount()).toBe(graph)
     sail.v.stop()
     expect(sail.v.nodeCount()).toBe(0)

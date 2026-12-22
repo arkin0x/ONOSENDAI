@@ -25,10 +25,13 @@ const CUBE: ReadonlyArray<readonly [number, number, number]> = [
  * on its box, one unit a block, the nose (+Z in the world) toward render -Z.
  */
 export function shipToyGeometry(kind: ShipKind): ToyGeometry {
-  const [sx, sy, sz] = kind.recipe.size
   const positions: number[] = []
   const colors: number[] = []
-  kind.recipe.cells.forEach((id, i) => {
+  // A kind whose recipe is not held here has no cubes: its toy is its own model (lib/ships/looks.ts).
+  const recipe = kind.recipe
+  if (!recipe) return { positions: new Float32Array(0), colors: new Float32Array(0), index: [] }
+  const [sx, sy, sz] = recipe.size
+  recipe.cells.forEach((id, i) => {
     if (!id) return
     const x = i % sx, z = Math.floor(i / sx) % sz, y = Math.floor(i / (sx * sz))
     const c = srgb(blockKind(id)?.color ?? '#888888')

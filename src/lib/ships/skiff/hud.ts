@@ -73,12 +73,7 @@ export function panelBox(p: HudPanel, aspect: number): { left: number; right: nu
   return { left: (p.x - halfW + 1) / 2, right: (p.x + halfW + 1) / 2, top: (1 - (p.y + halfH)) / 2, bottom: (1 - (p.y - halfH)) / 2 }
 }
 
-/** The heading, degrees 0 to 360, of a nose pointing along (x, z) in the scene: 0 toward the Black Sun (the scene's -Z), turning right as it grows. */
-export function headingOf(x: number, z: number): number {
-  if (!Number.isFinite(x) || !Number.isFinite(z) || (x === 0 && z === 0)) return 0
-  const deg = (Math.atan2(x, -z) * 180) / Math.PI
-  return ((deg % 360) + 360) % 360
-}
+export { headingOf } from '../look/senses'
 
 /** The speed as the display writes it: a tenth below ten, whole above. */
 export function speedText(speed: number): string {

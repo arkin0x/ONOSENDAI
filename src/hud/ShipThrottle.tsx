@@ -28,7 +28,7 @@ const TOP_Y = 58
 const SIDE_PX = 20
 
 /** The lever's height for a kind with `n` steps (stationary included). */
-const heightFor = (n: number): number => TOP_Y + (n - 1) * DETENT_PX + 40
+export const heightFor = (n: number): number => TOP_Y + (n - 1) * DETENT_PX + 40
 const stepY = (step: number, n: number): number => TOP_Y + (n - 1 - step) * DETENT_PX
 
 export function ShipThrottle({ finger, terrain }: { finger: boolean; terrain: boolean }): JSX.Element | null {

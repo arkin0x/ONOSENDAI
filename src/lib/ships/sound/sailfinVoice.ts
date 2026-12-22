@@ -8,6 +8,7 @@
  *   - where the Skiff's rails ring thin and metal, the Sailfin whistles: a breath with a pitch and the fifth over
  *     it, rising with speed, over more air, which spills when the speed comes down;
  *   - the side thrusters flap like cloth;
+ *   - low on what its Glowcore runs on, the engine dips and sags; empty, it sputters and the whistle goes thin;
  *   - the afterburner catches with a crack, canvas snapping full, burns bright, and lets go in a long soft fall.
  */
 
@@ -40,5 +41,6 @@ export const SAILFIN_VOICE: ShipVoiceDef = {
     burnFlutterHz: 31,
     burnLevel: 0.14,
     ignite: 'snap',
+    starve: { hz: 7.3 },
   },
 }

@@ -45,6 +45,8 @@ import { useGravityWells } from '../../store/useGravityWells'
 import { useShip } from '../../store/useShip'
 
 let r: R3fRoot
+/** What had its shaders compiled, and whether into a target, as the world and a reflection are drawn. */
+const compiled: Array<[string, boolean]> = []
 const before = useCyberspace.getState()
 const all = (name: string): Object3D[] => { const out: Object3D[] = []; r.state().scene.traverse((o) => { if (o.name === name) out.push(o) }); return out }
 
@@ -53,6 +55,9 @@ beforeEach(async () => {
   useGravityWells.setState({ owners: [{ wells: [{}] }] as never })
   useShip.setState({ seated: { id: 'any' } } as never)
   r = await r3fRoot()
+  compiled.length = 0
+  let target: unknown = null
+  Object.assign(r.state().gl, { getRenderTarget: () => target, setRenderTarget: (t: unknown) => { target = t }, compile: (o: Object3D) => { compiled.push([o.name, target !== null]) } })
 })
 afterEach(async () => {
   await r.unmount()
@@ -88,6 +93,8 @@ describe('the ship you sit in, beside a gravity well', () => {
     made.lite.length = 0
     await act(async () => useShip.setState({ seated: { id: 'another' } } as never))
     expect(made.lite).toEqual([true])
+    expect(compiled).toEqual([['hull', true]])
+    expect(r.state().gl.getRenderTarget()).toBe(null)
     expect(all('ship-outside')).toHaveLength(0)
     for (let i = 0; i < 3; i++) {
       await act(async () => useGravityWells.setState({ owners: [{ wells: [{}] }] as never }))

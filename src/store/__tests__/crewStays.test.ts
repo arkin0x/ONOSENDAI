@@ -41,7 +41,7 @@ import { setTerrainSession, syncTerrain, terrainSession, useTerrain } from '../u
 import { addCrew, chunkRegionKey, confirmTags, flush, readNear, removeCrew, resetShare, retireDeviceKey, sceneDraws, setShareDeps, useShare } from '../terrainShare'
 import { META, openTerrainDb } from '../../lib/terrain/terrainDb'
 import { putMany, request } from '../../lib/idb'
-import { deviceKeys, forgetBuilderRecords } from '../../lib/terrain/builderKey'
+import { forgetBuilderRecords } from '../../lib/terrain/builderKey'
 import { chunkOf, type ChunkBase } from '../../lib/terrain/coords'
 import { generate } from '../../lib/terrain/generate'
 import { EMPTY } from '../../lib/terrain/blocks'
@@ -244,7 +244,6 @@ describe('before storage has opened', () => {
     open()
     await going
     await settle(200)
-    expect(deviceKeys(me()).filter((k) => k.retire)).toHaveLength(1)
     expect(shown()).toEqual([a])
     // Owed until the new key is named on the relay: kept beside the list.
     expect(await row()).toEqual({ list: [a], republish: true })

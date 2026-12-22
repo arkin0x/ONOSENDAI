@@ -31,10 +31,13 @@ function SmashAskModal({ ask }: { ask: SmashAsk }): JSX.Element {
       body={(
         <>
           <p className="smash-ask__words">{ask.words}</p>
-          <span className="smash-ask__dont">
-            <Checkbox id="smash-ask-dont" checked={dontAsk} onCheckedChange={(v) => setDontAsk(v === true)} />
-            <label htmlFor="smash-ask-dont">{DONT_ASK_LABEL}</label>
-          </span>
+          {/* One that is always asked has no box to turn it off (lib/blueprint/smashConfirm.ts SmashAsk.always). */}
+          {!ask.always && (
+            <span className="smash-ask__dont">
+              <Checkbox id="smash-ask-dont" checked={dontAsk} onCheckedChange={(v) => setDontAsk(v === true)} />
+              <label htmlFor="smash-ask-dont">{DONT_ASK_LABEL}</label>
+            </span>
+          )}
         </>
       )}
       confirmLabel="SMASH"

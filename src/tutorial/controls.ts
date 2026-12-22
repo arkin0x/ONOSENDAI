@@ -58,6 +58,8 @@ export const hopFromMainNote = (touch: boolean): string => `${touch ? `Tap ${CON
 export const HOP_FROM_BEHIND = `Drag to look round, then hold ${CONTROLS.hop.word}.`
 /** Said on the workshop step while MAIN holds the mouse: its button needs the pointer (hooks/useMouseLock.ts, Esc frees it). */
 export const FREE_MOUSE = 'Press Esc to free your mouse, then OPEN WORKSHOP.'
+/** The same on the items step, which only NEXT ends: a player who opened the chest in first person still has the mouse held. */
+export const FREE_MOUSE_NEXT = 'Press Esc to free your mouse, then NEXT.'
 /** Said on a step that goes back to first person once RECALL has brought the camera behind the player. */
 export const viewNextNote = (touch: boolean): string => (touch ? `Now tap ${CONTROLS.view.word}.` : `Now press ${CONTROLS.view.key} for ${CONTROLS.view.word}.`)
 /** Said where the player's own eyes are needed (the tools rest behind you) and VIEW stands behind them. */

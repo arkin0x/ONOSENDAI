@@ -222,6 +222,8 @@ async function walk(name) {
   }
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
   const held = () => page.evaluate(() => !!document.pointerLockElement)
+  /** Esc, as the browser frees the mouse (a scripted Esc does not reach the browser's own). */
+  const freeMouse = async () => { await page.keyboard.press('Escape'); await sleep(800); if (await held()) await page.evaluate(() => document.exitPointerLock()); await sleep(500) }
   /** Press a card's button; with the mouse held, as the drawn triangle over a card presses it (hooks/virtualCursor.ts): a made-up click. */
   const press = async (b) => { if (await held()) await b.evaluate((e) => e.click()); else await b.click() }
   /** Close the chest's window: its ✕, or a tap beside it where TAKE ALL left it scrolled down and the ✕ is off the top (a sideways phone). */
@@ -250,7 +252,7 @@ async function walk(name) {
    * A chest close up at 1440x900 takes the runner's software graphics ten seconds a frame and more, card or no card
    * (PACE=1 measures it), so on a desktop the window is made small while one is open that near.
    */
-  const near = async (is) => { if (finger || process.env.PACE) return; size.viewport = is ? { width: 800, height: 520 } : { ...FULL }; await page.setViewportSize(size.viewport); await sleep(1500) }
+  const near = async (is) => { if (finger || process.env.PACE) return; size.viewport = is ? { width: 1120, height: 500 } : { ...FULL }; await page.setViewportSize(size.viewport); await sleep(1500) }
   const FULL = { ...size.viewport }
   /** PACE=1: how the page keeps up, as frames drawn in five seconds and the longest wait between two. Says when it cannot answer at all. */
   const pace = async (what) => {
@@ -338,6 +340,7 @@ async function walk(name) {
     await part('inventory', async () => {
       await arrive('inventory')
       if (process.env.PACE) throw new Error('PACE=1 stops here')
+      if (await held()) { check(/Esc/.test((await tut(page)).note ?? ''), 'the mouse is held, and the card says Esc'); await freeMouse() }
       await tap('.tutorial__next')
     })
     // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).

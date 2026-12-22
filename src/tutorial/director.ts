@@ -56,7 +56,7 @@ import type { Position } from '../lib/space'
 import { holdGuideBags, setGuideBags } from './guideBags'
 import { readProgress, type TutorialAnchor } from './gate'
 import { OWNER_PUBKEY } from './script'
-import { CONTROLS, FINER_KEY, FREE_MOUSE, KEEP_HOLDING, PAD_ARROWS } from './controls'
+import { CONTROLS, FINER_KEY, FREE_MOUSE, FREE_MOUSE_NEXT, KEEP_HOLDING, PAD_ARROWS } from './controls'
 // A cycle with mainView.ts, which reads the stage from here: each reads the other only once the app runs, never as it loads.
 import { hopFromMain, inMain, keepChestInSight, lineUpInView, ownEyes, saysOwnEyes, watchShortHolds } from './mainView'
 import { BOX_HEIGHT, arrivalCell, chestCell, digChunk, inDigChunk, inRegion, regionBase, toWorld, type TutorialLayout } from './layout'
@@ -719,7 +719,7 @@ registerTutorialEffect('to-course', () => {
  * ITEMS is right under IDENTITY by default, and the coach scrolls it into view
  * and keeps out of its way (hud/TutorialCoach.tsx, tutorial/coachPlace.ts).
  */
-registerTutorialEffect('teach-inventory', () => { setMenuOpen(true) })
+registerTutorialEffect('teach-inventory', () => { setMenuOpen(true); return sayFreeMouse(FREE_MOUSE_NEXT) })
 
 /**
  * The AI step (owner, 2026-11-23): the menu opens with AGENTS first in it
@@ -847,6 +847,14 @@ function tutorialWorkshop(opening: boolean): void {
  */
 let setUp = false
 
+/** MAIN holds the mouse to look with, and this step's button is pressed with the pointer: `words` say the way to it while it is held. */
+function sayFreeMouse(words: string): () => void {
+  const { index } = useTutorial.getState()
+  const say = (): void => useTutorial.getState().noteStep(index, useMouseLock.getState().locked ? words : null)
+  say()
+  return useMouseLock.subscribe((s, prev) => { if (s.locked !== prev.locked) say() })
+}
+
 /** OPEN WORKSHOP in the coach: the same workshop the menu's button opens, set up for the tutorial the first time (item 10). */
 registerTutorialEffect('open-workshop', () => {
   if (setUp) { useWorkshop.getState().openWorkshop(); return }
@@ -862,11 +870,7 @@ registerTutorialEffect('open-workshop', () => {
 registerTutorialEffect('workshop-step', () => {
   setUp = false
   copyTutorialShards()
-  // MAIN holds the mouse to look with, and OPEN WORKSHOP is pressed with the pointer: the way to it is said while it is held.
-  const { index } = useTutorial.getState()
-  const say = (): void => useTutorial.getState().noteStep(index, useMouseLock.getState().locked ? FREE_MOUSE : null)
-  say()
-  const offMouse = useMouseLock.subscribe((s, prev) => { if (s.locked !== prev.locked) say() })
+  const offMouse = sayFreeMouse(FREE_MOUSE)
   const offWorkshop = useWorkshop.subscribe((s, prev) => {
     if (!s.open || prev.open || setUp) return
     setUp = true

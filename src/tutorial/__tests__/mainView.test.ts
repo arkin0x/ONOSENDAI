@@ -59,7 +59,7 @@ import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } fro
 import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
-import { CONTROLS, backToChestNote, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, FREE_MOUSE, ownEyesNote, viewNextNote } from '../controls'
+import { CONTROLS, backToChestNote, HOP_FROM_BEHIND, hopFromMainNote, KEEP_HOLDING, FREE_MOUSE, FREE_MOUSE_NEXT, ownEyesNote, viewNextNote } from '../controls'
 import { liftHopHold, pressHopHold, useHopHold } from '../../store/hopHold'
 import { saveGravity } from '../../store/walkGravity'
 import { EARTH_SCALE_EXP } from '../../lib/hyperspace/interest'
@@ -886,12 +886,12 @@ describe('facing the box', () => {
   })
 })
 
-describe('the workshop card while MAIN holds the mouse', () => {
-  it('says how to free it, for as long as it is held', async () => {
+describe('a card worked with the pointer while MAIN holds the mouse', () => {
+  it.each([['workshop', FREE_MOUSE], ['inventory', FREE_MOUSE_NEXT]])('%s says how to free it, for as long as it is held', async (at, words) => {
     useMouseLock.setState({ locked: true })
-    tut().start({ at: 'workshop' })
+    tut().start({ at })
     await settle()
-    expect(tut().stepNote).toBe(FREE_MOUSE)
+    expect(tut().stepNote).toBe(words)
     useMouseLock.setState({ locked: false })
     expect(tut().stepNote).toBe(null)
   })

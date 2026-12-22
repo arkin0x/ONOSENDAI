@@ -271,6 +271,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
           await settle(u)
         }
       }
+      if (tabs.some((u) => u.rows.askingRelays(me.pk))) count.asked++
       await look()
     }
     room?.()
@@ -326,5 +327,6 @@ it('every move goes only from state to state as it may, none is lost, and only a
   }
   const said = `seed ${seedOf}, ${RUNS} runs: ${count.signed} moves, ${count.handed} handed over, ${count.aside} set aside, ${count.asked} times asked, ${count.dead} dead; ${[...count.steps].map(([s, n]) => `${s} ${n}`).join(', ')}`
   failures.unshift(said)
-  expect(failures, said).toEqual([])
+  // Whole, so that a failure says what was done.
+  if (failures.length > 0) throw new Error([said, ...failures].join('\n'))
 }, 60_000 + RUNS * 10_000)

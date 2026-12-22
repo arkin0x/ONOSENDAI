@@ -70,6 +70,7 @@ describe('every pair of states', () => {
       const lines = { a: 'line S c1 a1 | b1', b: 'line S c1 b1 | a1', none: 'line S c1 | a1 b1' }
       if (x === 'confirmed' && y === 'confirmed') expect(got).toBe('fork S c1 a1 b1 | ')
       else expect(got).not.toMatch(/^fork/)
+      if (x === 'confirmed' && y === 'confirmed') continue
       if (x === 'aside' || y === 'aside') expect(got).toBe(x === y ? lines.none : x === 'aside' ? lines.b : lines.a)
       else if ((x === 'confirmed' && went(y)) || (y === 'confirmed' && went(x)) || (x === 'handed' && went(y)) || (y === 'handed' && went(x))) expect(got).toMatch(/^ask after S c1: /)
       else if (x === 'confirmed' || x === 'handed') expect(got).toBe(lines.a)

@@ -933,11 +933,11 @@ describe('a line that was set aside is never sent', () => {
     expect(sent).not.toContain(y[0])
   })
 
-  it('but one the relays bring as part of the chain is not aside any more', async () => {
+  it('but one a relay turns out to have is not aside any more', async () => {
     const { c, y } = await setAsideUnderIt()
-    const { isAside, noLongerAside } = await import('../../lib/spareKey')
+    const { isAside, confirmMoves } = await import('../../lib/spareKey')
     expect(isAside(me.pk, y[0])).toBe(true)
-    noLongerAside(me.pk, [{ id: y[0] } as NostrEvent])
+    confirmMoves(me.pk, [{ id: y[0] } as NostrEvent])
     expect(isAside(me.pk, y[0])).toBe(false)
     expect(c.S().forkNotice).toBeNull()
   })

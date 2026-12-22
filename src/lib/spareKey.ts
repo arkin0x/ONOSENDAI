@@ -2,11 +2,12 @@
  * spareKey.ts - the moves no store has yet, in localStorage, until one does: a full disk, a private window that
  * refuses IndexedDB, a page closed with a write on its way (lib/chainStore.ts says when).
  *
- * Every write is a record of its own, under a key no other write uses:
+ * Every move is a record of its own, under a key nothing else uses:
  *
- *   onosendai:chain-unsaved:<pubkey>:<tab>.<n>   the moves of one write, as JSON
+ *   onosendai:chain-unsaved:<pubkey>:<tab>.<n>   a list of one move, as JSON
  *
- * and a record is never changed, only removed, and only once every move in it is safe somewhere else, told by its id.
+ * (a whole chain on its first save is one record: ONE_EACH), and a record is never changed, only removed, and only
+ * once every move in it is safe somewhere else, told by its id.
  * So no tab can take out a move another tab put there, however their writes and saves fall together: localStorage has
  * no way to read and write in one step across tabs, and here nothing needs one.
  *
@@ -21,6 +22,9 @@ import { actionLink, type NostrEvent } from './events'
 
 const oldKey = (pubkey: string): string => `onosendai:chain-unsaved:${pubkey}`
 const prefix = (pubkey: string): string => `${oldKey(pubkey)}:`
+
+/** Up to this many moves in one write are a record each. More is a whole chain on its first save, and stays one record: a key apiece would be thousands. */
+export const ONE_EACH = 50
 
 /** The records this tab wrote and has not removed, with the ids in each. */
 const written = new Map<string, Map<string, string[]>>()
@@ -101,7 +105,7 @@ export function lineFrom(head: string, moves: readonly NostrEvent[]): { line: No
 }
 
 /**
- * Keep these moves: what none of this tab's records holds yet goes in one of its own. `inHand` says what this tab's
+ * Keep these moves: each that none of this tab's records holds yet goes in one. `inHand` says what this tab's
  * chain still holds: when there is no room, its own records of moves that are not (a respawn, a move that lost) make
  * some. False when localStorage has no room even so; what was kept before stays.
  */
@@ -116,18 +120,37 @@ export function keepSpare(pubkey: string, moves: readonly NostrEvent[], inHand: 
     }
     const add = moves.filter((e) => !kept.has(e.id))
     if (add.length === 0) return true
-    const key = `${prefix(pubkey)}${TAB_ID}.${++writes}`
-    const text = JSON.stringify(add)
-    try { localStorage.setItem(key, text) } catch {
-      let room = false
-      for (const [old, ids] of mine) if (!ids.some(inHand)) { localStorage.removeItem(old); mine.delete(old); room = true }
-      if (!room) return false
-      localStorage.setItem(key, text)
+    const lists = add.length > ONE_EACH ? [add] : add.map((e) => [e])
+    if (!put(pubkey, lists, mine)) {
+      const out: Array<[key: string, ids: string[], text: string]> = []
+      for (const [old, ids] of mine) if (!ids.some(inHand)) { out.push([old, ids, localStorage.getItem(old) ?? '[]']); localStorage.removeItem(old); mine.delete(old) }
+      if (out.length === 0) return false
+      if (!put(pubkey, lists, mine)) {
+        // Not enough: they go back where they were.
+        for (const [old, ids, text] of out) { localStorage.setItem(old, text); mine.set(old, ids) }
+        return false
+      }
     }
-    mine.set(key, add.map((e) => e.id))
     written.set(pubkey, mine)
     return true
   } catch { return false /* full, or no storage: the chain stays in this tab, and the toast has said so */ }
+}
+
+/** Write these records, all or none, and note them in `mine`. */
+function put(pubkey: string, lists: NostrEvent[][], mine: Map<string, string[]>): boolean {
+  const done: string[] = []
+  try {
+    for (const list of lists) {
+      const key = `${prefix(pubkey)}${TAB_ID}.${++writes}`
+      localStorage.setItem(key, JSON.stringify(list))
+      done.push(key)
+      mine.set(key, list.map((e) => e.id))
+    }
+    return true
+  } catch {
+    for (const key of done) { localStorage.removeItem(key); mine.delete(key) }
+    return false
+  }
 }
 
 /** A save landed: this tab's own records go whose every move is `safe`. No other tab's is looked at. */

@@ -26,8 +26,11 @@ const lean = new Quaternion()
 /** The way the ship points, kept from the last frame you were at the controls: where a parked one still points. */
 const nose = new Quaternion()
 
-/** `eye`: the pilot's eye over your feet, in cells. */
-export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Element | null {
+/**
+ * `eye`: the pilot's eye over your feet, in cells. `fromSeat`: the camera is your eye in it, so only a gravity well's
+ * reflection shows it (scene/Avatar.tsx): it points where that camera does, and does not lean.
+ */
+export function ShipOutside({ id, eye, fromSeat = false }: { id: string; eye: number; fromSeat?: boolean }): JSX.Element | null {
   const look = shipOutside(id)
   const made = useMemo(() => look?.build() ?? null, [look])
   useEffect(() => () => made?.dispose(), [made])
@@ -46,10 +49,11 @@ export function ShipOutside({ id, eye }: { id: string; eye: number }): JSX.Eleme
   const group = useRef<Group>(null)
   const bank = useRef(0)
   const power = useRef(0)
-  useFrame((_, dt) => {
+  useFrame((state, dt) => {
     const g = group.current
     if (!g || !look) return
     if (followCam.applied) nose.copy(followCam.pilot)
+    else if (fromSeat) nose.copy(state.camera.quaternion)
     const want = still || !followCam.applied ? 0 : Math.max(-BANK_MAX, Math.min(BANK_MAX, -shipFlight.yawRate * BANK - shipFlight.strafe * BANK_SLIDE))
     bank.current += (want - bank.current) * (1 - Math.exp(-dt / BANK_TAU))
     g.quaternion.copy(nose).multiply(lean.setFromAxisAngle(Z, bank.current))

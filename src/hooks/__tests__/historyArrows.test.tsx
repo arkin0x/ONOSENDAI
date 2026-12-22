@@ -47,6 +47,7 @@ vi.mock('../../lib/chains', async (importOriginal) => ({
 
 import { mount, type Mounted } from '../../test/elementRoot'
 import { useKeyboard } from '../useKeyboard'
+import { following } from '../../store/followView'
 import { useCyberspace } from '../../store/useCyberspace'
 import { useWalk, walkDown } from '../../store/useWalk'
 import { useTutorial } from '../../store/useTutorial'
@@ -118,14 +119,14 @@ afterEach(async () => {
 })
 
 describe('past the tour the arrows never turn the world looking back along the chain', () => {
-  it('from VIEW: V, [, the arrows, End, V back to MAIN; the view and GRAVITY\'s down are as they were', () => {
+  it('from VIEW behind you: V, [, the arrows, End, V back to MAIN; the view and GRAVITY\'s down are as they were', () => {
     const view = S().view.clone()
     const down = { ...walkDown() }
     tap('KeyV')
-    expect(currentPadMode()).toBe('view')
+    expect(following()).toBe(true)
     tap('BracketLeft')
     expect(S().exploreIndex).not.toBeNull()
-    expect(useTerrain.getState().active).toBe(false)
+    expect(following()).toBe(false)
     for (const code of ARROWS) {
       tap(code)
       expect(S().view.equals(view), code).toBe(true)
@@ -133,7 +134,10 @@ describe('past the tour the arrows never turn the world looking back along the c
     }
     tap('End')
     expect(S().exploreIndex).toBeNull()
+    // Back at the latest, the camera is behind you again.
+    expect(following()).toBe(true)
     tap('KeyV')
+    expect(following()).toBe(false)
     expect(currentPadMode()).toBe('terrain')
     expect(S().walking).toBe(true)
     expect(S().view.equals(view)).toBe(true)

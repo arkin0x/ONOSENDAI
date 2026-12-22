@@ -13,6 +13,9 @@ export const FOLLOW_RISE = 0.35
 /** How far down the camera looks on top of where you look, in degrees: the "a little above". */
 export const FOLLOW_TILT_DEG = 9
 
+/** With a roof close overhead (a tunnel) the camera gives up its height, over this long, in seconds, rather than come in under it. */
+export const FOLLOW_DUCK_S = 0.25
+
 /** How long the camera takes to swing in behind a turn, in seconds: the lag that lets a turn read. 0 is none. */
 export const FOLLOW_TURN_LAG_S = 0.13
 /** The farthest behind a turn the camera ever is, in degrees. */
@@ -34,7 +37,7 @@ export const FOLLOW_ROOM = 0.3
  * How near the camera comes on foot, in cells past the edge of your avatar. No nearer in a tunnel: what is then between
  * it and you is cut away (scene/followCam.ts `near`), since on foot VIEW stays third person (owner, 2026-12-21).
  */
-export const FOLLOW_NEAREST = 0.9
+export const FOLLOW_NEAREST = 1.4
 
 /** The wheel or a pinch changes the distance between these two, as shares of FOLLOW_DISTANCE; farther out, VIEW lets go of you. */
 export const FOLLOW_ZOOM_MIN = 0.5

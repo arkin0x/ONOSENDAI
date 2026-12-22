@@ -20,7 +20,7 @@
 import { Quaternion, Vector3, type Camera } from 'three'
 import { CAMERA_NEAR } from './camera'
 import {
-  FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
+  FOLLOW_DISTANCE, FOLLOW_DISTANCE_PER_CELL, FOLLOW_DUCK_S, FOLLOW_MOVE_LAG_MAX, FOLLOW_MOVE_LAG_S, FOLLOW_NEAREST, FOLLOW_OPEN_MS, FOLLOW_OUT_S,
   FOLLOW_RISE, FOLLOW_ROOM, FOLLOW_TILT_DEG, FOLLOW_TURN_LAG_MAX_DEG, FOLLOW_TURN_LAG_S,
 } from '../lib/followSettings'
 
@@ -75,6 +75,8 @@ export class FollowCam {
   private arm = 0
   private started = false
   private squeezed = false
+  /** How much of its height the camera has given up, 0 to 1. */
+  private duck = 0
   private lagYaw = 0
   private lagPitch = 0
   private readonly lag = new Vector3()
@@ -114,9 +116,25 @@ export class FollowCam {
     this.open = 0
     this.started = false
     this.squeezed = false
+    this.duck = 0
     this.from = false
     this.distance = 0
     this.near = CAMERA_NEAR
+  }
+
+  /** The camera's turn (`q`), the point it looks at (`pivot`) and its arm's way (`back`), ducked by `duck`; returns how long the arm may be. */
+  private place(f: FollowFrame, lookPitch: number, duck: number, want: number): number {
+    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * (1 - duck) * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
+    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt))
+    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw)).normalize()
+    this.back.set(0, 0, 1).applyQuaternion(this.q)
+    this.right.set(1, 0, 0).applyQuaternion(this.q)
+    this.v.set(0, 1, 0).applyQuaternion(this.q)
+    // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
+    const up = FOLLOW_RISE * (1 - duck)
+    const rise = up > 0 ? f.free(this.eye, f.up, up + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM : 0
+    this.pivot.copy(this.eye).addScaledVector(f.up, clamp(rise, 0, up)).sub(this.lag)
+    return f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM
   }
 
   /** Last thing in the rig's frame. The camera is your eye's; it leaves behind you. */
@@ -146,21 +164,19 @@ export class FollowCam {
     this.wasRight.copy(this.right)
     this.wasPitch = pitch
 
-    // Where it looks: where you look, less the lag, and a little further down (never past straight down).
-    const lookPitch = pitch - this.lagPitch
-    const tilt = Math.min(FOLLOW_TILT_DEG * RAD * Math.cos(clamp(lookPitch, -Math.PI / 2, Math.PI / 2)), Math.max(0, lookPitch + Math.PI / 2 - 0.05))
-    this.q.copy(this.keptQuat).multiply(this.turn.setFromAxisAngle(X, -this.lagPitch - tilt))
-    this.q.premultiply(this.turn.setFromAxisAngle(f.up, -this.lagYaw)).normalize()
-    this.back.set(0, 0, 1).applyQuaternion(this.q)
-    this.right.set(1, 0, 0).applyQuaternion(this.q)
-    this.v.set(0, 1, 0).applyQuaternion(this.q)
-
-    // The point it looks at, a little over your eye and never through a ceiling, then the arm back from it.
-    const rise = f.free(this.eye, f.up, FOLLOW_RISE + FOLLOW_ROOM, this.right, this.back) - FOLLOW_ROOM
-    this.pivot.copy(this.eye).addScaledVector(f.up, clamp(rise, 0, FOLLOW_RISE)).sub(this.lag)
+    // Where it looks: where you look, less the lag, and a little further down (never past straight down) from a point a
+    // little over your eye, both less while a roof is close (`duck`).
     const nearest = f.body + FOLLOW_NEAREST
     const want = Math.max(nearest, (FOLLOW_DISTANCE + FOLLOW_DISTANCE_PER_CELL * Math.max(0, f.body - 0.5)) * f.zoom)
-    let goal = Math.min(want, f.free(this.pivot, this.back, want + FOLLOW_ROOM, this.right, this.v) - FOLLOW_ROOM)
+    const lookPitch = pitch - this.lagPitch
+    let room = this.place(f, lookPitch, 0, want)
+    if (room < want) {
+      // Straight behind you may be open where behind and above is not: a tunnel you look along.
+      const flat = this.place(f, lookPitch, 1, want)
+      this.duck += ((flat > room + 0.5 ? 1 : 0) - this.duck) * (first ? 1 : 1 - Math.exp(-f.dt / FOLLOW_DUCK_S))
+    } else this.duck *= first ? 0 : Math.exp(-f.dt / FOLLOW_DUCK_S)
+    room = this.place(f, lookPitch, this.duck, want)
+    let goal = Math.min(want, room)
     const tight = goal < nearest
     if (f.slidesIn) this.squeezed = this.squeezed ? goal < nearest * 1.35 : tight
     else { this.squeezed = false; if (tight) goal = nearest }
@@ -170,7 +186,7 @@ export class FollowCam {
 
     const to = f.on && !this.squeezed ? 1 : 0
     const step = (f.dt * 1000) / FOLLOW_OPEN_MS
-    this.open = to > this.open ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
+    this.open = to === 1 ? Math.min(1, this.open + step) : Math.max(0, this.open - step)
     const s = smooth01(this.open)
     if (this.open >= 1) this.from = false
     this.distance = this.arm * s

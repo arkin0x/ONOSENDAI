@@ -48,7 +48,7 @@ vi.mock('../padMode', async (orig) => {
     enterTerrainMode: () => { pad.press(); return pad.mode === 'terrain' },
   }
 })
-vi.mock('../viewToggle', async (orig) => ({ ...(await orig<typeof import('../viewToggle')>()), pressView: () => pad.press() }))
+vi.mock('../viewToggle', async (orig) => ({ ...(await orig<typeof import('../viewToggle')>()), pressView: () => pad.press(), openFreeView: () => { pad.press(); return pad.mode } }))
 vi.mock('../../hooks/useMouseLock', async (orig) => ({
   ...(await orig<typeof import('../../hooks/useMouseLock')>()),
   mouseLocked: () => false,

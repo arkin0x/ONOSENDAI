@@ -58,7 +58,7 @@ import { walkInputOpen } from './walkInput'
 import { fluidNudge, fluidOn, noteNudge, useFluidWalk } from './fluidSwitch'
 import { FLUID_NUDGE_MS } from '../lib/fluidWalk'
 import type { HeldDir } from '../lib/walkKeys'
-import { stickPeriod, stickRuns, stickWalkShare, type Dir8 } from '../lib/walkStick'
+import { STICK_DEAD, stickPeriod, stickRuns, stickWalkShare, type Dir8 } from '../lib/walkStick'
 import { walkNow } from '../lib/stallDt'
 
 export type { HeldDir }

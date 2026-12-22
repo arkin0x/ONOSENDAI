@@ -89,7 +89,7 @@ for (const screen of SCREENS) {
       cam: r ? [r.position.x, r.position.y, r.position.z].map((v) => Math.round(v * 100) / 100) : null,
     }
   })
-  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${step}-${name}.png` }); const s = await say(); console.log(`[${name}] ${step} ${JSON.stringify(s)}`); return s }
+  const shot = async (step) => { await page.screenshot({ path: `${OUT}/${step}-${name}.png`, timeout: 90000 }); const s = await say(); console.log(`[${name}] ${step} ${JSON.stringify(s)}`); return s }
   const cdp = opts.hasTouch ? await ctx.newCDPSession(page) : null
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id = 1]) => ({ x, y, id, radiusX: 4, radiusY: 4, force: 1 })) })
   const drag = async (x, y, dx, dy, steps = 8) => {
@@ -109,6 +109,8 @@ for (const screen of SCREENS) {
     await page.waitForTimeout(1800)
   }
   const face = (x, y, z) => page.evaluate(async ([x, y, z]) => (await import('/src/lib/walkLook.ts')).faceWalkToward({ x, y, z }), [x, y, z])
+  // The mouse free, as Esc leaves it (a click in the scene captures it again).
+  const freeTheMouse = async () => { if (!cdp) { await page.evaluate(() => document.exitPointerLock()); await page.waitForTimeout(600) } }
   const cx = opts.viewport.width / 2, cy = opts.viewport.height * 0.33
 
   await face(0.3, -0.12, 1); await page.waitForTimeout(700)
@@ -128,6 +130,7 @@ for (const screen of SCREENS) {
   check(name, 'turning stays behind you, and moves nobody', turned.behind && turned.at === behind.at && turned.events === behind.events)
   await drag(cx, cy, opts.hasTouch ? 24 : 12, 0, 4); await page.waitForTimeout(500)
   check(name, 'a brush does not let go of you', (await shot('4-brush')).behind)
+  await freeTheMouse()
   await drag(cx, cy, 130, 40); await page.waitForTimeout(1200)
   const free = await shot('5-free')
   check(name, 'a clear drag lets go of you', !free.behind && free.free && !free.walking && free.nudge && free.scan && !free.jump)
@@ -136,12 +139,34 @@ for (const screen of SCREENS) {
   await mode()
   const back = await shot('6-recalled')
   check(name, 'RECALL is behind you again, nobody moved, nothing signed', back.behind && back.at === go.at && back.events === go.events)
+  if (!cdp) {
+    // Captured, as a mouse in the hand says it (a headless one's moves carry none): moved, it turns you; dragged with a button held, it lets go.
+    const mouse = (type, buttons, movementX) => page.evaluate(([type, buttons, movementX]) => {
+      const c = document.querySelector('canvas[data-scene]')
+      if (!document.pointerLockElement) Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => c })
+      c.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons, movementX, clientX: 700, clientY: 300 }))
+    }, [type, buttons, movementX])
+    const before = await say()
+    for (let i = 0; i < 12; i++) { await mouse('pointermove', 0, 20); await page.waitForTimeout(30) }
+    await page.waitForTimeout(700)
+    const moved = await say()
+    check(name, 'the captured mouse turns you, and never lets go by itself', moved.behind && JSON.stringify(moved.cam) !== JSON.stringify(before.cam))
+    await mouse('pointerdown', 1, 0)
+    for (let i = 0; i < 6; i++) { await mouse('pointermove', 1, 8); await page.waitForTimeout(30) }
+    await mouse('pointerup', 0, 0)
+    await page.evaluate(() => { delete document.pointerLockElement })
+    await page.waitForTimeout(1200)
+    check(name, 'dragged with a button held, it does', (await say()).free)
+    await mode()
+  }
 
   // This page's own field, never saved or sent: solid ground round you, carved.
   const carve = (what) => page.evaluate(async (what) => {
     const t = await import('/src/store/useTerrain.ts')
     const s = t.terrainSession, h = t.offsetOf(s, t.headNow())
     const STONE = 1
+    // Every chunk round you held, open: the scene needs ground on all sides, whichever part of its own chunk you spawned in.
+    for (const slot of s.world.slots) if (!slot.blocks && Math.max(...slot.off.map((o, i) => Math.abs(o - Math.floor(h[i] / 32)))) <= 1) s.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768))
     const inside = { tunnel: (x, y, z) => x === 0 && y >= 0 && y <= 1, thin: (x, y, z) => !(y < 0) && z !== -1, hill: (x, y, z) => y >= Math.max(0, -z - 1) }[what]
     let n = 0
     for (let x = -9; x <= 9; x++) for (let y = -4; y <= 9; y++) for (let z = -9; z <= 9; z++) { if (s.world.setCs(h[0] + x, h[1] + y, h[2] + z, inside(x, y, z) ? 0 : STONE)) n++ }

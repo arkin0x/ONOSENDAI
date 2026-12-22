@@ -121,10 +121,13 @@ for (const screen of SCREENS) {
   const clear = (solid) => page.evaluate(async (solid) => {
     const t = await import('/src/store/useTerrain.ts')
     const s = t.terrainSession, h = t.offsetOf(s, t.headNow())
-    if (!solid) for (const slot of s.world.slots) s.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768))
-    else for (let x = -6; x <= 6; x++) for (let y = -5; y <= 6; y++) for (let z = -6; z <= 6; z++) if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1) s.world.setCs(h[0] + x, h[1] + y, h[2] + z, 1)
+    // Every chunk round the ship, wherever it has flown to: open, and there to be written.
+    for (const slot of s.world.slots) if (!solid || !slot.blocks) s.world.setBlocks(slot.key, new Uint8Array(32768), new Uint8Array(32768))
+    let n = 0
+    if (solid) for (let x = -6; x <= 6; x++) for (let y = -5; y <= 6; y++) for (let z = -6; z <= 6; z++) if (Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > 1 && s.world.setCs(h[0] + x, h[1] + y, h[2] + z, 1)) n++
     if (!solid) for (let x = -60; x <= 60; x++) for (let z = -60; z <= 60; z++) s.world.setCs(h[0] + x, h[1] - 6, h[2] + z, (Math.floor(x / 4) + Math.floor(z / 4)) % 2 ? 1 : 5)
     s.version++
+    return n
   }, solid)
   await clear(false)
   await face(0.2, -0.1, 1); await page.waitForTimeout(3000)
@@ -151,9 +154,9 @@ for (const screen of SCREENS) {
   await mode()
   const back = await shot('s7-recalled')
   check(name, 'RECALL: behind it again, at zero, where it was', back.behind && back.seated && !back.parked && back.step === 0 && back.at === parked.at)
-  await clear(true); await page.waitForTimeout(3000)
+  const walls = await clear(true); await page.waitForTimeout(3000)
   const tight = await shot('s8-tight')
-  check(name, 'no room: the camera is in the seat, VIEW still on', tight.behind && !tight.outside && !tight.ship && /VIEW/.test(tight.button))
+  check(name, 'no room: the camera is in the seat, VIEW still on', tight.behind && !tight.outside && !tight.ship && /VIEW/.test(tight.button), `cells ${walls}`)
   await clear(false); await page.waitForTimeout(3000)
   check(name, 'room again: behind it by itself', (await shot('s9-open-again')).outside)
   await page.evaluate(async () => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; (await import('/src/terrain/Hotbar.tsx')).pressSlot(t.getState().inventory.hotbar.indexOf(1100), true) })

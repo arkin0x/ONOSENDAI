@@ -57,7 +57,6 @@ import { customModesApply, resetModes } from '../../store/modeOrder'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { provedHop } from '../../store/fixtures/provedHop'
 import { inMainHistory } from '../../store/mainHistory'
-import { useTerrain } from '../../store/useTerrain'
 
 const S = () => useCyberspace.getState()
 

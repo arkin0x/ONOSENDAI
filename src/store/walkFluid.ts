@@ -1468,6 +1468,7 @@ function wellSubstep(length: bigint, plane: number): void {
   if (st.anchor) wellField.setAnchor(st.anchor)
   wellEnv.dt = dt
   wellEnv.plane = plane
+  wellEnv.standAxis = wellHold.stand ? AX_I[wellHold.stand.axis] : -1
   if (wellSettle.axis >= 0) {
     if (wellSettle.left-- > 0 && !b.onCore) wellStandOn(b, wellSettle.axis, wellSettle.dir)
     else wellSettle.axis = -1

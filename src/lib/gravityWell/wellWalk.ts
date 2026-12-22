@@ -106,6 +106,8 @@ export interface WellStepEnv {
   plane: number
   /** The step's length, seconds. */
   dt: number
+  /** The axis of the face that is the walker's ground (wellHold.stand), -1 or left out for none: the one face its own push never takes it off. */
+  standAxis?: number
   /** The world's down, a unit vector (the walk's down: -Y in the default view). */
   down: V3
   /** 1 g in gibsons/s^2. */
@@ -209,7 +211,14 @@ export function wellStep(b: WellBody, env: WellStepEnv): void {
   v[2] = tz + vn * up[2]
   // On the ground still (a jump has left it already): speed taken across a leaning up never carries the walker off a face
   // the pull presses it into. Off it, the next riser would be met in the air, as a wall.
-  if (N > 0) for (let j = 0; j < 3; j++) if (press[j] !== 0 && v[j] * press[j] < 0) v[j] = 0
+  // But in the corner of a step, the way on down a steep side is into the ground and off the riser behind: pushed that
+  // way, it leaves the riser, never its ground, or it would stand there for good (a lap round a ball, 2026-12-22).
+  if (N > 0) {
+    const stand = env.standAxis ?? -1
+    let into = false
+    if (pushing && stand >= 0) for (let j = 0; j < 3; j++) if (press[j] !== 0 && w[j] * press[j] > 0) into = true
+    for (let j = 0; j < 3; j++) if (press[j] !== 0 && v[j] * press[j] < 0 && !(into && j !== stand && w[j] * press[j] < 0)) v[j] = 0
+  }
   // Move.
   p[0] += v[0] * dt
   p[1] += v[1] * dt

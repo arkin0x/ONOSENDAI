@@ -1173,3 +1173,10 @@ export function setRowsPatience(p: { read?: number; land?: number; retry?: numbe
   if (p.land !== undefined) landPatienceMs = p.land
   if (p.retry !== undefined) retryMs = p.retry
 }
+
+/** Scratch branch only. */
+export function trackNow(pubkey: string, id: string): unknown {
+  const t = tracks.get(pubkey)
+  if (!t) return { unvouched: unvouchedAction(pubkey, id), track: null }
+  return { unvouched: unvouchedAction(pubkey, id), held: t.held, lost: t.lost.has(id), committed: t.committedIds.has(id), n: t.committed.length, takingBack: !!t.takingBack, running: !!t.running, wanted: !!t.wanted, blind: t.blind.has(id), mustLand: t.mustLand.has(id), released: t.released, landers: t.landers.size }
+}

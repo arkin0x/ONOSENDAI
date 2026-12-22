@@ -2230,7 +2230,12 @@ describe('follow-ups of #576', () => {
     // It goes out at the press, or, if the publisher's earlier look (with the relays silent) is still under way, at its
     // retry RETRY_MS after (lib/publisher.ts pump: one look at a time). Alone that is well under 20 s; a full suite
     // under load starved it past that once (2026-12-03), so the wait has headroom. What it waits for is unchanged.
-    await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 60_000, interval: 20 })
+    const t0 = performance.now()
+    try { await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 60_000, interval: 20 }) }
+    finally {
+      const g = globalThis as unknown as { __pt: unknown[]; __shot: () => unknown }
+      ;(await import('node:fs')).writeFileSync(process.env.PROBE_OUT!, JSON.stringify({ m: m.slice(0, 6), pk: pk.slice(0, 4), waited: Math.round(performance.now() - t0), t0: Math.round(t0), now: g.__shot(), track: (b.rows as unknown as { trackNow: (p: string, i: string) => unknown }).trackNow(pk, m), selfCheck: b.S().selfCheck, trace: g.__pt.slice(-60) }))
+    }
   })
 
   it('LIVE, a load that brings back held moves asks the relays once by itself: they are free with no press, and PUBLISH NOW sends them', { timeout: 30_000 }, async () => {

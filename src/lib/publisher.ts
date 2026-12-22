@@ -35,7 +35,7 @@ import { AUTH_STALLED } from './relayOutcome'
 import { unsentOf } from './unsent'
 import { confirmChainEvents } from './chains'
 import { noteChainHolders } from './chainHolders'
-import { chainLanded, onReleased } from './chainStore'
+import { chainLanded, onReleased, trackNow } from './chainStore'
 import type { NostrEvent } from './events'
 import { chainFacts, gateAfter, maySend, useReleaseGate } from './release'
 import { yieldTask } from './hopStage'
@@ -48,6 +48,11 @@ import { noteCanonicalHolds } from './canonicalHeld'
 /** First retry after a refusal or a dead socket; doubles up to the cap. */
 const RETRY_MS = 4000
 const RETRY_MAX_MS = 60_000
+
+// Scratch branch only: every way in and out of the drain, with its time.
+const T = (what: string, more: unknown = null): void => { ((globalThis as unknown as { __pt?: unknown[] }).__pt ??= []).push([Math.round(performance.now()), what, more]) }
+const shot = (): unknown => { const s = useCyberspace.getState(); return { who: s.identity.pubkey.slice(0, 4), live: s.live, held: s.held, conflict: !!s.chainConflict, n: s.events.length, head: s.prevEventId.slice(0, 6), headIs: s.published[s.prevEventId], req: s.publishRequest, released, inFlight, retry: retryHandle !== null, backoff, checked: backlogChecked?.slice(0, 4) ?? null, lookOwed, unsent: unsentOf(s.events, s.published).map((e) => e.id.slice(0, 6)), marks: [...marks].map(([i, m]) => i.slice(0, 6) + m), blocked: movementBlocked() } }
+;(globalThis as unknown as { __shot?: unknown }).__shot = shot
 
 let started = false
 let inFlight = false
@@ -162,7 +167,9 @@ async function preflight(): Promise<boolean> {
 /** Try again after the current backoff, doubling it for the time after. */
 function retryLater(): void {
   if (retryHandle !== null) return
+  T('retry in', backoff)
   retryHandle = setTimeout(() => {
+    T('retry')
     retryHandle = null
     backoff = Math.min(backoff * 2, RETRY_MAX_MS)
     void pump()
@@ -170,6 +177,7 @@ function retryLater(): void {
 }
 
 async function pump(): Promise<void> {
+  T('pump', shot())
   if (inFlight) return
   // Held, not failed: nothing is retried until the hold lifts (startPublisher).
   if (movementBlocked()) return
@@ -189,6 +197,7 @@ async function pump(): Promise<void> {
     inFlight = true
     const answered = await preflight()
     inFlight = false
+    T('looked', answered)
     s = useCyberspace.getState()
     // A switch while it looked: the look was for the identity left.
     if (s.identity.pubkey !== who) { void pump(); return }
@@ -218,6 +227,7 @@ async function pump(): Promise<void> {
   inFlight = true
   await Promise.resolve()
   const landed = await chainLanded(next.pubkey, next.id)
+  T('landed', [next.id.slice(0, 6), landed, trackNow(next.pubkey, next.id)])
   inFlight = false
   s = useCyberspace.getState()
   if (!landed || !maySend(s, released) || movementBlocked() || !s.events.some((e) => e.id === next.id)) return
@@ -227,7 +237,9 @@ async function pump(): Promise<void> {
   // Answered once a relay took it (owner's ruling of 2026-11-22): a slow,
   // dead or AUTH-held relay no longer holds the next move back. What every
   // relay said comes in later (result.all), below.
+  T('send', next.id.slice(0, 6))
   const result = await publish(next, { first: true })
+  T('sent', result)
   inFlight = false
 
   // Re-read: Live may have been switched off, which also shuts the gate, or
@@ -619,7 +631,7 @@ export function startPublisher(): void {
     }
   }
   // Actions held back until a commit or the relays answered are free: the drain goes on, behind the same gate.
-  onReleased(() => { if (maySend(useCyberspace.getState(), released)) void pump() })
+  onReleased(() => { T('vouched'); if (maySend(useCyberspace.getState(), released)) void pump() })
   // What a reload left waiting for the canonical relay is asked for again.
   restorePending()
 
@@ -632,7 +644,7 @@ export function startPublisher(): void {
     // it, a new head signed here, arrives as an ordinary store update.
     const releases = s.prevEventId !== prev.prevEventId && headReleases(s)
     released = gateAfter(released, chainFacts(prev), chainFacts(s, () => releases))
-    if (useReleaseGate.getState().open !== released) useReleaseGate.setState({ open: released })
+    if (useReleaseGate.getState().open !== released) { T('gate', [released, releases]); useReleaseGate.setState({ open: released }) }
     if (s.live === prev.live && s.events === prev.events && s.held === prev.held && s.publishRequest === prev.publishRequest && s.chainConflict === prev.chainConflict) return
     if (!s.live) backlogChecked = null
     if (!maySend(s, released)) {

@@ -1,19 +1,17 @@
 /**
  * well-pull-shots.mjs - being pulled by a gravity well: the red triangle on the wells' chip and beside the well in the open
  * chip (hud/AuroraChip.tsx), and the streaks that run past you into it (scene/WellCurrent.tsx), over authored ground.
- * The page's clock is stepped by hand, a thirtieth of a second a frame, so the pictures are of the real motion however slowly
- * the software renderer draws; CLIP frames go to <out>/<width>-clip/ for ffmpeg. LOCAL: a fresh key, every socket answered
- * here, every other host blocked; nothing is signed for a relay or published.
+ * One moment of the fall is held for its picture: every frame loop on the page waits, however slowly the picture is taken.
+ * (Stopping the page's clock instead left some browsers never answering.) LOCAL: a fresh key, every socket answered here,
+ * every other host blocked; nothing is signed for a relay or published.
  *
  * Usage: start the dev server, then
  *   node scripts/well-pull-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
- *   CLIP=150 frames in each clip; 0 for none
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'well-pull-shots', ...WIDTHS] = process.argv
-const CLIP = Number(process.env.CLIP ?? 150)
 mkdirSync(OUT, { recursive: true })
 for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1440, 390]) {
 const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
@@ -24,7 +22,8 @@ try {
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
   await ctx.routeWebSocket(/.*/, (ws) => { if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return } ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1].id, false, 'blocked: shots'])) } }) })
   const page = await ctx.newPage()
-  await page.clock.install()
+  // Held, every frame loop on the page waits, and what was drawn last stays: a picture of one moment, however long it takes.
+  await page.addInitScript(() => { const ask = window.requestAnimationFrame.bind(window); window.__hold = false; window.requestAnimationFrame = (f) => ask(function go(t) { if (window.__hold) ask(go); else f(t) }) })
   page.on('pageerror', (e) => console.log('page error', e.message))
   page.on('console', (m) => { if (m.type() === 'error' && /shader|GLSL|THREE/i.test(m.text())) console.log('console', m.text().slice(0, 400)) })
   const sk = generateSecretKey(); const pk = getPublicKey(sk); const ns = nip19.nsecEncode(sk)
@@ -87,46 +86,27 @@ try {
   })
   await page.waitForTimeout(8000)
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 5000)
-  const step = async (n) => { for (let i = 0; i < n; i++) await page.clock.runFor(33) }
   const now = () => page.evaluate(async () => {
     const { wellHold, wellWalker, wellField } = await import('/src/store/wellHold.ts'); const p = (await import('/src/store/wellPull.ts')).useWellPull.getState()
     const c = window.__scene.getObjectByName('well-current')
     return { held: wellHold.active, onCore: wellWalker.onCore, speed: +Math.hypot(...wellWalker.v).toFixed(2), pulls: [...wellField.pulls.slice(0, wellField.n)].map((x) => +x.toFixed(3)), told: p.wells.size, streaks: c?.visible ? c.geometry.instanceCount : 0, chip: (() => { const e = document.querySelector('.statchip--aurora'); if (!e) return null; const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) })(), mark: document.querySelectorAll('.pullmark').length }
   })
-  // A software-rendered page now and then never answers while its clock stands: asked straight of the browser, then with
-  // the clock let run for the moment it takes.
-  const cdp = await ctx.newCDPSession(page)
-  const late = (ms) => new Promise((_, no) => setTimeout(() => no(new Error('late')), ms))
-  let how = 0
-  const HOW = [
-    (path) => page.screenshot({ timeout: 30000, path }),
-    async (path) => { const { data } = await Promise.race([cdp.send('Page.captureScreenshot', { format: 'png' }), late(30000)]); writeFileSync(path, Buffer.from(data, 'base64')) },
-    async (path) => { await page.clock.resume(); try { await page.screenshot({ timeout: 60000, path }) } finally { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 50) } },
-  ]
-  const draw = async (path) => { for (;;) { try { await HOW[how](path); return } catch (e) { console.log(`${size.w} way ${how} did not answer`, e.message.split('\n')[0]); if (++how === HOW.length) throw e } } }
-  const shot = async (name) => { await draw(`${OUT}/${size.w}-${name}.png`); console.log(`${size.w} ${name}`, JSON.stringify(await now())) }
-  await step(10)
-  await shot('1-not-pulled')
+  const shot = async (n) => { const t = Date.now(); try { await page.screenshot({ timeout: 60000, path: `${OUT}/${n}.png` }); console.log('shot', n, Date.now() - t, 'ms') } catch (e) { console.log('shot', n, 'FAILED', e.message.split('\n')[0]) } }
+  const held = async (n) => { console.log(size.w, n, JSON.stringify(await now())); await shot(`${size.w}-${n}`); await page.evaluate(() => { window.__hold = false }) }
   await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true))
-  if (CLIP) mkdirSync(`${OUT}/${size.w}-clip`, { recursive: true })
-  // The clip: it takes hold, and you walk in with it.
   await page.keyboard.down('w')
-  for (let i = 0; i < Math.max(CLIP, 40); i++) {
-    await step(1)
-    if (CLIP) await draw(`${OUT}/${size.w}-clip/${String(i).padStart(3, '0')}.png`)
-    if (i === 20 || i === 35 || i === 50 || i === 65) await shot(`2-pulled-${i}`)
-  }
+  // Held from inside the page the moment both wells pull and enough streaks are in view.
+  const got = await page.evaluate(async () => {
+    const { useWellPull } = await import('/src/store/wellPull.ts')
+    for (let i = 0; i < 1500; i++) { const c = window.__scene.getObjectByName('well-current'); if (c?.visible && c.geometry.instanceCount > 12 && useWellPull.getState().wells.size > 1) { window.__hold = true; return true } await new Promise((r) => setTimeout(r, 5)) }
+    return false
+  })
+  console.log('held in the fall', got)
+  await held('pulled')
   await page.keyboard.up('w')
-  await shot('3-after')
-  await step(90)
-  await shot('4-at-rest')
+  await page.waitForTimeout(3000)
   await page.evaluate(async () => { (await import('/src/hud/statusPanels.ts')).setStatusPanel('auroras', true) })
-  await step(6)
-  await shot('5-chip-open')
-  await page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(false))
-  await step(10)
-  await shot('6-chip-open-not-pulled')
-  console.log('events refused by the stub:', sent)
+  await page.waitForTimeout(1500)
+  await held('chip-open')
 } finally { await browser.close() }
 }

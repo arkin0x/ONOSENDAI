@@ -47,6 +47,7 @@ import { MAX_COMPUTE_HEIGHT, useCyberspace } from '../store/useCyberspace'
 import { onSite, useReach, type Reach, type TakenFrom } from '../store/onSite'
 import { useMelody } from '../store/useMelody'
 import { isMelodyKey, keptMelody, useMelodyKept } from '../store/melodyKept'
+import { recoverMelodies } from '../store/melodySync'
 import { regionKeyOffThread } from '../lib/regionKeyOffThread'
 import { usePlayback, playbackTimes } from './melody/usePlayback'
 import { playNote } from '../lib/melody/voice'
@@ -357,13 +358,16 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   // until OPEN is tapped (store/useOpenedChests readRefused).
   const handOpened = openedByHand(me, id, chest.lockPubkey)
   // It opens to a melody: until it was opened by hand, OPEN brings the notes up and the melody opens it, your own
-  // too. Only where it stands: one inside a chest, or taken, has no place for its key to be made with.
+  // too. Opened before, it asks again when nothing here opens it: its key was not kept (hud/melody/MelodyBar.tsx).
+  // Anything else you hold or are that opens it comes first: a melody tag left beside another lock asks for nothing.
+  // Only where it stands: one inside a chest, or taken, has no place for its key to be made with.
   const mineOwn = (found?.inner ?? ownInner)?.pubkey === me
-  const asksMelody = !!chest.melody && !handOpened && !inChest && (!!found || !!ownInner) && !found?.chestId
+  const byItsTune = opener === null || (!handOpened && opener.by === 'key' && isMelodyKey(opener.key))
+  const asksMelody = !!chest.melody && byItsTune && !entries && !inChest && (!!found || !!ownInner) && !found?.chestId
   const melody = mineOwn && chest.melody ? keptMelody(me, chest.lockPubkey) : null
   // Yours, made on another device: its notes come from there once, while this is on screen.
   const wanted = mineOwn && !!chest.melody && !!place && !melody?.notes
-  useEffect(() => { if (wanted) void import('../store/melodySync').then((m) => m.recoverMelodies(me)) }, [wanted, me])
+  useEffect(() => { if (wanted) void recoverMelodies(me) }, [wanted, me])
   const playback = usePlayback()
   // Open only because another door of its room was, and its own key is here now (§3.7.5).
   const owed = door && handOpened && ownOpenOwed(me, id, chest, opener)
@@ -534,7 +538,7 @@ export function ChestBlock({ id, chest, author, verified, place, sealer: given, 
   const offerOpen = closedHere || ((opener || asksMelody) && (!entries || owed) && (!canClose || owed))
   // Opened before and only to be read again: from anywhere. Any other OPEN answers where the chest is.
   const reached = useReach(id, place)
-  const at: Reach = handOpened && !owed ? 'here' : reached
+  const at: Reach = handOpened && !owed && !asksMelody ? 'here' : reached
   const notOpen = closedHere || locked
   // Open, with something in it still to take: that answers where the chest is, and the line above the list says so for all of it.
   useBlueprints((s) => s.cards)

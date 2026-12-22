@@ -12,12 +12,16 @@
  * (store/useShards.ts melodyBags), nor the record of your melodies
  * (store/melodySync.ts). Reading one, keeping its tag and playing it open work
  * everywhere, on or off.
+ *
+ * THE PREVIEW'S OWN TEST CHEST (store/melodyStart.ts) stays on its device in
+ * the same way whatever the switch says: it is known by its tune (isTestTune),
+ * so a chest moved, edited or made a door with that tune stays too.
  */
 
 import { previewHost } from '../lib/blueprint/devGrant'
 import type { MelodyAsk } from '../lib/melody/format'
 import { newMelodyLock } from '../lib/melody/keyClient'
-import { commitMelodies } from './melodyKept'
+import { commitMelodies, keptMelody } from './melodyKept'
 
 /** The notes of a melody and the time between them, as the maker played it. */
 export interface Tune { notes: number[]; gaps: number[] }
@@ -39,6 +43,30 @@ export const MELODY_LIVE_BAG = 'You have things here on the relays, and melody l
 export const MELODY_KEEPS_BAG = 'Something here opens to a melody, and stays on this device until melody locks go live. Leave it somewhere else.'
 /** Why a chest or door on the relays cannot take a melody. */
 export const MELODY_NOT_ON_RELAYS = 'This is on the relays, and melody locks stay on this device until they go live.'
+
+/** The tune of the preview's test chest (store/melodyStart.ts), made up for it. No sharps, so it is easy to pick up by ear. */
+export const START_TUNE: Tune = { notes: [72, 79, 77, 81, 84], gaps: [320, 320, 320, 480] }
+/** Whether these are the notes of the test chest, on a page that makes one: never production. */
+export function isTestTune(notes: readonly number[] | undefined): boolean {
+  return !!notes && notes.join() === START_TUNE.notes.join() && previewHost()
+}
+/** Whether a new lock for these notes stays on this device, LIVE or not. */
+export function tuneStays(notes: readonly number[] | undefined): boolean { return !melodyGoesOut() || isTestTune(notes) }
+/** The same for a lock of yours that was made: its notes are the ones kept here. */
+export function lockStays(owner: string, lock: string): boolean { return tuneStays(keptMelody(owner, lock)?.notes) }
+
+/** What is said of a melody lock that stays here: with these on, only the test chest does. */
+export function melodyWords(): { note: string; until: string; liveBag: string; keepsBag: string; notOnRelays: string } {
+  return melodyGoesOut()
+    ? {
+        note: 'A test chest of this preview. It never goes to the relays.',
+        until: 'a test chest of this preview',
+        liveBag: 'You have things here on the relays, and a test chest never goes there. Leave it somewhere else.',
+        keepsBag: 'A test chest of this preview is here, and it never goes to the relays. Leave it somewhere else.',
+        notOnRelays: 'This is on the relays, and that is the tune of this preview\u2019s test chest. Play another.',
+      }
+    : { note: MELODY_LOCAL_NOTE, until: 'until melody locks go live', liveBag: MELODY_LIVE_BAG, keepsBag: MELODY_KEEPS_BAG, notOnRelays: MELODY_NOT_ON_RELAYS }
+}
 
 let forced: boolean | null = null
 /** For tests: whether a melody lock can be made; null asks the page again. */

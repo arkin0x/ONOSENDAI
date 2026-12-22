@@ -28,16 +28,16 @@ vi.mock('../../../lib/relay', () => ({
   queryChecked: vi.fn(async () => ({ events: [], trouble: null })), queryAnyChecked: vi.fn(async () => ({ events: [], trouble: null })),
   relaySet: () => ['wss://relay.test'],
 }))
-const melodyLockSpy = vi.hoisted(() => ({ tries: 0 }))
+const melodyLockSpy = vi.hoisted(() => ({ tries: 0, fail: false }))
 vi.mock('../../../lib/melody/keyClient', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../../lib/melody/keyClient')>()
-  return { ...real, melodyLock: (...a: Parameters<typeof real.melodyLock>) => { melodyLockSpy.tries++; return real.melodyLock(...a) } }
+  return { ...real, melodyLock: (...a: Parameters<typeof real.melodyLock>) => { melodyLockSpy.tries++; return melodyLockSpy.fail ? Promise.reject(new Error('no crypto')) : real.melodyLock(...a) } }
 })
 
 import { nip19 } from 'nostr-tools'
 import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { hexToBytes, type NostrEvent } from '../../../lib/events'
-import { sealEntries } from '../../../lib/chests'
+import { forgeKey, sealEntries } from '../../../lib/chests'
 import { chestInnerTemplate, chestItemOf, messageInnerTemplate, type BagEntry } from '../../../lib/hidden'
 import { newMelodyLock } from '../../../lib/melody/keyClient'
 import { PADS, padOf } from '../../../lib/melody/keys'
@@ -47,14 +47,13 @@ import type { Position } from '../../../lib/space'
 import { mount, settled, textOf, type Mounted } from '../../../test/elementRoot'
 import { standAt } from '../../../test/standAt'
 import { forceMelodySealing } from '../../../store/melodySeal'
-import { keptMelody } from '../../../store/melodyKept'
-// Loaded up front: the app asks for it with import(), and here two of those at once can meet it half read.
-import '../../../store/melodySync'
+import { keptMelody, MELODIES_PREFIX } from '../../../store/melodyKept'
 import { useCyberspace } from '../../../store/useCyberspace'
 import { useInventory } from '../../../store/useInventory'
 import { useMelody } from '../../../store/useMelody'
-import { openedByHand, resetOpenedChests } from '../../../store/useOpenedChests'
+import { openedByHand, resetOpenedChests, useOpenedChests } from '../../../store/useOpenedChests'
 import { useShards } from '../../../store/useShards'
+import { useToast } from '../../../store/useToast'
 import { ChestCompose } from '../../ChestCompose'
 import { ChestBlock } from '../../ItemRows'
 import { MelodyBar } from '../MelodyBar'
@@ -97,6 +96,7 @@ beforeEach(() => {
   songs.events = []
   songs.asked = []
   melodyLockSpy.tries = 0
+  melodyLockSpy.fail = false
   forgetPublicSongs()
   forceMelodySealing(true)
   resetOpenedChests()
@@ -172,6 +172,70 @@ describe('OPEN on somebody’s melody chest', () => {
     }
     expect(seen).toEqual([['4 of 4 notes', '0 of 4 notes'], ['4 of 4 notes', '0 of 4 notes']])
     sentNothing()
+  }, 20_000)
+
+  it('opened before, its key not kept here: the card asks for the melody again, and it opens', async () => {
+    const c = await theirs()
+    const store = Object.getPrototypeOf(localStorage) === Object.prototype ? localStorage : Storage.prototype
+    const put = store.setItem
+    const full = vi.spyOn(store, 'setItem').mockImplementation((k: string, v: string) => { if (k.startsWith(MELODIES_PREFIX)) throw new Error('full'); put.call(localStorage, k, v) })
+    const playItOpen = async (): Promise<void> => {
+      const at = await card(c)
+      expect(button(at, 'OPEN')!.props).toMatchObject({ disabled: false, title: 'Play its melody' })
+      expect(at.all().map((h) => textOf(h)).join(' ')).toContain('REQUIRES: hum it')
+      ;(button(at, 'OPEN')!.props.onClick as () => void)()
+      await settled()
+      const bar = await mount(<MelodyBar />)
+      await press(bar, TUNE)
+      await until(() => Object.keys(useOpenedChests.getState().opened).length > 0)
+      expect(Object.keys(useOpenedChests.getState().opened)).toHaveLength(1)
+    }
+    try {
+      await playItOpen()
+      expect(keptMelody(me(), c.lock)).toBeNull()
+      // A reload: that it was opened is kept, what was in it is not.
+      useOpenedChests.setState({ opened: {} })
+      expect(openedByHand(me(), c.id, c.lock)).toBe(true)
+    } finally { full.mockRestore() }
+    await playItOpen()
+    expect(keptMelody(me(), c.lock)).not.toBeNull()
+    sentNothing()
+  }, 20_000)
+
+  it('a key you hold opens it, whatever melody tag was left beside its lock', async () => {
+    const key = forgeKey('Brass')
+    const sk = generateSecretKey()
+    const inside = finalizeEvent(messageInnerTemplate('by key', AT, 0, 1), sk) as BagEntry
+    const sealed = sealEntries([inside], key.itemPubkey)
+    const event = finalizeEvent(chestInnerTemplate({ name: 'Left over', lockPubkey: key.itemPubkey, senderPubkey: sealed.senderPubkey, requires: '', payload: sealed.payload, melody: { count: 4, salt: '5a'.repeat(16), lock: key.itemPubkey } }, AT, 0, 1), sk) as NostrEvent
+    expect(chestItemOf(event)!.melody).toBeDefined()
+    useShards.setState({ discovered: { [event.id]: { eventId: event.id, inner: event, type: 'chest', chest: chestItemOf(event)!, keyHex: KEY, bagId: 'b', lookupId: 'l', author: event.pubkey, at: AT, plane: 0, height: 4, createdAt: 1 } } })
+    useInventory.setState({ items: { brass: { id: 'brass', type: 'key', name: 'Brass', key, at: 1 } as never } })
+    const at = await card({ id: event.id, event })
+    ;(button(at, 'OPEN')!.props.onClick as () => void)()
+    await until(() => openedByHand(me(), event.id, key.itemPubkey))
+    expect(openedByHand(me(), event.id, key.itemPubkey)).toBe(true)
+    expect(useMelody.getState().at).toBeNull()
+    expect(melodyLockSpy.tries).toBe(0)
+  }, 20_000)
+
+  it('a key this device could not work out is not a wrong melody: it says so, and the same notes open it after', async () => {
+    const c = await theirs()
+    const at = await card(c)
+    ;(button(at, 'OPEN')!.props.onClick as () => void)()
+    const bar = await mount(<MelodyBar />)
+    const said = vi.spyOn(useToast.getState(), 'show')
+    melodyLockSpy.fail = true
+    await press(bar, TUNE)
+    await until(() => said.mock.calls.length > 0)
+    await settled()
+    expect(said.mock.calls.map(([t]) => t.label)).toEqual(['IT COULD NOT BE TRIED'])
+    expect(marks(bar)).toBe('0 of 4 notes')
+    melodyLockSpy.fail = false
+    await press(bar, TUNE)
+    await until(() => openedByHand(me(), c.id, c.lock))
+    expect(openedByHand(me(), c.id, c.lock)).toBe(true)
+    said.mockRestore()
   }, 20_000)
 
   it('from another h12 OPEN is dimmed, and stepping out while playing puts it away with nothing tried', async () => {

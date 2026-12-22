@@ -158,6 +158,8 @@ export const MOVED_PREFIXES: readonly string[] = [
   'onosendai:codex-past:',
   // The melodies you made or played open, per player (store/melodyKept.ts): each lock's key, and the notes of your own.
   'onosendai:melodies:',
+  // When your melodies next go to your other devices, per player (store/melodySync.ts): a time, the locks it was set for, the record last seen whole.
+  'onosendai:melodies-out:',
 ]
 
 /**

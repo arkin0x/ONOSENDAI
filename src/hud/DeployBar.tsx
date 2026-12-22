@@ -116,7 +116,7 @@ import { noCallout, useRepeatable } from '../hooks/useRepeatable'
 import { MAX_UNIT, type ShardModel } from 'sno-core/shards'
 import { formatCellSize, formatDistance } from 'sno-core/scale'
 import { clampWhole, fadeCap, fadeEndCap, fadeEndChosen, fadeEndRange, fadeStartRange, inscribedRadius, placingSpheres, sourceLocal, typedWhole, type AudioItem, type WholeRange } from '../lib/audioItem'
-import { MELODY_LOCAL_NOTE } from '../store/melodySeal'
+import { melodyWords } from '../store/melodySeal'
 import { CARDS_LOCAL_NOTE, cardsStayLocal, melodyStaysLocal, LINK_PROTECTED, SCAN_MAX_HEIGHT, autoRoomFor, bagRowsFor, ownDoors, deployBagMeter, plannedShard, posedForDeploy, type BagMeter, fillingChest, placedDoorHeight, movingId, placingChest, sealingDoor, lookModelOf, lookTagsFor, type LookChoice, aimedOf, atLastSpot, isProtected, pendingCorner, moneyRowShown, ownBagIn, pendingEmpty, pendingName, positionOf, regionOf, useShards, goesByReference, PORTAL_TOO_BIG, sentModel, claimableText, doorsBeside, type MyDeployment } from '../store/useShards'
 import { leadsToItself, portalDraftKey, usePlacesPortal, usePortalDraft } from '../store/portalDraft'
 import { useNudge } from '../store/nudge'
@@ -935,7 +935,7 @@ function DeployBarOpen({ pad }: { pad: boolean }): JSX.Element | null {
     guessable: sealing && pending.type === 'message' && claimableText(pending.text) && byMelody(mine, sealing.eventId) ? tuneLine(findCashuToken(pending.text) !== null ? 'sats' : 'nfts') : null,
     outsideStuck: leftOutOf && avoid.has(height) ? (height === leftOutOf.height ? leftOutOf.name : ownDoors(mine, me).find((d) => d.plane === plane && d.height === height && inRoom(d.at, d.height, cursor))?.name ?? leftOutOf.name) : null,
     chestName: intoChest ? chestName ?? '' : null,
-    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : melodyLocal && live ? { note: MELODY_LOCAL_NOTE, until: 'until melody locks go live' } : null,
+    cardsLocal: cardsLocal ? { note: CARDS_LOCAL_NOTE } : melodyLocal && live ? melodyWords() : null,
     leftRegion: moving && movedRegion !== null && region !== movedRegion,
     cut: !intoChest && fit.auto && fit.height === null ? fitNoteLine(fit.cause, autoMax, ceiling) : null,
     outside: !intoChest ? outsideTip : null,

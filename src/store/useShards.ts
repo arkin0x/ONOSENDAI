@@ -144,7 +144,7 @@ import { carryClosed, closeArriving, closedByMe, closedDoorIds, closedSignature,
 import { hiderKeys, madeKeys, openingKeys, placeOf, type HeldItem, type HeldPlace, type InChest } from '../lib/inventory'
 import { lookupLock, startKeyring } from './useKeyring'
 import { keptMelody, melodyKeys } from './melodyKept'
-import { makeMelodyLock, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, type Tune } from './melodySeal'
+import { lockStays, makeMelodyLock, melodySealing, melodyWords, tuneStays, type Tune } from './melodySeal'
 import type { MelodyAsk } from '../lib/melody/format'
 import { useInventory } from './useInventory'
 import { useShardFolders } from './useShardFolders'
@@ -1378,11 +1378,12 @@ function melodyLeftBehind(d: MyDeployment, at: Position, height: number): boolea
 
 /**
  * Whether a chest or door of yours opens to a melody no relay has been told
- * of, while those are off (melodyGoesOut): then it stays on this device, and
- * keeps the bag it is in here with it.
+ * of, while those are off, or to the preview's test tune (melodySeal.ts
+ * lockStays): then it stays on this device, and keeps the bag it is in here
+ * with it.
  */
 export function melodyHeld(d: Pick<MyDeployment, 'type' | 'inner' | 'published'>): boolean {
-  return !melodyGoesOut() && d.type === 'chest' && !d.published && hasMelodyTag(d.inner)
+  return d.type === 'chest' && !d.published && hasMelodyTag(d.inner) && lockStays(d.inner.pubkey, chestItemOf(d.inner)?.lockPubkey ?? '')
 }
 
 /** Whether a bag of yours stays on this device for a melody lock in it (melodyHeld). */
@@ -1392,9 +1393,9 @@ export function melodyKeepsLocal(rows: readonly MyDeployment[], lookupId: string
 
 /** Whether what is lined up stays on this device, LIVE or not, for its melody: a new lock, or a chest moved with one (melodyHeld). */
 export function melodyStaysLocal(pending: DeployPending | null, mine: readonly MyDeployment[]): boolean {
-  if (melodyGoesOut() || pending?.type !== 'chest') return false
+  if (pending?.type !== 'chest') return false
   const moved = pending.move ? mine.find((d) => d.eventId === pending.move!.eventId) : undefined
-  return moved ? melodyHeld(moved) : !!pending.lock?.melody
+  return moved ? melodyHeld(moved) : !!pending.lock?.melody && tuneStays(pending.lock.melody.notes)
 }
 
 /**
@@ -1404,8 +1405,8 @@ export function melodyStaysLocal(pending: DeployPending | null, mine: readonly M
  */
 function melodyApart(rows: readonly MyDeployment[], lookupId: string, coming: { held: boolean; out: boolean }, leaving: ReadonlySet<string> = new Set()): string | null {
   const there = rows.filter((d) => d.lookupId === lookupId && !leaving.has(d.eventId) && inItsBag(d))
-  if (coming.held) return coming.out || there.some((d) => d.published) ? MELODY_LIVE_BAG : null
-  return coming.out && there.some(melodyHeld) ? MELODY_KEEPS_BAG : null
+  if (coming.held) return coming.out || there.some((d) => d.published) ? melodyWords().liveBag : null
+  return coming.out && there.some(melodyHeld) ? melodyWords().keepsBag : null
 }
 
 /** Whether it can be given a new lock for the same melody: yours, its only lock, its notes kept here, where one can be made. */
@@ -2501,7 +2502,7 @@ const cardBags = new WeakSet<NostrEvent>()
 /** Bags signed here that hold a melody lock of yours while those stay on this device (melodyHeld): never sent to a relay either, whatever wrote them. */
 const melodyBags = new WeakSet<NostrEvent>()
 /** Why a signed bag is never sent, or null. */
-const keptHere = (bag: NostrEvent): string | null => (cardBags.has(bag) ? CARDS_LOCAL_NOTE : melodyBags.has(bag) ? MELODY_LOCAL_NOTE : null)
+const keptHere = (bag: NostrEvent): string | null => (cardBags.has(bag) ? CARDS_LOCAL_NOTE : melodyBags.has(bag) ? melodyWords().note : null)
 
 /** How many blueprint cards a list of entries carries inline. */
 function cardsAmong(entries: readonly BagEntry[] | undefined): number {
@@ -3463,12 +3464,14 @@ export const useShards = create<ShardsState>((set, get) => {
     const bag = await cyber().signEvent(template)
     if (cards.held && !BLUEPRINT_RELAY_READY) cardBags.add(bag)
     // The last word on a melody lock, whatever path signed this: one no relay row of yours has keeps the bag here.
-    if (!melodyGoesOut()) {
-      const rows = rowsOf(owner)
-      const out = new Set(rows.flatMap((d) => (d.published && d.chest ? [d.chest.lockPubkey] : [])))
-      const held = (e: BagEntry): boolean => (isReference(e) ? rows.some((d) => melodyHeld(d) && standsFor(e, d)) : e.kind === CHEST_KIND && e.pubkey === owner && hasMelodyTag(e) && !out.has(chestItemOf(e as NostrEvent)?.lockPubkey ?? ''))
-      if (written.some(held)) melodyBags.add(bag)
+    const hidden = rowsOf(owner)
+    const melodyIn = (e: BagEntry): boolean => {
+      if (isReference(e)) return hidden.some((d) => melodyHeld(d) && standsFor(e, d))
+      if (e.kind !== CHEST_KIND || e.pubkey !== owner || !hasMelodyTag(e)) return false
+      const lock = chestItemOf(e as NostrEvent)?.lockPubkey ?? ''
+      return lockStays(owner, lock) && !hidden.some((d) => d.published && d.chest?.lockPubkey === lock)
     }
+    if (written.some(melodyIn)) melodyBags.add(bag)
     // What goes out first is what the bag names and no relay may have: the
     // entries just sealed, and any the relays' newest version of this bag did
     // not name (one sealed while LOCAL). Compared with what the relays hold
@@ -3950,11 +3953,6 @@ export const useShards = create<ShardsState>((set, get) => {
     const cards = signed.filter((e) => !isReference(e) && e.kind === BLUEPRINT_KIND).length
     if (cards > 0) cardPayloads.set(sealed.payload, cards)
     return { chest: { name: draft.name.trim(), lockPubkey: draft.lock.pubkey, senderPubkey: sealed.senderPubkey, requires: draft.requires.trim(), payload: sealed.payload }, forged, entries: signed }
-  }
-
-  /** After a chest or door of yours with a new melody stands: the melody goes to your other devices, in its own time (store/melodySync.ts). */
-  function melodyMade(owner: string, made: boolean): void {
-    if (made && cyber().live) void import('./melodySync').then((m) => m.saveMelodies(owner))
   }
 
   /** The key a melody lock at a chest's or a door's place is made with (DECK-0004 §3.8.7): its region's, at its bag's height; behind a door, never the room's. */
@@ -4594,7 +4592,6 @@ export const useShards = create<ShardsState>((set, get) => {
     for (const id of leaving) delete discovered[id]
     if (cyber().identity.pubkey === stage.owner) set({ discovered })
     await commitRows(stage.owner, mine)
-    melodyMade(stage.owner, stage.moved.some((r) => !!r.chest?.melody && stage.rows.every((o) => o.chest?.lockPubkey !== r.chest?.lockPubkey)))
     for (const o of stage.objects) forgetReference(fresh.find((f) => f.inner.id === o.next.id)?.ref ?? [])
     // What is kept by a re-signed chest's id follows it: a door's room (its secret already did, stageMove), and its open card.
     for (const [from, to] of stage.renamed) {
@@ -4785,7 +4782,7 @@ export const useShards = create<ShardsState>((set, get) => {
     if (!BLUEPRINT_RELAY_READY && cardsKeepLocal(rowsOf(owner), lookupId)) { set({ broadcastError: CARDS_LOCAL_NOTE, broadcastFailed: lookupId }); return false }
     // Nor one with a melody lock, or a door whose room holds one, until those do.
     const doors = new Set(rowsOf(owner).filter((d) => d.lookupId === lookupId && d.chest?.door !== undefined).map((d) => d.eventId))
-    if ([lookupId, ...rowsOf(owner).flatMap((d) => (d.room && doors.has(d.room.doorId) ? [d.lookupId] : []))].some((id) => melodyKeepsLocal(rowsOf(owner), id))) { set({ broadcastError: MELODY_LOCAL_NOTE, broadcastFailed: lookupId }); return false }
+    if ([lookupId, ...rowsOf(owner).flatMap((d) => (d.room && doors.has(d.room.doorId) ? [d.lookupId] : []))].some((id) => melodyKeepsLocal(rowsOf(owner), id))) { set({ broadcastError: melodyWords().note, broadcastFailed: lookupId }); return false }
     for (const d of rowsOf(owner).filter((m) => m.lookupId === lookupId && m.putBack)) {
       if (!(await putBackNow(d.eventId, owner))) { set({ broadcastError: PUT_BACK_PENDING, broadcastFailed: lookupId }); return false }
     }
@@ -5295,14 +5292,13 @@ export const useShards = create<ShardsState>((set, get) => {
         set({ lostKeys: loss?.keys ?? null })
         if (loss) return loss.why
       }
-      if (draft.lock.melody && d.published && !melodyGoesOut()) return MELODY_NOT_ON_RELAYS
+      if (draft.lock.melody && d.published && tuneStays(draft.lock.melody.notes)) return melodyWords().notOnRelays
       try {
         const createdAt = Math.floor(Date.now() / 1000)
         const ready = await readyLock(draft.lock, () => locationKeyOf(d), d.inner.pubkey)
         const sealed = await sealChest({ ...draft, lock: ready.lock }, positionOf(d), d.plane, createdAt)
         // Its look, and everything else it carried, stay as they were.
         await replaceChest(d, { ...sealed.chest, ...(d.chest.look ? { look: d.chest.look } : {}), ...(ready.melody ? { melody: ready.melody } : {}) }, sealed.entries)
-        melodyMade(d.inner.pubkey, !!ready.melody)
         // A key forged inside it is not held until it is taken out (arkinox, 2026-11-06).
         return null
       } catch (err) {
@@ -5359,7 +5355,7 @@ export const useShards = create<ShardsState>((set, get) => {
         const doorRows = doorRowsOfRoom(d)
         // Every door of the room is sealed again, so one of them with two locks refuses it for all, before anything is signed.
         if (doorRows.some((door) => hasMoreLocks(door.inner))) return ROOM_TWO_LOCKS
-        if (draft.lock.melody && !melodyGoesOut() && doorRows.some((x) => x.published)) return MELODY_NOT_ON_RELAYS
+        if (draft.lock.melody && tuneStays(draft.lock.melody.notes) && doorRows.some((x) => x.published)) return melodyWords().notOnRelays
         // A rotation that did not finish is finished by this one: its rooms go too.
         const owed = doorRows.flatMap((door) => door.rotating ?? [])
         const live = owed.length > 0 || doorRows.some((door) => get().mine.some((m) => m.lookupId === door.lookupId && m.published))
@@ -5452,7 +5448,6 @@ export const useShards = create<ShardsState>((set, get) => {
         remember([...signed.values()].map((v) => v.inner.id))
         if (stage) await finishMove(stage)
         for (const [old, was] of signed) retargetRoom(old, was.inner.id, me)
-        melodyMade(me, !!ready.melody)
         if (landed < bags.size) return 'One of this room\u2019s doors did not go out, and still names the old room. Nothing behind it is lost: EDIT it again when a relay is reachable.'
         // Last, and only now: the old room bag (§3.7.7 step 4), then the sealed
         // entries it named, emptied first (spec §7.6 Retracting). What moved
@@ -6724,7 +6719,6 @@ export const useShards = create<ShardsState>((set, get) => {
           item,
         ]
         commitRows(cs.identity.pubkey, mine)
-        melodyMade(owner, byMelody)
         // The row as kept: its lookup id must be sha256 of its key (spec
         // §7.2, rooms too), or a stranger looks where it is not. Checked on
         // what was stored, not on what was meant to be.

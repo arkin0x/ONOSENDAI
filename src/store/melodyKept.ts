@@ -39,6 +39,7 @@ export interface KeptMelody {
 }
 
 export const NOT_KEPT = 'This device could not save your melody, so nothing was sent. Free some space and try again.'
+export const NOT_READ = 'This device could not read the melodies it keeps, so it left them as they are and nothing was sent.'
 
 const HEX64 = /^[0-9a-f]{64}$/
 
@@ -54,19 +55,17 @@ export function validMelody(lock: string, raw: unknown): KeptMelody | null {
 
 export type Melodies = Record<string, KeptMelody>
 
-export function parseMelodies(text: string | null): Melodies {
-  const out: Melodies = {}
-  if (!text) return out
+/** The format this build reads and writes. Anything added to it takes the next number, so this build leaves that list alone. */
+const VERSION = 1
+export const melodiesText = (m: Melodies): string => JSON.stringify({ v: VERSION, m })
+
+/** A list of melodies, or null when it cannot be read: then nobody may write over it. */
+export function readMelodies(text: string): Melodies | null {
   try {
-    const all = (JSON.parse(text) as { m?: unknown }).m
-    if (all && typeof all === 'object') {
-      for (const [lock, raw] of Object.entries(all as Record<string, unknown>)) {
-        const one = validMelody(lock, raw)
-        if (one) out[lock] = one
-      }
-    }
-  } catch { /* nothing readable */ }
-  return out
+    const { v, m } = JSON.parse(text) as { v?: unknown; m?: unknown }
+    if (v !== VERSION || !m || typeof m !== 'object' || Array.isArray(m)) return null
+    return Object.fromEntries(Object.entries(m as Record<string, unknown>).flatMap(([lock, raw]) => { const one = validMelody(lock, raw); return one ? [[lock, one]] : [] }))
+  } catch { return null }
 }
 
 /** Two copies as one. A lock's key and salt never change; the copy that knows the notes keeps them. */
@@ -89,7 +88,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 let read: { text: string | null; owner: string; melodies: Melodies } | null = null
 export function melodiesOf(me: string): Melodies {
   const text = kvGet(MELODIES_PREFIX + me)
-  if (!read || read.owner !== me || read.text !== text) read = { owner: me, text, melodies: parseMelodies(text) }
+  if (!read || read.owner !== me || read.text !== text) read = { owner: me, text, melodies: (text && readMelodies(text)) || {} }
   return read.melodies
 }
 
@@ -97,15 +96,20 @@ export function keptMelody(me: string, lock: string): KeptMelody | null {
   return melodiesOf(me)[lock] ?? null
 }
 
-/** Keep melodies, on disk, before anything that needs them goes out. Rejects with NOT_KEPT. */
+/** Keep melodies, on disk, before anything that needs them goes out. Rejects with NOT_KEPT, or NOT_READ: a list that cannot be read is never replaced. */
 export async function commitMelodies(me: string, more: Melodies): Promise<void> {
   if (Object.keys(more).length === 0) return
+  let unread = false
   try {
-    const out = await kvUpdate(MELODIES_PREFIX + me, (stored) => JSON.stringify({ v: 1, m: mergeMelodies(parseMelodies(stored), more) }))
-    const now = parseMelodies(out)
-    if (!Object.keys(more).every((lock) => now[lock]) || !Object.keys(more).every((lock) => melodiesOf(me)[lock])) throw new Error('not kept')
+    await kvUpdate(MELODIES_PREFIX + me, (stored) => {
+      const had = stored ? readMelodies(stored) : {}
+      unread = !had
+      return had ? melodiesText(mergeMelodies(had, more)) : stored
+    })
+    const now = melodiesOf(me)
+    if (unread || !Object.keys(more).every((lock) => now[lock])) throw new Error('not kept')
   } catch {
-    throw new Error(NOT_KEPT)
+    throw new Error(unread ? NOT_READ : NOT_KEPT)
   }
   bump()
 }

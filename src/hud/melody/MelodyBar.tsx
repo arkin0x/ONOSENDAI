@@ -10,7 +10,8 @@
  * the lid or the door opens on the last one, as OPEN opens any other.
  * WRONG: once you have stopped for a second and a half, the marks fade. One
  * note off or every note off, it looks and sounds the same: the key is all
- * that is ever tested, and nothing here compares notes.
+ * that is ever tested, and nothing here compares notes. A try this device could
+ * not make is not a wrong melody, and says so.
  *
  * NOTHING IS SENT. The notes stay in this component; no event, no relay, no
  * room hears them. It only answers where the lock does (store/onSite.ts):
@@ -48,6 +49,7 @@ function Bar({ at }: { at: MelodyAt }): JSX.Element {
   const [answering, setAnswering] = useState(false)
   const played = useRef<Array<{ midi: number; at: number }>>([])
   const stopped = useRef(false)
+  const failed = useRef(false)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const playback = usePlayback()
   const count = at.ask.count
@@ -69,6 +71,12 @@ function Bar({ at }: { at: MelodyAt }): JSX.Element {
   const tries = useRef<Tries<MelodyLock> | null>(null)
   const maybeFade = useCallback((): void => {
     if (!stopped.current || tries.current?.busy) return
+    if (failed.current) {
+      failed.current = false
+      setNotes([])
+      useToast.getState().show({ label: 'IT COULD NOT BE TRIED', meta: 'This device could not work out the key. Play it again.', mark: 'build' })
+      return
+    }
     setNotes((n) => { if (n.length >= count) setFading(true); return n })
   }, [count])
   useEffect(() => {
@@ -90,7 +98,8 @@ function Bar({ at }: { at: MelodyAt }): JSX.Element {
     for (let i = from.length - tune.length; i >= 0 && start < 0; i--) if (tune.every((n, j) => from[i + j] === n)) start = i
     const gaps = start >= 0 ? tune.slice(1).map((_, i) => Math.round(heard[start + i + 1].at - heard[start + i].at)) : undefined
     const key = { id: `melody:${made.lock.pubkey}`, itemPubkey: made.lock.pubkey, secretHex: made.lock.secretHex }
-    // Its key, so it is read again after a reload; its notes too when it is yours. Not kept, it still opens now.
+    // Its key, so it is read again after a reload; its notes too when it is yours. Not kept, it still opens now, and
+    // asks for its melody again after a reload (hud/ItemRows.tsx asksMelody).
     void commitMelodies(me, { [made.lock.pubkey]: { key: made.keyHex, salt: at.ask.salt, at: Math.floor(Date.now() / 1000), ...(at.mine ? { notes: tune, ...(gaps ? { gaps } : {}) } : {}) } }).catch(() => undefined)
     const step = answerStepMs(tune.length)
     owed.current = () => { void at.open(key).catch((err: unknown) => useToast.getState().show({ label: 'IT DID NOT OPEN', meta: err instanceof Error ? err.message : String(err), mark: 'build' })) }
@@ -112,7 +121,7 @@ function Bar({ at }: { at: MelodyAt }): JSX.Element {
         const made = await melodyLock(tune, await place, at.ask.salt)
         return made && made.lock.pubkey === at.ask.lock ? made : null
       },
-      { opened: (made, tune) => answer.current(made, tune), idle: maybeFade },
+      { opened: (made, tune) => answer.current(made, tune), idle: maybeFade, failed: () => { failed.current = true } },
       at.here,
     )
     tries.current = t
@@ -138,6 +147,7 @@ function Bar({ at }: { at: MelodyAt }): JSX.Element {
     if (!at.here()) { leave(); return }
     playback.stop()
     stopped.current = false
+    failed.current = false
     lightAt(at.id, midi)
     played.current = [...played.current, { midi, at: performance.now() }].slice(-count * 4)
     setNotes((n) => [...(fading ? [] : n), midi].slice(-count))

@@ -4,7 +4,7 @@
  * no playing, and never made where they are off. The tunes are made up for these
  * tests. Relays are mocked; no network.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -41,12 +41,13 @@ import { melodyLock } from '../../lib/melody/keyClient'
 import { regionKeyOffThread } from '../../lib/regionKeyOffThread'
 import type { Position } from '../../lib/space'
 import { doorSecret, resetDoorSecrets } from '../doorSecrets'
-import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY } from '../melodySeal'
-import { melodyStartAsked, melodyStartIn, START_TUNE, startAtMelodyChest } from '../melodyStart'
+import { forceMelodyRelay, forceMelodySealing, melodyGoesOut, melodySealing, MELODY_KEEPS_BAG, MELODY_LIVE_BAG, MELODY_LOCAL_NOTE, MELODY_NOT_ON_RELAYS, MELODY_NOT_YET, MELODY_RELAY_READY, melodyWords, START_TUNE } from '../melodySeal'
+import { melodyStartAsked, melodyStartIn, startAtMelodyChest } from '../melodyStart'
 import { hexToBytes, type NostrEvent } from '../../lib/events'
 import { AURORA_KIND } from '../../lib/aurora/auroraEntry'
-import { MELODIES_PREFIX, NOT_KEPT, keptMelody } from '../melodyKept'
-import { MELODIES_D, recoverMelodies, resetMelodySync, saveMelodies } from '../melodySync'
+import { publishMany, queryEach } from '../../lib/relay'
+import { MELODIES_PREFIX, NOT_KEPT, NOT_READ, keptMelody, type Melodies } from '../melodyKept'
+import { decodeMelodies, LATEST_MS, MELODIES_D, planOf, recordOf, RECORD_CHARS, recoverMelodies, resetMelodySync, saveMelodies, SOONEST_MS, startMelodySync } from '../melodySync'
 import { useBuilder } from '../useBuilder'
 import { useCyberspace } from '../useCyberspace'
 import { useInventory } from '../useInventory'
@@ -354,6 +355,209 @@ describe('your melodies on your other devices', () => {
   })
 })
 
+/** Your private record, as a relay has it. */
+const record = (): (typeof relay.events)[number] | undefined => relay.events.find((e) => e.tags.some((t) => t[1] === MELODIES_D))
+const writes = (): number => vi.mocked(publishMany).mock.calls.filter(([, e]) => e.tags.some((t) => t[1] === MELODIES_D)).length
+/** Melodies made up by the number, the first the oldest. */
+const many = (n: number): Melodies => Object.fromEntries(Array.from({ length: n }, (_, i) => {
+  const hex = (seed: number, chars: number): string => Array.from({ length: chars }, (_x, j) => ((Math.imul(i * 7919 + j * 104729 + seed, 2654435761) >>> 13) & 15).toString(16)).join('')
+  return [hex(1, 64), { key: hex(2, 64), salt: hex(3, 32), notes: Array.from({ length: 16 }, (_x, j) => 71 + ((i * 31 + j * 17) % 19)), gaps: Array.from({ length: 15 }, (_x, j) => 100 + ((i * 131 + j * 977) % 900)), at: 1000 + i }]
+}))
+
+describe('what the record gives away', () => {
+  it('is one size, whether it holds one melody or two hundred, a short one or a long', async () => {
+    expect([0, 1, 40, 150].map((n) => recordOf(many(n)).text.length)).toEqual([RECORD_CHARS, RECORD_CHARS, RECORD_CHARS, RECORD_CHARS])
+    useCyberspace.setState({ live: true })
+    await seal('One', melody([72, 74, 76], [200, 200]))
+    expect(await saveMelodies(me())).toBe(true)
+    const one = record()!
+    await seal('Two', melody())
+    expect(await saveMelodies(me())).toBe(true)
+    expect(record()!.id).not.toBe(one.id)
+    expect(record()!.content.length).toBe(one.content.length)
+  })
+
+  it('past what it holds, the newest are in it, and it is not written again for the rest', async () => {
+    const all = many(400)
+    const { text, holds } = recordOf(all)
+    expect(text).toHaveLength(RECORD_CHARS)
+    const kept = Object.keys(holds).length
+    expect(kept).toBeGreaterThan(150)
+    expect(kept).toBeLessThan(400)
+    expect(Math.min(...Object.values(holds).map((m) => m.at))).toBe(1000 + 400 - kept)
+    expect(decodeMelodies(text)).toEqual(holds)
+    localStorage.setItem(MELODIES_PREFIX + me(), JSON.stringify({ v: 1, m: all }))
+    useCyberspace.setState({ live: true })
+    expect(await saveMelodies(me())).toBe(true)
+    const before = record()!.id
+    expect(await saveMelodies(me())).toBe(true)
+    expect(record()!.id).toBe(before)
+  })
+})
+
+describe('when the record is written', () => {
+  let stop = (): void => {}
+  /** The app open from here on, its clock ours. */
+  const open = (): void => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] }); stop = startMelodySync() }
+  const pass = (ms: number): Promise<unknown> => vi.advanceTimersByTimeAsync(ms)
+  const due = (): number => (planOf(me())?.due ?? NaN) - Date.now()
+  beforeEach(() => { vi.mocked(publishMany).mockClear(); useCyberspace.setState({ live: true }) })
+  afterEach(() => { stop(); stop = () => {}; vi.useRealTimers() })
+
+  it('hours after the bag, never beside it, and then only looked at', async () => {
+    const d = (await seal('Tune', melody()))!
+    expect(d.published).toBe(true)
+    open()
+    expect(due()).toBeGreaterThanOrEqual(SOONEST_MS)
+    expect(due()).toBeLessThanOrEqual(LATEST_MS)
+    await pass(SOONEST_MS - 60_000)
+    expect(record()).toBeUndefined()
+    await pass(LATEST_MS)
+    expect(record()).toBeDefined()
+    expect(record()!.created_at * 1000 - d.createdAt * 1000).toBeGreaterThanOrEqual(SOONEST_MS - 60_000)
+    await pass(5 * 86_400_000)
+    expect(writes()).toBe(1)
+  })
+
+  it('a time past while the app was shut: within minutes of opening it, and not at once', async () => {
+    await seal('Tune', melody())
+    open()
+    stop()
+    vi.setSystemTime(Date.now() + 3 * 86_400_000)
+    stop = startMelodySync()
+    await pass(20_000)
+    expect(record()).toBeUndefined()
+    await pass(5 * 60_000)
+    expect(record()).toBeDefined()
+  })
+
+  it('a second lock puts it off again; one made here a moment ago holds it back too', async () => {
+    stop = startMelodySync()
+    await seal('One', melody())
+    const lock = named('One').chest!.lockPubkey
+    localStorage.setItem(`onosendai:melodies-out:${me()}`, JSON.stringify({ due: Date.now() - 1, locks: [lock], id: '' }))
+    await seal('Two', melody(OTHER, []))
+    expect(due()).toBeGreaterThan(SOONEST_MS - 60_000)
+    stop()
+    // Due now, with both known: they were made seconds ago all the same.
+    localStorage.setItem(`onosendai:melodies-out:${me()}`, JSON.stringify({ due: Date.now() - 1, locks: chests().map((d) => d.chest!.lockPubkey), id: '' }))
+    open()
+    await pass(5 * 60_000)
+    expect(record()).toBeUndefined()
+    expect(due()).toBeGreaterThan(0)
+    await pass(3 * SOONEST_MS)
+    expect(record()).toBeDefined()
+  })
+
+  it('a chest sealed in LOCAL and put LIVE later is in it; one that stays LOCAL asks for nothing', async () => {
+    useCyberspace.setState({ live: false })
+    stop = startMelodySync()
+    const d = (await seal('Tune', melody()))!
+    useCyberspace.setState({ live: true })
+    expect(planOf(me())).toBeNull()
+    expect(await S().broadcast(d.lookupId)).toBe(true)
+    expect(planOf(me())?.locks).toEqual([d.chest!.lockPubkey])
+    stop()
+    open()
+    await pass(LATEST_MS + SOONEST_MS)
+    expect(record()).toBeDefined()
+  })
+
+  it('no relay took it: tried again within the hour', async () => {
+    await seal('Tune', melody())
+    open()
+    await pass(due() - 1)
+    vi.mocked(publishMany).mockResolvedValueOnce({ ok: false, reason: 'down' })
+    await pass(1000)
+    expect(writes()).toBe(1)
+    expect(record()).toBeUndefined()
+    await pass(SOONEST_MS)
+    expect(record()).toBeDefined()
+  })
+
+  it('a relay that does not answer may hold a newer one: nothing is written until every one does', async () => {
+    await seal('Tune', melody())
+    vi.mocked(queryEach).mockResolvedValueOnce([{ url: 'wss://relay.test', outcome: 'answered', reason: '', events: [] }, { url: 'wss://other.test', outcome: 'unreachable', reason: 'down', events: [] }])
+    expect(await saveMelodies(me())).toBe(false)
+    expect(writes()).toBe(0)
+    expect(await saveMelodies(me())).toBe(true)
+  })
+
+  it('an older copy written over it: this device puts back what is missing, and keeps what the other had', async () => {
+    const one = (await seal('One', melody()))!.chest!.lockPubkey
+    expect(await saveMelodies(me())).toBe(true)
+    const older = record()!
+    const two = (await seal('Two', melody(OTHER, [])))!.chest!.lockPubkey
+    open()
+    await pass(LATEST_MS)
+    expect(record()!.id).not.toBe(older.id)
+    relay.events = [...relay.events.filter((e) => e !== record()), older]
+    await pass(2 * 86_400_000 + SOONEST_MS)
+    vi.useRealTimers()
+    localStorage.removeItem(MELODIES_PREFIX + me())
+    await recoverMelodies(me())
+    expect([one, two].map((lock) => !!keptMelody(me(), lock)?.notes)).toEqual([true, true])
+  })
+})
+
+describe('a list of melodies this build cannot read', () => {
+  it.each(['junk', '{"v":2,"m":{}}', '{"v":1}'])('%s is never written over: sealing says so', async (text) => {
+    localStorage.setItem(MELODIES_PREFIX + me(), text)
+    useCyberspace.setState({ live: true })
+    expect(await seal('Tune', melody())).toBeUndefined()
+    expect(S().deployError).toBe(NOT_READ)
+    expect(await saveMelodies(me())).toBe(false)
+    expect(localStorage.getItem(MELODIES_PREFIX + me())).toBe(text)
+    expect(relay.events).toEqual([])
+  })
+})
+
+describe('the preview’s test chest never goes to a relay, LIVE on or not', () => {
+  beforeEach(() => {
+    vi.stubGlobal('location', { hostname: 'onosendai-abc.vercel.app', search: '' })
+    vi.stubEnv('VITE_VERCEL_ENV', 'preview')
+  })
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs() })
+  const placed = async (): Promise<MyDeployment> => {
+    await startAtMelodyChest(me())
+    S().selectSecret(null)
+    useCyberspace.setState({ live: true })
+    return chests()[0]
+  }
+
+  it('not by LIVE on its card, after a reload either', async () => {
+    const d = await placed()
+    for (const _ of [0, 1]) {
+      expect(await S().broadcast(d.lookupId)).toBe(false)
+      expect(S().broadcastError).toBe(melodyWords().note)
+      useShards.setState({ mine: JSON.parse(storedMine(S().mine)) as MyDeployment[] })
+    }
+    expect(relay.events).toEqual([])
+  })
+
+  it('not with something placed beside it, nor moved, renamed or made a door', async () => {
+    const d = await placed()
+    await seal('Beside', { pubkey: forgeKey('Key').itemPubkey, label: 'Key' })
+    expect(S().deployError).toBe(melodyWords().keepsBag)
+    S().cancelDeploy()
+    expect(await S().resealChest(d.eventId, { name: 'Renamed', requires: '', lock: keep(d), contents: [{ kind: 'message', text: 'x' }] })).toBeNull()
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    S().startMoveChest(named('Renamed').eventId)
+    await S().deploy()
+    expect(S().deployError).toBeNull()
+    expect(await played(named('Renamed'), START_TUNE.notes)).toEqual(['x'])
+    expect(await S().convertToDoor(named('Renamed').eventId)).toBeNull()
+    expect(chests().map((c) => c.published)).toEqual([false])
+    expect(relay.events).toEqual([])
+  })
+
+  it('any other tune sealed on a preview goes out as it would anywhere', async () => {
+    await placed()
+    goTo({ ...CURSOR, x: CURSOR.x + (1n << 20n) })
+    expect(await seal('Tune', melody())).toMatchObject({ published: true })
+  })
+})
+
 describe('switched off, a melody lock stays on this device, LIVE or not', () => {
   const key = (name = 'Key'): ChestLock => ({ pubkey: forgeKey(name).itemPubkey, label: name })
   const melodyOut = (): boolean => relay.events.length > 0
@@ -450,8 +654,6 @@ describe('switched off, a melody lock stays on this device, LIVE or not', () => 
 
   it('the hold lifted sends nothing by itself, not after a reload nor an EDIT: LIVE on its card is what sends it', async () => {
     const d = (await seal('Tune', melody()))!
-    // Sealing it asked for the private record to be saved, which the hold stops: let that be over first.
-    await new Promise((r) => setTimeout(r, 200))
     expect(await saveMelodies(me())).toBe(false)
     forceMelodyRelay(true)
     useShards.setState({ mine: JSON.parse(storedMine(S().mine)) as MyDeployment[] })

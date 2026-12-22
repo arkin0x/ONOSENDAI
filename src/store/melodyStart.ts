@@ -5,9 +5,10 @@
  * production the address does nothing.
  *
  * It is an ordinary chest of yours, sealed as SEAL A CHEST does, but a preview
- * talks to the real relays and nobody asked for this one to be out there: LIVE
- * is turned off first, as the swarm's grant does (store/useTerrain.ts), so it
- * stays on this device. Asked again where one stands already, its
+ * talks to the real relays and nobody asked for this one to be out there. So
+ * it never goes to one, LIVE turned on again or not (store/melodySeal.ts
+ * isTestTune), and LIVE is turned off first, as the swarm's grant does
+ * (store/useTerrain.ts), so that nobody waits for it out there. Asked again where one stands already, its
  * card comes up and nothing new is made. Whoever signs in later in the visit
  * gets one too, once it is known where they stand.
  */
@@ -16,14 +17,12 @@ import { previewHost } from '../lib/blueprint/devGrant'
 import { MELODY_REQUIRES } from '../lib/melody/format'
 import type { Position } from '../lib/space'
 import { chainStand, onChainRead, savedChainLoaded, useCyberspace } from './useCyberspace'
-import type { Tune } from './melodySeal'
+import { START_TUNE } from './melodySeal'
 import { positionOf, regionOf, useShards } from './useShards'
 import { useToast } from './useToast'
 import { tutorialStarts, useTutorial } from './useTutorial'
 
 export const START_NAME = 'Humming Box'
-/** Made up for this. No sharps, so it is easy to pick up by ear. */
-export const START_TUNE: Tune = { notes: [72, 79, 77, 81, 84], gaps: [320, 320, 320, 480] }
 const HEIGHT = 4
 /** The longest it waits to be told where you stand before starting where the app has you, ms. */
 const STAND_WAIT_MS = 12_000
@@ -64,7 +63,7 @@ export async function startAtMelodyChest(pubkey: string): Promise<string | null>
   const here = (at: Position): string => regionOf(at, 0, HEIGHT)
   const standing = (): string | null => S().mine.find((d) => d.chest?.melody && d.chest.name === START_NAME && here(positionOf(d)) === here(useCyberspace.getState().cursor))?.eventId ?? null
   if (!standing()) {
-    // LOCAL or not, a bag that is out there already goes out again with whatever joins it.
+    // It cannot join a bag that is out there: said in its own words, before anything is placed.
     if (S().mine.some((d) => d.published && d.height === HEIGHT && here(positionOf(d)) === here(useCyberspace.getState().cursor))) {
       useToast.getState().show({ label: 'NO MELODY CHEST', meta: 'You have things here on the relays. Stand somewhere else.', mark: 'build' })
       return null

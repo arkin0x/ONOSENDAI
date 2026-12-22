@@ -51,6 +51,12 @@ const IN_SECS = 4.9
 /** A recording slower than the sound it is played into is filled in by straight lines, which dulls its top a little:
  *  the echo is brightened by as much beforehand (within 0.3 dB up to 2.8 kHz). */
 const LIFT = 0.129
+/** The last of every echo, let down to nothing, s. */
+const ECHO_FADE = 0.25
+/** The last `n` samples let down evenly to nothing, so the end of a sound is not a step. */
+export function letDown(d: Float32Array, n: number): void {
+  for (let i = 0; i < n && i < d.length; i++) d[d.length - 1 - i] *= i / n
+}
 
 const hz = (index: number): number => 440 * 2 ** ((71 + index - 69) / 12)
 const now = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -408,6 +414,7 @@ async function prepareSome(indices: number[], mine: number): Promise<Prepared[] 
       // Brightened by as much as playing it slower will dull it.
       let before = 0
       for (let i = 0; i < d.length - 1; i++) { const x = d[i]; d[i] = x * (1 + 2 * LIFT) - LIFT * (before + d[i + 1]); before = x }
+      letDown(d, Math.floor(WET_SR * ECHO_FADE))
       await breath()
     }
     out.push({ note: notes[k], wet, took })

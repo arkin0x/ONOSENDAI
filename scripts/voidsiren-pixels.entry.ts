@@ -6,7 +6,7 @@
 import { Euler, FloatType, Matrix4, Mesh, NearestFilter, PerspectiveCamera, Scene, WebGLRenderTarget, WebGLRenderer, Group } from 'three'
 import { voidsirenGeometry, voidsirenParts } from '../src/lib/voidsiren/model'
 import { bakeSky, newMoving, noiseTexture, voidsirenMaterial } from '../src/lib/voidsiren/material'
-import { aimCamera, poseAt } from '../src/lib/voidsiren/pose'
+import { POSE_ORDER, aimCamera, type Box } from '../src/lib/voidsiren/pose'
 
 const W = window as unknown as { __out?: unknown }
 try {
@@ -20,10 +20,11 @@ try {
   g.add(mesh); scene.add(g)
   const px = new Float32Array(w * h * 4)
   let bad = 0, drawn = 0, top = 0, views = 0
-  for (const up of [0, 0.5, 1]) for (let yaw = 0; yaw < 8; yaw++) for (const pitch of [-1.5, -0.5, 0, 0.6, 1.5]) {
-    const p = poseAt(up)
-    g.position.set(0, p.y, p.z); g.rotation.set(p.tilt, 0, 0)
-    aimCamera(cam, { width: w, height: h, heldFoot: 101, raisedFoot: 61 }, up)
+  // A phone's box with its stick and column, and one with neither: every pose it is held in.
+  const wide: Box = { width: w, height: h, heldFoot: 101, raisedFoot: 61 }, phone: Box = { ...wide, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 149 } }, short: Box = { ...phone, stick: { x: 73, y: 217, r: 49 }, column: { x: 192, y: 20 } }
+  for (const box of [wide, phone, short]) for (const up of [0, 0.5, 1]) for (let yaw = 0; yaw < 8; yaw++) for (const pitch of [-1.5, -0.5, 0, 0.6, 1.5]) {
+    const p = aimCamera(cam, box, up)
+    g.position.set(p.x, p.y, p.z); g.rotation.set(p.tilt, p.yaw, p.roll, POSE_ORDER)
     moving.uUp.value = up
     moving.uTurn.value.setFromMatrix4(new Matrix4().makeRotationFromEuler(new Euler(pitch, yaw * Math.PI / 4, 0, 'YXZ')))
     for (let i = 0; i < 19; i++) { moving.uGlow.value[i] = (yaw + i) % 3 === 0 ? 1 : 0; moving.uTouch.value[i] = (i % 5) / 4; moving.uShake.value[i] = moving.uGlow.value[i] * 0.006 }

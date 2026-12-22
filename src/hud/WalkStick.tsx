@@ -162,6 +162,7 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     captured.current = false
     rect.current = null
     area.current = null
+    if (zone.current) Object.assign(zone.current.style, { translate: '', height: '' })
     stickHold({ fwd: 0, strafe: 0, mag: 0 }, null)
     draw(null)
     onHeld(false)
@@ -184,13 +185,22 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     const hidden = (): void => { if (document.visibilityState !== 'visible') away() }
     const lifted = (e: PointerEvent): void => { if (tracker.state?.id === e.pointerId) release(e.pointerId) }
     const moved = (e: PointerEvent): void => { if (!captured.current && tracker.state?.id === e.pointerId) moveTo(e.pointerId, e.clientX, e.clientY) }
+    // The phone turned: the zone is elsewhere, and the ring is drawn from it.
+    const turned = (): void => {
+      if (!tracker.state || !zone.current) return
+      rect.current = zone.current.getBoundingClientRect()
+      area.current = sceneBounds(rect.current)
+      draw(tracker.state)
+    }
     const opts = { capture: true, passive: true }
+    window.addEventListener('resize', turned)
     window.addEventListener('blur', away)
     document.addEventListener('visibilitychange', hidden)
     window.addEventListener('pointerup', lifted, opts)
     window.addEventListener('pointercancel', lifted, opts)
     window.addEventListener('pointermove', moved, opts)
     return () => {
+      window.removeEventListener('resize', turned)
       window.removeEventListener('blur', away)
       document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('pointerup', lifted, opts)
@@ -213,6 +223,9 @@ export function WalkStickZone({ terrain, onHeld, veil = '', onLand }: { terrain:
     e.stopPropagation()
     rect.current = e.currentTarget.getBoundingClientRect()
     area.current = sceneBounds(rect.current)
+    // The zone keeps its place while held, wherever the HUD takes the resting ring meanwhile: the live ring is drawn in it.
+    const { translate, height } = getComputedStyle(e.currentTarget)
+    Object.assign(e.currentTarget.style, { translate, height })
     try { e.currentTarget.setPointerCapture(e.pointerId); captured.current = true } catch { captured.current = false /* the window hears its moves and lift */ }
     draw(tracker.move(e.pointerId, e.clientX, e.clientY))
     onHeld(true)

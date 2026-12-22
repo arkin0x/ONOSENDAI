@@ -3,8 +3,8 @@
  *
  * | | Held | Raised |
  * |---|---|---|
- * | where | low, in the middle, its far end well under the cross | its tines under your thumbs, its yoke just under the cross |
- * | walking | as with anything in hand | the keys walk on; a phone's stick steps aside for the thumbs |
+ * | where | low, its far end well under the cross; on a phone beside the thumbs' controls (lib/voidsiren/pose.ts) | its tines under your thumbs, its yoke just under the cross |
+ * | walking | as with anything in hand | the keys walk on, or a phone's stick, which stands over its left shoulder |
  * | looking | as ever | a drag on the scene over it |
  * | the tines | rest | a finger or the mouse on one, sliding from one to the next; or the notes' keys (hud/melody/keyboard.ts) |
  *
@@ -35,7 +35,7 @@ import { isVoidsiren } from '../../lib/voidsiren/item'
 import { loadVoidsiren } from '../../lib/voidsiren/loadModel'
 import { TINES, TINE_ROW, tineY, voidsirenGeometry, type VoidsirenParts } from '../../lib/voidsiren/model'
 import { bakeSky, glowMaterial, newMoving, noiseTexture, voidsirenMaterial } from '../../lib/voidsiren/material'
-import { VOIDSIREN_CAMERA, aimCamera, poseAt, tineAt, tineSpots, type Box, type TineSpot } from '../../lib/voidsiren/pose'
+import { POSE_ORDER, VOIDSIREN_CAMERA, aimCamera, tineAt, tineSpots, type Box, type TineSpot } from '../../lib/voidsiren/pose'
 import { hush, pluckTine, voiceOpen, wakeVoice } from '../../lib/voidsiren/voice'
 import './voidsiren.css'
 
@@ -125,10 +125,10 @@ function Instrument({ parts, shown, playing, frame }: { parts: VoidsirenParts; s
   useFrame(() => {
     const g = group.current
     if (!g || !frame.box) return
-    const e = up.current, eased = e * e * (3 - 2 * e), p = poseAt(eased), m = made.moving, now = performance.now()
-    g.position.set(0, p.y, p.z)
-    g.rotation.set(p.tilt, 0, 0)
-    aimCamera(camera, frame.box, eased)
+    const e = up.current, eased = e * e * (3 - 2 * e), m = made.moving, now = performance.now()
+    const p = aimCamera(camera, frame.box, eased)
+    g.position.set(p.x, p.y, p.z)
+    g.rotation.set(p.tilt, p.yaw, p.roll, POSE_ORDER)
     m.uTurn.value.setFromMatrix4(turn.current.makeRotationFromQuaternion(cameraPose))
     m.uUp.value = eased
     m.uPearl.value.set(0, 0, 0)
@@ -158,15 +158,24 @@ function useBox(): { ref: (el: HTMLDivElement | null) => void; box: Box | null; 
     if (!el) return
     const read = (): void => {
       const cs = getComputedStyle(el), px = (v: string): number => parseFloat(v) || 0
-      const foot = (which: string): number => { const f = el.querySelector(`.voidsiren__foot--${which}`); return f ? px(getComputedStyle(f).bottom) : 0 }
-      const now: Box = { width: px(cs.width), height: px(cs.height), heldFoot: foot('held'), raisedFoot: foot('raised') }
-      setBox((was) => (now.width <= 0 || now.height <= 0 ? was : was && was.width === now.width && was.height === now.height && was.heldFoot === now.heldFoot && was.raisedFoot === now.raisedFoot ? was : now))
+      const width = px(cs.width), height = px(cs.height)
+      const mark = (which: string): { x: number; y: number; w: number; foot: number } => {
+        const f = el.querySelector(`.voidsiren__mark--${which}`), m = f && getComputedStyle(f)
+        return m ? { x: px(m.left), y: height - px(m.bottom) - px(m.height), w: px(m.width), foot: px(m.bottom) } : { x: 0, y: 0, w: 0, foot: 0 }
+      }
+      const stick = mark('stick'), column = mark('column')
+      const now: Box = {
+        width, height, heldFoot: mark('held').foot, raisedFoot: mark('raised').foot,
+        stick: stick.w > 0 ? { x: stick.x + stick.w / 2, y: stick.y + stick.w / 2, r: stick.w / 2 } : null,
+        column: column.w > 0 ? { x: column.x, y: column.y } : null,
+      }
+      setBox((was) => (width <= 0 || height <= 0 || (was && JSON.stringify(was) === JSON.stringify(now)) ? was : now))
     }
     read()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(read)
     ro.observe(el)
-    for (const f of el.querySelectorAll('.voidsiren__foot')) ro.observe(f)
+    for (const f of el.querySelectorAll('.voidsiren__mark')) ro.observe(f)
     return () => ro.disconnect()
   }, [el])
   return { ref, box, el }
@@ -261,9 +270,11 @@ export default function HeldVoidsiren({ shown, covered }: { shown: boolean; cove
   const dpr = touchScreen() ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : undefined
   return (
     <>
-      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
-        <span className="voidsiren__foot voidsiren__foot--held" />
-        <span className="voidsiren__foot voidsiren__foot--raised" />
+      <div ref={ref} className={`terrain-held terrain-held--voidsiren${walking && !playing ? ' is-walking' : ''}${playing ? ' is-raised' : ''}${shown ? ' is-shown' : ''}`} style={shown ? undefined : { visibility: 'hidden' }} aria-hidden>
+        <span className="voidsiren__mark voidsiren__mark--held" />
+        <span className="voidsiren__mark voidsiren__mark--raised" />
+        <span className="voidsiren__mark voidsiren__mark--stick" />
+        <span className="voidsiren__mark voidsiren__mark--column" />
         <div className="voidsiren__sway">
           <HeldView shown={shown && parts !== null} camera={VOIDSIREN_CAMERA} className="voidsiren__view" dpr={dpr}>
             {parts && <Instrument parts={parts} shown={shown} playing={playing} frame={frame} />}

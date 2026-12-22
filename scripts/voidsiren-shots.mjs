@@ -1,12 +1,12 @@
 /**
- * voidsiren-shots.mjs: the Voidsiren in your hand in GO (terrain/voidsiren/), at 390x844 and 1440x900: held, raised to
+ * voidsiren-shots.mjs: the Voidsiren in your hand in GO (terrain/voidsiren/), at 390x844, 320x568 and 1440x900: held, raised to
  * be played, a tine lit, the hotbar; and what must hold beside the pictures, each printed as ok or FAIL.
  *
  * On a fixed throwaway key in LOCAL mode. Every other host is refused and every socket answered here: nothing is sent.
  *
  * Usage: start the dev server (npx vite --port 5391), then
  *   node scripts/voidsiren-shots.mjs [http://localhost:5391/] [out dir]
- * ONLY=390x844|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
+ * ONLY=390x844|320x568|1440x900 for one screen; MEASURE=1 takes frame times instead, at 390x844 and four times slowed: a
  * block and the Voidsiren held, raised and played, with its own voice and with the first (?voice=1), the view turning all
  * the while so everything held is drawn every frame.
  */
@@ -19,7 +19,8 @@ const OUT = process.argv[3] ?? '/tmp/voidsiren-shots'
 mkdirSync(OUT, { recursive: true })
 const SK = Uint8Array.from(Buffer.from('7f3c1d0b9a8e6f5d4c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5', 'hex'))
 const PK = getPublicKey(SK), NS = nip19.nsecEncode(SK)
-const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '1440x900', w: 1440, h: 900, touch: false }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
+// `brief`: only how it lies and how it is played and walked with there.
+const SIZES = [{ name: '390x844', w: 390, h: 844, touch: true }, { name: '320x568', w: 320, h: 568, touch: true, brief: true }, { name: '1440x900', w: 1440, h: 900, touch: false }].filter((s) => !process.env.ONLY || s.name === process.env.ONLY)
 let failed = 0
 const check = (size, what, ok, more = '') => { if (!ok) failed++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${size} ${what}${more ? ` (${more})` : ''}`) }
 
@@ -107,6 +108,14 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.waitForFunction(() => document.querySelector('.terrain-held--voidsiren canvas'), null, { timeout: 90_000 })
   await page.waitForTimeout(5000)
   await shot('held')
+  if (size.touch) {
+    // It is placed by marks of its own (voidsiren.css): they are where the thumbs' controls really stand.
+    const m = await page.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect(), stick = r('.voidsiren__mark--stick'), ring = r('.walkstick-home .walkstick__plate'), col = r('.voidsiren__mark--column'), smash = r('.terrain-tools__slot--smash'), play = r('.terrain-act--play'), jump = r('.touchpad__key--jump')
+      return { ring: Math.max(...['left', 'top', 'right', 'bottom'].map((k) => Math.abs(stick[k] - ring[k]))), left: Math.min(smash.left, play.left, jump.left) - col.left, top: Math.min(smash.top, jump.top) - col.top }
+    })
+    check(size.name, 'it keeps clear of the controls where they are', m.ring < 2.5 && Math.abs(m.left) < 1.5 && m.top > -1.5 && m.top < 8, JSON.stringify(m))
+  }
   const bx = await page.locator('.terrain-hotbar').boundingBox()
   await shot('hotbar', { x: Math.max(0, bx.x - 10), y: bx.y - 60, width: Math.min(size.w, bx.width + 20), height: bx.height + 70 })
   // Raised, as a hand would.
@@ -132,6 +141,29 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   const to = await pose(page)
   check(size.name, 'a drag on the scene looks round while raised', from.some((v, i) => Math.abs(v - to[i]) > 0.01))
   check(size.name, 'and it stays raised', await playing(page))
+  if (size.touch) {
+    // One thumb on the stick, the other on a tine.
+    const cdp = await ctx.newCDPSession(page), send = (type, at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([id, x, y]) => ({ id, x, y })) })
+    const r = await page.locator('.walkstick-home').boundingBox(), sx = r.x + r.width / 2, sy = r.y + r.height / 2, first = spot[0]
+    // Raised, the stick stands over the instrument: clear of its yoke (the box's top edge is where that may begin), the ✕ and the chips.
+    const clear = await page.evaluate(() => {
+      const q = (s) => [...document.querySelectorAll(s)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0), ring = q('.walkstick-home .walkstick__plate')[0]
+      const foot = parseFloat(getComputedStyle(document.querySelector('.voidsiren__mark--raised')).bottom), yoke = innerHeight - foot - Math.min((340 * innerWidth) / 390, innerHeight / 2 - 12 - foot)
+      const hits = [...document.querySelectorAll('button, .chainstatus')].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && getComputedStyle(e).visibility !== 'hidden' && r.left < ring.right && r.right > ring.left && r.top < ring.bottom && r.bottom > ring.top }).map((e) => e.className)
+      return { over: Math.round(yoke - ring.bottom), wide: Math.round(ring.width), hits }
+    })
+    check(size.name, 'the stick stands over the yoke, clear of everything, its size kept', clear.over >= 4 && clear.over < 24 && clear.wide >= 90 && clear.hits.length === 0, JSON.stringify(clear))
+    await send('touchStart', [[1, sx, sy]]); await send('touchMove', [[1, sx, sy - 44]]); await page.waitForTimeout(400)
+    const live = await page.evaluate(() => { const r = document.querySelector('.walkstick__base').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })
+    check(size.name, 'the live ring is where the thumb landed', Math.hypot(live[0] - sx, live[1] - sy) < 6, `${live.map(Math.round)} for ${Math.round(sx)},${Math.round(sy)}`)
+    const n = await page.evaluate(() => window.__heard)
+    await send('touchStart', [[1, sx, sy - 44], [2, first[0], first[1] - 12]]); await page.waitForTimeout(400)
+    const both = await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk.getState(); return { stick: document.querySelector('.walkstick__base').classList.contains('is-on'), walks: w.open !== null || w.behind > 0 } })
+    check(size.name, 'the stick walks while the other thumb plays', both.stick && both.walks && (await page.evaluate(() => window.__heard)) > n && await playing(page), JSON.stringify(both))
+    await shot('walking')
+    await send('touchEnd', []); await page.waitForTimeout(400)
+    check(size.name, 'and let go, it stops', !(await page.evaluate(() => document.querySelector('.walkstick__base').classList.contains('is-on'))))
+  }
   const eye = () => page.evaluate(async () => { const e = await import('/src/lib/walkEye.ts'); return [e.walkEye.x + e.walkFrac.x, e.walkEye.y + e.walkFrac.y, e.walkEye.z + e.walkFrac.z] })
   if (!size.touch) {
     // Read as it goes: a finished step can bring the eye's numbers back to where they began.
@@ -149,6 +181,7 @@ for (const size of process.env.MEASURE ? [] : SIZES) {
   await page.waitForTimeout(700)
   check(size.name, size.touch ? 'the ✕ lowers it' : 'Esc lowers it', !(await playing(page)))
   await shot('lowered')
+  if (size.brief) { check(size.name, 'nothing sent names it', !/voidsiren|\b1010\b/i.test(JSON.stringify(sent.map((e) => [e.kind, e.tags, e.content]))), `${sent.length} tried`); check(size.name, 'no errors', errors.length === 0); await ctx.close(); continue }
   await page.evaluate(async () => (await import('/src/store/useVoidsiren.ts')).raiseVoidsiren(true))
   await page.waitForTimeout(500)
   await choose(page, (at + 1) % b.hotbar.length)

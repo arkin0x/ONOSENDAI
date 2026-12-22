@@ -15,9 +15,14 @@
 .terrain-held.terrain-held--voidsiren { overflow: hidden; }
 .voidsiren__view { width: 100%; height: 100%; }
 /* Where its lowest point stands: held, behind the hotbar's top edge; raised, over the bottom row (the hotbar steps aside). */
-.voidsiren__foot { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
-.voidsiren__foot--held { bottom: calc(var(--dock-top) + 2px); }
-.voidsiren__foot--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
+.voidsiren__mark { position: absolute; left: 0; width: 1px; height: 0; visibility: hidden; }
+.voidsiren__mark--held { bottom: calc(var(--dock-top) + 2px); }
+.voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 6px); }
+/* What it keeps clear of: the walk stick's ring at rest, and the right thumb's column (SMASH, SURVEY, PLAY) with JUMP and
+   DOWN beside it, from the column's left edge and top (styles.css .terrain-tools). */
+.voidsiren__mark--stick { left: calc(var(--walkpad-left) + (var(--walkside-width) - 98px) / 2); bottom: calc(var(--walkside-bottom) + (var(--walkside-width) - 98px) / 2); width: 98px; height: 98px; }
+.voidsiren__mark--column { --col-w: 62px; left: calc(100% - var(--controls-right) - var(--walkside-width) - 8px - var(--col-w)); bottom: var(--tools-bottom); width: var(--col-w); height: 154px; }
+@media (max-width: 399px) { .voidsiren__mark--column { --col-w: 54px; } }
 /* It breathes at rest and bobs with a walk, as the Compiler does. Raised it is still: the tines are where they are drawn. */
 .voidsiren__sway { width: 100%; height: 100%; animation: terrain-compiler-breathe 3.6s ease-in-out infinite alternate; }
 .terrain-held--voidsiren.is-walking .voidsiren__sway { animation: terrain-compiler-bob 460ms ease-in-out infinite alternate; }
@@ -31,12 +36,34 @@
 .voidsiren__play { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 /* At the handle's end; on a phone, at the screen's edge. */
 .voidsiren__close { position: absolute; right: max(16px, calc(50% - 212px)); top: 12px; pointer-events: auto; color: #fff; border-color: rgba(200, 245, 255, 0.45); background: rgba(3, 10, 16, 0.6); }
-/* What the thumbs' controls stood on is the tines' now: each steps aside in its place, and comes back in it. */
-.app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkstick, .walkstick-home, .walkside, .touchpad--mode-walk, .walklook, .terrain-hint) { visibility: hidden !important; pointer-events: none !important; }
+/* What the thumbs' controls stood on is the tines' now: each steps aside in its place, and comes back in it. The stick
+   stays to walk with, moved (below). */
+.app:has(.voidsiren__play) :is(.terrain-tools, .terrain-hotbar, .walkside, .walklook, .terrain-hint, .walkstick-home--keys) { visibility: hidden !important; pointer-events: none !important; }
+
+/* In the hand, the stick's ring at rest is behind the instrument: both are at the foot of the page's order, and the
+   instrument comes after it. The ring under a thumb is still over everything. */
+.app:has(.terrain-held--voidsiren.is-shown) .touchpad--mode-walk { z-index: 0; }
+/* Raised on a phone held upright, the stick goes up with it, in one movement (HeldVoidsiren.tsx RAISE_MS), to stand
+   over the yoke's left end: the instrument takes the whole width under it (pose.ts: 340 tall in a drawing 390 wide, no
+   taller than its box). The zone is then just the ring's own box, so a drag anywhere else looks round;
+   it is there at once, so a thumb is never early. A stick already
+   held stays under its thumb until it is let go (hud/WalkStick.tsx). */
+:root:not([data-hud-slide]) .app:has(.terrain-held--voidsiren) .touchpad--mode-walk { transition: bottom 160ms ease, translate 240ms cubic-bezier(0.36, 0, 0.64, 1); }
+@media (max-width: 767px) and (orientation: portrait) {
+  .app:has(.voidsiren__play) {
+    --void-foot: calc(var(--hotbar-bottom) + 6px);
+    --stick-rise: calc(var(--void-foot) + min(100vw * 340 / 390, 50dvh - 12px - var(--void-foot)) + 8px - var(--walkside-bottom) - 12px);
+  }
+  .app:has(.voidsiren__play) :is(.touchpad--mode-walk, .walkstick) { translate: var(--hud-shift-l) calc(-1 * var(--stick-rise)); }
+  .app:has(.voidsiren__play) .walkstick { height: var(--walkside-width); }
+}
+@media (prefers-reduced-motion: reduce) { :root:not([data-hud-slide]) .app:has(.terrain-held--voidsiren) .touchpad--mode-walk { transition: none; } }
 
 /* With a keyboard, each tine's key under its point; a sharp's is Shift with the key before it. */
 .voidsiren__key { display: none; }
 @media (hover: hover) and (pointer: fine) {
+  /* A mouse and keys: no stick and no column of buttons to keep clear of. */
+  .voidsiren__mark--stick, .voidsiren__mark--column { width: 0; }
   .voidsiren__key {
     position: absolute;
     display: grid;
@@ -52,7 +79,7 @@
   }
   .voidsiren__key.is-sharp { opacity: 0.7; filter: drop-shadow(0 0 3px #000); }
   .voidsiren__play.is-sharp .voidsiren__key.is-sharp { opacity: 1; color: var(--accent, #7cffc4); }
-  .voidsiren__foot--raised { bottom: calc(var(--hotbar-bottom) + 22px); }
+  .voidsiren__mark--raised { bottom: calc(var(--hotbar-bottom) + 22px); }
   /* A mouse has no thumb buttons: PLAY stays, with its key on it (styles.css hides the rest). */
   .app:not(:has(.voidsiren__play)) .terrain-tools.terrain-tools > .terrain-act--play.terrain-act--play { visibility: visible; pointer-events: auto; }
 }

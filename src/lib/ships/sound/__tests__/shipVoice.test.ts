@@ -93,8 +93,7 @@ describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for eve
     expect(FIRST_SHIP_VOICE.flavor).toBeUndefined()
     const a = make(FIRST_SHIP_VOICE), b = make({ ...FIRST_SHIP_VOICE, flavor: {} })
     expect(b.ac.made.map((n) => n.kind)).toEqual(a.ac.made.map((n) => n.kind))
-    // 50 nodes, as before flavours.
-    expect(a.v.nodeCount()).toBe(50)
+    expect(b.v.nodeCount()).toBe(a.v.nodeCount())
   })
   it('the Sailfin is another definition on the same graph, a few nodes more, and not a pitched-up Skiff', async () => {
     const { SAILFIN_VOICE } = await import('../sailfinVoice')

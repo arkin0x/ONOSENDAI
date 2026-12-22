@@ -15,6 +15,7 @@
  *   12-go-again     VIEW pressed behind you: GO. Every frame of the way back: F, G, E, Q and a tap do nothing till it is home
  *   13-jump-look    a drag in the middle of a jump: still behind you, the camera turned about you
  *   14-landed       landed: free
+ *   15-look-round   a drag on a ride: the same, held for its picture
  * It prints what the stores say at each step, and that neither the chain nor the cursor moved by any of it.
  *
  * Nothing reaches a relay: every non-localhost request is refused, every socket is answered here, LOCAL is set before
@@ -214,7 +215,7 @@ for (const screen of SCREENS) {
     const cam = (await import('/src/scene/followCam.ts')).followCam
     const canvas = document.querySelector('canvas[data-scene]')
     // Made-up pointers cannot be captured or let go of: the browser throws at whoever asks.
-    canvas.setPointerCapture = () => {}; canvas.releasePointerCapture = () => {}
+    Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}
     const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
     const tap = () => { for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, button: 0, clientX: 150, clientY: 300 })) }
     const acts = () => {
@@ -257,7 +258,7 @@ for (const screen of SCREENS) {
     const [f, look, w] = await Promise.all(['/src/store/followView.ts', '/src/lib/followLook.ts', '/src/store/useWalk.ts'].map((p) => import(/* @vite-ignore */ p)))
     const canvas = document.querySelector('canvas[data-scene]')
     // Made-up pointers cannot be captured or let go of: the browser throws at whoever asks.
-    canvas.setPointerCapture = () => {}; canvas.releasePointerCapture = () => {}
+    Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}
     const frame = () => new Promise((r) => requestAnimationFrame(r))
     const key = (type) => window.dispatchEvent(new KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true, cancelable: true }))
     const ptr = (type, x) => (type === 'pointermove' ? document : canvas).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 78, isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: 280 }))
@@ -278,6 +279,15 @@ for (const screen of SCREENS) {
   await page.waitForTimeout(4000)
   const landed = await shot('14-landed')
   check(name, 'a drag in a jump looks round you, drops nothing, and lets go once landed', jump.behind && jump.grounded && jump.up && jump.during.behind && jump.during.aloft && jump.during.asked && jump.during.yaw > 0.3 && landed.free && landed.at === go.at, JSON.stringify([jump, landed.free, landed.at === go.at]))
+  // The same, kept in the air for its picture: this page only says it rides.
+  await mode()
+  await page.evaluate(async () => { const w = (await import('/src/store/useWalk.ts')).useWalk; w.setState({ riding: true }); window.__ride = setInterval(() => w.setState({ riding: true }), 5) })
+  await drag(cx, cy, 90, 60); await page.waitForTimeout(1500)
+  const round = await shot('15-look-round')
+  check(name, 'on a ride a drag looks round you, and the ride goes on', round.behind && round.walking && round.outside && /VIEW/.test(round.button))
+  await page.evaluate(async () => { clearInterval(window.__ride); (await import('/src/store/useWalk.ts')).useWalk.setState({ riding: false }) })
+  await page.waitForTimeout(1200)
+  check(name, 'and lets go once it is over', (await say()).free)
   await ctx.close()
 }
 await browser.close()

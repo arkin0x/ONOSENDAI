@@ -156,7 +156,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
   }
   if (does('alone')) for (const id of IDS) {
     // One alone from near, and beside it a row of four.
-    await stand(cells((box) => { box(1, 1, 0, 1, 1, 0, id); box(-1, 1, -3, 2, 1, -3, id); if (id === 70) { box(4, 1, 0, 4, 1, 0, 42); box(4, 2, 0, 4, 2, 0, id) } }), { far: 5, down: 2, side: 1, pitch: -0.42 }); await page.waitForTimeout(6000); await shot(`alone-${NAMES[id]}`)
+    await stand(cells((box) => { box(1, 1, 0, 1, 1, 0, id); box(-1, 1, -3, 2, 1, -3, id); if (id === 70) { box(3, 0, 0, 3, 0, 0, 42); box(3, 1, 0, 3, 1, 0, id); box(-1, 0, 0, -1, 0, 0, 43); box(-1, 1, 0, -1, 1, 0, id) } }), { far: 5, down: 2, side: 1, pitch: -0.42 }); await page.waitForTimeout(6000); await shot(`alone-${NAMES[id]}`)
   }
   if (does('walls')) for (const id of IDS) {
     await stand(wall32(id), { far: 26, down: 14 }); await page.waitForTimeout(9000); await shot(`wall32-${NAMES[id]}`)
@@ -177,7 +177,7 @@ for (const size of [{ w: 1440, h: 900, touch: false }, { w: 390, h: 844, touch: 
     await line('64-coils', coils, { far: 26, down: 14 }, coils.map(([x, y, z, v]) => [x + 8, 0, z + 9, v]))
     await shot('speed-coils')
   }
-  if (does('dusk')) for (const far of [4, 12, 30, 60]) {
+  if (does('dusk')) for (const far of [6, 12, 24, 36]) {
     // The Darkglass cube's dusk on the rock from near and from far, twice each a step apart: it must lie still.
     await stand(cells((box) => { box(0, 1, 0, 0, 1, 0, 66); box(3, 1, 0, 3, 1, 0, 66) }), { far, down: 2 + Math.round(far / 6), side: 1, pitch: -0.3 }); await page.waitForTimeout(5000); await shot(`dusk-${far}`)
   }

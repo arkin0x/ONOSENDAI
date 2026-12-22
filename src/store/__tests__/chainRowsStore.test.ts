@@ -163,7 +163,7 @@ const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
  * probe, its version look) into the first test.
  */
 vi.setConfig({ testTimeout: 20_000 })
-afterAll(() => { vi.resetConfig() })
+afterAll(async () => { vi.resetConfig(); (await import('node:fs')).writeFileSync(process.env.PROBE_OUT + '.c', JSON.stringify((globalThis as unknown as { __pc?: unknown[] }).__pc ?? [])) })
 /**
  * A wait for what another tab or the database does: polled, and bounded by 3 s
  * rather than waitFor's 1 s, which a loaded machine passed while the work was
@@ -173,6 +173,7 @@ afterAll(() => { vi.resetConfig() })
 const SOON = { timeout: 3_000, interval: 20 }
 
 beforeEach(() => {
+  ;(globalThis as unknown as { __test?: string }).__test = expect.getState().currentTestName
   posted.length = 0
   sent.length = 0
   relays.confirm = []
@@ -2234,7 +2235,7 @@ describe('follow-ups of #576', () => {
     try { await vi.waitFor(() => expect(sent.map((x) => x.id)).toContain(m), { timeout: 60_000, interval: 20 }) }
     finally {
       const g = globalThis as unknown as { __pt: unknown[]; __shot: () => unknown }
-      ;(await import('node:fs')).writeFileSync(process.env.PROBE_OUT!, JSON.stringify({ m: m.slice(0, 6), pk: pk.slice(0, 4), waited: Math.round(performance.now() - t0), t0: Math.round(t0), now: g.__shot(), track: (b.rows as unknown as { trackNow: (p: string, i: string) => unknown }).trackNow(pk, m), selfCheck: b.S().selfCheck, trace: g.__pt.slice(-60) }))
+      ;(await import('node:fs')).writeFileSync(process.env.PROBE_OUT!, JSON.stringify({ m: m.slice(0, 6), pk: pk.slice(0, 4), waited: Math.round(performance.now() - t0), t0: Math.round(t0), now: g.__shot(), track: (b.rows as unknown as { trackNow: (p: string, i: string) => unknown }).trackNow(pk, m), selfCheck: b.S().selfCheck, ids: b.S().events.map((e) => e.id.slice(0, 6)), trace: g.__pt.slice(-60) }))
     }
   })
 

@@ -48,7 +48,11 @@ let landPatienceMs = 3_000
 /** How long an action that must land may wait on its commit before it goes out without it (releaseStuck). */
 let stuckMs = 10_000
 /** How often a write that was refused is tried again while nothing else asks. */
-let retryMs = 30_000
+let retryMs = Number(process.env.PROBE_RETRY || 30_000)
+// Scratch branch only: which test a tab was opened in, and every commit it makes in another.
+const G = globalThis as unknown as { __test?: string; __pc?: unknown[] }
+const BORN = G.__test
+const C = (what: string, more: unknown = null): void => { (G.__pc ??= []).push([Math.round(performance.now()), BORN === G.__test ? 'own' : 'FOREIGN', what, more, BORN, G.__test]) }
 /** The worker's patience for a migration, which is a once-per-identity copy of the whole chain. */
 const MIGRATE_PATIENCE_MS = 120_000
 
@@ -858,6 +862,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
     try {
       const result = await callEventDb('commitChain', [TAB_ID, commit], patienceMs)
       laneSince('commit', commitFrom)
+      C(result.status, [w.events.length, w.events[w.events.length - 1].id.slice(0, 6)])
       const late = result.status === 'lost' ? lateLanding(t, result.record, w.events) : null
       commitAnswered(pubkey, t)
       if (late) {
@@ -944,7 +949,7 @@ async function run(pubkey: string, t: Track): Promise<void> {
       // try is the newest, a while from now. Not at once: a full disk stays full.
       const again = t.wanted ?? w
       t.wanted = null
-      if (!t.retry) t.retry = setTimeout(() => { t.retry = null; if (!(resaveHandler?.(pubkey) ?? false)) saveRows(pubkey, t.latest ?? again) }, retryMs)
+      if (!t.retry) { C('refused, retry armed', [name, retryMs]); t.retry = setTimeout(() => { C('retry fires'); t.retry = null; if (!(resaveHandler?.(pubkey) ?? false)) saveRows(pubkey, t.latest ?? again) }, retryMs) }
       return
     }
   }

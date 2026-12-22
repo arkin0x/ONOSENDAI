@@ -35,3 +35,24 @@ export function hillyBall(r: number, hills: (u: readonly number[]) => number = (
     return { p: p.map((x) => Math.round(x * k)) as [number, number, number], c: [0.3, 0.34, 0.4] as [number, number, number] }
   }), faces: f }, 'all')
 }
+
+/**
+ * A slab, its top through its origin, with a thin fence across it at 0, `high` gibsons, and the ground beyond the fence
+ * 0.3 lower. `turn` lays it: along it to the fence, off its top, across.
+ */
+export function fencedSlab(turn: (along: number, off: number, across: number) => [number, number, number], high: number): ShardModel {
+  const vertices: ShardModel['vertices'] = []
+  const faces: ShardModel['faces'] = []
+  const box = (a0: number, a1: number, n0: number, n1: number): void => {
+    const b = vertices.length
+    for (const a of [a0, a1]) for (const n of [n0, n1]) for (const z of [-20, 20]) {
+      const t = turn(a, n, z).map((x) => Math.round(x * 120)), w = t.map((x) => Math.floor(x / 120))
+      vertices.push({ p: w as [number, number, number], t: t.map((x, k) => x - w[k] * 120) as [number, number, number], c: [0.3, 0.34, 0.4] })
+    }
+    for (const [p, q, r, u] of [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]) faces.push([b + p, b + q, b + r], [b + p, b + r, b + u])
+  }
+  box(-29.4, 0.6, -3.7, 0.3)
+  box(0.6, 30.6, -3.7, 0)
+  box(0.6, 0.8, 0, high + 0.3)
+  return withConstrain({ ...newShard('Fence'), mode: 'solid', extent: 128, vertices, faces }, 'all')
+}

@@ -51,7 +51,7 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position, type ViewAxes } from '../../lib/space'
 import { wellField, wellHold, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
-import { hillyBall, roundBall } from '../fixtures/roundBall'
+import { fencedSlab, hillyBall, roundBall } from '../fixtures/roundBall'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 
 /** Right +X, up +Y, toward the camera +Z: 'away' walks -Z. */
@@ -253,4 +253,47 @@ describe('steered from the top of a ball to its foot', () => {
     }
     expect(goal).toBe(marks.length)
   }, 60_000)
+})
+
+/** Each way the slab lies, how far the pull leans off it, away from the fence, in degrees, and whether the walker gets over: on each it went over the fence and back for as long as the key was held. */
+const FENCED: Array<[string, (a: number, n: number, z: number) => V3, number, boolean]> = [
+  ['on the underside', (a, n, z) => [a, -n, z], 35, false], ['on a side', (a, n, z) => [n, a, z], 35, false], ['on a side, going down', (a, n, z) => [n, -a, z], 42, true],
+]
+
+describe('a thin fence the pull leans away from', () => {
+  for (const [name, turn, lean, over] of FENCED) it(`${name}, ${lean} degrees: ${over ? 'the walker gets over it' : 'tried once, then the walker stands still at it'}`, async () => {
+    const L = (lean * Math.PI) / 180
+    const off = turn(-2, 2, 0)
+    const mid: Position = { x: start.x - BigInt(off[0]), y: start.y - BigInt(off[1]), z: start.z }
+    const well = turn(-1.5 - 40 * Math.sin(L), 0.5 - 40 * Math.cos(L), 0).map(Math.round)
+    const plane = useCyberspace.getState().plane as 0 | 1
+    const items: WorldItem[] = [{ key: 'fence', type: 'shard', at: mid, plane, height: 12, mine: false, shard: fencedSlab(turn, 0.8) }]
+    useShards.setState({ worldItems: () => items })
+    wellField.set([{ key: 'w', at: { x: mid.x + BigInt(well[0]), y: mid.y + BigInt(well[1]), z: mid.z }, plane, cores: 8, strength: 2 }], clock, true)
+    walk(true)
+    await wallsBuilt()
+    // Straight at the fence, level where the walker is.
+    const f = turn(Math.cos(L), -Math.sin(L), 0)
+    Object.assign(walkFacing, { forward: { x: f[0], y: f[1], z: f[2] }, right: { x: 0, y: 0, z: 1 }, valid: true })
+    const go = async (ms: number): Promise<void> => { for (let n = 0; n < ms; n += 96) { frames(96); await land() } }
+    await go(1000)
+    expect(wellHold.active).toBe(true)
+    down('KeyW')
+    await go(3000)
+    if (over) {
+      const c = useCyberspace.getState().cursor, e = turn(1, 0, 0)
+      expect(Number(c.x - mid.x) * e[0] + Number(c.y - mid.y) * e[1]).toBeGreaterThan(3)
+      return
+    }
+    const at = { ...useCyberspace.getState().cursor }
+    const segments = useWalk.getState().queue.length
+    const asked = posted.length
+    for (let n = 0; n < 15_000; n += 16) { frame(16); if (n % 96 === 0) await land(); expect(useCyberspace.getState().cursor).toEqual(at) }
+    expect(useWalk.getState().queue.length).toBe(segments)
+    expect(posted.length).toBe(asked)
+    // Turned round, it walks away.
+    walkFacing.forward = { x: -f[0], y: -f[1], z: -f[2] }
+    await go(1000)
+    expect(useCyberspace.getState().cursor).not.toEqual(at)
+  })
 })

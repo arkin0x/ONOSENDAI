@@ -698,8 +698,12 @@ export type FluidCross = { kind: 'moved'; from: Position; to: Position } | { kin
  * WALL chip aside, which is the walker reaching the wall): the smooth
  * position asks before it gets near the edge of its gibson, so it slows to a
  * wall's face instead of passing it and being put back.
+ *
+ * `off`: under the wells, the ground the walker just stepped up off
+ * (store/walkFluid.ts stepOver): its body stays along that ground's own down,
+ * as clearOver asked it, not the world's.
  */
-export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false): FluidCross {
+export function fluidCross(main: AxisDirection, side: AxisDirection | null, edgeSafe = false, probe = false, off: Readonly<AxisDirection> | null = null): FluidCross {
   const cs = useCyberspace.getState()
   if (!cs.walking || !cs.atHead()) return { kind: 'held', by: false }
   if (againWhenBuilt) return { kind: 'wait' }
@@ -718,7 +722,7 @@ export function fluidCross(main: AxisDirection, side: AxisDirection | null, edge
   const gravity = useWalk.getState().gravity && !wellHold.active
   const stand = wellHold.active ? wellHold.stand : null
   const stairs = gravity || stand !== null
-  const g = stand ?? (gravity ? down : WORLD_DOWN)
+  const g = off ?? stand ?? (gravity ? down : WORLD_DOWN)
   const { open } = useWalk.getState()
   const from = walkFrom()
   const items = wallItemsAt(cs.plane, from)

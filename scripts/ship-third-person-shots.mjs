@@ -173,6 +173,8 @@ for (const screen of SCREENS) {
       const [f, v, t, sm, su, ship] = await Promise.all(['/src/store/followView.ts', '/src/store/viewToggle.ts', '/src/terrain/terrainInput.ts', '/src/terrain/smashHold.ts', '/src/terrain/surveyHold.ts', '/src/store/useShip.ts'].map((p) => import(/* @vite-ignore */ p)))
       const cam = (await import('/src/scene/followCam.ts')).followCam
       const canvas = document.querySelector('canvas[data-scene]')
+      // Made-up pointers cannot be captured or let go of: the browser throws at whoever asks.
+      Element.prototype.setPointerCapture = () => {}; Element.prototype.releasePointerCapture = () => {}
       const key = (type, code) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code.slice(3).toLowerCase(), bubbles: true, cancelable: true }))
       const tap = () => { for (const type of ['pointerdown', 'pointerup']) canvas.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', pointerId: 77, isPrimary: true, button: 0, clientX: 150, clientY: 300 })) }
       const acts = () => {
@@ -200,6 +202,7 @@ for (const screen of SCREENS) {
       await frame()
       out.seated = !!ship.useShip.getState().seated
       out.home = [cam.applied, ...acts()]
+      await frame(); (await import('/src/terrain/surveyCard.ts')).closeSurveyCard()
       return out
     }, outToo)
     const want = outToo ? !way.seated && way.home.includes('KeyQ') : way.seated && way.home.length === 1

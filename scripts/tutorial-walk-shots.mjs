@@ -159,7 +159,7 @@ async function jump(name) {
   await h.ctx.close()
 }
 
-/** TOUR=1: every card of the /demo tour on a phone on its side, NUDGE's pad shut and open: one place, one width, clear of the pad. */
+/** TOUR=1: every card of the /demo tour on a phone on its side, NUDGE's pad shut and open: one place, one width (but in MAIN, whose tools stand on the right), clear of the pad. */
 async function tour(name) {
   const h = harness(await open(name)), { page, check, shot, waitSeen, tap } = h
   await page.goto(new URL('demo', BASE).toString(), { waitUntil: 'domcontentloaded', timeout: 120_000 })
@@ -169,17 +169,24 @@ async function tour(name) {
   const look = () => page.evaluate(() => {
     const r = (sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null }
     const b = document.querySelector('.demo.tour .demo__body')
-    return { box: r('.demo.tour'), pad: r('.touchpad--nudge.is-open'), title: r('.demo.tour .demo__title'), hidden: b.scrollHeight - b.clientHeight, sees: b.clientHeight, mode: document.querySelector('.terraindock--view') ? 'view' : 'other' }
+    return { box: r('.demo.tour'), pad: r('.touchpad--nudge.is-open'), title: r('.demo.tour .demo__title'), hidden: b.scrollHeight - b.clientHeight, sees: b.clientHeight, mode: document.querySelector('.terraindock--view') ? 'view' : document.querySelector('.terrainview') ? 'main' : 'look' }
   })
   for (const [w, t] of [[844, 390], [740, 360], [667, 331], [640, 310], [568, 320]]) {
     await page.setViewportSize({ width: w, height: t })
     const places = new Set()
-    for (const id of w === 844 ? ids : [ids[0], 'gibson', 'chain']) {
+    for (const id of w === 844 ? ids : [ids[0], 'spawn', 'gibson', 'district']) {
       await run(page, `const d = (await m('/src/store/useDemo.ts')).useDemo.getState(); d.goTo(d.script.steps.findIndex((s) => s.id === arg))`, id)
+      // The chat a step opens lies over NUDGE and stays open: shut for the cards after it.
+      if (id !== 'chat') await run(page, `(await m('/src/store/useChat.ts')).useChat.getState().setOpen(false)`)
       await sleep(2500)
       for (const open of [false, true]) {
         const now = await look()
-        if (now.mode !== 'view') { console.log(`${name}: ${w}x${t} ${id}: not in VIEW ${JSON.stringify(now)}`); break }
+        if (now.mode !== 'view' || id === 'chat') {
+          if (now.mode !== 'main') places.add(`${now.box[0]},${now.box[1]},${now.box[2]}`)
+          check(now.box[3] <= t / 2, `${w}x${t} ${id}, ${now.mode}: ${JSON.stringify(now)}`)
+          await shot(`tour-${w}x${t}-${id}-${now.mode}`)
+          break
+        }
         if (!!now.pad !== open) { if (!await tap('.nudgebtn')) break; await sleep(900) }
         const at = await look()
         places.add(`${at.box[0]},${at.box[1]},${at.box[2]}`)

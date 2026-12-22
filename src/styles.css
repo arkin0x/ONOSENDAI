@@ -14675,8 +14675,9 @@ html.tv-broadcast body { overflow: hidden; }
     width: var(--coach-w);
   }
   /* VIEW: right of NUDGE's open pad (three 44px keys from the dock's left edge), so the arrows a step asks for are
-     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). */
-  .app:has(.terraindock--view) .demo:is(.tutorial, .tour) {
+     never under it; the compass steps down under the box itself (hud/DemoCoach.tsx useCoachOffsets). The tour's box is
+     there in a look somewhere else too, so NEXT stays under the thumb: only MAIN, with its tools on the right, moves it. */
+  .app:has(.terraindock--view) .demo:is(.tutorial, .tour), .app:not(:has(.terrainview)) .demo.tour {
     --coach-l: calc(50vw - var(--dock-w, 394px) / 2 + 152px);
     --coach-w: min(460px, calc(100vw - var(--coach-l) - 8px - env(safe-area-inset-right, 0px)));
     left: var(--coach-l);

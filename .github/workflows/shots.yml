@@ -1,0 +1,77 @@
+# Pictures from GitHub's runners instead of the shared server: runs one script from scripts/ on any branch, against
+# that branch's dev server in a software-rendered Chromium, and keeps what it draws as an artifact. By hand only:
+#   gh workflow run shots.yml -f branch=<branch> -f script=held-light-shots.mjs
+# The script gets the dev server's address and the folder "shots" as its first two arguments.
+# It runs with no network at all but loopback, so nothing can reach a relay. The repo is public, and so are the
+# pictures and the log.
+name: shots
+run-name: shots ${{ inputs.script }} on ${{ inputs.branch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: The branch to take pictures of (it does not need this file)
+        required: true
+      script:
+        description: File name in its scripts/, for example held-light-shots.mjs
+        required: true
+      args:
+        description: More arguments, after the address and the folder
+        default: ''
+      settings:
+        description: Environment settings, for example ONLY=group SIZE=phone
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    # A script that fails is normal while somebody works on it, and a red run is an email to the owner. So the run is
+    # green, the job in it is red, and result.txt beside the pictures has the script's exit code.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.branch }}
+          path: app
+      # This workflow's own helpers, so a branch older than them works too.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: ci
+          sparse-checkout: .github
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: app
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.local/share/fonts/suite
+          key: chromium-fonts-${{ runner.os }}-${{ hashFiles('app/package-lock.json', 'ci/.github/suite/browser.sh') }}
+      - run: bash ../ci/.github/suite/browser.sh fonts-shots.conf
+        working-directory: app
+      # A network namespace of its own with only loopback up: the script, the dev server and the browser are all inside.
+      - name: Take the pictures
+        working-directory: app
+        run: |
+          sudo -E unshare --net -- bash -c 'ip link set lo up && exec setpriv --reuid "$0" --regid "$1" --init-groups env PATH="$2" HOME="$3" bash ../ci/.github/suite/shots.sh' "$(id -u)" "$(id -g)" "$PATH" "$HOME"
+        env:
+          SCRIPT: ${{ inputs.script }}
+          ARGS: ${{ inputs.args }}
+          SETTINGS: ${{ inputs.settings }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots
+          path: app/shots
+          retention-days: 7

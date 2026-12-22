@@ -1,0 +1,32 @@
+# A draft pull request gets only this, one job of about a minute. The full suite (suite.yml) runs when the draft is
+# marked ready, or by hand.
+name: draft
+
+on:
+  pull_request:
+    branches: [v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-${{ github.event.pull_request.head.label }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    if: ${{ github.event.pull_request.draft }}
+    # The job is red when it fails, the run is not: a red run is an email to the owner, and a draft is work in progress.
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck

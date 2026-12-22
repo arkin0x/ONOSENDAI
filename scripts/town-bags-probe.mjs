@@ -72,8 +72,8 @@ const bagOf = async (entries, h, by) => { const k = regionKeyAt(centre, h, 20); 
 
 const seed = []
 if (MODE === 'town') {
-  // Ahead of where the picture is taken from, which looks along +Z.
-  const ahead = (dx, dy, dz) => near(dx, dy - 25, dz + 520)
+  // Ahead of where the picture is taken from, which looks along +Z, and a little under it: over the roofs.
+  const ahead = (dx, dy, dz) => near(dx, dy - 52, dz + 330)
   const pieces = Array.from({ length: 40 }, (_, i) => publicObject(`tower-${i}`, tower(`tower ${i}`, 1200, i), i % 3 ? builder : neighbour))
   const key = regionKeyAt(centre, 11, 20).key
   const placed = Array.from({ length: 850 }, (_, i) => referenceTo(pieces[i % 40], ahead(((i % 34) - 17) * 24, 0, (Math.floor(i / 34) - 12) * 24), plane, ''))

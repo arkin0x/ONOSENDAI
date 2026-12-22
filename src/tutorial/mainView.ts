@@ -19,7 +19,8 @@
  *   - 'back-to-main': VIEW's slot is RECALL while the cursor is off your
  *     avatar, so a step that asks for VIEW says to recall first;
  *   - 'face-box': MAIN's first-person view turned toward the green box once,
- *     as the step comes up (lib/walkLook.ts faceWalkToward).
+ *     as the step comes up (lib/walkLook.ts faceWalkToward); 'face-course':
+ *     the same down the course, as the gravity step comes up.
  *
  * The engine (store/useTutorial.ts) imports none of the mode stores, which
  * read it; they are reached through what is registered here.
@@ -40,7 +41,7 @@ import { chunkKey, chunkOf } from '../lib/terrain/coords'
 import { faceWalkToward, walkFacePending } from '../lib/walkLook'
 import type { Position } from '../lib/space'
 import { useTutorialStage } from './director'
-import { PLOT_STAND } from './course'
+import { courseToWorld, PLOT_STAND } from './course'
 import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, RECALL_FIRST } from './controls'
 import { chestCell, digChunk, inRegion, toWorld, type TutorialLayout } from './layout'
 
@@ -298,6 +299,9 @@ registerTutorialEffect('back-to-main', sayRecallFirst)
 
 // --- facing the box --------------------------------------------------------------------------------------------
 
+/** A place down the course, at its deck's height, seen from the start. */
+const COURSE_AHEAD: [number, number, number] = [0, 1, 20]
+
 /** MAIN's view turned toward `at` from where you stand (lib/walkLook.ts faceWalkToward); false when you stand on it. */
 export function faceToward(at: Position): boolean {
   const p = useCyberspace.getState().position
@@ -315,17 +319,19 @@ export function faceToward(at: Position): boolean {
  * Once only: the look is the player's from then on. A facing still not taken
  * by WALK when the step goes is asked away.
  */
-registerTutorialEffect('face-box', () => {
+const faceOnce = (aim: (layout: TutorialLayout) => Position) => (): (() => void) => {
   let faced = false
   const face = (): void => {
     const layout = useTutorialStage.getState().layout
     if (faced || !layout || !inMain() || useCyberspace.getState().headPlane !== layout.plane) return
-    const c = chestCell(layout)
-    faced = faceToward(toWorld(layout.frame, c.f, c.r, c.u))
+    faced = faceToward(aim(layout))
     if (faced) off()
   }
   const offs = [onStage(face), onModes(face)]
   const off = (): void => { for (const o of offs.splice(0)) o() }
   face()
   return () => { off(); if (faced && walkFacePending()) faceWalkToward(null) }
-})
+}
+registerTutorialEffect('face-box', faceOnce((layout) => { const c = chestCell(layout); return toWorld(layout.frame, c.f, c.r, c.u) }))
+/** The gravity step the same, down the course's line: the way out of VIEW can leave the look on open space, and the run comes next. */
+registerTutorialEffect('face-course', faceOnce((layout) => courseToWorld(layout.frame, COURSE_AHEAD)))

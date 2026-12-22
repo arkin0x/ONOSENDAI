@@ -55,7 +55,7 @@ import { useHyperspace } from '../../store/useHyperspace'
 import { holdsGravity } from '../terrainRoute'
 import { aimInView, digChunkKey, inMain, inView, standInMain, standInView } from '../mainView'
 import { chestCell, digChunk, toWorld, tutorialLayout, type TutorialLayout } from '../layout'
-import { PLOT_STAND } from '../course'
+import { courseToWorld, PLOT_STAND } from '../course'
 import { guideBagsFor, onGuideBags } from '../guideBags'
 import type { Stage } from '../stage'
 import { CONTROLS, HOP_FROM_MAIN, KEEP_HOLDING, FREE_MOUSE } from '../controls'
@@ -791,6 +791,16 @@ describe('facing the box', () => {
     fakeMain(false)
     fakeMain(true)
     expect(walkFacePending()).toBe(false)
+  })
+
+  it('the gravity step turns MAIN down the course, whichever way VIEW left the look', () => {
+    fakeMain(true)
+    runOf([{ id: 'gravity', title: 'G', caption: 'g', effect: 'face-course' }])
+    const ahead = courseToWorld(layout.frame, [0, 1, 20])
+    const d = [Number(ahead.x - HEAD.x), Number(ahead.y - HEAD.y), Number(ahead.z - HEAD.z)]
+    const len = Math.hypot(d[0], d[1], d[2])
+    const along = takeWalkFace(PLAIN)!
+    for (let i = 0; i < 3; i++) expect(along[i]).toBeCloseTo(-d[i] / len)
   })
 
   it('a facing not taken when the step goes is asked away', () => {

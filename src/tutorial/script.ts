@@ -290,6 +290,7 @@ export const GRAVITY: TutorialStep = {
   hint: `${C.gravity.word} (${C.gravity.key}), by your hotbar.`,
   hintFinger: `Double tap ${C.down.word}.`,
   scene: { target: 'keep', highlight: `${C.down.at}, ${C.gravity.at}` },
+  effect: 'face-course',
   wait: 'gravity',
   needsMain: 'walk',
 }

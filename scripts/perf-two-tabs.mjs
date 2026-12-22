@@ -131,7 +131,8 @@ for (let round = 0; round < ROUNDS; round++) for (const kind of (round + Number(
       if (act !== 'smash') { sw.releaseLaunch(); await new Promise((r) => setTimeout(r, 3000)) }
       on = false; seen.disconnect()
       const w = window.__wrote.slice(seen0).map((x) => Math.round(x - t0)); stored = w[w.length - 1] ?? null
-      const f = frames.slice(1).sort((a, b) => a - b)
+      // The first is the frame the strike itself holds up.
+      const f = [...frames].sort((a, b) => a - b)
       return { cleared: before - count(), floats: blocks(), launched, call: Math.round(call), floated, first: w[0] ?? null, stored, writes: w.length, left: waits(), frames: f.length, middle: Math.round(f[f.length >> 1]), p95: Math.round(f[Math.floor(f.length * 0.95)]), longest: Math.round(f[f.length - 1]), over50: f.filter((x) => x > 50).length, tasks: long.length, longestTask: Math.round(Math.max(0, ...long)), blocked: Math.round(long.reduce((a, b) => a + b, 0)) }
     }, [act, ms])
     got.script = Math.round(await script() - js0)

@@ -229,6 +229,11 @@ export interface ShareHost {
   active: () => boolean
   /** Fold a chunk's log into its layer on the device (before it is published), other tabs' changes with it. Resolves to its count of changes as folded (chunkStore.ts KeptShare `n`), where it is stored. */
   fold: (key: string) => Promise<number | undefined | void>
+  /**
+   * Whether what this device keeps of a chunk is in its blocks here, read again if it was not: no layer goes out before,
+   * or it would take the place of the one published with those blocks in it. 'newer': this build cannot read them.
+   */
+  read?: (key: string) => Promise<'yes' | 'no' | 'newer'>
   /** A chunk's drawn blocks changed: draw it again (and load it, when it is not). */
   redisplay: (key: string) => void
   /** Take these cells (cell to value) as your own in a chunk, kept on the device: another key's blocks a new key started from (§5.6). */
@@ -616,7 +621,8 @@ async function rowOf(s: Session, key: string, wait = true): Promise<ShareRow> {
  */
 async function freshRow(s: Session, key: string): Promise<ShareRow> {
   const row = await rowOf(s, key)
-  await rereadRow(key)
+  // Not read: what was published here is not known, and a version made without it would undo it.
+  if (!(await rereadRow(key)) && db()) throw new Held('Sharing again soon.')
   return s.rows.get(key) ?? row
 }
 
@@ -1774,20 +1780,21 @@ async function signLayer(o: { plaintext: LayerPlaintext; author: string; base: C
   return ev
 }
 
-/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. */
-export async function rereadRow(key: string, after?: (explicit: Set<number>) => void): Promise<void> {
+/** A chunk's row as stored now, into this tab's: another tab of this device changed the chunk. `after`: what this tab changed in the explicit cells and has not stored yet, over it. False when it was not read. */
+export async function rereadRow(key: string, after?: (explicit: Set<number>) => void): Promise<boolean> {
   const s = sessionFor()
   const d = db()
-  if (!s || !d || !s.rows.has(key)) return
+  if (!s || !d || !s.rows.has(key)) return false
   try {
     const [mine, pub] = await readRow(d, s.owner, key)
     const have = s.rows.get(key)
-    if (!have || s.closed) return
+    if (!have || s.closed) return false
     const explicit = new Set(mine.explicit)
     after?.(explicit)
     // Whether it waits stays this tab's own: the tab that changed it shares it.
     s.rows.set(key, { ...have, ...(pub.createdAt > have.createdAt ? pub : {}), explicit: [...explicit], carried: mine.carried })
-  } catch { /* as this tab has it */ }
+    return true
+  } catch { return false /* as this tab has it */ }
 }
 
 async function publishChunk(s: Session, key: string): Promise<void> {
@@ -1802,6 +1809,8 @@ async function publishChunk(s: Session, key: string): Promise<void> {
   if (!s.crewKept) throw new Held('Sharing again soon.')
   // Named again on your next move (checkRename): until then, as before the first naming.
   if (renameOwed(s.owner, d.now())) throw new Held('Shared after your next move.')
+  const read = await host?.read?.(key) ?? 'yes'
+  if (read !== 'yes') throw new Held(read === 'newer' ? NEWER_NEEDED : 'Sharing again soon.')
   const folded = (await host!.fold(key)) ?? undefined
   // As kept now, not as this tab last read it: another tab of this device may have published here since.
   const row = await freshRow(s, key)

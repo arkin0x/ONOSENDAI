@@ -172,6 +172,8 @@ export interface TerrainSession {
   revisions: Map<string, ChunkSurvey>
   /** Chunks whose stored layer this build cannot read: drawn as the bare ground and never folded, so the layer is never overwritten. */
   unreadable: Set<string>
+  /** Chunks drawn without what is stored of them, which could not be read: never shared so, or the layer would miss it (terrainShareHost read). */
+  unread?: Set<string>
   /** Chunks this identity claimed at a stored revision this build does not know (terrainDb.ts storedRevision): not drawn as yours, never written. */
   unknown: Set<string>
   /** Chunks being read and generated. */
@@ -1981,7 +1983,9 @@ async function buildNow(s: TerrainSession, slot: ChunkSlot, forLook: boolean): P
       // As stored now, whichever tab of this device wrote it; what this one has not stored yet goes over it.
       const kept = await readChunk(s.db, s.owner, slot.key).catch(() => null)
       if (terrainSession !== s) return
-      if (kept) {
+      if (!kept) (s.unread ??= new Set()).add(slot.key)
+      else {
+        s.unread?.delete(slot.key)
         if (kept.layer) s.layers.set(slot.key, kept.layer)
         else s.layers.delete(slot.key)
         s.unreadable.delete(slot.key)
@@ -2086,6 +2090,8 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
       db?.close()
       // No storage here (a private window, a refusal): the inventory in memory is this visit's own, never overwritten.
       if (terrainSession === s) {
+        if (db) releaseBuilderDb(owner, db)
+        s.db = null
         s.kept = 'memory'
         // Only when this device's record already holds what it kept (store/inventorySync.ts loadedInventory).
         const synced = loadedInventory(owner, null)
@@ -2576,6 +2582,14 @@ export const terrainShareHost: Parameters<typeof connectShareHost>[0] & object =
   active: () => useTerrain.getState().active,
   fold: async (key) => { const s = terrainSession; return s ? foldKey(s, key, true) : undefined },
   redisplay,
+  read: async (key) => {
+    const s = terrainSession
+    if (!s) return 'no'
+    if (s.unread?.has(key)) await reread(s, key)
+    // With no storage, nobody knows what it keeps of any chunk.
+    if (terrainSession !== s || s.kept === 'loading' || s.kept === 'memory' || s.unread?.has(key)) return 'no'
+    return s.unreadable.has(key) ? 'newer' : 'yes'
+  },
   adopt: async (owner, key, cells) => {
     const s = terrainSession
     const slot = s?.world.slotByKey(key)

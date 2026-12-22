@@ -13,7 +13,7 @@ import { SKIFF } from '../shipDef'
 import { buildFire, type FireState } from './fire'
 import { skiffGlass, skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
-import { skiffQuality, type SkiffQuality } from './quality'
+import { skiffQuality, skiffStruggles, type SkiffQuality } from './quality'
 
 export interface SkiffOutsideOptions {
   quality?: SkiffQuality
@@ -66,7 +66,7 @@ function decal(): CanvasTexture | null {
 /** Build one Skiff, seen from outside. */
 export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside {
   const lite = !!opts.lite
-  const simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
+  let simple = lite || (opts.quality ?? skiffQuality()) === 'simple'
   const parts = skiffParts(lite ? 'lite' : 'outside')
   const object = new Group()
   const ship = new Group()
@@ -75,18 +75,20 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
   const undo: Array<() => void> = []
   let draws = 0, triangles = 0
 
-  const metal = skiffMetal({ simple, direct: opts.direct })
+  let metal = skiffMetal({ simple, direct: opts.direct })
   const solidGeo = parts.solid.geometry()
   const solid = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
   undo.push(() => { solidGeo.dispose(); metal.dispose() })
+  let glassMesh: Mesh | null = null, glassMetal: ReturnType<typeof skiffGlass> | null = null
 
   if (parts.glass.triangles > 0) {
     const glassy = skiffGlass({ simple, direct: opts.direct })
     const glassGeo = parts.glass.geometry()
     const glass = new Mesh(glassGeo, glassy.material)
     glass.renderOrder = 12; ship.add(glass); draws++; triangles += parts.glass.triangles
-    undo.push(() => { glassGeo.dispose(); glassy.dispose() })
+    glassMesh = glass; glassMetal = glassy
+    undo.push(() => { glassGeo.dispose(); glassMetal?.dispose() })
   }
 
   const mark = lite ? null : decal()
@@ -114,6 +116,13 @@ export function buildSkiffOutside(opts: SkiffOutsideOptions = {}): SkiffOutside 
     if (last && dt <= 0) return
     last = now
     if (now - asked > 2000) { asked = now; still = lessMotion() }
+    // A device that cannot keep up is given the simple metal, once (skiff/quality.ts).
+    if (!simple && !opts.quality && !opts.direct && skiffStruggles(dt, 'full')) {
+      simple = true
+      const old = metal
+      metal = skiffMetal({ simple: true }); solid.material = metal.material; old.dispose()
+      if (glassMesh && glassMetal) { const was = glassMetal; glassMetal = skiffGlass({ simple: true }); glassMesh.material = glassMetal.material; was.dispose() }
+    }
     const f = flight()
     fire.update(f, dt, still)
     metal.uniforms.uLit.value = f.on ? 1 : 0.6

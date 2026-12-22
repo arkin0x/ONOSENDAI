@@ -3,7 +3,7 @@ import { skiffParts, SKIFF_EYE, SKIFF_REACH } from '../model'
 import { bakeSkyFaces, cubeDirection, skyAt, SKY_BYTES, SKY_LEVELS } from '../sky'
 import { fireLength, FIRE_LENGTH } from '../fire'
 import { headingOf, hudKey, hudLayout, ladderAt, panelBox, speedText, type HudValues } from '../hud'
-import { qualityFor } from '../quality'
+import { qualityFor, struggleWatch } from '../quality'
 import { nearestTarget } from '../skiffCockpit'
 import { skiffToyGeometry } from '../skiffItem'
 import type { TargetScreen } from '../../../targets'
@@ -181,5 +181,22 @@ describe('which look a device gets', () => {
     expect(qualityFor(2, 4, 'full')).toBe('full')
     expect(qualityFor(8, 8, 'simple')).toBe('simple')
     expect(qualityFor(8, 8, 'nonsense')).toBe('full')
+  })
+  it('moves a struggling device to the simple look after five slow seconds, once, and never for a smooth one or a hitch', () => {
+    const smooth = struggleWatch()
+    let told = 0
+    for (let i = 0; i < 60 * 30; i++) if (smooth.note(1 / 60)) told++
+    expect(told).toBe(0)
+    // One long hitch and the page hidden are not a pace.
+    expect(smooth.note(0.2)).toBe(false); expect(smooth.note(30)).toBe(false); expect(smooth.note(0)).toBe(false)
+    const slow = struggleWatch()
+    let at = -1, says = 0
+    for (let i = 0; i < 15 * 20; i++) if (slow.note(1 / 15)) { says++; if (at < 0) at = (i + 1) / 15 }
+    expect(says).toBe(1)
+    expect(at).toBeGreaterThanOrEqual(5); expect(at).toBeLessThan(6)
+    const edge = struggleWatch()
+    let edgeTold = 0
+    for (let i = 0; i < 30 * 30; i++) if (edge.note(1 / 30)) edgeTold++
+    expect(edgeTold).toBe(0)
   })
 })

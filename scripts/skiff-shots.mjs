@@ -112,6 +112,8 @@ for (const screen of SCREENS) {
         if (r.width < 4 || r.height < 4 || r.width * r.height > w * h * 0.5) continue
         if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) < 0.05) continue
         if (r.right <= 0 || r.bottom <= 0 || r.left >= w || r.top >= h) continue
+        // A notice that comes and goes (a new blueprint's plate) is not a control that stands there.
+        if (e.closest('.bp-unlock')) continue
         out.push({ what: `${e.tagName.toLowerCase()}.${String(e.className?.baseVal ?? e.className).split(' ').slice(0, 2).join('.')}`, x: r.left, y: r.top, width: r.width, height: r.height })
       }
       return out
@@ -137,15 +139,35 @@ for (const screen of SCREENS) {
   await ship('holdBurn', false); await page.waitForTimeout(800)
 
   // VIEW: from behind.
-  await page.evaluate(async () => {
+  const viewAt = await page.evaluate(() => {
     const e = document.querySelector('.terraindock__btn--view') ?? document.querySelector('.touchops--viewdock .touchops__recall') ?? document.querySelector('.touchops--viewdock .touchops__commit')
-    if (e) e.click()
+    const b = e?.getBoundingClientRect()
+    return b ? [b.left + b.width / 2, b.top + b.height / 2] : null
   })
-  await page.waitForTimeout(1200)
-  if (!(await drawn()).outside && !opts.hasTouch) { await page.keyboard.press('KeyV'); await page.waitForTimeout(1200) }
+  if (opts.hasTouch && viewAt) await page.touchscreen.tap(viewAt[0], viewAt[1])
+  else await page.keyboard.press('KeyV')
+  await page.waitForTimeout(1800)
   await page.waitForTimeout(1500)
   const behind = await shot('k5-behind')
   check(name, 'VIEW shows the ship from outside', behind.outside === true, JSON.stringify(behind))
+  // From behind, the whole ship is on the screen with air round it, and no control covers it.
+  const fit = await page.evaluate(async ([w, h]) => {
+    let ship = null
+    window.__scene?.traverse((o) => { if (o.name === 'ship-outside') ship = o })
+    const cam = window.__camera
+    if (!ship || !cam) return null
+    ship.updateWorldMatrix(true, false); cam.updateMatrixWorld()
+    const mul = (m, [x, y, z, k]) => [0, 1, 2, 3].map((r) => m[r] * x + m[r + 4] * y + m[r + 8] * z + m[r + 12] * k)
+    let l = Infinity, r = -Infinity, t = Infinity, b = -Infinity
+    // The ship's own box about the pilot's eye: wing tip to wing tip, keel to ring, the rails' tips to the fire's root.
+    for (const x of [-4.75, 4.75]) for (const y of [-0.95, 0.75]) for (const z of [-6, 3.7]) {
+      const p = mul(cam.projectionMatrix.elements, mul(cam.matrixWorldInverse.elements, mul(ship.matrixWorld.elements, [x, y, z, 1])))
+      if (p[3] <= 0) return { behind: true }
+      l = Math.min(l, p[0] / p[3]); r = Math.max(r, p[0] / p[3]); t = Math.min(t, -p[1] / p[3]); b = Math.max(b, -p[1] / p[3])
+    }
+    return { left: ((l + 1) / 2) * w, right: ((r + 1) / 2) * w, top: ((t + 1) / 2) * h, bottom: ((b + 1) / 2) * h }
+  }, [opts.viewport.width, opts.viewport.height]).catch(() => null)
+  console.log(`[${name}] the ship's box on the screen ${JSON.stringify(fit && Object.fromEntries(Object.entries(fit).map(([k, v]) => [k, Math.round(v)])))}`)
   await ship('holdBurn', true); await page.waitForTimeout(2200)
   await shot('k6-behind-burn')
   await ship('holdBurn', false)

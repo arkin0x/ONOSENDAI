@@ -16,7 +16,7 @@ import { targetScreens, type TargetScreen } from '../../targets'
 import { buildHud, headingOf, type HudValues } from './hud'
 import { skiffMetal } from './metal'
 import { SKIFF_EYE, skiffParts } from './model'
-import { skiffQuality, type SkiffQuality } from './quality'
+import { skiffQuality, skiffStruggles, type SkiffQuality } from './quality'
 
 /** How far the eye looks down from level, radians. */
 const DIP = 0.03
@@ -45,9 +45,9 @@ export interface SkiffCockpitOptions { quality?: SkiffQuality }
 
 /** Build the Skiff's cockpit. */
 export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
-  const quality = opts.quality ?? skiffQuality()
+  let quality = opts.quality ?? skiffQuality()
   const parts = skiffParts('seat')
-  const metal = skiffMetal({ rig: true, inside: true, simple: quality === 'simple' })
+  let metal = skiffMetal({ rig: true, inside: true, simple: quality === 'simple' })
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
   const geometry = parts.solid.geometry()
   const hull = new Mesh(geometry, metal.material)
@@ -82,6 +82,15 @@ export function buildSkiffCockpit(opts: SkiffCockpitOptions = {}): Cockpit {
     },
     update(state: ShipFlightState, dt, still) {
       if (!laid) this.layout(2)
+      // A device that cannot keep up is given the simple metal, once (skiff/quality.ts).
+      if (!opts.quality && skiffStruggles(dt, quality)) {
+        quality = 'simple'
+        const old = metal
+        metal = skiffMetal({ rig: true, inside: true, simple: true })
+        metal.uniforms.uRig.value = rig; metal.uniforms.uCam.value = cam
+        hull.material = metal.material
+        old.dispose()
+      }
       const step = Math.min(0.1, Math.max(0, dt))
       const share = speedShare(state), burn = clampTo(state.burn, 0, 1)
       const yaw = clampTo(state.yawRate, -4, 4), pitch = clampTo(state.pitchRate, -4, 4)

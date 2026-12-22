@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { chromium, type Browser } from 'playwright'
+import { layoutBrowser } from '../../test/layoutBrowser'
 import { fromPayload, type ShardModel } from 'sno-core/shards'
 
 vi.hoisted(() => {
@@ -246,7 +247,7 @@ beforeAll(async () => {
   if (!mineLine.test(views['items-keys']!)) throw new Error('no line in ITEMS on KEY ITEMS')
   feedTops['items-keys-feed'] = views['items-keys']!.replace(mineLine, feedLine)
   useBagOpen.setState({ tab: 'resources', pick: null, source: 'mine' })
-  if (HAVE_CHROMIUM) browser = await chromium.launch()
+  if (HAVE_CHROMIUM) browser = await layoutBrowser()
 }, 60_000)
 afterAll(async () => { setTerrainSession(null); await browser?.close() })
 

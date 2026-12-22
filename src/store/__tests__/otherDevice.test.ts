@@ -116,6 +116,8 @@ async function boot(disk: Disk, ahead = 0, only: typeof h.events | null = null, 
   const key = chunkKey(chunkOf(here.x, here.y, here.z, 0)), s = terrain.terrainSession!
   if (!stored) for (let i = 0; i < 4; i++) { await share.readNear(true); await new Promise((r) => setTimeout(r, 200)) }
   else if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
+  // The ground is there to be built in, however busy this machine is.
+  await vi.waitFor(() => expect(s.world.slotByKey(key)?.blocks).toBeTruthy(), { timeout: 20_000 })
   await sync.syncInventory()
   await sync.inventorySettled()
   const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 150))
@@ -494,7 +496,9 @@ it('a clock that runs behind: what it mined is gone on the other too', async () 
 it('only what this account signed is yours: a layer that merely names it gives nothing, nor does another player\'s block', async () => {
   const { air, ground } = await build(GLOWCORE)
   // The same layer under a key this account never named, newer; and a stranger's.
-  const real = h.events.find((e) => e.kind === 33339) ?? (await shut!(), shut = null, h.events.find((e) => e.kind === 33339)!)
+  // Closed first, so it shares nothing more.
+  await shut!(); shut = null
+  const real = h.events.find((e) => e.kind === 33339)!
   const { finalizeEvent } = await import('nostr-tools')
   h.events.splice(0, h.events.length, ...h.events.filter((e) => e.kind !== 33339))
   const forged = finalizeEvent({ kind: 33339, created_at: real.created_at + 5, tags: real.tags, content: '' }, generateSecretKey())
@@ -502,6 +506,7 @@ it('only what this account signed is yours: a layer that merely names it gives n
   let app = await boot(two, 60)
   await app.settle()
   for (const c of [air, ground]) { mine(app, c); expect(app.held(GLOWCORE)).toBe(3) }
+  expect(h.events.some((e) => e.kind === 33339 && e.pubkey === real.pubkey)).toBe(false)
   h.events.push(real)
   app = await boot(newDisk(), 120)
   await shows(app, air, GLOWCORE)

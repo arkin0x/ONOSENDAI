@@ -129,11 +129,18 @@ describe('the dots that follow you', () => {
     expect(runs.length).toBeGreaterThan(n)
   })
 
+  it('a frame that took a third of a second at full burn is still a flight: it goes on asking ahead', () => {
+    const { dots } = rig()
+    for (let f = 0; f < 6; f++) dots.step((f * 64) / 3, 0, 0, HOME, 0, 0, STRAIGHT, (f * 1000) / 3)
+    expect(dots.speed[0]).toBeGreaterThan(50)
+    expect(dots.asked.centre[0]).toBeGreaterThan(dots.drawn.centre[0])
+  })
+
   it('a zoom and the other plane bring the field up afresh; a jump does not', () => {
     const { dots } = rig()
     dots.step(0, 0, 0, HOME, 0, 0, STRAIGHT, 1000)
     expect(dots.since).toBe(1)
-    dots.step(500, 0, 0, HOME, 0, 0, STRAIGHT, 2000)
+    dots.step(500, 0, 0, HOME, 0, 0, STRAIGHT, 1016)
     expect(dots.since).toBe(1)
     expect(dots.speed).toEqual([0, 0, 0])
     dots.step(500, 0, 0, HOME, 1, 0, STRAIGHT, 3000)

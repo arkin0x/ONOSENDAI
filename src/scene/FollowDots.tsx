@@ -46,6 +46,8 @@ const ASK_MS = 100
 const RETRY_MS = 1000
 /** Seconds your speed is averaged over, to know how far ahead to ask. */
 const SPEED_TAU = 0.15
+/** Cells a second past which a leap is a jump and not a slow frame of a flight (the Skiff's afterburner is 64). */
+const JUMP_SPEED = 150
 /** After the rig (0) and Cyberspace TV's camera (0.5) have moved what the view is about, before the frame is drawn (1). */
 const PRIORITY = 0.8
 
@@ -264,8 +266,8 @@ export class DotFollower {
     for (let a = 0; a < 3; a++) {
       // The bigints are the same objects while the middle stays, so this costs nothing at rest.
       const gone = (l.cell[a] === c[a] ? 0 : Number(c[a] - l.cell[a])) + this.frac[a] - l.frac[a]
-      // Farther than the cube in one frame is no flight but a jump, and tells nothing of what comes next.
-      if (Math.abs(gone) >= RING_SIZE) cut = true
+      // Farther than the cube in one frame, and faster than anything flies: a jump, which tells nothing of what comes next.
+      if (Math.abs(gone) >= RING_SIZE && Math.abs(gone) > JUMP_SPEED * dt) cut = true
       this.speed[a] += (gone / dt - this.speed[a]) * k
       l.cell[a] = c[a]
       l.frac[a] = this.frac[a]

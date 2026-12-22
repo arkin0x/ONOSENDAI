@@ -92,6 +92,7 @@ import {
   type DeviceInventory, type InventoryDelta, type InventoryRecord,
 } from '../lib/inventoryRecord'
 import { emptyInventory, type Inventory, type OwnEntry } from '../lib/terrain/terrainDb'
+import { salvageAdds, salvageOf, type SalvagedAt } from '../lib/salvage/salvage'
 import { isMade } from '../lib/terrain/blocks'
 import type { PublishResult } from '../lib/relay'
 
@@ -373,7 +374,7 @@ export function flushInventorySoon(): void {
 
 /** Only missiles spent (a barrage's): a change that may wait for its batch. */
 const onlyMissileSpend = (d: InventoryDelta): boolean =>
-  !d.compiler && !d.pod && !d.tools?.length && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
+  !d.compiler && !d.pod && !d.tools?.length && !d.salvage && Object.keys(d.add).length === 0 && Object.keys(d.spend).length === 1 && (d.spend.missile ?? 0) > 0
 
 /** Every store asked for so far has landed (tests, and before a write). */
 export async function inventorySettled(me?: string): Promise<void> {
@@ -432,7 +433,7 @@ function tellMerged(me: string): void {
 }
 
 /** Whether a change gained something crafted: kept at once and sent sooner than a block mined. */
-const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.tools?.length || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
+const gainedCrafted = (delta: InventoryDelta): boolean => delta.compiler || !!delta.pod || !!delta.tools?.length || !!delta.salvage || (delta.add.charge ?? 0) > 0 || (delta.add.missile ?? 0) > 0 || (delta.add.aurora ?? 0) > 0 || Object.keys(delta.add).some((k) => k.startsWith('flare_') || isMade(Number(k)))
 
 /** `delta` on this device's entry: only ever raising its numbers. */
 function recordInto(l: InventoryLocal, delta: InventoryDelta, nowS: number, madeAt?: number, prize?: string | null): InventoryLocal {
@@ -513,20 +514,25 @@ function withOwn(l: InventoryLocal, inv: Inventory): Inventory {
  * recorded as this device's gains and spends, and the inventory to keep back,
  * what it touched shown as the record's totals (a debt shows 0), carrying
  * this device's entry. Before this device migrated (a field kept in memory
- * only), it records and keeps `next` as it is.
+ * only), it records and keeps `next` as it is. `salvaged` are the picked up
+ * blocks that count toward the next Salvage recipe (lib/salvage/salvage.ts).
  */
-export function noteInventory(owner: string, prev: Inventory, next: Inventory): Inventory {
+export function noteInventory(owner: string, prev: Inventory, next: Inventory, salvaged: readonly SalvagedAt[] = []): Inventory {
   const D = deps
   if (!isPubkey(owner)) return next
   const delta = deltaOf(prev, next)
   if (emptyDelta(delta)) return next
   const nowS = Math.floor(D.now() / 1000)
-  const important = gainedCrafted(delta)
+  const important = gainedCrafted(delta), prize = giving
+  // Worked out from the record as stored then, so two tabs never count into the same place.
+  const f: Change = (l) => {
+    const add = salvaged.length ? salvageAdds(l.rec, l.device, owner, salvaged) : {}
+    return recordInto(l, Object.keys(add).length ? { ...delta, add: { ...delta.add, ...add } } : delta, nowS, undefined, prize)
+  }
   // A barrage's spends wait for their batch, and so does an ordinary change while one waits (a strike's drops picked
   // up): one store a SPEND_BATCH_MS at most. The Compiler, a pod, charges or missiles gained are stored at once.
-  const prize = giving
-  if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, (l) => recordInto(l, delta, nowS), D)
-  else void change(owner, (l) => recordInto(l, delta, nowS, undefined, prize), D)
+  if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, f, D)
+  else void change(owner, f, D)
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
   const local = localFor(owner, D)
   return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
@@ -552,7 +558,7 @@ export function loadedInventory(owner: string, kept: Inventory | null): Inventor
   if (own && (!l0.migrated || own.d === l0.device)) {
     // An entry with nothing in it is none: kept as one, it differed from the relay's record and was written for nothing.
     const counted = Object.keys(own.a).length + Object.keys(own.s).length > 0
-    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {} }
+    const entry: InventoryRecord = { devices: counted ? { [own.d]: { a: own.a, s: own.s, u: own.u } } : {}, tools: { ...salvageOf(kept.salvage), ...(kept.compiler === 'made' ? { compiler: Math.min(crafted ?? nowS, nowS) } : {}) } }
     // The prizes it was given come back with what they gave.
     const noted = (l: InventoryLocal): { given?: string[] } => (own.given?.length ? { given: withGiven(own.given, l.given ?? []) } : {})
     void change(owner, (l) => {

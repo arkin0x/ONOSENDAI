@@ -50,8 +50,9 @@ import { crafted } from '../lib/materials/craft/cells'
 import { DIP_MS, useThrottledBump } from './heldDip'
 import { GOLD_BLOCK_ID, GOLD_TILE } from './terrainMaterial'
 import quarryIcon from '../assets/quarry-charge.png'
-import compilerHead from '../assets/compiler-head.png'
-import podIcon from '../assets/swarm-pod.png'
+import { compilerArt, podArt, salvageArt } from './salvageArt'
+import { SalvageCard, openSalvageCard, salvageFace } from './SalvageCard'
+import { salvageName } from '../lib/salvage/salvage'
 import auroraIcon from '../assets/aurora.png'
 import { SURVEY_WAITS, cardChunkHere, cellInReach, developOffered, headNow, offsetOf, podInHand, surveyTarget as targetNow, surveyWaits, terrainSession, useTerrain } from '../store/useTerrain'
 import { backToLatest, inMainHistory } from '../store/mainHistory'
@@ -418,12 +419,13 @@ function BagResources(): JSX.Element {
   const me = useCyberspace((s) => s.identity.pubkey)
   const burningNow = useFlares((s) => (s.own?.owner === me ? s.own.block : null))
   const pod = ownsPodOf(inv)
+  const salvage = salvageFace(inv.salvage)
   // The Aurora's tile once any are held (store/useAuroras.ts): those in the bag, the ones standing in a room not counted.
   useAuroras((st) => st.version)
   const auroraHeld = aurorasHeld(inv)
   const auroraFree = aurorasFree(auroraHeld, useCyberspace.getState().identity.pubkey)
   const ships = SHIP_KINDS.filter((k) => ownsShip(inv, k.id))
-  const tools = compiler || charges || pod || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
+  const tools = compiler || charges || pod || !!salvage || flareBlocks.length > 0 || auroraHeld > 0 || ships.length > 0
   return (
     <>
       {tools && (
@@ -431,8 +433,8 @@ function BagResources(): JSX.Element {
           <BagSection word={MINING_TOOLS} status={refusal} />
           <div className="terrain-sheet__grid terrain-sheet__grid--tools">
             {compiler && (
-              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps(COMPILER, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
-                <Chamfer size={64}><img className="compiler-art" src={compilerHead} alt="" aria-hidden draggable={false} /></Chamfer>
+              <button className={`terrain-kind terrain-kind--compiler${isCompiler(inv.hotbar[inv.slot]) ? ' is-on' : ''}${compilerUp ? ' is-lifted' : ''}`} onClick={() => chooseCompiler()} {...bagDragProps({ ...COMPILER, art: compilerArt(inv) }, chooseCompiler, () => chooseCompiler())} aria-label={inv.hotbar.some(isCompiler) ? 'The Compiler: choose it' : 'The Compiler: equip it'}>
+                <Chamfer size={64}><img className="compiler-art" src={compilerArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Compiler</span>
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
@@ -446,7 +448,7 @@ function BagResources(): JSX.Element {
             )}
             {pod && (
               <button className={`terrain-kind terrain-kind--quarry terrain-kind--pod${missilesHeld(inv) === 0 ? ' is-out' : ''}${isPod(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(POD_ID)} aria-label={`The Swarm Pod, ${missilesHeld(inv)} missiles: ${inv.hotbar.some(isPod) ? 'choose it' : 'equip it'}`}>
-                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podIcon} alt="" aria-hidden draggable={false} /></Chamfer>
+                <Chamfer size={64}><img className="terrain-kind__pod-art" src={podArt(inv)} alt="" aria-hidden draggable={false} /></Chamfer>
                 <span className="terrain-kind__name">Swarm Pod</span>
                 <span className="terrain-kind__count">{missilesHeld(inv)}</span>
               </button>
@@ -458,6 +460,13 @@ function BagResources(): JSX.Element {
                 <span className="terrain-kind__count" aria-hidden="true">{'\u00a0'}</span>
               </button>
             ))}
+            {salvage && (
+              <button className="terrain-kind terrain-kind--salvage" onClick={openSalvageCard} aria-haspopup="dialog" aria-label={salvage.count ? `${salvageName(salvage.tier)}, ${salvage.count} to fit` : 'Salvage'} title="Salvage: on the Compiler and the Swarm Pod">
+                <Chamfer size={64}><img className="terrain-kind__salvage-art" src={salvageArt(salvage.tier)} alt="" aria-hidden draggable={false} /></Chamfer>
+                <span className="terrain-kind__name">{salvage.count ? salvageName(salvage.tier) : 'Salvage'}</span>
+                <span className="terrain-kind__count">{salvage.count || '\u00a0'}</span>
+              </button>
+            )}
             {auroraHeld > 0 && (
               <button className={`terrain-kind terrain-kind--aurora${auroraFree === 0 ? ' is-out' : ''}${isAurora(inv.hotbar[inv.slot]) ? ' is-on' : ''}`} onClick={() => tileToSlot(AURORA_ID)} aria-label={`The Aurora, ${auroraFree} free: ${inv.hotbar.some(isAurora) ? 'choose it' : 'equip it'}`}>
                 <Chamfer size={64}><img className="terrain-kind__aurora-art" src={auroraIcon} alt="" aria-hidden draggable={false} /></Chamfer>
@@ -575,7 +584,7 @@ function tileToSlot(id: number, slot?: number): void {
 /** What the Quarry Charges' tile carries when it is picked up. */
 const CHARGES: BagLoad = { kind: 'charges' }
 /** What the Compiler's tile carries when it is picked up. */
-const COMPILER: BagLoad = { kind: 'compiler' }
+const COMPILER = { kind: 'compiler' } as const satisfies BagLoad
 
 /**
   * The Quarry Charges' tile, as a block's (tileToSlot): dropped on a slot, into it (owner, 2026-12-05: "we should be
@@ -1640,6 +1649,7 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
         <TerrainDock />
         <InventorySheet />
         <PrizeCard />
+        <SalvageCard />
         <PrizePicker here={here} />
         <PrizeFlights />
         <SurveyCard />

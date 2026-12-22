@@ -28,8 +28,9 @@
  * Ferrovein, with its own model's pictures (quarryModel.ts). Its prize is a
  * tool, so it wears the orange item mark too (itemMark.ts).
  *
- * The Missile Battery's (DECK-0010 §8.13) is the one gift not earned by a
- * block: it is due once the identity holds the Missile's blueprint (due).
+ * The Missile Battery's (DECK-0010 §8.13) is not earned by a block: it is due
+ * once the identity holds the Missile's blueprint (due). Nor are Salvage's
+ * three (SALVAGE_GIFTS): each is due once the one before it has done its part.
  */
 
 import type { NostrEvent } from '../events'
@@ -37,16 +38,17 @@ import { gameCardKept, gameCardMissing, useBlueprints } from '../../store/useBlu
 import { useCyberspace } from '../../store/useCyberspace'
 import { terrainSession, useTerrain } from '../../store/useTerrain'
 import { holdBlueprintUnlocks, newUnlockBatch, raiseBlueprintUnlock } from '../../store/blueprintUnlock'
-import { collectedFor, useInventorySync } from '../../store/inventorySync'
+import { collectedFor, inventoryRecordFor, useInventorySync } from '../../store/inventorySync'
 import { bytesFromCells, recordTemplate, sealPrize, sheetShape, toBase64, type Arrangement, type Prize, type PrizeView, type RecordEvent } from './format'
 import { hexToBytes } from '../events'
 import { yieldTask } from '../hopStage'
-import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
+import { BASALTINE, CHRONITE, CINDERROCK, COMPILER_RECIPE, FERROVEIN, FROSTSHALE, GLOWCORE, MISSILE_BATTERY_RECIPE, MISSILE_RECIPE, PRISMITE, QUARRY_CHARGE_COUNT, QUARRY_CHARGE_RECIPE, RUSTBAND, SALVAGE_1_RECIPE, SALVAGE_2_RECIPE, SALVAGE_3_RECIPE, SWARM_POD_RECIPE, UMBERSLATE } from './recipes'
 import { BATTERY_CARD_ID, BATTERY_KEY_HEX, BATTERY_LOOKUP, BATTERY_NAME, COMPILER_CARD_ID, FLARE_CARD_ID, FLARE_KEY_HEX, FLARE_LOOKUP, GAME_MAKER, MISSILE_CARD_ID, MISSILE_KEY_HEX, MISSILE_LOOKUP, POD_CARD_ID, POD_KEY_HEX, POD_LOOKUP, POD_NAME, QUARRY_CARD_ID, QUARRY_KEY_HEX, QUARRY_LOOKUP } from './gameCard'
 import { MISSILE_BATTERY_COUNT, MISSILE_COUNT } from '../swarm/swarmRules'
 import { CANOPY_GLASS, COBALTINE, FLARE_RECIPE, LUMENWOOD, GLOWCORE as FLARE_GLOWCORE } from '../flare/flareRecipe'
 import { AURORA_KEY_HEX, AURORA_LOOKUP, AURORA_RECIPE, AURORA_TYPES } from '../aurora/auroraRecipe'
-import { AURORA_CARD_ID, AURORA_NAME } from './gameCard'
+import { AURORA_CARD_ID, AURORA_NAME, SALVAGE_CARD_IDS, SALVAGE_KEYS, salvageWhat } from './gameCard'
+import { CELLS_NEEDED, ROOMS_NEEDED, salvageName, salvageProgress, type SalvageTier } from '../salvage/salvage'
 import { BLUEPRINT_SHIPS, type BlueprintShip, type ShipKind } from '../ships/shipDef'
 import { shipOpen } from '../ships/released'
 import { unlocked, type UnlockRule } from './unlockRules'
@@ -266,12 +268,34 @@ export const GAME_GIFTS: readonly GameGift[] = [COMPILER_GIFT, QUARRY_GIFT, FLAR
 /** A ship's gift is given, listed and counted only once that ship is out (lib/ships/released.ts). */
 const shipGifts = (): GameGift[] => SHIP_GIFTS.filter((g) => g.prize.type === 'tool' && g.prize.tool === 'ship' && shipOpen(g.prize.ship))
 
-/** Every gift given on this page: the game's, a ship's once it is out, and the materials' where they can be made. */
-export const gameGifts = (): readonly GameGift[] => {
-  const more = [...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : [])]
-  // With nothing more it is the game's own list, itself.
-  return more.length ? [...GAME_GIFTS, ...more] : GAME_GIFTS
+/**
+ * When each Salvage's blueprint is due (owner, 2026-12-21), one at a time, whatever blocks are held: I once you made the
+ * Compiler (a preview's grant is not one made), II once CELLS_NEEDED salvaged blocks were picked up, III once that
+ * happened in ROOMS_NEEDED different rooms; II and III only with the one before it held. Counted over all your devices.
+ */
+const SALVAGE_DUE: Readonly<Record<SalvageTier, (owner: string) => boolean>> = {
+  1: (owner) => inventoryRecordFor(owner).tools.compiler !== undefined || ((!terrainSession || terrainSession.owner === owner) && useTerrain.getState().inventory.compiler === 'made'),
+  2: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[1]) && salvageProgress(inventoryRecordFor(owner)).cells >= CELLS_NEEDED,
+  3: (owner) => holdsGameCard(owner, SALVAGE_CARD_IDS[2]) && salvageProgress(inventoryRecordFor(owner)).rooms >= ROOMS_NEEDED,
 }
+
+const salvageGift = (tier: SalvageTier, recipe: Arrangement): GameGift => ({
+  cardId: SALVAGE_CARD_IDS[tier], title: salvageName(tier),
+  text: `${salvageName(tier)}: ${salvageWhat(tier)}`,
+  recipe, keyHex: SALVAGE_KEYS[tier].key, lookup: SALVAGE_KEYS[tier].lookup, prize: { type: 'tool', tool: 'salvage', tier },
+  types: [], due: SALVAGE_DUE[tier], found: `You found the ${salvageName(tier)} blueprint`, lookAt: 1_795_000_009 + tier,
+  draw: async () => {
+    try {
+      const [{ salvageGeometry }, { geometryImages }] = await Promise.all([import('../salvage/salvageModel'), import('./prizeViews')])
+      return geometryImages(salvageGeometry(tier), 'render', ['iso', 'z', 'y', 'x'])
+    } catch { return {} }
+  },
+})
+
+/** Salvage's three, in order. Not among GAME_GIFTS, whose recipes are everyone's: these come later (knownBuilds.ts CARD_BUILDS). */
+export const SALVAGE_GIFTS: readonly GameGift[] = [salvageGift(1, SALVAGE_1_RECIPE), salvageGift(2, SALVAGE_2_RECIPE), salvageGift(3, SALVAGE_3_RECIPE)]
+/** Every gift given on this page, in the order they are checked: the game's, a ship's once it is out, the materials' where they can be made, and Salvage's. */
+export const gameGifts = (): readonly GameGift[] => [...GAME_GIFTS, ...shipGifts(), ...(materialsOn() ? MATERIAL_GIFTS : []), ...SALVAGE_GIFTS]
 
 /**
  * A game blueprint's record: every block shown, the prize public with its pictures (or described, with none). A record

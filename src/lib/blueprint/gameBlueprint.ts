@@ -312,6 +312,9 @@ async function grantNow(gift: GameGift, owner: string, draw: () => Promise<Pictu
   const rowKey = `${owner}/${gift.cardId}`
   granting.add(busy)
   try {
+    // One card a task: eight made in the one that picked the blocks up held the page. A message to ourselves, so it
+    // comes within milliseconds, in a hidden tab too; a page that dies before it still owes the card.
+    await yieldTask('blueprint')
     const record = await giftRecord(gift, {})
     // Still the same identity, and still not granted, after the record was made.
     const now = useBlueprints.getState()

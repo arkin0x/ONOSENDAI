@@ -198,9 +198,11 @@ describe('a milestone marked as given with no card', () => {
     const { useTerrain } = await import('../../../store/useTerrain')
     localStorage.setItem(PREFIX + pk, JSON.stringify({ v: 1, earned: { 'first-dig': 1_790_000_000 }, rewarded: marked ? { 'first-dig': 1_790_000_001 } : {}, seen: 0 }))
     resetLadderForTest(undefined, four)
-    const bag = JSON.stringify(useTerrain.getState().inventory)
+    // All that a prize could add to: the blocks, the tools, the items and what this device added, not the hotbar's order.
+    const holds = (): string => { const inv = useTerrain.getState().inventory; return JSON.stringify({ ...inv, hotbar: 0, slot: 0, own: inv.own?.a ?? {} }) }
+    const bag = holds()
     checkLadder()
-    return { ...a, checkLadder, ladderFor, nothingElse: () => { expect(JSON.stringify(useTerrain.getState().inventory)).toBe(bag); expect(a.useBlueprints.getState().toys).toEqual([]) } }
+    return { ...a, checkLadder, ladderFor, nothingElse: () => { expect(holds()).toBe(bag); expect(a.useBlueprints.getState().toys).toEqual([]) } }
   }
 
   it('is given back once, with its pictures, no notice and no prize', async () => {

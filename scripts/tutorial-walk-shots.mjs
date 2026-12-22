@@ -49,6 +49,9 @@ async function warmUp() {
   await ctx.close()
 }
 
+/** TV's anonymous count of who is watching goes out on LOCAL too, by a key made for the tab (src/lib/tv/watching.ts). Answered here like the rest. */
+const WATCHING_KIND = 23334
+
 async function open(name) {
   const size = SIZES[name]
   const ctx = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, deviceScaleFactor: size.touch ? 2 : 1, serviceWorkers: 'block' })
@@ -60,7 +63,7 @@ async function open(name) {
       let m
       try { m = JSON.parse(String(raw)) } catch { return }
       if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
-      if (m[0] === 'EVENT') { sent++; console.log(`${name}: SENT kind ${m[1]?.kind} to ${new URL(ws.url()).host}, tags ${JSON.stringify((m[1]?.tags ?? []).map((t) => (t[0] === 'd' || t[0] === 'A' ? t.slice(0, 2) : t[0])))}, made ${Math.round(Date.now() / 1000) - m[1]?.created_at} s ago`); page?.evaluate(() => localStorage.getItem('onosendai:live')).then((v) => console.log(`${name}: live switch then: ${v}`)).catch(() => {}); ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }
+      if (m[0] === 'EVENT') { if (m[1]?.kind !== WATCHING_KIND) sent++; console.log(`${name}: SENT kind ${m[1]?.kind} to ${new URL(ws.url()).host}, tags ${JSON.stringify((m[1]?.tags ?? []).map((t) => (t[0] === 'd' || t[0] === 'A' ? t.slice(0, 2) : t[0])))}, made ${Math.round(Date.now() / 1000) - m[1]?.created_at} s ago`); page?.evaluate(() => localStorage.getItem('onosendai:live')).then((v) => console.log(`${name}: live switch then: ${v}`)).catch(() => {}); ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }
     })
   })
   await ctx.addInitScript(() => { try { if (!sessionStorage.getItem('shots:init')) { sessionStorage.setItem('shots:init', '1'); localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:menu-open', 'closed') } } catch {} })
@@ -551,7 +554,7 @@ async function walk(name) {
       return { chest: !!sh.discovered[d.stage?.ids.chest], scanning: sh.scanning, given: g.guideBagsFor([d.stage?.ids.boxLookup]).length, position: at(cs.position), cursor: at(cs.cursor), anchor: at(cs.anchor), focus: at(cs.focus?.position), at: { plane: cs.plane, head: cs.headPlane, scale: cs.scaleExp } }`).catch((x) => x.message))}`)
     await shot('stopped').catch(() => {})
   }
-  check(h.sent() === 0, 'nothing was sent to a relay')
+  check(h.sent() === 0, 'nothing was sent to a relay (but the count of TV viewers)')
   await h.ctx.close()
 }
 

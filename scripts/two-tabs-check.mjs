@@ -306,14 +306,19 @@ const cases = {
     let met = 0, forked = 0
     for (let i = 0; i < ROUNDS * 2; i++) {
       const { w, a, b } = await pair(`gone-${i}`)
-      const from = tips(w)[0]
       let first = null
-      w.onMove = (ev, tab) => { if (!first) { first = { id: ev.id, tab }; w.quiet = true; setTimeout(() => { void w.close(tab) }, 600) } return 'ok' }
-      await Promise.all([press(a, 'x'), press(b, 'y')])
-      for (let k = 0; k < 300 && !first?.tab.closed; k++) await sleep(100)
+      const from2 = (p) => [...w.signed.values()].filter((e) => e.prev === p)
+      // The one that sent closes 600 ms later, when the other has signed another move from the same place.
+      w.quiet = true
+      w.onMove = (ev, tab) => { const p = prevOf(ev); setTimeout(() => { if (!first && from2(p).length > 1) { first = { id: ev.id, tab, from: p }; void w.close(tab) } }, 600); return 'ok' }
+      // Right after another hop the two tabs sign apart; from rest one mostly has the other's move before it signs.
+      for (let k = 0; k < 8 && !first; k++) await Promise.all([hop(a, 'x', k % 2 ? -1 : 1, 8000).catch(() => null), hop(b, 'y', k % 2 ? -1 : 1, 8000).catch(() => null)])
+      for (let k = 0; k < 20 && !first?.tab.closed; k++) await sleep(100)
+      if (!first) { log(`   round ${i}: the tabs never signed apart`); w.quiet = false; w.onMove = null; await w.ctx.close(); continue }
+      const from = first.from
       const left = first?.tab === a ? b : a
       await sleep(12_000)
-      const two = [...w.signed.values()].filter((e) => e.prev === from)
+      const two = from2(from)
       const out = chain(w).filter((e) => prevOf(e) === from)
       if (two.length > 1) met++
       if (out.length > 1) forked++

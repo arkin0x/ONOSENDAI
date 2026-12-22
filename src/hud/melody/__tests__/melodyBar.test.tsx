@@ -13,6 +13,8 @@ if (typeof localStorage === 'undefined') {
     setItem: (k: string, v: string) => { mem.set(k, String(v)) },
     removeItem: (k: string) => { mem.delete(k) },
     clear: () => { mem.clear() },
+    key: (i: number) => [...mem.keys()][i] ?? null,
+    get length() { return mem.size },
   }
 }
 ;(globalThis as { window?: unknown }).window ??= globalThis

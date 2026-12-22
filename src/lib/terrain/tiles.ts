@@ -13,6 +13,7 @@
 
 import { KINDS, UNKNOWN_KIND, type BlockKind } from './blocks'
 import { materialPicture, materialTile } from '../materials/materialPictures'
+import { pngUrl } from '../pngUrl'
 
 type Px = [number, number, number, number]
 type Rgb = [number, number, number]
@@ -359,27 +360,22 @@ export function makeIconTile(kind: BlockKind, face: number): Px[] {
 
 const urls = new Map<string, string>()
 
-/** A kind's tile as a picture for the HUD (a data URL, makeIconTile), drawn once; '' where there is no canvas. */
+/**
+ * A kind's tile as a picture for the HUD (a data URL, makeIconTile), made once. The image file is written here
+ * (lib/pngUrl.ts), never read back from a canvas: on a phone each reading waited for the graphics card, half a second a
+ * tile on a slow one, and the first blocks of a few new kinds held the page for seconds.
+ */
 export function tileUrl(kind: BlockKind, face = 1): string {
   const key = `${kind.index}:${face}`
-  const had = urls.get(key)
-  if (had !== undefined) return had
-  let url = materialPicture(kind.id) ?? ''
-  if (!url) try {
-    const canvas = document.createElement('canvas')
-    canvas.width = TILE; canvas.height = TILE
-    const ctx = canvas.getContext('2d')
-    if (ctx) {
-      const img = ctx.createImageData(TILE, TILE)
-      makeIconTile(kind, face).forEach((p, i) => {
-        // The glow brightens the picture, as the scene draws it.
-        const g = 1 + p[3] * 0.6
-        img.data[i * 4] = Math.min(255, p[0] * g); img.data[i * 4 + 1] = Math.min(255, p[1] * g); img.data[i * 4 + 2] = Math.min(255, p[2] * g); img.data[i * 4 + 3] = 255
-      })
-      ctx.putImageData(img, 0, 0)
-      url = canvas.toDataURL()
-    }
-  } catch { url = '' }
-  urls.set(key, url)
+  let url = urls.get(key) ?? materialPicture(kind.id)
+  if (!url) {
+    const rgb = new Uint8ClampedArray(TILE * TILE * 3)
+    makeIconTile(kind, face).forEach((p, i) => {
+      // The glow brightens the picture, as the scene draws it.
+      const g = 1 + p[3] * 0.6
+      for (let c = 0; c < 3; c++) rgb[i * 3 + c] = p[c] * g
+    })
+    urls.set(key, url = pngUrl(TILE, TILE, rgb))
+  }
   return url
 }

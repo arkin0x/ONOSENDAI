@@ -220,14 +220,16 @@ describe('circles and the way out', () => {
   })
 
   it('the afterburner gets away from any well with nobody steering, whichever way it comes or stands', () => {
-    for (const k of SHIP_KINDS) for (const cores of CORE_STEPS) for (const strength of [1, 2]) for (const wells of [[well(cores, strength)], Array.from({ length: 8 }, () => well(cores, strength))]) {
+    for (const k of SHIP_KINDS) for (const cores of CORE_STEPS) for (const strength of [1, 2]) for (const wells of [1, 8, 64].map((n) => Array.from({ length: n }, () => well(cores, strength)))) {
       const w = wells[0]
       const from: Flight[] = [0, 0.1, 0.3, 0.5, 0.7, 0.9].map((q) => flight(k, -Math.sqrt(1 - q * q) * w.reach + 1, q * w.reach, 0, k.burn))
       // Out of a circle a throttle step was kept in, and from beside the core with the nose along it or into it.
       for (const q of [0.02, 0.15, 0.4, 0.8]) for (const nose of [90, 180]) from.push(flight(k, w.core + HULL + q * (w.reach - w.core - HULL), 0, nose, k.burn))
       for (const f of from) {
         const s = `${k.id}, ${cores} cores at ${strength}, ${wells.length} of them, from ${[...f.p].map(Math.round)}`
-        fly(f, wells, { asked: k.burn }, 30 + (6 * w.reach) / k.burn, { until: (g) => far(g) > w.reach })
+        fly(f, wells, { asked: k.burn }, 30 + (6 * w.reach) / k.burn, { until: (g) => far(g) > w.reach && Math.hypot(...g.ride.round) < 0.01 })
+        // Out, and nothing left of the pass to turn it back.
+        expect(Math.hypot(...f.ride.round), s).toBeLessThan(0.01)
         expect(far(f), s).toBeGreaterThan(w.reach)
       }
     }

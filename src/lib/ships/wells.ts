@@ -46,7 +46,7 @@ export const PULL_MOST = WELL_G
 
 /** The fastest a well turns a ship, radians a second. */
 export const TURN_MAX = Math.PI / 2
-/** On the afterburner, the most of the circle it is on that the pull may turn a ship by: under 1, so it always winds outward. */
+/** On the afterburner, the most of the circle it is on that a ship is turned by, the pull and what is left of a pass together: under 1, so it always winds outward. */
 export const BURN_HOLD = 0.75
 /** How long lent speed takes to fade: two thirds of it gone in this many seconds. */
 export const LENT_FADE_S = 3
@@ -242,14 +242,17 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
   // always a way out.
   const full = Math.min(1, ask.asked / ask.low) ** 2
   const speed = len(v)
-  const bend = ask.asked >= ask.burn ? Math.min(TURN_MAX, (BURN_HOLD * speed) / Math.max(1e-9, pullFrom(p, wells))) : TURN_MAX
+  const burning = ask.asked >= ask.burn
+  // Infinitely far: nothing pulls it here, and only what is left of a pass still turns it.
+  const from = burning ? pullFrom(p, wells) : Infinity
+  const bend = from < Infinity ? Math.min(TURN_MAX, (BURN_HOLD * speed) / Math.max(1e-9, from)) : TURN_MAX
   const fall = across > 1e-9 ? (full * Math.min(bend, (across * fwd) / (slow * slow))) / across : 0
   // Rounding a core: the one that needs the sharpest turn.
   let need = 0
   let next = 0
   // Past every core near it, and how sharply it may come round.
   let past = 1
-  let hold = TURN_MAX
+  let hold = bend
   for (let c = 0; c < 3; c++) way[c] = v[c] / speed
   for (let i = 0; i < wells.length; i++) {
     const w = wells[i]
@@ -328,7 +331,9 @@ export function swing(ride: WellRide, p: V3, v: V3, wells: readonly ShipWell[], 
   const left0 = ride.round
   for (let c = 0; c < 3; c++) left0[c] -= skim[c] * full
   const left = len(left0)
-  if (left > ROUND_OWED) for (let c = 0; c < 3; c++) left0[c] *= (ROUND_OWED) / left
+  // On the afterburner less, or many wells on one spot would turn it back once it is out.
+  const owed = burning ? ROUND_MOST : ROUND_OWED
+  if (left > owed) for (let c = 0; c < 3; c++) left0[c] *= owed / left
   // With the pull's own turn, never sharper than the circle it is on.
   const come = left > 1e-9 && past > 0 ? (past * Math.min(Math.max(0, hold - across * fall) * dt, left * (1 - Math.exp(-dt / ROUND_EASE_S)))) / left : 0
   for (let c = 0; c < 3; c++) {

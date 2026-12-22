@@ -29,6 +29,10 @@ vi.hoisted(() => {
     removeItem: (k: string) => { m.delete(k) },
     setItem: (k: string, v: string) => { m.set(k, String(v)) },
   }
+  // Signed in with the key whose number is 528, nobody's: it starts near the middle of its room, so every well of a test
+  // stands in that room too. A key of the run's own would put some of them over its edge now and then.
+  m.set('onosendai:nsec', 'nsec1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqggqacwqq2')
+  m.set('onosendai:signer', JSON.stringify({ kind: 'local', pubkey: 'a16a9727177ce6a8fc917a8eed1ef998e011aec408030876a4fd557c08d96642' }))
 })
 
 const posted: Array<{ id: number; mode: string; from: { x: bigint; y: bigint; z: bigint }; to: { x: bigint; y: bigint; z: bigint } }> = []
@@ -83,8 +87,6 @@ const worldItemsOriginal = useShards.getState().worldItems
 const walkCrossesOriginal = useCyberspace.getState().walkCrosses
 const atHeadOriginal = useCyberspace.getState().atHead
 const identityOriginal = useCyberspace.getState().identity
-/** A key that starts you in the very middle of a room, so every well of a test stands in yours, whatever the run: bit 11 of x, y and z, and none under it. */
-const MID_ROOM = 'e'.repeat(54) + '1c00000000'
 
 type V3 = [number, number, number]
 function rel(start: Position, p: Position = useCyberspace.getState().cursor): V3 {
@@ -166,12 +168,12 @@ beforeEach(async () => {
   useTerrain.setState({ active: false, inventory: emptyInventory() })
   useToast.setState({ toast: null })
   clearWalls()
-  useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion(), walkCrosses: walkCrossesOriginal, atHead: atHeadOriginal, identity: { ...identityOriginal, pubkey: MID_ROOM } })
+  useCyberspace.setState({ cloudPrefs: { ...useCyberspace.getState().cloudPrefs, mode: 'off' }, scaleExp: 0, view: canonicalQuaternion(), walkCrosses: walkCrossesOriginal, atHead: atHeadOriginal, identity: identityOriginal })
   await useCyberspace.getState().respawn()
   useCyberspace.getState().cancel()
   useCalibration.setState({ cantorMsByHeight: undefined })
   start = { ...useCyberspace.getState().position }
-  expect([start.x & 4095n, start.y & 4095n, start.z & 4095n]).toEqual([2048n, 2048n, 2048n])
+  for (const a of ['x', 'y', 'z'] as const) expect(Math.abs(Number(start[a] & 4095n) - 2048)).toBeLessThan(400)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   resetFluid()
   resetWalkClock()
@@ -186,7 +188,6 @@ afterEach(() => {
   useWalk.getState().exit()
   useTerrain.setState({ active: false, inventory: emptyInventory() })
   useFluidWalk.setState({ on: false })
-  useCyberspace.setState({ identity: identityOriginal })
   walkFacing.valid = false
   resetFluid()
   vi.useRealTimers()

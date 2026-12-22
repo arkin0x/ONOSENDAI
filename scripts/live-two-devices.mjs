@@ -352,7 +352,15 @@ async function ships() {
     await stand(watcher, { ...w, x: at[0], y: String(BigInt(at[1]) + BigInt(off[1])), z: at[2] }, off[0], off[2])
   }
   const flownTo = () => pilot.page.evaluate(() => { const s = window.__store.getState(), p = s.walking ? s.cursor : s.standing ?? s.position; return [p.x, p.y, p.z].map(String) })
-  const wait = async (what, test) => { let last = null; const got = await until(async () => { await near(); await follow(await flownTo()); last = await look(); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships, ...(got.own.walking ? {} : { owed: got.own.owed, apart: apart(got) }) } : last); return got }
+  /** What each page's link has done, and how far the watcher has the pilot's chain from where the pilot is: told of a check that fails. */
+  const trace = [], T0 = Date.now()
+  const note = async (l) => {
+    const link = (d) => d.page.evaluate(async () => { const L = (await import('/src/store/liveState.ts')).liveNow().link; return L && { state: L.state, near: L.nearCount, ...L.counts, dropped: { ...L.dropped } } })
+    const [a, b, chain, w] = [await link(pilot), await link(watcher), await watcher.page.evaluate(async (pk) => { const q = (await import('/src/store/usePresence.ts')).usePresence.getState().people[pk]; return q && { at: [q.position.x, q.position.y, q.position.z].map(String), type: q.type } }, pilot.pk), await place(watcher)]
+    const off = (x, y) => (x && y ? Math.round(Math.hypot(...x.map((v, i) => Number(BigInt(v) - BigInt(y[i]))))) : null)
+    trace.push(`   ${((Date.now() - T0) / 1000).toFixed(1)} s ${l.seen?.source ?? 'not seen'} ${JSON.stringify(l.seen?.ship ?? null)} fire ${l.seen?.fire?.toFixed(2)} hulls ${l.seen?.ships}; from the pilot: drawn ${off(l.seen?.at, l.own.at)}, chain ${off(chain?.at, l.own.at)} (${chain?.type}), watcher ${off([w.x, w.y, w.z], l.own.at)}; pilot's link ${JSON.stringify(a)}; watcher's ${JSON.stringify(b)}`)
+  }
+  const wait = async (what, test) => { let last = null; trace.length = 0; const got = await until(async () => { await near(); await follow(await flownTo()); last = await look(); await note(last); return last.seen?.source === 'live' && test(last) ? last : null }, 60_000); ok(`ships: ${what}`, !!got, got ? { ship: got.seen.ship, front: got.seen.front.map((n) => +n.toFixed(2)), item: got.seen.item, drawn: got.seen.ships, ...(got.own.walking ? {} : { owed: got.own.owed, apart: apart(got) }) } : last); if (!got) console.log(trace.slice(-60).join('\n')); return got }
   /** The pilot standing still, from beside them, looked at. */
   const shoot = async (name) => {
     for (const [on, width, height] of [['phone', 390, 844], ['desktop', 1440, 900]]) {
@@ -369,7 +377,7 @@ async function ships() {
     }
   }
   const pilotDo = (f, a) => pilot.page.evaluate(f, a)
-  for (const id of ['sailfin', 'skiff']) {
+  for (const id of (process.env.KINDS ?? 'sailfin,skiff').split(',')) {
     await pilotDo(async (id) => {
       const t = (await import('/src/store/useTerrain.ts')).useTerrain.getState(), i = t.inventory.hotbar.indexOf((await import('/src/lib/ships/shipDef.ts')).shipKind(id).itemId), H = await import('/src/terrain/Hotbar.tsx'), S = (await import('/src/store/useShip.ts')).useShip
       H.pressSlot(i); if (S.getState().seated?.id !== id) H.pressSlot(i)

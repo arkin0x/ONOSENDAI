@@ -304,7 +304,8 @@ function take(match: (d: Drop) => boolean, flying: boolean): number {
   let inv = before
   for (const [id, count] of got) { inv = carriedInto(inv, id, count); n += count }
   // Recorded for sync as every carry is (store/inventorySync.ts): the counts back as the totals across your devices.
-  inv = noteInventory(s.owner, before, inv)
+  // Salvaged blocks of natural ground count toward the next Salvage recipe (lib/salvage/salvage.ts).
+  inv = noteInventory(s.owner, before, inv, taken.filter((d) => d.salvaged && !d.test))
   const gone = collected.get(st.owner) ?? new Map<string, number>()
   for (const d of taken) gone.set(dropId(d), d.expires)
   collected.set(st.owner, gone)

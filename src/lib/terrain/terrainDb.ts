@@ -40,6 +40,7 @@
  * (lib/idb.ts); nothing here knows about zustand.
  */
 
+import { salvageOf } from '../salvage/salvage'
 import { openDatabase, putMany, request } from '../idb'
 import { isLayer, type Layer } from './layer'
 import { OPEN_GROUND, storedRevision, type BaseGround } from './groundRevision'
@@ -186,6 +187,11 @@ export interface Inventory {
    * aurorasFree). Synced as `aurora`. On the bar as AURORA_ID: an older build reads that slot as 0.
    */
   auroras?: number
+  /**
+   * Salvages made and fitted, by their names in the synced record, each with its date (lib/salvage/salvage.ts): what is
+   * on which tool is worked out from them (salvageState). Absent until the first one.
+   */
+  salvage?: Record<string, number>
   /**
    * Test missiles a preview build gave (lib/swarm/swarmGrant.ts), spent before real ones: never synced, and never read
    * on the production host (tidyInventory drops them there).
@@ -594,6 +600,8 @@ export function tidyInventory(v: unknown): Inventory {
   if (testMissiles !== null) out.testMissiles = testMissiles
   if (testCores !== null) out.testCores = testCores
   if (auroras !== null) out.auroras = auroras
+  const salvage = salvageOf(v.salvage && typeof v.salvage === 'object' ? v.salvage as Record<string, number> : undefined)
+  if (salvage) out.salvage = salvage
   // The synced inventory's entry for this device, when kept.
   const own = tidyOwn(v.own)
   return own ? { ...out, own } : out

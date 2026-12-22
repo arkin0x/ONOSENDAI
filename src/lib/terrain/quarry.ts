@@ -136,6 +136,8 @@ export interface Drop {
    * strike on the ground makes ordinary drops (owner, 2026-12-17).
    */
   test?: boolean
+  /** Brought back by Salvage out of natural ground: it counts toward the next Salvage recipe when picked up (lib/salvage/salvage.ts). */
+  salvaged?: true
 }
 
 /** A cell's key: where a drop floats, and where a body is. */
@@ -163,7 +165,7 @@ export function tidyDrops(v: unknown, now: number): Drop[] {
     if (typeof x !== 'string' || typeof y !== 'string' || typeof z !== 'string' || !INT.test(x) || !INT.test(y) || !INT.test(z)) continue
     if ((plane !== 0 && plane !== 1) || !Number.isInteger(id) || (id as number) < 1 || (id as number) > 254) continue
     if (typeof expires !== 'number' || !Number.isFinite(expires) || expires <= now || expires > now + DROP_LIFE_MS) continue
-    out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires })
+    out.push({ key: cellKey(BigInt(x), BigInt(y), BigInt(z), plane), x, y, z, plane, id: id as number, expires, ...(d.salvaged === true ? { salvaged: true as const } : {}) })
   }
   return out
 }

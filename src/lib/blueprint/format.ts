@@ -117,6 +117,8 @@ export type Prize = { type: 'sno'; payload: Record<string, unknown> } | { type: 
   | { type: 'tool'; tool: 'beacon-flare'; block: number; count?: number }
   /** The Aurora (DECK-0010 §8.7, §8.8): a game recipe's prize only, never sealed in a record. */
   | { type: 'tool'; tool: 'aurora'; count?: number }
+  /** A Salvage of `tier` 1, 2 or 3 (lib/salvage/salvage.ts): a game recipe's prize only, never sealed in a record. */
+  | { type: 'tool'; tool: 'salvage'; tier: 1 | 2 | 3; count?: number }
 
 /** How many of a tool a prize gives: its count, 1 when absent (§5.5). */
 export const toolCount = (p: { count?: number }): number => p.count ?? 1
@@ -126,6 +128,7 @@ export function isPrize(v: unknown): v is Prize {
   const p = v as Prize | null
   if (!p || typeof p !== 'object') return false
   if (p.type === 'tool' && p.tool === 'beacon-flare') return Number.isInteger(p.block) && p.block >= 1 && p.block <= 254 && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
+  if (p.type === 'tool' && p.tool === 'salvage') return p.tier === 1 || p.tier === 2 || p.tier === 3
   if (p.type === 'tool') return (p.tool === 'compiler' || p.tool === 'quarry-charge' || p.tool === 'swarm-pod' || p.tool === 'missile' || p.tool === 'aurora') && (p.count === undefined || (Number.isInteger(p.count) && p.count >= 1))
   return p.type === 'sno' && !!p.payload && typeof p.payload === 'object' && !Array.isArray(p.payload)
 }

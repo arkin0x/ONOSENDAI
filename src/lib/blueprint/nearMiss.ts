@@ -60,7 +60,7 @@ import { FLARE_RECIPE, flareOf } from '../flare/flareRecipe'
 import { fitsIsolated, type Cell, type Gathered } from './arrangement'
 import { cellAt, cellIndex, type Arrangement } from './format'
 import { CINDERROCK, GLOWCORE, sameArrangement } from './recipes'
-import { gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
+import { CARD_BUILDS, gameBuilds, isKnownBuild, toldRecipes, type GameBuild, type KnownBuild } from './knownBuilds'
 import { findRecipe, recipeSet, type RecipeSet } from './recipeSearch'
 import { blockName } from '../terrain/blocks'
 import { PRIZED } from '../terrain/assay'
@@ -105,7 +105,7 @@ function searchFor(known: ReadonlyArray<KnownBuild>): { builds: ReadonlyArray<Ga
 
 /** What a recipe makes, in a sentence: "Won't make Quarry Charges". One with no id goes by its name. */
 function makes(id: RecipeId): string {
-  const b = [...gameBuilds(), FLARE].find((r) => (r.id ?? r.name) === id)
+  const b = [...gameBuilds(), ...CARD_BUILDS, FLARE].find((r) => (r.id ?? r.name) === id)
   return b?.makes ?? inSentence(b?.name ?? id)
 }
 /** The label a near miss's line starts with after the smash: "No Compiler: touching the ground." */

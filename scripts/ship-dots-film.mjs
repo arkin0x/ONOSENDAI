@@ -111,10 +111,12 @@ const scan = () => page.evaluate(async () => {
   const mask = all.map((o) => o.layers.mask)
   for (const [kind, is] of Object.entries(kinds)) {
     let n = 0
+    // The room's grid breathes: at its brightest here.
+    if (kind === 'room grid') all.forEach((o) => { if (is(o) && o.material.uniforms?.time) o.material.uniforms.time.value = 3.5 })
     all.forEach((o, i) => { const on = is(o); o.layers.mask = on ? mask[i] : 0; if (on && vis[i]) n++ })
     gl.setRenderTarget(RT); gl.clear(); gl.render(scene, cam)
     const rows = []
-    for (const y of [430, 300]) {
+    for (const y of kind === 'room grid' || kind === 'lines' ? [640, 520] : [430, 300]) {
       gl.readRenderTargetPixels(RT, 0, y, 390, 40, px)
       const row = new Array(390).fill(0)
       for (let r = 0; r < 40; r++) for (let x = 0; x < 390; x++) { const j = (r * 390 + x) * 4, v = Math.max(px[j], px[j + 1], px[j + 2]); if (v > row[x]) row[x] = v }

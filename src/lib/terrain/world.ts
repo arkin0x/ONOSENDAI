@@ -27,6 +27,7 @@ import { CELLS, chunkInSpace, chunkKey, idx, type ChunkBase } from './coords'
 import type { BaseGround } from './groundRevision'
 import { EMPTY } from './blocks'
 import { FOOT, aroundIndex, lightReaches } from './light'
+import { PAD } from '../materials/craft/cells'
 import type { AxisDirection, ViewAxes, AxisName } from '../space'
 import type { GroundFacts } from './assay'
 
@@ -94,6 +95,8 @@ export interface ChunkSlot {
   dirty: boolean
   /** Its light (light.ts) may have changed since it was last worked out: a block within its reach changed, or a chunk came or went. */
   lightDirty?: boolean
+  /** Holds crafted blocks, as last meshed: their shapes follow the cells round them, so a change within PAD of the chunk means its mesh again. */
+  crafted?: boolean
   /** Bumped by every change to its blocks: the walls built from it (lib/terrain/walls.ts) follow it. */
   version: number
 }
@@ -315,6 +318,7 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     }
+    this.markCraft(slot, [0, 0, 0], [31, 31, 31])
     if (slot.blocks) this.markLight(slot, null)
   }
 
@@ -360,6 +364,7 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     })
+    this.markCraft(slot, [x0, y0, z0], [x1, y1, z1])
     // The light of every chunk some changed cell can reach: tried at the cell of the box nearest each chunk (any
     // box cell reaches across x and z when that one does, and the highest reaches furthest up).
     const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v)
@@ -412,6 +417,16 @@ export class TerrainWorld {
     return this.slots.filter((s) => s.lightDirty && s.blocks)
   }
 
+  /** Mark the chunks round `slot` whose crafted pieces a change in the box lo..hi of its cells can reshape (materials/craft/cells.ts PAD). */
+  private markCraft(slot: ChunkSlot, lo: readonly [number, number, number], hi: readonly [number, number, number]): void {
+    for (const n of this.chunks.values()) {
+      if (!n.crafted || n === slot) continue
+      let near = true
+      for (let a = 0; a < 3 && near; a++) { const d = 32 * (n.off[a] - slot.off[a]); near = hi[a] >= d - PAD && lo[a] < d + 32 + PAD }
+      if (near) n.dirty = true
+    }
+  }
+
   /** Mark a chunk dirty, and the neighbours whose border faces it touches (all six when `cell` is null). */
   private markAround(slot: ChunkSlot, cell: number | null): void {
     slot.dirty = true
@@ -423,6 +438,8 @@ export class TerrainWorld {
       const n = this.slotAt(slot.off[0] + ax, slot.off[1] + ay, slot.off[2] + az)
       if (n) n.dirty = true
     })
+    if (cell === null) this.markCraft(slot, [0, 0, 0], [31, 31, 31])
+    else this.markCraft(slot, [x, y, z], [x, y, z])
   }
 
   /**

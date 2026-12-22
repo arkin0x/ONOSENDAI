@@ -47,7 +47,10 @@ import { touchFirst } from '../lib/frameGate'
 import { verifyOnce } from '../lib/verifiedSigs'
 import { KeyChecks } from '../lib/terrain/builderStatus'
 import { makeBlocksClient, type BlocksClient } from '../lib/terrain/makeBlocksClient'
-import { borderSlab, type Borders, type ChunkMesh } from '../lib/terrain/mesh'
+import { borderSlab, type Borders } from '../lib/terrain/mesh'
+import type { ChunkDrawing } from '../lib/terrain/makeBlocksClient'
+import { aroundIndex } from '../lib/terrain/light'
+import { chunkField, hasCraft, placeOf } from '../lib/materials/craft/field'
 import { FOOT, aroundIndex, lightTables, shadedColumns } from '../lib/terrain/light'
 import { chunkInSpace, chunkKey, chunkOf, type ChunkBase } from '../lib/terrain/coords'
 import { isBroadcast } from '../lib/tv/broadcast'
@@ -93,7 +96,7 @@ export interface DrawnChunk {
   key: string
   base: ChunkBase
   meshKey: string
-  mesh: ChunkMesh
+  mesh: ChunkDrawing
   /** Its light (lib/terrain/light.ts computeLight's bytes) where TV lights its blocks (tvLighting), else null. */
   light: Uint8Array<ArrayBuffer> | null
   lightKey: string | null
@@ -180,7 +183,7 @@ export function tvTerrainShotBegins(shot: Shot | null): void {
 /** Shots read for, this tape. */
 const prepared = new Set<string>()
 /** Meshes by what went into them; null for a chunk with no face to draw. */
-const meshes = new Map<string, ChunkMesh | null>()
+const meshes = new Map<string, ChunkDrawing | null>()
 /** Lights by what went into them (the chunk and its neighbours as of tape time). */
 const lights = new Map<string, Uint8Array<ArrayBuffer>>()
 interface Job { key: string; pri: number; touched: number; run: () => Promise<void> }
@@ -689,16 +692,19 @@ function queueMesh(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): st
       const own = await r.blocksAsOf(base, t)
       if (id !== run) return
       if (!own) { keepMesh(key, null); return }
-      const borders = await Promise.all(FACES.map(async (o, face) => {
+      const sides = await Promise.all(FACES.map(async (o) => {
         const n = step(base, o)
-        if (!chunkInSpace(n)) return null
-        const nb = await r.blocksAsOf(n, t)
-        return nb ? borderSlab(nb, face ^ 1) : null
+        return chunkInSpace(n) ? await r.blocksAsOf(n, t) : null
       }))
+      const borders = sides.map((nb, face) => (nb ? borderSlab(nb, face ^ 1) : null))
       const c = client
       if (!c || id !== run) return
-      const m = await c.meshChunkAsync(own, borders as Borders)
-      if (id === run) keepMesh(key, m.quads > 0 ? m : null)
+      // Its crafted pieces' shapes follow the cells round them: the chunk's own and the six beside it.
+      const around: Array<Uint8Array | null> = new Array(27).fill(null)
+      around[aroundIndex(0, 0, 0)] = own
+      sides.forEach((nb, i) => { const [x, y, z] = FACES[i]; around[aroundIndex(x, y, z)] = nb })
+      const m = await c.meshChunkAsync(own, borders as Borders, hasCraft(own) ? chunkField(around, placeOf(base)) : undefined)
+      if (id === run) keepMesh(key, m.quads > 0 || m.craft ? m : null)
     },
   })
   return key
@@ -772,7 +778,7 @@ function queueLight(r: TvTerrainReader, a: ChunkAsOf, t: number, pri: number): s
   return key
 }
 
-function keepMesh(key: string, m: ChunkMesh | null): void {
+function keepMesh(key: string, m: ChunkDrawing | null): void {
   meshes.delete(key)
   meshes.set(key, m)
   if (meshes.size <= MESHES_KEPT) return

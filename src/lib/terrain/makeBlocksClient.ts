@@ -14,14 +14,19 @@ import type { ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
 import { handleBlocks, type BlocksAnswer, type BlocksRequest } from './blocksJob'
 import type { Borders, ChunkMesh } from './mesh'
+import type { CraftField } from '../materials/craft/cells'
+import type { CraftPiece } from '../materials/craft/build'
+
+/** A chunk's mesh, and its crafted materials' own shapes where it holds any. */
+export type ChunkDrawing = ChunkMesh & { craft: CraftPiece | null }
 
 export interface GroundAnswer { blocks: Uint8Array; top: number; rind: number; family: string; maxK: number; meanK: number; maxHardness: number; meanHardness: number }
 
 export interface BlocksClient {
   /** A chunk's generated ground at a revision (DECK-0009 §3.10), its family's top and rind ids, and its family, terrain K and hardness |K - 8|. */
   generateChunk: (base: ChunkBase, revision: GroundRevision) => Promise<GroundAnswer>
-  /** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-  meshChunkAsync: (blocks: Uint8Array, borders: Borders) => Promise<ChunkMesh>
+  /** A chunk's mesh, from a copy of its blocks (the caller keeps its own); with `craft` (materials/craft/field.ts), its crafted materials' shapes too. */
+  meshChunkAsync: (blocks: Uint8Array, borders: Borders, craft?: CraftField) => Promise<ChunkDrawing>
   /** A chunk's light (light.ts computeLight), from copies of the chunk and its 26 neighbours' blocks, and its open columns. */
   lightChunkAsync: (around: ReadonlyArray<Uint8Array | null>, skyTop: Uint8Array | null) => Promise<Uint8Array<ArrayBuffer>>
   /** Let the worker go. Jobs still out are answered with an error carrying `why`. */
@@ -85,12 +90,12 @@ export function makeBlocksClient(): BlocksClient {
       if (a.type !== 'generate') throw new Error('unexpected answer')
       return { blocks: a.blocks, top: a.top, rind: a.rind, family: a.family, maxK: a.maxK, meanK: a.meanK, maxHardness: a.maxHardness, meanHardness: a.meanHardness }
     },
-    async meshChunkAsync(blocks, borders) {
+    async meshChunkAsync(blocks, borders, craft) {
       const copy = blocks.slice()
-      const a = await ask({ type: 'mesh', id: nextId++, blocks: copy, borders }, [copy.buffer])
+      const a = await ask({ type: 'mesh', id: nextId++, blocks: copy, borders, craft }, craft ? [copy.buffer, craft.blocks.buffer] : [copy.buffer])
       if (a.type === 'error') throw new Error(a.message)
       if (a.type !== 'mesh') throw new Error('unexpected answer')
-      return a.mesh
+      return { ...a.mesh, craft: a.craft }
     },
     async lightChunkAsync(around, skyTop) {
       const copies = around.map((b) => (b ? b.slice() : null))

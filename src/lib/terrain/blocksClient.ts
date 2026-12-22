@@ -13,8 +13,9 @@
 
 import { chunkKey, type ChunkBase } from './coords'
 import type { GroundRevision } from './generate'
-import type { Borders, ChunkMesh } from './mesh'
-import { makeBlocksClient, type GroundAnswer } from './makeBlocksClient'
+import type { Borders } from './mesh'
+import { makeBlocksClient, type ChunkDrawing, type GroundAnswer } from './makeBlocksClient'
+import type { CraftField } from '../materials/craft/cells'
 
 const field = makeBlocksClient()
 
@@ -50,9 +51,9 @@ export function generateChunk(base: ChunkBase, revision: GroundRevision): Promis
   return p.then((g) => ({ ...g, blocks: g.blocks.slice() }))
 }
 
-/** A chunk's mesh, from a copy of its blocks (the caller keeps its own). */
-export function meshChunkAsync(blocks: Uint8Array, borders: Borders): Promise<ChunkMesh> {
-  return field.meshChunkAsync(blocks, borders)
+/** A chunk's mesh, from a copy of its blocks (the caller keeps its own); with `craft`, its crafted materials' shapes too. */
+export function meshChunkAsync(blocks: Uint8Array, borders: Borders, craft?: CraftField): Promise<ChunkDrawing> {
+  return field.meshChunkAsync(blocks, borders, craft)
 }
 
 /**

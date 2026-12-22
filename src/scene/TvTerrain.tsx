@@ -29,18 +29,20 @@ import { TvEditsFx } from './tvTerrainEditsFx'
 import type { ChunkBase } from '../lib/terrain/coords'
 import { useCyberspace } from '../store/useCyberspace'
 import { useLayers } from '../store/useLayers'
-import { lightTexture, makeTerrainMaterial } from '../terrain/terrainMaterial'
+import { lightTexture, makeTerrainMaterial, type ChunkMaterials } from '../terrain/terrainMaterial'
+import { craftMark, craftMeshes } from '../terrain/craftMaterial'
 import { FLOATS_PER_VERTEX } from '../lib/terrain/mesh'
 import { MAX_SCALE, drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import type { ViewAxes } from '../lib/space'
 import { tvCutaway } from './tvTerrainCamera'
 import { setNebulaFrontTargets } from './nebulaDraw'
 
-interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; material: ShaderMaterial; clearMaterial: ShaderMaterial } | null }
+interface Built { chunk: DrawnChunk; meshes: Mesh[]; lit: { tex: Data3DTexture; mats: ChunkMaterials } | null; mats: ChunkMaterials | null }
 
 function drop(b: Built, g: Group): void {
   for (const m of b.meshes) { g.remove(m); m.geometry.dispose() }
-  if (b.lit) { b.lit.tex.dispose(); b.lit.material.dispose(); b.lit.clearMaterial.dispose() }
+  b.lit?.tex.dispose()
+  b.mats?.dispose()
 }
 
 /**
@@ -72,7 +74,8 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
   useEffect(() => () => {
     for (const b of built.current.values()) {
       for (const m of b.meshes) m.geometry.dispose()
-      if (b.lit) { b.lit.tex.dispose(); b.lit.material.dispose(); b.lit.clearMaterial.dispose() }
+      b.lit?.tex.dispose()
+      b.mats?.dispose()
     }
     built.current.clear()
     made.dispose()
@@ -97,8 +100,10 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
       }
       for (const d of drawn) {
         if (built.current.has(d.key)) continue
-        const lit = d.light ? (() => { const tex = lightTexture(d.light); return { tex, ...made.forChunk(tex) } })() : null
-        built.current.set(d.key, { chunk: d, meshes: buildMeshes(d, lit ?? made, g), lit })
+        const lit = d.light ? (() => { const tex = lightTexture(d.light); return { tex, mats: made.forChunk(tex) } })() : null
+        // Unlit, the shared pair; its crafted pieces need a pair of their own all the same.
+        const mats = lit?.mats ?? (d.mesh.craft ? made.forChunk(null) : null)
+        built.current.set(d.key, { chunk: d, meshes: buildMeshes(d, mats ?? made, g, mats), lit, mats })
         added = true
       }
     }
@@ -135,7 +140,7 @@ export function TvTerrain({ axes, cutaway = true }: { axes: ViewAxes; cutaway?: 
 }
 
 /** A chunk's meshes from its greedy mesh: the solid blocks, then the see-through ones drawn after them. */
-function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMaterial: ShaderMaterial }, g: Group): Mesh[] {
+function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMaterial: ShaderMaterial }, g: Group, mats: ChunkMaterials | null): Mesh[] {
   const out: Mesh[] = []
   const m = d.mesh
   for (const [vertices, indices, material, order] of [[m.vertices, m.indices, made.material, 0], [m.clearVertices, m.clearIndices, made.clearMaterial, 1]] as const) {
@@ -151,6 +156,14 @@ function buildMeshes(d: DrawnChunk, made: { material: ShaderMaterial; clearMater
     mesh.matrixAutoUpdate = false
     mesh.renderOrder = order
     mesh.name = `tv-terrain-${d.key}${order ? '-clear' : ''}`
+    g.add(mesh)
+    out.push(mesh)
+  }
+  // Its crafted pieces, whole: TV looks at a build from near.
+  if (d.mesh.craft && mats) for (const mesh of craftMeshes(d.mesh.craft, mats.craft())) {
+    if (craftMark(mesh)?.far) { mesh.geometry.dispose(); continue }
+    mesh.matrixAutoUpdate = false
+    mesh.name = `tv-terrain-${d.key}-craft`
     g.add(mesh)
     out.push(mesh)
   }

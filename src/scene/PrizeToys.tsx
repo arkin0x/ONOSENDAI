@@ -42,7 +42,7 @@ import { prizeName, setToyProjector, usePrizePick } from '../store/usePrizePick'
 import { keepOwnTable } from '../lib/carried'
 import { authorColour } from '../lib/authorColour'
 import { geometryFrame, toyGeometryFor, toyModelFor, type ToyGeometry } from '../lib/blueprint/toyModel'
-import { isFlarePrize } from '../lib/blueprint/gameCard'
+import { isBlockPrize, isFlarePrize } from '../lib/blueprint/gameCard'
 import { flareModel } from '../lib/flare/flareModel'
 import { RING_MAX } from '../lib/blueprint/smash'
 import { prizeChime } from '../lib/blueprint/smashSound'
@@ -54,6 +54,8 @@ import type { ViewAxes } from '../lib/space'
 import { looks, spots, TOY_NEAR, TOY_SIDE } from './toySpots'
 import { ADDITIVE_OFF_FACES, ADDITIVE_OVER_FACES, litFaceProps } from './shardFaces'
 import { keepToyDepth } from './toyOverlay'
+import { CraftToy } from './CraftToy'
+import { crafted } from '../lib/materials/craft/cells'
 import { keepOutOfViews } from './portalRegistry'
 import { SHARD_FACES_TONE_MAPPED } from './shardLight'
 
@@ -164,6 +166,8 @@ const view: { cam: Camera | null; w: number; h: number } = { cam: null, w: 1, h:
 function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; count: number; centre: readonly [number, number, number]; calm: boolean }): JSX.Element {
   const shard = useToyModel(toy)
   const made = useToyGeometry(toy)
+  // A crafted material floats in its own metal; its plain shape is only its frame here.
+  const craftId = isBlockPrize(toy.prize) && crafted(toy.prize.block) ? toy.prize.block : null
   const group = useRef<Group>(null)
   /** When its materials were last looked at for the depth sliver (keepToyDepth, about once a second). */
   const depthLooked = useRef(0)
@@ -264,7 +268,7 @@ function Toy({ toy, index, count, centre, calm }: { toy: ToyRow; index: number; 
         {!shard && made && madeFit && (
           <group scale={madeFit.scale}>
             <group position={[-madeFit.centre[0], -madeFit.centre[1], -madeFit.centre[2]]}>
-              <ToyGeometryMesh g={made} />
+              {craftId === null ? <ToyGeometryMesh g={made} /> : <CraftToy id={craftId} />}
             </group>
           </group>
         )}

@@ -1,53 +1,67 @@
 /**
- * materialShape.ts - a material as a thing you can pick up: the shape that floats where a smash made it, and on its
- * blueprint as the prize. PLACEHOLDERS for the designer's shapes (ideation/materials-lab/), pointed and faceted.
- *
- * Each is a few double-ended spikes: a ring of corners drawn out to a point above and below.
+ * materialShape.ts - a material as plain coloured triangles, for the pictures on its blueprint (lib/blueprint/
+ * prizeViews.ts draws them flat, with no graphics card): the loose piece itself (craft/one.ts), each facet given the
+ * colour its mirror shows from the corner a card looks from. In the scene the piece is drawn as it is in the world
+ * (terrain/craftMaterial.ts), never from this.
  */
 
 import type { ToyGeometry } from '../blueprint/toyModel'
-import { CHROMEBLADE, COIL, DARKGLASS, HULLPLATE, LENS, STRUT, THRUSTER } from './materialRecipes'
+import { faceLight } from '../blueprint/prizeViews'
+import { skyAt } from '../ships/skiff/sky'
+import { BYTES, EMIT_SCALE, FLOATS, type CraftFacets } from './craft/kit'
+import { onePiece } from './craft/one'
 
-type Rgb = readonly [number, number, number]
-interface Spike {
-  sides: number
-  /** The ring's half widths along X and Z, its height, and how far the points stand over and under it. */
-  x: number; z: number
-  y?: number
-  up: number; down: number
-  /** Turned so that the points lie along Z, not Y: a blade lying flat. */
-  flat?: boolean
-  color: Rgb
-}
+/** The way a card's corner view looks from, in cyberspace axes, and the lab's key light. */
+const FROM = [0.5774, 0.5774, -0.5774]
+const KEY = [-0.5016, 0.622, -0.6019]
 
-const STEEL: Rgb = [0.36, 0.41, 0.47], DARK: Rgb = [0.13, 0.15, 0.18]
-const RING = { sides: 8, up: 0.14, down: 0.14 }
-
-const SHAPES: Readonly<Record<number, readonly Spike[]>> = {
-  [HULLPLATE]: [{ sides: 4, x: 0.6, z: 0.14, up: 1.2, down: 1.2, flat: true, color: STEEL }],
-  [CHROMEBLADE]: [{ sides: 4, x: 0.34, z: 0.16, up: 1.5, down: 0.4, color: [0.84, 0.92, 1] }],
-  [DARKGLASS]: [{ sides: 8, x: 0.42, z: 0.42, up: 1, down: 1, color: [0.1, 0.2, 0.42] }, { ...RING, x: 0.46, z: 0.46, up: 0.05, down: 0.05, color: [0.62, 0.8, 1] }],
-  [STRUT]: [{ sides: 4, x: 0.13, z: 0.13, up: 1.4, down: 1.4, color: [0.62, 0.68, 0.74] }, { ...RING, x: 0.32, z: 0.32, color: STEEL }],
-  [COIL]: [{ sides: 6, x: 0.2, z: 0.2, up: 1.1, down: 1.1, color: DARK }, ...[-0.36, 0, 0.36].map((y) => ({ ...RING, x: 0.46, z: 0.46, y, color: [0.22, 0.44, 1] as Rgb }))],
-  [THRUSTER]: [{ sides: 6, x: 0.6, z: 0.6, up: 0.9, down: 0.2, color: DARK }, { sides: 6, x: 0.36, z: 0.36, y: -0.16, up: 0.05, down: 0.9, color: [1, 0.45, 0.14] }],
-  [LENS]: [{ sides: 4, x: 0.5, z: 0.5, up: 0.7, down: 0.7, color: [1, 0.72, 0.2] }, { sides: 4, x: 0.66, z: 0.66, up: 0.09, down: 0.09, color: DARK }],
-}
-
-/** The shape of a material, in render axes as the missiles' dart is (lib/swarm/missileModel.ts); null for any other block. */
-export function materialShape(id: number): ToyGeometry | null {
-  const spikes = SHAPES[id]
-  if (!spikes) return null
-  const positions: number[] = [], colors: number[] = []
-  for (const s of spikes) {
-    const y = s.y ?? 0
-    const place = (px: number, py: number, pz: number): void => { if (s.flat) positions.push(px, pz, py); else positions.push(px, py, pz) }
-    const ring = Array.from({ length: s.sides }, (_, i) => { const a = (2 * Math.PI * i) / s.sides; return [Math.cos(a) * s.x, Math.sin(a) * s.z] as const })
-    ring.forEach((a, i) => {
-      const b = ring[(i + 1) % s.sides]
-      place(a[0], y, a[1]); place(b[0], y, b[1]); place(0, y + s.up, 0)
-      place(b[0], y, b[1]); place(a[0], y, a[1]); place(0, y - s.down, 0)
-      for (let k = 0; k < 6; k++) colors.push(...s.color)
-    })
+/** What a mirror shows in a direction (cyberspace axes), as the shader works it out, dark ground under the horizon. */
+function mirror(x: number, y: number, z: number, rough: number, chrome: boolean): [number, number, number] {
+  const c = [0, 0, 0]
+  skyAt(x, y, -z, rough, c)
+  if (chrome) {
+    const horizon = y > 0 ? Math.exp(-y / 0.055) : 0, bar = 0.6 * Math.exp(-(((y - 0.6) / 0.03) ** 2))
+    return y > 0 ? [0.06 + 1.3 * horizon + bar + c[0], 0.08 + 1.36 * horizon + bar + c[1], 0.14 + 1.5 * horizon + bar + c[2]] : [0.03, 0.033, 0.04]
   }
-  return { positions: new Float32Array(positions), colors: new Float32Array(colors), index: positions.flatMap((_, i) => (i % 3 ? [] : [i / 3])) }
+  const k = 0.7 * Math.pow(Math.max((x * KEY[0] + y * KEY[1] + z * KEY[2]) * 0.5 + 0.5, 0), 9 - 6 * rough) * (0.8 - 0.35 * rough), g = Math.min(1, Math.max(0, (0.03 - y) / (0.13 + 0.35 * rough))) * 0.85
+  return [0.6 * c[0] + 0.46 * k, 0.6 * c[1] + 0.52 * k, 0.6 * c[2] + 0.64 * k].map((v, i) => v * (1 - g) + 0.2 * [0.2, 0.215, 0.24][i] * g) as [number, number, number]
+}
+
+const shapes = new Map<number, ToyGeometry>()
+
+/** The shape of a material in render axes, as the missiles' dart is (lib/swarm/missileModel.ts); null for any other block. */
+export function materialShape(id: number): ToyGeometry | null {
+  const had = shapes.get(id)
+  if (had) return had
+  const p = onePiece(id)
+  if (!p) return null
+  const positions: number[] = [], colors: number[] = [], index: number[] = []
+  const take = (f: CraftFacets, glass: boolean): void => {
+    const first = positions.length / 3, n = f.floats.length / FLOATS
+    for (let i = 0; i < n; i++) positions.push(f.floats[i * FLOATS] - 0.5, f.floats[i * FLOATS + 1] - 0.5, 0.5 - f.floats[i * FLOATS + 2])
+    const at = (i: number): [number, number, number] => [f.floats[i * FLOATS], f.floats[i * FLOATS + 1], f.floats[i * FLOATS + 2]]
+    const seen = new Set<number>()
+    for (let t = 0; t < f.indices.length; t += 3) {
+      const tri = [f.indices[t], f.indices[t + 1], f.indices[t + 2]], [a, b, c] = tri.map(at)
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+      let m = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      const l = Math.hypot(m[0], m[1], m[2]) || 1, s = m[0] * FROM[0] + m[1] * FROM[1] + m[2] * FROM[2] < 0 ? -1 / l : 1 / l
+      m = m.map((q) => q * s)
+      const d = m[0] * FROM[0] + m[1] * FROM[1] + m[2] * FROM[2]
+      const o = tri[0] * BYTES, tint = [f.bytes[o] / 255, f.bytes[o + 1] / 255, f.bytes[o + 2] / 255], rough = f.bytes[o + 3] / 255, emit = f.bytes[o + 4] / EMIT_SCALE
+      const mir = mirror(2 * d * m[0] - FROM[0], 2 * d * m[1] - FROM[1], 2 * d * m[2] - FROM[2], glass ? 0.05 : rough, f.bytes[o + 6] > 153 && !glass)
+      const gray = mir[0] * 0.3 + mir[1] * 0.5 + mir[2] * 0.2, light = faceLight(a, b, c)
+      const rgb = tint.map((q, i) => {
+        const lit = glass ? 0.02 + 0.03 * i + (gray * 0.4 + mir[i] * 0.6) * (0.25 + 0.75 * (1 - d) ** 4) : (gray * 0.7 + mir[i] * 0.3) * q * 0.82 * (1 - Math.min(1, emit * 1.5)) + q * emit * 0.8 + 0.012
+        // Encoded for a screen, and lifted by what the card's own light will take away.
+        return Math.min(1, Math.pow(Math.min(1, lit * 2.6), 1 / 2.2) / light)
+      })
+      for (const q of tri) { index.push(first + q); if (!seen.has(q)) { seen.add(q); colors[3 * (first + q)] = rgb[0]; colors[3 * (first + q) + 1] = rgb[1]; colors[3 * (first + q) + 2] = rgb[2] } }
+    }
+  }
+  take(p.solid, false)
+  take(p.glass, true)
+  const made: ToyGeometry = { positions: new Float32Array(positions), colors: new Float32Array(colors), index }
+  shapes.set(id, made)
+  return made
 }

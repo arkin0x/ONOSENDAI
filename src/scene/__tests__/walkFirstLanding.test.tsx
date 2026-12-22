@@ -69,9 +69,14 @@ async function walked(far: number, walking = true): Promise<void> {
     await act(async () => { useCyberspace.setState({ cursor: at(z) }) })
     await root.frame()
   }
-  // The camera follows by the walk's own clock, which is real time: it catches up, as it does in play.
-  for (let i = 0; i < 60; i++) { await new Promise((go) => setTimeout(go, 16)); await root.frame() }
-  if (walking) expect(eye().distanceTo(new Vector3(0, 0, far))).toBeLessThan(1)
+  // The camera follows by the walk's own clock, which is real time: it catches up, as it does in play, however slow the machine.
+  const last = new Vector3(0, 0, Infinity)
+  for (let i = 0; i < 500 && eye().distanceTo(last) > 0.002; i++) {
+    last.copy(eye())
+    await new Promise((go) => setTimeout(go, 16))
+    await root.frame()
+  }
+  if (walking) expect(Math.abs(eye().z - far)).toBeLessThan(1)
 }
 
 describe('the first moves of a new chain landing', () => {

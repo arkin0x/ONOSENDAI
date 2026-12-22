@@ -3315,6 +3315,12 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
       if (onIt && asideOf(pubkey, after).length < after.length) void setAsideRows(pubkey, { events: after, published: [], stats: {}, held: false, savedAt: Date.now() })
       return { taken: false, message: TAKING_BACK_MESSAGE }
     }
+    // Not that alone says that this tab's line is the one that goes on: the rows may have more that was not set aside,
+    // or that a relay has. Then it is chosen as at a load. Not when this tab respawned since, which ends that chain.
+    const state = whatWentOut(pubkey)
+    const from = read.events.findIndex((e) => e.id === gone[0].id)
+    const respawned = s.events[0].id !== read.events[0].id && newestSpawn([read.events[0], s.events[0]], pubkey)?.id === s.events[0].id
+    if (!respawned && read.events.some((e, i) => !mine.has(e.id) && (i < from || state(e.id) === 'confirmed'))) return chooseHere(pubkey, read)
     // What the rows hold beyond the line in hand, a move made in another tab since too, is set aside before they are written over.
     const over = read.events.filter((e) => !mine.has(e.id))
     markAside(pubkey, over, true)
@@ -3345,6 +3351,24 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   console.warn(`[chain] another tab moved first: ${unsent.length} action(s) of this tab were set aside, unsent`)
   useCyberspace.setState({ proof: { ...IDLE_PROOF, status: 'infeasible', message: OTHER_TAB_FIRST_MESSAGE } })
   return { taken: true, message: OTHER_TAB_FIRST_MESSAGE }
+}
+
+/**
+ * Which line goes on, the rows' or the one in hand, is chosen as at a load, at once: no save of this tab's comes between
+ * the read and the choice. What is in hand is kept in the spare key first, should the relays have to be asked.
+ */
+function chooseHere(pubkey: string, read: ChainRead): { taken: boolean; message: string | null } {
+  const s = useCyberspace.getState()
+  const rows = new Set(read.events.map((e) => e.id))
+  // Nothing in hand has lost before the choice.
+  winsOverRows(pubkey)
+  lostOut.delete(pubkey)
+  writeTail(pubkey, s.events.filter((e) => !rows.has(e.id)), s.events, (id) => s.published[id] === 'ok')
+  takeRows(pubkey, read, null, s.events)
+  if (askingRelays(pubkey)) return { taken: true, message: ASKING_RELAYS_MESSAGE }
+  const now = useCyberspace.getState()
+  if (now.events[0]?.pubkey === pubkey) saveChain(now.events, now.published, now.chain, now.held)
+  return { taken: true, message: now.prevEventId === s.prevEventId ? null : OTHER_TAB_FIRST_MESSAGE }
 }
 
 /**

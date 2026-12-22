@@ -94,6 +94,9 @@ const picture = (m: Mounted): { shown: number; smoke: number; still: boolean } =
 }
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/** A step whose card can be folded: the welcome, the first, is a window over everything and stays up. */
+const CARD_STEP = useTutorial.getState().script.steps.findIndex((s) => s.id === 'mine')
+
 /** As App has them: the watch, for as long as the page is up, and the stack's last line. */
 function Stack(): JSX.Element {
   useBlueprintUnlockWatch()
@@ -620,12 +623,12 @@ describe('the NEW BLUEPRINT chip', () => {
     useDemo.setState({ active: true })
     const m = await mount(createElement(Stack))
     expect(textOf(keycap(m)!)).toBe('Y')
-    // The tutorial running: the same keys (2026-12-22).
+    // The tutorial running, its card folded so the chip shows: the same keys (2026-12-22).
     useDemo.setState({ active: false })
-    useTutorial.setState({ active: true })
+    useTutorial.setState({ active: true, minimized: true, index: CARD_STEP })
     await settled()
     expect(textOf(keycap(m)!)).toBe('Y')
-    useTutorial.setState({ active: false })
+    useTutorial.setState({ active: false, minimized: false, index: 0 })
     // Y is WALK's on the teaching list, so no keycap, with no remount.
     useTeachingList.setState({ on: true })
     await settled()
@@ -801,7 +804,7 @@ describe('the catch-up for blueprints held from before', () => {
     const pk = fresh()
     await as(pk)
     seenReady(pk)
-    useTutorial.setState({ active: true, minimized: false })
+    useTutorial.setState({ active: true, minimized: false, index: CARD_STEP })
     const m = await mount(createElement(Stack))
     try {
       await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
@@ -824,7 +827,7 @@ describe('the catch-up for blueprints held from before', () => {
       expect(chip(m)).toBeDefined()
       expect(played).toHaveBeenCalledTimes(1)
     } finally {
-      useTutorial.setState({ active: false, minimized: false })
+      useTutorial.setState({ active: false, minimized: false, index: 0 })
       await m.unmount()
     }
   })

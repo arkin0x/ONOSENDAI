@@ -53,18 +53,18 @@ async function open(name) {
   const size = SIZES[name]
   const ctx = await browser.newContext({ viewport: size.viewport, hasTouch: size.touch, isMobile: size.touch, deviceScaleFactor: size.touch ? 2 : 1, serviceWorkers: 'block' })
   await ctx.route((u) => !/^(https?:\/\/(localhost|127\.0\.0\.1)|data:|blob:)/.test(u.toString()), (r) => r.abort())
-  let sent = 0
+  let sent = 0, page = null
   await ctx.routeWebSocket(/.*/, (ws) => {
     if (/^wss?:\/\/(localhost|127\.0\.0\.1)/.test(ws.url())) { ws.connectToServer(); return }
     ws.onMessage((raw) => {
       let m
       try { m = JSON.parse(String(raw)) } catch { return }
       if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]]))
-      if (m[0] === 'EVENT') { sent++; ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }
+      if (m[0] === 'EVENT') { sent++; console.log(`${name}: SENT kind ${m[1]?.kind} to ${new URL(ws.url()).host}, tags ${JSON.stringify((m[1]?.tags ?? []).map((t) => (t[0] === 'd' || t[0] === 'A' ? t.slice(0, 2) : t[0])))}, made ${Math.round(Date.now() / 1000) - m[1]?.created_at} s ago`); page?.evaluate(() => localStorage.getItem('onosendai:live')).then((v) => console.log(`${name}: live switch then: ${v}`)).catch(() => {}); ws.send(JSON.stringify(['OK', m[1]?.id ?? '', false, 'blocked: probe'])) }
     })
   })
   await ctx.addInitScript(() => { try { if (!sessionStorage.getItem('shots:init')) { sessionStorage.setItem('shots:init', '1'); localStorage.setItem('onosendai:live', '0'); localStorage.setItem('onosendai:menu-open', 'closed') } } catch {} })
-  const page = await ctx.newPage()
+  page = await ctx.newPage()
   page.setDefaultTimeout(60_000)
   page.on('pageerror', (e) => console.log(`${name}: page error: ${e.message}`))
   await page.goto(BASE, { waitUntil: 'domcontentloaded', timeout: 120_000 })
@@ -181,7 +181,7 @@ async function walk(name) {
     // With a mouse MAIN has no SURVEY button, and its cross shows once the mouse is caught.
     if (now.glow && !now.done && (size.touch || !/terrain-/.test(now.glow))) { const at = await waitSeen(now.glow, 6000); check(!!at, `${id}: what it points at is on screen (${now.glow.slice(0, 70)})`) }
     await shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}${label}`)
-    check(!await seen('.bpunlock-line'), `${id}: no NEW BLUEPRINT card over it`)
+    check(!await seen('.bp-unlock__plate'), `${id}: no NEW BLUEPRINT card over it`)
     await stands(id)
   }
   /** HOP HERE held until its bar is full: a finger on it, or Space. */
@@ -533,7 +533,7 @@ async function walk(name) {
     await tap('.tutorial-card__go')
     await sleep(3000)
     const after = await pad()
-    check(!!await waitSeen('.bpunlock-line', 5000), 'the NEW BLUEPRINT card comes up once the tutorial has ended')
+    check(!!await waitSeen('.bp-unlock__plate', 5000), 'the NEW BLUEPRINT card comes up once the tutorial has ended')
     check(JSON.stringify(before) === JSON.stringify(after), `MAIN's buttons read and stand the same as the tutorial ends (${after.length} of them)${JSON.stringify(before) === JSON.stringify(after) ? '' : `\n  before ${before.filter((b) => !after.includes(b)).join(' | ')}\n  after ${after.filter((b) => !before.includes(b)).join(' | ')}`}`)
     await shot('40-after-the-tutorial')
   } catch (e) {

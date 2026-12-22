@@ -1559,6 +1559,7 @@ function wellSubstep(length: bigint, plane: number): void {
       fluidCounts[res.kind]++
       if (res.kind === 'moved') {
         moved(res, main, side, length, null)
+        forgetOvers(length)
         if (!plant(length, now)) roundEdge(main, side, length, now)
         continue
       }
@@ -1739,6 +1740,7 @@ function overRiser(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDi
   const w = wellEnv.wish
   const into = G[o] * G[o] > n2 ? w[j] * c[j] / Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) : 0
   const back = into > NEARLY_DOWN
+  if ((!grips || back) && triedOver(on, face)) return on
   const clear = (!grips || back) && clearOver(on, face)
   if (grips && !clear) {
     if (into > STRAIGHT_DOWN) return on
@@ -1769,7 +1771,7 @@ function overLip(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDire
     most = Math.abs(w[j])
     face = FACES[AXES[j]][dir > 0 ? 1 : 0]
   }
-  return face && clearOver(on, face) ? stepOver(on, face, length) : on
+  return face && !triedOver(on, face) && clearOver(on, face) ? stepOver(on, face, length) : on
 }
 
 /** Where the walker stepped over an edge since its push last turned (stepOver): the gibson, the ground, the way. */
@@ -1782,17 +1784,24 @@ const SAME_PUSH = 0.9
 const OVER_NEAR = 6n
 
 /** Whether a step over this edge was tried from here already, and the pull brought the walker back: a second one would end the same, so it stands still, as at a wall. */
-function triedOver(on: Readonly<AxisDirection>, face: Readonly<AxisDirection>, length: bigint): boolean {
-  const at = st.anchor
-  if (!at) return true
+function triedOver(on: Readonly<AxisDirection>, face: Readonly<AxisDirection>): boolean {
+  if (overs.length === 0) return false
   const w = wellEnv.wish
-  const turned = w[0] * overPush[0] + w[1] * overPush[1] + w[2] * overPush[2] < SAME_PUSH * Math.sqrt((w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) * (overPush[0] * overPush[0] + overPush[1] * overPush[1] + overPush[2] * overPush[2]))
-  const far = (a: AxisName): boolean => { const d = at[a] - overs[0].at[a]; return (d < 0n ? -d : d) > OVER_NEAR * length }
-  if (overs.length > 0 && (turned || AXES.some(far))) overs.length = 0
-  if (overs.some((t) => t.on === on && t.face === face && same(t.at, at))) return true
-  if (overs.length === 0) { overPush[0] = w[0]; overPush[1] = w[1]; overPush[2] = w[2] }
-  overs.push({ at: { ...at }, on, face })
+  const u = overPush
+  const cos = w[0] * u[0] + w[1] * u[1] + w[2] * u[2]
+  if (cos < SAME_PUSH * Math.sqrt((w[0] * w[0] + w[1] * w[1] + w[2] * w[2]) * (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]))) overs.length = 0
+  for (const t of overs) if (t.on === on && t.face === face && st.anchor && same(t.at, st.anchor)) return true
   return false
+}
+
+/** The walker crossed into another gibson: far enough from where it stepped over, it may again (a second lap of a ball, the key still held). */
+function forgetOvers(length: bigint): void {
+  const at = st.anchor
+  if (overs.length === 0 || !at) return
+  for (const a of AXES) {
+    const d = at[a] - overs[0].at[a]
+    if ((d < 0n ? -d : d) > OVER_NEAR * length) { overs.length = 0; return }
+  }
 }
 
 /**
@@ -1800,11 +1809,17 @@ function triedOver(on: Readonly<AxisDirection>, face: Readonly<AxisDirection>, l
  * the push stays (triedOver). Null: it stands on nothing.
  */
 function stepOver(on: Readonly<AxisDirection>, face: Readonly<AxisDirection>, length: bigint): Readonly<AxisDirection> | null {
-  if (triedOver(on, face, length)) return on
+  const at = { ...useCyberspace.getState().cursor }
   standOn(null)
   walkFromBody(subIo[SUB_K])
   for (const d of [upOf(on), face]) {
     const res = fluidCross(d, null, false, false, on)
+    // Walls on their way: no step was made, so this is no try.
+    if (res.kind === 'wait' && d !== face) { standOn(on); return on }
+    if (d !== face) {
+      if (overs.length === 0) { const w = wellEnv.wish; overPush[0] = w[0]; overPush[1] = w[1]; overPush[2] = w[2] }
+      overs.push({ at, on, face })
+    }
     if (res.kind !== 'moved') break
     moved(res, d, null, length, null)
     // Over the edge, clear of its far side, where the next step would put it at once.

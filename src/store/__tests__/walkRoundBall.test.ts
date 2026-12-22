@@ -203,21 +203,25 @@ describe('a lap round a ball', () => {
 const HILLS = (u: readonly number[]): number => 0.028 * (Math.sin(7 * u[0] + 1) + Math.sin(8 * u[1] + 2) * Math.cos(6 * u[2]) + Math.sin(9 * u[2] + 5 * u[0]))
 /** A band a gibson high round a plain ball, a little under its middle: a raised edge to walk down over. */
 const BAND = (u: readonly number[]): number => Math.abs(Math.acos(u[1] / Math.hypot(...u)) - 1.9) < 0.04 ? 0.04 : 0
+/** The band on one side only, the side a walk goes down first: twice round, it meets the same edge twice. */
+const ONE_EDGE = (turn: number) => (u: readonly number[]): number => u[0] * Math.cos(turn) + u[2] * Math.sin(turn) > 0 ? BAND(u) : 0
 const GROUND: Record<string, ((u: readonly number[]) => number) | undefined> = { 'a hilly ball': HILLS, 'a banded ball': BAND }
 /** The ball, its radius, its cores at 2X, and the ways round it, in twelfths of a turn: every one stopped once. */
 const STEERED: Array<[string, number, number, boolean, number[]]> = [
   ['a plain ball', 50, 4, false, [4, 10]], ['a hilly ball', 90, 8, false, [0.325, 1, 4, 6, 7, 8, 11]], ['a hilly ball', 90, 8, true, [0, 0.325, 4]],
   ['a banded ball', 30, 4, false, [1, 7]], ['a banded ball', 30, 4, true, [1, 7]],
+  ['twice round one edge on a ball', 30, 4, false, [1]], ['twice round one edge on a ball', 30, 4, true, [7]],
 ]
 
 describe('steered from the top of a ball to its foot', () => {
   for (const [name, R, cores, run, ways] of STEERED) for (const way of ways) it(`${name} ${2 * R} across, way ${way}, ${run ? 'running' : 'walking'}: it always gets on`, async () => {
     const turn = 0.3 + way * 0.5236
-    const marks = Array.from({ length: 80 }, (_, i): V3 => { const a = ((10 + (160 * i) / 79) * Math.PI) / 180; return [Math.sin(a) * Math.cos(turn), Math.cos(a), Math.sin(a) * Math.sin(turn)] })
+    const twice = name.startsWith('twice')
+    const marks = Array.from({ length: twice ? 360 : 80 }, (_, i): V3 => { const a = ((10 + (twice ? 2 : 160 / 79) * i) * Math.PI) / 180; return [Math.sin(a) * Math.cos(turn), Math.cos(a), Math.sin(a) * Math.sin(turn)] })
     const mid: Position = { x: start.x - BigInt(Math.round(marks[0][0] * (R + 14))), y: start.y - BigInt(Math.round(marks[0][1] * (R + 14))), z: start.z - BigInt(Math.round(marks[0][2] * (R + 14))) }
     expect(sameRoom(mid, start)).toBe(true)
     const plane = useCyberspace.getState().plane as 0 | 1
-    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, GROUND[name]) }]
+    const items: WorldItem[] = [{ key: 'ball', type: 'shard', at: mid, plane, height: 12, mine: false, shard: hillyBall(R, twice ? ONE_EDGE(turn) : GROUND[name]) }]
     useShards.setState({ worldItems: () => items })
     wellField.set([{ key: 'w', at: mid, plane, cores, strength: 2 }], clock, true)
     walk(true)
@@ -241,7 +245,7 @@ describe('steered from the top of a ball to its foot', () => {
     down('KeyW')
     const off = (i: number): number => Math.acos(Math.min(1, dot(unit(at()), marks[i]))) * R
     let near = Infinity, still = 0
-    for (let ms = 0; goal < marks.length && ms < 60_000; ms += 96) {
+    for (let ms = 0; goal < marks.length && ms < 120_000; ms += 96) {
       await go(96)
       still += 96
       if (off(goal) < near - 0.05) { near = off(goal); still = 0 }

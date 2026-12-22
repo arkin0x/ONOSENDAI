@@ -24,6 +24,9 @@ for (const size of [{ w: 390, h: 844, touch: true }, { w: 1440, h: 900, touch: f
       if (LOCAL.test(ws.url())) { ws.connectToServer(); return }
       ws.onMessage((raw) => { let m; try { m = JSON.parse(String(raw)) } catch { return } if (m[0] === 'REQ') ws.send(JSON.stringify(['EOSE', m[1]])); else if (m[0] === 'EVENT') ws.send(JSON.stringify(['OK', m[1].id, true, ''])) })
     })
+    // A newer version goes live while the page is open (asked for at the end).
+    let newer = false
+    await ctx.route(/\/version\.json/, (r) => (newer ? r.fulfill({ json: { build: 'newer', minChainEpoch: 0 } }) : r.fulfill({ status: 404, body: '' })))
     const page = await ctx.newPage()
     page.setDefaultTimeout(60_000)
     page.on('pageerror', (e) => console.log(`${s} page error: ${e.message}`))
@@ -69,6 +72,15 @@ for (const size of [{ w: 390, h: 844, touch: true }, { w: 1440, h: 900, touch: f
     await page.evaluate(() => { const r = [...document.querySelectorAll('[data-blueprint]')]; r[r.length - 1]?.scrollIntoView({ block: 'end' }) })
     await page.waitForTimeout(500)
     await shot('list-end')
+    if (name === 'three') {
+      await page.evaluate(async () => (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false))
+      newer = true
+      const from = Date.now()
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      await page.locator('.hyperbar--version').waitFor({ timeout: 30_000 }).then(() => console.log(s, 'an open page, looked at again, is told of the new version after', Date.now() - from, 'ms'), () => { wrong++; console.log(s, 'WRONG: no word of the new version') })
+      await page.waitForTimeout(500)
+      await shot('newer')
+    }
     await ctx.close()
   }
 }

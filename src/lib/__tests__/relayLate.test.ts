@@ -47,6 +47,7 @@ vi.mock('nostr-tools/abstract-pool', () => {
 })
 vi.mock('../../store/useCyberspace', () => ({ useCyberspace: { getState: () => ({ signEvent: async (t: unknown) => t }) } }))
 
+import { Arrivals } from '../arrivals'
 import { answersWhole, queryAny, queryEachAt } from '../relay'
 import type { RelayAnswer } from '../relayOutcome'
 
@@ -134,5 +135,40 @@ describe('queryAny telling its caller each relay\'s answer', () => {
     expect(answersWhole([{ url: canon, outcome: 'unreachable', reason: 'x', events: [] }, { url: QUICK, outcome: 'answered', events: [] }])).toBe(false)
     expect(answersWhole([{ url: QUICK, outcome: 'answered', events: [] }])).toBe(true)
     expect(answersWhole([{ url: QUICK, outcome: 'answered', events: [] }, { url: SLOW, outcome: 'refused', reason: 'x', events: [] }])).toBe(false)
+  })
+})
+
+describe('a read that brings back no more than there is room for (lib/arrivals.ts)', () => {
+  const many = (n: number, every: number, from = 0): Array<{ at: number; id: string }> => Array.from({ length: n }, (_, i) => ({ at: every * (i + 1), id: `e${from + i}` }))
+
+  it('is closed at every relay the moment that has landed, with what came', async () => {
+    fake.plans.set(SLOW, { events: many(100, 10), eoseAt: 2_000 })
+    fake.plans.set(QUICK, { events: [], eoseAt: null })
+    // Each event is 2 characters of tags.
+    const arrivals = new Arrivals(9)
+    const began = Date.now()
+    const answers = await queryEachAt([SLOW, QUICK], { kinds: [33330] }, 5_000, { arrivals, late: { ms: 1_000, onLate: () => { throw new Error('nothing is late') } } })
+    expect(Date.now() - began).toBeLessThan(1_000)
+    expect(answers[0].events.map((e) => e.id)).toEqual(['e0', 'e1', 'e2', 'e3', 'e4'])
+    expect(arrivals.spent).toBe(true)
+    expect(fake.open).toBe(0)
+  })
+
+  it('counts an event once however many relays send it, and leaves a read that fits as it was', async () => {
+    fake.plans.set(SLOW, { events: many(4, 10), eoseAt: 60 })
+    fake.plans.set(QUICK, { events: many(4, 5), eoseAt: 40 })
+    const arrivals = new Arrivals(9)
+    const answers = await queryEachAt([SLOW, QUICK], { kinds: [33330] }, 5_000, { arrivals })
+    expect(answers.map((a) => a.outcome)).toEqual(['answered', 'answered'])
+    expect(arrivals.spent).toBe(false)
+  })
+
+  it('counts what comes in the late window too', async () => {
+    fake.plans.set(SLOW, { events: many(50, 10, 0).map((e) => ({ ...e, at: e.at + WAIT })), eoseAt: null })
+    const l = listener()
+    const arrivals = new Arrivals(9)
+    await queryEachAt([SLOW], { kinds: [33330] }, WAIT, { arrivals, late: { ms: 5_000, onLate: l.onLate } })
+    await vi.waitFor(() => { expect(arrivals.spent).toBe(true) }, { timeout: 2_000 })
+    await vi.waitFor(() => { expect(fake.open).toBe(0) })
   })
 })

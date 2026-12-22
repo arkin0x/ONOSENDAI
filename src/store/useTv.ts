@@ -552,7 +552,7 @@ function newScanner(): TvScanner {
   return new TvScanner({
     derive: (at, heights) => w.keys(at, heights, MAX_COMPUTE_HEIGHT),
     query: askBags,
-    open: (bag, key) => unbagRecording(bag, hexToBytes(key.keyHex), resolveReference, { at: key.base, plane: key.plane as 0 | 1 }, key.height),
+    open: (bag, key, turn) => unbagRecording(bag, hexToBytes(key.keyHex), resolveReference, { at: key.base, plane: key.plane as 0 | 1 }, key.height, { references: 0, ...(turn ? { turn } : {}) }),
     batch: RESCAN_BATCH,
     ...scanOverride,
     // Whatever a test swaps, never a height past a player's.

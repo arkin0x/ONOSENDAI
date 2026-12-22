@@ -1,9 +1,10 @@
 /**
  * bagVerifyOnce.test.ts: a bag's entries are Schnorr-checked once a page,
  * not at every scan that finds the bag again (arkinox, 2026-10-30, block
- * 101's city: bags that place objects by reference are opened afresh every
+ * 101's city: bags that place objects by reference were opened afresh every
  * scan, so an edited object shows, and every entry beside the reference was
- * verified again each time). Real bags, keys and signatures; no relay.
+ * verified again each time). Since 2026-12-22 such a bag is opened afresh only
+ * when what it refers to has changed. Real bags, keys and signatures; no relay.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,7 +30,7 @@ const origin = { at: { x: 189_952n, y: 13_952n, z: 128n }, plane: 0 as const }
 beforeEach(() => { forgetOpened() })
 
 describe('a bag found again is not verified again', () => {
-  it('a bag with a reference, opened at every scan, checks each signature once', async () => {
+  it('a bag with a reference checks each signature once, opened afresh for an edited object or not', async () => {
     const object = finalizeEvent(await objectTemplate(shard, rk.key, 'kit-tube', 50), hider)
     const entries = [
       finalizeEvent(shardInnerTemplate(shard, at, 0, 5), hider),
@@ -37,7 +38,8 @@ describe('a bag found again is not verified again', () => {
       referenceTo(object, at, 0, ''),
     ]
     const outer = finalizeEvent(await bagTemplate(entries, rk.key, rk.lookupId, 6, 100), hider)
-    const resolve = async () => JSON.parse(JSON.stringify(object))
+    let newest = object
+    const resolve = async () => JSON.parse(JSON.stringify(newest))
 
     const first = await unbagRemembered(outer, rk.key, resolve, origin, 6)
     expect(first).toHaveLength(3)
@@ -46,9 +48,15 @@ describe('a bag found again is not verified again', () => {
 
     const again = await unbagRemembered(JSON.parse(JSON.stringify(outer)), rk.key, resolve, origin, 6)
     expect(again).toHaveLength(3)
-    // Opened afresh (it has a reference), but no signature is checked twice.
-    expect(again[0]).not.toBe(first[0])
     expect(counted.n).toBe(afterFirst)
+
+    // Its object edited: opened afresh, and only the new version's signature is checked.
+    newest = finalizeEvent(await objectTemplate({ ...shard, name: 'crawl tube, wider' }, rk.key, 'kit-tube', 60), hider)
+    const edited = await unbagRemembered(JSON.parse(JSON.stringify(outer)), rk.key, resolve, origin, 6)
+    expect(edited).toHaveLength(3)
+    expect(edited[0]).not.toBe(first[0])
+    expect(edited[2].shard?.name).toBe('crawl tube, wider')
+    expect(counted.n).toBe(afterFirst + 1)
   })
 
   it('an entry already checked, changed in any field, is still refused', () => {

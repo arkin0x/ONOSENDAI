@@ -123,7 +123,8 @@ export async function loadWorld(game: GameDef): Promise<World> {
   const { base, height, plane } = game.region
   const list = (await bagList(newest, key)) ?? []
   const entry = entryOf(game, list) ?? regionCentre(game)
-  const all = await unbag(newest, key, resolverOf(game), { at: base, plane }, height)
+  // The game you chose to play: read as those you trust are (lib/placeRoom.ts).
+  const all = await unbag(newest, key, resolverOf(game), { at: base, plane }, height, { references: 0, turn: { share: 1, trusted: true } })
   // A piece the bag names by reference that did not come back would leave a hole: a floor to fall through, a wall to
   // walk through. Said, so nobody moves in half a world (useGame step), rather than drawn as if whole (review of #697).
   const named = list.filter((e) => Array.isArray(e) && e[0] === 'a').length

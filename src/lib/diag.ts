@@ -33,6 +33,7 @@ import { useThumbs } from '../store/useThumbs'
 import { useTv } from '../store/useTv'
 import { useWorkshop } from '../store/useWorkshop'
 import { DIAG_FOUND_KEY, DIAG_LAST_KEY, diagForget } from './diagGate'
+import { placeRoomStats } from './placeRoom'
 import { bootTimes } from './bootMarks'
 import { hudFlags } from './hudFlags'
 import { DRAW_KIND_COLUMNS, countNextRender, type RendererLike } from './drawKinds'
@@ -588,6 +589,8 @@ export function startDiag(): void {
       chunkCache: chunkCache.all(),
       // What this machine's proofs were measured at (lib/calibration.ts): the hop ceiling and ms per axis by height.
       calibration: { status: useCalibration.getState().status, hop: useCalibration.getState().hopHeight, ms: useCalibration.getState().cantorMsByHeight ?? null },
+      // What bags hold in one place, in characters, and how many placements were left out (lib/placeRoom.ts).
+      bagRoom: placeRoomStats(),
       events: events.all(),
     })
   }

@@ -68,6 +68,7 @@ for (const rate of (process.env.RATES ?? '1').split(',').map(Number)) {
   const still = async (name) => { await page.evaluate(async () => { window.__hold(); await window.__held(); for (let i = 0; i < 6; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 120)) } }); await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 180000 }) }
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(1500) }
+  await page.evaluate(async () => { window.__hold(); await window.__held(); for (let i = 0; i < 150; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 60)) } })
   await still('seat')
   await page.evaluate(async () => { (await import('/src/store/viewToggle.ts')).pressView() })
   await page.evaluate(async () => { for (let i = 0; i < 90; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 60)) } })
@@ -78,7 +79,7 @@ for (const rate of (process.env.RATES ?? '1').split(',').map(Number)) {
   await page.evaluate(async () => {
     const G = (await import('/src/store/useGravityWells.ts')).useGravityWells, cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
     const w = { at: { x: cs.cursor.x, y: cs.cursor.y, z: cs.cursor.z + 24n }, plane: cs.plane, cores: 4, strength: '1', placed: 1, createdAt: 1, out: false, owner: 'clip', id: 'one' }
-    const F = (await import('/src/lib/gravityWell/wellField.ts')).wellField, { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
+    const F = (await import('/src/store/wellHold.ts')).wellField, { placementKey } = await import('/src/lib/gravityWell/wellRules.ts')
     F.set([{ key: `${placementKey(w)}|1`, at: w.at, plane: w.plane, cores: 4, strength: '1' }], performance.now(), true)
     window.__keep = setInterval(() => { if (G.getState().owners[0]?.wells[0] !== w) G.setState((s) => ({ owners: [{ owner: 'clip', wells: [w] }], version: s.version + 1 })) }, 50)
   })

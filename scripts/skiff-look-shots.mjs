@@ -25,6 +25,8 @@ const JOBS = [
   ['front-lite', W, 'view=front&lite=1'], ['rear-lite', W, 'view=rear&lite=1'],
   ['pit-desktop', W, 'view=pit&target=18&head=0.8'], ['pit-phone', P, 'view=pit&target=-12&head=0.8'], ['pit-burn-phone', P, 'view=pit&burn=1&speed=64&head=2.2&target=50'], ['pit-burn-same', P, 'view=pit&burn=1&speed=64&head=0.8&target=-12'],
   ['pit-phone-simple', P, 'view=pit&simple=1&head=0.8'], ['pit-side', '844x390', 'view=pit&head=0.8&target=5'],
+  // The hull drawn depth first, against the hull drawn as it was: the very same picture (src/lib/ships/look/hullOnce.ts).
+  ...[['phone', P], ['desktop', W], ['side', '844x390']].flatMap(([on, size]) => [['cruise', 'speed=24&step=2&target=-12'], ['burn', 'speed=64&step=3&burn=1&turn=1.4&sky=red'], ['bright', 'speed=24&step=2&sky=bright&look=-0.3']].map(([how, state]) => [`once-${on}-${how}`, size, `view=pit&head=0.8&once=1&${state}`])), ['once-phone-simple', P, 'view=pit&head=0.8&once=1&simple=1'],
   ['icon', '192x192', 'view=icon'], ['icon-48', '48x48', 'view=icon'],
   // The fault checks (src/lib/ships/skiff/sound.ts): a texel that is not a number is put into every pixel of the ship
   // by hand. sound-*: as the ship is, none may leave it. fault-kept: the ship's guard holds it. fault-seen: with the
@@ -71,6 +73,7 @@ for (const [name, size, query] of JOBS) {
     const must = (ok, what) => { if (!ok) { bad++; console.log(`[${name}] FAIL ${what}: ${JSON.stringify({ unsound: stats.unsound, black: stats.black })}`) } }
     if (stats.font === false) { bad++; console.log(`[${name}] FAIL the display's font did not load`) }
     if (/^sound-|^fault-kept$/.test(name)) must(stats.unsound === 0, 'the ship left texels that are not numbers')
+    if (name.startsWith('once-') && !(stats.once === 1 && stats.differ === 0 && stats.lit > 2000)) { bad++; console.log(`[${name}] FAIL the hull drawn depth first is not the same picture`) }
     if (name === 'fault-seen') must(stats.unsound > 500, 'the check did not see the fault put in by hand')
     if (name === 'fault-bloom' && counts['fault-seen']) must(stats.black <= counts['fault-seen'].unsound * 1.25 + 200, 'the bloom spread what is not a number')
     if (name === 'fault-spread' && counts['fault-bloom']) console.log(`[${name}] black pixels with the bloom unguarded ${stats.black}, guarded ${counts['fault-bloom'].black}`)

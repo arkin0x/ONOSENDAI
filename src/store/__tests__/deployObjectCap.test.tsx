@@ -43,6 +43,7 @@ vi.mock('../../lib/relay', () => ({
 
 import { renderToStaticMarkup } from 'react-dom/server'
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
+import { BUILT_IN, colorAt } from 'sno-core/snoPalette'
 import { HIDDEN_KIND, OBJECT_KIND } from '../../lib/hidden'
 import { forgetReferences } from '../../lib/references'
 import { forgetPieceKeys } from '../../lib/pieceKeys'
@@ -61,13 +62,15 @@ const S = () => useShards.getState()
 const C = () => useCyberspace.getState()
 const BASE: Position = { x: 1n << 40n, y: 1n << 40n, z: 1n << 40n }
 
+/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+const COLOUR = colorAt(BUILT_IN, 100)
 /** A shard of at least `bytes` bytes of payload, and not much more. */
 const built = new Map<number, ShardModel>()
 function shardOf(bytes: number): ShardModel {
   const held = built.get(bytes)
   if (held) return held
   const base: ShardModel = { ...newShard('Big hall'), id: `big-${bytes}`, unit: 0, mode: 'solid', vertices: [], faces: [[0, 1, 2]] }
-  const withN = (count: number): ShardModel => ({ ...base, vertices: Array.from({ length: count }, (_, i) => ({ p: [i % 64, (i >> 6) % 64, (i >> 12) % 64] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] })) })
+  const withN = (count: number): ShardModel => ({ ...base, vertices: Array.from({ length: count }, (_, i) => ({ p: [i % 64, (i >> 6) % 64, (i >> 12) % 64] as [number, number, number], c: COLOUR })) })
   const size = (count: number): number => new TextEncoder().encode(JSON.stringify(toPayload(withAuthoredConstrain(withN(count))))).length
   let lo = 3
   let hi = 3

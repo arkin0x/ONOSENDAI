@@ -44,6 +44,7 @@ vi.mock('../../lib/relay', () => {
 })
 
 import { newShard, toPayload, type ShardModel } from 'sno-core/shards'
+import { BUILT_IN, colorAt } from 'sno-core/snoPalette'
 import { forgeKey } from '../../lib/chests'
 import { bytesToHex, hexToBytes, type NostrEvent } from '../../lib/events'
 import { HIDDEN_KIND, MESSAGE_KIND, OBJECT_KIND, REFERENCE_THRESHOLD_BYTES, SHARD_KIND, bagEntries, bagTemplate, rumorOf, unbag, type BagEntry, type KeyItem, type Rumor } from '../../lib/hidden'
@@ -76,12 +77,14 @@ const dOf = (e: { tags: string[][] }): string => e.tags.find((t) => t[0] === 'd'
 const newestBag = (lookupId: string): Ev => relay.events.filter((e) => e.kind === HIDDEN_KIND && dOf(e) === lookupId).sort((a, b) => b.created_at - a.created_at)[0]
 const payloadOf = (s: ShardModel): string => JSON.stringify(toPayload(withAuthoredConstrain(s)))
 
+/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+const COLOUR = colorAt(BUILT_IN, 100)
 /** A shard just under the reference threshold, as the coil was (16,112 bytes): inline by itself. */
 let coilModel: ShardModel | null = null
 function coil(): ShardModel {
   if (!coilModel) {
     const base = newShard('cistern-coil')
-    const vertex = (i: number) => ({ p: [i % 16, (i >> 4) % 16, (i >> 8) % 16] as [number, number, number], c: [0.25, 0.5, 1] as [number, number, number] })
+    const vertex = (i: number) => ({ p: [i % 16, (i >> 4) % 16, (i >> 8) % 16] as [number, number, number], c: COLOUR })
     const of = (n: number): ShardModel => ({ ...base, vertices: Array.from({ length: n }, (_, i) => vertex(i)), faces: [[0, 1, 2]] as Array<[number, number, number]> })
     // Linear in its vertices: two probes give the count, then a few steps settle it.
     const a = payloadOf(of(200)).length

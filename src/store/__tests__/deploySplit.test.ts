@@ -46,6 +46,7 @@ vi.mock('../../lib/relay', () => ({
 }))
 
 import { newShard, toPayload, type Ref, type ShardModel } from 'sno-core/shards'
+import { BUILT_IN, colorAt } from 'sno-core/snoPalette'
 import { HIDDEN_KIND, OBJECT_KIND, bagEntries, isReference, unbag, type Hidden } from '../../lib/hidden'
 import { forgetReferences, resolveReference } from '../../lib/references'
 import { fetchRef, forgetRef, resolvePartsShared } from '../../lib/parts'
@@ -76,6 +77,8 @@ const aim = (p: Position): void => { useCyberspace.setState({ cursor: { ...p } }
 const NORTH = 'quiet-split/north-half'
 const SOUTH = 'quiet-split/south-half'
 
+/** A colour the palette holds, as the workshop only makes: a colour it lacks is looked for among all 256, for every vertex. */
+const COLOUR = colorAt(BUILT_IN, 100)
 /** A piece of at least `bytes` bytes of payload, and not much more. Built once for each size: finding its vertex count is the slow part. */
 const built = new Map<string, ShardModel>()
 function piece(name: string, bytes: number, id: string): ShardModel {
@@ -88,7 +91,7 @@ function piece(name: string, bytes: number, id: string): ShardModel {
 }
 function buildPiece(name: string, bytes: number, id: string): ShardModel {
   const base: ShardModel = { ...newShard(name), id, unit: 0, mode: 'solid', vertices: [], faces: [[0, 1, 2]] }
-  const withN = (count: number): ShardModel => ({ ...base, vertices: Array.from({ length: count }, (_, i) => ({ p: [i % 64, (i >> 6) % 64, (i >> 12) % 64] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] })) })
+  const withN = (count: number): ShardModel => ({ ...base, vertices: Array.from({ length: count }, (_, i) => ({ p: [i % 64, (i >> 6) % 64, (i >> 12) % 64] as [number, number, number], c: COLOUR })) })
   const size = (count: number): number => JSON.stringify(toPayload(withN(count))).length
   let lo = 3
   let hi = 3

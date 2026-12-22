@@ -156,18 +156,18 @@ const state = (tab) => ask(tab, async () => {
   const s = window.__store.getState()
   const rows = await import('/src/lib/chainStore.ts')
   return {
-    head: s.prevEventId, ids: s.events.map((e) => e.id), msg: s.proof.message, status: s.proof.status, conflict: s.chainConflict?.kind ?? null, fork: s.actions()[0]?.fork !== undefined, live: s.live,
+    fresh: s.proof !== window.__proof0, head: s.prevEventId, ids: s.events.map((e) => e.id), msg: s.proof.message, status: s.proof.status, conflict: s.chainConflict?.kind ?? null, fork: s.actions()[0]?.fork !== undefined, live: s.live,
     unsent: s.events.filter((e) => s.published[e.id] !== 'ok').length, asking: rows.askingRelays?.(s.identity.pubkey) ?? false, back: rows.takingBack(s.identity.pubkey), holds: rows.chainHeld(s.identity.pubkey), sync: s.chainSync?.status ?? null, walking: s.walking,
   }
 })
 const until = async (tab, pred, ms) => { const end = Date.now() + ms; for (;;) { const s = await state(tab); if (pred(s)) return s; if (Date.now() > end) return null; await sleep(200) } }
 /** A hop pressed; the app starts in WALK, which is left first. */
-const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(([axis, dir]) => { if (window.__store.getState().walking) window.__walk.getState().exit(); const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
+const press = (tab, axis = 'x', dir = 1) => tab.page.evaluate(([axis, dir]) => { if (window.__store.getState().walking) window.__walk.getState().exit(); window.__proof0 = window.__store.getState().proof; const s = window.__store.getState(); s.moveCursor({ axis, dir }); void s.commit() }, [axis, dir])
 /** A press, and what came of it: a move signed, or the words it was refused with. */
 async function hop(tab, axis = 'x', dir = 1, ms = 60_000) {
   const had = new Set((await state(tab)).ids)
   await press(tab, axis, dir)
-  const s = await until(tab, (s) => s.status !== 'computing' && s.status !== 'signing' && (s.ids.some((id) => !had.has(id)) || ['infeasible', 'error', 'failed'].includes(s.status)), ms)
+  const s = await until(tab, (s) => s.status !== 'computing' && s.status !== 'signing' && (s.ids.some((id) => !had.has(id)) || (s.fresh && s.status === 'infeasible')), ms)
   if (!s) { log(`   tab ${tab.name}: nothing came of the press in ${ms} ms: ${JSON.stringify({ ...(await state(tab)), ids: undefined })}`); return null }
   const id = s.ids.find((id) => !had.has(id)) ?? null
   if (!id) log(`   tab ${tab.name} refused: ${s.msg}`)
@@ -248,8 +248,8 @@ const cases = {
   async walk() {
     const { w, a, b } = await pair('walk')
     const enter = (t) => t.page.evaluate(async () => { const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter(); return window.__store.getState().walking })
-    const leave = (t) => t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().exit({ land: true }))
-    const steps = async (t, names) => { for (const n of names) { await t.page.evaluate(async (n) => (await import('/src/store/useWalk.ts')).useWalk.getState().press(n), n); await sleep(250) } await t.page.evaluate(async () => (await import('/src/store/useWalk.ts')).useWalk.getState().settle()) }
+    const leave = (t) => ask(t, () => { window.__walk.getState().exit({ land: true }) })
+    const steps = async (t, names) => { for (const n of names) { await ask(t, (n) => { window.__walk.getState().press(n) }, n); await sleep(250) } await ask(t, () => { window.__walk.getState().settle() }) }
     const n0 = chain(w).length
     log('   A walks', await enter(a)); await steps(a, ['away', 'away', 'left']); await sleep(8000); await leave(a); await inStep(w)
     log('   B walks', await enter(b)); await steps(b, ['away', 'right', 'away']); await sleep(8000); await leave(b)
@@ -365,6 +365,8 @@ const cases = {
     log('   A develops it', JSON.stringify(claim))
     await sleep(8000)
     if (!claim.rev) { const c2 = await a.page.evaluate(async (key) => { const t = (await import('/src/store/useTerrain.ts')); await t.useTerrain.getState().survey(key); return { msg: t.useTerrain.getState().message, rev: t.terrainSession.revisions.get(key) ?? null } }, pa.key); log('   A surveys it instead', JSON.stringify(c2)); await sleep(5000) }
+    const sb = await b.page.evaluate(async (key) => { const t = (await import('/src/store/useTerrain.ts')); const had = t.terrainSession.revisions.get(key) ?? null; if (!had) await t.useTerrain.getState().survey(key); return { had, msg: t.useTerrain.getState().message, rev: t.terrainSession.revisions.get(key) ?? null } }, pa.key)
+    log('   B surveys it', JSON.stringify(sb)); await sleep(5000)
     const place = (t, cells) => t.page.evaluate(async (cells) => {
       const m = await import('/src/store/useTerrain.ts'); const st = () => m.useTerrain.getState(); const s = m.terrainSession
       st().carry(3, cells.length); if (!st().inventory.hotbar.includes(3)) st().assignSlot(3, 8); st().selectSlot(st().inventory.hotbar.indexOf(3))
@@ -449,7 +451,9 @@ const cases = {
 {
   const w = await world('warm'); const t = await w.open('W'); await sleep(8000); await ready(t)
   for (const m of ['store/useWalk.ts', 'store/padMode.ts', 'store/useTerrain.ts', 'store/fixtures/provedHop.ts', 'lib/chainStore.ts', 'lib/events.ts']) await t.page.evaluate((m) => import(`/src/${m}`).then(() => {}), m).catch(async () => { await sleep(3000); await ready(t) })
-  await sleep(3000); await w.ctx.close()
+  await hop(t, 'x', 1, 90_000).catch(() => null)
+  for (let i = 0, quiet = 0; i < 6 && quiet < 2; i++) { let again = 0; const n = () => { again++ }; await t.page.reload({ waitUntil: 'domcontentloaded' }); t.page.on('framenavigated', n); await ready(t).catch(() => {}); await sleep(9000); t.page.off('framenavigated', n); quiet = again ? 0 : quiet + 1 }
+  await w.ctx.close()
 }
 for (const [name, run] of Object.entries(cases)) {
   if (ONLY && !ONLY.has(name)) continue

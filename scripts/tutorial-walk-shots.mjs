@@ -340,7 +340,7 @@ async function walk(name) {
     await part('inventory', async () => {
       await arrive('inventory')
       if (process.env.PACE) throw new Error('PACE=1 stops here')
-      if (await held()) { check(/Esc/.test((await tut(page)).note ?? ''), 'the mouse is held, and the card says Esc'); await freeMouse() }
+      if (await held()) { check(/Esc/.test(await page.locator('.demo__wait').innerText()), 'the mouse is held, and the card says Esc'); await freeMouse() }
       await tap('.tutorial__next')
     })
     // NEXT was clicked: it must not hear the Space that hops (a focused button takes Space as a press).
@@ -488,7 +488,7 @@ async function walk(name) {
     })
     await part('workshop', async () => {
       await arrive('workshop')
-      if (!finger && await page.evaluate(() => !!document.pointerLockElement)) { check(/Esc/.test((await tut(page)).note ?? ''), 'the mouse is held, and the card says Esc'); await page.keyboard.press('Escape'); await sleep(800); if (await page.evaluate(() => !!document.pointerLockElement)) await page.evaluate(() => document.exitPointerLock()); await sleep(500) }
+      if (!finger && await page.evaluate(() => !!document.pointerLockElement)) { check(/Esc/.test(await page.locator('.demo__wait').innerText()), 'the mouse is held, and the card says Esc'); await page.keyboard.press('Escape'); await sleep(800); if (await page.evaluate(() => !!document.pointerLockElement)) await page.evaluate(() => document.exitPointerLock()); await sleep(500) }
       await tap('.tutorial__action')
       await sleep(3000)
       await shot('17-workshop-open')

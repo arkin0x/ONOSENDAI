@@ -795,6 +795,21 @@ describe('HOP HERE kept ready on a hop step', () => {
     expect(walkFacePending()).toBe(true)
   })
 
+  it('a reload on the chest steps in MAIN faces it once the stage is in, however late', async () => {
+    fakeMain(true)
+    runOf([{ ...TUTORIAL_SCRIPT.steps.find((s) => s.id === 'take')!, home: undefined }], undefined, null)
+    await settle(0)
+    expect(walkFacePending()).toBe(false)
+    useTutorialStage.setState({ layout })
+    await settle(0)
+    expect(walkFacePending()).toBe(true)
+    // Once: the look is the player's after it.
+    faceWalkToward(null)
+    useTutorialStage.setState({ layout: { ...layout } })
+    await settle(0)
+    expect(walkFacePending()).toBe(false)
+  })
+
   it('a tap, by finger or by Space, is answered; holding again clears it; a full bar never says it', async () => {
     runHere(HOP)
     await settle(0)

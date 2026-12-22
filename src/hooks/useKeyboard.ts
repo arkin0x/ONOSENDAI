@@ -80,6 +80,7 @@ import { toggleScanVisor, viewKey } from '../store/viewToggle'
 import { buildKey } from '../terrain/openBag'
 import { savedByKey } from '../terrain/savedActs'
 import { customModesApply } from '../store/modeOrder'
+import { revealedNow } from '../newcomer/useNewcomer'
 import { commitHopHoldNow, liftHopHold, pressHopHold, useHopHold } from '../store/hopHold'
 import { chipsFoldOffered, toggleChipsFolded } from '../store/chipsFold'
 import { showRoomHere } from '../store/useRoomOutline'
@@ -746,7 +747,8 @@ export function useKeyboard(): void {
       // message field immediately ... Not on mobile/touch"): this Enter is prevented here, so it never sends the line.
       // With a finger the line waits for its tap, as ever, so no phone keyboard springs up.
       if (isEnter(event) && customModesApply()) {
-        if (modalUp()) return
+        // Nor before the tutorial has brought the CHAT in: it would stand open, unseen, until then.
+        if (modalUp() || !revealedNow('chat')) return
         event.preventDefault()
         if (!event.repeat) {
           // Already open with nothing typed (the caret out of its line): Enter folds it, its toggle (owner, 2026-12-16:

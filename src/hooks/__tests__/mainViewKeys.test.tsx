@@ -262,6 +262,28 @@ describe('Space held in VIEW: HOP HERE (owner, 2026-12-15: "Instead of Enter for
     useChat.setState({ open: false })
   })
 
+  it('Enter does nothing while the tutorial has not brought the CHAT in yet, and opens it once it has', () => {
+    inMain()
+    const { pubkey, record } = useNewcomer.getState()
+    const me = S().identity.pubkey
+    useChat.setState({ open: false, draft: '' })
+    useTutorial.setState({ active: true, pubkey: me })
+    try {
+      useNewcomer.setState({ pubkey: me, record: { stage: 'newcomer', seen: ['welcome', 'box'] } })
+      expect(press('Enter').defaultPrevented).toBe(false)
+      fire('keyup', 'Enter')
+      expect(useChat.getState().open).toBe(false)
+      useNewcomer.setState({ record: { stage: 'newcomer', seen: ['welcome', 'box', 'choice'] } })
+      press('Enter')
+      fire('keyup', 'Enter')
+      expect(useChat.getState().open).toBe(true)
+    } finally {
+      useChat.setState({ open: false })
+      useTutorial.setState({ active: false, pubkey: null })
+      useNewcomer.setState({ pubkey, record })
+    }
+  })
+
   it('Enter toggles the CHAT: open with nothing typed (the caret out of its line), Enter folds it; with a line typed it stays open (owner, 2026-12-16)', () => {
     inMain()
     useChat.setState({ open: false, draft: '' })

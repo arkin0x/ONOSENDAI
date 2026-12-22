@@ -355,9 +355,9 @@ export function TutorialCoach(): JSX.Element | null {
         <div className={`demo__wait ${done ? 'is-done' : ''}${chestWait ? ' is-loading' : ''}`} aria-live="polite" aria-busy={chestWait || undefined}>
           <span>{done ? '✓ Done' : stageError ?? note ?? hint ?? 'Your turn.'}</span>
         </div>
-      ) : hint && (
-        // A step that waits on nothing still says where to go next (the menu, for a ride or an agent).
-        <div className="demo__wait"><span>{hint}</span></div>
+      ) : (note ?? hint) && (
+        // A step that waits on nothing still says where to go next (the menu, for a ride or an agent), or what is in the way of NEXT.
+        <div className="demo__wait"><span>{note ?? hint}</span></div>
       )}
       <div className="demo__foot">
         {step.action && (

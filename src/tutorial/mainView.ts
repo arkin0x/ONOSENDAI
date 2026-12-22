@@ -411,7 +411,8 @@ export function keepChestInSight(): () => void {
       const c = chestCell(layout)
       faceToward(toWorld(layout.frame, c.f, c.r, c.u), CHEST_UP)
     }
-    wasOwn = own
+    // Not before the stage is in (a reload lands in MAIN first on a slow device): the turn is still owed then.
+    wasOwn = own && layout !== null
     if (saysOwnEyes(index)) return
     const { cursor, position } = useCyberspace.getState()
     const gone = inView() && [cursor.x - position.x, cursor.y - position.y, cursor.z - position.z].some((d) => Math.abs(Number(d)) > CHEST_IN_SIGHT)
@@ -421,8 +422,9 @@ export function keepChestInSight(): () => void {
   look()
   // Once the press is over: RECALL passes through MAIN on its way behind you (whenOwnEyes).
   let live = true
-  const off = onModes(() => queueMicrotask(() => { if (live) look() }))
-  return () => { live = false; off() }
+  const later = (): void => queueMicrotask(() => { if (live) look() })
+  const offs = [onStage(later), onModes(later)]
+  return () => { live = false; for (const off of offs.splice(0)) off() }
 }
 
 /** The gravity step the same, down the course's line: the way out of VIEW can leave the look on open space, and the run comes next. */

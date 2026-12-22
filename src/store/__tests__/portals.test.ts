@@ -9,7 +9,9 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-if (typeof localStorage === 'undefined') {
+// Hoisted: the steady spawn below is read from it as the store loads.
+vi.hoisted(() => {
+  if (typeof localStorage !== 'undefined') return
   const mem = new Map<string, string>()
   ;(globalThis as { localStorage?: unknown }).localStorage = {
     getItem: (k: string) => mem.get(k) ?? null,
@@ -17,7 +19,10 @@ if (typeof localStorage === 'undefined') {
     removeItem: (k: string) => { mem.delete(k) },
     clear: () => { mem.clear() },
   }
-}
+})
+// The same spawn each run, in the middle of its 2^12 region: a portal leading back is looked for in the region you
+// arrived in (usePortals.ts returnCovered), so one placed 2 gibsons away from a random place could be in the next.
+import '../../test/steadySpawn'
 
 const posted: Array<{ mode: string; to: { x: bigint; y: bigint; z: bigint }; plane: number }> = []
 vi.mock('../../lib/relay', () => ({

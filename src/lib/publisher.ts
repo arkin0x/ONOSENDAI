@@ -35,8 +35,7 @@ import { AUTH_STALLED } from './relayOutcome'
 import { unsentOf } from './unsent'
 import { confirmChainEvents } from './chains'
 import { noteChainHolders } from './chainHolders'
-import { chainLanded, goingOut, onReleased } from './chainStore'
-import { isAside } from './spareKey'
+import { chainLanded, onReleased } from './chainStore'
 import type { NostrEvent } from './events'
 import { chainFacts, gateAfter, maySend, useReleaseGate } from './release'
 import { yieldTask } from './hopStage'
@@ -211,9 +210,6 @@ async function pump(): Promise<void> {
   // an action the canonical relay holds is ever made compact. One here is a bug.
   if (isSlim(next)) { console.error(`[publisher] refused to send ${next.id.slice(0, 8)}…: it is kept compact, which only an action the canonical relay holds may be`); return }
 
-  // A chain that forked is dead, both sides of it: nothing of it is sent, only the respawn that ends it.
-  if (s.actions()[0]?.fork !== undefined) return
-
   // An action goes out only once it has landed on this device, because that
   // is where two tabs that signed from one head find out which of them won.
   // The loser's action never leaves (lib/chainStore.ts), and the store update
@@ -226,8 +222,6 @@ async function pump(): Promise<void> {
   s = useCyberspace.getState()
   if (!landed || !maySend(s, released) || movementBlocked() || !s.events.some((e) => e.id === next.id)) return
 
-  // The last word, and the note that it is going, in one turn with the sending: never one that was set aside.
-  if (!goingOut(next)) return
   inFlight = true
   mark(next.id, 'sending')
   // Answered once a relay took it (owner's ruling of 2026-11-22): a slow,
@@ -581,8 +575,6 @@ async function reconcileOnce(pubkey: string): Promise<void> {
       notOnCanonical.delete(entry.event.id)
       continue
     }
-    // Set aside since a relay took it: it is not the chain, and is sent nowhere again.
-    if (isAside(pubkey, entry.event.id)) { notOnCanonical.delete(entry.event.id); continue }
     const result = await publishOnceTo(CANONICAL, entry.event).catch((err: unknown) => ({ ok: false as const, reason: String(err) }))
     if (switched()) return
     if (result.ok) { noteCanonicalHolds([entry.event]); notOnCanonical.delete(entry.event.id); continue }

@@ -10,7 +10,6 @@
  */
 
 import { provedHop } from '../fixtures/provedHop'
-import { spareMoves } from '../fixtures/spareMoves'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -268,7 +267,7 @@ describe('a fresh device takes in a chain from the relays', () => {
     expect(a.rows.chainStuck(pk)).toBe(false)
     // The move is in the spare key (a save this small goes whole; past 200, only unsent moves: chainStoreMarker.test.ts).
     a.rows.flushRowsToTail()
-    const tail = spareMoves(pk)
+    const tail = JSON.parse(localStorage.getItem(`onosendai:chain-unsaved:${pk}`) ?? '[]') as NostrEvent[]
     expect(tail.map((e) => e.id)).toContain(head)
   })
 })

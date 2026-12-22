@@ -61,7 +61,7 @@ import * as db from '../../lib/terrain/terrainDb'
 import { chunkKey, chunkOf } from '../../lib/terrain/coords'
 import { EMPTY } from '../../lib/terrain/blocks'
 import { FUSE_MS, cellKey, tidyDrops, type Drop } from '../../lib/terrain/quarry'
-import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
+import { MEMORY_ONLY_LINE, NOT_LOADED_LINE, NOT_YOURS_LINE, PRIZE_LATER_LINE, SWITCHED_LINE, strike, takeToy } from '../../lib/blueprint/smashRun'
 import { COMPILER_RECIPE } from '../../lib/blueprint/recipes'
 import { cellIndex } from '../../lib/blueprint/format'
 import type { Position } from '../../lib/space'
@@ -176,9 +176,8 @@ describe('collecting a drop', () => {
     const left = Q().drops.length
     expect(left).toBeLessThan(n)
     expect(db.carryDrops).toHaveBeenCalledTimes(1)
-    const [, owner, inv, gone] = vi.mocked(db.carryDrops).mock.calls[0]
+    const [, owner, gone] = vi.mocked(db.carryDrops).mock.calls[0]
     expect(owner).toBe(A)
-    expect(inv).toEqual(T().inventory)
     // Only the drops carried are written (deleted), never every drop still floating (owner, 2026-12-03: frame drops).
     expect(gone).toHaveLength(n - left)
     for (const d of gone) { expect(had.has(d as Drop)).toBe(true); expect(Q().drops).not.toContain(d) }
@@ -189,6 +188,9 @@ describe('collecting a drop', () => {
     await settle(60)
     const d = await db.openTerrainDb()
     expect(tidyDrops(await (await vi.importActual<typeof import('../../lib/terrain/terrainDb')>('../../lib/terrain/terrainDb')).readDrops(d, A), Date.now())).toHaveLength(left)
+    // The bag as kept is the bag as it is, with what was carried in it.
+    expect(Object.values(T().inventory.counts).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(n - left)
+    expect((await db.readOwner(d, A)).inventory.counts).toEqual(T().inventory.counts)
     d.close()
   })
 
@@ -335,6 +337,21 @@ describe('while a field\'s saved inventory is still being read (review of #960)'
     expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
     expect(T().inventory.charges).toBe(7)
     expect(T().message).toBe(MEMORY_ONLY_LINE)
+  })
+
+  it('a prize this version cannot give is not claimed: it waits, and one it can give beside it is still taken', async () => {
+    await openSurveyed()
+    const later = { ...toy(A, 'compiler'), rowKey: `${A}/t/later`, prize: { type: 'tool', tool: 'from-a-later-version' } as never }
+    useBlueprints.setState({ toys: [later, toy(A, 'quarry-charge')] })
+    const before = JSON.stringify(T().inventory)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(T().message).toBe(PRIZE_LATER_LINE)
+    expect(JSON.stringify(T().inventory)).toBe(before)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`, `${A}/t/quarry-charge`])
+    expect(await takeToy(`${A}/t/quarry-charge`)).toBe(true)
+    expect(T().inventory.charges).toBe(7)
+    expect(await takeToy(`${A}/t/later`)).toBe(false)
+    expect(useBlueprints.getState().toys.map((t) => t.rowKey)).toEqual([`${A}/t/later`])
   })
 
   it('a change of place alone while a smash compiles keeps its prize: prizes are per identity', async () => {

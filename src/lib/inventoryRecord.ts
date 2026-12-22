@@ -43,6 +43,12 @@
  * is dropped as read. At most MAX_ITEMS items per number per device, and
  * MAX_ITEMS tools.
  *
+ * SALVAGE (lib/salvage/salvage.ts) keeps what was made and fitted as tools of
+ * its own names, and what counts toward its next recipes as items only this
+ * device raises. A client from before it carries both through like any tool
+ * and item it does not know. Its counters are counted apart from MAX_ITEMS
+ * and written last, so they never crowd out a thing carried.
+ *
  * RETIRED DEVICES. Every device keeps an entry forever, so a record could in
  * time outgrow one event. Before it would (RETIRE_AT), the device writing
  * folds the devices idle longest (nothing changed for RETIRE_IDLE_S, never
@@ -81,6 +87,7 @@ import { HOTBAR_SLOTS, realCoresOf, testCoresOf, withAuroras, withCharges, withC
 import { CORE_BLOCK } from './gravityWell/wellRules'
 import { freeSlot } from './terrain/hotbarSlots'
 import { flareItem, flareItemBlock } from './flare/flareItem'
+import { isSalvageCounter, isSalvageName, salvageOf } from './salvage/salvage'
 
 export { newDeviceId, isDeviceId, newRecordKey, openShard as openRecord, sealShard as sealRecord, shardContent as recordContent }
 
@@ -155,9 +162,10 @@ function countsOf(o: unknown): Record<string, number> {
   const out: Record<string, number> = {}
   if (!o || typeof o !== 'object') return out
   let n = 0
+  let counters = 0
   for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
     if (!isItem(k) || !okCount(v) || v === 0) continue
-    if (++n > MAX_ITEMS) break
+    if (isSalvageCounter(k) ? ++counters > MAX_ITEMS : ++n > MAX_ITEMS) continue
     out[k] = v
   }
   return out
@@ -383,12 +391,15 @@ export interface InventoryDelta {
   compiler: boolean
   /** The swarm pod made from its recipe (a preview's grant never counts). Absent counts as not. */
   pod?: boolean
+  /** Salvages made or fitted: their names with their dates (lib/salvage/salvage.ts). Absent counts as none. */
+  salvage?: Record<string, number>
 }
 
 /** What changed from `prev` to `next`: the blocks and the charges up or down, and the Compiler made. */
 export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   const out: InventoryDelta = { add: {}, spend: {}, compiler: next.compiler === 'made' && prev.compiler !== 'made' }
   if (next.pod === 'made' && prev.pod !== 'made') out.pod = true
+  for (const [k, t] of Object.entries(next.salvage ?? {})) if (prev.salvage?.[k] === undefined) (out.salvage ??= {})[k] = t
   const note = (item: string, d: number): void => { if (d > 0) out.add[item] = d; else if (d < 0) out.spend[item] = -d }
   // Singularity cores: only your own; a preview's test cores (Inventory.testCores) are never counted.
   const held = (inv: Inventory, id: number): number => (id === CORE_BLOCK ? realCoresOf(inv) : inv.counts[id] ?? 0)
@@ -402,7 +413,7 @@ export function deltaOf(prev: Inventory, next: Inventory): InventoryDelta {
   return out
 }
 
-export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !Object.keys(d.add).length && !Object.keys(d.spend).length
+export const emptyDelta = (d: InventoryDelta): boolean => !d.compiler && !d.pod && !d.salvage && !Object.keys(d.add).length && !Object.keys(d.spend).length
 
 /** `delta` on device `id`'s entry, at `nowS`: only ever raising its numbers. The Compiler's date the earlier of `madeAt` and what was there. */
 export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta, nowS: number, madeAt: number = nowS): InventoryRecord {
@@ -413,6 +424,10 @@ export function withDelta(r: InventoryRecord, id: string, delta: InventoryDelta,
   for (const [k, n] of Object.entries(delta.spend)) if (isItem(k) && n > 0) s[k] = (s[k] ?? 0) + n
   let tools = delta.compiler ? { ...r.tools, [COMPILER]: Math.min(r.tools[COMPILER] ?? madeAt, madeAt) } : r.tools
   if (delta.pod) tools = { ...tools, [SWARM_POD]: Math.min(r.tools[SWARM_POD] ?? nowS, nowS) }
+  if (delta.salvage) {
+    tools = { ...tools }
+    for (const [k, t] of Object.entries(delta.salvage)) if (isSalvageName(k) && okTime(t)) tools[k] = Math.min(tools[k] ?? t, t)
+  }
   return { ...r, devices: { ...r.devices, [id]: { ...dev, a, s, u: Math.max(dev.u, nowS) } }, tools }
 }
 
@@ -460,6 +475,9 @@ export function inventoryFrom(inv: Inventory, r: InventoryRecord): Inventory {
   if (out.missiles !== undefined || knowsItem(r, MISSILE)) out = withMissiles(out, heldOf(totals, MISSILE))
   // Auroras, once any device compiled one: the count as the totals say (on the bar the first time, terrainDb.ts withAuroras).
   if (out.auroras !== undefined || knowsItem(r, AURORA)) out = withAuroras(out, heldOf(totals, AURORA))
+  // Salvages made and fitted, on any device (lib/salvage/salvage.ts).
+  const salvage = salvageOf(r.tools)
+  if (salvage && (!out.salvage || Object.keys(salvage).length !== Object.keys(out.salvage).length || Object.entries(salvage).some(([k, t]) => out.salvage![k] !== t))) out = { ...out, salvage }
   // Beacon flares, by colour, as the totals say.
   const flares: Record<number, number> = {}
   for (const k of Object.keys(totals)) {
@@ -522,14 +540,21 @@ export function heldAfter(next: Inventory, r: InventoryRecord, delta: InventoryD
 
 // -- the event -----------------------------------------------------------------
 
+/** Items with Salvage's counters after the rest: an older client keeps the first MAX_ITEMS it reads, so what you carry comes first. */
+function countersLast(a: Record<string, number>): Record<string, number> {
+  const last = Object.entries(a).filter(([k]) => isSalvageCounter(k))
+  return last.length ? Object.fromEntries([...Object.entries(a).filter(([k]) => !isSalvageCounter(k)), ...last]) : a
+}
+
 /** The record's text before sealing: its JSON, deflated, base64. */
 export function encodeRecord(r: InventoryRecord): string {
   // Carried fields first, so this version's own always win.
   const devices = Object.fromEntries(Object.keys(r.devices).sort().map((id) => {
     const { x, ...d } = r.devices[id]
-    return [id, { ...x, ...d }]
+    return [id, { ...x, ...d, a: countersLast(d.a) }]
   }))
-  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(r.retired ? { retired: r.retired } : {}) })), { level: 9 }))
+  const retired = r.retired && Object.fromEntries(Object.entries(r.retired).map(([id, f]) => [id, { ...f, a: countersLast(f.a) }]))
+  return toBase64(deflateSync(strToU8(JSON.stringify({ ...r.x, v: 1, devices, tools: r.tools, ...(retired ? { retired } : {}) })), { level: 9 }))
 }
 
 /** The record's text, read back. Throws when it is not an inventory record at all. */

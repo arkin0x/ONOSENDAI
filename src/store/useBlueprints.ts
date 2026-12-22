@@ -32,7 +32,7 @@ import { create } from 'zustand'
 import { useCyberspace } from './useCyberspace'
 import { onSite, type TakenFrom } from './onSite'
 import {
-  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
+  claimToyRow, deleteToy, openBlueprintDb, TAKEN_FOR_MS, hasCardRow, readCards, readRecords, readTombstones, readToys, writeCards, writeRecords, writeTombstones, writeToys,
   type BlueprintCard, type CardTombstone, type RecordRow, type ToyRow,
 } from '../lib/blueprint/blueprintDb'
 import { readRecord, recordLookup } from '../lib/blueprint/format'
@@ -189,8 +189,42 @@ async function onDb<T>(run: (d: IDBDatabase) => Promise<T>): Promise<T> {
 let watching = false
 const now = (): number => Math.floor(Date.now() / 1000)
 
-async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<void> {
-  await onDb(fn).catch(() => { /* kept in memory for this session */ })
+/** Whether it was written; if not, it is kept in memory for this session. */
+async function persist(fn: (d: IDBDatabase) => Promise<void>): Promise<boolean> {
+  return onDb(fn).then(() => true, () => false)
+}
+
+/** The game's cards this page wrote, by row key: whether each is on this device. */
+const wrote = new Map<string, Promise<boolean>>()
+function keepGameCard(card: BlueprintCard): Promise<boolean> {
+  const done = persist((d) => writeCards(d, [card]))
+  wrote.set(card.rowKey, done)
+  return done
+}
+
+/**
+ * Whether a game card held now is on this device, once that is known; one whose write failed is written once more.
+ * Nothing may be marked as given on the strength of a card before this says so (store/useLadder.ts): a page closed in
+ * between would leave the mark and no card.
+ */
+export async function gameCardKept(rowKey: string): Promise<boolean> {
+  const done = wrote.get(rowKey)
+  // Not written by this page: it was read from the device.
+  if (!done) return !!heldCard(rowKey)
+  if (await done) return true
+  const card = heldCard(rowKey)
+  return card ? keepGameCard(card) : false
+}
+const heldCard = (rowKey: string): BlueprintCard | undefined => useBlueprints.getState().cards.find((c) => c.rowKey === rowKey)
+
+/**
+ * Whether a game card never reached this device: not held, and its row was never written. The device is asked for the
+ * row itself, since a list that could not be read is empty too. A deleted card leaves a tombstone, so it is not missing;
+ * nor is anything while the device does not answer.
+ */
+export async function gameCardMissing(rowKey: string): Promise<boolean> {
+  if (heldCard(rowKey) || await wrote.get(rowKey)) return false
+  return onDb((d) => hasCardRow(d, rowKey)).then((there) => !there, () => false)
 }
 
 /** Prizes known to be in this device's storage, where another tab may show them too. */
@@ -277,7 +311,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     const owner = get().owner || useCyberspace.getState().identity.pubkey
     const card: BlueprintCard = { prizeKind: 'tool', ...c, rowKey: `${owner}/${c.record.id}`, owner, source: 'game', at: now() }
     set({ owner, cards: [card, ...get().cards.filter((x) => x.rowKey !== card.rowKey)], gone: without(get().gone, card.rowKey), fresh: new Set([...get().fresh, card.rowKey]) })
-    void persist((d) => writeCards(d, [card]))
+    void keepGameCard(card)
     return card
   },
 

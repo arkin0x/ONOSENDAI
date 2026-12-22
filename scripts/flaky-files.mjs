@@ -10,7 +10,7 @@ const one = ([f, i]) => new Promise((done) => {
     let r = null; try { r = JSON.parse(readFileSync(out, 'utf8')) } catch { /* said */ }
     const e = ends[f] ??= { runs: 0, bad: 0 }; e.runs++; if (code !== 0) e.bad++
     const tests = r?.testResults.flatMap((x) => x.assertionResults) ?? []
-    if (i === 0) text.push(`== ${f}: ${tests.filter((t) => t.status === 'passed').length} passed of ${tests.length} ${r?.testResults[0]?.message ?? ''}`)
+    text.push(`run ${i} ms ${tests.map((t) => Math.round(t.duration ?? 0))}`); if (i === 0) text.push(`== ${f}: ${tests.filter((t) => t.status === 'passed').length} passed of ${tests.length} ${r?.testResults[0]?.message ?? ''}`)
     for (const t of tests) if (t.status === 'failed') text.push(`run ${i} FAILED ${t.fullName}\n${t.failureMessages.join('\n').slice(0, 6000)}`)
     done()
   })

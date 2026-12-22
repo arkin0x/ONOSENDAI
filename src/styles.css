@@ -6439,7 +6439,7 @@ input.dcard__typed { box-sizing: content-box; height: 1em; background: rgba(6, 1
   .dcard__head { font-size: 9px; }
   .dcard__value { font-size: 20px; margin-top: 1px; }
   .dcard__value--word { font-size: 13px; margin-top: 2px; }
-  .dcard__foot { min-height: 0; margin-top: 1px; -webkit-line-clamp: 1; line-clamp: 1; }
+  .dcard__foot { min-height: 0; margin-top: -2px; -webkit-line-clamp: 1; line-clamp: 1; }
   /* The bytes and the form say it; the meter is the first thing to go. */
   .dcard__meter { display: none; }
 }
@@ -22603,7 +22603,7 @@ html.is-bagdragging * { cursor: grabbing !important; -webkit-user-select: none; 
   .dcards__track > .dcard > .dcard__value { grid-column: 2; grid-row: 1; align-self: center; margin: 0; font-size: 18px; overflow: hidden; text-overflow: ellipsis; }
   .dcards__track > .dcard > .dcard__value--word { font-size: 12px; }
   .dcards__track > .dcard > .dcard__controls { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
-  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: 0; }
+  .dcards__track > .dcard > .dcard__foot { grid-column: 1 / -1; grid-row: 3; margin: -3px 0 0; }
 }
 /* The cards keep their phone layout (one column, the pager a strip of icons) wherever they stand narrower than the
    wide one needs (the pager's 212px column beside a card): from 900px wide that layout is the viewport's, so here it

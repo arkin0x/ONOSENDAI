@@ -1,0 +1,806 @@
+/**
+ * paidRide.test.ts - the app asks before a step gives up a ride you paid for (store/paidRide.ts).
+ *
+ * Everything here is counted in money: a stand-in HOSAKA keeps its own books (`hosaka`), and every ride charged must end
+ * ridden, refunded, still kept for where you stand, or given up by a LEAVE pressed by the player (`lost()` is what is
+ * left over).
+ */
+
+import '../../test/steadySpawn'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    get length() { return mem.size }, key: (i: number) => [...mem.keys()][i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() },
+  }
+  // What another tab's save sounds like here (paidRide.ts listens for it).
+  const g = globalThis as unknown as { window?: unknown; addEventListener?: unknown; removeEventListener?: unknown; heard: Array<(e: { key: string | null; newValue?: string | null }) => void> }
+  g.heard = []
+  g.addEventListener = (type: string, f: (e: { key: string | null }) => void) => { if (type === 'storage') g.heard.push(f) }
+  g.removeEventListener ??= () => {}
+  g.window ??= globalThis
+})
+
+const line = vi.hoisted(() => new Map<number, string>())
+const api = vi.hoisted(() => ({
+  apiUrl: 'http://fake',
+  limits: vi.fn(), provider: vi.fn(), quote: vi.fn(), submitHop: vi.fn(), submitSidestep: vi.fn(), submitRegionKey: vi.fn(),
+  rideQuote: vi.fn(), submitRide: vi.fn(), getJob: vi.fn(), startJob: vi.fn(), claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(),
+  waitForDeposit: vi.fn(), waitForJob: vi.fn(),
+}))
+const worker = vi.hoisted(() => ({ answer: (_req: unknown): void => {} }))
+
+vi.mock('../../lib/hosaka', async (o) => ({ ...(await o() as object), createHosaka: () => api }))
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn((req: unknown) => { worker.answer(req) }), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/calibration', async (orig) => ({ ...(await orig() as object), recommendedHopHeight: () => 40 }))
+vi.mock('../../lib/relay', async (orig) => {
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...(await orig() as object), ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+vi.mock('../../lib/chains', async (o) => ({ ...(await o() as object), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
+vi.mock('../../lib/hyperspace/station', async (o) => ({ ...(await o() as object), findStation: () => ({ stop: { height: 100 }, distance: 3 }) }))
+const stop = vi.hoisted(() => (height: number) => ({ height, kind: 'port', merkleRoot: 'ab'.repeat(32), blockHash: undefined as string | undefined, coordExact: (BigInt(height) << 200n) + 1n, coordApprox: (BigInt(height) << 200n) + 1n }))
+vi.mock('../useHyperspace', async (o) => ({
+  ...(await o() as object),
+  getStopByHeight: (height: number) => ({ ...stop(height), blockHash: line.get(height) }),
+  getBlockHash: (height: number) => line.get(height) ?? null,
+  firstUnhashedHeight: () => null,
+}))
+
+import { bytesToHex, coordToXyz, hexToCoord, sha256 } from 'cyberspace-core'
+import { enterHyperspaceTemplate, type NostrEvent } from '../../lib/events'
+import { buildRideProof, computeRideLeaf, lineTerrainK, rideBlocks } from '../../lib/hyperspace/ride'
+import { clearCloudJob, loadCloudJob, saveCloudJob } from '../../lib/cloud'
+import { HosakaError, type HosakaJob } from '../../lib/hosaka'
+import { provedFor } from '../fixtures/provedHop'
+import { placeSpawn } from '../fixtures/placeSpawn'
+import { useCyberspace } from '../useCyberspace'
+import { useHyperspace } from '../useHyperspace'
+import { useWalk } from '../useWalk'
+import { LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
+import { useTutorial } from '../useTutorial'
+import { useDemo } from '../useDemo'
+import { nip19 } from 'nostr-tools'
+import { useNewcomer } from '../../newcomer/useNewcomer'
+import { customModesApply } from '../modeOrder'
+import { boardFromAnywhere, startHosakaRide, startRide, useRideRun } from '../../hud/HyperspacePanel'
+import { createElement } from 'react'
+import { mount } from '../../test/elementRoot'
+import { HyperspaceBar } from '../../hud/HyperspaceBar'
+
+// The proofs are real, and a busy machine takes its time over them.
+vi.setConfig({ testTimeout: 30_000 })
+const S = () => useCyberspace.getState()
+const COST = 6_000
+
+/** A stand-in HOSAKA with its own books: one job per ride and head (its idempotency key), charged once, as the real one. */
+interface Bought { id: string; prev: string; from: number; to: number; status: 'computing' | 'completed' | 'failed' }
+const hosaka = { jobs: new Map<string, Bought>(), charged: 0, refunded: 0 }
+const ended = new Map<string, () => void>()
+
+function proofOf(j: Bought): HosakaJob {
+  const leaves = rideBlocks(j.from, j.to).map((h) => computeRideLeaf(j.prev, h, line.get(h)!))
+  const p = buildRideProof(j.prev, leaves)
+  return { id: j.id, status: 'completed', cost_msats: COST, error: null, result: { root: p.rootHex, mp: p.mp, mn: p.mnHex, previous_event_id: j.prev, from_height: j.from, to_height: j.to, blocks: leaves.length, attempts: 1, openings_version: 2, proof_type: 'ride', compute_msats: COST } }
+}
+const jobNow = (j: Bought): HosakaJob => j.status === 'completed' ? proofOf(j)
+  : { id: j.id, status: j.status, cost_msats: COST, result: null, error: j.status === 'failed' ? 'ride_leaves timed out' : null }
+const byId = (id: string): Bought => [...hosaka.jobs.values()].find((j) => j.id === id)!
+/** HOSAKA finishes (or fails, refunding) the ride. */
+function finish(j: Bought, status: 'completed' | 'failed' = 'completed'): void {
+  j.status = status
+  if (status === 'failed') hosaka.refunded++
+  ended.get(j.id)?.()
+}
+const job = (): Bought => [...hosaka.jobs.values()].at(-1)!
+
+/** Rides on the chain that HOSAKA computed. */
+const ridden = (): number => S().events.filter((e) => e.tags.some((t) => t[0] === 'A' && t[1] === 'hyperjump')).filter((e) => [...hosaka.jobs.values()].some((j) => e.tags.some((t) => t[0] === 'e' && t[1] === j.prev && t[3] === 'previous'))).length
+/** A paid ride kept for where you stand now: RESUME would finish it. */
+const kept = (): number => { const r = loadCloudJob(S().identity.pubkey); return r?.action === 'ride' && r.prevEventId === S().prevEventId ? 1 : 0 }
+/** Rides paid for and gone with nothing said: must always be 0. */
+let left = 0
+const lost = (): number => hosaka.charged - hosaka.refunded - ridden() - kept() - left
+
+const head = (): NostrEvent => S().events.at(-1)!
+const kindOf = (e: NostrEvent): string | undefined => e.tags.find((t) => t[0] === 'A')?.[1]
+
+beforeAll(() => {
+  let n = 0
+  for (let height = 95; height <= 115; height++) {
+    for (;;) {
+      const hash = bytesToHex(sha256(new TextEncoder().encode(`fake-block-${height}-${n++}`)))
+      if (lineTerrainK(hash) <= 2) { line.set(height, hash); break }
+    }
+  }
+})
+
+const realSign = S().signEvent
+beforeEach(async () => {
+  for (const f of Object.values(api)) if (typeof f === 'function') f.mockReset()
+  hosaka.jobs.clear(); hosaka.charged = 0; hosaka.refunded = 0; left = 0
+  ended.clear()
+  api.limits.mockResolvedValue({ max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600 })
+  api.provider.mockResolvedValue({ version: 1, name: 'HOSAKA' })
+  api.submitRide.mockImplementation(async (prev: string, from: number, to: number) => {
+    const key = `${prev}:${from}:${to}`
+    let j = hosaka.jobs.get(key)
+    if (!j) { j = { id: `job-${hosaka.jobs.size + 1}-ride`, prev, from, to, status: 'computing' }; hosaka.jobs.set(key, j); hosaka.charged++ }
+    return { ...jobNow(j), result: null, poll_token: 'tok', balance_debited: true }
+  })
+  api.getJob.mockImplementation(async (id: string) => jobNow(byId(id)))
+  api.waitForJob.mockImplementation((id: string, _t: string, o?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
+    const j = byId(id)
+    const done = (): void => resolve(jobNow(j))
+    if (j.status !== 'computing') { done(); return }
+    ended.set(id, done)
+    o?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+  }))
+  worker.answer = (req) => {
+    const r = req as { id: number; mode: 'hop' | 'sidestep' }
+    queueMicrotask(() => { void S().applyProofMessage({ type: 'done', id: r.id, mode: r.mode, elapsedMs: 5, ...provedFor(req), terrainK: 3, lca: { x: 1, y: 0, z: 0 }, totalOps: 4 } as never) })
+  }
+  localStorage.clear()
+  useWalk.getState().exit()
+  useRideRun.setState({ error: null, progress: null, hosaka: false, path: null, boarding: false })
+  useCyberspace.setState({
+    events: [], transit: null, plan: null, scaleExp: 0, focus: null, spectate: null, exploreIndex: null, chainConflict: null, signEvent: realSign,
+    cloudPrefs: { mode: 'auto', autoMaxSats: 0, apiUrl: 'http://fake', profile: 'time' },
+    proof: { ...S().proof, status: 'idle', message: null },
+    cloud: { ...S().cloud, status: 'idle', job: null, invoice: null, invoiceOpen: false, message: null, rideError: null },
+  })
+  await placeSpawn()
+})
+afterEach(() => { useWalk.getState().exit(); S().cancelCloud(); S().discardCloudJob() })
+
+/** On the line at your spawn, as BOARD leaves you. */
+async function board(): Promise<void> {
+  const s = S()
+  const pk = s.identity.pubkey
+  const enter = await s.signEvent(enterHyperspaceTemplate({ createdAt: s.events[0].created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, coordHex: pk, proofHash: 'a'.repeat(64) })) as NostrEvent
+  const { x, y, z, plane } = coordToXyz(hexToCoord(pk))
+  useCyberspace.setState({ events: [...s.events, enter], prevEventId: enter.id, position: { x, y, z }, cursor: { x, y, z }, headPlane: plane, plane, transit: { stage: 'boarded', enterEventId: enter.id, enterCoordHex: pk } })
+}
+/** RIDE VIA HOSAKA to `to`, paid from the balance; resolves once HOSAKA computes it. */
+async function ride(from: number, to: number): Promise<void> {
+  useHyperspace.setState({ destination: to, tipHeight: 110 })
+  const n = api.waitForJob.mock.calls.length
+  void startHosakaRide({ fromHeight: from, toHeight: to, costMsats: COST, estSeconds: 60, estTime: '~1 min' } as never)
+  await vi.waitFor(() => expect(api.waitForJob.mock.calls.length).toBe(n + 1))
+}
+/** Standing at block 105 after a ride, a second one to 107 paid and computing: chained from a stop, no boarding. */
+async function chained(): Promise<void> {
+  await board()
+  await ride(100, 105)
+  finish(job())
+  await vi.waitFor(() => expect(kindOf(head())).toBe('hyperjump'))
+  await vi.waitFor(() => expect(S().cloud.status).toBe('idle'))
+  expect(S().transit).toBeNull()
+  await ride(105, 107)
+  expect(hosaka.charged).toBe(2)
+}
+/** One step in GO, as a key or the pad makes it. */
+async function step(): Promise<void> {
+  if (!S().walking) useWalk.getState().enter()
+  useWalk.getState().press('right')
+  useWalk.getState().settle()
+  await quiet()
+}
+/** COMMIT one cell to the side. */
+async function hop(): Promise<void> {
+  const p = S().position
+  useCyberspace.setState({ cursor: { ...p, x: p.x + 1n } })
+  void S().commit()
+  await quiet()
+}
+/** Everything asked for has run: proofs, checks, signatures. */
+const quiet = (ms = 150): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+const asking = () => usePaidRideAsk.getState().ask
+/** The question comes up; answer it, and let what follows run. Giving a paid ride up is written in the books. */
+async function answer(a: PaidRideAnswer): Promise<void> {
+  await vi.waitFor(() => expect(asking()).not.toBeNull())
+  const paid = kept()
+  asking()!.answer(a)
+  if (a === 'leave') left += paid
+  await quiet()
+}
+const landed = (n: number) => vi.waitFor(() => expect(ridden()).toBe(n))
+const moves = (): number => S().events.filter((e) => ['hop', 'sidestep'].includes(kindOf(e)!)).length
+const slowSigner = (): { yes: () => Promise<void>; no: () => void; asked: () => boolean } => {
+  let go: (() => void) | null = null
+  let stopIt: (() => void) | null = null
+  useCyberspace.setState({ signEvent: (t) => new Promise((resolve, reject) => { go = () => resolve(realSign(t)); stopIt = () => reject(new Error('user rejected')) }) })
+  return { yes: async () => { go!(); await quiet() }, no: () => stopIt!(), asked: () => go !== null }
+}
+
+/** Every way a ride already paid for stops short of landing. Each leaves it kept, for where you stand. */
+const STOPS: Record<string, () => Promise<void>> = {
+  'CANCEL while HOSAKA computes': async () => { S().cancelCloud() },
+  'the signature declined': async () => {
+    useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
+    finish(job())
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'), { timeout: 8000 })
+    useCyberspace.setState({ signEvent: realSign })
+  },
+  'CANCEL twice under a slow signer, which says yes later': async () => {
+    const signer = slowSigner()
+    finish(job())
+    await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    S().cancelCloud()
+    S().cancelCloud()
+    useCyberspace.setState({ signEvent: realSign })
+    await signer.yes()
+  },
+  'CANCEL twice under a slow signer, which says no later': async () => {
+    const signer = slowSigner()
+    finish(job())
+    await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    S().cancelCloud()
+    S().cancelCloud()
+    useCyberspace.setState({ signEvent: realSign })
+    signer.no()
+    await quiet()
+  },
+  'the app closed and opened again, not resumed': async () => {
+    S().cancelCloud()
+    useCyberspace.setState({ cloud: { ...S().cloud, job: null, message: null } })
+  },
+  'bought in another tab': async () => {
+    S().cancelCloud()
+    useCyberspace.setState({ cloud: { ...S().cloud, job: null, message: null } })
+    expect(loadCloudJob(S().identity.pubkey)).not.toBeNull()
+  },
+}
+/** Every way to sign something from where you stand. */
+const MOVES: Record<string, () => Promise<void>> = {
+  'a step in GO': step,
+  'COMMIT': hop,
+  'a portal': async () => { const p = S().position; void S().hopTo({ ...p, x: p.x + 2n }, S().plane); await quiet() },
+}
+
+describe('a paid ride is asked about before a move wastes it', () => {
+  for (const from of ['chained from a stop', 'boarded, then EXIT'] as const) {
+    for (const [how, halt] of Object.entries(STOPS)) {
+      for (const [what, move] of Object.entries(MOVES)) {
+        it(`${from}; ${how}; ${what}: asked once, nothing signed; LEAVE gives it up and the move goes on`, async () => {
+          if (from === 'chained from a stop') await chained()
+          else { await board(); await ride(100, 105) }
+          const paid = hosaka.charged
+          await halt()
+          if (from !== 'chained from a stop') S().cancelTransit()
+          expect({ kept: kept(), lost: lost() }).toEqual({ kept: 1, lost: 0 })
+          const before = S().events.length
+          await move()
+          await vi.waitFor(() => expect(asking()).not.toBeNull())
+          expect({ signed: S().events.length - before, kept: kept(), lost: lost() }).toEqual({ signed: 0, kept: 1, lost: 0 })
+          await answer('leave')
+          await vi.waitFor(() => expect(moves()).toBe(1))
+          expect({ asking: asking(), kept: kept(), lost: lost(), charged: hosaka.charged }).toEqual({ asking: null, kept: 0, lost: 0, charged: paid })
+          // Given up once: the next step from the next place asks nothing.
+          await hop()
+          await vi.waitFor(() => expect(moves()).toBe(2))
+          expect(asking()).toBeNull()
+        })
+      }
+    }
+  }
+
+  for (const [how, halt] of Object.entries(STOPS)) {
+    it(`still boarded; ${how}: no move is taken from the line, as ever, so nothing is asked and nothing lost`, async () => {
+      await board()
+      await ride(100, 105)
+      await halt()
+      const before = S().events.length
+      for (const move of Object.values(MOVES)) await move()
+      expect({ signed: S().events.length - before, asking: asking(), kept: kept(), lost: lost() }).toEqual({ signed: 0, asking: null, kept: 1, lost: 0 })
+    })
+  }
+
+  for (const [how, halt] of Object.entries(STOPS)) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      it(`chained; ${how}; ${what}; RESUME: ridden, paid once, and the move let go`, async () => {
+        await chained()
+        await halt()
+        await move()
+        await answer('resume')
+        finish(job())
+        await landed(2)
+        await quiet()
+        expect({ moves: moves(), lost: lost(), charged: hosaka.charged, asking: asking() }).toEqual({ moves: 0, lost: 0, charged: 2, asking: null })
+        expect(S().position).toEqual((({ x, y, z }) => ({ x, y, z }))(coordToXyz(stop(107).coordExact)))
+      })
+    }
+  }
+
+  it('put aside: nothing signed, nothing given up, and the next step asks again', async () => {
+    await chained()
+    S().cancelCloud()
+    for (let i = 0; i < 3; i++) {
+      await step()
+      await answer('aside')
+      expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })
+    }
+    await step()
+    await answer('leave')
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect(lost()).toBe(0)
+  })
+
+  it('several steps at once are one question, and LEAVE lets them all go', async () => {
+    await chained()
+    S().cancelCloud()
+    useWalk.getState().enter()
+    for (let i = 0; i < 4; i++) { useWalk.getState().press('right'); useWalk.getState().settle() }
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    const { id } = asking()!
+    useWalk.getState().press('up'); useWalk.getState().settle()
+    await quiet()
+    expect(asking()!.id).toBe(id)
+    const to = { ...S().cursor }
+    await answer('leave')
+    await vi.waitFor(() => expect(S().position).toEqual(to))
+    expect({ asking: asking(), lost: lost() }).toEqual({ asking: null, lost: 0 })
+  })
+
+  it('steps still owed from before the ride never go out by themselves', async () => {
+    await board()
+    await ride(100, 105)
+    finish(job())
+    await landed(1)
+    await vi.waitFor(() => expect(S().cloud.status).toBe('idle'))
+    // Walked, and left at once: the steps are owed, and the signer keeps the first waiting while the ride is bought.
+    const answerWorker = worker.answer
+    worker.answer = () => {}
+    useWalk.getState().enter()
+    useWalk.getState().press('right'); useWalk.getState().settle()
+    useWalk.getState().exit({ land: true })
+    await quiet()
+    await ride(105, 107)
+    worker.answer = answerWorker
+    S().cancelCloud()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })
+    await answer('aside')
+    await quiet(400)
+    expect({ asking: asking(), moves: moves(), kept: kept() }).toEqual({ asking: null, moves: 0, kept: 1 })
+    void S().resumeCloudJob()
+    finish(job())
+    await landed(2)
+    expect({ moves: moves(), lost: lost() }).toEqual({ moves: 0, lost: 0 })
+  })
+
+  it('BOARD and RIDE HERE ask too', async () => {
+    await chained()
+    S().cancelCloud()
+    void boardFromAnywhere()
+    await answer('aside')
+    void startRide()
+    await answer('aside')
+    expect({ head: kindOf(head()), kept: kept(), lost: lost() }).toEqual({ head: 'hyperjump', kept: 1, lost: 0 })
+    void boardFromAnywhere()
+    await answer('leave')
+    await vi.waitFor(() => expect(kindOf(head())).toBe('enter-hyperspace'))
+    expect(lost()).toBe(0)
+  })
+
+  it('a respawn asks too', async () => {
+    await chained()
+    S().cancelCloud()
+    const { genesisId } = S()
+    const refused = S().respawn().then(() => null, (e: Error) => e.message)
+    await answer('resume')
+    expect(await refused).toMatch(/paid ride/)
+    expect(S().genesisId).toBe(genesisId)
+    finish(job())
+    await landed(2)
+    expect(lost()).toBe(0)
+  })
+})
+
+describe('the question never traps anyone', () => {
+  it('HOSAKA failed the job and refunded it: no question, the step goes on', async () => {
+    await chained()
+    S().cancelCloud()
+    finish(job(), 'failed')
+    await step()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect({ asking: asking(), lost: lost(), record: loadCloudJob(S().identity.pubkey) }).toEqual({ asking: null, lost: 0, record: null })
+  })
+
+  it('HOSAKA no longer knows the job: no question', async () => {
+    await chained()
+    S().cancelCloud()
+    api.getJob.mockRejectedValue(new HosakaError(404, 'not_found', 'no such job'))
+    await step()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect(asking()).toBeNull()
+  })
+
+  it('HOSAKA does not answer, or is down: the question comes up all the same, and LEAVE works', async () => {
+    for (const how of ['silent', 'down'] as const) {
+      await chained()
+      const before = moves()
+      S().cancelCloud()
+      if (how === 'silent') api.getJob.mockReturnValue(new Promise(() => {}))
+      else api.getJob.mockRejectedValue(new HosakaError(0, 'network', 'unreachable'))
+      void step()
+      await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: LOOK_MS + 1500 })
+      await answer('leave')
+      await vi.waitFor(() => expect(moves()).toBe(before + 1))
+      expect(lost()).toBe(0)
+      if (how === 'down') break
+      // A fresh chain for the second way.
+      useWalk.getState().exit()
+      hosaka.jobs.clear(); hosaka.charged = 0; left = 0
+      useCyberspace.setState({ events: [], transit: null })
+      await placeSpawn()
+    }
+  }, 20_000)
+
+  it('HOSAKA says late that it failed: the question goes by itself and the step goes on', async () => {
+    await chained()
+    S().cancelCloud()
+    let say: (j: HosakaJob) => void = () => {}
+    api.getJob.mockReturnValue(new Promise((r) => { say = r }))
+    void step()
+    await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: LOOK_MS + 1500 })
+    job().status = 'failed'; hosaka.refunded++
+    say(jobNow(job()))
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect({ asking: asking(), lost: lost() }).toEqual({ asking: null, lost: 0 })
+  }, 10_000)
+
+  it('no paid ride, nothing asked: none at all, an unpaid invoice, one bound to a head you have left', async () => {
+    await step()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect(api.getJob).not.toHaveBeenCalled()
+    useWalk.getState().exit()
+    useCyberspace.setState({ events: [], transit: null })
+    await placeSpawn()
+    await board()
+    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
+    api.waitForDeposit.mockReturnValue(new Promise(() => {}))
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+    await vi.waitFor(() => expect(S().cloud.status).toBe('awaiting_payment'))
+    expect(paidRideHere()).toBeNull()
+    S().cancelCloud()
+    S().cancelTransit()
+    const before = moves()
+    await hop()
+    await vi.waitFor(() => expect(moves()).toBe(before + 1))
+    expect(asking()).toBeNull()
+  })
+
+  it('never in /demo', async () => {
+    await chained()
+    S().cancelCloud()
+    expect(paidRideHere()).not.toBeNull()
+    useDemo.setState({ active: true })
+    expect(paidRideHere()).toBeNull()
+    useDemo.setState({ active: false })
+    expect(paidRideHere()).not.toBeNull()
+  })
+
+  for (const [where, on, off] of [
+    ['the newcomer view', () => useNewcomer.setState({ record: { stage: 'newcomer', choice: 'newcomer', seen: [] } as never }), () => {}],
+    ['the tour, taken again', () => useTutorial.setState({ active: true }), () => useTutorial.setState({ active: false })],
+  ] as const) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      it(`in ${where}: ${what} asks the same question, and RESUME rides`, async () => {
+        await chained()
+        S().cancelCloud()
+        const was = useNewcomer.getState().record
+        on()
+        try {
+          expect(customModesApply()).toBe(false)
+          await move()
+          await vi.waitFor(() => expect(asking()).not.toBeNull())
+          expect({ moves: moves(), kept: kept(), lost: lost() }).toEqual({ moves: 0, kept: 1, lost: 0 })
+          await answer('resume')
+          finish(job())
+          await landed(2)
+          expect({ moves: moves(), lost: lost() }).toEqual({ moves: 0, lost: 0 })
+        } finally { off(); useNewcomer.setState({ record: was }) }
+      })
+    }
+  }
+
+  it('another identity signed in while it is up: it goes, and signs nothing', async () => {
+    await chained()
+    S().cancelCloud()
+    const before = S().events.length
+    void hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    const me = S().identity
+    useCyberspace.setState({ identity: { pubkey: '9'.repeat(64), npub: '' } })
+    expect(asking()).toBeNull()
+    await quiet()
+    expect(S().events).toHaveLength(before)
+    useCyberspace.setState({ identity: me })
+    expect(kept()).toBe(1)
+  })
+})
+
+describe('around it', () => {
+  it('a ride HOSAKA failed, in GO: the steps after it are signed at once', async () => {
+    await board()
+    await ride(100, 105)
+    finish(job())
+    await landed(1)
+    await vi.waitFor(() => expect(S().cloud.status).toBe('idle'))
+    useWalk.getState().enter()
+    await ride(105, 107)
+    finish(job(), 'failed')
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'), { timeout: 8000 })
+    await step()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect({ asking: asking(), lost: lost() }).toEqual({ asking: null, lost: 0 })
+  })
+
+  it('LEAVE while the signer still thinks, then it says yes: you are not moved by a ride you gave up', async () => {
+    await chained()
+    const signer = slowSigner()
+    finish(job())
+    await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    void hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    useCyberspace.setState({ signEvent: realSign })
+    await answer('leave')
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    await signer.yes()
+    expect({ ridden: ridden(), moves: moves(), lost: lost() }).toEqual({ ridden: 1, moves: 1, lost: 0 })
+  })
+
+  it('RESUME while the signer still thinks only lets the ride go on', async () => {
+    await chained()
+    const signer = slowSigner()
+    finish(job())
+    await vi.waitFor(() => expect(signer.asked()).toBe(true))
+    void hop()
+    await answer('resume')
+    await signer.yes()
+    expect({ ridden: ridden(), moves: moves(), lost: lost() }).toEqual({ ridden: 2, moves: 0, lost: 0 })
+  })
+
+  /** An order that left and is not answered: HOSAKA has charged for it, and says so only on `say`. */
+  async function orderOut(): Promise<() => void> {
+    await board()
+    let say: () => void = () => {}
+    const real = api.submitRide.getMockImplementation()!
+    api.submitRide.mockImplementationOnce(async (...a: unknown[]) => {
+      const answered = await real(...a)
+      ;(a[4] as () => void)()
+      await new Promise<void>((r) => { say = r })
+      return answered
+    })
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+    await vi.waitFor(() => expect(hosaka.charged).toBe(1))
+    await quiet(20)
+    return () => say()
+  }
+
+  it('CANCEL with the order out: the answer is waited for, and the ride kept', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    expect(kept()).toBe(0)
+    say()
+    await vi.waitFor(() => expect(kept()).toBe(1))
+    S().cancelTransit()
+    await step()
+    await answer('resume')
+    finish(job())
+    await landed(1)
+    expect({ lost: lost(), charged: hosaka.charged }).toEqual({ lost: 0, charged: 1 })
+  })
+
+  it('CANCEL with the order out, a step before the answer: asked, and LEAVE forgets the late answer', async () => {
+    const say = await orderOut()
+    S().cancelCloud()
+    S().cancelTransit()
+    void step()
+    await vi.waitFor(() => expect(asking()).not.toBeNull(), { timeout: LOOK_MS + 1500 })
+    expect(moves()).toBe(0)
+    asking()!.answer('leave')
+    left++
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    say()
+    await quiet()
+    expect({ record: loadCloudJob(S().identity.pubkey), lost: lost() }).toEqual({ record: null, lost: 0 })
+  }, 10_000)
+
+  it('CANCEL before the order left (the signer had not signed it) buys nothing and asks nothing', async () => {
+    await board()
+    api.submitRide.mockImplementationOnce((_p: string, _f: number, _t: number, signal: AbortSignal) => new Promise((_, reject) => { signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))) }))
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+    await vi.waitFor(() => expect(api.submitRide).toHaveBeenCalled())
+    S().cancelCloud()
+    S().cancelTransit()
+    await hop()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect({ asking: asking(), charged: hosaka.charged }).toEqual({ asking: null, charged: 0 })
+  })
+
+  it('an invoice that settles after another tab moved you: the job is not started, so nothing is spent on it', async () => {
+    await board()
+    api.submitRide.mockResolvedValueOnce({ id: 'job-unpaid', status: 'awaiting_payment', cost_msats: COST, poll_token: 'tok', result: null, error: null, payment_required: true, deposit: { deposit_id: 'd', invoice: 'lnbc1', amount_msats: COST, expires_at: Math.floor(Date.now() / 1000) + 3600, status: 'pending' } })
+    let settle: (d: unknown) => void = () => {}
+    api.waitForDeposit.mockReturnValue(new Promise((r) => { settle = r }))
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    void startHosakaRide({ fromHeight: 100, toHeight: 105, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+    await vi.waitFor(() => expect(S().cloud.status).toBe('awaiting_payment'))
+    const was = S().prevEventId
+    useCyberspace.setState({ prevEventId: 'ee'.repeat(32) })
+    settle({ deposit_id: 'd', status: 'settled', amount_msats: COST })
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'))
+    expect(api.startJob).not.toHaveBeenCalled()
+    expect(S().cloud.rideError).toMatch(/not started.*on your HOSAKA balance/)
+    useCyberspace.setState({ prevEventId: was })
+  })
+
+  it('the real HOSAKA client says an order left only once it is signed, as it goes', async () => {
+    const { createHosaka } = await vi.importActual<typeof import('../../lib/hosaka')>('../../lib/hosaka')
+    const log: string[] = []
+    let signed: () => void = () => {}
+    const sign = async (t: Parameters<typeof realSign>[0]): Promise<NostrEvent> => { log.push('asked'); await new Promise<void>((r) => { signed = r }); return realSign(t) as Promise<NostrEvent> }
+    const answer = { id: 'j', status: 'computing', cost_msats: COST, poll_token: 'tok', result: null, error: null }
+    const client = createHosaka({ apiUrl: 'http://127.0.0.1:9', sign, fetch: (async () => { log.push('fetch'); return new Response(JSON.stringify(answer), { status: 200 }) }) } as never)
+    const order = client.submitRide('ab'.repeat(32), 100, 105, undefined, () => log.push('sent'))
+    await vi.waitFor(() => expect(log).toEqual(['asked']))
+    signed()
+    await order
+    expect(log).toEqual(['asked', 'sent', 'fetch'])
+    // Let go while the signer thinks: HOSAKA never hears of it.
+    log.length = 0
+    const stopIt = new AbortController()
+    const dropped = client.submitRide('cd'.repeat(32), 100, 105, stopIt.signal, () => log.push('sent')).catch((e: Error) => e.name)
+    await vi.waitFor(() => expect(log).toEqual(['asked']))
+    stopIt.abort()
+    signed()
+    await dropped
+    expect(log).toEqual(['asked'])
+    // Another identity signed in meanwhile: it is never asked to sign for this order.
+    log.length = 0
+    expect(await client.submitRide('ef'.repeat(32), 100, 105, undefined, () => log.push('sent'), () => false).catch((e: { code?: string }) => e.code)).toBe('aborted')
+    expect(log).toEqual([])
+  })
+
+  /** What another tab's save sounds like here. */
+  const hear = (key: string, newValue: string | null = null): void => { for (const f of (globalThis as unknown as { heard: Array<(e: { key: string | null; newValue?: string | null }) => void> }).heard) f({ key, newValue }) }
+
+  it('given up in another tab: this one lets go of it, and asks nothing', async () => {
+    await chained()
+    S().cancelCloud()
+    clearCloudJob(S().identity.pubkey, job().id)
+    left++
+    hear('onosendai:cloudJob')
+    expect(S().cloud).toMatchObject({ status: 'idle', job: null })
+    expect({ ridden: ridden(), lost: lost() }).toEqual({ ridden: 1, lost: 0 })
+    await hop()
+    await vi.waitFor(() => expect(moves()).toBe(1))
+    expect(asking()).toBeNull()
+  })
+
+  // The question up in two tabs. `said`: what the other tab's answer leaves for this one to hear.
+  const TOLD: Record<string, () => void> = {
+    'LEAVE in the other tab': () => { clearCloudJob(S().identity.pubkey, job().id); left++; hear('onosendai:cloudJob') },
+    'LEAVE in the other tab, heard only as you answer': () => { clearCloudJob(S().identity.pubkey, job().id); left++; asking()!.answer('leave') },
+    'RESUME in the other tab': () => { hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: S().identity.pubkey, head: S().prevEventId, at: 1 })) },
+  }
+  for (const [how, told] of Object.entries(TOLD)) {
+    for (const [what, move] of Object.entries(MOVES)) {
+      for (const holds of ['holds the ride too', 'only read it from the device'] as const) {
+        it(`two tabs, ${what}, this tab ${holds}; ${how}: the question closes here and the move is never signed`, async () => {
+          await chained()
+          S().cancelCloud()
+          if (holds !== 'holds the ride too') useCyberspace.setState({ cloud: { ...S().cloud, job: null, message: null } })
+          const before = S().events.length
+          await move()
+          await vi.waitFor(() => expect(asking()).not.toBeNull())
+          told()
+          expect(asking()).toBeNull()
+          await quiet(400)
+          expect({ signed: S().events.length - before, lost: lost(), queue: useWalk.getState().queue }).toEqual({ signed: 0, lost: 0, queue: [] })
+        })
+      }
+    }
+  }
+
+  it('a hop let go in another tab is let go here too', async () => {
+    const job = { version: 1, jobId: 'hop-1', pollToken: 't', action: 'hop', pubkey: S().identity.pubkey, prevEventId: S().prevEventId, stage: 'computing' }
+    useCyberspace.setState({ cloud: { ...S().cloud, status: 'error', job: job as never } })
+    hear('onosendai:cloudJob')
+    expect(S().cloud).toMatchObject({ status: 'idle', job: null })
+  })
+
+  it('the question is about one ride: signed in as another player with a ride of their own, it closes, and both rides stay kept', async () => {
+    await chained()
+    S().cancelCloud()
+    const first = S().identity
+    const record = loadCloudJob(first.pubkey)!
+    const other = '9'.repeat(64)
+    saveCloudJob({ ...record, jobId: 'job-other', pubkey: other })
+    void hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    const stale = asking()!
+    const before = S().events.length
+    // The same chain under the other name: only whose ride it is differs.
+    useCyberspace.setState({ identity: { pubkey: other, npub: '' } })
+    expect(asking()).toBeNull()
+    stale.answer('leave')
+    await quiet()
+    expect({ first: loadCloudJob(first.pubkey)?.jobId, other: loadCloudJob(other)?.jobId, signed: S().events.length - before }).toEqual({ first: record.jobId, other: 'job-other', signed: 0 })
+    useCyberspace.setState({ identity: first })
+    clearCloudJob(other)
+  })
+
+  it('an answer about another ride, or for another player, closes nothing here', async () => {
+    await chained()
+    S().cancelCloud()
+    await hop()
+    await vi.waitFor(() => expect(asking()).not.toBeNull())
+    hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: S().identity.pubkey, head: 'ab'.repeat(32) }))
+    hear('onosendai:paidRideAnswer', JSON.stringify({ pubkey: 'cd'.repeat(32), head: S().prevEventId }))
+    hear('onosendai:paidRideAnswer', 'not json')
+    hear('onosendai:cloudJob')
+    expect(asking()).not.toBeNull()
+    await answer('leave')
+    await vi.waitFor(() => expect(moves()).toBe(1))
+  })
+
+  it('RESUME and LEAVE are told to the other tabs, the ✕ is not', async () => {
+    const set = vi.spyOn(localStorage, 'setItem')
+    const told = (): number => set.mock.calls.filter(([k]) => k === 'onosendai:paidRideAnswer').length
+    try {
+      await chained()
+      S().cancelCloud()
+      await hop()
+      await answer('aside')
+      expect(told()).toBe(0)
+      await hop()
+      await answer('leave')
+      expect(told()).toBe(1)
+      expect(localStorage.getItem('onosendai:paidRideAnswer')).toBeNull()
+    } finally { set.mockRestore() }
+  })
+
+  it('another identity signed in with the order out: the ride is kept for the one who paid', async () => {
+    const say = await orderOut()
+    const payer = S().identity
+    const paidFrom = S().prevEventId
+    await S().useNsec(nip19.nsecEncode(new Uint8Array(32).fill(7)))
+    await vi.waitFor(() => expect(S().identity.pubkey).not.toBe(payer.pubkey))
+    const now = S().identity.pubkey
+    say()
+    await vi.waitFor(() => expect(loadCloudJob(payer.pubkey)).toMatchObject({ jobId: job().id, prevEventId: paidFrom, pubkey: payer.pubkey }))
+    expect({ theirs: loadCloudJob(now), shown: S().cloud.job, asking: asking() }).toEqual({ theirs: null, shown: null, asking: null })
+  })
+
+  it('the bar: CANCEL tapped twice never leaves the line; EXIT asks again while a paid ride is kept', async () => {
+    await board()
+    await ride(100, 105)
+    const m = await mount(createElement(HyperspaceBar))
+    await m.press('CANCEL')
+    await m.press('EXIT')
+    expect({ boarded: S().transit !== null, kept: kept() }).toEqual({ boarded: true, kept: 1 })
+    expect(m.buttons('EXIT?')).toHaveLength(1)
+    await quiet(450)
+    await m.press('EXIT?')
+    expect({ boarded: S().transit !== null, kept: kept(), lost: lost() }).toEqual({ boarded: false, kept: 1, lost: 0 })
+    await m.unmount()
+  })
+
+  it('the bar: with nothing paid, EXIT is one press', async () => {
+    await board()
+    const m = await mount(createElement(HyperspaceBar))
+    await m.press('EXIT')
+    expect(S().transit).toBeNull()
+    await m.unmount()
+  })
+})

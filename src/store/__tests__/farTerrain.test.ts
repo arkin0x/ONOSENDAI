@@ -46,6 +46,7 @@ import {
   FAR_LIVE_SINCE_S, farReaderForTest, setFarSubscribeForTest, setTvTerrainDeps, farTerrainOn, farTerrainTick, startFarTerrain, startTvTerrain, stopFarTerrain,
   stopTvTerrain, tvRegionKeysHeld, tvTerrainIdle, tvTerrainReader, useTvTerrain,
 } from '../useTvTerrain'
+import { DROP_MS } from '../../lib/tv/terrainEdits'
 import { setTvOn } from '../tvOn'
 import { setBroadcastForTest } from '../../lib/tv/broadcast'
 import { useLayers } from '../useLayers'
@@ -175,6 +176,35 @@ describe('spectating someone far from you', () => {
     expect(subs).toHaveLength(1)
     stopFarTerrain()
     expect(subs[0].closed).toBe(true)
+  }, 30_000)
+
+  it('a block placed there shows, and not before it has dropped in, though the timer for that comes early', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    setTvTerrainDeps(mockDeps(events).deps)
+    let heard: (ev: NostrEvent) => void = () => {}
+    setFarSubscribeForTest((_filter, onEvent) => { heard = onEvent; return () => {} })
+    startFarTerrain()
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
+    const before = sig()
+    // Timers fall a little before their time (a wait is cut to whole milliseconds): here by far more, so every look in between sees it.
+    const real = globalThis.setTimeout
+    let due = 0
+    const early = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((f: () => void, ms = 0) => {
+      if (ms <= DROP_MS - 150 || ms > DROP_MS) return real(f, ms)
+      due = performance.now() + ms
+      return real(f, ms - 100)
+    }) as typeof setTimeout)
+    try {
+      const next = await layer(BASE, 1105, 7)
+      events.splice(0, 1, next)
+      heard(next)
+      await until(() => { tick(1106); return sig() !== before })
+      expect(due).toBeGreaterThan(0)
+      expect(performance.now()).toBeGreaterThanOrEqual(due - 1)
+    } finally { early.mockRestore() }
   }, 30_000)
 
   it('VIEW far from your field draws the same; a new chunk swaps the subscription, one at a time; no focus closes it and clears the drawing', async () => {

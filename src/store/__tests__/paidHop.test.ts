@@ -1,0 +1,167 @@
+/**
+ * paidHop.test.ts - steps still on their way from a walk wait for a hop you paid for (useWalk.ts THE DRAIN).
+ *
+ * Counted in money: a hop HOSAKA charged for ends signed, or still kept for where you stand, or discarded by you.
+ */
+
+import '../../test/steadySpawn'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+vi.hoisted(() => {
+  const mem = new Map<string, string>()
+  ;(globalThis as { localStorage?: unknown }).localStorage = {
+    get length() { return mem.size }, key: (i: number) => [...mem.keys()][i] ?? null,
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, String(v)) },
+    removeItem: (k: string) => { mem.delete(k) }, clear: () => { mem.clear() },
+  }
+})
+const api = vi.hoisted(() => ({
+  apiUrl: 'http://fake',
+  limits: vi.fn(), provider: vi.fn(), quote: vi.fn(), submitHop: vi.fn(), submitSidestep: vi.fn(), submitRegionKey: vi.fn(),
+  rideQuote: vi.fn(), submitRide: vi.fn(), getJob: vi.fn(), startJob: vi.fn(), claimDeposit: vi.fn(), balance: vi.fn(), deposit: vi.fn(),
+  waitForDeposit: vi.fn(), waitForJob: vi.fn(),
+}))
+const worker = vi.hoisted(() => ({ held: [] as unknown[], hold: true, answer: (_req: unknown): void => {} }))
+vi.mock('../../lib/hosaka', async (o) => ({ ...(await o() as object), createHosaka: () => api }))
+vi.mock('../../lib/workers', () => ({ postProof: vi.fn((req: unknown) => { if (worker.hold) worker.held.push(req); else worker.answer(req) }), cancelProof: vi.fn(), setProofHandler: vi.fn() }))
+vi.mock('../../lib/relay', async (orig) => {
+  const { offlineRelay } = await import('../../test/offlineRelay')
+  return { ...(await orig() as object), ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
+})
+vi.mock('../../lib/chains', async (o) => ({ ...(await o() as object), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
+
+import { bytesToHex, computeHopProofV2, deriveRegionKeys } from 'cyberspace-core'
+import { useCalibration } from '../../lib/calibration'
+import { loadCloudJob } from '../../lib/cloud'
+import { hopTemplate } from '../../lib/events'
+import { HosakaError } from '../../lib/hosaka'
+import type { Position } from '../../lib/space'
+import { placeSpawn } from '../fixtures/placeSpawn'
+import { provedFor } from '../fixtures/provedHop'
+import { useCyberspace } from '../useCyberspace'
+import { useWalk, walkDraining } from '../useWalk'
+
+vi.setConfig({ testTimeout: 30_000 })
+const S = () => useCyberspace.getState()
+const LIMITS = { max_hop_height: 25, max_sidestep_height: 29, hop_min_msats: 1000, deposit_min_msats: 1000, deposit_max_msats: 5e9, invoice_ttl_seconds: 3600, hop_proof_version: 2, hop_paused: false, hop_paused_reason: null }
+const realSign = S().signEvent
+const quiet = (ms = 500): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+function hopJob(from: Position, to: Position, prev: string): unknown {
+  const p = computeHopProofV2(from.x, from.y, from.z, to.x, to.y, to.z, S().plane, prev)
+  const keys = deriveRegionKeys(p.regionN)
+  return {
+    id: 'hop-1', status: 'completed', cost_msats: 1000, error: null,
+    result: { seal: p.tags.proof, mn: p.tags.mn, mp: p.tags.mp, K: p.terrainK, region_n: { public_proof: keys.lookupIdHex, secret_key: bytesToHex(keys.locationDecryptionKey) }, max_height: 13, compute_msats: 1000 },
+  }
+}
+const kept = (): number => { const r = loadCloudJob(S().identity.pubkey); return r?.action === 'hop' && r.prevEventId === S().prevEventId ? 1 : 0 }
+
+let to: Position
+let from: Position
+beforeEach(async () => {
+  for (const f of Object.values(api)) if (typeof f === 'function') f.mockReset()
+  worker.hold = true
+  worker.held.length = 0
+  worker.answer = (req) => {
+    const r = req as { id: number; mode: 'hop' | 'sidestep' }
+    queueMicrotask(() => { void S().applyProofMessage({ type: 'done', id: r.id, mode: r.mode, elapsedMs: 5, ...provedFor(req), terrainK: 3, lca: { x: 0, y: 1, z: 0 }, totalOps: 4 } as never) })
+  }
+  localStorage.clear()
+  useWalk.getState().exit()
+  useCalibration.setState({ status: 'measured', hopHeight: 12, sidestepHeight: 12 })
+  useCyberspace.setState({
+    events: [], transit: null, plan: null, scaleExp: 0, focus: null, spectate: null, exploreIndex: null, chainConflict: null, signEvent: realSign,
+    cloudPrefs: { mode: 'auto', autoMaxSats: 100, apiUrl: 'http://fake', profile: 'cost' },
+    proof: { ...S().proof, status: 'idle', message: null },
+    cloud: { ...S().cloud, limits: LIMITS as never, status: 'idle', job: null, invoice: null, invoiceOpen: false, message: null },
+  })
+  await placeSpawn()
+  // On the last cell before an h13 wall: past it this machine cannot go, and HOSAKA can.
+  const s = S()
+  from = { ...s.position, x: ((s.position.x >> 13n) << 13n) + 4095n, y: (s.position.y >> 3n) << 3n }
+  to = { ...from, x: from.x ^ (1n << 12n) }
+  const ev = await s.signEvent(hopTemplate({ createdAt: s.events.at(-1)!.created_at + 1, genesisId: s.genesisId, previousId: s.prevEventId, prevCoordHex: s.coordHex(), to: from, plane: s.headPlane, proofHash: '0'.repeat(64), mn: '0'.repeat(16), mp: '00' }))
+  useCyberspace.setState({ events: [...s.events, ev], prevEventId: ev.id, published: { ...s.published, [ev.id]: 'ok' }, position: from, cursor: { ...from }, anchor: { ...from } })
+  api.limits.mockResolvedValue(LIMITS)
+  api.balance.mockResolvedValue({ pubkey: s.identity.pubkey, balance_msats: 5000, ledger: [] })
+  api.quote.mockResolvedValue({ action: 'hop', cost_msats: 1000, within_cap: true, cap: 25, max_height: 13, per_axis_heights: { x: 13, y: 0, z: 0 }, K: 7, tier: 'trivial', est_time: 'about 30 sec', est_seconds: 30, hint: null })
+  api.submitHop.mockResolvedValue({ id: 'hop-1', status: 'computing', cost_msats: 1000, poll_token: 'tok', result: null, error: null, payment_required: false, balance_debited: true })
+})
+afterEach(() => { useWalk.getState().exit(); S().cancelCloud(); S().discardCloudJob() })
+
+/** Each leaves the hop paid and kept. */
+const STOPS: Record<string, () => Promise<void>> = {
+  'the signature declined': async () => {
+    const job = hopJob(from, to, S().prevEventId)
+    api.waitForJob.mockImplementation(async () => { useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } }); return job })
+    void S().commit()
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'), { timeout: 10_000 })
+    useCyberspace.setState({ signEvent: realSign })
+  },
+  'the connection lost': async () => {
+    api.waitForJob.mockRejectedValue(new HosakaError(0, 'network', 'unreachable'))
+    void S().commit()
+    await vi.waitFor(() => expect(S().cloud.status).toBe('error'), { timeout: 10_000 })
+  },
+  'cancelled': async () => {
+    api.waitForJob.mockImplementation((_i: string, _t: string, o?: { signal?: AbortSignal }) => new Promise((_, reject) => { o?.signal?.addEventListener('abort', () => reject(new HosakaError(0, 'aborted', 'cancelled'))) }))
+    void S().commit()
+    await vi.waitFor(() => expect(S().cloud.status).toBe('computing'), { timeout: 10_000 })
+    S().cancel()
+  },
+}
+
+describe('steps on their way wait for a hop you paid for', () => {
+  for (const [how, halt] of Object.entries(STOPS)) {
+    /** A step owed from a walk, its proof still computing, and the hop pressed before it lands. */
+    const owedAndHalted = async (): Promise<string> => {
+      useWalk.getState().enter()
+      useWalk.getState().press('up'); useWalk.getState().settle()
+      useWalk.getState().exit({ land: true })
+      await vi.waitFor(() => expect(worker.held.length).toBeGreaterThan(0))
+      expect(walkDraining()).toBe(true)
+      const head = S().prevEventId
+      useCyberspace.setState({ cursor: { ...to } })
+      await halt()
+      worker.hold = false
+      return head
+    }
+
+    it(`${how}: nothing is signed by itself, and RESUME signs the hop`, async () => {
+      const head = await owedAndHalted()
+      expect(kept()).toBe(1)
+      await quiet()
+      expect({ moved: S().prevEventId !== head, kept: kept() }).toEqual({ moved: false, kept: 1 })
+      api.waitForJob.mockResolvedValue(hopJob(from, to, head))
+      if (S().plan?.awaiting) S().resumePlan(); else await S().resumeCloudJob()
+      await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+      await quiet()
+      expect({ at: S().position, charged: api.submitHop.mock.calls.length, record: loadCloudJob(S().identity.pubkey) }).toEqual({ at: to, charged: 1, record: null })
+    })
+
+    it(`${how}: GO opened again signs nothing by itself, and RESUME signs the hop`, async () => {
+      const head = await owedAndHalted()
+      useWalk.getState().enter()
+      expect(S().walking).toBe(true)
+      await quiet()
+      expect({ moved: S().prevEventId !== head, kept: kept(), queue: useWalk.getState().queue }).toEqual({ moved: false, kept: 1, queue: [] })
+      useWalk.getState().exit({ land: true })
+      await quiet()
+      expect({ moved: S().prevEventId !== head, kept: kept() }).toEqual({ moved: false, kept: 1 })
+      api.waitForJob.mockResolvedValue(hopJob(from, to, head))
+      await S().resumeCloudJob()
+      await vi.waitFor(() => expect(S().position).toEqual(to), { timeout: 10_000 })
+      expect(api.submitHop).toHaveBeenCalledTimes(1)
+    })
+
+    it(`${how}: discarded, the steps go on`, async () => {
+      const head = await owedAndHalted()
+      await quiet()
+      expect(S().prevEventId).toBe(head)
+      S().discardCloudJob()
+      await vi.waitFor(() => expect(S().prevEventId).not.toBe(head), { timeout: 10_000 })
+      expect({ y: S().position.y, record: loadCloudJob(S().identity.pubkey) }).toEqual({ y: from.y + 1n, record: null })
+    })
+  }
+})

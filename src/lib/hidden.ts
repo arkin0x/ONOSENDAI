@@ -1479,8 +1479,8 @@ export interface Opening {
   references: number
   /** How it is read when others are read with it (lib/placeRoom.ts openInTurn). */
   turn?: Turn
-  /** What each reference asked about came to, by name: the event it opened from (its id and signature), or null; and the entries that place it (entryKey). */
-  events?: Map<string, { ref: Reference; from: string | null; keys: readonly string[] }>
+  /** What each reference asked about came to, by name: the event it opened from, or null; the entries that place it (entryKey); and whether another look asks for it again (`ask`), or a newer version is waiting for room. */
+  events?: Map<string, { ref: Reference; ev: NostrEvent | null; keys: readonly string[]; ask: boolean }>
   /** What the referenced events come to together, in characters. */
   size?: number
   /** Placements left out for want of room. */
@@ -1619,20 +1619,30 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
   const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
   // What landed for it when it was read before.
   const landed = Math.max(seen?.landed ?? 0, taken.landedBefore)
-  taken.naming(all.map((w) => w.name))
+  taken.naming(all.map((w) => w.name), (name) => placements.get(name)?.far ?? 0n)
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
-  /** What came for one of them: taken in when it fits. */
-  const take = (w: (typeof all)[number], ev: NostrEvent | null): boolean => {
-    if (!ev) { seen?.events?.set(w.name, { ref: w.ref, from: null, keys: w.keys }); return true }
-    const size = sizeOf(ev)
-    if (!taken.take(w.name, size, ev.pubkey)) { taken.leaveOut(w.name, w.n); return false }
+  /** What came for one of them: taken in when it fits. `cut`: nothing came because no more was asked for. */
+  const take = (w: (typeof all)[number], ev: NostrEvent | null, cut = false): boolean => {
+    const known = taken.known(w.name)
+    if (!ev && !(cut && known)) { seen?.events?.set(w.name, { ref: w.ref, ev: null, keys: w.keys, ask: true }); return true }
+    // Of the version that came and the one open here, the newer; and where that has no room, the one open here.
+    let use = ev && known ? newerOf(ev, known) : (ev ?? known)!
+    let ask = !!ev
+    if (!taken.take(w.name, sizeOf(use), use.pubkey)) {
+      if (!known || use === known || !taken.take(w.name, sizeOf(known), known.pubkey)) { taken.leaveOut(w.name, w.n); return false }
+      use = known
+      ask = false
+    }
+    // Asked for again once there is room (lib/placeRoom.ts wantsAgain), not at every look.
+    if (!ask) taken.leaveOut(w.name, w.n)
+    taken.opened(w.name, use)
     taken.takePlaced(w.name, w.n)
-    events.set(w.name, ev)
+    events.set(w.name, use)
     if (seen) {
-      seen.events?.set(w.name, { ref: w.ref, from: `${ev.id}:${ev.sig}`, keys: w.keys })
-      seen.size = (seen.size ?? 0) + size
-      for (const k of w.keys) seen.taken![k] = ev
+      seen.events?.set(w.name, { ref: w.ref, ev: use, keys: w.keys, ask })
+      seen.size = (seen.size ?? 0) + sizeOf(use)
+      for (const k of w.keys) seen.taken![k] = use
     }
     return true
   }
@@ -1689,9 +1699,8 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
     const some = open.slice(i, i + ASKED_AT_ONCE)
     const got = await Promise.all(some.map((w) => resolve(w.ref, again).catch(() => null)))
     for (const [k, w] of some.entries()) {
-      if (!got[k] && again.spent) { taken.leaveOut(w.name, w.n); continue }
       taken.passing(all.length)
-      take(w, got[k])
+      take(w, got[k], again.spent)
     }
   }
   taken.landed = Math.max(landed, arrivals.landed, again.landed)
@@ -1701,6 +1710,9 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
 
 /** What was `size` in all, and may have landed as `landed` with what older versions relays hold, asked for again: as much, and an edit's worth more. */
 export function likeBefore(size: number, landed = 0): number { return Math.min(2 * PLACE_CHARS, Math.max(size, landed) + EDIT_CHARS) }
+
+/** Of two versions of one object, the newer; dated alike, the one a relay keeps (NIP-01: the lower id). */
+export function newerOf(a: NostrEvent, b: NostrEvent): NostrEvent { return a.created_at !== b.created_at ? (a.created_at > b.created_at ? a : b) : a.id <= b.id ? a : b }
 
 /** Who wrote what a reference names, when it says so: an `e` reference does not. */
 function authorOf(ref: Reference): string | null { return ref[0] === 'a' ? ref[1].split(':')[1] ?? null : null }

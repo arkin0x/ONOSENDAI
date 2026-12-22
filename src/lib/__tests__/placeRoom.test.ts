@@ -12,8 +12,8 @@ import { hexToBytes } from '../events'
 import { foundRow, forgetOpened, heardDeletions, openRow, rowBytes, setFoundSink, toEvict, unbagRemembered } from '../foundCache'
 import type { FoundBag } from '../foundDb'
 import { SEALED_KIND } from '../sealed'
-import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, recount, setRoomHost, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
-import { gaveWay } from '../bagVersions'
+import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, recount, setRoomHost, sizeOf, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
+import { gaveWay, staleFinds } from '../bagVersions'
 import type { Arrivals } from '../arrivals'
 
 const me = generateSecretKey()
@@ -142,15 +142,16 @@ describe('the limit on the total', () => {
     expect(await open(await bag(near.map((o) => refTo(o)), 4, other), from, 4)).toHaveLength(10)
   }, 60_000)
 
-  it('a newer version of a bag is read in the room the one before it had, what stands nearest first', async () => {
+  it('a newer version of a bag keeps what the one before it showed, and what is new comes nearest first', async () => {
     const old = made('old', 40)
     const fresh = made('new', 40)
     const from = relay([...old, ...fresh])
     expect(await open(await bag(old.map((o) => refTo(o, 50))), from)).toHaveLength(40)
-    // The new ones stand nearer.
-    const next = names(await open(await bag([...old.map((o) => refTo(o, 50)), ...fresh.map((o) => refTo(o))], 6, stranger, 101), from))
-    expect(next.filter((n) => n.startsWith('new'))).toHaveLength(40)
-    expect(next.length).toBeLessThan(45)
+    // The new ones stand nearer, and there is not room for all of them.
+    const next = names(await open(await bag([...old.map((o) => refTo(o, 50)), ...fresh.map((o, i) => refTo(o, i % 20))], 6, stranger, 101), from))
+    expect(next.filter((n) => n.startsWith('old'))).toHaveLength(40)
+    expect(next.length).toBeLessThan(60)
+    expect(gone).toEqual([])
     // Gone from the bag, they make room.
     expect(names(await open(await bag(old.map((o) => refTo(o)), 6, stranger, 102), from))).toHaveLength(40)
   }, 60_000)
@@ -275,20 +276,40 @@ describe('what is held gives way', () => {
     expect(wantsAgain(keyAt(12).lookupId)).toBe(false)
   }, 60_000)
 
-  it('an older version of a bag whose newer one there is no room for', async () => {
+  it('but not a bag you are only just outside, nor one far off while you stand still', async () => {
+    const third = generateSecretKey()
+    const from = relay([...made('hall', 40), ...made('there', 40, third)])
+    await open(await bag(made('hall', 40).map((o) => refTo(o))), from)
+    // A step out of its cube: still in view.
+    here.position = { ...at, x: at.x - 40n }
+    const beside = await bag(made('there', 40, third).map((o) => refTo(o)), 5, third)
+    expect((await open(beside, from, 5)).length).toBeLessThan(40)
+    expect(gone).toEqual([])
+    expect(somethingLeftOut()).toBe(true)
+  }, 60_000)
+
+  it('and a newer version that does not fit leaves the older one standing, and counted', async () => {
+    const other = generateSecretKey()
+    await open(await bag(made('hall', 40).map((o) => refTo(o))), relay(made('hall', 40)))
+    const before = placeRoomStats().most.others
+    // All of it new, and none of it fits.
+    const huge = made('huge', 2, stranger, 13_000_000)
+    await expect(open(await bag(huge.map((o) => refTo(o)), 6, stranger, 101), relay(huge))).rejects.toBeInstanceOf(BagLeftOut)
+    expect(gone).toEqual([])
+    expect(placeRoomStats().most.others).toBe(before)
+    expect((await open(await bag(made('late', 40, other).map((o) => refTo(o)), 6, other), relay(made('late', 40, other)))).length).toBeLessThan(15)
+  }, 60_000)
+
+  it('but not an older version of a bag whose newer one there is no room for', async () => {
     const outer = await bag([refTo(object('chair'))])
-    const [chair] = await open(outer, relay([object('chair')]))
+    const from = relay([object('chair')])
+    const had = await open(outer, from)
     // A newer version larger than any place has room for, all of it messages.
     const long = await bag(Array.from({ length: 900 }, (_, i) => finalizeEvent(messageInnerTemplate(`${i} ${'y'.repeat(9_900)}`, at, plane, 5), stranger)), 6, stranger, 101)
-    await expect(open(long, relay([]))).rejects.toBeInstanceOf(BagLeftOut)
-    expect(gaveWay(chair, gone)).toBe(true)
-    // Unless it holds a door whose room is open.
-    forgetOpened()
-    gone.length = 0
-    doors.add(`${outer.pubkey}:${keyAt(6).lookupId}`)
-    await open(outer, relay([object('chair')]))
-    await expect(open(long, relay([]))).rejects.toBeInstanceOf(BagLeftOut)
+    await expect(open(long, from)).rejects.toBeInstanceOf(BagLeftOut)
     expect(gone).toEqual([])
+    expect(somethingLeftOut()).toBe(true)
+    expect(had).toHaveLength(1)
   }, 60_000)
 
   it('never what the relays only did not send this time', async () => {
@@ -549,6 +570,118 @@ describe('relays that hold different versions of the same objects', () => {
     expect(next.map((h) => h.inner!.id)).toEqual(fresh.map((o) => o.id))
     expect(gone).toEqual([])
   }, 60_000)
+})
+
+describe('bags read again in any order, from relays that hold different versions, in a place that is full', () => {
+  /** The same numbers for the same seed. */
+  const numbers = (seed: number) => {
+    let x = seed * 2_654_435_761 >>> 0 || 1
+    const next = (): number => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 2 ** 32 }
+    return { below: (n: number): number => Math.floor(next() * n), pick: <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)], odds: (p: number): boolean => next() < p }
+  }
+  let olderKept = 0
+  let answered = 0
+
+  it.each([1, 2, 3, 5, 6, 8])('what is drawn is the newest it was given, and nothing on screen goes (%i)', async (seed) => {
+    const { below, pick, odds } = numbers(seed)
+    const sizes = [500, 500, 1_000, 20_000, 240_000, 480_000]
+    const authors = [stranger, generateSecretKey(), generateSecretKey()]
+    let clock = 1_000
+    // Thirty objects. One relay stopped hearing of new versions, and the other has the newest.
+    const nameOf = (e: NostrEvent): string => `${e.kind}:${e.pubkey}:${e.tags[0][1]}`
+    const stopped = new Map<string, NostrEvent>()
+    const current = new Map<string, NostrEvent>()
+    for (let i = 0; i < 30; i++) {
+      const by = pick(authors)
+      const first = object(`p ${i}`, pick(sizes), by, clock++)
+      const e = odds(0.6) ? object(`p ${i}`, pick(sizes), by, clock++) : first
+      stopped.set(nameOf(e), first)
+      current.set(nameOf(e), e)
+    }
+    const all = [...current.keys()]
+    const crowd = generateSecretKey()
+    const crowded = made('crowd', 60, crowd)
+    // The newest version of each that reached the reading: either relay may answer first.
+    const given = new Map<string, NostrEvent>()
+    const resolve = (r: Reference, arrivals?: Arrivals): Promise<NostrEvent | null> =>
+      twoRelays(...(odds(0.5) ? [[...stopped.values(), ...crowded], [...current.values()]] : [[...current.values()], [...stopped.values(), ...crowded]]) as [NostrEvent[], NostrEvent[]])(r, arrivals).then((e) => {
+        if (e && (given.get(r[1])?.created_at ?? 0) < e.created_at) given.set(r[1], e)
+        return e
+      })
+    // Four bags, one in another, and what each says now.
+    const bags = await Promise.all([[6, 0], [7, 1], [5, 2], [8, 1]].map(async ([h, a]) => {
+      const has = new Map(all.filter(() => odds(0.5)).map((n) => [n, below(20)]))
+      const outer = await bag([...has].map(([n, dx]) => refTo(current.get(n)!, dx)), h, authors[a], clock++)
+      return { h, by: authors[a], has, outer }
+    }))
+    // The screen, filed as the store files it (store/useShards.ts dropStale, addDiscovered; lib/bagVersions.ts).
+    const screen = new Map<string, Hidden>()
+    const objectOf = (h: Hidden): string => h.ref![1]
+    const file = (outer: NostrEvent, items: readonly Hidden[]): void => {
+      for (const id of staleFinds(Object.fromEntries(screen), [outer], [], new Set(items.map((h) => h.eventId)))) screen.delete(id)
+      for (const h of items) { const had = screen.get(h.eventId); if (!had || h.inner!.created_at > had.inner!.created_at) screen.set(h.eventId, h) }
+    }
+    const crowdBag = await bag(crowded.map((o) => refTo(o)), 6, crowd)
+    const read = async (b: (typeof bags)[number], turn?: Turn): Promise<void> => {
+      const id = keyAt(b.h).lookupId
+      const of = (h: Hidden): boolean => h.author === b.outer.pubkey && h.lookupId === id && b.has.has(objectOf(h))
+      const before = [...screen.values()].filter(of)
+      const others = [...screen.values()].filter((h) => h.author !== b.outer.pubkey || h.lookupId !== id).map((h) => h.eventId)
+      const items = await open(b.outer, { resolve }, b.h, turn).catch((e: unknown) => { if (e instanceof BagLeftOut) return null; throw e })
+      if (items) file(b.outer, items)
+      expect(gone).toEqual([])
+      for (const other of others) expect(screen.has(other)).toBe(true)
+      const now = new Map([...screen.values()].filter(of).map((h) => [objectOf(h), h]))
+      for (const h of before) {
+        expect(now.has(objectOf(h)), `${h.shard!.name} is still there`).toBe(true)
+        expect(now.get(objectOf(h))!.inner!.created_at).toBeGreaterThanOrEqual(h.inner!.created_at)
+      }
+      const room = placeRoomStats().most.others
+      expect(room).toBeLessThanOrEqual(PLACE_CHARS + EDIT_CHARS)
+      for (const [n, h] of now) {
+        const newest = given.get(n)!
+        if (h.inner!.id === newest.id) { answered++; continue }
+        // Only a version larger than there is room for waits, and the list says so.
+        olderKept++
+        expect(sizeOf(newest) - sizeOf(h.inner!)).toBeGreaterThan(PLACE_CHARS - KEPT_BACK - room)
+        expect(somethingLeftOut()).toBe(true)
+      }
+    }
+    for (const b of bags.slice(0, 3)) await read(b)
+    file(crowdBag, await open(crowdBag, { resolve }))
+    expect(placeRoomStats().most.others).toBeGreaterThan(9_000_000)
+    for (let step = 0; step < 40; step++) {
+      const b = pick(bags)
+      if (odds(0.35)) {
+        // An object is edited: larger, smaller or alike.
+        const was = current.get(pick(all))!
+        const by = authors.find((k) => getPublicKey(k) === was.pubkey)!
+        current.set(nameOf(was), object(was.tags[0][1], pick([...sizes, 1_100_000]), by, clock++))
+      }
+      if (odds(0.25)) {
+        // The bag's author adds to it and takes from it.
+        for (const n of all) if (odds(0.15)) { if (b.has.has(n)) b.has.delete(n); else b.has.set(n, below(20)) }
+        b.outer = await bag([...b.has].map(([n, dx]) => refTo(current.get(n)!, dx)), b.h, b.by, clock++)
+      }
+      // A few steps, within the smallest cube.
+      if (odds(0.3)) here.position = { ...at, x: at.x + BigInt(below(8)) }
+      await read(b, pick([undefined, { share: 1 }, { share: 4 }, { share: 1, again: true }]))
+    }
+    // The crowd's bag is taken down: there is room, and all of it stands at its newest.
+    heardDeletions([finalizeEvent({ kind: 5, created_at: 200, tags: [['a', `33330:${crowdBag.pubkey}:${keyAt(6).lookupId}`]], content: '' }, crowd)])
+    for (const b of bags) await read(b, { share: 1, again: true })
+    // One that made room as it was read did so after those before it: the next look sees to them.
+    for (const b of bags) await read(b)
+    for (const b of bags) {
+      const now = [...screen.values()].filter((h) => h.author === b.outer.pubkey && h.lookupId === keyAt(b.h).lookupId)
+      expect(new Map(now.map((h) => [objectOf(h), h.inner!.id]))).toEqual(new Map([...b.has.keys()].map((n) => [n, current.get(n)!.id])))
+    }
+  }, 120_000)
+
+  it('and it met both a newer version that had to wait and many that had not', () => {
+    expect(olderKept).toBeGreaterThan(0)
+    expect(answered).toBeGreaterThan(1_000)
+  })
 })
 
 describe('whom you stop following', () => {

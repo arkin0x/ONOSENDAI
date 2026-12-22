@@ -17,10 +17,16 @@
  *   then the smallest cube first, each author held to a share while several
  *   have bags there, and what nobody used given back at the end. Within a
  *   bag, what stands nearest you comes first.
- * - What is held gives way (makeRoom): within a bag read again, what is now
- *   far to what is now near; and bags whose cube you have left, the farthest
- *   first, to those you are nearer. What gave way leaves the screen
- *   (RoomHost letGo) and is read again when you come back (wantsAgain).
+ * - The limit refuses what is new and never takes away what is shown: a
+ *   bag read again keeps every piece it still names, a newer version there is
+ *   no room for leaves the one before it standing, and of an object the
+ *   newest version met here is the one drawn, whichever relay answers.
+ * - Only once you have gone on by MOVED_FAR does what is held give way
+ *   (makeRoom), and only what is then that far from you: within a bag read
+ *   again, what is now far to what is now near; and bags whose cube you have
+ *   left, the farthest first, to those you are nearer. What gave way leaves
+ *   the screen (RoomHost letGo) and is read again when you come back
+ *   (wantsAgain).
  * - An object several entries or bags place counts once, for the first.
  *
  * Counted in characters as the relays send them. An object opened takes 6 to
@@ -30,8 +36,8 @@
  * pieces included. What is left out is not drawn: the list of what is here
  * says so (somethingLeftOut) and ?diag=1 how much (placeRoomStats).
  *
- * Counts and names only: nothing here holds an object. Imports no store; who
- * you are, whom you trust and where you stand come from setRoomHost.
+ * Counts, names and the events that are open here. Imports no store; who you
+ * are, whom you trust and where you stand come from setRoomHost.
  */
 
 import type { NostrEvent } from './events'
@@ -51,7 +57,7 @@ export const KEPT_BACK = 2_000_000
 export const ENTRY_CHARS = 300
 /** How far past the limit something already here may grow when its author edits it: a few of the largest events. */
 export const EDIT_CHARS = 1_000_000
-/** How far you go, in gibsons, before what a bag left out is weighed again by how near it stands. */
+/** How far you go, in gibsons, before what a bag left out is weighed again by how near it stands, and how far from you anything is that gives way. */
 export const MOVED_FAR = 256n
 /** Room that must have come free before it is worth reading again for. */
 const WORTH_CHARS = 50_000
@@ -83,7 +89,7 @@ export function setRoomHost(h: RoomHost | null): void { host = h ?? nobody }
 export function standingAt(): { position: Position; plane: number } | null { return host.at() }
 
 interface Pool { chars: number; byAuthor: Map<string, number> }
-interface Held { size: number; bags: number; author: string; pool: Pool | null; /** Read as trusted, whoever wrote it (Turn trusted). */ given: boolean }
+interface Held { size: number; bags: number; author: string; pool: Pool | null; /** Read as trusted, whoever wrote it (Turn trusted). */ given: boolean; /** The version of it that is open here. */ ev: NostrEvent | null }
 /** The cube a bag is sealed to. */
 interface Region { at: Position; height: number; plane: number }
 /** What a bag left out: how many placements, and where you stood and what more it could have taken in then. */
@@ -128,6 +134,14 @@ function outside(region: Region | null, here: { position: Position; plane: numbe
   return off(region.at.x, here.position.x) + off(region.at.y, here.position.y) + off(region.at.z, here.position.z)
 }
 
+/** Whether you have gone on by `step` since you stood at `was`. */
+function wentOn(was: Position | null, step: bigint = MOVED_FAR): boolean {
+  const here = host.at()
+  if (!here || !was) return false
+  const off = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
+  return off(here.position.x, was.x) + off(here.position.y, was.y) + off(here.position.z, was.z) >= step
+}
+
 /** How a bag is read when others are read with it (openInTurn). */
 export interface Turn {
   /** How many authors the allowance is divided between: 1 is all of it. */
@@ -150,6 +164,7 @@ export class BagRoom {
   private readonly names = new Set<string>()
   /** The names still to come, nearest first (naming), and how many of them are taken or passed. */
   private order: readonly string[] = []
+  private farOf: (name: string) => bigint = () => 0n
   private passed = 0
   private gone: GaveWay[] = []
   /** Placements left out, and the names of what they place. */
@@ -178,6 +193,9 @@ export class BagRoom {
   private get before(): BagRoom | undefined { const b = this.place.bags.get(this.address); return b === this || this.superseded ? undefined : b }
 
   get landedBefore(): number { return this.before?.landed ?? 0 }
+  /** Where you stood when it was read, or, read again since without going on, the first time. */
+  private at: Position | null = host.at()?.position ?? null
+  private get goneOn(): boolean { return wentOn(this.at) }
 
   /** How much more this bag may take in as things stand, with its share or without. */
   room(share: number = this.turn.share): number {
@@ -204,7 +222,7 @@ export class BagRoom {
     return n
   }
 
-  /** The bags that may give way to this one: of the same allowance, their cubes left behind, and farther than this one's. The farthest first. */
+  /** The bags that may give way to this one: of the same allowance, their cubes left far behind since they were read, and farther than this one's. The farthest first. */
   private farther(): BagRoom[] {
     if (this.own) return []
     const here = host.at()
@@ -214,7 +232,7 @@ export class BagRoom {
     for (const b of this.place.bags.values()) {
       if (b === this || b.address === this.address || b.stays || b.own || b.pool !== this.pool) continue
       const d = outside(b.region, here)
-      if (d !== null && d > mine) out.push({ b, d })
+      if (d !== null && d > mine && d >= MOVED_FAR && b.goneOn) out.push({ b, d })
     }
     if (out.length === 0) return []
     // One that holds a door stays while the door's room is open.
@@ -225,12 +243,12 @@ export class BagRoom {
   /** Let what is far give way until `more` fits: whether it does. */
   private makeRoom(more: number): boolean {
     if (more <= this.room()) return true
-    // What this bag had and now stands farther than all that is still to come. Only what no other bag holds frees anything.
+    // You have gone on: what this bag had and now stands farther than all that is still to come. Only what no other bag holds frees anything.
     const before = this.before
-    if (before) {
+    if (before?.goneOn) {
       for (let i = this.order.length - 1; i > this.passed; i--) {
         const name = this.order[i]
-        if (this.names.has(name) || !before.names.has(name)) continue
+        if (this.names.has(name) || !before.names.has(name) || this.farOf(name) < MOVED_FAR) continue
         before.release((n) => n === name || n === placedName(this.address, name))
         if (more <= this.room()) return true
       }
@@ -267,6 +285,10 @@ export class BagRoom {
   has(name: string): boolean { return this.place.held.has(name) }
   /** What `name` is counted at in this place, 0 when it is not open. */
   sizeHeld(name: string): number { return this.place.held.get(name)?.size ?? 0 }
+  /** The version of `name` that is open here, or null. */
+  known(name: string): NostrEvent | null { return this.place.held.get(name)?.ev ?? null }
+  /** This is the version of `name` open here from now on. */
+  opened(name: string, ev: NostrEvent): void { const h = this.place.held.get(name); if (h) h.ev = ev }
   /** Whether this reading holds `name`. */
   holds(name: string): boolean { return this.names.has(name) }
   /** Whether what it takes in counts with those you follow. */
@@ -294,7 +316,7 @@ export class BagRoom {
     const was = this.place.held.get(name)
     if (!yours && !always && size - (was?.size ?? 0) > grown) return this.take(name, size, by)
     const pool = was ? was.pool : yours ? null : this.pool
-    const h = was ?? { size: 0, bags: 0, author: this.author, pool, given: !!this.turn.trusted }
+    const h = was ?? { size: 0, bags: 0, author: this.author, pool, given: !!this.turn.trusted, ev: null }
     this.place.held.set(name, h)
     if (pool) {
       pool.chars += size - h.size
@@ -307,17 +329,47 @@ export class BagRoom {
   }
 
   /** Take in the bag itself, what stands inline in it included. */
-  takeBag(size: number): boolean { return this.take(`bag ${this.address}`, size, this.author) }
+  takeBag(size: number): boolean { this.bagSize = size; return this.take(`bag ${this.address}`, size, this.author) }
+  private bagSize = 0
 
   /** Count `n` placements of an object taken in: with it, whatever the room. */
   takePlaced(name: string, n: number): void { this.take(placedName(this.address, name), n * ENTRY_CHARS, this.author, true) }
 
   /** What the bag names now, nearest first: what only its last reading named makes room for the rest. */
-  naming(order: readonly string[]): void {
+  naming(order: readonly string[], farOf: (name: string) => bigint): void {
     this.order = order
+    this.farOf = farOf
     this.passed = 0
     const names = new Set(order)
-    this.before?.release((n) => !n.startsWith('bag ') && !names.has(n.startsWith('placed ') ? n.slice(placedName(this.address, '').length) : n))
+    const before = this.before
+    if (before) this.unnamed = { before, held: before.release((n) => !n.startsWith('bag ') && !names.has(n.startsWith('placed ') ? n.slice(placedName(this.address, '').length) : n)) }
+  }
+
+  /** What the reading before this one held and the bag names no more: counted again when this reading does not stand. */
+  private unnamed: { before: BagRoom; held: Array<[string, Held]> } | null = null
+  private restore(): void {
+    const was = this.unnamed
+    this.unnamed = null
+    if (!was || this.place.bags.get(this.address) !== was.before) return
+    for (const [name, h] of was.held) was.before.holdAgain(name, h)
+    // The bag itself counts as the older version does again.
+    const bag = this.place.held.get(`bag ${this.address}`)
+    if (!bag) return
+    const grown = was.before.bagSize - bag.size
+    bag.size += grown
+    if (!bag.pool) return
+    bag.pool.chars += grown
+    bag.pool.byAuthor.set(bag.author, (bag.pool.byAuthor.get(bag.author) ?? 0) + grown)
+  }
+  private holdAgain(name: string, was: Held): void {
+    if (this.names.has(name)) return
+    this.names.add(name)
+    const h = this.place.held.get(name)
+    if (h) { h.bags++; return }
+    this.place.held.set(name, { ...was, bags: 1 })
+    if (!was.pool) return
+    was.pool.chars += was.size
+    was.pool.byAuthor.set(was.author, (was.pool.byAuthor.get(was.author) ?? 0) + was.size)
   }
 
   /** The `n`th of what it names is weighed now: only what stands farther may give way to it. */
@@ -331,11 +383,12 @@ export class BagRoom {
     if (this.superseded) { this.release(); this.flush(); return }
     const before = this.before
     this.place.bags.set(this.address, this)
+    if (before && !before.goneOn) this.at = before.at
     if (before) {
       // The finds of a new version replace the old one's by themselves (lib/bagVersions.ts staleFinds). A reading of the
       // same one only adds: what it left out goes, and what the relays did not send this time stays, and counts.
       if (before.bag.id === this.bag.id) {
-        const names = new Set([...before.had].filter((n) => this.leftNames.has(n)))
+        const names = new Set([...before.had].filter((n) => this.leftNames.has(n) && !this.names.has(n)))
         if (names.size > 0) this.gone.push({ author: this.author, lookupId: this.lookupId, names })
         for (const n of [...before.names]) {
           if (this.names.has(n) || this.leftNames.has(n.startsWith('placed ') ? n.slice(placedName(this.address, '').length) : n)) continue
@@ -356,17 +409,17 @@ export class BagRoom {
   /** The names this reading stood with when it was kept, whatever gave way since. */
   private readonly had = new Set<string>()
 
-  /** The bag was left out whole, for want of room. What an older version of it showed is not what is there now: it goes too. */
+  /** The bag was left out whole, for want of room. An older version of it that is open stays. */
   refuse(): void {
     this.release()
-    if (this.before && this.before.bag.id !== this.bag.id && !host.openDoors?.().has(this.address)) this.before.giveWay(this.gone)
+    this.restore()
     leftOut++
     if (!this.superseded) this.leave(1, this.could())
     this.flush()
   }
 
   /** The bag did not open: what only this reading named no longer counts. What gave way to it is gone all the same. */
-  fail(): void { this.release(); this.flush() }
+  fail(): void { this.release(); this.restore(); this.flush() }
 
   private flush(): void {
     const gone = this.gone
@@ -374,17 +427,20 @@ export class BagRoom {
     if (gone.length > 0) host.letGo?.(gone)
   }
 
-  /** What only this reading named no longer counts. */
-  release(which: (name: string) => boolean = () => true): void {
+  /** What only this reading named no longer counts. What it let go of. */
+  release(which: (name: string) => boolean = () => true): Array<[string, Held]> {
+    const out: Array<[string, Held]> = []
     for (const name of [...this.names]) {
       if (!which(name)) continue
       this.names.delete(name)
       const h = this.place.held.get(name)
+      if (h) out.push([name, h])
       if (!h || --h.bags > 0) continue
       this.place.held.delete(name)
       if (!h.pool) continue
       uncount(h.pool, h)
     }
+    return out
   }
 }
 
@@ -425,14 +481,16 @@ export function stillHeld(outer: OuterBag, origin: Origin | undefined, height: n
   return place?.bags.get(addressOf(outer))?.bag.id === outer.id
 }
 
+/** The version of each object that is open now in the place this bag is counted in, by name (lib/hidden.ts refName). */
+export function openHere(outer: OuterBag, origin: Origin | undefined, height: number | undefined): (name: string) => NostrEvent | null {
+  const place = places.get(placeKey(outer, origin, height))
+  return (name) => place?.held.get(name)?.ev ?? null
+}
+
 /** Whether what these left out is worth reading for again: you have moved, or more room could be made for it. */
 function worthIt(place: Place, address: string, l: Left): boolean {
-  const here = host.at()
-  if (here && l.at) {
-    const step = l.region && 1n << BigInt(l.region.height) < MOVED_FAR ? 1n << BigInt(l.region.height) : MOVED_FAR
-    const off = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
-    if (off(here.position.x, l.at.x) + off(here.position.y, l.at.y) + off(here.position.z, l.at.z) >= step) return true
-  }
+  // In a small cube, its own side is far.
+  if (wentOn(l.at, l.region && 1n << BigInt(l.region.height) < MOVED_FAR ? 1n << BigInt(l.region.height) : MOVED_FAR)) return true
   const [author, d] = [l.author, l.lookupId]
   const probe = new BagRoom(place, address, { id: '', pubkey: author, created_at: 0, tags: [['d', d]] }, l.region, l.region?.height ?? 0, { share: 1 }, false)
   return probe.could() > l.could + WORTH_CHARS

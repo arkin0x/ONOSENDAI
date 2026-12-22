@@ -51,7 +51,7 @@ export function shipReach(id: string): number {
 }
 
 /** How much of the screen's width the ship fills from behind on a phone held upright, at rest. */
-export const SHIP_FILL_UPRIGHT = 0.55
+export const SHIP_FILL_UPRIGHT = 0.64
 /** How much farther back the camera stands on the afterburner, as a share. */
 export const SHIP_BURN_BACK = 0.16
 

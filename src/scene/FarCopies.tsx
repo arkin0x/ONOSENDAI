@@ -266,6 +266,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
   /** The held chunks whose finer copy is being made. */
   const fining = useRef(new Set<string>())
   buf.current ??= buffers(touchScreen() && !chunkMode.old ? TOUCH_ROOM : 1024, material)
+  /** The buffers the GPU was given last. */
+  const warm = useRef<Buffers | null>(null)
   const offsets = useRef(new Map<string, readonly [number, number, number] | null>())
   const pickedFor = useRef<Picked>({ field: null, ref: '', look: '', version: -1, lods: -1, full: -1, reach: -1, near: -1, max: -1, at: 0, shared: -1 })
   /** The chunk the buffers' numbers are counted from, the chunks written in them, how far they are written, and how much of that is dead. */
@@ -298,6 +300,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
     let b = buf.current!
     if (!h) return
     if (b.group.parent !== h) h.add(b.group)
+    if (warm.current !== b && !chunkMode.old) {
+      // Drawn once with nothing in them, so that all their room goes to the GPU now and never in flight.
+      warm.current = b
+      h.visible = b.solid.visible = b.depth.visible = b.fading.visible = true
+      return
+    }
     const s = terrainSession
     const cs = useCyberspace.getState()
     const zoom = drawnScale()
@@ -439,6 +447,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       let whole = !bs || Math.max(Math.abs(c[0] - bs[0]), Math.abs(c[1] - bs[1]), Math.abs(c[2] - bs[2])) > FAR_REBASE_CHUNKS
       if (whole) bs = base.current = [c[0], c[1], c[2]]
       const sg = segs.current
+      // Nothing written yet: written as all that comes is, a few at a time.
+      if (whole && !chunkMode.old && sg.size === 0 && gs.size === 0) { whole = false; rm.reset() }
       const wanted = new Map<string, Candidate>()
       for (const k of list) wanted.set(k.key, k)
       // What is written and no longer wanted as it is (gone, changed, or drawn the other way), and what is new.
@@ -458,11 +468,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         const capacity = Math.ceil((GROW_SPARE * need) / GROW_STEP) * GROW_STEP
         dropBuffers(b)
         b = buf.current = buffers(capacity, material)
+        warm.current = b
         h.add(b.group)
         placed.current.anchor = null
         whole = true
       }
-      let written = 0
+      let written = 0, more = false
       // One no longer wanted at all leaves over FAR_COME_MS, from as solid as it is.
       for (const [key, seg] of [...sg]) {
         if (wanted.has(key)) continue
@@ -495,6 +506,8 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
         for (const key of back.keys()) { clear(gs.get(key)!); gs.delete(key) }
         for (const k of list) {
           if (sg.has(k.key)) continue
+          // Of land never drawn yet, the nearest now and the rest in the next frames. What takes another's place, or a real chunk's, is never put off.
+          if (written >= WRITE_MAX && !chunkMode.old && !k.fine && !held.has(k.key) && !was.has(k.key) && !back.has(k.key)) { more = true; continue }
           const at = rm.take(countOf(k))
           const seg = segmentOf(k, at, back.get(k.key) ?? was.get(k.key) ?? sec)
           writeChunk(b, seg, bs!)
@@ -504,11 +517,12 @@ export function FarCopies({ axes }: { axes: ViewAxes }): JSX.Element {
       }
       split.current.due = true
       farStats.written = written; farStats.whole = whole ? farStats.whole + 1 : farStats.whole; farStats.picks++
-      const keys = new Set(list.map((k) => (k.fine ? otherKey(k.key) : k.key)))
+      const keys = new Set((more ? list.filter((k) => sg.has(k.key)) : list).map((k) => (k.fine ? otherKey(k.key) : k.key)))
       // Nor a box where the real blocks stand.
       for (const key of whole2) keys.add(key)
       farDrawn.keys = keys; farDrawn.version++
       p.lods = farLods.changes
+      if (more) { p.version = -1; p.at = -Infinity }
       farStats.chunks = list.length; farStats.quads = total; farStats.triangles = total * 2; farStats.missing = missing.length; farStats.kept = farLods.size
       farStats.bytes = rm.used * (4 * FLOATS * 4 + 6 * 4)
       farStats.buildMs = performance.now() - t0
@@ -691,6 +705,8 @@ function splitChunks(b: Buffers, segs: Map<string, Segment>, going: Map<string, 
   return until
 }
 
+/** About how many rectangles of land never drawn are written in a frame, 1.4 MB: a place first come to has tens of thousands. */
+const WRITE_MAX = 8192
 /** Rectangles between two stretches fewer than which are sent along: one more call costs more. */
 const SEND_TOGETHER = 256
 

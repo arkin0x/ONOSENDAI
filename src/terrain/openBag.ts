@@ -5,7 +5,7 @@
  *   picked when a tile was tapped for it). The menu closes, so the bag is what is seen, and comes back when the bag is
  *   closed by hand (`menuBack`), as the old ITEMS windows went back to it. CREATE's BUILD, the compass menu's BUILD and
  *   B (past the tour), and the teaching BUILD bar's BUILD, open it on MAKE (unified BAG plan, PR 6; decision 3, ruled
- *   A); a portal's MAKE opens it on SHARDS › MINE, for the portal back.
+ *   A); a portal's MAKE opens it on SHARDS, for the portal back.
  * - buildKey: B past the tour. Shut, it opens the bag on MAKE; open on another tab, it shows MAKE; open on MAKE, it
  *   closes it, the mouse taken back in MAIN as I closing it does. Nothing during /demo, which builds nothing.
  * - closeBagByHand: ✕, Esc, I or a tap outside. The menu comes back when the bag was opened from it.
@@ -20,19 +20,20 @@ import { useTerrain } from '../store/useTerrain'
 import { setMenuOpen, useMenuIsOpen } from '../hooks/useMenuOpen'
 import { closeAndRecapture } from '../hooks/useMouseLock'
 import { tourBuildsNothing } from '../store/tourBuilds'
-import { lendReopen, restoreView, showTab, takeMenuBack, useBagOpen, type BagTab, type BagView, type ItemsChip, type ShardsSource } from './bagOpen'
+import { lendReopen, restoreView, showTab, takeMenuBack, useBagOpen, type BagTab, type BagView, type ItemsChip } from './bagOpen'
+// SHARDS as the player left it, read before the bag first opens.
+import './shardsKept'
 
 /**
  * Open the bag on `tab` (from the menu, or anywhere not a hotbar slot): `chip` for ITEMS, `focus` a row to light and
- * pick, `source` SHARDS' MINE or FEED.
+ * pick. SHARDS opens how the player left it (terrain/shardsKept.ts).
  */
-export function openBagOn(tab: BagTab, opts: { chip?: ItemsChip; focus?: string | null; source?: ShardsSource } = {}): void {
+export function openBagOn(tab: BagTab, opts: { chip?: ItemsChip; focus?: string | null } = {}): void {
   const menu = useMenuIsOpen.getState().open
   useBagOpen.setState({
     tab, forSlot: false, pick: null, refusal: null, focus: opts.focus ?? null, menuBack: menu,
     ...(opts.chip ? { itemsChip: opts.chip } : {}),
     ...(tab === 'blueprints' ? { blueprintsList: null } : {}),
-    ...(opts.source ? { source: opts.source, folder: null } : {}),
   })
   if (menu) setMenuOpen(false)
   useTerrain.getState().setSheet(true)

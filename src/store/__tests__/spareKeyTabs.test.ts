@@ -713,6 +713,42 @@ describe('another device moved too, and the player keeps the version the relays 
   })
 })
 
+describe('another tab saved first, up to a move before one a relay has', () => {
+  it('that move stays on the chain, in the tab and at a load the relays do not answer; the unsent one after it is set aside', async () => {
+    const b = await openTab()
+    saveAnAnswer(b)
+    await b.rows.chainRowsSettled()
+    const room = noRoomForMoves()
+    goLive(b)
+    const first = await signMove(b)
+    await vi.waitFor(() => expect(b.S().published[first]).toBe('ok'))
+    // It has the first move from its record, and hears nothing of the next.
+    const c = await openTab()
+    await c.rows.chainRowsSettled()
+    const second = await signMove(b)
+    await vi.waitFor(() => expect(b.S().published[second]).toBe('ok'))
+    b.store.useCyberspace.setState({ live: false })
+    const unsent = await signMove(b)
+    room()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), first])
+    saveAnAnswer(b)
+    await b.rows.chainRowsSettled()
+    await vi.waitFor(() => expect(b.rows.takingBack(me.pk)).toBe(false))
+    await tick(100)
+    await b.rows.chainRowsSettled()
+    expect(b.S().events.map((e) => e.id)).toEqual([...base(), first, second])
+    expect(await rowIds()).toEqual([...base(), first, second])
+    expect(markedAside()).not.toContain(second)
+    relays.answer = null
+    const next = await openTab()
+    await next.rows.chainRowsSettled()
+    expect(next.S().events.map((e) => e.id)).toEqual([...base(), first, second])
+    expect(await asideIds(next)).toContain(unsent)
+  })
+})
+
 describe('a respawn the database refused', () => {
   const kept = (at: number, state: 0 | 1 | 4): NostrEvent => { const e = finalizeEvent(spawnTemplate(me.pk, at), me.sk) as NostrEvent; spareRecord(me.pk, [e], state); return e }
 

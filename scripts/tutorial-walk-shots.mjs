@@ -296,7 +296,12 @@ async function walk(name) {
       await arrive('place-blocks')
       { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
       for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
-        await faceBlock(h, i % 5)
+        // Two or more away: a block set against the one beside you would stand where you do. Walled in, mine a way out first.
+        if (!await faceBlock(h, i % 5, 1.9)) {
+          await faceBlock(h); await sleep(900)
+          if (finger) await tapAt({ x: size.viewport.width / 2, y: size.viewport.height / 2 }); else await page.keyboard.press('KeyQ')
+          await sleep(900); continue
+        }
         await sleep(900)
         if (finger) await tap('.terrain-act--place')
         else if (i % 2) await page.keyboard.press('KeyE')
@@ -409,22 +414,23 @@ async function walk(name) {
 }
 
 /** Turn to the nearest block with nothing before it (or the `nth`), as a player looks round for one: straight ahead, up or down before a slant, where a look can fall in a seam. */
-const faceBlock = ({ page }, nth = 0) => run(page, `
+const faceBlock = ({ page }, nth = 0, least = 1) => run(page, `
+  const [nth, least] = arg
   const t = await m('/src/store/useTerrain.ts'), w = await m('/src/lib/walkLook.ts'), s = t.terrainSession
   if (!s) return null
   const [x, y, z] = t.offsetOf(s, t.headNow()), found = []
   const solid = (a, b, c) => s.world.blockCs(x + a, y + b, z + c) !== 0
   for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (let c = -4; c <= 4; c++) {
     const far = Math.hypot(a, b, c)
-    if (far < 1 || far > 4.5 || !solid(a, b, c)) continue
+    if (far < least || far > 4.5 || !solid(a, b, c)) continue
     let open = true
     for (let k = 1; k < far * 4 - 2 && open; k++) { const f = k / (far * 4), p = [a, b, c].map((v) => Math.round(v * f)); if (!(p[0] === a && p[1] === b && p[2] === c) && (p[0] || p[1] || p[2]) && solid(...p)) open = false }
     if (open) found.push([far + 10 * [a, b, c].filter(Boolean).length, a, b, c])
   }
   found.sort((p, q) => p[0] - q[0])
-  const at = found[Math.min(arg, found.length - 1)]
+  const at = found[Math.min(nth, found.length - 1)]
   if (at) w.faceWalkToward({ x: at[1], y: at[2], z: at[3] })
-  return at ?? null`, nth)
+  return at ?? null`, [nth, least])
 
 /** Turn to a place of the course. */
 const faceCourse = ({ page }, which) => run(page, `

@@ -89,8 +89,6 @@ const setSpeed = async (v) => {
   await ship('holdBurn', burn); await ship('setThrottle', burn ? k.steps.length - 1 : i); await cap(v === 0 || k.steps[i] === v || (burn && k.burn === v) ? null : v)
   await run(2600)
 }
-  await ship('holdBurn', v > 22); await ship('setThrottle', v === 0 ? 0 : STEPS[v] ?? 3); await cap(v === 0 || v === 36 || STEPS[v] ? null : v)
-  await run(2600)
 /** One frame drawn of each thing by itself: the brightest in a band above the middle and one below, a line of the scan. */
 const scan = () => page.evaluate(async () => {
   const gl = window.__gl, scene = window.__scene, cam = window.__camera

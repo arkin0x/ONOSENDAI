@@ -818,14 +818,12 @@ export const HEAD_CONFIRM_MS = 2500
  * waiting on the signer is kept: dropping it threw the AUTH away and asked
  * the signer a second time, and the second try rides on the first AUTH
  * instead (verification of #236, finding 4).
- * `counted` takes only an answer that counts: never a newer move alone, from a
- * relay whose silence about other moves says nothing.
  */
 export async function confirmChainEvents(
   pubkey: string,
   knownSpawnId: string | undefined,
   have: NostrEvent[],
-  opts: { since?: number; anchorId?: string; reconnect?: boolean; maxWait?: number; counted?: boolean } = {},
+  opts: { since?: number; anchorId?: string; reconnect?: boolean; maxWait?: number } = {},
 ): Promise<NostrEvent[] | null> {
   const canonical = normalizeURL(CYBERSPACE_RELAY)
   const relays = [...new Set([canonical, ...readRelaySet().map((r) => normalizeURL(r))])]
@@ -864,7 +862,7 @@ export async function confirmChainEvents(
     if (got.some((a) => a.url !== canonical && !isReadFallbackRelay(a.url) && a.outcome === 'answered' && holdsChain(a))) return merged
     // No answer counts, but a newer move any relay sent still refuses the
     // move: handed back, the caller adopts it and the head moves.
-    return !opts.counted && extendsChain(merged, have) ? merged : null
+    return extendsChain(merged, have) ? merged : null
   }
   try {
     return await ask().catch(() => null)

@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, lineChosen, markAside, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideByChoice, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, relayHas, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
+import { askingRelays, chainHeld, chainLost, clearSentNotes, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, noteWentOut, onChainLost, onChainRefused, onChainResave, onChainStuck, onRival, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAskingRelays, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takenBackAsAside, takingBack, tookBack, tookTail, turnRowsOff, vouch, whatWentOut, winsOverRows, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -121,8 +121,8 @@ import {
   type HeldConflict,
   type SelfCheck,
 } from '../lib/chainHold'
-import { asideOf, asideWaiting } from '../lib/spareKey'
-import { chooseLine, type LineChoice, type MoveState } from '../lib/spareLines'
+import { asideOf, asideWaiting, noLongerAside, setAsideInSpare } from '../lib/spareKey'
+import { chooseLine, type LineChoice } from '../lib/spareLines'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
 import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
 import {
@@ -4034,10 +4034,11 @@ function oneLine(pubkey: string, events: NostrEvent[]): boolean {
  * What goes on of `chain` and the moves the spare key kept beside it: all of it when it reads as one line. When it does
  * not, two tabs moved from one place, and lib/spareLines.ts says which goes on. With no chain, from the newest spawn kept.
  *
- * A respawn the database refused ends the chain in the rows, as the newest spawn does for every reader (§8.7.3): once a
- * relay has it, and otherwise unless that chain has moved on since, which another tab did not knowing of it.
+ * A respawn the database refused ends the chain in the rows, as the newest spawn does for every reader (§8.7.3): once it
+ * was handed to a relay, and otherwise unless that chain has moved on since, which another tab did not knowing of it.
  */
-function lineOf(pubkey: string, chain: NostrEvent[], tail: NostrEvent[], state: (id: string) => MoveState = whatWentOut(pubkey)): LineChoice {
+function lineOf(pubkey: string, chain: NostrEvent[], tail: NostrEvent[]): LineChoice {
+  const state = whatWentOut(pubkey)
   const whole = chain.concat(tail)
   if (!whole.some((e) => state(e.id) === 'aside') && oneLine(pubkey, whole)) return { kind: 'line', events: whole, aside: [] }
   let spawn = newestSpawn(tail, pubkey)
@@ -4045,9 +4046,8 @@ function lineOf(pubkey: string, chain: NostrEvent[], tail: NostrEvent[], state: 
     const genesis = spawn.id
     const known = tail.filter((e) => e.id === genesis || actionLink(e)?.genesisId === genesis).map((e) => state(e.id))
     if (newestSpawn([chain[0], spawn], pubkey) !== spawn || state(genesis) === 'aside') spawn = null
-    else if (!known.includes('confirmed') && chain[chain.length - 1].created_at > spawn.created_at) {
-      const at = spawn.created_at
-      if (known.includes('unknown') || known.includes('handed')) return { kind: 'ask', shared: chain.filter((e) => e.created_at <= at), moves: tail.filter((e) => state(e.id) === 'unknown' || state(e.id) === 'handed') }
+    else if (!known.includes('sent') && chain[chain.length - 1].created_at > spawn.created_at) {
+      if (known.includes('unknown')) return { kind: 'ask', shared: chain, ids: tail.map((e) => e.id).filter((id) => state(id) === 'unknown') }
       spawn = null
     }
   }
@@ -4266,21 +4266,12 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, in
   const known = new Set(kept.map((e) => e.id))
   // What was set aside since is out of it already.
   const here = inHand.filter((e) => !held.has(e.id) && !known.has(e.id))
+  // Of a move of this tab that has no record, this tab knows whether it went out.
   if (here.length > 0) flushMarksUnsaved(pubkey)
   const status = useCyberspace.getState().published
-  const mine = new Set(here.map((e) => e.id))
+  noteWentOut(pubkey, here.map((e) => e.id), (id) => status[id] === 'ok')
   const tail = kept.concat(here)
   clearSentNotes(pubkey)
-  const noted = whatWentOut(pubkey)
-  // Of a move of this tab that has no record, this tab knows more: it has its OK, or signed it and never sent it.
-  const state = (id: string): MoveState => {
-    const s = noted(id)
-    if (!mine.has(id) || s === 'confirmed') return s
-    return status[id] === 'ok' ? 'confirmed' : s === 'unknown' && signedOnThisPage(id) ? 'unsent' : s
-  }
-  // What a relay is known to have though the rows do not say so yet (their save was refused).
-  const inRowsAcked = new Set(read.published)
-  read = { ...read, published: read.published.concat(read.events.filter((e) => !inRowsAcked.has(e.id) && state(e.id) === 'confirmed').map((e) => e.id)) }
   // Set aside before, and the database could not take them then: said already.
   const waiting = asideWaiting(pubkey)
   if (waiting.length > 0) void setAsideRows(pubkey, { events: waiting, published: [], stats: {}, held: false, savedAt: Date.now() })
@@ -4292,24 +4283,22 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, in
     endTakeBack(pubkey, read)
     return false
   }
-  const choice = lineOf(pubkey, read.events, tail, state)
+  const choice = lineOf(pubkey, read.events, tail)
   if (choice.kind === 'ask') {
     // The rows as they are, and nothing signed, sent or set aside until the relays have answered.
     takeStoredChain(pubkey, read, blindSince)
     endTakeBack(pubkey, read)
-    void askWhichWentOut(pubkey, choice.shared, choice.moves, 0)
+    void askWhichWentOut(pubkey, choice.shared, choice.ids, 0)
     return false
   }
-  lineChosen()
-  const confirmed = tail.filter((e) => state(e.id) === 'confirmed').map((e) => e.id)
-  const merged: ChainRead = { ...read, events: choice.events, published: read.published.concat(confirmed) }
+  const merged: ChainRead = { ...read, events: choice.events }
   const goesOn = chainFrom(pubkey, merged, true) !== null
   const aside = goesOn ? choice.aside : tail
   if (aside.length > 0) {
     // What the rows hold of it is set aside before they are written over.
-    markAside(pubkey, aside.filter((e) => state(e.id) !== 'confirmed'), true)
+    setAsideInSpare(pubkey, aside)
     // They leave the spare key as they land there (setAsideRows), not before: a full disk may refuse this too.
-    void setAsideRows(pubkey, { events: aside, published: aside.filter((e) => state(e.id) === 'confirmed').map((e) => e.id), stats: {}, held: false, savedAt: Date.now() }, true)
+    void setAsideRows(pubkey, { events: aside, published: [], stats: {}, held: false, savedAt: Date.now() })
   }
   if (!goesOn || (choice.kind === 'line' && choice.events.length === read.events.length && choice.events.every((e) => held.has(e.id)))) {
     take(read)
@@ -4323,9 +4312,9 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null, in
   tookTail(pubkey)
   const goes = new Set(choice.events.map((e) => e.id))
   if (choice.kind === 'fork') {
-    // A relay has both sides, so this is a fork, and it is shown as one the relays bring is (adoptChain): both kept, the
+    // Both sides went out, so this is a fork, and it is shown as one the relays bring is (adoptChain): both kept, the
     // chain dead where it forked, and no move until a respawn. Nothing of it is sent again (lib/publisher.ts).
-    console.warn('[chain] the relays have two moves from the same place: the chain has forked')
+    console.warn('[chain] two tabs sent moves from the same place: the chain has forked')
     putLineInHand(pubkey, merged)
   } else if (read.events.every((e) => goes.has(e.id))) take(merged)
   else putLineInHand(pubkey, merged)
@@ -4351,28 +4340,27 @@ function putLineInHand(pubkey: string, chain: ChainRead): void {
 const askTicket = new Map<string, number>()
 
 /**
- * Two lines from the end of `shared`, and nothing on this device says whether a relay has `moves` (handed over with no
- * OK, a build that did not note it, or rows no relay's OK reached): the relays are asked for the moves after `shared`, as before any move
+ * Two tabs' lines from the end of `shared`, and nothing on this device says whether `ids` went out (a build that did
+ * not note it, or rows no relay's OK reached): the relays are asked for the moves after `shared`, as before any move
  * (lib/chains.ts confirmChainEvents says what counts as an answer). No answer decides nothing: asked again until one
  * does, with nothing signed or sent meanwhile.
  */
-async function askWhichWentOut(pubkey: string, shared: NostrEvent[], moves: NostrEvent[], attempt: number, ticket = (askTicket.get(pubkey) ?? 0) + 1): Promise<void> {
+async function askWhichWentOut(pubkey: string, shared: NostrEvent[], ids: string[], attempt: number, ticket = (askTicket.get(pubkey) ?? 0) + 1): Promise<void> {
   askTicket.set(pubkey, ticket)
   setAskingRelays(pubkey, true)
   if (attempt === 0) {
-    console.warn(`[chain] two tabs moved from the same place, and this device cannot tell whether ${moves.length} of the moves went out: the relays are asked, and nothing is signed or sent until they answer`)
+    console.warn(`[chain] two tabs moved from the same place, and this device cannot tell whether ${ids.length} of the moves went out: the relays are asked, and nothing is signed or sent until they answer`)
     useToast.getState().show({ label: 'CHAIN HELD', meta: ASKING_RELAYS_MESSAGE, mark: 'block', sticky: true })
   }
   const current = (): boolean => askTicket.get(pubkey) === ticket && useCyberspace.getState().identity.pubkey === pubkey
-  const again = (): void => { setTimeout(() => { if (current()) void askWhichWentOut(pubkey, shared, moves, attempt + 1, ticket) }, Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS)) }
+  const again = (): void => { setTimeout(() => { if (current()) void askWhichWentOut(pubkey, shared, ids, attempt + 1, ticket) }, Math.min(TAKE_BACK_RETRY_MS * 2 ** attempt, TAKE_BACK_MAX_MS)) }
   const s = useCyberspace.getState()
   const anchor = newestEventOnRelays(shared, s.published)
-  // Counted: that a move is missing from an answer says something only when the relay that answered has this chain.
-  const got = await confirmChainEvents(pubkey, shared[0]?.id, shared, { since: anchor?.created_at, anchorId: anchor?.id, reconnect: attempt > 0, counted: true }).catch(() => null)
+  const got = await confirmChainEvents(pubkey, shared[0]?.id, shared, { since: anchor?.created_at, anchorId: anchor?.id, reconnect: attempt > 0 }).catch(() => null)
   if (!current()) return
   if (got === null) { again(); return }
   const held = new Set(got.map((e) => e.id))
-  noteWentOut(pubkey, moves, (id) => held.has(id))
+  noteWentOut(pubkey, ids, (id) => held.has(id))
   const read = await readRows(pubkey)
   if (!current()) return
   if (read === null || read === 'unreadable' || read === 'timeout') { again(); return }
@@ -4499,7 +4487,7 @@ function takeParted(pubkey: string, kept: StoredChain, fromDb: LoadedChain, have
   if (rowsWanted() && inRows(pubkey)) {
     // Though they are in the rows: no tab sends them.
     const out = new Set(kept.published)
-    markAside(pubkey, kept.events.filter((e) => !have.has(e.id) && !out.has(e.id)))
+    setAsideInSpare(pubkey, kept.events.filter((e) => !have.has(e.id) && !out.has(e.id)))
     void setAsideRows(pubkey, { events: kept.events, published: kept.published, stats: kept.stats, held: kept.held, savedAt: kept.savedAt ?? 0 })
   } else setAsideStoredChain(pubkey, kept)
   console.warn('[chain] IndexedDB answered late with a branch that parted ways with unpublished moves made meanwhile; the chain in hand stays, and that branch is kept aside in IndexedDB')
@@ -8150,10 +8138,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       forkNotice: null,
       spentMsats: loadSpent(d.genesisId),
     })
-    if (rowsWanted() && inRows(get().identity.pubkey)) {
-      const goes = new Set(d.events.map((e) => e.id))
-      setAsideByChoice(get().identity.pubkey, local.filter((e) => !goes.has(e.id)), d.events)
-    }
     saveChain(d.events, d.published, d.chain, false)
   },
 
@@ -8193,10 +8177,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
       chainConflict: null,
       forkNotice: null,
     })
-    if (rowsWanted() && inRows(get().identity.pubkey)) {
-      const goes = new Set(next.map((e) => e.id))
-      setAsideByChoice(get().identity.pubkey, events.filter((e) => !goes.has(e.id) && published[e.id] !== 'ok'), next.filter((e) => okIds.has(e.id)))
-    }
     saveChain(d.events, d.published, d.chain, false)
   },
 
@@ -8685,8 +8665,6 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     // them, so the chain they are saved into is not checked again when it is
     // read back this session.
     for (const e of mine) if ((e as unknown as VerifiedEvent)[verifiedSymbol] === true) verifiedSigs.add(`${e.id}:${e.sig}`)
-    // A relay has them, whatever comes of them below: none is set aside from here on. Not what storage held (takeInStored).
-    if (!foldingStored.has(me)) relayHas(me, mine)
     // The load is still reading the rest of the saved chain from IndexedDB:
     // compared now, the relays' copy of actions this device signed and saved
     // would be counted as another device's (hydrateChain).
@@ -8797,6 +8775,8 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     const head = order[order.length - 1]
     if (!forked && head.id === cur.prevEventId && order.length === cur.events.length) return
     const byId = new Map(merged.map((e) => [e.id, e]))
+    // Part of the chain after all, by the relays' word: such a move is not aside any more (lib/spareKey.ts).
+    if (!forked && !foldingStored.has(me)) noLongerAside(me, mine.filter((e) => !seen.has(e.id)))
     const chainEvents = forked ? merged : order.map((a) => byId.get(a.id)).filter((e): e is NostrEvent => !!e)
     // The chain just built is the one these events build (builtAlready): the
     // walk from the one spawn over exactly the events it visited, all of this

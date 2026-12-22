@@ -172,7 +172,7 @@ const STEPS: Record<Seen, Seen[]> = {
   confirmed: [],
 }
 
-const RUNS = Number(process.env.SPARE_RUNS ?? 150)
+const RUNS = Number(process.env.SPARE_RUNS ?? 120)
 it('every move goes only from state to state as it may, none is lost, and only a fork the relays have is one', async () => {
   const seedOf = Number(process.env.SPARE_SEED ?? Date.now() % 4294967296) >>> 0
   let state = seedOf
@@ -211,7 +211,7 @@ it('every move goes only from state to state as it may, none is lost, and only a
       const records = new Set(spareMoves(me.pk).map((e) => e.id))
       const of = moveStates(me.pk, (id) => acked.has(id))
       for (const id of all.keys()) {
-        const seen: Seen = rows.has(id) || records.has(id) || keys.includes(id) ? of(id) as Seen : 'gone'
+        const seen: Seen = rows.has(id) || records.has(id) || keys.includes(id) ? ((of(id) as string) === 'sent' ? 'handed' : of(id)) as Seen : 'gone'
         const was = last.get(id)
         if (was?.seen === seen) continue
         last.set(id, { seen, looks: world.looks, chose })

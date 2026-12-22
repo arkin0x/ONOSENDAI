@@ -3282,6 +3282,17 @@ const foldingStored = new Set<string>()
 export const OTHER_TAB_FIRST_MESSAGE = 'Another tab of yours moved first. This move was not sent. Re-aim from where you are now.'
 
 /**
+ * A relay brought another tab's move before the store had said that it goes on, and the player was asked to choose. With
+ * that tab's moves in hand there is nothing left to choose, unless the relays have others too (lib/branchConflict.ts).
+ */
+function endChoice(): void {
+  const { chainConflict: asked, events, published } = useCyberspace.getState()
+  if (asked?.kind !== 'branch' || findDivergence(events, published, asked.relayEvents)) return
+  useCyberspace.setState({ chainConflict: null })
+  useCyberspace.getState().adoptChain(asked.relayEvents)
+}
+
+/**
  * The rows and the chain in hand disagree, and the rows are the order things
  * committed in: another tab won. The rows go in hand. What this tab holds
  * beyond them that a relay already has is folded back in as from the relays.
@@ -3304,7 +3315,9 @@ function reconcileWithRows(pubkey: string, read: ChainRead): { taken: boolean; m
   const have = new Set(s.events.map((e) => e.id))
   if (unsent.length > 0) void setAsideRows(pubkey, { events: s.events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: { ...s.chain }, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0 })
   putInHand(pubkey, fromDb, have)
+  for (const e of fromDb.events) if (!have.has(e.id) && useCyberspace.getState().published[e.id] !== 'ok') otherTabUnsent.add(e.id)
   chainAt.delete(pubkey)
+  endChoice()
   // A lost action is never folded back, whatever it is marked: the relays bring it if they have it.
   foldNow(ours.filter((e) => s.published[e.id] === 'ok' && !chainLost(pubkey, e.id)))
   if (endTakeBack(pubkey, read, mayBeOut)) return { taken: true, message: CHAIN_HELD_MESSAGE }

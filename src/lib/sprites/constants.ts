@@ -4,9 +4,17 @@
  * The domain strings end in _DRAFT until the DECK is ratified (DECK-0008 §9):
  * ratifying gives them _V1 names and new vectors, and every sprite moves.
  * After ratification, any change to a value here is a new revision of the
- * DECK with new domain strings (§2, §13.8), never an edit. ODDS_SHIFT came
- * while the DECK was still a draft, so the domains stayed: it only lowers
- * the threshold, and every sprite it keeps keeps its id and its path.
+ * DECK with new domain strings (§2, §13.8), never an edit.
+ *
+ * TWO POPULATIONS (rulings 14 to 16, arkinox 2026-12-21: "id rather see more
+ * that are traveling around a chunk and between chunks and long distances, not
+ * essentially stationary ones"). RESIDENTS are classes 3 and 4 only: the same
+ * dice and movement as the first draft's, fewer of them, so those that are left
+ * keep their ids and their paths and their two domains stay. TRAVELLERS are
+ * classes 10 to 15, equal in number, each riding one of 48 shared currents:
+ * dice, ids and domains of their own. Nobody is class 5 to 9.
+ *
+ * CLASS_MIN and CLASS_MAX are the RESIDENTS' classes, not every sprite's.
  */
 
 const enc = new TextEncoder()
@@ -16,9 +24,22 @@ export const RESIDENT_DOMAIN = enc.encode('CYBERSPACE_SPRITE_RESIDENT_DRAFT')
 /** Hash domain of a block's vector (§5.3). */
 export const STEP_DOMAIN = enc.encode('CYBERSPACE_SPRITE_STEP_DRAFT')
 
-/** The ladder: class 3 (one cube of 8) to class 15 (1,024 chunks) (§3.1). */
+/** Hash domain of a home cell's roll and genome, for one current (§3.8). */
+export const TRAVELLER_DOMAIN = enc.encode('CYBERSPACE_SPRITE_TRAVELLER_DRAFT')
+/** Hash domain of a current's season, and of a block's vector for it (§5.7). */
+export const CURRENT_DOMAIN = enc.encode('CYBERSPACE_SPRITE_CURRENT_DRAFT')
+
+/** The residents' classes: 3 (one cube of 8) and 4 (two) (§3.1). */
 export const CLASS_MIN = 3
-export const CLASS_MAX = 15
+export const CLASS_MAX = 4
+/** The travellers' classes: 10 (a range of 32 chunks) to 15 (1,024) (§3.1). */
+export const T_CLASS_MIN = 10
+export const T_CLASS_MAX = 15
+/** Currents per class (§3.8): 48 in all. */
+export const LANES = 8
+export const CURRENTS = (T_CLASS_MAX - T_CLASS_MIN + 1) * LANES
+/** The height of a traveller's home cell: 128 gibsons, 4 chunks, on a side (§3.8). */
+export const HOME_BITS = 7
 /** Sprite units per gibson: 2^FRAC (§5.1). */
 export const FRAC = 16
 /** Blocks per lap of the home path: one difficulty period (§5.2). */
@@ -27,14 +48,26 @@ export const SEASON = 2016
 export const CANDIDATES = 3
 /** How far sprite time runs behind the wall clock, seconds (§5.4, arkinox 2026-12-16). */
 export const LAG = 21600
+/** Medians past averaged by the travellers' steady clock (§5.8). */
+export const BEAT = 13
 /**
  * How far the base odds sit below 2^-n: a region of height n holds a resident
- * with odds 2^-(n + ODDS_SHIFT) on ordinary ground, about one sprite per 7.5
- * chunks (§3.3; ruling 13, arkinox 2026-12-19: "then they feel more special").
+ * with odds 2^-(n + ODDS_SHIFT) on ordinary ground, about one per 15,400
+ * chunks (§3.3; ruling 15: "plus a few small ones that stay in one place").
  */
-export const ODDS_SHIFT = 6
-/** Odds multiplier by habitat hardness 0 to 8 (§3.4). */
-export const HABITAT: readonly number[] = [1, 1, 1, 1, 1, 2, 2, 4, 4]
+export const ODDS_SHIFT = 17
+/** Residents: odds multiplier by habitat hardness 0 to 8 (§3.4). Most of them are in nebulas. */
+export const HABITAT: readonly number[] = [1, 1, 1, 1, 1, 32, 32, 256, 256]
+/**
+ * How rare travellers are: a home cell holds one of a given current with odds
+ * 2^-T_ODDS_SHIFT on ordinary ground, one per 5,461 chunks (§3.8; ruling 16,
+ * "now and then"). One more is half as many. The one dial of rarity.
+ */
+export const T_ODDS_SHIFT = 12
+/** Travellers: odds multiplier by hardness at home (§3.8). */
+export const T_HABITAT: readonly number[] = [1, 1, 1, 1, 1, 2, 2, 4, 4]
+/** How far off a traveller is within sight, on every axis, gibsons (§8.1). */
+export const T_SIGHT = 192
 /** Number of lights by the top three bits of genome byte 4 (§3.5). */
 export const LIGHTS: readonly number[] = [1, 1, 2, 3, 5, 8, 13, 21]
 

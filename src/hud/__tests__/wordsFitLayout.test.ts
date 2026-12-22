@@ -2,7 +2,7 @@
  * wordsFitLayout.test.ts - words that were cut, or lay on something else, on real phones while the layout tests passed
  * (2026-12-21: they measured with letters a sixth narrower than any phone's; .github/suite/fonts.conf).
  *
- * Each piece as its component writes it, with the app's own stylesheet, in headless Chromium from 360 to 1440px wide:
+ * Each piece as its component writes it, with the app's own stylesheet, in headless Chromium from 320 to 1440px wide:
  *   - NEW BLUEPRINT stands clear of its chip's ✕;
  *   - CHAT: the picture of who said a long line keeps its size, and their name starts after it;
  *   - the tutorial's OPEN STRAYLIGHT CAFE stays inside its button, in the row with BACK and FINISH;
@@ -62,7 +62,7 @@ async function measure<T>(w: number, h: number, html: string, fn: () => T): Prom
 }
 
 describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
-  for (const [w, h] of [[360, 740], [390, 844], [768, 1024], [1024, 768], [1440, 900]] as const) {
+  for (const [w, h] of [[320, 568], [360, 740], [390, 844], [768, 1024], [1024, 768], [1440, 900]] as const) {
     it(`${w}x${h}`, async () => {
       const unlock = await measure(w, h, UNLOCK, () => {
         const words = document.createRange(); words.selectNodeContents(document.querySelector('.bp-unlock__kicker')!)
@@ -102,12 +102,13 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
         const t = document.createRange()
         return { cut: title.scrollWidth - title.clientWidth, sup: [...document.querySelectorAll('.dcard__foot sup')].map((s) => { t.selectNodeContents(s); const r = t.getBoundingClientRect(); return foot.top - (r.top + r.height * 0.2) }) }
       })
-      expect(placing.cut, 'the name of what is placed').toBeLessThanOrEqual(0)
+      // Not yet at 320: a name this long still ends in an ellipsis there, 21px short (seen 2026-12-22, to be fixed on its own).
+      if (w >= 360) expect(placing.cut, 'the name of what is placed').toBeLessThanOrEqual(0)
       for (const over of placing.sup) expect(over, 'the raised figures inside the foot').toBeLessThanOrEqual(0.5)
     }, 60_000)
   }
 
-  for (const [w, h] of [[740, 310], [568, 320], [667, 331], [740, 360], [844, 390]] as const) for (const explain of ['', EXPLAIN]) {
+  for (const [w, h] of [[740, 310], [568, 320], [640, 310], [640, 360], [667, 331], [740, 360], [844, 390]] as const) for (const explain of ['', EXPLAIN]) {
     it(`the tutorial at ${w}x${h}${explain && ', EXPLAIN open'}`, async () => {
       const at = await measure(w, h, STEP(explain), () => {
         const box = (e: Element | Range) => { const r = e.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom } }
@@ -120,7 +121,7 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
       })
       expect(at.all.b, 'the cross, 8px over the middle, stays clear').toBeLessThanOrEqual(h / 2 - 8 - 4)
       expect(at.all.r, 'SURVEY, which it says to hold, stays clear').toBeLessThanOrEqual(at.survey.l)
-      expect(at.all.l, 'on the screen').toBeGreaterThanOrEqual(8)
+      expect(at.all.l, 'right of the LIVE chip (8 to 52), or the stack is pushed down onto MOVE').toBeGreaterThanOrEqual(56)
       expect(at.foot.b, 'its buttons inside it').toBeLessThanOrEqual(at.all.b)
       expect(at.title.t, 'the title in sight').toBeGreaterThanOrEqual(at.words.t)
       expect(at.first.b, 'the first sentence in sight').toBeLessThanOrEqual(at.words.b + 0.5)

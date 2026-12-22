@@ -7,17 +7,18 @@ import { spriteOfId } from '../../lib/sprites/id'
 import { MtpBook, positionAt } from '../../lib/sprites/motion'
 import { viewBoxes, viewWidth } from '../../lib/sprites/near'
 import { newMark, pathNow, trailOf, type PathNow, type Trail } from '../../lib/sprites/watch'
-import { hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
+import { hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import type { SpriteTrail } from '../../store/spriteWatch'
 import { RANGE_FADE_FROM, rangeFade } from '../sprites/spriteField'
-import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_LUMA, headUploads, trailFade, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
+import { MAX_TRAILS, TRAIL_LIGHT, TRAIL_LUMA, headUploads, inkTrail, trailFade, TRAIL_STEPS, curvePoint, headAt, spriteDrawnIn, trailColour, trailInView, trailLight, trailsFor, writeTrails, writeHead } from '../SpriteTrails'
 
 const CLOCK = 970600
 const T0 = V.sprites[0].positions[0].t_ms as number
 const HOUR = 3_600_000
 const LAG_MS = 21_600_000
 const ctx = () => ({ clock: CLOCK, time, hash, mtp: new MtpBook(time) })
-const sprite = (i: number) => spriteOfId(V.sprites[i].id)!
+/** 0 to 3 residents (3, 3, 4, 4), 4 on travellers (10 to 15). */
+const sprite = (i: number) => spriteOfId(MOVERS[i].id)!
 
 function trailFor(i: number, later: number): SpriteTrail {
   const s = sprite(i)
@@ -28,23 +29,23 @@ function trailFor(i: number, later: number): SpriteTrail {
 }
 
 describe('which watched sprites a view draws trails of', () => {
-  const s = sprite(2) // class 5
-  const mid = { x: s.bx + 16n, y: s.by + 16n, z: s.bz + 16n }
+  const s = sprite(2) // class 4
+  const mid = { x: s.bx + 8n, y: s.by + 8n, z: s.bz + 8n }
 
   it('one whose home meets the view, in its plane, at a zoom that draws its class', () => {
     expect(trailInView(s, { at: mid, plane: s.plane, width: viewWidth(0) })).toBe(true)
     expect(trailInView(s, { at: mid, plane: s.plane === 0 ? 1 : 0, width: viewWidth(0) })).toBe(false)
-    // Zoom 2^3: 19 cells of 8 are 152 gibsons, more than four times its 32.
+    // Zoom 2^3: 19 cells of 8 are 152 gibsons, more than four times its 16.
     expect(trailInView(s, { at: mid, plane: s.plane, width: viewWidth(3) })).toBe(false)
     // Half the view's width away from its home's edge, and a gibson past that.
     const r = BigInt(Math.ceil(viewWidth(0) / 2))
     expect(trailInView(s, { at: { ...mid, x: s.bx - r }, plane: s.plane, width: viewWidth(0) })).toBe(true)
     expect(trailInView(s, { at: { ...mid, x: s.bx - r - 1n }, plane: s.plane, width: viewWidth(0) })).toBe(false)
-    expect(trailInView(s, { at: { ...mid, x: s.bx + 32n + r }, plane: s.plane, width: viewWidth(0) })).toBe(false)
+    expect(trailInView(s, { at: { ...mid, x: s.bx + 16n + r }, plane: s.plane, width: viewWidth(0) })).toBe(false)
   })
 
   it('with the reach the sprite field looks by, a trail is drawn exactly where its sprite is', () => {
-    // The scene's own view at zoom 2^3 (scene/Sprites.tsx spriteView): class 5 is under a quarter of its width, and is
+    // The scene's own view at zoom 2^3 (scene/Sprites.tsx spriteView): class 4 is under a quarter of its width, and is
     // drawn all the same while it is within the reach; the field's boxes say where.
     const view = { at: mid, plane: s.plane, width: viewWidth(3), range: 9 * 8, near: 96 }
     const boxes = viewBoxes(view.at, view.width, view.range, view.near)
@@ -69,6 +70,57 @@ describe('which watched sprites a view draws trails of', () => {
     expect(got[0]).toBe(`w${MAX_TRAILS + 2}`)
     expect(trailsFor(watched, null, () => s)).toEqual([])
     expect(trailsFor(watched, view, (id) => (id === 'w1' ? s : null))).toEqual(['w1'])
+  })
+})
+
+describe('a watched traveller', () => {
+  const s = sprite(9) // class 15
+  const now = pathNow(s, T0 + HOUR, ctx()) as PathNow
+  const here = { x: s.bx + BigInt(Math.floor(now.P[0] / 65536)), y: s.by + BigInt(Math.floor(now.P[1] / 65536)), z: s.bz + BigInt(Math.floor(now.P[2] / 65536)) }
+  const view = (x: bigint, e = 0) => ({ at: { ...here, x: here.x + x }, plane: s.plane, width: viewWidth(e), range: 96 * 2 ** e, near: 96, travellers: 193 })
+
+  it('is drawn by where it is now, never by its home, to its reach and a little before it shows', () => {
+    expect(spriteDrawnIn(s, view(0n), now.P)).toBe(true)
+    expect(spriteDrawnIn(s, view(192n + 60n), now.P)).toBe(true)
+    expect(spriteDrawnIn(s, view(192n + 70n), now.P)).toBe(false)
+    expect(spriteDrawnIn(s, { ...view(0n), at: { x: s.bx, y: s.by, z: s.bz } }, now.P)).toBe(false)
+    expect(spriteDrawnIn(s, view(0n), null)).toBe(false)
+    expect(spriteDrawnIn(s, { ...view(0n), plane: 1 }, now.P)).toBe(false)
+    // Past the zoom that draws travellers.
+    expect(spriteDrawnIn(s, view(0n, 6), now.P)).toBe(true)
+    expect(spriteDrawnIn(s, view(0n, 7), now.P)).toBe(false)
+    expect(trailsFor({ a: { at: 1 } }, view(0n), () => s, () => now.P)).toEqual(['a'])
+    expect(trailsFor({ a: { at: 1 } }, view(4096n), () => s, () => now.P)).toEqual([])
+  })
+
+  it('its trail is straight lines through its real path, and the head is drawn with the glide not rounded', () => {
+    const t = trailFor(9, 3 * HOUR)
+    const n = t.trail!.points.length / 3
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
+    const w = writeTrails([t], { cell: 1, axis: [0, 1, 2], dir: [1, 1, 1], at: { x: s.bx, y: s.by, z: s.bz } }, position, colour)
+    expect(w.heads[0]).toMatchObject({ straight: true, first: 0, n, cls: 15 })
+    const p = t.trail!.points
+    for (let i = 0; i + 1 < n; i++) {
+      // The middle of a glide lies on the line between its ends.
+      const v = (i * TRAIL_STEPS * 2 + TRAIL_STEPS) * 3
+      for (let a = 0; a < 3; a++) expect(position[v + a]).toBeCloseTo((p[i * 3 + a] + p[i * 3 + 3 + a]) / 2 / 65536 - 0.5, 1)
+    }
+    const mid = t.now.m0 + (t.now.m1 - t.now.m0) / 2
+    const a = [...headAt(w.heads[0], mid, [0, 0, 0])], b = [...headAt(w.heads[0], mid + 0.25, [0, 0, 0])]
+    expect(a[0]).toBeCloseTo((t.now.A[0] + t.now.B![0]) / 2, 3)
+    expect(b).not.toEqual(a)
+  })
+
+  it('its light follows it out of reach and back, all of the trail together', () => {
+    const t = trailFor(9, 3 * HOUR)
+    const f = { cell: 1, axis: [0, 1, 2] as const, dir: [1, 1, 1] as const, at: { x: s.bx, y: s.by, z: s.bz } }
+    const position = new Float32Array(8192), colour = new Float32Array(8192)
+    const w = writeTrails([t], f, position, colour)
+    const whole = colour.slice()
+    inkTrail(colour, w.heads[0], 0.5)
+    for (let i = 0; i < w.count * 3; i++) expect(colour[i]).toBeCloseTo(whole[i] / 2, 6)
+    inkTrail(colour, w.heads[0], 0)
+    expect(colour.every((c) => c === 0)).toBe(true)
   })
 })
 
@@ -246,7 +298,7 @@ describe('a trail as line segments', () => {
 
 describe('the head', () => {
   it('is the engine\'s own centre all along the glide, and rests at its end once it is over', () => {
-    const s = sprite(4)
+    const s = sprite(3)
     const now = pathNow(s, T0 + HOUR, ctx()) as PathNow
     expect(now.hold).toBe(false)
     for (const f of [0, 0.25, 0.6, 0.999]) {

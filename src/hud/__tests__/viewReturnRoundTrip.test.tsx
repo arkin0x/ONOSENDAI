@@ -81,7 +81,7 @@ import { useHyperspace, ownHyperspaceView, viewHyperspace, exitHyperspaceView } 
 import { stepChain } from '../../store/useBuilder'
 import { currentPadMode, hotkeyMode, switchMode } from '../../store/padMode'
 import { resetModes } from '../../store/modeOrder'
-import { pressView, returnToAvatar, useViewToggle, viewKey } from '../../store/viewToggle'
+import { openFreeView, pressView, returnToAvatar, useViewToggle, viewKey } from '../../store/viewToggle'
 import { strandedInHop, watchMainOrView } from '../../store/mainOrView'
 import { placeSpawn } from '../../store/fixtures/placeSpawn'
 import { provedHop } from '../../store/fixtures/provedHop'
@@ -197,7 +197,7 @@ const ENTRIES: Array<[string, () => void]> = [
   }],
   // VIEW from MAIN's row, the cursor driven off you.
   ['cursor VIEW', () => {
-    expect(pressView()).toBe('view')
+    expect(openFreeView()).toBe('view')
     S().moveCursor({ axis: 'x', dir: 1 })
     expect(S().cursor).not.toEqual(S().position)
   }],
@@ -298,7 +298,7 @@ describe('every way out of a view over your history restores MAIN (owner, 2026-1
     const stop = watchMainOrView(async () => {})
     try {
       await watcherLooks()
-      expect(pressView()).toBe('view')
+      expect(openFreeView()).toBe('view')
       useChainUi.setState({ explorerOpen: true })
       stepChain(-1)
       // A look's end that forgets the history under it, as RETURN did before #1280.

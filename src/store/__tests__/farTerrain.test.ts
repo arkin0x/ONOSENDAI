@@ -249,6 +249,35 @@ describe('spectating someone far from you', () => {
     expect(layerAsks).toBeLessThan(40)
   }, 60_000)
 
+  it('a block placed there shows once the relay answers again, when it did not as the block was read', async () => {
+    setBroadcastForTest(false)
+    useLayers.setState({ blockShading: false })
+    const events = [await layer(BASE, 1000), moved()]
+    const m = mockDeps(events)
+    let clock = 1_800_000_000_000
+    let down = false
+    let failed = 0
+    setTvTerrainDeps({ ...m.deps, now: () => clock, query: async (f) => { if (down) { failed++; throw new Error('no answer') } return m.deps.query!(f) } })
+    let heard: (ev: NostrEvent) => void = () => {}
+    setFarSubscribeForTest((_filter, onEvent) => { heard = onEvent; return () => {} })
+    startFarTerrain()
+    const sig = (): string | undefined => useTvTerrain.getState().drawn.find((d) => d.key === chunkKey(BASE))?.sig
+    await until(() => { tick(1100); return sig() !== undefined && tvTerrainIdle() })
+    const before = sig()
+    down = true
+    const next = await layer(BASE, 1105, 7)
+    events.splice(0, 1, next)
+    heard(next)
+    await until(() => { tick(1106); return failed > 0 })
+    // Asked once, and not over and over while it is down.
+    for (let i = 0; i < 10; i++) { tick(1106); await settle() }
+    expect(failed).toBe(1)
+    expect(sig()).toBe(before)
+    down = false
+    clock += 60_000
+    await until(() => { tick(1166); return sig() !== before })
+  }, 30_000)
+
   it('never runs while TV is on; TV coming on mid-spectation keeps its own reader when the spectation ends', async () => {
     setBroadcastForTest(false)
     setTvTerrainDeps(mockDeps([]).deps)

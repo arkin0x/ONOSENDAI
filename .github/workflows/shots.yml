@@ -60,6 +60,10 @@ jobs:
           key: chromium-fonts-${{ runner.os }}-${{ hashFiles('app/package-lock.json', 'ci/.github/suite/browser.sh') }}
       - run: bash ../ci/.github/suite/browser.sh
         working-directory: app
+      # This branch only: another browser when the settings name one, fetched before the network is taken away.
+      - if: ${{ contains(inputs.settings, 'BROWSER=firefox') || contains(inputs.settings, 'BROWSER=webkit') }}
+        working-directory: app
+        run: npx --no-install playwright install --with-deps firefox webkit
       # A network namespace of its own with only loopback up: the script, the dev server and the browser are all inside.
       - name: Take the pictures
         working-directory: app

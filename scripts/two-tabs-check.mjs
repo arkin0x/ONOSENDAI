@@ -28,7 +28,6 @@
  *   node scripts/two-tabs-check.mjs http://localhost:5400/ shots      (ONLY=turn,same ROUNDS=3)
  */
 import * as playwright from 'playwright'
-import { execSync } from 'node:child_process'
 import { generateSecretKey, getPublicKey, nip19, matchFilter } from 'nostr-tools'
 import fs from 'node:fs'
 
@@ -46,7 +45,6 @@ const log = (...x) => console.log(`${((Date.now() - T0) / 1000).toFixed(1)}s`, .
 
 // BROWSER=firefox or webkit: the same cases there, but for those that need Chromium to limit the storage.
 const BROWSER = process.env.BROWSER ?? 'chromium'
-if (BROWSER !== 'chromium') execSync(`npx --no-install playwright install --with-deps ${BROWSER}`, { stdio: 'inherit' })
 const browser = await playwright[BROWSER].launch(BROWSER === 'chromium' ? { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } : BROWSER === 'firefox' ? { firefoxUserPrefs: { 'webgl.force-enabled': true, 'webgl.disabled': false } } : {})
 console.log(`${BROWSER} ${browser.version()}`)
 const results = []

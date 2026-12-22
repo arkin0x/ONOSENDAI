@@ -36,6 +36,7 @@ import { useInventory } from './useInventory'
 import { openedByHand } from './useOpenedChests'
 import { useShards } from './useShards'
 import { useStarred } from './useStarred'
+import { sightOf, useDrawReach } from '../scene/buildZoom'
 import type { Position } from '../lib/space'
 
 /** A bag seen again is not rewritten for this long: a scan runs every time you cross a cube. */
@@ -311,6 +312,7 @@ export const useFound = create<FoundState>((set, get) => ({
         me: () => useCyberspace.getState().identity.pubkey || null,
         trusts: trustedAuthor,
         at: () => { const c = useCyberspace.getState(); return c.anchor ? { position: c.anchor, plane: c.anchorPlane } : null },
+        sight: () => sightOf(useDrawReach.getState().reach, useCyberspace.getState().scaleExp),
         openDoors,
         letGo,
       })

@@ -15,6 +15,7 @@ import { SEALED_KIND } from '../sealed'
 import { AUTHOR_SHARES, EDIT_CHARS, KEPT_BACK, PLACE_CHARS, WIDE_CHARS, openInTurn, placeRoomStats, recount, setRoomHost, sizeOf, somethingLeftOut, wantsAgain, type GaveWay, type Turn } from '../placeRoom'
 import { gaveWay, staleFinds } from '../bagVersions'
 import type { Arrivals } from '../arrivals'
+import { reachOfFind } from '../findReach'
 
 const me = generateSecretKey()
 const friend = generateSecretKey()
@@ -27,6 +28,8 @@ const here: { position: typeof at; plane: 0 | 1 } = { position: at, plane }
 const doors = new Set<string>()
 const follows = new Set<string>()
 const gone: GaveWay[] = []
+/** How far things are drawn from where you stand. */
+let sight = 0
 const keyAt = (h: number) => regionKeyAt(here.position, h, 20)
 const originAt = (h: number, at = here.position) => { const k = BigInt(h); return { at: { x: (at.x >> k) << k, y: (at.y >> k) << k, z: (at.z >> k) << k }, plane } }
 const small: ShardModel = { ...newShard('stone'), mode: 'points', unit: 4, vertices: [{ p: [0, 0, 0], c: [1, 0, 0] }, { p: [1, 2, 3], c: [0, 1, 0] }] }
@@ -66,9 +69,10 @@ beforeEach(() => {
   here.position = at
   here.plane = plane
   gone.length = 0
+  sight = 0
   doors.clear()
   follows.clear()
-  setRoomHost({ me: () => getPublicKey(me), trusts: (a) => a === getPublicKey(friend) || follows.has(a), at: () => here, openDoors: () => doors, letGo: (g) => { gone.push(...g) } })
+  setRoomHost({ me: () => getPublicKey(me), trusts: (a) => a === getPublicKey(friend) || follows.has(a), at: () => here, sight: () => sight, openDoors: () => doors, letGo: (g) => { gone.push(...g) } })
 })
 afterEach(() => { forgetOpened(); setRoomHost(null) })
 
@@ -287,6 +291,126 @@ describe('what is held gives way', () => {
     expect(gone).toEqual([])
     expect(somethingLeftOut()).toBe(true)
   }, 60_000)
+
+  /** A piece of about 240,000 characters whose model unit is 2^unit gibsons: at 6 its edge is hundreds of gibsons from its middle. */
+  const pieceOf = (d: string, unit: number, by = stranger): NostrEvent => finalizeEvent({ kind: 33331, created_at: 50, tags: [['d', d], ['alt', 'x'.repeat(240_000)]], content: JSON.stringify(toPayload({ ...small, name: d, unit })) }, by)
+  /** Where a bag in the next cubes is read from: `by` gibsons west of the wall of the cube of 2^9 that holds `at`. */
+  const westOf = (by: bigint) => ({ ...at, x: ((at.x >> 9n) << 9n) - by })
+
+  it('by its nearest edge, not its middle nor its bag\'s corner: a large one whose middle is far stays', async () => {
+    for (const [unit, goes] of [[0, true], [6, false]] as const) {
+      forgetOpened()
+      gone.length = 0
+      here.position = at
+      const third = generateSecretKey()
+      const [one, there] = [Array.from({ length: 40 }, (_, i) => pieceOf(`one ${i}`, unit)), made('there', 40, third)]
+      const had = await open(await bag(one.map((o) => refTo(o)), 9), relay(one), 9)
+      here.position = westOf(60n)
+      // The middle of each is as far either way.
+      const middle = Number(at.x - here.position.x)
+      expect(middle).toBeGreaterThan(256)
+      expect(middle - reachOfFind(had[0]).far > 256).toBe(goes)
+      const items = await open(await bag(there.map((o) => refTo(o)), 6, third), relay(there))
+      expect(gone.length > 0).toBe(goes)
+      expect(items.length === 40).toBe(goes)
+    }
+  }, 60_000)
+
+  it('and within a bag a large one stays too, where small ones as far go', async () => {
+    const large = pieceOf('moon', 8)
+    const pieces = made('piece', 80)
+    const from = relay([large, ...pieces])
+    const outer = await bag([refTo(large), ...pieces.map((o, i) => refTo(o, -i * 30))], 12)
+    expect(names(await open(outer, from, 12))).toContain('moon')
+    here.position = { ...at, x: at.x - 1_100n }
+    // The nearest are new: what goes is only what is small and as far as the large one.
+    const next = names(await open(outer, from, 12))
+    const left = gone.flatMap((g) => [...g.names!].map((n) => n.split(':')[3]))
+    expect(left.length).toBeGreaterThan(0)
+    expect(left).not.toContain('moon')
+    expect(next).toContain('moon')
+  }, 60_000)
+
+  /** Placed where you stand. */
+  const refHere = (o: NostrEvent): Reference => referenceTo(o, here.position, plane, '')
+
+  it('nothing that is drawn from where you stand, however far: a longer view keeps it, and a shorter one lets the farthest go first', async () => {
+    const [near, third] = [generateSecretKey(), generateSecretKey()]
+    const from = relay([...made('far', 20), ...made('nearer', 20, near), ...made('there', 80, third)])
+    await open(await bag(made('far', 20).map((o) => refHere(o))), from)
+    here.position = { ...at, x: at.x - 300n }
+    await open(await bag(made('nearer', 20, near).map((o) => refHere(o)), 6, near), from)
+    here.position = { ...at, x: at.x - 900n }
+    // A ship's view, or a zoom out: both are drawn from here.
+    sight = 5_000
+    const there = await bag(made('there', 80, third).map((o) => refHere(o)), 6, third)
+    const few = (await open(there, from)).length
+    expect(gone).toEqual([])
+    expect(somethingLeftOut()).toBe(true)
+    // Between the two: only the farther one is out of sight.
+    sight = 750
+    const more = (await open(there, from, 6, { share: 1, again: true })).length
+    expect(gone.map((g) => g.author)).toEqual([getPublicKey(stranger)])
+    expect(more).toBeGreaterThan(few)
+    // On foot.
+    sight = 384
+    const most = (await open(there, from, 6, { share: 1, again: true })).length
+    expect(gone.map((g) => g.author)).toEqual([getPublicKey(stranger), getPublicKey(near)])
+    expect(most).toBeGreaterThan(more)
+  }, 60_000)
+
+  it('the farthest first, when both may go', async () => {
+    const [near, third] = [generateSecretKey(), generateSecretKey()]
+    const from = relay([...made('far', 20), ...made('nearer', 20, near), ...made('there', 10, third)])
+    await open(await bag(made('far', 20).map((o) => refHere(o))), from)
+    here.position = { ...at, x: at.x - 300n }
+    await open(await bag(made('nearer', 20, near).map((o) => refHere(o)), 6, near), from)
+    here.position = { ...at, x: at.x - 900n }
+    await open(await bag(made('there', 10, third).map((o) => refHere(o)), 6, third), from)
+    await open(await bag(made('fill', 6, third).map((o) => refHere(o)), 5, third), relay(made('fill', 6, third)), 5)
+    expect(gone.map((g) => g.author)).toEqual([getPublicKey(stranger)])
+  }, 60_000)
+
+  it('on any walk, all that leaves is that far by its edge and out of sight', async () => {
+    let left = 0
+    for (const seed of [3, 11, 27]) {
+      forgetOpened()
+      let x = seed * 2_654_435_761 >>> 0
+      const below = (n: number): number => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n }
+      const screen = new Map<string, Hidden>()
+      let walked = new Map<string, typeof at>()
+      setRoomHost({ me: () => getPublicKey(me), trusts: () => false, at: () => here, sight: () => sight, letGo: (g) => {
+        for (const [id, h] of screen) {
+          if (!gaveWay(h, g)) continue
+          const [dx, dy, dz] = (['x', 'y', 'z'] as const).map((k) => Number(h.at[k] - here.position[k]))
+          expect(Math.hypot(dx, dy, dz) - reachOfFind(h).far).toBeGreaterThanOrEqual(Math.max(256, sight))
+          const was = walked.get(h.lookupId)!
+          expect(Math.abs(Number(here.position.x - was.x))).toBeGreaterThanOrEqual(256)
+          screen.delete(id)
+          left++
+        }
+      } })
+      // Six places along a road, each with its own builder's bag.
+      const stops = await Promise.all(Array.from({ length: 6 }, async (_, i) => {
+        const by = generateSecretKey()
+        const h = [6, 7, 8][below(3)]
+        const pos = { ...at, x: at.x - BigInt(i * 350) }
+        const pieces = Array.from({ length: 14 }, (_, k) => pieceOf(`s${i} ${k}`, below(5), by))
+        const key = regionKeyAt(pos, h, 20)
+        return { pos, h, key, from: relay(pieces), outer: finalizeEvent(await bagTemplate(pieces.map((o) => referenceTo(o, pos, plane, '')), key.key, key.lookupId, h, 100), by) }
+      }))
+      for (let step = 0; step < 25; step++) {
+        const s = stops[below(6)]
+        here.position = { ...s.pos, x: s.pos.x - BigInt(below(12)) }
+        sight = [0, 384, 384, 768, 1_600][below(5)]
+        const items = await unbagRemembered(s.outer, s.key.key, s.from.resolve, originAt(s.h, s.pos), s.h).catch((e: unknown) => { if (e instanceof BagLeftOut) return []; throw e })
+        for (const h of items) screen.set(h.eventId, h)
+        const was = walked.get(s.key.lookupId)
+        if (!was || Math.abs(Number(here.position.x - was.x)) >= 256) walked = new Map(walked).set(s.key.lookupId, here.position)
+      }
+    }
+    expect(left).toBeGreaterThan(20)
+  }, 120_000)
 
   it('and a newer version that does not fit leaves the older one standing, and counted', async () => {
     const other = generateSecretKey()

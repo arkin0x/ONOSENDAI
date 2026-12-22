@@ -69,6 +69,7 @@ import { withAuthoredConstrain } from './walkConstrain'
 import { keepOwnTable } from './carried'
 import { signalRescan } from './rescanSignal'
 import { Arrivals } from './arrivals'
+import { reachOfFind } from './findReach'
 import { EDIT_CHARS, PLACE_CHARS, roomFor, sizeOf, standingAt, type BagRoom, type Turn } from './placeRoom'
 import { creditTags, type Credit } from 'sno-core/feed'
 import { ALGO, decryptForRegion, encryptForRegion } from './shardCrypto'
@@ -1517,6 +1518,7 @@ export async function unbag(outer: NostrEvent, regionKey: Uint8Array, resolve?: 
     else taken.fail()
     throw e
   }
+  taken.standing(items.map((h) => { const ref = h.ref ?? h.sealedRef; return { name: ref ? refName(ref) : null, at: h.at, ...reachOfFind(h) } }))
   taken.keep()
   return items
 }
@@ -1619,7 +1621,7 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
   const all = yours.length > 0 ? [...yours, ...near.filter((w) => !taken.isYours(authorOf(w.ref)))] : near
   // What landed for it when it was read before.
   const landed = Math.max(seen?.landed ?? 0, taken.landedBefore)
-  taken.naming(all.map((w) => w.name), (name) => placements.get(name)?.far ?? 0n)
+  taken.naming(all.map((w) => w.name))
   const events = new Map<string, NostrEvent>()
   if (seen) { seen.events = new Map(); seen.size = 0; seen.taken = {} }
   /** What came for one of them: taken in when it fits. `cut`: nothing came because no more was asked for. */

@@ -22,11 +22,12 @@
  *   no room for leaves the one before it standing, and of an object the
  *   newest version met here is the one drawn, whichever relay answers.
  * - Only once you have gone on by MOVED_FAR does what is held give way
- *   (makeRoom), and only what is then that far from you: within a bag read
- *   again, what is now far to what is now near; and bags whose cube you have
- *   left, the farthest first, to those you are nearer. What gave way leaves
- *   the screen (RoomHost letGo) and is read again when you come back
- *   (wantsAgain).
+ *   (makeRoom), and only what is then that far from you, by its nearest edge
+ *   (lib/findReach.ts), and past all that is drawn from where you stand
+ *   (RoomHost sight): within a bag read again, what is now far to what is now
+ *   near; and bags whose cube you have left, to those you are nearer. The
+ *   farthest first. What gave way leaves the screen (RoomHost letGo) and is
+ *   read again when you come back (wantsAgain).
  * - An object several entries or bags place counts once, for the first.
  *
  * Counted in characters as the relays send them. An object opened takes 6 to
@@ -76,6 +77,8 @@ export interface RoomHost {
   trusts: (author: string) => boolean
   /** Where you stand, or null. */
   at: () => { position: Position; plane: number } | null
+  /** How far from there anything is drawn now, in gibsons: with the zoom, and with a view that reaches further. */
+  sight?: () => number
   /** The bags that hold a door you opened and have not closed, by address (`author:lookup id`): the door stands in the bag itself, and its room on the door. */
   openDoors?: () => ReadonlySet<string>
   /** Take these off the screen, and let go of them. */
@@ -134,13 +137,27 @@ function outside(region: Region | null, here: { position: Position; plane: numbe
   return off(region.at.x, here.position.x) + off(region.at.y, here.position.y) + off(region.at.z, here.position.z)
 }
 
+const straight = (a: Position, b: Position): number => Math.hypot(Number(a.x - b.x), Number(a.y - b.y), Number(a.z - b.z))
 /** Whether you have gone on by `step` since you stood at `was`. */
 function wentOn(was: Position | null, step: bigint = MOVED_FAR): boolean {
   const here = host.at()
-  if (!here || !was) return false
-  const off = (a: bigint, b: bigint): bigint => (a > b ? a - b : b - a)
-  return off(here.position.x, was.x) + off(here.position.y, was.y) + off(here.position.z, was.z) >= step
+  return !!here && !!was && straight(here.position, was) >= Number(step)
 }
+
+/** What a bag put somewhere: the name of what it places (null: it stands in the bag itself), where, and how far it reaches (lib/findReach.ts). */
+export interface Standing { name: string | null; at: Position; far: number; past: number }
+
+/** How far the nearest edge of `s` is from `here`; nothing of it stands more than `past` outside its bag's cube. */
+function edgeOf(s: Standing, region: Region | null, here: Position): number {
+  const edge = straight(s.at, here) - s.far
+  if (!region || edge === Infinity) return Math.max(0, edge)
+  const side = 1n << BigInt(region.height)
+  const off = (lo: bigint, v: bigint): number => Number(v < lo ? lo - v : v >= lo + side ? v - (lo + side - 1n) : 0n)
+  return Math.max(0, edge, Math.hypot(off(region.at.x, here.x), off(region.at.y, here.y), off(region.at.z, here.z)) - s.past)
+}
+
+/** Nearer than this nothing gives way. */
+function clearOf(): number { return Math.max(Number(MOVED_FAR), host.sight?.() ?? 0) }
 
 /** How a bag is read when others are read with it (openInTurn). */
 export interface Turn {
@@ -164,7 +181,6 @@ export class BagRoom {
   private readonly names = new Set<string>()
   /** The names still to come, nearest first (naming), and how many of them are taken or passed. */
   private order: readonly string[] = []
-  private farOf: (name: string) => bigint = () => 0n
   private passed = 0
   private gone: GaveWay[] = []
   /** Placements left out, and the names of what they place. */
@@ -197,6 +213,25 @@ export class BagRoom {
   private at: Position | null = host.at()?.position ?? null
   private get goneOn(): boolean { return wentOn(this.at) }
 
+  /** What it put where. */
+  private stands: readonly Standing[] = []
+  standing(list: readonly Standing[]): void { this.stands = list; this.near = null }
+  /** How near each thing it placed is to you, by its nearest edge, and the nearest of all: worked out once for where you stand. */
+  private near: { here: Position; of: Map<string, number>; all: number } | null = null
+  private get edges(): { of: Map<string, number>; all: number } {
+    const here = host.at()?.position
+    if (!here) return { of: new Map(), all: 0 }
+    if (this.near?.here === here) return this.near
+    const of = new Map<string, number>()
+    let all = Infinity
+    for (const s of this.stands) {
+      const edge = edgeOf(s, this.region, here)
+      if (edge < all) all = edge
+      if (s.name !== null && edge < (of.get(s.name) ?? Infinity)) of.set(s.name, edge)
+    }
+    return (this.near = { here, of, all })
+  }
+
   /** How much more this bag may take in as things stand, with its share or without. */
   room(share: number = this.turn.share): number {
     const pool = this.pool
@@ -222,33 +257,36 @@ export class BagRoom {
     return n
   }
 
-  /** The bags that may give way to this one: of the same allowance, their cubes left far behind since they were read, and farther than this one's. The farthest first. */
+  /** The bags that may give way to this one: of the same allowance, their cubes left behind since they were read, farther than this one's, and all of each out of sight. The farthest first. */
   private farther(): BagRoom[] {
     if (this.own) return []
     const here = host.at()
     const mine = outside(this.region, here)
     if (mine === null) return []
-    const out: Array<{ b: BagRoom; d: bigint }> = []
+    const out: Array<{ b: BagRoom; edge: number }> = []
+    const clear = clearOf()
     for (const b of this.place.bags.values()) {
       if (b === this || b.address === this.address || b.stays || b.own || b.pool !== this.pool) continue
       const d = outside(b.region, here)
-      if (d !== null && d > mine && d >= MOVED_FAR && b.goneOn) out.push({ b, d })
+      if (d !== null && d > mine && b.goneOn && b.edges.all >= clear) out.push({ b, edge: b.edges.all })
     }
     if (out.length === 0) return []
     // One that holds a door stays while the door's room is open.
     const doors = host.openDoors?.()
-    return out.filter((x) => !doors?.has(x.b.address)).sort((a, b) => (a.d > b.d ? -1 : a.d < b.d ? 1 : 0)).map((x) => x.b)
+    return out.filter((x) => !doors?.has(x.b.address)).sort((a, b) => (a.edge === b.edge ? 0 : b.edge - a.edge)).map((x) => x.b)
   }
 
   /** Let what is far give way until `more` fits: whether it does. */
   private makeRoom(more: number): boolean {
     if (more <= this.room()) return true
-    // You have gone on: what this bag had and now stands farther than all that is still to come. Only what no other bag holds frees anything.
+    // You have gone on: what this bag had that is out of sight and farther than what is weighed now. Only what no other bag holds frees anything.
     const before = this.before
     if (before?.goneOn) {
-      for (let i = this.order.length - 1; i > this.passed; i--) {
-        const name = this.order[i]
-        if (this.names.has(name) || !before.names.has(name) || this.farOf(name) < MOVED_FAR) continue
+      const { of } = before.edges
+      const clear = clearOf()
+      const edge = (name: string): number => of.get(name) ?? Infinity
+      const far = this.order.slice(this.passed + 1).filter((name) => !this.names.has(name) && before.names.has(name) && edge(name) >= clear)
+      for (const name of far.sort((a, b) => (edge(a) === edge(b) ? 0 : edge(b) - edge(a)))) {
         before.release((n) => n === name || n === placedName(this.address, name))
         if (more <= this.room()) return true
       }
@@ -336,9 +374,8 @@ export class BagRoom {
   takePlaced(name: string, n: number): void { this.take(placedName(this.address, name), n * ENTRY_CHARS, this.author, true) }
 
   /** What the bag names now, nearest first: what only its last reading named makes room for the rest. */
-  naming(order: readonly string[], farOf: (name: string) => bigint): void {
+  naming(order: readonly string[]): void {
     this.order = order
-    this.farOf = farOf
     this.passed = 0
     const names = new Set(order)
     const before = this.before
@@ -395,6 +432,10 @@ export class BagRoom {
           before.names.delete(n)
           this.names.add(n)
         }
+        // They stand where they stood.
+        const now = new Set(this.stands.map((s) => s.name))
+        const kept = before.stands.filter((s) => s.name !== null && this.names.has(s.name) && !now.has(s.name))
+        if (kept.length > 0) { this.stands = [...this.stands, ...kept]; this.near = null }
       }
       before.release()
     }

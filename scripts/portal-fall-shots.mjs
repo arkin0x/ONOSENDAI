@@ -6,14 +6,14 @@
  * a fresh key, every socket answered here, every other host blocked; nothing reaches a relay.
  *
  * Usage: start the dev server, then
- *   node scripts/portal-fall-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
+ *   [HOW=through|cancelled] node scripts/portal-fall-shots.mjs [http://127.0.0.1:5173/] [out dir] [1440|390 ...]
  */
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 import { mkdirSync } from 'node:fs'
 const [, , URL = 'http://127.0.0.1:5173/', OUT = 'portal-fall-shots', ...WIDTHS] = process.argv
 mkdirSync(OUT, { recursive: true })
-for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1440, 390]) for (const when of ['hanging', 'now']) for (const how of ['through', 'cancelled']) {
+for (const W of WIDTHS.length ? WIDTHS.map(Number) : [1440, 390]) for (const when of ['hanging', 'now']) for (const how of (process.env.HOW ?? 'through,cancelled').split(',')) {
 const size = W === 390 ? { w: 390, h: 844, touch: true } : { w: 1440, h: 900, touch: false }
 const browser = await chromium.launch({ args: ['--no-sandbox', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {

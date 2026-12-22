@@ -516,6 +516,102 @@ async function twoLines(n: number, m: number): Promise<{ a: Tab; b: Tab; x: stri
   return { a, b, x, y, room }
 }
 
+describe('no room for a move anywhere, while the relays are asked which of two lines went out', () => {
+  /** No new record fits; the short notes beside them do. */
+  const noRoomForRecords = (): void => { hooks.beforeSet = (k) => { if (!k.includes(':aside.') && !k.includes(':sent.')) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError') } }
+  const inHand = (tab: Tab): string[] => tab.S().events.map((e) => e.id)
+
+  /**
+   * C holds x, handed to a relay with no answer and refused by both stores. A has since saved y, handed over too, and a
+   * move after it that was set aside. C looks at the rows, and no relay answers.
+   */
+  async function askedWithNoRoom(): Promise<{ c: Tab; x: NostrEvent; y: NostrEvent; after: string; room: () => void }> {
+    const c = await openTab()
+    saveAnAnswer(c)
+    await c.rows.chainRowsSettled()
+    const a = await openTab()
+    await a.rows.chainRowsSettled()
+    let room = noRoomForMoves(me)
+    noRoomForRecords()
+    const x = await signMove(c, 'x')
+    await c.rows.chainRowsSettled()
+    relays.ok = false
+    goLive(c)
+    await vi.waitFor(() => expect(c.S().published[x]).toBe('failed'), SOON)
+    c.store.useCyberspace.setState({ live: false })
+    room()
+    hooks.beforeSet = null
+    const y = await signMove(a, 'y')
+    const after = await signMove(a, 'y')
+    await a.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y, after])
+    localStorage.setItem(`${oldKey(me.pk)}:sent.${y}`, me.chain[5].id)
+    a.rows.markAside(me.pk, [eventOf(a, after)], true)
+    room = noRoomForMoves(me)
+    noRoomForRecords()
+    relays.answer = null
+    relays.ok = true
+    sent.length = 0
+    const xEvent = eventOf(c, x)
+    expect(spareIds()).not.toContain(x)
+    await signMove(c, 'x').catch(() => null)
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(true), SOON)
+    return { c, x: xEvent, y: eventOf(a, y), after, room: () => { room(); hooks.beforeSet = null } }
+  }
+
+  it('the move stays in the tab, nothing is signed or sent, and the relays having neither it is not lost', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+    const before = inHand(c)
+    await signMove(c, 'x').catch(() => null)
+    expect(inHand(c)).toEqual(before)
+    goLive(c)
+    await tick(300)
+    expect(sent).toEqual([])
+    room()
+    relays.answer = []
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    await c.rows.chainRowsSettled()
+    const kept = [...inHand(c), ...spareIds(), ...await asideIds(c)]
+    expect(kept).toContain(x.id)
+    expect(kept).toContain(y.id)
+    expect(c.S().actions()[0].fork).toBeUndefined()
+  }, 30_000)
+
+  it('it goes on when it is the one a relay has', async () => {
+    const { c, x, y, room } = await askedWithNoRoom()
+    room()
+    relays.answer = [x]
+    // In hand all along, so the answer itself is waited for.
+    await vi.waitFor(() => expect(c.rows.askingRelays(me.pk)).toBe(false), { timeout: 10_000 })
+    expect(c.S().prevEventId).toBe(x.id)
+    await vi.waitFor(async () => expect(await rowIds()).toEqual([...base(), x.id]), SOON)
+    await vi.waitFor(async () => expect(await asideIds(c)).toContain(y.id), SOON)
+    expect(sent).not.toContain(y.id)
+  }, 30_000)
+
+  it('and until an answer it is not saved over the other line, though there is room again', async () => {
+    const { c, x, y, after, room } = await askedWithNoRoom()
+    room()
+    const s = c.S()
+    c.rows.saveRows(me.pk, { events: s.events, isPublished: () => false, nip01Of: () => 1, held: false, stats: {}, savedAt: Date.now() })
+    await c.rows.chainRowsSettled()
+    expect(await rowIds()).toEqual([...base(), y.id, after])
+    expect(inHand(c)).toContain(x.id)
+  }, 30_000)
+
+  it('the same when the other tab\'s move is met just before this one is sent', async () => {
+    const { c, x } = await askedWithNoRoom()
+    expect(inHand(c)).toContain(x.id)
+    // As lib/chainStore.ts goingOut does it: the choice is made again from the rows and what is in hand.
+    expect(c.rows.goingOut({ ...x })).toBe(false)
+    await tick(300)
+    expect(inHand(c)).toContain(x.id)
+    expect(sent).toEqual([])
+  }, 30_000)
+})
+
 describe('a move that was handed to a relay decides', () => {
   it('its line goes on though the other is longer, OK or not; the note is there before the sending', async () => {
     const { a, b, y, room } = await twoLines(3, 1)

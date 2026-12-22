@@ -661,6 +661,8 @@ interface Track {
   maybeLanded: Array<{ headId: string; length: number }>
   /** Two tabs' lines from one move, and it is not known yet which goes on (askingRelays): nothing goes out or is signed. */
   asking: boolean
+  /** While `asking`: the line in hand is in no store, for neither had room, so it stays in hand and is not saved over the rows (keepInHand). */
+  onlyHere: boolean
   /** A load put moves of the spare key in hand, whoever kept them there: they come out of it with the next commit that has them (tookTail). */
   tookTail: boolean
 }
@@ -670,7 +672,7 @@ const tracks = new Map<string, Track>()
 function trackOf(pubkey: string): Track {
   let t = tracks.get(pubkey)
   if (!t) {
-    t = { committed: [], committedIds: new Set(), acked: new Set(), unacked: new Map(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, released: false, stuckSaid: false, longUntil: 0, maybeLanded: [], asking: false, tookTail: false }
+    t = { committed: [], committedIds: new Set(), acked: new Set(), unacked: new Map(), wanted: null, running: null, latest: null, landers: new Map(), retry: null, refusedSaid: false, lost: new Set(), takingBack: false, blind: new Set(), held: false, lookBlind: false, mustLand: new Set(), stuckTimer: null, released: false, stuckSaid: false, longUntil: 0, maybeLanded: [], asking: false, onlyHere: false, tookTail: false }
     tracks.set(pubkey, t)
   }
   return t
@@ -719,8 +721,18 @@ export function chainHeld(pubkey: string): boolean {
 
 /** The relays are being asked which of two lines went out, or have answered. While they are, nothing of `pubkey` is signed or sent. */
 export function setAskingRelays(pubkey: string, asking: boolean): void {
-  trackOf(pubkey).asking = asking
+  const t = trackOf(pubkey)
+  t.asking = asking
+  if (!asking) t.onlyHere = false
   if (!asking) releasedHandler?.()
+}
+
+/**
+ * The line in hand is on this device in no other place while the relays are asked: it is not written over the rows, which
+ * hold the other line, until they have answered (setAskingRelays).
+ */
+export function keepInHand(pubkey: string): void {
+  trackOf(pubkey).onlyHere = true
 }
 
 export function askingRelays(pubkey: string): boolean {
@@ -991,7 +1003,8 @@ async function run(pubkey: string, t: Track): Promise<void> {
     t.wanted = null
     // A save made before the take-back (a retry armed earlier, a save while it
     // is under way) still holds what lost: never written, whatever head it names.
-    if (t.takingBack || markAfterLost(t, w.events)) continue
+    // Nor is one that is only in hand while the relays are asked about it: the chain is saved once they have answered.
+    if (t.takingBack || t.onlyHere || markAfterLost(t, w.events)) continue
     const commit = commitFor(pubkey, t, w)
     // Set aside by another tab since it came in hand: lost, as to a commit of that tab's.
     if (asideOf(pubkey, commit.rows.filter((r) => !r.acked).map((r) => r.event)).length > 0) { loseCommit(pubkey, t, w); return }

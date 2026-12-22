@@ -203,8 +203,12 @@ function storeToys(toys: ToyRow[]): Promise<boolean> {
 }
 /** Prize rows kept before they are shown (keepToys), by row key: their one write. */
 const keeping = new Map<string, Promise<boolean>>()
-/** Prizes claimed here, by row key, until put back. */
-const gave = new Set<string>()
+/**
+ * Prize rows a TAKE on this page has answered for (claimToy), until one is given back (returnToy): taken here, or found
+ * taken or given elsewhere. A write of such a row that failed late is never made again, or the prize would be offered a
+ * second time. Not what is on screen: a prize shown and then hidden by a change of identity still waits, and is stored.
+ */
+const answered = new Set<string>()
 
 /** The game's cards this page wrote, by row key: whether each is on this device. */
 const wrote = new Map<string, Promise<boolean>>()
@@ -383,7 +387,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
 
   keepToys: (toys, after) => {
     // Given while its write waited: it has no row, and gets none.
-    const done = after ? after.then(() => { const left = toys.filter((t) => !gave.has(t.rowKey)); return left.length ? storeToys(left) : true }) : storeToys(toys)
+    const done = after ? after.then(() => { const left = toys.filter((t) => !answered.has(t.rowKey)); return left.length ? storeToys(left) : true }) : storeToys(toys)
     for (const t of toys) keeping.set(t.rowKey, done)
   },
 
@@ -391,14 +395,16 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
     // One shown already is not shown twice.
     const shown = new Set(get().toys.map((t) => t.rowKey))
     if (show) set({ toys: [...get().toys, ...toys.filter((t) => !shown.has(t.rowKey))] })
-    // One kept already is written once: again only if that write did not land.
+    // One kept already is written once: again only if that write did not land and it still waits.
     const fresh = toys.filter((t) => !keeping.has(t.rowKey))
     if (fresh.length) void storeToys(fresh)
     for (const t of toys) {
       const kept = keeping.get(t.rowKey)
       if (!kept) continue
       keeping.delete(t.rowKey)
-      void kept.then((ok) => { if (!ok) void storeToys([t]) })
+      // Not one taken meanwhile (answered): a write that failed late would put back a prize already given, to be
+      // offered again after a reload. One still waiting, on screen or not, is stored again.
+      void kept.then((ok) => { if (!ok && !answered.has(t.rowKey)) void storeToys([t]) })
     }
   },
 
@@ -417,9 +423,10 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
       if (noted === 'stored') void persist((d) => deleteToy(d, rowKey))
       const mine = (claim === 'mine' || claim === 'refused' || (claim === 'gone' && !stored.has(rowKey))) && noted !== 'stored' && noted !== 'here'
       if (mine && (claim === 'mine' || stored.has(rowKey))) prizeRowKept(rowKey)
-      if (mine) { giving.add(rowKey); gave.add(rowKey) }
+      if (mine) giving.add(rowKey)
       else letGoOf(toyLock(rowKey))
       stored.delete(rowKey)
+      answered.add(rowKey)
       set({ toys: get().toys.filter((t) => t.rowKey !== rowKey) })
       return mine
     } finally { claiming.delete(rowKey) }
@@ -428,7 +435,7 @@ export const useBlueprints = create<BlueprintsState>((set, get) => ({
   toyGiven: (rowKey) => { void persist((d) => deleteToy(d, rowKey)).then(() => { giving.delete(rowKey); letGoOf(toyLock(rowKey)) }) },
 
   returnToy: ({ taken: _, ...toy }) => {
-    gave.delete(toy.rowKey)
+    answered.delete(toy.rowKey)
     if (toy.owner === get().owner) get().addToys([toy])
     else void persist((d) => writeToys(d, [toy]))
     giving.delete(toy.rowKey)

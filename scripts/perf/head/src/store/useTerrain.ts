@@ -160,6 +160,8 @@ export interface TerrainSession {
   /** How many writes failed in a row, and the next try after one (tryAgain). */
   storeFails?: number
   storeTimer?: { at: number; id: ReturnType<typeof setTimeout> }
+  /** Full chunks being folded: one fold at a time each, however many changes land meanwhile. */
+  folding?: Set<string>
   /** Changes waited for until all of them are stored (blocksStored). */
   landing?: Array<[PendingChange[], () => void]>
   /** Layers folded so far, by chunk. */
@@ -1405,6 +1407,13 @@ async function foldKey(s: TerrainSession, key: string, always = false): Promise<
   return foldWith(s, slot, {})
 }
 
+async function foldFull(s: TerrainSession, key: string): Promise<void> {
+  const now = (s.folding ??= new Set())
+  if (now.has(key)) return
+  now.add(key)
+  try { while (await foldKey(s, key) !== undefined && (s.pending.get(key)?.length ?? 0) >= FOLD_AT); } finally { now.delete(key) }
+}
+
 /** The fold itself, with the grounds it asks for brought. A failure leaves the log as it is. */
 async function foldWith(s: TerrainSession, slot: ChunkSlot, more: Pick<FoldAsk, 'set' | 'onto'>, extra: ReadonlyArray<[BaseGround, Uint8Array]> = []): Promise<number | undefined> {
   const key = slot.key
@@ -1620,7 +1629,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
   const stored = s.db ? store(s, made) : null
   for (const [chunk, notes] of noted) noteChanges(chunk, notes, !!stored)
   useTerrain.setState({ waiting: countWaiting(s) })
-  if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldKey(s, chunk)
+  if ((s.storeFails ?? 0) < STORE_FAILS) for (const chunk of full) void foldFull(s, chunk)
   if (!stored) return null
   const first = stored.then((no) => new Set(all.flatMap((p, i) => (no.has(p) ? [i] : []))))
   landed.set(first, stored.then(() => (all.some((p) => p.state) ? new Promise<void>((done) => { (s.landing ??= []).push([all, done]) }) : undefined)))

@@ -242,8 +242,9 @@ export async function strike(target: readonly [number, number, number], bare: bo
     useTerrain.getState().say(OTHER_TAB_LINE)
   }
   if (lost) { await wait(struck + RESOLVE_AFTER_MS - performance.now()); notOurs(); return }
-  // A prize is stored the moment it is won, and never before its blocks' own change is stored: its row is on the device as soon as the compile answers, the striker's own,
-  // and is shown (and can be taken) only once the effect has ended, below. Stored once: showing it writes nothing again.
+  // A prize is stored the moment it is won, and never before its blocks' own change is: its row is on the device as soon
+  // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
+  // Stored once: showing it writes nothing again.
   const owner = striker
   const now = Math.floor(Date.now() / 1000)
   const toys: ToyRow[] = found.map((f, i) => ({

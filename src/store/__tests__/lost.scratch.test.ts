@@ -7,7 +7,7 @@
 import '../../test/quietClock'
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, it, vi } from 'vitest'
 
 if (typeof localStorage === 'undefined') {
   const mem = new Map<string, string>()
@@ -129,37 +129,40 @@ afterEach(async () => {
 })
 
 
-it('scratch: a key already replaced, what is left of its blocks', async () => {
-  const s0 = terrainSession!, out = (k: string, v: unknown): void => console.log('OUT', k, JSON.stringify(v))
-  await surveyed(); mineOne(); mineOne(); await flush('t')
-  const [old] = await kept()
-  const at = useCyberspace.getState().cursor, slot = s0.world.slotAtCs(Number(at.x - s0.world.origin.x), Number(at.y - s0.world.origin.y), Number(at.z - s0.world.origin.z))!
-  const base = slot.base, key = slot.key, gone = [...slot.own!.keys()].filter((c) => slot.own![c] !== slot.generated![c])
-  await reload(1)
-  await settle(500)
-  const fresh = builderRecord(me())!.current!
-  out('replaced', { changed: fresh !== old, kept: (await kept()).length, named: !!namedKey(me()) })
-  const slot2 = terrainSession!.world.slotByKey(key)!
-  out('own blocks still changed here', gone.map((c) => slot2.own![c] !== slot2.generated![c]))
-  // One of the two mined cells filled again.
-  const cell: [number, number, number][] = []
-  const s = terrainSession!
-  for (let y = -40; y < 40 && !cell.length; y++) for (let z = -40; z < 40 && !cell.length; z++) for (let x = -40; x < 40 && !cell.length; x++) { const l = s.world.locate(x, y, z); if (l.slot?.key === key && l.cell === gone[0]) cell.push([x, y, z]) }
-  const id = Number(Object.entries(T().inventory.counts).find(([, n]) => n > 0)![0])
-  T().assignSlot(id, 8); T().selectSlot(T().inventory.hotbar.indexOf(id))
-  out('placed again', { ok: T().place(null, { cell: cell[0], eye: null }), message: T().message })
-  published.length = 0
-  await flush('t')
-  out('before the next move', { sent: published.length, words: useShare.getState().words })
-  held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000) + 1)))
-  await confirmTags(); await settle(300); await flush('t'); await settle(300)
-  out('after it', { by: published.map((e) => (e.pubkey === fresh ? 'new' : e.pubkey === old ? 'old' : '?')), words: useShare.getState().words })
-  const { key: rk, lookupId } = chunkRegionKey(base)
-  const layers: StackLayer[] = []
-  for (const ev of held.filter((e) => e.kind === LAYER_KIND)) {
-    const r = await readLayer(ev, { verify: (e) => verifyEvent(e as never), key: rk, lookupId, ground: async (plane, rev) => generate({ ...base, plane }, null, rev).blocks, keyStatus: async () => (builderKeyValid(ev.pubkey, held.filter((e) => e.kind === 3333)) ? 'valid' : 'void') })
-    if (r.status === 'counted') layers.push(r.layer)
+
+it('scratch: a key already replaced, a block it placed taken away again', async () => {
+  const out = (k: string, v: unknown): void => console.log('OUT', k, JSON.stringify(v))
+  await surveyed()
+  const at = useCyberspace.getState().cursor, s0 = terrainSession!
+  const slot = s0.world.slotAtCs(Number(at.x - s0.world.origin.x), Number(at.y - s0.world.origin.y), Number(at.z - s0.world.origin.z))!, base = slot.base, key = slot.key
+  const find = (): [number, number, number] => {
+    const s = terrainSession!
+    for (let y = 0; y < 32; y++) for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) if (s.world.locate(x, y, z).slot?.key === key && s.world.blockCs(x, y, z) === EMPTY && T().inventory.counts[42]) { if (T().place(null, { cell: [x, y, z], eye: null })) return [x, y, z] }
+    throw new Error('no air')
   }
-  const v = resolveStack(layers, base.plane as 0 | 1, { me: 'f'.repeat(64), follows: new Set(), home: () => false })
-  out('a stranger sees', { layers: layers.map((l) => (l.builder === old ? 'old' : 'new')), first: v.values[gone[0]], second: v.values[gone[1]], placed: id })
+  const ID = 42
+  T().carry(ID, 1); T().assignSlot(ID, 8); T().selectSlot(T().inventory.hotbar.indexOf(ID))
+  const cell = find(), c = terrainSession!.world.locate(...cell).cell
+  const have = (): number => T().inventory.counts[ID] ?? 0
+  await flush('t')
+  const [old] = await kept()
+  out('placed under the old key', { bag: have(), sent: published.length })
+  await reload(1); await settle(500)
+  const fresh = builderRecord(me())!.current!
+  out('replaced', { changed: fresh !== old, shows: terrainSession!.world.blockCs(...cell) })
+  out('mined', { ok: T().mine({ cell, normal: [0, 1, 0], distance: 1 }), bag: have(), shows: terrainSession!.world.blockCs(...cell) })
+  held.push(await useCyberspace.getState().signEvent(spawnTemplate(me(), Math.floor(Date.now() / 1000) + 1)))
+  await confirmTags(); await settle(300); await flush('t'); await settle(500)
+  const seen = async (): Promise<unknown> => {
+    const { key: rk, lookupId } = chunkRegionKey(base), layers: StackLayer[] = []
+    for (const ev of held.filter((e) => e.kind === LAYER_KIND)) {
+      const r = await readLayer(ev, { verify: (e) => verifyEvent(e as never), key: rk, lookupId, ground: async (plane, rev) => generate({ ...base, plane }, null, rev).blocks, keyStatus: async () => (builderKeyValid(ev.pubkey, held.filter((e) => e.kind === 3333)) ? 'valid' : 'void') })
+      if (r.status === 'counted') layers.push(r.layer)
+    }
+    return { layers: layers.map((l) => (l.builder === old ? 'old' : 'new')), value: resolveStack(layers, base.plane as 0 | 1, { me: 'f'.repeat(64), follows: new Set(), home: () => false }).values[c] }
+  }
+  out('shared under the new key', { shows: terrainSession!.world.blockCs(...cell), stranger: await seen(), words: useShare.getState().words })
+  out('mined again', { ok: terrainSession!.world.blockCs(...cell) > 0 && T().mine({ cell, normal: [0, 1, 0], distance: 1 }), bag: have() })
+  await flush('t'); await settle(500)
+  out('shared again', { shows: terrainSession!.world.blockCs(...cell), stranger: await seen(), bag: have() })
 }, 60_000)

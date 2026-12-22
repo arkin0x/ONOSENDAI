@@ -305,36 +305,68 @@ describe('a thin fence the pull leans away from', () => {
   })
 })
 
-/** The way the pull holds up, and the way back out of the pocket, straight against the last push: square to it. */
-const POCKETS: Array<[string, V3, V3]> = [
-  ['leaning on a side harder than on the floor', [0.622, 0.424, -0.658], [0.006, 0.938, 0.347]],
-  ['leaning on a side as hard as on the floor', [0.688, 0.67, -0.278], [-0.529, 0.834, 0.155]],
-]
+/** A pocket five gibsons deep, the way up in it, looking the way of the last push (square to it), and the walker standing in it. */
+async function inPocket(up3: V3, ahead: V3, foot = 0): Promise<{ at: () => V3; go: (ms: number, each?: () => void) => Promise<void> }> {
+  const mid: Position = { ...start }
+  const plane = useCyberspace.getState().plane as 0 | 1
+  const items: WorldItem[] = [{ key: 'pocket', type: 'shard', at: mid, plane, height: 12, mine: false, shard: pocket(5, foot) }]
+  useShards.setState({ worldItems: () => items })
+  const well = up3.map((x) => BigInt(Math.round(-40 * x)))
+  wellField.set([{ key: 'w', at: { x: mid.x + well[0], y: mid.y + well[1], z: mid.z + well[2] }, plane, cores: 8, strength: 2 }], clock, true)
+  walk(true)
+  await wallsBuilt()
+  const [f, u] = [ahead, up3]
+  Object.assign(walkFacing, { forward: { x: f[0], y: f[1], z: f[2] }, right: { x: f[1] * u[2] - f[2] * u[1], y: f[2] * u[0] - f[0] * u[2], z: f[0] * u[1] - f[1] * u[0] }, valid: true })
+  const at = (): V3 => { const c = useCyberspace.getState().cursor; return [Number(c.x - mid.x), Number(c.y - mid.y), Number(c.z - mid.z)] }
+  const go = async (ms: number, each?: () => void): Promise<void> => { for (let n = 0; n < ms; n += 96) { frames(96); await land(); each?.() } }
+  await go(1500)
+  expect(wellHold.active).toBe(true)
+  expect(at()).toEqual([0, 0, 0])
+  return { at, go }
+}
+const HARDER: [V3, V3] = [[0.622, 0.424, -0.658], [-0.006, -0.938, -0.347]]
+const AS_HARD: [V3, V3] = [[0.688, 0.67, -0.278], [0.529, -0.834, -0.155]]
 
-describe('a pocket one gibson wide and five deep', () => {
-  for (const [name, up3, back] of POCKETS) it(`${name}: stepping back, the walker climbs out, and never through a wall`, async () => {
-    const mid: Position = { ...start }
-    const plane = useCyberspace.getState().plane as 0 | 1
-    const items: WorldItem[] = [{ key: 'pocket', type: 'shard', at: mid, plane, height: 12, mine: false, shard: pocket(5) }]
-    useShards.setState({ worldItems: () => items })
-    const well = up3.map((x) => BigInt(Math.round(-40 * x)))
-    wellField.set([{ key: 'w', at: { x: mid.x + well[0], y: mid.y + well[1], z: mid.z + well[2] }, plane, cores: 8, strength: 2 }], clock, true)
-    walk(true)
-    await wallsBuilt()
-    const [f, u] = [back.map((x) => -x), up3]
-    Object.assign(walkFacing, { forward: { x: f[0], y: f[1], z: f[2] }, right: { x: f[1] * u[2] - f[2] * u[1], y: f[2] * u[0] - f[0] * u[2], z: f[0] * u[1] - f[1] * u[0] }, valid: true })
-    for (let n = 0; n < 1500; n += 96) { frames(96); await land() }
-    expect(wellHold.active).toBe(true)
-    expect(useCyberspace.getState().cursor).toEqual(mid)
+describe('a pocket one gibson wide and five deep, and a wall the pull leans on', () => {
+  for (const [name, [up3, ahead]] of [['harder than', HARDER], ['as hard as', AS_HARD]] as const) it(`the pull on a side ${name} on the floor: stepping back, the walker climbs out, and never through a wall`, async () => {
+    const { at, go } = await inPocket(up3, ahead)
     down('KeyS')
     let high = 0
-    for (let n = 0; n < 6000; n += 96) {
-      frames(96); await land()
-      const c = useCyberspace.getState().cursor
-      const at = [Number(c.x - mid.x), Number(c.y - mid.y), Number(c.z - mid.z)]
-      high = Math.max(high, at[1])
-      if (at[1] < 4) expect([at[0], at[2]]).toEqual(high < 4 ? [0, 0] : [at[0], at[2]])
-    }
+    await go(6000, () => {
+      const p = at()
+      high = Math.max(high, p[1])
+      if (high < 4) expect([p[0], p[2]]).toEqual([0, 0])
+    })
     expect(high).toBeGreaterThanOrEqual(4)
+  })
+
+  it('held against its wall for a second, then turned round: the walker leaves the wall at once', async () => {
+    // Not in the pocket: on top of its block, a side of the pull behind it, up to a wall and back.
+    const mid: Position = { ...start }
+    const plane = useCyberspace.getState().plane as 0 | 1
+    const lay = (a: number, n: number, z: number): V3 => [a, n, z]
+    const items: WorldItem[] = [{ key: 'fence', type: 'shard', at: { x: mid.x + 2n, y: mid.y - 1n, z: mid.z }, plane, height: 12, mine: false, shard: fencedSlab(lay, 9) }]
+    useShards.setState({ worldItems: () => items })
+    wellField.set([{ key: 'w', at: { x: mid.x + 18n, y: mid.y - 14n, z: mid.z }, plane, cores: 2, strength: 1 }], clock, true)
+    walk(true)
+    await wallsBuilt()
+    const go = async (ms: number): Promise<void> => { for (let n = 0; n < ms; n += 96) { frames(96); await land() } }
+    const x = (): number => Number(useCyberspace.getState().cursor.x - mid.x)
+    await go(1200)
+    Object.assign(walkFacing, { forward: { x: 1, y: 0, z: 0 }, right: { x: 0, y: 0, z: 1 }, valid: true })
+    down('KeyW')
+    await go(1000)
+    const wall = x()
+    Object.assign(walkFacing, { forward: { x: -1, y: 0, z: 0 }, right: { x: 0, y: 0, z: -1 } })
+    await go(1000)
+    expect(x()).toBeLessThan(wall - 3)
+  })
+
+  // Only straight up is open from its floor; from a side, the ways out under the others are.
+  for (const keys of [['KeyS'], ['KeyA'], ['KeyD'], ['KeyW', 'KeyA'], ['KeyW', 'KeyD']]) it(`its sides open at the foot: with ${keys.join(' and ')} the walker gets out`, async () => {
+    const { at, go } = await inPocket(...HARDER, 0.8)
+    for (const k of keys) down(k)
+    await go(3000)
+    expect(Math.hypot(...at())).toBeGreaterThan(1.5)
   })
 })

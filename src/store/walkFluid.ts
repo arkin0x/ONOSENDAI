@@ -1628,8 +1628,8 @@ function deadStop(): boolean {
     stillAt[0] = p[0]; stillAt[1] = p[1]; stillAt[2] = p[2]
     stillSteps = 0
   }
-  if (still) stillSteps = Math.min(stillSteps + 1, DEAD_STOP)
-  return stillSteps === DEAD_STOP
+  if (still) stillSteps = Math.min(stillSteps + 1, 2 * DEAD_STOP)
+  return stillSteps >= DEAD_STOP
 }
 
 /** When pushedDown last looked for another face, on the walk's clock: asked again AIR_RECHECK_MS later, not every substep. */
@@ -1675,13 +1675,18 @@ function pushedDown(on: Readonly<AxisDirection>, length: bigint, now: number): R
 
 /**
  * At a dead stop: the ways out in turn (pushOff), and where they change nothing, another ground the push gets on from
- * (wayOn). So whichever way it is pushed, no ground holds the walker where another face lets it go.
+ * (wayOn). So whichever way it is pushed, no ground holds the walker where another face lets it go. Standing there as
+ * long `again`, what pushOff let go of was no help: a face pushed off by next to nothing beside an edge, say.
  */
 function letGo(on: Readonly<AxisDirection>, length: bigint, now: number): Readonly<AxisDirection> | null {
   const c = wellWalker.contact
   const x = c[0], y = c[1], z = c[2]
-  const next = pushOff(on, length)
-  return next === on && c[0] === x && c[1] === y && c[2] === z ? wayOn(on, length, now) : next
+  const again = stillSteps === 2 * DEAD_STOP
+  let next = pushOff(on, length, again)
+  if (next === on && c[0] === x && c[1] === y && c[2] === z) next = wayOn(on, length, now)
+  // Then every way out has its turn anew: the push may have turned since, off the very face it stood against.
+  if (again || next !== on) stillSteps = 0
+  return next
 }
 
 /** Of its whole push, this much along an axis is a push that way: the step lays less of it on no ground (lib/gravityWell/wellWalk.ts wellStep). */
@@ -1752,9 +1757,10 @@ const pushInto = vec3()
  * | pressed harder than the riser, or it is the walk's own ground and grips on its own once every riser pushed off is let go (GRIP_STATIC) | it lets go of them and walks off it along the ground |
  * | anything else | the riser is its ground now, and the old ground a step to climb |
  *
- * Gives the ground it stands on now. Pushed any other way, nothing changes.
+ * Gives the ground it stands on now. Pushed any other way, or `again` with the risers let go of to no end, it is the
+ * edge or the riser ahead that holds it (overLip, overRiser); else nothing changes.
  */
-function pushOff(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDirection> | null {
+function pushOff(on: Readonly<AxisDirection>, length: bigint, again: boolean): Readonly<AxisDirection> | null {
   const c = wellWalker.contact
   const G = wellScratch.G
   const w = wellEnv.wish
@@ -1770,7 +1776,7 @@ function pushOff(on: Readonly<AxisDirection>, length: bigint): Readonly<AxisDire
   let riser = -1
   for (let j = 0; j < 3; j++) {
     pushInto[j] = c[j] === 0 ? 0 : (w[j] - (wn * G[j]) / n2) * c[j]
-    if (j !== o && pushInto[j] < 0 && (riser < 0 || Math.abs(G[j]) > Math.abs(G[riser]))) riser = j
+    if (!again && j !== o && pushInto[j] < 0 && (riser < 0 || Math.abs(G[j]) > Math.abs(G[riser]))) riser = j
   }
   if (riser < 0) return own ? on : pushInto[o] < 0 ? overRiser(on, length) : overLip(on, length)
   const N = Math.abs(G[o])

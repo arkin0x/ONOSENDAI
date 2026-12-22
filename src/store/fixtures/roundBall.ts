@@ -57,8 +57,11 @@ export function fencedSlab(turn: (along: number, off: number, across: number) =>
   return withConstrain({ ...newShard('Fence'), mode: 'solid', extent: 128, vertices, faces }, 'all')
 }
 
-/** A block with a pocket from its top down, a gibson across, the walker's own at its origin: its floor 0.7 under that, `deep` gibsons under the top. */
-export function pocket(deep: number): ShardModel {
+/**
+ * A block with a pocket from its top down, a gibson across, the walker's own at its origin: its floor 0.7 under that,
+ * `deep` gibsons under the top. All its sides but the one to +z begin `foot` over the floor.
+ */
+export function pocket(deep: number, foot = 0): ShardModel {
   const vertices: ShardModel['vertices'] = []
   const faces: ShardModel['faces'] = []
   const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void => {
@@ -71,9 +74,9 @@ export function pocket(deep: number): ShardModel {
   }
   const top = deep - 0.7
   box(-9, 9, -4.7, -0.7, -9, 9)
-  box(-9, -0.55, -0.7, top, -9, 9)
-  box(0.55, 9, -0.7, top, -9, 9)
-  box(-0.55, 0.55, -0.7, top, -9, -0.55)
+  box(-9, -0.55, foot - 0.7, top, -9, 9)
+  box(0.55, 9, foot - 0.7, top, -9, 9)
+  box(-0.55, 0.55, foot - 0.7, top, -9, -0.55)
   box(-0.55, 0.55, -0.7, top, 0.55, 9)
   return withConstrain({ ...newShard('Pocket'), mode: 'solid', extent: 128, vertices, faces }, 'all')
 }

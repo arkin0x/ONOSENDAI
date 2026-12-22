@@ -39,7 +39,7 @@ import { CODEX_SECTIONS } from '../../lib/codex'
 import { spriteOfId } from '../../lib/sprites/id'
 import { MtpBook } from '../../lib/sprites/motion'
 import { gibsonsOf, measure, newMark, pathNow, type PathNow } from '../../lib/sprites/watch'
-import { fixtureBlocks, hash, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
+import { fixtureBlocks, hash, MOVERS, spriteVectors as V, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { spriteDetailNow } from '../../lib/sprites'
 import { SpriteCardView, SpriteModal } from '../../hud/SpriteModal'
 import { closeSpriteCard, openSpriteCard, useSpriteCard } from '../../hud/spriteOffer'
@@ -50,7 +50,7 @@ import { CodexSprites } from '../BagCodexSprites'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
 const T0 = 1791502849000
-const idOf = (i: number): string => V.sprites[i].id
+const idOf = (i: number): string => MOVERS[i].id
 const ctx = () => ({ clock: 970600, time, hash, mtp: new MtpBook(time) })
 const nowOf = (id: string, t: number): PathNow => pathNow(spriteOfId(id)!, t, ctx()) as PathNow
 const cls = (h: Host): string => String(h.props.className ?? '')
@@ -105,7 +105,7 @@ describe('the CODEX has a SPRITES section', () => {
     expect(rows(m).length).toBe(1)
     const words = textOf(rows(m)[0])
     expect(words).toContain('Drifter')
-    expect(words).toContain('Class 8 far ranger, 8 chunks')
+    expect(words).toContain('Class 4 ranger, 2 cubes')
     expect(words).toContain(`Traveled${num(travelled(3))} gibsons`)
     expect(words).toContain('SinceBlock 970,520')
     expect(travelled(3)).toBeGreaterThan(0)
@@ -124,9 +124,9 @@ describe('the CODEX has a SPRITES section', () => {
   })
 
   it('every sprite seen is a tile under its family, with the day it was first seen; a watched one is marked', async () => {
-    noteSpritesSeen([idOf(0)], Date.UTC(2026, 11, 14, 12) / 1000)
-    noteSpritesSeen([idOf(2)], Date.UTC(2026, 11, 15, 12) / 1000)
-    watchAt(5)
+    noteSpritesSeen([idOf(1)], Date.UTC(2026, 11, 14, 12) / 1000)
+    noteSpritesSeen([idOf(3)], Date.UTC(2026, 11, 15, 12) / 1000)
+    watchAt(9)
     const m = await mount(createElement(CodexSprites))
     expect(heads(m)).toEqual(['WATCHING1', 'DRIFTERS3', 'NEBULA FLOCKS0', 'CORE SPRITES0'])
     const t = tiles(m)
@@ -137,7 +137,7 @@ describe('the CODEX has a SPRITES section', () => {
   })
 
   it('a row or a tile tapped opens that sprite\'s card', async () => {
-    noteSpritesSeen([idOf(0)], 1_800_000_000)
+    noteSpritesSeen([idOf(1)], 1_800_000_000)
     watchAt(3)
     const m = await mount(createElement(CodexSprites))
     const hit = (li: Host): Host => m.all().find((h) => h.type === 'button' && (has(h, 'codexwatch__hit') || has(h, 'codex__hit')) && textOf(h) === textOf(li))!
@@ -146,8 +146,34 @@ describe('the CODEX has a SPRITES section', () => {
     closeSpriteCard()
     const homebody = tiles(m).find((h) => textOf(h).startsWith('Homebody'))!
     ;(hit(homebody).props.onClick as (e?: unknown) => void)()
-    expect(useSpriteCard.getState().id).toBe(idOf(0))
+    expect(useSpriteCard.getState().id).toBe(idOf(1))
     await m.unmount()
+  })
+
+  it('one that is gone keeps its row and its tile, marked, with how far it had got and the day it was watched from', async () => {
+    const gone = V.gone[1].id as string
+    localStorage.setItem(`onosendai:sprites:${ME}`, JSON.stringify({ v: 1, watched: { [gone]: { at: Date.UTC(2026, 11, 19, 12), block: 970520, from: [1, 2, 3], upTo: 970600, sum: 65536 * 1234 } }, seen: { [gone]: Date.UTC(2026, 11, 18, 12) / 1000 } }))
+    loadSprites()
+    const m = await mount(createElement(CodexSprites))
+    stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })
+    await settled()
+    expect(heads(m).slice(0, 2)).toEqual(['WATCHING1', 'DRIFTERS1'])
+    expect(textOf(rows(m)[0])).toBe('GONEDrifterClass 15 legend, 1,024 chunksTraveled1,234 gibsonsSinceDec 19, 2026')
+    expect(textOf(tiles(m)[0])).toBe('GONELegendDec 18, 2026')
+    await m.unmount()
+    // Its card: what it was, no VIEW, and UNWATCH takes the row away; the tile stays.
+    openSpriteCard(gone)
+    const c = await mount(createElement(SpriteModal))
+    await settled()
+    expect(c.says('SPRITE, GONE')).toBe(true)
+    expect(c.says('1,234 gibsons')).toBe(true)
+    expect(c.says('Since Dec 19, 2026')).toBe(true)
+    expect(c.buttons('VIEW').length).toBe(0)
+    await c.press('UNWATCH')
+    expect(spritesFor(ME).watched).toEqual({})
+    expect(spritesFor(ME).seen[gone]).toBeDefined()
+    expect(useSpriteCard.getState().id).toBeNull()
+    await c.unmount()
   })
 
   it('another identity\'s record is not shown', async () => {
@@ -201,12 +227,13 @@ describe('WATCH on the card', () => {
     useCyberspace.setState({ identity: { ...useCyberspace.getState().identity, pubkey: ME } })
   })
 
-  it('the open card: it is marked seen, WATCH keeps its block and place, the distance follows, UNWATCH takes it off', async () => {
+  it('the open card: opening it marks nothing as seen, WATCH does and keeps its block and place, the distance follows, UNWATCH takes it off', async () => {
     openSpriteCard(idOf(3))
     const m = await mount(createElement(SpriteModal))
     await settled()
-    expect(spritesFor(ME).seen[idOf(3)]).toBeDefined()
+    expect(spritesFor(ME).seen[idOf(3)]).toBeUndefined()
     await m.press('WATCH')
+    expect(spritesFor(ME).seen[idOf(3)]).toBeDefined()
     const now = nowOf(idOf(3), NOW_MS)
     expect(spritesFor(ME).watched[idOf(3)]).toMatchObject({ at: NOW_MS, block: now.k, from: now.P })
     stepSpriteTravel(undefined, { ms: Infinity, turns: Infinity })

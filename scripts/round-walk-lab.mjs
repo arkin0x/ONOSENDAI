@@ -49,15 +49,14 @@ try {
   await hold()
   /** Where this key begins, and comes back to on every page load: the last phase puts the ball over its head there. */
   const home = await page.evaluate(() => { const p = window.__m.C.getState().position; return [p.x, p.y, p.z].map(String) })
-  const inRoom = Number(BigInt(home[1]) & 4095n)
-  if (inRoom > 4096 - R - 40 || inRoom < 40) { console.log(NAME, 'home is at the edge of its room: another key'); continue }
+  if (home.some((v) => { const inRoom = Number(BigInt(v) & 4095n); return inRoom > 4096 - R - 40 || inRoom < 40 })) { console.log(NAME, 'home is at the edge of its room: another key'); continue }
   // The ball and its well, in every page: `at` its middle, `late` ms before the well is there.
   const install = (o) => page.evaluate(async ({ R, SUB, cores, strength, from, late, home }) => {
     const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const S = (await import('/src/store/useShards.ts')).useShards
     const { wellField } = await import('/src/store/wellHold.ts')
     const h = C.getState().position; const room = (v) => ((v >> 12n) << 12n) + 1000n
-    const mid = from === 'room' ? { x: room(h.x), y: room(h.y), z: room(h.z) } : { x: BigInt(home[0]), y: BigInt(home[1]) + BigInt(from), z: BigInt(home[2]) }
+    const mid = from === 'room' ? { x: room(h.x), y: room(h.y), z: room(h.z) } : { x: BigInt(home[0]) + BigInt(from[0]), y: BigInt(home[1]) + BigInt(from[1]), z: BigInt(home[2]) + BigInt(from[2]) }
     const g = (1 + Math.sqrt(5)) / 2
     let v = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
     let f = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]]
@@ -111,20 +110,13 @@ try {
     const s = await now(); say(`${name}, height above it, held, on it, every second`, { path }); say(name, { gravityWentOff: off, ...s })
     await page.screenshot({ timeout: 120000, path: `${OUT}/${NAME}-${name}.png` })
   }
-  await loaded('load-underside', Math.round(R) + 1, 900)
-  await loaded('load-12-under', Math.round(R) + 12, 900)
-  // Down onto it from below and from the side, in the page's own time: how long, where, and whether it stays.
-  if (process.env.LAPS === '0') {
-    await page.reload({ waitUntil: 'load' }); await hold(); say('ball', await install({ from: 'room', late: 0 })); await page.waitForTimeout(4000)
-    for (const [name, d] of [['below', [0, -R - 12, 0]], ['side', [R + 12, 0, 0]]]) {
-      await stand(d, true); const path = []; let landed = null; const t0 = Date.now()
-      for (let k = 0; k < 40; k++) { await page.waitForTimeout(250); const s = await now(); if (s.ground && landed === null) landed = (Date.now() - t0) / 1000; if (k % 4 === 3) path.push([+s.h.toFixed(1), s.held, s.ground]) }
-      const a = await now(); await page.waitForTimeout(5000); const b = await now()
-      say(`fell from ${name}, height above it, held, on it, every second`, { path }); say(`fell from ${name}`, { landed, aside: deg(d, b.P), driftAfter: Math.hypot(...a.P.map((x, i) => x - b.P[i])), ...b })
-      await page.screenshot({ timeout: 120000, path: `${OUT}/${NAME}-fell-${name}.png` })
-    }
-    ok = true; continue
-  }
+  const ways = (process.env.WAYS ?? 'underside,12-under').split(',')
+  if (ways.includes('underside')) await loaded('load-underside', [0, Math.round(R) + 1, 0], 900)
+  if (ways.includes('12-under')) await loaded('load-12-under', [0, Math.round(R) + 12, 0], 900)
+  // Beside it, level with its middle, and beside it on a slant: the well takes you across, by hops you sign yourself.
+  if (ways.includes('12-beside')) await loaded('load-12-beside', [Math.round(R) + 12, 0, 0], 900)
+  if (ways.includes('12-slant')) await loaded('load-12-slant', [0, Math.round((R + 12) * Math.SQRT1_2), Math.round((R + 12) * Math.SQRT1_2)], 900)
+  if (process.env.LAPS === '0') { ok = true; continue }
   say('ball', await install({ from: 'room', late: 0 }))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   await stand([0, R + 12, 0], false); await page.waitForTimeout(4000)

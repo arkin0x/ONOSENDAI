@@ -31,10 +31,10 @@ vi.mock('../../lib/relay', () => ({
 
 import { newShard, type ShardModel } from 'sno-core/shards'
 import { forgeKey, openWithSecret, readContents } from '../../lib/chests'
-import { CHEST_KIND, bagEntries, chestInnerTemplate, chestItemOf, keptChestTags, type ChestItem, type KeyItem } from '../../lib/hidden'
+import { CHEST_KIND, TWO_LOCKS, bagEntries, chestInnerTemplate, chestItemOf, type ChestItem, type KeyItem } from '../../lib/hidden'
 import { doorSecretWithKey } from '../../lib/doors'
 import { isUnreadLook } from '../../lib/looks'
-import { hexToBytes, type NostrEvent } from '../../lib/events'
+import { hexToBytes, positionHex, type NostrEvent } from '../../lib/events'
 import { publishMany } from '../../lib/relay'
 import type { Position } from '../../lib/space'
 import { doorSecret, keepDoorSecret, resetDoorSecrets } from '../doorSecrets'
@@ -114,14 +114,34 @@ describe('what a chest signed again keeps', () => {
   const before = { tags: [['C', 'old'], ['title', 'Old'], ['name', 'Old'], ['lock', 'a'.repeat(64), 'c'.repeat(64)], ['requires', 'old'], ['look', 'old'], ['door', '4'], LATER, MELODY, LATER_AGAIN, ['-']] }
 
   it('every tag it does not write itself, in order, and none of its own twice', () => {
-    expect(keptChestTags(before, item.lockPubkey)).toEqual([LATER, MELODY, LATER_AGAIN])
     const tags = chestInnerTemplate(item, CURSOR, 0, 1, before).tags
     expect(tags.map((t) => t[0])).toEqual(['C', 'title', 'lock', 'requires', 'x-later', 'melody', 'x-later', '-'])
+    expect(tags.slice(4, -1)).toEqual([LATER, MELODY, LATER_AGAIN])
     expect(tags.find((t) => t[0] === 'title')).toEqual(['title', 'New'])
   })
 
   it('a melody only under the lock it was made for', () => {
-    expect(keptChestTags(before, 'd'.repeat(64))).toEqual([LATER, LATER_AGAIN])
+    expect(chestInnerTemplate({ ...item, lockPubkey: 'd'.repeat(64) }, CURSOR, 0, 1, before).tags.slice(4, -1)).toEqual([LATER, LATER_AGAIN])
+  })
+
+  it('text cut at a space is still the same text: a title and a label whose character 64 is one go out whole', () => {
+    const cut = `${'a'.repeat(63)} and the rest of it`
+    const long = { tags: [['C', 'old'], ['title', cut, 'en'], ['lock', item.lockPubkey, 'c'.repeat(64)], ['requires', cut, 'en'], ['-']] }
+    const read = chestItemOf({ kind: CHEST_KIND, content: 'p', tags: long.tags })!
+    expect(read.name).toHaveLength(64)
+    // As a form gives it back: trimmed.
+    const again = (lockPubkey: string) => chestInnerTemplate({ ...item, name: read.name.trim(), requires: read.requires.trim(), lockPubkey }, CURSOR, 0, 1, long).tags
+    expect(again(item.lockPubkey).slice(1, 4)).toEqual([['title', cut, 'en'], ['lock', item.lockPubkey, item.senderPubkey], ['requires', cut, 'en']])
+    // Another lock: the label goes out as it was seen, and no further.
+    expect(again('d'.repeat(64))[3]).toEqual(['requires', 'a'.repeat(63)])
+  })
+
+  it('what is said beside a place goes with it, and beside a title with the title', () => {
+    const at = positionHex(CURSOR, 0)
+    const said = { tags: [['C', at, 'place later'], ['name', 'New', 'name later'], ['lock', item.lockPubkey, item.senderPubkey], ['requires', 'r'], ['C', at, 'again'], ['-']] }
+    expect(chestInnerTemplate(item, CURSOR, 0, 1, said).tags).toEqual(said.tags)
+    expect(chestInnerTemplate(item, { ...CURSOR, x: CURSOR.x + 1n }, 0, 1, said).tags).toEqual([['C', positionHex({ ...CURSOR, x: CURSOR.x + 1n }, 0)], ...said.tags.slice(1, 4), ['-']])
+    expect(chestInnerTemplate({ ...item, name: 'Newer' }, CURSOR, 0, 1, said).tags).toEqual([said.tags[0], ['title', 'Newer'], ...said.tags.slice(2)])
   })
 
   it('a chest that is new writes only its own', () => {
@@ -294,7 +314,7 @@ describe('a door', () => {
 describe('a chest a newer app wrote, moved by this one', () => {
   const LONG = `${'whistle by the old well, '.repeat(4)}twice`
   /** What a newer app may do with the tags this one writes itself: values after the known ones, text longer than is read here, and looks of its own. */
-  const newer = async (made: MyDeployment): Promise<MyDeployment> => {
+  const newer = async (made: MyDeployment, locks = 1): Promise<MyDeployment> => {
     const [closed] = made.inner.tags.filter((t) => t[0] === 'look')
     const later = JSON.stringify({ ...(JSON.parse(closed[1]) as object), 'x-later': { hinge: 3 } })
     const tags = made.inner.tags.flatMap((t): string[][] => {
@@ -305,7 +325,9 @@ describe('a chest a newer app wrote, moved by this one', () => {
       return [t]
     })
     // One that is no model at all, longer than a tag carries here, and an open look with a value after it.
+    // And a second lock, a second label, title and closed look, between tags never heard of.
     tags.splice(-1, 0, ['look', 'not a model '.repeat(3000), 'ajar'], ['look', later, 'open', 'slow'], LATER, MELODY)
+    if (locks > 1) tags.splice(tags.findIndex((t) => t[0] === 'lock') + 1, 0, LATER_AGAIN, ['lock', '1'.repeat(64), '2'.repeat(64), 'sealed for the second'], ['requires', 'or a gold key'], ['title', 'Truhe', 'de'])
     const inner = await C().signEvent({ kind: CHEST_KIND, created_at: made.inner.created_at, content: made.inner.content, tags })
     const secret = doorSecret(me(), made.eventId)
     if (secret) keepDoorSecret(me(), inner.id, secret)
@@ -313,8 +335,8 @@ describe('a chest a newer app wrote, moved by this one', () => {
     useShards.setState({ mine: S().mine.map((m) => (m.eventId === made.eventId ? next : m.room?.doorId === made.eventId ? { ...m, room: { doorId: inner.id } } : m)) })
     return next
   }
-  /** Every tag but its place, in no particular order. */
-  const rest = (tags: string[][]): string[] => tags.filter((t) => t[0] !== 'C').map((t) => JSON.stringify(t)).sort()
+  /** Every tag but its place, in the order they stand. */
+  const rest = (tags: string[][]): string[][] => tags.filter((t) => t[0] !== 'C')
   const near = { ...CURSOR, x: CURSOR.x + 1n }
 
   it('MOVE changes its place and nothing else: every tag, its seal and what is inside', async () => {
@@ -380,7 +402,7 @@ describe('a chest a newer app wrote, moved by this one', () => {
     const tag = (x: MyDeployment, name: string) => x.inner.tags.find((t) => t[0] === name)!
     expect(await S().resealChest(d.eventId, { name: 'After', requires: d.chest!.requires, lock: lockTo(lock), contents: await sealedContents(d.eventId) })).toBeNull()
     const same = named('After')
-    expect(tag(same, 'title')).toEqual(['title', 'After', 'title later'])
+    expect(tag(same, 'title')).toEqual(['title', 'After'])
     expect(tag(same, 'lock').slice(3)).toEqual(['salt', 'ff'.repeat(16)])
     expect(tag(same, 'requires')).toEqual(['requires', LONG, 'en'])
     const other = forgeKey('Gold Key')
@@ -389,6 +411,75 @@ describe('a chest a newer app wrote, moved by this one', () => {
     expect(tag(now, 'lock')).toHaveLength(3)
     expect(tag(now, 'lock')[1]).toBe(other.itemPubkey)
     expect(tag(now, 'requires')).toEqual(['requires', 'gold'])
-    expect(tag(now, 'title')).toEqual(['title', 'After', 'title later'])
+  })
+
+  it('another lock under the same label puts out only the label that was read', async () => {
+    const d = await newer(await seal('Chest', false))
+    const other = forgeKey('Gold Key')
+    expect(await S().resealChest(d.eventId, { name: d.chest!.name, requires: d.chest!.requires, lock: lockTo(other), contents: await sealedContents(d.eventId) })).toBeNull()
+    const now = named('Chest')
+    expect(now.chest!.lockPubkey).toBe(other.itemPubkey)
+    expect(now.inner.tags.filter((t) => t[0] === 'requires')).toEqual([['requires', d.chest!.requires.trim()]])
+    // The title was not touched, so what is said beside it stays.
+    expect(now.inner.tags.find((t) => t[0] === 'title')).toEqual(['title', 'Chest', 'title later'])
+  })
+
+  it('MOVE of one with two locks keeps both, and every other second tag, where they stood', async () => {
+    const d = await newer(await seal('Chest', false), 2)
+    expect(d.inner.tags.filter((t) => t[0] === 'lock')).toHaveLength(2)
+    await move(d, near)
+    expect(S().deployError).toBeNull()
+    const now = named('Chest')
+    expect(now.eventId).not.toBe(d.eventId)
+    expect(rest(now.inner.tags)).toEqual(rest(d.inner.tags))
+    expect(now.inner.tags.map((t) => t[0])).toEqual(d.inner.tags.map((t) => t[0]))
+    expect(now.inner.content).toBe(d.inner.content)
+  })
+
+  it('SEAL into a room keeps both locks too, its model sealed again for the room', async () => {
+    const vertices = Array.from({ length: 1400 }, (_, i) => ({ p: [i % 8, (i >> 3) % 8, (i >> 6) % 8] as [number, number, number], c: [1, 0.5, 0] as [number, number, number] }))
+    const big: ShardModel = { ...newShard('Monument'), unit: 4, vertices, faces: [[0, 1, 2]] }
+    useWorkshop.setState({ shards: [big] })
+    const made = await seal('Chest', false, lock, HEIGHT, { from: 'mine', shardId: big.id })
+    const d = await withTags(made, [LATER, ['lock', '1'.repeat(64), '2'.repeat(64)], ['requires', 'or a gold key']])
+    const door = await seal('Door', true, forgeKey('Gold Key'))
+    expect(await S().sealIntoRoom(door.eventId, [d.eventId])).toBeNull()
+    const now = named('Chest')
+    expect(now.room).toEqual({ doorId: door.eventId })
+    expect(now.eventId).not.toBe(d.eventId)
+    const but = (tags: string[][]) => tags.filter((t) => t[0] !== 'look')
+    expect(but(now.inner.tags)).toEqual(but(d.inner.tags))
+    expect(now.inner.tags.map((t) => t[0])).toEqual(d.inner.tags.map((t) => t[0]))
+  })
+
+  it('a new lock on one door is refused while another door of the room has two', async () => {
+    const north = await seal('North', true)
+    goTo(near)
+    const east = await withTags(await seal('East', true), [['lock', '1'.repeat(64), '2'.repeat(64)]])
+    const ids = S().mine.map((m) => m.eventId)
+    expect(await S().resealDoor(north.eventId, { name: 'North', requires: '', lock: lockTo(forgeKey('New Key')) })).toBe('A door of this room has more than one lock, and this app can only seal it to one. Nothing was changed.')
+    expect(S().mine.map((m) => m.eventId)).toEqual(ids)
+    expect(row(east.eventId).inner).toEqual(east.inner)
+  })
+
+  it('EDIT, a new name, REMOVE and CONVERT refuse one with two locks in words, and change nothing', async () => {
+    const d = await newer(await seal('Chest', false), 2)
+    const door = await newer(await seal('North', true), 2)
+    const before = JSON.stringify(S().mine.map((m) => [m.eventId, m.bagId, m.inner]))
+    const signed = vi.spyOn(C(), 'signEvent')
+    vi.mocked(publishMany).mockClear()
+    const contents = await sealedContents(d.eventId)
+    expect(await S().resealChest(d.eventId, { name: 'After', requires: 'x', lock: lockTo(lock), contents })).toBe(TWO_LOCKS)
+    expect(await S().convertToDoor(d.eventId)).toBe(TWO_LOCKS)
+    expect(await S().resealDoor(door.eventId, { name: 'After', requires: 'x', lock: lockTo(lock) })).toBe(TWO_LOCKS)
+    expect(await S().resealDoor(door.eventId, { name: 'North', requires: 'x', lock: lockTo(forgeKey('Gold Key')) })).toBe(TWO_LOCKS)
+    const [inside] = readContents(openWithSecret(d.chest!, lock.secretHex), me())
+    useShards.setState({ discovered: { [inside.event.id]: { eventId: inside.event.id, chestId: d.eventId } as never } })
+    expect(await S().removeFromChest(inside.event.id)).toBe(TWO_LOCKS)
+    expect(signed).not.toHaveBeenCalled()
+    expect(vi.mocked(publishMany)).not.toHaveBeenCalled()
+    expect(JSON.stringify(S().mine.map((m) => [m.eventId, m.bagId, m.inner]))).toBe(before)
+    // The words are the last guard too: nothing that would seal it again can be made.
+    expect(() => chestInnerTemplate({ ...d.chest!, senderPubkey: '3'.repeat(64) }, near, 0, 1, d.inner)).toThrow(TWO_LOCKS)
   })
 })

@@ -98,7 +98,7 @@ import {
   type BagEntry,
   type Reference,
   type Rumor,
-  chestInnerTemplate,
+  chestInnerTemplate, hasMoreLocks, TWO_LOCKS,
   chestItemOf,
   hasMelodyTag,
   keyInnerTemplate,
@@ -1559,6 +1559,9 @@ export function hideAgainAsks(d: Pick<MyDeployment, 'type' | 'text'>): boolean {
 export const HIDE_AGAIN_REF = 'This one names an object of its own. Place it again from your workshop or the feed.'
 /** Why HIDE AGAIN does nothing for a row whose door is gone. */
 export const HIDE_AGAIN_NO_DOOR = 'Its door is gone, so its room is too.'
+
+/** A new lock on one door of a room seals every door of it again, one with more than one lock among them. */
+const ROOM_TWO_LOCKS = 'A door of this room has more than one lock, and this app can only seal it to one. Nothing was changed.'
 
 /** Why HIDE AGAIN waits: a hide is still going out, and two rewrites at once could drop one. */
 export const HIDE_AGAIN_BUSY = 'A hide is still going out. Try again when it lands.'
@@ -5138,6 +5141,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (tourBuildsNothing()) return TOUR_BUILDS_NOTHING
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.inner.pubkey !== cyber().identity.pubkey) return 'Only the chest’s hider can change it.'
+      if (hasMoreLocks(d.inner)) return TWO_LOCKS
       if (!draft.name.trim()) return 'Name the chest.'
       if (draft.contents.length === 0) return 'Put something in it first.'
       // A reseal replaces everything inside. Nothing kept in the draft, and nothing
@@ -5199,6 +5203,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.chest.door === undefined || d.inner.pubkey !== me) return 'Only the door\u2019s hider can change it.'
+      if (hasMoreLocks(d.inner)) return TWO_LOCKS
       if (!draft.name.trim()) return 'Name the door.'
       const named = { ...d.chest, name: draft.name.trim(), requires: draft.requires.trim() }
       try {
@@ -5217,6 +5222,8 @@ export const useShards = create<ShardsState>((set, get) => {
         const secret = doorSecret(me, eventId)
         if (!secret) return 'Changing the lock needs the door secret. Open the door first.'
         const doorRows = doorRowsOfRoom(d)
+        // Every door of the room is sealed again, so one of them with two locks refuses it for all, before anything is signed.
+        if (doorRows.some((door) => hasMoreLocks(door.inner))) return ROOM_TWO_LOCKS
         // A rotation that did not finish is finished by this one: its rooms go too.
         const owed = doorRows.flatMap((door) => door.rotating ?? [])
         const live = owed.length > 0 || doorRows.some((door) => get().mine.some((m) => m.lookupId === door.lookupId && m.published))
@@ -5372,6 +5379,7 @@ export const useShards = create<ShardsState>((set, get) => {
       const me = cs.identity.pubkey
       const d = get().mine.find((m) => m.eventId === eventId)
       if (!d?.chest || d.type !== 'chest' || d.chest.door !== undefined || d.inner.pubkey !== me) return 'Only the chest\u2019s hider can convert it.'
+      if (hasMoreLocks(d.inner)) return TWO_LOCKS
       if (d.height < 1) return 'A door locks a region: this chest is hidden at height 0, so MOVE it higher first.'
       if (d.room) return 'This chest stands in a room: MOVE it out of the room first.'
       // CONVERT never loses anything: every thing in the chest, as it is, unfiltered.
@@ -6142,7 +6150,7 @@ export const useShards = create<ShardsState>((set, get) => {
               lookSent.push(object)
               return took
             },
-            // One no relay answers for goes as it is drawn here, if it is: its model is known, so the move need not wait for them.
+            // One no relay answers for goes as it is drawn here, if this app can write it back whole: the move need not wait for them.
             ...(movedChest ? { fromKeyHex: movedChest.keyHex, open: async (address: string, keyHex: string) => (await openSealedLookPayload(address, keyHex, fetchLookObject)) ?? drawnLookPayload(address, keyHex) } : {}),
           })
           const named = sealedLookAddresses(sealedLook.tags, owner)
@@ -6881,6 +6889,7 @@ export const useShards = create<ShardsState>((set, get) => {
       if (!found?.chestId) return 'This was not revealed from a chest.'
       const chest = get().mine.find((d) => d.eventId === found.chestId && d.type === 'chest')
       if (!chest?.chest) return 'Only the chest’s hider can change what is inside it, from the device that hid it.'
+      if (hasMoreLocks(chest.inner)) return TWO_LOCKS
       const cs = cyber()
       const me = cs.identity.pubkey
       const opener = openerFor(chest.chest, hiderKeys(useInventory.getState().items, get().mine, me), me, lookupLock)

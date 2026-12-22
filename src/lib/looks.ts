@@ -388,7 +388,8 @@ export function setSealedLookFetch(fetch: SealedLookFetch | null): void {
 /** Where one sealed look stands, under one bag key. */
 export type SealedLookState =
   | { state: 'loading' }
-  | { state: 'ready'; model: ShardModel; bytes: number }
+  /** `whole`: this client writes the model back as the payload it was read from, nothing of it lost. */
+  | { state: 'ready'; model: ShardModel; bytes: number; whole: boolean }
   /** The event is a public object: the look is an ordinary placement. */
   | { state: 'public' }
   | { state: 'missing'; at: number }
@@ -530,6 +531,19 @@ function retryLater(): void {
   }, Math.max(RETRY_MIN_MS, earliest - Date.now()))
 }
 
+/** Whether two parsed JSON values say the same, whatever order their keys came in. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b || Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+}
+
+/** Whether this client writes `model` back as the payload `plain` it was read from. Never throws: a model that cannot be written still draws. */
+function writesBack(plain: string, model: ShardModel): boolean {
+  try { return sameJson(JSON.parse(plain), JSON.parse(JSON.stringify(toPayload(model)))) } catch { return false }
+}
+
 async function openSealedLook(address: string, keyHex: string, hint: string | undefined, fetch: SealedLookFetch): Promise<SealedLookState> {
   const missing: SealedLookState = { state: 'missing', at: Date.now() }
   try {
@@ -545,7 +559,8 @@ async function openSealedLook(address: string, keyHex: string, hint: string | un
     let model: ShardModel | null = null
     try { model = fromPayload(JSON.parse(plain), `look:${address}`) } catch { model = null }
     if (!model) return missing
-    return { state: 'ready', model: ownedLook(model, a.pubkey), bytes: bytesOf(plain) }
+    const own = ownedLook(model, a.pubkey)
+    return { state: 'ready', model: own, bytes: bytesOf(plain), whole: writesBack(plain, own) }
   } catch {
     return missing
   }
@@ -595,10 +610,15 @@ export function lookTagsOf(tags: readonly unknown[] | undefined, author: string 
   return { closed: read(closed), open: read(open), ...(pending ? { pending } : {}) }
 }
 
-/** The payload of a sealed look already opened here, or null: what a MOVE seals again when no relay answers for it. Asks nothing of anyone. */
+/**
+ * The payload of a sealed look already opened here, or null: what a MOVE seals
+ * again when no relay answers for it. Only one this client writes back whole:
+ * a newer client's may hold what is not read here, and sealing the drawing
+ * again would lose it. Asks nothing of anyone.
+ */
 export function drawnLookPayload(address: string, keyHex: string): { payload: string } | null {
   const held = sealedLooks.get(`${address}|${keyHex}`)
-  return held?.state === 'ready' ? { payload: JSON.stringify(toPayload(held.model)) } : null
+  return held?.state === 'ready' && held.whole ? { payload: JSON.stringify(toPayload(held.model)) } : null
 }
 
 /** A `look` tag of a kind this client does not read: neither closed nor open (§3.6). A newer client's, so it is never dropped, and never read as geometry. */

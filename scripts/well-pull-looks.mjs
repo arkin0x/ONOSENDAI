@@ -56,8 +56,8 @@ try {
   await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
   await page.waitForTimeout(1500)
   // The well by hand, its middle `ahead`, `up` and `aside` (toward the middle of the room) of where you are; and plain ground (fixtures/wellGround.ts).
-  const spot = { weak: { ahead: 0, up: 0, aside: 930 }, strong: { ahead: 85, up: 45, aside: 30 }, jump: { ahead: 0, up: -40, aside: 0 }, past: { ahead: 62, up: -22, aside: 46 } }[SCENE]
-  const put = await page.evaluate(async ({ spot, pk, ground }) => {
+  const spot = { weak: { ahead: 0, up: 0, aside: 930 }, strong: { ahead: 85, up: 45, aside: 30 }, jump: { ahead: 0, up: -40, aside: 0 }, past: { ahead: 30, up: -40, aside: 15 } }[SCENE]
+  const put = await page.evaluate(async ({ spot, pk, ground, path }) => {
     const { walkLookDirection } = await import('/src/store/walkFluid.ts')
     const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(); const h = cs.position
     const f = walkLookDirection().forward
@@ -77,12 +77,32 @@ try {
       for (let i = -1; i <= 1; i++) for (let k = -1; k <= 1; k++) for (const [n, make] of [['a', g.swellGround], ['b', g.terraceGround]]) mine.push({ key: `t${n}${i}${k}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...make(), id: `t${n}`, extent: 32 }, at: { x: h.x + BigInt(i * 64 - 10), y: h.y - 2n, z: h.z + BigInt(k * 64) } })
       S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
     }
+    // A plain path 3 wide, straight ahead, over the core: from 6 behind you to 90 ahead.
+    if (path) {
+      const { swellGround } = await import('/src/store/fixtures/wellGround.ts')
+      const S = (await import('/src/store/useShards.ts')).useShards; const was = S.getState().worldItems; const mine = []
+      for (let n = 0; n < 4; n++) {
+        const a = n * 24 - 6, b = a + 24; const P = (d, side) => [lx * d - lz * side, 0, lz * d + lx * side]
+        const vertices = [P(a, -1), P(b, -1), P(b, 2), P(a, 2)].map((p) => ({ p, c: [0.16, 0.18, 0.22] }))
+        mine.push({ key: `path${n}`, type: 'shard', plane: cs.plane, height: 84, mine: false, shard: { ...swellGround(), name: 'Path', id: `path${n}`, extent: 96, vertices, faces: [[0, 1, 2], [0, 2, 3], [0, 2, 1], [0, 3, 2]] }, at: { x: h.x, y: h.y - 1n, z: h.z } })
+      }
+      S.setState((st) => ({ worldItems: (...a) => [...was(...a), ...mine], discovered: { ...st.discovered } }))
+    }
     const { useWalk } = await import('/src/store/useWalk.ts'); useWalk.getState().setGravity(false); useWalk.getState().enter()
     return { s, lx, lz }
-  }, { spot, pk, ground: SCENE !== 'jump' })
+  }, { spot, pk, ground: SCENE === 'weak' || SCENE === 'strong', path: SCENE === 'past' })
   if (!put) { console.log(JOB, 'home is at the edge of its room: another key'); continue }
   await page.waitForTimeout(6000)
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
+  // Looking down at it a little, as you would: dragged there, a bit at a time.
+  if (SCENE === 'past') {
+    const pitch = () => page.evaluate(() => { const V = window.__camera.position.constructor; const e = window.__camera.matrixWorld.elements; return Math.asin(-new V(e[8], e[9], e[10]).normalize().y) * 180 / Math.PI })
+    for (let k = 0, way = 1; k < 14 && Math.abs((await pitch()) + 27) > 3; k++) {
+      const was = await pitch(); await page.mouse.move(195, 420); await page.mouse.down(); await page.mouse.move(195, 420 + way * 20, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(700)
+      if (Math.abs((await pitch()) + 27) > Math.abs(was + 27)) way = -way
+    }
+    console.log(JOB, 'looking down', (await pitch()).toFixed(1))
+  }
   await page.evaluate(async () => { const [h, p] = await Promise.all([import('/src/store/wellHold.ts'), import('/src/store/wellPull.ts')]); window.__w = { ...h, P: p.useWellPull }; (await import('/src/store/useWalk.ts')).useWalk.getState().setGravity(true); window.__manual() })
   /** What is drawn: how many streaks, the strongest, all of them summed, and those that cross the middle of the view (within 40 px of it). */
   const now = () => page.evaluate(({ w, h }) => {
@@ -116,13 +136,13 @@ try {
     for (let i = 0; i < 40; i++) await step()
     await shot(`${W}-9-jump-0-on-the-core`)
     let lit = -1
-    for (let i = 0; i < 130; i++) {
-      if (i === 0 || i === 40) { await page.keyboard.down(' '); await page.waitForTimeout(30); await page.keyboard.up(' ') }
+    for (let i = 0; i < 200; i++) {
+      if (i === 0 || i === 62) { await page.keyboard.down(' '); await page.waitForTimeout(30); await page.keyboard.up(' ') }
       await step(); const s = await now(); log.push(s)
       if (i === 30) await shot(`${W}-9-jump-1-in-the-air`)
       if (s.lit && lit < 0) { lit = i; await shot(`${W}-9-jump-2-lit-again`) }
       if (lit >= 0 && i === lit + 6) await shot(`${W}-9-jump-3-a-tenth-later`)
-      if (s.core && i > 60) break
+      if (s.core && i > 75) break
     }
     console.log(JOB, 'lit again after', lit < 0 ? 'never' : `${((lit + 1) / 60).toFixed(2)} s`)
   }

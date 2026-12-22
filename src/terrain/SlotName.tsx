@@ -8,8 +8,8 @@
  *
  * It floats over the scene in the app's own layer, takes no tap, and stands where the one line does, by the line's own
  * reckoning (terrain/HudLine.tsx readLine, planLine): just over the hotbar, beside or over whatever controls stand
- * there, never on one, and clear of the line itself. The walk stick's resting mark is no button, so it may stand there.
- * With no clear place, it is not drawn. With the bag open the controls are away and it stands over the bag's foot.
+ * there, never on one, and clear of the line itself. The walk stick's resting mark counts too: it is drawn over the
+ * name, which could not be read through it. With no clear place, it is not drawn. With the bag open the controls are away and it stands over the bag's foot.
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -29,8 +29,8 @@ export const SLOT_NAME_HOLD_MS = 1500
 export const SLOT_NAME_OUT_MS = 260
 export const SLOT_NAME_MS = SLOT_NAME_IN_MS + SLOT_NAME_HOLD_MS + SLOT_NAME_OUT_MS
 
-/** What it stands clear of: all the line does but the stick's resting mark, and the line. */
-export const SLOT_NAME_UNDER = `${HUD_LINE_UNDER.split(', ').filter((s) => s !== '.walkstick-home').join(', ')}, .hudline__text:not(.hudline__probe)`
+/** What it stands clear of: all the line does, and the line. */
+export const SLOT_NAME_UNDER = `${HUD_LINE_UNDER}, .hudline__text:not(.hudline__probe)`
 
 /** The full name of what slot `i` holds, or null when it holds nothing. */
 export function slotName(inv: Inventory, i: number): string | null {

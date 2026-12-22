@@ -134,9 +134,27 @@ describe('where it stands', () => {
     expect(planName({ vw: 412, vh: 915 }, hotbar, [hotbar, box(0, 0, 412, 915)], null, [], [], text(150))).toBeNull()
   })
 
-  it('stands clear of the one line and of the buttons, not of the walk stick\'s resting mark', () => {
+  it('stands clear of the one line, the buttons and the walk stick\'s resting mark, which is drawn over it', () => {
     expect(SLOT_NAME_UNDER).toContain('button')
     expect(SLOT_NAME_UNDER).toContain('.hudline__text:not(.hudline__probe)')
-    expect(SLOT_NAME_UNDER).not.toContain('walkstick-home')
+    expect(SLOT_NAME_UNDER.split(', ')).toContain('.walkstick-home')
+  })
+
+  it('on a phone with the stick at rest: a short name between it and the bar, a very long one over the controls, whole', () => {
+    // MAIN at 390 by 844, as measured in the pictures (scripts/hud-batch-b-shots.mjs): the bar, MOVE, the tools, JUMP and DOWN.
+    const bar = box(6, 745, 378, 44), stick = box(24, 602, 98, 98)
+    const boxes = [bar, stick, box(192, 587, 54, 150), box(254, 584, 122, 80)]
+    const tall = (nat: number) => (w: number) => 12 + 16 * Math.ceil((nat - 28) / (w - 28))
+    const at = (nat: number) => {
+      const s = planName({ vw: 390, vh: 844 }, bar, boxes, null, [], [], { ...text(nat), heightAt: tall(nat) })
+      if (s === null || s === 'hold') throw new Error('no spot')
+      const foot = s.top + tall(nat)(s.width)
+      for (const o of boxes) expect(s.left < o.right && o.left < s.left + s.width && s.top < o.bottom && o.top < foot).toBe(false)
+      return { ...s, foot }
+    }
+    expect(at(86).foot).toBe(745 - 8)
+    const long = at(780)
+    expect(long.foot).toBeLessThanOrEqual(584 - 8)
+    expect(long.width).toBeGreaterThan(300)
   })
 })

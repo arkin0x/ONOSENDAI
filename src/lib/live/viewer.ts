@@ -75,6 +75,8 @@ export interface ViewerOptions {
   clear?: ClearLine
   /** Whether you know how to draw an item: one you do not is an empty hand. */
   knows?: (item: string) => boolean
+  /** The way they are drawn facing already, when they are. */
+  turn?: Quat
 }
 
 /** Moves that are never drawn as travel. */
@@ -149,6 +151,7 @@ export class LiveViewer {
     this.track = new LiveTrack(this.clear)
     this.stand = stand
     this.drawn = { origin: stand.position, x: 0.5, y: 0, z: 0.5, turn: [0, 0, 0, 1], mode: ON_FOOT, item: '', itemSize: 1, ship: null, shipSize: 0, size: 1, opacity: 1, live: 0, source: 'chain', cut: false, blending: false }
+    if (opts.turn) { copyQuat(opts.turn, this.chainTurn); copyQuat(opts.turn, this.drawn.turn) }
     this.track.addChain({ t: stand.at * 1_000, x: 0.5, y: 0, z: 0.5, jump: JUMPS.has(stand.kind) })
   }
 

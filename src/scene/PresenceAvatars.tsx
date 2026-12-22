@@ -20,6 +20,7 @@ import { OtherAvatar } from './OtherAvatar'
 import { useMutes } from '../store/useMutes'
 import { useDrawReach } from './buildZoom'
 import { hiddenIn, useHideChoice } from '../store/avatarHide'
+import { useLiveOf } from '../store/liveState'
 
 const REACH = GRID_RADIUS * 8
 const AVATAR_SCALE_LIMIT = 10
@@ -38,8 +39,10 @@ interface PersonProps {
 
 function Person({ pubkey, center, position, movedAt, movedKind, place, spawned }: PersonProps): JSX.Element {
   const profile = useProfile(pubkey)
+  // As they move now, while they are live (store/liveState.ts); else from their chain alone.
+  const live = useLiveOf(pubkey)
   const text = (profile?.name ?? `${pubkey.slice(0, 8)}…`).toUpperCase()
-  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} movedAt={movedAt} movedKind={movedKind} place={place} spawned={spawned} label={text} labelOpacity={0.6} />
+  return <OtherAvatar pubkey={pubkey} color={targetColor(pubkey)} center={center} position={position} movedAt={movedAt} movedKind={movedKind} place={place} spawned={spawned} label={text} labelOpacity={0.6} live={live} />
 }
 
 export function PresenceAvatars({ axes }: { axes: ViewAxes }): JSX.Element | null {

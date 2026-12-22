@@ -26,7 +26,9 @@
  * to every chunk outline and moved both rows to Protocol visualization. The
  * records are the same, so nobody's choice reset.
  *
- * Every switch here changes only what this device draws: never a move, a proof or the chain.
+ * Every switch here changes only what this device draws: never a move, a proof or the chain. All but one: Share live
+ * movement (on; Settings > Movement) is what this device tells the people near you (store/liveState.ts), and never
+ * touches a move, a proof or the chain either.
  *
  * KEPT PER IDENTITY IN INDEXEDDB (owner, 2026-11-19: "all local data per
  * npub, in IndexedDB"): one record per pubkey and switch,
@@ -135,6 +137,17 @@ export const chunkOutlines = identitySwitch(CHUNK_OUTLINES_PREFIX, true)
 
 /** Chunk walls up close: the glow wall at the edge of the chunk you stand in. On by default (owner, item #49). */
 export const chunkWalls = identitySwitch(CHUNK_WALLS_PREFIX, true)
+
+/** Share live movement's record prefix; the pubkey follows. */
+export const LIVE_SHARE_PREFIX = 'onosendai:live-movement:'
+
+/**
+ * Share live movement: people near you see you walk, turn, fly and hold things
+ * as you do them (store/liveState.ts). On by default while you are LIVE (owner,
+ * 2026-12-22). Off, one goodbye is sent and then nothing; you
+ * still see those who are sharing with each other near you.
+ */
+export const liveShare = identitySwitch(LIVE_SHARE_PREFIX, true)
 
 /** The Chunk outlines switch for the identity on screen, for the scene and the Settings row. */
 export const useChunkOutlines = chunkOutlines.use

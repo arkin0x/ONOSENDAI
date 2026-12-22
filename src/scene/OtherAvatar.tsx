@@ -48,7 +48,8 @@
  * With `live` (live state, step 1, 2026-12-21; lib/live/viewer.ts) the place,
  * the turn and the size come from it instead, stepped once a frame by whoever
  * made it, and none of the glide above is drawn; the moves are still noted
- * (seeMove), for when it goes. Left out, nothing here is any different.
+ * (seeMove), for when it goes. Left out, nothing here is any different; taken
+ * away, they stand as they were last drawn and turn with their next move.
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -217,7 +218,9 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
   const face = useAvatarFace(pubkey)
   const livePlace = useRef<LivePlace | null>(null)
   const [fading, setFading] = useState(false)
+  const wasLive = useRef(false)
   const applyLive = (g: Group, l: Drawn): void => {
+    wasLive.current = true
     const axes = useCyberspace.getState().axes()
     livePlace.current ??= new LivePlace()
     livePlace.current.put(g, l, { center, position, scaleExp: scaleExp ?? zoom, axes, lift, drop: dropTo.current })
@@ -236,6 +239,7 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     const g = placed.current
     if (!g) return
     if (live) { applyLive(g, live); return }
+    if (wasLive.current) endLive()
     const now = performance.now()
     turnShape(now)
     const o = lerp.current.offset(now, out.current)
@@ -259,6 +263,17 @@ export function OtherAvatar({ pubkey, color, center, position, movedAt = null, m
     // A TV TERRAIN walker keeps its feet on the blocks it crosses (lib/tv/terrainGlide.ts).
     if (rise) rise.apply(g.position)
     if (size && drawn.current) drawn.current.scale.setScalar(Math.max(1e-4, size()))
+  }
+  // Live state has gone back to the chain, and is drawn where the chain has them: only the turn it left is kept.
+  function endLive(): void {
+    wasLive.current = false
+    const d = drawn.current
+    if (d) { d.visible = true; d.scale.setScalar(1); ease.current!.snap(d.quaternion.clone()) }
+    aimed.current = { seen: seen.current, turn, face, view: useCyberspace.getState().view }
+    unsettled.current = false
+    lerp.current.clear()
+    dropNow.current = dropTo.current
+    if (fading) setFading(false)
   }
   // On every commit as well as every frame, so the group is never left at
   // the origin or at a stale center between a render and the next frame.

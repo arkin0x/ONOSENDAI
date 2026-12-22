@@ -1,0 +1,193 @@
+/** link.ts and host.ts, by the app's own road: who is told what, how often, and what a relay that does not take it costs. */
+import { describe, expect, it } from 'vitest'
+import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import { openLive } from '../envelope'
+import { readLive, type LiveMessage } from '../message'
+import { Town, keyOf, type Device } from './town'
+import { ORIGIN } from './harness'
+
+/** Well inside one room, wherever ORIGIN lies in it. */
+const MID = { x: 1_000, y: 1_000, z: 1_000 }
+const stand = (x = 0) => () => ({ x: MID.x + x, y: MID.y, z: MID.z })
+const walk = (x = 0, speed = 4) => (ms: number) => ({ x: MID.x + x, y: MID.y, z: MID.z + Math.abs((((ms / 1_000) * speed) % 200) - 100) })
+const told = async (t: Town, d: Device, since = 0): Promise<LiveMessage[]> => Promise.all(t.by(d, since).map(async (e) => {
+  const { key } = keyOf({ x: ORIGIN.x + BigInt(MID.x), y: ORIGIN.y + BigInt(MID.y), z: ORIGIN.z + BigInt(MID.z) })
+  return readLive((await openLive(e, key))!)!
+}))
+
+describe('alone', () => {
+  it('asks once who is here, tells nobody anything else, and never asks the signer', async () => {
+    const t = new Town(), a = t.add(walk())
+    await t.run(60_000)
+    expect(t.sent).toHaveLength(1)
+    const [m] = await told(t, a)
+    expect(m.q).toBe(1)
+    expect(m.k).toBeUndefined()
+    expect(a.asked).toBe(0)
+  })
+})
+
+describe('two who are near', () => {
+  it('find each other, vouch once, and are heard every second while they walk', async () => {
+    const t = new Town(), a = t.add(walk())
+    await t.run(10_000)
+    const b = t.add(stand(5))
+    await t.run(20_000)
+    expect(a.asked).toBe(1)
+    expect(b.asked).toBe(1)
+    expect(a.heard.every((h) => h.identity === b.id)).toBe(true)
+    const late = b.heard.filter((h) => h.ms > 20_000)
+    expect(late.length).toBeGreaterThanOrEqual(9)
+    expect(late.length).toBeLessThanOrEqual(11)
+    // The one standing still speaks every fifteen seconds.
+    expect((await told(t, b, 15_000)).length).toBeLessThanOrEqual(2)
+    // No key of theirs is ever on the outside.
+    for (const s of t.sent) { expect(JSON.stringify(s.ev)).not.toContain(a.id); expect(JSON.stringify(s.ev)).not.toContain(b.id) }
+  })
+  it('says goodbye once when one goes LOCAL, and tells nothing after it', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
+    await t.run(15_000)
+    a.speaks = false
+    await t.run(1_000)
+    const last = (await told(t, a)).pop()!
+    expect(last.x).toBe(1)
+    const n = t.by(a).length
+    await t.run(60_000)
+    expect(t.by(a)).toHaveLength(n)
+    // Nobody else is there to be told, so the other goes quiet too: a listener who tells nothing is not known of.
+    const from = t.ms
+    await t.run(60_000)
+    expect(t.by(b, from)).toHaveLength(0)
+  })
+  it('are heard by a third who tells nothing', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(walk(5)), c = t.add(stand(9))
+    c.speaks = false
+    await t.run(20_000)
+    expect(t.by(c)).toHaveLength(0)
+    expect(c.asked).toBe(0)
+    expect(new Set(c.heard.map((h) => h.identity))).toEqual(new Set([a.id, b.id]))
+  })
+  it('hears nothing and tells nothing in a tab nobody sees', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(walk(5))
+    await t.run(10_000)
+    a.here = false
+    a.link.sleep(5_000 + t.ms)
+    await t.run(500)
+    const n = t.by(a).length, h = a.heard.length
+    expect(t.subs.map((s) => s.d)).toEqual([b])
+    await t.run(20_000)
+    expect(t.by(a)).toHaveLength(n)
+    expect(a.heard).toHaveLength(h)
+  })
+})
+
+describe('far apart, fast, and in a crowd', () => {
+  it('tells somebody a long way off every fifteen seconds only', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(stand(900))
+    await t.run(60_000)
+    expect(b.heard.length).toBeGreaterThan(1)
+    expect(t.by(a, 10_000).length).toBeLessThanOrEqual(5)
+  })
+  it('is silent over 96 gibsons a second, falls aside', async () => {
+    const t = new Town(), run = (speed: number, mode: number) => (ms: number) => ({ x: MID.x, z: MID.z, mode, y: MID.y + (ms > 10_000 ? -((ms - 10_000) / 1_000) * speed : 0) })
+    const a = t.add(run(150, 2)), f = t.add(run(150, 1))
+    t.add(stand(5))
+    await t.run(16_000)
+    expect((await told(t, a)).pop()!.x).toBe(1)
+    expect(t.by(a, 12_000)).toHaveLength(0)
+    expect(t.by(f, 12_000).length).toBeGreaterThan(2)
+  })
+  it('speaks half as often with more than ten near', async () => {
+    const t = new Town(), a = t.add(walk())
+    for (let i = 0; i < 13; i++) t.add(stand(i + 2))
+    await t.run(20_000)
+    const n = t.by(a, 10_000).length
+    expect(n).toBeGreaterThanOrEqual(4)
+    expect(n).toBeLessThanOrEqual(6)
+  })
+  it('is answered over three seconds, not all at once, and once each however many ask', async () => {
+    const t = new Town(), ds: Device[] = []
+    for (let i = 0; i < 12; i++) ds.push(t.add(stand(i), { random: () => i / 12 }))
+    await t.run(30_000)
+    const from = t.ms
+    t.add(stand(30)); t.add(stand(31))
+    await t.run(4_000)
+    const answers = t.sent.filter((s) => s.ms > from && ds.some((d) => t.sessionOf(d) === s.ev.pubkey)).map((s) => s.ms)
+    for (const d of ds) expect(t.by(d, from).length).toBeLessThanOrEqual(3)
+    expect(new Set(answers).size).toBeGreaterThan(6)
+  })
+  it('never lets more than six leave at once, nor two a second after', async () => {
+    // Jumping back and forth is what makes the most messages.
+    const t = new Town()
+    const a = t.add((ms) => ({ x: MID.x + (Math.floor(ms / 100) % 2) * 50, y: MID.y, z: MID.z, jump: ms % 100 === 0 ? 1 : undefined }))
+    t.add(stand(5))
+    await t.run(20_000)
+    expect(t.by(a, 10_000).length).toBeLessThanOrEqual(21)
+  })
+})
+
+describe('a relay that does not take it', () => {
+  it('is asked once, and then there is no subscription, no message and no signer, for an hour', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
+    t.relay = 'refuses it'
+    await t.run(60_000)
+    expect(t.sent).toHaveLength(2)
+    expect(t.subs).toEqual([])
+    expect(a.asked + b.asked).toBe(0)
+    expect(a.link.state).toBe('closed')
+    expect(a.heard).toEqual([])
+  })
+  it('is asked again a minute after no answer', async () => {
+    const t = new Town()
+    t.add(walk())
+    t.relay = 'never answers'
+    await t.run(65_000)
+    expect(t.sent).toHaveLength(1)
+    await t.run(10_000)
+    expect(t.sent).toHaveLength(2)
+  })
+  it('is not given up on for being busy', async () => {
+    const t = new Town(), a = t.add(walk())
+    t.relay = 'too many'
+    await t.run(5_000)
+    expect(a.link.state).toBe('unknown')
+    expect(t.subs).toHaveLength(1)
+  })
+})
+
+describe('who is let through', () => {
+  it('is not you on another device, nor somebody muted', async () => {
+    const t = new Town(), sk = generateSecretKey(), muted = generateSecretKey()
+    const a = t.add(walk(), { sk, ignores: (id) => id === getPublicKey(muted) })
+    t.add(stand(3), { sk })
+    t.add(walk(5), { sk: muted })
+    await t.run(15_000)
+    expect(a.heard).toEqual([])
+  })
+  it('is somebody else after a change of identity, by another key, and the last one\'s is deleted', async () => {
+    const t = new Town(), a = t.add(walk()), b = t.add(stand(5))
+    await t.run(15_000)
+    const was = t.sessionOf(a), n = t.by(a).length
+    expect(Object.keys(a.kept)).toEqual([a.id])
+    a.sk = generateSecretKey()
+    const old = a.id
+    a.id = getPublicKey(a.sk)
+    const { finalizeEvent } = await import('nostr-tools/pure')
+    a.sign = async (x) => { a.asked++; return finalizeEvent(x as never, a.sk) as never }
+    const from = t.ms
+    await t.run(15_000)
+    expect(t.sessionOf(a)).not.toBe(was)
+    expect(t.sent.filter((s) => s.ev.pubkey === was && s.ms > from)).toEqual([])
+    expect(n).toBeGreaterThan(1)
+    expect(Object.keys(a.kept)).toEqual([a.id])
+    expect(b.heard.filter((h) => h.ms > from + 1_000).every((h) => h.identity === a.id && h.identity !== old)).toBe(true)
+  })
+  it('asks the signer again no sooner than told to, after a no', async () => {
+    const t = new Town(), a = t.add(walk())
+    t.add(stand(5))
+    a.sign = async () => { a.asked++; throw new Error('no') }
+    await t.run(30_000)
+    expect(a.asked).toBe(1)
+    expect((await told(t, a)).every((m) => m.k === undefined && m.q === 1)).toBe(true)
+  })
+})

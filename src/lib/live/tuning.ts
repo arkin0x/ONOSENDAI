@@ -5,6 +5,10 @@
  * otherwise. Each is a first guess to be tuned by feel.
  */
 
+/** A live message, and the voucher that rides sealed inside it and is never sent alone. */
+export const LIVE_KIND = 23335
+export const VOUCHER_KIND = 23336
+
 /** The room a message is sealed to: the aligned cube of this height, the one chat uses. */
 export const ROOM_HEIGHT = 12
 export const ROOM_GIBSONS = 2 ** ROOM_HEIGHT
@@ -113,3 +117,42 @@ export const GHOST_MS = 45_000
 export const SILENT_GAPS = 3
 /** How long the last live place is kept for the chain to catch up. */
 export const HOLD_MS = 12_000
+
+/** ---------- Who hears whom, and how often ---------- */
+
+/** Near enough to be seen moving: somebody live this near is worth a message a second. */
+export const NEAR = 512
+/** Somebody heard within this long is there. With nobody, nothing is sent. */
+export const HEARD_MS = 45_000
+/** The gap between messages with up to so many live people near. */
+export const CROWD_GAPS: ReadonlyArray<readonly [people: number, gapMs: number]> = [[10, 1_000], [20, 2_000], [Infinity, 5_000]]
+/** An answer to "who is here?" waits this long at least and at most, so a full room does not answer at once; and one answer serves everybody who asks for this long. */
+export const ANSWER_MIN_MS = 400
+export const ANSWER_MAX_MS = 3_000
+export const ANSWER_AGAIN_MS = 10_000
+/** The voucher is carried at least this often. */
+export const VOUCH_AGAIN_MS = 15_000
+/** The same room is not asked again within this long: a walk along a room's wall crosses it many times. */
+export const ASK_AGAIN_MS = 45_000
+/** Faster than this, other than falling, nothing is sent, until it has been slower for SLOW_MS. */
+export const SILENT_SPEED = 96
+export const SLOW_MS = 1_000
+/** Never more than this many messages a second leave, and this many at once: moves share the relay's limit. */
+export const SEND_PER_S = 2
+export const SEND_BURST = 6
+
+/** What is read of one session a second, and at once: a phone that was away for some seconds sends them together. */
+export const SESSION_PER_S = 2
+export const SESSION_BURST = 10
+/** The same of everybody together, and how many sessions are remembered. */
+export const ALL_PER_S = 60
+export const ALL_BURST = 200
+export const SESSIONS_KEPT = 400
+
+/** People drawn live at once, and how far down the list by distance one of them may slip before they are not. */
+export const DRAWN_LIVE = 32
+export const DRAWN_LIVE_KEPT = 36
+
+/** A relay that does not take live state is asked again after this long, and one that did not answer after this. */
+export const UNSUPPORTED_MS = 3_600_000
+export const NO_ANSWER_MS = 60_000

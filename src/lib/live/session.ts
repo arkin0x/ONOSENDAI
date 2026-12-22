@@ -1,0 +1,108 @@
+/**
+ * session.ts - this device's session key for one identity (the draft DECK
+ * "Live state" §3): made here, vouched for by the identity's signer once a
+ * day, and gone for good when its day is over, or its player logs out or
+ * becomes somebody else.
+ *
+ * The signer is asked only when somebody live has been heard, never by being
+ * alone, and once: refused, or never answered, nobody is asked again until
+ * the player turns live movement on again or loads the page anew.
+ */
+
+import { generateSecretKey } from 'nostr-tools/pure'
+import { bytesToHex, hexToBytes, type EventTemplate, type NostrEvent } from '../events'
+import { readVoucher, sessionOf, voucherTemplate } from './envelope'
+
+/** What is kept on the device. The key is on it only once it is vouched for: until then a reload may as well make another. */
+export interface KeptSession { secret: string; voucher: NostrEvent }
+
+/** Where they are kept, by identity. Null deletes one. */
+export interface SessionStore {
+  read: () => Promise<Record<string, unknown>>
+  write: (identity: string, kept: KeptSession | null) => void
+}
+
+/** A voucher this near its end is not carried: a new key is made first. */
+const LAST_S = 60
+const HEX64 = /^[0-9a-f]{64}$/
+
+export class LiveSession {
+  readonly identity: string
+  secret: Uint8Array
+  pubkey: string
+  voucher: NostrEvent | null = null
+  private until = Infinity
+  private asking = false
+  private refused = false
+  private ended = false
+  private readonly deps: { store: SessionStore; sign: (t: EventTemplate) => Promise<NostrEvent>; verify: (ev: NostrEvent) => boolean; nowS: () => number }
+
+  private constructor(identity: string, deps: LiveSession['deps']) {
+    this.identity = identity
+    this.deps = deps
+    this.secret = generateSecretKey()
+    this.pubkey = sessionOf(this.secret)
+  }
+
+  /** The key kept for `identity` while its voucher holds, else a new one. Any that has run out, whosever it is, is deleted. */
+  static async open(identity: string, deps: LiveSession['deps']): Promise<LiveSession> {
+    const s = new LiveSession(identity, deps)
+    for (const [whose, raw] of Object.entries(await deps.store.read().catch(() => ({})) as Record<string, Partial<KeptSession> | null>)) {
+      const secret = raw && typeof raw.secret === 'string' && HEX64.test(raw.secret) ? hexToBytes(raw.secret) : null
+      const pubkey = secret && sessionOf(secret)
+      const says = pubkey && readVoucher(raw!.voucher, pubkey, deps.nowS() + LAST_S, deps.verify)
+      if (!says || says.identity !== whose) deps.store.write(whose, null)
+      else if (whose === identity) { s.secret = secret!; s.pubkey = pubkey!; s.voucher = raw!.voucher!; s.until = says.until }
+    }
+    return s
+  }
+
+  /** The voucher to carry, while there is one. One at the end of its day takes its key with it. */
+  vouched(): NostrEvent | null {
+    if (this.voucher && this.deps.nowS() + LAST_S >= this.until) this.renew()
+    return this.voucher
+  }
+
+  /** Whether the signer said no, or never answered: live movement is not sent until `askAgain`. */
+  get off(): boolean { return this.refused }
+  askAgain(): void { this.refused = false }
+
+  /** Ask the identity to vouch for this key, unless it has, is being asked, or said no. Resolves true when there is a new voucher. */
+  async vouch(): Promise<boolean> {
+    if (this.ended || this.asking || this.refused || this.vouched()) return false
+    this.asking = true
+    const session = this.pubkey
+    try {
+      const signed = await this.deps.sign(voucherTemplate(session, this.deps.nowS()))
+      // Asked as one identity and answered after a switch: this session is over, and its key says nothing.
+      if (this.ended) return false
+      const says = readVoucher(signed, session, this.deps.nowS(), this.deps.verify)
+      if (says?.identity !== this.identity) { this.refused = true; return false }
+      this.voucher = signed
+      this.until = says.until
+      this.deps.store.write(this.identity, { secret: bytesToHex(this.secret), voucher: signed })
+      return true
+    } catch {
+      if (!this.ended) this.refused = true
+      return false
+    } finally { this.asking = false }
+  }
+
+  /** Its day is over: another key, not vouched for yet. */
+  private renew(): void {
+    this.secret.fill(0)
+    this.secret = generateSecretKey()
+    this.pubkey = sessionOf(this.secret)
+    this.voucher = null
+    this.until = Infinity
+    this.deps.store.write(this.identity, null)
+  }
+
+  /** The identity logged out or changed: the key is deleted, here and from the device. */
+  end(): void {
+    this.ended = true
+    this.voucher = null
+    this.secret.fill(0)
+    this.deps.store.write(this.identity, null)
+  }
+}

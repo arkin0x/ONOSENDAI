@@ -63,10 +63,11 @@ import { useInventorySync } from '../store/inventorySync'
 import { useStarredChunks } from '../store/starredChunks'
 import { setSfxOn, useSfxOn } from '../store/sfxSwitch'
 import { toggleMasterMute, useSoundMutes } from '../store/useSoundMutes'
+import { setLiveShare } from '../store/liveState'
 import { setChainSettleShown, useChainSettleShown } from '../store/chainSettleSwitch'
 import { setSmashAsking, useSmashAsking } from '../lib/blueprint/smashConfirm'
 import { chainTrail, chainTrailRecent } from '../store/trailSwitch'
-import { chunkOutlines, chunkWalls, noHud, useChunkOutlines, useChunkWalls, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
+import { chunkOutlines, chunkWalls, liveShare, noHud, useChunkOutlines, useChunkWalls, useNoHud, useXorBits, xorBits } from '../store/hudSwitches'
 import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
@@ -95,6 +96,11 @@ export const WALK_LIMITS_HINT = 'Pauses fluid walk when the chain falls behind. 
 
 /** The Fluid WALK row's line while it is paused for the chain. */
 export const FLUID_PAUSED_HINT = 'Paused while the chain catches up.'
+
+/** The Share live movement row (store/hudSwitches.ts liveShare; owner, 2026-12-22: on by default while you are LIVE). */
+export const LIVE_MOVEMENT_ROW = 'view-live-movement'
+export const LIVE_MOVEMENT_TITLE = 'Share live movement'
+export const LIVE_MOVEMENT_HINT = 'People near you see you move as it happens.'
 
 /** The Spatial Audio row, in the owner's words (arkinox, 2026-11-22): the title and its gray line, where he wrote a dash between them. */
 export const SPATIAL_AUDIO_TITLE = 'Spatial Audio'
@@ -169,7 +175,7 @@ export const SPRITES_HINT = 'The wildlife of cyberspace: lights that drift and f
 
 export const SETTINGS_GROUPS: ReadonlyArray<{ id: string; title: string; rows: readonly string[] }> = [
   { id: 'protocol', title: 'Protocol visualization', rows: ['view-chain-trail', CHAIN_TRAIL_RECENT_ROW, 'view-chain-settle', 'view-terrain-dots', NEBULAS_ROW, SPRITES_ROW, 'view-hx-boxes', HX_WALLS_ROW, CHUNK_OUTLINES_ROW, CHUNK_WALLS_ROW, 'view-region-keys', 'view-spatial-audio'] },
-  { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW] },
+  { id: 'movement', title: 'Movement', rows: ['view-walk-gravity', 'view-walk-gravity-hard', 'view-walk-fluid', WALK_LIMITS_ROW, LIVE_MOVEMENT_ROW] },
   { id: 'interface', title: 'Interface', rows: ['view-walk-look', 'view-smash-ask', 'view-no-hud', 'view-xor-bits'] },
   { id: 'effects', title: 'Effects', rows: ['view-headlamp', 'view-glow', 'view-block-shading', 'view-walk-avatar', 'view-sfx', 'view-mute-all'] },
   { id: 'sync', title: 'Sync', rows: ['view-hides-sync', 'view-mining-sync', 'view-inventory-sync', 'view-starred-sync'] },
@@ -206,6 +212,7 @@ export function ViewPanel(): JSX.Element {
   const sfxOn = useSfxOn()
   const muteAll = useSoundMutes((s) => s.master)
   const chainSettle = useChainSettleShown()
+  const liveMovement = liveShare.use()
   const smashAsk = useSmashAsking()
   const noHudOn = useNoHud()
   const xorBitsOn = useXorBits()
@@ -467,6 +474,16 @@ export function ViewPanel(): JSX.Element {
       on: chunkWallsOn,
       set: (v) => chunkWalls.set(v),
     },
+    // What people near you see of you between your moves (store/liveState.ts). On by default, sent only while LIVE and
+    // kept per identity in IndexedDB; off, they see your moves as they land on your chain, and you still see
+    // those who are sharing with each other near you (somebody nobody else is there for sends nothing).
+    {
+      id: LIVE_MOVEMENT_ROW,
+      title: LIVE_MOVEMENT_TITLE,
+      hint: LIVE_MOVEMENT_HINT,
+      on: liveMovement,
+      set: setLiveShare,
+    },
     // Your list of hidden things, saved to the relay encrypted to you, so every
     // device signed in as you lists it (store/hidesSync.ts; owner ruling,
     // 2026-11-15). On by default; off keeps the list on this device.
@@ -593,6 +610,14 @@ export function ViewPanel(): JSX.Element {
         how far ahead you are. If your chain falls far behind and something
         interrupts it, like closing the tab or losing connection, moves that
         have not reached your chain can be lost.
+        Share live movement
+        shows people near you how you walk, turn and fly, and which tool or
+        block is in your hand, as it happens. It is sent only while you are
+        LIVE and somebody is near, only people who know the place you are in
+        can read it, and the relay keeps none of it. Turned off, people see
+        you where your moves land on your chain, as they always could, and you
+        see people live only while they share with somebody else near you. It
+        never changes your chain. It is kept for each identity you sign in as.
         In Interface, Screen picks how much the screen shows: everything, or
         the newcomer view, which shows only what the tour has reached, with
         plain names on the buttons. Look sphere in WALK puts a ball in the bottom right while

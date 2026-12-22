@@ -1,0 +1,289 @@
+/**
+ * liveState.ts - live movement in the app: people near you seen as they move,
+ * and you by them (owner, 2026-12-22; the draft DECK "Live state";
+ * lib/live/link.ts does the talking, lib/live/viewer.ts the drawing).
+ *
+ * IT DECIDES NOTHING. A live place is a picture. It is kept here, in viewers,
+ * and handed to nothing but the scene's drawing of other people: never to
+ * usePresence, chainStand, a target, a distance, a game or a door. Nobody
+ * appears because of it: only somebody whose chain already stands here is
+ * drawn by it, and never far from there.
+ *
+ * WHEN YOU ARE TOLD OF (`mayTell`): LIVE, with Share live movement on (the
+ * default), your chain public and whole. Never while LOCAL, in the tutorial, in
+ * a game, on a ride, with a chain held back or in conflict, on Cyberspace TV,
+ * or with the tab hidden.
+ *
+ * WHERE THE RELAY DOES NOT TAKE IT, all of this comes to one refused message
+ * and one subscription an hour, and everybody is drawn as before.
+ */
+
+import { create } from 'zustand'
+import { worldNow } from '../lib/worldClock'
+import { hexToBytes, type NostrEvent } from '../lib/events'
+import { CYBERSPACE_RELAY, publishLive, subscribeOne } from '../lib/relay'
+import { readCached, writeCached } from '../lib/deviceCache'
+import { loadFastVerify, verifyFast } from '../lib/fastVerify'
+import { LiveLink } from '../lib/live/link'
+import type { KeptSession } from '../lib/live/session'
+import { DRAWN_LIVE, DRAWN_LIVE_KEPT, HEARD_MS, LIVE_KIND, NEAR, ROOM_HEIGHT } from '../lib/live/tuning'
+import type { Quat } from '../lib/live/turn'
+import { LiveViewer, type ChainStand, type Drawn } from '../lib/live/viewer'
+import type { ClearLine, LiveFrame } from '../lib/live/writer'
+import { holdingBroadcast } from '../lib/noBroadcast'
+import { SignerTimeout } from '../lib/signWithin'
+import type { Position } from '../lib/space'
+import { isBroadcast } from '../lib/tv/broadcast'
+import type { RegionRequest, RegionResponse } from '../workers/region.worker'
+import { hiddenIn, hideChoiceFor } from './avatarHide'
+import { liveShare } from './hudSwitches'
+import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { useGame } from './useGame'
+import { useMutes } from './useMutes'
+import { usePresence, type Person } from './usePresence'
+import { useTv } from './useTv'
+import { sightLine, wallItemsAt, type WallItem } from './walkWalls'
+
+/** What is drawn of the people live now, by pubkey: the same object for as long as they are, filled in place every frame. */
+export const useLiveDrawn = create<{ drawn: Readonly<Record<string, Drawn>> }>(() => ({ drawn: {} }))
+
+/** What live state draws of somebody, or undefined: then they are drawn from their chain, as ever. */
+export const useLiveOf = (pubkey: string): Drawn | undefined => useLiveDrawn((s) => s.drawn[pubkey])
+
+// ---------- Whether you are told of ----------
+
+/** Whether your body may be told of now. Every way your place may not be public is here. */
+export function mayTell(): boolean {
+  const s = useCyberspace.getState()
+  const me = s.identity.pubkey
+  return s.live
+    && liveShare.onFor(me)
+    && s.genesisId !== null
+    && !s.held && s.chainConflict === null
+    && s.transit === null
+    && !holdingBroadcast(me)
+    && useGame.getState().session === null
+}
+
+/** Whether anything live is heard at all: not on Cyberspace TV, whatever shows it, nor in a tab nobody sees. */
+export function mayHear(): boolean {
+  return !isBroadcast() && !useTv.getState().on && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+}
+
+// ---------- The rooms' keys, off the main thread ----------
+
+let worker: Worker | null = null
+let asked = 0
+const answers = new Map<number, (k: { lookupId: string; key: Uint8Array } | null) => void>()
+
+function roomKey(base: Position): Promise<{ lookupId: string; key: Uint8Array } | null> {
+  if (!worker) {
+    worker = new Worker(new URL('../workers/region.worker.ts', import.meta.url), { type: 'module' })
+    worker.addEventListener('message', (e: MessageEvent<RegionResponse>) => {
+      const m = e.data, tell = answers.get(m.id)
+      if (!tell) return
+      answers.delete(m.id)
+      tell(m.type === 'key' ? { lookupId: m.key.lookupId, key: hexToBytes(m.key.keyHex) } : null)
+    })
+  }
+  return new Promise((resolve) => {
+    const id = ++asked
+    answers.set(id, resolve)
+    const ask: RegionRequest = { id, x: String(base.x), y: String(base.y), z: String(base.z), heights: [ROOM_HEIGHT], maxComputeHeight: MAX_COMPUTE_HEIGHT }
+    worker!.postMessage(ask)
+  })
+}
+
+// ---------- The session keys kept on this device ----------
+
+const SESSIONS = 'live-sessions'
+let writing: Promise<unknown> = Promise.resolve()
+const readSessions = async (): Promise<Record<string, unknown>> => {
+  await writing
+  const all = await readCached(SESSIONS)
+  return all && typeof all === 'object' ? all as Record<string, unknown> : {}
+}
+function writeSession(identity: string, kept: KeptSession | null): void {
+  writing = writing.then(async () => {
+    const all = await readCached(SESSIONS)
+    const next = { ...(all && typeof all === 'object' ? all as Record<string, unknown> : {}) }
+    if (kept) next[identity] = kept
+    else if (identity in next) delete next[identity]
+    else return
+    await writeCached(SESSIONS, next)
+  }).catch(() => { /* kept in memory for this visit */ })
+}
+
+// ---------- Walls ----------
+
+/** The walls round a place, asked for again now and then: a person drawn live asks every frame. */
+let walls: { items: WallItem[]; plane: number; x: bigint; y: bigint; z: bigint; at: number } | null = null
+const WALLS_MS = 500
+const WALLS_NEAR = 16n
+const apart = (a: bigint, b: bigint): boolean => (a > b ? a - b : b - a) > WALLS_NEAR
+
+/** Whether the way between two places is clear of the walls this device knows: from the middle of one gibson to another's, as WALK's own anchors ask (sightLine). One still being built is no wall yet. */
+const clearIn = (plane: () => number): ClearLine => (o, ax, ay, az, bx, by, bz) => {
+  const X = Math.floor(ax), Y = Math.floor(ay + 0.5), Z = Math.floor(az), U = Math.floor(bx), V = Math.floor(by + 0.5), W = Math.floor(bz)
+  if (X === U && Y === V && Z === W) return true
+  if (![X, Y, Z, U, V, W].every(Number.isSafeInteger)) return true
+  const a: Position = { x: o.x + BigInt(X), y: o.y + BigInt(Y), z: o.z + BigInt(Z) }
+  const now = performance.now(), p = plane()
+  if (!walls || walls.plane !== p || now - walls.at > WALLS_MS || apart(walls.x, a.x) || apart(walls.y, a.y) || apart(walls.z, a.z)) walls = { items: wallItemsAt(p, a), plane: p, ...a, at: now }
+  const met = sightLine(a, { x: o.x + BigInt(U), y: o.y + BigInt(V), z: o.z + BigInt(W) }, walls.items)
+  return met === null || met.wait
+}
+
+// ---------- The people ----------
+
+interface Shown { viewer: LiveViewer; actionId: string; heardAt: number; distance: number; settledAt: number }
+const people = new Map<string, Shown>()
+/** Drawn by the chain alone this long, with nothing left to blend, and they are handed back to today's drawing. */
+const SETTLED_MS = 1_500
+/** Somebody drawn live stays so until this much farther than NEAR. */
+const NEAR_KEPT = NEAR * 1.25
+/** Near enough by their chain that live messages could be drawn of them soon. */
+const FOLLOWED = 1_536
+/** What the scene knows and this store does not: which items it has a model for, and which way somebody it draws is turned. */
+let scene: { draws: (item: string) => boolean; turnOf: (pubkey: string) => Quat | null } = { draws: () => false, turnOf: () => null }
+export function setLiveScene(s: typeof scene): void { scene = s }
+
+const standOf = (p: Person): ChainStand => ({ position: p.position, at: p.lastActive, kind: p.type, plane: p.plane as 0 | 1 })
+
+/** The presence list the viewers were last made from. */
+let madeFrom: Readonly<Record<string, Person>> | null = null
+
+/**
+ * The chain's word on who is here: a viewer for each, told of every movement
+ * action as it comes, so that live state takes over from wherever today's
+ * glide has them. Nobody else ever has one, and there are none until the relay
+ * is known to take live state.
+ */
+function follow(now: number): void {
+  const here = usePresence.getState().people
+  if (here !== madeFrom && link?.state === 'open') {
+    madeFrom = here
+    const s = useCyberspace.getState()
+    for (const p of Object.values(here)) if (p.plane === s.headPlane && near(p.position, s.position)) personOf(p.pubkey)
+  }
+  for (const [pk, s] of people) {
+    const p = here[pk]
+    // Gone, or standing on a broken chain: today's drawing has them.
+    if (!p || p.frozen) { people.delete(pk); show(pk, null); continue }
+    if (p.actionId !== s.actionId) { s.actionId = p.actionId; s.viewer.chain(standOf(p), now) }
+  }
+}
+
+const near = (a: Position, b: Position): boolean => Math.hypot(Number(a.x - b.x), Number(a.y - b.y), Number(a.z - b.z)) <= FOLLOWED
+
+function personOf(pubkey: string): Shown | null {
+  const held = people.get(pubkey)
+  if (held) return held
+  const p = usePresence.getState().people[pubkey]
+  if (!p || p.frozen || pubkey === useCyberspace.getState().identity.pubkey) return null
+  const made: Shown = { viewer: new LiveViewer(standOf(p), { clear: clearIn(() => usePresence.getState().people[pubkey]?.plane ?? 0), knows: (item) => scene.draws(item), turn: scene.turnOf(pubkey) ?? undefined }), actionId: p.actionId, heardAt: -Infinity, distance: Infinity, settledAt: 0 }
+  people.set(pubkey, made)
+  return made
+}
+
+function show(pubkey: string, d: Drawn | null): void {
+  const { drawn } = useLiveDrawn.getState()
+  if ((drawn[pubkey] ?? null) === d) return
+  const next = { ...drawn }
+  if (d) next[pubkey] = d
+  else delete next[pubkey]
+  useLiveDrawn.setState({ drawn: next })
+}
+
+/** Whether somebody this far is among those drawn live: near enough, and not one too many. */
+function drawnLive(s: Shown, pubkey: string, distance: number, now: number): boolean {
+  const already = now - s.heardAt < HEARD_MS
+  if (distance > (already ? NEAR_KEPT : NEAR)) return false
+  let nearer = 0
+  for (const [pk, o] of people) if (pk !== pubkey && now - o.heardAt < HEARD_MS && o.distance < distance) nearer++
+  return nearer < (already ? DRAWN_LIVE_KEPT : DRAWN_LIVE)
+}
+
+/** Everybody drawn live, one frame on. Before anything in the scene reads them. */
+export function stepLivePeople(now: number): void {
+  if (!link) return
+  follow(now)
+  for (const [pk, s] of people) {
+    const d = s.viewer.at(now)
+    if (d.source !== 'chain' || d.blending) s.settledAt = now
+    if (d.source !== 'chain') show(pk, d)
+    else if (now - s.settledAt > SETTLED_MS) show(pk, null)
+  }
+}
+
+// ---------- The link ----------
+
+let link: LiveLink | null = null
+let myPlane = 0
+
+function makeLink(): LiveLink {
+  void loadFastVerify()
+  return new LiveLink({
+    nowS: () => worldNow(),
+    publish: publishLive,
+    subscribe: (ids, on) => subscribeOne(CYBERSPACE_RELAY, { kinds: [LIVE_KIND], '#d': ids, limit: 0 }, { onevent: on.event, oneose: on.ready, onclose: () => on.close() }).close,
+    roomKey,
+    store: { read: readSessions, write: writeSession },
+    sign: (t) => useCyberspace.getState().signEvent(t).catch((e: unknown) => {
+      // No answer at all is not a no: it is asked again on the next visit. A no turns the switch off, where it can be seen and turned on again.
+      if (!(e instanceof SignerTimeout)) liveShare.set(false)
+      throw e
+    }),
+    verify: verifyFast as (ev: NostrEvent) => boolean,
+    clear: clearIn(() => myPlane),
+    ignores: (pk) => useMutes.getState().muted.pubkeys.has(pk),
+    heard: (h, distance, now) => {
+      if (hiddenIn(hideChoiceFor(useCyberspace.getState().identity.pubkey), h.identity)) return
+      const s = personOf(h.identity)
+      if (!s || !drawnLive(s, h.identity, distance, now)) return
+      s.heardAt = now
+      s.distance = distance
+      s.viewer.live(h.msg, h.base, now)
+    },
+  })
+}
+
+/** One frame of your body (scene/live/LiveScene.tsx), or null when there is none to tell of. */
+export function stepLiveSelf(body: LiveFrame | null, now: number): void {
+  const me = useCyberspace.getState().identity.pubkey
+  if (!body || !mayHear()) { link?.sleep(now); return }
+  link ??= makeLink()
+  myPlane = body.plane
+  link.frame(me, body, mayTell(), now)
+}
+
+let started = false
+/** Begin: a hidden tab says goodbye at once, since no frame will come to say it; and turned on again by hand, a signer that said no may be asked. Idempotent. */
+export function startLiveState(): void {
+  if (started) return
+  started = true
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') link?.sleep(performance.now()) })
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', () => link?.sleep(performance.now()))
+  // Another identity: nothing of the last one's leaves after this moment, frame or no frame.
+  useCyberspace.subscribe((s, was) => {
+    if (s.identity.pubkey === was.identity.pubkey) return
+    link?.leave(performance.now())
+    for (const pk of [...people.keys()]) show(pk, null)
+    people.clear()
+    madeFrom = null
+  })
+}
+
+/** Share live movement, from its row in Settings. */
+export function setLiveShare(on: boolean): void {
+  liveShare.set(on)
+  if (on) link?.askAgain()
+}
+
+/** For the DEV handle and tests. */
+export const liveNow = (): { link: LiveLink | null; people: ReadonlyMap<string, Shown> } => ({ link, people })
+/** For tests: everything forgotten, as a reload does. */
+export function resetLiveState(): void {
+  link = null; people.clear(); madeFrom = null; walls = null; worker = null; answers.clear()
+  useLiveDrawn.setState({ drawn: {} })
+}

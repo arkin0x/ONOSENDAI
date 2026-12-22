@@ -1,0 +1,70 @@
+/**
+ * LiveScene.tsx - live movement's place in the scene (store/liveState.ts).
+ *
+ * `LiveStep` runs before anything draws: everybody live is moved a frame on.
+ * `LiveSelf` runs after the camera's rig, which is what places your own feet
+ * (lib/walkEye.ts), and tells of them. `LiveCarried` draws what an avatar
+ * drawn live holds and flies; the body itself is OtherAvatar's, as ever.
+ */
+
+import { useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import type { Group } from 'three'
+import type { Drawn } from '../../lib/live/viewer'
+import { worldNow } from '../../lib/worldClock'
+import { drawnAvatars } from '../../lib/targets'
+import { setLiveScene, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../../store/liveState'
+import { useCyberspace } from '../../store/useCyberspace'
+import { HeldThing, drawsItem } from './HeldThing'
+import { ShipBody } from './ShipBody'
+import { liveTurn, turnOfDrawn } from './livePlace'
+import { ownBody } from './ownBody'
+
+setLiveScene({
+  draws: drawsItem,
+  turnOf: (pubkey) => { const d = drawnAvatars[pubkey]; return d ? turnOfDrawn(d.quaternion, useCyberspace.getState().axes()) : null },
+})
+
+/** Everybody live, one frame on, before their avatars read it. */
+export function LiveStep(): null {
+  useFrame(() => { stepLivePeople(performance.now()) }, -2)
+  return null
+}
+
+/** You, told of once a frame. Mounted straight after the rig, so its place for your feet is this frame's. */
+export function LiveSelf(): null {
+  useFrame(() => {
+    const now = performance.now()
+    stepLiveSelf(ownBody(Math.round(worldNow() * 1_000), now), now)
+  })
+  return null
+}
+
+/** What everybody drawn live holds, and the ship they are in. */
+export function LiveCarried(): JSX.Element | null {
+  const drawn = useLiveDrawn((s) => s.drawn)
+  const who = Object.keys(drawn)
+  return who.length ? <>{who.map((pk) => <Carried key={pk} pubkey={pk} live={drawn[pk]} />)}</> : null
+}
+
+function Carried({ pubkey, live }: { pubkey: string; live: Drawn }): JSX.Element {
+  const group = useRef<Group>(null)
+  useFrame(() => {
+    const g = group.current
+    if (!g) return
+    // Where their avatar is drawn, and only while it is: hidden, muted, a target or not is its own to say.
+    const body = drawnAvatars[pubkey]
+    g.visible = !!body?.parent
+    if (!g.visible) return
+    g.position.copy(body.parent!.position)
+    liveTurn(live.turn, useCyberspace.getState().axes(), 'path', g.quaternion)
+  })
+  const ship = useMemo(() => () => ({ ship: live.ship, size: live.shipSize, opacity: live.opacity }), [live])
+  const held = useMemo(() => () => ({ item: live.size > 0.5 ? live.item : '', size: live.itemSize * live.size * (live.opacity > 0.5 ? 1 : 0) }), [live])
+  return (
+    <group ref={group} visible={false}>
+      <ShipBody kind={live.ship?.[0]} read={ship} />
+      <HeldThing read={held} />
+    </group>
+  )
+}

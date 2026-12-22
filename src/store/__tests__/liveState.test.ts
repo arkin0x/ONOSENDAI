@@ -1,0 +1,237 @@
+/**
+ * liveState.test.ts - live movement in the app: when you are told of, that a
+ * relay which does not take it leaves everything as it was, and that a live
+ * place is drawn and reaches nothing else.
+ */
+import { readdirSync, readFileSync } from 'node:fs'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+import type { NostrEvent } from '../../lib/events'
+
+const net = vi.hoisted(() => ({
+  says: 'ok' as string,
+  sent: [] as Array<{ kind: number; tags: string[][] }>,
+  subs: [] as Array<{ filter: { kinds: number[]; '#d': string[] }; h: { onevent: (e: unknown) => void; oneose: () => void }; open: boolean }>,
+  kept: {} as Record<string, unknown>,
+}))
+vi.mock('../../lib/relay', async (real) => ({
+  ...(await real<typeof import('../../lib/relay')>()),
+  publishLive: vi.fn(async (e: { kind: number; tags: string[][] }) => { net.sent.push(e); return net.says }),
+  subscribeOne: vi.fn((_url: string, filter: never, h: never) => {
+    const s = { filter, h: h as (typeof net.subs)[0]['h'], open: true }
+    net.subs.push(s)
+    queueMicrotask(() => { if (s.open) s.h.oneose() })
+    return { close: () => { s.open = false } }
+  }),
+}))
+vi.mock('../../lib/deviceCache', async (real) => ({
+  ...(await real<typeof import('../../lib/deviceCache')>()),
+  readCached: vi.fn(async (k: string) => net.kept[k]),
+  writeCached: vi.fn(async (k: string, v: unknown) => { net.kept[k] = v; return true }),
+}))
+
+import { regionKeyAt } from '../../lib/shardCrypto'
+import { bytesToHex } from '../../lib/events'
+import { sealLive, voucherTemplate } from '../../lib/live/envelope'
+import { roomBase, writeLive } from '../../lib/live/message'
+import type { LiveFrame } from '../../lib/live/writer'
+import { holdBroadcastWhile } from '../../lib/noBroadcast'
+import { hideChoiceFor, setHideChoice, withOne } from '../avatarHide'
+import { liveShare } from '../hudSwitches'
+import { liveNow, mayHear, mayTell, resetLiveState, setLiveShare, startLiveState, stepLivePeople, stepLiveSelf, useLiveDrawn } from '../liveState'
+import { useCyberspace } from '../useCyberspace'
+import { useGame } from '../useGame'
+import { usePresence, type Person } from '../usePresence'
+import { useTv } from '../useTv'
+
+const AT = { x: (1n << 40n) + 2_000n, y: (1n << 40n) + 2_000n, z: (1n << 40n) + 2_000n }
+const room = (() => { const k = regionKeyAt(AT, 12, 14); return { lookupId: k.lookupId, key: k.key } })()
+
+class RoomWorker {
+  private hear: ((e: unknown) => void) | null = null
+  addEventListener(_: string, f: (e: unknown) => void): void { this.hear = f }
+  postMessage(m: { id: number; x: string; y: string; z: string }): void {
+    const k = regionKeyAt({ x: BigInt(m.x), y: BigInt(m.y), z: BigInt(m.z) }, 12, 14)
+    queueMicrotask(() => this.hear!({ data: { id: m.id, type: 'key', key: { lookupId: k.lookupId, keyHex: bytesToHex(k.key) } } }))
+  }
+}
+vi.stubGlobal('Worker', RoomWorker)
+
+const other = generateSecretKey(), otherId = getPublicKey(other), theirs = generateSecretKey()
+const person = (more: Partial<Person> = {}): Person => ({ pubkey: otherId, position: AT, plane: 0, lastActive: Math.floor(Date.now() / 1_000), type: 'hop', checkedAt: 0, actionId: 'a'.repeat(64), ...more })
+const from = async (x: number, k = true): Promise<NostrEvent> => {
+  const now = Date.now(), b = roomBase(AT)
+  const g = (p: bigint, c: bigint): number => Number(p - c) * 16
+  const text = writeLive({ v: 1, t: now, g: 0, w: 15_000, p: 0, m: [[0, g(AT.x, b.x) + x * 16, g(AT.y, b.y), g(AT.z, b.z), 0]], ...(k ? { k: finalizeEvent(voucherTemplate(getPublicKey(theirs), now / 1_000) as never, other) as never } : {}) }).text
+  return sealLive(room, text, theirs, now / 1_000)
+}
+const body = (x = 0): LiveFrame => ({ t: Date.now(), origin: AT, x, y: 0, z: 0, mode: 0, plane: 0, look: [0, 0, 1], up: [0, 1, 0], item: '', ship: null })
+let clock = 1_000
+/** Some frames on, with time for what is sealed and asked between them. */
+async function frames(n: number, step = 100, x = 0): Promise<void> {
+  for (let i = 0; i < n; i++) { clock += step; stepLiveSelf(body(x), clock); stepLivePeople(clock); await new Promise((r) => setTimeout(r, 2)) }
+}
+const open = (): (typeof net.subs)[0] | undefined => net.subs.filter((s) => s.open).pop()
+const hear = async (e: NostrEvent): Promise<void> => { open()!.h.onevent(JSON.parse(JSON.stringify(e))); await new Promise((r) => setTimeout(r, 30)) }
+const me = (): string => useCyberspace.getState().identity.pubkey
+
+beforeEach(() => {
+  resetLiveState()
+  net.says = 'ok'; net.sent = []; net.subs = []; net.kept = {}
+  useCyberspace.setState({ live: true, genesisId: 'b'.repeat(64), held: false, chainConflict: null, transit: null, position: AT, plane: 0 } as never)
+  usePresence.setState({ people: { [otherId]: person() } })
+  useGame.setState({ session: null })
+  useTv.setState({ on: false })
+  liveShare.set(true)
+  setHideChoice({ all: false, except: [] })
+})
+
+describe('when you are told of', () => {
+  it('is on by default, LIVE, with a chain of your own', () => {
+    liveShare.forget()
+    expect(mayTell()).toBe(true)
+    expect(liveShare.onFor('c'.repeat(64))).toBe(true)
+  })
+  it('is never while your place is not public', () => {
+    const off: Array<[string, () => void]> = [
+      ['LOCAL', () => useCyberspace.setState({ live: false })],
+      ['no chain yet', () => useCyberspace.setState({ genesisId: null })],
+      ['a chain held back', () => useCyberspace.setState({ held: true })],
+      ['two branches', () => useCyberspace.setState({ chainConflict: {} as never })],
+      ['on a ride', () => useCyberspace.setState({ transit: {} as never })],
+      ['in a game', () => useGame.setState({ session: {} as never })],
+      ['switched off', () => liveShare.set(false)],
+    ]
+    for (const [why, set] of off) {
+      useCyberspace.setState({ live: true, genesisId: 'b'.repeat(64), held: false, chainConflict: null, transit: null } as never)
+      useGame.setState({ session: null }); liveShare.set(true)
+      expect(mayTell(), why).toBe(true)
+      set()
+      expect(mayTell(), why).toBe(false)
+    }
+    useGame.setState({ session: null }); useCyberspace.setState({ live: true, genesisId: 'b'.repeat(64), held: false, chainConflict: null, transit: null } as never); liveShare.set(true)
+    const back = holdBroadcastWhile(() => true)
+    expect(mayTell(), 'the tutorial').toBe(false)
+    back()
+    expect(mayTell()).toBe(true)
+  })
+  it('sends nothing at all in any of them, and one question otherwise', async () => {
+    useCyberspace.setState({ live: false })
+    await frames(20)
+    expect(open()).toBeDefined()
+    expect(net.sent).toEqual([])
+    useCyberspace.setState({ live: true })
+    await frames(20)
+    expect(net.sent).toHaveLength(1)
+    expect(net.sent[0].kind).toBe(23335)
+    expect(net.sent[0].tags).toEqual([['d', room.lookupId]])
+  })
+  it('neither sends nor listens on Cyberspace TV', async () => {
+    useTv.setState({ on: true })
+    expect(mayHear()).toBe(false)
+    await frames(10)
+    expect(net.subs).toEqual([])
+    expect(net.sent).toEqual([])
+  })
+})
+
+describe('a relay that does not take it', () => {
+  it('costs one refused message, asks no signer, and draws everybody from their chains', async () => {
+    const sign = vi.fn(useCyberspace.getState().signEvent)
+    const was = useCyberspace.getState().signEvent
+    useCyberspace.setState({ signEvent: sign as never })
+    net.says = 'unsupported'
+    await frames(60)
+    expect(net.sent).toHaveLength(1)
+    expect(open()).toBeUndefined()
+    expect(net.subs).toHaveLength(1)
+    expect(sign).not.toHaveBeenCalled()
+    expect(useLiveDrawn.getState().drawn).toEqual({})
+    expect(liveNow().people.size).toBe(0)
+    useCyberspace.setState({ signEvent: was })
+  })
+})
+
+describe('somebody heard', () => {
+  it('is drawn where they say, and nothing else in the app hears of it', async () => {
+    await frames(5)
+    const chain = usePresence.getState(), mine = useCyberspace.getState()
+    await hear(await from(3))
+    await frames(40, 50)
+    const d = useLiveDrawn.getState().drawn[otherId]
+    expect(d).toBeDefined()
+    expect(Number(d.origin.x - AT.x) + d.x).toBeCloseTo(3, 0)
+    // The chain's word on where they are, and everything read from it, is the very same.
+    expect(usePresence.getState()).toBe(chain)
+    expect(usePresence.getState().people[otherId].position).toBe(AT)
+    expect(useCyberspace.getState().targets).toBe(mine.targets)
+    expect(useCyberspace.getState().events).toBe(mine.events)
+    expect(useCyberspace.getState().position).toBe(mine.position)
+    // And they are handed back to it when they fall silent.
+    await frames(80, 1_000)
+    expect(useLiveDrawn.getState().drawn[otherId]).toBeUndefined()
+  })
+  it('is nobody without a chain here, with a broken one, hidden, unvouched, or far from their chain', async () => {
+    const cases: Array<[string, () => void, () => Promise<NostrEvent>]> = [
+      ['no chain', () => usePresence.setState({ people: {} }), () => from(3)],
+      ['broken', () => usePresence.setState({ people: { [otherId]: person({ frozen: true }) } }), () => from(3)],
+      ['hidden', () => setHideChoice(withOne(hideChoiceFor(me()), otherId, true)), () => from(3)],
+      ['unvouched', () => {}, () => from(3, false)],
+      ['far from the chain', () => usePresence.setState({ people: { [otherId]: person({ position: { ...AT, z: AT.z + 1_200n } }) } }), () => from(3)],
+    ]
+    for (const [why, set, ev] of cases) {
+      resetLiveState(); net.subs = []
+      usePresence.setState({ people: { [otherId]: person() } }); setHideChoice({ all: false, except: [] })
+      set()
+      await frames(5)
+      await hear(await ev())
+      await frames(40, 50)
+      expect(useLiveDrawn.getState().drawn[otherId], why).toBeUndefined()
+    }
+  })
+  it('makes this device vouch once, and a signer that says no turns the switch off', async () => {
+    const was = useCyberspace.getState().signEvent
+    const no = vi.fn(async () => { throw new Error('no') })
+    useCyberspace.setState({ signEvent: no as never })
+    await frames(5)
+    await hear(await from(3))
+    await frames(20)
+    expect(no).toHaveBeenCalledTimes(1)
+    expect(liveShare.on()).toBe(false)
+    const n = net.sent.length
+    await frames(20)
+    expect(net.sent).toHaveLength(n)
+    useCyberspace.setState({ signEvent: was })
+    setLiveShare(true)
+    await hear(await from(3))
+    await frames(20)
+    expect(net.sent.length).toBeGreaterThan(n)
+    expect(JSON.stringify(net.sent)).not.toContain(me())
+  })
+})
+
+describe('another identity', () => {
+  it('drops the last one\'s session before a frame passes', async () => {
+    startLiveState()
+    await frames(5)
+    await hear(await from(3))
+    await frames(10)
+    const was = useCyberspace.getState().identity
+    useCyberspace.setState({ identity: { ...was, pubkey: 'd'.repeat(64) } as never })
+    expect(liveNow().people.size).toBe(0)
+    expect(open()).toBeUndefined()
+    const n = net.sent.length
+    await new Promise((r) => setTimeout(r, 20))
+    expect(net.sent).toHaveLength(n)
+    useCyberspace.setState({ identity: was })
+  })
+})
+
+describe('who may read it', () => {
+  it('is the scene\'s drawing of people, the switch and the start, and nobody else', () => {
+    const root = `${__dirname}/../../`
+    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.includes('__tests__'))
+    const readers = files.filter((f) => /from '[^']*\/liveState'/.test(readFileSync(root + f, 'utf8'))).map((f) => f.replace(/\\/g, '/')).sort()
+    expect(readers).toEqual(['App.tsx', 'hud/ViewPanel.tsx', 'scene/PresenceAvatars.tsx', 'scene/TargetAvatars.tsx', 'scene/live/LiveScene.tsx'])
+  })
+})

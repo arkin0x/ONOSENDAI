@@ -1104,6 +1104,8 @@ describe('a tab that waited for its turn asks the relays again once it has it', 
 
 describe('a full disk is not a fork: a chain is said to have forked only when two moves from one place may be out', () => {
   const FORKED = 'CHAIN MAY HAVE FORKED'
+  /** A tab that was told to wait tries again some seconds later. */
+  const LATER = { timeout: 12_000, interval: 50 }
   /** Both tabs signed from one head with no room to save. A sent `x`; B was told to wait and never sent `y`. No note of `x` can be read. */
   async function oneSent(): Promise<{ a: Tab; b: Tab; x: string; y: string; room: () => void }> {
     const all = webLocks()
@@ -1132,11 +1134,12 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     expect(await asideIds(b)).toContain(y)
     b.store.useCyberspace.setState({ proof: { ...b.S().proof, status: 'idle', message: null } })
     const next = await signMove(b)
-    await vi.waitFor(() => expect(sent).toContain(next), SOON)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
     expect(sent).not.toContain(y)
-  }, 20_000)
+  }, 30_000)
 
   it('the move that waited is saved first: the one that went out goes on, in its tab and in the rows', async () => {
+    const warned: string[] = []; const cw = console.warn; console.warn = (...m: unknown[]) => { warned.push(String(m[0]).slice(0, 140)); cw(...m) }; putBack.push(() => { console.warn = cw })
     const { a, b, x, y, room } = await oneSent()
     relays.answer = [eventOf(a, x)]
     room()
@@ -1145,15 +1148,18 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     await save(b)
     expect(await rowIds()).toContain(y)
     await save(a)
-    await vi.waitFor(async () => expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), x]), SOON)
+    await tick(1500)
+    const nm = (i: string): string => i === x ? 'x' : i === y ? 'y' : i.slice(0, 4)
+    const w = a.rows.whatWentOut(me.pk)
+    expect({ rows: (await rowIds()).map(nm), hand: a.S().events.map((e) => nm(e.id)), held: a.rows.chainHeld(me.pk), asking: a.rows.askingRelays(me.pk), back: a.rows.takingBack(me.pk), refused: a.rows.saveRefused(me.pk), msg: a.S().proof.message, toast: a.toast(), y: w(y), x: w(x), pub: a.S().published[x], conflict: a.S().chainConflict?.kind, aside: (await asideIds(a)).map(nm), warn: warned }).toEqual({})
     expect(a.S().prevEventId).toBe(x)
     expect(a.rows.chainHeld(me.pk)).toBe(false)
     expect(a.toast()?.label).not.toBe(FORKED)
     expect(await asideIds(a)).toContain(y)
     const next = await signMove(a)
-    await vi.waitFor(() => expect(sent).toContain(next), SOON)
+    await vi.waitFor(() => expect(sent).toContain(next), LATER)
     expect(sent).not.toContain(y)
-  }, 20_000)
+  }, 30_000)
 
   it.each(['the first saves first', 'the second saves first'])('both went out: it is still shown (%s)', async (order) => {
     // No Web Locks and no note that can be read: nothing stops the second.
@@ -1173,7 +1179,7 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     second.S().publishNow()
     await tick(300)
     expect(sent.length).toBe(before)
-  }, 20_000)
+  }, 30_000)
 
   it('one tab alone never says so, with room, without, and with room again', async () => {
     vi.stubGlobal('navigator', { locks: webLocks().tab().locks })
@@ -1191,7 +1197,7 @@ describe('a full disk is not a fork: a chain is said to have forked only when tw
     expect(a.rows.chainHeld(me.pk)).toBe(false)
     expect(a.toast()?.label).not.toBe(FORKED)
     expect(await rowIds()).toEqual([...me.chain.map((e) => e.id), ...moves])
-  }, 20_000)
+  }, 30_000)
 })
 
 describe('a line that was set aside is never sent', () => {

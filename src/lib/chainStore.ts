@@ -800,6 +800,7 @@ export function goingOut(event: NostrEvent): boolean {
     if (!t.asking) { t.asking = true; rivalHandler?.(pubkey) }
     return false
   }
+  if (!t.committedIds.has(event.id)) t.blind.add(event.id)
   noteHanded(pubkey, event, t.committedIds.has(event.id))
   return true
 }
@@ -916,9 +917,14 @@ export function saveRefused(pubkey: string): boolean {
   return tracks.get(pubkey)?.refusedSaid === true
 }
 
-/** Whether this action was let go before it landed and handed to a relay: it may be on the relays though no commit has it. */
+/** Whether this action was let go before it landed: it may be on the relays though no commit has it. */
 export function wentOut(pubkey: string, id: string): boolean {
-  return handedHere(id) && tracks.get(pubkey)?.blind.has(id) === true
+  return tracks.get(pubkey)?.blind.has(id) === true
+}
+
+/** An action chainLanded let go is not going yet, if it ever does: it may be on the relays only from goingOut on, or when it was handed over before. */
+export function notYetOut(pubkey: string, id: string): void {
+  if (!handedHere(id)) tracks.get(pubkey)?.blind.delete(id)
 }
 
 /** What the store does when a write was refused: once per identity per page, until one lands. */
@@ -985,7 +991,7 @@ function loseCommit(pubkey: string, t: Track, w: ChainWant): void {
   const lostNow = [...w.events, ...behind.events].filter((e) => !t.committedIds.has(e.id))
   for (const e of lostNow) t.lost.add(e.id)
   t.takingBack = true
-  const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || wentOut(pubkey, e.id)).map((e) => e.id))]
+  const out = [...new Set(lostNow.filter((e) => w.isPublished(e.id) || behind.isPublished(e.id) || t.blind.has(e.id)).map((e) => e.id))]
   settleLanders(t, (id) => (t.committedIds.has(id) ? true : false))
   lostHandler?.(pubkey, out)
 }

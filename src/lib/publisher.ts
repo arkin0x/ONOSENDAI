@@ -35,7 +35,7 @@ import { AUTH_STALLED } from './relayOutcome'
 import { unsentOf } from './unsent'
 import { confirmChainEvents } from './chains'
 import { noteChainHolders } from './chainHolders'
-import { chainLanded, chainLost, goingOut, onReleased, relayHas } from './chainStore'
+import { chainLanded, chainLost, goingOut, notYetOut, onReleased, relayHas } from './chainStore'
 import { claimPlace, letGo, sentFrom } from './placeLock'
 import { handedRival, isAside } from './spareKey'
 import type { NostrEvent } from './events'
@@ -283,6 +283,8 @@ async function pump(): Promise<void> {
   inFlight = true
   await Promise.resolve()
   const landed = await chainLanded(next.pubkey, next.id)
+  // Let go is not sent: another tab may have the place, or the player went LOCAL meanwhile.
+  notYetOut(next.pubkey, next.id)
   inFlight = false
   s = useCyberspace.getState()
   if (!landed || !maySend(s, released) || movementBlocked() || !s.events.some((e) => e.id === next.id)) return

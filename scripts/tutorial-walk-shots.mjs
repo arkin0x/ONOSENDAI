@@ -346,7 +346,7 @@ async function walk(name) {
       if (process.env.AWAY) {
         const parts = () => page.evaluate(() => document.querySelector('[data-veil]')?.dataset.veil ?? '')
         const veil = await parts()
-        for (const [what, open, inside, close] of [['TV', '.ask-tv', '.tv__off', '.tv__off'], ['the tour', '.ask', '.demo:not(.tutorial)', '.demo:not(.tutorial) [aria-label="Exit the tour"]']]) {
+        for (const [what, open, inside, close] of [['TV', '.ask-tv', '.tv__off', '.tv__off'], ['the tour', '.ask__emoji', '.demo:not(.tutorial)', '.demo:not(.tutorial) [aria-label="Exit the tour"]']]) {
           await run(page, `(await m('/src/hooks/useMenuOpen.ts')).setMenuOpen(true)`)
           await sleep(800)
           await tap(open)
@@ -405,6 +405,12 @@ async function walk(name) {
     await part('place-blocks', async () => {
       await arrive('place-blocks')
       let placeAt = null
+      // When the next step came up, by the page's own clock, and every move of the cursor.
+      await run(page, `
+        const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace, t = (await m('/src/store/useTutorial.ts')).useTutorial
+        window.__cursors = []
+        t.subscribe((now, was) => { if (now.index !== was.index) window.__stepAt = Date.now() })
+        cs.subscribe((now, was) => { if (now.cursor !== was.cursor) window.__cursors.push(['x', 'y', 'z'].map((k) => String(now.cursor[k])).join() + ' ' + Date.now()) })`)
       for (let i = 0; i < 30 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
         // Out of the kind in hand: the card says to pick another, and lights its slot.
         { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
@@ -416,6 +422,7 @@ async function walk(name) {
           await sleep(900); continue
         }
         await sleep(900)
+        if (await step() !== 'place-blocks') break
         if (finger) { placeAt = await seen('.terrain-act--place') ?? placeAt; await tap('.terrain-act--place') }
         else if (i % 2) await page.keyboard.press('KeyE')
         else { await page.mouse.down({ button: 'right' }); await sleep(60); await page.mouse.up({ button: 'right' }) }
@@ -424,18 +431,17 @@ async function walk(name) {
       console.log(`${name}: ${JSON.stringify(await blocks())}`)
       if (finger) {
         // One tap on PLACE too many, just as the view changes under it: the hop stays lined up.
-        await run(page, `
-          const cs = (await m('/src/store/useCyberspace.ts')).useCyberspace
-          window.__cursors = []
-          cs.subscribe((now, was) => { if (now.cursor !== was.cursor) window.__cursors.push(['x', 'y', 'z'].map((k) => String(now.cursor[k])).join() + ' ' + Date.now()) })`)
         const cursorNow = () => run(page, `const c = (await m('/src/store/useCyberspace.ts')).useCyberspace.getState().cursor; return ['x', 'y', 'z'].map((k) => String(c[k])).join()`)
         const lined = await until(async () => { const t = await tut(page); return t.step === 'back-to-course' && t.mode === 'view' && await cursorNow() !== t.pos.join() }, 10_000, 50)
         const before = await cursorNow()
-        const t0 = await page.evaluate(() => { window.__cursors = []; return Date.now() })
-        if (check(!!placeAt && !!lined, 'the hop back is lined up as the blocks step ends')) {
+        const { t0, late } = await page.evaluate(() => { window.__cursors = []; return { t0: window.__stepAt, late: Date.now() - window.__stepAt } })
+        check(!!placeAt && !!lined, 'the hop back is lined up as the blocks step ends')
+        // Past the time a tap can be meant for PLACE (mainView.ts STRAY_TAP_MS) the cursor is the player's: nothing to try.
+        if (late > 2500) console.log(`${name}: ${late} ms since the step came up: too late for the tap on PLACE too many`)
+        else if (placeAt && lined) {
           await tapAt(placeAt); await sleep(1500)
           const moves = (await page.evaluate(() => window.__cursors)).map((c) => c.split(' ')), away = moves.find(([c]) => c !== before)
-          console.log(`${name}: one tap on PLACE too many ${away ? `moved the cursor, ${away[1] - t0} ms after the hop was seen lined up; back ${moves.at(-1)[0] === before ? `${moves.at(-1)[1] - away[1]} ms later` : 'never'}` : 'moved nothing'}`)
+          console.log(`${name}: one tap on PLACE too many ${away ? `moved the cursor, ${away[1] - t0} ms after the step came up; back ${moves.at(-1)[0] === before ? `${moves.at(-1)[1] - away[1]} ms later` : 'never'}` : 'moved nothing'}`)
           check(await cursorNow() === before, 'after a tap on PLACE too many the cursor is on the course')
         }
       }

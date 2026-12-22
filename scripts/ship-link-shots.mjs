@@ -155,6 +155,17 @@ for (const screen of SCREENS) {
       console.log(`[${name}] ${kind} from behind: camera outside ${applied}, far ${JSON.stringify(await farStats(page))}`)
       check(name, `${kind}: seen from behind over the ground`, c.kind === kind && c.drawnOutside > 0, JSON.stringify(c))
       await view(false)
+      if (kind === 'sailfin') {
+        // Nose down into the ground and wait there: do the real blocks come while you sit still against rock? (The far
+        // copy stands in for a near chunk until its real blocks are drawn; a first run showed it still standing after ten seconds.)
+        await face(page, { x: 0.4, y: -0.7, z: 0.6 })
+        for (let i = 0; i < 20; i++) { await page.waitForTimeout(1000); if ((await drawn()).speed < 0.5) break }
+        for (const s of [0, 8, 20, 40]) {
+          if (s) await page.waitForTimeout((s - (s === 8 ? 0 : s === 20 ? 8 : 20)) * 1000)
+          const d = await shot(`${kind}-w${String(s).padStart(2, '0')}-at-rock`)
+          console.log(`[${name}] at rock after ${s} s: speed ${d.speed}, far ${JSON.stringify(await farStats(page))}`)
+        }
+      }
       await ship('setThrottle', 0); await page.waitForTimeout(2500)
     }
   } else for (const kind of ['skiff', 'sailfin']) {

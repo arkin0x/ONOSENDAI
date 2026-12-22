@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { LineBox } from '../../terrain/HudLine'
-import { screenBox } from '../../store/finishChestBox'
+import { Matrix4, PerspectiveCamera, Vector4 } from 'three'
+import { screenBox, type Seen } from '../../store/finishChestBox'
 import { CARD_CLEAR, CARD_EDGE, CARD_GAP, CARD_MIDDLE, CARD_SIZES, CARD_TIGHT, planCard, readCard, type CardSpot } from '../cardPlace'
 
 const O = { sizes: CARD_SIZES, gap: CARD_GAP, tight: CARD_TIGHT, middle: CARD_MIDDLE, edge: CARD_EDGE }
@@ -145,14 +146,44 @@ describe.skipIf(!HAVE_CHROMIUM)('the card as drawn', () => {
 })
 
 describe('where the finish chest is on the screen', () => {
-  const view = { left: 0, top: 0, w: 400, h: 200 }
-  it('is the box round its corners, held to the view', () => {
-    expect(screenBox([[-0.5, 0.5], [0, -0.5]], view)).toEqual({ left: 100, top: 50, right: 200, bottom: 150 })
-    expect(screenBox([[0.5, 0], [3, 3]], view)).toEqual({ left: 300, top: 0, right: 400, bottom: 100 })
-  })
-  it('is none behind the camera or off the view, and the whole view with the camera at the chest', () => {
-    expect(screenBox([null, null], view)).toBeNull()
-    expect(screenBox([[2, 0], [3, 1]], view)).toBeNull()
-    expect(screenBox([[0, 0], null], view)).toEqual({ left: 0, top: 0, right: 400, bottom: 200 })
+  /** The chest, one gibson, `far` in front of a player at heading 0, seen at `deg`: its box, and whether any of it is in sight. */
+  const seen = (w: number, h: number, far: number, deg: number, fov = 60) => {
+    const cam = new PerspectiveCamera(fov, w / h, 0.01, 1000), a = (deg * Math.PI) / 180
+    cam.position.set(0, 0.6, 0)
+    cam.lookAt(Math.sin(a), 0.6, -Math.cos(a))
+    cam.updateMatrixWorld()
+    const m = new Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
+    const at = (x: number, y: number, z: number): Seen => { const p = new Vector4(x, y, z, 1).applyMatrix4(m); return [p.x, p.y, p.w] }
+    const box = screenBox(Array.from({ length: 8 }, (_, c) => at(c & 1 ? 0.5 : -0.5, c & 2 ? 1 : 0, -far + (c & 4 ? 0.5 : -0.5))), { left: 0, top: 0, w, h })
+    const dots: Array<[number, number]> = []
+    for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12; j++) for (let k = 0; k <= 12; k++) {
+      const p = at(-0.5 + i / 12, j / 12, -far - 0.5 + k / 12)
+      if (p[2] > 0 && Math.abs(p[0]) <= p[2] && Math.abs(p[1]) <= p[2]) dots.push([((p[0] / p[2] + 1) / 2) * w, ((1 - p[1] / p[2]) / 2) * h])
+    }
+    return { box, dots }
+  }
+
+  for (const [w, h, left, top] of [[390, 844, 8, 156], [844, 390, 142, 150], [1440, 900, 16, 150]] as const) for (const far of [1.5, 2, 3, 4, 6]) {
+    it(`turning all the way round ${far} gibsons from it at ${w}x${h}: it counts only where it is in sight, and the card never blinks`, () => {
+      let was: CardSpot | null = null
+      for (let deg = 0; deg < 360; deg += 5) {
+        const { box: b, dots } = seen(w, h, far, deg)
+        if (dots.length === 0) {
+          // A sliver between two of the dots looked at may still show: never more than that.
+          expect(b === null || b.right - b.left < w / 10, `heading ${deg}: out of sight`).toBe(true)
+        } else {
+          for (const [x, y] of dots) expect(x >= b!.left - 0.5 && x <= b!.right + 0.5 && y >= b!.top - 0.5 && y <= b!.bottom + 0.5, `heading ${deg}`).toBe(true)
+          expect(b!.left >= -0.5 && b!.top >= -0.5 && b!.right <= w + 0.5 && b!.bottom <= h + 0.5).toBe(true)
+        }
+        was = planCard({ vw: w, vh: h }, { left, top }, [...(w === 844 ? main(w, h) : []), ...(b ? [b] : [])], was, O)
+        expect(was, `heading ${deg}: there is a place for the card`).not.toBeNull()
+        if (b) expect(on(at(was!), b)).toBe(false)
+      }
+    })
+  }
+
+  it('is the whole view with the camera inside it', () => {
+    const { box: b } = seen(400, 200, 0, 0)
+    expect([b!.left, b!.top, b!.right, b!.bottom].map(Math.round)).toEqual([0, 0, 400, 200])
   })
 })

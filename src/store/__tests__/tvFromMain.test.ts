@@ -85,7 +85,14 @@ import { useNewcomer } from '../../newcomer/useNewcomer'
 import { currentPadMode } from '../padMode'
 import { useTeachingList, customModesApply } from '../modeOrder'
 import { hopInProgress, strandedInHop, watchMainOrView } from '../mainOrView'
-import { NEXT_START_KEY, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
+import { watchFirstArrival } from '../useTutorial'
+import { TUTORIAL_SCRIPT } from '../../tutorial/script'
+import { setTutorialSwitch } from '../../tutorial/gate'
+import { cityViewUp } from '../../tutorial/director'
+import '../../tutorial/mainView'
+import '../../tutorial/terrainRoute'
+import '../../tutorial/buildRoute'
+import { NEXT_START_KEY, startTvInPlace, TV_FOCUS_LABEL, setTvAsk, tvBlocked, useTv } from '../useTv'
 import { useHopHold } from '../hopHold'
 
 // A short tape: one avatar's trip, so TV gets its first shot and takes the camera.
@@ -345,5 +352,69 @@ describe('unchanged', () => {
     await run(3000)
     useTv.getState().stop()
     expect(published.filter((e) => (e as { kind?: number }).kind !== 23334)).toEqual([])
+  })
+})
+
+describe('TV from the tutorial, its own button pressed', () => {
+  /** An address bar and a history, as startTvInPlace, OFF and the tutorial read them. */
+  function browser(): { path: () => string } {
+    const entries: Array<{ path: string; state: unknown }> = [{ path: '/', state: null }]
+    const pops = new Set<() => void>()
+    const location = { get pathname() { return entries.at(-1)!.path }, search: '', hash: '', href: 'https://test/' }
+    const history = {
+      get state() { return entries.at(-1)!.state },
+      pushState: (state: unknown, _: string, path: string) => { entries.push({ path, state }) },
+      replaceState: (state: unknown, _: string, path?: string) => { entries[entries.length - 1] = { path: path ?? location.pathname, state } },
+      back: () => { setTimeout(() => { if (entries.length > 1) entries.pop(); for (const l of [...pops]) l() }, 20) },
+    }
+    vi.stubGlobal('window', { location, history, innerWidth: 390, innerHeight: 844, addEventListener: (k: string, l: () => void) => { if (k === 'popstate') pops.add(l) }, removeEventListener: (_: string, l: () => void) => { pops.delete(l) }, dispatchEvent: () => true, matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }) })
+    return { path: () => location.pathname }
+  }
+
+  it.each(['inventory', 'to-course', 'workshop', 'city', 'choice', 'friend'])('from the card "%s": TV opens and stays, and OFF brings the card back', async (at) => {
+    const { path } = browser()
+    setTutorialSwitch(true)
+    inMain()
+    await arm()
+    const stop = watchFirstArrival()
+    const t = () => useTutorial.getState()
+    const step = (): string => (t().active ? t().script.steps[t().index]!.id : 'none')
+    const script = t().script
+    try {
+      useTutorial.setState({ script: TUTORIAL_SCRIPT })
+      t().start({ at })
+      await run(500)
+      expect(step()).toBe(at)
+      expect(cityViewUp()).toBe(at === 'city')
+      startTvInPlace()
+      expect(useTv.getState().on, 'on at once').toBe(true)
+      expect(path()).toBe('/tv')
+      await run(3000)
+      expect(useTv.getState().on, 'and still on').toBe(true)
+      expect(S().focus?.label).toBe(TV_FOCUS_LABEL)
+      expect(step()).toBe('none')
+      useTv.getState().stop()
+      // The view under the city's look is what TV gave back.
+      expect(cityViewUp()).toBe(false)
+      await run(1500)
+      expect(path()).toBe('/')
+      expect(step(), 'the card is back').toBe(at)
+      expect(cityViewUp(), 'with the look it opens').toBe(at === 'city')
+    } finally {
+      stop()
+      if (t().active) t().pause()
+      useTutorial.setState({ script })
+      vi.unstubAllGlobals()
+    }
+  }, 30_000)
+
+  it('the address stays where it is when TV does not come on', () => {
+    const { path } = browser()
+    useDemo.setState({ active: true })
+    try {
+      startTvInPlace()
+      expect(useTv.getState().on).toBe(false)
+      expect(path()).toBe('/')
+    } finally { vi.unstubAllGlobals() }
   })
 })

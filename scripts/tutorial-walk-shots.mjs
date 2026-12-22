@@ -14,7 +14,7 @@
  * Nothing reaches a relay: every request but the dev server's is refused, every socket is answered here (EOSE, and a
  * refusal for anything sent), and LOCAL is set before the page loads.
  *
- *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)
+ *   node scripts/tutorial-walk-shots.mjs [url] [out dir] [prefix]     SIZE=phone|side|desktop  JUMP=1  FROM=<step id>  AWAY=1 (TV and the tour from the items step, and back)  TOUR=1 (only the tour's cards on a phone on its side)
  */
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
@@ -155,6 +155,39 @@ async function jump(name) {
     await sleep(3500)
     await h.shot(`${String([...ORDER, ...ROUTES].indexOf(id) + 1).padStart(2, '0')}-${id}`)
     console.log(`${name}: ${id}: ${JSON.stringify(await tut(h.page))}`)
+  }
+  await h.ctx.close()
+}
+
+/** TOUR=1: every card of the /demo tour on a phone on its side, NUDGE's pad shut and open: one place, one width, clear of the pad. */
+async function tour(name) {
+  const h = harness(await open(name)), { page, check, shot, waitSeen, tap } = h
+  await page.goto(new URL('demo', BASE).toString(), { waitUntil: 'domcontentloaded', timeout: 120_000 })
+  check(!!await waitSeen('.demo.tour', 60_000), 'the tour is up')
+  await sleep(4000)
+  const ids = await run(page, `return (await m('/src/store/useDemo.ts')).useDemo.getState().script.steps.map((s) => s.id)`)
+  const look = () => page.evaluate(() => {
+    const r = (sel) => { const b = document.querySelector(sel)?.getBoundingClientRect(); return b && b.width ? [b.left, b.top, b.right, b.bottom].map(Math.round) : null }
+    const b = document.querySelector('.demo.tour .demo__body')
+    return { box: r('.demo.tour'), pad: r('.touchpad--nudge.is-open'), title: r('.demo.tour .demo__title'), hidden: b.scrollHeight - b.clientHeight, sees: b.clientHeight, mode: document.querySelector('.terraindock--view') ? 'view' : 'other' }
+  })
+  for (const [w, t] of [[844, 390], [740, 360], [667, 331], [640, 310], [568, 320]]) {
+    await page.setViewportSize({ width: w, height: t })
+    const places = new Set()
+    for (const id of w === 844 ? ids : [ids[0], 'gibson', 'chain']) {
+      await run(page, `const d = (await m('/src/store/useDemo.ts')).useDemo.getState(); d.goTo(d.script.steps.findIndex((s) => s.id === arg))`, id)
+      await sleep(2500)
+      for (const open of [false, true]) {
+        const now = await look()
+        if (now.mode !== 'view') { console.log(`${name}: ${w}x${t} ${id}: not in VIEW ${JSON.stringify(now)}`); break }
+        if (!!now.pad !== open) { if (!await tap('.nudgebtn')) break; await sleep(900) }
+        const at = await look()
+        places.add(`${at.box[0]},${at.box[1]},${at.box[2]}`)
+        const ok = !!at.pad === open && (!at.pad || at.box[0] >= at.pad[2]) && at.box[3] <= t / 2 && (id !== ids[0] || at.hidden <= 0)
+        if (!ok || id === ids[0] || id === 'gibson') { check(ok, `${w}x${t} ${id}, NUDGE ${open ? 'open' : 'shut'}: ${JSON.stringify(at)}`); await shot(`tour-${w}x${t}-${id}-nudge-${open ? 'open' : 'shut'}`) }
+      }
+    }
+    check(places.size === 1, `${w}x${t}: every card in one place, NUDGE open or shut (${[...places].join(' | ')})`)
   }
   await h.ctx.close()
 }
@@ -679,7 +712,7 @@ async function runCourse(h, attempt) {
 
 try {
   await warmUp()
-  for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : walk)(name)
+  for (const name of (process.env.SIZE ?? 'phone,side,desktop').split(',')) await (JUMP ? jump : process.env.TOUR ? tour : walk)(name)
 } finally {
   await browser.close()
 }

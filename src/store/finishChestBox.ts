@@ -28,16 +28,36 @@ export function onFinishChestBox(listener: () => void): () => void {
   return () => { listeners.delete(listener) }
 }
 
+/** A corner as the camera sees it, before the division: x and y against w, which is how far in front of it. */
+export type Seen = readonly [x: number, y: number, w: number]
+/** Nearer than this is behind the camera, in its own units. */
+const NEAR = 1e-3
+/** Inside the view: in front, and between its left and right, its bottom and top. */
+const SIDES: ReadonlyArray<(p: Seen) => number> = [(p) => p[2] - NEAR, (p) => p[2] - p[0], (p) => p[2] + p[0], (p) => p[2] - p[1], (p) => p[2] + p[1]]
+/** The six faces of a box whose corners are numbered by bits: x 1, y 2, z 4. */
+const FACES = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]
+
 /**
- * The box round points as the camera sees them (`ndc`: x and y from -1 to 1, null for one behind the camera), in a view of
- * `w` by `h` at `left`, `top`. The whole view where some are behind and some before: the camera is at the chest or in it.
+ * What of a box is in sight, as the box round it on a view of `w` by `h` at `left`, `top`; null for none. Its faces are cut
+ * at the view's edges and at the camera, so a chest beside you or behind you is nowhere on the screen.
  */
-export function screenBox(ndc: ReadonlyArray<readonly [number, number] | null>, view: { left: number; top: number; w: number; h: number }): LineBox | null {
-  const before = ndc.filter((p): p is readonly [number, number] => p !== null)
-  if (before.length === 0) return null
-  const all = { left: view.left, top: view.top, right: view.left + view.w, bottom: view.top + view.h }
-  if (before.length < ndc.length) return all
-  const xs = before.map((p) => view.left + ((p[0] + 1) / 2) * view.w), ys = before.map((p) => view.top + ((1 - p[1]) / 2) * view.h)
-  const out = { left: Math.max(all.left, Math.min(...xs)), top: Math.max(all.top, Math.min(...ys)), right: Math.min(all.right, Math.max(...xs)), bottom: Math.min(all.bottom, Math.max(...ys)) }
-  return out.right > out.left && out.bottom > out.top ? out : null
+export function screenBox(corners: readonly Seen[], view: { left: number; top: number; w: number; h: number }): LineBox | null {
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
+  for (const face of FACES) {
+    let poly = face.map((c) => corners[c]!)
+    for (const side of SIDES) {
+      const cut: Seen[] = []
+      for (const [i, p] of poly.entries()) {
+        const q = poly[(i + 1) % poly.length]!, a = side(p), z = side(q)
+        if (a >= 0) cut.push(p)
+        if (a >= 0 !== z >= 0) { const k = a / (a - z); cut.push([p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k, p[2] + (q[2] - p[2]) * k]) }
+      }
+      poly = cut
+    }
+    for (const p of poly) {
+      const x = view.left + ((p[0] / p[2] + 1) / 2) * view.w, y = view.top + ((1 - p[1] / p[2]) / 2) * view.h
+      l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y)
+    }
+  }
+  return r > l && b > t ? { left: l, top: t, right: r, bottom: b } : null
 }

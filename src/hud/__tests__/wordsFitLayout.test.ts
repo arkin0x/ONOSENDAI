@@ -37,10 +37,11 @@ const STEP = (explain: string): string => '<div class="demo tutorial"><div class
   + '<p class="demo__caption"><span id="first">Hold SURVEY (G) for 5 seconds to reveal the ground.</span> Everyone who comes here sees the same ground.</p>' + explain + '</div><div class="demo__wait"><span>Hold SURVEY (G) until the bar fills.</span></div>'
   + '<div class="demo__foot"><button class="demo__btn">EXPLAIN</button><button class="demo__btn tutorial__back">&lt; BACK</button><button class="demo__btn demo__btn--next tutorial__next">SKIP &gt;</button></div></div>'
   + '<div class="terrain-tools"><div class="terrain-tools__slot terrain-tools__slot--survey"><button class="terrain-act">SURVEY</button></div></div>'
-/** The tour's first card in VIEW, with either of its two texts. */
-const TOUR = (words: string): string => '<div class="terraindock terraindock--view"></div><div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Identity is location</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
-  + '<div class="demo__bar-track"><div class="demo__bar-fill" style="width:3%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">Welcome to cyberspace</h2><span class="demo__progress">1/10 · 1/4</span></div>'
-  + `<p class="demo__caption">${words}</p></div><div class="demo__foot"><button class="demo__btn">&lt; BACK</button><button class="demo__btn">SPEAK</button><button class="demo__btn demo__btn--next">NEXT &gt;</button></div></div>`
+/** A card of the tour in VIEW, as hud/DemoCoach.tsx draws it, with NUDGE's pad open or shut. */
+const TOUR = (o: { title: string; words: string; hint?: string; panel?: boolean; pad: boolean }): string => `<div class="terraindock terraindock--view"></div><div class="touchpad touchpad--mode-view touchpad--nudge${o.pad ? ' is-open' : ''}"><button style="grid-area:up"></button></div>`
+  + '<div class="demo tour"><div class="demo__head"><span class="demo__tag">TOUR</span><span class="demo__chapter">Distance costs work</span><button class="demo__icon">^</button><button class="modal-close">✕</button></div>'
+  + `<div class="demo__bar-track"><div class="demo__bar-fill" style="width:3%"></div></div><div class="demo__body"><div class="demo__titlerow"><h2 class="demo__title">${o.title}</h2><span class="demo__progress">10/10 · 4/4</span></div>`
+  + `<p class="demo__caption">${o.words}</p>${o.panel ? '<div class="demo__panel" style="height:120px"></div>' : ''}</div>${o.hint ? `<div class="demo__wait"><span>${o.hint}</span></div>` : ''}<div class="demo__foot"><button class="demo__btn">&lt; BACK</button><button class="demo__btn">SPEAK</button><button class="demo__btn demo__btn--next">NEXT &gt;</button></div></div>`
 const EXPLAIN = '<p class="demo__caption tutorial__explain">The ground in a chunk is worked out from where the chunk is in cyberspace, so every player computes the same blocks. Once anyone surveys a chunk, everyone can build in it.</p>'
 const ROW = '<ul class="held__list" style="width:304px"><li class="held__row held__row--loot bp-row"><span class="chamfer" style="width:80px;height:80px"></span><span class="item__line held__line"><span class="item__name">Low Gate</span>'
   + '<span class="item__meta held__meta"><span class="held__src"><span class="bp-kind"><svg width="12" height="12"></svg>BLUEPRINT</span> · by Nakamura_88</span><span class="held__age"> · 12 min ago</span></span></span></li></ul>'
@@ -140,24 +141,35 @@ describe.skipIf(!HAVE_CHROMIUM)('words that were cut on real phones', () => {
     }, 60_000)
   }
 
-  // 2026-12-22: on its side the tour's first card showed one line of its words, cut through the middle.
-  const first = DEMO_SCRIPT.steps[0]!
-  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) for (const [who, words] of [['someone new', first.caption], ['someone returning', first.captionReturning!]] as const) {
-    it(`the tour's first card at ${w}x${h}, ${who}`, async () => {
-      const at = await measure(w, h, TOUR(words), () => {
-        const r = (sel: string) => { const b = document.querySelector(sel)!.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom } }
-        const body = document.querySelector('.demo__body')!
-        return { all: r('.demo'), body: r('.demo__body'), title: r('.demo__title'), words: r('.demo__caption'), head: r('.demo__head'), foot: r('.demo__foot'), hidden: body.scrollHeight - body.clientHeight }
-      })
-      expect(at.hidden, 'nothing to scroll for').toBeLessThanOrEqual(0)
-      expect(at.title.t).toBeGreaterThanOrEqual(at.body.t - 0.5)
-      expect(at.words.b, 'every line in sight').toBeLessThanOrEqual(at.body.b + 0.5)
-      expect(at.body.r, 'clear of the tag and its buttons').toBeLessThanOrEqual(at.head.l)
-      expect(at.foot.b).toBeLessThanOrEqual(at.all.b)
-      expect(at.all.b, 'the middle of the screen, your avatar, stays clear').toBeLessThanOrEqual(h / 2 - 8)
-      expect(at.all.l).toBeGreaterThanOrEqual(8)
-      expect(at.all.r).toBeLessThanOrEqual(w - 8 + 0.5)
-      if (w > 600) expect(at.all.l, 'right of the CHAIN chip, so the stack stays where it is').toBeGreaterThanOrEqual(156)
-    }, 60_000)
+  // 2026-12-22: on its side the tour's first card showed one line of its words, cut through the middle. Every card of it
+  // stands in one place, NUDGE's pad open or shut; the first shows all its words, a longer one scrolls.
+  for (const [w, h] of [[568, 320], [640, 310], [667, 331], [667, 375], [740, 310], [740, 360], [844, 390], [932, 430]] as const) {
+    it(`the tour's cards at ${w}x${h}`, async () => {
+      const wrong: string[] = []
+      const places = new Set<string>()
+      for (const [i, step] of DEMO_SCRIPT.steps.entries()) for (const words of [step.caption, step.captionReturning, step.captionNew, step.captionWaiting]) for (const pad of [false, true]) {
+        if (!words) continue
+        const at = await measure(w, h, TOUR({ title: step.title, words, hint: step.hintFinger ?? step.hint, panel: !!step.panel, pad }), () => {
+          const r = (e: Element) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom } }
+          const q = (sel: string) => document.querySelector(sel)!
+          const body = q('.demo__body'), line = document.createRange(), text = q('.demo__caption').firstChild!
+          line.setStart(text, 0); line.setEnd(text, 12)
+          const seen = { all: r(q('.demo')), body: r(body), title: r(q('.demo__title')), first: line.getBoundingClientRect().bottom, words: r(q('.demo__caption')), tag: r(q('.demo__tag')), icon: r(q('.demo__icon')), close: r(q('.modal-close')), foot: r(q('.demo__foot')), pad: r(q('.touchpad')), hidden: body.scrollHeight - body.clientHeight }
+          body.scrollTop = body.scrollHeight
+          return { ...seen, end: r(body.lastElementChild!).b }
+        })
+        const says = (ok: boolean, what: string): void => { if (!ok) wrong.push(`${step.id}${pad ? ', NUDGE open' : ''}: ${what} ${JSON.stringify(at)}`) }
+        places.add([at.all.l, at.all.t, at.all.r].map(Math.round).join())
+        if (pad) says(at.all.l >= at.pad.r, 'clear of the pad')
+        if (i === 0) says(at.hidden <= 0 && at.words.b <= at.body.b + 0.5, 'every word of the first card in sight')
+        says(at.title.t >= at.body.t - 0.5 && at.title.l >= at.tag.r && at.title.r <= at.icon.l, 'the title between the tag and the buttons')
+        says(at.first <= at.body.b + 0.5, 'its first line in sight')
+        says(at.end <= at.body.b + 1, 'its last words a scroll away')
+        says(at.close.r <= at.all.r && at.foot.b <= at.all.b, 'its buttons inside it')
+        says(at.all.b <= h / 2 && at.all.r <= w - 8 + 0.5, 'off the middle of the screen, where your avatar is, and on the screen')
+      }
+      expect(wrong).toEqual([])
+      expect([...places], 'one place and one width').toHaveLength(1)
+    }, 120_000)
   }
 })

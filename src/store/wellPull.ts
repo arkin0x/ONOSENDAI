@@ -29,8 +29,12 @@ export const useWellPull = create<WellPull>(() => ({ wells: NONE, warned: NONE }
 
 /** How long after leaving a core that pulls 1 g the warning waits, seconds: a jump, and longer, for a well pulls less the higher you are. */
 const JUMP_S = JUMP_HANG_S * 1.5
-/** The core you stood on last: its placement (the key without the strength), its pull there, and for how long you have been off it, seconds (-1: long enough). */
-const left = { placement: '', g: 1, s: -1 }
+/** The core you stood on last: its placement (the key without the strength). */
+let left = ''
+/** Its pull there, and for how long you have been off it, seconds (-1: long enough). In an array, so a frame boxes no number. */
+const LEFT_G = 0
+const LEFT_S = 1
+const off = new Float64Array([1, -1])
 
 /** A well's key without its strength: the same well, whatever it is set to. */
 const placementOf = (key: string): string => { const i = key.lastIndexOf('|'); return i < 0 ? key : key.slice(0, i + 1) }
@@ -40,26 +44,27 @@ function warnNow(dt: number): boolean {
   if (wellWalker.onCore) {
     const i = wellWalker.core
     if (i >= 0) {
-      if (left.s !== 0 || !wellField.keyOf(i).startsWith(left.placement)) left.placement = placementOf(wellField.keyOf(i))
-      left.g = Math.max(0.5, wellField.pulls[i])
-    } else if (left.s !== 0) left.placement = ''
-    left.s = 0
+      if (off[LEFT_S] !== 0 || !wellField.keyOf(i).startsWith(left)) left = placementOf(wellField.keyOf(i))
+      off[LEFT_G] = Math.max(0.5, wellField.pulls[i])
+    } else if (off[LEFT_S] !== 0) left = ''
+    off[LEFT_S] = 0
     return false
   }
-  if (left.s < 0) return true
-  left.s += dt
-  // A weaker core lets a jump last longer, a stronger one less.
-  let over = left.s * left.g >= JUMP_S
-  if (!over) {
-    let own = 0
-    let other = 0
-    for (let i = 0; i < wellField.n; i++) {
-      if (left.placement !== '' && wellField.keyOf(i).startsWith(left.placement)) own += wellField.pulls[i]
-      else other = Math.max(other, wellField.pulls[i])
-    }
-    over = other > own
+  if (off[LEFT_S] < 0) return true
+  off[LEFT_S] += dt
+  let own = 0
+  let other = 0
+  let stands = false
+  for (let i = 0; i < wellField.n; i++) {
+    if (left !== '' && wellField.keyOf(i).startsWith(left)) {
+      own += wellField.pulls[i]
+      if (wellField.standing(i)) stands = true
+    } else other = Math.max(other, wellField.pulls[i])
   }
-  if (over) left.s = -1
+  // Longer than a jump there (a weaker core lets one last longer, a stronger one less). Picked up under your feet, it
+  // only eases out, and is no well to be warned of any more.
+  const over = other > own || (off[LEFT_S] * off[LEFT_G] >= JUMP_S && (stands || own === 0))
+  if (over) off[LEFT_S] = -1
   return over
 }
 
@@ -87,7 +92,7 @@ export function tellPull(dt: number): void {
 
 /** No well holds you. */
 export function noPull(): void {
-  left.s = -1
+  off[LEFT_S] = -1
   const was = useWellPull.getState()
   if (was.wells !== NONE || was.warned !== NONE) useWellPull.setState({ wells: NONE, warned: NONE })
 }

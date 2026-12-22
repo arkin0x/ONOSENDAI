@@ -294,6 +294,18 @@ describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want 
       expect(lit).toBe(0)
     })
 
+    for (const strength of [1, 2] as const) for (const other of [false, true]) it(`a core of ${strength}X picked up under your feet eases out ${other ? 'and another, pulling harder, is lit' : 'unlit'}`, () => {
+      land(strength)
+      const lit = new Set<string>()
+      const stop = useWellPull.subscribe((s) => { for (const k of s.warned) lit.add(k) })
+      const plane = useCyberspace.getState().plane as 0 | 1
+      wellField.set(other ? [{ key: 'b|2', at: { ...start, y: start.y + 24n }, plane, cores: 4, strength: 2 }] : [], clock)
+      frames(2500)
+      stop()
+      expect(lit.has('b|2')).toBe(other)
+      if (!other) expect([lit.size, told()]).toEqual([0, []])
+    })
+
     it('lit again when you stay off the core, and at once when another well pulls you harder; ordinary ground keeps it lit', () => {
       land(1)
       const own = { key: 'a|1', at: { ...start, y: start.y + 8n }, plane: useCyberspace.getState().plane as 0 | 1, cores: 1, strength: 1 as const }

@@ -1,5 +1,5 @@
 /**
- * well-compass-shots.mjs - the 3D compass on either side of a gravity well whose core stands across two chunks (owner,
+ * well-compass-shots.mjs - the 3D compass on either side of a gravity well whose core stands just past a chunk's border (owner,
  * 2026-12-20: "the position of the gravity well and myself in the 3d compass jumps incorrectly when i am spinning around
  * the gravity well"): walking round it, the compass every few frames, as the compass was (its two changed lines put
  * back as the page loads) and as it is. LOCAL: a fresh key, every socket answered here, every other host blocked; nothing
@@ -24,8 +24,8 @@ try {
   const page = await ctx.newPage()
   if (when === 'before') await page.route(/scene\/compassGravity\.ts/, async (route) => {
     const r = await route.fetch(); const was = await r.text()
-    const old = was.replace(/wellHold\.active \? CHUNK_KEEP : 0/, '0').replace(/held \? wellWalker\.p\[c\] : 0/, '0')
-    console.log('the old compass', old !== was)
+    const old = was.replace(/if \(!wellHold\.active\) return null;?/, 'return null;').replace(/held \? wellWalker\.p\[c\] : 0/, '0')
+    console.log('the old compass', old !== was, old.includes('return null;'))
     await route.fulfill({ response: r, body: old })
   })
   page.on('pageerror', (e) => console.log('page error', e.message))
@@ -45,16 +45,16 @@ try {
   const menu = () => page.evaluate(() => [...document.querySelectorAll('h2, h3, summary, button, span, div')].some((e) => e.childElementCount === 0 && e.innerText?.trim() === 'IDENTITY' && e.offsetParent !== null))
   if (await menu()) { await page.keyboard.press('m'); await page.waitForTimeout(800) }
   await page.evaluate(async () => { (await import('/src/store/useLayers.ts')).useLayers.setState({ dots: false, nebulas: false }) })
-  // A 1-core well in the middle of the border between two chunks, the nearest one on z (the way you walk), kept in the field whatever the
-  // room holds; you over it, falling onto it.
+  // A 1-core well one gibson past the border between two chunks on z (the way you walk), kept in the field whatever the room holds; you in the
+  // chunk before it, six gibsons off, pulled onto it.
   await page.evaluate(async () => {
     const C = (await import('/src/store/useCyberspace.ts')).useCyberspace; const c = C.getState().cursor
-    const at = window.__at = { x: (c.x & ~31n) + 16n, y: (c.y & ~31n) + 16n, z: c.z & ~31n }
+    const at = window.__at = { x: (c.x & ~31n) + 16n, y: (c.y & ~31n) + 16n, z: (c.z & ~31n) + 1n }
     const { wellField } = await import('/src/store/wellHold.ts')
     const keep = () => wellField.set([{ key: 'shot', at, plane: C.getState().plane, cores: 1, strength: 1 }], performance.now(), true)
     keep(); setInterval(keep, 20)
-    // WALK begins where you are: over the core.
-    C.setState({ position: { ...at, y: at.y + 2n }, cursor: { ...at, y: at.y + 2n } })
+    // WALK begins where you are.
+    C.setState({ position: { ...at, z: at.z - 6n }, cursor: { ...at, z: at.z - 6n } })
     const w = (await import('/src/store/useWalk.ts')).useWalk; w.getState().setGravity(true); w.getState().enter()
   })
   await page.waitForTimeout(8000)

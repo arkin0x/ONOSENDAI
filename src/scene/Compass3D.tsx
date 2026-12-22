@@ -73,7 +73,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { outlineMaterial, sizeOutline } from './hiddenParts'
 import { N } from '../lib/terrain/coords'
 import { compassDpr } from './renderBudget'
-import { BALLS_MAX, chunkKeep, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
+import { BALLS_MAX, wellChunk, flowFrameDue, noCompassGravity, readCompassGravity, type CompassGravity } from './compassGravity'
 
 export interface LabelPosition {
   axis: 'x' | 'y' | 'z'
@@ -204,7 +204,7 @@ type Dirs = Record<'x' | 'y' | 'z', Vector3>
 
 /** Your cell in the chunk you are in, kept between store changes (seeHere). */
 export interface Here {
-  /** 0 to 31 on x, y and z: the offset of your cell from the chunk's low corner (a little past either end while a well holds you, `keep`). NaN before the first look. */
+  /** 0 to 31 on x, y and z: the offset of your cell from the chunk's low corner (a little past either end at a well whose chunk is shown and is not yours, compassGravity.ts wellChunk). NaN before the first look. */
   cell: [number, number, number]
   /** Where you are in that cell while a well holds you, gibsons from its middle (scene/compassGravity.ts point). */
   off: [number, number, number]
@@ -218,32 +218,30 @@ export function nowhere(): Here {
   return { cell: [NaN, NaN, NaN], off: [0, 0, 0], low: null, seen: null }
 }
 
-/** Whether `d` cells from a chunk's low corner is in it, or no more than `keep` past either end. */
-const within = (d: bigint, keep: number): boolean => d >= BigInt(-keep) && d < BigInt(N + keep)
-
 /**
  * Brings `here` up to the cell `p` is in, within its chunk (an aligned h5,
  * so the low five bits of each axis), and says whether that cell changed.
  * The store hands out a new position only when you move, so the same one
  * again returns at once, allocating nothing; a move works out the three
- * offsets once. `keep`: how many cells past the chunk shown you may be
- * before it becomes the one you are in (compassGravity.ts chunkKeep), 0
- * for always the one you are in.
+ * offsets once. `chunkAt`: the low corner of the chunk to show for `p`,
+ * given the one shown now, or null for the one you are in
+ * (compassGravity.ts wellChunk: at a well, that well's).
  */
-export function seeHere(here: Here, p: Position, keep = 0): boolean {
+export function seeHere(here: Here, p: Position, chunkAt: ((p: Position, was: Position | null) => Position | null) | null = null): boolean {
   if (p === here.seen) return false
   here.seen = p
-  return lookAgain(here, p, keep)
+  return lookAgain(here, p, chunkAt === null ? null : chunkAt(p, here.low))
 }
 
 /** seeHere for a position not seen before: the work a move does. */
-function lookAgain(here: Here, p: Position, keep: number): boolean {
-  const was = here.low
+function lookAgain(here: Here, p: Position, low: Position | null): boolean {
   let x = Number(p.x & 31n), y = Number(p.y & 31n), z = Number(p.z & 31n)
-  if (keep > 0 && was && within(p.x - was.x, keep) && within(p.y - was.y, keep) && within(p.z - was.z, keep)) {
-    x = Number(p.x - was.x); y = Number(p.y - was.y); z = Number(p.z - was.z)
-  } else if (!was || was.x !== p.x - BigInt(x) || was.y !== p.y - BigInt(y) || was.z !== p.z - BigInt(z)) {
-    here.low = { x: p.x - BigInt(x), y: p.y - BigInt(y), z: p.z - BigInt(z) }
+  if (low) {
+    x = Number(p.x - low.x); y = Number(p.y - low.y); z = Number(p.z - low.z)
+    here.low = low
+  } else {
+    const was = here.low
+    if (!was || was.x !== p.x - BigInt(x) || was.y !== p.y - BigInt(y) || was.z !== p.z - BigInt(z)) here.low = { x: p.x - BigInt(x), y: p.y - BigInt(y), z: p.z - BigInt(z) }
   }
   const c = here.cell
   if (c[0] === x && c[1] === y && c[2] === z) return false
@@ -648,6 +646,7 @@ const FLOW_DIR = new Vector3()
 const FLOW_P = new Vector3()
 const FLOW_Q = new Vector3()
 const FLOW_TURN = new Quaternion()
+const BALL_CLEAR = 3
 const BALL_CELL = [0, 0, 0]
 const DOT_CELL = [0, 0, 0]
 
@@ -655,20 +654,24 @@ const DOT_CELL = [0, 0, 0]
  * Where ball `k` goes in the compass's frame, written to `out`: on the plain compass, out from the centre (you) toward
  * its well (compassLocal, as the arrows turn); in TERRAIN's chunk cube, at the well's own place in your chunk, as the
  * red dot is at yours (dotAt: `here` your cell, you `point` from its middle, the well's centre `ballAt`), pulled in along
- * the line from you to the cube's faces when the well is outside the chunk. Nothing allocated.
+ * the line from you to the cube's faces when the well is outside the chunk, but never nearer you than BALL_CLEAR cells
+ * (or the well itself): at a face you stand at, it would lie on your dot. Nothing allocated.
  */
 export function ballPlace(g: CompassGravity, k: number, dirs: Dirs, chunk: boolean, here: readonly number[], out: Vector3): Vector3 {
   if (!chunk || Number.isNaN(here[0])) {
     return compassLocal(dirs, g.ballDir, out, 3 * k).multiplyScalar(BALL_AT)
   }
   let t = 1
+  let far = 0
   for (let c = 0; c < 3; c++) {
     const from = here[c] + g.point[c]
     const r = g.ballAt[3 * k + c] - g.point[c]
+    far += r * r
     const to = from + r
     if (to > N - 1 && r > 0) t = Math.min(t, Math.max(0, N - 1 - from) / r)
     else if (to < 0 && r < 0) t = Math.min(t, Math.max(0, from) / -r)
   }
+  if (t < 1) t = Math.max(t, Math.min(1, BALL_CLEAR / Math.sqrt(far)))
   for (let c = 0; c < 3; c++) {
     const from = here[c] + g.point[c]
     BALL_CELL[c] = from + (g.ballAt[3 * k + c] - g.point[c]) * t
@@ -798,7 +801,7 @@ export function CompassScene({ onLabelsUpdate, onSun, pose, given, sun, chunk = 
     if (!chunk) return
     here.current = nowhere()
     const look = (s: Parameters<typeof headOf>[0]): void => {
-      if (seeHere(here.current, headOf(s), chunkKeep())) drawn.current.again = true
+      if (seeHere(here.current, headOf(s), wellChunk)) drawn.current.again = true
     }
     look(useCyberspace.getState())
     return useCyberspace.subscribe(look)

@@ -52,9 +52,10 @@ import { resetWalkClock } from '../../lib/stallDt'
 import { canonicalQuaternion, type Position } from '../../lib/space'
 import { walkKeyDown, walkKeyUp, walkKeysReleased } from '../../hooks/useKeyboard'
 import { resetWellHold, wellField, wellHold, wellWalker } from '../wellHold'
+import { NOW } from '../../lib/gravityWell/wellField'
 import { Quaternion, Vector3 } from 'three'
 import { ballPlace, dotAt, nowhere, seeHere } from '../../scene/Compass3D'
-import { chunkKeep, noCompassGravity, readCompassGravity } from '../../scene/compassGravity'
+import { noCompassGravity, readCompassGravity, wellChunk } from '../../scene/compassGravity'
 import { swellGround, terraceGround } from '../fixtures/wellGround'
 import { approach, trianglesOf, type Approach, type Walked } from '../../test/wellGroundWalk'
 
@@ -139,17 +140,29 @@ describe('walking toward a well over plain ground', () => {
 })
 
 describe('the compass while you go round a well (owner, 2026-12-20: "the position of the gravity well and myself in the 3d compass jumps incorrectly when i am spinning around the gravity well")', () => {
-  /** Twice round a 1-core well whose middle is `edge` cells into its chunk on x: the most you and the ball moved in the cube in one frame, in gibsons. */
-  function round(edge: bigint): { you: number; ball: number; turned: number } {
+  type Cells = readonly [number, number, number]
+  const DIRS = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) }
+  const GIBSON = dotAt([1, 0, 0], DIRS, new Vector3()).distanceTo(dotAt([0, 0, 0], DIRS, new Vector3()))
+  /**
+   * Come to a 1-core well at the cell `cell` of its chunk from `from` gibsons off it, looking at the compass all the way,
+   * then twice round it: the most you moved in the cube in one frame, how near your dot came to the ball, and how far the
+   * ball was at most from the well's own place in its chunk, all in gibsons.
+   */
+  function round(cell: Cells, from: Cells): { you: number; near: number; ball: number; turned: number; cameFrom: boolean } {
+    useWalk.getState().exit(); resetFluid(); resetWalkClock(); wellField.clear(); resetWellHold()
     useShards.setState({ worldItems: () => [] })
     const plane = useCyberspace.getState().plane as 0 | 1
-    const at = { x: (start.x & ~31n) + edge, y: (start.y & ~31n) + 16n, z: (start.z & ~31n) + 16n }
-    // WALK begins where you are: over the core.
-    useCyberspace.setState({ position: { ...at, y: at.y + 3n }, cursor: { ...at, y: at.y + 3n } })
+    const at = { x: (start.x & ~31n) + BigInt(cell[0]), y: (start.y & ~31n) + BigInt(cell[1]), z: (start.z & ~31n) + BigInt(cell[2]) }
+    const begin = { x: at.x + BigInt(from[0]), y: at.y + BigInt(from[1]), z: at.z + BigInt(from[2]) }
+    // WALK begins where you are.
+    useCyberspace.setState({ position: { ...begin }, cursor: { ...begin } })
     wellField.set([{ key: 'w', at, plane, cores: 1, strength: 1 }], clock, true)
+    // The field's clock as a frame before would have left it: WALK is entered over nothing, and asks whether a well reaches.
+    wellField.io[NOW] = clock
     useWalk.getState().setGravity(true)
     useWalk.getState().enter()
-    const fwd = new Vector3(1, 0, 0)
+    // Along the axis whose border is near, or x.
+    const fwd = cell[2] !== 16 && cell[0] === 16 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0)
     const was = new Vector3(0, 1, 0)
     const now = new Vector3()
     const turn = new Quaternion()
@@ -163,44 +176,62 @@ describe('the compass while you go round a well (owner, 2026-12-20: "the positio
       walkFacing.right = { x: right.x, y: right.y, z: right.z }
       walkFacing.valid = true
     }
-    for (let i = 0; i < 90; i++) { frame(); steer() }
+    const here = nowhere()
+    // As you came: in the chunk you began in.
+    seeHere(here, begin)
+    const cameFrom = here.low!.x !== (at.x & ~31n) || here.low!.y !== (at.y & ~31n) || here.low!.z !== (at.z & ~31n)
+    for (let i = 0; i < 600 && (i < 150 || !wellWalker.onCore); i++) { frame(); steer(); seeHere(here, useCyberspace.getState().cursor, wellChunk) }
     expect(wellWalker.onCore).toBe(true)
     down('KeyW')
-    const here = nowhere()
     const g = noCompassGravity()
-    const dirs = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) }
-    const gibson = dotAt([1, 0, 0], dirs, new Vector3()).distanceTo(dotAt([0, 0, 0], dirs, new Vector3()))
-    const you = [new Vector3(), new Vector3()], ball = [new Vector3(), new Vector3()]
-    const most = { you: 0, ball: 0, turned: 0 }
+    const you = [new Vector3(), new Vector3()], ball = new Vector3(), well = dotAt(cell, DIRS, new Vector3())
+    const most = { you: 0, near: Infinity, ball: 0, turned: 0, cameFrom }
     for (let i = 0; i < 240; i++) {
       const before = now.clone()
       frame(); steer()
-      seeHere(here, useCyberspace.getState().cursor, chunkKeep())
+      seeHere(here, useCyberspace.getState().cursor, wellChunk)
       readCompassGravity(g)
       expect(g.balls).toBe(1)
-      dotAt([0, 1, 2].map((c) => here.cell[c] + g.point[c]), dirs, you[i & 1])
-      ballPlace(g, 0, dirs, true, here.cell, ball[i & 1])
+      dotAt([0, 1, 2].map((c) => here.cell[c] + g.point[c]), DIRS, you[i & 1])
+      ballPlace(g, 0, DIRS, true, here.cell, ball)
       most.turned += before.angleTo(now)
-      if (i === 0) continue
-      most.you = Math.max(most.you, you[0].distanceTo(you[1]) / gibson)
-      most.ball = Math.max(most.ball, ball[0].distanceTo(ball[1]) / gibson)
+      most.near = Math.min(most.near, ball.distanceTo(you[i & 1]) / GIBSON)
+      most.ball = Math.max(most.ball, ball.distanceTo(well) / GIBSON)
+      if (i > 0) most.you = Math.max(most.you, you[0].distanceTo(you[1]) / GIBSON)
     }
+    up('KeyW')
     return most
+  }
+  const smooth = (m: ReturnType<typeof round>, what: string): void => {
+    expect(m.turned, what).toBeGreaterThan(4 * Math.PI)
+    // Walking pace is 0.16 of a gibson a frame.
+    expect(m.you, what).toBeLessThan(0.25)
+    // The ball at the well's own place all the way round, and your dot on its core's surface, a gibson off.
+    expect(m.ball, what).toBeLessThan(1e-6)
+    expect(m.near, what).toBeGreaterThan(0.99)
   }
 
   it('in the middle of a chunk: you move smoothly round it, never a gibson at a time, and the well stands still', () => {
-    const m = round(16n)
-    expect(m.turned).toBeGreaterThan(4 * Math.PI)
-    // Walking pace is 0.16 of a gibson a frame.
-    expect(m.you).toBeLessThan(0.25)
-    expect(m.ball).toBeLessThan(1e-6)
+    smooth(round([16, 16, 16], [0, 3, 0]), 'middle')
   })
 
-  for (const edge of [0n, 31n]) it(`with its core across a chunk's border (${edge}): neither jumps to the far side of the cube each turn`, () => {
-    const m = round(edge)
-    expect(m.turned).toBeGreaterThan(4 * Math.PI)
-    expect(m.you).toBeLessThan(0.25)
-    expect(m.ball).toBeLessThan(1e-6)
+  for (const [axis, name] of ['x', 'y', 'z'].entries()) {
+    it(`its core on either side of a chunk's border on ${name}, come to from either side: neither jumps, all the way round`, () => {
+      let crossed = 0
+      for (const cell of [0, 1, 2, 3, 5, 26, 28, 29, 30, 31]) for (const side of [-6, 6]) {
+        const c = [16, 16, 16] as [number, number, number], from = [0, 0, 0] as [number, number, number]
+        c[axis] = cell; from[axis] = side
+        const m = round(c, from)
+        if (m.cameFrom) crossed++
+        smooth(m, `${name} ${cell} from ${side}`)
+      }
+      // From the next chunk each time its border is between: five one side, five the other.
+      expect(crossed).toBe(10)
+    })
+  }
+
+  it('its core at a corner of eight chunks: the same', () => {
+    for (const cell of [0, 31]) for (const side of [-3, 3]) smooth(round([cell, cell, cell], [side, side, side]), `corner ${cell} from ${side}`)
   })
 })
 

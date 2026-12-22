@@ -32,6 +32,7 @@ vi.mock('../../store/useTerrain', async () => {
     NO_CHARGES: 'No Quarry Charges left: compile more.',
     // The bag's open state too: a tile opens it (terrain/openBag.ts).
     useTerrain: create<{ inventory: unknown; sheet: boolean; setSheet: (v: boolean) => void }>((set) => ({ inventory: emptyInventory(), sheet: false, setSheet: (v) => set({ sheet: v }) })),
+    salvageTierNow: () => 0,
     fieldLoaded: (s: { kept?: string } | null) => !!s && s.kept !== 'loading',
     get terrainSession() { return field },
     setTerrainSession: (s: unknown) => { field = s },

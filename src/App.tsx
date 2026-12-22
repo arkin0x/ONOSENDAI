@@ -14,6 +14,7 @@ import { ChainExplorer } from './hud/ChainExplorer'
 import { LiveChip } from './hud/LiveSwitch'
 import { NoticeLine, useNotices } from './hud/NoticeLine'
 import { HyperspaceBar, HyperspaceViewBar } from './hud/HyperspaceBar'
+import { PaidRideAsk } from './hud/PaidRideAsk'
 import { InstrumentStack, useStatusRowHeight } from './hud/InstrumentStack'
 import { BlockHyperspaceLine, LineScrubber } from './hud/LineScrubber'
 import { SpectateBar } from './hud/SpectateBar'
@@ -207,7 +208,7 @@ export default function App(): JSX.Element {
   useProofListener()
   // The chain drains to the relay from here on, whenever Live is on, and the
   // targets' positions are kept current.
-  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
+  useEffect(() => { startVersionGate(); startPublisher(); startTracker(); startPresence(); startSelfSync(); startMutes(); startHidesSync(); startMiningStats(); startStarredChunks(); startInventorySync(); watchBlockedSpectation(); startCalibration(); void useCyberspace.getState().initSigner(); useHyperspace.getState().startSync(); watchMyAvatar(); void useSecrets.getState().load(); void useInventory.getState().load(); void useBlueprints.getState().load(); void import('./lib/blueprint/smashRun').then((m) => m.startSmashes(), () => { /* asked again when the app next opens */ }); startCompilerGrant(); startLadder(); startSpriteWatch(); startCodexFinds(); void useShardFolders.getState().load(); void useFound.getState().load(); startPersonalLists(); watchFocus(); watchNearbyReturn(); watchDoorReturn(); watchNearbyOpen() }, [])
   // onosendai.tech/C/<hex>: a place or a region to open on, and Back and
   // Forward over the ones the View box opens (store/useCoordRoute.ts).
   useEffect(() => {
@@ -862,6 +863,7 @@ export default function App(): JSX.Element {
       <CreditedModal />
       {/* A held chain that met a chain on the relays: up until answered, over everything. */}
       <ChainConflictPrompt />
+      <PaidRideAsk />
       {/* The explanation behind the chain status strip under the LIVE/LOCAL switch. */}
       <ChainStatusModal />
       <ChainStoreTrial />

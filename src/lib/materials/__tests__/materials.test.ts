@@ -153,21 +153,21 @@ describe('what earns a blueprint', () => {
     }
   })
 
-  // Stand-ins: neither ship has a blueprint yet.
-  const recipe = arrangementFrom([{ at: [0, 0, 0], id: HULLPLATE }, { at: [0, 1, 0], id: STRUT }, { at: [0, 2, 0], id: 42 }])!
-  const ship: GameGift = { ...GAME_GIFTS[0], cardId: 'game:test-ship', recipe, types: [], unlock: craftAny(recipe) }
+  // A made-up build.
+  const recipe = arrangementFrom([{ at: [0, 0, 0], id: HULLPLATE }, { at: [0, 1, 0], id: STRUT }, { at: [0, 2, 0], id: 2 }])!
+  const lamp: GameGift = { ...GAME_GIFTS[0], cardId: 'game:test-lamp', recipe, types: [], unlock: craftAny(recipe) }
 
-  it('the starter ship\'s: any material its blueprint uses, crafted; its raw blocks do not', () => {
-    expect(giftDue(ship, me, { 42: 5, [GRIDSTONE]: 900 })).toBe(false)
-    expect(giftDue(ship, me, { [CHROMEBLADE]: 4 })).toBe(false)
-    expect(giftDue(ship, me, { [STRUT]: 3 })).toBe(true)
-    expect(giftDue(ship, me, { [HULLPLATE]: 8 })).toBe(true)
+  it('by crafting: any material the blueprint uses; its raw blocks do not', () => {
+    expect(giftDue(lamp, me, { 2: 5, [GRIDSTONE]: 900 })).toBe(false)
+    expect(giftDue(lamp, me, { [CHROMEBLADE]: 4 })).toBe(false)
+    expect(giftDue(lamp, me, { [STRUT]: 3 })).toBe(true)
+    expect(giftDue(lamp, me, { [HULLPLATE]: 8 })).toBe(true)
   })
 
-  it('the Ark\'s: a Genesis shard; a found one: never by itself', () => {
-    const ark: GameGift = { ...ship, unlock: { kind: 'obtained', blocks: [197] } }
-    expect(giftDue(ark, me, { 197: 1 })).toBe(true)
-    expect(giftDue(ark, me, { 196: 1, [HULLPLATE]: 8 })).toBe(false)
+  it('by one named block; a found one: never by itself', () => {
+    const named: GameGift = { ...lamp, unlock: { kind: 'obtained', blocks: [9] } }
+    expect(giftDue(named, me, { 9: 1 })).toBe(true)
+    expect(giftDue(named, me, { 11: 1, [HULLPLATE]: 8 })).toBe(false)
     const everything = { collected: Object.fromEntries(KINDS.map((k) => [k.id, 9])), holdsCard: () => true }
     expect(unlocked({ kind: 'found' }, everything)).toBe(false)
     expect(unlocked({ kind: 'card', card: 'x' }, { collected: {}, holdsCard: (c) => c === 'x' })).toBe(true)
@@ -182,17 +182,17 @@ describe('a recipe the repo does not hold', () => {
   it('is recognised by its lookup alone, gives the app\'s own prize, and no record is read for it', async () => {
     const { lookup } = await keyOf(secret)
     expect((await compile(secret, deps())).found).toEqual([])
-    setHiddenRecipesForTest([{ title: 'The Test Skiff', prizes: { [lookup]: prize } }])
+    setHiddenRecipesForTest([{ title: 'The Test Lamp', prizes: { [lookup]: prize } }])
     asked.length = 0
     const { found } = await compile(secret, deps())
-    expect(found).toEqual([{ prize, name: 'The Test Skiff', maker: 'game', lookup, record: null }])
+    expect(found).toEqual([{ prize, name: 'The Test Lamp', maker: 'game', lookup, record: null }])
     expect(asked).toEqual([])
     expect(hiddenRecipeOf('constructor')).toBeNull()
   })
 
   it('is named before the smash, and marked for the warning, only for a player whose found card was checked', async () => {
     const { key, lookup } = await keyOf(secret)
-    setHiddenRecipesForTest([{ title: 'The Test Skiff', prizes: { [lookup]: prize } }])
+    setHiddenRecipesForTest([{ title: 'The Test Lamp', prizes: { [lookup]: prize } }])
     const sealed = await sealPrize(key, { type: 'sno', payload: {} })
     const record = { ...recordTemplate({ lookup, sealed, title: 'some other name', createdAt: 1, sheet: { ...sheetShape(secret, () => true), lock: 'standard', prize: { reveal: 'hidden' } } }), id: 'd'.repeat(64), pubkey: 'e'.repeat(64), sig: '' }
     const card = { rowKey: 'x', owner: 'a', lookup, record, source: 'found' as const, at: 1 }
@@ -200,9 +200,9 @@ describe('a recipe the repo does not hold', () => {
     expect(knownBuildsOf([card], new Set())).toEqual([])
     expect(knownBuildsOf([{ ...card, verified: false }], new Set())).toEqual([])
     const known = knownBuildsOf([{ ...card, verified: true }], new Set([record.pubkey]))
-    expect(known).toMatchObject([{ name: 'The Test Skiff', hidden: true }])
+    expect(known).toMatchObject([{ name: 'The Test Lamp', hidden: true }])
     expect(toBase64(bytesFromCells(known[0].arrangement.cells))).toBe(toBase64(bytesFromCells(secret.cells)))
-    expect(knownName(secret, known)).toBe('The Test Skiff')
+    expect(knownName(secret, known)).toBe('The Test Lamp')
   })
 })
 

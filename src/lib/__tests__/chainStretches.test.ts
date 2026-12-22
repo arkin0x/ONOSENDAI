@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { Filter } from 'nostr-tools/filter'
-import { FIRST_STRETCH, readNewestFirst, type StretchRead } from '../chainStretches'
+import { FAIL_PAUSE_MS, FIRST_STRETCH, stretchReader, type StretchRead } from '../chainStretches'
 import type { NostrEvent } from '../events'
 import type { RelayAnswer } from '../relayOutcome'
 
@@ -28,10 +28,11 @@ function uneven(n: number): NostrEvent[] {
 
 interface Relay { events: NostrEvent[]; cap?: number; fault?: (n: number, f: Filter) => 'cut' | 'silent' | null }
 
-function reader(r: Relay, over: Partial<StretchRead> = {}): { run: () => Promise<boolean>; got: Map<string, NostrEvent>; asked: Filter[]; most: () => number; order: NostrEvent[][] } {
+function reader(r: Relay, over: Partial<StretchRead> = {}): { run: () => Promise<boolean>; got: Map<string, NostrEvent>; asked: Filter[]; most: () => number; order: NostrEvent[][]; pauses: number[] } {
   const got = new Map<string, NostrEvent>()
   const asked: Filter[] = []
   const order: NostrEvent[][] = []
+  const pauses: number[] = []
   let out = 0
   let most = 0
   const lanes = new Set<number>()
@@ -52,12 +53,13 @@ function reader(r: Relay, over: Partial<StretchRead> = {}): { run: () => Promise
     if (fault === 'cut') return { url: 'wss://r/', outcome: 'unreachable', reason: 'no answer in time', events: hit.slice(0, Math.ceil(hit.length / 3)) }
     return { url: 'wss://r/', outcome: 'answered', events: hit }
   }
-  const run = (): Promise<boolean> => readNewestFirst({
+  const s = stretchReader({
     ask, base: { kinds: [3333] }, spawnAt: r.events[0]?.created_at ?? 0, isFirst: (e) => e.id === r.events[0]?.id, page: 150,
     lanes: (ms) => (ms === null ? 1 : 4), maxPages: 1_000, stopped: () => false,
-    onEvents: (es) => { order.push(es); for (const e of es) got.set(e.id, e) }, ...over,
+    onEvents: (es) => { order.push(es); for (const e of es) got.set(e.id, e) },
+    later: (then, ms) => { pauses.push(ms); setTimeout(then, 0) }, ...over,
   })
-  return { run, got, asked, most: () => most, order }
+  return { run: s.read, got, asked, most: () => most, order, pauses }
 }
 
 describe('a chain read newest first', () => {
@@ -115,6 +117,25 @@ describe('a chain read newest first', () => {
     }
   })
 
+  it('given up on half way, it goes on from there when asked again, after a pause, and asks for nothing twice', async () => {
+    const events = uneven(3_000)
+    let down = true
+    const r = reader({ events, fault: (n) => (down && n > 12 ? 'silent' : null) })
+    expect(await r.run()).toBe(false)
+    const had = r.got.size
+    expect(had).toBeGreaterThan(500)
+    expect(had).toBeLessThan(3_000)
+    const before = r.asked.length
+    down = false
+    r.pauses.length = 0
+    const sent = r.order.reduce((n, es) => n + es.length, 0)
+    expect(await r.run()).toBe(true)
+    expect(r.pauses).toEqual([3 * FAIL_PAUSE_MS])
+    expect(r.got.size).toBe(3_000)
+    expect(r.asked.length).toBeGreaterThan(before)
+    expect(r.order.reduce((n, es) => n + es.length, 0) - sent).toBeLessThan((3_000 - had) * 1.3)
+  })
+
   it('a second holding more than a page is asked for whole', async () => {
     const events = [...Array.from({ length: 100 }, (_, i) => ev(i, 1_000 + i)), ...Array.from({ length: 400 }, (_, i) => ev(200 + i, 5_000)), ...Array.from({ length: 100 }, (_, i) => ev(900 + i, 6_000 + i))]
     const r = reader({ events })
@@ -130,6 +151,12 @@ describe('a chain read newest first', () => {
     const gone = reader({ events, fault: (n) => (n > 10 ? 'silent' : null) })
     expect(await gone.run()).toBe(false)
     expect(gone.asked.length).toBeLessThan(20)
+    // One pause for the questions that were out together; one at a time, a longer pause each time.
+    expect(gone.pauses).toEqual([FAIL_PAUSE_MS])
+    const single = reader({ events, fault: (k) => (k > 10 ? 'silent' : null) }, { lanes: () => 1 })
+    expect(await single.run()).toBe(false)
+    expect(single.asked).toHaveLength(13)
+    expect(single.pauses).toEqual([FAIL_PAUSE_MS, 2 * FAIL_PAUSE_MS])
     const never = reader({ events, fault: () => 'silent' })
     expect(await never.run()).toBe(false)
     expect(never.asked).toHaveLength(1)

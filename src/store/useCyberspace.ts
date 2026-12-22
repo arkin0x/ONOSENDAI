@@ -1325,7 +1325,7 @@ export interface CyberspaceState {
    * still being asked (lib/spectator.ts), so FETCHING CHAIN stays up.
    */
   setSpectateChain: (pubkey: string, events: NostrEvent[], status?: 'loading' | 'live' | 'empty' | 'error' | 'partial') => void
-  /** The newest stretch of their chain, `actions`, while the rest is read (SpectateState `stretch`). */
+  /** The newest stretch of their chain, `actions`, while the rest is read (SpectateState `stretch`); none takes away what is on show. */
   setSpectateStretch: (pubkey: string, events: NostrEvent[], actions: ActionEvent[]) => void
   /**
    * Where the spectated avatar stands by their newest action, heard before
@@ -8015,9 +8015,7 @@ export const useCyberspace = create<CyberspaceState>((set, get, api) => {
     if (get().spectate?.pubkey === pubkey) showSpectated(pubkey, events, buildChain(events, pubkey), status, false)
   },
 
-  setSpectateStretch: (pubkey, events, actions) => {
-    if (actions.length > 0) showSpectated(pubkey, events, actions, 'loading', true)
-  },
+  setSpectateStretch: (pubkey, events, actions) => showSpectated(pubkey, events, actions, 'loading', actions.length > 0),
 
   setSpectateKnown: (pubkey, known) => {
     const prev = get().spectate

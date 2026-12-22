@@ -38,7 +38,7 @@ import { chainHolders, noteHoldersFrom } from './chainHolders'
 import { noteCanonicalAnswers } from './canonicalHeld'
 import { isReadFallbackRelay } from '../store/useRelays'
 import { frameBudget, yieldTask } from './hopStage'
-import { readNewestFirst } from './chainStretches'
+import { stretchReader } from './chainStretches'
 
 export { PARTIAL_CHAIN_REASON }
 
@@ -465,8 +465,8 @@ export async function fetchChainEvents(pubkey: string, knownSpawnId?: string, ha
   return got
 }
 
-/** The canonical relay's first page in within this: the link carries SIDE_LANES at once. Within twice it: two. */
-const FAST_FIRST_MS = 1_000
+/** The canonical relay's first page in within this: the link carries SIDE_LANES at once. */
+const FAST_FIRST_MS = 2_000
 /** A page still sending is not cut off (relay.ts `stream`): several share the link. */
 const STRETCH_STREAM = { quietMs: 8_000, capMs: 60_000 }
 /** How far before the newest move in hand the last look starts (neighborChains.ts SINCE_MARGIN_S, for the same reason). */
@@ -484,7 +484,9 @@ const LAST_LOOK_MARGIN_S = 10 * 60
  *    answered are asked for their spawns and newest moves once more, and every hole the links show is asked for.
  *
  * So what it resolves to is held to the same rules as before, by the same code: a hole nobody could fill rejects with
- * ChainGapError, and since every relay's own copy is read to its start, a fork only one of them holds is in it.
+ * ChainGapError. A fork shows no hole, so one that a single relay holds is only found by reading that relay's copy to its
+ * start: a relay that sent some of this chain and then stopped answering is asked again for what it left, and if it
+ * still does not answer the chain is not known whole, which rejects the same way (PARTIAL_CHAIN_REASON).
  */
 async function fetchNewestFirst(pubkey: string, { onRead, stop }: NewestFirst): Promise<NostrEvent[]> {
   const canonical = normalizeURL(CYBERSPACE_RELAY)
@@ -495,7 +497,12 @@ async function fetchNewestFirst(pubkey: string, { onRead, stop }: NewestFirst): 
   let genesis: NostrEvent | null = null
   /** The spawn each relay's chain was read for last. */
   const readFor = new Map<string, string>()
+  /** The relays holding some of the chain of the spawn they were last read for that did not send all of it. */
+  const cutShort = new Set<string>()
+  /** The newest spawn each relay named. */
+  const holdsSpawn = new Map<string, string>()
   const stopped = (): boolean => stop?.aborted === true
+  const say = (): void => onRead(() => [...got.values()])
   const read = { ...CHAIN_READ, offThread: true, stream: STRETCH_STREAM, ...(stop ? { stop } : {}) }
 
   const ask = async (url: string, f: Filter, lane?: number): Promise<RelayAnswer> => {
@@ -512,26 +519,46 @@ async function fetchNewestFirst(pubkey: string, { onRead, stop }: NewestFirst): 
     const spawn = genesis
     if (!spawn) return
     readFor.set(url, spawn.id)
-    // On side sockets where the relay's reads are open to anyone: the first page on the app's own, which is open already.
-    const wide = url === canonical
+    cutShort.delete(url)
+    // On side sockets where the relay's reads are open to anyone: the first page on the app's own, which is open already,
+    // and everything on it once a side socket failed, so one read never opens more than SIDE_LANES connections.
+    let wide = url === canonical
     let first = true
-    await readNewestFirst({
-      ask: (f, lane) => { const side = wide && !first ? lane : undefined; first = false; return ask(url, f, side) },
+    let sent = holdsSpawn.get(url) === spawn.id
+    const reader = stretchReader({
+      ask: async (f, lane) => {
+        const side = wide && !first ? lane : undefined
+        first = false
+        const a = await ask(url, f, side)
+        if (side !== undefined && a.outcome !== 'answered') wide = false
+        if (a.events.length > 0) sent = true
+        return a
+      },
       base: chainFilter(pubkey, spawn.id),
       spawnAt: spawn.created_at,
       isFirst: (e) => actionLink(e)?.previousId === spawn.id,
       page: Math.min(catchUpPageSize(), CATCH_UP_PAGE),
-      lanes: (ms) => (!wide || ms === null ? 1 : ms <= FAST_FIRST_MS ? SIDE_LANES : ms <= 2 * FAST_FIRST_MS ? 2 : 1),
+      lanes: (ms) => (wide && ms !== null && ms <= FAST_FIRST_MS ? SIDE_LANES : 1),
       maxPages: PLAIN_MAX_PAGES,
       stopped: () => stopped() || genesis?.id !== spawn.id,
-      onEvents: (events) => { take(events); if (!stopped() && genesis?.id === spawn.id) onRead(() => [...got.values()]) },
+      onEvents: (events) => { take(events); if (!stopped() && genesis?.id === spawn.id) say() },
     })
+    const wanted = (): boolean => !stopped() && genesis?.id === spawn.id
+    let whole = await reader.read()
+    // It has some of this chain: on from where it stopped, once more.
+    if (!whole && sent && wanted()) whole = await reader.read()
+    if (!whole && sent && wanted()) cutShort.add(url)
   }
 
   await Promise.all(relays.map(async (url) => {
     const spawns = await ask(url, spawnsFilter(pubkey))
     take(spawns.events)
+    const named = newestSpawn(spawns.events, pubkey)
+    if (named) holdsSpawn.set(url, named.id)
+    const before = genesis
     genesis = newestSpawn([...(genesis ? [genesis] : []), ...spawns.events], pubkey)
+    // Another chain than the one being shown: said now, for it may have no move to say it with.
+    if (before && genesis && genesis.id !== before.id && !stopped()) say()
     do await copyOf(url)
     while (genesis && readFor.get(url) !== genesis.id && !stopped())
   }))
@@ -558,7 +585,7 @@ async function fetchNewestFirst(pubkey: string, { onRead, stop }: NewestFirst): 
   if (stopped()) throw new Error('no longer wanted')
   const all = mergeEvents(have, rest)
   const chainSpawn = newestSpawnId(all, pubkey)
-  if (chainSpawn && chainGap(all, chainSpawn)) throw new ChainGapError(all)
+  if (chainSpawn && (cutShort.size > 0 || chainGap(all, chainSpawn))) throw new ChainGapError(all)
   return all
 }
 

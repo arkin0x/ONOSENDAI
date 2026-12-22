@@ -1192,15 +1192,15 @@ export function buildChain(events: NostrEvent[], pubkey?: string): ActionEvent[]
 /**
  * The newest stretch of a chain still being read (chains.ts fetchNewestFirst): the rows from the newest event in hand
  * back to the oldest one its `previous` links reach, to show while the rest is on its way. The whole chain, by
- * buildChain, once they reach the spawn. Null when there is nothing sure to show: no event of this chain, a fork among
- * the links in hand (it may end the whole chain, which only the whole chain can say), or a stretch that is all inside a
- * game entered before it.
+ * buildChain, once they reach the spawn. 'fork' when the links in hand part: the chain may be dead from there, which only
+ * the whole chain can say, so none of it is shown. Null when there is nothing sure to show yet: no event of this chain,
+ * or a stretch that is all inside a game entered before it.
  *
  * For showing, never for deciding: each row is read by the rules buildChain reads it by, against the row before it,
  * but what came before the first one is not known. So a break or a fork further back is not seen here, and the first
  * row stands where it says it does. Every event must be authentic, as for buildChain.
  */
-export function newestStretch(events: NostrEvent[], pubkey: string): ActionEvent[] | null {
+export function newestStretch(events: NostrEvent[], pubkey: string): ActionEvent[] | 'fork' | null {
   const spawn = newestSpawn(events, pubkey)
   if (!spawn) return null
   const byId = new Map<string, { link: Readonly<ActionLink>; ev: NostrEvent }>()
@@ -1209,8 +1209,8 @@ export function newestStretch(events: NostrEvent[], pubkey: string): ActionEvent
   for (const ev of events) {
     const link = actionLink(ev)
     if (!link || link.genesisId !== spawn.id || link.pubkey !== pubkey || byId.has(link.id)) continue
-    // Two events naming one as previous: a fork.
-    if (next.has(link.previousId)) return null
+    // Two events naming one as previous.
+    if (next.has(link.previousId)) return 'fork'
     next.set(link.previousId, link.id)
     byId.set(link.id, { link, ev })
     if (!top || newer(link, top) < 0) top = link

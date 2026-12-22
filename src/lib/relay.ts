@@ -1166,15 +1166,19 @@ export function getSignerPool(): AbstractSimplePool {
   return signerPool
 }
 
-/** How many side sockets a long read may open to the canonical relay (sidePool). Four carried two to three times what one did; six carried no more than four (2026-12-21). */
-export const SIDE_LANES = 4
+/**
+ * How many side sockets a long read may open to the canonical relay (sidePool). Two, though four carry more (2026-12-22):
+ * the relay takes 30 connections a minute from one address and 1,000 in all, and people behind one address share the 30
+ * with what their own apps need to connect.
+ */
+export const SIDE_LANES = 2
 const sidePools: AbstractSimplePool[] = []
 
 /**
  * A socket of its own to a relay the app also uses, for the pages of a long read (ReadOptions `lane`,
  * lib/chainStretches.ts). The canonical relay answers one socket's questions in order, so a long read on the app's
- * socket held up everything behind it (a move's OK, the move check), and one socket carried half of what four did
- * (measured 2026-12-21). Each lane is a pool, since a pool keeps one socket a relay. Its signature checks are the
+ * socket held up everything behind it (a move's OK, the move check), and one socket carries less than several
+ * (measured 2026-12-22). Each lane is a pool, since a pool keeps one socket a relay. Its signature checks are the
  * asker's (deferChecks) or as ever; it never signs in, and its timeouts say nothing of the app's own socket. Idle, a
  * socket closes by itself (nostr-tools, 20 s).
  */

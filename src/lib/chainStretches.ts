@@ -4,7 +4,7 @@
  * A plain chain read (chains.ts gatherChain) asks one page, waits for it, and asks the page before the oldest move it
  * got. A long chain is a lot of bytes (12,314 moves were 81 MB on 2026-12-21, about 7 KB a move, most of it the hop's
  * `mp` tag), and one socket of the canonical relay carried them at 1.3 to 1.9 MB/s: 56 s, of which only 5 s was round
- * trips. Four sockets carried 2.7 to 4.2 MB/s. So the reader here cuts the time before the first page into windows,
+ * trips. Several sockets carried more (relay.ts SIDE_LANES says how many are used). So the reader here cuts the time before the first page into windows,
  * each about a page wide by the moves per second just seen, and asks several windows at once, always the newest one
  * nobody has read yet: what is in hand grows back from the head, which is what a viewer wants first.
  *
@@ -30,6 +30,8 @@ const FILL = 0.8
 const WIDEN = 8
 /** Questions one relay may leave unanswered before the reader gives up on it. A relay that never answered gets one. */
 const MAX_FAILS = 3
+/** How long nothing is asked after a question went unanswered, for each one in a row: a relay in trouble, or one counting connections, is given room. */
+export const FAIL_PAUSE_MS = 2_000
 
 /** A stretch of time not read yet, both ends inclusive. No `since`: back to the start of the chain. */
 interface Span { since?: number; until?: number; limit?: number; probe?: number }
@@ -52,14 +54,28 @@ export interface StretchRead {
   stopped: () => boolean
   onEvents: (events: NostrEvent[]) => void
   now?: () => number
+  /** Runs `then` after `ms`. */
+  later?: (then: () => void, ms: number) => void
+}
+
+/** One relay's copy being read. */
+export interface StretchReader {
+  /**
+   * Resolves true when the relay answered for every second of the chain, false when it did not or the read was stopped.
+   * Asked again after false, it goes on from what is still unread. Never rejects.
+   */
+  read: () => Promise<boolean>
 }
 
 /** The filter's part of a span. */
 const bounds = (s: Span): Partial<Filter> => ({ ...(s.since !== undefined ? { since: s.since } : {}), ...(s.until !== undefined ? { until: s.until } : {}) })
 
-/** Resolves true when the relay answered for every second of the chain, false when it did not or the read was stopped. Never rejects. */
-export function readNewestFirst(r: StretchRead): Promise<boolean> {
+/** The whole read, once (StretchReader `read`). */
+export const readNewestFirst = (r: StretchRead): Promise<boolean> => stretchReader(r).read()
+
+export function stretchReader(r: StretchRead): StretchReader {
   const now = r.now ?? Date.now
+  const later = r.later ?? ((then: () => void, ms: number): void => { setTimeout(then, ms) })
   const seen = new Set<string>()
   /** Not read yet, newest first. */
   const todo: Span[] = [{ limit: Math.min(FIRST_STRETCH, r.page) }]
@@ -74,6 +90,10 @@ export function readNewestFirst(r: StretchRead): Promise<boolean> {
   let fails = 0
   let answered = false
   let over = false
+  /** Nothing is asked until the pause after an unanswered question ends. */
+  let pausing = false
+  /** The last read was given up on: the next begins with a pause. */
+  let gaveUp = false
   /** How many it sends at once is known: a whole page came, or `page` was lowered to it. A shorter answer held no more than it brought. */
   let sendsPages = false
   /** The most a window came back with, short of a page, and the windows that brought just that many (recheck). */
@@ -123,7 +143,7 @@ export function readNewestFirst(r: StretchRead): Promise<boolean> {
     const n = a.events.length
     if (a.outcome !== 'answered') {
       fails++
-      if (a.outcome === 'refused' || !answered || fails >= MAX_FAILS) { over = true; return }
+      if (a.outcome === 'refused' || !answered || fails >= MAX_FAILS) { over = true; gaveUp = true }
       // Cut off: what came is the newest of the window (a relay sends newest first), so the rest is before it.
       put(n > 0 ? { ...(s.since !== undefined ? { since: s.since } : {}), until: oldest } : s)
       return
@@ -170,10 +190,16 @@ export function readNewestFirst(r: StretchRead): Promise<boolean> {
     if (s.since === undefined && fresh > 0) put({ until: oldest, probe: n })
   }
 
-  return new Promise((resolve) => {
+  const read = (): Promise<boolean> => new Promise((resolve) => {
+    over = false
+    fails = 0
+    const pause = (ms: number): void => {
+      pausing = true
+      later(() => { pausing = false; pump() }, ms)
+    }
     const pump = (): void => {
       if (r.stopped()) over = true
-      while (!over && todo.length > 0 && asked < r.maxPages && out < Math.max(1, r.lanes(firstMs))) {
+      while (!over && !pausing && todo.length > 0 && asked < r.maxPages && out < Math.max(1, r.lanes(firstMs))) {
         // Nothing beside the first page, nor beside a look at whether the relay caps its answers: both say how to ask the rest.
         if (out > 0 && (width === null || todo[0].probe !== undefined)) break
         const s = next()
@@ -188,15 +214,16 @@ export function readNewestFirst(r: StretchRead): Promise<boolean> {
             out--
             freeLanes.push(lane)
             if (firstMs === null) firstMs = now() - at
-            if (!over) landed(s, limit, a)
-            // Given up on meanwhile: what still came is kept all the same.
-            else if (!r.stopped() && a.events.length > 0) r.onEvents(a.events)
+            // Given up on meanwhile or not, what came is kept, and what it left out is still to be read.
+            if (!r.stopped()) landed(s, limit, a)
+            if (a.outcome !== 'answered' && !over && !pausing) pause(FAIL_PAUSE_MS * fails)
             pump()
           })
       }
       if (out === 0 && !over && todo.length === 0 && atMost.length > 0) { recheck(true); pump(); return }
-      if (out === 0 && (over || todo.length === 0 || asked >= r.maxPages)) resolve(!over && todo.length === 0)
+      if (out === 0 && !pausing && (over || todo.length === 0 || asked >= r.maxPages)) resolve(!over && todo.length === 0)
     }
-    pump()
+    if (gaveUp) { gaveUp = false; pause(FAIL_PAUSE_MS * MAX_FAILS) } else pump()
   })
+  return { read }
 }

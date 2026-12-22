@@ -74,6 +74,40 @@ describe('SPECTATE while a long chain is read', () => {
     expect(S().focusChain()).toEqual(whole)
   })
 
+  it('a chain found to be an older one goes from the screen at once, for a shorter newer one or for none', () => {
+    const again = { ...spawnTemplate(pk, 5_000), id: 'd'.repeat(64), pubkey: pk, sig: '0'.repeat(128) } as NostrEvent
+    const move = hopEvent({ pubkey: pk, createdAt: 5_001, genesisId: again.id, previousId: again.id, c: pk, to: { x: 1n << 31n, y: 0n, z: 0n } })
+    void spectate(pk)
+    land(newest(40))
+    land([...newest(40), again])
+    expect(S().focusChain()).toHaveLength(0)
+    expect(S().spectate).toMatchObject({ status: 'loading' })
+    land([...newest(40), again, move])
+    expect(S().focusChain().map((a) => a.id)).toEqual([again.id, move.id])
+    // The same, heard live rather than read.
+    stopSpectating()
+    void spectate(pk)
+    land(newest(40))
+    expect(S().focusChain()).toHaveLength(40)
+    watch.heard!(again)
+    vi.advanceTimersByTime(5_000)
+    expect(S().focusChain()).toHaveLength(0)
+  })
+
+  it('a fork found while it is read takes what is shown away until the whole chain says where it ends', async () => {
+    const branch = hopEvent({ pubkey: pk, createdAt: 131, genesisId: spawn.id, previousId: chain[30].id, c: positionHex(whole[30].position, 0), to: { x: 9n, y: 0n, z: 0n } })
+    void spectate(pk)
+    land(newest(20))
+    expect(S().focusChain()).toHaveLength(20)
+    land([...newest(40), branch])
+    expect(S().focusChain()).toHaveLength(0)
+    expect(S().spectate).toMatchObject({ status: 'loading' })
+    reads[0].done([...chain, branch])
+    await settle()
+    expect(S().focusChain()).toHaveLength(31)
+    expect(S().focusChain()[0].fork).toBeDefined()
+  })
+
   it('the action being looked at stays the one being looked at as older ones land before it', async () => {
     void spectate(pk)
     land(newest(10))

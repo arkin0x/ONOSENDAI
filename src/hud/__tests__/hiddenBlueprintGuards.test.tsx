@@ -93,6 +93,8 @@ it('a ship as a prize waits where it is: never taken, never spent, there after a
 }, 60_000)
 
 it('a prize this version cannot give waits; a ship built where only the grant opens its kind is the grant\'s, and one made is nobody\'s while its kind is shut', async () => {
+  // A preview build, where the grant can be held at all (lib/ships/shipGrant.ts).
+  vi.doMock('../../lib/blueprint/devGrant', async (orig) => ({ ...(await orig<object>()), previewHost: () => true }))
   const { useCyberspace } = await import('../../store/useCyberspace')
   const { useBlueprints } = await import('../../store/useBlueprints')
   const { useTerrain, grantedShips } = await import('../../store/useTerrain')
@@ -160,6 +162,7 @@ it('a prize this version cannot give waits; a ship built where only the grant op
   expect(there.shipsShut && grantedShips(there).shipsShut).toEqual({ skiff: 'made' })
   setShipReleasedForTest()
   await useTerrain.getState().exit()
+  vi.doUnmock('../../lib/blueprint/devGrant')
 }, 60_000)
 
 it('a blueprint earned by crafting comes with the first material crafted that it uses, once, and on the next device too', async () => {

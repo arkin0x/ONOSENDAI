@@ -7,7 +7,7 @@ import { heardDeletions } from '../foundCache'
 import { EDIT_CHARS, KEPT_BACK, PLACE_CHARS, placeRoomStats, sizeOf, somethingLeftOut, type Turn } from '../placeRoom'
 import { staleFinds } from '../bagVersions'
 import type { Arrivals } from '../arrivals'
-import { freshPlace, at, bag, gone, here, keyAt, made, object, open, refTo, small, stranger } from './placeRoomKit'
+import { freshPlace, at, bag, gone, here, keyAt, made, object, open, refTo, stranger } from './placeRoomKit'
 
 freshPlace()
 

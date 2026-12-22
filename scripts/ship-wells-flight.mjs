@@ -8,12 +8,12 @@
  *   node scripts/ship-wells-flight.mjs http://localhost:5392/ <out dir>
  *   VIEW=seat|behind  SIZE=phone|desktop  WELLS=small,large,middle,beside,huge  FPS=24  SHIP=1101 (the Sailfin; 1100 the Skiff)
  *
- * `beside` is no pass: the ship at rest beside a core of 32, looking at it. Each frame also says what the well reflects:
- * how strongly, and how many parts of the ship, its cockpit and your avatar the mirror's own views drew.
+ * `beside` is no pass: the ship at rest beside a core of 32, looking at it. A frame where the eye or the nose moves out
+ * of line is told in full, with the one before it: where the walk stood, its scale, what was said on the screen.
  *
  * It fails when the ship goes into a core, stops, never tops its own speed, or the view jumps between two frames.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { chromium } from 'playwright'
 import { generateSecretKey, getPublicKey, nip19 } from 'nostr-tools'
 
@@ -26,9 +26,45 @@ const SHIP = Number(process.env.SHIP ?? 1101)
 /** Each pass: the well's cores, how far off the straight course passes it, how far short of it the clip begins, and its length. */
 const PASSES = { small: { cores: 1, aim: 5, from: 62, s: 8 }, large: { cores: 16, aim: 25, from: 190, s: 13 }, middle: { cores: 1, aim: 0, from: 50, s: 7 }, beside: { cores: 32, aim: 0, from: 44, s: 4, rest: true }, huge: { cores: 32, aim: 46, from: 150, s: 9 } }
 const WELLS = (process.env.WELLS ?? 'small,large').split(',')
+/** LONG=14: every pass that many seconds. PULL=0: the wells drawn and not acting on the ship. FACES=1: the mirror's six faces too, as they are and with parts of the scene left out. */
+const PULL = process.env.PULL !== '0'
+if (process.env.LONG) for (const p of Object.values(PASSES)) if (!p.rest) p.s = Number(process.env.LONG)
 mkdirSync(OUT, { recursive: true })
 let bad = 0
 const check = (what, ok, extra = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${what} ${extra}`) }
+
+/** The six faces the well reflects, side by side, as they are and with one kind of thing left out of the scene at a time. */
+async function faces(page, name) {
+  for (const without of ['nothing', 'dots', 'nebulas', 'ship']) {
+    const url = await page.evaluate(async (without) => {
+      const L = (await import('/src/store/useLayers.ts')).useLayers, was = { dots: L.getState().dots, nebulas: L.getState().nebulas }
+      if (without in was) L.setState({ [without]: false })
+      const hull = window.__scene?.getObjectByName('ship-outside')
+      if (without === 'ship' && hull) hull.visible = false
+      // The mirror's target, seen as the renderer is given it.
+      const gl = window.__gl, set = gl.setRenderTarget; let target = null
+      gl.setRenderTarget = function (t, ...more) { if (t?.isWebGLCubeRenderTarget) target = t; return set.call(this, t, ...more) }
+      for (let i = 0; i < 60; i++) { window.__tick(33); await new Promise((r) => setTimeout(r, 20)) }
+      gl.setRenderTarget = set
+      const well = (await import('/src/scene/wellMirror.ts')).mirrorWellsForTest().find((x) => x.shown)
+      if (!target || target.texture !== well?.mat.uniforms.uRefl.value) return `no target: well ${!!well}, drawn to ${!!target}`
+      const n = target.width, c = document.createElement('canvas'); c.width = 6 * n; c.height = n
+      const g = c.getContext('2d'), half = target.texture.type !== 1009, buf = half ? new Uint16Array(4 * n * n) : new Uint8Array(4 * n * n)
+      const f16 = (h) => { const e = (h >> 10) & 31, m = h & 1023; return (h & 32768 ? -1 : 1) * (e ? 2 ** (e - 15) * (1 + m / 1024) : 2 ** -14 * (m / 1024)) }
+      for (let f = 0; f < 6; f++) {
+        gl.readRenderTargetPixels(target, 0, 0, n, n, buf, f)
+        const px = g.createImageData(n, n)
+        for (let i = 0; i < buf.length; i++) px.data[i] = i % 4 === 3 ? 255 : half ? 255 * Math.min(1, Math.max(0, f16(buf[i]))) ** (1 / 2.2) : buf[i]
+        g.putImageData(px, f * n, 0)
+      }
+      L.setState(was); if (hull) hull.visible = true
+      return c.toDataURL('image/png')
+    }, without)
+    if (!url.startsWith('data:')) { console.log(`faces without ${without}: ${url}`); continue }
+    writeFileSync(`${OUT}/${VIEW}-${name}-faces-without-${without}.png`, Buffer.from(url.split(',')[1], 'base64'))
+    await page.screenshot({ path: `${OUT}/${VIEW}-${name}-without-${without}.jpg`, type: 'jpeg', quality: 90, timeout: 120000 })
+  }
+}
 
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
 try {
@@ -56,7 +92,7 @@ try {
     window.__held = async () => { while (c.q.size === 0) await new Promise((r) => setTimeout(r, 50)) }
     window.__tick = (ms) => { c.now += ms; if (!c.held) return 0; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
   }, [pk, ns])
-  await page.goto(`${URL}?ship=1&shipwells=1`)
+  await page.goto(`${URL}?ship=1&shipwells=${PULL ? 1 : 0}`)
   await page.waitForTimeout(12000)
   await page.keyboard.press('Escape')
   await page.evaluate(async () => {
@@ -120,46 +156,38 @@ try {
     // Already cruising as the clip begins.
     await page.evaluate(async (rest) => {
       window.__hold(); await window.__held(); if (!rest) (await import('/src/store/useShip.ts')).setThrottle(9)
-      // What a mirror's view draws, told by its camera: any that is not the eye's.
-      const seen = window.__seen = { ship: 0, cockpit: 0, avatar: 0 }
-      window.__watch = () => window.__scene?.traverse((o) => {
-        if (!o.isMesh || o.__watched) return
-        let what = null
-        for (let p = o; p; p = p.parent) { if (p.name === 'ship-outside') what = 'ship'; else if (/cockpit/i.test(p.name)) what = 'cockpit'; else if (!p.visible && !what && o.getWorldPosition(window.__camera.position.clone()).distanceTo(window.__camera.position) < 3) what = 'avatar' }
-        if (!what) return
-        o.__watched = true
-        const was = o.onBeforeRender
-        o.onBeforeRender = function (gl, sc, cam, ...more) { if (cam !== window.__camera && Math.abs(cam.fov - 90) < 0.01 && cam.aspect === 1) seen[what]++; return was.call(this, gl, sc, cam, ...more) }
-      })
     }, !!P.rest)
-    let near = Infinity, top = 0, low = Infinity, jump = 0, step = 0, was = null, hop = 0, drawn = { ship: 0, cockpit: 0, avatar: 0 }, from = null
+    let near = Infinity, top = 0, low = Infinity, jump = 0, step = 0, was = null, hop = 0, from = null
     const n = Math.round(P.s * FPS)
     for (let i = -Math.round(1.2 * FPS); i < n; i++) {
       const s = await page.evaluate(async (ms) => {
-        window.__watch()
-        Object.assign(window.__seen, { ship: 0, cockpit: 0, avatar: 0 })
         window.__tick(ms)
         const mir = await import('/src/scene/wellMirror.ts')
         const well = mir.mirrorWellsForTest().find((x) => x.shown), cam = window.__camera
         const eye = well && cam ? ['x', 'y', 'z'].map((k) => (cam.position[k] - well.centre[k]) / well.rc * window.__well.core) : null
-        const mirror = { on: well ? +well.mat.uniforms.uReflOn.value.toFixed(2) : -1, marks: well?.mat.uniforms.uDetail?.value ?? -1, seen: { ...window.__seen }, eye }
+        const mirror = { on: well ? +well.mat.uniforms.uReflOn.value.toFixed(2) : -1, marks: well?.mat.uniforms.uDetail?.value ?? -1, eye }
         const [w, sh, fl, ey, cw] = await Promise.all(['/src/store/walkFluid.ts', '/src/store/useShip.ts', '/src/lib/ships/flight.ts', '/src/lib/walkEye.ts', '/src/store/shipWells.ts'].map((p) => import(/* @vite-ignore */ p)))
         const m = w.fluidMotion(), a = window.__well.at
         const off = ['x', 'y', 'z'].map((k) => Number(m.anchor[k] - a[k]) + m.offset[k] * m.stepGibsons)
-        return { d: Math.hypot(...off), off, speed: fl.shipFlight.speed, asked: fl.shipFlight.asked, step: sh.useShip.getState().step, lent: cw.lentNow(), mirror, f: ey.walkFacing.forward, r: ey.walkFacing.right }
+        return { d: Math.hypot(...off), off, speed: fl.shipFlight.speed, asked: fl.shipFlight.asked, state: await (async () => {
+          const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState(), k = (p) => (p ? ['x', 'y', 'z'].map((q) => Number(p[q] - a[q])) : null)
+          const fw = (await import('/src/store/fluidSwitch.ts').catch(() => ({}))).useFluidWalk?.getState()
+          return { cursor: k(cs.cursor), proven: k(cs.position), sceneAnchor: k(cs.anchor), scaleExp: cs.scaleExp, walking: cs.walking, status: cs.status, plane: cs.plane, camera: cam?.position.toArray().map((v) => +v.toFixed(2)), centre: well?.centre.toArray().map((v) => +v.toFixed(2)), shown: !!well, fluid: fw && { on: fw.on, paused: fw.paused }, toast: (await import('/src/store/useToast.ts')).useToast.getState().toast, seated: sh.useShip.getState().seated?.id ?? null }
+        })(), step: sh.useShip.getState().step, lent: cw.lentNow(), mirror, f: ey.walkFacing.forward, r: ey.walkFacing.right }
       }, 1000 / FPS)
       if (i < 0) continue
       const turn = was ? Math.max(...['f', 'r'].map((k) => Math.acos(Math.min(1, s[k].x * was[k].x + s[k].y * was[k].y + s[k].z * was[k].z)))) * 57.2958 * FPS : 0
       near = Math.min(near, s.d); top = Math.max(top, s.speed); low = Math.min(low, s.speed); jump = Math.max(jump, turn); step = Math.max(step, s.step)
-      for (const k in drawn) drawn[k] += s.mirror.seen[k]
       // How far the eye went this frame against the frame before: a hitch or a hop shows as a step out of line.
       const went = was?.mirror.eye && s.mirror.eye ? Math.hypot(...s.mirror.eye.map((v, k) => v - was.mirror.eye[k])) : 0
       if (was?.went > 0) hop = Math.max(hop, Math.abs(went - was.went))
+      if (was && (Math.abs(went - was.went) > 1 && was.went > 0 || turn > 200)) for (const [t, x] of [['before', was], ['now', s]]) console.log(`OUT OF LINE ${name} frame ${i} ${t}: turning ${turn.toFixed(0)} deg/s, eye ${went.toFixed(1)}, off ${x.off.map((v) => v.toFixed(1))}, nose ${['x', 'y', 'z'].map((k) => x.f[k].toFixed(2))} ${JSON.stringify(x.state)}`)
       s.went = went; from ??= s; was = s
-      if (i % Math.round(FPS / 2) === 0) console.log(`${name} ${(i / FPS).toFixed(1)} s: ${s.d.toFixed(1)} from the middle, ${s.speed.toFixed(1)} g/s, lent ${s.lent.toFixed(1)}, turning ${turn.toFixed(0)} deg/s, throttle ${s.step}, eye ${s.went.toFixed(2)} a frame, mirror ${s.mirror.on} ${JSON.stringify(s.mirror.seen)}, marks ${s.mirror.marks}`)
+      if (i % Math.round(FPS / 2) === 0) console.log(`${name} ${(i / FPS).toFixed(1)} s: ${s.d.toFixed(1)} from the middle, ${s.speed.toFixed(1)} g/s, lent ${s.lent.toFixed(1)}, turning ${turn.toFixed(0)} deg/s, throttle ${s.step}, eye ${s.went.toFixed(2)} a frame, mirror ${s.mirror.on}, marks ${s.mirror.marks}`)
       await page.screenshot({ path: `${OUT}/${VIEW}-${name}-${String(i).padStart(4, '0')}.jpg`, type: 'jpeg', quality: 88, timeout: 120000 })
     }
-    console.log(`${name}: in the mirror's views over the whole of it ${JSON.stringify(drawn)}; the eye's step from one frame to the next changed by ${hop.toFixed(2)} gibsons at most`)
+    console.log(`${name}: the eye's step from one frame to the next changed by ${hop.toFixed(2)} gibsons at most`)
+    if (P.rest && process.env.FACES === '1') await faces(page, name)
     if (P.rest) {
       check(`${name}: it stays where it rests`, Math.hypot(...was.off.map((v, k) => v - from.off[k])) < 0.05 && top < 0.05, `${near.toFixed(2)} from the middle, ${top.toFixed(2)} g/s`)
       check(`${name}: the view never moves`, jump < 1, `fastest ${jump.toFixed(1)} deg/s`)

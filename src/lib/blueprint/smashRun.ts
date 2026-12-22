@@ -261,7 +261,10 @@ export async function strike(target: readonly [number, number, number], bare: bo
   // as the compile answers, the striker's own, and is shown (and can be taken) only once the effect has ended, below.
   // Stored once: showing it writes nothing again.
   const toys = asked ? prizesWon(asked, found) : []
-  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then((ok) => { if (ok) smashAnswered(asked, true, blocksStored(g.smash)) })
+  if (asked && toys.length) void useBlueprints.getState().keepToys(toys, blocksStored(g.smash) ?? undefined).then(async (ok) => {
+    // One taken already is in the bag as stored first: until then the note is what brings it back.
+    if (ok && (await Promise.all(toys.map((t) => prizeKept(t.owner, t.rowKey)))).every(Boolean)) smashAnswered(asked, true, blocksStored(g.smash))
+  })
   // Compiled into something, one this client cannot open included: nothing comes back. Let go of with the prize's own
   // write, not after the effect, so the two are never both there after a reload.
   const compiled = found.length > 0 || unknown > 0

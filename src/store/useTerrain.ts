@@ -105,7 +105,7 @@ import { blastChunkBases, exactOffset } from '../lib/terrain/quarry'
 import './terrainShareLive'
 import { noteMining } from './miningStats'
 import { noteDug, stayWallFor } from '../terrain/stayLock'
-import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, noteInventory, nudgeInventory, onInventoryMerged, prizeGiven, recordDrives, syncedInventory } from './inventorySync'
+import { flushInventorySoon, inventoryRecordFor, loadedInventory, noteDelta, holdPrize, noteInventory, nudgeInventory, onInventoryMerged, prizeGiven, recordDrives, recordHeldPrize, syncedInventory } from './inventorySync'
 import { LOOK_LINGER_MS, lookCentre, lookKeeps, lookRing, type LookHeld } from '../terrain/lookCentre'
 import { TOUR_BUILDS_NOTHING, tourBuildsNothing } from './tourBuilds'
 import { pulseSlot } from '../terrain/slotPulse'
@@ -205,6 +205,8 @@ interface Unsaved {
   /** What mining, placing and pickups did to the bag: recorded only once the blocks are stored, or a visit that never is would leave a block in the bag and in the ground. */
   bag: InventoryDelta
   salvaged: SalvagedAt[]
+  /** The prizes taken, and what each gave: made of blocks that are not stored either, so recorded with them, or the page closed would leave both. */
+  prizes: Array<{ key: string; gave: InventoryDelta }>
   /** The bag when storage was given up on. */
   from: Inventory
   /** The bag when its field left the screen. */
@@ -1643,7 +1645,7 @@ function recordMany(s: TerrainSession, changes: readonly Change[], bag?: (i: num
       seq: s.nextSeq++, change, state: s.db ? 'flight' : 'lost', bag: bag?.(i),
       edit: {
         // With what is kept not read, nobody knows whether it was explicit.
-        cell: change.cell, id, before: ownBefore, explicit: s.kept === 'memory' ? undefined : explicit?.has(change.cell),
+        cell: change.cell, id, before: ownBefore, ...(s.kept === 'memory' ? { shown: change.was } : {}), explicit: s.kept === 'memory' ? undefined : explicit?.has(change.cell),
         ...(note && explicit ? { explicitAfter: (was: boolean) => explicitAfter(was, note) } : {}),
         // A block owed (putBagRight): the one placed next pays, and is not placed.
         ...(whole ? { group } : {}),
@@ -1946,22 +1948,43 @@ function deltaAfter(a: InventoryDelta, b: InventoryDelta): InventoryDelta {
   return { ...a, ...b, add: sum(a.add, b.add), spend: sum(a.spend, b.spend), compiler: a.compiler || b.compiler, ...(a.salvage || b.salvage ? { salvage: { ...b.salvage, ...a.salvage } } : {}) }
 }
 
+const nothingYet = (): Pick<Unsaved, 'bag' | 'salvaged' | 'prizes'> => ({ bag: { add: {}, spend: {}, compiler: false }, salvaged: [], prizes: [] })
+/** All a visit did to the bag that is not recorded. */
+const unsavedBag = (u: Unsaved): InventoryDelta => u.prizes.reduce((d, p) => deltaAfter(d, p.gave), u.bag)
+/** Its blocks are stored: the bag's record says so too, at once. */
+function recordUnsaved(owner: string, u: Unsaved): void {
+  const { bag, salvaged, prizes } = u
+  Object.assign(u, nothingYet())
+  noteDelta(owner, bag, salvaged)
+  for (const p of prizes) recordHeldPrize(owner, p.key, p.gave)
+}
+
 /** The bag with what is not stored yet in it: the record's totals do not know of it. */
 function withUnsaved(s: TerrainSession | null, inv: Inventory): Inventory {
-  const u = s?.unsaved
-  return u && !emptyDelta(u.bag) && recordDrives(s.owner) ? inventoryFrom(inv, withDelta(inventoryRecordFor(s.owner), 'unsaved', u.bag, nowSeconds())) : inv
+  const did = s?.unsaved && unsavedBag(s.unsaved)
+  return did && !emptyDelta(did) && recordDrives(s.owner) ? inventoryFrom(inv, withDelta(inventoryRecordFor(s.owner), 'unsaved', did, nowSeconds())) : inv
 }
 
 /**
  * A change of the bag, recorded (store/inventorySync.ts noteInventory). `blocks`: it is what a change of blocks gave or
- * took, so with those not stored it waits for them. A prize's never does: its note goes with it.
+ * took, so with those not stored it waits for them.
  */
 export function noteBag(s: TerrainSession, prev: Inventory, next: Inventory, blocks: boolean, salvaged: readonly SalvagedAt[] = []): Inventory {
   const u = s.unsaved
   if (!u) return noteInventory(s.owner, prev, next, salvaged)
-  if (!blocks || prizeGiven()) return withUnsaved(s, noteInventory(s.owner, prev, next, salvaged))
-  u.bag = deltaAfter(u.bag, deltaOf(prev, next))
-  u.salvaged.push(...salvaged)
+  if (!blocks) return withUnsaved(s, noteInventory(s.owner, prev, next, salvaged))
+  const did = deltaOf(prev, next), key = prizeGiven()
+  if (emptyDelta(did)) return next
+  if (key) {
+    const had = u.prizes.find((p) => p.key === key)
+    if (had) had.gave = deltaAfter(had.gave, did)
+    else u.prizes.push({ key, gave: did })
+    holdPrize(key)
+  } else {
+    u.bag = deltaAfter(u.bag, did)
+    u.salvaged.push(...salvaged)
+  }
+  sayUnsaved(s)
   return next
 }
 
@@ -1973,7 +1996,8 @@ function saveInventory(given: Inventory, soon = false, blocks = false): void {
   const s = terrainSession
   // Recorded for sync once the field's saved inventory is read (store/inventorySync.ts): the counts come back as the
   // totals across your devices. Before that, the read overwrites whatever this was (#960).
-  const kept = s && fieldLoaded(s) ? noteBag(s, useTerrain.getState().inventory, inv, blocks) : inv
+  // A prize waits with the blocks it was made of, and so does all after it: it may spend what the prize gave.
+  const kept = s && fieldLoaded(s) ? noteBag(s, useTerrain.getState().inventory, inv, blocks || prizeGiven() !== null || !!s.unsaved?.prizes.length) : inv
   useTerrain.setState({ inventory: kept })
   if (!s?.db) return
   // A barrage's spends (`soon`): one write of the latest inventory after INVENTORY_WRITE_MS, never one per missile; any
@@ -2156,7 +2180,7 @@ function makeField(owner: string, plane: number, at: Position): TerrainSession {
         const synced = loadedInventory(owner, null)
         if (synced) useTerrain.setState({ inventory: synced })
         s.kept = 'memory'
-        s.unsaved = { bag: { add: {}, spend: {}, compiler: false }, salvaged: [], from: useTerrain.getState().inventory }
+        s.unsaved = { ...nothingYet(), from: useTerrain.getState().inventory }
         s.debt ??= new Map()
         unsavedFields.set(owner, s)
         keepOpening()
@@ -2255,7 +2279,7 @@ function anyUnsaved(s: TerrainSession): boolean {
   const u = s.unsaved
   if (!u) return false
   const bag = terrainSession === s ? useTerrain.getState().inventory : u.left ?? u.from
-  return !emptyDelta(u.bag) || (!recordDrives(s.owner) && !emptyDelta(deltaOf(u.from, bag)))
+  return !emptyDelta(unsavedBag(u)) || (!recordDrives(s.owner) && !emptyDelta(deltaOf(u.from, bag)))
 }
 
 /** A field's changes into the storage that opened, then the field onto it. True when the field took the connection. */
@@ -2274,8 +2298,12 @@ async function saveLate(s: TerrainSession, db: IDBDatabase): Promise<boolean> {
     for (const k of kept.unknown) s.unknown.add(k)
     s.nextSeq = Math.max(s.nextSeq, kept.nextSeq)
     for (const k of claimed) { const at = s.revisions.get(k); if (at) await writeSurveyed(db, s.owner, k, Date.now(), at) }
+    // What this device held is in the record from here on, so what the visit did can be recorded as soon as its blocks are in.
+    loadedInventory(s.owner, kept.inventory)
     u.db = db
     u.grounds = new Map()
+    const live = (): boolean => terrainSession === s
+    let row = kept.inventory, loaded = false
     // More may be changed while these go in.
     for (let more = true; more;) {
       for (const [chunk, l] of [...s.pending]) {
@@ -2286,19 +2314,21 @@ async function saveLate(s: TerrainSession, db: IDBDatabase): Promise<boolean> {
         if (s.unknown.has(chunk) || !base) for (const p of l) { if (p.edit) p.edit.allowed = () => false }
         u.grounds.set(chunk, { blocks: base ? (await groundOfBase(base, revision)).blocks : new Uint8Array(CELLS), revision })
       }
-      const n = countUnstored(s)
+      const asked = [...s.pending.values()].flat().filter((p) => p.state)
       await storeLost(s)
-      const left = countUnstored(s)
-      if (left && left >= n) throw new Error('storage takes nothing')
-      more = left > 0
-    }
-    const live = (): boolean => terrainSession === s
-    if (live()) {
-      await loadBuilder(db, s.owner).catch(() => undefined)
-      await loadWall(s, db).catch(() => undefined)
+      if (asked.length && asked.every((p) => p.state)) throw new Error('storage takes nothing')
+      if (countUnstored(s)) continue
+      // The page may close at any moment: nothing is waited for between the blocks and the bag's record.
+      if (recordDrives(s.owner)) recordUnsaved(s.owner, u)
+      if (live() && !loaded) {
+        loaded = true
+        await loadBuilder(db, s.owner).catch(() => undefined)
+        await loadWall(s, db).catch(() => undefined)
+      }
+      row = (await readOwner(db, s.owner)).inventory
+      more = countUnstored(s) > 0
     }
     // The bag as kept now, and in one step what this visit did to it.
-    const row = (await readOwner(db, s.owner)).inventory
     const now = live() ? useTerrain.getState().inventory : u.left ?? u.from
     const inventory = bagAfter(s.owner, u, row, now)
     const grounds = u.grounds
@@ -2334,7 +2364,7 @@ function bagAfter(owner: string, u: Unsaved, row: Inventory, now: Inventory): In
     const did = deltaOf(u.from, now)
     if (!emptyDelta(did)) inv = inventoryFrom(inv, withDelta(withDelta(emptyRecord(), 'kept', deltaFromInventory(inv), 0), 'unsaved', did, 0))
   }
-  noteDelta(owner, u.bag, u.salvaged)
+  recordUnsaved(owner, u)
   inv = syncedInventory(owner, inv)
   // What was in the hand stays there, where it is on the bar as kept.
   const hand = now.hotbar[now.slot], at = hand ? inv.hotbar.indexOf(hand) : -1
@@ -2397,7 +2427,7 @@ function saidUnsaved(s: TerrainSession): void {
 /** Close a field: everything waiting folded, the database let go. */
 async function closeField(s: TerrainSession): Promise<void> {
   // Not stored yet: it waits for storage, whichever field is on screen by then (STORAGE THAT OPENS LATE above).
-  if (s.kept === 'memory') { if (!anyUnsaved(s) && unsavedFields.get(s.owner) === s) unsavedFields.delete(s.owner); return }
+  if (s.kept === 'memory') { if (unsavedFields.get(s.owner) === s && !anyUnsaved(s)) unsavedFields.delete(s.owner); return }
   await storeLost(s)
   for (const key of [...s.pending.keys()]) await foldKey(s, key)
   if (s.db) releaseBuilderDb(s.owner, s.db)

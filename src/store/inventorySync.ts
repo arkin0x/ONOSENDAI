@@ -454,11 +454,26 @@ export function givingPrize(key: string, give: () => void): void {
   try { give() } finally { giving = null }
 }
 
+/** Prizes given while what they were made of is not stored yet: recorded with it, and until then as good as never given on this device (store/useTerrain.ts noteBag). */
+const heldPrizes = new Map<string, { saved: Promise<void>; free: () => void }>()
+export function holdPrize(key: string): void {
+  if (heldPrizes.has(key)) return
+  let free = (): void => {}
+  const saved = new Promise<void>((r) => { free = r })
+  heldPrizes.set(key, { saved, free })
+}
+/** One held until now, recorded with its note. */
+export function recordHeldPrize(owner: string, key: string, delta: InventoryDelta): void {
+  givingPrize(key, () => noteDelta(owner, delta))
+  heldPrizes.get(key)?.free()
+  heldPrizes.delete(key)
+}
+
 /** Whether a prize was given into this identity's inventory: `stored` on this device, only `here` in this tab so far, `no`, or `unread` when what is stored cannot be read just now. */
 export function prizeNoted(me: string, key: string): 'stored' | 'here' | 'no' | 'unread' {
   if (!isPubkey(me)) return 'no'
   if (storedFor(me, deps)?.given?.includes(key)) return 'stored'
-  if (localFor(me).given?.includes(key)) return 'here'
+  if (heldPrizes.has(key) || localFor(me).given?.includes(key)) return 'here'
   return deps.blind() ? 'unread' : 'no'
 }
 
@@ -472,6 +487,7 @@ const KEEP_AGAIN_MS = 5000
 const KEEP_TRIES = 12
 /** Whether what a prize gave is stored, tried again for a minute; true at once when it gave nothing to store. */
 export async function prizeKept(me: string, key: string): Promise<boolean> {
+  await heldPrizes.get(key)?.saved
   if (prizeNoted(me, key) !== 'here' || !deps.storage) return true
   await inventorySettled(me)
   for (let n = 0; prizeNoted(me, key) !== 'stored'; n++) {
@@ -525,8 +541,8 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory, s
   return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
 }
 
-/** Whether a prize is being given now (givingPrize): what it gives is recorded with its note, never later. */
-export const prizeGiven = (): boolean => giving !== null
+/** The prize being given now (givingPrize). */
+export const prizeGiven = (): string | null => giving
 
 /** Whether the record says what the bag of `owner` holds. */
 export const recordDrives = (owner: string): boolean => isPubkey(owner) && drives(localFor(owner))
@@ -996,6 +1012,7 @@ export function resetInventorySync(): void {
   failed.clear()
   aheadOf.clear()
   made = null
+  heldPrizes.clear()
   stored.clear()
   unstored.clear()
   landing.clear()

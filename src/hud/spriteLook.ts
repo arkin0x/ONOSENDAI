@@ -26,8 +26,14 @@ export const spriteSideName = (side: SpriteSide): string => (side === 'blue' ? '
 /** A count of gibsons, as a card says it. */
 export const gibsonsWords = (n: bigint | number): string => `${n.toLocaleString('en-US')} ${n === 1 || n === 1n ? 'gibson' : 'gibsons'}`
 
+/** From this many gibsons a distance travelled is said in chunks: a traveller covers more than 100,000 gibsons in two hours, which the card's narrow box has no room for. */
+const CHUNKS_FROM = 100_000
+
+/** A distance travelled, as a card and the CODEX say it. */
+export const distanceWords = (gibsons: number): string => (gibsons < CHUNKS_FROM ? gibsonsWords(gibsons) : `${Math.floor(gibsons / 32).toLocaleString('en-US')} chunks`)
+
 /** How far a watched sprite has travelled since its mark, in words; while that is still being worked out, the card's own "Not known yet". */
-export const travelWords = (t: { gibsons: number | null } | undefined): string => (t && t.gibsons !== null ? gibsonsWords(t.gibsons) : 'Not known yet')
+export const travelWords = (t: { gibsons: number | null } | undefined): string => (t && t.gibsons !== null ? distanceWords(t.gibsons) : 'Not known yet')
 
 /** The block a watched sprite was following at its mark, in words. */
 export const sinceWords = (t: { block: number } | undefined): string => (t && t.block >= 0 ? `block ${t.block.toLocaleString('en-US')}` : 'Not known yet')

@@ -544,10 +544,11 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
   // under the row (chainNotice), so the row keeps one size in every state and nothing beside it moves.
   const loadingFirst = actions.length === 0 && own && loading !== null
   // Someone else's chain still being read (lib/spectator.ts): the chip stands from the first moment, amber and short as
-  // your own is while it loads, and opens on their chain once it is in (owner, 2026-12-19: "when i spectate on prod, the
-  // chain chip is missing so i cant see an avatars history"). A long chain is many link-sized pages (lib/chains.ts
-  // plainPageAsk), so the read can take most of a minute.
-  const readingTheirs = actions.length === 0 && spectate !== null && spectate.status === 'loading'
+  // your own is while it loads, and opens on what is read so far (owner, 2026-12-19: "when i spectate on prod, the
+  // chain chip is missing so i cant see an avatars history"): their newest actions within a second or two, more behind
+  // them as the read goes on (SpectateState `stretch`), which on a long chain can take most of a minute.
+  const stretch = spectate?.stretch === true
+  const readingTheirs = spectate !== null && spectate.status === 'loading' && (actions.length === 0 || stretch)
   // Your work nobody else can see (owner item 24): your own chain, in history too; not someone else's.
   // The relay's progress on the queue: derived from the last committed watch, written after commit (no state set in a render).
   const drain = watchDrain(drainRef.current, headOpen, gateOpen, now)
@@ -653,13 +654,13 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
         <div className={`explorer__body hudplate hudpanel chamfered${atHead || building ? '' : ' is-history'}`}>
           {/* The counts the closed chip no longer prints, first, as mocked. */}
           <div className="explorer__count">
-            <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b> EVENTS
-            {atHead || building ? (spectate ? ' THEIR CHAIN' : '') : ' HISTORY'}
+            <b>{(index + 1).toLocaleString('en-US')} / {actions.length.toLocaleString('en-US')}</b> {stretch ? 'NEWEST EVENTS' : 'EVENTS'}
+            {stretch ? '' : atHead || building ? (spectate ? ' THEIR CHAIN' : '') : ' HISTORY'}
           </div>
           {/* LOCAL and LIVE, in the open chip (owner, 2026-12-02), for your own chain only. */}
           {spectate === null && <LiveSwitch kept={chipState.startsWith('local:') ? Number(chipState.slice(6)) : 0} unpub={unpub} />}
           <div className="explorer__scrub">
-            <StepButton slot="first" label="Go to spawn" title="Spawn (Home)" keyName="Home" keyShown="HOME" Icon={ChevronFirst} disabled={index === 0}
+            <StepButton slot="first" label={stretch ? 'Go to the oldest action read so far' : 'Go to spawn'} title={stretch ? 'Oldest so far (Home)' : 'Spawn (Home)'} keyName="Home" keyShown="HOME" Icon={ChevronFirst} disabled={index === 0}
               press={{ onPointerDown: (e) => { e.preventDefault(); e.stopPropagation(); go(0) }, onClick: keyPress(() => go(0)) }} />
             <StepButton slot="back" label="Back one action" title="Back (hold to repeat, [ key)" keyName="[" keyShown="[" Icon={ChevronLeft} disabled={index === 0}
               press={{ ...bind(step(-1)), onClick: keyPress(step(-1)) }} />
@@ -688,7 +689,7 @@ function ChainExplorerChip({ beside, quiet }: { beside: ReactNode; quiet: boolea
                 <span className="explorer__walked" style={{ width: `${fraction * 100}%` }} />
                 {ticks.map((t, i) => {
                   const role = actions[i]?.role
-                  const kind = i === 0 ? 'explorer__tick--spawn'
+                  const kind = i === 0 && !stretch ? 'explorer__tick--spawn'
                     : role === 'enter' || role === 'virtual' || role === 'exit' ? 'explorer__tick--game'
                     : role === 'skipped' || role === 'broken' || actions[i]?.breaks !== undefined ? 'explorer__tick--quiet' : ''
                   return <span key={i} className={`explorer__tick ${kind}`} style={{ left: `${t * 100}%` }} />

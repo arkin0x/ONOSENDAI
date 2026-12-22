@@ -55,6 +55,7 @@ import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, g
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
 import { flushWalk } from '../store/useWalk'
+import { allStop } from '../store/useShip'
 import { setRideDestination } from '../store/destination'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
@@ -288,6 +289,8 @@ export function returnToAvatarForRide(): void {
  */
 export async function boardFromAnywhere(): Promise<void> {
   if (useRideRun.getState().boarding) return
+  // A ship cruises with nothing held: it stops, or it would fly on from where the ride begins (store/useShip.ts).
+  allStop()
   returnToAvatarForRide()
   useRideRun.setState({ boarding: true, error: null })
   try {
@@ -309,6 +312,7 @@ export async function boardFromAnywhere(): Promise<void> {
  */
 export async function startRide(): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
+  allStop()
   // A browser whose numbers cannot hold a ride's would fail partway, after
   // minutes of work: refused before any of it.
   const rideIssue = rideCapabilityIssue()
@@ -402,6 +406,7 @@ export async function startRide(): Promise<void> {
  */
 export async function startHosakaRide(offer: RideOffer): Promise<void> {
   if (riding || useRideRun.getState().hosaka) return
+  allStop()
   // A step in GO still computing: refused here, before GO makes way for a ride that is not to be.
   const cs = useCyberspace.getState()
   if (cs.walking && cs.proof.status === 'computing') { useRideRun.setState({ error: MOVE_COMPUTING }); return }

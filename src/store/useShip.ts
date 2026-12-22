@@ -30,6 +30,7 @@
  * | VIEW behind you (store/followView.ts) | nothing: seated, at the controls, cruising |
  * | the camera lets go of you, or a VIEW of somewhere else | the throttle goes to zero; still seated, parked where you are until RECALL or GO (`parked`) |
  * | TERRAIN left, WALK ended, a spectation, history, a ride: anything else that takes your head or the hotbar away | out |
+ * | BOARD or RIDE pressed | the throttle goes to zero, so nothing flies on from where you ride; out once the ride is under way, still seated if it is refused |
  * | a derez or another identity | out |
  * | the device goes offline | out |
  * | the page hidden, the window loses focus, WALK's input closes (a modal, the menu) | the throttle goes to zero; still seated |
@@ -46,6 +47,7 @@ import type { ShipKind } from '../lib/ships/shipDef'
 import type { Position } from '../lib/space'
 import { walkFacing } from '../lib/walkEye'
 import { useCyberspace } from './useCyberspace'
+import { rideUnderWay } from './rideRun'
 import { shipGravityHold, useWalk } from './useWalk'
 import { shipInHand, useTerrain } from './useTerrain'
 import { fluidMotion } from './walkFluid'
@@ -326,7 +328,8 @@ export function shipParked(): boolean {
 /** Whether you may stay in the seat, away from the controls: in a VIEW of your own, nobody watched, no history, no ride. */
 function mayPark(): boolean {
   const cs = useCyberspace.getState()
-  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && cs.transit === null
+  // A ride chained from a stop has no boarding, so it is asked by name (store/rideRun.ts).
+  return cs.viewing() && cs.spectate === null && cs.exploreIndex === null && !rideUnderWay(cs)
 }
 
 /** At the controls, parked, or out: asked at every change that could take you from them, and as a crossing ends. */

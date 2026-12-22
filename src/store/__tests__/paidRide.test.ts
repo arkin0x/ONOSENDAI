@@ -40,7 +40,10 @@ vi.mock('../../lib/relay', async (orig) => {
   const { offlineRelay } = await import('../../test/offlineRelay')
   return { ...(await orig() as object), ...offlineRelay, publishMany: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []), queryAny: vi.fn(async () => []) }
 })
+// A ship is granted only on a preview host: this is one.
+vi.mock('../../lib/blueprint/devGrant', async (o) => ({ ...(await o() as object), previewHost: () => true }))
 vi.mock('../../lib/chains', async (o) => ({ ...(await o() as object), fetchChainEvents: vi.fn(async () => []), confirmChainEvents: vi.fn(async () => []) }))
+vi.mock('../../lib/hyperspace/ridePool', async (o) => ({ ...(await o() as object) }))
 vi.mock('../../lib/hyperspace/station', async (o) => ({ ...(await o() as object), findStation: () => ({ stop: { height: 100 }, distance: 3 }) }))
 const stop = vi.hoisted(() => (height: number) => ({ height, kind: 'port', merkleRoot: 'ab'.repeat(32), blockHash: undefined as string | undefined, coordExact: (BigInt(height) << 200n) + 1n, coordApprox: (BigInt(height) << 200n) + 1n }))
 vi.mock('../useHyperspace', async (o) => ({
@@ -60,10 +63,21 @@ import { placeSpawn } from '../fixtures/placeSpawn'
 import { useCyberspace } from '../useCyberspace'
 import { useHyperspace } from '../useHyperspace'
 import { useWalk } from '../useWalk'
-import { askPaidRide, LOOK_MS, paidRideHere, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
+import { askPaidRide, forfeitPaidRide, LOOK_MS, paidRideHere, resumePaidRide, usePaidRideAsk, type PaidRideAnswer } from '../paidRide'
 import { rideUnderWay } from '../rideRun'
 import '../rideScreen'
 import { useTerrain } from '../useTerrain'
+import { flying, fuel, seat, sit } from '../fixtures/inShip'
+import { rideScreenNow } from '../rideScreen'
+import { openFreeView } from '../viewToggle'
+import { currentPadMode, recall } from '../padMode'
+import { addWalkInputCloser } from '../walkInput'
+import { enterShip, setThrottle } from '../useShip'
+import { useFollowView } from '../followView'
+import { endRide } from '../../hud/rideLine'
+import { SAILFIN } from '../../lib/ships/shipDef'
+import { TANK } from '../../lib/ships/fuel'
+import * as ridePool from '../../lib/hyperspace/ridePool'
 import { watchMainOrView } from '../mainOrView'
 import { useTutorial } from '../useTutorial'
 import { useDemo } from '../useDemo'
@@ -946,5 +960,220 @@ describe('RIDE PAID, the bar of a ride kept', () => {
     useRideRun.setState({ hosaka: true })
     useCyberspace.setState({ identity: { pubkey: 'b'.repeat(64), npub: '' } as never })
     expect(useRideRun.getState().hosaka).toBe(false)
+  })
+})
+
+// The question is a modal (hud/PaidRideAsk.tsx), and a modal closes the controls.
+addWalkInputCloser(() => usePaidRideAsk.getState().ask !== null)
+
+describe('a ride from a ship\'s seat', () => {
+  let over: () => void = () => {}
+  /** The cockpit and the ride's display on screen at once, or a seat kept through a ride. */
+  const wrong: string[] = []
+  beforeEach(() => {
+    useNewcomer.setState({ record: { seen: [] } })
+    useTutorial.setState({ active: false })
+    expect(customModesApply()).toBe(true)
+    wrong.length = 0
+    const land = flying()
+    const main = watchMainOrView(() => Promise.resolve())
+    const look = setInterval(() => {
+      if (rideUnderWay(S()) && seat() !== 'out') wrong.push(`${seat()} during a ride`)
+      if (rideScreenNow() !== 'off' && seat().startsWith('step')) wrong.push(`${seat()} under the ride's display`)
+    }, 5)
+    over = () => { clearInterval(look); main(); land() }
+  })
+  afterEach(() => { over(); expect(wrong).toEqual([]) })
+
+  const soon = <T,>(f: () => T, timeout = 12_000): Promise<T> => vi.waitFor(f, { timeout })
+  const speed = async (): Promise<number> => { const z = S().cursor.z; await quiet(300); return Math.abs(Number(z - S().cursor.z)) }
+  /** Cruising, with what it flew not on the chain yet. */
+  const cruise = async (): Promise<void> => { sit(3); await quiet(600); expect(seat()).toBe('step 3'); expect(await speed()).toBeGreaterThan(1) }
+  /** GO again, on foot: a step lands, and the ship is there to sit in. */
+  const goesOn = async (): Promise<void> => {
+    await soon(() => expect({ mode: currentPadMode(), seat: seat() }).toEqual({ mode: 'terrain', seat: 'out' }))
+    const n = moves()
+    useWalk.getState().press('away'); useWalk.getState().settle()
+    await soon(() => expect(moves()).toBeGreaterThan(n))
+    expect(enterShip(SAILFIN)).toBe(true)
+    setThrottle(1)
+    await quiet(300)
+    expect(await speed()).toBeGreaterThan(1)
+  }
+  /** At block 105 after a ride, in GO. */
+  const atStop = async (): Promise<void> => {
+    await board()
+    await ride(100, 105)
+    finish(job())
+    await soon(() => expect(kindOf(head())).toBe('hyperjump'))
+    await soon(() => expect({ cloud: S().cloud.status, mode: currentPadMode() }).toEqual({ cloud: 'idle', mode: 'terrain' }))
+    useHyperspace.setState({ destination: 107, tipHeight: 110 })
+  }
+  const viaHosaka = (from: number, to: number): Promise<void> => startHosakaRide({ fromHeight: from, toHeight: to, costMsats: COST, estSeconds: 60, estTime: '' } as never)
+
+  for (const behind of [false, true]) {
+    it(`BOARD while cruising${behind ? ', from behind the ship' : ''}: it stops, what it flew lands, and you board from there; RIDE lands you in GO`, async () => {
+      useHyperspace.setState({ destination: 105, tipHeight: 110 })
+      await cruise()
+      if (behind) useFollowView.setState({ on: true })
+      const pressed = boardFromAnywhere()
+      expect(seat()).toBe('step 0')
+      await pressed
+      expect({ why: useRideRun.getState().error, on: kindOf(head()) }).toEqual({ why: null, on: 'enter-hyperspace' })
+      expect(moves()).toBeGreaterThan(0)
+      await soon(() => expect({ seat: seat(), screen: rideScreenNow() }).toEqual({ seat: 'out', screen: 'home' }))
+      await ride(100, 105)
+      finish(job())
+      await landed(1)
+      await goesOn()
+      expect({ charged: hosaka.charged, lost: lost() }).toEqual({ charged: 1, lost: 0 })
+    })
+  }
+
+  it('BOARD the signer declines: still in the seat, at the controls, stopped', async () => {
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    await cruise()
+    await quiet(200)
+    setThrottle(0)
+    await soon(() => expect(moves()).toBeGreaterThan(0), 20_000)
+    useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
+    await boardFromAnywhere()
+    expect(useRideRun.getState().error).not.toBeNull()
+    expect({ seat: seat(), mode: currentPadMode() }).toEqual({ seat: 'step 0', mode: 'terrain' })
+    useCyberspace.setState({ signEvent: realSign })
+    setThrottle(1)
+    await quiet(300)
+    expect(await speed()).toBeGreaterThan(1)
+  })
+
+  it('BOARD from a free VIEW: parked until it is answered; declined, RECALL is the controls again', async () => {
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    sit()
+    openFreeView()
+    expect(seat()).toBe('parked')
+    useCyberspace.setState({ signEvent: async () => { throw new Error('user rejected') } })
+    await boardFromAnywhere()
+    expect(seat()).toBe('parked')
+    useCyberspace.setState({ signEvent: realSign })
+    recall()
+    expect(seat()).toBe('step 0')
+    openFreeView()
+    await boardFromAnywhere()
+    expect({ seat: seat(), on: S().transit !== null, screen: rideScreenNow() }).toEqual({ seat: 'out', on: true, screen: 'view' })
+    S().cancelTransit()
+    recall()
+    await goesOn()
+  })
+
+  for (const from of ['the seat', 'the seat, just flying off', 'a free VIEW'] as const) {
+    it(`RIDE VIA HOSAKA at a station, from ${from}: out for the ride, paid once, and on in GO`, async () => {
+      await atStop()
+      sit(from === 'the seat, just flying off' ? 3 : 0)
+      if (from !== 'the seat') await quiet(200)
+      if (from === 'a free VIEW') openFreeView()
+      const pressed = viaHosaka(105, 107)
+      expect(seat()).not.toBe('step 3')
+      await soon(() => expect(hosaka.charged).toBe(2))
+      await soon(() => expect(seat()).toBe('out'))
+      await soon(() => expect(S().cloud.status).toBe('computing'))
+      finish(job())
+      await pressed
+      await landed(2)
+      expect(S().position).toEqual((({ x, y, z }) => ({ x, y, z }))(coordToXyz(stop(107).coordExact)))
+      if (from === 'a free VIEW') { expect(currentPadMode()).toBe('view'); recall() }
+      await goesOn()
+      expect({ charged: hosaka.charged, lost: lost() }).toEqual({ charged: 2, lost: 0 })
+    })
+  }
+
+  it('RIDE HERE at a station, from a free VIEW: out for the ride, and on in GO after CANCEL', async () => {
+    await atStop()
+    sit()
+    openFreeView()
+    // Proving until it is let go.
+    const proving = vi.spyOn(ridePool, 'computeRideProof').mockImplementation((_job, _progress, signal) => new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(new Error('aborted'))) }))
+    void startRide()
+    await soon(() => expect(useRideRun.getState().progress).not.toBeNull())
+    expect(proving).toHaveBeenCalled()
+    expect(seat()).toBe('out')
+    endRide()
+    await soon(() => expect(rideUnderWay(S())).toBe(false))
+    if (currentPadMode() === 'view') recall()
+    proving.mockRestore()
+    await goesOn()
+  })
+
+  for (const a of ['aside', 'leave', 'resume'] as const) {
+    it(`flying off from a ride paid and kept: asked, stopped, nothing signed; ${a}`, async () => {
+      await atStop()
+      await ride(105, 107)
+      S().cancelCloud()
+      await soon(() => expect(currentPadMode()).toBe('terrain'))
+      expect(kept()).toBe(1)
+      const n = moves()
+      await cruise()
+      setThrottle(3)
+      await soon(() => expect(asking()).not.toBeNull(), 20_000)
+      await quiet(100)
+      expect({ seat: seat(), signed: moves() - n, kept: kept(), lost: lost() }).toEqual({ seat: 'step 0', signed: 0, kept: 1, lost: 0 })
+      await answer(a)
+      if (a === 'resume') {
+        finish(job())
+        await landed(2)
+        await goesOn()
+      } else {
+        expect(seat()).toBe('step 0')
+        if (a === 'leave') await soon(() => expect(moves()).toBeGreaterThan(n))
+        else { expect(kept()).toBe(1); await quiet(500); expect(moves()).toBe(n) }
+        setThrottle(1)
+        await quiet(300)
+        expect(await speed()).toBeGreaterThan(1)
+      }
+      expect({ charged: hosaka.charged, lost: lost() }).toEqual({ charged: 2, lost: 0 })
+    })
+  }
+
+  it('RESUME and FORFEIT on the ride\'s own bar, from the seat', async () => {
+    await atStop()
+    await ride(105, 107)
+    S().cancelCloud()
+    await soon(() => expect(currentPadMode()).toBe('terrain'))
+    sit()
+    resumePaidRide()
+    await soon(() => expect({ seat: seat(), riding: rideUnderWay(S()) }).toEqual({ seat: 'out', riding: true }))
+    S().cancelCloud()
+    await soon(() => expect(currentPadMode()).toBe('terrain'))
+    sit()
+    forfeitPaidRide()
+    left++
+    expect({ seat: seat(), kept: kept() }).toEqual({ seat: 'step 0', kept: 0 })
+    setThrottle(1)
+    await quiet(300)
+    expect(await speed()).toBeGreaterThan(1)
+    await soon(() => expect(moves()).toBeGreaterThan(0), 20_000)
+    expect(asking()).toBeNull()
+  })
+
+  it('the page closed with the ride under way, and opened again: the ride lands, and the tank is as you left it', async () => {
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    await cruise()
+    await quiet(1500)
+    await boardFromAnywhere()
+    await soon(() => expect(seat()).toBe('out'))
+    await quiet(50)
+    const left = fuel()
+    expect(left).toBeLessThan(TANK)
+    await ride(100, 105)
+    S().cancelCloud()
+    expect(kept()).toBe(1)
+    void S().resumeCloudJob()
+    await soon(() => expect(rideUnderWay(S())).toBe(true))
+    expect(seat()).toBe('out')
+    finish(job())
+    await landed(1)
+    await soon(() => expect(currentPadMode()).toBe('terrain'))
+    sit()
+    expect(fuel()).toBe(left)
+    expect(lost()).toBe(0)
   })
 })

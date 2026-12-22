@@ -369,6 +369,10 @@ function backToAvatar(): PadMode {
  * opens, with its hotbar and BAG. The ride's own look lets go first. Nothing in it moves you (store/rideScreen.ts).
  */
 export function openRideView(): void {
+  crossing(rideView)
+}
+
+function rideView(): void {
   if (useHyperspace.getState().viewOwned) exitHyperspaceView()
   let cs = useCyberspace.getState()
   if (cs.focus !== null) cs.clearFocus()

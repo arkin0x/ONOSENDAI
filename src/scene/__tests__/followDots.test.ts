@@ -2,6 +2,8 @@
  * followDots.test.ts: the dots that follow you (FollowDots.tsx), flown without a canvas. However fast you go every cell
  * round you has a dot, a landing costs nothing, and the terrain is asked for ahead of you.
  */
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../../lib/space'
@@ -154,6 +156,18 @@ describe('the dots that follow you', () => {
     expect(g.getAttribute('position').count).toBe(N ** 3)
     expect(g.getAttribute('aCell').array).toBe(dots.drawn.cells)
     expect(g.getAttribute('aDelay').getX(4321)).toBeCloseTo(slotDelay(4321), 6)
+  })
+})
+
+describe('the shader', () => {
+  // A pixel that is not a number is a black square on a phone, and no headless picture shows it.
+  it('has no pow, normalize or sqrt, divides only by what cannot be zero, and holds its colour to 0..64', () => {
+    const src = fs.readFileSync(path.resolve(__dirname, '../FollowDots.tsx'), 'utf8')
+    const glsl = [...src.matchAll(/\/\* glsl \*\/ `([\s\S]*?)`/g)].map((m) => m[1].replace(/\/\/.*$/gm, '')).join('\n')
+    expect(glsl).toContain('gl_FragColor')
+    expect(glsl).not.toMatch(/\b(pow|normalize|sqrt|inversesqrt|log|acos|asin)\s*\(/)
+    for (const [, by] of glsl.matchAll(/\/\s*([\w.]+\(?)/g)) expect(['16.0', 'max(']).toContain(by)
+    expect(glsl).toContain('clamp(colour, 0.0, 64.0)')
   })
 })
 

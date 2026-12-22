@@ -63,15 +63,22 @@ import { hopTemplate, positionHex, spawnTemplate, type NostrEvent } from '../../
  * identity for the whole file it took the move a later test had only there,
  * and that test failed when the machine's pace brought the two together
  * (2026-12-22).
+ *
+ * The key is the spawn, so one near a line of the 2^12 grid is passed over: a
+ * hop over a line is proved for real here (provedHop), which takes seconds
+ * where the line is one of a far larger grid too (4 s at 2^16, alone).
  */
 let sk: Uint8Array
 let pk: string
 let home: ReturnType<typeof coordToXyz>
 let LOCAL_KEY: string
 function freshIdentity(): void {
-  sk = generateSecretKey()
-  pk = getPublicKey(sk)
-  home = coordToXyz(hexToCoord(pk))
+  const clear = (v: bigint): boolean => (v & 4095n) > 200n && (v & 4095n) < 3895n
+  do {
+    sk = generateSecretKey()
+    pk = getPublicKey(sk)
+    home = coordToXyz(hexToCoord(pk))
+  } while (!clear(home.x) || !clear(home.y) || !clear(home.z))
   LOCAL_KEY = `onosendai:chain:${pk}`
 }
 const at = (k: number): { x: bigint; y: bigint; z: bigint } => ({ x: home.x + BigInt(k), y: home.y, z: home.z })

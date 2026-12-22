@@ -518,10 +518,23 @@ function withOwn(l: InventoryLocal, inv: Inventory): Inventory {
  * blocks that count toward the next Salvage recipe (lib/salvage/salvage.ts).
  */
 export function noteInventory(owner: string, prev: Inventory, next: Inventory, salvaged: readonly SalvagedAt[] = []): Inventory {
-  const D = deps
-  if (!isPubkey(owner)) return next
   const delta = deltaOf(prev, next)
-  if (emptyDelta(delta)) return next
+  if (!isPubkey(owner) || emptyDelta(delta)) return next
+  noteDelta(owner, delta, salvaged)
+  const local = localFor(owner)
+  return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
+}
+
+/** Whether a prize is being given now (givingPrize): what it gives is recorded with its note, never later. */
+export const prizeGiven = (): boolean => giving !== null
+
+/** Whether the record says what the bag of `owner` holds. */
+export const recordDrives = (owner: string): boolean => isPubkey(owner) && drives(localFor(owner))
+
+/** Gains and spends recorded as this device's (noteInventory). */
+export function noteDelta(owner: string, delta: InventoryDelta, salvaged: readonly SalvagedAt[] = []): void {
+  const D = deps
+  if (!isPubkey(owner) || emptyDelta(delta)) return
   const nowS = Math.floor(D.now() / 1000)
   const important = gainedCrafted(delta), prize = giving
   // Worked out from the record as stored then, so two tabs never count into the same place.
@@ -534,8 +547,6 @@ export function noteInventory(owner: string, prev: Inventory, next: Inventory, s
   if (onlyMissileSpend(delta) || (!important && !prize && batching(owner, D))) changeSoon(owner, f, D)
   else void change(owner, f, D)
   if (useInventorySync.getState().enabled && owner === D.self()) schedule(important ? OWN_QUIET_MS : QUIET_MS)
-  const local = localFor(owner, D)
-  return withOwn(local, drives(local) ? heldAfter(next, local.rec, delta) : next)
 }
 
 /**

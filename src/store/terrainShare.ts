@@ -1797,6 +1797,18 @@ export async function rereadRow(key: string, after?: (explicit: Set<number>) => 
   } catch { return false /* as this tab has it */ }
 }
 
+/**
+ * Storage opened after all, and what the field changed meanwhile is in it (store/useTerrain.ts). The rows read before
+ * that say nothing of what was kept: a chunk on screen reads its own again as it is built, any other the next time it
+ * is asked for.
+ */
+export function fieldKept(onScreen: (key: string) => boolean): void {
+  const s = sessionFor()
+  if (!s) return
+  for (const key of [...s.rows.keys()]) if (!onScreen(key)) { s.rows.delete(key); s.loading.delete(key) }
+  if (host?.active()) void terrainOpened()
+}
+
 async function publishChunk(s: Session, key: string): Promise<void> {
   const d = current()
   const f = host?.field()

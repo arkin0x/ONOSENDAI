@@ -21,7 +21,7 @@ if (typeof localStorage === 'undefined') {
 const host = vi.hoisted(() => ({
   shown: new Set<string>(),
   /** Asked before the terrain database opens: throws, or answers late. Null: it opens. */
-  open: null as (() => Promise<void>) | null,
+  open: null as ((ms?: number) => Promise<void>) | null,
   /** The field's first read fails. */
   noRead: false,
   /** Relays answer once this does, and a build's key is made once it does: the smash has its answer no sooner. */
@@ -45,7 +45,7 @@ vi.mock('../../terrain/terrainDb', async (orig) => {
   const real = await orig<typeof import('../../terrain/terrainDb')>()
   return {
     ...real,
-    openTerrainDb: async (ms?: number) => { await host.open?.(); return real.openTerrainDb(ms) },
+    openTerrainDb: async (ms?: number) => { await host.open?.(ms); return real.openTerrainDb(ms) },
     readOwner: async (...a: Parameters<typeof real.readOwner>) => { if (host.noRead) throw new Error('not read'); return real.readOwner(...a) },
   }
 })
@@ -106,7 +106,7 @@ async function openTab(me: string, at = HEAD) {
         const inside = p.every((v, a) => v >= 0 && v < size[a])
         put.push([c[0], c[1], c[2], inside ? id(p[0], p[1], p[2]) : 0])
       }
-      putBlocks(s, foldStored, put)
+      putBlocks(s.db ? s : { ...s, db: kept }, foldStored, put)
       return [lo[0], lo[1], lo[2]] as [number, number, number]
     },
   }
@@ -115,12 +115,15 @@ type Tab = Awaited<ReturnType<typeof openTab>>
 /** Three blocks in a row: a construction that compiles nothing. */
 const small = (t: Tab, at: readonly number[] = [18, 14, 18]) => t.build(at, [4, 1, 1], () => 1)
 
+/** The storage itself, for the blocks a field without it builds on: kept all the same, as every block on screen is or will be. */
+let kept: IDBDatabase | null = null
 let run = 0
 let A = '', B = ''
 let open: Tab[] = []
 const tab = async (me = A, at = HEAD): Promise<Tab> => { const t = await openTab(me, at); open.push(t); return t }
 
-beforeEach(() => {
+beforeEach(async () => {
+  kept = await (await vi.importActual<typeof import('../../terrain/terrainDb')>('../../terrain/terrainDb')).openTerrainDb()
   run++
   A = run.toString(16).padStart(64, 'e')
   B = run.toString(16).padStart(64, 'b')
@@ -132,6 +135,7 @@ afterEach(async () => {
   vi.useRealTimers()
   for (const t of open) if (t.T().active) await t.T().exit()
   open = []
+  kept?.close()
 })
 
 describe('a refused smash changes nothing', () => {
@@ -548,7 +552,8 @@ describe('storage that comes late, or goes', () => {
   }, 60_000)
 
   it('gone at the pickup: they float on, and are picked up once when it is there', async () => {
-    const t = await without('late')
+    // The field itself never has it, or it would keep what it has open.
+    const t = await without('unread')
     const had = t.held()
     host.open = null
     await smash(t)
@@ -665,7 +670,8 @@ describe('an answer that takes longer than returns wait', () => {
     let opened = 0
     let give = (): void => {}
     const hangs = new Promise<void>((r) => { give = r })
-    host.open = async () => { opened++; await hangs; throw new Error('did not open in time') }
+    // The field asks for its own meanwhile, with a longer wait: not counted.
+    host.open = async (ms) => { if (ms === undefined) opened++; await hangs; throw new Error('did not open in time') }
     for (let i = 0; i < 12; i++) { vi.advanceTimersByTime(5_000); await settle(5) }
     free()
     await done

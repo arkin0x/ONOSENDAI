@@ -700,6 +700,22 @@ describe('a chunk a layer landed in, while the relay does not answer', () => {
     expect(reader.asOf(BASE, 2000)!.layers).toHaveLength(1)
   })
 
+  it('what landed is known until its read was asked for, not until that read was done', async () => {
+    const a = who()
+    const r = relay([moveOf(a, 950), await layerOf(a, { createdAt: 1000 })])
+    r.valid.add(a.builderPk)
+    let now = START
+    // The questions about its author take ten minutes.
+    const reader = new TvTerrainReader({ ...r.deps, now: () => now, query: async (f) => { if (f.kinds?.includes(3333)) now += 600_000; return r.deps.query(f) } }, farReaderLimits(false))
+    reader.pin([BASE])
+    expect(reader.knownTo(BASE)).toBeNull()
+    await reader.prepare([BASE])
+    expect(now).toBeGreaterThan(START)
+    expect(reader.knownTo(BASE)).toBe(START)
+    reader.heard([BASE], now)
+    expect(reader.knownTo(BASE)).toBe(now)
+  })
+
   it('is never asked for twice at once, nor after the end', async () => {
     const { s, reader, ring, tick, land } = await viewer()
     s.down = true

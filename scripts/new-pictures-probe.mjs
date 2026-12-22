@@ -133,7 +133,18 @@ for (const x of drawn) { const k = `${x.how} ${x.px} px`; groups.set(k, [...(gro
 for (const [k, xs] of groups) console.log(`${k}: ${xs.length} pictures, ${r(xs.reduce((a, x) => a + x.held, 0) / xs.length)} ms each, longest ${most(xs.map((x) => x.held))} ms${xs[0].came ? `, came after ${r(xs.reduce((a, x) => a + (x.came ?? 0), 0) / xs.length)} ms` : ''}`)
 console.log(`cards: ${got.slice(-15).map((c) => `${c.id} ${c.views}`).join(', ')}`)
 
-// The bag, for the pictures themselves.
+// The prizes' pictures as the cards keep them, and the bag.
+const kept = await page.evaluate(async () => (await import('/src/store/useBlueprints.ts')).useBlueprints.getState().cards.map((c) => ({ id: c.rowKey.split('/').pop().replace(/\W/g, '-'), views: JSON.parse(c.record.content).prize.views ?? {} })))
+await page.evaluate((kept) => {
+  const el = document.createElement('div')
+  el.id = 'kept'
+  el.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;background:#223;color:#fff;font:10px sans-serif;display:grid;grid-template-columns:repeat(5,80px)'
+  for (const c of kept) { const n = document.createElement('span'); n.textContent = c.id; el.append(n); for (const v of ['iso', 'z', 'y', 'x']) { const i = new Image(80, 80); if (c.views[v]) i.src = c.views[v]; el.append(i) } }
+  document.body.append(el)
+}, kept)
+await page.waitForTimeout(500)
+await page.locator('#kept').screenshot({ path: `${OUT}/prizes.png`, timeout: 180_000 })
+await page.evaluate(() => document.getElementById('kept').remove())
 if (SLOW > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 })
 await page.evaluate(async () => { (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }); (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(true) })
 await page.waitForTimeout(1500)

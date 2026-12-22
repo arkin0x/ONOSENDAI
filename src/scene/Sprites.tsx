@@ -38,6 +38,7 @@ import type { Camera, Fog, InstancedBufferAttribute, Mesh, PerspectiveCamera, Sh
 import type { Plane } from 'cyberspace-core'
 import { NEBULA_FOLLOW_MS, useViewWindow } from '../hooks/useViewWindow'
 import { reducedMotionNow } from '../lib/reducedMotion'
+import { noteMoving } from '../lib/worldClock'
 import { alignTo, stepFor, type Position, type ViewAxes } from '../lib/space'
 import { markSceneTapHandled } from '../hooks/useCanvasTap'
 import { offerSprite, spritesListed } from '../hud/spriteOffer'
@@ -151,6 +152,10 @@ export function Sprites({ axes }: { axes: ViewAxes }): JSX.Element {
   const lightsRef = useRef<Mesh>(null)
   const compositeRef = useRef<Mesh>(null)
   const floorRef = useRef<Mesh>(null)
+
+  // Where a sprite is comes from the world clock, so the device's is measured against it while any may be drawn, as for
+  // an animated shard (animMotion.ts): 30 seconds out is hundreds of gibsons on a fast one.
+  useEffect(() => { noteMoving(1); return () => noteMoving(-1) }, [])
 
   const right = Number.isFinite(win.right) ? Math.round(win.right) : 0
   const up = Number.isFinite(win.up) ? Math.round(win.up) : 0

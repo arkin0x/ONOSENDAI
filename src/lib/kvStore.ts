@@ -286,6 +286,11 @@ export function kvUpdate(key: string, fn: (stored: string | null) => string | nu
       tx.oncomplete = () => resolve(out)
       tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'))
       tx.onabort = () => reject(tx.error ?? new Error('IndexedDB write aborted'))
+    }).catch((err: unknown) => {
+      // Maybe a connection closed under it (as kvFlush): the next try opens a fresh one.
+      try { d.close() } catch { /* already closed */ }
+      if (db === d) db = null
+      throw err
     })
     if (next === null) mirror.delete(key)
     else mirror.set(key, next)

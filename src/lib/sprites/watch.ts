@@ -139,6 +139,8 @@ export function newMark(at: number, now: { block: number; units: Units } | null)
 /** `r` with `id` watched from `mark` (a sprite already watched keeps its mark; past MAX_WATCHED living ones nothing is added), and seen. */
 export function withWatch(r: SpriteRecord, id: string, mark: WatchMark): SpriteRecord {
   if (r.watched[id] || !roomToWatch(r)) return r
+  // Always later than the mark it was last taken off with, though the clock was set back since: else that would take this one off too.
+  if ((r.off?.[id] ?? 0) >= mark.at) mark = { ...mark, at: r.off![id] + 1 }
   return withSeen({ ...r, watched: { ...r.watched, [id]: mark } }, [id], Math.floor(mark.at / 1000))
 }
 
@@ -167,9 +169,9 @@ export function withSeen(r: SpriteRecord, ids: readonly string[], now: number): 
 /**
  * `a` with everything of `b`, another copy of the same identity's record (the one from before travellers, another
  * tab's, one made while the database was out of reach): each sprite seen in either, at the earlier time, and each
- * watched in either, by the earlier mark and of one mark the reading further along. A watch taken off in `a` is not
- * brought back by the mark it was taken off with. `old` marks which text of the old record `b` was. The same object
- * back when nothing changes.
+ * watched in either, by the earlier mark and of one mark the reading further along. A watch taken off in either is not
+ * brought back by the mark it was taken off with. `old` marks which text of the old record is in it. The same object
+ * back when nothing changes. Which of the two comes first makes no difference to what is in it.
  */
 export function mergeRecords(a: SpriteRecord, b: SpriteRecord, old: string | undefined = a.old): SpriteRecord {
   let seen: Record<string, number> | null = null
@@ -180,15 +182,25 @@ export function mergeRecords(a: SpriteRecord, b: SpriteRecord, old: string | und
     seen[id] = t
   }
   let watched: Record<string, WatchMark> | null = null
+  let off: Record<string, number> | null = null
+  for (const [id, t] of Object.entries(b.off ?? {})) {
+    if ((a.off?.[id] ?? 0) >= t) continue
+    off ??= { ...a.off }
+    off[id] = t
+    if (a.watched[id] && a.watched[id].at <= t) {
+      watched ??= { ...a.watched }
+      delete watched[id]
+    }
+  }
   for (const [id, m] of Object.entries(b.watched)) {
-    if ((a.off?.[id] ?? 0) >= m.at) continue
-    const had = a.watched[id]
+    if (((off ?? a.off)?.[id] ?? 0) >= m.at) continue
+    const had = (watched ?? a.watched)[id]
     if (had && (had.at < m.at || (had.at === m.at && had.upTo >= m.upTo && (had.from !== null || m.from === null)))) continue
     watched ??= { ...a.watched }
     watched[id] = m
   }
-  if (!seen && !watched && old === a.old) return a
-  return { ...a, watched: watched ?? a.watched, seen: seen ?? a.seen, ...(old !== undefined ? { old } : {}) }
+  if (!seen && !watched && !off && old === a.old) return a
+  return { ...a, watched: watched ?? a.watched, seen: seen ?? a.seen, ...(off ? { off } : {}), ...(old !== undefined ? { old } : {}) }
 }
 
 // ---- the path ----------------------------------------------------------------------------

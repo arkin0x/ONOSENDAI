@@ -120,6 +120,15 @@ describe('the record', () => {
     expect(readSprites(writeSprites(off))).toEqual(off)
     expect(mergeRecords(off, withWatch(NO_SPRITES, A, mark)).watched[A]).toBeUndefined()
     expect(mergeRecords(off, withWatch(NO_SPRITES, A, { ...mark, at: T0 + 1 })).watched[A]).toBeDefined()
+    // The same whichever copy comes first: taken off in the other one, it goes here too.
+    const there = mergeRecords(withWatch(NO_SPRITES, A, mark), off)
+    expect(there.watched[A]).toBeUndefined()
+    expect(there.off).toEqual(off.off)
+    expect(mergeRecords(there, off)).toBe(there)
+    // Watched again with the clock set back meanwhile: a new watch all the same.
+    const again = withWatch(off, A, { ...mark, at: T0 - 60_000 })
+    expect(mergeRecords(off, again).watched[A]).toEqual(again.watched[A])
+    expect(mergeRecords(again, off).watched[A]).toEqual(again.watched[A])
   })
 
   it('those that are gone are kept whatever the limits, and count toward neither (DECK-0011 §4.3)', () => {

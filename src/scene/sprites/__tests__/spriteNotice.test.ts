@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { Matrix4, PerspectiveCamera } from 'three'
-import { CHECK_S, NOTICE_S, SpriteNotice, type NoticeFrame } from '../spriteNotice'
+import { ASKS_MOST, CHECK_S, NOTICE_S, SpriteNotice, type NoticeFrame } from '../spriteNotice'
 import { GLOW_LIGHT, KIND_GLOW, KIND_LIGHT } from '../spriteLights'
 
 const cam = new PerspectiveCamera(60, 390 / 844, 0.1, 5000)
@@ -88,5 +88,45 @@ describe('what is seen', () => {
     let told = 0
     for (let t = 0; t < 30; t += CHECK_S) told += n.step(t, f, all, clear).length
     expect(told).toBe(1)
+  })
+})
+
+describe('how much is asked, a look', () => {
+  /** `n` sprites side by side, each with `each` lights. */
+  const crowd = (n: number, each: number): NoticeFrame => frame(Array.from({ length: n * each }, (_, k) => ({ id: `s${Math.floor(k / each)}`, at: [(k / (n * each) - 0.5) * 12, k % each, -30] as [number, number, number] })))
+  /** The most asked in one look over `s` seconds, and who was seen. */
+  const run = (f: NoticeFrame, s: number, hidden: (id: number, light: number) => boolean, each: number): { most: number; seen: Set<string> } => {
+    const notice = new SpriteNotice()
+    const told = new Set<string>()
+    const lights = f.count
+    let most = 0
+    for (let t = 0; t <= s; t += CHECK_S) {
+      let asks = 0
+      for (const id of notice.step(t, f, (id) => !told.has(id), (x) => {
+        asks++
+        const k = Math.round((x / 12 + 0.5) * lights)
+        return hidden(Math.floor(k / each), k % each)
+      })) told.add(id)
+      most = Math.max(most, asks)
+    }
+    return { most, seen: told }
+  }
+
+  it('is eight lights at most, however many sprites are on the screen, and all of them are seen in turn', () => {
+    const r = run(crowd(40, 4), 8, () => false, 4)
+    expect(r.most).toBeLessThanOrEqual(ASKS_MOST)
+    expect(ASKS_MOST).toBe(8)
+    expect(r.seen.size).toBe(40)
+  })
+
+  it('sprites that stay hidden never keep the others from their turn', () => {
+    const r = run(crowd(40, 4), 12, (i) => i % 2 === 0, 4)
+    expect(r.most).toBeLessThanOrEqual(ASKS_MOST)
+    expect(r.seen.size).toBe(20)
+    expect([...r.seen].every((id) => Number(id.slice(1)) % 2 === 1)).toBe(true)
+  })
+
+  it('one light clear of four is found, whichever it is and however many sprites there are', () => {
+    for (const n of [1, 2, 3, 4, 5, 8, 12]) for (let clearOne = 0; clearOne < 4; clearOne++) expect(run(crowd(n, 4), 20, (_i, l) => l !== clearOne, 4).seen.size, `${n} sprites, light ${clearOne}`).toBe(n)
   })
 })

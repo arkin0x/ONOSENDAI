@@ -21,21 +21,25 @@ const ray = new Ray()
 const eye = new Vector3()
 const toClip = new Matrix4()
 
-/** Whether the page has anything over the scene at (u, v) of its canvas. */
-function covered(canvas: HTMLCanvasElement, u: number, v: number): boolean {
+/** Whether the page has anything over the scene at (u, v) of its canvas, which is at `r` on the page. */
+function covered(r: DOMRect, u: number, v: number): boolean {
   if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return false
-  const r = canvas.getBoundingClientRect()
   return !isSceneTarget(document.elementFromPoint(r.left + u * r.width, r.top + v * r.height))
 }
 
-/** The frame at `t` seconds has written `n` lights into `out`: now and then, whose they are is told. */
+/**
+ * The frame at `t` seconds has written `n` lights into `out`: now and then, whose they are is told. In the frame only
+ * its numbers are gone through. What hides them is asked in a task of its own after it, when the page has been laid
+ * out: asking the page what is at a point in the middle of a frame would lay it out there and then. And there the
+ * finds are told, so that nothing is saved in a frame either (store/spriteWatch.ts gathers them for idle time).
+ */
 export function noteDrawn(notice: SpriteNotice, t: number, n: number, field: SpriteField, out: FieldOut, mesh: Object3D, axes: ViewAxes, view: View): void {
   if (n === 0 || !notice.due(t)) return
   const { camera } = view
   camera.getWorldPosition(eye)
   toClip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
   const fog = view.scene.fog as Fog | null
-  const seen = notice.step(t, {
+  const any = notice.look(t, {
     count: n, head: out.head, tail: out.tail, look: out.look, seed: out.seed,
     idOf: (k) => field.spriteOf(k)?.id ?? null,
     matrix: mesh.matrixWorld.elements,
@@ -44,8 +48,14 @@ export function noteDrawn(notice: SpriteNotice, t: number, n: number, field: Spr
     pxPerUnit: view.size.height * 0.5 * camera.projectionMatrix.elements[5],
     fogNear: fog ? fog.near : 1e9,
     fogFar: fog ? fog.far : 2e9,
-  }, unseenSprite, (x, y, z, u, v) => {
-    if (covered(view.gl.domElement, u, v)) return true
+  }, unseenSprite)
+  if (any) setTimeout(() => judge(notice, axes, view.gl.domElement), 0)
+}
+
+function judge(notice: SpriteNotice, axes: ViewAxes, canvas: HTMLCanvasElement): void {
+  const rect = canvas.getBoundingClientRect()
+  const seen = notice.judge((x, y, z, u, v) => {
+    if (covered(rect, u, v)) return true
     ray.origin.copy(eye)
     ray.direction.set(x, y, z).sub(eye)
     const distance = ray.direction.length()

@@ -26,11 +26,13 @@ const local = vi.hoisted(() => {
 
 vi.mock('../../lib/relay', async (orig) => ({ ...(await orig() as object), publishMany: vi.fn(async () => ({ ok: true })), publish: vi.fn(async () => ({ ok: true })), query: vi.fn(async () => []) }))
 
-import { hydrateKv, kvFlush, kvGet, kvSet, resetKvForTests } from '../../lib/kvStore'
-import { newMark, readSprites, writeSprites } from '../../lib/sprites/watch'
-import { spriteVectors as V, MOVERS } from '../../lib/sprites/__tests__/spritesFixture'
+import { hydrateKv, KV_DB, kvFlush, kvGet, kvMode, kvSet, MOVED_MARK, resetKvForTests } from '../../lib/kvStore'
+import { spriteOfId } from '../../lib/sprites/id'
+import { MtpBook } from '../../lib/sprites/motion'
+import { newMark, pathNow, readSprites, writeSprites, type PathNow, type SpriteRecord } from '../../lib/sprites/watch'
+import { fixtureBlocks, hash, spriteVectors as V, MOVERS, time } from '../../lib/sprites/__tests__/spritesFixture'
 import { useCyberspace } from '../useCyberspace'
-import { ASIDE_PREFIX, OLD_SPRITES_PREFIX, SPRITES_PREFIX, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, unwatchSprite, useSpriteWatch, watchSprite } from '../spriteWatch'
+import { ASIDE_PREFIX, OLD_SPRITES_PREFIX, SPRITES_PREFIX, loadSprites, noteSpritesSeen, resetSpriteWatchForTest, saveSprites, setSpriteWatchBlocks, showSpriteTravel, startSpriteWatch, stepSpriteTravel, unwatchSprite, useSpriteWatch, watchSprite } from '../spriteWatch'
 
 const ME = useCyberspace.getInitialState().identity.pubkey
 const NEW = SPRITES_PREFIX + ME, OLD = OLD_SPRITES_PREFIX + ME
@@ -44,6 +46,7 @@ const watched = (): string[] => Object.keys(useSpriteWatch.getState().record.wat
 
 /** The page closes: what it had written lands, and nothing in memory is left. */
 async function close(): Promise<void> {
+  await saveSprites()
   await kvFlush()
   resetSpriteWatchForTest()
   resetKvForTests()
@@ -53,7 +56,7 @@ async function open(): Promise<void> {
   loadSprites()
 }
 /** A load on which the database never opens, or refuses to. */
-async function openWithout(how: 'slow' | 'failed'): Promise<void> {
+async function openWithout(how: 'slow' | 'failed', mode: 'blind' | 'local' = 'blind'): Promise<void> {
   const real = indexedDB.open
   const spy = vi.spyOn(indexedDB, 'open').mockImplementation(function (this: IDBFactory, ...a: Parameters<IDBFactory['open']>) {
     if (how === 'failed') throw new Error('no database')
@@ -61,9 +64,23 @@ async function openWithout(how: 'slow' | 'failed'): Promise<void> {
     void a
     return {} as IDBOpenDBRequest
   })
-  expect(await hydrateKv(20)).toBe('blind')
+  expect(await hydrateKv(20)).toBe(mode)
   spy.mockRestore()
   loadSprites()
+}
+
+/** The record as the database has it now, whatever this page thinks. */
+async function row<T>(how: 'readonly' | 'readwrite', body: (entries: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const d = await new Promise<IDBDatabase>((resolve, reject) => { const r = indexedDB.open(KV_DB); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error) })
+  const out = await new Promise<T>((resolve, reject) => { const tx = d.transaction(['entries'], how); const q = body(tx.objectStore('entries')); tx.oncomplete = () => resolve(q.result); tx.onerror = () => reject(tx.error) })
+  d.close()
+  return out
+}
+const inDatabase = async (): Promise<SpriteRecord> => readSprites((await row('readonly', (e) => e.get(NEW) as IDBRequest<{ value: string } | undefined>))?.value ?? null)
+/** Another tab saves the record, and this one has not heard of it: it is hidden, and reads others' changes when it is shown. */
+async function otherTab(fn: (r: SpriteRecord) => SpriteRecord): Promise<void> {
+  const value = writeSprites(fn(await inDatabase()))
+  await row('readwrite', (e) => e.put({ key: NEW, value, at: Date.now() }))
 }
 
 beforeEach(async () => {
@@ -134,5 +151,140 @@ describe('a tab of the old build left open', () => {
     await open()
     expect(seen()).toEqual([gone, id(0), id(1), id(2)].sort())
     expect(readSprites(kvGet(NEW)).seen[id(2)]).toBe(950)
+  })
+})
+
+describe('a hidden tab that has not read what another tab saved', () => {
+  const HOUR = 3_600_000
+  const START = V.sprites[0].positions[0].t_ms as number
+  const mover = id(3)
+  const placed = (): { block: number; units: PathNow['P'] } => { const n = pathNow(spriteOfId(mover)!, START, { clock: 970600, time, hash, mtp: new MtpBook(time) }) as PathNow; return { block: n.k, units: n.P } }
+
+  it('keeps the other tab\'s finds when it saves how far a watched sprite has gone', async () => {
+    await open()
+    setSpriteWatchBlocks(fixtureBlocks(970600))
+    watchSprite(mover, placed(), START)
+    watchSprite(id(1), null, START)
+    await saveSprites()
+    await kvFlush()
+    await otherTab((r) => {
+      const { [id(1)]: off, ...left } = r.watched
+      return { ...r, watched: { ...left, [id(5)]: newMark(START + 5, null) }, seen: { ...r.seen, [id(4)]: 900, [id(5)]: 901 }, off: { ...r.off, [id(1)]: off.at } }
+    })
+    const hide = showSpriteTravel()
+    stepSpriteTravel(START + 4 * HOUR, { ms: Infinity, turns: Infinity })
+    hide()
+    expect(useSpriteWatch.getState().record.watched[mover].upTo).toBeGreaterThan(0)
+    await saveSprites()
+    await kvFlush()
+    const now = await inDatabase()
+    expect(now.watched[mover].upTo).toBeGreaterThan(0)
+    expect(now.seen).toMatchObject({ [id(4)]: 900, [id(5)]: 901 })
+    expect(now.watched[id(5)]).toBeDefined()
+    // What the other tab took off stays off, and this page has all of it now too.
+    expect(now.watched[id(1)]).toBeUndefined()
+    expect(watched()).toEqual([gone, id(0), mover, id(5)].sort())
+    expect(seen()).toContain(id(4))
+  })
+
+  it('and when it saves a find, a watch or a watch taken off', async () => {
+    await open()
+    watchSprite(id(1), null, START)
+    await saveSprites()
+    await kvFlush()
+    let n = 0
+    for (const act of [() => noteSpritesSeen([id(2)], 100), () => watchSprite(id(6), null, START), () => unwatchSprite(id(1))]) {
+      const found = id(7 + n)
+      await otherTab((r) => ({ ...r, seen: { ...r.seen, [found]: 900 + n } }))
+      act()
+      await saveSprites()
+      await kvFlush()
+      expect((await inDatabase()).seen[found]).toBe(900 + n)
+      n++
+    }
+    expect(Object.keys((await inDatabase()).watched).sort()).toEqual([gone, id(0), id(6)].sort())
+  })
+})
+
+describe('a newer player, whose records were never moved out of localStorage', () => {
+  it('what is found in a session without the database is taken back all the same', async () => {
+    // A device that began with the database: nothing was ever moved, so there is no mark of it.
+    ;(globalThis as { indexedDB: IDBFactory }).indexedDB = new IDBFactory()
+    local.clear()
+    await open()
+    noteSpritesSeen([id(1)], 100)
+    await close()
+    expect(local.getItem(MOVED_MARK)).toBeNull()
+    await openWithout('slow', 'local')
+    expect(kvMode()).toBe('local')
+    expect(seen()).toEqual([])
+    noteSpritesSeen([id(4)], 900)
+    watchSprite(id(5), null, T0 + 5)
+    await close()
+    await open()
+    await vi.waitFor(() => expect(seen()).toEqual([id(1), id(4), id(5)].sort()))
+    await vi.waitFor(() => expect(local.getItem(ASIDE_PREFIX + ME)).toBeNull())
+    await close()
+    await open()
+    expect(seen()).toEqual([id(1), id(4), id(5)].sort())
+    expect(watched()).toEqual([id(5)])
+  })
+})
+
+describe('saving', () => {
+  it('a save the database refuses is kept in the page and lands when it is tried again', async () => {
+    await open()
+    await saveSprites()
+    const refuse = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(() => { throw new Error('the connection is closing') })
+    noteSpritesSeen([id(4)], 900)
+    expect(await saveSprites()).toBe(false)
+    refuse.mockRestore()
+    expect(seen()).toContain(id(4))
+    expect((await inDatabase()).seen[id(4)]).toBeUndefined()
+    expect(await saveSprites()).toBe(true)
+    expect((await inDatabase()).seen[id(4)]).toBe(900)
+  })
+
+  it('a find is on screen at once, with the record neither read nor written there and then', async () => {
+    await open()
+    await saveSprites()
+    const parse = vi.spyOn(JSON, 'parse'), write = vi.spyOn(JSON, 'stringify')
+    for (let i = 1; i < 6; i++) noteSpritesSeen([id(i)], 900 + i)
+    const did = [parse.mock.calls.length, write.mock.calls.length]
+    parse.mockRestore()
+    write.mockRestore()
+    expect(did).toEqual([0, 0])
+    expect(seen()).toContain(id(5))
+    // And saved a moment later with nobody asking.
+    await vi.waitFor(async () => expect(Object.keys((await inDatabase()).seen)).toContain(id(5)), 5000)
+  })
+
+  it('what waits for idle time is saved as the page goes', async () => {
+    const on: Record<string, () => void> = {}
+    const listen = vi.spyOn(globalThis as unknown as Window, 'addEventListener').mockImplementation((k: string, f: unknown) => { on[k] = f as () => void })
+    await open()
+    startSpriteWatch()
+    listen.mockRestore()
+    await saveSprites()
+    noteSpritesSeen([id(4)], 900)
+    on.pagehide()
+    await vi.waitFor(async () => expect((await inDatabase()).seen[id(4)]).toBe(900), 200)
+  })
+
+  it('another player on screen before it lands: each find is in the record of who found it', async () => {
+    await open()
+    noteSpritesSeen([id(4)], 900)
+    const { identity } = useCyberspace.getState()
+    useCyberspace.setState({ identity: { ...identity, pubkey: 'b'.repeat(64) } })
+    try {
+      loadSprites()
+      expect(seen()).toEqual([])
+      noteSpritesSeen([id(5)], 901)
+      await saveSprites()
+      expect(Object.keys(readSprites(kvGet(SPRITES_PREFIX + 'b'.repeat(64))).seen)).toEqual([id(5)])
+    } finally { useCyberspace.setState({ identity }) }
+    loadSprites()
+    expect(seen()).toEqual([gone, id(0), id(4)].sort())
+    expect((await inDatabase()).seen[id(5)]).toBeUndefined()
   })
 })

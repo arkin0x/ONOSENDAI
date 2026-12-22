@@ -387,6 +387,7 @@ function keepsPin(row: EventRow, pubkey: string, now: Pick<RetiredRows, 'spawnId
  * may be reclaimed: pinned, a row is never evicted, and a respawn over a chain
  * of 12,000 moves left all of them so for good. One transaction, with every
  * reason to keep a row (keepsPin) looked at in it. Nothing is deleted here.
+ * Anything that ever evicts unpinned rows must first check that the main relay still holds them.
  *
  * A row's pin and its place go together. A long commit taking the old chain
  * back puts its rows at places past the record's length before it switches

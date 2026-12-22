@@ -26,6 +26,8 @@
  * Pure: nothing here reads a store, the DOM or three.
  */
 
+import { isMade } from '../terrain/blocks'
+
 /* ---- The owner's tuning. Each ruling changes one line. ---- */
 /** The spin-up, ms: the hold bar fills over it before the first missile (RULED 12-14). */
 export const LAUNCH_SPINUP_MS = 3000
@@ -69,8 +71,8 @@ export const FLY_ON_CELLS = 16
 /** The rare band, Voidpearl to Genesis shard (DECK-0009 §3.9): never Glowcore (decision 5 B, not C). */
 export const RARE_BAND: ReadonlySet<number> = new Set([193, 194, 195, 43, 196, 192, 197])
 
-/** Whether a block is one decision 5 always loosens. */
-export const alwaysLoose = (id: number): boolean => RARE_ALWAYS_LOOSE && RARE_BAND.has(id)
+/** Whether a block is one decision 5 always loosens. A crafted one is too: a Thruster has a Glowcore in it. */
+export const alwaysLoose = (id: number): boolean => RARE_ALWAYS_LOOSE && (RARE_BAND.has(id) || isMade(id))
 
 /** A small seeded generator (mulberry32): the same seed, the same numbers, so a swarm can be replayed exactly. */
 export function seeded(seed: number): () => number {

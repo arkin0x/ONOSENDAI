@@ -20,10 +20,11 @@
  * |---|---|---|
  * | 1 | GRID SIZE up to 64 units; an older sno-core reads every stored model the same | before #555 |
  * | 2 | GRID SIZE up to 4,096 units (DECK-0003 §1.8); a vertex past 64 units is stored with an explicit `t` | #555 |
+ * | 3 | a chest or door may open to a melody, by a tag a build from before melody locks drops when it signs the chest again, which shuts it for good. Every chest and door wears a `look`, so this same gate stops it (store/useCyberspace.ts carriesShard) | melody locks |
  *
- * A PR that changes how a shard is stored or published, so that a build
- * before it would read the new form wrongly, bumps this by one in the same
- * PR. Nothing else does.
+ * A PR that changes how a shard, or a chest or door, is stored or published,
+ * so that a build before it would read the new form wrongly or write it back
+ * damaged, bumps this by one in the same PR. Nothing else does.
  *
  * What the gate does not reach: tabs of a build from before this gate, which
  * do not read `minWorkshopSchema` at all (every build before this one,
@@ -31,4 +32,4 @@
  *
  * Read by vite.config.ts at build time, so nothing here may touch the browser.
  */
-export const WORKSHOP_SCHEMA = 2
+export const WORKSHOP_SCHEMA = 3

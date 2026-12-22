@@ -12,6 +12,8 @@
  * Pure: no three, no store.
  */
 
+import { materialsOn } from '../materials/released'
+
 /** A rare block's own effect, drawn by scene/flarePlume.ts. */
 export type FlareFx = 'heartbeat' | 'void' | 'auroric' | 'echo' | 'static' | 'singularity' | 'relic' | 'genesis'
 
@@ -30,8 +32,20 @@ export interface FlareLook {
 /** The unknown block's look (lib/terrain/blocks.ts UNKNOWN_KIND's edge). */
 export const UNKNOWN_FLARE: FlareLook = { color: '#9aa3b5', rare: false }
 
+/** The materials' flares, each its picture's own colour: none until they are on (lib/materials/released.ts). */
+const MADE: Readonly<Record<number, FlareLook>> = {
+  64: { color: '#93a1b0', rare: false }, // Hullplate
+  65: { color: '#e4f2ff', rare: false }, // Chromeblade
+  66: { color: '#3560a8', rare: false }, // Darkglass
+  67: { color: '#a9b5c1', rare: false }, // Strut
+  68: { color: '#3f74ff', rare: false }, // Coil
+  69: { color: '#ff6a1f', rare: false }, // Thruster
+  70: { color: '#ffb52e', rare: false }, // Lens
+}
+
 /** Every block's flare, by DECK-0009 block id. */
 export const FLARE_LOOKS: Readonly<Record<number, FlareLook>> = {
+  ...(materialsOn() ? MADE : {}),
   // Ground: strata and skins.
   1: { color: '#b8b4aa', rare: false }, // Gridstone
   2: { color: '#7d9ab3', rare: false }, // Umberslate

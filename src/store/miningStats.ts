@@ -58,8 +58,9 @@ import {
   type Counter, type MiningRecord,
 } from '../lib/miningRecord'
 import type { PublishResult } from '../lib/relay'
-import { rareFirstKey } from '../lib/codex'
+import { madeFirstKey, rareFirstKey } from '../lib/codex'
 import { rareTierOf } from '../lib/sfxFiles'
+import { isMade } from '../lib/terrain/blocks'
 
 /** At most one write in this long, however much changes. */
 export const WRITE_EVERY_MS = 10 * 60_000
@@ -227,6 +228,8 @@ export type MiningEvent =
   | { type: 'smash'; bare: boolean; blocks: number }
   | { type: 'compile' }
   | { type: 'prize' }
+  /** A material's blocks taken from a smash. */
+  | { type: 'craft'; kind: number }
   | { type: 'compiler' }
   | { type: 'blueprint'; what: 'made' | 'placed' | 'found' }
   | { type: 'charge' }
@@ -264,6 +267,8 @@ export function noteMining(ev: MiningEvent, who?: string): void {
     // A develop is its own count (DECK-0009 §3.10a): never a survey, never a chunk surveyed.
     case 'develop': add('develops'); break
     case 'mine':
+      // A material taken down again is not something mined: no ground gave it.
+      if (isMade(ev.kind)) break
       add('mined')
       if (ev.kind > 0 && ev.kind < 256) k[String(ev.kind)] = (k[String(ev.kind)] ?? 0) + 1
       // The CODEX's date for a rare block (lib/codex.ts rareFirstKey): when the first of its kind was mined.
@@ -273,6 +278,7 @@ export function noteMining(ev: MiningEvent, who?: string): void {
     case 'smash': add('smashes'); add(ev.bare ? 'smashBare' : 'smashCompiler'); add('smashed', ev.blocks); break
     case 'compile': add('compiles'); break
     case 'prize': add('prizes'); break
+    case 'craft': { const key = madeFirstKey(ev.kind); first[key] = Math.min(first[key] ?? nowS, nowS); break }
     case 'compiler': first.compiler = Math.min(first.compiler ?? nowS, nowS); break
     case 'blueprint': add(ev.what === 'made' ? 'bpMade' : ev.what === 'placed' ? 'bpPlaced' : 'bpFound'); break
     case 'charge': add('charges'); break

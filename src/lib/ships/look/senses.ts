@@ -17,20 +17,26 @@ export function headingOf(x: number, z: number): number {
 }
 
 /**
- * The way to the nearest marked thing from the nose, degrees, above zero to the right; null with nothing marked. Read
- * from what the scene's projector wrote this frame (lib/targets.ts targetScreens); a record it did not write again since
- * the last look is one whose target is gone.
+ * The way from the nose to what the player chose to be pointed at, degrees, above zero to the right; null with nothing
+ * chosen, and then a ship shows no mark at all. Only what they chose (lib/targets.ts `chosen`): the saved chunk set as
+ * the HUD target first, else the nearest player on their targets list. Never Earth, YOU, a stranger in the sector or a
+ * flare (owner, 2026-12-22: the mark pointed at Earth and nobody could tell what it meant).
+ *
+ * Read from what the scene's projector wrote this frame (lib/targets.ts targetScreens); a record it did not write
+ * again since the last look is one whose target is gone.
  */
 export function nearestTarget(screens: Record<string, TargetScreen>, last: Map<string, TargetScreen>): number | null {
-  let best: TargetScreen | null = null
+  let chunk: TargetScreen | null = null, player: TargetScreen | null = null
   for (const id in screens) {
     const s = screens[id]
     const fresh = last.get(id) !== s
     last.set(id, s)
-    if (!fresh || s.distance <= 1n) continue
+    if (!fresh || !s.chosen || s.distance <= 1n) continue
     if (!Number.isFinite(s.vx) || !Number.isFinite(s.vz) || (s.vx === 0 && s.vz === 0)) continue
-    if (!best || s.distance < best.distance) best = s
+    if (s.chosen === 'chunk') { if (!chunk || s.distance < chunk.distance) chunk = s }
+    else if (!player || s.distance < player.distance) player = s
   }
+  const best = chunk ?? player
   return best ? (Math.atan2(best.vx, -best.vz) * 180) / Math.PI : null
 }
 

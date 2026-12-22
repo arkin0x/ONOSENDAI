@@ -86,6 +86,26 @@ export interface TargetScreen {
    * 2026-10-11). Absent while no avatar is drawn for the target.
    */
   avatar?: LabelAnchor
+  /**
+   * Set only on what the player chose to be pointed at: the saved chunk set as the HUD target, or a player on their
+   * targets list (chosenKind). Earth, YOU, a stranger in the sector and a flare have none. A ship's target mark reads
+   * only these (lib/ships/look/senses.ts).
+   */
+  chosen?: 'chunk' | 'player'
+}
+
+/** The id of the saved chunk set as the HUD target, as a target (hooks/useTargets.ts). */
+export const STARRED_CHUNK_TARGET = 'starred-chunk'
+
+/**
+ * Whether the player chose this target, and as what: the saved chunk they set as the HUD target, or a player on their
+ * targets list (the only targets whose id is a pubkey and that are not a `presence` marker). Everything else the HUD
+ * marks was not chosen: Earth, YOU, someone in the sector, a flare standing for its lighter.
+ */
+export function chosenKind(t: Pick<CyberTarget, 'id' | 'presence'>): 'chunk' | 'player' | undefined {
+  if (t.id === STARRED_CHUNK_TARGET) return 'chunk'
+  if (t.presence) return undefined
+  return /^[0-9a-f]{64}$/.test(t.id) ? 'player' : undefined
 }
 
 /** Written per frame inside the Canvas, read per frame by the HUD. */

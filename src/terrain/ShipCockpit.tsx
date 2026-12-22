@@ -13,13 +13,19 @@ import { shipLook } from '../lib/ships/flight'
 import { SHIP_KINDS } from '../lib/ships/shipDef'
 import '../lib/ships/looks'
 
+/** TERRAIN's controls are gone: every kind's sound lets go, unless somebody is still in a seat (then getting out does it). */
+export function letShipVoicesGo(): void {
+  if (useShip.getState().seated) return
+  for (const k of SHIP_KINDS) { try { shipLook(k.id).sound?.dispose() } catch { /* nothing held */ } }
+}
+
 export function ShipCockpit(): JSX.Element | null {
   const kind = useShip((s) => s.seated)
   // TERRAIN gone with nobody seated: every kind's sound lets go. With somebody still seated the controls have only
   // stepped aside (a drag in VIEW opens the free VIEW and TERRAIN is not active under it, but the pilot is parked in
   // the seat: store/useShip.ts settleSeat), and the voice lives as long as the seat does: it is let go when they get
   // out (exitShip), never here. (Owner's bug, 2026-12-22: this took the voice away and nothing brought it back.)
-  useEffect(() => () => { if (useShip.getState().seated) return; for (const k of SHIP_KINDS) { try { shipLook(k.id).sound?.dispose() } catch { /* nothing held */ } } }, [])
+  useEffect(() => letShipVoicesGo, [])
   if (!kind) return null
   // Its own cockpit is in the scene (scene/ShipCockpitLayer.tsx): nothing over it here.
   if (shipLook(kind.id).cockpit) return null

@@ -120,7 +120,8 @@ describe("a ship's own flavour (owner, 2026-12-22: a unique engine noise for eve
     expect(sail.ac.made.length).toBe(lit)
     sail.v.input(rest)
     expect(sail.ac.made.length).toBeGreaterThan(lit)
-    for (const n of sail.ac.made) n.onended?.()
+    // Only what the burn made: the voice's own nodes run on.
+    for (const n of sail.ac.made.slice(before)) n.onended?.()
     expect(sail.v.nodeCount()).toBe(graph)
     sail.v.stop()
     expect(sail.v.nodeCount()).toBe(0)

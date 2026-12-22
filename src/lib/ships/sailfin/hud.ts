@@ -23,11 +23,27 @@ import {
 import { hudFont, speedText, type HudPanel, type HudValues } from '../skiff/hud'
 import { SOUND } from '../skiff/sound'
 
+/** Which arrangement: 'low' the whole arc under the clear window, over the nose; 'open' the arc parted and swept round the window. */
+export type WakeLayout = 'low' | 'open'
+/** The one shipped. */
+export const WAKE_LAYOUT: WakeLayout = 'low'
+
+/**
+ * The clear window round the flight direction, as a share of the screen's height: nothing of the display is drawn
+ * inside it but the target's kite. 18% of the height on a wide screen, 34% of the width on an upright one.
+ */
+export const clearWindow = (aspect: number): number => (aspect < 1 ? 0.34 * aspect : 0.18)
+
 /** Where the display hangs, for a screen `aspect` wide for one tall (skiff/hud.ts panelBox gives its box on the screen). */
-export function sailfinHudLayout(aspect: number): { wake: HudPanel } {
-  // Upright: under the chips and the map, over the throttle and the buttons; the arc's ends stop short of the lever.
-  if (aspect < 1) return { wake: { x: 0, y: 0.07, h: 0.27, depth: 2.4, ratio: 3.2, turn: 0 } }
-  return { wake: { x: 0, y: -0.14, h: 0.44, depth: 2.4, ratio: 3.2, turn: 0 } }
+export function sailfinHudLayout(aspect: number, layout: WakeLayout = WAKE_LAYOUT): { wake: HudPanel; half: number } {
+  if (layout === 'open') {
+    // A square about the flight point, 1.8 clear windows each way: the arms stand just outside the window.
+    const h = 2 * clearWindow(aspect) * 1.8 * 2
+    return { wake: { x: 0, y: 0, h, depth: 2.4, ratio: 1, turn: 0 }, half: aspect < 1 ? 0.92 : 1.3 }
+  }
+  // Under the window, over the nose. Upright, the arc is short: it stands between the throttle and the buttons.
+  if (aspect < 1) return { wake: { x: 0, y: -0.425, h: 0.29, depth: 2.4, ratio: 2, turn: 0 }, half: 0.2 }
+  return { wake: { x: 0, y: -0.475, h: 0.34, depth: 2.4, ratio: 3.2, turn: 0 }, half: 0.384 }
 }
 
 /** Degrees of heading the arc shows each side of its middle. */
@@ -58,15 +74,96 @@ const keyOf = (v: HudValues): string => `${Math.round(v.heading) % 360}|${speedT
 const VERT = /* glsl */ `uniform mat4 uMove; varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * uMove * vec4(position, 1.0); }`
 const FRAG = /* glsl */ `
 uniform sampler2D face; uniform float uGain; uniform float uRatio; uniform float uHeading; uniform float uShare; uniform float uBurn;
-uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell;
+uniform vec4 uSteps; uniform float uStep; uniform float uTarget; uniform float uShow; uniform float uFuel; uniform float uLow; uniform float uSwell; uniform float uHalf;
 varying vec2 vUv;
 ${SOUND}
-const float RAD = 4.0; const float APEX = 0.2; const float HALF = 0.384; const float PI = 3.14159265;
+const float RAD = 4.0; const float APEX = 0.22; const float PI = 3.14159265;
+#define HALF uHalf
 float lit(vec3 c) { return smoothstep(0.06, 0.3, max(c.r, max(c.g, c.b))); }
 // A line: 1 within w of it, gone a pixel further.
 float ln(float d, float w, float px) { return 1.0 - smoothstep(w, w + px, abs(d)); }
 float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0); return length(pa - ba * h); }
 void main() {
+#ifdef OPEN
+  // The panel: a square about the flight point, the middle at nothing, a half each way.
+  vec2 p = vUv - 0.5;
+  float px = max(fwidth(p.y), 1e-5);
+  float r = length(p);
+  // Round from straight down: nothing at six o'clock, growing either way up the sides.
+  float th = atan(p.x, -p.y), a = abs(th);
+  const float RR = 0.3; const float GAP = 0.36;
+  float tmax = uHalf;
+  vec3 cyan = ${lin(CYAN)}, amber = ${lin(AMBER)}, hot = ${lin(HOT)};
+  vec3 col = vec3(0.0); float shade = 0.0, solid = 0.0;
+  float inArm = smoothstep(GAP - px / RR, GAP, a) * (1.0 - smoothstep(tmax, tmax + px / RR, a));
+
+  // The two arms, faint: the wake parted round the window.
+  float base = ln(r - RR, px * 0.5, px) * inArm;
+  col += cyan * base * 0.5; solid = max(solid, base * 0.5);
+
+  // The compass: ticks inside the arms slide with the heading, a longer amber one each ninety degrees.
+  float per = tmax / 60.0;
+  float deg = uHeading + th / per;
+  float d10 = abs(fract(deg / 10.0 + 0.5) - 0.5) * 10.0 * per * RR;
+  float d90 = abs(fract(deg / 90.0 + 0.5) - 0.5) * 90.0 * per * RR;
+  float under = RR - r;
+  float small = ln(d10, px * 0.5, px) * step(0.0, under) * (1.0 - smoothstep(0.012, 0.012 + px, under)) * inArm;
+  float big = ln(d90, px * 0.6, px) * step(0.0, under) * (1.0 - smoothstep(0.02, 0.02 + px, under)) * inArm;
+  col += cyan * small * 0.5 + amber * big; solid = max(solid, max(small * 0.5, big));
+
+  // The wave: the speed, up both arms from the gap, a notch where each step ends.
+  float waveR = RR + 0.012, run = (tmax - GAP) * 0.86;
+  float reach = GAP + run * uShare;
+  float wave = ln(r - waveR, px * 1.1, px) * smoothstep(GAP - px / RR, GAP, a) * (1.0 - smoothstep(reach, reach + px / RR, a)) * step(0.004, uShare);
+  col += cyan * wave * 1.25; solid = max(solid, wave);
+  shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - waveR))) * inArm * (1.0 - smoothstep(reach, reach + px * 4.0 / RR, a)) * step(0.004, uShare));
+  for (int i = 0; i < 3; i++) {
+    float s = i == 0 ? uSteps.x : (i == 1 ? uSteps.y : uSteps.z);
+    float on = 1.0 - step(0.5, abs(uStep - float(i + 1)));
+    float len = mix(0.016, 0.03, on);
+    float notch = ln((a - GAP - run * s) * RR, px * 0.5, px) * step(waveR, r) * (1.0 - smoothstep(waveR + len, waveR + len + px, r)) * step(0.001, s);
+    col += cyan * notch * mix(0.5, 1.2, on); solid = max(solid, notch * mix(0.5, 1.0, on));
+  }
+
+  // The burn: a second, hotter arc outside the wave.
+  float burnR = RR + 0.03, bEnd = GAP + (tmax - GAP) * uBurn;
+  float fire = ln(r - burnR, px * 0.9, px) * smoothstep(GAP - px / RR, GAP, a) * (1.0 - smoothstep(bEnd, bEnd + px / RR, a)) * step(0.02, uBurn);
+  float flick = ln((a - bEnd) * RR, px * 0.7, px) * step(burnR, r) * (1.0 - smoothstep(burnR + 0.02, burnR + 0.02 + px, r)) * step(0.02, uBurn);
+  col += hot * (fire + flick) * 1.3; solid = max(solid, max(fire, flick));
+
+  // The way to the target: a thin kite on the window's rim, where the target lies as on a clock: ahead at the top,
+  // to the right at three, behind at the bottom. It points outward: turn that way. Dead ahead, it fills.
+  float b = radians(clamp(uTarget, -180.0, 180.0));
+  vec2 kc = vec2(sin(b), cos(b)) * 0.25;
+  vec2 k = p - kc; k = vec2(k.x * cos(b) - k.y * sin(b), k.x * sin(b) + k.y * cos(b));
+  float kd = abs(k.x) / 0.0085 + (k.y > 0.0 ? k.y / 0.02 : -k.y / 0.0085) - 1.0;
+  float kpx = px / 0.0085;
+  float edge = ln(kd, kpx * 0.6, kpx);
+  float full = (1.0 - smoothstep(0.0, kpx, kd)) * (1.0 - smoothstep(2.0, 5.0, abs(uTarget)));
+  float kite = max(edge, full) * uShow;
+  col += amber * kite * 1.2; solid = max(solid, kite);
+  shade = max(shade, (1.0 - smoothstep(0.0, kpx * 5.0, kd)) * uShow);
+
+  // The fuel: a keel under the numbers, lit from the middle out to the fuel's share. Green, easing to red when low.
+  float keelR = 0.475, keelHalf = 0.2;
+  float inKeel = 1.0 - smoothstep(keelHalf, keelHalf + px / keelR, a);
+  float track = ln(r - keelR, px * 0.5, px) * inKeel;
+  float fa = keelHalf * uFuel;
+  float fuel = ln(r - keelR, px * (1.1 + 0.8 * uSwell), px) * (1.0 - smoothstep(fa, fa + px / keelR, a)) * step(0.002, uFuel);
+  float ends = ln((a - keelHalf) * keelR, px * 0.5, px) * (1.0 - smoothstep(0.01, 0.01 + px, abs(r - keelR)));
+  float low = ln((a - keelHalf * 0.2) * keelR, px * 0.5, px) * step(r, keelR) * (1.0 - smoothstep(0.01, 0.01 + px, keelR - r));
+  vec3 fc = mix(${lin(GREEN)}, ${lin(RED)}, uLow);
+  col += fc * (fuel * (1.2 + 0.6 * uSwell) + (track + ends + low) * 0.4); solid = max(solid, max(fuel, (track + ends + low) * 0.45));
+  shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - keelR))) * inKeel);
+
+  // The numbers: the speed in the gap under the window, the heading small beneath it.
+  vec2 sb = (p - vec2(0.0, -0.36)) / vec2(0.115 * ${(NUM_W / (NUM_H - HEAD_H)).toFixed(4)}, 0.115) + 0.5;
+  vec2 hb = (p - vec2(0.0, -0.437)) / vec2(0.045 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.045) + 0.5;
+  vec4 t = vec4(0.0);
+  if (hb.x > 0.0 && hb.x < 1.0 && hb.y > 0.0 && hb.y < 1.0) t = texture2D(face, vec2(hb.x, 1.0 - (1.0 - hb.y) * ${(HEAD_H / NUM_H).toFixed(4)}));
+  if (sb.x > 0.0 && sb.x < 1.0 && sb.y > 0.0 && sb.y < 1.0) t = texture2D(face, vec2(sb.x, sb.y * ${((NUM_H - HEAD_H) / NUM_H).toFixed(4)}));
+  vec3 ink = pow(max(t.rgb, vec3(1e-5)), vec3(2.2)) * t.a;
+#else
   // The panel: x across in heights, y up, the middle at nothing.
   vec2 p = vec2((vUv.x - 0.5) * uRatio, vUv.y - 0.5);
   float px = max(fwidth(p.y), 1e-5);
@@ -93,9 +190,9 @@ void main() {
   col += cyan * small * 0.5 + amber * big; solid = max(solid, max(small * 0.5, big));
   shade = max(shade, big * 0.0);
 
-  // The caret under the heading's number: where the nose points.
-  vec2 top = vec2(0.0, APEX + 0.075);
-  float caret = ln(min(seg(p, top, top + vec2(-0.03, -0.04)), seg(p, top, top + vec2(0.03, -0.04))), px * 0.5, px);
+  // The caret over the heading's number, under the arc's middle: where the nose points.
+  vec2 top = vec2(0.0, APEX - 0.012);
+  float caret = ln(min(seg(p, top, top + vec2(-0.022, -0.03)), seg(p, top, top + vec2(0.022, -0.03))), px * 0.5, px);
   col += amber * caret; solid = max(solid, caret);
 
   // The wave: the speed, out from the middle both ways, a notch where each step ends, the step chosen brighter.
@@ -122,13 +219,13 @@ void main() {
   // than the arc shows, it lies on its side at that end, pointing out. Within a few degrees, it fills.
   float far = smoothstep(${'45.0'}, ${'50.0'}, abs(uTarget));
   float ta = clamp(uTarget * per, -HALF, HALF);
-  float kr = RAD - 0.15;
+  float kr = RAD + 0.19;
   vec2 kc = c + vec2(sin(ta), cos(ta)) * kr;
   float turn = -ta - sign(uTarget) * far * 1.5708;
   vec2 k = p - kc; k = vec2(k.x * cos(turn) - k.y * sin(turn), k.x * sin(turn) + k.y * cos(turn));
   // A kite, long end up: |x| / w + y / h below one, the tail shorter than the point.
-  float kd = abs(k.x) / 0.03 + (k.y > 0.0 ? k.y / 0.075 : -k.y / 0.03) - 1.0;
-  float kpx = px / 0.03;
+  float kd = abs(k.x) / 0.026 + (k.y > 0.0 ? k.y / 0.06 : -k.y / 0.026) - 1.0;
+  float kpx = px / 0.026;
   float edge = ln(kd, kpx * 0.6, kpx);
   float full = (1.0 - smoothstep(0.0, kpx, kd)) * (1.0 - smoothstep(2.0, 5.0, abs(uTarget)));
   float lead = ln(r - kr, px * 0.4, px) * step(min(0.0, ta), a) * step(a, max(0.0, ta)) * (1.0 - step(abs(ta) - 0.045 / RAD, abs(a)));
@@ -138,7 +235,7 @@ void main() {
 
   // The fuel: a keel under the speed. A faint track its whole length with a mark at each end and at the low line; the
   // light on it runs from the middle out to the fuel's share. Green, easing to red when low.
-  float keelR = RAD - 0.6, keelHalf = HALF * 0.5;
+  float keelR = RAD - 0.63, keelHalf = min(HALF * 0.5, 0.11);
   float inKeel = 1.0 - smoothstep(keelHalf, keelHalf + px / keelR, abs(a));
   float track = ln(r - keelR, px * 0.5, px) * inKeel;
   float fa = keelHalf * uFuel;
@@ -150,13 +247,14 @@ void main() {
   shade = max(shade, (1.0 - smoothstep(px, px * 7.0, abs(r - keelR))) * inKeel);
 
   // The numbers, from their canvas: the heading above the caret, with air under it; the speed under the arc.
-  vec2 hb = (p - vec2(0.0, APEX + 0.2)) / vec2(0.17 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.17) + 0.5;
-  vec2 sb = (p - vec2(0.0, APEX - 0.33)) / vec2(0.4 * ${(NUM_W / (NUM_H - HEAD_H)).toFixed(4)}, 0.4) + 0.5;
+  vec2 hb = (p - vec2(0.0, APEX - 0.11)) / vec2(0.12 * ${(NUM_W / HEAD_H).toFixed(4)}, 0.12) + 0.5;
+  vec2 sb = (p - vec2(0.0, APEX - 0.37)) / vec2(0.34 * ${(NUM_W / (NUM_H - HEAD_H)).toFixed(4)}, 0.34) + 0.5;
   vec4 t = vec4(0.0);
   if (hb.x > 0.0 && hb.x < 1.0 && hb.y > 0.0 && hb.y < 1.0) t = texture2D(face, vec2(hb.x, 1.0 - (1.0 - hb.y) * ${(HEAD_H / NUM_H).toFixed(4)}));
   if (sb.x > 0.0 && sb.x < 1.0 && sb.y > 0.0 && sb.y < 1.0) t = texture2D(face, vec2(sb.x, sb.y * ${((NUM_H - HEAD_H) / NUM_H).toFixed(4)}));
   vec3 ink = pow(max(t.rgb, vec3(1e-5)), vec3(2.2)) * t.a;
 
+#endif
   vec3 light = (col * 0.62 + ink * 1.05) * uGain;
   float alpha = clamp(max(max(solid * 0.85, shade * 0.22), t.a * 0.85), 0.0, 1.0) * uGain;
 #ifdef TAG
@@ -179,7 +277,7 @@ export interface SailfinHud {
 }
 
 /** The display, or null where there is no canvas to draw on. */
-export function buildSailfinHud(): SailfinHud | null {
+export function buildSailfinHud(layout: WakeLayout = WAKE_LAYOUT): SailfinHud | null {
   if (typeof document === 'undefined') return null
   let c2: Ctx, face: CanvasTexture
   try {
@@ -194,16 +292,17 @@ export function buildSailfinHud(): SailfinHud | null {
   const blend = { transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, forceSinglePass: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const
   const uniforms: Record<string, IUniform> = {
     uMove: { value: move }, face: { value: face }, uGain: { value: 0 }, uRatio: { value: 3.2 }, uHeading: { value: 0 }, uShare: { value: 0 }, uBurn: { value: 0 },
-    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 },
+    uSteps: { value: new Vector4() }, uStep: { value: 0 }, uTarget: { value: 0 }, uShow: { value: 0 }, uFuel: { value: 1 }, uLow: { value: 0 }, uSwell: { value: 0 }, uHalf: { value: 0.384 },
   }
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(new Float32Array(12), 3))
   geo.setAttribute('uv', new Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2))
   geo.setIndex([0, 1, 2, 0, 2, 3])
   const ext = { derivatives: true } as never
-  const shown = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, ...blend }))
+  const defs: Record<string, number> = layout === 'open' ? { OPEN: 1 } : {}
+  const shown = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, defines: defs, ...blend }))
   // The same again, colour untouched, adding to the bloom's tag where there is light.
-  const tag = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, ...blend, blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { TAG: 1 } }))
+  const tag = new Mesh(geo, new ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, uniforms, extensions: ext, ...blend, blendSrc: ZeroFactor, blendDst: OneFactor, blendSrcAlpha: OneFactor, blendDstAlpha: OneFactor, defines: { ...defs, TAG: 1 } }))
   tag.renderOrder = 1
   const meshes = [shown, tag]
   for (const m of meshes) { m.frustumCulled = false; m.matrixAutoUpdate = false }
@@ -217,7 +316,8 @@ export function buildSailfinHud(): SailfinHud | null {
       const now = `${aspect.toFixed(3)}|${tan.toFixed(4)}`
       if (now === laid) return
       laid = now
-      const p = sailfinHudLayout(aspect).wake
+      const lay = sailfinHudLayout(aspect, layout), p = lay.wake
+      uniforms.uHalf.value = lay.half
       const hh = p.h * p.depth * tan, ww = hh * p.ratio
       place.makeTranslation(p.x * p.depth * tan * aspect, p.y * p.depth * tan, -p.depth).multiply(turn.makeRotationY(p.turn))
       const pos = geo.getAttribute('position')

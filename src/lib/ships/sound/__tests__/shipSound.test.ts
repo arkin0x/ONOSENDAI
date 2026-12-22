@@ -165,6 +165,10 @@ describe("a seated ship always has its voice (owner's bug, 2026-12-22: silent af
     expect(voices(third)).toBe(0)
   })
   it('parked it idles quietly, obeys the sound switch and a hidden tab, and comes back full at the controls', () => {
+    // The tests run without a browser: a page that can be hidden and shown.
+    const page = { visibilityState: 'visible', heard: new Set<() => void>(), addEventListener(_k: string, f: () => void) { this.heard.add(f) }, removeEventListener(_k: string, f: () => void) { this.heard.delete(f) } }
+    vi.stubGlobal('document', page)
+    const show = (v: 'visible' | 'hidden'): void => { page.visibilityState = v; for (const f of [...page.heard]) f() }
     const s = makeShipSound()
     s.enter(flying())
     const parked = (): ReturnType<typeof flying> => { const f = flying(); f.speed = 0; f.speedAsked = 0; f.parked = true; return f }
@@ -178,13 +182,10 @@ describe("a seated ship always has its voice (owner's bug, 2026-12-22: silent af
     setSfxOn(true)
     vi.advanceTimersByTime(250); s.update(parked())
     expect(gateNow().target).toBe(PARKED_LEVEL)
-    const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
-    document.dispatchEvent(new Event('visibilitychange'))
+    show('hidden')
     expect(gateNow().target).toBe(0)
-    hidden.mockReturnValue('visible')
-    document.dispatchEvent(new Event('visibilitychange'))
+    show('visible')
     expect(gateNow().target).toBe(PARKED_LEVEL)
-    hidden.mockRestore()
     for (let round = 0; round < 3; round++) {
       vi.advanceTimersByTime(250); s.update(flying())
       expect(gateNow().target).toBe(1)
@@ -197,5 +198,7 @@ describe("a seated ship always has its voice (owner's bug, 2026-12-22: silent af
     expect(s.nodeCount()).toBe(0)
     expect(voices()).toBe(0)
     expect(ac.listenerCount('statechange')).toBe(0)
+    expect(page.heard.size).toBe(0)
+    vi.unstubAllGlobals()
   })
 })

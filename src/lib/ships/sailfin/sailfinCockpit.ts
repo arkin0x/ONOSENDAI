@@ -11,7 +11,7 @@ import { COCKPIT_ORDER, type Cockpit } from '../look/cockpit'
 import { clampTo, speedShare, type ShipFlightState } from '../look/shipFlightState'
 import { targetScreens, type TargetScreen } from '../../targets'
 import { headingOf, type HudValues } from '../skiff/hud'
-import { buildSailfinHud } from './hud'
+import { buildSailfinHud, type WakeLayout } from './hud'
 import { nearestTarget } from '../skiff/skiffCockpit'
 import { skiffQuality, skiffStruggles, type SkiffQuality } from '../skiff/quality'
 import { noteTrouble, shaderTrouble, skiffCheck, skiffState } from '../skiff/check'
@@ -24,7 +24,7 @@ const DIP = 0.03
 
 const ease = (now: number, to: number, dt: number, rate: number): number => now + (to - now) * (1 - Math.exp(-dt * rate))
 
-export interface SailfinCockpitOptions { quality?: SkiffQuality; /** For pictures of the cockpit alone: no display. */ noHud?: boolean }
+export interface SailfinCockpitOptions { quality?: SkiffQuality; /** For pictures of the cockpit alone: no display. */ noHud?: boolean; /** For pictures of the display's arrangements; the shipped one when left out. */ layout?: WakeLayout }
 
 /** Build the Sailfin's cockpit. */
 export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
@@ -34,7 +34,7 @@ export function buildSailfinCockpit(opts: SailfinCockpitOptions = {}): Cockpit {
   const rig = metal.uniforms.uRig.value as Matrix4, cam = metal.uniforms.uCam.value as Matrix3
   const geometry = parts.solid.geometry()
   const hull = new Mesh(geometry, metal.material)
-  const hud = opts.noHud ? null : buildSailfinHud()
+  const hud = opts.noHud ? null : buildSailfinHud(opts.layout)
   const group = new Group()
   // The lights that answer the flight, drawn straight after the hull in the same space.
   const lights = buildSailfinLights(parts.lights, { rig })

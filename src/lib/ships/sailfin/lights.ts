@@ -44,8 +44,9 @@ uniform vec3 uCoreAt; uniform float uReach;
 #ifdef RIG
 uniform mat4 uRig;
 #endif
-varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar;
+varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar; varying vec3 vN;
 void main() {
+  vN = normal;
   // (A mirrored part's seed is 31 on.)
   vKind = mod(floor(aFx.w + 0.5), 31.0);
   vEmit = aFx.x; vC = aCol;
@@ -62,13 +63,16 @@ void main() {
 const FRAG = /* glsl */ `
 uniform float uThrottle; uniform float uBurn; uniform float uStrafe; uniform float uBrake; uniform float uBeat;
 uniform float uTarget; uniform float uGlint; uniform float uWake; uniform float uFuel;
-varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar;
+varying vec3 vC; varying float vEmit; varying float vKind; varying float vT; varying float vSide; varying float vFar; varying vec3 vN;
 ${SOUND}
 void main() {
   float level = 1.0; vec3 c = vC;
   if (vKind > 6.5) { level = 0.55 + 1.7 * uTarget; }
   else if (vKind > 4.5) { level = 0.06 + 2.2 * uGlint * (0.5 + 0.5 * vT); c = mix(c, vec3(0.8, 1.0, 1.0), uGlint * 0.6); }
-  else if (vKind > 3.5) { level = (0.72 + 0.38 * uBeat + 0.7 * uBurn) * mix(0.12, 1.0, smoothstep(0.0, 0.5, uFuel)); c = mix(c, vec3(0.75, 1.0, 1.0), uBurn * 0.5); }
+  else if (vKind > 3.5) { level = (0.72 + 0.38 * uBeat + 0.7 * uBurn) * mix(0.12, 1.0, smoothstep(0.0, 0.5, uFuel)); c = mix(c, vec3(0.75, 1.0, 1.0), uBurn * 0.5);
+    // A cut stone, not a flat shape: each facet its own depth of light, the ones turned up and forward palest.
+    vec3 n = unit(vN); float up = clamp(dot(n, vec3(0.35, 0.8, -0.48)), -1.0, 1.0);
+    level *= 0.62 + 0.5 * up * up + 0.28 * max(up, 0.0); c = mix(c * vec3(0.55, 0.8, 1.0), mix(c, vec3(0.8, 1.0, 1.0), 0.45), clamp(0.5 + 0.5 * up, 0.0, 1.0)); }
   else if (vKind > 2.5) { level = 0.7 + 1.6 * uBrake; c = mix(c, vec3(1.0, 0.86, 0.62), uBrake * 0.7); }
   else if (vKind > 1.5) { level = 0.3 + 1.9 * clamp(uStrafe * vSide, 0.0, 1.0); }
   else if (vKind > 0.5) {

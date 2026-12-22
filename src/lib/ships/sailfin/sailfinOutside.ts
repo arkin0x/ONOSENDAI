@@ -19,7 +19,7 @@ import { sailfinGlass, sailfinMetal } from './metal'
 import { SAILFIN_EYE, SAILFIN_FIN_ROOT, sailfinParts } from './model'
 
 /** What the ship is doing, as its fire, its blade and its lights read it. `lean`: -1 sliding or turning left, 1 right. */
-export interface SailfinFlight extends FireState, SailfinLightState { lean?: number }
+export type SailfinFlight = FireState & SailfinLightState & { lean?: number }
 
 export interface SailfinOutsideOptions {
   quality?: SkiffQuality
@@ -57,7 +57,7 @@ export function buildSailfinOutside(opts: SailfinOutsideOptions = {}): SailfinOu
 
   let metal = sailfinMetal({ simple, direct: opts.direct, probe: opts.probe })
   const solidGeo = parts.solid.geometry()
-  const solid = new Mesh(solidGeo, metal.material)
+  const solid: Mesh = new Mesh(solidGeo, metal.material)
   solid.renderOrder = 10; ship.add(solid); draws++; triangles += parts.solid.triangles
   undo.push(() => { solidGeo.dispose(); metal.dispose() })
 

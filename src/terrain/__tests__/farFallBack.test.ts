@@ -4,12 +4,17 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FAR_FALL_FLOOR, FAR_REACH_PILOT, FAR_REACH_TOUCH, farFallBack, farFell, farReach, nebulaExtraLevels, onFarReach, setFarReach, startFarTerrain } from '../farTerrain'
 import { DprGovernor, SLOW_WINDOWS, WINDOW_MS } from '../../scene/renderBudget'
 
 const KEY = 'onosendai:far-terrain'
-afterEach(() => { localStorage.clear(); startFarTerrain(false, '') })
+// The tests run without a browser: what the device keeps is a map here.
+beforeEach(() => {
+  const kept = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, String(v)) }, removeItem: (k: string) => { kept.delete(k) }, clear: () => kept.clear() })
+})
+afterEach(() => { localStorage.clear(); startFarTerrain(false, ''); vi.unstubAllGlobals() })
 
 describe('far terrain falls back by itself', () => {
   it("a phone's default steps 8, 4, off, the nebulas' further levels with it, and nothing is kept", () => {

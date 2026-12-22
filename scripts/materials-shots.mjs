@@ -53,6 +53,9 @@ for (const size of SIZES) {
     // The blueprints the ingredients earned together: one notice, and what its OPEN shows.
     console.log(s, 'notice', JSON.stringify(await page.evaluate(() => [...document.querySelectorAll('.bp-unlock__kicker, .bp-unlock__name')].map((e) => e.textContent))))
     await page.locator('.bp-unlock__open').click()
+    // The dev server mounts everything twice (StrictMode), which empties the bag's choice of tab; the live build does not.
+    await page.waitForTimeout(600)
+    await page.evaluate(async () => (await import('/src/terrain/bagOpen.ts')).showTab('blueprints'))
     await page.waitForTimeout(2000)
     await shot('notice-open')
     console.log(s, 'notices left', await page.evaluate(async () => { const n = (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.getState().queue.length; (await import('/src/store/useTerrain.ts')).useTerrain.getState().setSheet(false); return n }))

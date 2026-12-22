@@ -81,13 +81,26 @@ async function boot(disk: Disk, on: boolean) {
   await useBlueprints.getState().load(useCyberspace.getState().identity.pubkey)
   startInventorySync()
   const T = terrain.useTerrain.getState
+  // Blocks go to the relay and come from it (store/terrainShare.ts); no worker and no network here.
+  const share = await import('../terrainShare'), { verifyEvent } = await import('nostr-tools'), { generate } = await import('../../lib/terrain/generate'), { builderKeyValid } = await import('../../lib/terrain/blockLayer'), { spawnTemplate } = await import('../../lib/events')
+  share.sceneDraws(true)
+  share.setShareDeps({
+    live: () => true, publish: async (e) => { h.take(e as never); return { ok: true } }, query: async (f) => h.ask(f as never) as never,
+    keyStatus: async (author, keys) => new Map(keys.map((k) => [k, builderKeyValid(k, h.events.filter((e) => e.pubkey === author && e.kind === 3333) as never) ? 'valid' : 'void'] as const)),
+    ground: async (b, r) => generate(b, null, r).blocks, muted: () => new Set(), follows: async () => [], othersNear: () => false, verify: (e) => verifyEvent(e as never), now: () => Date.now(),
+  })
   await T().enter()
+  // This device's own builder key is named by the next move signed on it.
+  const me = useCyberspace.getState().identity.pubkey
+  h.take(await useCyberspace.getState().signEvent(spawnTemplate(me, Math.floor(Date.now() / 1000))) as never)
+  await share.confirmTags()
   await vi.waitFor(() => expect(terrain.terrainSession?.kept).toBe('ready'), { timeout: 20_000 })
   const key = chunkKey(chunkOf(PLACE.x, PLACE.y, PLACE.z, 0)), s = terrain.terrainSession!
   if (!s.world.slotByKey(key)?.surveyed) await T().survey(key)
   await sync.syncInventory()
   await sync.inventorySettled()
   shut = async () => {
+    await share.flush('test')
     await T().exit()
     await sync.syncInventory().catch(() => {})
     await sync.inventorySettled()
@@ -147,9 +160,9 @@ it.each([['a new player', false], ['one with a full bag', true]])('%s: crafted b
   app = await boot(one, true)
   expect(standing(app)).toEqual(IDS)
   expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 2])
-  await vi.waitFor(() => expect(h.events.some((e) => e.kind === 33339)).toBe(true), { timeout: 40_000 })
 
   app = await boot(two, true)
+  expect(h.events.filter((e) => e.kind === 33339).length).toBeGreaterThan(0)
   await vi.waitFor(() => expect(standing(app)).toEqual(IDS), { timeout: 40_000 })
   expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([44, 2])
   mine(app, CELLS[4])
@@ -166,17 +179,17 @@ it.each([['a new player', false], ['one with a full bag', true]])('%s: crafted b
   mine(app, CELLS[3])
   expect(app.count(HULLPLATE)).toBe(45)
 
-  // Another player on that version takes one: theirs, and still theirs once updated.
+  // Another player on that version sees it standing. Updated, the same device knows it by name.
   app = await boot(other, false)
   await vi.waitFor(() => expect(app.w.blockCs(...CELLS[0])).toBe(HULLPLATE), { timeout: 40_000 })
-  mine(app, CELLS[0])
-  expect(app.count(HULLPLATE)).toBe(1)
-  app = await boot(other, true)
-  expect(app.count(HULLPLATE)).toBe(1)
+  app = await boot(old, true)
   expect((await import('../../lib/terrain/blocks')).blockName(HULLPLATE)).toBe('Hullplate')
+  expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([45, 3])
 
   // The first device again: what the others did, once.
   app = await boot(one, true)
   await vi.waitFor(() => expect([app.count(HULLPLATE), app.count(DARKGLASS)]).toEqual([45, 3]), { timeout: 40_000 })
+  // What was mined on the others is gone here too, so nothing can be mined twice.
+  await vi.waitFor(() => expect(standing(app)).toEqual([HULLPLATE, HULLPLATE, HULLPLATE, 0, 0]), { timeout: 40_000 })
   if (full) expect(app.count(193)).toBe(500)
 }, 240_000)

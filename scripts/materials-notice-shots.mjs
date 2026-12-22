@@ -38,8 +38,16 @@ for (const size of [{ w: 390, h: 844, touch: true }, { w: 1440, h: 900, touch: f
     await page.evaluate(async () => { const tu = (await import('/src/store/useTutorial.ts')).useTutorial; if (tu.getState().active) tu.getState().end('skipped') })
     await page.evaluate(async () => (await import('/src/store/padMode.ts')).enterTerrainMode())
     await page.waitForTimeout(6000)
-    // What the game gave before any of this (the Compiler's own) is put away first.
-    await page.evaluate(async () => (await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] }))
+    // Somebody who plays already: every blueprint from before the materials is held and looked at.
+    await page.evaluate(async () => {
+      const g = await import('/src/lib/blueprint/gameBlueprint.ts'), { useCyberspace } = await import('/src/store/useCyberspace.ts'), { useItemsSeen } = await import('/src/store/useItemsSeen.ts'), { useBlueprints } = await import('/src/store/useBlueprints.ts')
+      const all = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [i, 9]))
+      for (const gift of g.GAME_GIFTS) await g.grantGiftIfDue(gift, useCyberspace.getState().identity.pubkey, all)
+      const cards = useBlueprints.getState().cards
+      useItemsSeen.getState().markKind('blueprints', cards.map((c) => ({ id: c.record.id, at: c.at })))
+      ;(await import('/src/store/blueprintUnlock.ts')).useBlueprintUnlock.setState({ queue: [] })
+    })
+    await page.waitForTimeout(2500)
     await page.evaluate(async (blocks) => { const t = (await import('/src/store/useTerrain.ts')).useTerrain; for (const id of blocks) t.getState().carry(id, 1) }, blocks)
     await page.locator('.bp-unlock').waitFor()
     await page.waitForTimeout(900)
@@ -67,8 +75,9 @@ for (const size of [{ w: 390, h: 844, touch: true }, { w: 1440, h: 900, touch: f
     await shot('list')
     const rows = await page.evaluate(() => [...document.querySelectorAll('[data-blueprint]')].map((r) => ({ at: r.getAttribute('data-blueprint').split('/').pop(), text: r.textContent.slice(0, 60), isNew: /\bNEW\b/.test(r.textContent) || !!r.querySelector('[class*="new"]') })))
     console.log(s, JSON.stringify(held), JSON.stringify(rows))
-    const mine = rows.filter((r) => /game:(hullplate|hullplate-bulk|chromeblade|darkglass|strut|coil|thruster|lens)$/.test(r.at))
-    if (mine.length !== want || mine.some((r) => !r.isNew)) { wrong++; console.log(s, `WRONG: ${mine.length} of ${want} listed, ${mine.filter((r) => r.isNew).length} NEW`) }
+    const first = rows.slice(0, want)
+    const mine = first.filter((r) => /game:(hullplate|hullplate-bulk|chromeblade|darkglass|strut|coil|thruster|lens)$/.test(r.at))
+    if (mine.length !== want || mine.some((r) => !r.isNew)) { wrong++; console.log(s, `WRONG: ${mine.length} of ${want} listed first, ${mine.filter((r) => r.isNew).length} NEW`) }
     await page.evaluate(() => { const r = [...document.querySelectorAll('[data-blueprint]')]; r[r.length - 1]?.scrollIntoView({ block: 'end' }) })
     await page.waitForTimeout(500)
     await shot('list-end')

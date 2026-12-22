@@ -142,7 +142,6 @@ describe('FEATS hears TERRAIN', () => {
     const key = await openSurveyed()
     const slot = terrainSession!.world.slotByKey(key)!
     const keep = aGroundBlock(key)
-    const ground = slot.generated![keep.cell]
     for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
     // A pillar to stand on, of a kind the ground did not put there, in another cell.
     const pillar = keep.cell === 0 ? 1 : 0

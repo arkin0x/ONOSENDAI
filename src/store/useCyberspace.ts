@@ -105,7 +105,7 @@ import {
 import { confirmChainEvents } from '../lib/chains'
 import { chainDbAvailable, chainWritePause, readStoredChain, setAsideChains, setAsideStoredChain, writeStoredChain, type StoredChain } from '../lib/chainDb'
 import { CHAIN_RULES_EPOCH } from '../lib/chainRulesEpoch'
-import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
+import { chainHeld, chainLost, checkRowsInTime, clearMarker, clearTail, committedHead, anyUnvouched, chainStuck, deployAllowsMove, holdChain, holdUntilVouched, inRows, markVerdicts, markerValue, migrateToRows, noteCommitted, onChainLost, onChainRefused, onChainResave, onChainStuck, wentOut, probePassedBefore, readRows, readTail, rowsHead, rowsLength, rowsMarked, rowsWanted, saveRows, setAsideRows, slimRows, compactionAllowed, compactionKnownAllowed, rehydrate, takeNeedsWhole, setMarker, storeTrial, storeWorksHere, tailOnSave, takingBack, tookBack, tookTail, turnRowsOff, vouch, writeTail } from '../lib/chainStore'
 import { eventDbAvailable } from '../lib/eventDb/client'
 import type { ChainRead, ChainSource } from '../lib/eventDb/chainRows'
 import { checkSignatures } from '../lib/sigCheck'
@@ -121,6 +121,7 @@ import {
   type HeldConflict,
   type SelfCheck,
 } from '../lib/chainHold'
+import { lineFrom } from '../lib/spareKey'
 import { findDivergence, foldBranchConflict, relayVersion, type BranchConflict } from '../lib/branchConflict'
 import { idsOf, sortIncoming, withoutLosingSpawns } from '../lib/chainOrphans'
 import {
@@ -142,6 +143,7 @@ import {
   type NostrEvent,
   enterHyperspaceTemplate,
   hyperjumpTemplate,
+  newestSpawn,
 } from '../lib/events'
 import { lookBeforeMove, lookBeforeSave, movementBlocked, useVersionGate, SAVE_BLOCKED_MESSAGE, VERSION_BLOCKED_MESSAGE } from '../lib/versionGate'
 import { enterVirtualTemplate, exitVirtualTemplate, type Links } from '../lib/games/bracket'
@@ -2110,9 +2112,7 @@ function saveChain(events: NostrEvent[], published: Record<string, PublishStatus
   // Read without the shared map's trap on each id (lib/publishMap.ts): this may pass over the whole chain.
   const status = statusReader(published)
   if (rowsDown.has(pubkey)) {
-    const unsent = events.filter((e) => status(e.id) !== 'ok')
-    const inHand = new Set(unsent.map((e) => e.id))
-    writeTail(pubkey, readTail(pubkey).filter((e) => !inHand.has(e?.id)).concat(unsent))
+    writeTail(pubkey, events.filter((e) => status(e.id) !== 'ok'), events)
     return
   }
   // One row per new action, off the main thread, and no copy of the chain
@@ -3989,15 +3989,30 @@ function oneLine(pubkey: string, events: NostrEvent[]): boolean {
   return order.length === events.length && order[0]?.fork === undefined
 }
 
+/**
+ * What of the spare key goes on from `chain`: all of it when it reads as one line with it. When it does not, two tabs
+ * may have had a move refused each, signed from one head: the longest line that goes on (lib/spareKey.ts lineFrom),
+ * and the rest apart, rather than none.
+ */
+function tailFor(pubkey: string, chain: NostrEvent[], tail: NostrEvent[]): { line: NostrEvent[]; rest: NostrEvent[] } {
+  if (oneLine(pubkey, chain.concat(tail))) return { line: tail, rest: [] }
+  const spawn = chain.length === 0 ? newestSpawn(tail, pubkey) : null
+  const head = spawn?.id ?? chain[chain.length - 1]?.id
+  if (!head) return { line: [], rest: tail }
+  const { line, rest } = lineFrom(head, tail)
+  const all = spawn ? [spawn, ...line] : line
+  if (all.length === 0 || !oneLine(pubkey, chain.concat(all))) return { line: [], rest: tail }
+  return { line: all, rest: spawn ? rest.filter((e) => e.id !== spawn.id) : rest }
+}
+
 /** Actions no store has yet, joined to the chain in hand when they carry it on. When they do not, they stay where they are. */
 function tailInHand(pubkey: string): void {
   const s = useCyberspace.getState()
   if (s.identity.pubkey !== pubkey) return
   const have = new Set(s.events.map((e) => e.id))
-  const tail = readTail(pubkey).filter((e) => e?.id && !have.has(e.id))
+  const tail = tailFor(pubkey, s.events, readTail(pubkey).filter((e) => !have.has(e.id))).line
   if (tail.length === 0) return
   const events = s.events.concat(tail)
-  if (!oneLine(pubkey, events)) return
   const merged = chainFrom(pubkey, { events, published: s.events.filter((e) => s.published[e.id] === 'ok').map((e) => e.id), stats: s.chain, held: s.held, savedAt: chainAt.get(pubkey)?.at ?? 0 }, true)
   if (!merged) return
   // Rows that cannot be read: nobody compared these with another tab's commit.
@@ -4182,21 +4197,25 @@ function takeRows(pubkey: string, read: ChainRead, blindSince: number | null): b
   markedHead.set(pubkey, read.headId)
   if (!rowsMarked(pubkey)) setMarker(pubkey, storedMark(pubkey))
   const held = new Set(read.events.map((e) => e.id))
-  const tail = readTail(pubkey).filter((e) => e?.id && !held.has(e.id))
+  const tail = readTail(pubkey).filter((e) => !held.has(e.id))
   if (tail.length === 0) {
     clearTail(pubkey)
     takeStoredChain(pubkey, read, blindSince)
     endTakeBack(pubkey, read)
     return false
   }
-  const merged: ChainRead = { ...read, events: read.events.concat(tail) }
-  if (oneLine(pubkey, merged.events) && chainFrom(pubkey, merged, true)) {
+  const { line, rest } = tailFor(pubkey, read.events, tail)
+  const merged: ChainRead = { ...read, events: read.events.concat(line) }
+  const goesOn = line.length > 0 && chainFrom(pubkey, merged, true) !== null
+  // They leave the spare key as they land there (setAsideRows), not before: a full disk may refuse this too.
+  const aside = goesOn ? rest : tail
+  if (aside.length > 0) void setAsideRows(pubkey, { events: aside, published: [], stats: {}, held: false, savedAt: Date.now() })
+  if (goesOn) {
+    tookTail(pubkey)
     takeStoredChain(pubkey, merged, blindSince)
     endTakeBack(pubkey, read)
     return true
   }
-  void setAsideRows(pubkey, { events: tail, published: [], stats: {}, held: false, savedAt: Date.now() })
-  clearTail(pubkey)
   takeStoredChain(pubkey, read, blindSince)
   endTakeBack(pubkey, read)
   return false

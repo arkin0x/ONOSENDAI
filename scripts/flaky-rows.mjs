@@ -10,7 +10,7 @@ const lane = async () => {
   while (Date.now() - t0 < END && bad.length < 12) await new Promise((done) => {
     const out = `/tmp/p/${n++}.json`
     let text = ''
-    const c = spawn('npx', ['--no-install', 'vitest', 'run', 'src/store/__tests__/chainRowsStore.test.ts', '--maxWorkers=1', '-t', name.replaceAll('_', ' ')], { env: { ...process.env, PROBE_OUT: out }, stdio: ['ignore', 'pipe', 'pipe'] })
+    const c = spawn('npx', ['--no-install', 'vitest', 'run', 'src/store/__tests__/chainRowsStore.test.ts', '--maxWorkers=1', ...(name === 'whole' ? [] : ['-t', name.replaceAll('_', ' ')])], { env: { ...process.env, PROBE_OUT: out }, stdio: ['ignore', 'pipe', 'pipe'] })
     c.stdout.on('data', (d) => { text += d }); c.stderr.on('data', (d) => { text += d })
     c.on('close', (code) => {
       let r = null

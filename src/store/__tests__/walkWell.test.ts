@@ -187,6 +187,7 @@ function walk(gravity = false): void {
 
 import { wellField, wellHold, wellView, wellWalker, resetWellHold } from '../wellHold'
 import { sameRoom } from '../../lib/gravityWell/wellRules'
+import { useWellPull } from '../wellPull'
 import inspector from 'node:inspector'
 
 /** One well of `cores` at `dy` gibsons above the start, in the walker's plane, applied at once. */
@@ -229,6 +230,38 @@ describe('a well takes hold (§8.12.7)', () => {
     const landed = await landAll()
     expect(landed).toBeGreaterThan(0)
     expect(posted.every((p) => [p.to.x - p.from.x, p.to.y - p.from.y, p.to.z - p.from.z].every((d) => d === 0n || d === 1n || d === -1n) || p.mode !== 'sidestep')).toBe(true)
+  })
+})
+
+describe('which wells are pulling you, for the chip (owner, 2026-12-20: "I want a pulsing red warning on the gravity well chip when you are being pulled")', () => {
+  const told = (): string[] => [...useWellPull.getState().wells]
+  it('the wells that pull you, told once as each takes hold, and none out of reach, with gravity off or out of WALK', () => {
+    world(start, [boxes('Floor', 'all', [FLOOR]), [0, -1, 0]])
+    let changes = 0
+    const stop = useWellPull.subscribe(() => { changes++ })
+    walk(true)
+    frames(200)
+    expect(told()).toEqual([])
+    const plane = useCyberspace.getState().plane as 0 | 1
+    // One in reach, one 60 off (a 1-core well reaches 32).
+    wellField.set([
+      { key: 'near', at: { ...start, y: start.y + 14n }, plane, cores: 1, strength: 1 },
+      { key: 'far', at: { ...start, x: start.x + 60n > (start.x | 4095n) ? start.x - 60n : start.x + 60n }, plane, cores: 1, strength: 1 },
+    ], clock, true)
+    frames(1000)
+    expect(wellHold.active).toBe(true)
+    expect(told()).toEqual(['near'])
+    expect(changes).toBe(1)
+    useWalk.getState().setGravity(false)
+    frames(200)
+    expect(told()).toEqual([])
+    useWalk.getState().setGravity(true)
+    frames(200)
+    expect(told()).toEqual(['near'])
+    useWalk.getState().exit()
+    frames(50)
+    expect(told()).toEqual([])
+    stop()
   })
 })
 

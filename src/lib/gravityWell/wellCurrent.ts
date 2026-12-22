@@ -1,0 +1,164 @@
+/**
+ * wellCurrent.ts - the current you feel while a gravity well pulls you (owner, 2026-12-20: "some sort of visual effect to
+ * indicate this - something subtle and something that makes you 'feel' the effect ... maybe a shimmer that goes from
+ * behind me and falls rapidly into the gravity well").
+ *
+ * A few streaks, each let go behind you and carried by the very field that carries you (wellField.ts gravityAt): slow at
+ * first, faster and faster, into the core. With several wells they part and go where each point is pulled.
+ *
+ * | What | How |
+ * |---|---|
+ * | how much of it | with the pull on you as your last step had it (wellField.ts `pulls`), and only while you move: at rest it is gone |
+ * | where a streak begins | up to BACK_MAX gibsons up the current from your eye, CLEAR to WIDE to the side of it, so none crosses the middle of the view near you |
+ * | where it ends | at the core's surface, or after LIFE seconds, faded out |
+ *
+ * Numbers in typed arrays, made once; a frame allocates nothing but when you cross into another gibson.
+ */
+
+import type { Position } from '../space'
+import { vec3, type V3, type WellField } from './wellField'
+
+/** How fast the field speeds a streak up at 1 g, gibsons a second each second: a little under the walker's own fall. */
+export const CURRENT_G = 46
+/** How far behind you a streak begins, gibsons. */
+const BACK_MIN = 1.5
+const BACK_MAX = 7
+/** How far to the side of your eye's line: never nearer than CLEAR. */
+export const CLEAR = 1.6
+const WIDE = 5.5
+/** The longest a streak lives, and how long it takes to come in and go out, seconds. */
+const LIFE = 2.4
+const FADE_IN = 0.35
+const FADE_OUT = 0.5
+/** A streak is as long as it goes in TRAIL seconds, within these, gibsons. */
+const TRAIL = 0.055
+const SHORTEST = 0.12
+const LONGEST = 2.6
+/** Within so many core radii of a core's middle a streak fades out, and is gone at its surface. */
+const CORE_FADE = 2.2
+/** The speed you count as moving at, gibsons a second, and how fast the whole of it comes and goes (a time constant, s). */
+export const MOVING = 0.6
+const EASE_S = 0.35
+/** A pull this strong, in g, shows it whole. */
+const FULL_PULL = 0.7
+/** A jump of the point it is measured from longer than this is not a step: every streak is let go. */
+const TELEPORT = 48
+
+/** Something in 0 to 1. */
+export type Rand = () => number
+
+export class WellCurrent {
+  readonly cap: number
+  /** How strongly it shows now, 0 to 1. */
+  show = 0
+  /** For the draw, `live` of them: each streak's head and tail (gibsons from the middle of `base`) and its strength. */
+  live = 0
+  readonly head: Float32Array
+  readonly tail: Float32Array
+  readonly alpha: Float32Array
+  base: Position | null = null
+  private readonly p: Float64Array
+  private readonly v: Float64Array
+  /** Seconds lived; below 0, not begun: the wait before it does. */
+  private readonly age: Float64Array
+  private readonly q: V3 = vec3()
+  private readonly G: V3 = vec3()
+  private readonly none: V3 = vec3()
+  private readonly rand: Rand
+
+  constructor(cap: number, rand: Rand = Math.random) {
+    this.cap = cap
+    this.rand = rand
+    this.head = new Float32Array(cap * 3)
+    this.tail = new Float32Array(cap * 3)
+    this.alpha = new Float32Array(cap)
+    this.p = new Float64Array(cap * 3)
+    this.v = new Float64Array(cap * 3)
+    this.age = new Float64Array(cap)
+    this.clear()
+  }
+
+  clear(): void {
+    this.show = 0
+    this.live = 0
+    this.rest()
+  }
+
+  /** Every streak let go, each to begin again within one life, so they never come in step. */
+  private rest(): void {
+    for (let i = 0; i < this.cap; i++) this.age[i] = -1e-6 - this.rand() * LIFE
+  }
+
+  /** Measured from the gibson `at` from now on: every streak stays where it is. */
+  rebase(at: Position): void {
+    const b = this.base
+    if (b && b.x === at.x && b.y === at.y && b.z === at.z) return
+    if (b) {
+      const dx = Number(at.x - b.x), dy = Number(at.y - b.y), dz = Number(at.z - b.z)
+      if (Math.abs(dx) > TELEPORT || Math.abs(dy) > TELEPORT || Math.abs(dz) > TELEPORT) this.rest()
+      else for (let i = 0; i < this.cap; i++) { this.p[3 * i] -= dx; this.p[3 * i + 1] -= dy; this.p[3 * i + 2] -= dz }
+    }
+    this.base = at
+  }
+
+  /**
+   * One frame of `dt` seconds. `pull` is how hard the wells pulled you in your last step, in g, and `speed` how fast you
+   * go; `eye` is your eye, `field` measured from `base`. False when there is nothing to draw.
+   */
+  step(field: WellField, plane: number, eye: V3, pull: number, speed: number, dt: number): boolean {
+    const want = pull > 0 && speed > MOVING ? 0.45 + 0.55 * Math.min(1, pull / FULL_PULL) : 0
+    this.show += (want - this.show) * (1 - Math.exp(-dt / EASE_S))
+    this.live = 0
+    if (want === 0 && this.show < 0.01) { if (this.show !== 0) this.clear(); return false }
+    const { p, v, q, G } = this
+    for (let i = 0; i < this.cap; i++) {
+      const j = 3 * i
+      if (this.age[i] < 0) {
+        this.age[i] += dt
+        if (this.age[i] < 0 || want === 0) { if (this.age[i] >= 0) this.age[i] = -1e-6; continue }
+        this.age[i] = 0
+        if (!this.begin(i, field, plane, eye, speed)) { this.age[i] = -0.2; continue }
+      }
+      q[0] = p[j]; q[1] = p[j + 1]; q[2] = p[j + 2]
+      field.gravityAt(q, plane, this.none, G)
+      for (let c = 0; c < 3; c++) { v[j + c] += G[c] * CURRENT_G * dt; p[j + c] += v[j + c] * dt; q[c] = p[j + c] }
+      const age = (this.age[i] += dt)
+      const away = field.coresAway(q, plane)
+      if (age >= LIFE || away <= 1) { this.age[i] = -1e-6 - this.rand() * 0.5; continue }
+      let a = Math.min(1, age / FADE_IN) * Math.min(1, (LIFE - age) / FADE_OUT) * Math.min(1, (away - 1) / (CORE_FADE - 1))
+      a *= this.show
+      const s = Math.sqrt(v[j] * v[j] + v[j + 1] * v[j + 1] + v[j + 2] * v[j + 2])
+      const long = s > 1e-6 ? Math.min(LONGEST, Math.max(SHORTEST, s * TRAIL)) / s : 0
+      const n = this.live++
+      for (let c = 0; c < 3; c++) { this.head[3 * n + c] = p[j + c]; this.tail[3 * n + c] = p[j + c] - v[j + c] * long }
+      this.alpha[n] = a
+    }
+    return this.live > 0
+  }
+
+  /** Streak `i` let go behind you: up the current from your eye, to one side of it, already moving a little faster than you. */
+  private begin(i: number, field: WellField, plane: number, eye: V3, speed: number): boolean {
+    const G = this.G
+    field.gravityAt(eye, plane, this.none, G)
+    const g = Math.sqrt(G[0] * G[0] + G[1] * G[1] + G[2] * G[2])
+    if (g < 1e-4) return false
+    const x = G[0] / g, y = G[1] / g, z = G[2] / g
+    // Two ways square to the current.
+    const flat = Math.abs(y) < 0.9
+    let ax = flat ? -z : 0, ay = flat ? 0 : z, az = flat ? x : -y
+    const l = Math.sqrt(ax * ax + ay * ay + az * az)
+    ax /= l; ay /= l; az /= l
+    const bx = y * az - z * ay, by = z * ax - x * az, bz = x * ay - y * ax
+    const turn = this.rand() * Math.PI * 2
+    const r = CLEAR + (WIDE - CLEAR) * Math.sqrt(this.rand())
+    const c = Math.cos(turn) * r, s = Math.sin(turn) * r
+    const back = BACK_MIN + (BACK_MAX - BACK_MIN) * this.rand()
+    const j = 3 * i
+    this.p[j] = eye[0] - x * back + ax * c + bx * s
+    this.p[j + 1] = eye[1] - y * back + ay * c + by * s
+    this.p[j + 2] = eye[2] - z * back + az * c + bz * s
+    const v0 = 3 + speed * (0.8 + 0.5 * this.rand())
+    this.v[j] = x * v0; this.v[j + 1] = y * v0; this.v[j + 2] = z * v0
+    return true
+  }
+}

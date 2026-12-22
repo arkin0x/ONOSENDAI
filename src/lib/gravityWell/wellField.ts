@@ -84,6 +84,12 @@ export class WellField {
   private readonly from = new Float64Array(FIELD_SLOTS)
   private readonly to = new Float64Array(FIELD_SLOTS)
   private readonly t0 = new Float64Array(FIELD_SLOTS)
+  /**
+   * How hard each slot pulled the walker in the walker's own last step, in g (0: not at all): written by that step's
+   * gravityAt, or by pullsAlone while a core holds it. What says "you are being pulled" is this, never a second reckoning
+   * (store/wellPull.ts, scene/WellCurrent.tsx).
+   */
+  readonly pulls = new Float64Array(FIELD_SLOTS)
   private anchor: Position | null = null
   private ax = 0n
   private ay = 0n
@@ -147,6 +153,7 @@ export class WellField {
       this.from[i] = 0
       this.to[i] = 1
       this.t0[i] = instant || w.instant ? now - RAMP_MS : now
+      this.pulls[i] = 0
     }
     // Every centre again against the anchor held.
     const a = this.anchor
@@ -180,6 +187,7 @@ export class WellField {
     this.gen++
     this.n = 0
     this.anchor = null
+    this.pulls.fill(0)
   }
 
   /** Whether anything is in the field (standing or still ramping out). */
@@ -198,6 +206,7 @@ export class WellField {
     this.plane[to] = this.plane[from]
     this.R[to] = this.R[from]; this.rc[to] = this.rc[from]; this.s[to] = this.s[from]
     this.from[to] = this.from[from]; this.to[to] = this.to[from]; this.t0[to] = this.t0[from]
+    this.pulls[to] = this.pulls[from]
   }
 
   /**
@@ -223,9 +232,10 @@ export class WellField {
   /**
    * The total gravity at the point `p` (gibsons from the middle of the anchor gibson), in `plane`, at io[NOW], in g,
    * written into `out` (§8.12.6): each well's s x f toward its centre, and the world's `down` (a unit vector) faded by
-   * 1 - min(1, sum f). W, the faded share, is left in io[W_OUT]. Nothing allocated.
+   * 1 - min(1, sum f). W, the faded share, is left in io[W_OUT]. `pulls`, when given, gets each slot's own s x f (the
+   * walker's step gives this field's `pulls`). Nothing allocated.
    */
-  gravityAt(p: V3, plane: number, down: V3, out: V3): void {
+  gravityAt(p: V3, plane: number, down: V3, out: V3, pulls: Float64Array | null = null): void {
     let W = 0
     let gx = 0
     let gy = 0
@@ -233,6 +243,7 @@ export class WellField {
     const now = this.io[NOW]
     const px = p[0], py = p[1], pz = p[2]
     for (let i = 0; i < this.n; i++) {
+      if (pulls) pulls[i] = 0
       if (this.near[i] === 0 || this.plane[i] !== plane) continue
       let t = (now - this.t0[i]) / RAMP_MS
       if (t > 1) t = 1
@@ -248,6 +259,7 @@ export class WellField {
       const rc = this.rc[i]
       const f = (d <= rc ? 1 : (R - d) / (R - rc)) * k
       W += f
+      if (pulls) pulls[i] = this.s[i] * f
       if (d > 0) {
         const a = (this.s[i] * f) / d
         gx -= vx * a
@@ -261,6 +273,26 @@ export class WellField {
     out[1] = gy + down[1] * world
     out[2] = gz + down[2] * world
     this.io[W_OUT] = W
+  }
+
+  /** Slot `i` alone pulls the walker, `g` hard: the core it stands on (pullOf). */
+  pullsAlone(i: number, G: V3): void {
+    for (let j = 0; j < this.n; j++) this.pulls[j] = 0
+    this.pulls[i] = Math.sqrt(G[0] * G[0] + G[1] * G[1] + G[2] * G[2])
+  }
+
+  /** How far the point `p` is from the middle of the core it is nearest to for its size, in that core's radii (1: on its surface); Infinity with none in `plane`. */
+  coresAway(p: V3, plane: number): number {
+    let least = Infinity
+    for (let i = 0; i < this.n; i++) {
+      if (this.near[i] === 0 || this.plane[i] !== plane) continue
+      const vx = p[0] - this.cx[i]
+      const vy = p[1] - this.cy[i]
+      const vz = p[2] - this.cz[i]
+      const away = Math.sqrt(vx * vx + vy * vy + vz * vz) / this.rc[i]
+      if (away < least) least = away
+    }
+    return least
   }
 
   /** The slot of the last core holdOutOfCores held the point on (-1: none), for the walker's lock (wellWalk). */

@@ -9,6 +9,7 @@
  * |---|---|
  * | the core | a solid sphere of the core's radius (r_c = cores gibsons) of polished silver, the hyperjump blocks' metal in silver (scene/silverEnv.ts; owner, 2026-12-18: "a silver metallic look, akin to the bitcoin blocks"); the one well that covers the most of the screen also shows a low resolution live reflection of what is in front of it, your avatar included (scene/wellMirror.ts) |
  * | inside the core | the camera inside a core (owner, 2026-12-18: "we need to know if we are inside a gravity well - right now it just disappears"): a dark slow swirl drawn on the core's inside, darkest at the screen's edges and thin at its centre, so you still see yourself; faded in and out over the last few hundredths of the radius either side of the surface. One draw, under the HUD (a page layer over the scene) |
+ * | the current | while a well pulls you and you are moving, a few faint streaks from behind you, faster and faster into it (scene/WellCurrent.tsx) |
  * | the ring | a thin pale ring about it, facing you, faint: light bent round the core. No glow, no pulse, no text |
  *
  * Both come in as the camera comes within about twice the well's radius, fade with the well's own 2 s ramp
@@ -26,8 +27,9 @@ import { useCyberspace } from '../store/useCyberspace'
 import { useTutorial } from '../store/useTutorial'
 import { useGravityWells, wellPlaceChoice } from '../store/useGravityWells'
 import { wellField } from '../store/wellHold'
-import { coreRadiusOf, placementKey, radiusOf, type Well } from '../lib/gravityWell/wellRules'
+import { coreRadiusOf, radiusOf, wellKey, type Well } from '../lib/gravityWell/wellRules'
 import { CRISP_LINE_BLEND } from './shardFaces'
+import { WellCurrent } from './WellCurrent'
 import { drawnAnchor, drawnScale, originMatrix } from './TerrainLayer'
 import { SILVER_FUNCTIONS, silverUniforms } from './silverEnv'
 import { setGoldSkyAxes } from './goldEnv'
@@ -286,7 +288,8 @@ export function GravityWells({ axes }: { axes: ViewAxes }): JSX.Element | null {
   return (
     <>
       {shown.length > 0 && <WellMirror />}
-      {shown.map((w) => <WellLook key={`${placementKey(w)}|${w.strength}`} at={w.at} cores={w.cores} axes={axes} rampKey={`${placementKey(w)}|${w.strength}`} />)}
+      {shown.length > 0 && <WellCurrent axes={axes} />}
+      {shown.map((w) => <WellLook key={wellKey(w)} at={w.at} cores={w.cores} axes={axes} rampKey={wellKey(w)} />)}
       {placing && placing.plane === plane && <WellLook key="ghost" at={placing.at} cores={1} axes={axes} rampKey={null} ghost />}
     </>
   )

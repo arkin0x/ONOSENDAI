@@ -41,10 +41,16 @@ import { setTerrainSession, useTerrain, type TerrainSession } from '../useTerrai
 import { cancelWellPlacing, useGravityWells } from '../useGravityWells'
 import { leaveTerrain, switchMode } from '../padMode'
 import { pressView } from '../viewToggle'
-import { CORE_BLOCK } from '../../lib/gravityWell/wellRules'
+import { CORE_BLOCK, wellKey, type Well } from '../../lib/gravityWell/wellRules'
 import { COMPILER_ID } from '../../lib/terrain/terrainDb'
 import { mount } from '../../test/elementRoot'
 import { WellPlaceCard } from '../../hud/WellPlaceCard'
+import { AuroraChip } from '../../hud/AuroraChip'
+import { setStatusPanel } from '../../hud/statusPanels'
+import { useWellPull } from '../wellPull'
+import { useTutorial } from '../useTutorial'
+import { useProfiles } from '../useProfiles'
+import { useCyberspace } from '../useCyberspace'
 
 const AIM = { at: { x: 1n << 70n, y: 1n << 60n, z: 1n << 72n }, plane: 0 as const }
 const placing = (): unknown => useGravityWells.getState().placing
@@ -196,5 +202,46 @@ describe('the well\'s icon: lucide\'s circle-letter-g (owner, 2026-12-18), the A
     const chip = readFileSync(new URL('../../hud/AuroraChip.tsx', import.meta.url), 'utf8')
     expect(chip).toContain('{active.length > 0 && <span className={`aurora-mark${glowing ? \'\' : \' is-still\'}`}><Sparkles')
     expect(chip).toContain('{wellCount > 0 && <span className={`aurora-mark well-mark${wellsOn > 0 ? \'\' : \' is-still\'}`}><CircleLetterG')
+  })
+})
+
+describe('the red triangle while a well pulls you (owner, 2026-12-20: "I want a pulsing red warning on the gravity well chip when you are being pulled toward a gravity well")', () => {
+  // Yours: another's row has a switch that needs a page (radix), and the mark beside a well is the same one.
+  const me = useCyberspace.getState().identity.pubkey
+  const one = (id: string, cores: number): Well => ({ owner: me, id, at: { ...AIM.at, x: AIM.at.x + BigInt(cores) }, plane: 0, cores, strength: '1', placed: 1, createdAt: 1, out: false })
+  const wells = [one('a', 1), one('b', 2), one('c', 4)]
+  const marks = (m: { all: () => Array<{ type: string; props: Record<string, unknown> }> }, cls: string): number => m.all().filter((h) => h.type === 'svg' && String(h.props.className).includes('pullmark') && String(h.props.className).includes(cls)).length
+  const settle = (): Promise<void> => new Promise((r) => setTimeout(r, 5))
+  // Names and pictures are the profiles' own, and would ask a relay.
+  const ask = useProfiles.getState().request
+  beforeEach(() => { useProfiles.setState({ request: () => {} }); useTutorial.setState({ active: false }); useGravityWells.setState({ owners: [{ owner: me, wells }], off: new Set() }) })
+  afterEach(() => { useProfiles.setState({ request: ask }); setStatusPanel('auroras', false); useGravityWells.setState({ owners: [] }); useWellPull.setState({ wells: new Set() }) })
+
+  it('on the chip while any well pulls you, and gone when none does; the chip says so to a screen reader', async () => {
+    const m = await mount(createElement(AuroraChip))
+    const chip = (): string => String(m.all().find((h) => String(h.props.className).includes('statchip--aurora '))?.props['aria-label'])
+    expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([0, false])
+    useWellPull.setState({ wells: new Set([wellKey(wells[1])]) }); await settle()
+    expect([marks(m, 'statchip__pull'), chip().includes('being pulled')]).toEqual([1, true])
+    useWellPull.setState({ wells: new Set() }); await settle()
+    expect(marks(m, 'statchip__pull')).toBe(0)
+    await m.unmount()
+  })
+
+  it('in the open chip, beside each well that pulls you and no other, in a place every well keeps', async () => {
+    const m = await mount(createElement(AuroraChip))
+    setStatusPanel('auroras', true); await settle()
+    const places = () => m.all().filter((h) => h.props.className === 'welllist__pull')
+    expect(places().map((h) => h.children.length)).toEqual([0, 0, 0])
+    useWellPull.setState({ wells: new Set([wellKey(wells[0]), wellKey(wells[2])]) }); await settle()
+    expect(places().map((h) => h.children.length)).toEqual([1, 0, 1])
+    expect(places().map((h) => h.props['aria-label'])).toEqual(['Pulling you', undefined, 'Pulling you'])
+    await m.unmount()
+  })
+
+  it('takes no room of its own in the chip, and is still under reduced motion', () => {
+    const css = readFileSync(new URL('../../styles.css', import.meta.url), 'utf8')
+    expect(css).toMatch(/\.statchip__pull \{ position: absolute;/)
+    expect(css).toMatch(/prefers-reduced-motion: reduce\) \{ \.pullmark \{ animation: none; \} \}/)
   })
 })

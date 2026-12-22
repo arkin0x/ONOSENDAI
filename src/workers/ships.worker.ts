@@ -3,9 +3,9 @@
  * on a phone they are most of a second, and sitting down stood still for them.
  */
 
-import { doShipJob, type ShipJob } from '../lib/ships/cutJob'
+import { doShipWant, type ShipWant } from '../lib/ships/cutJob'
 
-self.onmessage = (event: MessageEvent<ShipJob>): void => {
-  doShipJob(event.data, (part, transfer) => self.postMessage(part, { transfer }))
-  self.postMessage(null)
+self.onmessage = (event: MessageEvent<ShipWant>): void => {
+  const done = doShipWant(event.data)
+  self.postMessage(done?.part ?? null, { transfer: done?.transfer ?? [] })
 }

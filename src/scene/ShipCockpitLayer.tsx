@@ -11,7 +11,7 @@ import { useShip } from '../store/useShip'
 import { useTerrain } from '../store/useTerrain'
 import { shipLook } from '../lib/ships/flight'
 import { shipByItem } from '../lib/ships/shipDef'
-import { prepareShip, useShipReady } from '../lib/ships/ready'
+import { prepareShip, sitInShip, useShipReady } from '../lib/ships/ready'
 import '../lib/ships/looks'
 import { ShipCockpit } from './ships/ShipCockpit'
 import { useCyberspace } from '../store/useCyberspace'
@@ -28,10 +28,11 @@ export function ShipCockpitLayer(): JSX.Element | null {
   const walking = useCyberspace((s) => s.walking)
   const bar = useTerrain((s) => s.inventory.hotbar.map((i) => shipByItem(i)?.id).filter(Boolean).join())
   const seat = kind?.id ?? null
+  useEffect(() => { sitInShip(seat) }, [seat])
+  useEffect(() => () => sitInShip(null), [])
   useEffect(() => {
-    if (seat) prepareShip(seat)
     if (walking && bar) for (const id of bar.split(',')) prepareShip(id)
-  }, [walking, bar, seat])
+  }, [walking, bar])
   const ready = useShipReady(seat, 'seat')
   if (!kind || !inside || outside || !ready) return null
   // Each kind's own cockpit, display and lights (lib/ships/looks.ts SHIP_PARTS); a kind with none has the plain frame (terrain/ShipCockpit.tsx).

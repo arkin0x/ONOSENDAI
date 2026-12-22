@@ -249,6 +249,19 @@ export class DprGovernor {
     return this.hold
   }
 
+  /**
+   * Nothing left to give: at the lowest ratio, and SLOW_WINDOWS windows in a row were still slow. What else can be
+   * dropped then is not this class's to say (frameDriver.tsx: Far terrain falls back, terrain/farTerrain.ts farFallBack).
+   */
+  get spent(): boolean {
+    return this.dpr <= this.min && this.slowRun >= SLOW_WINDOWS
+  }
+
+  /** Something else was dropped for it: the slow windows are counted afresh, so the next drop waits as long again. */
+  eased(): void {
+    this.slowRun = 0
+  }
+
   /** The view went idle, covered or hidden: the next frame starts a new window. Runs of slow or fast windows are kept. */
   reset(): void {
     this.last = NaN

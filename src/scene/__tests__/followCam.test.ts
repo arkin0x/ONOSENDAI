@@ -224,6 +224,17 @@ describe('the camera behind you', () => {
     expect(r.f.distance).toBeCloseTo(FOLLOW_DISTANCE, 1)
   })
 
+  it.each([0.5, 0.65, 1, 2])('and back out at any zoom, near ones too (%s)', (zoom) => {
+    const r = rig()
+    const ship = { slidesIn: true, body: 2, zoom }
+    for (let i = 0; i < 30; i++) r.step(ship)
+    const was = r.f.distance
+    for (let i = 0; i < 30; i++) r.step({ ...ship, free: () => 0.4 })
+    expect(r.f.applied).toBe(false)
+    for (let i = 0; i < 90; i++) r.step(ship)
+    expect(r.f.distance).toBeCloseTo(was, 1)
+  })
+
   it('RECALL comes back from where the free camera was, not through your eyes; from afar it is there at once', () => {
     const r = rig()
     r.f.recall(new Vector3(10, 4, 0), new Quaternion())

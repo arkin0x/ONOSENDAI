@@ -183,23 +183,8 @@ const vertexShader = /* glsl */ `
   }
 `
 
-/**
- * Fragment shader: a solid disc, colored by K. Stops match TERRAIN_STOPS.
- *
- * The disc is computed from gl_PointCoord rather than sampled from a gradient
- * texture. The texture faded linearly from the centre, so alpha was already
- * half at half the radius and the visible dot measured about 4px inside a 9px
- * sprite. Here the disc is solid to its rim with a fixed ~2px feathered edge,
- * so what you see is the size that was asked for.
- */
-const fragmentShader = /* glsl */ `
-  uniform float uTime;
-
-  varying float vK;
-  varying float vPx;
-  varying float vFade;
-
-  vec3 terrainColor(float k) {
+/** A dot's colour from its K, the stops of TERRAIN_STOPS. Shared with the dots that follow you (FollowDots.tsx). */
+export const TERRAIN_COLOR_GLSL = /* glsl */ `  vec3 terrainColor(float k) {
     vec3 c0  = vec3(0.024, 0.067, 0.110);
     vec3 c4  = vec3(0.043, 0.208, 0.314);
     vec3 c6  = vec3(0.055, 0.373, 0.478);
@@ -217,7 +202,25 @@ const fragmentShader = /* glsl */ `
     if (k < 14.0) return mix(c12, c14, (k - 12.0) / 2.0);
     return mix(c14, c16, (k - 14.0) / 2.0);
   }
+`
 
+/**
+ * Fragment shader: a solid disc, colored by K. Stops match TERRAIN_STOPS.
+ *
+ * The disc is computed from gl_PointCoord rather than sampled from a gradient
+ * texture. The texture faded linearly from the centre, so alpha was already
+ * half at half the radius and the visible dot measured about 4px inside a 9px
+ * sprite. Here the disc is solid to its rim with a fixed ~2px feathered edge,
+ * so what you see is the size that was asked for.
+ */
+const fragmentShader = /* glsl */ `
+  uniform float uTime;
+
+  varying float vK;
+  varying float vPx;
+  varying float vFade;
+
+${TERRAIN_COLOR_GLSL}
   void main() {
     // 0 at the centre, 1 at the sprite's rim.
     float d = length(gl_PointCoord - vec2(0.5)) * 2.0;

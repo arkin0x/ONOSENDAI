@@ -71,6 +71,7 @@ import { Field, Switch } from './ui/Switch'
 import { Explanation } from './Explanation'
 import { WALK_LIMITS_ROW } from './settingsLink'
 import { NewcomerSetting } from './NewcomerSetting'
+import { FarTerrainSetting } from './FarTerrainSetting'
 import { PortraitFovSetting } from './PortraitFovSetting'
 import { CyberspaceLinksSetting } from './CyberspaceLinksSetting'
 import { useNewcomerView } from '../newcomer/useNewcomer'
@@ -533,6 +534,7 @@ export function ViewPanel(): JSX.Element {
                 <Switch id={r.id} checked={r.on} onCheckedChange={r.set} />
               </Field>
             ))}
+            {g.id === 'protocol' && <FarTerrainSetting />}
             {g.id === 'interface' && <PortraitFovSetting />}
             {g.id === 'interface' && <CyberspaceLinksSetting />}
           </div>
@@ -558,6 +560,9 @@ export function ViewPanel(): JSX.Element {
         and up); a move that crosses a higher one costs more work. hX
         boundaries shows walls in first person on the faces of h13 and larger
         boxes near you, in the color of that box and labelled with its height.
+        Far terrain draws blocks a long way off as simplified copies in their
+        own colors, out to the distance you set; 0 turns it off. The blocks
+        themselves are the same at any setting.
         Chunk outlines draws the edges of chunks: the faint boxes around the
         chunks you can reach, the brighter box on the chunk SURVEY would fill,
         the blue outline of each developed plot and the gold outline of each

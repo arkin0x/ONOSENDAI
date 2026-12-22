@@ -35,9 +35,6 @@ import { FLARE_RECIPE, flareRecipeOf } from '../../flare/flareRecipe'
 import { AURORA_RECIPE } from '../../aurora/auroraRecipe'
 import * as keyClient from '../keyClient'
 
-/** The limit of the two tests that run hundreds of searches (four with smashWarningMaterials.test.ts): measured 4.6 s and 5.7 s alone, over the usual 5 s on a busy machine. */
-const SLOW = 15_000
-
 type B = readonly [number, number, number, number]
 type Read = (x: number, y: number, z: number) => number
 
@@ -64,6 +61,13 @@ function world(b: ReadonlyArray<B>, ground: (x: number, y: number, z: number) =>
   return { read: (x, y, z) => m.get(`${x},${y},${z}`) ?? ground(x, y, z), natural: (x, y, z) => !m.has(`${x},${y},${z}`) && ground(x, y, z) !== 0 }
 }
 const floor: Read = (_x, y) => (y < 0 ? GRIDSTONE : 0)
+
+/**
+ * The time limit of the two tests that run hundreds of searches each (one for every block of the biggest builds, in
+ * several worlds). Each search is a few milliseconds, but together they were near the usual 5 s on a busy machine
+ * before the Sailfin had wings (4.6 s and 5.7 s measured), and a little over it since.
+ */
+const LONG = 30_000
 
 const PERMS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] as const
 /** The 48 turns and mirrors of a build, each boxed from its low corner. */
@@ -150,7 +154,7 @@ describe.each(RECIPES)('$name, built wrong, always asks first', ({ name, recipe 
     const p = world([...right, stray])
     for (const b of [...right, stray]) expect(said(p, b).label).toBe('NOT AIR GAPPED')
     expect(said(p, stray).line).toMatch(/Not air gapped: touching another block\.$/)
-  }, SLOW)
+  }, LONG)
 
   it('other builds of its size stay silent: its own blocks shuffled in its own box, random ones, and a plain box', () => {
     const box = recipe.size[0] * recipe.size[1] * recipe.size[2]
@@ -279,7 +283,7 @@ describe('several of one recipe built touching each other', () => {
         }
       }
     }
-  }, SLOW)
+  }, LONG)
 
   it('a recipe of one block alone counts beside a build that has a pattern, once: two of it there are a wall', () => {
     for (const r of RECIPES.filter((q) => plain(q.recipe))) {

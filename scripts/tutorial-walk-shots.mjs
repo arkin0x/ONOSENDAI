@@ -207,7 +207,15 @@ async function walk(name) {
     await want.click()
   }
   /** The chest's window stays up after TAKE ALL, over the tutorial's box: its ✕. */
-  const closeChest = async () => { await sleep(1200); if (await page.locator('.modal--top .modal-close').first().isVisible().catch(() => false)) await tap('.modal--top .modal-close') }
+  /** Close the chest's window: its ✕, or a tap beside it where TAKE ALL left it scrolled down and the ✕ is off the top (a sideways phone). */
+  const closeChest = async () => {
+    await sleep(1200)
+    if (!(await page.locator('.modal--top').first().isVisible().catch(() => false))) return
+    const x = await seen('.modal--top .modal-close')
+    if (x?.clear) await tapAt(x); else await tapAt({ x: 24, y: size.viewport.height / 2 })
+    await sleep(800)
+    check(!(await page.locator('.modal--top').first().isVisible().catch(() => false)), `the chest's window closes (${x?.clear ? 'its X' : 'a tap beside it'})`)
+  }
   const blocks = () => run(page, `const t = (await m('/src/store/useTerrain.ts')).useTerrain.getState().tally; return { mined: t.mined, placed: t.placed }`)
 
   const from = Math.max(0, ORDER.indexOf(process.env.FROM ?? 'welcome'))

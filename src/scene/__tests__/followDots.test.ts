@@ -9,7 +9,7 @@ import type { Plane } from 'cyberspace-core'
 import type { Position, ViewAxes } from '../../lib/space'
 import type { RunSpec } from '../../lib/terrainCache'
 import { RING_RADIUS, RING_SIZE, ringOffset, slotDelay, WAITING } from '../../lib/terrainRing'
-import { axisPlaces, DotFollower, ringGeometry } from '../FollowDots'
+import { axisPlaces, DotFollower, dotMaterial, feedDots, ringGeometry } from '../FollowDots'
 import { DOT_LOOK, DOT_LOOKS, dotLookAsked } from '../dotLooks'
 
 const N = RING_SIZE
@@ -175,6 +175,33 @@ describe('the shader', () => {
     expect(glsl).not.toMatch(/\b(pow|normalize|sqrt|inversesqrt|log|acos|asin)\s*\(/)
     for (const [, by] of glsl.matchAll(/\/\s*([\w.]+\(?)/g)) expect(['16.0', 'max(']).toContain(by)
     expect(glsl).toContain('clamp(colour, 0.0, 64.0)')
+  })
+})
+
+describe('what the shader is fed', () => {
+  // The drawn half of this is scripts/dots-nan-check.mjs: float targets read back, in a browser.
+  it('is a number a float can hold, whatever the clocks say and however far you jump', () => {
+    const u = dotMaterial(DOT_LOOKS.white).uniforms
+    const fed = () => [u.uNow.value, u.uTime.value, u.uAppear.value, ...u.uPhase.value.toArray(), ...u.uCentre.value.toArray()].map(Math.fround)
+    for (const clock of [-5, 0, 1e-9, 1, 1e9, 1e38, 1e300, Infinity, NaN]) for (const jump of [0, 2 ** 83, -(2 ** 85), 1e300, NaN, Infinity]) {
+      const { dots } = rig(() => 8)
+      dots.step(0, 0, 0, HOME, 0, 0, STRAIGHT, 1000)
+      dots.step(jump, 0, 0, HOME, 0, 0, STRAIGHT, 1000)
+      dots.step(jump, 0.5, 0, HOME, 0, 0, STRAIGHT, 1016)
+      feedDots(u, dots, clock * 1000, clock)
+      expect(fed().every(Number.isFinite), `clock ${clock}, jump ${jump}: ${fed()}`).toBe(true)
+      expect(dots.speed.every(Number.isFinite)).toBe(true)
+      expect(dots.drawn.cells!.every(Number.isFinite)).toBe(true)
+    }
+  })
+
+  it('wraps the pulses where both begin again', () => {
+    const u = dotMaterial(DOT_LOOKS.white).uniforms
+    const { dots } = rig()
+    dots.step(0, 0, 0, HOME, 0, 0, STRAIGHT, 1000)
+    feedDots(u, dots, 1000, 1234.5)
+    expect(u.uTime.value).toBeLessThan(13)
+    for (const rate of [2.5, 3]) expect(Math.sin(u.uTime.value * rate)).toBeCloseTo(Math.sin(1234.5 * rate), 6)
   })
 })
 

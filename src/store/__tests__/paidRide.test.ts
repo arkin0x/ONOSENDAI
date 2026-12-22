@@ -72,7 +72,7 @@ import { rideScreenNow } from '../rideScreen'
 import { openFreeView } from '../viewToggle'
 import { currentPadMode, recall } from '../padMode'
 import { addWalkInputCloser } from '../walkInput'
-import { enterShip, setThrottle } from '../useShip'
+import { enterShip, exitShip, pushSide, setThrottle, shipAtRest, shipPageAway } from '../useShip'
 import { useFollowView } from '../followView'
 import { endRide } from '../../hud/rideLine'
 import { SAILFIN } from '../../lib/ships/shipDef'
@@ -137,6 +137,7 @@ beforeAll(() => {
 })
 
 const realSign = S().signEvent
+const me = S().identity
 beforeEach(async () => {
   for (const f of Object.values(api)) if (typeof f === 'function') f.mockReset()
   hosaka.jobs.clear(); hosaka.charged = 0; hosaka.refunded = 0; left = 0
@@ -165,6 +166,8 @@ beforeEach(async () => {
   useWalk.getState().exit()
   useRideRun.setState({ error: null, progress: null, hosaka: false, path: null, boarding: false })
   useCyberspace.setState({
+    // One test signs another identity in.
+    identity: me,
     events: [], transit: null, plan: null, scaleExp: 0, focus: null, spectate: null, exploreIndex: null, chainConflict: null, signEvent: realSign,
     cloudPrefs: { mode: 'auto', autoMaxSats: 0, apiUrl: 'http://fake', profile: 'time' },
     proof: { ...S().proof, status: 'idle', message: null },
@@ -1030,6 +1033,46 @@ describe('a ride from a ship\'s seat', () => {
     })
   }
 
+  it('BOARD while cruising, with a signer that takes its time: you board all the same', async () => {
+    useHyperspace.setState({ destination: 105, tipHeight: 110 })
+    await cruise()
+    useCyberspace.setState({ signEvent: async (t) => { if (kindOf(t as NostrEvent) === 'enter-hyperspace') await quiet(1500); return realSign(t) } })
+    await boardFromAnywhere()
+    expect({ why: useRideRun.getState().error, on: kindOf(head()) }).toEqual({ why: null, on: 'enter-hyperspace' })
+    useCyberspace.setState({ signEvent: realSign })
+    await soon(() => expect(seat()).toBe('out'))
+    expect(S().transit).not.toBeNull()
+  })
+
+  for (const [what, act] of Object.entries({
+    'BOARD again, and the throttle pushed': () => { void boardFromAnywhere(); setThrottle(3) },
+    'got out of': () => exitShip(),
+    'the window out of focus': () => shipPageAway(),
+  })) {
+    it(`BOARD while cruising, and while the ship still slows down: ${what}; you board, once`, async () => {
+      useHyperspace.setState({ destination: 105, tipHeight: 110 })
+      await cruise()
+      const pressed = boardFromAnywhere()
+      await quiet(60)
+      act()
+      await pressed
+      expect(useRideRun.getState()).toMatchObject({ error: null, boarding: false })
+      expect(S().events.filter((e) => kindOf(e) === 'enter-hyperspace').length).toBe(1)
+      expect(S().transit).not.toBeNull()
+      await soon(() => expect(seat()).toBe('out'))
+    })
+  }
+
+  it('the wait for a ship that never comes to rest ends all the same', async () => {
+    await cruise()
+    const from = performance.now()
+    pushSide(1)
+    const hold = setInterval(() => pushSide(1), 5)
+    await shipAtRest(400)
+    clearInterval(hold)
+    expect(performance.now() - from).toBeLessThan(2000)
+  })
+
   it('BOARD the signer declines: still in the seat, at the controls, stopped', async () => {
     useHyperspace.setState({ destination: 105, tipHeight: 110 })
     await cruise()
@@ -1085,6 +1128,57 @@ describe('a ride from a ship\'s seat', () => {
       expect({ charged: hosaka.charged, lost: lost() }).toEqual({ charged: 2, lost: 0 })
     })
   }
+
+  for (const when of ['before anything of the flight is on its way', 'with a step of it at the signer', 'with a step of it still proved'] as const) {
+    it(`RIDE VIA HOSAKA just flying off, the signer slow, ${when}: nothing lands under the ride, and nothing paid is lost`, async () => {
+      await atStop()
+      sit(3)
+      await quiet(300)
+      let asked = 0
+      useCyberspace.setState({ signEvent: async (t) => { asked++; await quiet(1200); return realSign(t) } })
+      const real = worker.answer
+      const held: unknown[] = []
+      if (when === 'with a step of it still proved') worker.answer = (req) => { held.push(req) }
+      if (when !== 'before anything of the flight is on its way') {
+        useWalk.getState().settle()
+        await soon(() => expect(when === 'with a step of it at the signer' ? asked : held.length).toBeGreaterThan(0))
+      }
+      const pressed = viaHosaka(105, 107)
+      await quiet(300)
+      worker.answer = real
+      for (const r of held.splice(0)) real(r)
+      await quiet(2500)
+      expect(lost()).toBe(0)
+      if (hosaka.charged === 1) {
+        // Refused before anything was bought: the reason is said, and the ship stands.
+        expect(useRideRun.getState().error).not.toBeNull()
+        expect(seat()).toBe('step 0')
+      } else {
+        expect({ moves: moves(), kept: kept() }).toEqual({ moves: 0, kept: 1 })
+        finish(job())
+        // Longer than landed() waits: this signer takes over a second.
+        await soon(() => expect(ridden()).toBe(2))
+      }
+      await pressed
+      useCyberspace.setState({ signEvent: realSign })
+      expect({ over: hosaka.charged - ridden(), lost: lost() }).toEqual({ over: 0, lost: 0 })
+    })
+  }
+
+  it('RIDE HERE just flying off: nothing lands while it is proved', async () => {
+    await atStop()
+    sit(3)
+    await quiet(300)
+    const proving = vi.spyOn(ridePool, 'computeRideProof').mockImplementation((_job, _progress, signal) => new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(new Error('aborted'))) }))
+    const at = head().id
+    void startRide()
+    await soon(() => expect(useRideRun.getState().progress).not.toBeNull())
+    await quiet(2500)
+    expect({ head: head().id === at, seat: seat(), why: useRideRun.getState().error }).toEqual({ head: true, seat: 'out', why: null })
+    endRide()
+    proving.mockRestore()
+    await soon(() => expect(rideUnderWay(S())).toBe(false))
+  })
 
   it('RIDE HERE at a station, from a free VIEW: out for the ride, and on in GO after CANCEL', async () => {
     await atStop()

@@ -209,6 +209,25 @@ export function allStop(): void {
   if (s.step !== 0 || s.burn || s.reverse) { useShip.setState({ step: 0, burn: false, reverse: false }); apply() }
 }
 
+/**
+ * The ship you sit in stopped, and standing still: resolves then (at once with none), or after `ms` whatever happens. It
+ * brakes for up to half a second, and what it still flies is a move of yours like any other: what must be signed from
+ * where you stand waits for it. Until then the throttle stays at zero; got out of meanwhile, you slow down on foot first.
+ */
+export function shipAtRest(ms = 5000): Promise<void> {
+  if (!useShip.getState().seated) return Promise.resolve()
+  const till = performance.now() + ms
+  return new Promise((resolve) => {
+    const look = (): void => {
+      allStop()
+      const { anchor, velocity: v } = fluidMotion()
+      if (!anchor || (v.x === 0 && v.y === 0 && v.z === 0) || performance.now() >= till) { resolve(); return }
+      setTimeout(look, 16)
+    }
+    look()
+  })
+}
+
 /** What a ship that met a grid line it cannot cross says (the toast's second line). */
 export const SHIP_LINE_MESSAGE = 'A grid line this device cannot cross. HOP takes you over it.'
 

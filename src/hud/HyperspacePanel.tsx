@@ -55,7 +55,7 @@ import { closeScrubber, exitHyperspaceView, firstUnhashedHeight, getBlockHash, g
 import { Explanation } from './Explanation'
 import { useChainUi } from '../store/useChainUi'
 import { flushWalk } from '../store/useWalk'
-import { allStop } from '../store/useShip'
+import { allStop, shipAtRest } from '../store/useShip'
 import { setRideDestination } from '../store/destination'
 import { useNewcomerView } from '../newcomer/useNewcomer'
 import { say } from '../newcomer/names'
@@ -295,6 +295,8 @@ export async function boardFromAnywhere(): Promise<void> {
   useRideRun.setState({ boarding: true, error: null })
   try {
     // The walk's last anchor lands first, so the boarding is from where you stand (useWalk flushWalk; movement anchoring, 2026-12-18).
+    // A ship comes to a stop before that (useShip shipAtRest), so its last bit of flight counts too.
+    await shipAtRest()
     await flushWalk()
     const refusal = await useCyberspace.getState().boardHyperspace()
     if (refusal) useRideRun.setState({ error: refusal })

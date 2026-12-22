@@ -142,7 +142,6 @@ describe('FEATS hears TERRAIN', () => {
     const key = await openSurveyed()
     const slot = terrainSession!.world.slotByKey(key)!
     const keep = aGroundBlock(key)
-    const ground = slot.generated![keep.cell]
     for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
     // A pillar to stand on, of a kind the ground did not put there, in another cell.
     const pillar = keep.cell === 0 ? 1 : 0
@@ -159,6 +158,23 @@ describe('FEATS hears TERRAIN', () => {
     expect(sweptBy({ ...g, own: [0, 0, 7, 0] }, 1, 3)).toBe(true)
     expect(sweptBy({ ...g, own: [0, 0, 7, 0], revision: 0 }, 1, 3)).toBe(false)
     expect(sweptBy({ ...g, own: [0, 0, 7, 0] }, 2, 7)).toBe(false)
+  })
+
+  it('a missile that takes the last ground block is a sweep; a smash, which mines nothing, is not', async () => {
+    const key = await openSurveyed()
+    const slot = terrainSession!.world.slotByKey(key)!
+    const keep = aGroundBlock(key)
+    const ground = slot.generated![keep.cell]
+    for (let i = 0; i < slot.own!.length; i++) if (i !== keep.cell) { slot.own![i] = EMPTY; slot.blocks![i] = EMPTY }
+    // A smash clears the last block: spent, not mined.
+    expect(T().clear([keep.at])).toBeNull()
+    expect(heard.some((e) => e.type === 'sweep')).toBe(false)
+    expect(featsFor(A).n.sweeps).toBe(0)
+    // The block back where the ground put it, and a missile takes it.
+    slot.blocks![keep.cell] = ground; slot.own![keep.cell] = ground
+    expect(T().strike([{ at: keep.at, loose: true }])).toHaveLength(1)
+    expect(heard.filter((e) => e.type === 'sweep')).toEqual([{ type: 'sweep', chunk: key }])
+    expect(featsFor(A).n.sweeps).toBe(1)
   })
 
   /** A Quarry Charge placed as the game places it, on the ground at (6, y, 6). */

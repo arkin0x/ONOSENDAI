@@ -314,8 +314,9 @@ async function walk(name) {
     })
     await part('place-blocks', async () => {
       await arrive('place-blocks')
-      { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
       for (let i = 0; i < 20 && await step() === 'place-blocks' && !(await tut(page)).done; i++) {
+        // Out of the kind in hand: the card says to pick another, and lights its slot.
+        { const t = await tut(page); if (/Pick a block/.test(t.note ?? '')) { console.log(`${name}: "${t.note}"`); if (finger) await tap(t.glow); else await page.keyboard.press(`Digit${/nth-child\((\d)/.exec(t.glow)[1]}`) } }
         // Two or more away: a block set against the one beside you would stand where you do. Walled in, mine a way out first.
         if (!await faceBlock(h, i % 5, 1.9)) {
           await faceBlock(h); await sleep(900)

@@ -115,6 +115,8 @@ export const GHOST_GIBSONS = 8
 export const GHOST_MS = 45_000
 /** Live has ended when nothing came for this many times the promised gap. */
 export const SILENT_GAPS = 3
+/** Only messages of moments already drawn for this long: the sender's clock was put back, and their path is begun anew. */
+export const STALE_MS = 1_900
 /** How long the last live place is kept for the chain to catch up. */
 export const HOLD_MS = 12_000
 

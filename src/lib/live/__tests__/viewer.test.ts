@@ -387,3 +387,19 @@ describe('the leash', () => {
 
   it('knows the epoch it was told', () => { expect(position(0.5, 0, 0.5)).toEqual(ORIGIN); expect(EPOCH % 1_000).toBe(0) })
 })
+
+describe('a clock that was fast is put right', () => {
+  const cut = 12_000
+  for (const by of [2_000, 5_000, 10_000, 30_000]) for (const rest of [false, true]) it(`${by / 1_000} s, ${rest ? 'as they set off' : 'as they walk'}: they are not left standing for as long as it was fast`, () => {
+    const w = walkThrough([[0.5, 0, 0.5], [900.5, 0, 0.5]], RUN, rest ? cut + 500 : 1_000)
+    const p = play({ ms: 60_000, path: w.at, chain: keeps(w.at, 60_000), fast: { by, at: cut } }), s = since(p, cut)
+    holds(p, { top: RUN, lost: true })
+    let most = 0, from = s[0].ms
+    for (let i = 1; i < s.length; i++) if (near(s[i], s[i - 1]) > 0.02) from = s[i].ms; else most = Math.max(most, s[i].ms - from)
+    expect(most).toBeLessThan(rest ? 3_500 : 2_000)
+    // And then they play evenly: the trip is measured by the new clock.
+    const after = s.filter((x) => x.ms > cut + 8_000)
+    expect(after.every((x) => x.source === 'live' && x.speed > 0.85)).toBe(true)
+    expect(Math.max(...after.map((x) => Math.abs(x.x - w.at(x.ms - DELAY).x)))).toBeLessThan(6)
+  })
+})

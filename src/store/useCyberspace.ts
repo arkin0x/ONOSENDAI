@@ -2389,6 +2389,11 @@ export function loadLive(pubkey: string, legacy = false): boolean {
   } catch { return true }
 }
 
+/** Whether `pubkey` is LOCAL by the choice saved on this device, whichever window it was made in. */
+export function savedLocal(pubkey: string): boolean {
+  try { return localStorage.getItem(`${LIVE_KEY}:${pubkey}`) === '0' } catch { return false }
+}
+
 function saveLive(pubkey: string, live: boolean): void {
   // The device-wide record too, which an older build in another tab reads.
   try { localStorage.setItem(`${LIVE_KEY}:${pubkey}`, live ? '1' : '0'); localStorage.setItem(LIVE_KEY, live ? '1' : '0') } catch { /* private mode */ }
@@ -10306,4 +10311,13 @@ export function alignedOrigin(position: Position, scaleExp: number): Position {
     y: alignTo(position.y, scaleExp),
     z: alignTo(position.z, scaleExp),
   }
+}
+
+// LOCAL chosen in one window is LOCAL in every window of that identity, at once. LIVE is not: a window that was
+// made LOCAL stays so until its own switch or a reload, so nothing starts to go out in a window nobody is looking at.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e: StorageEvent) => {
+    const { identity, live, setLive } = useCyberspace.getState()
+    if (live && e.key === `${LIVE_KEY}:${identity.pubkey}` && savedLocal(identity.pubkey)) setLive(false)
+  })
 }

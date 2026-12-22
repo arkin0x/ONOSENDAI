@@ -12,7 +12,8 @@
  * WHEN YOU ARE TOLD OF (`mayTell`): LIVE, with Share live movement on (the
  * default), your chain public and whole. Never while LOCAL, in the tutorial, in
  * a game, on a ride, with a chain held back or in conflict, on Cyberspace TV,
- * or with the tab hidden.
+ * or with the tab hidden. LOCAL is every window's: the saved choice is read
+ * again before each message, in case another window's has not been heard yet.
  *
  * THE SIGNER is asked to vouch for this device once for a login, LIVE turned
  * on or the switch turned on, and never because somebody was heard: at once,
@@ -44,7 +45,7 @@ import { isBroadcast } from '../lib/tv/broadcast'
 import type { RegionRequest, RegionResponse } from '../workers/region.worker'
 import { hiddenIn, hideChoiceFor } from './avatarHide'
 import { liveShare } from './hudSwitches'
-import { MAX_COMPUTE_HEIGHT, useCyberspace } from './useCyberspace'
+import { MAX_COMPUTE_HEIGHT, savedLocal, useCyberspace } from './useCyberspace'
 import { useGame } from './useGame'
 import { useMutes } from './useMutes'
 import { usePresence, type Person } from './usePresence'
@@ -285,7 +286,7 @@ function makeLink(): LiveLink {
       })
     },
     silent: () => useCyberspace.getState().signerKind === 'local',
-    may: (identity) => useCyberspace.getState().identity.pubkey === identity && mayTell() && mayHear(),
+    may: (identity) => useCyberspace.getState().identity.pubkey === identity && mayTell() && mayHear() && !savedLocal(identity),
     stands: standsBy,
     here: (identity) => standsBy(identity, useCyberspace.getState().position, FOLLOWED),
     pause: () => pausing(performance.now()),

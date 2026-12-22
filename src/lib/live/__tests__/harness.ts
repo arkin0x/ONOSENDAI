@@ -36,6 +36,8 @@ export interface Run {
   /** The sender stops and comes back at these times. */
   stopAt?: number
   resumeAt?: number
+  /** The sender's clock is `by` ms fast until `at`, and then put right. */
+  fast?: { by: number; at: number }
   /** The viewer draws no frame between these. */
   away?: [number, number]
   knows?: (item: string) => boolean
@@ -82,8 +84,10 @@ export function play(run: Run): Played {
     if (run.stopAt !== undefined && ms >= run.stopAt && ms - FRAME < run.stopAt) writer.stop()
     if (run.resumeAt !== undefined && ms >= run.resumeAt && ms - FRAME < run.resumeAt) writer.resume()
     if (run.gap) writer.setGap(run.gap(ms))
-    const p = run.path(ms)
-    writer.frame({ t: EPOCH + ms, origin: ORIGIN, x: p.x, y: p.y, z: p.z, mode: p.mode ?? 0, plane: p.plane ?? 0, look: p.look ?? [0, 0, 1], up: p.up ?? [0, 1, 0], item: p.item ?? '', ship: p.ship ?? null, jump: p.jump })
+    const p = run.path(ms), fast = run.fast && ms < run.fast.at ? run.fast.by : 0
+    // As the host does it (host.ts clockSet).
+    if (run.fast && ms >= run.fast.at && ms - FRAME < run.fast.at) { writer.stop(); writer.resume() }
+    writer.frame({ t: EPOCH + ms + fast, origin: ORIGIN, x: p.x, y: p.y, z: p.z, mode: p.mode ?? 0, plane: p.plane ?? 0, look: p.look ?? [0, 0, 1], up: p.up ?? [0, 1, 0], item: p.item ?? '', ship: p.ship ?? null, jump: p.jump })
     due.sort((a, b) => a.at - b.at)
     while (due.length && due[0].at <= ms) { const d = due.shift()!; d.go(VIEW + d.at) }
     if (run.away && ms > run.away[0] && ms < run.away[1]) continue

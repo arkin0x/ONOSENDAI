@@ -333,7 +333,7 @@ export class BagRoom {
   /** The version of `name` that is open here, or null. */
   known(name: string): NostrEvent | null { return this.place.held.get(name)?.ev ?? null }
 
-  /** The version of it this device keeps with this bag: what gave way is open nowhere, and is still never drawn older than it was. */
+  /** The version of it this device keeps with this bag: what gave way may be open nowhere, or in another bag at an older version, and is still never drawn older than it was. */
   saved(keys: readonly string[]): NostrEvent | null {
     const refs = host.saved?.(this.author, this.lookupId)
     for (const k of keys) if (refs?.[k]) return refs[k]

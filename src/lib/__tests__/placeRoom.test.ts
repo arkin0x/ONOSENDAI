@@ -282,6 +282,24 @@ describe('what is held gives way', () => {
     }
   }, 60_000)
 
+  it('and at that version too when another bag here holds an older one by then', async () => {
+    const [third, other] = [generateSecretKey(), generateSecretKey()]
+    const [old, now] = [40, 50].map((createdAt) => object('here', 240_000, stranger, createdAt))
+    const filled = made('fill', 30)
+    const crowd = made('there', 40, third)
+    const saved = Object.fromEntries([now, ...filled].map((o) => [entryKey(refTo(o)), o]))
+    setRoomHost({ me: () => getPublicKey(me), trusts: () => false, at: () => here, sight: () => sight, letGo: (g) => { gone.push(...g) }, saved: (author) => (author === getPublicKey(stranger) ? saved : undefined) })
+    const first = await bag([now, ...filled].map((o) => refTo(o)))
+    await open(first, relay([now, ...filled]))
+    here.position = { ...at, x: at.x - 640n }
+    await open(await bag(crowd.map((o) => refTo(o)), 6, third), relay(crowd))
+    expect(gone.some((g) => g.author === getPublicKey(stranger))).toBe(true)
+    here.position = at
+    const version = (items: Hidden[]): number => items.find((h) => h.shard?.name === 'here')!.inner!.created_at
+    expect(version(await open(await bag([refTo(old)], 6, other), relay([old])))).toBe(40)
+    expect(version(await open(first, relay([old, ...filled])))).toBe(50)
+  }, 60_000)
+
   it('within a bag, what is now far to what is now near', async () => {
     const pieces = made('piece', 80)
     const from = relay(pieces)

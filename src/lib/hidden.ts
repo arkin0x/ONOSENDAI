@@ -1629,7 +1629,7 @@ async function fetchOnce(refs: readonly Reference[], signer: string, resolve: Re
     const known = taken.known(w.name)
     // Only what its author signed is ever the newest: a copy that fails changes nothing.
     let ev = came && !genuine(came) ? known : came
-    const saved = ev && !known ? taken.saved(w.keys) : null
+    const saved = ev ? taken.saved(w.keys) : null
     if (ev && saved && saved.id !== ev.id && genuine(saved)) ev = newerOf(ev, saved)
     if (!ev && !(cut && known)) { seen?.events?.set(w.name, { ref: w.ref, ev: null, keys: w.keys, ask: true }); return true }
     // Of the version that came and the one open here, the newer; and where that has no room, the one open here.

@@ -57,7 +57,7 @@ describe('the way back to the bag after something lined up from it', () => {
     lendReopen((view) => { reopened.push(view.tab) })
   })
 
-  const from = (tab: 'make' | 'shards'): void => { useBagOpen.setState({ returnTo: { tab, query: '', folder: null, itemsChip: 'loot', blueprintsList: null } }) }
+  const from = (tab: 'make' | 'shards'): void => { useBagOpen.setState({ returnTo: { tab, itemsChip: 'loot', blueprintsList: null } }) }
 
   it('CANCEL brings the bag back on the tab it came from', () => {
     const id = useWorkshop.getState().create('tile')

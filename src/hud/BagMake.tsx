@@ -43,7 +43,7 @@ import { beginMainPlacing, mainRefusal } from '../store/mainPlace'
 import { currentPadMode } from '../store/padMode'
 import { customModesApply, TEACHING_MODES, useEffectiveModes } from '../store/modeOrder'
 import { lendBagPanel } from '../terrain/bagPanels'
-import { bagView, noteRefused, showSource, showTab, useBagOpen } from '../terrain/bagOpen'
+import { bagView, noteRefused, showTab, useBagOpen } from '../terrain/bagOpen'
 import { placeFromBag } from '../terrain/bagPlace'
 import { sealAChest, sealADoor } from './ShardsPanel'
 import { useStash } from './stash'
@@ -129,9 +129,9 @@ export function openWorkshop(): void {
 export function makeTile(id: MakeId): void {
   let why: string | null = null
   switch (id) {
-    // SHARD: the bag's SHARDS tab on your own (MINE), where a shard is placed or equipped and NEW makes one (owner,
+    // SHARD: the bag's SHARDS tab, how the player left it (terrain/shardsKept.ts), where a shard is placed or equipped and NEW makes one (owner,
     // 2026-12-10: the only tile that started no flow to put something in the world).
-    case 'shard': showTab('shards'); showSource('mine'); break
+    case 'shard': showTab('shards'); break
     case 'message': why = openComposer(() => useStash.getState().openMessage()); break
     case 'cashu': why = openComposer(() => useStash.getState().openCashu()); break
     case 'audio': why = openComposer(() => useStash.getState().openAudio()); break

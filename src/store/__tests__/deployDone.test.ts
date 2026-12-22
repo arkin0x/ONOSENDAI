@@ -128,7 +128,7 @@ describe('DONE after a placement from the bag', () => {
     // The copy is lined up, and the bag stays down until DONE.
     expect(S().pending).toMatchObject({ shardId: tee.id })
     expect(sheet()).toBe(false)
-    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards', source: 'mine', query: 'hedge', folder: 'garden', scroll: 340 } })
+    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards', scroll: 340 } })
 
     donePlacing()
     expect(S().pending).toBeNull()
@@ -172,7 +172,7 @@ describe('DONE after a placement from the bag', () => {
     // A model standing in for the feed object: the way back is the bag's, whatever is lined up.
     placeShard(tee)
     await S().deploy()
-    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards', source: 'feed', query: 'tee' } })
+    expect(P().doneTo).toMatchObject({ to: 'bag', view: { tab: 'shards' } })
     donePlacing()
     await later()
     expect(G()).toMatchObject({ tab: 'shards', source: 'feed', query: 'tee' })

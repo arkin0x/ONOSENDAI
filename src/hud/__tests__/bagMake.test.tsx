@@ -230,12 +230,12 @@ describe('each tile', () => {
     expect(sheet()).toBe(false)
   })
 
-  it('SHARD shows the bag\'s SHARDS tab on your own, and opens no workshop', async () => {
+  it('SHARD shows the bag\'s SHARDS tab how it was left, and opens no workshop', async () => {
     useBagOpen.setState({ source: 'feed' })
     const m = await mount(<BagMake />)
     await tap(tile(m, 'shard'))
     expect(G().tab).toBe('shards')
-    expect(G().source).toBe('mine')
+    expect(G().source).toBe('feed')
     expect(sheet()).toBe(true)
     expect(useWorkshop.getState().open).toBe(false)
     expect(useWorkshop.getState().shards).toHaveLength(0)
@@ -330,7 +330,7 @@ describe("a door's room", () => {
   it('stays while a placement from the bag is under way', async () => {
     openBagOnMake()
     useShards.setState({ deployInto: 7 })
-    useBagOpen.setState({ returnTo: { tab: 'make', query: '', folder: null, itemsChip: 'loot', blueprintsList: null } })
+    useBagOpen.setState({ returnTo: { tab: 'make', itemsChip: 'loot', blueprintsList: null } })
     useTerrain.getState().setSheet(false)
     await later()
     expect(S().deployInto).toBe(7)

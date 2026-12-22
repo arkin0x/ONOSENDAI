@@ -74,7 +74,7 @@ import { fullView } from '../../lib/blueprint/format'
 import { hiddenCount } from '../../lib/blueprint/draw'
 import { REVEAL_MS, REVEAL_STEPS, assembledView, assemblyOrder, firstStep } from '../../lib/blueprint/unlockReveal'
 import { sfx } from '../../lib/sfx'
-import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
+import { BlueprintUnlockExamine, BlueprintUnlockLine, NEW_BLUEPRINT_LABEL, OPEN_LABEL, bagOpenedByChip, closeBagOpenedByChip, openOfferedByKey, openUnlockByKey, resetUnlockAnnounced, unlockName, useBlueprintUnlockWatch } from '../BlueprintUnlockChip'
 
 const pic = 'data:image/png;base64,iVBORw0KGgo='
 const draw = async () => ({ iso: pic, z: pic })
@@ -964,6 +964,24 @@ const words = (m: Mounted, cls: string): string => textOf(m.all().find((x) => x.
     await settled()
     expect(words(m, 'bp-unlock__kicker')).toBe('2 NEW BLUEPRINTS')
     expect(played).toHaveBeenCalledTimes(1)
+    await m.unmount()
+  })
+
+  it('more than two are the first and how many more, on a deck; every name is in what a screen reader hears', async () => {
+    expect([unlockName(['A']), unlockName(['A', 'B']), unlockName(['A', 'B', 'C'])]).toEqual(['A', 'A, B', 'A and 2 more'])
+    const pk = fresh()
+    await as(pk)
+    const release = holdBlueprintUnlocks()
+    await grantQuarryIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantCompilerIfDue(pk, { [RUSTBAND]: 1 }, draw)
+    await grantGiftIfDue(POD_GIFT, pk, { [CHRONITE]: 1 }, draw)
+    release()
+    const m = await mount(createElement(Stack))
+    const all = waiting().length
+    expect(words(m, 'bp-unlock__kicker')).toBe(`${all} NEW BLUEPRINTS`)
+    expect(words(m, 'bp-unlock__name')).toMatch(new RegExp(`^The Compiler and ${all - 1} more$`))
+    expect(m.all().filter((x) => String(x.props.className).includes('bp-unlock__under'))).toHaveLength(2)
+    expect(String(m.all().find((x) => x.props.className === 'bp-unlock__open')!.props['aria-label'])).toMatch(/The Compiler, .*The Swarm Pod/)
     await m.unmount()
   })
 

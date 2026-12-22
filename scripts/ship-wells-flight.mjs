@@ -49,6 +49,8 @@ try {
     window.requestAnimationFrame = (f) => { if (!c.held) return raf(f); c.q.set(++c.id, f); return c.id }
     window.cancelAnimationFrame = (id) => { if (!c.q.delete(id)) caf(id) }
     window.__hold = () => { if (!c.held) { c.now = real(); c.held = true } }
+    // The frame already asked of the browser comes when it can: until it has, there is nothing to tick.
+    window.__held = async () => { while (c.q.size === 0) await new Promise((r) => setTimeout(r, 50)) }
     window.__tick = (ms) => { c.now += ms; if (!c.held) return 0; const q = [...c.q.values()]; c.q.clear(); for (const f of q) f(c.now); return q.length }
   }, [pk, ns])
   await page.goto(`${URL}?ship=1&shipwells=1`)
@@ -113,7 +115,7 @@ try {
     }, [P, name])
     await page.waitForTimeout(4000)
     // Already cruising as the clip begins.
-    await page.evaluate(async () => { window.__hold(); (await import('/src/store/useShip.ts')).setThrottle(9) })
+    await page.evaluate(async () => { window.__hold(); await window.__held(); (await import('/src/store/useShip.ts')).setThrottle(9) })
     let near = Infinity, top = 0, low = Infinity, jump = 0, step = 0, was = null
     const n = Math.round(P.s * FPS)
     for (let i = -Math.round(1.2 * FPS); i < n; i++) {

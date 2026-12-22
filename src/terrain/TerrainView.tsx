@@ -1489,7 +1489,9 @@ export function TerrainScreen({ covered }: { covered: boolean }): JSX.Element {
           regardless of the underlying color"; styles.css .terrain-crosshair, backdrop-filter). Beside the box, not in
           it, with nothing over it that would cut its backdrop off from the scene's canvas. Under it, the tutorial's
           pulse ring (the MINE step), which the reticle's clip paths would cut away. */}
-      <span className={`terrain-crosshair${covered || resting ? ' is-covered' : ''}`} aria-hidden />
+      {/* In a ship there is nothing to aim: PLACE, SMASH and SURVEY are hidden, and the middle of the view stays clear
+          (owner, 2026-12-22), on every screen, as it already is in VIEW. */}
+      <span className={`terrain-crosshair${covered || resting || flying ? ' is-covered' : ''}`} aria-hidden />
       <span className="terrain-crosshair-ring" aria-hidden />
       <div className={`terrainview${covered ? ' is-covered' : ''}${bag ? ' is-bag' : ''}${folded ? ' is-folded' : ''}${resting ? ' is-behind' : ''}`} role="group" aria-label="TERRAIN: block tools" aria-hidden={covered || undefined}>
         {/* A SMASH or SURVEY hold's progress round the cross, where you look, not under your thumb (owner, 2026-11-27). */}

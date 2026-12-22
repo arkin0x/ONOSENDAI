@@ -7,6 +7,9 @@
  *   <ship>-5-burn, -6-burn-behind       the afterburner
  *   sailfin-7-low, -8-low-behind        the Sailfin low on fuel
  * It checks which ship, which step, the afterburner and inside or outside; the pictures are for looking at.
+ * TERRAIN=1: over real rock instead (the ground below is marked surveyed in this page only and the generator makes it,
+ * as scripts/ship-graphics-cost.mjs does), with far chunks being built ahead as the ship flies:
+ *   <ship>-t1-cruise, -t2-cruise-on (a few seconds further), -t3-burn, -t4-behind
  * In LOCAL with a throwaway key; every socket is answered here, so nothing reaches a relay.
  *
  * Usage: start the dev server, then node scripts/ship-link-shots.mjs [http://localhost:5311/] [out dir]
@@ -27,6 +30,31 @@ const SCREENS = [
   { name: '320x693', only: true, viewport: { width: 320, height: 693 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 },
 ].filter((s) => (process.env.ONLY ? process.env.ONLY.split(',').includes(s.name) : !s.only))
 let bad = 0, sent = 0
+const TERRAIN = process.env.TERRAIN === '1'
+/** Surveyed ground, every chunk out to 10 each way, `down` chunks below you: this page's own session, nothing sent or kept. */
+const lay = (page, down = 2) => page.evaluate(async (down) => {
+  const t = await import('/src/store/useTerrain.ts')
+  const { chunkKey, chunkOf } = await import('/src/lib/terrain/coords.ts')
+  const cs = (await import('/src/store/useCyberspace.ts')).useCyberspace.getState()
+  const s = t.terrainSession, at = t.headNow(), c = chunkOf(at.x, at.y, at.z, cs.plane), R = 10
+  for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
+    const key = chunkKey({ x: c.x + 32n * BigInt(dx), y: c.y - 32n * BigInt(down), z: c.z + 32n * BigInt(dz), plane: cs.plane })
+    s.surveyedKeys.add(key); s.revisions.set(key, { revision: 5, surveyed: 1 })
+  }
+  s.version++
+  await t.syncTerrain()
+}, down)
+const farStats = (page) => page.evaluate(async () => {
+  const [f, b, t] = await Promise.all([import('/src/terrain/farTerrain.ts'), import('/src/store/farBuild.ts'), import('/src/store/useTerrain.ts')])
+  return { reach: f.farReach(), copies: f.farStats.chunks, missing: f.farStats.missing, waiting: b.farBuildStats.waiting, building: t.terrainSession?.building.size ?? 0 }
+})
+/** Until the near chunks are built and the far ones are in; false if it gave up. */
+async function settle(page) {
+  let s
+  for (let i = 0; i < 100; i++) { await page.waitForTimeout(2000); s = await farStats(page); if (i > 3 && s.building === 0 && (s.reach === 0 || (s.waiting === 0 && s.missing === 0))) return true }
+  console.log(`NOT settled ${JSON.stringify(s)}`); return false
+}
+const face = (page, to) => page.evaluate(async (to) => (await import('/src/lib/walkLook.ts')).faceWalkToward(to), to)
 const check = (screen, what, ok, extra = '') => { if (!ok) bad++; console.log(`[${screen}] ${ok ? 'ok  ' : 'FAIL'} ${what}${extra ? ` ${extra}` : ''}`) }
 
 for (const screen of SCREENS) {
@@ -103,7 +131,29 @@ for (const screen of SCREENS) {
     check(name, `${kind}: ${what}, from behind`, behind.kind === kind && behind.drawnOutside > 0, JSON.stringify(behind))
     await view(false)
   }
-  for (const kind of ['skiff', 'sailfin']) {
+  if (TERRAIN) {
+    for (const kind of ['skiff', 'sailfin']) {
+      await lay(page); check(name, `${kind}: the ground is built, near and far`, await settle(page))
+      await face(page, { x: 0.56, y: -0.1, z: 0.83 })
+      check(name, `seated in the ${kind}`, (await sit(kind)) === kind)
+      await ship('setThrottle', 2); await page.waitForTimeout(3000)
+      const a = await shot(`${kind}-t1-cruise`); console.log(`[${name}] far ${JSON.stringify(await farStats(page))}`)
+      check(name, `${kind}: cruising over the ground`, a.kind === kind && a.step === 2 && a.speed > 10, JSON.stringify(a))
+      await page.waitForTimeout(4000)
+      await shot(`${kind}-t2-cruise-on`); console.log(`[${name}] far ${JSON.stringify(await farStats(page))}`)
+      await ship('holdBurn', true); await page.waitForTimeout(2500)
+      const b = await shot(`${kind}-t3-burn`); console.log(`[${name}] far ${JSON.stringify(await farStats(page))}`)
+      check(name, `${kind}: the afterburner over the ground`, b.burn > 0.5, JSON.stringify(b))
+      await ship('holdBurn', false); await page.waitForTimeout(800)
+      await view(true)
+      const applied = await page.evaluate(async () => (await import('/src/scene/followCam.ts')).followCam.applied)
+      const c = await shot(`${kind}-t4-behind`)
+      console.log(`[${name}] ${kind} from behind: camera outside ${applied}, far ${JSON.stringify(await farStats(page))}`)
+      check(name, `${kind}: seen from behind over the ground`, c.kind === kind && c.drawnOutside > 0, JSON.stringify(c))
+      await view(false)
+      await ship('setThrottle', 0); await page.waitForTimeout(2500)
+    }
+  } else for (const kind of ['skiff', 'sailfin']) {
     check(name, `seated in the ${kind}`, (await sit(kind)) === kind)
     await page.waitForTimeout(1500)
     await pair(kind, '1-still', 'standing still', (d) => d.step === 0 && d.speed < 1)
